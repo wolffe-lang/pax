@@ -372,20 +372,42 @@ fn other_who_can(name: str, points: List[Unmounted], ptext: str, stext: str, gte
     other
 }
 
-/// pax#599: what login says of `u`'s home below a point that is not mounted.
+/// pax#599: what login says of `u`'s home below a point that is not mounted:
+/// the kernel's own words before the first program (kernel/fstab's
+/// `say_unmounted`), made from the line of /proc/pax-fstab.
 fn unmounted_text(u: Unmounted) -> str {
-    "/proc/pax-fstab: {u.line}"
+    let f = u.line.split(" ")
+    var dev = ""
+    var errno = ""
+    var k = 3
+    while k < f.len {
+        if f[k].starts_with("-") {
+            errno = f[k]
+        } else {
+            dev = f[k]
+        }
+        k += 1
+    }
+    let on = if dev.len > 0 then " on {dev}" else ""
+    let eq = f[1].find("=") else -1
+    var why = "refused"
+    if f[2] == "absent" {
+        why = if eq >= 0 then "no such volume" else "no such disk"
+    } else if f[2] == "failed" {
+        why = if errno == "-5" then "-5, an I/O error" else errno
+    }
+    "fstab: {f[0]} is not mounted ({f[1]}{on}: {why}); nothing can be saved under {f[0]} until it is"
 }
 
 /// pax#599: what login says when it starts no session for that reason
 /// (`other`: an account that can log in).
 fn refused_text(name: str, u: Unmounted, other: str) -> str {
-    "login: no session for {name} while {u.point} is not mounted; {other} can log in"
+    "login: no session for {name} while {u.point} is not mounted; log in as {other} to repair it or change /etc/fstab, then reboot"
 }
 
 /// pax#599: what login says before a session at / for that reason.
 fn recovery_text(u: Unmounted) -> str {
-    "login: a session at / with HOME=/ while {u.point} is not mounted"
+    "login: this session starts at / with HOME=/, as nothing under {u.point} can be read or saved until it is mounted"
 }
 
 /// pax#599: `u`, authenticated: its session (`enter`), unless its home is at

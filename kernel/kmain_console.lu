@@ -743,6 +743,7 @@ export fn kmain() {
         }
         sync.irq_restore(usb_saved)
     }
+    fstab.say_unmounted() // pax#599: each line that had to be mounted and was not, before the first program
     network_wait() // px105: the lease and the echo, bounded; the loopback and waited lines
     triage.step(25)
 
