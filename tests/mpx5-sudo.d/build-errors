@@ -45,5 +45,5 @@ for pair in L1:px103-sudo P2:px106-auth; do
         fail=1
     fi
 done
-[ "$fail" = 0 ] || cat "$work/output"
+[ "$fail" = 0 ] || sed 's/^/  fake engine: /' "$work/output"
 exit "$fail"

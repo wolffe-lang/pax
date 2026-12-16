@@ -150,6 +150,12 @@ case $only in ''|build|linux|auth) ;; *) die "--only takes build, linux or auth"
 [ "$only" != auth ] || [ -n "$images" ] || die "--only auth needs --images DIR (a build's: its bin/ and pw/)"
 need readelf python3
 
+# The diagnostic test calls this script with --only auth and a fake engine.
+# Run it only on the full path, before any build or boot work.
+if [ -z "$only" ]; then
+    "$here/mpx5-sudo.d/build-errors" || exit 1
+fi
+
 SESSIONS="sid sudo"
 TYPED="pw login login-max login-first admin login-trap"
 PROBED="sudotty"
