@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A required mount that fails is said, and nothing is written in its place** (pax#599). A line of /etc/fstab
+  with no disk (and no `nofail`), a disk whose mount fails (`nofail` or not: it excuses only a disk that is not
+  there) or a line refused by name used to leave its mount point a directory of the memory, or of the disk `/` is
+  on, and programs wrote there unawares: the files were lost at the halt, or hidden once the disk came back. Now
+  the kernel says one line for each before the first program, at the error level, so `quiet` does not hide it;
+  /proc/pax-fstab gives every line's outcome; and the point is guarded: every lookup and every change at or below
+  it answers EIO, it lists as empty and cannot be removed or renamed, until a mount over it (root's repair). login
+  says the same line to an account whose home is below such a point and starts no session for it while another
+  account can log in; when none can, its session starts at `/` with HOME=/. A mount refused after a disk read
+  failed now answers -EIO, not -EINVAL. Rows: tests/mpx6-ext2 E12 (tests/mpx6-ext2.d/home-fail.py).
+
 - **fsck.ext2 uses less memory on large, lightly populated volumes.** It keeps inode state by group, reads each
   empty inode table once instead of three times and reuses the indirect blocks that map a journal. The capacity
   tests measure memory and reads at the formatter's density through 4 TB, and check a repair in the last group
