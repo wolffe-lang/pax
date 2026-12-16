@@ -42,7 +42,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/block/block.lu:2017",
+    "site": "kernel/block/block.lu:2018",
     "function": "gap",
     "protection": "pax#849: a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
     "needed": "none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the retake (klock.take_after_call) follows at once and the disk is pumped under it"
@@ -840,61 +840,61 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2226",
+    "site": "kernel/sched/sched.lu:2232",
     "function": "mm_wait_free",
     "protection": "a memory call's entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder processor's give count (or a reserver leaving its processor), answering this processor's mailbox, to a bound",
     "needed": "none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the retake under the kernel lock runs every check again"
   },
   {
-    "site": "kernel/sched/sched.lu:2450",
+    "site": "kernel/sched/sched.lu:2456",
     "function": "start",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2697",
+    "site": "kernel/sched/sched.lu:2703",
     "function": "create_process",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2709",
+    "site": "kernel/sched/sched.lu:2715",
     "function": "start_thread",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2771",
+    "site": "kernel/sched/sched.lu:2777",
     "function": "yield",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2785",
+    "site": "kernel/sched/sched.lu:2791",
     "function": "sleep",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2806",
+    "site": "kernel/sched/sched.lu:2812",
     "function": "wait_down_to",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2823",
+    "site": "kernel/sched/sched.lu:2829",
     "function": "wait_pid_or_down",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2853",
+    "site": "kernel/sched/sched.lu:2859",
     "function": "exit",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:4217",
+    "site": "kernel/sched/sched.lu:4223",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
