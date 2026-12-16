@@ -142,8 +142,8 @@ static void run_phase(void) {
     close(release_pipe[0]);close(release_pipe[1]);
     say("FX-JOIN phase=%d workers=64\n",phase);
 }
-static volatile sig_atomic_t seen;
-static void note(int sig) { if (sig==SIGUSR1) seen=1; }
+static volatile sig_atomic_t fx_signal_seen;
+static void note(int sig) { if (sig==SIGUSR1) fx_signal_seen=1; }
 static void spawn_one(int i, int (*fn)(void *)) {
     outcome[i]=0;
     tids[i]=-1;
@@ -161,14 +161,14 @@ static void signal_wait(int restart) {
     sa.sa_flags=restart ? SA_RESTART : 0;
     sigemptyset(&sa.sa_mask);
     REQUIRE(sigaction(SIGUSR1,&sa,NULL)==0);
-    seen=0;
+    fx_signal_seen=0;
     phase=restart ? 6 : 5;
     REQUIRE(pipe(release_pipe)==0);
     spawn_one(0,worker);
     barrier(1,0);
     REQUIRE(syscall(SYS_tgkill,getpid(),tids[0],SIGUSR1)==0);
     long end=now_ns()+5000000000L;
-    while (!seen) { REQUIRE(now_ns()<end); nap(1); }
+    while (!fx_signal_seen) { REQUIRE(now_ns()<end); nap(1); }
     if (restart) {
         barrier(1,0);
         REQUIRE(wake(words,1,1)==1);
