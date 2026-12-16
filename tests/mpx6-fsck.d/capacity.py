@@ -330,6 +330,16 @@ def plan(path):
             'journal_blocks': jblocks, 'journal_indirect': jindirect}
 
 
+def replay_bytes(p, bs):
+    """What a planned journal replay holds through the passes, beside plan()'s state (main.lu's header): the
+    journal's map, 8 bytes a journal block; each tag's home, 8 bytes, room reserved for a tag in every journal
+    block; two 8-byte slots for each distinct home (its last copy, its highest revocation); 16 bytes for each run
+    of the journal's places (at most one more than its indirect or tree blocks); the journal superblock and the
+    three indirect blocks walked. A tag needs a log block of its own, so no log the journal holds exceeds this:
+    32 J + 16 (N + 1) + 4 K bytes."""
+    return 32 * p['journal_blocks'] + 16 * (p['journal_indirect'] + 1) + 4 * bs
+
+
 def bounded(row, p, peak, rchar):
     """The plan's two bounds: the peak at most the floor plus the state plus 32 MiB, the reads at most the
     plan's plus 1% and 2 MiB; a read count the host does not show fails rather than passes."""
