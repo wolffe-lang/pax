@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A futex wake checks only one list of waiters.** The scheduler used to
+  scan all occupied slots for each thread it woke, even scanning them
+  all to find nobody. It now checks a single hash bucket in arrival
+  order, matching both the word and the bit mask. The kernel lock still
+  covers the check and the wait. The list uses existing scheduler storage.
+
 - **Writes through a shared file mapping reach the disk within one flush** (pax#912). The 5-second flusher ran
   only while a block in the cache was dirty, and a write through a `MAP_SHARED` writable mapping dirties none: its
   page is copied to the cache only by a sync. With nothing else written, such writes waited for `fsync`, `msync`
