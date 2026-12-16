@@ -129,6 +129,7 @@ use bootmark
 use cred
 use cpus
 use frames
+use fstab
 use heap
 use kmsg
 use latency
@@ -159,9 +160,9 @@ extern "c" let pax_ist4_stack: *u8
 const PAGE: u64 = 4096
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 69
+pub const ENTRIES: u64 = 70
 /// No entry.
-pub const NONE: u64 = 69
+pub const NONE: u64 = 70
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -269,6 +270,9 @@ const SYSDEV: u64 = 66
 const SYSDEVBLOCK: u64 = 67
 /// `/proc/cmdline`: the kernel's command line and a newline, in `/proc`, read-only.
 pub const CMDLINE: u64 = 68
+/// pax#599: `/proc/pax-fstab`: how the boot left each line of /etc/fstab (kernel/fstab's table), one line each in
+/// the table's order, `POINT SPEC STATE[ DEVICE][ -ERRNO]`, in `/proc`, read-only, every account's to read.
+pub const PAXFSTAB: u64 = 69
 const BDEV: u64 = 0x1800
 const CBDEV: u64 = 0x1801
 const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
@@ -352,6 +356,7 @@ const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
 const G_KCMDLINE: u64 = 38
+const G_PAXFSTAB: u64 = 39 // pax#599
 
 // px55: the resource limits (uapi asm-generic/resource.h).
 const RLIMIT_STACK: u64 = 3
@@ -475,7 +480,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -769,6 +774,7 @@ pub fn name(e: u64) -> str {
     if e == PAXCPUS { return "pax-cpus" }
     if e == PAXSEC { return "pax-security" } // px146
     if e == CMDLINE { return "cmdline" }
+    if e == PAXFSTAB { return "pax-fstab" } // pax#599
     if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
     if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
     if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
@@ -921,7 +927,7 @@ pub fn parent(r: u64) -> u64 {
     }
     if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE { return 0 }
+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
@@ -975,6 +981,7 @@ fn gen(r: u64) -> u64 {
     if e == PAXCPUS { return G_PAXCPUS }
     if e == PAXSEC { return G_PAXSEC } // px146
     if e == CMDLINE { return G_KCMDLINE }
+    if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
     if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
     if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
     if e == MOUNTSLINK { return G_LINK }
@@ -1474,6 +1481,63 @@ fn paxcpus(base: u64) -> u64 {
         n = put_s(base, n, "more ")
         n = put_dec(base, n, total - i)
         n = put_b(base, n, 10)
+    }
+    n
+}
+
+// --- pax#599: /proc/pax-fstab ------------------------------------------------------
+
+/// The `l` bytes at kernel address `a` (kernel/fstab's table), `...` after them when `cut`, `-` for none.
+fn put_kept(base: u64, at: u64, a: u64, l: u64, cut: bool) -> u64 {
+    if l == 0 {
+        return put_b(base, at, 45)
+    }
+    var n = at
+    var k: u64 = 0
+    while k < l {
+        // # Safety: a byte of kernel/fstab's status frame (the kernel's for its life), through the HHDM; k < l <= 48.
+        let b = unsafe { ((a + k) as *u8).read_volatile() }
+        n = put_b(base, n, b as u64)
+        k += 1
+    }
+    if cut { put_s(base, n, "...") } else { n }
+}
+
+/// pax#599: `/proc/pax-fstab`'s text at `base`: its length. One line a line of /etc/fstab the boot took, in its
+/// order: its mount point, its spec, its state (`mounted`, `absent-optional`: no device and `nofail`; `absent`: no
+/// device; `failed`: a device whose mount failed; `no-directory`; `refused`: a line the table refuses by name), the
+/// device when one was found, and a failed mount's errno, negative. Lines past kernel/fstab's STATUS_LINES are
+/// counted on a last line beginning `#`.
+fn paxfstab(base: u64) -> u64 {
+    let (kept, past) = fstab.status_count()
+    var n: u64 = 0
+    var i: u64 = 0
+    while i < kept {
+        let (state, errno, dev, pa, pl, sa, sl, pcut, scut) = fstab.status_at(i)
+        n = put_kept(base, n, pa, pl, pcut)
+        n = put_b(base, n, 32)
+        n = put_kept(base, n, sa, sl, scut)
+        n = put_b(base, n, 32)
+        n = put_s(base, n, if state == fstab.ST_MOUNTED { "mounted" } else if state == fstab.ST_ABSENT_OPTIONAL { "absent-optional" } else if state == fstab.ST_ABSENT { "absent" } else if state == fstab.ST_FAILED { "failed" } else if state == fstab.ST_NO_DIRECTORY { "no-directory" } else { "refused" })
+        if dev != block.DEVS {
+            n = put_b(base, n, 32)
+            var k: u64 = 0
+            while k < block.name_len(dev) {
+                n = put_b(base, n, block.name_byte(dev, k))
+                k += 1
+            }
+        }
+        if errno != 0 {
+            n = put_s(base, n, " -")
+            n = put_dec(base, n, errno)
+        }
+        n = put_b(base, n, 10)
+        i += 1
+    }
+    if past != 0 {
+        n = put_s(base, n, "# ")
+        n = put_dec(base, n, past)
+        n = put_s(base, n, " more lines, not kept\n")
     }
     n
 }
@@ -2766,6 +2830,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = paxsec(base) // px146
     } else if g == G_KCMDLINE {
         n = cmdline(base)
+    } else if g == G_PAXFSTAB {
+        n = paxfstab(base) // pax#599
     } else if g == G_CORE_PATTERN {
         n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
     } else if g == G_PTYNR {
