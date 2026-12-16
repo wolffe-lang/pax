@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A futex wake checks only one list of waiters.** The scheduler used to
+  scan all occupied slots for each thread it woke, even scanning them
+  all to find nobody. It now checks a single hash bucket in arrival
+  order, matching both the word and the bit mask. The kernel lock still
+  covers the check and the wait. The list uses existing scheduler storage.
+
 - **A process still writing at the end is given its grace again** (px160, pax#849). The end gives the processes
   left 2 s after SIGTERM before SIGKILL, counted in timer ticks actually delivered, so the time a process's last
   writes spend waiting on a slow disk is not counted against it. That held while a disk was waited for with
