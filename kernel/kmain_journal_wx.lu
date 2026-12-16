@@ -7,7 +7,8 @@
 // facts, `WX <row> key=value ...`; wx.py judges them and checks A and B with pinned e2fsck after the
 // guest closed their journals. Nothing here is reachable from a production kernel: tests/mpx6-ext2's
 // seam row allows this file by name. A disk labelled wxE makes the boot X2a's writer rows (WW,
-// notes/ext4-writer.md, tests/mpx6-journal.d/ww.py) alone.
+// notes/ext4-writer.md, tests/mpx6-journal.d/ww.py) alone; one labelled wxG the colliding reuse
+// guards' cut or replay alone (wx.py's WX-guard-collision-cut rows).
 //
 // The adapter (the `ad_` functions) is the one place that names the operation calls: kernel/ext2's
 // test entry (`wx_open`, `wx_key`) and kernel/journal's plan, admission and token calls. Its rows-first
@@ -1223,6 +1224,137 @@ fn cut_mode(cx: u64, d: u64, kind: u64) {
     }
 }
 
+// --- colliding reuse guards on a real volume (WX-guard-collision-cut, -replay, -fsck) -----------------
+//
+// A disk labelled wxG is a full ext3 volume of more than 512 groups (tests/mpx6-journal.d/large-fixture.py
+// --collision): /old's only block is in the last group, /low's in the group 512 before it, so the two
+// groups' reuse guards have the same home slot. The first boot truncates /low and starts that commit,
+// truncates /old in the next transaction, applies the first commit, asks the write path for two blocks
+// of /low and writes their bytes to the disk as the next commit's ordered data would, then halts with
+// that transaction uncommitted: a power cut. The next boot's mount replays the journal and reads /old.
+// Only kernel/journal's commit split (`sync_start`, the wait, `sync_finish`) is called by hand, as a
+// sync does while another call runs.
+
+/// Root entry `a b c` (three bytes, kept at byte 2048 of the context frame): its inode, 0 when none.
+fn named3(cx: u64, v: u64, a: u64, b: u64, c: u64) -> u64 {
+    w8(cx + 2048, a)
+    w8(cx + 2049, b)
+    w8(cx + 2050, c)
+    ext2.lookup(v, 2, cx + 2048, 3)
+}
+
+/// File block `k` of inode `ino` through the write path, every byte `fill`: its block, 0 when the
+/// volume gave none. `wrote`'s answer goes to the context word 130.
+fn gc_fill(cx: u64, v: u64, ino: u64, k: u64, fill: u64) -> u64 {
+    let (a, n, blk) = ext2.wspan(v, ino, k * BS, BS)
+    if a == 0 || n != BS {
+        return 0
+    }
+    var y: u64 = 0
+    while y < BS {
+        w8(a + y, fill)
+        y += 1
+    }
+    put_cw(cx, 130, ext2.wrote(v, blk, a))
+    blk
+}
+
+/// The first boot: the two transactions and the cut.
+fn gc_run(cx: u64, v: u64, d: u64, old: u64, low: u64) {
+    let groups = geo(cx, DA, G_GROUPS)
+    if groups < 513 || ext2.size(v, old) != BS || ext2.size(v, low) != BS {
+        panic.fail("wx: not the collision volume, groups", groups)
+    }
+    let hi = groups - 1
+    let lo = hi - 512
+    put_cw(cx, 130, 0)
+    let t1 = ext2.truncate(v, low, 0)
+    let (s1, ticket, busy) = ext2.sync_start(v, NOWNS)
+    let t2 = ext2.truncate(v, old, 0)
+    let lo_before = journal.guard(v, lo) != 0
+    let hi_before = journal.guard(v, hi) != 0
+    let wait = block.ch_wait(d, ticket)
+    let (fin, _more) = ext2.sync_finish(v, ticket)
+    let lo_after = journal.guard(v, lo) != 0
+    let hi_after = journal.guard(v, hi) != 0
+    let b0 = gc_fill(cx, v, low, 0, 0x4e)
+    let b1 = gc_fill(cx, v, low, 1, 0x4e)
+    let full = ext2.full(v)
+    let running = journal.running(v)
+    // The running transaction's ordered data on the disk, behind a FLUSH; no log, no commit block.
+    let data = block.ch_data(d)
+    block.ch_barrier(d)
+    let tk = block.ch_mark(d)
+    block.kick(d)
+    let dwait = block.ch_wait(d, tk)
+    row("gcut-run")
+    kv("groups", groups)
+    kv("t1", t1)
+    kv("s1", s1)
+    kb("ticket", ticket != 0)
+    kv("busy", busy)
+    kv("t2", t2)
+    kb("lo_before", lo_before)
+    kb("hi_before", hi_before)
+    kv("wait", wait)
+    kv("finish", fin)
+    kb("lo_after", lo_after)
+    kb("hi_after", hi_after)
+    kv("b0", b0)
+    kv("b1", b1)
+    kv("wrote", cw(cx, 130))
+    kb("full", full)
+    kb("running", running != 0)
+    kv("data", data)
+    kv("dwait", dwait)
+    kv("ro", ext2.read_only(v))
+    log.end()
+}
+
+/// The next boot: what the mount's replay left in /old's first block (bytes 'A', bytes 'N').
+fn gc_replay(cx: u64, v: u64, old: u64, low: u64) {
+    var na: u64 = 0
+    var nn: u64 = 0
+    let (a, n) = ext2.rspan(v, old, 0, BS)
+    if a != 0 && n == BS {
+        var y: u64 = 0
+        while y < BS {
+            let c = r8(a + y)
+            if c == 0x41 { na += 1 }
+            if c == 0x4e { nn += 1 }
+            y += 1
+        }
+    }
+    row("gcut-replay")
+    kv("recovered", ext2.recovered(v))
+    kv("ro", ext2.read_only(v))
+    kv("old_size", ext2.size(v, old))
+    kv("low_size", ext2.size(v, low))
+    kv("a", na)
+    kv("n", nn)
+    kv("unmount", ext2.unmount(v, NOW))
+    log.end()
+}
+
+/// Disk d (wxG): the cut when the mount replayed nothing, else the replay's check.
+fn gc_mode(cx: u64, d: u64) {
+    let v = ext2.mount(d, false, NOW)
+    if v >= ext2.VOLS {
+        panic.fail("wx: the collision volume did not mount", v)
+    }
+    learn(cx, DA, d, v)
+    let old = named3(cx, v, 0x6f, 0x6c, 0x64)
+    let low = named3(cx, v, 0x6c, 0x6f, 0x77)
+    if old == 0 || low == 0 {
+        panic.fail("wx: no /old or /low, found", old)
+    }
+    if ext2.recovered(v) == 0 {
+        gc_run(cx, v, d, old, low)
+    } else {
+        gc_replay(cx, v, old, low)
+    }
+}
+
 // --- the extent writer's rows (WW, notes/ext4-writer.md) ---------------------------------------------
 //
 // A disk labelled wxE is the writer's: ten empty extent files (inodes 12 to 21) and one holding an
@@ -1393,6 +1525,13 @@ export fn kmain() {
     let de = labelled(0x457877)
     if de != NA {
         ww_mode(cx, de)
+        log.line("WX DONE")
+        panic.halt()
+    }
+    // The colliding guards' volume (wxG) makes this boot their cut, or its replay, alone.
+    let dg = labelled(0x477877)
+    if dg != NA {
+        gc_mode(cx, dg)
         log.line("WX DONE")
         panic.halt()
     }
