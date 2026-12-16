@@ -115,8 +115,8 @@ def instrument(s):
     body = one(body, '    var woke: u64 = 0', '''    var fx_visits: u64 = 0
     var fx_scans: u64 = 0
     var woke: u64 = 0''')
-    body = one(body, '    while woke < n {', '    while woke < n {\n        fx_scans += 1')
-    body = one(body, '        while s < top() {', '        while s < top() {\n            fx_visits += 1')
+    loop = '    while link != 0 && woke < n {'
+    body = one(body, loop, '    if n != 0 { fx_scans += 1 }\n' + loop + '\n        fx_visits += 1')
     slot = '        let bf = field(best, offset_of(Thread, frame))'
     body = one(body, slot, '        fx_selected(best, woke)\n' + slot)
     body = one(body, '\n    woke', '\n    fx_record(woke, fx_scans, fx_visits)\n    woke')
