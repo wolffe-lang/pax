@@ -126,6 +126,19 @@ permissions:
 # tests/ci-plan's P12 holds that, and that no pull_request_target run gets it.
 env:
   PAX_FETCH_TOKEN: ${{ github.token }}
+  # Image pulls carry no Docker login. Docker Hub refuses the hosted runners'
+  # own login ("unauthorized: incorrect username or password", run
+  # 49902445408), while the same pinned digests pull with none. DOCKER_CONFIG
+  # names a directory that holds no config.json, so docker, docker build and
+  # buildx read no credentials: a missing directory is an empty configuration
+  # to them, buildx makes its own state under it on first use (/tmp is
+  # writable), and the plugins still come from the system's plugin
+  # directories. A fixed path, as the workflow's env cannot read runner.temp.
+  # No step runs docker under sudo; sudo -E would pass it through. The cost:
+  # anonymous pulls share Docker Hub's limit per address, so a job can be
+  # refused by that limit instead. To undo, delete this line and P18 in
+  # tests/ci-plan, which holds it. Every image stays pinned by digest.
+  DOCKER_CONFIG: /tmp/pax-docker-anonymous
 
 # A pull request's runs: one group per branch and tier, cancel-in-progress,
 # so a new push frees the slots of the run it supersedes. The full run

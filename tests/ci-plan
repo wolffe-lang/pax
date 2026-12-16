@@ -133,6 +133,14 @@
       chosen job, and no chosen job runs a leg the plan does not. A job
       dropped from the table, the workflow or the tier job leaves its leg
       run by none, and the row says which.
+  P18 image pulls carry no Docker login: the workflow's env sets
+      DOCKER_CONFIG to /tmp/pax-docker-anonymous (a directory holding no
+      config.json), and nothing else names DOCKER_CONFIG, that directory,
+      `docker login` or docker's --config. The check says no to ci.yml
+      without the setting, with another directory, with a job or a step
+      that sets its own, and with a step that logs in. While Docker Hub
+      refuses the runners' own login, a run without the setting also fails
+      at its first pull; once it accepts it again, only this row does.
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -1629,6 +1637,63 @@ misses = [m for m in (
 ) if m]
 say(not misses, "P12 the check says no to a pull_request_target trigger, a job that can write without the empty token, write at the top, "
     "FETCH_RETRY_OWN set and a step that sets the token%s" % (": not refused: " + ", ".join(misses) if misses else ""))
+
+# --- P18 image pulls carry no Docker login ---------------------------------------------------
+ANON_DOCKER = "/tmp/pax-docker-anonymous"
+
+
+def pull_problems(text):
+    """What would let docker pull with a login: [] for nothing."""
+    top, jobs = workflow_parts(text)
+    kept = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    problems = []
+    got = dict(sub_block(["env:"] + top.get("env", ("", []))[1], "env", 0)[1]).get("DOCKER_CONFIG")
+    if got is None:
+        problems.append("the workflow's env does not set DOCKER_CONFIG, so docker reads the runner's own login")
+    elif got != ANON_DOCKER:
+        problems.append("the workflow's env sets DOCKER_CONFIG to %s, not %s" % (got, ANON_DOCKER))
+    named = len(re.findall(r"DOCKER_CONFIG", kept))
+    if named != int(got is not None):
+        problems.append("DOCKER_CONFIG is named somewhere else (%d places, %d of them the workflow's)" % (named, int(got is not None)))
+    there = len(re.findall(re.escape(ANON_DOCKER), kept))
+    if there != int(got == ANON_DOCKER):
+        problems.append("%s is named somewhere else (%d places)" % (ANON_DOCKER, there))
+    if re.search(r"\bdocker\s+login\b|\blogin-action\b", kept):
+        problems.append("a step logs docker in")
+    if re.search(r"\bdocker\s+(--config|-c)\b", kept):
+        problems.append("a step gives docker a configuration directory of its own")
+    return problems
+
+
+pp = pull_problems(wf_text)
+say(not pp, "P18 image pulls carry no Docker login: the workflow's env sets DOCKER_CONFIG to %s and nothing else names it, "
+    "logs in or gives docker its own configuration%s" % (ANON_DOCKER, (": " + "; ".join(pp)) if pp else ""))
+
+
+def pull_refused(name, change, words):
+    """None when ci.yml changed by CHANGE is refused with WORDS in a problem."""
+    changed = change(wf_text)
+    if changed == wf_text:
+        return "%s (cannot be made from ci.yml)" % name
+    got = pull_problems(changed)
+    return None if any(words in p for p in got) else "%s (said: %s)" % (name, "; ".join(got) or "nothing")
+
+
+ANON_LINE = "  DOCKER_CONFIG: %s\n" % ANON_DOCKER
+misses = [m for m in (
+    pull_refused("the setting removed", lambda t: t.replace(ANON_LINE, "", 1), "does not set DOCKER_CONFIG"),
+    pull_refused("another directory", lambda t: t.replace(ANON_LINE, "  DOCKER_CONFIG: /home/runner/.docker\n", 1), "not %s" % ANON_DOCKER),
+    pull_refused("a step that sets its own", lambda t: t.replace("        run: tools/ci-plan --verdict\n",
+                 "        run: tools/ci-plan --verdict\n        env:\n          DOCKER_CONFIG: /home/runner/.docker\n", 1), "somewhere else"),
+    pull_refused("a step that exports its own", lambda t: t.replace("        run: tools/ci-plan --verdict\n",
+                 "        run: export DOCKER_CONFIG=$HOME/.docker; tools/ci-plan --verdict\n", 1), "somewhere else"),
+    pull_refused("a step that logs in", lambda t: t.replace("        run: tools/ci-plan --verdict\n",
+                 "        run: docker login -u x --password-stdin < /dev/null; tools/ci-plan --verdict\n", 1), "logs docker in"),
+    pull_refused("a step that writes a login there", lambda t: t.replace("        run: tools/ci-plan --verdict\n",
+                 "        run: cp ~/.docker/config.json %s/; tools/ci-plan --verdict\n" % ANON_DOCKER, 1), "named somewhere else"),
+) if m]
+say(not misses, "P18 the check says no to the setting removed, another directory, a step that sets or exports its own, a step that "
+    "logs in and a step that writes a login there%s" % (": not refused: " + ", ".join(misses) if misses else ""))
 
 # --- P5 every tracked path is known --------------------------------------------------------
 try:
