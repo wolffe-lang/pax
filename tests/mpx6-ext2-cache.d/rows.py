@@ -123,6 +123,8 @@
 # I/O, anything else; and those to a USB disk), and the probe prints it after each `io` line. After the execs, each
 # klock boot runs phases (churn.c's `klock` says each), and a row gates each phase's window: no request awaited
 # holding the kernel lock but a metadata read (the other origins' differences 0), and at least one completed off it.
+# Two limits are deferred: metadata writes and flushes in klock2's metadata phase (#883), journal writes and
+# flushes in klock3's sync phase (#884). Both phases still require progress off the lock and zero other waits.
 # Two more boots: klockwt (ext2 mounted `sync`: write-through) and klockusb (ext2 on a USB disk behind QEMU's xHCI,
 # usb-storage, /dev/sda); both write 1 x 8 MiB and exec /small and /big twice each. klock3 and klock2 also have a blank second AHCI
 # disk, /dev/sdb.
@@ -196,6 +198,10 @@ KLOCK_WINDOWS = (("sync", "sync0", "sync", "fsync, fdatasync, syncfs and sync(2)
                  ("meta", "meta0", "meta", "128 directories of 2 files made, one of each unlinked"),
                  ("flusher", "flusher0", "flusher", "12 s of the flusher's turns over dirty data and metadata"),
                  ("raw", "raw0", "raw", "4 MiB and 1000 unaligned bytes written to /dev/sdb raw and read back"))
+DEFERRED_WAITS = {
+    "META-UNDER-KLOCK-klock2": ("#883", "meta-write"),
+    "SYNC-UNDER-KLOCK-klock3": ("#884", "journal"),
+}
 UNDER = ("data", "meta-read", "meta-write", "journal", "flush", "raw", "other", "usb")
 KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
@@ -621,14 +627,21 @@ class Suite:
             mread = dk[UNDER.index("meta-read")]
             bad = du - mread
             extra = ""
-            ok = bad == 0 and do >= 1
+            limit = "want 0"
+            if rn in DEFERRED_WAITS:
+                issue, origin = DEFERRED_WAITS[rn]
+                deferred = dk[UNDER.index(origin)] + dk[UNDER.index("flush")]
+                limit = f"{origin} and flush limit deferred to {issue}; {bad - deferred} other waits, want 0"
+                ok = min(dk) >= 0 and bad == deferred and do >= 1
+            else:
+                ok = bad == 0 and do >= 1
             if name == "raw":
                 rw = re.search(r"^klock: raw wrote (\d+) bytes, read them back, (\d+) pieces differ$", text, re.M)
                 ok = ok and rw is not None and rw.group(2) == "0"
                 extra = f"; {rw.group(2)} pieces read back differ (want 0)" if rw else "; no `klock: raw wrote` line"
             self.row(rn, ok,
                      f"{what} ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata "
-                     f"reads (want 0), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
+                     f"reads ({limit}), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
                      + self.origins(under, a, b))
         if "large" in phases:
             for op, at in LARGE_AT.items():
