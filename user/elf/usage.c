@@ -427,19 +427,19 @@ static int disk_rows(void) {
 
 /* T: the times. */
 static void time_rows(void) {
+    /* Each pair of stat reads brackets one workload. In particular,
+     * don't charge the two console writes below to the user spin. */
     struct sample first = sample(0, 0);
     struct rusage a = get(RUSAGE_SELF);
     double t0 = now();
     spin(0.3);
     double wall = (now() - t0) * 1000;
     struct rusage b = get(RUSAGE_SELF);
-    long du = ms(b.ru_utime) - ms(a.ru_utime), ds = ms(b.ru_stime) - ms(a.ru_stime);
-    say("utime: a 300 ms spin: grew by at least 150 ms %s, by at most its wall time and 20 ms %s\n", yes(du >= 150),
-        yes(du <= wall + 20));
-    say("stime: the spin: grew by under 50 ms %s\n", yes(ds < 50));
     struct sample middle = sample(getpid(), 0);
+    long spin_user = ms(b.ru_utime) - ms(a.ru_utime), spin_sys = ms(b.ru_stime) - ms(a.ru_stime);
     int z = open("/dev/zero", O_RDONLY);
     char *buf = malloc(1 << 20);
+    struct sample read_start = sample(getpid(), 0);
     a = get(RUSAGE_SELF);
     t0 = now();
     long n = 0;
@@ -447,21 +447,23 @@ static void time_rows(void) {
         if (read(z, buf, 1 << 20) == 1 << 20) n++;
     }
     b = get(RUSAGE_SELF);
-    close(z);
-    free(buf);
-    du = ms(b.ru_utime) - ms(a.ru_utime);
-    ds = ms(b.ru_stime) - ms(a.ru_stime);
-    say("stime: 300 ms of 1 MiB reads of /dev/zero: grew by at least 100 ms %s, more than utime %s, reads %s\n",
-        yes(ds >= 100), yes(ds > du), yes(n > 0));
-    struct rusage lo = get(RUSAGE_SELF);
     struct sample last = sample(0, 0);
     struct rusage hi = get(RUSAGE_SELF);
-    verdict("shape", first.ok && middle.ok && last.ok && first.f[20] == 1 &&
-        first.f[22] == middle.f[22] && first.f[22] == last.f[22]);
+    close(z);
+    free(buf);
+    say("utime: a 300 ms spin: grew by at least 150 ms %s, by at most its wall time and 20 ms %s\n", yes(spin_user >= 150),
+        yes(spin_user <= wall + 20));
+    say("stime: the spin: grew by under 50 ms %s\n", yes(spin_sys < 50));
+    long du = ms(b.ru_utime) - ms(a.ru_utime);
+    long ds = ms(b.ru_stime) - ms(a.ru_stime);
+    say("stime: 300 ms of 1 MiB reads of /dev/zero: grew by at least 100 ms %s, more than utime %s, reads %s\n",
+        yes(ds >= 100), yes(ds > du), yes(n > 0));
+    verdict("shape", first.ok && middle.ok && read_start.ok && last.ok && first.f[20] == 1 &&
+        first.f[22] == middle.f[22] && first.f[22] == read_start.f[22] && first.f[22] == last.f[22]);
     verdict("user", middle.f[14]-first.f[14] >= 15 && middle.f[15]-first.f[15] < 5);
-    verdict("system", last.f[15]-middle.f[15] >= 10 && last.f[15]-middle.f[15] > last.f[14]-middle.f[14]);
-    verdict("rusage", last.ok && between(last.f[14], lo.ru_utime, hi.ru_utime) &&
-        between(last.f[15], lo.ru_stime, hi.ru_stime));
+    verdict("system", last.f[15]-read_start.f[15] >= 10 && last.f[15]-read_start.f[15] > last.f[14]-read_start.f[14]);
+    verdict("rusage", last.ok && between(last.f[14], b.ru_utime, hi.ru_utime) &&
+        between(last.f[15], b.ru_stime, hi.ru_stime));
 }
 
 /* S: the switches. */
