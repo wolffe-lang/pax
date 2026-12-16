@@ -24,6 +24,9 @@ def ordered(text, *parts):
 gap = ordered(body('block', 'gap'), 'sched.pause_charge()', 'klock.give_for_call()',
               'scratch.put_word(scratch.OFFLOCK, 1)', 'scratch.put_word(scratch.OFFLOCK, 0)',
               'klock.take_after_call()', 'sched.resume_charge()')
+gap = gap and ordered(body('sched', 'pause_charge'), 'checkpoint(c,', 'percpu.ACCT_FROM, NEVER)')
+gap = gap and ordered(body('sched', 'resume_charge'), 'percpu.ACCT_FROM) != NEVER',
+                      'percpu.ACCT_FROM, now)', 'offset_of(Thread, sysin), now)')
 tick = body('sched', 'preempt')
 charge = body('sched', 'checkpoint')
 step = (ordered(tick, 'offlock()', 'checkpoint(c,', 'eligible()') and
