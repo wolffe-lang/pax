@@ -56,7 +56,10 @@
 #      three exec rows (after fork, from vfork, posix_spawn) each print
 #      them, each says `rax 0` (execve's result), and all three lines are
 #      Linux's.
-# PAX_FORKS_SESSIONS names the sessions to boot (all four by default; a
+#   proc-* usage: check the stat probes separately, requiring an affirmative
+#      answer from both systems. A fifth boot (disk), guest only, reads a
+#      blank throttled disk beside a spinner on a second processor.
+# PAX_FORKS_SESSIONS names the sessions to boot (all five by default; a
 # plant or a red-first run may name one). The first session of the first
 # leg runs first, and the suite stops at its first failure. The UEFI leg needs OVMF: SKIPPED LOUDLY without it
 # unless PAX_REQUIRE_UEFI=1 (CI sets it), when it is a failure. Exit 0
@@ -140,7 +143,7 @@ if [ -z "$images" ]; then
     for f in "$work/bin/forks" "$work/bin/usage" "$work/bin/as"; do
         r=$(static_ok "$f") || why+=" $r;"
     done
-    for s in $SESSIONS; do
+    for s in $SESSIONS disk; do
         p=$(prog_of "$s")
         r=$work/$s/root
         mkdir -p "$r/bin" "$r/etc" "$r/t"
@@ -153,7 +156,9 @@ if [ -z "$images" ]; then
             printf '/t 755 1000 1000\n' > "$work/$s.owners"
         else
             pairs+=("/t/:755:0:0")
-            echo "/bin/$p" > "$r/etc/pax-run"
+            command="/bin/$p"
+            [ "$s" != disk ] || command+=" disk"
+            echo "$command" > "$r/etc/pax-run"
             printf '/t 755 0 0\n' > "$work/$s.owners"
         fi
         pairs+=("/etc/pax-run=$r/etc/pax-run:644")
@@ -169,7 +174,7 @@ if [ -z "$images" ]; then
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
-            for s in $SESSIONS; do
+            for s in $SESSIONS disk; do
                 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
                     --add "$work/$s.cpio" initramfs.cpio "$elf" "$work/$tier/forks-$s.iso" >/dev/null \
                     || why+=" $tier forks-$s: mkimage;"
@@ -181,7 +186,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS K0 (build): kmain_console built ($tiers), both probes static musl, four images a tier" || bad "K0 (build):$why"
+        [ -z "$why" ] && say "PASS K0 (build): kmain_console built ($tiers), both probes static musl, five images a tier" || bad "K0 (build):$why"
         exit "$fail"
     fi
     if [ "$(uname -s)" != Linux ]; then
@@ -189,7 +194,7 @@ if [ -z "$images" ]; then
     else
         why+=$(linux_side "$work")
     fi
-    [ -z "$why" ] && say "PASS K0: kmain_console built ($tiers), both probes static musl, four images a tier, Linux ran four sessions, each in a throwaway container" || bad "K0:$why"
+    [ -z "$why" ] && say "PASS K0: kmain_console built ($tiers), both probes static musl, five images a tier, Linux ran four sessions, each in a throwaway container" || bad "K0:$why"
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx5-forks build (K0): PASS (no boot: --no-boot)" || say "mpx5-forks build: FAIL"
@@ -221,7 +226,7 @@ for leg in $legs; do
     fi
     for tier in $tiers; do
         [ -z "$stopped" ] || break
-        for s in ${PAX_FORKS_SESSIONS:-$SESSIONS}; do
+        for s in ${PAX_FORKS_SESSIONS:-$SESSIONS disk}; do
             id="$tier $leg $s"
             before=$fail
             p=$(prog_of "$s")
@@ -232,11 +237,35 @@ for leg in $legs; do
                 for t in K1 K3 K4 K5; do bad "$t $id: no image"; done
                 continue
             fi
+            extra=()
+            if [ "$s" = disk ]; then
+                # Raw reads bypass the cache. No real disk and no writes.
+                blank=$PAX_BUILD/forks-blank.img
+                dd if=/dev/zero of="$blank" bs=1048576 count=8 2>/dev/null || die "blank disk"
+                extra=(--drive "$blank,ro" --qemu -set --qemu drive.d0.throttling.iops-read=40 --qemu -smp --qemu 2)
+            fi
             hrc=0
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 600 \
-                --elf "$elf" --marker 'halt|PANIC .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
+                ${extra[@]+"${extra[@]}"} --elf "$elf" --marker 'halt|PANIC .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "$s" "$hrc"
             norm=$log.norm; serial_norm "$log" > "$norm"
+
+            if [ "$s" = disk ]; then
+                grep '^disk: ' "$norm" >&2
+                for row in proc-disk proc-remote; do
+                    if [ "$(grep "^$row:" "$norm")" = "$row: yes" ]; then
+                        say "PASS $row $id"
+                    else
+                        bad "$row $id"
+                    fi
+                done
+                if [ "$hrc" = 0 ] && grep -qx 'PAX: init /bin/usage ended with status 0; nothing left to run' "$norm" && ! grep -q '^PANIC ' "$norm"; then
+                    say "PASS K5 $id: disk probe halted"
+                else
+                    bad "K5 $id: disk probe did not halt cleanly"
+                fi
+                continue
+            fi
 
             # K1: the program's lines against Linux's (a kernel line that
             # lands inside a line a process has not finished is cut out).
@@ -245,8 +274,19 @@ for leg in $legs; do
             awk '/^user: exec pid 1 / { on = 1; next } on && /^user: [^ ]+ pid 1 (exit_group|exit) [0-9]+ after / { exit }
                  on { i = index($0, "user: "); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             tr -d '\r' < "$lx/$s.tty" > "$out.linux"
-            grep -v '^~' "$out" > "$out.cmp"
-            grep -v '^~' "$out.linux" > "$out.linux.cmp"
+            if [ "$p" = usage ]; then
+                for row in proc-shape proc-state proc-user proc-system proc-rusage proc-nice proc-task proc-exit proc-child; do
+                    guest=$(grep "^$row:" "$out")
+                    ref=$(grep "^$row:" "$out.linux")
+                    if [ "$guest" = "$row: yes" ] && [ "$ref" = "$guest" ]; then
+                        say "PASS $row $id"
+                    else
+                        bad "$row $id: guest '$guest', Linux '$ref'"
+                    fi
+                done
+            fi
+            grep -Ev '^(~|proc-)' "$out" > "$out.cmp"
+            grep -Ev '^(~|proc-)' "$out.linux" > "$out.linux.cmp"
             if ! cmp -s "$out.linux.cmp" "$out.cmp"; then
                 why+=" the output differs from Linux's: $(diff "$out.linux.cmp" "$out.cmp" | head -n 12 | cut -c1-400 | tr '\n' '|');"
             fi
