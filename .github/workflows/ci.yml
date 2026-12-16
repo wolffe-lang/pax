@@ -138,7 +138,6 @@ env:
   # anonymous pulls share Docker Hub's limit per address, so a job can be
   # refused by that limit instead. To undo, delete this line and P18 in
   # tests/ci-plan, which holds it. Every image stays pinned by digest.
-  DOCKER_CONFIG: /tmp/pax-docker-anonymous
 
 # A pull request's runs: one group per branch and tier, cancel-in-progress,
 # so a new push frees the slots of the run it supersedes. The full run
