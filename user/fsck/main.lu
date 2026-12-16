@@ -742,7 +742,10 @@ fn pass3(mut v: Volume) -> () ! {io, full} {
     if !is_dir(v, 2) { refuse(mut v, "root inode is missing or not a directory"); return }
     links(mut v)?
     var lost = find_name(v, 2, "lost+found")?
-    if lost == 0 && v.mode == 2 {
+    // Once something is refused the run commits no repair (`check` answers 4 before any write), so none is planned
+    // here: a refused root has no block list, and making /lost+found in it could only fail as a full disk would,
+    // which ends the run as an operational error (8) where nothing operational failed.
+    if lost == 0 && v.mode == 2 && v.left == 0 {
         var need = false
         for g in 0..v.slot.len {
             if v.slot[g] < 0 || first_of(v, g) > (g + 1) * v.ipg { continue }
