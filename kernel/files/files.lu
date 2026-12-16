@@ -7234,9 +7234,15 @@ fn checked(n: u64) -> bool {
 /// Linux may change them: named drift). px98: but the console's
 /// terminals (`is_term`) keep an owner and a mode, which a change of
 /// mode or owner may set (0); their times stay fixed (`utimensat` asks
-/// `changeable_times`, which refuses them by name, as before).
+/// `changeable_times`, which refuses them by name, as before). pax#599: a
+/// directory kernel/tree guards (a mount point whose required mount
+/// failed) is -EIO: its mode, owner and times would be the covered
+/// directory's, never those of the volume its line names.
 fn changeable(a: u64, n: u64) -> u64 {
     if ty(n) == T_INO {
+        if tree.guarded(rf(n)) {
+            return neg(EIO)
+        }
         return if tree.read_only(rf(n)) { neg(EROFS) } else { 0 } // px63
     }
     if is_term(n) {
