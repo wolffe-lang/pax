@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- When concurrent reads fill the block cache, a read can now wait off
+  the kernel lock for its disk to free a buffer instead of reading the
+  missing window one block at a time under the lock. The 256-wait limit
+  is unchanged. Optional read-ahead does not delay the caller.
 - **A process still writing at the end is given its grace again** (px160, pax#849). The end gives the processes
   left 2 s after SIGTERM before SIGKILL, counted in timer ticks actually delivered, so the time a process's last
   writes spend waiting on a slow disk is not counted against it. That held while a disk was waited for with
