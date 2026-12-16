@@ -14,8 +14,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the kernel says one line for each before the first program, at the error level, so `quiet` does not hide it;
   /proc/pax-fstab gives every line's outcome; and the point is guarded: every lookup and every change at or below
   it answers EIO, it lists as empty and cannot be removed or renamed, until a mount over it (root's repair). login
-  says the same line to an account whose home is below such a point and starts no session for it while another
-  account can log in; when none can, its session starts at `/` with HOME=/. A mount refused after a disk read
+  says the same line to an account whose home is below such a point and starts no session for it while an account
+  that can repair the machine can log in (root, or a member of group sudo whose home is not below the point); when
+  none can, its session starts at `/` with HOME=/. A mount refused after a disk read
   failed now answers -EIO, not -EINVAL. Rows: tests/mpx6-ext2 E12 (tests/mpx6-ext2.d/home-fail.py).
 
 - **fsck.ext2 uses less memory on large, lightly populated volumes.** It keeps inode state by group, reads each
