@@ -1713,11 +1713,16 @@ tick after the next one, so a 1 ms sleep took two tick boundaries (19 ms) even o
   and its run before it in three new slot words). A thread that computes 1 ms or more between waits keeps the tail.
   One that computes less gets at most one urgent timed wake per tick, so at most a tenth of a processor. The existing
   bound still covers urgency as a whole: once a non-urgent thread has waited a quantum with none of its kind run,
-  and an urgent thread has run in that wait, every urgent wake joins the tail. Kernel threads keep the tail.
-- The bound counts a wait only when an urgent thread was switched in during it (`starved`, `S_URGENT_RAN`). CPU 0's
-  tick, which wakes the sleepers, could find a quantum gone with nothing run at all, when the host had not run the
-  machine and the clock's ticks came at once; a timed wake then kept the tail. Under TCG at 16 processors that was
-  14 of the 16 timed wakes that kept the tail in the wake kind's counts.
+  and urgent threads have taken a turn for each processor that runs threads in that wait, every urgent wake joins
+  the tail. Kernel threads keep the tail.
+- The bound counts a wait only when urgent threads took a turn for each processor that runs threads during it
+  (`starved`: `S_URGENT_RAN` counts urgent switch-ins since the wait began, against `smp.active`). CPU 0's tick, which
+  wakes the sleepers, could find a quantum gone with nothing run at all, when the host had not run the machine and
+  the clock's ticks came at once (under TCG at 16 processors, 14 of the 16 timed wakes that kept the tail). And a
+  thread woken from its own sleep that then wakes a futex's waiter is urgent itself, so its one turn armed the bound
+  whenever its tick met the end of the others' quanta: under KVM at 4 processors, with sleeps a tick longer, every
+  one of the waiter's 20 wakes kept the tail that way. A real flood of urgent wakes still takes a turn per processor
+  within microseconds, and on one processor the rule is unchanged.
 - An urgent wake that finds no idle processor interrupts exactly one busy processor (`share`'s `ask_busy`): among the
   processors that may take the thread and run one that is not urgent, the one whose thread has run longest. Its
   `kick` takes the urgent thread and sends the interrupted one to the tail, as its tick would. `S_ASKED` allows one
