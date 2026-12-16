@@ -19,19 +19,13 @@ def run(argv):
                           stderr=subprocess.STDOUT, env={**os.environ, 'LC_ALL': 'C'})
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('checker', type=Path)
-    ap.add_argument('work', type=Path)
-    ap.add_argument('--ext4', action='store_true')
-    a = ap.parse_args()
-    root = Path(__file__).resolve().parents[2]
-    a.work.mkdir(parents=True, exist_ok=True)
-    base = a.work / 'base.img'
+def make_base(work, ext4):
+    """The corpus's 32 MiB base volume in WORK: ext3, or with --ext4 an extent-mapped journal."""
+    base = work / 'base.img'
     with base.open('wb') as f:
         f.truncate(32 * 1024 * 1024)
-    if a.ext4:
-        probe = a.work / 'defaults.img'
+    if ext4:
+        probe = work / 'defaults.img'
         with probe.open('wb') as f:
             f.truncate(32 * 1024 * 1024)
         assert run(['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', probe]).returncode == 0
@@ -43,6 +37,18 @@ def main():
     else:
         p = run(['mke2fs', '-q', '-F', '-t', 'ext3', '-b', '4096', base])
     assert p.returncode == 0, p.stdout
+    return base
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('checker', type=Path)
+    ap.add_argument('work', type=Path)
+    ap.add_argument('--ext4', action='store_true')
+    a = ap.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    a.work.mkdir(parents=True, exist_ok=True)
+    base = make_base(a.work, a.ext4)
     api = runpy.run_path(str(root / 'tools/mkjournal'), run_name='px72_mkjournal')
     v = api['Vol'](str(base), 0)
     size, blocks = len(v.map), len(base.read_bytes()) // 4096
