@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A process still writing at the end is given its grace again** (px160, pax#849). The end gives the processes
+  left 2 s after SIGTERM before SIGKILL, counted in timer ticks actually delivered, so the time a process's last
+  writes spend waiting on a slow disk is not counted against it. That held while a disk was waited for with
+  interrupts off. Since pax#849 a write's or a sync's disk wait runs off the kernel lock with interrupts on, where
+  ticks are delivered, so a daemon syncing on SIGTERM to a slow disk was killed before its file was written. The
+  end now takes out the ticks delivered while some processor waited for a disk off the lock (kernel/block's
+  `disk_ticks`). The 30 s bound by the clock is unchanged. Rows: tests/mpx6-root R12 and R13.
 - **Woken threads run sooner, and a sleep ends at the first tick past its deadline** (pax#852). A 1 ms sleep took
   two tick boundaries (19 ms) because its deadline was rounded to the tick after the next one. Every timed wait now
   ends at the first tick at or after its deadline, measured from the clock inside the current tick (kernel/timer's
