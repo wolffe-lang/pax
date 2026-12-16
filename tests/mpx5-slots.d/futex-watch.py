@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Count candidate inspections in the actual scheduler loop of a test-only copy.
+
+The counters use a private page, not a thread or scheduler slot. One lookup
+is used by both explicit wakes and clear-child-tid. Keep their costs separate.
+Collect waiter and pipe census and selected thread ids only for the probe.
+"""
+from pathlib import Path
+import shutil
+import sys
+
+STATE = '''
+// One page for the test, accessed under the kernel lock after start.
+// 0..4: wakes, selected, scans, visits and peak. 5: clear-child-tid
+// active. 6..7: child calls and visits. 8..71: last 64 selected tids.
+var fx_page: u64 = 0
+
+fn fx_start() {
+    let pa = frames.alloc() else 0
+    if pa == 0 { panic.fail("futex probe: no page", pa) }
+    // # Safety: initialized once at start with interrupts off.
+    unsafe { fx_page = pa + frames.hhdm() }
+    var i: u64 = 0
+    while i < PAGE / 8 {
+        fx_set(i, 0)
+        i += 1
+    }
+}
+
+pub fn fx_read(i: u64) -> u64 {
+    if i >= PAGE / 8 { panic.fail("futex probe: read index", i) }
+    // # Safety: the reserved frame through the HHDM, bounded above.
+    unsafe { ((fx_page + i * 8) as *u64).read_volatile() }
+}
+
+fn fx_set(i: u64, value: u64) {
+    if i >= PAGE / 8 { panic.fail("futex probe: write index", i) }
+    // # Safety: the same reserved frame, initialized before the first write.
+    unsafe { ((fx_page + i * 8) as *u64).write_volatile(value) }
+}
+
+pub fn fx_child(value: u64) { fx_set(5, value) }
+
+fn fx_selected(s: u64, previous: u64) {
+    if fx_read(5) == 0 {
+        fx_set(8 + (fx_read(1) + previous) % 64, field(s, offset_of(Thread, pid)))
+    }
+}
+
+fn fx_record(woke: u64, scans: u64, visits: u64) {
+    if fx_read(5) != 0 {
+        fx_set(6, fx_read(6) + 1)
+        fx_set(7, fx_read(7) + visits)
+        return
+    }
+    fx_set(0, fx_read(0) + 1)
+    fx_set(1, fx_read(1) + woke)
+    fx_set(2, fx_read(2) + scans)
+    fx_set(3, fx_read(3) + visits)
+    if visits > fx_read(4) { fx_set(4, visits) }
+}
+
+pub fn fx_snapshot() -> (u64, u64, u64, u64) {
+    let leader = field(cur(), offset_of(Thread, lead))
+    var sleepers: u64 = 0
+    var pipes: u64 = 0
+    var slot = FIRST
+    while slot < top() {
+        if field(slot, offset_of(Thread, lead)) == leader {
+            let kind = field(slot, offset_of(Thread, state))
+            if kind == FUTEX { sleepers += 1 }
+            if kind == PIPE { pipes += 1 }
+        }
+        slot += 1
+    }
+    let peak = fx_read(4)
+    fx_set(4, 0)
+    (top() - FIRST, sleepers, pipes, peak)
+}
+'''
+
+REPORT = '''    n = put_s(base, n, "futex-work")
+    var fi: u64 = 0
+    while fi < 4 {
+        n = put_dec(base, put_b(base, n, 32), sched.fx_read(fi))
+        fi += 1
+    }
+    n = put_b(base, n, 10)
+    let (fx_high, fx_sleep, fx_pipes, fx_peak) = sched.fx_snapshot()
+    n = put_dec(base, put_s(base, n, "futex-state "), fx_high)
+    n = put_dec(base, put_b(base, n, 32), fx_sleep)
+    n = put_dec(base, put_b(base, n, 32), fx_pipes)
+    n = put_dec(base, put_b(base, n, 32), fx_peak)
+    n = put_b(base, n, 10)
+    n = put_s(base, n, "futex-order")
+    var fj: u64 = 0
+    while fj < 64 {
+        n = put_dec(base, put_b(base, n, 32), sched.fx_read(8 + fj))
+        fj += 1
+    }
+    n = put_b(base, n, 10)
+'''
+
+
+def one(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f'expected one {old!r}, found {text.count(old)}')
+    return text.replace(old, new)
+
+
+def instrument(s):
+    start = s.index('pub fn futex_wake(')
+    end = s.index('\n}', start)
+    body = s[start:end]
+    body = one(body, '    var woke: u64 = 0', '''    var fx_visits: u64 = 0
+    var fx_scans: u64 = 0
+    var woke: u64 = 0''')
+    body = one(body, '    while woke < n {', '    while woke < n {\n        fx_scans += 1')
+    body = one(body, '        while s < top() {', '        while s < top() {\n            fx_visits += 1')
+    slot = '        let bf = field(best, offset_of(Thread, frame))'
+    body = one(body, slot, '        fx_selected(best, woke)\n' + slot)
+    body = one(body, '\n    woke', '\n    fx_record(woke, fx_scans, fx_visits)\n    woke')
+    s = s[:start] + body + s[end:] + STATE
+    return one(s, '    put_sv(S_TOP, FIRST) //', '    fx_start()\n    put_sv(S_TOP, FIRST) //')
+
+
+def stage(root, out):
+    out.mkdir(parents=True, exist_ok=False)
+    tree = out / 'kernel'
+    shutil.copytree(root / 'kernel', tree)
+    for part in ('boot', 'user'):
+        (out / part).symlink_to(root / part, target_is_directory=True)
+    sched = tree / 'sched/sched.lu'
+    sched.write_text(instrument(sched.read_text()))
+    fut = tree / 'futex/futex.lu'
+    child = '        let _n = sched.futex_wake(k, MATCH_ANY, 1)'
+    fut.write_text(one(fut.read_text(), child, '        sched.fx_child(1)\n' + child + '\n        sched.fx_child(0)'))
+    proc = tree / 'procfs/procfs.lu'
+    marker = '    let total = smp.total()'
+    proc.write_text(one(proc.read_text(), marker, REPORT + marker))
+
+
+if __name__ == '__main__':
+    stage(Path(__file__).resolve().parents[2], Path(sys.argv[1]).resolve())
