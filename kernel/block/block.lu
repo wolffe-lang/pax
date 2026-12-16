@@ -193,6 +193,7 @@ use vblk
 use klock
 use percpu
 use sched
+use timer
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -498,6 +499,13 @@ pub const WRITE_THROUGH: u64 = 0
 pub const WRITE_BACK: u64 = 1
 
 var state: u64 = 0
+// px160 (pax#472) with pax#849's waits: the timer's ticks delivered while some
+// processor waited for a disk off the kernel lock (`gap`, interrupts on), the
+// union of the waits: how many wait now, the delivered count when one began
+// to, and the ticks before that (`disk_ticks`). Under the kernel lock alone.
+var gaps_now: u64 = 0
+var gaps_from: u64 = 0
+var gaps_ticks: u64 = 0
 
 fn base() -> u64 {
     // # Safety: a scalar module var, read on one CPU with IF clear.
@@ -1980,6 +1988,13 @@ pub fn gap(disk: u64) -> bool {
     }
     let drv = dw(disk, D_DRV)
     let (h1, h2) = probe(disk)
+    // # Safety: the gaps' words, under the kernel lock (held here, given below).
+    unsafe {
+        if gaps_now == 0 {
+            gaps_from = timer.delivered()
+        }
+        gaps_now = gaps_now + 1
+    }
     klock.give_for_call()
     scratch.put_word(scratch.OFFLOCK, 1)
     // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
@@ -2002,9 +2017,31 @@ pub fn gap(disk: u64) -> bool {
     let _off = unsafe { pax_irq_save() }
     scratch.put_word(scratch.OFFLOCK, 0)
     klock.take_after_call()
+    // # Safety: the gaps' words, under the kernel lock (taken back above).
+    unsafe {
+        gaps_now = gaps_now - 1
+        if gaps_now == 0 {
+            gaps_ticks = gaps_ticks + (timer.delivered() - gaps_from)
+        }
+    }
     sched.ambient_resume()
     pump(disk)
     true
+}
+
+/// px160 (pax#472): the timer's ticks delivered (`timer.delivered`) while
+/// some processor waited for a disk off the kernel lock (`gap`, interrupts
+/// on), the union of the waits, the one in progress up to now: what
+/// kernel/user's end takes out of its grace, so a process whose last writes
+/// wait on a slow disk is not ended for the disk's time. A wait under the
+/// lock, interrupts off, delivers no tick to take out. Under the kernel lock.
+pub fn disk_ticks() -> u64 {
+    // # Safety: the gaps' words, under the kernel lock (the caller's).
+    let (now, from, ticks) = unsafe { (gaps_now, gaps_from, gaps_ticks) }
+    if now == 0 {
+        return ticks
+    }
+    ticks + (timer.delivered() - from)
 }
 
 /// pax#849: the kernel lock given back and taken again at once, from
