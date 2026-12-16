@@ -425,6 +425,31 @@ static int disk_rows(void) {
     return 0;
 }
 
+/* Diagnostic only. Leave the originally measured spin untouched. Run
+ * its loop again while counting polls; then separate the same arithmetic
+ * from those clock reads. Only getrusage bookends the no-poll loop. */
+static long micros(struct timeval t) { return t.tv_sec*1000000+t.tv_usec; }
+static void clock_witness(void) {
+    struct rusage r[4];
+    unsigned long rounds=0;
+    r[0]=get(RUSAGE_SELF);
+    double end=now()+0.3;
+    do {
+        for (unsigned long i=0; i<200000; i++) sink+=i;
+        rounds++;
+    } while (now()<end);
+    r[1]=get(RUSAGE_SELF);
+    for (unsigned long j=0; j<rounds; j++)
+        for (unsigned long i=0; i<200000; i++) sink+=i;
+    r[2]=get(RUSAGE_SELF);
+    for (unsigned long j=0; j<=rounds; j++) (void)now();
+    r[3]=get(RUSAGE_SELF);
+    for (int j=0; j<3; j++)
+        say("TCG-CLOCK %s rounds %lu calls %lu us %ld %ld\n",
+            j==0 ? "both" : j==1 ? "compute" : "poll", j==2 ? 0UL : rounds, j==1 ? 0UL : rounds+1,
+            micros(r[j+1].ru_utime)-micros(r[j].ru_utime), micros(r[j+1].ru_stime)-micros(r[j].ru_stime));
+}
+
 /* T: the times. */
 static void time_rows(void) {
     struct sample first = sample(0, 0);
@@ -560,6 +585,7 @@ int main(int argc, char **argv) {
     exec_rows();
     vfork_rows();
     time_rows();
+    clock_witness();
     switch_rows();
     thread_rows();
     ignored_rows();
