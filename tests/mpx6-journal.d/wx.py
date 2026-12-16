@@ -15,6 +15,15 @@ closed and let go, to pinned e2fsck -fn. WX-closed also reads the source:
 no kernel file but the test kernel and the modules that define them names the
 reservation's calls or the replay preflight's (notes/w1-replay.md).
 
+Then the colliding reuse guards on a real volume: large-fixture.py --collision
+makes a full sparse ext3 of 520 groups labelled wxG, /old's only block in group
+519 and /low's in group 7 (the same home slot). One boot frees /low's block,
+starts that commit, frees /old's block in the next transaction, applies the
+first commit, asks for two blocks for /low and writes their bytes as ordered
+data, then halts uncommitted. A copy is replayed by pinned e2fsck (journal
+only) and checked with -fn; the volume itself is replayed by the next boot's
+mount. Both must leave /old's committed bytes.
+
 Prints `PASS <row> ...` or `FAIL <row> ...` at column 0, one a row. Exit 0
 when every row held, 1 otherwise.
 """
@@ -52,6 +61,26 @@ def features(path):
         f.seek(1024 + 0x5c)
         b = f.read(12)
     return tuple(int.from_bytes(b[i:i + 4], "little") for i in (0, 4, 8))
+
+
+def block_at(path, n):
+    with path.open("rb") as f:
+        f.seek(n * 4096)
+        return f.read(4096)
+
+
+def told(b):
+    """A block's bytes in short: how many, and how many are 'A' (the committed file's) and 'N' (the new)."""
+    return f"{len(b)} bytes, {b.count(b'A')} A, {b.count(b'N')} N"
+
+
+def facts_of(text):
+    facts = {}
+    for line in text.splitlines():
+        m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
+        if m:
+            facts[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+    return facts
 
 
 class Rows:
@@ -109,10 +138,7 @@ class Rows:
         r = process(argv + [iso], capture_output=True, text=True)
         (self.out / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
-        for line in text.splitlines():
-            m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
-            if m:
-                self.facts[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+        self.facts.update(facts_of(text))
         done = "WX DONE" in text
         # A panic in the middle of a facts line ends that line (the marker matches it anywhere).
         panic = re.search(r"PANIC .*", text)
@@ -120,6 +146,71 @@ class Rows:
                  "the test kernel ran every row and halted" + ("" if done else ": no WX DONE")
                  + (": " + panic[0] if panic else "") + ("" if r.returncode == 0 else f": qemu-halt exit {r.returncode}"))
         return text
+
+    def boot_one(self, name, disk):
+        """The test kernel with `disk` alone, whose label picks its mode: (whether it halted, its facts)."""
+        work = self.out / name
+        work.mkdir()
+        iso = work / "boot.iso"
+        run([self.root / "tools/mkimage", self.a.kernel, iso])
+        serial = work / "serial.txt"
+        r = process([self.root / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial,
+                     "--timeout", "300", "--elf", self.a.kernel, "--marker", "WX DONE|.*PANIC .*",
+                     "--qemu", "-m", "--qemu", "512M",
+                     "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw",
+                     "--qemu", "-device", "--qemu", "virtio-blk-pci,drive=d0", iso], capture_output=True, text=True)
+        (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
+        text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
+        return "WX DONE" in text and not re.search(r"PANIC .*", text) and r.returncode == 0, facts_of(text)
+
+    def collision_cut(self):
+        """The colliding guards on a full volume of 520 groups (groups 7 and 519 share a home slot): the
+        cut boot, then two replays of what it left, pinned e2fsck -fy's of a copy and PAX's own mount."""
+        fixture = self.out / "collision"
+        run(["python3", "-I", self.root / "tests/mpx6-journal.d/large-fixture.py", "--collision", fixture])
+        fx = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", (fixture / "facts.txt").read_text())}
+        old, low = fx["old_block"], fx["low_block"]
+        disk = fixture / "full.img"
+        held, facts = self.boot_one("collision-run", disk)
+        g = facts.get("gcut-run", {})
+        want = {"groups": fx["groups"], "t1": 0, "s1": 0, "ticket": 1, "busy": 0, "t2": 0, "lo_before": 1,
+                "hi_before": 1, "wait": 0, "finish": 0, "lo_after": 0, "hi_after": 1, "b0": low, "b1": 0,
+                "wrote": 0, "full": 1, "running": 1, "data": 0, "dwait": 0, "ro": 0}
+        bad = [k + "=" + ("na" if g.get(k) is None else str(g.get(k))) for k, x in want.items() if g.get(k) != x]
+        self.row("WX-guard-collision-cut", held and not bad,
+                 f"/low's block (group {fx['low_group']}) freed and its commit started, /old's (group "
+                 f"{fx['old_group']}, the same home slot) freed in the next transaction, the first commit applied: "
+                 "/old's guard is still found, and of two blocks asked for /low only the free one is given "
+                 "before the next commit" + ("" if held else ": the guest did not halt")
+                 + ("" if not bad else " -- wrong: " + ", ".join(bad)))
+        ran = held
+        cut = block_at(disk, old)
+        copy = fixture / "fsck.img"
+        run(["cp", "--sparse=always", disk, copy])
+        # e2fsck's replay alone, then its verdict on what the replay left (nothing repaired).
+        fy = process(["e2fsck", "-y", "-E", "journal_only", str(copy)], capture_output=True, text=True)
+        fn = process(["e2fsck", "-fn", str(copy)], capture_output=True, text=True)
+        (fixture / "fsck-replay.txt").write_text(fy.stdout + fy.stderr)
+        (fixture / "fsck-fn.txt").write_text(fn.stdout + fn.stderr)
+        fsck_old = process(["debugfs", "-R", "cat /old", str(copy)], capture_output=True).stdout
+        held, facts = self.boot_one("collision-replay", disk)
+        r = facts.get("gcut-replay", {})
+        pn = process(["e2fsck", "-fn", str(disk)], capture_output=True, text=True)
+        (fixture / "replay-fn.txt").write_text(pn.stdout + pn.stderr)
+        pax_old = process(["debugfs", "-R", "cat /old", str(disk)], capture_output=True).stdout
+        committed = b"A" * 4096
+        self.row("WX-guard-collision-replay", held and (r.get("recovered") or 0) >= 2 and r.get("ro") == 0
+                 and r.get("old_size") == 4096 and r.get("low_size") == 0 and r.get("a") == 4096
+                 and r.get("n") == 0 and r.get("unmount") == 0 and pax_old == committed and pn.returncode == 0,
+                 f"PAX's mount replays the cut volume: /old reads its committed 4096 'A' bytes, /low its committed "
+                 f"truncation (guest {r}; /old after: {told(pax_old)}; e2fsck -fn {pn.returncode}; the cut left "
+                 f"{told(cut)} in /old's block {old})")
+        self.row("WX-guard-collision-fsck", ran and fy.returncode in (0, 1) and fn.returncode == 0
+                 and fsck_old == committed,
+                 f"pinned e2fsck replays a copy of the cut volume (-E journal_only, exit {fy.returncode}): /old "
+                 f"{told(fsck_old)}; e2fsck -fn {fn.returncode} on what the replay left")
+        for p in (disk, copy):
+            p.unlink()
 
     def judge(self, name, rules, why):
         f = self.facts.get(name)
@@ -251,6 +342,7 @@ class Rows:
                                  ("planned_handed", one), ("after_handed", zero), ("failed_after", one)],
                    "a key outside the plan gets no address: before the first change nothing else happens; after "
                    "it the journal aborts")
+        self.collision_cut()
         return 1 if self.failed else 0
 
 
