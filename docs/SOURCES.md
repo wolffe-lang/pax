@@ -1,5 +1,21 @@
 # SOURCES — what each change was written from
 
+## Process and task accounting in procfs
+
+- Read PAX at `7dc781f00`: `kernel/sched` and `kernel/process` for the
+  existing getrusage clocks, thread lifetime and priority settings;
+  `kernel/percpu`, `kernel/interrupts`, `kernel/user`, `kernel/block` and
+  `boot/sched.S` for the charge boundaries, timer and disk waits;
+  `kernel/files` and `kernel/procfs` for lookup and rendering. The tests
+  extend `user/elf/usage.c` and `tests/mpx5-forks`, using the drive
+  throttling approach in `tests/mpx6-root`.
+- Linux 7.2.4, black-box runs of the same static musl probe: process and
+  task `stat` field positions, names, state and `status` IDs, user and
+  system ticks, joined thread and waited child, `getrusage` and
+  `getpriority`. From knowledge of Linux man-pages 6.x `proc_pid_stat(5)`,
+  `proc_pid_status(5)`, `getpriority(2)` and `getrusage(2)`. No other
+  kernel, process monitor or library implementation was consulted.
+
 ## Futex waiter lookup
 
 - PAX at `7dc781f00`: read `kernel/futex`, `kernel/sched`, `kernel/user`,
