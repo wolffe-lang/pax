@@ -5713,7 +5713,7 @@ pub fn pause_charge() {
     let c = cur()
     if idle(c) || field(c, offset_of(Thread, tgid)) == 0 { return }
     checkpoint(c, proc_area(c), tsc())
-    percpu.put(percpu.mine(), percpu.ACCT_FROM, NEVER)
+    // Do not suspend either clock while the disk runs.
 }
 
 pub fn resume_charge() {
