@@ -3242,8 +3242,8 @@ pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
 /// it (its indirect blocks, when missing, synchronously: metadata). How many
 /// blocks under [off, off + need) are not ready yet (0: read away); 0 too on
 /// an I/O error or a corrupt map (the read itself says it), and when the
-/// cache can take no more (what is queued is waited for; the rest is read as
-/// before).
+/// cache cannot make progress. A required miss at a temporarily full
+/// cache counts as pending even when no earlier block was queued.
 pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     let b = bs(v)
     if need == 0 {
@@ -3261,7 +3261,11 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
         }
         if blk != 0 {
             let r = block.prefetch(vw(v, V_DEV), blk, b)
-            if r == 2 {
+            if r == 2 || r == block.PREFETCH_BUSY {
+                // Do not start filling this window synchronously merely
+                // because its first missing block could not be queued.
+                // Speculative read-ahead never delays the caller.
+                if r == block.PREFETCH_BUSY && pending == 0 && fb <= last_need { return 1 }
                 return pending
             }
             if r == 1 && fb <= last_need {

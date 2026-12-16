@@ -1776,7 +1776,9 @@ fn settle(s: u64) -> u64 {
 /// it stops, left on it, and returns NB: the caller reads as before
 /// (`victim`), so `hand_pick` writes that buffer now, as it would have, and a
 /// home write that failed is tried again each time the hand comes back to it.
-fn take_clean() -> u64 {
+/// The second result distinguishes a full cache scanned twice from a
+/// failed allocation or an early stop at a dirty buffer.
+fn take_clean() -> (u64, bool) {
     if st(S_MADE) < NB {
         let pa = frames.alloc() else 0
         if pa != 0 {
@@ -1786,7 +1788,7 @@ fn take_clean() -> u64 {
             put_hw(s, H_FLAGS, 0)
             put_hw(s, H_KEY, 0)
             put_hw(s, H_NEXT, 0)
-            return s
+            return (s, false)
         }
     }
     let made = st(S_MADE)
@@ -1813,31 +1815,53 @@ fn take_clean() -> u64 {
                 // a prefetch must not drain a full ring under the lock.
                 let q = dw(disk, D_AIO)
                 if rd(q + CH_TAIL * 8) - rd(q + CH_HEAD * 8) > CHN - 2 || !snap(s, O_MWRITE) {
-                    return NB
+                    return (NB, false)
                 }
                 put_st(S_HAND, s + 1)
                 let _t = ch_mark(disk)
                 pump(disk)
             } else {
-                return NB // the hand left on it: `hand_pick` writes it
+                return (NB, false) // the hand left on it: `hand_pick` writes it
             }
         } else {
             put_st(S_HAND, s + 1)
             unhash(s)
             put_hw(s, H_FLAGS, 0)
             kbump(K_EVICTS, 1)
-            return s
+            return (s, false)
         }
         n += 1
     }
-    NB
+    (NB, made == NB)
 }
+
+/// Only after the hand scanned the entire cache: can this disk's pump
+/// advance a request that holds a slot? Another disk's queue cannot help
+/// this wait. Do not count a journal pin or a write dirtied again.
+fn slot_pending(disk: u64) -> bool {
+    var s: u64 = 0
+    while s < NB {
+        let f = hw(s, H_FLAGS)
+        if f & BUSY != 0 && f & (B_JRUN | B_JCOM | B_RESV | B_SN | B_META | B_JMETA | B_AGAIN) == 0 &&
+            hw(s, H_KEY) != 0 && disk_of_slot(s) == disk &&
+            (f & (B_RQ | B_WQ) != 0 || dw(disk, D_AIOBUSY) != 0) {
+            return true
+        }
+        s += 1
+    }
+    false
+}
+
+/// No slot yet for a required block, but this disk has work to wait for.
+/// No request for the missing block itself has been queued.
+pub const PREFETCH_BUSY: u64 = 3
 
 /// pax#849: block `blk` of device `d`, a file's data, made ready to
 /// be read without waiting under the lock: 0 when the cache holds it (valid),
 /// 1 when a read of it is queued or with the driver (queued here when it was
 /// not), 2 when no buffer can be had without a write or a wait (the caller
-/// reads as before). The disk is not pumped: the caller does, once.
+/// reads as before), or PREFETCH_BUSY for transient pressure in P1.
+/// The caller pumps the disk once after walking the range.
 pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
@@ -1854,8 +1878,9 @@ pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
     if !queues(dw(d, D_DISK)) {
         return 2
     }
-    let v = take_clean()
+    let (v, full) = take_clean()
     if v == NB {
+        if full && p1() && slot_pending(dw(d, D_DISK)) { return PREFETCH_BUSY }
         return 2
     }
     rehash(v, k)
