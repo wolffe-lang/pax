@@ -180,6 +180,17 @@ static_ok() {
     ! readelf -lW "$1" | command grep -q INTERP || { echo "$1 has a PT_INTERP"; return 1; }
 }
 
+# Keep successful builds quiet without hiding the build steps and apt error
+# when an engine fails. BuildKit's default display can collapse those steps.
+ensure_oracle_image() {
+    local eng=$1 img=$2 context=$3 log
+    "$eng" image inspect "$img" >/dev/null 2>&1 && return 0
+    if ! log=$(BUILDKIT_PROGRESS=plain "$eng" build -t "$img" -f "$context/Containerfile" "$context" 2>&1); then
+        printf '%s\n' "$log" >&2
+        return 1
+    fi
+}
+
 # L: PAX's sudo, built for Linux like the rest, run in a throwaway container
 # of Ubuntu 24.04 (notes/px103/Containerfile: the stock sudo package's image,
 # no network) through notes/px103/sudo-ct.sh in place of Ubuntu's own, and
@@ -191,7 +202,7 @@ linux_ct() {
     if [ -z "$eng" ]; then command -v docker >/dev/null 2>&1 && eng=docker || { command -v podman >/dev/null 2>&1 && eng=podman; }; fi
     if [ -z "$eng" ]; then say "SKIP linux-ct reason=no container engine (docker or podman)"; return 0; fi
     mkdir -p "$o"
-    "$eng" image inspect "$img" >/dev/null 2>&1 || "$eng" build -q -t "$img" -f "$PAX_ROOT/notes/px103/Containerfile" "$PAX_ROOT/notes/px103" >/dev/null || { bad "L1: cannot build $img"; return 0; }
+    ensure_oracle_image "$eng" "$img" "$PAX_ROOT/notes/px103" || { bad "L1: cannot build $img"; return 0; }
     if [ -f "$b/show" ]; then cp "$b/show" "$o/show"; else cc -static -O1 -o "$o/show" "$PAX_ROOT/notes/px103/show.c" || { bad "L1: cc show.c"; return 0; }; fi
     cp "$b/sudo" "$o/sudo-pax"; cp "$PAX_ROOT/notes/px103/sudo-ct.sh" "$o/sudo-ct.sh"
     "$eng" run --rm --network none --hostname pax -v "$o:/ct" "$img" bash /ct/sudo-ct.sh /ct/show /ct/sudo-pax > "$o/pax.txt" 2>&1
@@ -210,7 +221,7 @@ auth_ct() {
     local w=$1 eng=${PAX_ENGINE:-} img=localhost/px106-auth:1 o="$PAX_BUILD/mpx5-sudo-auth" res st
     if [ -z "$eng" ]; then command -v docker >/dev/null 2>&1 && eng=docker || { command -v podman >/dev/null 2>&1 && eng=podman; }; fi
     if [ -z "$eng" ]; then say "SKIP auth-ct reason=no container engine (docker or podman)"; return 0; fi
-    "$eng" image inspect "$img" >/dev/null 2>&1 || "$eng" build -q -t "$img" -f "$PAX_ROOT/notes/px106/Containerfile" "$PAX_ROOT/notes/px106" >/dev/null || { bad "P2: cannot build $img"; return 0; }
+    ensure_oracle_image "$eng" "$img" "$PAX_ROOT/notes/px106" || { bad "P2: cannot build $img"; return 0; }
     rm -rf "$o"; mkdir -p "$o/pax"
     cp "$w/bin/pelt" "$o/pelt"; cp "$PAX_ROOT/tools/linux-tty" "$o/linux-tty"; cp "$PAX_ROOT/notes/px106/auth-ct.sh" "$o/auth-ct.sh"
     cp "$w/pw/shadow.txt" "$w/pw/passwords.txt" "$w/pw/sudoers" "$o/"; cp "$w/pw/"*.keys "$o/"
