@@ -3899,7 +3899,7 @@ pub fn p2_end(r: u64) -> u64 {
 fn settle_p2(d: u64) {
     let bit = 1 << (dw(d, D_DISK) / DPD)
     let m = scratch.word(scratch.IO_P2)
-    if m & bit == 0 {
+    if m & bit == 0 || bit != 0 {
         return
     }
     if ch_wait(d, ch_mark(d)) != 0 {
