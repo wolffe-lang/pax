@@ -18,8 +18,8 @@
 //!
 //! - `/proc/self/status` (`proc_pid_status(5)`): Linux 7.2.8's fields
 //!   in its order and format; PAX's values where it keeps them — Name
-//!   (the thread's, or the program's), Umask, State `R (running)` (the
-//!   reader is running), Tgid, Pid, PPid, Uid, Gid and Groups (px39: the
+//!   (the leader's, or the program's), Umask, the leader's State,
+//!   Tgid, Pid, PPid, Uid, Gid and Groups (px39: the
 //!   process's own, kernel/cred; 0 and no group before), FDSize (the
 //!   table's size), NStgid and NSpid as Tgid and Pid, Threads, SigBlk
 //!   (the thread's mask), SigIgn and SigCgt (the process's actions),
@@ -59,8 +59,8 @@
 //!   `/proc` lists their numbers after its fixed names (Linux's order):
 //!   the same fields as `self`'s, of that process's leader — Name, its
 //!   parent, its threads, the leader's mask, its resident pages — with
-//!   `State` `S (sleeping)` (PAX keeps no finer state for a reader that
-//!   is not the process itself: fixed, said so) or `Z (zombie)`.
+//!   `State` from the same scheduler snapshot rule as `stat`. The two
+//!   files under `task/<tid>` select that thread instead of the leader.
 //! - px25: the test's census files, Linux's format with PAX's values:
 //!   `/proc/meminfo` (MemTotal, MemFree, MemAvailable only: the usable
 //!   frames, the free ones, the free ones again), `/proc/sys/fs/file-nr`
@@ -281,6 +281,7 @@ const PTASK: u64 = 0x1821
 const PTID: u64 = 0x1822 // slot + 1 in bits 40..46, pid still in 16..39
 pub const TMEM: u64 = 0x1823
 const TSTATUS: u64 = 0x1824 // px102: task/<tid>/status, one thread's
+const TSTAT: u64 = 0x1825 // task/<tid>/stat
 const A_DEV: u64 = 0
 const A_SIZE: u64 = 1
 const A_RO: u64 = 2
@@ -298,6 +299,12 @@ const FDS_MAX: u64 = 1024 // kernel/files' FDS
 const EMASK: u64 = 0xffff
 /// An entry's parent when it sits in the root directory.
 pub const ROOT: u64 = 0xffff
+
+// Scheduling settings stored by kernel/process. The group shares them;
+// the normal priority reported here is not yet a scheduling weight.
+pub const A_NICE: u64 = 202
+pub const A_POLICY: u64 = 203
+pub const A_RTPRIO: u64 = 204
 
 // px45: the process area's words where kernel/process records a
 // program's strings at `exec` and `execve` (the user address of argv's
@@ -741,7 +748,7 @@ pub fn name(e: u64) -> str {
     if e == SENVIRON || e == PENVIRON { return "environ" }
     if e == PFD { return "fd" }
     if e == PFDINFO { return "fdinfo" } // px50
-    if e == SSTAT || e == PSTAT { return "stat" }
+    if e == SSTAT || e == PSTAT || e == TSTAT { return "stat" }
     if e == KERNEL { return "kernel" } // px55
     if e == CORE_PATTERN { return "core_pattern" }
     if e == PTYDIR { return "pty" } // px111
@@ -906,7 +913,7 @@ pub fn parent(r: u64) -> u64 {
     if e == SYSCLASSBLOCK { return SYSCLASS }
     if e == PMEM || e == PTASK { return pid_dir(pid_of(r)) }
     if e == PTID { return (pid_of(r) << 16) | PTASK }
-    if e == TMEM || e == TSTATUS { return (r & !EMASK) | PTID }
+    if e == TMEM || e == TSTATUS || e == TSTAT { return (r & !EMASK) | PTID }
     if e == CBDEV { return SYSCLASSBLOCK }
     if e == BDEV {
         let d = dev_of(r)
@@ -953,7 +960,7 @@ fn gen(r: u64) -> u64 {
     if e == UNPRIV { return G_UNPRIV }
     if e == SCMDLINE || e == PCMDLINE { return G_CMDLINE }
     if e == SENVIRON || e == PENVIRON { return G_ENVIRON }
-    if e == SSTAT || e == PSTAT { return G_STAT }
+    if e == SSTAT || e == PSTAT || e == TSTAT { return G_STAT }
     if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
     if e == PTYNR { return G_PTYNR } // px111
     if e == PTYMAX { return G_PTYMAX }
@@ -1036,7 +1043,7 @@ pub fn mode(r: u64) -> u64 {
 pub fn owner(r: u64, area: u64, which: int) -> u64 {
     let e = entry(r)
     let isfd = desc_of(r) != FDS_MAX
-    let per = e == PMEM || e == TMEM || e == TSTATUS || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd
+    let per = e == PMEM || e == TMEM || e == TSTATUS || e == TSTAT || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd
     if e != 1 && e != PIDDIR && e != PFDINFO && !per {
         return 0
     }
@@ -1106,7 +1113,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     }
     if d != ROOT && entry(d) == PTID {
         if task_tid(d) == 0 { return NONE }
-        return if k == 0 { (d & !EMASK) | TMEM } else if k == 1 { (d & !EMASK) | TSTATUS } else { NONE }
+        return if k == 0 { (d & !EMASK) | TMEM } else if k == 1 { (d & !EMASK) | TSTATUS } else if k == 2 { (d & !EMASK) | TSTAT } else { NONE }
     }
     // px162: the live journals, a live journal's info, every device's numbers
     if d != ROOT && entry(d) == JBD2 {
@@ -2330,13 +2337,10 @@ fn put_ids(base: u64, at: u64, label: str, r: u64, e: u64, s: u64, f: u64) -> u6
     put_b(base, k, 10)
 }
 
-/// A thread's name, as `prctl(PR_GET_NAME)` answers it (its own when
-/// set, else its program's, at most 15 bytes): the running thread's when
-/// `s` is sched.SLOTS, else the leader's in slot `s` (px25).
+/// Slot s's own name when set, otherwise the program's, at most 15 bytes.
 fn put_name(base: u64, at: u64, s: u64) -> u64 {
-    let me = s == sched.SLOTS
-    let w0 = if me { sched.self_name(0) } else { sched.proc_word(s, 4) }
-    let w1 = if me { sched.self_name(1) } else { sched.proc_word(s, 5) }
+    let w0 = sched.proc_word(s, 4)
+    let w1 = sched.proc_word(s, 5)
     var k = at
     if w0 != 0 || w1 != 0 {
         var i: u64 = 0
@@ -2350,8 +2354,8 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
         }
         return k
     }
-    let a = if me { sched.self_exec(2) } else { sched.proc_word(s, 6) }
-    let l = if me { sched.self_exec(3) } else { sched.proc_word(s, 7) }
+    let a = sched.proc_word(s, 6)
+    let l = sched.proc_word(s, 7)
     let n = if l < 15 { l } else { 15 }
     var j: u64 = 0
     while j < n {
@@ -2363,36 +2367,27 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
     k
 }
 
-/// `/proc/self/status` (`s` sched.SLOTS) or px25's `/proc/<pid>/status`
-/// (`s` the process's leader's slot, `pid` its pid) into the frame at
-/// `base`: its length. `area` is the process's area (the signal
-/// actions), `umask` its mask, `fds` the descriptor table's size.
-fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64) -> u64 {
-    let me = s == sched.SLOTS
+/// Process and task status: s is the group leader, t the selected slot.
+fn status(base: u64, s: u64, area: u64, umask: u64, fds: u64, t: u64) -> u64 {
     var k = put_s(base, 0, "Name:\t")
-    k = put_name(base, k, s)
+    k = put_name(base, k, t)
     k = put_s(base, k, "\nUmask:\t0")
     k = put_b(base, k, 48 + ((umask >> 6) & 7))
     k = put_b(base, k, 48 + ((umask >> 3) & 7))
     k = put_b(base, k, 48 + (umask & 7))
-    if me {
-        k = put_s(base, k, "\nState:\tR (running)\n")
-    } else if sched.proc_word(s, 8) == 1 {
-        k = put_s(base, k, "\nState:\tZ (zombie)\n")
-    } else if sched.trace_is_stopped(if ts != sched.SLOTS { ts } else { s }) {
-        k = put_s(base, k, "\nState:\tt (tracing stop)\n")
-    } else if sched.proc_word(s, 11) == 1 {
-        k = put_s(base, k, "\nState:\tT (stopped)\n") // px48
-    } else {
-        k = put_s(base, k, "\nState:\tS (sleeping)\n")
-    }
-    let pid = if me { sched.self_pid() } else { pid0 }
-    let tid = if me { sched.self_tid() } else if ts != sched.SLOTS { sched.thread_tid(ts, pid0) } else { pid0 }
+    let st = sched.task_state(t)
+    k = put_s(base, k, "\nState:\t")
+    k = put_b(base, k, st)
+    k = put_s(base, k, if st == 82 { " (running)\n" } else if st == 90 { " (zombie)\n" } else if st == 116 {
+        " (tracing stop)\n"
+    } else if st == 84 { " (stopped)\n" } else if st == 68 { " (disk sleep)\n" } else { " (sleeping)\n" })
+    let pid = sched.slot_pid(s)
+    let tid = sched.slot_pid(t)
     k = put_field(base, k, "Tgid", pid)
     k = put_field(base, k, "Ngid", 0)
     k = put_field(base, k, "Pid", tid)
-    k = put_field(base, k, "PPid", if me { sched.self_ppid() } else { sched.proc_word(s, 0) })
-    k = put_field(base, k, "TracerPid", sched.tracer_of(if me { sched.self_slot() } else if ts != sched.SLOTS { ts } else { s }))
+    k = put_field(base, k, "PPid", sched.proc_word(s, 0))
+    k = put_field(base, k, "TracerPid", sched.tracer_of(t))
     // px39: who the process is (kernel/cred): real, effective, saved,
     // file-system; then its groups, each followed by a space, and one
     // space when there is none (Linux's line, measured both ways).
@@ -2413,10 +2408,10 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_b(base, k, 10)
     k = put_field(base, k, "NStgid", pid)
     k = put_field(base, k, "NSpid", tid)
-    k = put_field(base, k, "NSpgid", if me { sched.self_pgid() } else { sched.proc_word(s, 9) }) // px48: its group and session (1 and 1 before)
-    k = put_field(base, k, "NSsid", if me { sched.self_sid() } else { sched.proc_word(s, 10) })
+    k = put_field(base, k, "NSpgid", sched.proc_word(s, 9)) // px48: its group and session (1 and 1 before)
+    k = put_field(base, k, "NSsid", sched.proc_word(s, 10))
     k = put_field(base, k, "Kthread", 0)
-    let space = if me { paging.live() } else { sched.proc_word(s, 3) }
+    let space = sched.proc_word(s, 3)
     // px166 (stage 3a, unit 2): the space's tables walked under its mm word
     let (mw, ms) = sched.mm_take_end(s)
     let rss = if space == 0 { 0 } else { paging.user_pages(space) * 4 }
@@ -2441,11 +2436,11 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_field(base, k, "CoreDumping", 0)
     k = put_field(base, k, "THP_enabled", 0)
     k = put_s(base, k, "untag_mask:\t0xffffffffffffffff\n")
-    k = put_field(base, k, "Threads", if me { sched.self_threads() } else { sched.proc_word(s, 1) })
+    k = put_field(base, k, "Threads", sched.proc_word(s, 1))
     k = put_s(base, k, "SigQ:\t0/0\n")
     k = put_mask(base, k, "SigPnd", 0)
     k = put_mask(base, k, "ShdPnd", 0)
-    k = put_mask(base, k, "SigBlk", if me { sched.self_sigmask() } else { sched.proc_word(s, 2) })
+    k = put_mask(base, k, "SigBlk", sched.proc_word(t, 2))
     var ign: u64 = 0
     var cgt: u64 = 0
     var sig: u64 = 1
@@ -2490,30 +2485,16 @@ fn put_sdec(base: u64, at: u64, v: u64) -> u64 {
     put_dec(base, at, v)
 }
 
-/// px48: `/proc/<pid>/stat` (and `self`'s: `me`) of the process led by
-/// slot `s` (`proc_pid_stat(5)`'s 52 fields in its order and format):
-/// the pid, `(comm)`, the state (R for the reader's own process, Z ended, T
-/// stopped, S otherwise: PAX keeps no finer state, as `status` says),
-/// the parent, the process group and session, the controlling
-/// terminal's number (the console's 4:64, px111's pty N's slave
-/// 136 + N / 256 : N % 256, as `(major << 8) | minor`, 0 when none) and
-/// its foreground group (-1 when none), the thread count,
-/// the resident and virtual size, the signal sets (pending, blocked,
-/// ignored, caught), the exit signal 17 (SIGCHLD), and (px115) the start
-/// time, the tick the process was made at (kernel/sched's `born`: clock
-/// ticks at 100 Hz from the timer's start, CLOCK_MONOTONIC's base); every
-/// field PAX does not keep (flags, faults, times, addresses, the
-/// scheduling class, the accounting) reads 0, and priority 20 and nice 0
-/// (named).
-fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
-    let pid = sched.slot_pid(s)
-    var k = put_dec(base, 0, pid)
+/// proc_pid_stat(5), 52 fields. Group rows take the leader's identity,
+/// birth and state but count all the threads' CPU time. A task row takes
+/// just that slot's counters, even when the task is the leader. Both
+/// describe the same parent, terminal, thread count and address space.
+fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
+    var k = put_dec(base, 0, sched.slot_pid(t))
     k = put_s(base, k, " (")
-    k = put_name(base, k, if me { sched.SLOTS } else { s })
+    k = put_name(base, k, t)
     k = put_s(base, k, ") ")
-    let running = me || s == sched.proc_slot(sched.self_pid()) // the reader's own process is running (measured: R, by /proc/<pid> too)
-    let st = if running { 82 } else if sched.proc_word(s, 8) == 1 { 90 } else if sched.proc_word(s, 11) == 1 { 84 } else { 83 }
-    k = put_b(base, k, st)
+    k = put_b(base, k, sched.task_state(t))
     k = put_b(base, k, 32)
     k = put_dec(base, k, sched.proc_word(s, 0))
     k = put_b(base, k, 32)
@@ -2528,13 +2509,27 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     k = put_dec(base, k, if ct == 1 { 0x440 } else if ct >= 2 { ((136 + pn / 256) << 8) | (pn % 256) } else { 0 })
     k = put_b(base, k, 32)
     k = put_sdec(base, k, if ct != 0 { sched.tty_pgrp_of(ct) } else { 0xffffffffffffffff })
-    // flags minflt cminflt majflt cmajflt utime stime cutime cstime
-    k = put_s(base, k, " 0 0 0 0 0 0 0 0 0 20 0 ")
+    k = put_s(base, k, " 0 0 0 0 0 ") // flags and faults
+    let (utime, stime) = sched.stat_ticks(t, group)
+    k = put_dec(base, k, utime)
+    k = put_b(base, k, 32)
+    k = put_dec(base, k, stime)
+    k = put_s(base, k, " 0 0 ") // cutime, cstime
+    let nice = word(area, A_NICE)
+    let rt = word(area, A_RTPRIO) // zero unless FIFO or RR
+    if rt != 0 {
+        k = put_sdec(base, k, !rt) // -1 - rt
+    } else {
+        k = put_dec(base, k, if nice <= 19 { 20 + nice } else { 20 - (!nice + 1) })
+    }
+    k = put_b(base, k, 32)
+    k = put_sdec(base, k, nice)
+    k = put_b(base, k, 32)
     k = put_dec(base, k, sched.proc_word(s, 1))
     k = put_s(base, k, " 0 ") // itrealvalue
-    k = put_dec(base, k, sched.born(area)) // px115: starttime
+    k = put_dec(base, k, if t == s { sched.born(area) } else { sched.task_born(t) })
     k = put_b(base, k, 32)
-    let space = if me { paging.live() } else { sched.proc_word(s, 3) }
+    let space = sched.proc_word(s, 3)
     let (mw, ms) = sched.mm_take_end(s) // px166 (stage 3a, unit 2): as `status`
     let pages = if space == 0 { 0 } else { paging.user_pages(space) }
     sched.mm_give(mw, ms)
@@ -2545,7 +2540,7 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     k = put_s(base, k, " 18446744073709551615 0 0 0 0 0 ")
     k = put_dec(base, k, sched.proc_word(s, 13))
     k = put_b(base, k, 32)
-    k = put_dec(base, k, if me { sched.self_sigmask() } else { sched.proc_word(s, 2) })
+    k = put_dec(base, k, sched.proc_word(t, 2))
     var ign: u64 = 0
     var cgt: u64 = 0
     var sig: u64 = 1
@@ -2686,11 +2681,14 @@ fn strings(base: u64, area: u64, which: int, space: u64) -> u64 {
 pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64) -> (u64, u64) {
     let g = gen(r)
     var slot = sched.SLOTS
-    if g == G_PSTATUS || ((g == G_SETGROUPS || g == G_CMDLINE || g == G_ENVIRON || g == G_STAT || g == G_LIMITS) && pid_of(r) != 0) {
-        slot = sched.proc_slot(pid_of(r))
-        if slot == sched.SLOTS {
-            return (0, 1)
-        }
+    if g == G_PSTATUS || g == G_STATUS || g == G_STAT || ((g == G_SETGROUPS || g == G_CMDLINE || g == G_ENVIRON || g == G_LIMITS) && pid_of(r) != 0) {
+        slot = sched.proc_slot(if pid_of(r) == 0 { sched.self_pid() } else { pid_of(r) })
+        if slot == sched.SLOTS { return (0, 1) }
+    }
+    var task = slot
+    if entry(r) == TSTAT || entry(r) == TSTATUS {
+        if task_tid(r) == 0 { return (0, 1) }
+        task = ((r >> 40) & SLOT_MASK) - 1
     }
     let pa = frames.alloc() else 0
     if pa == 0 {
@@ -2698,12 +2696,10 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
     }
     let base = pa + frames.hhdm()
     var n: u64 = 0
-    if g == G_STATUS {
-        n = status(base, sched.SLOTS, 0, area, umask, fds, sched.SLOTS)
-    } else if g == G_PSTATUS {
-        n = status(base, slot, pid_of(r), area, umask, fds, if entry(r) == TSTATUS { ((r >> 40) & SLOT_MASK) - 1 } else { sched.SLOTS })
+    if g == G_STATUS || g == G_PSTATUS {
+        n = status(base, slot, area, umask, fds, task)
     } else if g == G_STAT {
-        n = stat(base, if slot == sched.SLOTS { sched.proc_slot(sched.self_pid()) } else { slot }, slot == sched.SLOTS, area)
+        n = stat(base, slot, area, task, entry(r) != TSTAT)
     } else if g == G_MEMINFO {
         n = meminfo(base)
     } else if g == G_FILENR {
