@@ -9,25 +9,25 @@ diff --git a/kernel/block/block.lu b/kernel/block/block.lu
  
  extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
  extern "c" fn pax_tree_zero(dst: u64, n: u64)
-@@ -1995,6 +1996,7 @@
-         }
+@@ -1996,6 +1997,7 @@
          gaps_now = gaps_now + 1
      }
+     sched.pause_charge()
 +    testwords.ledger_gave_call()
      klock.give_for_call()
      scratch.put_word(scratch.OFFLOCK, 1)
      // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
-@@ -2016,7 +2018,9 @@
+@@ -2017,7 +2019,9 @@
      // touches no memory.
      let _off = unsafe { pax_irq_save() }
      scratch.put_word(scratch.OFFLOCK, 0)
 +    let t0 = testwords.ledger_now()
      klock.take_after_call()
 +    testwords.ledger_retook(t0)
+     sched.resume_charge()
      // # Safety: the gaps' words, under the kernel lock (taken back above).
      unsafe {
-         gaps_now = gaps_now - 1
-@@ -2051,8 +2055,11 @@
+@@ -2053,8 +2057,11 @@
      if !klock.held_here() || klock.level() != 1 || percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
          return false
      }
