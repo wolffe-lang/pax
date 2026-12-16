@@ -3265,7 +3265,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
                 // Do not start filling this window synchronously merely
                 // because its first missing block could not be queued.
                 // Speculative read-ahead never delays the caller.
-                if r == block.PREFETCH_BUSY && pending == 0 && fb <= last_need { return 1 }
+                if r == block.PREFETCH_BUSY && pending == 0 && fb <= last_need { return 0 }
                 return pending
             }
             if r == 1 && fb <= last_need {
