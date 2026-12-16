@@ -1,5 +1,17 @@
 # SOURCES — what each change was written from
 
+## Futex waiter lookup
+
+- PAX at `7dc781f00`: read `kernel/futex`, `kernel/sched`, `kernel/user`,
+  `kernel/procfs` and `boot/sched.S` for the keys, scheduler slots, wait
+  lifecycle, thread storage and the test kernel's counter read. The lists
+  use ordinary FIFO links; no other operating system's source was read.
+- Read this project's `user/elf/slotprobe.c`, `user/elf/threads.c`,
+  `tests/mpx5-slots` and `tests/mpx6-smp` for raw thread creation,
+  wait and wake, signals and the isolated guest probes. Used the existing
+  Linux x86-64 syscall interfaces and flags those probes use. No C
+  library, threading library, firmware or emulator source was consulted.
+
 ## Keeping the recorded sudo package available (#890)
 
 - Read PAX's `notes/px103/Containerfile`, `notes/px106/Containerfile`,
