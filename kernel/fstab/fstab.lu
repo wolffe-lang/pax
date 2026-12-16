@@ -47,7 +47,11 @@
 //! failed (`nofail` or not), a line refused by name — guards its point when
 //! that is a directory other than `/` (kernel/tree's `guard`): every change
 //! below it is -EIO, so nothing is written to the memory or to the disk `/`
-//! is on in its place, until a mount over it.
+//! is on in its place, until a mount over it. Before the first program
+//! one line says so for each such line (`say_unmounted`), whatever `quiet`
+//! says; a line with `nofail` whose disk is not there says nothing:
+//!
+//!     fstab: /home is not mounted (/dev/vda on vda: -5, an I/O error); nothing can be saved under /home until it is
 //!
 //! One line a mount, and one for a line that mounts nothing:
 //!
@@ -275,6 +279,75 @@ fn guard_point(ga: u64, gl: u64) {
     let point = walk(ga, gl)
     if point != tree.NONE {
         let _g = tree.guard(point)
+    }
+}
+
+/// pax#599: the `n` bytes of the status table at `a` (a record's point or spec), `...` after them when `cut`.
+fn put_status_name(a: u64, n: u64, cut: bool) {
+    var k: u64 = 0
+    while k < n {
+        log.put_byte(rb8(a + k) as int)
+        k += 1
+    }
+    if cut {
+        log.put("...")
+    }
+}
+
+/// pax#599: whether the `n` bytes at `a` hold `=` (a spec naming a volume: LABEL=, UUID=, PART...=).
+fn names_volume(a: u64, n: u64) -> bool {
+    var k: u64 = 0
+    while k < n {
+        if rb8(a + k) == 61 {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+/// pax#599: said before the first program (kmain_console, kmain_session), one line for each line of the table
+/// that had to be mounted and was not (its record `absent`, `failed` or `refused`, its point not `/`: the points
+/// kernel/tree guards), at ERR, so `quiet` never keeps it off the screen; user/login says the same words at an
+/// affected login. `nofail` excuses a disk that is not there, and only that: such a line says nothing here.
+///
+///     fstab: /home is not mounted (/dev/vda on vda: -5, an I/O error); nothing can be saved under /home until it is
+///     fstab: /home is not mounted (/dev/vda: no such disk); nothing can be saved under /home until it is
+///     fstab: /home is not mounted (LABEL=pax-home: no such volume); nothing can be saved under /home until it is
+///     fstab: /data is not mounted (/dev/vdb on vdb: refused); nothing can be saved under /data until it is
+pub fn say_unmounted() {
+    let (kept, _past) = status_count()
+    var i: u64 = 0
+    while i < kept {
+        let (state, errno, dev, pa, pl, sa, sl, pcut, scut) = status_at(i)
+        let unmounted = state == ST_ABSENT || state == ST_FAILED || state == ST_REFUSED
+        if unmounted && pl != 0 && !(pl == 1 && rb8(pa) == 47) {
+            log.at(log.ERR)
+            log.put("fstab: ")
+            put_status_name(pa, pl, pcut)
+            log.put(" is not mounted (")
+            put_status_name(sa, sl, scut)
+            if dev != block.DEVS {
+                log.put(" on ")
+                block.put_name(dev)
+            }
+            if state == ST_ABSENT {
+                log.put(if names_volume(sa, sl) { ": no such volume" } else { ": no such disk" })
+            } else if state == ST_FAILED {
+                log.put(": -")
+                log.dec(errno as int)
+                if errno == 5 {
+                    log.put(", an I/O error")
+                }
+            } else {
+                log.put(": refused")
+            }
+            log.put("); nothing can be saved under ")
+            put_status_name(pa, pl, pcut)
+            log.put(" until it is")
+            log.end()
+        }
+        i += 1
     }
 }
 

@@ -914,7 +914,7 @@ def selftest():
         if got != want:
             fails.append('%s: got %r, want %r' % (name, got, want))
         print('selftest %s %s: %r' % ('ok' if got == want else 'BAD', name, got), flush=True)
-    said_line = SAID % '/home' + 'vda, /dev/vda: -5 EIO); nothing can be saved under /home until it is'
+    said_line = SAID % '/home' + '/dev/vda on vda: -5, an I/O error); nothing can be saved under /home until it is'
     trunk = parse_probe('fstab: /dev/vda on /home: not mounted, -5\nPROBE fstab errno=2\nPROBE create errno=0\n'
                         'PROBE mkdir errno=0\nPROBE ls-root errno=0 entries=9 home=1\nPROBE DONE\n')
     fixed = parse_probe(said_line + '\nPROBE fstab errno=0\nPROBE fstab-line /home /dev/vda failed vda -5\n'

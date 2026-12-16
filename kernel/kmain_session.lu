@@ -268,6 +268,7 @@ export fn kmain() {
     }
     let _root = fstab.mount_root()
     let _mounted = fstab.mount_all()
+    fstab.say_unmounted() // pax#599: each line that had to be mounted and was not
     // px89: the image's /etc/pax-net (on the disk when `/` is there) may
     // ask for DHCP: kernel/dhcp then takes the address the fixed one held
     // until now.
