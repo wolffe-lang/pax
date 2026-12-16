@@ -113,7 +113,7 @@ linux_side() { # dir -> reasons on stdout
         args=("/bin/$p")
         [ "$(user_of "$s")" = 0 ] || args=(/bin/as 1000 1000 "/bin/$p")
         if "$PAX_ROOT/tools/linux-tree" --root "$1/$s/root" --keys "$1/none.keys" --prompt '$ ' --argv0 "${args[0]}" \
-            --size 64m --rdev "${own[@]}" "$1/linux/$s.tty" -- "${args[@]}"; then
+            --size 64m --rdev --nsproc "${own[@]}" "$1/linux/$s.tty" -- "${args[@]}"; then
             say "  linux $s: $(wc -c < "$1/linux/$s.tty" | tr -d ' ') bytes, status $(cat "$1/linux/$s.tty.rc")"
         else
             printf ' tools/linux-tree %s;' "$s"
