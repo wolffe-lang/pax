@@ -47,6 +47,12 @@ Rows predicted RED on the unchanged kernel, then green (the reasons a verdict ma
                             groups 27 and 1000 [ids], no more rights: EACCES in / and /etc [rights], EIO at and
                             below its home [written], /tmp writable [usable]; root's try refused [setup]
   HOME-recovery-quiet       the same with `quiet` on the kernel command line
+  HOME-recovery-sudo-other  HOME-recovery-session's machine plus lobo, an ordinary account (not in sudo) whose home
+                            /var/lobo is outside /home, with a password: lobo cannot repair the machine, so pax (in
+                            sudo) still gets the labelled session at / [label, place, session, ...as above]
+  HOME-refused-sudo-other   the same machine with admin instead, a second sudo member whose home /var/admin is
+                            outside /home, with a password: admin can repair it, so pax is told the line [label] and
+                            refused [session]; admin then logs in [repairer]
   HOME-guard-ops            present-bad's /home, the archive's /home/kept/{a,b,c} and /home/kept/empty/: homeprobe
                             `ops` asks every call that changes the tree below /home, each by its own route (a name
                             below it; `..`; a symbolic link in /tmp to /home; a descriptor of /home for openat and
@@ -624,13 +630,44 @@ def script_no_root(con, pw):
     return out
 
 
-def login_boot(name, root_can, quiet, script):
+def script_sudo_other(con, pw, other='admin'):
+    """Root locked, a second sudo member outside /home: pax first (refused, or a session), then that member's
+    session."""
+    out = {}
+    out['pax'], prompted = log_in(con, 'pax', pw['pax'])
+    if out['pax']['start'] is not None:
+        out['pax']['create /home/pax/session-written'] = ask(con, 'create /home/pax/session-written')
+        end_session(con)
+        prompted = False
+    out['other'], _ = log_in(con, other, pw['other'], prompted)
+    if out['other']['start'] is not None:
+        end_session(con)
+    return out
+
+
+def judge_repairer(out):
+    """HOME-refused-sudo-other: pax told and refused, and the repairer (uid 1001) logs in."""
+    s = (out.get('other') or {}).get('start') or {}
+    return judge_refused(out.get('pax') or {}) | (set() if s.get('uid') == '1001' else {'repairer'})
+
+
+def login_boot(name, root_can, quiet, script, other=None):
     """One boot of an installed system's console with /home's disk present and failing (GD_READ): the run list
-    /bin/login, init its pid 1, every account's shell homesh; `script(con, passwords)` types at it."""
+    /bin/login, init its pid 1, every account's shell homesh; `script(con, passwords)` types at it. `other`: (NAME,
+    in sudo) adds an account, uid and gid 1001, home /var/NAME (outside /home), with a password."""
     d = WORK / name
     d.mkdir()
     pw = {'pax': secrets.token_urlsafe(18)}
     lines = 'pax %s\n' % pw['pax']
+    passwd, group, homes = PASSWD, GROUP, []
+    if other:
+        oname, osudo = other
+        pw['other'] = secrets.token_urlsafe(18)
+        lines += '%s %s\n' % (oname, pw['other'])
+        passwd += '%s:x:1001:1001:%s:/var/%s:/bin/homesh\n' % (oname, oname, oname)
+        group = group.replace('sudo:x:27:pax\n', 'sudo:x:27:pax,%s\n' % oname if osudo else 'sudo:x:27:pax\n')
+        group += '%s:x:1001:\n' % oname
+        homes = ['/var/%s/:750:1001:1001' % oname]
     if root_can:
         pw['root'] = secrets.token_urlsafe(18)
         lines = 'root %s\n' % pw['root'] + lines
@@ -643,11 +680,11 @@ def login_boot(name, root_can, quiet, script):
     shadow = d / 'shadow'
     shadow.write_bytes(p.stdout)
     os.chmod(shadow, 0o600)
-    for f, text in (('passwd', PASSWD), ('group', GROUP), ('fstab', HOME_LINE), ('pax-run', '/bin/login\n')):
+    for f, text in (('passwd', passwd), ('group', group), ('fstab', HOME_LINE), ('pax-run', '/bin/login\n')):
         (d / f).write_text(text)
     cpio, iso = d / 'initramfs.cpio', d / 'boot.iso'
     p = run([REPO / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/:755', '/home/pax/:750:1000:1000', '/root/:700',
-             '/run/:755', '/tmp/:1777', '/var/:755', '/var/log/:755', '/var/run/:755',
+             '/run/:755', '/tmp/:1777', '/var/:755', '/var/log/:755', '/var/run/:755', *homes,
              '/bin/login=%s:755' % (ARGS.auth / 'login'), '/bin/init=%s:755' % ARGS.init,
              '/bin/homesh=%s:755' % (WORK / 'homesh'), '/etc/pax-run=%s:644' % (d / 'pax-run'),
              '/etc/fstab=%s:644' % (d / 'fstab'), '/etc/passwd=%s:644' % (d / 'passwd'),
@@ -854,6 +891,20 @@ def main():
                 kernel_said=out['kernel-said'])
     row('HOME-recovery-session', lambda: recovery('HOME-recovery-session', False))
     row('HOME-recovery-quiet', lambda: recovery('HOME-recovery-quiet', True))
+
+    def recovery_sudo_other():
+        out = login_boot('login-sudo-other', False, False, script_no_root, other=('lobo', False))
+        pax = out['pax']
+        verdict('HOME-recovery-sudo-other', judge_recovery(out), root_shell=out['root']['start'], shell=pax['start'],
+                shown=pax['shown'][-600:], answers={c: pax.get(c) for c in PAX_CMDS})
+    row('HOME-recovery-sudo-other', recovery_sudo_other)
+
+    def refused_sudo_other():
+        out = login_boot('login-second-sudo', False, False, script_sudo_other, other=('admin', True))
+        pax = out['pax']
+        verdict('HOME-refused-sudo-other', judge_repairer(out), shell=pax['start'], shown=pax['shown'][-600:],
+                create=pax.get('create /home/pax/session-written'), repairer=out['other']['start'])
+    row('HOME-refused-sudo-other', refused_sudo_other)
     for img in WORK.glob('*.img'):
         img.unlink()
     (WORK / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
@@ -886,10 +937,11 @@ for turn in range(2):
     if line() != 'right' or (mode == 'no-root' and name == 'root'):
         say('\nLogin incorrect\n')
         continue
-    if mode == 'root-can' and name == 'pax':
+    if mode in ('root-can', 'sudo-other') and name == 'pax':
         say('\n' + label + '\nLog in as root to repair it.\n')
         continue
     ids = 'uid=0 euid=0 gid=0 egid=0 groups=0 cwd=/root home=/root' if name == 'root' else \
+        'uid=1001 euid=1001 gid=1001 egid=1001 groups=27,1001 cwd=/var/admin home=/var/admin' if name == 'admin' else \
         'uid=1000 euid=1000 gid=1000 egid=1000 groups=27,1000 cwd=/ home=/'
     say('\n' + (label + '\n' if name == 'pax' else '') + 'SH start argv0=-homesh ' + ids + '\n')
     while True:
@@ -965,22 +1017,26 @@ def selftest():
     check('recovery no session', judge_recovery({'root': {'start': None}, 'pax': {'shown': said_line, 'start': None}}),
           {'session'})
     # The console's own machinery (FIFOs, the cursor, log_in, ask, end_session) against a child playing login.
-    for mode, script in (('no-root', script_no_root), ('root-can', script_root_can)):
+    for mode, script in (('no-root', script_no_root), ('root-can', script_root_can), ('sudo-other', script_sudo_other)):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             con = Console(d, lambda out, into, mon: [sys.executable, '-I', '-c', FAKE_LOGIN, out, into, said_line,
                                                      mode])
             try:
-                got = script(con, {'pax': 'right', 'root': 'right'})
+                got = script(con, {'pax': 'right', 'root': 'right', 'other': 'right'})
             finally:
                 con.quit()
             if mode == 'no-root':
                 check('console root refused', got['root']['start'], None)
                 check('console label', said(got['pax']['shown']), True)
                 check('console recovery', judge_recovery(got), set())
-            else:
+            elif mode == 'root-can':
                 check('console pax refused', judge_refused(got['pax']), set())
                 check('console root login', judge_root_login(got['root']), set())
+            else:
+                check('console second sudo', judge_repairer(got), set())
+                check('console second sudo none', judge_repairer({'pax': got['pax'], 'other': {'start': None}}),
+                      {'repairer'})
             check('console %s: no password in the log' % mode, b'right' in (d / 'serial.log').read_bytes(), False)
     # The MOUNT rows' rule and judge, and (with native e2fsprogs: PAX_E2FS_NATIVE=1) every debugfs request and
     # damage they make, on a fresh ext3 volume of their own size.
