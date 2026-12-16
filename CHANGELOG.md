@@ -24,6 +24,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   tests measure memory and reads at the formatter's density through 4 TB, and check a repair in the last group
   of a 16 TiB volume. Set `PAX_FSCK_LOCAL_BIG=1` to run the largest dense case and the repair boots on PAX.
 
+- A large file read that exhausts its 256 waits can now read up to 32
+  consecutive missing pages at a time on AHCI disks with 4 KiB ext2 or
+  ext3 blocks (never on an extent volume). These requests still hold the kernel lock. A failed batch
+  leaves the ordinary reader to find the readable prefix one page at a
+  time.
 - When concurrent reads fill the block cache, a read can now wait off
   the kernel lock for its disk to free a buffer instead of reading the
   missing window one block at a time under the lock. The 256-wait limit
