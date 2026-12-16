@@ -28,6 +28,25 @@
   Linux x86-64 syscall interfaces and flags those probes use. No C
   library, threading library, firmware or emulator source was consulted.
 
+## Dated Ubuntu indexes for the sudo and auth oracles (#890)
+
+- Read PAX's two oracle recipes at `d6dea97e` and the build log for
+  job 153653359173. The auth build fetched sudo but the live index listed
+  four Python packages whose pool requests returned HTTP 404.
+- Verified the signed Noble, Noble Updates and Noble Security amd64 indexes
+  at `20261216T000000Z`. They contain sudo `1.9.15p5-3ubuntu5.24.04.4`,
+  python3 `3.12.3-0ubuntu2.1`, and whois `5.5.22`. The resolved Python 3.12
+  packages at this date are `3.12.3-1ubuntu0.18`; the direct pins and sudo
+  package digest are unchanged. Used Ubuntu apt's `sources.list(5)`,
+  `apt.conf(5)` and `apt-transport-https(1)` interfaces for archive signatures,
+  fixed-date validity, HTTPS trust and transport retries.
+- Ubuntu Snapshot redirects HTTP to HTTPS. The bundled ISRG Root X1 PEM
+  is from `https://letsencrypt.org/certs/isrgrootx1.pem` (certificate SHA-256
+  fingerprint `96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6`).
+  Verified the snapshot's TLS chain using that root alone. Ubuntu's archive
+  keyring still authenticates the indexes and their package checksums.
+  No sudo, Python, apt or other oracle source was read.
+
 ## Keeping the recorded sudo package available (#890)
 
 - Read PAX's `notes/px103/Containerfile`, `notes/px106/Containerfile`,
