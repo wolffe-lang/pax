@@ -434,10 +434,16 @@ static void time_rows(void) {
     double wall = (now() - t0) * 1000;
     struct rusage b = get(RUSAGE_SELF);
     long du = ms(b.ru_utime) - ms(a.ru_utime), ds = ms(b.ru_stime) - ms(a.ru_stime);
+    struct sample clean = sample(getpid(), 0);
+    struct rusage left = get(RUSAGE_SELF);
     say("utime: a 300 ms spin: grew by at least 150 ms %s, by at most its wall time and 20 ms %s\n", yes(du >= 150),
         yes(du <= wall + 20));
     say("stime: the spin: grew by under 50 ms %s\n", yes(ds < 50));
     struct sample middle = sample(getpid(), 0);
+    struct rusage right = get(RUSAGE_SELF);
+    say("TCG-TICKS first %ld %ld before %ld %ld after %ld %ld valid %d %d %d\n",
+        first.f[14],first.f[15],clean.f[14],clean.f[15],middle.f[14],middle.f[15],first.ok,clean.ok,middle.ok);
+    say("TCG-USAGE spin-ms %ld %ld output-ms %ld %ld\n", du,ds,ms(right.ru_utime)-ms(left.ru_utime),ms(right.ru_stime)-ms(left.ru_stime));
     int z = open("/dev/zero", O_RDONLY);
     char *buf = malloc(1 << 20);
     a = get(RUSAGE_SELF);
