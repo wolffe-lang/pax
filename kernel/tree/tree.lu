@@ -115,6 +115,21 @@
 //! stores is -EXDEV. Written from `mount(2)`, `rename(2)`, `link(2)` and
 //! `path_resolution(7)`.
 //!
+//! **A failed mount's point (pax#599).** When a line of /etc/fstab that
+//! must be mounted is not (kernel/fstab: no device without `nofail`, a
+//! device whose mount failed, a line refused), the directory it names is
+//! guarded (`guard`): every lookup in it or below it answers -EIO, and
+//! nothing is made, removed or renamed there, so what a program writes
+//! never lands on the store the mount was to cover (the memory, or the
+//! disk `/` is on) to be lost or hidden when the disk comes back. The
+//! directory itself lists as empty, removing or renaming it is -EBUSY as
+//! a covered one's is, and a mount over it (`attach`: root's repair) ends
+//! the guard. Every function here that takes a directory asks `guarded`,
+//! which walks up by `parent` (through mount roots), so a directory below
+//! the point reached by any route (`..`, a link, a descriptor) answers the
+//! same. A guarded directory's word I_GUARD is 1, and the record is held
+//! while it is (a volume's record is then never given back).
+//!
 //! One CPU, and a system call runs with interrupts off from entry to
 //! return, so nothing here locks: a `rename` is every check, then the
 //! room for the new name, then the change, with no call between. No
@@ -175,6 +190,7 @@ const S_VLIVE: u64 = 19 // px63: records standing for a volume's inodes (not in 
 const S_VEVICT: u64 = 20 // px63: of them, given back while their inode lives
 const S_VSIDE: u64 = 21 // px63: frames of the side table and the hash
 const S_ROOTM: u64 = 22 // px67: the root mount + 1 (`/` on a volume, kernel/fstab's `root=`); 0: `/` is the memory's ROOT
+const S_GUARDS: u64 = 23 // pax#599: directories guarded (`guard`); while 0, `guarded` walks nothing
 
 // An inode's words.
 const I_MODE: u64 = 0
@@ -190,6 +206,7 @@ const I_BLOCKS: u64 = 9 // data frames held
 const I_WRMAP: u64 = 10 // a volume file (never archive-backed): shared mappings that can write
 const I_BACK: u64 = 10 // the archive's bytes (a kernel address); 0 none
 const I_BACKLEN: u64 = 11 // how many of them the file still reads
+const I_GUARD: u64 = 10 // pax#599: a directory's: 1 while `guard` holds it (a file's I_BACK or I_WRMAP; no directory used it)
 const I_PARENT: u64 = 12 // a directory's parent; px34: a socket's record (kernel/unix), + 1, while it lives
 const I_RUNNING: u64 = 12 // px56: a regular file's: how many programs run from it (the word no file used)
 const I_ENTRIES: u64 = 13 // a directory's entries; a file: its archive entry + 1
@@ -1304,8 +1321,12 @@ fn find(d: u64, name: u64, len: u64) -> u64 {
 
 /// The inode the name [name, name + len) leads to in directory `d`, or
 /// NONE (also in a directory that has been removed), or -EIO when a
-/// present directory entry cannot be resolved to a live inode record.
+/// present directory entry cannot be resolved to a live inode record, or
+/// (pax#599) when `d` is guarded.
 pub fn lookup(d: u64, name: u64, len: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599: below a mount that failed, nothing is found
+    }
     var i = NONE
     if on_volume(d) {
         let n = volume.lookup(vol(d), vino(d), name, len)
@@ -1485,6 +1506,9 @@ pub fn create(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64
 /// name, a FIFO): on a volume the type is the inode's and the entry's
 /// from the start.
 fn make(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if on_volume(d) {
         return vmake(d, name, len, m, uid, gid)
     }
@@ -1603,6 +1627,9 @@ pub fn is_link(i: u64) -> bool {
 /// target's, held as a file's are, owned `uid`:`gid` (px42); its inode,
 /// or -ENOENT (the directory has been removed), -ENOSPC.
 pub fn symlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if on_volume(d) {
         return vsymlink(d, name, len, target, tlen, uid, gid)
     }
@@ -1648,6 +1675,9 @@ pub fn target(i: u64, dst: u64, n: u64) -> u64 {
 /// ctime and the directory's times moved. 0, or -ENOENT (the directory
 /// has been removed, or the file has no name left), -ENOSPC.
 pub fn link(d: u64, name: u64, len: u64, i: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if store(d) != store(i) {
         return neg(EXDEV) // px63: a name on another store
     }
@@ -1764,6 +1794,9 @@ pub fn sock_gone(i: u64) {
 /// A new directory named [name, name + len) in directory `d`, owned
 /// `uid`:`gid` (px42): its inode, or -ENOENT, -ENOSPC.
 pub fn mkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if on_volume(d) {
         return vmkdir(d, name, len, perm, uid, gid)
     }
@@ -1814,6 +1847,9 @@ fn drop_dir(d: u64, i: u64) {
 
 /// `unlink`: the name in directory `d` is removed: 0, -ENOENT, -EISDIR.
 pub fn unlink(d: u64, name: u64, len: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if on_volume(d) {
         return vunlink(d, name, len)
     }
@@ -1835,6 +1871,9 @@ pub fn unlink(d: u64, name: u64, len: u64) -> u64 {
 /// `rmdir`: the empty directory named in `d` is removed: 0, -ENOENT,
 /// -ENOTDIR, -ENOTEMPTY.
 pub fn rmdir(d: u64, name: u64, len: u64) -> u64 {
+    if guarded(d) {
+        return neg(EIO) // pax#599
+    }
     if on_volume(d) {
         return vrmdir(d, name, len)
     }
@@ -1846,8 +1885,8 @@ pub fn rmdir(d: u64, name: u64, len: u64) -> u64 {
     if !is_dir(i) {
         return neg(ENOTDIR)
     }
-    if is_point(i) {
-        return neg(EBUSY) // px63: a volume is mounted on it
+    if held_point(i) {
+        return neg(EBUSY) // px63: a volume is mounted on it; pax#599: or one failed to be
     }
     if ig(i, I_ENTRIES) != 0 {
         return neg(ENOTEMPTY)
@@ -1875,6 +1914,9 @@ fn below(d: u64, a: u64) -> bool {
 /// changes: 0, -ENOENT, -EINVAL (a directory into itself or below
 /// itself), -EISDIR, -ENOTDIR, -ENOTEMPTY, -ENOSPC.
 pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
+    if guarded(od) || guarded(nd) {
+        return neg(EIO) // pax#599: out of or into a guarded directory
+    }
     if store(od) != store(nd) {
         return neg(EXDEV) // px63
     }
@@ -1886,8 +1928,8 @@ pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         return neg(ENOENT)
     }
     let i = rd32(r) - 1
-    if is_point(i) {
-        return neg(EBUSY) // px63: a volume is mounted on it
+    if held_point(i) {
+        return neg(EBUSY) // px63: a volume is mounted on it; pax#599: or one failed to be
     }
     let dir = is_dir(i)
     if dir && below(nd, i) {
@@ -1899,8 +1941,8 @@ pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if j == i {
             return 0
         }
-        if is_point(j) {
-            return neg(EBUSY) // px63
+        if held_point(j) {
+            return neg(EBUSY) // px63; pax#599
         }
         if dir && !is_dir(j) {
             return neg(ENOTDIR)
@@ -2044,6 +2086,61 @@ fn is_point(i: u64) -> bool {
 
 fn point_mount(i: u64) -> u64 {
     (side(i) >> SD_MOUNT_SHIFT) & 7
+}
+
+/// Whether record `i` may not be removed or renamed: a mount covers it
+/// (px63), or (pax#599) it is guarded.
+fn held_point(i: u64) -> bool {
+    is_point(i) || (is_dir(i) && ig(i, I_GUARD) != 0)
+}
+
+/// pax#599: directory `point` is where a mount that had to be made was
+/// not (kernel/fstab): guard it (the header's last section). Never `/`, a
+/// covered directory or a mount's root (a mount stands there), or what is
+/// no directory. Whether it is guarded now.
+pub fn guard(point: u64) -> bool {
+    if point == NONE || failed(point) || point == ROOT || point == top() || !is_dir(point) {
+        return false
+    }
+    if is_point(point) || is_mount_root(point) || ig(point, I_GUARD) != 0 {
+        return false
+    }
+    ip(point, I_GUARD, 1)
+    hold(point) // a volume's record stays while it is guarded (`evict` gives back none that is held)
+    put_st(S_GUARDS, st(S_GUARDS) + 1)
+    true
+}
+
+/// pax#599: a mount over `point` (`attach`) ends its guard.
+fn unguard(point: u64) {
+    if is_dir(point) && ig(point, I_GUARD) != 0 {
+        ip(point, I_GUARD, 0)
+        put_st(S_GUARDS, st(S_GUARDS) - 1)
+        release(point)
+    }
+}
+
+/// pax#599: whether directory `d` is guarded or lies below a guarded one,
+/// walked up by `parent` (a mount's root leads to the directory it
+/// covers). Nothing is walked while no directory is guarded.
+pub fn guarded(d: u64) -> bool {
+    if st(S_GUARDS) == 0 || d == NONE || failed(d) || !is_dir(d) {
+        return false
+    }
+    var c = d
+    var n: u64 = 0
+    while n < 4096 {
+        if ig(c, I_GUARD) != 0 {
+            return true
+        }
+        let p = parent(c)
+        if p == c {
+            return false
+        }
+        c = p
+        n += 1
+    }
+    false
 }
 
 fn is_vroot(i: u64) -> bool {
@@ -2700,8 +2797,8 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     if !is_dir(i) {
         return neg(ENOTDIR)
     }
-    if is_point(i) {
-        return neg(EBUSY) // px67: a mount covers it
+    if held_point(i) {
+        return neg(EBUSY) // px67: a mount covers it; pax#599: or one failed to
     }
     if !volume.empty(v, n) {
         return neg(ENOTEMPTY)
@@ -2734,8 +2831,8 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         return neg(EIO)
     }
     let dir = is_dir(i)
-    if is_point(i) {
-        return neg(EBUSY) // px67: a mount covers it
+    if held_point(i) {
+        return neg(EBUSY) // px67: a mount covers it; pax#599: or one failed to
     }
     if dir && below(nd, i) {
         return neg(EINVAL)
@@ -2750,8 +2847,8 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if j == i {
             return 0
         }
-        if is_point(j) {
-            return neg(EBUSY) // px67
+        if held_point(j) {
+            return neg(EBUSY) // px67; pax#599
         }
         if dir && !is_dir(j) {
             return neg(ENOTDIR)
@@ -2805,6 +2902,9 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
 /// own entries (`.` and `..` left to the caller) and their type bytes; the
 /// memory's, its records.
 pub fn dirent(d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
+    if guarded(d) {
+        return (0, 0, 0, 0, pos) // pax#599: a guarded directory lists as empty
+    }
     if on_volume(d) {
         let (n, ft, a, l, nx) = volume.entry_at(vol(d), vino(d), pos)
         return (n, dt_of(ft), a, l, nx)
@@ -2946,6 +3046,7 @@ fn attach(m: u64, point: u64, r: u64, v: u64, dev: u64, how: u64) -> u64 {
     put_mw(m, M_SEQ, vf(VF_SEQ))
     put_mw(m, M_HOW, how)
     put_mw(m, M_MODE, 0)
+    unguard(point) // pax#599: a mount over a guarded point (root's repair) ends the guard
     m
 }
 
