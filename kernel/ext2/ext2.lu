@@ -829,9 +829,23 @@ fn mount_one(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if c != 0 {
         return c
     }
-    let r = mount_claimed(v, dev, ro, now, kind)
+    // pax#599: the disk's failed requests before the mount (kernel/block's books, word 3, as kernel/journal reads
+    // them): a refusal of a volume as malformed (-EINVAL) that followed a read the disk failed during this mount is
+    // the disk's, -EIO, said by name, so a failed mount carries the cause a person can act on. A refusal with
+    // every read good stays -EINVAL. Every structural test on this path that reads first is covered: the
+    // descriptor table, the root inode, the extent layout's groups, the journal's inode, map and superblock.
+    let disk = block.disk_of(dev)
+    let errs = block.books(disk, 3)
+    var r = mount_claimed(v, dev, ro, now, kind)
     if failed(r) && vw(v, V_USED) == 0 {
         block.release(dev)
+    }
+    if r == neg(EINVAL) && block.books(disk, 3) != errs {
+        log.put("ext2: refused: ")
+        block.put_name(dev)
+        log.put(": the disk failed a read during the mount, so the refusal above is the disk's, -EIO")
+        log.end()
+        r = neg(EIO)
     }
     r
 }
