@@ -1255,16 +1255,34 @@ case('wake under TCG: the plant interactive\'s shape (every timed wake at the ta
                futex=dict(timed=20, gaps=tail_gaps(16, 20), urgent=0, busy=0, tail=dict(n=20, bonly=0, none=20, umax=0))),
      wk(16), WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
      why=r'timeout: 40 timed wakes joined the tail with no reason')
-case('wake under TCG: more than a quarter kept at the tail by their run alone: red, named',
+case('wake under KVM on 4 host CPUs: more than a quarter kept at the tail by their run alone: red, named',
      wake_text(16, timeout=dict(timed=40, gaps=(28, 0, 0, 0, 0, 12), urgent=28, busy=0,
-                                tail=dict(n=12, burst=12, us=(1100, 9000), bonly=12, none=0, umax=0))), wk(16),
-     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
+                                tail=dict(n=12, burst=12, us=(1100, 9000), bonly=12, none=0, umax=0))),
+     wk(16) + ['--host-cpus', '4'], WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'},
      why=r'\(12 kept the tail for their run alone: more than a quarter of 40\)')
+# under TCG the guest's TSC follows the host's clock while it emulates: a run before the wait reads 1 ms or more for a
+# short kernel path, so a tail wake kept by that alone is printed without a cap, as long as the credit was granted to
+# some timed wake of the phase; every other reason stays red there (hosted, the train's top: 10 of 20 at 4, runs of
+# 1.4 to 1.5 ms of TSC)
+case('wake at 4 under TCG: half the futex wakes kept for their run alone: printed, not capped',
+     wake_text(4, futex=dict(timed=20, gaps=(10, 0, 0, 10, 0, 0), urgent=10, busy=10,
+                             tail=dict(n=10, burst=10, us=(1368, 1541), bonly=10, none=0, umax=0))), wk(4), WAKE3, set(),
+     meta=TCG, says=r'^INFO WAKE-DISPATCHES smp=4 wake: TSC-only exemptions 10 \(timeout 0, futex 10\); printed, not '
+                    r'capped while some timed wake joins urgent: timed bounds printed, not gated: tcg$')
+case('wake at 4 under TCG: every futex wake kept for its run alone (the credit never granted): red',
+     wake_text(4, futex=dict(timed=20, gaps=(0, 0, 0, 20, 0, 0), urgent=0, busy=0,
+                             tail=dict(n=20, burst=20, us=(1368, 1541), bonly=20, none=0, umax=0))), wk(4),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
+     why=r'futex: up to 5 dispatches .*\(all 20 kept the tail for their run alone: no timed wake joined urgent')
+case('wake at 4 under TCG: a starved tail among those kept for their run: red (the bound is never excused)',
+     wake_text(4, futex=dict(timed=20, gaps=(17, 0, 0, 3, 0, 0), urgent=17, busy=17,
+                             tail=dict(n=3, burst=2, starved=1, us=(1368, 1541), bonly=2, none=0, umax=0))), wk(4),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG, why=r'futex: up to 5 dispatches')
 # every wake boot says how much the TSC-only allowance absorbed: 0 and none allowed where timed bounds are gated
 case('wake at 16 under TCG: the two exemptions counted',
      wake_text(16, timeout=WK_BURST2), wk(16), WAKE3, set(), meta=TCG,
-     says=r'^INFO WAKE-DISPATCHES smp=16 wake: TSC-only exemptions 2 \(timeout 2, futex 0\); allowed up to a quarter of '
-          r'a phase: timed bounds printed, not gated: tcg$')
+     says=r'^INFO WAKE-DISPATCHES smp=16 wake: TSC-only exemptions 2 \(timeout 2, futex 0\); printed, not capped while '
+          r'some timed wake joins urgent: timed bounds printed, not gated: tcg$')
 case('wake at 4 under KVM: no exemption, none allowed',
      wake_text(4, timeout=dict(WK_GREEN_T, tail=dict(n=0, bonly=0, none=0, umax=0))), wk(4), WAKE3, set(),
      says=r'^INFO WAKE-DISPATCHES smp=4 wake: TSC-only exemptions 0 \(timeout 0, futex 0\); none allowed: timed bounds '
