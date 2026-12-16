@@ -2,11 +2,33 @@ use diskio
 
 //! Journal layout and replay, from the published JBD2 on-disk format and
 //! PAX's own kernel/journal (px68). No journal implementation source read.
-//! Validate the complete committed prefix before the first home write.
+//! Decide first, write second, verify before reporting: plan_replay reads
+//! the whole committed prefix and refuses by name before anything is
+//! written; the passes read the volume through the plan (vread), so a log
+//! whose replayed volume the passes refuse is never applied; apply_replay
+//! writes the plan in log order and reads every home back before the log
+//! is consumed; recovery is reported only once every write is read back.
 //! Revocations suppress their own transaction and earlier ones. A torn
 //! final commit drops its entire transaction. Sequence arithmetic wraps.
-struct LogTag { home: int, logged: int, flags: int }
-struct Transaction { tags: List[LogTag], revokes: List[int] }
+//!
+//! The plan holds, for J journal blocks and N indirect or tree blocks: the
+//! journal's map (8 J bytes); each tag's home, room reserved for a tag in
+//! every log block (8 J); two slots for each distinct home, its last copy
+//! and 1 + its highest revoking transaction (16 J at most); the journal's
+//! places as sorted runs (16 (N + 1)); its superblock and the three
+//! indirect blocks walked (4 K). A tag needs a log block of its own, so no
+//! log the journal holds exceeds 32 J + 16 (N + 1) + 4 K bytes; a log that
+//! claims more than the journal holds is refused by name.
+struct Plan {
+    active: bool, map: List[int], runs: List[int], jsb: List[byte], jraw: List[byte], jat: int,
+    first: int, count: int, start: int, seq: int, txs: int, tags: int,
+    homes: List[int], nh: int, last: List[int], revoked: List[int],
+}
+fn no_plan() -> Plan {
+    Plan { active: false, map: List[int](), runs: List[int](), jsb: List[byte](), jraw: List[byte](), jat: 0,
+        first: 0, count: 0, start: 0, seq: 0, txs: 0, tags: 0,
+        homes: List[int](), nh: 0, last: List[int](), revoked: List[int]() }
+}
 fn be(b: List[byte], at: int, width: int) -> int {
     var n = 0
     for i in 0..width { n = n * 256 + b[at + i] as int }
@@ -17,8 +39,9 @@ fn put_be(mut b: List[byte], at: int, value: int) {
 }
 /// The journal block `logical`'s home, through the inode's block map. One indirect block is held for each level
 /// (`held_at[d]` its number, `held[d * bs..]` its bytes), so walking the journal in order reads each indirect
-/// block once, not once for every journal block under it: 257 reads for a 1 GiB journal, not 523,240.
-fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], mut held: List[byte]) -> int ! {io, unsupported} {
+/// block once, not once for every journal block under it: 257 reads for a 1 GiB journal, not 523,240. Each
+/// indirect block read is added to `inds`, so a tag naming one can be refused.
+fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], mut held: List[byte], mut inds: List[int]) -> int ! {io, unsupported} {
     let per = v.bs / 4
     var n = logical
     var root = 0
@@ -42,6 +65,7 @@ fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], m
                 diskio.paste(mut held, at, b)
             }
             held_at[depth - 1] = root
+            (mut inds).push(root)
         }
         var stride = 1
         for _ in 1..depth { stride *= per }
@@ -56,8 +80,10 @@ fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], m
 }
 /// The journal's extent tree (ifork.rst) at `b[off..]` into `map` (logical block to physical), checked as
 /// pass 1 checks any tree (magic, max, entries, a depth one less at each child, blocks inside the volume);
-/// a damaged one is refused by name before any replay. Depth falls at each level, so the walk ends.
-fn jextents(v: Volume, b: List[byte], off: int, max: int, depth: int, mut map: List[int]) -> () ! {io, unsupported} {
+/// a damaged one is refused by name before any replay. Depth falls at each level, so the walk ends. Each
+/// tree block is added to `nodes`. It is given only what it reads of the volume (`fd`, `first`, `blocks`,
+/// `bs`), so the volume's own plan map can be the `map` it fills, in place.
+fn jextents(fd: int, first: int, blocks: int, bs: int, b: List[byte], off: int, max: int, depth: int, mut map: List[int], mut nodes: List[int]) -> () ! {io, unsupported} {
     let magic = u(b, off, 2), entries = u(b, off + 2, 2), m = u(b, off + 4, 2), d = u(b, off + 6, 2)
     if magic != 62218 || m != max || entries > m || d > 5 || (depth >= 0 && d != depth) {
         print("unsupported: journal inode: a damaged node in its extent tree; no repair committed")
@@ -70,26 +96,273 @@ fn jextents(v: Volume, b: List[byte], off: int, max: int, depth: int, mut map: L
             var len = u(b, o + 4, 2)
             if len > 32768 { len -= 32768 }
             let start = (u(b, o + 6, 2) << 32) | u(b, o + 8, 4)
-            if start < v.first || start + len > v.blocks || lb + len > map.len {
+            if start < first || start + len > blocks || lb + len > map.len {
                 print("unsupported: journal inode: extent {lb}+{len} at block {start} outside the volume or the journal, in its extent tree; no repair committed")
                 return unsupported
             }
             for k in 0..len { map[lb + k] = start + k }
         } else {
             let child = (u(b, o + 8, 2) << 32) | u(b, o + 4, 4)
-            if child < v.first || child >= v.blocks {
+            if child < first || child >= blocks {
                 print("unsupported: journal inode: tree block {child} outside the volume, in its extent tree; no repair committed")
                 return unsupported
             }
+            (mut nodes).push(child)
             region jtree {
-                let bytes = diskio.exact(v.fd, child * v.bs, v.bs)?
-                jextents(v, bytes, 0, (v.bs - 12) / 12, d - 1, mut map)?
+                let bytes = diskio.exact(fd, child * bs, bs)?
+                jextents(fd, first, blocks, bs, bytes, 0, (bs - 12) / 12, d - 1, mut map, mut nodes)?
             }
         }
     }
 }
 fn jnext(pos: int, first: int, count: int) -> int { if pos + 1 >= count then first else pos + 1 }
-fn replay(v: Volume) -> bool ! {io, unsupported} {
+
+// Sorting and searching a list of ints in place, without a second copy.
+fn sift(mut a: List[int], start: int, end: int) {
+    var root = start
+    while root * 2 + 1 < end {
+        var child = root * 2 + 1
+        if child + 1 < end && a[child] < a[child + 1] { child += 1 }
+        if a[root] >= a[child] { return }
+        let t = a[root]
+        a[root] = a[child]
+        a[child] = t
+        root = child
+    }
+}
+fn heapsort(mut a: List[int], n: int) {
+    var start = n / 2
+    while start > 0 {
+        start -= 1
+        sift(mut a, start, n)
+    }
+    var end = n
+    while end > 1 {
+        end -= 1
+        let t = a[0]
+        a[0] = a[end]
+        a[end] = t
+        sift(mut a, 0, end)
+    }
+}
+/// The index of x among the first n (sorted) entries of a, or -1.
+fn find(a: List[int], n: int, x: int) -> int {
+    var lo: int = 0
+    var hi: int = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if a[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < n && a[lo] == x then lo else 0 - 1
+}
+// A run of the journal's places is start << 19 | length (a journal has at most 262,144 blocks).
+fn run_of(start: int, len: int) -> int { (start << 19) | len }
+/// Whether block b is one of the journal's places: its blocks, indirect blocks or tree blocks.
+fn journal_place(p: Plan, b: int) -> bool {
+    var lo: int = 0
+    var hi: int = p.runs.len
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.runs[mid] >> 19 <= b { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return false }
+    let r = p.runs[lo - 1]
+    b < (r >> 19) + (r & 524287)
+}
+/// The journal's places as sorted runs; a block the journal names twice makes its map ambiguous: refused.
+fn place_runs(mut p: Plan, extra: List[int]) -> () ! {unsupported} {
+    var at = 0
+    while at < p.map.len {
+        var len = 1
+        while at + len < p.map.len && p.map[at + len] == p.map[at] + len { len += 1 }
+        (mut p.runs).push(run_of(p.map[at], len))
+        at += len
+    }
+    for b in extra { (mut p.runs).push(run_of(b, 1)) }
+    let n = p.runs.len
+    heapsort(mut p.runs, n)
+    for i in 1..n {
+        let prev = p.runs[i - 1], here = p.runs[i] >> 19
+        if here < (prev >> 19) + (prev & 524287) {
+            print("unsupported: journal inode: block {here} is named twice by its map; no repair committed")
+            return unsupported
+        }
+    }
+}
+
+// The superblock fields a logged copy must not change, as (offset, width) pairs: the inode and block counts,
+// the first data block, both size logs, both per-group counts, magic, revision, first inode, inode size, the
+// three feature words (needs_recovery aside), reserved descriptor blocks, the journal's UUID, inode and device.
+fn sb_watch() -> List[int] {
+    [0, 4, 4, 4, 20, 4, 24, 4, 28, 4, 32, 4, 36, 4, 40, 4, 56, 2, 76, 4, 84, 4, 88, 2, 92, 4, 96, 4, 100, 4,
+        206, 2, 208, 4, 212, 4, 216, 4, 220, 4, 224, 4, 228, 4]
+}
+/// A logged copy of a watched block (the primary superblock, a primary descriptor block, the journal inode's
+/// table block) must leave the volume's layout as it is: refused by name before anything is written.
+fn check_copy(v: Volume, home: int, logged: List[byte]) -> () ! {unsupported} {
+    var same = true
+    if home == 1024 / v.bs {
+        let at = 1024 % v.bs
+        let watch = sb_watch()
+        var i = 0
+        while i < watch.len {
+            let o = watch[i], w = watch[i + 1]
+            var a = u(logged, at + o, w)
+            var b = u(v.sb, o, w)
+            if o == 96 {
+                a = a & 4294967291
+                b = b & 4294967291
+            }
+            if a != b { same = false }
+            i += 2
+        }
+    }
+    if home >= v.first + 1 && home < v.first + 1 + v.gdtblocks {
+        let per = v.bs / 32
+        let g0 = (home - v.first - 1) * per
+        for k in 0..per {
+            let g = g0 + k
+            if g >= v.groups.len { break }
+            for f in [0, 4, 8] {
+                if u(logged, k * 32 + f, 4) != u(v.gd, g * 32 + f, 4) { same = false }
+            }
+        }
+    }
+    if home == v.plan.jat / v.bs {
+        let off = v.plan.jat % v.bs
+        for i in 0..v.plan.jraw.len {
+            if logged[off + i] != v.plan.jraw[i] { same = false }
+        }
+    }
+    if !same {
+        print("unsupported: a logged copy changes the volume's layout (block {home}); no repair committed")
+        return unsupported
+    }
+}
+/// The log's copy at journal position pos, its escaped magic restored.
+fn payload(v: Volume, pos: int, escaped: bool) -> List[byte] ! {io} {
+    var b = diskio.exact(v.fd, v.plan.map[pos] * v.bs, v.bs)?
+    if escaped { put_be(mut b, 0, 0xc03b3998) }
+    b
+}
+/// Whether distinct home k is written by the replay: its last copy is in a transaction no revocation reaches.
+fn applies(p: Plan, k: int) -> bool { p.last[k] >= 0 && (p.last[k] >> 20) >= p.revoked[k] }
+/// n bytes at `at` as the volume reads once the plan is applied: the disk, with each replayed home's last copy.
+fn vread(v: Volume, at: int, n: int) -> List[byte] ! {io} {
+    var b = diskio.exact(v.fd, at, n)?
+    if !v.plan.active || v.plan.nh == 0 || n == 0 { return b }
+    var lo: int = 0
+    var hi: int = v.plan.nh
+    let block = at / v.bs
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.plan.homes[mid] < block { lo = mid + 1 } else { hi = mid }
+    }
+    var k = lo
+    while k < v.plan.nh && v.plan.homes[k] * v.bs < at + n {
+        if applies(v.plan, k) {
+            region home {
+                let c = payload(v, (v.plan.last[k] >> 1) & 524287, v.plan.last[k] & 1 != 0)?
+                let base = v.plan.homes[k] * v.bs
+                let s = if at > base then at else base
+                let e = if at + n < base + v.bs then at + n else base + v.bs
+                for x in s..e { b[x - at] = c[x - base] }
+            }
+        }
+        k += 1
+    }
+    b
+}
+
+// One walk of the log from its start. Stage 0 counts the committed prefix and checks its framing; stage 1
+// checks every committed tag and gathers its home; stage 2 records each home's last copy and highest
+// revocation; stage 3 writes every copy no revocation reaches, in log order, and returns how many it wrote.
+fn walk(mut v: Volume, stage: int) -> int ! {io, unsupported} {
+    var seq = v.plan.seq
+    var pos = v.plan.start, steps = 0, tx = 0, pending = 0, written = 0
+    let space = v.plan.count - v.plan.first
+    while v.plan.start != 0 && steps < space && (stage == 0 || tx < v.plan.txs) {
+        region header {
+            let b = diskio.exact(v.fd, v.plan.map[pos] * v.bs, v.bs)?
+            if be(b, 0, 4) != 0xc03b3998 || be(b, 8, 4) != seq { break }
+            let ty = be(b, 4, 4)
+            if ty == 1 {
+                var at = 12, last = false
+                while !last {
+                    if at + 8 > v.bs { print("unsupported: journal descriptor has no last tag; no repair committed"); return unsupported }
+                    let home = be(b, at, 4), flags = be(b, at + 6, 2)
+                    if flags & 0xfff0 != 0 { print("unsupported: journal tag flags {flags}; no repair committed"); return unsupported }
+                    at += 8
+                    if flags & 2 == 0 { at += 16 }
+                    if at > v.bs { print("unsupported: journal tag past its descriptor's end; no repair committed"); return unsupported }
+                    pos = jnext(pos, v.plan.first, v.plan.count)
+                    steps += 1
+                    if steps >= space {
+                        print("unsupported: journal replay capacity: the log names more blocks than the journal's {space}; no repair committed")
+                        return unsupported
+                    }
+                    if stage == 0 { pending += 1 }
+                    if stage == 1 {
+                        if home < v.first || home >= v.blocks {
+                            print("unsupported: journal tag outside volume (block {home}); no repair committed")
+                            return unsupported
+                        }
+                        if journal_place(v.plan, home) {
+                            print("unsupported: journal tag overwrites journal: block {home} is the journal's or maps it; no repair committed")
+                            return unsupported
+                        }
+                        region logged {
+                            let c = payload(v, pos, flags & 1 != 0)?
+                            check_copy(v, home, c)?
+                        }
+                        (mut v.plan.homes).push(home)
+                    }
+                    if stage >= 2 {
+                        let k = find(v.plan.homes, v.plan.nh, home)
+                        if k < 0 { print("unsupported: journal tag for block {home} changed between reads; no repair committed"); return unsupported }
+                        if stage == 2 { v.plan.last[k] = (tx << 20) | (pos << 1) | (flags & 1) }
+                        if stage == 3 && tx >= v.plan.revoked[k] {
+                            region data {
+                                let c = payload(v, pos, flags & 1 != 0)?
+                                diskio.write_at(v.fd, home * v.bs, c)?
+                            }
+                            written += 1
+                        }
+                    }
+                    last = flags & 8 != 0
+                }
+            } else if ty == 5 {
+                let length = be(b, 12, 4)
+                if length < 16 || length > v.bs || length % 4 != 0 {
+                    print("unsupported: malformed journal revocation length; no repair committed")
+                    return unsupported
+                }
+                if stage == 2 {
+                    var at = 16
+                    while at < length {
+                        let k = find(v.plan.homes, v.plan.nh, be(b, at, 4))
+                        if k >= 0 && v.plan.revoked[k] < tx + 1 { v.plan.revoked[k] = tx + 1 }
+                        at += 4
+                    }
+                }
+            } else if ty == 2 {
+                if stage == 0 {
+                    v.plan.txs += 1
+                    v.plan.tags += pending
+                    pending = 0
+                }
+                tx += 1
+                seq = (seq + 1) & 4294967295
+            } else { break }
+            pos = jnext(pos, v.plan.first, v.plan.count)
+            steps += 1
+        }
+    }
+    written
+}
+/// The replay's plan, checked whole; nothing is written. False when there is nothing to replay (no journal,
+/// a clean one, or report-only mode, which reads the volume as it is).
+fn plan_replay(mut v: Volume) -> bool ! {io, unsupported} {
     let recovery = u(v.sb, 96, 4) & 4 != 0
     if v.compat & 4 == 0 {
         if recovery { print("unsupported: needs_recovery without has_journal"); return unsupported }
@@ -97,114 +370,163 @@ fn replay(v: Volume) -> bool ! {io, unsupported} {
     }
     let ino = u(v.sb, 224, 4)
     if ino == 0 || ino > v.ninodes || u(v.sb, 228, 4) != 0 {
-        print("unsupported: external journal"); return unsupported
+        print("unsupported: external journal")
+        return unsupported
     }
-    let raw = diskio.exact(v.fd, inode_at(v, ino), v.isize)?
-    if u(raw, 0, 2) & 61440 != 32768 || u(raw, 4, 4) % v.bs != 0 { return unsupported }
+    let jat = inode_at(v, ino)
+    let raw = diskio.exact(v.fd, jat, v.isize)?
+    if u(raw, 0, 2) & 61440 != 32768 || u(raw, 4, 4) % v.bs != 0 {
+        print("unsupported: journal inode {ino} is not a regular file of whole blocks")
+        return unsupported
+    }
     let size = u(raw, 4, 4) / v.bs
-    if size < 2 { return unsupported }
+    if size < 2 { print("unsupported: journal of {size} blocks"); return unsupported }
     // mke2fs and paxext2 make journals of up to 1 GiB (262144 blocks of
     // 4 KiB), which a volume past 128 GiB gets; a larger one is named.
     if size > 262144 { print("unsupported: journal of {size} blocks (at most 262144)"); return unsupported }
-    var map = List[int]()
+    // The plan is built in the volume's own buffers, reserved once: no second copy of any of it.
+    v.plan = no_plan()
+    (mut v.plan.map).reserve(size)
+    var extra = List[int]()
     if u(raw, 32, 4) & 0x80000 != 0 {
         // An extent-mapped journal (EXTENTS_FL: mke2fs -t ext4's, paxext2 --extents'): its tree fills the map.
-        for _ in 0..size { (mut map).push(0) }
-        jextents(v, raw, 40, 4, 0 - 1, mut map)?
-        for x in map {
+        for _ in 0..size { (mut v.plan.map).push(0) }
+        jextents(v.fd, v.first, v.blocks, v.bs, raw, 40, 4, 0 - 1, mut v.plan.map, mut extra)?
+        for x in v.plan.map {
             if x == 0 { print("unsupported: journal inode {ino}: a block its extent tree does not map; no repair committed"); return unsupported }
         }
     } else {
         var held_at = List[int]()
         for _ in 0..3 { (mut held_at).push(0 - 1) }
         var held = diskio.zeros(3 * v.bs)
-        for i in 0..size { (mut map).push(jphysical(v, raw, i, mut held_at, mut held)?) }
+        for i in 0..size {
+            let b = jphysical(v, raw, i, mut held_at, mut held, mut extra)?
+            (mut v.plan.map).push(b)
+        }
     }
-    var sb = diskio.exact(v.fd, map[0] * v.bs, v.bs)?
+    let sb = diskio.exact(v.fd, v.plan.map[0] * v.bs, v.bs)?
     let kind = be(sb, 4, 4)
     if be(sb, 0, 4) != 0xc03b3998 || (kind != 3 && kind != 4) || be(sb, 12, 4) != v.bs {
-        print("unsupported: journal superblock"); return unsupported
+        print("unsupported: journal superblock")
+        return unsupported
     }
     if kind == 4 && (be(sb, 36, 4) != 0 || be(sb, 40, 4) & 0xfffffffe != 0 || be(sb, 44, 4) != 0) {
-        print("unsupported: journal checksums, 64-bit tags, asynchronous or fast commits"); return unsupported
+        print("unsupported: journal checksums, 64-bit tags, asynchronous or fast commits")
+        return unsupported
     }
     let count = be(sb, 16, 4), first = be(sb, 20, 4), start = be(sb, 28, 4)
-    if count > size || first < 1 || first >= count || (start != 0 && (start < first || start >= count)) { return unsupported }
+    if count > size || first < 1 || first >= count || (start != 0 && (start < first || start >= count)) {
+        print("unsupported: journal superblock: {count} blocks, first {first}, start {start}")
+        return unsupported
+    }
     if !recovery { return false }
     if v.mode == 0 { print("Journal needs recovery: report-only mode does not replay"); return false }
-    var transactions = List[Transaction]()
-    var tags = List[LogTag](), revokes = List[int]()
-    var seq = be(sb, 24, 4)
-    var pos = start, steps = 0
-    while start != 0 && steps < count - first {
-        region header {
-            let b = diskio.exact(v.fd, map[pos] * v.bs, v.bs)?
-            if be(b, 0, 4) != 0xc03b3998 || be(b, 8, 4) != seq { break }
-            let ty = be(b, 4, 4)
-            if ty == 1 {
-                var at = 12, last = false
-                while !last {
-                    if at + 8 > v.bs { print("unsupported: journal descriptor has no last tag"); return unsupported }
-                    let home = be(b, at, 4), flags = be(b, at + 6, 2)
-                    if flags & 0xfff0 != 0 { print("unsupported: journal tag flags"); return unsupported }
-                    at += 8
-                    if flags & 2 == 0 { at += 16 }
-                    if at > v.bs { return unsupported }
-                    pos = jnext(pos, first, count); steps += 1
-                    if steps >= count - first { return unsupported }
-                    (mut tags).push(LogTag { home: home, logged: map[pos], flags: flags })
-                    last = flags & 8 != 0
-                }
-            } else if ty == 5 {
-                let length = be(b, 12, 4)
-                if length < 16 || length > v.bs || length % 4 != 0 {
-                    print("unsupported: malformed journal revocation length"); return unsupported
-                }
-                var at = 16
-                while at < length { (mut revokes).push(be(b, at, 4)); at += 4 }
-            } else if ty == 2 {
-                (mut transactions).push(copy Transaction { tags: copy tags, revokes: copy revokes })
-                tags = copy List[LogTag](); revokes = copy List[int]()
-                seq = (seq + 1) & 4294967295
-            } else { break }
-            pos = jnext(pos, first, count); steps += 1
+    for x in sb { (mut v.plan.jsb).push(x) }
+    for x in raw { (mut v.plan.jraw).push(x) }
+    v.plan.jat = jat
+    v.plan.first = first
+    v.plan.count = count
+    v.plan.start = start
+    v.plan.seq = be(sb, 24, 4)
+    v.plan.active = true
+    place_runs(mut v.plan, extra)?
+    let _counted = walk(mut v, 0)?
+    (mut v.plan.homes).reserve(v.plan.tags)
+    let _checked = walk(mut v, 1)?
+    let all = v.plan.homes.len
+    heapsort(mut v.plan.homes, all)
+    // This form builds with the pinned compiler; the plainer `if n == 0 || ...` form hits wolf-lang#1188.
+    var n = 0
+    for i in 0..all {
+        let h = v.plan.homes[i]
+        var fresh = true
+        if n > 0 { fresh = h != v.plan.homes[n - 1] }
+        if fresh {
+            v.plan.homes[n] = h
+            n += 1
         }
     }
-    // Preflight every home block, including journal overlap; a failed
-    // validation must never empty the log or write a partial transaction.
-    for tx in transactions {
-        for tag in tx.tags {
-            if tag.home < v.first || tag.home >= v.blocks { print("unsupported: journal tag outside volume"); return unsupported }
-            for b in map { if b == tag.home { print("unsupported: journal tag overwrites journal"); return unsupported } }
-        }
+    v.plan.nh = n
+    (mut v.plan.last).reserve(n)
+    (mut v.plan.revoked).reserve(n)
+    for _ in 0..n {
+        (mut v.plan.last).push(0 - 1)
+        (mut v.plan.revoked).push(0)
     }
-    var written = 0, revoked = 0
-    for i in 0..transactions.len {
-        for tag in transactions[i].tags {
-            var skip = false
-            for j in i..transactions.len {
-                for b in transactions[j].revokes { if b == tag.home { skip = true } }
-            }
-            if skip { revoked += 1; continue }
-            region data {
-                var b = diskio.exact(v.fd, tag.logged * v.bs, v.bs)?
-                if tag.flags & 1 != 0 { put_be(mut b, 0, 0xc03b3998) }
-                diskio.write_at(v.fd, tag.home * v.bs, b)?
-                written += 1
-            }
-        }
+    let _recorded = walk(mut v, 2)?
+    true
+}
+/// The superblock and descriptors as the plan leaves them, read through it into the volume's own buffers (no
+/// second copy is kept). check_copy has already held every group's addresses and the geometry unchanged.
+fn refresh(mut v: Volume) -> () ! {io} {
+    region view {
+        let sb = vread(v, 1024, 1024)?
+        diskio.paste(mut v.sb, 0, sb)
+    }
+    diskio.put(mut v.sb, 96, u(v.sb, 96, 4) & 4294967291, 4)
+    region view {
+        let gd = vread(v, (v.first + 1) * v.bs, v.groups.len * 32)?
+        diskio.paste(mut v.gd, 0, gd)
+    }
+}
+/// Whether a planned repair would change the journal's map: its inode's bytes or any of its places.
+fn touches_journal(v: Volume, at: int, len: int) -> bool {
+    if at < v.plan.jat + v.isize && at + len > v.plan.jat { return true }
+    var b = at / v.bs
+    while b * v.bs < at + len {
+        if journal_place(v.plan, b) { return true }
+        b += 1
+    }
+    false
+}
+/// Write the plan: every copy in log order, then read every home back before the log is consumed; then the
+/// journal superblock (sequence advanced, start 0) and the primary superblock (needs_recovery cleared), each
+/// synced and read back. A home that reads back different fails as io with the log kept, never as a refusal.
+fn apply_replay(mut v: Volume) -> int ! {io} {
+    let written = walk(mut v, 3) else |e| match e {
+        io => { return io },
+        unsupported => { return io },
     }
     fs_sync(v.fd) else |_| { return io }
+    for k in 0..v.plan.nh {
+        if !applies(v.plan, k) { continue }
+        region verify {
+            let want = payload(v, (v.plan.last[k] >> 1) & 524287, v.plan.last[k] & 1 != 0)?
+            let got = diskio.exact(v.fd, v.plan.homes[k] * v.bs, v.bs)?
+            if !diskio.equal(want, got) {
+                let home = v.plan.homes[k]
+                print("fsck.ext2: journal replay: block {home} reads back different from its log copy; the log is kept")
+                return io
+            }
+        }
+    }
     // e2fsck also advances the sequence for needs_recovery with start=0.
-    put_be(mut sb, 24, (seq + 1) & 4294967295)
-    put_be(mut sb, 28, 0)
-    diskio.write_at(v.fd, map[0] * v.bs, sb)?
+    let next = (v.plan.seq + v.plan.txs + 1) & 4294967295
+    put_be(mut v.plan.jsb, 24, next)
+    put_be(mut v.plan.jsb, 28, 0)
+    diskio.write_at(v.fd, v.plan.map[0] * v.bs, v.plan.jsb)?
     fs_sync(v.fd) else |_| { return io }
     var home = diskio.exact(v.fd, 1024, 1024)?
     diskio.put(mut home, 96, u(home, 96, 4) & 0xfffffffb, 4)
     diskio.write_at(v.fd, 1024, home)?
     fs_sync(v.fd) else |_| { return io }
-    let n = transactions.len
-    print("Journal recovery complete: {n} transactions, {written} blocks, {revoked} revoked")
-    true
+    region verify {
+        let js = diskio.exact(v.fd, v.plan.map[0] * v.bs, v.bs)?
+        let sb = diskio.exact(v.fd, 1024, 1024)?
+        if !diskio.equal(js, v.plan.jsb) || !diskio.equal(sb, home) {
+            print("fsck.ext2: journal replay: the journal or primary superblock reads back different; recovery not complete")
+            return io
+        }
+        let watch = sb_watch()
+        var i = 0
+        while i < watch.len {
+            let o = watch[i], w = watch[i + 1]
+            if o != 96 && u(sb, o, w) != u(v.sb, o, w) {
+                print("fsck.ext2: journal replay: the primary superblock's layout changed; recovery not complete")
+                return io
+            }
+            i += 2
+        }
+    }
+    written
 }
