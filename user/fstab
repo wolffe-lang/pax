@@ -3,4 +3,6 @@
 # QEMU is given one (-drive ... -device virtio-blk-pci), is /home;
 # without it /home stays the in-memory tree's. Write-back by default
 # (R-px63-3): `sync` in the options writes every change through.
+# `nofail` excuses a disk that is absent, never one that is present and fails
+# to mount: that mount point is then not usable until the disk is mounted.
 /dev/vda	/home	ext2	defaults	0	2
