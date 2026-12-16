@@ -142,6 +142,11 @@ row_pass() { printf 'PASS %s\n' "$*"; }
 row_fail() { printf 'FAIL %s\n' "$*"; fail=1; }
 
 if [ -z "$images" ]; then
+    # A separate native BIOS test copy measures futex wake work. Never
+    # put its counters in the ordinary images or the timed switch rows.
+    if [ -z "${PAX_SLOTS_SESSIONS:-}" ] && [ -z "$only" ] && [ "$noboot" = 0 ]; then
+        "$here/mpx5-slots.d/futex-run" || bad "futex wake work"
+    fi
     wolf=${PAX_WOLF:-wolf}
     need "$wolf" cc
     say "wolf: $("$wolf" --version | head -n 1)"
