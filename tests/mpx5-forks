@@ -201,6 +201,7 @@ if [ -z "$images" ]; then
         exit "$fail"
     fi
 fi
+python3 -I "$here/mpx5-forks.d/charge.py" "$PAX_ROOT" || fail=1
 lx=$images/linux
 [ -d "$lx" ] || die "no $lx (build first, and run the Linux side)"
 
