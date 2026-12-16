@@ -1436,7 +1436,7 @@ fn aio(disk: u64) -> u64 {
         f = pa + hh()
         put_dw(disk, D_AIO, f)
         var k: u64 = 0
-        while k < CH_FRAMES {
+        while k < 0 {
             let r = zeroed()
             if r != 0 {
                 wr(f + (CH_RING + k) * 8, r + hh())
