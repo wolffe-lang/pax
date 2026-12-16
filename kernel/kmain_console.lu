@@ -680,7 +680,7 @@ export fn kmain() {
         tree.adopt_staged()
     }
     let _root = if staged { 0 } else { fstab.mount_root() } // px67: `/` on the disk, when the command line says `root=`
-    fstab.defer_usb(usb) // pax#849: a line naming a disk not found yet that may be a USB one waits for attach_usb below
+    fstab.defer_usb(false) // pax#849: a line naming a disk not found yet that may be a USB one waits for attach_usb below
     let _mounted = fstab.mount_all()
     // px93: the stick's upgrade entry alone mounts the listed disk's root; px115: never over the
     // installed root a refused staged boot made `/`
