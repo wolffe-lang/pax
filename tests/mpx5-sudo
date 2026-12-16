@@ -208,7 +208,7 @@ linux_ct() {
     if [ -z "$eng" ]; then command -v docker >/dev/null 2>&1 && eng=docker || { command -v podman >/dev/null 2>&1 && eng=podman; }; fi
     if [ -z "$eng" ]; then say "SKIP linux-ct reason=no container engine (docker or podman)"; return 0; fi
     mkdir -p "$o"
-    ensure_oracle_image "$eng" "$img" "$PAX_ROOT/notes/px103" || { bad "L1: cannot build $img"; return 0; }
+    ensure_oracle_image "$eng" "$img" "$PAX_ROOT/notes/px103" 2>/dev/null || { bad "L1: cannot build $img"; return 0; }
     if [ -f "$b/show" ]; then cp "$b/show" "$o/show"; else cc -static -O1 -o "$o/show" "$PAX_ROOT/notes/px103/show.c" || { bad "L1: cc show.c"; return 0; }; fi
     cp "$b/sudo" "$o/sudo-pax"; cp "$PAX_ROOT/notes/px103/sudo-ct.sh" "$o/sudo-ct.sh"
     "$eng" run --rm --network none --hostname pax -v "$o:/ct" "$img" bash /ct/sudo-ct.sh /ct/show /ct/sudo-pax > "$o/pax.txt" 2>&1
