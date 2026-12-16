@@ -96,8 +96,10 @@
 #   R12 px160 (pax#472): the end waits out a daemon's writes on a slow
 #       disk. `late` boots with the disk held to two writes a second; at
 #       reboot(2) the late daemon's five synced writes take longer than
-#       the grace by the clock, in stretches with interrupts off (the
-#       disk is polled), which the grace does not count: /late.txt is on
+#       the grace by the clock, in stretches the grace does not count:
+#       with interrupts off (the disk polled under the kernel lock), or
+#       off the lock with interrupts on (pax#849's waits, kernel/block's
+#       `gap`, whose ticks the end takes out): /late.txt is on
 #       partition 2 after the reset, its line says the writes took more
 #       than 2000 ms; only linger's SIGTERM-ignoring daemon is named by
 #       `PAX: SIGKILL at the end:`; one SIGKILL after the grace; clean.
