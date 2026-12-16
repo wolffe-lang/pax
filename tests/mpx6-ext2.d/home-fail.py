@@ -1,61 +1,114 @@
 #!/usr/bin/env python3
-"""#599: a /home that cannot be mounted must fail where programs can see it, not be replaced by memory.
+"""#599: a /home that cannot be mounted must fail where programs and people can see it, never be replaced by memory.
 
-    home-fail.py REPO KERNEL WORK
+    home-fail.py REPO KERNEL WORK [--firmware bios|uefi] [--auth DIR] [--init FILE]
+    home-fail.py --selftest
 
-KERNEL is the console kernel (tools/build-kernel's kmain_console.elf). Each row is one boot: the initramfs holds
-the row's /etc/fstab and homeprobe (built here, static) as the run list's one command; a disk, when the row has
-one, is a fresh 32 MiB ext2 volume made by mke2fs and checked clean by e2fsck -fn. A present disk that fails is
-made deterministically: QEMU's blkdebug answers every read of the group descriptor block (sector 8, which only the
-mount reads; the disk's own probe reads block 0) with EIO, so no host timing decides it. homeprobe prints, on the serial line, /proc/pax-fstab's lines, a create and a mkdir below /home (a
-scripted writer, run before any login) and a listing of /.
+KERNEL is the console kernel (tools/build-kernel's kmain_console.elf). Each row is a boot, or a part of one, of an
+initramfs made here. A disk, when the row has one, is a fresh 32 MiB ext2 volume labelled pax-home, made by mke2fs
+and checked clean by e2fsck -fn. A present disk that fails is made deterministically: QEMU's blkdebug answers every
+read of the group descriptor block (sector 8, which only the mount reads; the disk's own probe reads block 0) with
+EIO, so no host timing decides it.
 
-Rows predicted RED on the unchanged kernel, then green:
+The probe boots run homeprobe (built here, static) from /etc/pax-run: it prints, on the serial line, /proc/pax-fstab's
+lines, a create and a mkdir below /home (a scripted writer, run before any login) and a listing of /. The login boots
+are an installed system's console: /etc/pax-run is /bin/login (tools/mkauth's, or --auth's), which as pid 1 execs
+/bin/init (tools/mkinit's, or --init), which starts login in a session of its own; every account's shell is homesh
+(built here, static: a stand-in that reports the session it was given and answers one command a line, as mpx6-usb's
+refusal-shell does), and the rows type at the console through COM1. Passwords are made at run time and hashed by
+mkshadow (tools/mkauth's); none is written to a log or a result.
+
+The visible line: for a required /home that did not mount, the kernel prints, before the first program, a line that
+starts `fstab: /home is not mounted (`, and login prints it again at an affected login. Its wording is its own
+change; SAID below is this file's copy of the start, so a new wording changes that one line here too.
+
+Rows predicted RED on the unchanged kernel, then green (the reasons a verdict may carry are in brackets):
   HOME-present-bad          `/dev/vda /home ext2 defaults`, the disk present, its descriptors unreadable (EIO):
-                            /proc/pax-fstab says `/home /dev/vda failed vda -5`; the create and the mkdir below
-                            /home fail with EIO (5): nothing is written to memory in /home's place
+                            /proc/pax-fstab says `/home /dev/vda failed vda -5` [status]; the create and the mkdir
+                            below /home fail with EIO (5), so nothing is written to memory in /home's place
+                            [written]; the line is said [silent]
   HOME-present-bad-nofail   the same with nofail: a present device that fails is not an optional absence
-  HOME-missing-required     no disk for that line: `/home /dev/vda absent`; create and mkdir fail with EIO
-  HOME-status               /home mounted and a required /mnt/x with no disk: `/home /dev/vda mounted vda` and
-                            `/mnt/x /dev/vdb absent`, one line each
+  HOME-missing-required     no disk for that line: `/home /dev/vda absent`; create and mkdir fail with EIO; said
+  HOME-usb-absent           `LABEL=pax-home /home ext2 defaults`, an xHCI controller and no disk: the line waits for
+                            the USB disks and none brings it: `/home LABEL=pax-home absent`; EIO; said
+  HOME-status               /home mounted, a required /mnt/x and an optional /mnt/y with no disk: one line each,
+                            `/home /dev/vda mounted vda`, `/mnt/x /dev/vdb absent`, `/mnt/y /dev/vdc absent-optional`
+  HOME-usb-late             `LABEL=pax-home /home ...` on a USB disk, mounted once the USB disks are attached:
+                            `/home LABEL=pax-home mounted sda` [status]; the create lands on the disk [lost, refused]
+                            and nothing is said [said]: no guard is left from before the disk came
+  HOME-login-refused        /home failed and root able to log in: pax (home /home/pax) authenticates normally, is
+                            told the line [label] and gets no session [session]: `login:` again
+  HOME-recovery-session     /home failed and no account outside /home able to log in (root locked, pax in group sudo
+                            with a password): pax authenticates normally and gets a labelled session: the line said
+                            after the password [label], at / with HOME=/ [place], its own ids, uid and gid 1000,
+                            groups 27 and 1000 [ids], no more rights: EACCES in / and /etc [rights], EIO at and
+                            below its home [written], /tmp writable [usable]; root's try refused [setup]
+  HOME-recovery-quiet       the same with `quiet` on the kernel command line
 Controls, green before and after (what must not change):
+  HOME-root-shell           /home failed: root reaches a shell at the console (homesh as a run-list command after
+                            homeprobe: uid 0, a create in /root and in /tmp, a listing of / with home) [console], and
+                            through login with its password (uid 0 at /root with HOME=/root, the same) [login]
   HOME-mounted              a good disk: the create lands on the disk (debugfs reads it back), the mkdir succeeds
-  HOME-optional-unguarded   `nofail` and no disk (the diskless playground): create and mkdir succeed, in memory
+  HOME-optional-unguarded   `nofail` and no disk (the diskless playground): create and mkdir succeed, in memory,
+                            and nothing is said, exactly as before
   HOME-unconfigured         no /home line, no disk: create and mkdir succeed
-  HOME-other-fails          /home mounted, a required /mnt/x with no disk: /home's create lands on its disk
+  HOME-other-fails          HOME-status's boot: /home's create lands on its disk
   HOME-ls-root              HOME-present-bad's boot: a listing of / succeeds and shows home
-Each prints `PASS <row>: {json}` or `FAIL <row>: {json}` with `why`. Not yet here (next): root's shell and the
-recovery session through the shipped login, a deferred USB /home, the visible wording, and quiet boots.
+Each prints `PASS <row>: {json}` or `FAIL <row>: {json}`, its reasons in `why` (`setup`: the row could not be run).
+Exit 0 when every row passed, 1 otherwise. --selftest (no QEMU, no kernel) runs the judges on transcripts written
+here, and the login rows' console on two FIFOs against a child that plays login; on a host with `cc`, homesh too.
 """
+import argparse
 import json
 import os
 from pathlib import Path
 import re
 import runpy
+import secrets
+import select
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 
-repo, kernel, work = (Path(a).resolve() for a in sys.argv[1:4])
-here = Path(__file__).resolve().parent
-EIO = 5
+HERE = Path(__file__).resolve().parent
+EIO, EACCES = 5, 13
+SAID = 'fstab: %s is not mounted ('
 GD_READ = ('[inject-error]\nevent = "read_aio"\niotype = "read"\nerrno = "5"\nsector = "8"\nimmediately = "off"\n')
+HOME_LINE = '/dev/vda\t/home\text2\tdefaults\t0\t2\n'
+NOFAIL_LINE = '/dev/vda\t/home\text2\tdefaults,nofail\t0\t2\n'
+LABEL_LINE = 'LABEL=pax-home\t/home\text2\tdefaults\t0\t2\n'
+OTHER = HOME_LINE + '/dev/vdb\t/mnt/x\text2\tdefaults\t0\t2\n/dev/vdc\t/mnt/y\text2\tdefaults,nofail\t0\t2\n'
+PASSWD = 'root:x:0:0:root:/root:/bin/homesh\npax:x:1000:1000:pax:/home/pax:/bin/homesh\n'
+GROUP = 'root:x:0:\nsudo:x:27:pax\npax:x:1000:\n'
+ROOT_CMDS = ('create /root/session-written', 'create /tmp/session-written', 'ls /')
+PAX_CMDS = ('create /home/pax/session-written', 'stat /home/pax', 'create /etc/session-written',
+            'create /session-written', 'create /tmp/session-written')
+PROMPT = r'^\S+ login: '  # `HOST login: ` at a line's start; never login's own `login: <why>` lines
+REPO = WORK = KERNEL = None
+ARGS = None
+SECRETS = []
 results = []
 
 
-def run(argv, log=None):
+class RowError(Exception):
+    pass
+
+
+def run(argv, log=None, data=None):
     argv = [str(x) for x in argv]
     if argv[0] in ('mke2fs', 'e2fsck', 'debugfs') and os.environ.get('PAX_E2FS_NATIVE') != '1':
-        argv = [str(repo / 'tools/e2fs'), str(Path(argv[-1]).parent), *argv]
-    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        argv = [str(REPO / 'tools/e2fs'), str(Path(argv[-1]).parent), *argv]
+    p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if log:
-        (work / log).write_bytes(p.stdout)
+        (WORK / log).write_bytes(p.stdout)
     return p
 
 
 def disk(name):
-    path = work / (name + '.img')
+    path = WORK / (name + '.img')
     with path.open('wb') as f:
         f.truncate(32 << 20)
     p = run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-L', 'pax-home', path], name + '.mke2fs.log')
@@ -65,32 +118,184 @@ def disk(name):
     return path
 
 
-def boot(name, fstab, drives, rule=None):
-    """One boot; the probe's PROBE lines as a dict (key: the word after PROBE, value: the rest)."""
-    d = work / name
+def usb(image=None):
+    """QEMU's xHCI, with `image` as a USB mass-storage disk on it (sda) when one is given."""
+    args = ['-device', 'qemu-xhci,id=xh']
+    if image is not None:
+        args += ['-drive', 'file=%s,if=none,id=u0,format=raw' % image, '-device', 'usb-storage,bus=xh.0,drive=u0']
+    return args
+
+
+def fields(text):
+    """`k=v k=v ...` as a dict (words without `=` left out)."""
+    return dict(w.split('=', 1) for w in text.split() if '=' in w)
+
+
+def parse_probe(text):
+    """homeprobe's PROBE lines as a dict (key: the word after PROBE, value: the rest); every `fstab:` line; the
+    whole text."""
+    probe = {'fstab-lines': [], 'text': text}
+    for line in text.splitlines():
+        m = re.match(r'PROBE (\S+) ?(.*)$', line)
+        if m and m[1] == 'fstab-line':
+            probe['fstab-lines'].append(m[2])
+        elif m:
+            probe[m[1]] = m[2]
+    probe['fstab-log'] = [l for l in text.splitlines() if l.startswith('fstab:')]
+    return probe
+
+
+def parse_sh(text):
+    """homesh's lines: `start` (its fields), and each answer by its command (`create PATH`: its fields)."""
+    sh = {}
+    for line in text.splitlines():
+        m = re.match(r'SH start (.*)$', line)
+        if m:
+            sh['start'] = fields(m[1])
+            continue
+        m = re.match(r'SH (create|mkdir|stat|ls) (\S+) (errno=.*)$', line)
+        if m:
+            sh[m[1] + ' ' + m[2]] = fields(m[3])
+        elif line == 'SH exit':
+            sh['exit'] = True
+    return sh
+
+
+def said(text, point='/home'):
+    return any(SAID % point in line for line in text.splitlines())
+
+
+def errno_of(probe, key):
+    m = re.match(r'errno=(-?\d+)', probe.get(key, ''))
+    return int(m[1]) if m else None
+
+
+def verdict(row, why, **kw):
+    r = {'case': row, 'pass': not why, 'why': sorted(why), **kw}
+    text = json.dumps(r)
+    for s in SECRETS:
+        text = text.replace(s, '<password>')
+    r = json.loads(text)
+    results.append(r)
+    print(('PASS ' if r['pass'] else 'FAIL ') + row + ': ' + text, flush=True)
+
+
+def judge_guarded(probe, line):
+    """A failed required /home: its status line, both writes refused with EIO, the line said."""
+    why = set()
+    if line not in probe['fstab-lines']:
+        why.add('status')
+    if errno_of(probe, 'create') != EIO or errno_of(probe, 'mkdir') != EIO:
+        why.add('written')
+    if not said(probe['text']):
+        why.add('silent')
+    return why
+
+
+def judge_usable(probe, landed=None, line=None):
+    """/home usable as before: create and mkdir succeed (and land on the disk when there is one), nothing said of
+    /home, and its status line when one is asked for."""
+    why = set()
+    if errno_of(probe, 'create') != 0 or errno_of(probe, 'mkdir') != 0:
+        why.add('refused')
+    if landed is False:
+        why.add('lost')
+    if said(probe['text']):
+        why.add('said')
+    if line is not None and line not in probe['fstab-lines']:
+        why.add('status')
+    return why
+
+
+def judge_root_console(sh):
+    """The console's root shell (homesh report, a run-list command): root, its creates, a listing with home."""
+    s = sh.get('start') or {}
+    ok = (s.get('uid'), s.get('euid')) == ('0', '0') and sh.get('exit') is True
+    for c in ('create /root/console-written', 'create /tmp/console-written'):
+        ok = ok and (sh.get(c) or {}).get('errno') == '0'
+    ls = sh.get('ls /') or {}
+    ok = ok and ls.get('errno') == '0' and ls.get('home') == '1'
+    return set() if ok else {'console'}
+
+
+def judge_root_login(root):
+    """Root through login: a shell, uid 0 at /root with HOME=/root, its creates, a listing with home."""
+    s = root.get('start')
+    if s is None:
+        return {'login'}
+    ok = (s.get('uid'), s.get('euid'), s.get('cwd'), s.get('home')) == ('0', '0', '/root', '/root')
+    for c in ROOT_CMDS[:2]:
+        ok = ok and (root.get(c) or {}).get('errno') == '0'
+    ls = root.get('ls /') or {}
+    ok = ok and ls.get('errno') == '0' and ls.get('home') == '1'
+    return set() if ok else {'login'}
+
+
+def judge_refused(pax):
+    """An affected login while root can log in: told the line, no session."""
+    why = set()
+    if pax.get('start') is not None:
+        why.add('session')
+    if not said(pax.get('shown', '')):
+        why.add('label')
+    return why
+
+
+def judge_recovery(out):
+    """An affected login while no account outside /home can: a labelled session at / with HOME=/, the account's own
+    ids and rights, EIO at and below its home, /tmp writable; root's own try refused."""
+    why = set()
+    if (out.get('root') or {}).get('start') is not None:
+        why.add('setup')
+    pax = out.get('pax') or {}
+    if not said(pax.get('shown', '')):
+        why.add('label')
+    s = pax.get('start')
+    if s is None:
+        return why | {'session'}
+    if s.get('cwd') != '/' or s.get('home') != '/':
+        why.add('place')
+    if (s.get('uid'), s.get('euid'), s.get('gid'), s.get('egid'), s.get('groups')) != ('1000',) * 4 + ('27,1000',):
+        why.add('ids')
+
+    def e(c):
+        return (pax.get(c) or {}).get('errno')
+    if e('create /home/pax/session-written') != str(EIO) or e('stat /home/pax') != str(EIO):
+        why.add('written')
+    if e('create /etc/session-written') != str(EACCES) or e('create /session-written') != str(EACCES):
+        why.add('rights')
+    if e('create /tmp/session-written') != '0':
+        why.add('usable')
+    return why
+
+
+def boot(name, fstab, drives=(), rule=None, extra=(), runlist='/bin/homeprobe\n'):
+    """One probe boot: its serial text, parsed (parse_probe)."""
+    d = WORK / name
     d.mkdir()
     (d / 'fstab').write_text(fstab)
-    (d / 'pax-run').write_text('/bin/homeprobe\n')
+    (d / 'pax-run').write_text(runlist)
     cpio, iso = d / 'initramfs.cpio', d / 'boot.iso'
-    p = run([repo / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/', '/mnt/', '/mnt/x/',
-             '/bin/homeprobe=%s:755' % (work / 'homeprobe'),
+    p = run([REPO / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/', '/mnt/', '/mnt/x/', '/mnt/y/', '/root/:700',
+             '/tmp/:1777', '/bin/homeprobe=%s:755' % (WORK / 'homeprobe'), '/bin/homesh=%s:755' % (WORK / 'homesh'),
              '/etc/pax-run=%s:644' % (d / 'pax-run'), '/etc/fstab=%s:644' % (d / 'fstab')], name + '.cpio.log')
     assert p.returncode == 0, ('mkinitramfs', p.stdout[-300:])
-    p = run([repo / 'tools/mkimage', '--conf', repo / 'boot/limine-initramfs.conf', '--add', cpio, 'initramfs.cpio',
-             kernel, iso], name + '.iso.log')
+    p = run([REPO / 'tools/mkimage', '--conf', REPO / 'boot/limine-initramfs.conf', '--add', cpio, 'initramfs.cpio',
+             KERNEL, iso], name + '.iso.log')
     assert p.returncode == 0, ('mkimage', p.stdout[-300:])
     serial, sock = d / 'serial.txt', str(d / 'qmp.sock')
     serial.write_bytes(b'')
-    cmd = [repo / 'tools/qemu-run', '--accel', 'auto', '--firmware', 'bios', '--serial', serial, '--timeout', '300']
+    cmd = [REPO / 'tools/qemu-run', '--accel', 'auto', '--firmware', ARGS.firmware, '--serial', serial,
+           '--timeout', '300']
     for drive in drives:
         cmd += ['--drive', drive]
-    cmd += [iso, '--', '-m', '512M', '-qmp', 'unix:%s,server=on,wait=off' % sock]
+    cmd += [iso, '--', '-m', '512M', '-qmp', 'unix:%s,server=on,wait=off' % sock, *extra]
     if rule:
         cfg = d / 'blkdebug.cfg'
         cfg.write_text(rule)
         cmd += ['-set', 'drive.d0.file=blkdebug:%s:%s' % (cfg, drives[0])]
     q = subprocess.Popen([str(x) for x in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    quit_qmp = runpy.run_path(str(here.parent / 'mpx6-fsck.d/monitor.py'))['quit_qmp']
+    quit_qmp = runpy.run_path(str(HERE.parent / 'mpx6-fsck.d/monitor.py'))['quit_qmp']
     start, ended = time.monotonic(), False
     try:
         while time.monotonic() - start < 240 and q.poll() is None:
@@ -111,52 +316,208 @@ def boot(name, fstab, drives, rule=None):
             out, _ = q.communicate(timeout=60)
         (d / 'runner.log').write_bytes(out or b'')
     text = serial.read_text(errors='replace').replace('\r', '')
+    if not ended and b'\nhalt\n' in serial.read_bytes().replace(b'\r', b''):
+        ended = True
     assert ended and 'PROBE DONE' in text, ('no probe report and halt', text.strip().splitlines()[-6:])
-    probe = {'fstab-lines': []}
-    for line in text.splitlines():
-        m = re.match(r'PROBE (\S+) ?(.*)$', line)
-        if m and m[1] == 'fstab-line':
-            probe['fstab-lines'].append(m[2])
-        elif m:
-            probe[m[1]] = m[2]
-    probe['fstab-log'] = [l for l in text.splitlines() if l.startswith('fstab:')]
-    return probe
+    return parse_probe(text)
 
 
-def errno_of(probe, key):
-    m = re.match(r'errno=(-?\d+)', probe.get(key, ''))
-    return int(m[1]) if m else None
+class Console:
+    """A program's COM1 on two FIFOs (mpx5-init's console): the transcript read as it comes, a line typed a byte
+    every 20 ms. `argv` is the program, given the FIFOs' paths by `make(out, into, monitor)`."""
+
+    def __init__(self, d, make):
+        self.out_fifo, self.in_fifo, self.mon = d / 'com1.out', d / 'com1.in', d / 'monitor'
+        for f in (self.out_fifo, self.in_fifo):
+            os.mkfifo(f, 0o600)
+        self.rfd = os.open(self.out_fifo, os.O_RDWR | os.O_NONBLOCK)
+        self.wfd = os.open(self.in_fifo, os.O_RDWR)
+        self.log = open(d / 'serial.log', 'wb')
+        self.runner = open(d / 'runner.log', 'wb')
+        self.seen, self.cursor = b'', 0
+        argv = make(self.out_fifo, self.in_fifo, self.mon)
+        self.q = subprocess.Popen([str(x) for x in argv], stdin=subprocess.DEVNULL, stdout=self.runner,
+                                  stderr=subprocess.STDOUT)
+
+    def pump(self, wait=0.1):
+        r, _, _ = select.select([self.rfd], [], [], wait)
+        if not r:
+            return
+        try:
+            data = os.read(self.rfd, 65536)
+        except BlockingIOError:
+            return
+        if data:
+            self.log.write(data)
+            self.log.flush()
+            self.seen += data.replace(b'\r', b'')
+
+    def text(self, tail=600):
+        return self.seen.decode(errors='replace')[-tail:]
+
+    def wait(self, pattern, timeout=120):
+        """The first match after the cursor; the cursor moves past it. None after `timeout` seconds or the
+        program's end."""
+        rx = re.compile(pattern.encode(), re.M)
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            m = rx.search(self.seen, self.cursor)
+            if m:
+                self.cursor = m.end()
+                return m
+            if self.q.poll() is not None:
+                self.pump(0.2)
+                m = rx.search(self.seen, self.cursor)
+                if m:
+                    self.cursor = m.end()
+                return m
+            self.pump(0.1)
+        return None
+
+    def type(self, line):
+        time.sleep(0.2)
+        for ch in line.encode() + b'\r':
+            os.write(self.wfd, bytes([ch]))
+            time.sleep(0.02)
+
+    def quit(self):
+        if self.q.poll() is None:
+            try:
+                s = socket.socket(socket.AF_UNIX)
+                s.connect(str(self.mon))
+                s.sendall(b'quit\n')
+                s.close()
+            except OSError:
+                pass
+            try:
+                self.q.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.q.terminate()
+                self.q.wait(timeout=30)
+        self.pump(0.2)
+        self.log.close()
+        self.runner.close()
+        os.close(self.rfd)
+        os.close(self.wfd)
 
 
-def verdict(row, why, **fields):
-    r = {'case': row, 'pass': not why, 'why': sorted(why), **fields}
-    results.append(r)
-    print(('PASS ' if r['pass'] else 'FAIL ') + row + ': ' + json.dumps(r), flush=True)
+def log_in(con, who, password, prompted=False):
+    """`who` at `login:` with `password`: {'shown': what the console showed after the password, up to the shell's
+    start line or the next `login:`; 'start': the start line's fields, or None when no shell started}, and whether
+    the next `login:` was read."""
+    if not prompted and not con.wait(PROMPT, 120):
+        raise RowError('no login prompt for %s: %r' % (who, con.text(400)))
+    con.type(who)
+    if not con.wait(r'Password: ', 30):
+        raise RowError('no Password: prompt for %s: %r' % (who, con.text(400)))
+    at = con.cursor
+    con.type(password)
+    m = con.wait(r'^SH start ([^\n]*)\n|' + PROMPT, 120)
+    if not m:
+        raise RowError('%s: neither a shell nor login: again: %r' % (who, con.text(400)))
+    shown = con.seen[at:m.start()].decode(errors='replace')
+    if m.group(0).startswith(b'SH start'):
+        return {'shown': shown, 'start': fields(m.group(1).decode(errors='replace'))}, False
+    return {'shown': shown, 'start': None}, True
 
 
-def guarded(row, probe, line):
-    """A failed required /home: its status line, and both writes refused with EIO."""
-    why = set()
-    if line not in probe['fstab-lines']:
-        why.add('status')
-    if errno_of(probe, 'create') != EIO or errno_of(probe, 'mkdir') != EIO:
-        why.add('written')
-    verdict(row, why, create=errno_of(probe, 'create'), mkdir=errno_of(probe, 'mkdir'), lines=probe['fstab-lines'],
-            log=probe['fstab-log'])
+def ask(con, cmd, timeout=60):
+    """One command to homesh: its answer's fields (errno=N ...), or None."""
+    verb, path = cmd.split(' ', 1)
+    con.type(cmd)
+    m = con.wait(r'^SH %s %s (errno=[^\n]*)\n' % (verb, re.escape(path)), timeout)
+    return fields(m.group(1).decode(errors='replace')) if m else None
 
 
-def usable(row, probe, image=None):
-    """/home usable as today: create and mkdir succeed (and land on the disk when there is one)."""
-    why = set()
-    if errno_of(probe, 'create') != 0 or errno_of(probe, 'mkdir') != 0:
-        why.add('refused')
-    landed = None
-    if image is not None:
-        p = run(['debugfs', '-R', 'cat /probe-written', image], row + '.debugfs.log')
-        landed = p.returncode == 0 and p.stdout.endswith(b'x')
-        if not landed:
-            why.add('lost')
-    verdict(row, why, create=errno_of(probe, 'create'), mkdir=errno_of(probe, 'mkdir'), landed=landed)
+def end_session(con):
+    con.type('exit')
+    if not con.wait(r'^SH exit\n', 30):
+        raise RowError('the shell did not end: %r' % con.text(400))
+
+
+def script_root_can(con, pw):
+    """Root has a password: pax first (refused, or at the unchanged kernel a session), then root's session."""
+    out = {}
+    out['pax'], prompted = log_in(con, 'pax', pw['pax'])
+    if out['pax']['start'] is not None:
+        out['pax']['create /home/pax/session-written'] = ask(con, 'create /home/pax/session-written')
+        end_session(con)
+        prompted = False
+    out['root'], _ = log_in(con, 'root', pw['root'], prompted)
+    if out['root']['start'] is not None:
+        for c in ROOT_CMDS:
+            out['root'][c] = ask(con, c)
+        end_session(con)
+    return out
+
+
+def script_no_root(con, pw):
+    """Root locked: root's try with a password of no account (refused), then pax's session."""
+    out = {}
+    wrong = secrets.token_urlsafe(18)
+    SECRETS.append(wrong)
+    out['root'], prompted = log_in(con, 'root', wrong)
+    if out['root']['start'] is not None:
+        end_session(con)
+        prompted = False
+    out['pax'], _ = log_in(con, 'pax', pw['pax'], prompted)
+    if out['pax']['start'] is not None:
+        for c in PAX_CMDS:
+            out['pax'][c] = ask(con, c)
+        end_session(con)
+    return out
+
+
+def login_boot(name, root_can, quiet, script):
+    """One boot of an installed system's console with /home's disk present and failing (GD_READ): the run list
+    /bin/login, init its pid 1, every account's shell homesh; `script(con, passwords)` types at it."""
+    d = WORK / name
+    d.mkdir()
+    pw = {'pax': secrets.token_urlsafe(18)}
+    lines = 'pax %s\n' % pw['pax']
+    if root_can:
+        pw['root'] = secrets.token_urlsafe(18)
+        lines = 'root %s\n' % pw['root'] + lines
+    else:
+        lines = 'root !\n' + lines
+    SECRETS.extend(pw.values())
+    p = subprocess.run([str(ARGS.auth / 'mkshadow'), '--cost', '14', '8', '1'], input=lines.encode(),
+                       capture_output=True, timeout=600)
+    assert p.returncode == 0, ('mkshadow', p.returncode, p.stderr.decode(errors='replace')[-300:])
+    shadow = d / 'shadow'
+    shadow.write_bytes(p.stdout)
+    os.chmod(shadow, 0o600)
+    for f, text in (('passwd', PASSWD), ('group', GROUP), ('fstab', HOME_LINE), ('pax-run', '/bin/login\n')):
+        (d / f).write_text(text)
+    cpio, iso = d / 'initramfs.cpio', d / 'boot.iso'
+    p = run([REPO / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/:755', '/home/pax/:750:1000:1000', '/root/:700',
+             '/run/:755', '/tmp/:1777', '/var/:755', '/var/log/:755', '/var/run/:755',
+             '/bin/login=%s:755' % (ARGS.auth / 'login'), '/bin/init=%s:755' % ARGS.init,
+             '/bin/homesh=%s:755' % (WORK / 'homesh'), '/etc/pax-run=%s:644' % (d / 'pax-run'),
+             '/etc/fstab=%s:644' % (d / 'fstab'), '/etc/passwd=%s:644' % (d / 'passwd'),
+             '/etc/group=%s:644' % (d / 'group'), '/etc/shadow=%s:600' % shadow], name + '.cpio.log')
+    assert p.returncode == 0, ('mkinitramfs', p.stdout[-300:])
+    conf = REPO / ('boot/limine-initramfs-quiet.conf' if quiet else 'boot/limine-initramfs.conf')
+    p = run([REPO / 'tools/mkimage', '--conf', conf, '--add', cpio, 'initramfs.cpio', KERNEL, iso], name + '.iso.log')
+    assert p.returncode == 0, ('mkimage', p.stdout[-300:])
+    image = disk(name)
+    cfg = d / 'blkdebug.cfg'
+    cfg.write_text(GD_READ)
+
+    def make(out, into, mon):
+        return [REPO / 'tools/qemu-run', '--firmware', ARGS.firmware, '--accel', 'auto', '--timeout', '600',
+                '--serial', out, '--serial-input', into, '--drive', image, iso, '--',
+                '-monitor', 'unix:%s,server=on,wait=off' % mon, '-m', '768M',
+                '-set', 'drive.d0.file=blkdebug:%s:%s' % (cfg, image)]
+    con = Console(d, make)
+    try:
+        out = script(con, pw)
+        out['quiet'] = quiet
+        first = re.search(PROMPT.encode(), con.seen, re.M)
+        out['kernel-said'] = said(con.seen[:first.start() if first else len(con.seen)].decode(errors='replace'))
+        return out
+    finally:
+        con.quit()
 
 
 def row(name, body):
@@ -166,60 +527,293 @@ def row(name, body):
         verdict(name, {'setup'}, error=repr(e)[:600])
 
 
+def build(out):
+    """homeprobe and homesh (static), and, unless given, login and mkshadow (tools/mkauth) and init (tools/mkinit).
+    Every error is printed; the rows that need a missing program fail `setup` by name."""
+    for prog in ('homeprobe', 'homesh'):
+        p = subprocess.run(['cc', '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-o', str(out / prog),
+                            str(HERE / (prog + '.c'))], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print('home-fail: cc %s: exit %d %s' % (prog, p.returncode, p.stdout.decode(errors='replace')), flush=True)
+    if ARGS.auth is None:
+        ARGS.auth = out / 'auth'
+        p = subprocess.run([str(REPO / 'tools/mkauth'), str(ARGS.auth), 'login', 'mkshadow'], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        (out / 'mkauth.log').write_bytes(p.stdout)
+        print('home-fail: tools/mkauth login mkshadow: exit %d' % p.returncode, flush=True)
+        if p.returncode:
+            print(p.stdout.decode(errors='replace')[-4000:], flush=True)
+    if ARGS.init is None:
+        p = subprocess.run([str(REPO / 'tools/mkinit'), str(out / 'init')], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        (out / 'mkinit.log').write_bytes(p.stdout)
+        print('home-fail: tools/mkinit: exit %d' % p.returncode, flush=True)
+        if p.returncode:
+            print(p.stdout.decode(errors='replace')[-4000:], flush=True)
+        ARGS.init = out / 'init' / 'init'
+
+
 def main():
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
-    p = subprocess.run(['cc', '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-o', str(work / 'homeprobe'),
-                        str(here / 'homeprobe.c')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    assert p.returncode == 0, ('cc homeprobe', p.stdout.decode(errors='replace'))
-    home = '/dev/vda\t/home\text2\tdefaults\t0\t2\n'
-    nofail = '/dev/vda\t/home\text2\tdefaults,nofail\t0\t2\n'
-    other = home + '/dev/vdb\t/mnt/x\text2\tdefaults\t0\t2\n'
+    global REPO, WORK, KERNEL
+    REPO, KERNEL, WORK = (Path(p).resolve() for p in (ARGS.repo, ARGS.kernel, ARGS.work))
+    ARGS.auth = Path(ARGS.auth).resolve() if ARGS.auth else None
+    ARGS.init = Path(ARGS.init).resolve() if ARGS.init else None
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    build(WORK)
+    for prog in ('homeprobe', 'homesh'):
+        assert (WORK / prog).is_file(), 'cc ' + prog
     bad = {}
 
     def present_bad():
-        bad['probe'] = boot('HOME-present-bad', home, [disk('present-bad')], GD_READ)
-        guarded('HOME-present-bad', bad['probe'], '/home /dev/vda failed vda -5')
+        bad['probe'] = boot('HOME-present-bad', HOME_LINE, [disk('present-bad')], GD_READ,
+                            runlist='/bin/homeprobe\n/bin/homesh report\n')
+        p = bad['probe']
+        verdict('HOME-present-bad', judge_guarded(p, '/home /dev/vda failed vda -5'), create=errno_of(p, 'create'),
+                mkdir=errno_of(p, 'mkdir'), lines=p['fstab-lines'], log=p['fstab-log'])
     row('HOME-present-bad', present_bad)
-    row('HOME-present-bad-nofail', lambda: guarded('HOME-present-bad-nofail', boot(
-        'HOME-present-bad-nofail', nofail, [disk('present-bad-nofail')], GD_READ), '/home /dev/vda failed vda -5'))
-    row('HOME-missing-required', lambda: guarded('HOME-missing-required', boot('HOME-missing-required', home, []),
-                                                 '/home /dev/vda absent'))
+
+    def guarded(name, fstab, drives, rule, line, extra=()):
+        p = boot(name, fstab, drives, rule, extra)
+        verdict(name, judge_guarded(p, line), create=errno_of(p, 'create'), mkdir=errno_of(p, 'mkdir'),
+                lines=p['fstab-lines'], log=p['fstab-log'])
+    row('HOME-present-bad-nofail', lambda: guarded('HOME-present-bad-nofail', NOFAIL_LINE, [disk('present-bad-nofail')],
+                                                   GD_READ, '/home /dev/vda failed vda -5'))
+    row('HOME-missing-required', lambda: guarded('HOME-missing-required', HOME_LINE, [], None, '/home /dev/vda absent'))
+    row('HOME-usb-absent', lambda: guarded('HOME-usb-absent', LABEL_LINE, [], None, '/home LABEL=pax-home absent',
+                                           usb()))
 
     def ls_root():
-        probe = bad.get('probe') or boot('HOME-ls-root', home, [disk('ls-root')], GD_READ)
+        probe = bad['probe']
         ok = probe.get('ls-root', '').startswith('errno=0') and probe.get('ls-root', '').endswith('home=1')
         verdict('HOME-ls-root', set() if ok else {'refused'}, ls=probe.get('ls-root'))
     row('HOME-ls-root', ls_root)
 
+    def usable(name, fstab, image=None, drives=(), extra=(), line=None):
+        p = boot(name, fstab, drives, None, extra)
+        landed = None
+        if image is not None:
+            r = run(['debugfs', '-R', 'cat /probe-written', image], name + '.debugfs.log')
+            landed = r.returncode == 0 and r.stdout.endswith(b'x')
+        verdict(name, judge_usable(p, landed, line), create=errno_of(p, 'create'), mkdir=errno_of(p, 'mkdir'),
+                landed=landed, lines=p['fstab-lines'], log=p['fstab-log'])
+        return p
+
     def mounted():
         image = disk('mounted')
-        usable('HOME-mounted', boot('HOME-mounted', home, [image]), image)
+        usable('HOME-mounted', HOME_LINE, image, [image])
     row('HOME-mounted', mounted)
-    row('HOME-optional-unguarded', lambda: usable('HOME-optional-unguarded', boot('HOME-optional-unguarded', nofail, [])))
-    row('HOME-unconfigured', lambda: usable('HOME-unconfigured', boot('HOME-unconfigured', '# no /home line\n', [])))
+    row('HOME-optional-unguarded', lambda: usable('HOME-optional-unguarded', NOFAIL_LINE))
+    row('HOME-unconfigured', lambda: usable('HOME-unconfigured', '# no /home line\n'))
     seen = {}
 
     def other_fails():
         image = disk('other-fails')
-        seen['probe'] = boot('HOME-other-fails', other, [image])
-        usable('HOME-other-fails', seen['probe'], image)
+        seen['probe'] = usable('HOME-other-fails', OTHER, image, [image])
     row('HOME-other-fails', other_fails)
 
     def status():
-        probe = seen.get('probe') or boot('HOME-status', other, [disk('status')])
-        want = ['/home /dev/vda mounted vda', '/mnt/x /dev/vdb absent']
+        probe = seen['probe']
+        want = ['/home /dev/vda mounted vda', '/mnt/x /dev/vdb absent', '/mnt/y /dev/vdc absent-optional']
         missing = [w for w in want if w not in probe['fstab-lines']]
         verdict('HOME-status', {'status'} if missing else set(), missing=missing, lines=probe['fstab-lines'])
     row('HOME-status', status)
-    for img in work.glob('*.img'):
+
+    def usb_late():
+        image = disk('usb-late')
+        usable('HOME-usb-late', LABEL_LINE, image, extra=usb(image), line='/home LABEL=pax-home mounted sda')
+    row('HOME-usb-late', usb_late)
+    s1 = {}
+
+    def login_refused():
+        s1['out'] = login_boot('login-root-can', True, False, script_root_can)
+        pax = s1['out']['pax']
+        verdict('HOME-login-refused', judge_refused(pax), shell=pax['start'], shown=pax['shown'][-600:],
+                create=pax.get('create /home/pax/session-written'))
+    row('HOME-login-refused', login_refused)
+
+    def root_shell():
+        why = judge_root_console(parse_sh(bad['probe']['text'])) if 'probe' in bad else {'console'}
+        root = s1['out']['root'] if 'out' in s1 else {}
+        why |= judge_root_login(root)
+        verdict('HOME-root-shell', why, console=parse_sh(bad['probe']['text']) if 'probe' in bad else None,
+                login={k: v for k, v in root.items() if k != 'shown'})
+    row('HOME-root-shell', root_shell)
+
+    def recovery(name, quiet):
+        out = login_boot(name, False, quiet, script_no_root)
+        pax = out['pax']
+        verdict(name, judge_recovery(out), root_shell=out['root']['start'], shell=pax['start'],
+                shown=pax['shown'][-600:], answers={c: pax.get(c) for c in PAX_CMDS}, quiet=quiet,
+                kernel_said=out['kernel-said'])
+    row('HOME-recovery-session', lambda: recovery('HOME-recovery-session', False))
+    row('HOME-recovery-quiet', lambda: recovery('HOME-recovery-quiet', True))
+    for img in WORK.glob('*.img'):
         img.unlink()
-    (work / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
+    (WORK / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
     failed = [r['case'] for r in results if not r['pass']]
     print('home-fail: %d pass, %d fail' % (len(results) - len(failed), len(failed)), flush=True)
     return 1 if failed else 0
 
 
+# --- the self-test: the judges on transcripts written here, the console on FIFOs, homesh's own lines ---------------
+
+FAKE_LOGIN = r'''
+import os, sys
+out = os.open(sys.argv[1], os.O_WRONLY)
+inp = open(sys.argv[2], 'rb', buffering=0)
+label, mode = sys.argv[3], sys.argv[4]
+def say(s):
+    os.write(out, s.encode().replace(b'\n', b'\r\n'))
+def line():
+    b = b''
+    while not b.endswith(b'\r'):
+        c = inp.read(1)
+        if not c:
+            sys.exit(0)
+        b += c
+    return b[:-1].decode()
+for turn in range(2):
+    say('pax login: ')
+    name = line()
+    say(name + '\nPassword: ')
+    if line() != 'right' or (mode == 'no-root' and name == 'root'):
+        say('\nLogin incorrect\n')
+        continue
+    if mode == 'root-can' and name == 'pax':
+        say('\n' + label + '\nLog in as root to repair it.\n')
+        continue
+    ids = 'uid=0 euid=0 gid=0 egid=0 groups=0 cwd=/root home=/root' if name == 'root' else \
+        'uid=1000 euid=1000 gid=1000 egid=1000 groups=27,1000 cwd=/ home=/'
+    say('\n' + (label + '\n' if name == 'pax' else '') + 'SH start argv0=-homesh ' + ids + '\n')
+    while True:
+        c = line()
+        say(c + '\n')
+        if c == 'exit':
+            say('SH exit\n')
+            break
+        verb, path = c.split(' ', 1)
+        e = 5 if path.startswith('/home') else 0 if name == 'root' else 13 if path.count('/') == 1 or \
+            path.startswith('/etc') else 0
+        say('SH %s %s errno=%d%s\n' % (verb, path, e, ' entries=11 home=1' if verb == 'ls' else ''))
+'''
+
+
+def selftest():
+    fails = []
+
+    def check(name, got, want):
+        if got != want:
+            fails.append('%s: got %r, want %r' % (name, got, want))
+        print('selftest %s %s: %r' % ('ok' if got == want else 'BAD', name, got), flush=True)
+    said_line = SAID % '/home' + 'vda, /dev/vda: -5 EIO); nothing can be saved under /home until it is'
+    trunk = parse_probe('fstab: /dev/vda on /home: not mounted, -5\nPROBE fstab errno=2\nPROBE create errno=0\n'
+                        'PROBE mkdir errno=0\nPROBE ls-root errno=0 entries=9 home=1\nPROBE DONE\n')
+    fixed = parse_probe(said_line + '\nPROBE fstab errno=0\nPROBE fstab-line /home /dev/vda failed vda -5\n'
+                        'PROBE create errno=5\nPROBE mkdir errno=5\nPROBE ls-root errno=0 entries=9 home=1\n'
+                        'PROBE DONE\n')
+    check('guarded trunk', judge_guarded(trunk, '/home /dev/vda failed vda -5'), {'status', 'written', 'silent'})
+    check('guarded fixed', judge_guarded(fixed, '/home /dev/vda failed vda -5'), set())
+    check('guarded wrong line', judge_guarded(fixed, '/home /dev/vda absent'), {'status'})
+    ok = parse_probe('PROBE fstab errno=0\nPROBE fstab-line /home LABEL=pax-home mounted sda\nPROBE create errno=0\n'
+                     'PROBE mkdir errno=0\nPROBE DONE\n')
+    check('usable trunk usb-late', judge_usable(parse_probe('PROBE fstab errno=2\nPROBE create errno=0\n'
+                                                            'PROBE mkdir errno=0\n'), True,
+                                                '/home LABEL=pax-home mounted sda'), {'status'})
+    check('usable fixed usb-late', judge_usable(ok, True, '/home LABEL=pax-home mounted sda'), set())
+    check('usable lost and said', judge_usable(parse_probe(said_line + '\nPROBE create errno=0\nPROBE mkdir errno=0\n'),
+                                               False), {'lost', 'said'})
+    check('usable refused', judge_usable(fixed), {'refused', 'said'})
+    report = ('SH start argv0=/bin/homesh uid=0 euid=0 gid=0 egid=0 groups=0 cwd=/ home=/\n'
+              'SH create /root/console-written errno=0\nSH create /tmp/console-written errno=0\n'
+              'SH ls / errno=0 entries=11 home=1\nSH exit\n')
+    check('root console', judge_root_console(parse_sh(fixed['text'] + report)), set())
+    check('root console no exit', judge_root_console(parse_sh(report.replace('SH exit\n', ''))), {'console'})
+    check('root console no home', judge_root_console(parse_sh(report.replace('home=1', 'home=0'))), {'console'})
+    root = {'start': fields('argv0=-homesh uid=0 euid=0 gid=0 egid=0 groups=0 cwd=/root home=/root'),
+            'create /root/session-written': {'errno': '0'}, 'create /tmp/session-written': {'errno': '0'},
+            'ls /': {'errno': '0', 'entries': '11', 'home': '1'}}
+    check('root login', judge_root_login(root), set())
+    check('root login none', judge_root_login({'start': None}), {'login'})
+    check('root login at /', judge_root_login(dict(root, start=dict(root['start'], cwd='/'))), {'login'})
+    check('refused trunk', judge_refused({'shown': '\n', 'start': fields('uid=1000 cwd=/home/pax home=/home/pax')}),
+          {'session', 'label'})
+    check('refused fixed', judge_refused({'shown': '\n' + said_line + '\nLog in as root to repair it.\n',
+                                          'start': None}), set())
+    pax_trunk = {'shown': '\n', 'start': fields('argv0=-homesh uid=1000 euid=1000 gid=1000 egid=1000 groups=27,1000 '
+                                                'cwd=/home/pax home=/home/pax'),
+                 'create /home/pax/session-written': {'errno': '0'}, 'stat /home/pax': {'errno': '0'},
+                 'create /etc/session-written': {'errno': '13'}, 'create /session-written': {'errno': '13'},
+                 'create /tmp/session-written': {'errno': '0'}}
+    pax_fixed = dict(pax_trunk, shown='\nNo directory, logging in with HOME=/\n' + said_line + '\n',
+                     start=dict(pax_trunk['start'], cwd='/', home='/'),
+                     **{'create /home/pax/session-written': {'errno': '5'}, 'stat /home/pax': {'errno': '5'}})
+    check('recovery trunk', judge_recovery({'root': {'start': None}, 'pax': pax_trunk}), {'label', 'place', 'written'})
+    check('recovery fixed', judge_recovery({'root': {'start': None}, 'pax': pax_fixed}), set())
+    check('recovery root got in', judge_recovery({'root': {'start': {}}, 'pax': pax_fixed}), {'setup'})
+    check('recovery more rights', judge_recovery({'root': {'start': None}, 'pax': dict(
+        pax_fixed, start=dict(pax_fixed['start'], euid='0'), **{'create /etc/session-written': {'errno': '0'}})}),
+        {'ids', 'rights'})
+    check('recovery no session', judge_recovery({'root': {'start': None}, 'pax': {'shown': said_line, 'start': None}}),
+          {'session'})
+    # The console's own machinery (FIFOs, the cursor, log_in, ask, end_session) against a child playing login.
+    for mode, script in (('no-root', script_no_root), ('root-can', script_root_can)):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            con = Console(d, lambda out, into, mon: [sys.executable, '-I', '-c', FAKE_LOGIN, out, into, said_line,
+                                                     mode])
+            try:
+                got = script(con, {'pax': 'right', 'root': 'right'})
+            finally:
+                con.quit()
+            if mode == 'no-root':
+                check('console root refused', got['root']['start'], None)
+                check('console label', said(got['pax']['shown']), True)
+                check('console recovery', judge_recovery(got), set())
+            else:
+                check('console pax refused', judge_refused(got['pax']), set())
+                check('console root login', judge_root_login(got['root']), set())
+            check('console %s: no password in the log' % mode, b'right' in (d / 'serial.log').read_bytes(), False)
+    # homesh's own lines, where it can be built (Linux with a C compiler): every command, parsed back.
+    if shutil.which('cc') and sys.platform.startswith('linux'):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            p = subprocess.run(['cc', '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-o', str(d / 'homesh'),
+                                str(HERE / 'homesh.c')], capture_output=True)
+            check('cc homesh', (p.returncode, p.stderr.decode(errors='replace')), (0, ''))
+            p = subprocess.run(['cc', '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-o', str(d / 'homeprobe'),
+                                str(HERE / 'homeprobe.c')], capture_output=True)
+            check('cc homeprobe', (p.returncode, p.stderr.decode(errors='replace')), (0, ''))
+            cmds = 'create {0}/f\nstat {0}/f\nmkdir {0}/g\nls {0}\nstat {0}/none\ncreate {0}/none/f\nbogus\nexit\n'
+            p = subprocess.run([str(d / 'homesh')], input=cmds.format(d).encode(), capture_output=True,
+                               cwd=str(d), env={'HOME': str(d), 'PATH': '/usr/bin:/bin'})
+            sh = parse_sh(p.stdout.decode())
+            check('homesh exit', (p.returncode, sh.get('exit')), (0, True))
+            check('homesh start', sorted(sh.get('start', {})), sorted(['argv0', 'uid', 'euid', 'gid', 'egid', 'groups',
+                                                                       'cwd', 'home']))
+            check('homesh cwd home', (sh['start'].get('cwd'), sh['start'].get('home')), (str(d), str(d)))
+            check('homesh answers', [(sh.get(k) or {}).get('errno') for k in (
+                'create %s/f' % d, 'stat %s/f' % d, 'mkdir %s/g' % d, 'ls %s' % d, 'stat %s/none' % d,
+                'create %s/none/f' % d)], ['0', '0', '0', '0', '2', '2'])
+            check('homesh ls', (sh.get('ls %s' % d) or {}).get('entries'), '6')  # . .. homesh homeprobe f g
+            check('homesh bad', b'SH bad bogus' in p.stdout, True)
+    else:
+        print('selftest: homesh not built here (needs Linux and cc): the kit runs it', flush=True)
+    print('home-fail selftest: %d bad' % len(fails), flush=True)
+    for f in fails:
+        print('  ' + f, flush=True)
+    return 1 if fails else 0
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        raise SystemExit(selftest())
+    ap = argparse.ArgumentParser(description='#599 rows')
+    ap.add_argument('repo')
+    ap.add_argument('kernel')
+    ap.add_argument('work')
+    ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
+    ap.add_argument('--auth', help="a directory with login and mkshadow (tools/mkauth's); built here when absent")
+    ap.add_argument('--init', help="/bin/init (tools/mkinit's); built here when absent")
+    ARGS = ap.parse_args()
     raise SystemExit(main())
