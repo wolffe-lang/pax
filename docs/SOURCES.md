@@ -1,5 +1,21 @@
 # SOURCES — what each change was written from
 
+## pax#599 — a mount /etc/fstab asks for that fails (2026-12-16)
+
+No kernel, init, login, PAM or file system implementation source was read. The per-line table
+(`kernel/fstab`, /proc/pax-fstab in `kernel/procfs`), the guard of a failed mount's point (`kernel/tree`,
+`kernel/files`), ext2's -EIO for a mount refused after a read error (`kernel/ext2`) and login's rule
+(`user/login`) are this project's own, written from its existing code and the documents below.
+
+| source | version | consulted for |
+|---|---|---|
+| PAX's own `kernel/tree`, `kernel/files`, `kernel/fstab`, `kernel/procfs`, `kernel/ext2`, `kernel/block`, `user/login`, `user/auth` | this branch's base | read: the mount table, path walks and their errors, the per-inode words and state words, the status records, login's session |
+| man-pages `fstab(5)`, `mount(8)` | 6.x | knowledge: `nofail` (no error reported for a device that is not there), the fields |
+| man-pages `path_resolution(7)`, `mount(2)`, `open(2)`, `rename(2)`, `link(2)`, `rmdir(2)` | 6.x | knowledge: the errors each call may answer (EIO, EBUSY), `..` and links in a walk |
+| man-pages `login(1)`, `login.defs(5)` | Ubuntu 24.04 | knowledge, as for px106: the session's environment; the refusal and the session at `/` are PAX's own rule |
+| QEMU's block driver `blkdebug` | 8.2.2 | black box: an injected EIO on one sector, as the rows' disks fail |
+| e2fsprogs `mke2fs` (`-d`), `debugfs`, `e2fsck` | 1.47.0 | black box: the rows' images made, damaged and read back |
+
 ## Journal replay safety rows for the offline checker (#607, #608)
 
 - Read PAX's own `user/fsck` (`main.lu`, `journal.lu`), `user/disktools/common/diskio.lu`,
