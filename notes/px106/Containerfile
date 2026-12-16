@@ -1,17 +1,22 @@
-# px106: the throwaway Ubuntu 24.04 of notes/px106/auth-ct.sh (localhost/px106-auth:1): px103's
-# base digest, its sudo, and python3 (tools/linux-tty) and whois (mkpasswd), each pinned; no
-# network at run time. login, passwd and su (util-linux) are the base image's own.
-ARG UBUNTU=docker.io/library/ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
-FROM ${UBUNTU} AS sudo-package
-# Keep this amd64 package in sync with notes/px103/Containerfile.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
- && deb=pool/main/s/sudo/sudo_1.9.15p5-3ubuntu5.24.04.4_amd64.deb \
- && (curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o /sudo.deb "https://archive.ubuntu.com/ubuntu/$deb" \
-     || curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o /sudo.deb "https://snapshot.ubuntu.com/ubuntu/20261216T000000Z/$deb") \
- && printf '%s  /sudo.deb\n' deaf622cdfa623d3efca7b797e38ceae461769b2ec427e8ecd8e6c0fcb745f3c | sha256sum -c -
-
-FROM ${UBUNTU}
-COPY --from=sudo-package /sudo.deb /sudo.deb
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /sudo.deb python3=3.12.3-0ubuntu2.1 whois=5.5.22 && rm -rf /sudo.deb /var/lib/apt/lists/* \
- && dpkg-query -W -f='${Package} ${Version}\n' sudo login passwd util-linux libc6 libpam-modules libpam-runtime libcrypt1 python3 whois > /px106-versions.txt \
- && sha256sum /usr/bin/sudo /usr/bin/su /usr/bin/login /usr/bin/passwd /usr/bin/mkpasswd >> /px106-versions.txt && dpkg -S /usr/bin/login /usr/bin/su /usr/bin/passwd >> /px106-versions.txt
+# The Ubuntu comparison for the auth sessions. login, passwd and su come
+# from the pinned base; all packages installed here come from a dated snapshot.
+FROM docker.io/library/ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+# Bootstrap TLS without reaching a live archive, as in notes/px103.
+COPY snapshot-ca.pem /etc/apt/snapshot-ca.pem
+COPY ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources
+RUN set -eu; \
+    printf '%s\n' 'Acquire::https::CAInfo "/etc/apt/snapshot-ca.pem";' 'Acquire::Retries "2";' \
+        'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99-oracle-snapshot; \
+    sudo_version=1.9.15p5-3ubuntu5.24.04.4; python_version=3.12.3-0ubuntu2.1; whois_version=5.5.22; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        "sudo=$sudo_version" "python3=$python_version" "whois=$whois_version"; \
+    test "$(dpkg-query -W -f='${Version}' sudo)" = "$sudo_version"; \
+    test "$(dpkg-query -W -f='${Version}' python3)" = "$python_version"; \
+    test "$(dpkg-query -W -f='${Version}' whois)" = "$whois_version"; \
+    rm -rf /var/lib/apt/lists/*; \
+    dpkg-query -W -f='${Package} ${Version}\n' sudo login passwd util-linux libc6 libpam-modules libpam-runtime libcrypt1 python3 whois > /px106-versions.txt; \
+    sha256sum /usr/bin/sudo /usr/bin/su /usr/bin/login /usr/bin/passwd /usr/bin/mkpasswd >> /px106-versions.txt; \
+    dpkg -S /usr/bin/login /usr/bin/su /usr/bin/passwd >> /px106-versions.txt; \
+    dpkg-query -W -f='${binary:Package} ${Version}\n' > /px106-packages.txt; \
+    cat /px106-packages.txt
