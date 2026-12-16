@@ -1,5 +1,22 @@
 # SOURCES — what each change was written from
 
+## Journal replay safety rows for the offline checker (#607, #608)
+
+- Read PAX's own `user/fsck` (`main.lu`, `journal.lu`), `user/disktools/common/diskio.lu`,
+  `tools/mkjournal`, `tools/mkfsck`, `tools/mkimage`, `tools/qemu-run` and the checker's suite
+  (`tests/mpx6-fsck`, `journal.py`, `capacity.py`, `pax-capacity.py`, `refusals.py`) at this
+  branch's base: the replay, every place the checker writes, the image fixtures and the memory
+  plan the new rows reuse.
+- The ext4 disk-layout documentation, `Documentation/filesystems/ext4/` (`journal.rst`,
+  `super.rst`, `group_descr.rst`, `inodes.rst`, `blockmap.rst`, `ifork.rst`), from the author's
+  knowledge as `tools/mkjournal` and `user/fsck` already cite it: the journal superblock's start
+  and sequence, descriptor tags, revocation and commit blocks, the superblock's block count,
+  feature words, write time, free block count, orphan list head and journal inode backup, the
+  descriptor's bitmap and table addresses, an inode's block map, fragment address and extent tree.
+- e2fsprogs 1.47.0-2.4~exp1ubuntu4.1's `mke2fs`, `e2fsck` and `dumpe2fs`, run as programs, never
+  read: the fresh volumes, their clean checks and the recheck after an accepted replay. No other
+  checker's, journal's or kernel's source was read.
+
 ## Waiting for a cache slot during a volume read (#849)
 
 - Read PAX at `9ad6f5a88` and `e3d65ab9`: `kernel/block` for the clock hand, queue,
