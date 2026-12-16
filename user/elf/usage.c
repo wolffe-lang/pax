@@ -81,12 +81,13 @@ static double now(void) {
 /* Spin in ring 3 for `s` seconds of CLOCK_MONOTONIC: user work between
  * the clock's reads (PAX has no vDSO, so each read is a system call). */
 static volatile unsigned long sink;
-static void spin(double s) {
+static void spin_batches(double s, unsigned long batch) {
     double e = now() + s;
     do {
-        for (unsigned long i = 0; i < 200000; i++) sink += i;
+        for (unsigned long i = 0; i < batch; i++) sink += i;
     } while (now() < e);
 }
+static void spin(double s) { spin_batches(s, 200000); }
 static void touch(char *p, size_t n) {
     for (size_t i = 0; i < n; i += 4096) p[i] = 1;
 }
@@ -432,7 +433,9 @@ static void time_rows(void) {
     struct sample first = sample(0, 0);
     struct rusage a = get(RUSAGE_SELF);
     double t0 = now();
-    spin(0.3);
+    /* Each wall-clock poll is a real syscall on PAX. Poll ten times
+     * less often here so the measured work is predominantly arithmetic. */
+    spin_batches(0.3, 2000000);
     double wall = (now() - t0) * 1000;
     struct rusage b = get(RUSAGE_SELF);
     struct sample middle = sample(getpid(), 0);
