@@ -1995,6 +1995,7 @@ pub fn gap(disk: u64) -> bool {
         }
         gaps_now = gaps_now + 1
     }
+    sched.pause_charge()
     klock.give_for_call()
     scratch.put_word(scratch.OFFLOCK, 1)
     // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
@@ -2017,6 +2018,7 @@ pub fn gap(disk: u64) -> bool {
     let _off = unsafe { pax_irq_save() }
     scratch.put_word(scratch.OFFLOCK, 0)
     klock.take_after_call()
+    sched.resume_charge()
     // # Safety: the gaps' words, under the kernel lock (taken back above).
     unsafe {
         gaps_now = gaps_now - 1
