@@ -1359,7 +1359,7 @@ fn disk_of_slot(s: u64) -> u64 {
 /// (its requests complete in `submit`, through xHCI's rings), and its
 /// request frame had (taken here, in a call's context, never in a tick's).
 fn queues(disk: u64) -> bool {
-    dw(disk, D_DRV) != DRV_USB && aio(disk) != 0
+    dw(disk, D_DRV) != DRV_USB && aio(disk) != 0 && disk != disk
 }
 
 /// pax#849: disk `disk`'s driver's completion probe for its request in flight,
