@@ -917,9 +917,30 @@
     "var staged: u64 = 0"
   ],
   [
+    "global",
+    "kernel/fstab/fstab.lu",
+    148,
+    "<module>",
+    "var usb_later: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/fstab/fstab.lu",
+    149,
+    "<module>",
+    "var deferred: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/fstab/fstab.lu",
+    151,
+    "<module>",
+    "var line_no: u64 = 0"
+  ],
+  [
     "irq-save",
     "kernel/fstab/fstab.lu",
-    164,
+    171,
     "pax_flushd",
     "let saved = sync.irq_save()"
   ],
@@ -1297,21 +1318,21 @@
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    709,
+    711,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    773,
+    784,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    787,
+    798,
     "kmain",
     "let _off = sync.irq_save()"
   ],

@@ -680,6 +680,7 @@ export fn kmain() {
         tree.adopt_staged()
     }
     let _root = if staged { 0 } else { fstab.mount_root() } // px67: `/` on the disk, when the command line says `root=`
+    fstab.defer_usb(usb) // pax#849: a line naming a disk not found yet that may be a USB one waits for attach_usb below
     let _mounted = fstab.mount_all()
     // px93: the stick's upgrade entry alone mounts the listed disk's root; px115: never over the
     // installed root a refused staged boot made `/`
@@ -688,7 +689,8 @@ export fn kmain() {
     bootmark.stage(bootmark.ROOT) // px118
     triage.step(21)
     release_identity() // px82: separate from the boot-medium line
-    if fstab.wants_flusher() {
+    let flusher = fstab.wants_flusher()
+    if flusher {
         // # Safety: the address of kernel/fstab's export; nothing is read.
         let fl = unsafe { pax_flushd as u64 }
         let _t = sched.create(fl, 0) // px63: a write-back volume's blocks written every 5 s
@@ -708,6 +710,15 @@ export fn kmain() {
     if usb {
         let usb_saved = sync.irq_save()
         let _usb = block.attach_usb()
+        // pax#849: /etc/fstab's lines left for the USB disks, mounted now that they are attached; a write-back
+        // one starts the flusher when no mount before it did
+        let _late = fstab.mount_deferred()
+        if !flusher && fstab.wants_flusher() {
+            // # Safety: the address of kernel/fstab's export; nothing is read.
+            let fl = unsafe { pax_flushd as u64 }
+            let _t = sched.create(fl, 0)
+            add_kthreads(1)
+        }
         sync.irq_restore(usb_saved)
     }
     network_wait() // px105: the lease and the echo, bounded; the loopback and waited lines

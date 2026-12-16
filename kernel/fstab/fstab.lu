@@ -142,6 +142,13 @@ var flushed: u64 = 0
 // px115: the staged boot's outcome (`load_staged`): 0 not asked, 1 the
 // archive is `/`, 2 asked and refused (the installed root boots instead).
 var staged: u64 = 0
+// pax#849: while USB disks are still to be attached (`defer_usb`), 1; and the
+// lines of /etc/fstab (bit i: line i) whose device was not found then and may
+// be on one (`mount_deferred` mounts them once they are attached).
+var usb_later: u64 = 0
+var deferred: u64 = 0
+// pax#849: the line `mount_all` is at, numbered from 0.
+var line_no: u64 = 0
 
 /// Whether a volume is mounted write-back.
 pub fn wants_flusher() -> bool {
@@ -747,19 +754,64 @@ pub fn mount_all() -> u64 {
     if why != 0 {
         return 0
     }
+    lines(base, size, 0xffffffffffffffff)
+}
+
+/// pax#849: the lines of the table at `base` (`size` bytes) whose bit is set
+/// in `which` mounted (`mount_line`): how many were.
+fn lines(base: u64, size: u64, which: u64) -> u64 {
     var mounted: u64 = 0
     var i: u64 = 0
+    var ln: u64 = 0
     while i < size {
         var j = i
         while j < size && byte(base + j) != 10 {
             j += 1
         }
-        if mount_line(base + i, j - i) {
+        // a line past the 64th is never deferred: the first pass's alone (`which` all ones)
+        let wanted = if ln < 64 { which & (1 << ln) != 0 } else { which == 0xffffffffffffffff }
+        // # Safety: a scalar module var, written at boot with IF clear.
+        unsafe { line_no = ln }
+        if wanted && mount_line(base + i, j - i) {
             mounted += 1
         }
         i = j + 1
+        ln += 1
     }
     mounted
+}
+
+/// pax#849: kmain_console says, before `mount_all`, whether USB disks are
+/// still to be attached (`block.attach_usb`, once xHCI's first pass is done):
+/// then a line whose device is not found yet and may be on one (`/dev/sd*`,
+/// or a volume named by PARTUUID=, PARTLABEL=, UUID= or LABEL=) waits for
+/// `mount_deferred`, said nothing of until then. Every other line, `/`'s and
+/// tmpfs's among them, is mounted in its turn as before.
+pub fn defer_usb(on: bool) {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { usb_later = if on { 1 } else { 0 } }
+}
+
+/// pax#849: the lines `mount_all` left for the USB disks mounted, after
+/// `block.attach_usb` (kmain_console): /etc/fstab read again and those lines
+/// alone taken, in its order; one whose device is still not found said as
+/// it would have been. How many were mounted.
+pub fn mount_deferred() -> u64 {
+    // # Safety: scalar module vars, written at boot with IF clear.
+    let which = unsafe { deferred }
+    // # Safety: as above.
+    unsafe {
+        usb_later = 0
+        deferred = 0
+    }
+    if which == 0 {
+        return 0
+    }
+    let (base, size, why) = tree.small_file(PATH)
+    if why != 0 {
+        return 0
+    }
+    lines(base, size, which)
 }
 
 /// One line of the table: whether it mounted a volume.
@@ -888,6 +940,16 @@ fn mount_line(a: u64, n: u64) -> bool {
     let t3 = is(ta, tl, "ext3") // px68
     let t4 = is(ta, tl, "ext4") // the extent profile, read-only
     let (d, named) = spec_device(fa, fl)
+    // # Safety: scalar module vars, read at boot with IF clear.
+    let later = unsafe { usb_later }
+    // # Safety: as above.
+    let ln = unsafe { line_no }
+    if d == block.DEVS && later != 0 && ln < 64 && (named || (fl > 7 && is(fa, 7, "/dev/sd"))) {
+        // pax#849: maybe on a USB disk, attached after this: mounted then (`mount_deferred`)
+        // # Safety: a scalar module var, written at boot with IF clear.
+        unsafe { deferred = deferred | (1 << ln) }
+        return false
+    }
     if d == block.DEVS {
         if opts & O_NOFAIL == 0 {
             log.put("fstab: ")
