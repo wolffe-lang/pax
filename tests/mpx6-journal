@@ -105,9 +105,14 @@
 #       admission, pins, tokens, guards and refusals from the guest's facts
 #       (WX-closed, WX-frames, WX-M-127/128/129, WX-dedup, WX-pin-churn,
 #       WX-cancel, WX-union-boundary, WX-R-255/256/257, WX-G-63/64/65,
-#       WX-guard-newfree, WX-global-cache, WX-peak, WX-legacy, WX-token,
-#       WX-incomplete-commit, WX-unplanned); after J11 on every tier and
-#       firmware, or alone with --only wx.
+#       WX-guard-newfree, WX-guard-collision, WX-global-cache, WX-peak,
+#       WX-legacy, WX-token, WX-incomplete-commit, WX-unplanned); then two
+#       boots on a full sparse ext3 volume of 520 groups (large-fixture.py
+#       --collision): a running transaction's reuse guard that shares a home
+#       slot with the committing one's, a cut before the next commit, and
+#       its replay by PAX's mount and by pinned e2fsck, /old's bytes held to
+#       its committed ones (WX-guard-collision-cut, -replay, -fsck); after
+#       J11 on every tier and firmware, or alone with --only wx.
 #   WXR the extent journal's replay rows (notes/w1-replay.md): wxr.py boots
 #       the same test kernel on one disk at a time, volumes of the extent
 #       profile whose journals tools/mkjournal writes, each held to pinned
