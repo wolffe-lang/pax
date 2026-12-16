@@ -1,3 +1,14 @@
-FROM docker.io/library/ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo=1.9.15p5-3ubuntu5.24.04.4 && rm -rf /var/lib/apt/lists/* \
+ARG UBUNTU=docker.io/library/ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+FROM ${UBUNTU} AS sudo-package
+# Keep the same amd64 sudo as the recording (also used by notes/px106).
+# Ubuntu's live pool can drop it once a newer build reaches the indexes.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+ && deb=pool/main/s/sudo/sudo_1.9.15p5-3ubuntu5.24.04.4_amd64.deb \
+ && (curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o /sudo.deb "https://archive.ubuntu.com/ubuntu/$deb" \
+     || curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o /sudo.deb "https://snapshot.ubuntu.com/ubuntu/20261216T000000Z/$deb") \
+ && printf '%s  /sudo.deb\n' deaf622cdfa623d3efca7b797e38ceae461769b2ec427e8ecd8e6c0fcb745f3c | sha256sum -c -
+
+FROM ${UBUNTU}
+COPY --from=sudo-package /sudo.deb /sudo.deb
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /sudo.deb && rm -rf /sudo.deb /var/lib/apt/lists/* \
  && dpkg-query -W -f='${Package} ${Version}\n' sudo util-linux libc6 > /px103-versions.txt && sha256sum /usr/bin/sudo /usr/bin/su >> /px103-versions.txt
