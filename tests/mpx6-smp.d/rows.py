@@ -363,7 +363,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
                            -EFAULT and nothing moved, read and write; a zero-length call; ONLCR at a run's first and last
                            byte and at the last byte of room; a ^C in the middle of a master's write); not timed.
-              MM-SPIN-UNDER-KLOCK  (pax#850) the copy convoy: thread A maps and unmaps 32 MiB for 1.5 s (each call holding
+              MM-SPIN-UNDER-KLOCK  (pax#850) the copy convoy: thread A maps and unmaps 32 MiB for at least 1.5 s and four rounds
+                           (12 s limit, each call holding
                            its space's mm word off the kernel lock) while its sibling B copies to and from its own memory
                            (clock_gettime, gettimeofday, a pipe's write and read, poll, a pty master's ioctl(FIONREAD),
                            a zero nanosleep); the mm class's contended takes between reads 11 and 12 (every mm take is

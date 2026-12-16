@@ -3094,7 +3094,7 @@ static void row_stop_kind(int late) {
 }
 
 /* --- pax#850 (MM-SPIN-UNDER-KLOCK): a thread's copies to and from its own memory while its sibling's memory calls run
-   off the kernel lock. Thread A maps 32 MiB (eager) and unmaps it, again and again, for 1.5 s, holding its space's mm
+   off the kernel lock. Thread A maps 32 MiB (eager) and unmaps it, for at least 1.5 s and four rounds (12 s limit), holding its space's mm
    word off the lock in each call; the main thread B meanwhile makes the calls whose copies pax#850 saw waiting for that
    word under the kernel lock: clock_gettime, gettimeofday, a 64-byte pipe write and read, poll on the pipe (timeout
    0), ioctl(FIONREAD) on a pty's master (a pipe's is -ENOTTY here, which copies nothing) and a zero nanosleep. The
@@ -3108,8 +3108,12 @@ static volatile U cc_stop, cc_maps, cc_atid;
 static void cc_a(void *arg) {
     (void)arg;
     cc_atid = (U)gettid();
-    U end = rdtsc() + cycles_of_ms(1500);
-    while (rdtsc() < end) {
+    /* A slow boot may complete only two or three rounds in the usual
+       window. Give the fourth a chance without extending a stuck test. */
+    U start = rdtsc(), minimum = cycles_of_ms(1500), limit = cycles_of_ms(12000);
+    for (;;) {
+        U elapsed = rdtsc() - start;
+        if (elapsed >= limit || (elapsed >= minimum && cc_maps >= 4)) break;
         L m = (L)map(32ul << 20, PROT_RW, MAP_PRIVATE_ANON);
         if (failed_ret(m)) break;
         sc(NR_MUNMAP, m, 32ul << 20, 0);
