@@ -793,8 +793,15 @@ as its session leader) and a container's for the user's.
 | `console/` | TIOCSCTTY, TIOCNOTTY, TIOCGPGRP, TIOCSPGRP, TIOCGSID; `job`: a background reader is sent SIGTTIN (or told -EIO when it blocks or ignores it or its group is orphaned), a background writer under TOSTOP SIGTTOU (one that blocks or ignores it writes), a background setting (TCSETS*, TIOCSPGRP) SIGTTOU; `JOB_STOP` runs the call again once continued; SIGWINCH for the foreground group on a new size; `controlling` is the caller's own; VMIN above 0 waits for its bytes and VTIME then times the gap after the last byte (pax#66) |
 | `files/` | `/dev/tty` -ENXIO to a process with no controlling terminal; a session leader with none that opens the console (no O_NOCTTY) takes it; a read of the console asks `console.job` first |
 | `user/` | the five group calls, `rt_sigsuspend` (130), the console's background write rule, `JOB_STOP`'s rewind |
-| `procfs/` | `/proc/<pid>/stat` and `/proc/self/stat` (`proc_pid_stat(5)`'s 52 fields: the state, parent, group, session, the console's number 0x440 and its foreground group, threads, sizes, signal sets; what PAX does not keep, 0); `status`'s State `T (stopped)`, NSpgid and NSsid the process's |
+| `procfs/` | `/proc/<pid>/stat`, `/proc/self/stat` and `/proc/<pid>/task/<tid>/stat` have 52 fields. Process rows show the leader's state and all the group's CPU time, including exited threads but not children. Task rows carry the thread's own name, state, birth and CPU time. `status` uses the same state rule. Normal priority is 20 plus the stored nice; this does not change scheduling. |
 | `../boot/sched.S` | 400 bytes of the 512-byte thread record; `pax_sched_state` 32 words |
+
+User and system times use `getrusage`'s counters in 100 Hz ticks. System
+time counts system calls. Neither clock runs across a disk wait that gives
+up the kernel lock. On another processor the snapshot can trail a running
+thread by one delivered local tick. A delayed timer interrupt rules out a
+wall-clock bound. The kernel snapshots these files at open; reopen to
+sample again.
 
 - What is not there: a second terminal (no pseudo-terminal: the
   console is PAX's one tty); the hangup of a terminal's open files
