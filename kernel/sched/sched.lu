@@ -357,7 +357,7 @@ struct Thread {
     gpend: u64, // px26: a leader's: the signals pending for the process
     fkey: u64, // px26: the futex it waits on (the word's physical address)
     fbits: u64, // px26: that wait's bitset
-    fseq: u64, // px26: that wait's place in line
+    flinks: u64, // previous and next waiter in the futex bucket; zero off the list
     rst: u64, // px26: how its system call is waiting (W_*), for a signal that ends the wait
     rarg: u64, // px26: that wait's argument (a sleep's `rem` pointer)
     done: u64, // px26: bytes a waiting pipe write has written (the area's word before threads)
@@ -454,6 +454,9 @@ const W_CPU: u64 = 3 // px166: slot word: the processor running it, its index + 
 const W_WAITED: u64 = 4 // pax#852: slot word: the tick its latest wait began (`note_wait`)
 const W_CPUAT: u64 = 5 // pax#852: slot word: its `cpu` then, the TSC cycles it had run
 const W_BURST: u64 = 6 // pax#852: slot word: the cycles it ran between the wait before and that one: its run since it was last woken
+// This column belongs to the directory, not to the thread at the same
+// index. Only scheduler start clears it, never slot reuse.
+const W_FBUCKET: u64 = 7 // slot word: futex bucket head and tail
 const SLOT_WORDS: u64 = 8 // pax#852: boot/sched.S's pax_slot_words a slot, a 64-byte line (four since px166, three since px159, two before)
 const OLD_MAX: u64 = 64 // px166 (step 5b): boot/sched.S's pax_old_spaces: spaces execs left while another CR3 held them (kernel/smp's MAX)
 const NEVER: u64 = 0xffffffffffffffff
@@ -507,7 +510,7 @@ const S_WAITER: u64 = 7 // slot + 1 of the thread in wait_all; 0 none
 const S_PML4: u64 = 8
 const S_NEXT_PID: u64 = 9 // px14: the next Linux pid (1 first)
 const S_FLOOR: u64 = 10 // px22: the live count the waiter waits for (0: `wait_all`'s)
-const S_FSEQ: u64 = 11 // px26: the next futex waiter's place in line
+// Word 11 was the futex sequence number. List order now gives the wake order.
 const S_THREADS: u64 = 12 // px26: threads made by clone since boot
 const S_SIGNALS: u64 = 13 // px26: signals delivered to a handler since boot
 const S_TTY_ON: u64 = 14 // px48: 1 once the console is a terminal (kernel/console's `start`)
@@ -585,8 +588,19 @@ fn field(s: u64, off: int) -> u64 {
     unsafe { ((pax_threads as u64 + s * size_of(Thread) as u64 + off as u64) as *u64).read_volatile() }
 }
 
+// A timeout, a signal, a trace stop or the end of a group can remove a
+// waiter just as a wake can. Detach before changing state on every path.
 fn put_field(s: u64, off: int, v: u64) {
-    // # Safety: as `get`.
+    if off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX {
+        futex_detach(s)
+    }
+    store_field(s, off, v)
+}
+
+// Only put_field and the link writer below use this primitive. Updating
+// neighbouring links during removal must not re-enter the state change.
+fn store_field(s: u64, off: int, v: u64) {
+    // # Safety: as `field`.
     unsafe { ((pax_threads as u64 + s * size_of(Thread) as u64 + off as u64) as *u64).write_volatile(v) }
 }
 
@@ -1774,8 +1788,8 @@ fn first_frame(s: u64, rip: u64, entry: u64, arg: u64) {
 
 fn clear(s: u64) {
     trace_state.clear(s)
-    put_field(s, offset_of(Thread, frame), 0)
     put_field(s, offset_of(Thread, state), FREE)
+    put_field(s, offset_of(Thread, frame), 0)
     put_field(s, offset_of(Thread, wake), 0)
     put_field(s, offset_of(Thread, next), 0)
     put_field(s, offset_of(Thread, id), 0)
@@ -1807,7 +1821,7 @@ fn clear(s: u64) {
     put_field(s, offset_of(Thread, gpend), 0)
     put_field(s, offset_of(Thread, fkey), 0)
     put_field(s, offset_of(Thread, fbits), 0)
-    put_field(s, offset_of(Thread, fseq), 0)
+    put_field(s, offset_of(Thread, flinks), 0)
     put_field(s, offset_of(Thread, rst), 0)
     put_field(s, offset_of(Thread, rarg), 0)
     put_field(s, offset_of(Thread, done), 0)
@@ -2499,6 +2513,7 @@ pub fn start(pml4: u64) {
     var s: u64 = 0
     while s < SLOTS {
         clear(s)
+        put_slot_word(s, W_FBUCKET, 0)
         s += 1
     }
     put_sv(S_TOP, FIRST) // px126: MAIN and IDLE sit below every walk's start
@@ -4443,13 +4458,69 @@ pub fn yield_current(f: u64) -> u64 {
 
 // --- futexes (px26) ----------------------------------------------------------
 //
-// A futex has no entry anywhere: a waiter is a thread in state FUTEX
-// whose slot names the word it waits on (its physical address: threads
-// of one process meet on it, and PAX shares no frame between address
-// spaces), the bitset it waits with and its place in line. A wake walks
-// the slots up to the high water (px126; sixteen of them once). A system call runs with IF clear from entry to the
-// switch, so no waker runs between the caller's look at the word
-// (kernel/process) and this wait.
+// The kernel lock protects both the waiters and their FIFO lists. A
+// directory word holds the first and last links. In a thread the same
+// pair holds its predecessor and successor. A link is a slot plus one
+// (including 1024), or zero. No allocation, and no additional wait limit.
+const FSHIFT: u64 = 11
+const FMASK: u64 = 2047
+
+// Fold all the physical word's bits, not just the page offset. Distinct
+// words with the same tag on one page go to different buckets. A collision
+// never makes a match: the wake still tests the full key and bitset.
+fn futex_bucket(key: u64) -> u64 {
+    let word = key >> 2
+    let mix = word ^ (word >> 10) ^ (word >> 20) ^ (word >> 30) ^ (word >> 40) ^ (word >> 50) ^ (word >> 60)
+    (mix ^ (key & 1)) & (SLOTS - 1)
+}
+
+fn futex_slot(link: u64) -> u64 {
+    if link <= FIRST || link > SLOTS { panic.fail("sched: bad futex link", link) }
+    link - 1
+}
+
+fn put_links(s: u64, prev: u64, next: u64) {
+    store_field(s, offset_of(Thread, flinks), prev | (next << FSHIFT))
+}
+
+fn futex_append(s: u64, key: u64) {
+    let b = futex_bucket(key)
+    let ends = slot_word(b, W_FBUCKET)
+    var head = ends & FMASK
+    let tail = ends >> FSHIFT
+    if tail == 0 {
+        head = s + 1
+    } else {
+        let t = futex_slot(tail)
+        put_links(t, field(t, offset_of(Thread, flinks)) & FMASK, s + 1)
+    }
+    put_links(s, tail, 0)
+    put_slot_word(b, W_FBUCKET, head | ((s + 1) << FSHIFT))
+}
+
+fn futex_detach(s: u64) {
+    let b = futex_bucket(field(s, offset_of(Thread, fkey)))
+    let ends = slot_word(b, W_FBUCKET)
+    var head = ends & FMASK
+    var tail = ends >> FSHIFT
+    let links = field(s, offset_of(Thread, flinks))
+    let prev = links & FMASK
+    let next = links >> FSHIFT
+    if prev == 0 {
+        head = next
+    } else {
+        let p = futex_slot(prev)
+        put_links(p, field(p, offset_of(Thread, flinks)) & FMASK, next)
+    }
+    if next == 0 {
+        tail = prev
+    } else {
+        let t = futex_slot(next)
+        put_links(t, prev, field(t, offset_of(Thread, flinks)) >> FSHIFT)
+    }
+    put_slot_word(b, W_FBUCKET, head | (tail << FSHIFT))
+    put_links(s, 0, 0)
+}
 
 /// Put the running thread to wait on the futex `key` with bitset `bits`
 /// until a wake, tick `wake` (0: no deadline) or a signal: its frame `f`
@@ -4460,13 +4531,11 @@ pub fn futex_wait(f: u64, key: u64, bits: u64, wake: u64) -> u64 {
     let c = cur()
     // # Safety: the caller's live frame (22 words).
     unsafe { ((f + W_RAX_OFF) as *u64).write_volatile(NEG_ETIMEDOUT) }
-    let q = sv(S_FSEQ) + 1
-    put_sv(S_FSEQ, q)
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, fkey), key)
     put_field(c, offset_of(Thread, fbits), bits)
-    put_field(c, offset_of(Thread, fseq), q)
     set_wake(c, wake, false)
+    futex_append(c, key)
     put_field(c, offset_of(Thread, state), FUTEX)
     put_field(c, offset_of(Thread, rst), if wake == 0 { W_FUTEX } else { W_TIMED })
     trace_finish_frame(c) // px102: a traced call's wait returns directly: its exit stop on resume
@@ -4480,26 +4549,24 @@ pub fn futex_wait(f: u64, key: u64, bits: u64, wake: u64) -> u64 {
 /// ready with 0 as its call's result. Returns how many. IF clear.
 pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
     var woke: u64 = 0
-    while woke < n {
-        var best: u64 = SLOTS
-        var s: u64 = FIRST
-        while s < top() {
-            if field(s, offset_of(Thread, state)) == FUTEX && field(s, offset_of(Thread, fkey)) == key && field(s, offset_of(Thread, fbits)) & bits != 0 {
-                if best == SLOTS || field(s, offset_of(Thread, fseq)) < field(best, offset_of(Thread, fseq)) {
-                    best = s
-                }
-            }
-            s += 1
-        }
-        if best == SLOTS {
-            break
+    var link = slot_word(futex_bucket(key), W_FBUCKET) & FMASK
+    var left = SLOTS
+    while link != 0 && woke < n {
+        if left == 0 { panic.fail("sched: cycle in futex waiters", key) }
+        left -= 1
+        let best = futex_slot(link)
+        if field(best, offset_of(Thread, state)) != FUTEX { panic.fail("sched: stale futex waiter", best) }
+        // wake_timed detaches the match. Keep its successor before that.
+        link = field(best, offset_of(Thread, flinks)) >> FSHIFT
+        if field(best, offset_of(Thread, fkey)) != key || field(best, offset_of(Thread, fbits)) & bits == 0 {
+            continue
         }
         let bf = field(best, offset_of(Thread, frame))
         // # Safety: a waiting thread's saved frame, on its own kernel stack.
         unsafe { ((bf + W_RAX_OFF) as *u64).write_volatile(0) }
         put_field(best, offset_of(Thread, rst), W_NONE)
+        wake_timed(best) // urgent for an interactive thread, else the tail
         put_field(best, offset_of(Thread, fkey), 0)
-        wake_timed(best) // pax#852: urgent for an interactive thread (`interactive`), else the tail
         woke += 1
     }
     woke

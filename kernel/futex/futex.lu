@@ -11,16 +11,13 @@
 //! (the caller's tables walked), with one bit for FUTEX_PRIVATE_FLAG:
 //! threads of a process meet on the same word, and a private wait is
 //! not reached by a wake without the flag, nor the reverse (measured on
-//! Linux: such a wake answers 0). Two processes never share a frame on
-//! PAX (no shared mapping, a fork copies), so a futex without the flag
-//! is still one process's.
+//! Linux: such a wake answers 0). Matching still requires the whole key.
 //!
-//! **Waiters** are threads (kernel/sched's FUTEX state: the key, the
-//! bitset and the place in line are in the thread's slot); there is no
-//! table and no bound but the sixteen slots. A system call runs with
-//! IF clear on PAX's one CPU from its entry to the switch, so the read
-//! of the word here and the wait in kernel/sched are one step no waker
-//! can come between.
+//! **Waiters** are threads in kernel/sched's FUTEX state. The scheduler
+//! keeps one FIFO list per hash bucket, with links in the thread slots.
+//! The kernel lock covers the final word check and the park without a
+//! gap, so no wake can run between them. A signal, timeout or exit also
+//! removes the thread from its list before it can run or be reused.
 //!
 //! - FUTEX_WAIT (0): when the word is `val`, wait; else -EAGAIN. A
 //!   timeout is relative (CLOCK_MONOTONIC). FUTEX_WAIT_BITSET (9): the
