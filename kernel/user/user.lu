@@ -2224,6 +2224,9 @@ fn serve(f: u64) -> u64 {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
         }
         if !waited || rounds >= IO_ROUNDS {
+            // A refused gap is not a completed read budget. Leave the
+            // large-read hint for the final copy only on exhaustion.
+            if !waited && (nr == SYS_READ || nr == SYS_PREAD64) { block.put_p1_word(3, 0) }
             scratch.put_word(scratch.IO_P1, 0) // the next run waits as before, under the lock
         }
         r = dispatch(nr, a0, a1, a2, a3, a4, a5)

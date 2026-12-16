@@ -1138,6 +1138,114 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     0
 }
 
+// Only a large read that exhausted its ordinary waits gets here. Hold
+// the lock through each synchronous request and the entire final copy,
+// exactly as for span. A cluster owns a private list, up to 32 data
+// frames and three zeroed index frames: two levels of root growth and
+// one leaf table. Never cross a leaf-table boundary in one request.
+const RUN_PAGES: u64 = 32
+const RUN_INDEX: u64 = 3
+
+// The device gets the data addresses first. The spare index addresses
+// follow them at a fixed offset. The list itself is a physical frame.
+fn run_index(list: u64, k: u64) -> u64 {
+    rd(list + hh() + (RUN_PAGES + k) * 8)
+}
+
+fn discard_run(list: u64, count: u64) {
+    var j: u64 = 0
+    while j < count {
+        let pa = if j < RUN_INDEX { run_index(list, j) } else { rd(list + hh() + (j - RUN_INDEX) * 8) }
+        give(pa)
+        j += 1
+    }
+    give(list)
+}
+
+// Publish only after a complete transfer. Grow as frame_for does, but
+// nothing below can allocate, reclaim another page or fail halfway.
+fn install_run(i: u64, pg: u64, n: u64, list: u64) {
+    var used: u64 = 0
+    var root = ig(i, I_ROOT)
+    var depth = ig(i, I_DEPTH)
+    while pg + n > cap_pages(depth) {
+        if root != 0 {
+            let next = run_index(list, used)
+            used += 1
+            wr(next + hh(), root)
+            root = next
+        }
+        depth += 1
+    }
+    if root == 0 {
+        root = run_index(list, used)
+        used += 1
+    }
+    var tbl = root
+    if depth == 2 {
+        let at = root + hh() + (pg / PTRS) * 8
+        tbl = rd(at)
+        if tbl == 0 {
+            tbl = run_index(list, used)
+            used += 1
+            wr(at, tbl)
+        }
+    }
+    var j: u64 = 0
+    while j < n {
+        wr(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
+        j += 1
+    }
+    ip(i, I_ROOT, root)
+    ip(i, I_DEPTH, depth)
+    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    j = used
+    while j < RUN_INDEX {
+        give(run_index(list, j))
+        j += 1
+    }
+    give(list)
+}
+
+// False retires clustering for the remainder of this copy. In particular,
+// a failed command leaves every leaf absent: span resolves the readable
+// prefix one page at a time and preserves the original short-read rules.
+fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
+    var want: u64 = 0
+    while want < RUN_PAGES && pg % PTRS + want < PTRS && (pg + want) * PAGE < end && frame_of(i, pg + want) == 0 {
+        want += 1
+    }
+    if want < 2 { return true }
+    let v = vol(i)
+    let (first, n) = volume.read_run(v, vino(i), pg, want)
+    if n < 2 { return true }
+    let need = n + RUN_INDEX + 1
+    if st(S_HELD) + need > st(S_CAP) / 2 || frames.free_count() <= RESERVE + 3 + need { return false }
+    let list = grab()
+    if list == 0 { return false }
+    var count: u64 = 0
+    while count < n + RUN_INDEX {
+        let pa = grab()
+        if pa == 0 {
+            discard_run(list, count)
+            return false
+        }
+        let slot = if count < RUN_INDEX { RUN_PAGES + count } else { count - RUN_INDEX }
+        wr(list + hh() + slot * 8, pa)
+        count += 1
+    }
+    if !block.read_data_run(volume.dev_of(v), first, n, list + hh()) {
+        discard_run(list, count)
+        return false
+    }
+    if (pg + n) * PAGE > size {
+        let last = rd(list + hh() + (n - 1) * 8)
+        zero(last + hh() + size % PAGE, PAGE - size % PAGE)
+    }
+    install_run(i, pg, n, list)
+    true
+}
+
 /// Read up to `n` bytes of file `i` from `off` into the user buffer
 /// `buf`, which the caller has checked writable for the bytes there
 /// are: the count (0 at or past the end). pax#849: a volume's file
@@ -1157,8 +1265,15 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
             return block.again(disk)
         }
     }
+    var runs = k > P1_READ && !block.p1() && block.p1_word(3) != 0 && on_volume(i) &&
+        ig(i, I_REFS) != 0 && is_regular(i) && off + k <= PTRS * PTRS * PAGE &&
+        volume.block_size(vol(i)) == PAGE && block.driver(volume.dev_of(vol(i))) == block.DRV_AHCI
     var done: u64 = 0
     while done < k {
+        if runs {
+            let pg = (off + done) / PAGE
+            if frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
+        }
         let (src, c) = span(i, off + done, k - done)
         if c == 0 {
             break // px63: a volume's I/O error
