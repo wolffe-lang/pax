@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Journal replay and the retained bitmap frame (#849)
+
+- Read PAX's own journal record layout, replay reset loops and mount
+  sequence at `21308f15`, the `JP-layout` checker, and the J11
+  `JF-cache-EIO` retry and recovery probe. Checked the recovery boot's
+  serial output against PAX's own kernel symbols. No other kernel or
+  file-system source was consulted.
+
 ## Large reads from a volume (#849)
 
 - Read PAX at `87c606ff`: `kernel/tree`, `kernel/block`, `kernel/files`,
