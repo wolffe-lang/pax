@@ -311,4 +311,10 @@ pax_exec_builds:
 pax_exec_args:
         .zero 4096 * 64
 
+        /* Birth tick of each non-leader task. Unlike the process's start
+           this belongs to a slot, not the group's shared process area. */
+        .globl pax_task_birth
+pax_task_birth:
+        .zero 1024 * 8
+
         .section .note.GNU-stack, "", @progbits
