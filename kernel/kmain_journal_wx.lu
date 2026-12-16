@@ -918,6 +918,42 @@ fn cache_rows(cx: u64) {
     log.end()
 }
 
+/// Two group numbers with the same home slot, across two transactions on B.
+/// Use the same unmodified bitmap as input to both snapshots: no large disk
+/// is needed. Only `finish` applies the first commit, not the device's timing.
+fn guard_collision(cx: u64) {
+    let v = vol(cx, DB)
+    let d = dev(cx, DB)
+    let bm = bitmap(cx, DB, 0)
+    let a = block.get(d, bm, BS)
+    if a == 0 || !journal.protect(v, 0, a, bm) || journal.meta(v, bm) != 0 {
+        panic.fail("wx: first guard", bm)
+    }
+    let (err, ticket, busy) = journal.commit_start(v, NOWNS)
+    if err != 0 || ticket == 0 || busy != 0 { panic.fail("wx: no closing transaction", err) }
+    let b = block.get(d, bm, BS)
+    if b == 0 || !journal.protect(v, 512, b, bm) || journal.meta(v, bm) != 0 {
+        panic.fail("wx: second guard", bm)
+    }
+    let old = journal.guard(v, 0)
+    let kept = journal.guard(v, 512)
+    let wait = block.ch_wait(d, ticket)
+    journal.finish(v)
+    let dropped = journal.guard(v, 0) == 0
+    let retained = journal.guard(v, 512) == kept
+    let running = journal.running(v)
+    let c = commit(cx, DB)
+    row("guard-collision")
+    kb("both", old != 0 && kept != 0 && old != kept)
+    kv("wait", wait)
+    kb("dropped", dropped)
+    kb("retained", retained)
+    kv("running", running)
+    kv("commit", c)
+    kb("released", journal.guard(v, 512) == 0)
+    log.end()
+}
+
 /// WX-token: stale, foreign and older-mount tokens.
 fn token_row(cx: u64) -> u64 {
     let va = vol(cx, DA)
@@ -1403,6 +1439,7 @@ export fn kmain() {
     g_one(cx, "G-64", 64, 2)
     newfree(cx)
     cache_rows(cx)
+    guard_collision(cx)
     let _vc = token_row(cx)
     incomplete(cx)
     unplanned(cx)
