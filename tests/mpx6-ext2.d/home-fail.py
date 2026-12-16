@@ -33,6 +33,9 @@ Rows predicted RED on the unchanged kernel, then green (the reasons a verdict ma
                             the USB disks and none brings it: `/home LABEL=pax-home absent`; EIO; said
   HOME-status               /home mounted, a required /mnt/x and an optional /mnt/y with no disk: one line each,
                             `/home /dev/vda mounted vda`, `/mnt/x /dev/vdb absent`, `/mnt/y /dev/vdc absent-optional`
+  HOME-status-bound         29 `nofail` lines for disks that are not there: /proc/pax-fstab keeps the first 28
+                            (kernel/fstab's STATUS_LINES), in order, `absent-optional` each, then `# 1 more lines,
+                            not kept` [status]
   HOME-usb-late             `LABEL=pax-home /home ...` on a USB disk, mounted once the USB disks are attached:
                             `/home LABEL=pax-home mounted sda` [status]; the create lands on the disk [lost, refused]
                             and nothing is said [said]: no guard is left from before the disk came
@@ -113,6 +116,16 @@ def find_block(image, what, log=None):
     m = re.search(pattern, p.stdout.decode(errors='replace'), re.M)
     assert p.returncode == 0 and m, ('debugfs ' + req, p.stdout.decode(errors='replace')[-300:])
     return int(m[1])
+
+
+BOUND = 28  # kernel/fstab's STATUS_LINES
+BOUND_FSTAB = ''.join('/dev/vdq\t/mnt/p%d\text2\tdefaults,nofail\t0\t0\n' % i for i in range(BOUND + 1))
+
+
+def judge_bound(probe):
+    """The table at its bound: the first BOUND lines in order, then the count of the one not kept."""
+    want = ['/mnt/p%d /dev/vdq absent-optional' % i for i in range(BOUND)] + ['# 1 more lines, not kept']
+    return set() if probe['fstab-lines'] == want else {'status'}
 
 
 def judge_errno(probe, want, point='/home'):
@@ -661,6 +674,11 @@ def main():
         verdict('HOME-status', {'status'} if missing else set(), missing=missing, lines=probe['fstab-lines'])
     row('HOME-status', status)
 
+    def status_bound():
+        p = boot('HOME-status-bound', BOUND_FSTAB, [])
+        verdict('HOME-status-bound', judge_bound(p), lines=p['fstab-lines'])
+    row('HOME-status-bound', status_bound)
+
     def usb_late():
         image = disk('usb-late')
         usable('HOME-usb-late', LABEL_LINE, image, extra=usb(image), line='/home LABEL=pax-home mounted sda')
@@ -832,6 +850,12 @@ def selftest():
             check('console %s: no password in the log' % mode, b'right' in (d / 'serial.log').read_bytes(), False)
     # The MOUNT rows' rule and judge, and (with native e2fsprogs: PAX_E2FS_NATIVE=1) every debugfs request and
     # damage they make, on a fresh ext3 volume of their own size.
+    bound_text = ''.join('PROBE fstab-line /mnt/p%d /dev/vdq absent-optional\n' % i for i in range(BOUND))
+    check('bound fixed', judge_bound(parse_probe(bound_text + 'PROBE fstab-line # 1 more lines, not kept\n')), set())
+    check('bound trunk', judge_bound(parse_probe('PROBE fstab errno=2\n')), {'status'})
+    kept29 = bound_text + 'PROBE fstab-line /mnt/p28 /dev/vdq absent-optional\n'
+    check('bound kept 29', judge_bound(parse_probe(kept29)), {'status'})
+    check('bound fstab fits a page', len(BOUND_FSTAB) < 4096, True)
     check('rule_at 1 is GD_READ', rule_at(1), GD_READ)
     check('rule_at 1234', 'sector = "9872"' in rule_at(1234), True)
     trunk_line = parse_probe('fstab: /dev/vda on /home: not mounted, -22\nPROBE DONE\n')
