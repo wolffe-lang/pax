@@ -59,9 +59,11 @@
 //! - pax#599: an account whose home is at or below a mount point the boot
 //!   could not mount (/proc/pax-fstab's `absent`, `failed` or `refused`;
 //!   the kernel then answers EIO to anything below it) is told so after
-//!   its password, and gets no session while another account whose home
-//!   is outside every such point can log in (a password PAX can check, or
-//!   root by the first-boot rule): the name is asked again. When none can,
+//!   its password, and gets no session while another account that can
+//!   repair the machine can log in (root, with a password PAX can check or
+//!   by the first-boot rule, or a member of group sudo whose home is outside
+//!   every such point, with a password PAX can check): the name is asked
+//!   again. When none can,
 //!   or the account is root (root always reaches a shell), its session
 //!   starts at `/` with HOME=/, its own ids and nothing more: a session to
 //!   repair from. `login -f` is not asked (root chose the account).
@@ -353,20 +355,30 @@ fn can_log_in_outside(u: users.User, points: List[Unmounted], stext: str, door_o
     false
 }
 
-/// pax#599: an account other than `name` that can log in with its home
-/// outside every one of `points` (`can_log_in_outside`): root when it can,
-/// else the first in /etc/passwd; "" when none can.
+/// pax#599: an account other than `name` that can log in and repair the
+/// machine: root when it can log in (a password PAX can check, or the
+/// first-boot rule), else the first member of group sudo whose home is
+/// outside every one of `points` and whose password PAX can check
+/// (`can_log_in_outside`); "" when none can. An account that cannot reach
+/// root does not count: it could not mount the disk or change /etc/fstab.
 fn other_who_can(name: str, points: List[Unmounted], ptext: str, stext: str, gtext: str) -> str {
     let door_open = !shadow_root_door_shut(stext, ptext, gtext)
     var other = ""
-    for u in users.users(ptext) {
-        if u.name != name && can_log_in_outside(u, points, stext, door_open) {
-            if u.name == "root" {
+    for r in shadow_root_reachers(ptext, gtext) {
+        if r == name {
+            continue
+        }
+        if r == "root" {
+            if door_open || pw_refusal(shadow_entry(stext, r).field).len == 0 {
                 return "root"
             }
-            if other.len == 0 {
-                other = u.name
-            }
+            continue
+        }
+        let u = users.user_named(ptext, r) else |_| {
+            continue
+        }
+        if other.len == 0 && can_log_in_outside(u, points, stext, false) {
+            other = r
         }
     }
     other
@@ -412,8 +424,8 @@ fn recovery_text(u: Unmounted) -> str {
 
 /// pax#599: `u`, authenticated: its session (`enter`), unless its home is at
 /// or below a point the kernel guards (said either way): then `refused` while
-/// another account outside every such point can log in and `u` is not root,
-/// else a session at / with HOME=/, its ids unchanged.
+/// another account that can repair the machine can log in (`other_who_can`)
+/// and `u` is not root, else a session at / with HOME=/, its ids unchanged.
 fn admit(u: users.User, ptext: str, stext: str, gtext: str) -> int ! {refused} {
     let points = unmounted_points()
     let hit = below_point(u.home, points) else |_| {
