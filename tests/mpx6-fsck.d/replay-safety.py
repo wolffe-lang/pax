@@ -29,15 +29,16 @@ length included, byte for byte as it was. Its -fn leaves the image as it was and
   layout-later-group a logged descriptor block moving the last group's inode table (a four-group volume)
   late-orphan        a logged superblock naming an orphan inode: the replayed volume's orphan check refuses
   late-pass          a logged inode table block giving the root a fragment address: pass 1 refuses
-  over-budget        8193 journal records where at most 8192 are planned (a record is a tag, a revocation
-                     entry or a committed transaction)
+  over-budget        a descriptor declaring more tags than the log has blocks left before it wraps onto its
+                     own start: more than the journal holds, the only bound on a replay's plan
   invalid-gdt        no log: group 0's block bitmap is its inode bitmap; named as such, exit 8
 
 Controls, which hold before and after the change:
   mutable            logged superblock, descriptor and inode table blocks changing only a write time and a
                      neighbouring inode's change time: replayed (exit 0 or 1), the logged bytes are on the
                      disk, then e2fsck -fn and the checker's -fn are clean (also --ext4)
-  at-budget          8192 records: replayed, then clean
+  at-budget          the largest log the 1,024-block journal holds (1,018 tags in 1,022 of its 1,023 log
+                     blocks, homes B-1017 to B): replayed, then clean
   replay-repair      the fault rows' log with the shipped checker: replayed, then the free block count the
                      logged superblock left wrong is repaired (exit 1), then clean
 
@@ -342,12 +343,48 @@ class Rows:
         self.row('late-pass', lambda: self.refusal(
             'late-pass', self.logged('late-pass', base, [[f'patch {itable} {isize + 112} 01000000']]),
             b'fragment address'))
-        # Records: A1's tag, the revocation entries (none names B) and the commit.
-        self.row('over-budget', lambda: self.refusal(
-            'over-budget', self.logged('over-budget', base, [['revokes 1 4095', 'revokes 1 4096']]), CAPACITY))
-        self.row('at-budget', lambda: self.accepted(
-            'at-budget', self.logged('at-budget', base, [['revokes 1 4095', 'revokes 1 4095']]),
-            {self.b * bs: bytes([0xa1]) * bs}))
+        # The journal's own size is the plan's only bound: 1,018 tags fill its log (three descriptors and a
+        # commit, 1,022 blocks); the block after them is the terminator mkjournal writes.
+        full = [f'writes {self.b - 1017} 1017 a3']
+
+        def full_log(name):
+            image = self.logged(name, base, [full])
+            v = self.volume(image)
+            try:
+                count, first = struct.unpack_from('>II', v.jblock(0), 16)
+                assert (count, first) == (1024, 1), ('journal', count, first)
+                d2 = v.jblock(1 + 509 + 509)
+                assert struct.unpack_from('>II', d2, 0) == (0xc03b3998, 1), ('third descriptor',)
+            finally:
+                v.f.close()
+            self.free(base, range(self.b - 1017, self.b))
+            return image
+
+        def over_budget():
+            # The third descriptor (log block 1,019) declares 508 tags where 4 blocks are left before the log
+            # wraps onto its own start: the walk passes the journal's 1,023 log blocks at the fifth tag.
+            image = full_log('over-budget')
+            v = self.volume(image)
+            try:
+                d = bytearray(v.jblock(1019))
+                uuid = bytes(d[20:36])
+                d[12:] = bytes(len(d) - 12)
+                at = 12
+                for k in range(508):
+                    flags = (0 if k == 0 else 2) | (8 if k == 507 else 0)
+                    struct.pack_into('>IHH', d, at, self.b, 0, flags)
+                    at += 8
+                    if k == 0:
+                        d[at:at + 16] = uuid
+                        at += 16
+                v.jput(1019, bytes(d))
+            finally:
+                v.f.close()
+            self.refusal('over-budget', image, CAPACITY)
+        self.row('over-budget', over_budget)
+        self.row('at-budget', lambda: self.accepted('at-budget', full_log('at-budget'), {
+            self.b * bs: bytes([0xa1]) * bs, (self.b - 1017) * bs: bytes([0xa3]) * bs,
+            (self.b - 1) * bs: bytes([0xa3]) * bs}))
 
         def invalid_gdt():
             image = self.work / 'invalid-gdt.case.img'
