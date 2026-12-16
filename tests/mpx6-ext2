@@ -89,6 +89,17 @@
 #      one): the same put_file removes it and finishes, `e2fsck -fn` clean
 #      (tests/mpx6-ext2.d/write-cut-row). E10 and E11 run on the first
 #      tier's kernel, each leg.
+#   E12 (pax#599, every tier of rows) a /home that cannot be mounted:
+#      tests/mpx6-ext2.d/home-fail.py's rows (its header has each), on the
+#      first tier's kernel, each leg: a required /home whose disk fails or
+#      is missing (on virtio or USB, nofail or not) says so in
+#      /proc/pax-fstab and before the first program, and every create below
+#      it fails with EIO instead of landing in memory; root still reaches a
+#      shell at the console and through login; an affected login is told,
+#      and gets a session at / only when no other account can log in; an
+#      optional /home with no disk, a good disk and a late USB disk are as
+#      before. Its self-test (the judges and the console, no boot) first;
+#      login, mkshadow and /bin/init built once (tools/mkauth, tools/mkinit).
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -615,6 +626,31 @@ else
             say "PASS E11 $cut_tier $leg: cut inside put_file's write at 6 MiB; no dangling or duplicate name, leaks at most, the resume finished, repairable, still unclean"
         else
             bad "E11 $cut_tier $leg: write-cut-row (its named rows above)"
+        fi
+    done
+fi
+
+# --- pax#599: a /home that cannot be mounted (E12) ----------------------------
+hw=$PAX_BUILD/mpx6-ext2-home
+rm -rf "$hw" && mkdir -p "$hw"
+if ! python3 -I "$D/home-fail.py" --selftest > "$hw/selftest.log" 2>&1; then
+    bad "E12 selftest: $(grep -v '^selftest ok ' "$hw/selftest.log" | tail -n 6 | tr '\n' '|')"
+elif [ ! -f "$k" ]; then
+    bad "E12: no $cut_tier kernel at $k"
+elif ! "$PAX_ROOT/tools/mkauth" "$hw/auth" login mkshadow > "$hw/mkauth.log" 2>&1; then
+    bad "E12 build: tools/mkauth: $(tail -n 3 "$hw/mkauth.log" | tr '\n' '|')"
+elif ! "$PAX_ROOT/tools/mkinit" "$hw/init" > "$hw/mkinit.log" 2>&1; then
+    bad "E12 build: tools/mkinit: $(tail -n 3 "$hw/mkinit.log" | tr '\n' '|')"
+else
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            [ "${PAX_REQUIRE_UEFI:-0}" = 1 ] && bad "E12 uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1" || say "SKIP E12 uefi: no OVMF firmware found on this host"
+            continue
+        fi
+        if python3 -I "$D/home-fail.py" "$PAX_ROOT" "$k" "$hw/$leg" --firmware "$leg" --auth "$hw/auth" --init "$hw/init/init"; then
+            say "PASS E12 $cut_tier $leg: a failed or missing /home is said and refuses every write below it (EIO), root reaches a shell, an affected login is told, an optional or late /home as before"
+        else
+            bad "E12 $cut_tier $leg: home-fail.py (its named rows above)"
         fi
     done
 fi
