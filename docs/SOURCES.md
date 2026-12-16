@@ -16,6 +16,9 @@
 - e2fsprogs 1.47.0-2.4~exp1ubuntu4.1's `mke2fs`, `e2fsck` and `dumpe2fs`, run as programs, never
   read: the fresh volumes, their clean checks and the recheck after an accepted replay. No other
   checker's, journal's or kernel's source was read.
+- The wolf specification, `spec/02-memory-model.md` (`[mem.region.intra]`, `[mem.region.escape]`), read
+  for what a replay holds: a region is freed as a unit, so values reassigned or outgrown inside one stay
+  until it ends. The replay's plan is therefore built once, in the volume's own buffers.
 
 ## Waiting for a cache slot during a volume read (#849)
 
