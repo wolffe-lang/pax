@@ -273,8 +273,152 @@ static void exec_rows(void) {
     say("exec: %d\n", WEXITSTATUS(st));
 }
 
+/* Parse through the last ')' so a task name can contain both ')' and a
+ * space. Don't treat a missing file, field or final LF as a zero. */
+struct sample {
+    int ok, pid;
+    char name[16], state;
+    long f[53];
+};
+static int proc_text(int pid, int tid, const char *file, char *buf, size_t size) {
+    char path[100];
+    if (tid) snprintf(path, sizeof path, "/proc/%d/task/%d/%s", pid, tid, file);
+    else if (pid) snprintf(path, sizeof path, "/proc/%d/%s", pid, file);
+    else snprintf(path, sizeof path, "/proc/self/%s", file);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, size - 1);
+    close(fd);
+    if (n <= 0 || buf[n-1] != '\n') return 0;
+    buf[n] = 0;
+    return 1;
+}
+static struct sample sample(int pid, int tid) {
+    struct sample s = {0};
+    char buf[2048], *p, *end;
+    if (!proc_text(pid, tid, "stat", buf, sizeof buf)) return s;
+    s.pid = strtol(buf, &p, 10);
+    end = strrchr(buf, ')');
+    if (s.pid <= 0 || strncmp(p, " (", 2) || !end || end < p+2 || end-(p+2) > 15 ||
+        end[1] != ' ' || !end[2] || end[3] != ' ') return s;
+    memcpy(s.name, p+2, end-(p+2));
+    s.state = end[2];
+    p = end+4;
+    for (int i = 4; i <= 52; i++) {
+        /* rsslim can be ULONG_MAX. Only convert what the row uses as signed. */
+        if (*p != '-' && (*p < '0' || *p > '9')) return s;
+        s.f[i] = (long)strtoul(p, &end, 10);
+        if (p == end || *end != (i == 52 ? '\n' : ' ')) return s;
+        p = end+1;
+    }
+    s.ok = !*p && s.pid == (tid ? tid : pid ? pid : getpid());
+    return s;
+}
+static int state_is(int pid, int tid, char state) {
+    char buf[4096], *st, *p, *g;
+    struct sample s = sample(pid, tid);
+    return s.ok && s.state == state && proc_text(pid, tid, "status", buf, sizeof buf) &&
+        (st = strstr(buf, "\nState:\t")) && st[8] == state &&
+        (p = strstr(buf, "\nPid:\t")) && atoi(p+6) == (tid ? tid : pid) &&
+        (g = strstr(buf, "\nTgid:\t")) && atoi(g+7) == pid;
+}
+static void verdict(const char *row, int ok) { say("proc-%s: %s\n", row, yes(ok)); }
+static int between(long ticks, struct timeval a, struct timeval b) {
+    return ms(a)/10 <= ticks+1 && ticks <= ms(b)/10+1;
+}
+
+/* The leader blocks until the worker exits; use an actual sleeping state
+ * as the barrier, not a guess about how fast the parent got to join. */
+static int worker_tid, worker_state, worker_ok;
+static long worker_ticks;
+static void *proc_worker(void *unused) {
+    (void)unused;
+    int pid = getpid(), tid = syscall(SYS_gettid);
+    worker_tid = tid;
+    if (syscall(SYS_prctl, 15, "run ) here", 0, 0, 0)) return 0;
+    spin(0.2);
+    double end = now()+0.3;
+    do {
+        worker_state = state_is(pid, 0, 'S') && state_is(pid, pid, 'S') && state_is(pid, tid, 'R');
+        if (worker_state) break;
+        sched_yield();
+    } while (now() < end);
+    struct sample s = sample(pid, tid), l = sample(pid, pid), g = sample(pid, 0), me = sample(0, 0);
+    worker_ticks = s.f[14];
+    worker_ok = s.ok && l.ok && g.ok && me.ok && me.state == 'S' && !strcmp(me.name, g.name) &&
+        !strcmp(s.name, "run ) here") && strcmp(l.name, s.name) && s.f[4] == g.f[4] &&
+        g.f[20] == 2 && s.f[20] == 2 && l.f[20] == 2 && s.f[22] > g.f[22] && l.f[22] == g.f[22] &&
+        s.f[23] == g.f[23] && s.f[24] == g.f[24] && s.f[14] >= 8 &&
+        g.f[14] >= l.f[14]+s.f[14]-1 && g.f[14] <= l.f[14]+s.f[14]+3;
+    return 0;
+}
+static void proc_rows(void) {
+    int pid = getpid();
+    struct sample before = sample(pid, 0);
+    pthread_t t;
+    int joined = !pthread_create(&t, 0, proc_worker, 0) && !pthread_join(t, 0);
+    struct sample after = sample(pid, 0);
+    verdict("state", joined && worker_state && state_is(pid, 0, 'R'));
+    verdict("task", joined && worker_ok);
+    verdict("exit", joined && after.ok && before.ok && after.f[20] == 1 &&
+        after.f[14]-before.f[14] >= 8 && after.f[14]-before.f[14]+1 >= worker_ticks &&
+        !sample(pid, worker_tid).ok);
+    int child = fork();
+    if (!child) {
+        struct sample start = sample(0, 0);
+        spin(0.2);
+        _exit(!(start.ok && start.f[14] < 3));
+    }
+    siginfo_t si;
+    int st = 0;
+    int zombie = child > 0 && !waitid(P_PID, child, &si, WEXITED|WNOWAIT) && state_is(child, 0, 'Z');
+    struct sample dead = sample(child, 0);
+    int reaped = child > 0 && waitpid(child, &st, 0) == child && !st;
+    struct sample parent = sample(0, 0);
+    verdict("child", zombie && reaped && dead.ok && dead.f[14] >= 8 && parent.ok &&
+        parent.f[14] >= after.f[14] && parent.f[14]-after.f[14] < dead.f[14]/2);
+    /* Change nice last: the earlier timing probes must run at their usual priority. */
+    int n = getpriority(PRIO_PROCESS, 0) < 7 ? 7 : 19;
+    int changed = setpriority(PRIO_PROCESS, 0, n) == 0 && getpriority(PRIO_PROCESS, 0) == n;
+    struct sample a = sample(pid, 0), b = sample(pid, pid);
+    verdict("nice", changed && a.ok && b.ok && a.f[18] == 20+n && b.f[18] == 20+n &&
+        a.f[19] == n && b.f[19] == n);
+}
+
+/* PAX-only boot. The peer makes no calls between the two barriers: a
+ * switch-only clock can stall for its entire run on the second CPU. */
+static _Atomic int spinning, finish;
+static void *peer(void *unused) {
+    (void)unused;
+    spinning = syscall(SYS_gettid);
+    while (!finish) { }
+    return 0;
+}
+static int disk_rows(void) {
+    pthread_t t;
+    int pid = getpid(), fd = open("/dev/vda", O_RDONLY);
+    if (fd < 0 || pthread_create(&t, 0, peer, 0)) return 1;
+    while (!spinning) sched_yield();
+    struct sample a = sample(pid, pid), r = sample(pid, spinning);
+    char buf[4096];
+    double begin = now();
+    int i;
+    for (i = 0; i < 64; i++) if (pread(fd, buf, sizeof buf, i*4096) != sizeof buf) break;
+    long wall = (now()-begin)*100;
+    struct sample b = sample(pid, pid), q = sample(pid, spinning);
+    finish = 1;
+    pthread_join(t, 0);
+    close(fd);
+    long used = b.f[14]-a.f[14]+b.f[15]-a.f[15], ran = q.f[14]-r.f[14];
+    say("disk: reads %d wall %ld waiter %ld peer %ld ticks\n", i, wall, used, ran);
+    verdict("disk", i == 64 && wall >= 100 && a.ok && b.ok && used >= 0 && 4*used < wall);
+    verdict("remote", r.ok && q.ok && q.state == 'R' && wall >= 100 && 2*ran >= wall && ran <= wall+10);
+    return 0;
+}
+
 /* T: the times. */
 static void time_rows(void) {
+    struct sample first = sample(0, 0);
     struct rusage a = get(RUSAGE_SELF);
     double t0 = now();
     spin(0.3);
@@ -284,6 +428,7 @@ static void time_rows(void) {
     say("utime: a 300 ms spin: grew by at least 150 ms %s, by at most its wall time and 20 ms %s\n", yes(du >= 150),
         yes(du <= wall + 20));
     say("stime: the spin: grew by under 50 ms %s\n", yes(ds < 50));
+    struct sample middle = sample(getpid(), 0);
     int z = open("/dev/zero", O_RDONLY);
     char *buf = malloc(1 << 20);
     a = get(RUSAGE_SELF);
@@ -299,6 +444,15 @@ static void time_rows(void) {
     ds = ms(b.ru_stime) - ms(a.ru_stime);
     say("stime: 300 ms of 1 MiB reads of /dev/zero: grew by at least 100 ms %s, more than utime %s, reads %s\n",
         yes(ds >= 100), yes(ds > du), yes(n > 0));
+    struct rusage lo = get(RUSAGE_SELF);
+    struct sample last = sample(0, 0);
+    struct rusage hi = get(RUSAGE_SELF);
+    verdict("shape", first.ok && middle.ok && last.ok && first.f[20] == 1 &&
+        first.f[22] == middle.f[22] && first.f[22] == last.f[22]);
+    verdict("user", middle.f[14]-first.f[14] >= 15 && middle.f[15]-first.f[15] < 5);
+    verdict("system", last.f[15]-middle.f[15] >= 10 && last.f[15]-middle.f[15] > last.f[14]-middle.f[14]);
+    verdict("rusage", last.ok && between(last.f[14], lo.ru_utime, hi.ru_utime) &&
+        between(last.f[15], lo.ru_stime, hi.ru_stime));
 }
 
 /* S: the switches. */
@@ -380,6 +534,8 @@ static void ignored_rows(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "disk")) return disk_rows();
+    if (argv[0][0] == '/') self = argv[0];
     if (argc > 2 && strcmp(argv[1], "exec") == 0) return exec_image(argc, argv);
     if (argc > 1 && strcmp(argv[1], "peek") == 0) return peek_image();
     say("usage: as %s\n", getuid() == 0 ? "root" : "a user");
@@ -396,6 +552,7 @@ int main(int argc, char **argv) {
     say("getrusage: at the end, the unmaintained fields still 0: %s %s %s\n", yes(unmaintained_zero(s)),
         yes(unmaintained_zero(c)), yes(unmaintained_zero(t)));
     say("~minflt: at the end, self %s, children %s\n", s.ru_minflt > 0 ? "counted" : "0", c.ru_minflt > 0 ? "counted" : "0");
+    proc_rows();
     say("usage: done\n");
     return 0;
 }
