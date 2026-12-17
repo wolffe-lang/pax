@@ -699,7 +699,7 @@ under QEMU, both firmwares.
 and writes only after the word `yes` (anything else cancels). After choosing the disk, choose the root file system
 ([Guided installation](docs/BOOT.md#guided-installation)):
 
-- 1 previews ext4 and stops before writing. `--dry-run --ext4-preview` shows its plan with a 512 MiB EFI partition.
+- 1 selects the ext4 preview (`--ext4-preview`), with a 512 MiB EFI partition and a 16 MiB journal.
   2 or Enter chooses ext3 (`--ext3`, ordered data and a 16 MiB journal). 3 chooses ext2 (`--ext2-preview`, no
   journal). A profile flag skips the question. Only formats that fit appear, and Enter never selects ext2;
 
@@ -708,6 +708,8 @@ and writes only after the word `yes` (anything else cancels). After choosing the
   64 MiB is refused by name before any write; an existing ext2 install is never converted, and its upgrade keeps
   `limine.conf` and `/etc/fstab` as they were;
 
+- an interrupted installation cannot resume. If power fails while the installer is writing, boot from the install
+  medium and start again. A journal protects a mounted file system, not a format in progress;
 - whole-disk fresh installs only, 512-byte sectors, root volumes up to 16 TiB less one 4 KiB block;
   larger targets keep that root size and name the remaining space as unused in the plan;
 - the running root's disk, mounted disks, read-only targets and disks of 4096-byte logical sectors are refused by name;
@@ -792,7 +794,7 @@ stops instead, go to the console:
 - Limine shows `PANIC` and `Press a key to return to menu.`, or the staged kernel stops on a panic. **A kernel panic
   in the staged boot halts the machine: nothing restarts it, and a person must choose the installed entry at the
   console or boot the stick.** Press a key, or power the machine off and on, and in Limine's menu choose the installed
-  entry, `PAX ext3` (`PAX ext2 developer preview` on an ext2 install), with the arrow keys and Enter. The installed system sees that it booted while armed, disarms and says so
+  entry, `PAX ext3`, `PAX ext4` or `PAX ext2 developer preview`, with the arrow keys and Enter. The installed system sees that it booted while armed, disarms and says so
   (or log in and run `sudo pax-upgrade disarm`). Each power cycle into the staged entry counts as a try, so after two
   the installed system boots by itself.
 - The installed system does not boot either (an upgrade cut after it began writing): boot the stick. Its entry `PAX:

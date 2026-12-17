@@ -8,8 +8,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 ## Unreleased
 
 - The guided installer asks which root file system to use after the
-  disk choice. Enter still selects ext3 where it fits. The ext4 preview
-  prints a plan with `--dry-run --ext4-preview` but cannot install.
+  disk choice. Enter still selects ext3 where it fits. The explicit
+  `--ext4-preview` uses a 512 MiB EFI partition. Rescue selects the
+  extent mount type; boot configuration and upgrade staging preserve
+  the installed profile and refuse an inconsistent root.
+
 - **A disk that refuses writes no longer takes the other disks down** (pax#923). A write that failed stayed in the
   block cache until a write of it succeeded, so a disk that never accepted writes kept them for good; once they were
   the whole cache (2 MiB of plain writes, or a 3 MiB shared mapping copied in each flush), every read on every disk

@@ -162,7 +162,7 @@ pax-install
 
 1. The target page (`03-target-page.png`) numbers every disk and marks the refused ones; only the target can be
    chosen. Type its number and Enter.
-2. At the root file system question press Enter for ext3. The ext4 preview stops before any installation;
+2. At the root file system question press Enter for ext3. The ext4 preview (1) uses a larger EFI partition;
    the ext2 preview (3) has no journal. If ext3 does not fit, cancel with `q` rather than accepting a different format.
    Type a user name (uid 1000; the installer makes it a member of group `sudo`, gid 27, as Ubuntu's does).
 3. Answer `y` or `n` for the games.
@@ -175,7 +175,7 @@ pax-install
    Type yes to install; anything else cancels: pax-install>
    ```
 
-   An explicit `--ext3` or `--ext2-preview` skips the file system question. For ext2 the summary says
+   An explicit `--ext3`, `--ext4-preview` or `--ext2-preview` skips the file system question. For ext2 the summary says
    `The root file system is ext2 without a journal.` Upgrading an installed
    system never changes its file system.
 
@@ -186,6 +186,10 @@ pax-install
 6. `Set a password for root now?` and then the same for your user: `y` runs `passwd` for that account (type the
    password twice; it is never echoed and never written to the log), `n` leaves the account locked. Either answer is
    fine: with no password for root or your user, root logs in at the console with no password until one is set.
+
+**If power fails during installation, start again from the install medium.** None of these formats can
+resume a partial install. On an ext4 preview install, PAX can grow the directories it creates. It may return
+`ENOSPC` for a directory Linux created with extents when a new entry needs another directory block.
 
 The installer stages the live system, then writes the partition table, zeroes the old disk's bytes where PAX's
 partitions go (`zero-bios`, `zero-esp`, `zero-root`, `zero-gap`: about 6 MiB in all), then writes the EFI

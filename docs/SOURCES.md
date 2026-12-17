@@ -1,5 +1,18 @@
 # SOURCES — what each change was written from
 
+## Installing, rescuing and booting an ext4 root
+
+- Read the existing PAX installer, `paxgpt` dump output format, mount
+  command's feature probe, `fsck.ext2`, `pax-rescue`, `pax-boot`,
+  `pax-upgrade`, boot configuration templates and their tests at
+  `95786159`. Used the published ext4 superblock fields as in the mount
+  command: signature, feature words, block size, group size and journal
+  inode. The PAX executable names are not file system type requests.
+- Black-box checks: PAX on disposable QEMU disks, Linux 6.8.0-31-generic,
+  e2fsprogs 1.47.0 and the PAX checker. Used the documented QEMU monitor
+  and NBD interfaces through PAX's existing disk tests. No kernel, shell,
+  emulator or external file system implementation source was consulted.
+
 ## Root file system choice and preview plan
 
 - Read PAX's installer and its plan, UI, disk, upgrade and power-cut

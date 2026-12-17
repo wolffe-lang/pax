@@ -1131,8 +1131,9 @@ plain-text flow. EOF or `q` before writing cancels. Terminal dimensions
 are sampled on each target page. After the target, choose a root file
 system: 1 for the ext4 preview, 2 or Enter for ext3, 3 for the ext2
 preview. The menu explains why it omits a format that will not fit. If
-only ext2 fits, type 3; Enter never selects an unjournalled root. Choosing
-ext4 stops the install before confirmation. An explicit profile flag
+only ext2 fits, type 3; Enter never selects an unjournalled root. A power
+cut while installing can leave the disk unusable; for every profile, start
+again from the install medium. An explicit profile flag
 skips this question. The flow then asks for a user name (uid/gid
 1000, no password yet) and an explicit `y` or `n` for games, prints the
 plan, then one summary naming the target by model, serial, size (decimal GB,
@@ -1157,15 +1158,16 @@ pax-install --install --target vdb --user pax --games no   --seed SEED_FROM_PLAN
 `--dry-run --ext4-preview` prints a v3 plan. The 512 MiB EFI partition
 starts at 2 MiB; the root starts at byte 538968064 and needs at least
 64 MiB. A final group too short for its metadata and a data block is
-reported as unused. The token ends in ` ext4`, but even that exact token
-cannot enable writes: this installer refuses to install ext4. A separate
+reported as unused. The token ends in ` ext4`. To install this profile,
+pass `--ext4-preview` on both commands. `paxext2 --ext4-root` writes the
+root with growable indirect directories and extent-mapped files. A separate
 qualification run on an installed ext4 test disk must pass both BIOS and
 UEFI: `python3 -I tests/mpx6-install.d/powercut.py WORK FIRMWARE IMAGE
 --ext4 CHECKER`, with separate work directories, `bios` and `uefi` in turn
 and the offline PAX `fsck.ext2` executable. It checks Linux and PAX
 replay after a monitor cut and after dropping unflushed writes.
 
-For ext2, both commands take `--ext2-preview`. The two writable profiles' plans and
+For ext2, both commands take `--ext2-preview`. The two older profiles' plans and
 tokens differ: an ext3 plan is `PAX install plan v2`, names its journal on
 its `format` line, and its token ends in ` ext3`; an ext2 plan, its text and
 its token (`ERASE /dev/NAME IDENTITY BYTES SEED`) are byte for byte the ones
@@ -1174,7 +1176,8 @@ meaning with `--ext2-preview` on both lines. No token of one profile
 confirms the other: an old two-line script that ran `--dry-run` without the
 flag and `--install --ext2-preview` now stops `unconfirmed`, before writes.
 After the root is written, its superblock is held to the plan (has_journal
-and the journal in inode 8 for ext3, no journal for ext2); a mismatch stops
+and the journal in inode 8 for ext3, the exact extent feature set and journal
+for ext4, no journal for ext2); a mismatch stops
 the install at its `verify` phase.
 
 The first command generates a fresh seed unless `--seed` is supplied.
@@ -1186,10 +1189,13 @@ metadata uses epoch 1700000000; copied ext2 metadata comes from the source
 manifest. New root PARTUUIDs derive from the recorded seed and that epoch.
 
 The layout is a 1 MiB BIOS boot partition at byte 1048576, a 64 MiB FAT32
-ESP at byte 2097152, and the root (ext3, or ext2) from byte 69206016. The
-plan accounts for GPT and alignment reservations. Unsupported sector sizes,
-a root smaller than 8 MiB (64 MiB for ext3), and boot assets that do not fit
-the fixed ESP are refused. An ext3 install's limine.conf entry is `PAX ext3`
+ESP at byte 2097152, and the root (ext3, or ext2) from byte 69206016.
+For ext4 the ESP instead spans 512 MiB and the root begins at byte
+538968064. Upgrades read the root offset from the checked GPT and
+preserve the installed type. The plan accounts for GPT and alignment reservations. Unsupported sector sizes,
+a root smaller than 8 MiB (64 MiB for ext3 and ext4), and boot assets that do not fit
+the planned ESP are refused. An ext4 install names `PAX ext4`,
+`rootfstype=ext4` and `/` as ext4. An ext3 install's limine.conf entry is `PAX ext3`
 with `rootfstype=ext3` and its `/etc/fstab` names `/` ext3; an ext2
 install's texts are the earlier installers', byte for byte. The root is capped at 17,592,186,040,320 bytes; any remaining
 capacity is listed separately as `unused_bytes`, not hidden in GPT's
@@ -1333,7 +1339,11 @@ their allocated extents before and after: identical, or the row fails.
 EFI partition: the archive's kernel at `/pax-upgrade/pax`, the disk's own allow-list line at `/pax/install-targets`
 as a module, and on the command line the installed `root=`, `pax.upgrade`, `pax.staged=<the archive's sha256>` and
 `init=/bin/pax-upgrade`. The archive itself stays on the root partition (Limine reads FAT and ISO 9660 only, and
-the EFI partition is 64 MiB), so under `pax.staged=` the kernel, once the disks are up and before `/` is chosen:
+the EFI partition is reserved for boot files). Arming checks that the unique
+root in `/etc/fstab` agrees with the partition and superblock before
+moving the received archive. For this staged entry alone, older kernels
+expect `rootfstype=ext2` for ext2 and ext3; the latter still opens its
+journal. An extent root needs the explicit `rootfstype=ext4`. Under `pax.staged=` the kernel, once the disks are up and before `/` is chosen:
 
 1. mounts the volume `root=` names by itself and counts the attempt in `/var/lib/pax-upgrade/attempts`, a file of
    eight bytes the arm makes as `00000000`: the first `0` becomes `1`, in place, written through. Two `1`s already
