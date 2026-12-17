@@ -326,6 +326,26 @@ static int state_is(int pid, int tid, char state) {
         (p = strstr(buf, "\nPid:\t")) && atoi(p+6) == (tid ? tid : pid) &&
         (g = strstr(buf, "\nTgid:\t")) && atoi(g+7) == pid;
 }
+/* Whether thread `tid` of `pid` has left: no task file of its own, and the
+ * group's stat counts one thread. `look` is sample(), or the witness's script. */
+static int thread_left(int pid, int tid, struct sample (*look)(int, int)) {
+    return !look(pid, tid).ok && look(pid, 0).f[20] == 1;
+}
+/* The exit row's witness: a joined thread that the system still lists and
+ * counts for the first three looks, then not. */
+static int late_looks;
+static struct sample late_look(int pid, int tid) {
+    struct sample s = {0};
+    int listed = late_looks++ < 6;
+    (void)pid;
+    if (tid) {
+        s.ok = listed;
+    } else {
+        s.ok = 1;
+        s.f[20] = listed ? 2 : 1;
+    }
+    return s;
+}
 static void verdict(const char *row, int ok) { say("proc-%s: %s\n", row, yes(ok)); }
 static int between(long ticks, struct timeval a, struct timeval b) {
     return ms(a)/10 <= ticks+1 && ticks <= ms(b)/10+1;
@@ -368,11 +388,12 @@ static void proc_rows(void) {
     pthread_t t;
     int joined = !pthread_create(&t, 0, proc_worker, 0) && !pthread_join(t, 0);
     struct sample after = sample(pid, 0);
+    int left = joined && thread_left(pid, worker_tid, sample);
     verdict("state", joined && worker_state && state_is(pid, 0, 'R'));
     verdict("task", joined && before.ok && leader.ok && prior_tasks >= 8 && worker_ok);
-    verdict("exit", joined && after.ok && before.ok && after.f[20] == 1 &&
-        after.f[14]-before.f[14] >= 8 && after.f[14]-before.f[14]+1 >= worker_ticks &&
-        !sample(pid, worker_tid).ok);
+    verdict("exit", left && after.ok && before.ok && after.f[20] == 1 &&
+        after.f[14]-before.f[14] >= 8 && after.f[14]-before.f[14]+1 >= worker_ticks);
+    verdict("exit-late", thread_left(1, 2, late_look));
     int child = fork();
     if (!child) {
         struct sample start = sample(0, 0);

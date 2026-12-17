@@ -57,8 +57,11 @@
 #      them, each says `rax 0` (execve's result), and all three lines are
 #      Linux's.
 #   proc-* usage: check the stat probes separately, requiring an affirmative
-#      answer from both systems. A fifth boot (disk), guest only, reads a
-#      blank throttled disk beside a spinner on a second processor.
+#      answer from both systems. proc-exit-late holds the exit row's own test
+#      for a joined thread's departure to a scripted thread that is still
+#      listed and counted for its first three looks. A fifth boot (disk),
+#      guest only, reads a blank throttled disk beside a spinner on a second
+#      processor.
 # PAX_FORKS_SESSIONS names the sessions to boot (all five by default; a
 # plant or a red-first run may name one). The first session of the first
 # leg runs first, and the suite stops at its first failure. The UEFI leg needs OVMF: SKIPPED LOUDLY without it
@@ -277,7 +280,7 @@ for leg in $legs; do
                  on { i = index($0, "user: "); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             tr -d '\r' < "$lx/$s.tty" > "$out.linux"
             if [ "$p" = usage ]; then
-                for row in proc-shape proc-state proc-user proc-system proc-rusage proc-nice proc-task proc-exit proc-child; do
+                for row in proc-shape proc-state proc-user proc-system proc-rusage proc-nice proc-task proc-exit proc-exit-late proc-child; do
                     guest=$(grep "^$row:" "$out")
                     ref=$(grep "^$row:" "$out.linux")
                     if [ "$guest" = "$row: yes" ] && [ "$ref" = "$guest" ]; then
