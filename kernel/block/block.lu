@@ -1298,7 +1298,7 @@ pub fn data_absent(d: u64, blk: u64) -> bool {
 /// A file's data, never a checked planning read: its failure counts
 /// against the journal as any failed data read does.
 pub fn read_data_run(d: u64, first: u64, n: u64, list: u64) -> bool {
-    if driver(d) != DRV_AHCI || n < 2 || n > max_sectors(d) / 8 { return false }
+    if base() == 0 || driver(d) != DRV_AHCI || n < 2 || n > max_sectors(d) / 8 { return false } // rw_as's guard, before any key lookup
     var j: u64 = 0
     while j < n {
         if !data_absent(d, first + j) { return false }
