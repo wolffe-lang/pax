@@ -236,6 +236,12 @@ pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
     ext2.rspan(v, ino, off, want)
 }
 
+/// kernel/ext2's `payload_span`, as it is there (pax#901: a regular file's
+/// bytes for a reader alone; kernel/tree's `span` and `vfill`).
+pub fn payload_span(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
+    ext2.payload_span(v, ino, off, want)
+}
+
 /// kernel/ext2's `rprefetch`, as it is there (pax#849).
 pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     ext2.rprefetch(v, ino, off, need, ahead)
