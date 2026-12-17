@@ -35,10 +35,12 @@
 //! Linux's default writeback interval) the flusher thread (`pax_flushd`,
 //! which kmain_console starts when a volume is write-back) writes them
 //! too, so a machine switched off without a halt loses at most the last
-//! five seconds. The flusher writes with interrupts off, as a system call
-//! does, so no system call sees a volume half written. A volume mounted
-//! `sync` is written through: every change on the disk before its system
-//! call returns.
+//! five seconds: pages written through a shared mapping as well (pax#912);
+//! while a file stays mapped shared and writable, each turn writes every
+//! page the mapping has touched again (pax#136). The flusher writes with
+//! interrupts off, as a system call does, so no system call sees a volume
+//! half written. A volume mounted `sync` is written through: every change
+//! on the disk before its system call returns.
 //!
 //! **A line not mounted (pax#599).** /proc/pax-fstab (kernel/procfs) has
 //! one line for each line taken: its point, its spec, how it ended and,
@@ -409,13 +411,14 @@ pub fn flushes() -> u64 {
 }
 
 /// The flusher (a kernel thread): every FLUSH_TICKS, when the cache has
-/// a dirty block, every volume written (kernel/tree's `sync_all`) with
-/// interrupts off.
+/// a dirty block or a file has pages written through a shared mapping
+/// (pax#912: such a write dirties no block; kernel/tree's `shared_pending`),
+/// every volume written (kernel/tree's `sync_all`) with interrupts off.
 export fn pax_flushd(_arg: u64) {
     while true {
         let _s = sched.sleep(FLUSH_TICKS)
         let saved = sync.irq_save()
-        if block.counter(block.K_DIRTY) != 0 {
+        if block.counter(block.K_DIRTY) != 0 || tree.shared_pending() {
             // pax#849: the turn is a call's start (kernel/block's P1): every
             // volume's writes, its file data among them, appended to its
             // disk's chain in their order (a plain volume's classes, a
