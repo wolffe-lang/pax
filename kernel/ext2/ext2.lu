@@ -3271,7 +3271,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
 /// checked reads and commits it whole, and a large read there stays on
 /// the ordinary path.
 pub fn read_run(v: u64, ino: u64, fb: u64, want: u64) -> (u64, u64) {
-    if bs(v) != 4096 || vw(v, V_EXT) != 0 { return (0, 0) }
+    if bs(v) != 4096 { return (0, 0) }
     let d = vw(v, V_DEV)
     var first: u64 = 0
     var n: u64 = 0
