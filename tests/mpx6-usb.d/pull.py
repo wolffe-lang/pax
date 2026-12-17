@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""A USB disk pulled with work in flight: the stall under the kernel lock, the error to the program, the other disks,
+the pulled disk's buffers and the same disk plugged in again.
+
+    pull.py KERNEL WORK [--rows ROW,...] [--accel auto|kvm|tcg] [--firmware bios|uefi]
+    pull.py --selftest
+
+A row is SCENARIO-FS-CPUS, for example fsync-ext3-4. Each boot has:
+  - the USB disk: an MBR partition at 1 MiB holding ext2 or ext3 with origin and big8 (8 MiB), on QEMU's xHCI, rate
+    limited to 1 MiB/s so an operation lasts seconds
+  - a virtio disk at /other (ext2) holding big1 (1 MiB) and big2 (2 MiB)
+  - /etc/fstab mounting both, so the cache is write-back
+The probe (tests/mpx6-usb.d/pull.c) says `PULL now` or `PULL idle` as its operation begins; the disk is pulled
+(QMP device_del) 300 ms later. Then the probe prints the operation's answer, /other's reads (1 MiB at once, 2 MiB one
+flusher turn later), its heartbeat's longest gap, and `PULL replug`; the same image is plugged in again (QMP
+blockdev-add, device_add), and the probe mounts it as sdb and reads origin.
+
+Scenarios: fsync (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle,
+then pread, pwrite, fsync through it), fill (6 MiB written, no fsync, then pulled).
+
+The bounds each row holds:
+  STALL    the heartbeat's longest gap at most 2000 ms (it cannot run while the kernel lock is held)
+  ERROR    the operation's failure is -1 errno 5, or a short read
+  OTHER    big1 and big2 read whole and right
+  BUFFERS  the halt's cache line counts 0 dirty, or a line names the pulled disk's buffers given up
+  REPLUG   the same image mounts again as sdb, origin right
+Each bound prints `<BOUND> <row> ok|over|bad <facts>`, then the row `PASS|FAIL <row>`. Exit 0 when every row passed.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SCENARIOS = ("fsync", "read", "umount", "held", "fill")
+ROWS = [f"{s}-{fs}-{n}" for s in SCENARIOS for fs in ("ext2", "ext3") for n in (1, 4)]
+MIB = 1 << 20
+STALL_MS = 2000
+
+
+def pattern(n, t, off=0):
+    return bytes(((off + i) * 7 + t) & 255 for i in range(n))
+
+
+def run(argv, **kw):
+    argv = [str(a) for a in argv]
+    if argv[0] in ("mke2fs", "debugfs", "dumpe2fs", "e2fsck") and os.environ.get("PAX_E2FS_NATIVE") != "1":
+        argv = [str(ROOT / "tools/e2fs"), str(Path(argv[-1]).resolve().parent), *argv]
+    r = subprocess.run(argv, capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise RuntimeError(f"command failed ({r.returncode}): {argv}\n{r.stdout}\n{r.stderr}")
+    return r.stdout + r.stderr
+
+
+def usb_image(d, fs):
+    """A 40 MiB disk: one MBR partition from 1 MiB, ext2 or ext3, holding origin and big8."""
+    seed = d / "seed"
+    seed.mkdir()
+    (seed / "origin").write_text("origin-pull\n")
+    (seed / "big8").write_bytes(pattern(8 * MIB, ord("b")))
+    part = d / "part.img"
+    with part.open("wb") as f:
+        f.truncate(38 * MIB)
+    opts = ["-q", "-F", "-t", fs, "-b", "4096", "-E", "nodiscard"] + (["-J", "size=4"] if fs == "ext3" else [])
+    run(["mke2fs", *opts, "-d", seed, part])
+    raw = d / "usb.raw"
+    mbr = bytearray(512)
+    mbr[450] = 0x83
+    mbr[454:458] = (2048).to_bytes(4, "little")
+    mbr[458:462] = ((38 * MIB) // 512).to_bytes(4, "little")
+    mbr[510:] = b"\x55\xaa"
+    with raw.open("wb") as out:
+        out.truncate(40 * MIB)
+        out.write(mbr)
+        out.seek(MIB)
+        out.write(part.read_bytes())
+    part.unlink()
+    return raw
+
+
+def other_image(d):
+    seed = d / "oseed"
+    seed.mkdir()
+    (seed / "big1").write_bytes(pattern(MIB, ord("o")))
+    (seed / "big2").write_bytes(pattern(2 * MIB, ord("p")))
+    img = d / "other.img"
+    with img.open("wb") as f:
+        f.truncate(16 * MIB)
+    run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-E", "nodiscard", "-d", seed, img])
+    return img
+
+
+def facts(text):
+    """The probe's PULL lines and the halt's cache line, as a dict."""
+    f = {}
+    for key, rx in (("op", r"^PULL op (\w+) (?:rc|bytes)=(-?\d+) errno=(\d+) ms=(\d+)$"),
+                    ("other1", r"^PULL other1 bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+)$"),
+                    ("other2", r"^PULL other2 bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+)$"),
+                    ("gap", r"^PULL heartbeat maxgap_ms=(-?\d+)$"),
+                    ("gone", r"^PULL gone ms=(-?\d+)$"),
+                    ("mount", r"^PULL replug mount rc=(-?\d+) errno=(\d+) ms=(\d+)$"),
+                    ("origin", r"^PULL replug origin=(\w+)$"),
+                    ("dirty", r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$"),
+                    ("dropped", r"^block: \S+: (\d+) buffers? given up.*$")):
+        m = re.findall(rx, text, re.M)
+        f[key] = m
+    f["done"] = bool(re.search(r"^PULL DONE$", text, re.M))
+    f["halt"] = bool(re.search(r"^halt$", text, re.M))
+    f["panic"] = bool(re.search(r"PANIC", text))
+    return f
+
+
+def judge(row, text):
+    """[(bound, verdict, facts)] for the row's serial text."""
+    scn = row.split("-")[0]
+    f = facts(text)
+    out = []
+    gap = int(f["gap"][-1]) if f["gap"] else None
+    out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over", f"maxgap_ms={gap}"))
+    ops = f["op"]
+    bad = []
+    for name, v, err, ms in ops:
+        v, err = int(v), int(err)
+        if scn == "read":
+            if not (v < 8 * MIB and (err in (0, 5))):
+                bad.append(f"{name} bytes={v} errno={err}")
+        elif scn == "held" and name in ("pread", "pwrite", "fsync"):
+            if not (v == -1 and err == 5):
+                bad.append(f"{name} rc={v} errno={err}")
+        elif scn in ("fsync", "umount"):
+            if not (v == -1 and err == 5):
+                bad.append(f"{name} rc={v} errno={err}")
+    if scn != "fill" and not ops:
+        bad.append("no answer")
+    out.append(("ERROR", "ok" if not bad else "bad", "; ".join(bad) or ",".join(f"{n}={v}/{e}" for n, v, e, _m in ops)))
+    other = []
+    for key, want in (("other1", MIB), ("other2", 2 * MIB)):
+        m = f[key]
+        if not m or int(m[-1][0]) != want or m[-1][2] != "1":
+            other.append(f"{key}={m[-1] if m else None}")
+    out.append(("OTHER", "ok" if not other else "bad", "; ".join(other) or "big1 big2 right"))
+    dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
+    out.append(("BUFFERS", "ok" if dirty == 0 or f["dropped"] else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}"))
+    mount = f["mount"][-1] if f["mount"] else None
+    rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
+    out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
+    if not f["done"] or not f["halt"] or f["panic"]:
+        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']}"))
+    return out
+
+
+def boot(args, row, usb, session):
+    scn, fs, cpus = row.split("-")
+    d = args.work / row
+    d.mkdir()
+    raw = usb_image(d, fs)
+    other = other_image(d)
+    (d / "fstab").write_text(f"/dev/sda1 /mnt {fs} defaults 0 0\n/dev/vda /other ext2 defaults 0 0\n")
+    files = ["/mnt/", "/mnt2/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/pull={args.work / 'pull'}:755"]
+    iso = usb["make_iso"](d, args.kernel, f"/bin/pull {scn} {fs}", files)
+    devices = ["-drive", f"file={raw},format=raw,if=none,id=drivea,throttling.bps-total=1048576",
+               "-device", "usb-storage,id=diska,bus=bus.0,port=1,drive=drivea,removable=on",
+               "-drive", f"file={other},format=raw,if=none,id=other",
+               "-device", "virtio-blk-pci,drive=other"]
+    os.environ["PAX_SMP"] = cpus
+    guest = session(d, args, iso, devices)
+    try:
+        guest.connect()
+        guest.wait(r"^PULL (now|idle)$", timeout=120)
+        time.sleep(0.3)
+        guest.execute("device_del", id="diska")
+        guest.wait(r"^PULL replug$", timeout=200)
+        # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
+        guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
+                      file={"driver": "file", "filename": str(raw), "locking": "off"})
+        guest.execute("device_add", driver="usb-storage", bus="bus.0", port="2", id="diskr", drive="replug",
+                      removable=True)
+        guest.wait(r"^PULL DONE$", timeout=120)
+        guest.wait(r"^halt$", timeout=120)
+    finally:
+        try:
+            guest.close()
+        except Exception as exc:
+            (d / "close.txt").write_text(repr(exc))
+        os.environ.pop("PAX_SMP", None)
+    text = guest.text()
+    raw.unlink()
+    other.unlink()
+    return text
+
+
+def selftest():
+    bad = []
+    good = ("PULL now\nPULL op fsync rc=-1 errno=5 ms=120\nPULL gone ms=40\n"
+            "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
+            "PULL heartbeat maxgap_ms=150\nPULL replug\nPULL replug mount rc=0 errno=0 ms=900\nPULL replug origin=right\n"
+            "PULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again "
+            "while dirty, 0 dirty, policy write-back\nhalt\n")
+    v = {b: k for b, k, _f in judge("fsync-ext3-1", good)}
+    if v != {"STALL": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok", "REPLUG": "ok"}:
+        bad.append(f"a right row judged {v}")
+    stalled = good.replace("maxgap_ms=150", "maxgap_ms=30120")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", stalled)}["STALL"] != "over":
+        bad.append("a 30 s gap not over")
+    lost = good.replace("other2 bytes=2097152 errno=0 right=1", "other2 bytes=0 errno=5 right=0")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", lost)}["OTHER"] != "bad":
+        bad.append("an EIO on the other disk passed")
+    dirty = good.replace(" 0 dirty, policy", " 87 dirty, policy")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", dirty)}["BUFFERS"] != "bad":
+        bad.append("87 dirty buffers at the halt passed")
+    ok0 = good.replace("PULL op fsync rc=-1 errno=5", "PULL op fsync rc=0 errno=0")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", ok0)}["ERROR"] != "bad":
+        bad.append("an fsync answering 0 after the pull passed")
+    short = good.replace("PULL op fsync rc=-1 errno=5 ms=120", "PULL op read bytes=3145728 errno=5 ms=3000")
+    if {b: k for b, k, _f in judge("read-ext2-1", short)}["ERROR"] != "ok":
+        bad.append("a short read judged wrong")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("PULL DONE\n", ""))}.get("END") != "bad":
+        bad.append("a missing DONE passed")
+    if len(ROWS) != 20 or len(set(ROWS)) != 20:
+        bad.append("the rows")
+    return bad
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        bad = selftest()
+        for b in bad:
+            print("pull selftest: FAIL " + b)
+        print(f"pull selftest: {'FAIL' if bad else 'ok'} ({len(ROWS)} rows)")
+        return 1 if bad else 0
+    p = argparse.ArgumentParser()
+    p.add_argument("kernel", type=Path)
+    p.add_argument("work", type=Path)
+    p.add_argument("--rows")
+    p.add_argument("--firmware", default="bios", choices=("bios", "uefi"))
+    p.add_argument("--accel", default="auto", choices=("auto", "kvm", "tcg"))
+    args = p.parse_args(argv[1:])
+    if not args.kernel.is_file():
+        print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
+        return 2
+    rows = args.rows.split(",") if args.rows else ROWS
+    if [r for r in rows if r not in ROWS]:
+        print("pull: unknown rows", file=sys.stderr)
+        return 2
+    args.work = args.work.resolve()
+    args.work.mkdir(parents=True, exist_ok=False)
+    run(["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", "-Werror", HERE / "pull.c", "-o", args.work / "pull"])
+    usb = runpy.run_path(str(HERE / "arrival.py"))
+    failed = 0
+    for row in rows:
+        try:
+            text = boot(args, row, usb, usb["Session"])
+            (args.work / row / "serial-copy.txt").write_text(text)
+            verdicts = judge(row, text)
+        except Exception as exc:
+            verdicts = [("END", "bad", "infrastructure: " + repr(exc)[:300])]
+        for bound, verdict, fact in verdicts:
+            print(f"{bound} {row} {verdict} {fact}", flush=True)
+        ok = all(v == "ok" for _b, v, _f in verdicts)
+        print(("PASS " if ok else "FAIL ") + row, flush=True)
+        failed += not ok
+    print(f"pull: {len(rows)} rows, {failed} failed", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
