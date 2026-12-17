@@ -299,7 +299,8 @@ def main():
         data = (identity/'mount'/name).read_bytes()
         sums.append(f'{name} {sha(data)} {len(data)}')
         assert 'bin/'+name not in rows, 'image-mount-collision: '+name
-        put('pax-sysutils', 'bin/'+name, data, 0o755, source='pax:mkmount')
+        if name == 'mount':
+            put('pax-sysutils', 'bin/'+name, data, 0o755, source='pax:mkmount')
     assert (identity/'mount/sums.txt').read_text().splitlines() == sums, 'image-mount-input-mismatch'
     # px130: dmesg (tools/mkdmesg's), the kernel's log from /dev/kmsg; root's to read while
     # /proc/sys/kernel/dmesg_restrict is 1, as the kernel boots it.
