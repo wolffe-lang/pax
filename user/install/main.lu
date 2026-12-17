@@ -3,8 +3,8 @@
 //! (px78b); the scripted `--install` takes `--confirm` with the plan's
 //! exact token (--dry-run prints it).
 //! The guided install asks for the root file system unless a flag names
-//! it. The scripted default remains ext3. Only dry runs can plan ext4;
-//! each profile's plan has its own token (plan.lu).
+//! it. The scripted default remains ext3. An ext4 install requires an
+//! explicit choice. Each profile has its own token (plan.lu).
 //! px78: only a disk on the install allow-list is ever a target (allow.lu);
 //! `--check` prints every disk's verdict and writes nothing; the stick's
 //! install log records the run.
@@ -144,7 +144,6 @@ fn main() -> int {
         }
         p = guided_plan(mut lg, disks, seed, o.profile) else |e| {
             let why = "{e}"
-            if why == "ext4_unavailable" { return stop(mut lg, EXT4_REFUSAL) }
             return stop(mut lg, "pax-install: cancelled/refused before writes: {why}{small_ext3_hint(why)}")
         }
     } else {
@@ -160,11 +159,11 @@ fn main() -> int {
             return stop(mut lg, "pax-install: refused: {why}{small_ext3_hint(why)}")
         }
     }
+    if o.mode != "guided" { install_limits(mut lg, p.profile) }
     if o.mode == "--dry-run" { print_raw(plan_text(p)); return 0 }
     if o.mode != "guided" {
         confirm_plan(p, p.target, o.confirm) else |e| { return stop(mut lg, "pax-install: before writes: {e}") }
     }
-    if p.profile == PROFILE_EXT4 { return stop(mut lg, EXT4_REFUSAL) }
     let source = fs_realpath(o.source) else |e| { return stop(mut lg, "pax-install: source: {e}") }
     // px106: the guided install asks for root's password and the user's (passwd -R on the
     // accounts it will write: the source tree's, as configure_tree writes them), or leaves them
