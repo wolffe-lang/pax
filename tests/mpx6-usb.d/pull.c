@@ -21,6 +21,10 @@
 
 #define MIB (1024L * 1024L)
 static char buf[MIB];
+/* exec's row: 1 MiB of file-backed data the program never touches until after the pull (a GNU range initializer, so
+   the bytes are in the file's .rodata, not .bss) */
+#define COLD (1024L * 1024L)
+static const unsigned char cold[COLD] = {[0 ... COLD - 1] = 0x5a};
 
 static long now_ms(void) {
     struct timespec t;
@@ -116,7 +120,21 @@ static long write_file(const char *path, long bytes, int t) {
     return done;
 }
 
+/* exec's row, run as /mnt/prog from the USB disk: say ready on fd 3, wait for the disk to go, then touch the last
+   page of `cold` (never touched before): SIGBUS ends it, or the bytes come from what is still in memory. */
+static int cold_main(void) {
+    if (write(3, "r", 1) != 1) return 3;
+    close(3);
+    long s = now_ms();
+    while (stat("/dev/sda1", &(struct stat){0}) == 0 && now_ms() - s < 60000) usleep(20000);
+    volatile unsigned char v = cold[COLD - 1];
+    printf("\nPULL cold touched value=%d\n", (int)v);
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "cold")) return cold_main();
     if (argc < 3) return 2;
     const char *scn = argv[1], *fs = argv[2];
     printf("\nPULL start %s %s\n", scn, fs);
@@ -188,6 +206,56 @@ int main(int argc, char **argv) {
         kill(child, SIGUSR1);
         say("now");
         sleep(2);
+    } else if (!strcmp(scn, "exec")) {
+        /* a program running from the USB disk: pulled while it waits, then it touches a page it never used */
+        int ready[2];
+        if (pipe(ready) != 0) return 1;
+        pid_t p = fork();
+        if (p == 0) {
+            dup2(ready[1], 3);
+            char *av[] = {(char *)"/mnt/prog", (char *)"cold", NULL};
+            char *ev[] = {NULL};
+            execve("/mnt/prog", av, ev);
+            _exit(200 + (errno & 31));
+        }
+        close(ready[1]);
+        char c = 0;
+        if (read(ready[0], &c, 1) != 1) say("exec never ready");
+        kill(child, SIGUSR1);
+        say("now");
+        int st = 0;
+        t0 = now_ms();
+        r = -1;
+        if (p > 0 && waitpid(p, &st, 0) == p) r = WIFEXITED(st) ? WEXITSTATUS(st) : 1000 + WTERMSIG(st);
+        say("op exec rc=%ld errno=0 ms=%ld", r, now_ms() - t0);
+    } else if (!strcmp(scn, "cwd")) {
+        /* a current directory on the pulled volume: a relative name (its directory block never read), getcwd, then
+           out by an absolute path (the tail's reads of /other) */
+        if (chdir("/mnt/sub") != 0) say("chdir to /mnt/sub failed errno=%d", errno);
+        kill(child, SIGUSR1);
+        say("idle");
+        say("gone ms=%ld", wait_gone("/dev/sda1", 60000));
+        t0 = now_ms(); errno = 0;
+        int fd = open("f1", O_RDONLY);
+        e = fd < 0 ? errno : 0;
+        say("op cwdopen rc=%d errno=%d ms=%ld", fd < 0 ? -1 : 0, e, now_ms() - t0);
+        if (fd >= 0) {
+            t0 = now_ms(); errno = 0;
+            r = read(fd, buf, 4096);
+            e = r < 0 ? errno : 0;
+            say("op cwdread rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
+            say("cwdread right=%d", r == 4096 && !strncmp(buf, "f1-pull", 7));
+            close(fd);
+        }
+        char path[256] = {0};
+        t0 = now_ms(); errno = 0;
+        char *g = getcwd(path, sizeof(path));
+        e = g ? 0 : errno;
+        say("op getcwd rc=%d errno=%d ms=%ld", g ? 0 : -1, e, now_ms() - t0);
+        say("cwd path=%s", g ? path : "-");
+        t0 = now_ms(); errno = 0;
+        r = chdir("/");
+        say("op chdir rc=%ld errno=%d ms=%ld", r, r ? errno : 0, now_ms() - t0);
     } else if (!strcmp(scn, "beat")) {
         /* the self-test's, on the host: the heartbeat stopped 2.5 s past its mark counts the gap after it */
         usleep(200000);
