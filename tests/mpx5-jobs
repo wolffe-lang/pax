@@ -15,7 +15,8 @@
 # Three images, each kmain_console with an `/etc/pax-run` of its own:
 #   probe   `/bin/jobs`, then `/bin/as 1000 1000 /bin/jobs`, then the
 #           soak `/bin/jobs soak 3000` and `/bin/as 1000 1000 /bin/jobs
-#           soak 3000`; user/console/jobs.keys typed twice (^C ^\ ^Z ^Z
+#           soak 3000`, then the scripted stat check. The keys in
+#           user/console/jobs.keys are typed twice (^C ^\ ^Z ^Z
 #           ^C each time), prompt `$ `; booted with the keys on COM1 and
 #           again on the PS/2 keyboard (probe-ps2);
 #   shell   `/bin/sh -i` as root: user/console/jobs-shell.keys, prompt
@@ -122,7 +123,8 @@
 #      recording; the probe as 1000:1000 likewise. Over PS/2 on a machine
 #      with a screen, the window's size after the keys is the screen's
 #      grid (pax#68: the device the person types at), held so and then
-#      compared as the serial line's 0 by 0.
+#      compared as the serial line's 0 by 0. J1-wait checks G's sampling
+#      rule separately, without changing either recorded transcript.
 #   J2 the shell as root and as 1000:1000, byte-identical to real root's
 #      recordings, the shell's exit status the recording's.
 #   J3 the user sessions byte-identical to the container's too (px49:
@@ -332,7 +334,7 @@ pcase() { echo "$PCASES" | tr ' ' '\n' | sed -n "${1}p"; } # k -> the k-th case
 # image: its run list (one command a line), its keys, its prompt.
 image_runs() {
     case $1 in
-        probe) printf '%s\n' /bin/jobs '/bin/as 1000 1000 /bin/jobs' "/bin/jobs soak $SOAK" "/bin/as 1000 1000 /bin/jobs soak $SOAK" ;;
+        probe) printf '%s\n' /bin/jobs '/bin/as 1000 1000 /bin/jobs' "/bin/jobs soak $SOAK" "/bin/as 1000 1000 /bin/jobs soak $SOAK" '/bin/jobs stat-check' ;;
         shell) printf '%s\n' '/bin/sh -i' ;;
         shell-user) printf '%s\n' '/bin/as 1000 1000 /bin/sh -i' ;;
         gaps) printf '%s\n' /bin/gaps '/bin/as 1000 1000 /bin/gaps' ;;
@@ -394,7 +396,7 @@ user_image() { # a user session's name -> its image
 # Each typed run's name, by image and run number, and its recording.
 run_name() { # image k
     case $1:$2 in
-        probe:1) echo probe ;; probe:2) echo probe-user ;; probe:3) echo soak ;; probe:4) echo soak-user ;;
+        probe:1) echo probe ;; probe:2) echo probe-user ;; probe:3) echo soak ;; probe:4) echo soak-user ;; probe:5) echo stat-check ;;
         shell:1) echo shell ;; shell-user:1) echo shell-user ;;
         gaps:1) echo gaps ;; gaps:2) echo gaps-user ;;
         fds:1) echo fds ;; fds:2) echo fds-user ;;
@@ -875,6 +877,14 @@ for leg in $legs; do
                 norm_session "$out" > "$out.full"
                 pax_own "$n" "$out.full" > "$out.cmp" # px57: the `~` rows apart (J13)
                 case $n in
+                    stat-check)
+                        want='G-wait: delayed yes, permanent yes, bad-field yes, unreadable yes, stopped yes'
+                        if printf '%s\n' "$want" | cmp -s - "$out.cmp"; then
+                            say "PASS J1-wait $id: $want"
+                        else
+                            bad "J1-wait $id: $(head -c 200 "$out.cmp")"
+                        fi
+                        ;;
                     soak|soak-user)
                         # J5: the soak's own rules.
                         why=

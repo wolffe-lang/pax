@@ -21,6 +21,7 @@
  *   jobs soak N     N rounds: a group made, stopped, continued, given the
  *                   terminal and back, signalled, reaped (P5)
  *   jobs idle       (internal) a target that only waits, exec'd
+ *   jobs stat-check the scripted checks for G's idle child
  *
  * Written from POSIX.1-2024 (XBD 11, XBD 3's orphaned process group,
  * XSH setpgid, setsid, tcsetpgrp, tcgetpgrp, tcgetsid, waitpid, waitid,
@@ -235,6 +236,64 @@ static struct pstat pstat_of(pid_t p) {
     return r;
 }
 
+/* The setup byte precedes the first nap. Even after that nap, a timer
+ * can make the child runnable again. Retry only a valid R with the
+ * expected identity. Return a real snapshot, including any failure. */
+static struct pstat idle_stat(pid_t child, pid_t session, struct pstat (*sample)(pid_t),
+                              long (*clock_ms)(void), void (*delay)(int)) {
+    long end = clock_ms() + 1000;
+    struct pstat ps = sample(child);
+    for (int tries = 1; tries < 1000; tries++) {
+        if (!ps.ok || ps.state != 'R' || ps.pgrp != child || ps.sess != session ||
+            ps.tty != 0 || ps.tpgid != -1 || clock_ms() >= end) break;
+        delay(1);
+        if (clock_ms() >= end) break;
+        ps = sample(child);
+    }
+    return ps;
+}
+
+/* One separate guest command exercises the same loop without a race. */
+static int looks, elapsed;
+static struct pstat first;
+static long scripted_clock(void) { return elapsed; }
+static void scripted_delay(int ms) { elapsed += ms; }
+static struct pstat scripted_stat(pid_t child) {
+    looks++;
+    if (looks == 1) return first;
+    return (struct pstat){looks < 3 ? 'R' : 'S', child, 20, 0, -1, 1};
+}
+static struct pstat always_ready(pid_t child) {
+    looks++;
+    return (struct pstat){'R', child, 20, 0, -1, 1};
+}
+static const char *yesno(int c);
+static int stat_check(void) {
+    first = (struct pstat){'R', 10, 20, 0, -1, 1};
+    struct pstat ps = idle_stat(10, 20, scripted_stat, scripted_clock, scripted_delay);
+    int delayed = ps.ok && ps.state == 'S' && looks == 3 && elapsed == 2;
+    looks = elapsed = 0;
+    ps = idle_stat(10, 20, always_ready, scripted_clock, scripted_delay);
+    int permanent = ps.ok && ps.state == 'R' && looks > 0 && looks <= 1000 && elapsed <= 1000;
+    looks = elapsed = 0;
+    first.pgrp = 11;
+    ps = idle_stat(10, 20, scripted_stat, scripted_clock, scripted_delay);
+    int bad = ps.pgrp == 11 && looks == 1 && !elapsed;
+    looks = elapsed = 0;
+    first.pgrp = 10;
+    first.ok = 0;
+    ps = idle_stat(10, 20, scripted_stat, scripted_clock, scripted_delay);
+    int unreadable = !ps.ok && looks == 1 && !elapsed;
+    looks = elapsed = 0;
+    first.ok = 1;
+    first.state = 'T';
+    ps = idle_stat(10, 20, scripted_stat, scripted_clock, scripted_delay);
+    int stopped = ps.state == 'T' && looks == 1 && !elapsed;
+    printf("G-wait: delayed %s, permanent %s, bad-field %s, unreadable %s, stopped %s\n",
+           yesno(delayed), yesno(permanent), yesno(bad), yesno(unreadable), yesno(stopped));
+    return !(delayed && permanent && bad && unreadable && stopped);
+}
+
 static long tty_number(int fd) {
     struct stat st;
     if (fstat(fd, &st) != 0) return -1;
@@ -326,9 +385,9 @@ static void groups_and_sessions(void) {
         printf("G: the other child is in it: %s\n", yesno(getpgid(d) == c));
         ANS("G: setpgid(child, the caller's group) back", setpgid(d, getpgrp()));
         ANS("G: setpgid(another session's leader, 0)", setpgid(other, 0));
-        struct pstat ps = pstat_of(c);
+        struct pstat ps = idle_stat(c, getpid(), pstat_of, now_ms, nap);
         printf("G: the child's /proc stat: pgrp %s, session %s, tty_nr 0 %s, tpgid -1 %s, state %c\n",
-               yesno(ps.pgrp == c), yesno(ps.sess == getpid()), yesno(ps.tty == 0), yesno(ps.tpgid == -1), ps.state);
+               yesno(ps.pgrp == c), yesno(ps.sess == getpid()), yesno(ps.tty == 0), yesno(ps.tpgid == -1), ps.ok ? ps.state : '?');
         reap(c); reap(d); reap(other);
     }
     {
@@ -1221,6 +1280,7 @@ static void soak(long n) {
 
 int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IOLBF, 0);
+    if (argc == 2 && strcmp(argv[1], "stat-check") == 0) return stat_check();
     if (argc > 1 && strcmp(argv[1], "idle") == 0) { for (;;) nap(100); }
     if (pipe(rep) < 0) return 2;
     fcntl(rep[0], F_SETFL, O_NONBLOCK);
