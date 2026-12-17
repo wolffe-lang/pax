@@ -73,7 +73,8 @@ class Case:
                 if action == 'table':
                     table = got[1]
                     base = table.splitlines()
-                    assert len(base) == 4+len(extra) and base[4:] == list(extra), base
+                    if len(base) != 4+len(extra) or base[4:] != list(extra):
+                        failures.append(f'{n} proc mounts: got {base[4:]!r}, want {list(extra)!r}')
                     assert [line.split()[1] for line in base[:4]] == ['/', '/dev', '/proc', '/sys'], base
                     assert all(len(line.split()) == 6 and line.endswith(' 0 0') for line in base)
                     out = table
@@ -145,7 +146,15 @@ def plan(row):
         c.call('-o', 'ro', M)
         c.do('write', '/mnt/f', 'no', rc=30)
         c.off()
-        for text, reason, dev in [('/dev/vdz /other ext2', 'no entry in /etc/fstab', U),
+        # EOF is a successful end of input even on an empty file or
+        # exactly at the page boundary. The next byte is a refusal.
+        entry = f'\n{V} /mnt ext2 ro'
+        c.table('#'*(4096-len(entry))+entry)
+        c.call(M)
+        c.do('write', '/mnt/page', 'no', rc=30)
+        c.off()
+        for text, reason, dev in [('', 'no entry in /etc/fstab', U),
+                                  ('/dev/vdz /other ext2', 'no entry in /etc/fstab', U),
                                   (f'{V} /mnt ext2\n'*2, 'more than one entry in /etc/fstab', V),
                                   (f'{V} /mnt', 'invalid entry in /etc/fstab', V),
                                   (f'{V} /mnt ext2 noexec', 'unsupported option noexec', V),
