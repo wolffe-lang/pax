@@ -511,11 +511,11 @@ ROOTDISK = ["mpx3-boreutils", "mpx3-console", "mpx3-shell", "mpx3-threads", "mpx
 # suites; its tools, probes, fixture and recordings are mpx6-ext2's (the
 # probes mpx5-users' too: it reads user/elf).
 expect("P2 the block device and the block layer reach the disk's suites (px63; px66: the partition table's; px67: the root's; px68: the journal's; px79: the nodes'; px69: the disk tools'; px75: NVMe's; px90: den's /home)",
-       plan(["kernel/vblk/vblk.lu", "kernel/block/block.lu"], **pr), "pr", ["mpx5-den", "mpx6-blk", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-journal", "mpx6-nodes", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-nvme", "mpx6-ahci", "mpx6-kasumi", "mpx6-ext2-cache"])
+       plan(["kernel/vblk/vblk.lu", "kernel/block/block.lu"], **pr), "pr", ["mpx5-den", "mpx6-blk", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-journal", "mpx6-nodes", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-nvme", "mpx6-ahci", "mpx6-kasumi", "mpx6-ext2-cache", "mpx6-usb"])
 expect("P2 the self-test kernel and its host check are mpx6-blk's (px63; px79: the check is mpx6-nodes' too, its second-disk row's; px75: and mpx6-nvme's, the guest's 1 GiB)",
        plan(["kernel/kmain_blk.lu", "tools/blk-pattern", "tests/mpx6-blk"], **pr), "pr", ["mpx6-blk", "mpx6-nodes", "mpx6-nvme"])
 expect("P2 both mount commands reach the guest and the image checks",
-       plan(["user/mount/common.lu", "tools/mkmount"], **pr), "pr", has=["mpx6-root", "mpx6-install", "census"])
+       plan(["user/mount/common.lu", "tools/mkmount"], **pr), "pr", has=["mpx6-root", "mpx6-install", "mpx6-usb", "mpx6-ext2", "census"])
 expect("P2 the fstab reader reaches boot and the two commands",
        plan(["kernel/fstab_parse/fstab_parse.lu"], **pr), "pr",
        has=["mpx6-root", "mpx6-install", "mpx6-staged", "mpx6-ext2", "mpx6-part", "mpx6-journal", "census"])
@@ -588,7 +588,7 @@ expect("P2 the NVMe suite, its builder and recordings are mpx6-nvme's alone (px7
 expect("P2 a.img's recorded sha256 reaches mpx6-nodes and mpx6-nvme (px79, px75)",
        plan(["tests/mpx6-nodes.d/disks.sha256"], **pr), "pr", ["mpx6-nodes", "mpx6-nvme"])
 expect("P2 AHCI reaches the AHCI gate, the AHCI-root job and the high-offset witness (px75b, R-px75b-6, R-px75b-8; its clock is kernel/clock's since px76)",
-       plan(["kernel/ahci/ahci.lu"], **pr), "pr", ["mpx6-ahci", "mpx5-users-ahci", "mpx6-disktools", "mpx6-kasumi"])
+       plan(["kernel/ahci/ahci.lu"], **pr), "pr", ["mpx6-ahci", "mpx5-users-ahci", "mpx6-disktools", "mpx6-kasumi", "mpx6-usb"])
 expect("P2 the users suite's script reaches its job and the AHCI-root job, which runs it again (px75b)",
        plan(["tests/mpx5-users"], **pr), "pr", ["mpx5-users", "mpx5-users-ahci"])
 expect("P2 AHCI fixtures and recordings reach their gate",
@@ -935,8 +935,12 @@ expect("P2 the font row's sources reach the console's suites and the games'",
 # files and USB mass storage select it, the disk tools beside it.
 expect("P2 the kasumi leg's own script selects it alone, not the firmware suite's metal scripts (px78)",
        plan(["tests/mpx6-kasumi"], **pr), "pr", ["mpx6-kasumi"])
+for shared in ("tests/mpx6-root.d/mount-driver.c", "tests/mpx6-root.d/mount-rows.py",
+               "tests/mpx6-usb.d/arrival.py", "tests/mpx6-usb.d/storage-commands.py"):
+    expect("P2 USB command fixtures reach both storage gates: " + shared,
+           plan([shared], **pr), "pr", has=["mpx6-usb", "mpx6-ext2"], lacks=["mpx2-heap"])
 expect("P2 USB mass storage reaches the kasumi leg and every suite whose USB session drives a disk (px78)",
-       plan(["kernel/usb_storage/usb_storage.lu"], **pr), "pr", ["mpx6-kasumi", "mpx6-usb", "mpx6-firmware"])
+       plan(["kernel/usb_storage/usb_storage.lu"], **pr), "pr", ["mpx6-kasumi", "mpx6-usb", "mpx6-firmware", "mpx6-ext2"])
 expect("P2 the kasumi leg's driver runs with the installer's suites (px78)",
        plan(["tests/mpx6-install.d/metal.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi"])
 expect("P2 installer fixtures reach their gate only",

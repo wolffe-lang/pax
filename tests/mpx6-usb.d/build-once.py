@@ -38,11 +38,12 @@ elif name=='qemu-run':
     sys.exit(33)
 '''
     for name in ('build-kernel','mkimage','mkinitramfs','fetch-limine','qemu-run','usb-session','mouse-session',
-                 'hotplug-session','refusal-session'):
+                 'hotplug-session','refusal-session','mkmount'):
         p=tree/'tools'/name; p.write_text(helper); p.chmod(0o755)
     # px109: the mouse judge's selftest runs before each mouse session;
     # px120: the hot-plug judge's before each hot-plug session.
-    for name in ('mouse-judge-selftest','hotplug-judge-selftest','typematic-judge-selftest','typematic-session'):
+    for name in ('mouse-judge-selftest','hotplug-judge-selftest','typematic-judge-selftest','typematic-session',
+                 'arrival.py','probe-keyboard.py','storage-commands.py'):
         p=tree/'tests/mpx6-usb.d'/name; p.write_text(helper); p.chmod(0o755)
     (tree/'tests/mpx6-usb.d/quiet-refusal').write_text(
         '#!/bin/sh\nexec "$(dirname "$0")/../../tools/refusal-session" "$@"\n')
@@ -90,6 +91,16 @@ elif name=='qemu-run':
     assert typematic==collections.Counter({(t,f,k):1 for t in ('native','release')
         for f in ('bios','uefi') for k in ('usb','ps2')}), 'typematic matrix legs were duplicated or dropped'
     assert sum(n=='typematic-judge-selftest' for n,a in records)==4, 'the typematic judge selftest was dropped'
+    storage=collections.Counter({(t,f):1 for t in ('native','release') for f in ('bios','uefi')})
+    for script in ('arrival.py','probe-keyboard.py','storage-commands.py'):
+        runs=[a for n,a in records if n==script and a!=['--selftest']]
+        assert collections.Counter((Path(a[0]).parent.name,a[a.index('--firmware')+1]) for a in runs)==storage, script
+        assert all(Path(a[0]).name=='kmain_console.elf' for a in runs), script
+        if script=='storage-commands.py':
+            assert all(a[a.index('--only')+1:]==['M10-usb','M13-pull'] for a in runs), script
+    assert sum(n=='probe-keyboard.py' and a==['--selftest'] for n,a in records)==4
+    assert sum(n=='mkmount' for n,a in records)==2, 'one command pair per tier'
+    print('PASS USB build-once: arrival, typing during probe and live mount commands on all four legs')
     print('PASS USB build-once: four builds, four invariant boots, twelve keyboard, four mouse, four hot-plug, four refusal and eight typematic sessions')
     bundle=tree/'build/mpx6-usb/native'
     (bundle/'invariants/tier.txt').write_text('release\n')
