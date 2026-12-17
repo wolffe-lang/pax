@@ -714,6 +714,10 @@ else
         else
             bad "E12 $cut_tier $leg: home-fail.py (its named rows above)"
         fi
+        if ! python3 -I "$PAX_ROOT/tests/mpx6-usb.d/storage-commands.py" "$k" "$hw/$leg-storage" "$hw/commands" \
+                --firmware "$leg" --only M11-home; then
+            bad "E12 $cut_tier $leg: USB home repair"
+        fi
     done
 fi
 

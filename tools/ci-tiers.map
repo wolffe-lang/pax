@@ -875,7 +875,19 @@ kernel/kmain_cpucheck.lu           mpx6-firmware
 # mpx6-install's); these are the paths it runs beyond them.
 tests/mpx6-install.d/metal.py   mpx6-kasumi
 tests/mpx6-install              mpx6-kasumi
-kernel/usb_storage/*            mpx6-kasumi mpx6-usb
+kernel/usb_storage/*            mpx6-kasumi mpx6-usb mpx6-ext2
+# USB storage command rows share the root guest driver; E12 repairs /home.
+kernel/xhci/*                    mpx6-ext2
+kernel/ahci/*                    mpx6-usb
+kernel/block/*                   mpx6-usb
+kernel/ext2/*                    mpx6-usb
+kernel/fstab_parse/*             mpx6-usb
+user/mount/*                     mpx6-usb mpx6-ext2
+tools/mkmount                    mpx6-usb mpx6-ext2
+tests/mpx6-root.d/mount-driver.c mpx6-usb mpx6-ext2
+tests/mpx6-root.d/mount-rows.py  mpx6-usb mpx6-ext2
+tests/mpx6-usb.d/arrival.py      mpx6-ext2
+tests/mpx6-usb.d/storage-commands.py mpx6-ext2
 kernel/xhci/*                   mpx6-kasumi
 kernel/ahci/*                   mpx6-kasumi
 kernel/block/*                  mpx6-kasumi

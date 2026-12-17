@@ -15,6 +15,8 @@
 # `--topology refusal` runs it alone; `all` includes it. Its programs are
 # built by tools/mkauth (login and sudo) and tools/mkdmesg; these references
 # also let ci-plan follow their source dependencies through the builders.
+# Storage runs on its own controller, not on the firmware suite's IRQ fixtures.
+# It uses the same console kernel and command pair for both firmware legs.
 # `--accel` is the sessions' accelerator (auto: KVM where usable).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -27,7 +29,7 @@ while [ $# -gt 0 ]; do
         --linux-kernel) linux_kernel=$2; shift 2;;
         --topology) topology=$2; shift 2;;
         --accel) accel=$2; shift 2;;
-        *) die 'usage: mpx6-usb [--tier native|release] [--firmware bios|uefi] [--images DIR] [--linux-kernel FILE] [--topology root|hub|nested|mouse|hotplug|refusal|all] [--accel auto|kvm|tcg]';;
+        *) die 'usage: mpx6-usb [--tier native|release] [--firmware bios|uefi] [--images DIR] [--linux-kernel FILE] [--topology root|hub|nested|mouse|hotplug|refusal|storage|all] [--accel auto|kvm|tcg]';;
     esac
 done
 case $accel in auto|kvm|tcg) ;; *) die 'bad accel';; esac
@@ -57,7 +59,7 @@ case $firmware in bios|uefi) ;; *) die 'bad firmware';; esac
 check_args=()
 [ -z "$images" ] || check_args=(--images "$images/invariants")
 "$PAX_ROOT/tests/mpx6-usbcheck" --tier "$tier" --firmware "$firmware" "${check_args[@]}"
-case $topology in all) topologies='root hub nested mouse hotplug refusal';; root|hub|nested|mouse|hotplug|refusal) topologies=$topology;; *) die 'bad topology';; esac
+case $topology in all) topologies='root hub nested mouse hotplug refusal storage';; root|hub|nested|mouse|hotplug|refusal|storage) topologies=$topology;; *) die 'bad topology';; esac
 work=$PAX_BUILD/mpx6-usb/$tier
 if [ -z "$images" ]; then
     mkdir -p "$work"
@@ -85,6 +87,9 @@ if [ -z "$images" ]; then
     mkdir -p "$work/invariants"
     cp "$PAX_BUILD/mpx6-usbcheck/$tier/check.iso" "$PAX_BUILD/mpx6-usbcheck/$tier/kmain_usbcheck.elf" \
         "$PAX_BUILD/mpx6-usbcheck/$tier/tier.txt" "$work/invariants/"
+    if [ -z "${PAX_USB_IRQ:-}" ] && { [ "$topology" = all ] || [ "$topology" = storage ]; }; then
+        "$PAX_ROOT/tools/mkmount" "$work/commands"
+    fi
     images=$work
 fi
 reference=$PAX_ROOT/notes/px74/linux.rows
@@ -102,6 +107,21 @@ if [ "$topology" = all ] || [ "$topology" = root ]; then
     done
 fi
 for topology in $topologies; do
+    if [ "$topology" = storage ]; then
+        [ -z "${PAX_USB_IRQ:-}" ] || continue
+        d=$PAX_ROOT/tests/mpx6-usb.d
+        kernel=$images/kmain_console.elf
+        opts=(--firmware "$firmware" --accel "$accel")
+        rows=$(mktemp -d "$work/$firmware-storage.XXXXXX")
+        failed=0
+        python3 -I "$d/arrival.py" "$kernel" "$rows/arrival" "${opts[@]}" || failed=1
+        python3 -I "$d/probe-keyboard.py" --selftest || failed=1
+        python3 -I "$d/probe-keyboard.py" "$kernel" "$rows/typing" "${opts[@]}" || failed=1
+        python3 -I "$d/storage-commands.py" "$kernel" "$rows/commands" "$images/commands" "${opts[@]}" \
+            --only M10-usb M13-pull || failed=1
+        [ "$failed" = 0 ] || die 'USB storage rows failed'
+        continue
+    fi
     if [ "$topology" = refusal ]; then
         bash "$PAX_ROOT/tests/mpx6-usb.d/quiet-refusal" --tier "$tier" --firmware "$firmware" \
             --accel "$accel" --kernel "$images/kmain_console.elf"

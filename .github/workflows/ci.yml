@@ -6070,6 +6070,10 @@ jobs:
             build/mpx6-ext2-*.img.tree
             build/mpx6-ext2-*.img.fsck*
             build/mpx6-ext2-runs.txt
+            build/mpx6-ext2-home/*-storage/**/*.log*
+            build/mpx6-ext2-home/*/results.json
+            build/mpx6-ext2-home/*/login-repair/com1.out.meta
+            build/mpx6-ext2-home/*/login-repair/qmp.log
             build/mpx6-ext2-damage*.log
             build/mpx6-ext2-damage/fixture-*/*.txt
             build/mpx6-ext2-damage/fixture-*/*.fsck
@@ -7463,9 +7467,15 @@ jobs:
         run: |
           bin=$(tools/fetch-wolf)
           echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+      - name: e2fsprogs from the image pinned by digest
+        run: |
+          docker pull docker.io/library/ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+          PAX_ENGINE=docker tools/e2fs --version
       - name: USB matrix builds once without dropping boots
         run: python3 -I tests/mpx6-usb.d/build-once.py
-      - name: USB topology, boot reports, repeat, hotplug and ring wrap
+      - name: USB topology, input, hotplug, ring wrap and storage
+        env:
+          PAX_ENGINE: docker
         run: tools/silence-cap 30 -- tests/mpx6-usb $PAX_LEGS
       - name: keep USB device and console transcripts
         if: always()
