@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-ROW = re.compile(r'^(PASS|FAIL) (C[0-9]+[a-z]?) (\S+) (\S+): ?(.*)$')
+ROW = re.compile(r'^(PASS|FAIL) (C[0-9]+) (\S+) (\S+): ?(.*)$')
 
 
 def judge(index, fw, kbd, asked, rc, text):
@@ -47,7 +47,7 @@ def judge(index, fw, kbd, asked, rc, text):
             say(False, f'{leg}-{r}', 'printed %d times: %s' % (len(got), ' / '.join(v for v, _ in got)))
         else:
             say(False, f'{leg}-{r}', got[0][1][:300])
-    extra = sorted(set(seen) - set(asked), key=lambda r: (int(re.match(r'C([0-9]+)', r)[1]), r))
+    extra = sorted(set(seen) - set(asked), key=lambda r: int(r[1:]))
     summary = [line for line in lines if line.startswith(f'CONSOLE-ROWS {fw} {kbd}: ')]
     why = []
     if len(summary) != 1:

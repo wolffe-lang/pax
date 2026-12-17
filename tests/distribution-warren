@@ -18,9 +18,7 @@
 #   W1, W2 one a leg (the legs in --legs, in order): warren's rows on that firmware and keyboard, each of its
 #          rows a row of this suite (W1-C0 …), judged by tests/distribution-warren.d/judge.py. A row that
 #          printed nothing fails; it is never a skip.
-# The rows asked are the ones warren's file asks by default on that leg's keyboard (warren asks its pointer rows,
-# C12, C13a and C13, on usb only), unless --rows narrows them. W0 reads both keyboards' defaults, so a run with
-# no legs (`--legs ''`) is the suite's dry form: the self-test and W0, no boot.
+# The rows asked are the ones warren's file asks by default, unless --rows narrows them.
 # Each leg is one boot with KVM and 2 GiB (OVMF for UEFI), its COM1 transcript kept under the work
 # directory PAX_BUILD/distribution-warren.*, which this suite makes new each run. It needs the network for
 # warren's tree (PAX_WARREN_REPO, a local clone or cache holding the commit, is fetched from instead when set).
@@ -42,7 +40,7 @@ done
 for leg in ${legs//,/ }; do
     case $leg in bios-usb|bios-ps2|uefi-usb|uefi-ps2) ;; *) die "a leg is FIRMWARE-KEYBOARD (bios or uefi, usb or ps2): $leg" ;; esac
 done
-[ -z "$rows" ] || printf '%s\n' "$rows" | grep -Eqx 'C[0-9]+[a-z]?(,C[0-9]+[a-z]?)*' || die "--rows is a comma list of row names: $rows"
+[ -z "$rows" ] || printf '%s\n' "$rows" | grep -Eqx 'C[0-9]+(,C[0-9]+)*' || die "--rows is a comma list of row names: $rows"
 need python3 git xorriso
 [ -f "$out/commit" ] || die "$out has no commit: not tools/mkdistribution's OUT"
 head=$(cat "$out/commit")
@@ -81,14 +79,8 @@ if [ -n "$w0" ]; then
         python3 -I -B "$D/identity.py" tree "$work/tree" "$commit" "$work/warren" || w0=
     fi
 fi
-legrows() { # KEYBOARD: the rows a leg asks: --rows, or warren's own default for that keyboard
-    if [ -n "$rows" ]; then echo "$rows"; else python3 -I -B "$D/identity.py" rows "$work/tree/tests/pax/console_rows.py" "$1"; fi
-}
 if [ -n "$w0" ] && [ -z "$rows" ]; then
-    for kbd in usb ps2; do
-        r=$(legrows "$kbd") || { echo "$r"; w0=; break; }
-        echo "PASS W0 rows: warren $commit asks $r on the $kbd keyboard"
-    done
+    rows=$(python3 -I -B "$D/identity.py" rows "$work/tree/tests/pax/console_rows.py") || { echo "$rows"; w0=; }
 fi
 [ -n "$w0" ] || fails="$fails W0"
 
@@ -105,17 +97,16 @@ for leg in ${legs//,/ }; do
         need qemu-system-x86_64
         [ -c /dev/kvm ] && [ -w /dev/kvm ] || die 'the rows boot with KVM, and /dev/kvm is not usable here'
     fi
-    lrows=$(legrows "$kbd")
-    say "W$i: warren $commit's console rows $lrows, $fw firmware, $kbd keyboard"
+    say "W$i: warren $commit's console rows $rows, $fw firmware, $kbd keyboard"
     rc=0
     (cd "$work" && exec python3 -I "$work/tree/tests/pax/console_rows.py" --pax "$PAX_ROOT" --warren "$work/warren" \
-        "$iso" "$work/$leg" "$fw" "$kbd" "$lrows") > "$work/$leg.out" 2>&1 < /dev/null || rc=$?
+        "$iso" "$work/$leg" "$fw" "$kbd" "$rows") > "$work/$leg.out" 2>&1 < /dev/null || rc=$?
     sed 's/^/  /' "$work/$leg.out" | cut -c1-600
-    python3 -I -B "$D/judge.py" "$i" "$fw" "$kbd" "$lrows" "$rc" "$work/$leg.out" || fails="$fails W$i"
+    python3 -I -B "$D/judge.py" "$i" "$fw" "$kbd" "$rows" "$rc" "$work/$leg.out" || fails="$fails W$i"
 done
 
 if [ -n "$fails" ]; then
     echo "distribution-warren: FAIL$fails (transcripts under $work)"
     exit 1
 fi
-echo "distribution-warren: PASS warren $commit at the dev image's console, legs $legs, rows ${rows:-warren's default for each leg's keyboard}"
+echo "distribution-warren: PASS warren $commit at the dev image's console, legs $legs, rows $rows"
