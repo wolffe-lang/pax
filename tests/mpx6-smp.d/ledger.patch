@@ -475,22 +475,14 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      let from = cur()
      let real_from = from != percpu.IDLE_SLOT
      point(0, from) // px131: the scheduler chooses
-@@ -1962,21 +1965,28 @@
-     var start: u64 = 0
-     while valid {
+@@ -1760,13 +1763,20 @@
+             return (0, 0)
+         }
          let (w, saved, h, g, t) = mm_try(s)
-+        // Count each try after a wait, checking the identity anew.
++        // stage 3a.3 (the test build alone): a try after a wait made with a stale identity, MEM-RESTART's
 +        lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))
          if h == 0 {
              return (w, saved)
-         }
-         // A busy word or another live thread's reservation: never spin
-         // here or steal its turn. Even after a long delay, check identity
-         // and try first. Only a live caller still blocked can time out.
-         if round == 1 {
-             start = tsc()
-         } else if mm_exit_late(start) {
-             panic.fail("sched: a restart waited 10 s for its space's mm word, cpu ", percpu.index())
          }
 +        testwords.ledger_gave_call()
          klock.give_for_call()
@@ -499,11 +491,11 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          klock.take_after_call()
 +        testwords.ledger_retook(t0)
          ambient_resume()
-+        // Count callers refused in this hold, before another try.
++        // and a caller refused after its wait, by the next check in this hold
 +        lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))
-         valid = mm_same(s, tid, lead, owner, otid, cr3, epoch)
          round += 1
      }
+     if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
 @@ -1801,9 +1811,14 @@
          if h == 0 {
              return waited
