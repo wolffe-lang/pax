@@ -21,7 +21,7 @@ fn wipe_witness(path: str, bytes: str, only: str) -> int {
 /// px162: the root phase's argv for a 512 MiB plan of PROFILE (TREE holds the boot files the
 /// verify phases hash), one argument a line.
 fn root_args_witness(profile: str, tree: str) -> int {
-    let t = Target { name: "vdb", identity: "254:16-seq2", bytes: 536870912, sector: 512, readonly: false, mounted: false, running_root: false }
+    let t = Target { name: "vdb", identity: "254:16-seq2", bytes: if profile == "ext4" then 1073741824 else 536870912, sector: 512, readonly: false, mounted: false, running_root: false }
     let p = make_plan(t, "test", "pax", "no", profile) else |e| { eprint("executor: plan {e}"); return 2 }
     let commands = actions(p, tree, "/attrs", "/bin") else |e| { eprint("executor: {e}"); return 2 }
     for a in commands {

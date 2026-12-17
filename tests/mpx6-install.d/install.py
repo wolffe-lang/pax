@@ -26,7 +26,8 @@ small_ext3=fault in ('ext3-small-dryrun','ext3-small-install','ext3-small-guided
 profile=os.environ.get('PAX_INSTALL_PROFILE','') or ('ext2' if fault and not small_ext3 and fault!='cancel-words' else 'ext3')
 preview4=fault=='ext4-preview'
 if preview4:profile='ext4'
-assert profile in ('ext2','ext3') or preview4
+assert profile in ('ext2','ext3','ext4')
+ext4=profile=='ext4'
 used=os.environ.get('PAX_INSTALL_USED','') # px86: a used target (tools/used-disk)
 guided=os.environ.get('PAX_INSTALL_GUIDED','')=='1' or fault in ('cancel-words','ext3-small-guided')
 full_tree=len(sys.argv)>6 and sys.argv[6]=='full'
@@ -118,19 +119,19 @@ if fault=='invalid-manifest':
 seed='px71-'+games+'-'+name
 minor,seq=(16,2) if name=='vdb' else (32,3)
 capacity=77611520 if fault=='enospc' or small_ext3 else int(os.environ.get('PAX_INSTALL_CAPACITY','536870912'))
-if preview4:capacity=1073741824
+if ext4:capacity=1073741824
 assert capacity >= 77611520 and capacity % 512 == 0
 assert not fault or capacity in (77611520,536870912) or (preview4 and capacity==1073741824), 'large-image faults need a bounded guard, never a full-hole hash'
-root_bytes=min(17592186040320,(capacity-33*512)//4096*4096-(538968064 if preview4 else 69206016))
+root_bytes=min(17592186040320,(capacity-33*512)//4096*4096-(538968064 if ext4 else 69206016))
 ratio=4096 if root_bytes < 536870912 else 16384 if root_bytes < 4398046511104 else 32768
 sparse_zeroes=os.environ.get('PAX_INSTALL_SPARSE_ZEROES','')=='1'
 needed=1<<30 if sparse_zeroes else root_bytes//ratio*256
 assert shutil.disk_usage(work).free > needed + (2<<30), 'insufficient space for initialized inode tables'
 token=f'ERASE /dev/{name} 254:{minor}-seq{seq} {capacity} {seed}'+(' ext3' if profile=='ext3' else '')
-if preview4:token+=' ext4'
+if ext4:token+=' ext4'
 if fault=='wrong-token':token+='-WRONG'
 flag=' --ext2-preview' if profile=='ext2' else ''
-if preview4:flag=' --ext4-preview'
+if ext4:flag=' --ext4-preview'
 if fault=='ext3-small-guided':flag=' --ext3'
 (work/'profile').write_text(profile+'\n')
 script=work/'install.sh'
@@ -147,7 +148,7 @@ if preview4:
              for b in ['--ext4-preview','--ext3','--ext2-preview','--check','--inventory','--upgrade']]
     script.write_text(''.join(f'/bin/pax-install {flags}\necho CONFLICT-EXIT-$?\n' for flags in rejects)
                       +f'/bin/pax-install --dry-run{flag} {common}\necho DRYRUN-EXIT-$?\n'
-                      +script.read_text())
+                      +script.read_text().replace(token,token[:-1]+'3'))
 if fault=='ext3-small-dryrun':
     script.write_text(f'/bin/pax-install --dry-run --target {name} --seed {seed} --user pax --games {games} --source /source --payload /payload {allow}\n'
                       'echo INSTALL-EXIT-$?\n')
@@ -259,9 +260,9 @@ if fault:
         assert sha(work/'target.img')==blank,'FAIL I-ext4-preview: target changed'
         assert flat.count('CONFLICT-EXIT-2')==len(rejects),'FAIL I-ext4-flags: '+flat[-4000:]
         assert 'DRYRUN-EXIT-0' in flat and 'PAX install plan v3' in flat and 'confirmation '+token+'\n' in flat,flat[-4000:]
-        assert 'pax-install: ext4 preview needs a kernel with writable ext4 support; no changes made.' in flat,flat[-4000:]
+        assert 'pax-install: before writes: unconfirmed' in flat,flat[-4000:]
         assert 'phase gpt' not in flat and 'Staging source' not in flat,flat[-4000:]
-        print('PASS I-ext4-preview: flags checked, v3 dry run; even the right token cannot write the target',flush=True)
+        print('PASS I-ext4-preview: flags checked, v3 dry run; an ext3 token cannot authorize an ext4 write',flush=True)
         sys.exit(0)
     if fault in ['missing-boot','corrupt-boot','readonly','cancel','cancel-words','wrong-token','4kn']:
         assert sha(work/'target.img')==blank,'prewrite refusal changed target'
@@ -333,7 +334,8 @@ assert {x['phase'] for x in records if x['state']=='durable'}=={'gpt','zero-bios
 # Extract only allocated extents, retaining holes. A multi-terabyte target
 # must never be scanned or hashed from byte zero to its logical end.
 with (work/'target.img').open('rb') as f,(work/'root.img').open('wb') as out:
-    start,end=69206016,69206016+root_bytes
+    start=538968064 if ext4 else 69206016
+    end=start+root_bytes
     out.truncate(root_bytes)
     at=start
     while at < end:
@@ -364,14 +366,16 @@ print(f'PASS I-density: root {root_bytes} bytes; {groups*ipg} inodes; ratio {rat
 geometry=(work/'root.geometry').read_text(errors='replace')
 compat=struct.unpack_from('<I',sb,92)[0]
 why=[]
-if profile=='ext3':
+if profile in ('ext3','ext4'):
     jinum=struct.unpack_from('<I',sb,0xE0)[0]
     if not compat&4 or jinum!=8: why.append(f'superblock compat {compat:#x} journal inode {jinum}')
     for want in (r'^Filesystem features:.*\bhas_journal\b',r'^Journal features:\s+\(none\)$',r'^Total journal blocks:\s+4096$',
                  r'^Journal sequence:\s+0x0*1$',r'^Journal start:\s+0$'):
         if not re.search(want,geometry,re.M): why.append('dumpe2fs -h lacks '+want)
-    if not records[0]['detail'].startswith('PAX install plan v2\nformat ext3 '): why.append('the logged plan is not an ext3 one')
-    if 'Installation complete: ext3, journalled.' not in s: why.append('no ext3 completion line')
+    label='v3\nformat ext4-preview ' if ext4 else 'v2\nformat ext3 '
+    if not records[0]['detail'].startswith('PAX install plan '+label): why.append('wrong plan profile')
+    if f'Installation complete: {profile}, journalled.' not in s: why.append('no completion line')
+    if ext4 and (struct.unpack_from('<III',sb,92)!=(4,66,3) or bpg!=32768): why.append('wrong ext4 layout')
 else:
     if compat&4 or 'has_journal' in geometry: why.append('a journal on an ext2 install')
     if not records[0]['detail'].startswith('PAX install plan v1\nformat ext2-developer-preview'): why.append('the logged plan is not the ext2 one')
@@ -379,6 +383,6 @@ else:
 if why:
     print(f'FAIL I-{profile}-root: '+'; '.join(why),flush=True)
     sys.exit(1)
-print(f'PASS I-{profile}-root: '+('has_journal, inode 8 a journal of 4096 blocks, empty (sequence 1, start 0), e2fsck -fn clean' if profile=='ext3' else 'no journal, the ext2 plan and line as before; e2fsck -fn clean'),flush=True)
+print(f'PASS I-{profile}-root: '+('has_journal, inode 8 a journal of 4096 blocks, empty (sequence 1, start 0), e2fsck -fn clean' if profile in ('ext3','ext4') else 'no journal, the ext2 plan and line as before; e2fsck -fn clean'),flush=True)
 print(f'PASS I-install-{games}-{name}: guest executor complete, durable phase log, source guard unchanged, e2fsck clean; install {install_seconds:.2f}s; with verification {time.monotonic()-t:.2f}s',flush=True)
 if used:print(f'PASS I-used-{used}: the install onto an old {used} layout complete, every phase durable',flush=True)

@@ -25,13 +25,16 @@ out,err=run('sgdisk','-v',disk)
 assert b'No problems found' in out+err and b'Warning' not in out+err and b'error' not in (out+err).lower(),out+err
 out,err=run('sfdisk','--json',disk)
 table=json.loads(out)['partitiontable'];parts={int(p['start']):p for p in table['partitions']}
-assert set(parts)=={2048,4096,135168},parts
-assert parts[2048]['size']==2048 and parts[4096]['size']==131072 and parts[135168]['size']==913368,parts
+profile=(work/'profile').read_text().strip() if (work/'profile').exists() else 'ext2'
+first,esp,root_sectors=(1052672,1048576,1044440) if profile=='ext4' else (135168,131072,913368)
+assert set(parts)=={2048,4096,first},parts
+assert parts[2048]['size']==2048 and parts[4096]['size']==esp and parts[first]['size']==root_sectors,parts
 seed='px71-'+games+'-'+name
 guid=str(uuid.UUID(bytes=hashlib.sha256(f'pax-gpt-part:{seed}:1700000000:2'.encode()).digest()[:16]))
-assert parts[135168]['uuid'].lower()==guid
+assert parts[first]['uuid'].lower()==guid
 with disk.open('rb') as f,(work/'fat.img').open('wb') as o:
-    f.seek(2097152);o.write(f.read(67108864))
+    f.seek(2097152)
+    for _ in range(esp//2048):o.write(f.read(1048576))
 out,err=run('fsck.fat','-n',work/'fat.img')
 (work/'fat.verify').write_bytes(out+err)
 lines=(out+err).decode().splitlines()
@@ -47,9 +50,8 @@ with contextlib.redirect_stdout(output): assert mod.main(['e2tree',str(root)])==
 listing=output.getvalue();(work/'target.tree').write_text(listing)
 actual={x.split('\t')[0]:x.split('\t') for x in listing.splitlines()}
 # px162: the root's profile (install.py's), ext3 by default: its entry and its type in both texts.
-profile=(work/'profile').read_text().strip() if (work/'profile').exists() else 'ext2'
-if profile=='ext3':
-    config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext3 rw\n'
+if profile in ('ext3','ext4'):
+    config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype={profile} rw\n'
 else:
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext2 rw\n'
 changes={'/boot/limine/limine.conf':config.encode(),'/etc/fstab':f'PARTUUID={guid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'.encode()}

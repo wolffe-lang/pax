@@ -103,6 +103,13 @@ fn main() -> int {
     expect("I-allow-layout", p1, "sda1")
     if at != 4096 * 512 { fail("I-allow-layout", "partition 1 at {at}") }
     expect("I-allow-layout", layout, "PAX's install layout")
+    p.identity = "8:0-seq2;sda1:8:1:1:4096:1048576;sda2:8:2:2:1052672:1044440;sda3:8:3:3:2048:2048"
+    let (_p4, _at4, four) = partitions_of(p)
+    expect("I-allow-ext4", four, "PAX's install layout")
+    p.identity = "8:0-seq2;sda1:8:1:1:4096:131072;sda2:8:2:2:1052672:1044440;sda3:8:3:3:2048:2048"
+    let (_pm, _atm, mixed) = partitions_of(p)
+    expect("I-allow-ext4", mixed, "3 partitions PAX did not write")
+    print("PASS I-allow-ext4: paired 512 MiB ESP and root, mixed layout refused")
     p.identity = "259:0-seq1;nvme0n1p1:259:1:1:2048:2097152;nvme0n1p2:259:2:2:2099200:9000000"
     let (_q1, _qa, foreign) = partitions_of(p)
     expect("I-allow-layout", foreign, "2 partitions PAX did not write")
