@@ -369,10 +369,7 @@ pub fn load(f: u64, size: u64, pml4: u64) -> (u64, u64) {
                 let hi = if pg + PAGE < top { pg + PAGE } else { top }
                 var k = lo
                 while k < hi {
-                    let (src, c) = tree.span(f, off + (k - va), hi - k)
-                    if c == 0 {
-                        return (off + (k - va), LOAD_READ)
-                    }
+                    let (src, c) = tree.span(f, off + (k - va), hi - k) // PLANT: a span of 0 copied as 0 bytes
                     copy_bytes(pa + hhdm + (k - pg), src, c)
                     k += c
                 }
