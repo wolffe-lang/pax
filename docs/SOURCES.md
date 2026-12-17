@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Root file system choice and preview plan
+
+- Read PAX's installer and its plan, UI, disk, upgrade and power-cut
+  witnesses, including the flush-disk fixture. The existing profiles'
+  tokens, GPT boundaries and confirmation rules come from those tests.
+  The ext4 geometry follows `paxext2 --ext4-root`. The recovery tests
+  reuse the existing `sfdisk --json`, `dumpe2fs`, `e2fsck` and PAX
+  checker interfaces; no other implementation source was read.
+
 ## pax#652 — a file block that cannot be read ends the copy (2026-12-17)
 
 No kernel, loader or file system implementation source was read. The stops in `sendfile`, `file_put` and

@@ -162,7 +162,9 @@ pax-install
 
 1. The target page (`03-target-page.png`) numbers every disk and marks the refused ones; only the target can be
    chosen. Type its number and Enter.
-2. Type a user name (uid 1000; the installer makes it a member of group `sudo`, gid 27, as Ubuntu's does).
+2. At the root file system question press Enter for ext3. The ext4 preview stops before any installation;
+   the ext2 preview (3) has no journal. If ext3 does not fit, cancel with `q` rather than accepting a different format.
+   Type a user name (uid 1000; the installer makes it a member of group `sudo`, gid 27, as Ubuntu's does).
 3. Answer `y` or `n` for the games.
 4. The plan appears (`04-plan.png`): the target, its size, the partitions and the seed, then one summary naming the
    disk, for example:
@@ -173,8 +175,8 @@ pax-install
    Type yes to install; anything else cancels: pax-install>
    ```
 
-   The root is ext3 unless you run `pax-install --ext2-preview`, which installs the ext2 developer preview without
-   a journal (the summary then says `The root file system is ext2 without a journal.`). Upgrading an installed
+   An explicit `--ext3` or `--ext2-preview` skips the file system question. For ext2 the summary says
+   `The root file system is ext2 without a journal.` Upgrading an installed
    system never changes its file system.
 
    **Photo 2: the plan and the summary, before typing anything else.** Check that the model and serial are the

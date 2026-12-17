@@ -1055,10 +1055,10 @@ formatters are bytes.
 
 **This is a whole-disk, fresh install. It destroys the selected target. It
 is not a resize tool, a migration service, a repair tool or an automatic
-recovery/resume mechanism.** The root is ext3, journalled (`data=ordered`,
-a 16 MiB journal: `paxext2 --journal 4096`), unless `--ext2-preview` names
-the ext2 developer preview without a journal, in the guided flow,
-`--dry-run` and `--install` alike. An ext3 root needs at least 64 MiB;
+recovery/resume mechanism.** The default is ext3, journalled (`data=ordered`,
+a 16 MiB journal: `paxext2 --journal 4096`). In the guided flow, `--dry-run`
+and `--install`, `--ext3` names it explicitly and `--ext2-preview` selects
+the ext2 developer preview without a journal. An ext3 root needs at least 64 MiB;
 smaller is refused by name (`too_small_for_ext3`, naming `--ext2-preview`)
 before any write. An existing ext2 install is never converted: an upgrade
 keeps its profile and its texts. The targets are QEMU disks (virtio, NVMe
@@ -1128,7 +1128,12 @@ before writing, with an exclusive block-device claim against mounts.
 Run `pax-install` for the guided flow. Numbered choices and `n`/`p` followed
 by Enter work without cursor-control sequences; redirected input uses the
 plain-text flow. EOF or `q` before writing cancels. Terminal dimensions
-are sampled on each target page. The flow asks for a user name (uid/gid
+are sampled on each target page. After the target, choose a root file
+system: 1 for the ext4 preview, 2 or Enter for ext3, 3 for the ext2
+preview. The menu explains why it omits a format that will not fit. If
+only ext2 fits, type 3; Enter never selects an unjournalled root. Choosing
+ext4 stops the install before confirmation. An explicit profile flag
+skips this question. The flow then asks for a user name (uid/gid
 1000, no password yet) and an explicit `y` or `n` for games, prints the
 plan, then one summary naming the target by model, serial, size (decimal GB,
 or TB from 1000.0 GB) and node with the root's notice (`The root file system
@@ -1149,7 +1154,18 @@ pax-install --dry-run --target vdb --user pax --games no
 pax-install --install --target vdb --user pax --games no   --seed SEED_FROM_PLAN --confirm 'EXACT_CONFIRMATION_FROM_PLAN'
 ```
 
-For ext2, both commands take `--ext2-preview`. The two profiles' plans and
+`--dry-run --ext4-preview` prints a v3 plan. The 512 MiB EFI partition
+starts at 2 MiB; the root starts at byte 538968064 and needs at least
+64 MiB. A final group too short for its metadata and a data block is
+reported as unused. The token ends in ` ext4`, but even that exact token
+cannot enable writes: this installer refuses to install ext4. A separate
+qualification run on an installed ext4 test disk must pass both BIOS and
+UEFI: `python3 -I tests/mpx6-install.d/powercut.py WORK FIRMWARE IMAGE
+--ext4 CHECKER`, with separate work directories, `bios` and `uefi` in turn
+and the offline PAX `fsck.ext2` executable. It checks Linux and PAX
+replay after a monitor cut and after dropping unflushed writes.
+
+For ext2, both commands take `--ext2-preview`. The two writable profiles' plans and
 tokens differ: an ext3 plan is `PAX install plan v2`, names its journal on
 its `format` line, and its token ends in ` ext3`; an ext2 plan, its text and
 its token (`ERASE /dev/NAME IDENTITY BYTES SEED`) are byte for byte the ones
