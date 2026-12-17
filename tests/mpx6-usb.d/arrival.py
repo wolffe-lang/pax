@@ -83,7 +83,7 @@ class Session:
         regex = re.compile(pattern, re.M)
         while time.monotonic() < until:
             text = self.text()
-            stop = re.search(r'^(ARRIVAL FAIL .*|PANIC .*)$', text, re.M)
+            stop = re.search(r'^(ARRIVAL FAIL .*|DRIVER error .*|PANIC .*)$', text, re.M)
             if stop:
                 raise AssertionError(stop[1])
             hit = regex.search(text, self.offset)

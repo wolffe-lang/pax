@@ -12,7 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static int held = -1;
+static int held = -1, raw = -1;
 static const char *out = "/tmp/stdout", *err = "/tmp/stderr";
 static void stop(const char *s) {
     printf("DRIVER error %s %d\n", s, errno);
@@ -49,12 +49,29 @@ static int command(char **v, int o, int e) {
         if (dup2(o, 1) < 0 || dup2(e, 2) < 0) _exit(125);
         close(o); close(e);
         if (held >= 0) close(held);
+        if (raw >= 0) close(raw);
         if (!strcmp(v[0], "user") && (setgid(1000) || setuid(1000))) _exit(126);
         execv(v[1], v + 1);
         _exit(127);
     }
     if (waitpid(p, &status, 0) != p || !WIFEXITED(status)) stop("wait");
     return WEXITSTATUS(status);
+}
+
+/* The host waits for the guest to request each insertion or removal.
+ * Do not start a command until PAX, not just QMP, confirms the change. */
+static void media(const char *event, const char *path, int want) {
+    struct stat st;
+    int found = stat(path, &st) == 0;
+    if ((!found && errno != ENOENT) || found == want) stop("media precondition");
+    printf("MEDIA %s-%s\n", want ? "add" : "remove", event);
+    for (int i = 0; i < 400; i++) {
+        if (!stat(path, &st)) {
+            if (want && S_ISBLK(st.st_mode)) return;
+        } else if (errno == ENOENT && !want) return;
+        usleep(50000);
+    }
+    stop("media transition");
 }
 
 static int run(char **v, int o, int e) {
@@ -81,6 +98,29 @@ static int run(char **v, int o, int e) {
             }
         }
         if (write(fd, v[2], n) != (ssize_t)n || close(fd)) stop("write");
+    } else if (!strcmp(v[0], "add") || !strcmp(v[0], "remove")) {
+        media(v[1], v[2], !strcmp(v[0], "add"));
+    } else if (!strcmp(v[0], "raw-open")) {
+        raw = open(v[1], O_RDONLY);
+        if (raw < 0) stop("raw open");
+    } else if (!strcmp(v[0], "raw-read")) {
+        char buf[512];
+        ssize_t n = pread(raw, buf, sizeof buf, atoi(v[1]));
+        if (n < 0) return errno;
+        if (n != (ssize_t)sizeof buf) stop("short raw read");
+    } else if (!strcmp(v[0], "raw-close")) {
+        if (close(raw)) stop("raw close");
+        raw = -1;
+    } else if (!strcmp(v[0], "hold-write")) {
+        held = open(v[1], O_WRONLY);
+        if (held < 0) stop("hold for write");
+    } else if (!strcmp(v[0], "overwrite")) {
+        if (lseek(held, 0, SEEK_SET) != 0) stop("rewind");
+        ssize_t n = write(held, v[1], strlen(v[1]));
+        if (n < 0) return errno;
+        if (n != (ssize_t)strlen(v[1])) stop("short overwrite");
+    } else if (!strcmp(v[0], "fsync")) {
+        if (fsync(held) != 0) return errno;
     } else if (!strcmp(v[0], "hold")) {
         held = open(v[1], O_RDONLY);
         if (held < 0) return errno;
