@@ -582,7 +582,12 @@ and ordered mode to the candidate non-live root's own device; it does not grant 
 
 On a volume mounted or remounted writable, a journal write, barrier, checkpoint or bitmap-snapshot failure aborts that
 journal. Later syncs return `EIO`, further mutation is refused, and a failed unmount keeps ownership of its recovery state.
-Any device error on the journalled volume's disk while it is writable counts, including an unmount's or remount's last
+A failed write counts against every journalled volume whose sectors it reached, however it was made (the volume's own
+writes, the cache writing one volume's blocks while another reads, a raw write through the disk's or a partition's
+node), and a failed FLUSH against every journalled volume on that disk; a failed read counts against its own volume,
+except a regular file's bytes read for a reader (the reader gets `EIO` or a short count), a raw read through a device
+node, and a checked extent planning read. A failure on one partition no longer aborts another partition's journal.
+A failure counts while the volume is writable, including an unmount's or remount's last
 superblock write or barrier after the journal has closed, even when a retry of that write succeeds: the call returns
 `EIO` and the volume stays mounted and claimed, so it cannot be mounted again in the same boot. A write, hole punch,
 truncate or `O_TRUNC` open in progress when the journal aborts returns `EIO` (a write that had already written earlier
