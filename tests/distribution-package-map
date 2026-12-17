@@ -168,6 +168,44 @@ def main():
             assert extra.claims['bin/as'][0][0] == 'pax-carried-as'
             assert extra.surprises['bin/as'] == 'pax-carried-as'
         row('carried-surprises', carried)
+
+        def wolf_together():
+            # The dev compiler's own lookups (wolf's std, libwolf_rt.a, wolf-cimport-worker and the ligature it links
+            # with by default) read the directory of the running file (current_exe, which PAX's /proc/self/exe
+            # answers with the real file), so they live together in usr/lib/wolf, the commands in usr/bin are links
+            # to them, and `wolf build` finds the compiler's std with no WOLF_STD. The release image has none of it.
+            assembly = load(ROOT / 'tests/distribution-package-map.d/assembly.py', 'assembly_wolf')
+            replay = work / 'evidence' / 'wolf'
+            replay.mkdir(parents=True)
+            assembly.replay(ROOT, replay)
+            dev = root.read_cpio((replay / 'dev-on.cpio').read_bytes())
+            rel = root.read_cpio((replay / 'release-on.cpio').read_bytes())
+            link, reg, dirm = 0o120000, 0o100000, 0o040000
+            kind = lambda rows, name: rows[name][0] & 0o170000 if name in rows else None
+            want = {'usr/lib/wolf': (dirm, None), 'usr/lib/wolf/wolf': (reg, b'built-wolf-wolf'),
+                    'usr/lib/wolf/wolf-cimport-worker': (reg, b'built-wolf-wolf-cimport-worker'),
+                    'usr/lib/wolf/libwolf_rt.a': (reg, b'built-wolf-libwolf_rt.a'),
+                    'usr/lib/wolf/std': (link, b'../../share/wolf/compiler-std'),
+                    'usr/bin/wolf': (link, b'../lib/wolf/wolf'),
+                    'usr/bin/ligature': (link, b'../lib/wolf/ligature')}
+            bad = []
+            for name, (mode, data) in want.items():
+                if kind(dev, name) != mode or (data is not None and dev[name][3] != data):
+                    bad.append(f'{name}: {oct(kind(dev, name) or 0)} {dev[name][3][:40]!r}' if name in dev else f'{name}: absent')
+            if kind(dev, 'usr/lib/wolf/ligature') != reg:
+                bad.append('usr/lib/wolf/ligature: not the real ligature')
+            if kind(dev, 'usr/share/wolf/compiler-std') != dirm:
+                bad.append('usr/share/wolf/compiler-std: not a directory')
+            if dev.get('usr/lib/wolf/wolf', (0,))[0] & 0o111 != 0o111 or dev.get('usr/lib/wolf/ligature', (0,))[0] & 0o111 != 0o111:
+                bad.append('a real binary in usr/lib/wolf is not executable')
+            for name in ('usr/bin/wolf-cimport-worker', 'usr/bin/libwolf_rt.a'):
+                if name in dev:
+                    bad.append(name + ': still in usr/bin')
+            for name in rel:
+                if name in ('usr/bin/wolf', 'usr/lib/wolf') or name.startswith('usr/lib/wolf/'):
+                    bad.append('release image: ' + name)
+            assert not bad, '; '.join(bad)
+        row('dev-wolf-together', wolf_together)
     return 1 if failed else 0
 
 
