@@ -82,6 +82,7 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, profile: str) -> Plan 
     sector_size,
     too_small,
     too_small_for_ext3,
+    too_small_for_ext4,
     too_large,
 } {
     let t = pick_target(mut lg, disks)?

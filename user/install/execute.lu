@@ -327,6 +327,9 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     command_failed,
     verify_failed,
 } {
+    // A preview plan must never fall through to ext2's formatter or
+    // write a GPT using the older layout, even through a future caller.
+    if p.profile != PROFILE_EXT3 && p.profile != PROFILE_EXT2 { return invalid }
     if (os_euid() else |_| -1) != 0 { return invalid }
     let canonical_payload = fs_realpath(payload) else |_| { return io }
     if !payload_location_ok(source, canonical_payload) { return invalid }

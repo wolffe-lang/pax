@@ -5,7 +5,7 @@
 //! default) or ext2 (`--ext2-preview`, named). An ext2 plan, its text and
 //! its token are the ones every earlier installer made, byte for byte; an
 //! ext3 plan is v2 and its token ends in ` ext3`, so no token of one
-//! profile confirms the other.
+//! profile confirms the other. The ext4 preview uses v3 and a larger ESP.
 
 const INSTALL_USER_ID: int = 1000
 
@@ -31,6 +31,43 @@ const PROFILE_EXT3: str = "ext3"
 
 const PROFILE_EXT2: str = "ext2"
 
+const PROFILE_EXT4: str = "ext4"
+
+const ESP_EXT4_BYTES: int = 536870912
+
+fn root_start(profile: str) -> int {
+    if profile == PROFILE_EXT4 then ESP_START + ESP_EXT4_BYTES else ROOT_START
+}
+
+fn fits_journal(t: Target, profile: str) -> bool {
+    t.bytes >= root_start(profile) + ROOT_MIN_EXT3 + 33 * 512
+}
+
+/// Keep the 32768-block groups needed for writable ext4. Like paxext2's
+/// layout, count the final group's two bitmaps, inode table and, in a
+/// sparse-super group, the superblock and descriptor copies. A group
+/// needs at least one data block. Expose an unusable tail as unused, not
+/// as part of the partition. Input already aligned and capped at ROOT_MAX.
+fn ext4_root_bytes(bytes: int) -> int {
+    let blocks = bytes / 4096
+    let last = blocks % 32768
+    if last == 0 { return bytes }
+    let group = blocks / 32768
+    let count = group + 1
+    let ratio = if bytes < 536870912 then 4096 else if bytes < 4398046511104 then 16384 else 32768
+    let tables = ((bytes / ratio + count - 1) / count + 15) / 16
+    var backup = group == 0 || group == 1
+    if group > 1 {
+        for factor in [3, 5, 7] {
+            var n = group
+            while n % factor == 0 { n /= factor }
+            if n == 1 { backup = true }
+        }
+    }
+    let prefix = if backup then 1 + (count + 127) / 128 else 0
+    if last > prefix + 2 + tables then bytes else bytes - last * 4096
+}
+
 struct Target {
     name: str,
     identity: str,
@@ -50,7 +87,7 @@ struct Plan {
     tail_bytes: int,
     unused_bytes: int,
     token: str,
-    // px162: PROFILE_EXT3 or PROFILE_EXT2
+    // The ext4 profile is for dry runs only.
     profile: str,
 }
 
@@ -91,6 +128,7 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     sector_size,
     too_small,
     too_small_for_ext3,
+    too_small_for_ext4,
 } {
     if !valid_disk(t.name) || !valid_name(user) || seed.len < 1 || seed.len > 128 { return invalid }
     for c in seed.bytes() {
@@ -98,19 +136,21 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
         if n < 33 || n > 126 { return invalid }
     }
     if GAMES_REQUIRE_ANSWER && games != "yes" && games != "no" { return invalid }
-    if profile != PROFILE_EXT3 && profile != PROFILE_EXT2 { return invalid }
+    if profile != PROFILE_EXT3 && profile != PROFILE_EXT2 && profile != PROFILE_EXT4 { return invalid }
     if t.running_root { return running_root }
     if t.mounted { return mounted }
     if t.readonly { return readonly }
     if t.sector != 512 || t.bytes % 512 != 0 { return sector_size }
+    if profile == PROFILE_EXT4 && !fits_journal(t, profile) { return too_small_for_ext4 }
     if t.bytes < ROOT_START + ROOT_MIN + 33 * 512 { return too_small }
     // Subtract before rounding or multiplying: even INT_MAX cannot overflow.
     let end = (t.bytes - 33 * 512) / 4096 * 4096
-    let available = end - ROOT_START
+    let available = end - root_start(profile)
     if available < ROOT_MIN { return too_small }
-    let root = if available < ROOT_MAX then available else ROOT_MAX
+    let capped = if available < ROOT_MAX then available else ROOT_MAX
+    let root = if profile == PROFILE_EXT4 then ext4_root_bytes(capped) else capped
     if profile == PROFILE_EXT3 && root < ROOT_MIN_EXT3 { return too_small_for_ext3 }
-    let suffix = if profile == PROFILE_EXT3 then " ext3" else ""
+    let suffix = if profile == PROFILE_EXT2 then "" else " {profile}"
     let token = "ERASE /dev/{t.name} {t.identity} {t.bytes} {seed}{suffix}"
     Plan {
         target: copy t,
@@ -128,6 +168,9 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
 /// px162: what a refusal adds after its name: an ext3 root too small for
 /// its journal says so, and names the choice that installs one without.
 fn small_ext3_hint(why: str) -> str {
+    if why == "too_small_for_ext4" {
+        return " (ext4 needs a 512 MiB EFI partition and a root of at least 64 MiB; try --ext3)"
+    }
     if why != "too_small_for_ext3" { return "" }
     " (an ext3 root needs {ROOT_MIN_EXT3 / 1048576} MiB for its {JOURNAL_BLOCKS * 4096 / 1048576} MiB journal; pax-install --ext2-preview installs ext2 without one)"
 }
@@ -176,7 +219,8 @@ struct Wipe { phase: str, ranges: List[List[int]], why: str }
 /// the ext2 bound leaves capacity unused.
 fn wipes(p: Plan) -> List[Wipe] {
     let mib = 1048576
-    let root_end = ROOT_START + p.root_bytes
+    let start_root = root_start(p.profile)
+    let root_end = start_root + p.root_bytes
     let end = p.target.bytes - p.tail_bytes
     let backup = p.target.bytes - 33 * 512
     var gap = [[17408, 65536 - 17408], [131072, mib - 131072]]
@@ -189,10 +233,10 @@ fn wipes(p: Plan) -> List[Wipe] {
         Wipe { phase: "zero-bios", ranges: [[mib, mib]], why: "partition 3 whole, before Limine" },
         Wipe {
             phase: "zero-esp",
-            ranges: [[ESP_START, mib], [ESP_START + ESP_BYTES - mib, mib]],
+            ranges: [[ESP_START, mib], [start_root - mib, mib]],
             why: "partition 1's first and last MiB",
         },
-        Wipe { phase: "zero-root", ranges: [[ROOT_START, mib], [root_end - mib, mib]], why: "partition 2's first and last MiB" },
+        Wipe { phase: "zero-root", ranges: [[start_root, mib], [root_end - mib, mib]], why: "partition 2's first and last MiB" },
         Wipe { phase: "zero-gap", ranges: gap, why: "the first MiB outside the table and the log; the tail before the backup" },
     ]
 }
@@ -209,20 +253,25 @@ fn wipe_text(w: Wipe) -> str {
 fn plan_body(p: Plan) -> str {
     var zero = ""
     for w in wipes(p) { zero += "{wipe_text(w)} ({w.why})\n" }
-    let head = if p.profile == PROFILE_EXT3 {
+    let head = if p.profile == PROFILE_EXT4 {
+        "PAX install plan v3\nformat ext4-preview (journal {JOURNAL_BLOCKS} blocks of 4096 bytes, 16 MiB, inode 8; data=ordered)\n"
+    } else if p.profile == PROFILE_EXT3 {
         "PAX install plan v2\nformat ext3 (journal {JOURNAL_BLOCKS} blocks of 4096 bytes, 16 MiB, inode 8; data=ordered)\n"
     } else {
         "PAX install plan v1\nformat ext2-developer-preview (NO journal; not ext3)\n"
     }
-    let fs = if p.profile == PROFILE_EXT3 then "ext3" else "ext2"
+    let start = root_start(p.profile)
+    let unused = if p.profile == PROFILE_EXT4 {
+        "beyond the ext4 block-number limit or too short for a final block group"
+    } else { "capacity beyond the {p.profile} block-number limit" }
     head +
         "target /dev/{p.target.name}\nidentity {p.target.identity}\n" +
         "capacity_bytes {p.target.bytes}\nlogical_sector_bytes {p.target.sector}\n" +
         "partition 3 bios offset_bytes 1048576 length_bytes 1048576\n" +
-        "partition 1 esp offset_bytes {ESP_START} length_bytes {ESP_BYTES}\n" +
-        "partition 2 root offset_bytes {ROOT_START} length_bytes {p.root_bytes}\n" +
+        "partition 1 esp offset_bytes {ESP_START} length_bytes {start - ESP_START}\n" +
+        "partition 2 root offset_bytes {start} length_bytes {p.root_bytes}\n" +
         "prefix_reserved_bytes 1048576 (persistent log: offset 65536 length 65536)\ntail_reserved_bytes {p.tail_bytes} (GPT backup and block alignment)\n" +
-        "unused_bytes {p.unused_bytes} (capacity beyond the {fs} block-number limit)\n" +
+        "unused_bytes {p.unused_bytes} ({unused})\n" +
         zero +
         "seed {p.seed}\nuser {p.user} uid {INSTALL_USER_ID} gid {INSTALL_USER_ID} no-password\n" +
         "games {if p.games then "yes" else "no"}\n"
