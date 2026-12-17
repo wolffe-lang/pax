@@ -727,6 +727,27 @@ pub fn start(pml4: u64) -> u64 {
     st(S_DISKS)
 }
 
+/// Release the pages of an unpublished table, before any DMA or lookup.
+fn release_pages(first: u64, n: u64) {
+    var i: u64 = 0
+    while i < n {
+        let p = st(first + i)
+        if p != 0 { frames.free(p); put_st(first + i, 0) }
+        i += 1
+    }
+}
+
+/// First-disk initialization can fail before the first USB insertion.
+/// Leave the next insertion a clean start, not a partial block state.
+fn abandon_state(sf: u64) {
+    release_pages(S_HDRS, NB / HPF)
+    release_pages(S_SCRS, DISKS)
+    frames.free(st(S_HASH))
+    // # Safety: state_up is still exclusive, with IF clear, no published disks.
+    unsafe { state = 0 }
+    frames.free(sf)
+}
+
 /// The block layer's state frames (the first disk's driver up, or px78's
 /// first USB disk): the state, the hash, the buffer headers, the table's
 /// scratch and (px78) its words. Whether every frame was there.
@@ -734,12 +755,14 @@ fn state_up() -> bool {
     let sf = zeroed()
     let hf = zeroed()
     if sf == 0 || hf == 0 {
+        if sf != 0 { frames.free(sf) }
+        if hf != 0 { frames.free(hf) }
         log.put("block: no frame for the block layer's state, frames free ")
         log.dec(frames.free_count() as int)
         log.end()
         return false
     }
-    // # Safety: a scalar module var, written once at boot with IF clear.
+    // # Safety: a scalar module var, first disk only under the kernel lock, IF clear.
     unsafe { state = sf + hh() }
     put_st(S_HASH, hf)
     var k: u64 = 0
@@ -748,6 +771,7 @@ fn state_up() -> bool {
         if f == 0 {
             log.put("block: no frame for the buffer headers")
             log.end()
+            abandon_state(sf)
             return false
         }
         put_st(S_HDRS + k, f)
@@ -759,6 +783,7 @@ fn state_up() -> bool {
         if sc == 0 {
             log.put("block: no frame for the device table")
             log.end()
+            abandon_state(sf)
             return false
         }
         put_st(S_SCRS + k, sc)
@@ -766,6 +791,7 @@ fn state_up() -> bool {
     }
     let pf = zeroed()
     if pf == 0 {
+        abandon_state(sf)
         log.put("block: no frame for the device table")
         log.end()
         return false
@@ -779,8 +805,7 @@ fn state_up() -> bool {
 /// a disk after the boot's, `sd` and the letter after the SATA disks'
 /// (8:16 times the letter, as SCSI's), its table read and its lines said
 /// as `report` says a boot disk's; a unit that was refused says so. The
-/// number of disks added. A stick plugged in later is not a disk (no
-/// hot plug).
+/// number of disks added. Later devices arrive one at a time through register_usb.
 pub fn attach_usb() -> u64 {
     let n = usb_storage.start()
     if n == 0 { return 0 }
@@ -796,7 +821,7 @@ pub fn attach_usb() -> u64 {
             log.dec(DISKS as int)
             log.put(" disks); this USB disk has no name")
             log.end()
-        } else if usb_disk(u) {
+        } else if usb_disk(u, false) {
             added += 1
         }
         u += 1
@@ -804,14 +829,29 @@ pub fn attach_usb() -> u64 {
     added
 }
 
+/// Register the new USB unit only. Called by pax_usbd with IF clear after
+/// its private probe. No other caller sees a partial partition scan.
+pub fn register_usb(u: u64) {
+    if !usb_storage.up(u) { return }
+    if base() == 0 && !state_up() { usb_storage.retire(u); return }
+    if disks() >= DISKS {
+        log.at(log.ERR)
+        log.line("block: the disk table is full; this USB disk has no name")
+        usb_storage.retire(u)
+        return
+    }
+    if !usb_disk(u, true) { usb_storage.retire(u) }
+}
+
 /// px78: unit `u` as disk record `disks()`: false when its frames are
 /// not there.
-fn usb_disk(u: u64) -> bool {
+fn usb_disk(u: u64, late: bool) -> bool {
     let k = disks()
     var j: u64 = 0
     while j < DEVF {
         let f = zeroed()
         if f == 0 {
+            release_pages(S_DEVF + k * DEVF, j)
             log.put("block: no frame for the device table")
             log.end()
             return false
@@ -842,6 +882,21 @@ fn usb_disk(u: u64) -> bool {
     put_dw(d, D_GEN, st(S_GEN))
     put_st(S_DISKS, k + 1)
     read_table(k)
+    if late {
+        // A failed table read is not a successful whole-disk probe. Keep
+        // the number consumed, and hide this disk and every partial entry.
+        let table = pt(S_PT_KIND)
+        let gpt = table == PT_GPT || table == PT_GPTBAD
+        let bad_header = gpt && (pt(S_PT_WHYP) == W_IO || pt(S_PT_WHYB) == W_IO)
+        let bad_array = table == PT_GPT && scratch.word(scratch.PT_AERR) != 0
+        if table == PT_IO || bad_header || bad_array || !usb_storage.up(u) {
+            log.at(log.ERR)
+            log.put("block: refused: USB disk ")
+            put_name(d)
+            log.line(" failed its partition scan")
+            return false
+        }
+    }
     usb_storage.report(u)
     disk_line(d)
     scratch.put_word(scratch.PT_DISK, k)
@@ -849,7 +904,8 @@ fn usb_disk(u: u64) -> bool {
     true
 }
 
-/// px79: how many disks are up (0 with none).
+/// High-water mark of the disk records. Removed USB disks still own
+/// their slot and letter, but no longer appear in fresh lookups.
 pub fn disks() -> u64 {
     if base() == 0 { 0 } else { st(S_DISKS) }
 }
@@ -865,6 +921,29 @@ pub fn count() -> u64 {
 /// or BLKPG made and nothing has taken away).
 pub fn present(d: u64) -> bool {
     d < count() && dw(d, D_PRESENT) == 1
+}
+
+/// A removed USB disk remains present internally for open files, mounted
+/// volumes and their failed flushes. New names and opens require live I/O.
+fn discoverable(d: u64) -> bool {
+    if !present(d) { return false }
+    let disk = disk_of(d)
+    dw(disk, D_DRV) != DRV_USB || usb_storage.up(dw(disk, D_UNIT))
+}
+
+/// Whole-disk record for entry n in /sys/block, skipping removed disks.
+pub fn nth_disk(n: u64) -> u64 {
+    var k: u64 = 0
+    var i: u64 = 0
+    while k < disks() {
+        let d = k * DPD
+        if discoverable(d) {
+            if i == n { return d }
+            i += 1
+        }
+        k += 1
+    }
+    DEVS
 }
 
 /// px79: the disk number (0 for vda) device `d` is on.
@@ -1140,6 +1219,7 @@ pub fn by_name(a: u64, n: u64) -> u64 {
         let drv = dw(x * DPD, D_DRV)
         let is_sd = drv == DRV_AHCI || drv == DRV_USB
         if sd && is_sd && dw(x * DPD, D_LETTER) == letter - 97 {
+            if !discoverable(x * DPD) { return DEVS }
             return part_of(x, p)
         }
         if !sd && drv == DRV_VIRTIO && dw(x * DPD, D_UNIT) == letter - 97 {
@@ -2667,7 +2747,7 @@ fn claimable(d: u64) -> u64 {
 /// O_EXCL open (then said too). A second claim of `d` itself is
 /// kernel/ext2's own -EBUSY, not said here.
 pub fn claim(d: u64) -> u64 {
-    if !present(d) {
+    if !discoverable(d) {
         return neg(EIO)
     }
     let disk = dw(d, D_DISK)
@@ -2712,7 +2792,7 @@ pub fn claimed(d: u64) -> bool {
 /// O_EXCL without O_CREAT on a block device opens it exclusively), or
 /// -ENXIO when it is gone.
 pub fn open_dev(d: u64, excl: bool) -> u64 {
-    if !present(d) {
+    if !discoverable(d) {
         return neg(ENXIO)
     }
     if excl {
@@ -3291,7 +3371,7 @@ pub fn by_partuuid(a: u64, n: u64) -> u64 {
             return DEVS
         }
         while d < count() {
-            if kind(d) == KIND_MBR && dw(d, D_UUID) == sig && dw(d, D_UUID + 1) == p1 * 16 + p2 {
+            if discoverable(d) && kind(d) == KIND_MBR && dw(d, D_UUID) == sig && dw(d, D_UUID + 1) == p1 * 16 + p2 {
                 return d
             }
             d += 1
@@ -3303,7 +3383,7 @@ pub fn by_partuuid(a: u64, n: u64) -> u64 {
         return DEVS
     }
     while d < count() {
-        if kind(d) == KIND_GPT {
+        if discoverable(d) && kind(d) == KIND_GPT {
             let (th, tl) = guid_as_text(dw(d, D_UUID), dw(d, D_UUID + 1))
             if th == hi && tl == lo {
                 return d
@@ -3318,7 +3398,7 @@ pub fn by_partuuid(a: u64, n: u64) -> u64 {
 pub fn by_partlabel(a: u64, n: u64) -> u64 {
     var d: u64 = 1
     while d < count() {
-        if kind(d) == KIND_GPT && dw(d, D_NAMELEN) == n {
+        if discoverable(d) && kind(d) == KIND_GPT && dw(d, D_NAMELEN) == n {
             let p = rec(d) + D_NAME * 8
             var k: u64 = 0
             while k < n && b8(p + k) == b8(a + k) {
@@ -3375,9 +3455,9 @@ fn sk_num(v: u64, width: u64) {
 /// header line and an empty one, then a line a device, the disk first
 /// and its partitions in their table's order: the major in 4 columns,
 /// two blanks, the minor in 7, a blank, the size in KiB (sectors / 2,
-/// rounded down) in 10, a blank, the name. The table does not change
-/// after `start`, so a reader in pieces reads one text; it is made again
-/// for each piece, so it may be longer than a page (128 partitions:
+/// rounded down) in 10, a blank, the name. Made again for each piece:
+/// a reader spanning a disk change should check again. The complete
+/// table may be longer than a page (128 partitions:
 /// 4,152 bytes).
 pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
     if base() == 0 {
@@ -3401,6 +3481,7 @@ pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
     sk_str("major minor  #blocks  name\n\n")
     var k: u64 = 0
     while k < disks() {
+        if !discoverable(k * DPD) { k += 1; continue }
         // px79: each disk, then its partitions by number (measured: a
         // partition BLKPG adds takes its number's place, not the end)
         var d = k * DPD
@@ -3446,6 +3527,7 @@ pub fn nth_dev(n: u64) -> u64 {
     var i: u64 = 0
     var k: u64 = 0
     while k < disks() {
+        if !discoverable(k * DPD) { k += 1; continue }
         var d = k * DPD
         while d != DEVS {
             if i == n {

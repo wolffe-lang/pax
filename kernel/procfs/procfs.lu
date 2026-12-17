@@ -113,8 +113,8 @@
 //! - px66: `/proc/partitions` (`proc(5)`): kernel/block's devices, the
 //!   disk and its partitions, in Linux 7.2.8's layout (measured on the
 //!   guest: tests/mpx6-part.d/linux/); root's, 0444. Its text is made
-//!   again for each read from kernel/block (`partitions_slice`: the table
-//!   does not change after boot), so a table of 128 partitions, longer
+//!   again for each read from kernel/block (`partitions_slice`: USB arrivals
+//!   and removals can change the table), so a table of 128 partitions, longer
 //!   than a page, reads whole.
 //!
 //! No region, no heap. Written from proc(5), proc_pid_status(5),
@@ -1136,7 +1136,8 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     }
     // px79: the block devices' directories, counted from kernel/block
     if d != ROOT && entry(d) == SYSBLOCK {
-        return if k < block.disks() { dev_ref(k * block.DPD, BDEV) } else { NONE }
+        let disk = block.nth_disk(k)
+        return if disk == block.DEVS { NONE } else { dev_ref(disk, BDEV) }
     }
     if d != ROOT && entry(d) == SYSCLASSBLOCK {
         let b = block.nth_dev(k)
