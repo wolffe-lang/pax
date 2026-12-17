@@ -4,7 +4,7 @@
     identity.py archive OUT ISO_INITRAMFS WORK   the image directory's dev archive; writes WORK/warren (0755),
                                                  WORK/warren-commit and WORK/warren-repo
     identity.py tree TREE COMMIT WARREN          warren's tree at COMMIT, and WARREN (the image's, on this host)
-    identity.py rows CONSOLE_ROWS                the rows that file asks by default, one comma list
+    identity.py rows CONSOLE_ROWS [KEYBOARD]     the rows that file asks by default (on KEYBOARD's leg), one comma list
 
 `archive` holds: ISO_INITRAMFS (the ISO's /boot/initramfs.cpio, read back) is OUT/dev.cpio byte for byte; the
 archive's /etc/pax-release is OUT/pax-release; its `warren` row names a commit, and OUT/latest/resolution.txt's
@@ -17,6 +17,10 @@ its own (`warren modules` names its package version), so the commit is the image
 version TREE's src/wolf.pkg declares.
 
 `rows` reads the default of console_rows.py's `rows` argument from its source text; the file is never imported.
+A literal default is the rows. warren since 4d023e4 has none (`default=None`) and works its rows out per keyboard,
+`ROWS = (args.rows or EXPR).split(',')` with EXPR built from string constants, `+` and `A if KBD == 'usb' else B`:
+that EXPR is evaluated for KEYBOARD, and nothing else is. A row name is C and a number, with at most one letter
+after it (warren's C13a).
 
 Each holds or not as one row, W0, printed `PASS W0 …` or `FAIL W0 …`; the exit is 0 when it held.
 """
@@ -176,19 +180,61 @@ def tree(tree_dir, commit, warren):
     return True, [line]
 
 
-def default_rows(path):
-    """The default of the `rows` argument in console_rows.py's source; ValueError when there is none."""
-    for node in ast.walk(ast.parse(Path(path).read_text(), str(path))):
+ROW_NAME = re.compile(r'C[0-9]+[a-z]?')
+
+
+def row_names(text):
+    rows = text.split(',')
+    if rows and all(ROW_NAME.fullmatch(r) for r in rows):
+        return rows
+    raise ValueError('the rows default is not a list of row names: %r' % text)
+
+
+def keyboard_expr(node, kbd):
+    """EXPR of `ROWS = (args.rows or EXPR).split(',')` for KBD: string constants, `+`, and `A if KBD == 'x' else B`."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return keyboard_expr(node.left, kbd) + keyboard_expr(node.right, kbd)
+    if (isinstance(node, ast.IfExp) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name)
+            and node.test.left.id == 'KBD' and len(node.test.ops) == 1 and isinstance(node.test.ops[0], (ast.Eq, ast.NotEq))
+            and isinstance(node.test.comparators[0], ast.Constant)):
+        same = kbd == node.test.comparators[0].value
+        return keyboard_expr(node.body if same == isinstance(node.test.ops[0], ast.Eq) else node.orelse, kbd)
+    raise ValueError('the rows default is worked out in a form this reader does not follow: %s' % ast.dump(node)[:120])
+
+
+def default_rows(path, kbd=None):
+    """The rows console_rows.py asks by default (on KBD's leg, when warren works them out per keyboard); ValueError
+    when there is none."""
+    tree = ast.parse(Path(path).read_text(), str(path))
+    for node in ast.walk(tree):
         if (isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'add_argument' and node.args
                 and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'rows'):
             for kw in node.keywords:
                 if kw.arg == 'default' and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                    rows = kw.value.value.split(',')
-                    if rows and all(re.fullmatch(r'C[0-9]+', r) for r in rows):
-                        return rows
-                    raise ValueError('the rows default is not a list of row names: %r' % kw.value.value)
+                    return row_names(kw.value.value)
+                if kw.arg == 'default' and isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                    return keyboard_rows(tree, kbd)
             raise ValueError('the rows argument has no default')
     raise ValueError('no rows argument')
+
+
+def keyboard_rows(tree, kbd):
+    """`default=None`: the module's `ROWS = (args.rows or EXPR).split(',')`, EXPR evaluated for KBD."""
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == 'ROWS' and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == 'split'
+                and isinstance(node.value.func.value, ast.BoolOp) and isinstance(node.value.func.value.op, ast.Or)
+                and len(node.value.func.value.values) == 2):
+            given, expr = node.value.func.value.values
+            if not (isinstance(given, ast.Attribute) and given.attr == 'rows'):
+                break
+            if kbd is None:
+                raise ValueError('the rows default is worked out per keyboard: name the leg\'s keyboard')
+            return row_names(keyboard_expr(expr, kbd))
+    raise ValueError('the rows argument has no default (default=None, and no ROWS line works one out)')
 
 
 def main(argv):
@@ -196,9 +242,9 @@ def main(argv):
         return 0 if archive(*argv[1:])[0] else 1
     if argv[:1] == ['tree'] and len(argv) == 4:
         return 0 if tree(*argv[1:])[0] else 1
-    if argv[:1] == ['rows'] and len(argv) == 2:
+    if argv[:1] == ['rows'] and len(argv) in (2, 3):
         try:
-            print(','.join(default_rows(argv[1])))
+            print(','.join(default_rows(*argv[1:])))
         except ValueError as exc:
             print('FAIL W0 rows: ' + str(exc))
             return 1
