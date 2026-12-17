@@ -30,6 +30,7 @@ xhci = {
  'control':'control transfer enqueue or completion observation around scheduler waits',
  'pointer':'mouse registration shared with the interrupt path',
  'configure':'device endpoint publication shared with event handling',
+ 'drive_storage':'publish a probed unit and its partition map under the kernel lock using private CPU scratch',
  'bulk':'polled bulk transfer and ring completion state',
  'bulk_start':'pax#849: a storage bulk TD queued: its ring entries and doorbell, the first of its two steps',
  'bulk_poll':'pax#849: a storage bulk TD observed: the event drain and its completion, the second of its two steps',

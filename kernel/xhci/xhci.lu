@@ -34,6 +34,7 @@
 //! enumeration and every report's bytes (a ring the enumeration thread
 //! prints: nothing is logged from the interrupt).
 use apic
+use block
 use boot_info
 use clock
 use console
@@ -47,6 +48,7 @@ use sync
 use timer
 use usb_keys
 use usb_mouse
+use usb_storage
 use usb_topology
 
 extern "c" fn pax_outb(port: u16, value: u8)
@@ -1232,7 +1234,16 @@ fn bulk_context(at: u64, ring: u64, mps: u64, kind: u64, burst: u64) {
 
 fn drive_storage(d: u64, config: u64, iface: u64, inaddr: u64, inmps: u64, outaddr: u64, outmps: u64, bursts: u64) -> bool {
     let c = get(d, HOST)
-    if storage_count() >= STORAGE_MAX { return false }
+    if storage_count() >= STORAGE_MAX {
+        // Leave a non-driven device on this port until it changes. A
+        // second, generic enumeration failure would hide the real limit.
+        put(d, KIND, 3)
+        let s = sync.acquire(sync.console())
+        log.at(log.ERR)
+        log.line("no room for another USB disk until restart")
+        sync.release(sync.console(), s)
+        return true
+    }
     let ir = page()
     let orr = page()
     if ir == 0 || orr == 0 { return false }
@@ -1259,8 +1270,8 @@ fn drive_storage(d: u64, config: u64, iface: u64, inaddr: u64, inmps: u64, outad
     let t = unsafe { storage }
     let k = get(t, 0)
     put(t, 1 + k, d)
-    put(t, 0, k + 1)
     put(d, KIND, 5)
+    put(t, 0, k + 1) // the boot probe must see a complete endpoint pair
     let saved = sync.acquire(sync.console())
     log.put("xhci: storage "); path(d); log.put(" speed "); log.dec(get(d, SPEED) as int)
     log.put(" interface "); log.dec(iface as int)
@@ -1269,6 +1280,13 @@ fn drive_storage(d: u64, config: u64, iface: u64, inaddr: u64, inmps: u64, outad
     log.put(" burst "); log.dec((bursts >> 8) as int); log.put("/"); log.dec((bursts & 255) as int)
     log.line(" Bulk-Only")
     sync.release(sync.console(), saved)
+    // The enumerator owns the new unit, not an IRQ or a periodic rescan.
+    // Probe with IF set; only final registration needs exclusive scratch.
+    if usb_storage.probe_late(k) {
+        let flags = sync.irq_save()
+        block.register_usb(k)
+        sync.irq_restore(flags)
+    }
     true
 }
 
