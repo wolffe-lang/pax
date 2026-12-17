@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""tests/distribution-paths: the type of each path tests/distribution holds, against the type tools/distribution-root
+places there. No image, build or network.
+
+tools/distribution-root places each entry of the release and dev roots (`place(rows, PACKAGE, SOURCE, 'PATH',
+(0oMODE, …))`); tests/distribution checks the packed archive, and holds some paths to a mode (`rows['PATH'][0][1] ==
+0oMODE`, or `X = rows['PATH']` / `X, DATA = rows['PATH']` and then `X[0][1]` / `X[1]` against a mode). When the
+assembler changes a path's type (a regular file becomes a symbolic link, say) and the check is left reading the old
+type, nothing fails until a full build reaches the check. This reads both files and refuses a path whose file type
+(regular file, symbolic link, directory) differs between them. It first proves it can see such a difference on a
+pair of fixtures.
+
+Exit 0 when every path agrees, 1 otherwise."""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+KINDS = {0o120000: 'link', 0o100000: 'file', 0o040000: 'directory'}
+
+
+def kind(mode):
+    return KINDS.get(mode & 0o170000, oct(mode))
+
+
+def placed(text):
+    out = {}
+    for m in re.finditer(r"place\(rows,\s*'[^']*',\s*'[^']*',\s*'([^']+)',\s*\((0o[0-7]+)", text):
+        out.setdefault(m.group(1), set()).add(kind(int(m.group(2), 8)))
+    return out
+
+
+def held(text):
+    out = {}
+    for m in re.finditer(r"rows\['([^']+)'\]\[0\]\[1\] == (0o[0-7]+)", text):
+        out.setdefault(m.group(1), set()).add(kind(int(m.group(2), 8)))
+    for m in re.finditer(r"^(\s*)(\w+)(, \w+)? = rows\['([^']+)'\]\n((?:\1.*\n){0,6})", text, re.M):
+        name, pair, path, after = m.group(2), m.group(3), m.group(4), m.group(5)
+        pat = rf"\b{name}\[1\] == (0o[0-7]+)" if pair else rf"\b{name}\[0\]\[1\] == (0o[0-7]+)"
+        for k in re.finditer(pat, after):
+            out.setdefault(path, set()).add(kind(int(k.group(1), 8)))
+    return out
+
+
+def differ(root_text, check_text):
+    p, h = placed(root_text), held(check_text)
+    both = sorted(x for x in h if x in p)
+    return both, [(x, p[x], h[x]) for x in both if p[x] != h[x]]
+
+
+def selftest():
+    root = ("    place(rows, 'a', 'a', 'usr/bin/x', (0o120777, 0, 0, b'../lib/x'))\n"
+            "    place(rows, 'a', 'a', 'usr/lib/x', (0o100755, 0, 0, data))\n")
+    stale = "        fields, data = rows['usr/bin/x']\n        assert fields[1] == 0o100755, 'x-mode'\n"
+    right = ("        link = rows['usr/bin/x']\n        assert link[0][1] == 0o120777, 'x-link'\n"
+             "        assert rows['usr/lib/x'][0][1] == 0o100755, 'x-mode'\n")
+    _, bad = differ(root, stale)
+    both, good = differ(root, right)
+    return [x for x, _, _ in bad] == ['usr/bin/x'] and not good and both == ['usr/bin/x', 'usr/lib/x']
+
+
+def main():
+    if not selftest():
+        print('FAIL distribution-paths self-test: a link held as a file was not seen, or a right pair was refused')
+        return 1
+    print('PASS distribution-paths self-test: a link held as a file refused, the right pair accepted')
+    both, bad = differ((ROOT / 'tools/distribution-root').read_text(), (ROOT / 'tests/distribution').read_text())
+    for path in both:
+        row = next((b for b in bad if b[0] == path), None)
+        if row:
+            print(f"FAIL DISTPATH {path}: tools/distribution-root places a {'/'.join(sorted(row[1]))}, "
+                  f"tests/distribution holds a {'/'.join(sorted(row[2]))}")
+        else:
+            print(f'PASS DISTPATH {path}')
+    print(f'distribution-paths: {len(both)} paths held, {len(bad)} differ')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

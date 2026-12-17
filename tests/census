@@ -127,6 +127,13 @@ else
     echo 'C9 FAIL observational package map'
     fail=1
 fi
+# Each path tests/distribution holds to a mode has the file type tools/distribution-root places there.
+if python3 -I tests/distribution-paths; then
+    echo 'C10 PASS the distribution check reads each path as the type the assembler places'
+else
+    echo 'C10 FAIL a path the distribution check reads as another type than the assembler places'
+    fail=1
+fi
 if ! python3 -I tests/distribution-part fixture; then
     fail=1
 fi
