@@ -1,0 +1,376 @@
+//! The command selects one volume. The kernel owns privileges, claims,
+//! filesystem admission, flushing, the busy check and the final detach.
+use fstab_parse
+
+extern "c" fn mount_page(slot: int) -> u64
+extern "c" fn mount_attach(flags: int) -> int
+extern "c" fn mount_detach() -> int
+
+const UNKNOWN: str = "<unknown>"
+const LIVE: str = "/proc/self/mounts"
+const BAD_TABLE: str = "incomplete mount table"
+const BAD_DISKS: str = "cannot read /proc/partitions"
+const READ_ERROR: str = "I/O error"
+
+struct Request {
+    dev: str,
+    point: str,
+    kind: str,
+    mode: str,
+    table: bool,
+    optional: bool,
+    nosuid: bool,
+    error: str,
+}
+
+fn usage(cmd: str) -> str {
+    if cmd == "mount" { "usage: mount [-t TYPE] [-o ro,rw,nofail] [--] [[DEVICE] DIR]" }
+    else { "usage: umount [--] DIR" }
+}
+
+fn escaped(s: str) -> str {
+    var b = List[byte]()
+    for c in s.bytes() {
+        let x = c as int
+        if x <= 32 || x == 92 || x == 127 {
+            (mut b).push(92 as byte)
+            (mut b).push((48 + x / 64) as byte)
+            (mut b).push((48 + (x / 8) % 8) as byte)
+            (mut b).push((48 + x % 8) as byte)
+        } else { (mut b).push(c) }
+    }
+    str_from_utf8(b) else UNKNOWN
+}
+
+fn refuse(cmd: str, dev: str, point: str, reason: str) -> int {
+    eprint("{cmd}: {escaped(dev)} on {escaped(point)}: {reason}")
+    if reason == "invalid arguments" {
+        eprint(usage(cmd))
+        return 2
+    }
+    1
+}
+
+fn reason(n: int, kind: str, removing: bool) -> str {
+    if n == 1 { return "root required" }
+    if n == 2 { return "directory not found" }
+    if n == 5 { return if removing then "I/O error; do not unplug the device" else READ_ERROR }
+    if n == 6 || n == 19 { return "device unavailable" }
+    if n == 12 { return "out of memory" }
+    if n == 13 { return "permission denied" }
+    if n == 15 { return "not a block device" }
+    if n == 16 { return if removing then "volume is busy" else "device or mount point busy" }
+    if n == 20 { return "not a directory" }
+    if n == 22 { return if removing then "not mounted" else "invalid or unsupported {kind} file system" }
+    if n == 30 { return "read-only file system" }
+    if n == 36 { return "path too long" }
+    if n == 40 { return "too many symbolic links" }
+    if n == 117 { return "file system needs an offline check" }
+    "system error {n}"
+}
+
+fn normal(path: str) -> str {
+    if !path.starts_with("/") { return "" }
+    var out = ""
+    for part in path.split("/") {
+        if part == "." || part == ".." { return "" }
+        if part.len != 0 { out = "{out}/{part}" }
+    }
+    if out.len == 0 { "/" } else { out }
+}
+
+fn check_point(path: str, removing: bool) -> str {
+    if path == "/" || path == "/dev" || path == "/proc" || path == "/sys" {
+        return if removing then "cannot unmount a system mount" else "cannot mount here"
+    }
+    var prefix = ""
+    for part in path.split("/") {
+        if part.len == 0 { continue }
+        prefix = "{prefix}/{part}"
+        let st = fs_lstat(prefix) else |e| match e {
+            not_found => { return "directory not found" },
+            _ => { return READ_ERROR },
+        }
+        if st[0] == 3 { return "invalid directory" }
+        if st[0] != 1 { return "not a directory" }
+    }
+    ""
+}
+
+/// Single-threaded; slots 0..2 carry NUL-terminated syscall arguments,
+/// slot 3 is the parser's scratch. Never rely on a truncated argument.
+fn stage(slot: int, b: List[byte]) -> u64 {
+    if slot < 0 || slot > 3 || b.len > 4096 || (slot != 3 && b.len == 4096) { return 0 }
+    // # Safety: raw.S reserves four disjoint pages. The final NUL fits.
+    let a = unsafe { mount_page(slot) }
+    for i in 0..b.len {
+        // # Safety: the loop index is strictly below the checked page size.
+        unsafe { ((a + i as u64) as *u8).write_volatile((b[i] as int) as u8) }
+    }
+    if slot != 3 {
+        // # Safety: the three syscall arguments leave space for a NUL.
+        unsafe { ((a + b.len as u64) as *u8).write_volatile(0) }
+    }
+    a
+}
+
+/// Return the source at exactly point, the formatted list and any error.
+/// The kernel's renderer clamps to one page. Never trust a partial row,
+/// and validate the entire table before writing or acting on an early hit.
+fn live(point: str) -> (str, str, str) {
+    let text = fs_read_text(LIVE) else |_| { return (UNKNOWN, "", "cannot read /proc/self/mounts") }
+    if text.len >= 4096 || !text.ends_with("\n") { return (UNKNOWN, "", BAD_TABLE) }
+    var dev = UNKNOWN
+    var out = ""
+    let key = escaped(point)
+    for line in text.lines() {
+        let f = line.split(" ")
+        if f.len != 6 || f[0].len == 0 || !f[1].starts_with("/") || f[2].len == 0 || f[3].len == 0 || f[4] != "0" || f[5] != "0" {
+            return (UNKNOWN, "", BAD_TABLE)
+        }
+        if f[1] == key {
+            if dev != UNKNOWN { return (UNKNOWN, "", BAD_TABLE) }
+            dev = f[0]
+        }
+        out = "{out}{f[0]} on {f[1]} type {f[2]} ({f[3]})\n"
+    }
+    (dev, out, "")
+}
+
+fn parse(args: List[str], removing: bool) -> Request {
+    var r = Request { dev: UNKNOWN, point: UNKNOWN, kind: "", mode: "", table: false, optional: false, nosuid: false, error: "" }
+    var i = 0
+    var bad = false
+    var ended = false
+    while i < args.len && args[i].starts_with("-") {
+        let opt = args[i]
+        i += 1
+        if opt == "--" { ended = true; break }
+        if removing || (opt != "-t" && opt != "-o") || i == args.len {
+            bad = true
+            continue
+        }
+        let arg = args[i]
+        i += 1
+        if opt == "-t" {
+            if r.kind.len != 0 || arg.len == 0 { bad = true }
+            r.kind = arg
+        } else {
+            if arg.len == 0 || arg.starts_with(",") || arg.ends_with(",") || arg.contains(",,") { bad = true }
+            for word in arg.split(",") {
+                if word == "ro" || word == "rw" { r.mode = word }
+                else if word == "nofail" { r.optional = true }
+                else { r.error = "unsupported option {escaped(word)}" }
+            }
+        }
+    }
+    if args.len - i == 2 && !removing { r.dev = args[i] }
+    else if args.len - i != 1 { bad = true }
+    if args.len > i { r.point = args[args.len - 1] }
+    if !ended && r.point.starts_with("-") { bad = true }
+    r.table = args.len - i == 1 && !removing
+    if bad { r.error = "invalid arguments" }
+    r
+}
+
+fn bounded_table() -> (str, str) {
+    let bad = "cannot read /etc/fstab"
+    let fd = fs_open("/etc/fstab") else |_| { return ("", bad) }
+    defer { fs_close(fd) else |_| {} }
+    var bytes = List[byte]()
+    loop {
+        let part = fs_read_chunk(fd, 4097 - bytes.len) else |_| { return ("", bad) }
+        if part.len == 0 { break }
+        for c in part {
+            if c as int == 0 { return ("", "invalid entry in /etc/fstab") }
+            (mut bytes).push(c)
+        }
+        if bytes.len > 4096 { return ("", "/etc/fstab exceeds 4096 bytes") }
+    }
+    let text = str_from_utf8(bytes) else |_| { return ("", bad) }
+    (text, "")
+}
+
+fn field(line: str, base: u64, start: u64, size: u64) -> str {
+    if size == 0 { return "" }
+    let offset = (start - base) as int
+    line[offset..offset + size as int]
+}
+
+fn from_table(mut r: Request) {
+    let (text, error) = bounded_table()
+    if error.len > 0 { r.error = error; return }
+    var found = false
+    for line in text.split("\n") {
+        let p = stage(3, line.bytes())
+        let (count, fa, fl, ga, gl, ta, tl, oa, ol) = fstab_parse.fields(p, line.len as u64)
+        if count < 2 || normal(field(line, p, ga, gl)) != r.point { continue }
+        if found { r.error = "more than one entry in /etc/fstab"; return }
+        found = true
+        r.dev = field(line, p, fa, fl)
+        if count < 3 { r.error = "invalid entry in /etc/fstab"; continue }
+        let kind = field(line, p, ta, tl)
+        if r.kind.len > 0 && kind != r.kind { r.error = "type differs from /etc/fstab"; continue }
+        r.kind = kind
+        let (flags, _mode, ignored, ia, il) = fstab_parse.options(oa, ol, true)
+        if ignored != 0 {
+            let word = field(line, p, ia, il)
+            r.error = if il == 0 then "invalid entry in /etc/fstab" else "unsupported option {escaped(word)}"
+            continue
+        }
+        if flags & fstab_parse.O_RO != 0 {
+            if r.mode == "rw" { r.error = "read-only in /etc/fstab"; continue }
+            r.mode = "ro"
+        }
+        if flags & fstab_parse.O_NOFAIL != 0 { r.optional = true }
+        r.nosuid = flags & fstab_parse.O_NOSUID != 0
+    }
+    if !found { r.error = "no entry in /etc/fstab" }
+}
+
+fn digits(s: str, zero: bool) -> bool {
+    if s.len == 0 || (!zero && s.starts_with("0")) { return false }
+    for c in s.bytes() { if c as int < 48 || c as int > 57 { return false } }
+    true
+}
+
+fn disk_name(s: str) -> bool {
+    if (s.starts_with("vd") || s.starts_with("sd")) && s.len >= 3 {
+        let c = s.bytes()[2] as int
+        return c >= 97 && c <= 122 && (s.len == 3 || digits(s[3..], false))
+    }
+    if !s.starts_with("nvme") { return false }
+    let parts = s[4..].split("n")
+    if parts.len != 2 || !digits(parts[0], true) { return false }
+    let tail = parts[1].split("p")
+    tail.len > 0 && tail.len <= 2 && digits(tail[0], false) && (tail.len == 1 || digits(tail[1], false))
+}
+
+/// Recheck the opened descriptor, then inspect only the prefix through
+/// s_volume_name. The filesystem driver, not this hint, admits the disk.
+fn probe(path: str, label: str) -> (str, str) {
+    let st = fs_lstat(path) else |_| { return ("", "device unavailable") }
+    if st[0] != 7 { return ("", "not a block device") }
+    let fd = fs_open(path) else |_| { return ("", READ_ERROR) }
+    defer { fs_close(fd) else |_| {} }
+    let seen = fs_fstat_record(fd) else |_| { return ("", READ_ERROR) }
+    if seen[0] != 7 || seen[11] != st[11] { return ("", "device list changed; try again") }
+    let sb = fs_read_at(fd, 1024, 136) else |_| { return ("", READ_ERROR) }
+    if sb.len != 136 { return ("", READ_ERROR) }
+    if sb[56] as int != 83 || sb[57] as int != 239 { return ("", "") }
+    if label.len > 0 {
+        let a = stage(0, label.bytes())
+        let volume = stage(3, sb)
+        if !fstab_parse.label(a, label.len as u64, volume + 120) { return ("", "") }
+    }
+    if (sb[96] as int & 64) != 0 { return ("ext4", "") }
+    if (sb[92] as int & 4) != 0 { return ("ext3", "") }
+    ("ext2", "")
+}
+
+/// The only optional success is a valid name or label absent from a
+/// complete, unchanged inventory. A failed read cannot prove absence.
+fn select_disk(spec: str, table: bool, optional: bool) -> (str, str, str) {
+    var path = spec
+    var label = ""
+    if spec.starts_with("LABEL=") {
+        label = spec[6..]
+        if label.len == 0 || label.len > 16 { return ("", "", "invalid label") }
+    } else if !spec.starts_with("/dev/") {
+        if !disk_name(spec) { return ("", "", "invalid device") }
+        if !table {
+            if fs_exists("/dev/{spec}") { return ("", "", "invalid device; use /dev/{spec}") }
+            return ("", "", "invalid device")
+        }
+        path = "/dev/{spec}"
+    }
+    if label.len == 0 && !disk_name(path[5..]) {
+        if !path[5..].contains("/") && path.len > 5 && fs_exists(path) { return ("", "", "not a block device") }
+        return ("", "", "invalid device")
+    }
+    let before = fs_read_text("/proc/partitions") else |_| { return ("", "", BAD_DISKS) }
+    if !before.starts_with("major minor  #blocks  name\n\n") || !before.ends_with("\n") { return ("", "", BAD_DISKS) }
+    var chosen = ""
+    var detected = ""
+    for line in before.lines() {
+        if line.len == 0 || line == "major minor  #blocks  name" { continue }
+        let f = line.words()
+        if f.len != 4 || !disk_name(f[3]) || !digits(f[0], true) || !digits(f[1], true) { return ("", "", BAD_DISKS) }
+        let blocks = f[2].to_int() else |_| { return ("", "", BAD_DISKS) }
+        let candidate = "/dev/{f[3]}"
+        if label.len == 0 && candidate != path { continue }
+        if blocks < 2 && label.len != 0 { continue }
+        let (kind, error) = probe(candidate, label)
+        if error.len != 0 { return ("", "", error) }
+        if label.len != 0 && kind.len == 0 { continue }
+        if chosen.len != 0 { return ("", "", "label matches more than one device") }
+        chosen = candidate
+        detected = kind
+    }
+    let after = fs_read_text("/proc/partitions") else |_| { return ("", "", BAD_DISKS) }
+    if before != after { return ("", "", "device list changed; try again") }
+    if chosen.len == 0 && !optional { return ("", "", "device not found") }
+    (chosen, detected, "")
+}
+
+fn attach(r: Request, table: bool) -> str {
+    var kind = r.kind
+    var dev = r.dev
+    if kind == "tmpfs" {
+        if dev != "tmpfs" { return "invalid device" }
+        if r.mode == "ro" { return "read-only tmpfs is not supported" }
+    } else {
+        if kind.len != 0 && kind != "ext2" && kind != "ext3" && kind != "ext4" { return "unsupported file system type {escaped(kind)}" }
+        let (selected, detected, error) = select_disk(dev, table, r.optional)
+        if error.len != 0 || selected.len == 0 { return error }
+        dev = selected
+        if kind.len == 0 { kind = detected }
+        if kind.len == 0 { return "invalid or unsupported ext2 file system" }
+    }
+    if stage(0, dev.bytes()) == 0 || stage(2, kind.bytes()) == 0 { return "path too long" }
+    let flags = (if r.mode == "ro" then 1 else 0) + (if r.nosuid then 2 else 0)
+    // # Safety: all three arguments are terminated and live through the syscall.
+    let rc = unsafe { mount_attach(flags) }
+    if rc == 0 { return "" }
+    if rc == -2 { return "device unavailable" }
+    reason(0 - rc, kind, false)
+}
+
+fn run(cmd: str) -> int {
+    let args = env_args()
+    let removing = cmd == "umount"
+    if args.len == 1 && args[0] == "--help" { print(usage(cmd)); return 0 }
+    if args.len == 0 && !removing {
+        let (_dev, text, error) = live("")
+        if error.len > 0 { return refuse(cmd, LIVE, "/", error) }
+        fs_write_chunk(1, text.bytes()) else |_| { return refuse(cmd, LIVE, "/", "cannot write mount list") }
+        return 0
+    }
+    var r = parse(args, removing)
+    if r.error.len > 0 { return refuse(cmd, r.dev, r.point, r.error) }
+    if r.point.len > 4095 { return refuse(cmd, r.dev, r.point, "path too long") }
+    let point = normal(r.point)
+    if point.len == 0 { return refuse(cmd, r.dev, r.point, "invalid directory") }
+    r.point = point
+    let table = r.table
+    if removing {
+        let (dev, _list, error) = live(point)
+        r.dev = dev
+        r.error = error
+    } else if table { from_table(mut r) }
+    if (os_euid() else -1) != 0 { return refuse(cmd, r.dev, point, "root required") }
+    if r.error.len > 0 { return refuse(cmd, r.dev, point, r.error) }
+    let why = check_point(point, removing)
+    if why.len > 0 { return refuse(cmd, r.dev, point, why) }
+    if stage(1, point.bytes()) == 0 { return refuse(cmd, r.dev, point, "path too long") }
+    if removing {
+        if r.dev == UNKNOWN { return refuse(cmd, UNKNOWN, point, "not mounted") }
+        // # Safety: slot 1 names the complete live point, terminated above.
+        let rc = unsafe { mount_detach() }
+        if rc != 0 { return refuse(cmd, r.dev, point, reason(0 - rc, "", true)) }
+    } else {
+        let error = attach(r, table)
+        if error.len > 0 { return refuse(cmd, r.dev, point, error) }
+    }
+    0
+}

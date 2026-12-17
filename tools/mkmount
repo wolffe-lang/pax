@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build two static x86-64 system commands. Stage the kernel's actual table
+# scanner alongside each entry point; the only assembly is the syscall ABI.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ "$#" -eq 1 ] || die 'usage: mkmount OUTDIR'
+need cc clang readelf strip
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-mount.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+wolf=${PAX_WOLF:-}
+if [ -z "$wolf" ]; then wolf=$("$PAX_ROOT/tools/fetch-wolf"); fi
+load_wolf_pin
+"$wolf" --version | grep -F "pin ${WOLF_PIN_COMMIT:0:7}" >&2 || die 'wrong compiler pin'
+mkdir "$w/bin"
+printf '#!/bin/sh\nexec "%s" -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
+chmod +x "$w/bin/cc"
+: > "$out/sums.txt"
+for cmd in mount umount; do
+    mkdir -p "$w/$cmd/fstab_parse"
+    cp "$PAX_ROOT/kernel/fstab_parse/fstab_parse.lu" "$w/$cmd/fstab_parse/"
+    cp "$PAX_ROOT/user/mount/"{common.lu,raw.S,wolf.pkg} "$PAX_ROOT/user/mount/$cmd.lu" "$w/$cmd/"
+    (cd "$w/$cmd" && PATH="$w/bin:$PATH" "$wolf" build --release --no-cache --deny-warnings "$cmd.lu" -o "$out/$cmd") >&2
+    strip "$out/$cmd"
+    readelf -hW "$out/$cmd" | grep -Eq 'Type: +EXEC' || die "$cmd is not ET_EXEC"
+    if readelf -lW "$out/$cmd" | grep -q INTERP; then die "$cmd is not static"; fi
+    printf '%s %s %s\n' "$cmd" "$(sha256_of "$out/$cmd")" "$(wc -c < "$out/$cmd" | tr -d ' ')" | tee -a "$out/sums.txt"
+done
