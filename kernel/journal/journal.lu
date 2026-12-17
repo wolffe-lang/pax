@@ -71,7 +71,11 @@
 //! (`guards_close`, `guards_done`). A call that needs the commit on the disk
 //! waits for its MARK off the lock (fsync, sync: kernel/tree's `sync_p1`;
 //! a call's start: `boundary`) or under it (`commit`: close, remount,
-//! W1's admission).
+//! W1's admission). pax#907: a commit is counted and its blocks let go only
+//! once its MARK is reached. A FLUSH or a MARK the chain cannot take fails the
+//! commit (the journal aborts, its blocks kept), never an answer of 0; a disk
+//! with no chain (its ring could not be had whole when it came up) commits
+//! under the lock as before the chain (`commit_now`).
 //!
 //! **Revocation.** A block logged since the last checkpoint, freed by the
 //! running transaction (and so free to become a file's data, which is
@@ -1386,17 +1390,24 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     if block.flags(dev) & block.F_FLUSH == 0 {
         return (abort(v), 0, 0) // as `flush`: a journal needs its barriers
     }
+    if !block.chained(dev) {
+        // pax#907: a disk with no chain (its ring could not be had whole when it came up) commits as before the
+        // chain, written and waited for here, under the lock: never a run with no MARK to wait for
+        return (commit_now(v, now), 0, 0)
+    }
     let derr = block.ch_data(dev)
     if derr != 0 { return (abort(v), 0, 0) }
     if jw(v, J_RUN) == 0 && jw(v, J_NREV) == 0 {
         // Data may have reached the device through eviction before this call.
         // A sync still needs its barrier even when there was no data.
-        block.ch_barrier(dev)
+        // pax#907: a FLUSH or a MARK the chain could not take fails the commit, before anything is counted
+        if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
+        let te = block.ch_mark(dev)
+        if !block.marked(te) { return (abort(v), 0, 0) }
         bump(v, J_FLUSHES, 1)
         put_jw(v, J_NLIST, 0)
         unguard(v) // nothing freed runs, nothing commits
         bump(v, J_EMPTY, 1)
-        let te = block.ch_mark(dev)
         block.kick(dev)
         return (0, te, 0)
     }
@@ -1494,7 +1505,8 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         i += k
     }
     if r == 0 {
-        block.ch_barrier(dev) // the data, the log and the superblock on the medium before the commit
+        // the data, the log and the superblock on the medium before the commit; pax#907: or no commit
+        if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
         bump(v, J_FLUSHES, 1)
         zero(scr, bs)
         header(scr, T_COMMIT, seq)
@@ -1511,13 +1523,15 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         // No frame for a copy: what was appended goes to the disk (a log past
         // the head that no commit block ends: nothing to replay), and the
         // transaction is committed under the lock as before.
-        let _w = block.ch_wait(dev, block.ch_mark(dev))
+        let w = block.ch_wait(dev, block.ch_mark(dev))
         put_jw(v, J_FEAT, feat0)
         put_jw(v, J_TAIL, tail0)
         put_jw(v, J_TAILSEQ, tailseq0)
+        if w != 0 { return (abort(v), 0, 0) } // pax#907: what was appended failed, or no MARK ended it
         return (commit_now(v, now), 0, 0)
     }
-    block.ch_barrier(dev)
+    // pax#907: the commit block on the medium before anything is let go or counted, or no commit
+    if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
     bump(v, J_FLUSHES, 1)
     // Closed: its blocks committing, the set learning them (a later free of
     // one is revoked), the next transaction from here.
@@ -1537,16 +1551,20 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         // block, in the same run.
         let ce = block.ch_checkpoint(dev)
         if ce != 0 { return (abort(v), 0, 0) }
-        block.ch_barrier(dev)
+        // pax#907: the blocks home on the medium before the log is emptied, and the empty log on it, or no commit
+        if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
         bump(v, J_FLUSHES, 1)
         if sb_run(v, seq + 1, 0) != 0 {
             let se = write_sb(v, seq + 1, 0)
             if se != 0 { return (abort(v), 0, 0) }
         }
-        block.ch_barrier(dev)
+        if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
         bump(v, J_FLUSHES, 1)
     }
     let tk = block.ch_mark(dev)
+    // pax#907: a commit is applied (`finish`: its blocks let go, counted) only when its MARK is reached; with no MARK
+    // there is nothing to reach, and the commit fails here, its blocks still the committing transaction's
+    if !block.marked(tk) { return (abort(v), 0, 0) }
     // the running list's frames are the committing one's now, and the other way round
     var w: u64 = 0
     while w < 2 {
@@ -1568,10 +1586,6 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     put_jw(v, J_NREV, 0)
     guards_close(v)
     block.kick(dev)
-    if tk == 0 {
-        let _w = block.ch_wait(dev, 0)
-        finish(v)
-    }
     (0, tk, 0)
 }
 
@@ -1586,6 +1600,14 @@ pub fn finish(v: u64) {
     }
     let dev = jw(v, J_DEV)
     let t = jw(v, J_CTICKET)
+    if !block.marked(t) {
+        // pax#907: never applied without a MARK to reach (`commit_start` puts none in flight): failed, its blocks
+        // kept, as a failed run's
+        put_jw(v, J_CSTATE, 0)
+        bump(v, J_ERRS, 1)
+        let _a = abort(v)
+        return
+    }
     if !block.reached(dev, t) {
         return
     }
