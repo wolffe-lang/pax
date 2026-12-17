@@ -223,6 +223,11 @@ pub const NB: u64 = 512
 /// kernel/user's `serve`) answers when it queued requests and must run again
 /// once they are in: never seen by ring 3 (-530).
 pub const AGAIN: u64 = 0xfffffffffffffdee
+/// pax#907: `ch_mark`'s answer when a disk that has a chain could not take a
+/// MARK (a ticket that is not one, unlike 0, the answer of a disk with no
+/// chain and nothing to wait for): `reached` says yes, `status` and `ch_wait`
+/// -EIO. Never a success. Below 2^63, so a caller's top bit stays its own.
+pub const REFUSED: u64 = 0x4000000000000000
 // pax#849: a disk's request frame's words (D_AIO): the driver's record (8 words), its page list, the buffers in it,
 // how many, and whether any is a file's data.
 const AIO_LIST: u64 = 8
@@ -2566,28 +2571,53 @@ fn snap_or_write(s: u64, o: u64) -> u64 {
 }
 
 /// pax#849: a FLUSH appended to device `d`'s disk's chain (nothing when the
-/// disk takes none).
-fn ch_flush(d: u64) {
+/// disk takes none). pax#907: 0, or -EIO when the chain could not take it
+/// (none there, or refused): a barrier its caller asked for and does not have.
+fn ch_flush(d: u64) -> u64 {
     let disk = dw(d, D_DISK)
-    if dw(disk, D_FLAGS) & F_FLUSH != 0 {
-        let _t = ch_put(disk, vblk.T_FLUSH, disk, 0, 0, 0, 0, 0, O_FLUSH << 8)
+    if dw(disk, D_FLAGS) & F_FLUSH == 0 {
+        return 0
     }
+    if ch_put(disk, vblk.T_FLUSH, disk, 0, 0, 0, 0, 0, O_FLUSH << 8) == 0 {
+        return neg(EIO)
+    }
+    0
 }
 
 /// pax#849: a MARK appended to device `d`'s disk's chain, ending the run
-/// appended since the last: its ticket (`reached`, `status`), 0 when none
-/// could be appended.
+/// appended since the last: its ticket (`reached`, `status`). pax#907: 0 when
+/// the disk has no chain (nothing was appended, nothing to wait for), REFUSED
+/// when it has one and could not take the MARK: the two are never confused.
 pub fn ch_mark(d: u64) -> u64 {
     if !present(d) {
         return 0
     }
-    ch_put(dw(d, D_DISK), OP_MARK, d, 0, 0, 0, 0, 0, 0)
+    let disk = dw(d, D_DISK)
+    if dw(disk, D_AIO) == 0 {
+        return 0
+    }
+    let t = ch_put(disk, OP_MARK, d, 0, 0, 0, 0, 0, 0)
+    if t == 0 { REFUSED } else { t }
+}
+
+/// pax#907: whether `t` is a MARK's ticket, something a run waits for: neither
+/// 0 (no chain) nor REFUSED. A journal's commit takes no other.
+pub fn marked(t: u64) -> bool {
+    t != 0 && t != REFUSED
+}
+
+/// pax#907: whether device `d`'s disk has a chain (its ring whole since it
+/// came up, `ring_up`): its writes then go through it; else they are made and
+/// waited for as they are asked for.
+pub fn chained(d: u64) -> bool {
+    present(d) && dw(dw(d, D_DISK), D_AIO) != 0
 }
 
 /// pax#849: whether ticket `t` of device `d`'s disk's chain is reached: every
-/// entry before its MARK finished (0: no ticket, reached).
+/// entry before its MARK finished (0: no ticket, reached; pax#907: REFUSED too,
+/// nothing to wait for, its `status` -EIO).
 pub fn reached(d: u64, t: u64) -> bool {
-    if t == 0 || !present(d) {
+    if t == 0 || t == REFUSED || !present(d) {
         return true
     }
     let f = dw(dw(d, D_DISK), D_AIO)
@@ -2595,8 +2625,11 @@ pub fn reached(d: u64, t: u64) -> bool {
 }
 
 /// pax#849: a reached ticket's run: 0, or -EIO when a write of it failed (and
-/// its later writes were given up).
+/// its later writes were given up). pax#907: REFUSED is -EIO, never 0.
 pub fn status(d: u64, t: u64) -> u64 {
+    if t == REFUSED {
+        return neg(EIO)
+    }
     if t == 0 || !present(d) {
         return 0
     }
@@ -2612,8 +2645,12 @@ pub fn status(d: u64, t: u64) -> u64 {
 }
 
 /// pax#849: ticket `t` of device `d`'s disk waited for under the lock (each
-/// request counted by its origin): its status.
+/// request counted by its origin): its status. pax#907: REFUSED waits for
+/// nothing and is -EIO.
 pub fn ch_wait(d: u64, t: u64) -> u64 {
+    if t == REFUSED {
+        return neg(EIO)
+    }
     if t == 0 || !present(d) {
         return 0
     }
@@ -4232,27 +4269,29 @@ fn run(d: u64, data: bool, always: bool) -> u64 {
         return 0
     }
     var owed = false
+    var refused = false
     if data && run_pass(d, 0) > 0 {
         owed = true
     }
     var c: u64 = 1
-    while c <= CLASSES {
+    while c <= CLASSES && !refused {
         if run_waiting(d, c) {
-            if owed && c > 1 {
-                ch_flush(d) // the classes before it on the disk's medium first
-            }
-            if run_pass(d, c) > 0 {
+            if owed && c > 1 && ch_flush(d) != 0 {
+                // the classes before it on the disk's medium first; pax#907: with no FLUSH between, the later classes
+                // stay dirty for the next sync, never written ahead of their barrier
+                refused = true
+            } else if run_pass(d, c) > 0 {
                 owed = true
             }
         }
         c += 1
     }
-    if always || owed {
-        ch_flush(d)
+    if !refused && (always || owed) && ch_flush(d) != 0 {
+        refused = true
     }
     let t = ch_mark(d)
     pump(disk)
-    t
+    if refused { REFUSED } else { t } // pax#907: a run without its barriers is never waited for as a whole one
 }
 
 /// pax#849: whether device `d` has a buffer of `class_of` `c` a run writes.
@@ -4396,9 +4435,12 @@ pub fn write_now(d: u64, blk: u64, bsize: u64) -> u64 {
     // is written after them
     let disk = dw(d, D_DISK)
     if aio(disk) != 0 && (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN) != B_DIRTY || snap(s, O_MWRITE)) {
-        ch_flush(d)
-        let _t = ch_mark(d)
+        let fl = ch_flush(d)
+        let t = ch_mark(d)
         pump(disk)
+        if fl != 0 || !marked(t) {
+            return flush(d) // pax#907: no FLUSH or MARK appended: the chain finished and FLUSHed here, under the lock
+        }
         return 0
     }
     if hw(s, H_FLAGS) & (B_DIRTY | B_JRUN) == B_DIRTY {
@@ -4543,11 +4585,14 @@ pub fn ch_copy(d: u64, sector: u64, n: u64, src: u64) -> bool {
 }
 
 /// pax#849: a FLUSH appended to device `d`'s disk's chain (kernel/journal's
-/// between its log and its commit block, and after the commit block).
-pub fn ch_barrier(d: u64) {
-    if present(d) {
-        ch_flush(d)
+/// between its log and its commit block, and after the commit block). pax#907:
+/// 0, or -EIO when it could not be appended: the commit then has no barrier
+/// there, and fails.
+pub fn ch_barrier(d: u64) -> u64 {
+    if !present(d) {
+        return neg(EIO)
     }
+    ch_flush(d)
 }
 
 /// pax#849: `write_data`'s buffers appended to the disk's chain (a commit's
