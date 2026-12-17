@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A file block that cannot be read no longer stops the machine** (pax#652). `sendfile` (onto /dev/null, a pipe,
+  the console, a file, a block device's node or a pty), `copy_file_range` and `splice` from a file asked again for
+  a block that could not be read (a disk error, or a block pointer past the volume's end) and never returned, with
+  the kernel lock held; so did the kernel's own exec of init= or a program of /etc/pax-run with such a page. Now
+  each copy answers what it copied before the block, or EIO when it copied nothing, and the exec is refused: `user:
+  exec <path>: refused: the file could not be read`, the file offset on the next line. Rows: tests/mpx6-ext2 E13
+  (tests/mpx6-ext2.d/spin.py) and SPAN-ZERO.
+
 - **A required mount that fails is said, and nothing is written in its place** (pax#599). A line of /etc/fstab
   with no disk (and no `nofail`), a disk whose mount fails (`nofail` or not: it excuses only a disk that is not
   there) or a line refused by name used to leave its mount point a directory of the memory, or of the disk `/` is
