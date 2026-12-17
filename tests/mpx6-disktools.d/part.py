@@ -246,9 +246,10 @@ def linux(work, programs):
 
     def check_linux_gpt():
         doc = compare(external, 'gpt', [1, 3])
-        info = oracle('sgdisk', '--info=3', external).stdout.decode()
+        # Bytes: some sgdisk builds print a name past U+FFFF as broken UTF-8; compare() checks the name.
+        info = oracle('sgdisk', '--info=3', external).stdout
         assert doc['partitions'][1]['attributes'] == '0x8000000000000000', doc
-        assert re.search(r'Attribute flags:\s+8000000000000000\b', info), info
+        assert re.search(rb'Attribute flags:\s+8000000000000000\b', info), info
 
     row('PT-GPT-linux', lambda: checked_bytes(external, 'gpt', work, 'PT-GPT-linux', check_linux_gpt))
     row('PT-MBR-primary', lambda: checked_bytes(mbr, 'mbr', work, 'PT-MBR-primary',
