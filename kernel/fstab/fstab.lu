@@ -121,28 +121,20 @@
 use block
 use boot_info
 use frames
+use fstab_parse
 use identity
 use initramfs
 use log
 use paging
 use panic
 use sched
+use scratch
 use sync
 use tree
 use volume
 
 const PATH: str = "/etc/fstab"
 const EUCLEAN: u64 = 117 // a volume refused for a damaged journal log (#604)
-
-/// The options a line asks for.
-const O_RO: u64 = 1
-const O_SYNC: u64 = 2
-const O_ASYNC: u64 = 4
-const O_NOFAIL: u64 = 8
-const O_NOSUID: u64 = 16 // px67: kept for /proc/self/mounts
-const O_NODEV: u64 = 32
-const O_NOEXEC: u64 = 64
-const O_RW: u64 = 128 // px67: `rw` said (a `/` line's remount)
 
 /// The flusher's interval, in the timer's ticks (10 ms).
 pub const FLUSH_TICKS: u64 = 500
@@ -457,10 +449,6 @@ fn byte(a: u64) -> u64 {
     v as u64
 }
 
-fn blank(b: u64) -> bool {
-    b == 32 || b == 9
-}
-
 fn is(a: u64, n: u64, s: str) -> bool {
     var k: u64 = 0
     for c in s.bytes() {
@@ -550,14 +538,9 @@ fn spec_device(a: u64, n: u64) -> (u64, bool) {
         var d: u64 = 0
         while d < block.count() {
             let (has, _h, _l) = volume.probe(d)
-            if has {
-                var k: u64 = 0
-                while k < n - 6 && volume.probed_label(k) == byte(a + 6 + k) {
-                    k += 1
-                }
-                if k == n - 6 && volume.probed_label(k) == 0 {
-                    return (d, true)
-                }
+            // A successful probe just filled this processor's 16-byte label.
+            if has && fstab_parse.label(a + 6, n - 6, scratch.addr(scratch.LABEL)) {
+                return (d, true)
             }
             d += 1
         }
@@ -575,16 +558,16 @@ pub fn root_asked() -> bool {
 
 fn mh_of(opts: u64) -> u64 {
     var h: u64 = 0
-    if opts & O_SYNC != 0 {
+    if opts & fstab_parse.O_SYNC != 0 {
         h = h | tree.MH_SYNC
     }
-    if opts & O_NOSUID != 0 {
+    if opts & fstab_parse.O_NOSUID != 0 {
         h = h | tree.MH_NOSUID
     }
-    if opts & O_NODEV != 0 {
+    if opts & fstab_parse.O_NODEV != 0 {
         h = h | tree.MH_NODEV
     }
-    if opts & O_NOEXEC != 0 {
+    if opts & fstab_parse.O_NOEXEC != 0 {
         h = h | tree.MH_NOEXEC
     }
     h
@@ -1151,46 +1134,7 @@ pub fn mount_deferred() -> u64 {
 
 /// One line of the table: whether it mounted a volume.
 fn mount_line(a: u64, n: u64) -> bool {
-    // The fields' starts and lengths: up to four are read.
-    var fa: u64 = 0
-    var fl: u64 = 0
-    var ga: u64 = 0
-    var gl: u64 = 0
-    var ta: u64 = 0
-    var tl: u64 = 0
-    var oa: u64 = 0
-    var ol: u64 = 0
-    var k: u64 = 0
-    var field: u64 = 0
-    while k < n {
-        while k < n && blank(byte(a + k)) {
-            k += 1
-        }
-        if k >= n {
-            break
-        }
-        if field == 0 && byte(a + k) == 35 {
-            return false // a comment
-        }
-        let s = k
-        while k < n && !blank(byte(a + k)) {
-            k += 1
-        }
-        if field == 0 {
-            fa = a + s
-            fl = k - s
-        } else if field == 1 {
-            ga = a + s
-            gl = k - s
-        } else if field == 2 {
-            ta = a + s
-            tl = k - s
-        } else if field == 3 {
-            oa = a + s
-            ol = k - s
-        }
-        field += 1
-    }
+    let (field, fa, fl, ga, gl, ta, tl, oa, ol) = fstab_parse.fields(a, n)
     if field == 0 {
         return false
     }
@@ -1202,61 +1146,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         guard_point(ga, gl)
         return false
     }
-    // The options.
-    var opts: u64 = 0
-    var mode: u64 = 0x3ff // px67: a tmpfs line's directory, 1777 unless `mode=` says
-    var p: u64 = 0
-    var ignored: u64 = 0
-    var ia: u64 = 0
-    var il: u64 = 0
-    while p < ol {
-        var q = p
-        while q < ol && byte(oa + q) != 44 {
-            q += 1
-        }
-        let w = oa + p
-        let wl = q - p
-        if is(w, wl, "ro") {
-            opts = (opts | O_RO) & !O_RW
-        } else if is(w, wl, "rw") {
-            opts = (opts & !O_RO) | O_RW
-        } else if is(w, wl, "nosuid") {
-            opts = opts | O_NOSUID
-        } else if is(w, wl, "nodev") {
-            opts = opts | O_NODEV
-        } else if is(w, wl, "noexec") {
-            opts = opts | O_NOEXEC
-        } else if wl > 5 && is(w, 5, "mode=") {
-            var mv: u64 = 0
-            var q2: u64 = 5
-            while q2 < wl && byte(w + q2) >= 48 && byte(w + q2) <= 55 {
-                mv = mv * 8 + byte(w + q2) - 48
-                q2 += 1
-            }
-            if q2 == wl && q2 > 5 {
-                mode = mv & 0xfff
-            } else {
-                if ignored == 0 {
-                    ia = w
-                    il = wl
-                }
-                ignored += 1
-            }
-        } else if is(w, wl, "sync") {
-            opts = (opts | O_SYNC) & !O_ASYNC
-        } else if is(w, wl, "async") {
-            opts = (opts | O_ASYNC) & !O_SYNC
-        } else if is(w, wl, "nofail") {
-            opts = opts | O_NOFAIL
-        } else if !(is(w, wl, "defaults") || is(w, wl, "relatime") || wl == 0) {
-            if ignored == 0 {
-                ia = w
-                il = wl
-            }
-            ignored += 1
-        }
-        p = q + 1
-    }
+    let (opts, mode, ignored, ia, il) = fstab_parse.options(oa, ol, false)
     if is(ga, gl, "/") {
         let rooted = root_line(fa, fl, opts)
         record(line_now(), if rooted { ST_MOUNTED } else { ST_REFUSED }, block.DEVS, 0, ga, gl, fa, fl)
@@ -1297,7 +1187,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         return false
     }
     if d == block.DEVS {
-        if opts & O_NOFAIL == 0 {
+        if opts & fstab_parse.O_NOFAIL == 0 {
             log.put("fstab: ")
             put_span(fa, fl)
             log.put(" for ")
@@ -1307,8 +1197,8 @@ fn mount_line(a: u64, n: u64) -> bool {
             log.put(" stays the tree's")
             log.end()
         }
-        record(ln, if opts & O_NOFAIL != 0 { ST_ABSENT_OPTIONAL } else { ST_ABSENT }, block.DEVS, 0, ga, gl, fa, fl)
-        if opts & O_NOFAIL == 0 {
+        record(ln, if opts & fstab_parse.O_NOFAIL != 0 { ST_ABSENT_OPTIONAL } else { ST_ABSENT }, block.DEVS, 0, ga, gl, fa, fl)
+        if opts & fstab_parse.O_NOFAIL == 0 {
             guard_point(ga, gl) // `nofail` excuses an absent device, and only that
         }
         return false
@@ -1335,13 +1225,13 @@ fn mount_line(a: u64, n: u64) -> bool {
         guard_point(ga, gl)
         return false
     }
-    let wt = opts & O_SYNC != 0
+    let wt = opts & fstab_parse.O_SYNC != 0
     let _old = block.set_policy(if wt { block.WRITE_THROUGH } else { block.WRITE_BACK })
     if !wt {
         // # Safety: a scalar module var, written at boot with IF clear.
         unsafe { write_back = 1 }
     }
-    let m = tree.mount_as(point, d, opts & O_RO != 0, mh_of(opts), if t4 { 4 } else { 0 })
+    let m = tree.mount_as(point, d, opts & fstab_parse.O_RO != 0, mh_of(opts), if t4 { 4 } else { 0 })
     if volume.failed(m) {
         log.put("fstab: ")
         put_span(fa, fl)
@@ -1420,12 +1310,12 @@ fn root_line(fa: u64, fl: u64, opts: u64) -> bool {
     let v = tree.mounted(rm)
     let ro_now = volume.read_only(v) != 0
     var e: u64 = 0
-    if opts & O_RO != 0 && !ro_now {
+    if opts & fstab_parse.O_RO != 0 && !ro_now {
         e = tree.remount(rm, true)
-    } else if opts & O_RW != 0 && ro_now {
+    } else if opts & fstab_parse.O_RW != 0 && ro_now {
         e = tree.remount(rm, false)
     }
-    if opts & O_SYNC != 0 {
+    if opts & fstab_parse.O_SYNC != 0 {
         let _old = block.set_policy(block.WRITE_THROUGH)
     }
     tree.set_how(rm, mh_of(opts) | tree.MH_ROOT)
@@ -1437,7 +1327,7 @@ fn root_line(fa: u64, fl: u64, opts: u64) -> bool {
         log.put(")")
     }
     log.put(" is /: ")
-    put_kind(v, opts & O_SYNC != 0)
+    put_kind(v, opts & fstab_parse.O_SYNC != 0)
     if e != 0 {
         log.put("; the remount: -")
         log.dec((!e + 1) as int)
