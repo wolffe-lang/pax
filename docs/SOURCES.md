@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Login after a repair mount (#900)
+
+Read PAX at `30001bcd1`: `user/login` for the authenticated session and recovery rule, `kernel/fstab`
+and `kernel/procfs` for the boot history, `kernel/files` for the live rows, escapes and one-page bound,
+and `tests/mpx6-ext2.d/home-fail.py` and `homesh.c` for the guest console. No other login or mount
+implementation was read.
+
 ## The mount and umount system commands (#900)
 
 - Read PAX at `4b4ab9f7`: `kernel/fstab` (the shared scanner), `kernel/files`, `kernel/tree`, `kernel/volume`,

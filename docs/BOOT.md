@@ -627,6 +627,13 @@ on the command line, but `rw` cannot override `ro` in the selected table entry. 
 device a silent success, not a bad directory, an unreadable disk or a failed mount. A successful attach or
 detach is silent. Exit status is 0 on success, 1 on refusal and 2 for bad syntax. `--help` prints the form.
 
+If a required home disk was missing or failed during boot, log in as root and mount the repaired disk at
+`/home`. The next login can use its home without rebooting. `/proc/pax-fstab` still shows the boot failure.
+Login checks the complete live table for the exact directory each time; a mount somewhere below `/home`
+does not count. It keeps the original refusal if the table is unreadable or incomplete, the boot record
+abbreviated the directory, or the repaired mount was later removed. Removing the mount does not restore
+the kernel's original write guard on the directory underneath it. Stop programs using the disk first.
+
 `umount DIR` asks the kernel to flush and detach that mount. If it is busy, close the files, leave the directory
 and unmount anything below it first. A tmpfs must also be empty. The commands never remount `/`, force a
 detach or mount every entry. Do not pull a disk until `umount` succeeds. A surprise pull can lose data and
