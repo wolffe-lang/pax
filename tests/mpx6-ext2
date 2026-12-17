@@ -108,6 +108,26 @@
 #      optional /home with no disk, a good disk and a late USB disk are as
 #      before. Its self-test (the judges and the console, no boot) first;
 #      login, mkshadow and /bin/init built once (tools/mkauth, tools/mkinit).
+#   E13 (pax#912, every tier of rows) writes through a shared mapping
+#      reach the disk at the next flusher turn: on the first tier's kernel,
+#      BIOS, 14 boots on a fresh 32 MiB ext2 or ext3 disk holding a 1 MiB
+#      /f whose access time is after its change times (so the program's
+#      reads change no inode), each starting clean (a whole flusher wake-up
+#      between its sync and its writes with nothing written), each cut by
+#      power (SIGKILL, the guest stopped) at a flusher
+#      wake-up: a hardware breakpoint at sched.sleep called from
+#      pax_flushd, counted only once the program said READY, never a timer.
+#      /f read back by debugfs must hold the mode's last pattern: written
+#      through a mapping kept open, unmapped and closed, written again by
+#      a second thread after msync (one and four processors), by pwrite
+#      (the control). The flusher's turns (fstab's `flushed`) and the
+#      disk's writes and flushes (QEMU's query-blockstats, the guest
+#      stopped) are counted between two wake-ups: none once an unmapped
+#      file is written, none with nothing written or a writable mapping
+#      never touched; one turn rewriting the whole file while a touched
+#      writable mapping stays open (the cost #136 removes). /f's inode and
+#      blocks unchanged, `e2fsck -fy` then `-fn` clean on a copy
+#      (tests/mpx6-ext2.d/shared-cut-row; shared-cut.py's self-test first).
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -719,6 +739,21 @@ else
             bad "E12 $cut_tier $leg: USB home repair"
         fi
     done
+fi
+
+# --- pax#912: writes through a shared mapping, cut by power (E13) ----------------
+sw=$PAX_BUILD/mpx6-ext2-shared
+rm -rf "$sw" && mkdir -p "$sw"
+if ! python3 -I -B "$D/shared-cut.py" selftest > "$sw/selftest.log" 2>&1; then
+    bad "E13 selftest: $(tail -n 6 "$sw/selftest.log" | tr '\n' '|')"
+elif [ ! -f "$k" ]; then
+    bad "E13: no $cut_tier kernel at $k"
+elif ! bash "$D/shared-cut-row" build "$sw" "$k" > "$sw.build.log" 2>&1; then
+    bad "E13 build: $(tail -n 3 "$sw.build.log" | tr '\n' '|')"
+elif bash "$D/shared-cut-row" run "$sw"; then
+    say "PASS E13 $cut_tier bios: writes through a shared mapping on the disk at the next flusher turn, mapped or unmapped, ext2 and ext3, one and four processors; no turn or disk write once nothing is left to write"
+else
+    bad "E13 $cut_tier bios: shared-cut-row (its named rows above)"
 fi
 
 [ "$rows" = all ] && xw_rows
