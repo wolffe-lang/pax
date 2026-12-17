@@ -2184,10 +2184,6 @@ fn put_side(i: u64, v: u64) {
     if a != 0 {
         // pax#912: every side word is written here, so the count of records with
         // SD_SHARED moves only when that bit does
-        let was = rd(a) & SD_SHARED
-        if was != v & SD_SHARED {
-            put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
-        }
         wr(a, v)
     }
 }
