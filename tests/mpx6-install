@@ -267,6 +267,10 @@ for game in no yes; do
     fi
     [ "$profile" != ext3 ] || python3 -I "$D/powercut.py" "$casework" bios "$casework/log-last.img" --flushcut
 done
+# Explicit journalled ext4 preview: the normal installer, including boot files and exact profile.
+casework=$work/ext4
+PAX_INSTALL_PROFILE=ext4 python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" no vdb
+python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" no vdb
 # pax#707: an install from a medium with no /etc/fstab, as the image's own media are (the distribution's root
 # carries none): verify.py holds the manifest to name every listed path of the installed root, /etc/fstab too.
 casework=$work/no-fstab

@@ -46,10 +46,15 @@ for key, profile in [('', 'ext3'), ('2', 'ext3'), ('3', 'ext2')]:
 for key in ['q\n', '']:
     p = ui('2\n' + key, '--large')
     assert p.returncode == 1 and 'UI result cancelled' in p.stdout and 'New user name' not in p.stdout, p.stdout
-p = ui('2\n4\n01\n1\n', '--large')
-assert p.returncode == 1 and p.stdout.count('Choose a listed file system number.') == 2, p.stdout
-assert 'UI result ext4_unavailable' in p.stdout and 'Type yes' not in p.stdout and 'New user name' not in p.stdout, p.stdout
-print('PASS I-guided-profile: each number, Enter, EOF, q and bad answers; preview stops before confirmation')
+p = ui('2\n4\n01\n1\nalice\nn\nyes\n', '--large')
+assert p.stdout.count('Choose a listed file system number.') == 2, p.stdout
+assert p.returncode == 0 and 'UI confirmed vdb alice false ext4' in p.stdout, p.stdout
+assert 'The root file system is ext4, journalled (data=ordered; preview).' in p.stdout, p.stdout
+for choice in ('1','2','3'):
+    transcript = ui(f'2\n{choice}\nalice\nn\nno\n','--large').stdout
+    warning = 'A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume.'
+    assert warning in transcript and transcript.index(warning) < transcript.index('Type yes'), transcript
+print('PASS I-guided-profile: each number, Enter, EOF, q and bad answers; all profiles warn about interrupted installs')
 p = ui('2\n1\n\nalice\nn\nyes\n')
 assert p.returncode == 0 and 'UI confirmed vdb alice false ext3' in p.stdout, p.stdout
 assert 'ext4 needs a 512 MiB EFI partition and a root of at least 64 MiB.' in p.stdout, p.stdout
