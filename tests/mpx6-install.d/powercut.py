@@ -353,7 +353,10 @@ def linux_replay(root, tag, inspect=None):
 def pax_replay(disk, tag, recovery):
     """PAX's next boot mounts the cut root (recovering the log when it must), then halts; e2fsck -fn clean, log empty."""
     second = boot(tag, file_drive(disk), [(1, 'cat /proc/self/mounts'), (2, 'exit')], rb'\r?\nhalt\r?\n', None)
-    m = re.search(r'ext2: vda2: recovering the journal: (\d+) transactions? (?:\(sequence (\d+) to (\d+)\), )?(\d+) blocks written home, (\d+) revoked; recovery complete', second)
+    # ext3 names its final sequence inclusively; ext4 names the next one.
+    m = re.search(r'ext2: vda2: recovering the journal: (\d+) transactions? '
+                  + (r'\(sequence (\d+) up to (\d+)\), ' if PROFILE == 'ext4' else r'(?:\(sequence (\d+) to (\d+)\), )?')
+                  + r'(\d+) blocks written home, (\d+) revoked; recovery complete', second)
     if recovery and (not m or int(m[1]) < 1):
         fail('the second boot did not recover the journal:\n' + second[-3000:])
     if f'/dev/root / {PROFILE} rw,relatime 0 0' not in second:
