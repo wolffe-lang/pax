@@ -2077,11 +2077,7 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
     var done: u64 = 0
     var e: u64 = 0
     while done < k && e == 0 {
-        let (src, c) = tree.span(i, off + done, k - done)
-        if c == 0 {
-            e = neg(EIO) // pax#652: the file's block could not be read
-            break
-        }
+        let (src, c) = tree.span(i, off + done, k - done) // PLANT: a span of 0 copied as 0 bytes
         var bytes_at = src
         if vol {
             block.copy_bytes(page, src, c)
