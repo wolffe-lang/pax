@@ -691,9 +691,12 @@ under QEMU, both firmwares.
 ### The guided installer
 
 `pax-install` inventories the real block nodes, shows a read-only plan, names the target by model, serial, size and node,
-and writes only after the word `yes` (anything else cancels). The root it formats is ext3, journalled (`data=ordered`, a
-16 MiB journal that PAX replays after a power cut), unless `--ext2-preview` names the ext2 developer preview without a
-journal ([Guided installation](docs/BOOT.md#guided-installation)):
+and writes only after the word `yes` (anything else cancels). After choosing the disk, choose the root file system
+([Guided installation](docs/BOOT.md#guided-installation)):
+
+- 1 previews ext4 and stops before writing. `--dry-run --ext4-preview` shows its plan with a 512 MiB EFI partition.
+  2 or Enter chooses ext3 (`--ext3`, ordered data and a 16 MiB journal). 3 chooses ext2 (`--ext2-preview`, no
+  journal). A profile flag skips the question. Only formats that fit appear, and Enter never selects ext2;
 
 - ext3 is the default in the guided flow, `--dry-run` and `--install`; each profile's plan has its own confirmation
   token, an ext2 plan's byte for byte the earlier installers', so no ext2 token installs ext3; an ext3 root under
