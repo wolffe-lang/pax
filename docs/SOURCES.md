@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## E11 waits for its cut by progress and says where it stopped (pax#575)
+
+- Read PAX's own `tests/mpx6-ext2.d/write-cut.py`, `write-cut-row`, `tests/mpx6-ext2` and `tools/qemu-run`.
+- From knowledge of Linux man-pages 6.x `proc_pid_stat(5)`, `proc_pid_wchan(5)`, `proc_pid_fd(5)` and
+  `proc_pid_net(5)`: a thread's state, user, system and guest times, its wait channel, a socket's inode
+  behind an open file, and a TCP socket's ends, state and queued bytes. gdb's Python
+  `gdb.Breakpoint.stop`, as the row already uses it. No debugger or emulator source was read.
+
 ## Journalled extent writes and the disk queue
 
 - Read PAX at `1e1bd12f`, `7dc781f0`, the journal guard fix at
