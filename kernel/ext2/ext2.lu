@@ -544,13 +544,32 @@ fn get(v: u64, blk: u64) -> u64 {
 }
 
 /// pax#849: `get` of a file's data block (kernel/block's
-/// `data_block`: its read counted as data).
+/// `data_block`: its read counted as data). pax#901: read to be changed
+/// (`wspan`'s partial block, an extent file's cut tail) or for the kernel
+/// itself (`rspan`: a slow link's target, kernel/fstab's files): a failed
+/// read is its journal's, as metadata's is.
 fn dget(v: u64, blk: u64) -> u64 {
     if blk >= vw(v, V_BLOCKS) && blk != 0 {
         corrupt(v, "a block past the volume's end:", blk)
         return 0
     }
     let a = block.data_block(vw(v, V_DEV), blk, bs(v))
+    if a == 0 {
+        corrupt(v, "an I/O error reading block", blk)
+    }
+    a
+}
+
+/// pax#901: `dget` of a regular file's block whose bytes are only read, for a
+/// reader (`payload_span` alone; kernel/block's `payload_block`): a failed read
+/// is the reader's -EIO or short count, said and counted as `dget` says it,
+/// never a fault of the journal. Never for a block about to change.
+fn pget(v: u64, blk: u64) -> u64 {
+    if blk >= vw(v, V_BLOCKS) && blk != 0 {
+        corrupt(v, "a block past the volume's end:", blk)
+        return 0
+    }
+    let a = block.payload_block(vw(v, V_DEV), blk, bs(v))
     if a == 0 {
         corrupt(v, "an I/O error reading block", blk)
     }
@@ -3289,8 +3308,22 @@ pub fn read_run(v: u64, ino: u64, fb: u64, want: u64) -> (u64, u64) {
 /// Where up to `want` bytes of inode `ino` at `off` are, in kernel
 /// memory (a block's buffer, or the page of zeros for a hole): (the
 /// address, how many), never past a block; (0, 0) on an I/O error. The
-/// address is good until the next block is asked for.
+/// address is good until the next block is asked for. Its block read by
+/// `dget`: a failed read is its journal's (pax#901).
 pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
+    span_at(v, ino, off, want, false)
+}
+
+/// pax#901: `rspan` of a regular file's bytes for a reader alone, which
+/// asks for it (kernel/volume's `payload_span`: kernel/tree's `span` and page
+/// fills; tests/mpx6-smp.d/fault-purpose.py holds the list): its block read
+/// by `pget`, a failed read the reader's -EIO or short count.
+pub fn payload_span(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
+    span_at(v, ino, off, want, true)
+}
+
+/// `rspan`, its block read by `pget` when `payload`, else by `dget`.
+fn span_at(v: u64, ino: u64, off: u64, want: u64, payload: bool) -> (u64, u64) {
     let b = bs(v)
     let o = off % b
     let n = if want < b - o { want } else { b - o }
@@ -3301,7 +3334,7 @@ pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
     if blk == 0 {
         return (zero_page() + o, n)
     }
-    let a = dget(v, blk)
+    let a = if payload { pget(v, blk) } else { dget(v, blk) }
     if a == 0 {
         return (0, 0)
     }
