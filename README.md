@@ -591,6 +591,9 @@ superblock write or barrier after the journal has closed, even when a retry of t
 `EIO` and the volume stays mounted and claimed, so it cannot be mounted again in the same boot. A write, hole punch,
 truncate or `O_TRUNC` open in progress when the journal aborts returns `EIO` (a write that had already written earlier
 blocks returns their count), and nothing more is written. Reboot recovery is needed before writes can resume.
+A commit is counted, and `fsync` answers 0, only after its commit block and the FLUSH after it are on the disk: a
+barrier or end mark the disk's write queue cannot take aborts the journal. A disk whose queue memory (132 KiB) cannot
+be had whole when it comes up writes and waits for each request as it is made.
 
 A barrier that fails before anything is written is a refusal, not a failed writable volume: a writable mount, or a
 writable remount of a read-only volume, returns `EIO` and writes nothing. A read-only volume stays read-only, refuses
