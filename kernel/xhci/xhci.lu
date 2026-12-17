@@ -1282,7 +1282,7 @@ fn drive_storage(d: u64, config: u64, iface: u64, inaddr: u64, inmps: u64, outad
     sync.release(sync.console(), saved)
     // The enumerator owns the new unit, not an IRQ or a periodic rescan.
     // Probe with IF set; only final registration needs exclusive scratch.
-    if usb_storage.probe_late(k) {
+    if k >= STORAGE_MAX && usb_storage.probe_late(k) {
         let flags = sync.irq_save()
         block.register_usb(k)
         sync.irq_restore(flags)
