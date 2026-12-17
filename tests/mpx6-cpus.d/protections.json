@@ -216,7 +216,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/elf/elf.lu:128",
+    "site": "kernel/elf/elf.lu:135",
     "function": "copy_gap",
     "protection": "pax#849: exec's private build word given back between copy chunks with an IF-clear RFLAGS (each one saved under the kernel lock is): interrupts stay off",
     "needed": "none beyond it: the kernel lock is held here; the word is taken again after the gap and the caller revalidated"

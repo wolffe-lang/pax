@@ -87,6 +87,13 @@ pub const R_INTERP: u64 = 11
 /// The most of an interpreter's name a refusal line shows.
 const INTERP_MAX: u64 = 255
 
+/// pax#652: `load`'s second word when it stopped out of frames (its first
+/// word 0, as before).
+pub const LOAD_FRAMES: u64 = 1
+/// pax#652: `load`'s second word when a span of the file came back empty,
+/// its block unreadable (its first word that span's file offset).
+pub const LOAD_READ: u64 = 2
+
 const ET_EXEC: u64 = 2
 const ET_DYN: u64 = 3
 const EM_X86_64: u64 = 62
@@ -332,12 +339,14 @@ fn copy_bytes(dst: u64, src: u64, n: u64) {
 /// its file bytes a span at a time (p_offset and p_vaddr agree modulo
 /// the page, so a page of the process takes bytes from one page of the
 /// file; a span may stop short of it where the archive's bytes end).
-/// Returns the entry point, or 0 out of frames (what was mapped is left
-/// for the caller's `paging.free_user`).
-pub fn load(f: u64, size: u64, pml4: u64) -> u64 {
+/// Returns (the entry point, 0), or (0, LOAD_FRAMES) out of frames, or
+/// (the file offset, LOAD_READ) when a span of the file came back empty
+/// (pax#652: its block could not be read; asking again would never end).
+/// What was mapped is left for the caller's `paging.free_user`.
+pub fn load(f: u64, size: u64, pml4: u64) -> (u64, u64) {
     let phnum = check(f, size) else 0
     if phnum == 0 {
-        return 0
+        return (0, LOAD_FRAMES)
     }
     let hhdm = frames.hhdm()
     var i: u64 = 0
@@ -352,7 +361,7 @@ pub fn load(f: u64, size: u64, pml4: u64) -> u64 {
             while pg < va + msz {
                 let pa = page_at(pml4, pg, fl)
                 if pa == 0 {
-                    return 0
+                    return (0, LOAD_FRAMES)
                 }
                 // The file's bytes that land on this page.
                 let lo = if pg > va { pg } else { va }
@@ -361,6 +370,9 @@ pub fn load(f: u64, size: u64, pml4: u64) -> u64 {
                 var k = lo
                 while k < hi {
                     let (src, c) = tree.span(f, off + (k - va), hi - k)
+                    if c == 0 {
+                        return (off + (k - va), LOAD_READ)
+                    }
                     copy_bytes(pa + hhdm + (k - pg), src, c)
                     k += c
                 }
@@ -369,7 +381,7 @@ pub fn load(f: u64, size: u64, pml4: u64) -> u64 {
         }
         i += 1
     }
-    le(f, 24, 8)
+    (le(f, 24, 8), 0)
 }
 
 /// The auxiliary vector's facts about file `f` (checked):

@@ -737,28 +737,28 @@
   [
     "global",
     "kernel/elf/elf.lu",
-    102,
+    109,
     "<module>",
     "var hold_max: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    103,
+    110,
     "<module>",
     "var hold_last: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    104,
+    111,
     "<module>",
     "var copy_last: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/elf/elf.lu",
-    128,
+    135,
     "copy_gap",
     "let flags = sync.irq_save()"
   ],
@@ -2032,21 +2032,28 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    928,
+    939,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1820,
+    951,
+    "exec_span",
+    "let _freed = paging.free_user(pml4)"
+  ],
+  [
+    "space-free",
+    "kernel/process/process.lu",
+    1843,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2688,
+    2711,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
