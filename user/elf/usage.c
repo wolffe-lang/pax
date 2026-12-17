@@ -327,9 +327,18 @@ static int state_is(int pid, int tid, char state) {
         (g = strstr(buf, "\nTgid:\t")) && atoi(g+7) == pid;
 }
 /* Whether thread `tid` of `pid` has left: no task file of its own, and the
- * group's stat counts one thread. `look` is sample(), or the witness's script. */
+ * group's stat counts one thread. `look` is sample(), or the witness's script.
+ * pthread_join returns once the kernel clears the thread's id word (clone(2),
+ * CLONE_CHILD_CLEARTID); nothing promises the thread is already off the task
+ * list and out of the count then, and a busy Linux can show it for a moment.
+ * Look again every millisecond, for a second at most. */
 static int thread_left(int pid, int tid, struct sample (*look)(int, int)) {
-    return !look(pid, tid).ok && look(pid, 0).f[20] == 1;
+    double end = now() + 1.0;
+    for (;;) {
+        if (!look(pid, tid).ok && look(pid, 0).f[20] == 1) return 1;
+        if (now() >= end) return 0;
+        usleep(1000);
+    }
 }
 /* The exit row's witness: a joined thread that the system still lists and
  * counts for the first three looks, then not. */
@@ -387,8 +396,8 @@ static void proc_rows(void) {
     prior_tasks = before.f[14]-leader.f[14];
     pthread_t t;
     int joined = !pthread_create(&t, 0, proc_worker, 0) && !pthread_join(t, 0);
-    struct sample after = sample(pid, 0);
     int left = joined && thread_left(pid, worker_tid, sample);
+    struct sample after = sample(pid, 0);
     verdict("state", joined && worker_state && state_is(pid, 0, 'R'));
     verdict("task", joined && before.ok && leader.ok && prior_tasks >= 8 && worker_ok);
     verdict("exit", left && after.ok && before.ok && after.f[20] == 1 &&
