@@ -183,6 +183,8 @@ def profile_rows():
     """Fixed archive and disk seed: the complete generated entries have stable hashes."""
     global T
     T = WORK / 'profiles'
+    if T.exists():
+        shutil.rmtree(T)
     T.mkdir(parents=True, exist_ok=True)
     template = (REPO / 'user/install/pax-upgrade/entry').read_text()
     archive = newc({'boot': None, 'boot/pax': b'kernel payload', 'etc': None,
@@ -222,6 +224,7 @@ def profile_rows():
             first = first.replace('rootfstype=ext2', 'rootfstype=ext4')
         want = ('timeout: 5\ndefault_entry: 1\n\n' + first + '\n' + config_text(uuid, profile).split('\n\n', 1)[1]).encode()
         got = esp(disk, '/boot/limine/limine.conf') or b''
+        say(f'DIGEST {name} {sha(got)}')
         row(name, r.returncode == 0 and got == want,
             f'configuration sha256 {sha(got)}; exit {r.returncode} {r.stderr.strip()}')
 

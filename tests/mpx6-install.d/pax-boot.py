@@ -3,6 +3,7 @@
 
     pax-boot.py PAX_BOOT WORK DISKTOOLS
     pax-boot.py PAX_BOOT WORK DISKTOOLS --boot KERNEL.elf LIMINE_DIR FIRMWARE...
+    pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext4 KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
 
 PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
 boot action cannot run). DISKTOOLS holds paxgpt and paxfat (tools/mkdisktools'). The installed disk is an image
@@ -1577,7 +1578,7 @@ TRIAL_ROOT_MIB = 64
 STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
 
 
-def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
+def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list, profile='ext3'):
     """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line (the installer's entry must
     stay the installer's text, or the adoption refuses it as edited), then 2-1 (k2) synced, so both entries carry the
     word and 2-1 alone `pax.trial=3`; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt,
@@ -1587,7 +1588,7 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
         shutil.rmtree(d)
     d.mkdir(parents=True)
     img = d / 'disk.img'
-    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB)
+    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB, profile=profile)
     must([limine / 'limine', 'bios-install', img, '3'])
     tools = d / 'tools'
     tools.mkdir()
@@ -1597,7 +1598,7 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
     root.commit('1-1', k1, efi, bios)
     root.install_pax_boot()
     cmdline = d / 'cmdline'
-    cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+    cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
     r1 = boot_action(root, img, tools, cmdline)
     state = root.path / 'var/lib/pax-boot/state'
     if r1 is None or r1[0] or not state.is_file():
@@ -1619,8 +1620,11 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
     # itself here, with no /etc/fstab to mount a tmpfs over it
     (root.path / 'tmp').mkdir(exist_ok=True)
     (root.path / 'tmp').chmod(0o1777)
+    if profile == 'ext4' and conf.count(b'rootfstype=ext4 rw') != 2:
+        return 'both the trial and fallback entries must name ext4'
+    flags = ['--ext4-root', '--offset', 514 * MIB] if profile == 'ext4' else ['--journal', '1024', '--offset', ROOT_START]
     must([DISKTOOLS / 'paxext2', '--from', root.path, '--label', 'pax-root', '--seed', f'pm28-{tag}-{fw}',
-          '--journal', '1024', '--offset', ROOT_START, TRIAL_ROOT_MIB * MIB, img])
+          *flags, TRIAL_ROOT_MIB * MIB, img])
     return d, img
 
 
@@ -1682,24 +1686,25 @@ HALT = r'^halt$'
 # The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
 
 
-def trial_rows(k1_path, k2_path, limine, legs, v1_path=None):
+def trial_rows(k1_path, k2_path, limine, legs, v1_path=None, ext4=False):
     k1, test = k1_path.read_bytes(), k2_path.read_bytes()
     good = k1 + b'\0' * 4088 + b'pm28 2-1'
     v1 = v1_path.read_bytes() if v1_path is not None else None
     efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
     for fw in legs:
-        for f in (bt1, bt2, bt3, bt4, bt6):
+        for f in ((bt1, bt2) if ext4 else (bt1, bt2, bt3, bt4, bt6)):
             try:
-                f(fw, k1, test, good, v1, efi, bios, limine)
+                f(fw, k1, test, good, v1, efi, bios, limine, **({"profile": "ext4"} if ext4 else {}))
             except Exception as e:  # a harness error is a red row by name, never a pass
                 row(f'{f.__name__.upper()}-{fw}', False, f'harness: {type(e).__name__}: {e}')
 
 
-def bt1(fw, k1, test, good, v1, efi, bios, limine):
+def bt1(fw, k1, test, good, v1, efi, bios, limine, profile='ext3'):
     """BT1 trial-bound: 2-1 (the test build) panics at init; within three attempts the machine runs 1-1, the trial's
     CMOS count cleared by the rollback's boot."""
-    name = f'BT1 trial-bound-{fw}'
-    made = trial_disk(fw, 'BT1', k1, test, efi, bios, limine, ' pax.panicat=init pax.cmosdump', RUN_STATUS)
+    label = 'BT1-ext4' if profile == 'ext4' else 'BT1'
+    name = f'{label} trial-bound-{fw}'
+    made = trial_disk(fw, label, k1, test, efi, bios, limine, ' pax.panicat=init pax.cmosdump', RUN_STATUS, profile)
     if isinstance(made, str):
         return row(name, False, made)
     d, img = made
@@ -1722,12 +1727,13 @@ def bt1(fw, k1, test, good, v1, efi, bios, limine):
         f'its default entry PAX 1-1, the CMOS count cleared, on {fw.upper()}')
 
 
-def bt2(fw, k1, test, good, v1, efi, bios, limine):
+def bt2(fw, k1, test, good, v1, efi, bios, limine, profile='ext3'):
     """BT2 confirmed: a good 2-1 under the trial boots once, the kernel counts attempt 1 (CMOS and the disk), the
     boot hook confirms it, the word leaves the configuration and `pax-boot status` says trial none; its end halts and
     stays halted (the trial restarts a fault, never the kernel's own end)."""
-    name = f'BT2 confirmed-{fw}'
-    made = trial_disk(fw, 'BT2', k1, good, efi, bios, limine, '', RUN_HOOK)
+    label = 'BT2-ext4' if profile == 'ext4' else 'BT2'
+    name = f'{label} confirmed-{fw}'
+    made = trial_disk(fw, label, k1, good, efi, bios, limine, '', RUN_HOOK, profile)
     if isinstance(made, str):
         return row(name, False, made)
     d, img = made
@@ -1977,12 +1983,12 @@ def main():
     if sys.argv[4:] == ['--profiles']:
         profile_rows()
         return int(bool(bad))
-    if len(sys.argv) > 4 and sys.argv[4] == '--trial':
+    if len(sys.argv) > 4 and sys.argv[4] in ('--trial', '--trial-ext4'):
         legs, v1 = sys.argv[8:], None
         if len(legs) >= 2 and legs[0] == '--v1':
             legs, v1 = legs[2:], Path(legs[1]).resolve()
         try:
-            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1)
+            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1, sys.argv[4] == '--trial-ext4')
         except Exception as e:  # a harness error is a red row by name, never a pass
             row('BT', False, f'harness: {type(e).__name__}: {e}')
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
