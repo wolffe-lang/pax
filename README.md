@@ -1102,7 +1102,8 @@ node and boot it alone under SeaBIOS and OVMF. Limine's pinned installer is link
 and its Linux and PAX runs write identical bytes. See `docs/BOOT.md`, "Writing a disk on PAX".
 
 Run `mount` to list the current mounts. As root, use `mount /dev/vdb1 /mnt` or `mount LABEL=work /mnt`
-for a disk PAX already knows, then `umount /mnt` before removing it. See
+and `umount /mnt` before removing the disk. You can plug in USB storage after boot. Look for its new
+name in `/proc/partitions`; PAX does not mount it for you. See
 [Mounting a disk](docs/BOOT.md#mounting-a-disk) for the supported options and the limits on USB disks.
 
 PAX keeps **four USB storage records per boot**. A boot stick counts, and unplugging a disk does not

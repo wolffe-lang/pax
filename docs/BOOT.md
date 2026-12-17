@@ -637,8 +637,19 @@ the kernel's original write guard on the directory underneath it. Stop programs 
 `umount DIR` asks the kernel to flush and detach that mount. If it is busy, close the files, leave the directory
 and unmount anything below it first. A tmpfs must also be empty. The commands never remount `/`, force a
 detach or mount every entry. Do not pull a disk until `umount` succeeds. A surprise pull can lose data and
-leave a dead mount listed until reboot: a replacement cannot complete the missing disk's writes. At present
-USB disks must be present when PAX boots. A disk not in `/proc/partitions` is not available to these commands.
+leave a dead mount listed until reboot. A write can fail with an I/O error, or a buffered write can appear to
+succeed before a later flush fails. If `umount` reports an I/O error it has not detached the disk. Plugging a
+disk back in cannot complete the old mount's writes. Check the removed disk offline before using it again.
+
+You can plug in a USB mass-storage disk after boot. Look in `/proc/partitions` for the new `sd` name. With
+no SATA disk, the first USB disk is normally `sda` and its first partition `sda1`; with one SATA disk, look
+for `sdb` and `sdb1`. PAX does not mount a new disk automatically or retry `/etc/fstab`. For a missing home
+disk, check the label, wait for the partition to appear, then run `mount /home` as root.
+
+A slow disk can delay discovery of other new USB devices while PAX waits up to ten seconds for it to become
+ready. A keyboard already connected can still send keys during that wait. Removing a disk takes its name out
+of the list. The next disk gets a fresh name even if it is the same stick. PAX keeps four USB storage records
+per boot, including the boot stick, failed probes and removed disks. Restart to clear those records.
 
 ## The disks' nodes and a second disk (px79)
 
