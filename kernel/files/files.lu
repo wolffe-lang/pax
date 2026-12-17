@@ -1904,6 +1904,10 @@ fn pipe_put(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, nonblock: bool, atomic
 /// SIGPIPE). px141: every other target is -EINVAL (`copies_to`), past
 /// the checks of the count and the end of the file, which answer 0
 /// first (measured). One call sends at most 0x7ffff000 bytes, as Linux.
+/// pax#652: a span of the file that comes back empty (its block could not
+/// be read: a disk error, a block pointer past its volume's end) ends the
+/// copy: the count copied before it, the offset moved by that much, or
+/// -EIO when nothing was.
 pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) -> u64 {
     if kind(a, inf) == K_CLOSED || access(a, inf) == O_WRONLY {
         return neg(EBADF)
@@ -1963,6 +1967,12 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         var stop = false
         while done < k && !stop {
             let (src, c) = tree.span(i, off + done, k - done)
+            if c == 0 {
+                if done == 0 {
+                    return neg(EIO) // pax#652: the file's block could not be read
+                }
+                break
+            }
             let r = if t == 9 { blk_put_kernel(a, out, src, c) } else { pty_put_kernel(a, out, src, c) }
             if r >= 0x8000000000000000 {
                 if done == 0 {
@@ -1995,6 +2005,12 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         }
         while done < k {
             let (src, c) = tree.span(i, off + done, k - done)
+            if c == 0 {
+                if done == 0 {
+                    return neg(EIO) // pax#652
+                }
+                break
+            }
             ring_put(p, src, c)
             done += c
         }
@@ -2002,6 +2018,12 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
     } else if t == 1 {
         while done < k {
             let (src, c) = tree.span(i, off + done, k - done)
+            if c == 0 {
+                if done == 0 {
+                    return neg(EIO) // pax#652
+                }
+                break
+            }
             console.put_kernel(src, c)
             done += c
         }
@@ -2010,6 +2032,12 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         // `write` takes them.
         while done < k {
             let (_src, c) = tree.span(i, off + done, k - done)
+            if c == 0 {
+                if done == 0 {
+                    return neg(EIO) // pax#652
+                }
+                break
+            }
             done += c
         }
     } else {
@@ -2026,7 +2054,9 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
 
 /// px27: `k` bytes of file `i` from offset `off` written into file `j`
 /// at offset `q`: the count, less than `k` when the tree's frames ran
-/// out part-way, or -errno when none could be written.
+/// out part-way, or -errno when none could be written. pax#652: a span of
+/// `i` that comes back empty (its block could not be read) ends the copy
+/// as such a failure does, its error -EIO.
 ///
 /// pax#647: a span of a volume's file is an address in kernel/block's
 /// cache, good only until the next block is asked for, and the write asks
@@ -2048,6 +2078,10 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
     var e: u64 = 0
     while done < k && e == 0 {
         let (src, c) = tree.span(i, off + done, k - done)
+        if c == 0 {
+            e = neg(EIO) // pax#652: the file's block could not be read
+            break
+        }
         var bytes_at = src
         if vol {
             block.copy_bytes(page, src, c)
