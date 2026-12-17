@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Writes through a shared file mapping reach the disk within one flush** (pax#912). The 5-second flusher ran
+  only while a block in the cache was dirty, and a write through a `MAP_SHARED` writable mapping dirties none: its
+  page is copied to the cache only by a sync. With nothing else written, such writes waited for `fsync`, `msync`
+  with `MS_SYNC`, `sync`, an unmount or the halt, and a power cut lost them however old they were, mapped or
+  unmapped. The flusher now also runs when a file holds such pages. Its cost, until pax#136: while a file stays
+  mapped shared and writable, each flush writes every page the mapping has touched again, written since or not
+  (a 1 MiB mapping writes at least 1 MiB a flush). A writable mapping never touched, or a file once unmapped and written, costs
+  nothing. Rows: tests/mpx6-ext2 E13 (tests/mpx6-ext2.d/shared-cut-row), each a power cut at a flusher wake-up.
+
 - `paxext2 --ext4-root` writes an ext4 volume with a 16 MiB journal and
   indirect directory maps so PAX can grow the installed directories. It
   rejects undersized final groups. Existing ext2 and ext3 output is unchanged.
