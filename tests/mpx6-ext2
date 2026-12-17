@@ -5,12 +5,12 @@
 # Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
-#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only linux --images DIR [--record]]
+#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only spin | --only linux --images DIR [--record]]
 #                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # `--only xr` builds what `--only build` builds, then runs the XR rows alone
 # (with XR-PASSES): no disk, no E row. `--only xw` builds the same, then runs
-# the XW rows alone.
+# the XW rows alone. `--only spin` builds the same, then runs E13 alone.
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
 # ls cat stat readlink wc head tail mkdir rm rmdir mv cp ln touch chmod
@@ -108,6 +108,17 @@
 #      optional /home with no disk, a good disk and a late USB disk are as
 #      before. Its self-test (the judges and the console, no boot) first;
 #      login, mkshadow and /bin/init built once (tools/mkauth, tools/mkinit).
+#   E13 (pax#652, every tier of rows) a file block that cannot be read:
+#      tests/mpx6-ext2.d/spin.py's rows (its header has each), on the first
+#      tier's kernel, each leg, one boot a row: sendfile onto /dev/null, a
+#      pipe, the console, a regular file, a block device's node and a pty,
+#      copy_file_range and splice, each from a file whose second (or first)
+#      block's pointer is past the volume's end, answer what was copied and
+#      then -EIO, the offset moved by that much and no further; the kernel's
+#      own exec (/etc/pax-run) of a program with such a segment page is
+#      refused by name and the run list goes on; the same by a disk's read
+#      error (QEMU's blkdebug). A row that does not answer within 30 s of its
+#      call fails as hung. Its self-test (the judges, no boot) first.
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -174,6 +185,10 @@
 #      file systems' one entry (tests/mpx6-ext2.d/seam.py; the journal's
 #      white-box guard kernel is allowed by name). SEAM-CONSTS (with it):
 #      each constant kernel/volume publishes has kernel/ext2's value.
+#   SPAN-ZERO (with SEAM, every mode; pax#652): every file span read in a
+#      loop under kernel/ is tested against a count of 0 that leaves the
+#      loop before the count is used (tests/mpx6-ext2.d/span-zero.py; its
+#      selftest takes each such test out in turn and must refuse each).
 #
 # The UEFI leg needs OVMF (SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1). Exit 0 when every assertion held, 1 otherwise, 2
@@ -184,7 +199,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_EXT2_ROWS:-all} record=0
-usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only spin | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -199,7 +214,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|seam|build|xr|xw|linux) ;; *) die "--only takes seam, build, xr, xw or linux" ;; esac
+case $only in ''|seam|build|xr|xw|spin|linux) ;; *) die "--only takes seam, build, xr, xw, spin or linux" ;; esac
 case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need python3
@@ -227,6 +242,27 @@ while IFS= read -r l; do
 done <<< "$seam"
 [ "$seen" = 2 ] || bad "SEAM-CALLERS: seam.py gave $seen verdicts of 2 (exit $seam_rc)"
 [ "$seam_rc" = 0 ] || [ "$fail" = 1 ] || bad "SEAM-CALLERS: seam.py exited $seam_rc with no FAIL"
+
+# SPAN-ZERO (every mode, with SEAM; pax#652): a file span that came back
+# empty ends the loop that asked for it (tests/mpx6-ext2.d/span-zero.py).
+# Its selftest first: made-up callers, then every zero test of kernel/
+# taken out in turn, each refused. A source census: no build, no boot.
+zt=$(python3 -I "$D/span-zero.py" --selftest 2>&1); zt_rc=$?
+if [ "$zt_rc" != 0 ]; then
+    bad "SPAN-ZERO selftest: $(printf '%s\n' "$zt" | tail -n 6 | tr '\n' '|')"
+else
+    zero=$(python3 -I "$D/span-zero.py" "$PAX_ROOT"); zero_rc=$?
+    seen=0
+    while IFS= read -r l; do
+        case $l in
+            PASS\ SPAN-ZERO*) say "$l"; seen=$((seen + 1)) ;;
+            FAIL\ SPAN-ZERO*) bad "${l#FAIL }"; seen=$((seen + 1)) ;;
+            *) printf '%s\n' "$l" >&2 ;;
+        esac
+    done <<< "$zero"
+    [ "$seen" -gt 0 ] || bad "SPAN-ZERO: span-zero.py gave no verdict (exit $zero_rc)"
+    [ "$zero_rc" = 0 ] || [ "$fail" = 1 ] || bad "SPAN-ZERO: span-zero.py exited $zero_rc with no FAIL"
+fi
 [ "$only" != seam ] || exit "$fail"
 need readelf
 
@@ -416,6 +452,33 @@ done
 xr_count
 }
 
+# E13 (pax#652): tests/mpx6-ext2.d/spin.py's rows on the first tier's kernel,
+# each leg; its selftest first.
+spin_rows() {
+local tier sk sw leg
+tier=$(echo $tiers | cut -d' ' -f1)
+sk=$images/$tier/kmain_console.elf sw=$PAX_BUILD/mpx6-ext2-spin
+rm -rf "$sw" && mkdir -p "$sw"
+if ! python3 -I "$D/spin.py" --selftest > "$sw/selftest.log" 2>&1; then
+    bad "E13 selftest: $(tail -n 6 "$sw/selftest.log" | tr '\n' '|')"
+    return
+elif [ ! -f "$sk" ]; then
+    bad "E13: no $tier kernel at $sk"
+    return
+fi
+for leg in $legs; do
+    if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+        [ "${PAX_REQUIRE_UEFI:-0}" = 1 ] && bad "E13 uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1" || say "SKIP E13 uefi: no OVMF firmware found on this host"
+        continue
+    fi
+    if python3 -I "$D/spin.py" --kernel "$sk" --firmware "$leg" --out "$sw/$leg"; then
+        say "PASS E13 $tier $leg: a file block that cannot be read ends sendfile onto every target, copy_file_range, splice and the kernel's own exec (EIO, a short count, or the exec refused by name), never a loop"
+    else
+        bad "E13 $tier $leg: spin.py (its named rows above)"
+    fi
+done
+}
+
 if [ "$only" = linux ]; then
     why=$(disks_ready "$images")
     why+=$(linux_side "$images")
@@ -474,19 +537,19 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
-    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ]; then
+    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ]; then
         [ -z "$why" ] && say "PASS E0 (build): the programs static, kmain_console built ($tiers), three images a tier (the disks are made where the boots run)" || bad "E0 (build):$why"
-        [ "$only" = xr ] || [ "$only" = xw ] || exit "$fail"
+        [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || exit "$fail"
     fi
-    [ "$only" != xr ] && [ "$only" != xw ] && why+=$(disks_ready "$work")
-    if [ "$only" = xr ] || [ "$only" = xw ]; then
+    [ "$only" != xr ] && [ "$only" != xw ] && [ "$only" != spin ] && why+=$(disks_ready "$work")
+    if [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ]; then
         :
     elif [ "$(uname -s)" != Linux ]; then
         why+=" the Linux side needs Linux (this is $(uname -s));"
     else
         why+=$(linux_side "$work")
     fi
-    [ "$only" = xr ] || [ "$only" = xw ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
+    [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx6-ext2 build (E0): PASS (no boot: --no-boot)" || say "mpx6-ext2 build: FAIL"
@@ -503,6 +566,12 @@ if [ "$only" = xr ]; then
     mkdir -p "$PAX_BUILD"
     xr_rows
     [ "$fail" = 0 ] && say "mpx6-ext2 (only xr): PASS" || say "mpx6-ext2 (only xr): FAIL"
+    exit "$fail"
+fi
+if [ "$only" = spin ]; then
+    mkdir -p "$PAX_BUILD"
+    spin_rows
+    [ "$fail" = 0 ] && say "mpx6-ext2 (only spin): PASS" || say "mpx6-ext2 (only spin): FAIL"
     exit "$fail"
 fi
 lx=$images/linux
@@ -712,6 +781,9 @@ else
         fi
     done
 fi
+
+# --- pax#652: a file block that cannot be read ends the copy (E13) ------------
+spin_rows
 
 [ "$rows" = all ] && xw_rows
 
