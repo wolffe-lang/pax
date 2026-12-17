@@ -1615,14 +1615,22 @@ bounds a fully present 1024-page unmap to four completed requests. MEM-TLB warms
 
 ## Mid-call waits off the kernel lock, and exec's memory half
 
-A call that needs its space's mm word partway through no longer waits for it holding the kernel lock. `sched.mm_restart`
-takes a snapshot of the caller's identity (its thread id, leader, space owner and that owner's id, CR3 and the
-leader's trace epoch), then goes round at most four times: it checks the identity still holds (`mm_same`), tries the
-word (`mm_try`), and when the word is busy gives the kernel lock, waits in `mm_wait_free`, takes the lock back and goes
-round again. A caller ended, replaced or moved to another space meanwhile is refused, `(0, 0)`, before any effect;
-after the last round the take is the locked one it always was. Only scalars cross the wait: no area pointer, user
-access or side effect comes before the word is held. kernel/user's entry take (`mm_take_entry`), before a memory
-call starts, also waits off the lock.
+Before a call's first effect, `sched.mm_restart` records the thread id, leader, space owner and owner id,
+CR3 and leader's exec generation. It checks this identity before each `mm_try`. If the word is busy or reserved
+for another live thread, it gives the kernel lock back, waits in `mm_wait_free` and takes the lock again. Only
+scalars cross the wait. A caller ended or moved to another space returns `(0, 0)` before touching user memory.
+The first waiter reserves the word. A later restart cannot take its turn, even after four waits. The kernel lock
+still covers the final futex value check through the park. The memory calls' separate `mm_take_entry` can still
+wait under the lock after four tries, as can teardown and access to another process's space.
+
+As for thread exit, the bound is ten seconds from the first blocked try, measured by the calibrated TSC (a
+40 billion cycle fallback without a clock). A live caller still blocked at the first retry past that bound panics;
+no call substitutes an errno. A delayed processor that finds its word available succeeds even then. If the host
+stops an owner for more than ten seconds while a waiter keeps running, that owner can look stuck too.
+
+The `futexoff` boot in `tests/mpx6-smp` forces a private anonymous mapping to hold the word through four actual
+waits by a sibling. Only this image shortens the wait quantum. It checks the locked acquisition and the whole
+hold, the waiter order, the reservation under contention and a retake after the deadline with the word free.
 
 Each call site that waits mid-call was converted on its own, with its preflight before the wait and its effects
 after it: stat and directory calls, regular-file copies (a replaced descriptor is checked again), open (the path's
@@ -1630,8 +1638,8 @@ input before the wait, the cross-space completion under the lock), page faults (
 classified; an ended caller departs), futex (the word given back before the atomic park), clone (given back before a
 trace or vfork handoff), the caller's usage snapshot before user output, and a caller ended during off-lock work,
 which departs before tracing or signals. File-system functions stay under the kernel lock even when their entry
-waited off it. notes/mm-contexts.json declares all 215 mm acquisition and access contexts (pax#718's count), 12 restartable and
-203 kept under the lock, each with a digest of its whole call closure; MM-CENSUS (f) is red on any undeclared, changed or
+waited off it. notes/mm-contexts.json declares all 219 mm acquisition and access contexts, 13 restartable and
+206 nested or kept under the lock, each with a digest of its whole call closure; MM-CENSUS (f) is red on any undeclared, changed or
 misclassified one.
 
 Exec (`process.run_file`) is three phases. Under the kernel lock, `prepare_exec` checks the file and the ELF, records

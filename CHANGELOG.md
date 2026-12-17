@@ -44,6 +44,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   ticks are delivered, so a daemon syncing on SIGTERM to a slow disk was killed before its file was written. The
   end now takes out the ticks delivered while some processor waited for a disk off the lock (kernel/block's
   `disk_ticks`). The 30 s bound by the clock is unchanged. Rows: tests/mpx6-root R12 and R13.
+- A futex call no longer waits for a sibling's mapping operation with the
+  kernel lock held after four retries. Calls that use the same retry also
+  wait off the lock and respect the first waiter's reservation. A live
+  caller still blocked after ten seconds triggers a kernel panic, as for
+  a thread exiting with a busy address space.
 - **Woken threads run sooner, and a sleep ends at the first tick past its deadline** (pax#852). A 1 ms sleep took
   two tick boundaries (19 ms) because its deadline was rounded to the tick after the next one. Every timed wait now
   ends at the first tick at or after its deadline, measured from the clock inside the current tick (kernel/timer's

@@ -75,6 +75,15 @@ No kernel, init, login, PAM or file system implementation source was read. The p
   on concurrent reads of separate files. No other kernel or file-system
   source was consulted.
 
+## Waiting for an address space before a futex call (#898)
+
+- Read PAX at `4102dddf`: `kernel/sched`, `kernel/user`, `kernel/tlb`,
+  `kernel/klock`, `kernel/futex`, the memory access wrappers and the
+  `tests/mpx6-smp` probes and ledger. Used PAX's observations in #898 and
+  its own thread exit wait, reservation and TSC clock rules. The test
+  uses the same syscall interfaces as the existing freestanding probe.
+  No other kernel, thread library or firmware source was consulted.
+
 ## Process and task accounting in procfs
 
 - Read PAX at `7dc781f00`: `kernel/sched` and `kernel/process` for the
