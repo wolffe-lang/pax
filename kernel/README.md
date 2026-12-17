@@ -1550,6 +1550,13 @@ When no frame is free, a stream write takes the bytes that have frames and a mes
 | `user/` (px159) | a `writev` to a pipe or socket that must wait for room for its whole sum names that buffer |
 | `../boot/sched.S` (px159) | `pax_slot_words` three words a slot (two before) |
 
+## Reading the mount table
+
+`kernel/fstab_parse` scans a bounded line, decodes the option flags and compares an ext volume label.
+It runs both in `kernel/fstab` at boot and in the system commands built by `tools/mkmount`. Only the
+boot reader changes boot status, guards failed points and sets writeback policy. `/proc/pax-fstab`
+records that history; `/proc/self/mounts` lists the current mounts.
+
 ## One way into the file systems: kernel/volume
 
 kernel/tree's second store, kernel/fstab's mounts and its flusher, kernel/files' mount lines and

@@ -1,5 +1,15 @@
 # SOURCES — what each change was written from
 
+## The mount and umount system commands (#900)
+
+- Read PAX at `4b4ab9f7`: `kernel/fstab` (the shared scanner), `kernel/files`, `kernel/tree`, `kernel/volume`,
+  `kernel/ext2`, `kernel/block`, `kernel/user`, `kernel/process` and `kernel/procfs` for the syscall ABI,
+  volume names, admission, flags, busy and flush rules. Read PAX's `user/pax-rescue/rescue.S` for the
+  x86-64 syscall bridge and `tests/mpx6-root`, `tests/mpx6-ext2.d/home-fail.py` and the distribution
+  assembler for the guest and archive checks. Issue #900 supplies the requested command forms.
+- From knowledge of `mount(2)`, `umount2(2)`, `proc_pid_mounts(5)` and `fstab(5)` (Linux man-pages 6.x
+  and util-linux 2.39 manuals): flags, errors, order of fields and escaping. No other implementation read.
+
 ## Journalled ext4 root formatter
 
 - Read PAX at `f7d1982ff`: `user/disktools/paxext2`, `user/fsck`, the

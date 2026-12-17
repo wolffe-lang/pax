@@ -594,6 +594,45 @@ as `vda`, just mounted:
 in C in the guest.) pxg does not read these yet: it refuses an ext2-family
 root on PAX outright until paxage takes them up.
 
+## Mounting a disk
+
+`mount` lists the live mounts in kernel order, including the root and the system trees. Anyone can list them.
+Only root can attach or detach one. Both system commands are in `/bin` on the release and dev images and on
+fresh installs. `tools/mkmount OUTDIR` builds them together. The rescue archive has its own `pax-rescue` helper.
+
+```
+cat /proc/partitions
+mount
+mount -o ro LABEL=photos /mnt
+umount /mnt
+mount /dev/vdb1 /mnt
+umount /mnt
+mount /home
+```
+
+Use an existing absolute directory, not a symbolic link. In the two-argument form, use `/dev/vdb1`, not `vdb1`.
+A label is the complete, case-sensitive volume name, at most 16 bytes. If more than one disk or partition has
+that label, name the device instead. The command detects ext2, ext3 and the supported ext4 extent profile from
+the superblock. You can specify `-t ext2`, `-t ext3` or `-t ext4`. The kernel has the final say: for example,
+an extent volume without a journal mounts read-only. Check the `ro` or `rw` in the list. Read-only access does
+not disable journal recovery. `mount -t tmpfs tmpfs /mnt` gives an empty, writable directory in memory.
+
+With one argument `mount` reads `/etc/fstab` again and requires one entry for that directory. The file may
+be at most 4096 bytes. The command uses the boot reader's field and option rules, but accepts only device
+names, `LABEL=` and `tmpfs`, with `defaults`, `relatime`, `ro`, `rw`, `nosuid` and `nofail`. Boot understands
+additional selectors and options. The command refuses options it cannot honor. Use trusted media only.
+
+Put options before the arguments. Repeat `-o` or separate options with commas. The last `ro` or `rw` wins
+on the command line, but `rw` cannot override `ro` in the selected table entry. `nofail` makes an absent
+device a silent success, not a bad directory, an unreadable disk or a failed mount. A successful attach or
+detach is silent. Exit status is 0 on success, 1 on refusal and 2 for bad syntax. `--help` prints the form.
+
+`umount DIR` asks the kernel to flush and detach that mount. If it is busy, close the files, leave the directory
+and unmount anything below it first. A tmpfs must also be empty. The commands never remount `/`, force a
+detach or mount every entry. Do not pull a disk until `umount` succeeds. A surprise pull can lose data and
+leave a dead mount listed until reboot: a replacement cannot complete the missing disk's writes. At present
+USB disks must be present when PAX boots. A disk not in `/proc/partitions` is not available to these commands.
+
 ## The disks' nodes and a second disk (px79)
 
 kernel/vblk brings up every virtio block device on the bus, up to four,
