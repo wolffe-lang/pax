@@ -714,7 +714,7 @@
     "sha256": "23b657f1b507c3a13294b79ff5f4040af0f3dc3d9047ad190d3f2a74dcae0084"
   },
   "sched.mm_restart": {
-    "boundary": "Shared pre-effect acquisition primitive: scalar caller/owner/space identity, bounded off-lock give-count wait and revalidation before every try and fallback. Never called after effects or while holding another object word; the existing entry key is restored in the test build.",
+    "boundary": "Shared pre-effect acquisition primitive: scalar caller/owner/space identity, bounded off-lock give-count wait and revalidation before every try. No locked fallback or bypass of a live reservation. A delayed retake can still succeed before the 10 s watchdog is checked. Never called after effects or while holding another object word; the existing entry key is restored in the test build.",
     "class": "b",
     "path": "kernel/sched/sched.lu",
     "sha256": "671afbb978e5cf8b1fe8259649d5ebe7302c319dafc6d196b5616b55d39cf263"
