@@ -191,6 +191,7 @@ const S_VEVICT: u64 = 20 // px63: of them, given back while their inode lives
 const S_VSIDE: u64 = 21 // px63: frames of the side table and the hash
 const S_ROOTM: u64 = 22 // px67: the root mount + 1 (`/` on a volume, kernel/fstab's `root=`); 0: `/` is the memory's ROOT
 const S_GUARDS: u64 = 23 // pax#599: directories guarded (`guard`); while 0, `guarded` walks nothing
+const S_SHARED: u64 = 24 // pax#912: records whose side word has SD_SHARED (`put_side` keeps it); while 0, `shared_pending` walks nothing
 
 // An inode's words.
 const I_MODE: u64 = 0
@@ -2181,6 +2182,12 @@ fn side(i: u64) -> u64 {
 fn put_side(i: u64, v: u64) {
     let a = side_addr(i)
     if a != 0 {
+        // pax#912: every side word is written here, so the count of records with
+        // SD_SHARED moves only when that bit does
+        let was = rd(a) & SD_SHARED
+        if was != v & SD_SHARED {
+            put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
+        }
         wr(a, v)
     }
 }
@@ -2568,7 +2575,8 @@ fn vfill(i: u64, pg: u64, dst: u64) -> bool {
 
 /// px63: a shared writable mapping has had volume file `i`'s pages
 /// (kernel/vm's fault): they are written to the disk at `msync`,
-/// `fsync`, `sync` and when the record goes.
+/// `fsync`, `sync`, the flusher's next turn (pax#912: `shared_pending`)
+/// and when the record goes.
 pub fn shared_write(i: u64, pg: u64) {
     if on_volume(i) {
         mark_page(i, pg, SHARED_DIRTY)
@@ -2579,7 +2587,9 @@ pub fn shared_write(i: u64, pg: u64) {
 /// px63: write the frames of volume file `i` a shared writable mapping
 /// may have changed to the disk. Never write clean read-ahead pages or
 /// turn a read of a sparse file into an allocation. A page lent writable
-/// stays suspect while a writer survives, even just after a sync.
+/// stays suspect while a writer survives, even just after a sync: so,
+/// while one does, every sync (and every turn of the flusher) copies each
+/// page the mapping has touched again (pax#136).
 pub fn writeback(i: u64) {
     if side(i) & SD_SHARED == 0 || !on_volume(i) || volume.read_only(vol(i)) != 0 {
         return
@@ -3454,6 +3464,26 @@ pub fn remount(m: u64, ro: bool) -> u64 {
     }
     writeback_vol(v)
     volume.remount(v, ro, now_s())
+}
+
+/// pax#912: whether a record's pages, touched through a shared writable
+/// mapping, wait for `writeback` on a volume that can take them: kernel/fstab's
+/// flusher turns for them as for a dirty block (a write through a mapping
+/// dirties none). Nothing to walk while no record is marked.
+pub fn shared_pending() -> bool {
+    if st(S_SHARED) == 0 || st(S_VOLF) == 0 {
+        return false
+    }
+    var i: u64 = 0
+    while i < st(S_NEXT) {
+        let s = side(i)
+        let v = (s >> SD_VOL_SHIFT) & 0xf
+        if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 {
+            return true
+        }
+        i += 1
+    }
+    false
 }
 
 fn writeback_vol(v: u64) {
