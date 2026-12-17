@@ -8,8 +8,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 ## Unreleased
 
 - The guided installer asks which root file system to use after the
-  disk choice. Enter still selects ext3 where it fits. The ext4 preview
-  prints a plan with `--dry-run --ext4-preview` but cannot install.
+  disk choice. Enter still selects ext3 where it fits. The explicit
+  `--ext4-preview` uses a 512 MiB EFI partition. Rescue selects the
+  extent mount type; boot configuration and upgrade staging preserve
+  the installed profile and refuse an inconsistent root.
 
 - **A file block that cannot be read no longer stops the machine** (pax#652). `sendfile` (onto /dev/null, a pipe,
   the console, a file, a block device's node or a pty), `copy_file_range` and `splice` from a file asked again for
