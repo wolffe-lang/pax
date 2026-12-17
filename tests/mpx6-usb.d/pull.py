@@ -31,16 +31,20 @@ import os
 from pathlib import Path
 import re
 import runpy
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SCENARIOS = ("fsync", "read", "umount", "held", "fill")
+# fill first: its root-of-the-question row (another disk's reads with the cache full of the pulled disk's buffers)
+SCENARIOS = ("fill", "fsync", "read", "umount", "held")
 ROWS = [f"{s}-{fs}-{n}" for s in SCENARIOS for fs in ("ext2", "ext3") for n in (1, 4)]
 MIB = 1 << 20
 STALL_MS = 2000
+BOOT_S = 300
 
 
 def pattern(n, t, off=0):
@@ -115,8 +119,8 @@ def facts(text):
     return f
 
 
-def judge(row, text):
-    """[(bound, verdict, facts)] for the row's serial text."""
+def judge(row, text, problem=""):
+    """[(bound, verdict, facts)] for the row's serial text; `problem`, what went wrong driving it."""
     scn = row.split("-")[0]
     f = facts(text)
     out = []
@@ -127,9 +131,14 @@ def judge(row, text):
     for name, v, err, ms in ops:
         v, err = int(v), int(err)
         if scn == "read":
-            if not (v < 8 * MIB and (err in (0, 5))):
+            # a short count, then -1 EIO: a read ending early with no error is an end of file that is not there
+            if not (v < 8 * MIB and err == 5):
                 bad.append(f"{name} bytes={v} errno={err}")
-        elif scn == "held" and name in ("pread", "pwrite", "fsync"):
+        elif scn == "held" and name == "pwrite":
+            # a write-back write may land in the cache (as M13-pull allows); the fsync after it must say EIO
+            if not (v == 4096 or (v == -1 and err == 5)):
+                bad.append(f"{name} rc={v} errno={err}")
+        elif scn == "held" and name in ("pread", "fsync"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
         elif scn in ("fsync", "umount"):
@@ -149,12 +158,42 @@ def judge(row, text):
     mount = f["mount"][-1] if f["mount"] else None
     rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
     out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
-    if not f["done"] or not f["halt"] or f["panic"]:
-        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']}"))
+    policy = f["dirty"][-1][1] if f["dirty"] else None
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back":
+        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} {problem}".strip()))
     return out
 
 
-def boot(args, row, usb, session):
+def session_class(usb):
+    """arrival.py's Session with a longer run: a row can stall twice (60 s each at most, by the reading)."""
+    base = usb["Session"]
+
+    class PullSession(base):
+        def __init__(self, directory, args, iso, devices):
+            self.log = directory / "serial.log"
+            self.log.touch()
+            fifo = directory / "keys"
+            os.mkfifo(fifo, 0o600)
+            self.keys = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            self.temp = tempfile.TemporaryDirectory()
+            self.sock = Path(self.temp.name) / "qmp"
+            self.qmp = socket.socket(socket.AF_UNIX)
+            self.qmp.settimeout(10)
+            self.reader = None
+            self.sent = 0
+            self.offset = 0
+            self.record = (directory / "qmp.log").open("w")
+            self.runner = (directory / "runner.log").open("wb")
+            argv = [ROOT / "tools/qemu-run", "--firmware", args.firmware, "--accel", args.accel,
+                    "--timeout", str(BOOT_S), "--serial", self.log, "--serial-input", fifo, iso, "--", "-m", "512M",
+                    "-qmp", f"unix:{self.sock},server=on,wait=off", "-device", "qemu-xhci,id=bus,p2=8,p3=8", *devices]
+            self.q = subprocess.Popen(argv, stdout=self.runner, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+    return PullSession
+
+
+def boot(args, row, usb):
+    """The row's serial text, and what went wrong driving it (empty when nothing did)."""
     scn, fs, cpus = row.split("-")
     d = args.work / row
     d.mkdir()
@@ -163,18 +202,20 @@ def boot(args, row, usb, session):
     (d / "fstab").write_text(f"/dev/sda1 /mnt {fs} defaults 0 0\n/dev/vda /other ext2 defaults 0 0\n")
     files = ["/mnt/", "/mnt2/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/pull={args.work / 'pull'}:755"]
     iso = usb["make_iso"](d, args.kernel, f"/bin/pull {scn} {fs}", files)
-    devices = ["-drive", f"file={raw},format=raw,if=none,id=drivea,throttling.bps-total=1048576",
+    devices = ["-smp", cpus,
+               "-drive", f"file={raw},format=raw,if=none,id=drivea,throttling.bps-total=1048576",
                "-device", "usb-storage,id=diska,bus=bus.0,port=1,drive=drivea,removable=on",
                "-drive", f"file={other},format=raw,if=none,id=other",
                "-device", "virtio-blk-pci,drive=other"]
-    os.environ["PAX_SMP"] = cpus
-    guest = session(d, args, iso, devices)
+    guest = session_class(usb)(d, args, iso, devices)
+    problem = ""
     try:
         guest.connect()
         guest.wait(r"^PULL (now|idle)$", timeout=120)
         time.sleep(0.3)
         guest.execute("device_del", id="diska")
-        guest.wait(r"^PULL replug$", timeout=200)
+        (d / "pulled.txt").write_text(f"{time.monotonic()}\n")
+        guest.wait(r"^PULL replug$", timeout=BOOT_S)
         # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
         guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
                       file={"driver": "file", "filename": str(raw), "locking": "off"})
@@ -182,16 +223,17 @@ def boot(args, row, usb, session):
                       removable=True)
         guest.wait(r"^PULL DONE$", timeout=120)
         guest.wait(r"^halt$", timeout=120)
+    except Exception as exc:
+        problem = repr(exc)[:300]
     finally:
         try:
             guest.close()
         except Exception as exc:
             (d / "close.txt").write_text(repr(exc))
-        os.environ.pop("PAX_SMP", None)
     text = guest.text()
     raw.unlink()
     other.unlink()
-    return text
+    return text, problem
 
 
 def selftest():
@@ -221,6 +263,19 @@ def selftest():
         bad.append("a short read judged wrong")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("PULL DONE\n", ""))}.get("END") != "bad":
         bad.append("a missing DONE passed")
+    eof = good.replace("PULL op fsync rc=-1 errno=5 ms=120", "PULL op read bytes=3145728 errno=0 ms=3000")
+    if {b: k for b, k, _f in judge("read-ext2-1", eof)}["ERROR"] != "bad":
+        bad.append("a read ending early with no error passed")
+    held = good.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL op pread rc=-1 errno=5 ms=1\n"
+                        "PULL op pwrite rc=4096 errno=0 ms=1\nPULL op fsync rc=-1 errno=5 ms=1\n")
+    if {b: k for b, k, _f in judge("held-ext2-1", held)}["ERROR"] != "ok":
+        bad.append("a held file's cached write judged wrong")
+    if {b: k for b, k, _f in judge("held-ext2-1", held.replace("pread rc=-1 errno=5", "pread rc=65536 errno=0"))}["ERROR"] != "bad":
+        bad.append("a pread of uncached data answering after the pull passed")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good, "RuntimeError('missing ^PULL replug$')")}.get("END") != "bad":
+        bad.append("a guest that never reached the replug passed")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("policy write-back", "policy write-through"))}.get("END") != "bad":
+        bad.append("a write-through cache passed")
     if len(ROWS) != 20 or len(set(ROWS)) != 20:
         bad.append("the rows")
     return bad
@@ -254,9 +309,8 @@ def main(argv):
     failed = 0
     for row in rows:
         try:
-            text = boot(args, row, usb, usb["Session"])
-            (args.work / row / "serial-copy.txt").write_text(text)
-            verdicts = judge(row, text)
+            text, problem = boot(args, row, usb)
+            verdicts = judge(row, text, problem)
         except Exception as exc:
             verdicts = [("END", "bad", "infrastructure: " + repr(exc)[:300])]
         for bound, verdict, fact in verdicts:
