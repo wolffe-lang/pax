@@ -615,6 +615,13 @@ fn zeroed() -> u64 {
     pa
 }
 
+/// pax#907: frame `k` of disk `disk`'s chain ring taken, zeroed (physical; 0
+/// when none can be had). Every ring frame is taken here, so a test build can
+/// refuse chosen ones (tests/mpx6-journal's JQ rows).
+fn ring_frame(disk: u64, k: u64) -> u64 {
+    zeroed()
+}
+
 fn b8(a: u64) -> u64 {
     // # Safety: a byte of a frame this module owns (the scratch frame,
     // a device record), or of the caller's kernel buffer, through the HHDM.
@@ -1561,7 +1568,7 @@ fn aio(disk: u64) -> u64 {
         put_dw(disk, D_AIO, f)
         var k: u64 = 0
         while k < CH_FRAMES {
-            let r = zeroed()
+            let r = ring_frame(disk, k)
             if r != 0 {
                 wr(f + (CH_RING + k) * 8, r + hh())
             }
@@ -2300,7 +2307,7 @@ fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, 
     let seq = rd(f + CH_TAIL * 8)
     let i = seq % CHN
     if rd(f + (CH_RING + i / 64) * 8) == 0 {
-        let pa2 = zeroed()
+        let pa2 = ring_frame(disk, i / 64)
         if pa2 == 0 {
             return 0
         }
