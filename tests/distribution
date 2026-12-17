@@ -254,15 +254,19 @@ def check(blob):
     assert ('usr/bin/wolf' in rows) == (variant == 'dev'), 'image-variant'
     if variant == 'dev':
         assert 'usr/bin/ld.lld' in rows and 'usr/share/wolf/compiler-std/STD-REV' in rows, 'image-dev-stack'
-    # px128: ligature, the linker in wolf, in the dev image beside lld: /usr/bin/ligature, byte for byte as
-    # tools/mkligature built it (the stripped copy), 0755, root's, its builder's sums and the digest and
-    # size user/ligature.pin names, and a ligature line in /etc/pax-release; none in the release image.
+    # px128: ligature, the linker in wolf, in the dev image beside lld: byte for byte as tools/mkligature built
+    # it (the stripped copy), 0755, root's, its builder's sums and the digest and size user/ligature.pin names,
+    # and a ligature line in /etc/pax-release; none in the release image. Image 6.12: the binary in
+    # /usr/lib/wolf beside the compiler that links with it, /usr/bin/ligature a link to it.
     # lld stays the default: no image's /etc/shrc exports WOLF_LD.
-    assert ('usr/bin/ligature' in rows) == (variant == 'dev'), 'image-ligature-' + ('missing' if variant == 'dev' else 'in-release')
+    for path in ('usr/bin/ligature', 'usr/lib/wolf/ligature'):
+        assert (path in rows) == (variant == 'dev'), 'image-ligature-' + ('missing' if variant == 'dev' else 'in-release')
     assert 'ligature' in release_rows and release_rows['ligature'][0] == next(
         l.split('=', 1)[1] for l in (ROOT/'user/ligature.pin').read_text().splitlines() if l.startswith('LIGATURE_REV=')), 'image-ligature-release-line'
     if variant == 'dev':
-        fields, data = rows['usr/bin/ligature']
+        link = rows['usr/bin/ligature']
+        assert link[0][1] == 0o120777 and link[0][2:4] == [0, 0] and link[1] == b'../lib/wolf/ligature', 'image-ligature-link'
+        fields, data = rows['usr/lib/wolf/ligature']
         assert data == (inputs/'ligature'/'ligature').read_bytes(), 'image-ligature-bytes'
         assert fields[1] == 0o100755 and fields[2:4] == [0, 0], 'image-ligature-mode'
         assert (inputs/'ligature'/'sums.txt').read_text().split() == ['ligature', sha(data), str(len(data))], 'image-ligature-sums'
