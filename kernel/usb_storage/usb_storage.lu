@@ -10,8 +10,9 @@
 //!
 //! The pipes are kernel/xhci's (`bulk`, `clear_halt`, `bot_reset`): each
 //! command is one CBW out, its data in or out, one CSW in, polled with IF
-//! clear to a deadline as kernel/ahci's commands are, one command at a
-//! time on the kernel's single CPU. pax#849: kernel/block's requests run a
+//! clear at boot. A new unit after boot is probed privately by the USB
+//! thread: it sleeps between empty polls with each transfer still owned
+//! by that unit. No device node refers to it until the probe succeeds. pax#849: kernel/block's requests run a
 //! stage at a time (`submit` queues the CBW, `advance` takes the command on
 //! as each stage's event comes, `stage_probe` and `done_at` name the event ring's
 //! entry a wait reads off the kernel lock); recovery stays as it was, under
@@ -30,6 +31,7 @@
 use clock
 use frames
 use log
+use sched
 use sync
 
 // kernel/xhci's pipes: its exports, called by address through boot/io.S's
@@ -116,6 +118,7 @@ const U_SENSE: u64 = 9 // the last sense: key << 16 | ASC << 8 | ASCQ
 const U_DMA: u64 = 10 // its DMA page: the CBW at 0, the CSW at 64, replies at 512
 const U_SAID: u64 = 11 // errors named on the log (the first eight)
 const U_BYTES: u64 = 12 // bytes moved
+const U_PROBE: u64 = 13 // 1 during a private post-boot probe; never set on a published unit
 const U_INQ: u64 = 16 // INQUIRY's first 36 bytes, from byte 128
 // pax#849: the command in flight (`submit` begins it, `advance` takes it on a stage under the kernel lock, each stage
 // awaited off it between): its stage (0 none; ST_CBW, ST_DATA, ST_CSW, ST_CSW2: the CSW read again after a stall),
@@ -183,6 +186,21 @@ fn tag(p: u64) {
     put_path(get(p, U_DEV))
 }
 
+/// A post-boot probe owns the unit and its DMA page exclusively. Leave
+/// the CPU to the scheduler between polls so existing keyboard reports
+/// and the processes waiting for them keep running. Boot and I/O recovery
+/// still use the synchronous transfer; neither may sleep here.
+fn transfer(p: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64) {
+    let d = get(p, U_DEV)
+    if get(p, U_PROBE) == 0 { return bulk(d, inward, list, at, n, us) }
+    if !bulk_start(d, inward, list, at, n, us) { return (0, 0) }
+    loop {
+        let (code, moved, done) = bulk_poll(d)
+        if done { return (code, moved) }
+        let _tick = sched.sleep(1)
+    }
+}
+
 /// One command: the CDB already in the CBW's bytes 15.. (`len` of them),
 /// `n` bytes of data in (`inward`) or out over `list` (a kernel/block
 /// page list) or the physical range `at`, the whole bounded by `us`.
@@ -199,22 +217,22 @@ fn bot(p: u64, len: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> u
     w8(b + 12, if inward && n > 0 { 0x80 } else { 0 })
     w8(b + 13, 0); w8(b + 14, len)
     zero(b + 64, 16)
-    let (c1, m1) = bulk(d, false, 0, phys(b), 31, us)
+    let (c1, m1) = transfer(p, false, 0, phys(b), 31, us)
     if c1 != 1 || m1 != 31 { return recover(p, "CBW", c1) }
     if n > 0 {
-        let (c2, _m2) = bulk(d, inward, list, at, n, us)
+        let (c2, _m2) = transfer(p, inward, list, at, n, us)
         if c2 == 6 {
             if !clear_halt(d, inward) { return recover(p, "data stage", c2) }
         } else if c2 != 1 && !(c2 == 13 && inward) {
             return recover(p, "data stage", c2)
         }
     }
-    let (first_code, first_moved) = bulk(d, true, 0, phys(b + 64), 13, us)
+    let (first_code, first_moved) = transfer(p, true, 0, phys(b + 64), 13, us)
     var c3 = first_code
     var m3 = first_moved
     if c3 == 6 {
         if !clear_halt(d, true) { return recover(p, "CSW", c3) }
-        let (c4, m4) = bulk(d, true, 0, phys(b + 64), 13, us)
+        let (c4, m4) = transfer(p, true, 0, phys(b + 64), 13, us)
         c3 = c4
         m3 = m4
     }
@@ -289,7 +307,10 @@ fn ready(p: u64) -> bool {
         if st == TRANSPORT && get(p, U_UP) == 0 { return refuse(p, "the transport failed at TEST UNIT READY") }
         let (key, asc, _q) = sense(p)
         if key == 2 && asc == 0x3a { return refuse(p, "no medium (NOT READY, ASC 3Ah)") }
-        if key != 6 { clock.wait_us(100000) }
+        if key != 6 {
+            if get(p, U_PROBE) != 0 { let _delay = sched.sleep(10) }
+            else { clock.wait_us(100000) }
+        }
     }
     refuse(p, "not ready after 10 s (TEST UNIT READY)")
 }
@@ -312,33 +333,85 @@ fn probe(p: u64) -> bool {
     put(p, U_SECTORS, last + 1)
     // MODE SENSE(6)'s header: byte 2 bit 7 is WP. A device that refuses
     // the command is taken as writable.
-    if simple(p, 0x1a, 4, 0x3f) == OK { put(p, U_RO, (r8(r + 2) >> 7) & 1) } else { let _s = sense(p) }
+    let status = simple(p, 0x1a, 4, 0x3f)
+    if status == OK {
+        put(p, U_RO, (r8(r + 2) >> 7) & 1)
+    } else {
+        // A device can decline MODE SENSE. Losing the transport during a
+        // new probe is not evidence of a writable disk.
+        let (key, _asc, _ascq) = sense(p)
+        if get(p, U_PROBE) != 0 && (status == TRANSPORT || key == 0xff) {
+            put(p, U_UP, 0)
+            return refuse(p, "lost the device at MODE SENSE")
+        }
+    }
     true
 }
 
-/// Probe every storage device kernel/xhci enumerated (once, after its
-/// first pass, with IF clear): TEST UNIT READY, INQUIRY, READ
-/// CAPACITY(10), MODE SENSE(6). How many units were made (up or not).
+/// The table is indexed by the controller's append-only storage number.
+/// A failed allocation can leave a hole. Only the enumeration thread can
+/// append after start; a probe holds no block state across its sleeps.
+fn add_unit(i: u64, late: bool) -> bool {
+    // # Safety: the boot thread with IF clear, then the sole enumerator.
+    var t = unsafe { table }
+    if t == 0 {
+        t = dma_page()
+        if t == 0 { return false }
+        // # Safety: first publication of the zeroed table under the kernel lock.
+        unsafe { table = t }
+    }
+    let p = dma_page()
+    if p == 0 { return false }
+    let b = dma_page()
+    if b == 0 {
+        frames.free(phys(p)) // no request has ever used this page
+        return false
+    }
+    put(p, U_DEV, storage_dev(i))
+    put(p, U_DMA, b)
+    if late { put(p, U_PROBE, 1) }
+    let ok = probe(p)
+    put(p, U_PROBE, 0)
+    // Once hardware has seen a buffer, never free it on a failed probe.
+    if !ok { put(p, U_UP, 0) }
+    put(t, 1 + i, p)
+    put(t, 0, i + 1)
+    true
+}
+
+/// Probe the devices present at boot with IF clear. Set the handoff
+/// even when no controller has a storage device yet.
 pub fn start() -> u64 {
     if unsafe { probed } != 0 { return count() }
     unsafe { probed = 1 }
     let n = storage_count()
-    if n == 0 { return 0 }
-    let t = dma_page()
-    if t == 0 { return 0 }
-    unsafe { table = t }
     var i: u64 = 0
     while i < n && i < MAXU {
-        let p = dma_page()
-        let b = dma_page()
-        if p == 0 || b == 0 { break }
-        put(p, U_DEV, storage_dev(i)); put(p, U_DMA, b)
-        let _ok = probe(p)
-        put(t, 1 + i, p)
-        put(t, 0, i + 1)
+        if !add_unit(i, false) { break }
         i += 1
     }
     count()
+}
+
+/// Called once by pax_usbd after configuring storage endpoint pair i.
+/// Before the boot handoff the ordinary startup scan owns the device.
+pub fn probe_late(i: u64) -> bool {
+    // # Safety: start writes the flag under the kernel lock with IF clear.
+    if unsafe { probed } == 0 || i < count() || i >= MAXU || i >= storage_count() { return false }
+    if !add_unit(i, true) {
+        let s = sync.acquire(sync.console())
+        log.at(log.ERR)
+        log.line("usb-storage: no memory to probe the disk")
+        sync.release(sync.console(), s)
+        return false
+    }
+    up(i)
+}
+
+/// Keep a failed attachment's record but refuse all future I/O on it.
+pub fn retire(i: u64) {
+    let p = unit(i)
+    if p != 0 { put(p, U_UP, 0) }
 }
 
 /// Unit `u`'s line, with kernel/block's name for it written by the caller

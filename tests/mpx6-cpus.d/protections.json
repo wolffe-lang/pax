@@ -1188,19 +1188,25 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:236",
+    "site": "kernel/usb_storage/usb_storage.lu:254",
     "function": "recover",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:276",
+    "site": "kernel/usb_storage/usb_storage.lu:294",
     "function": "refuse",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:400",
+    "site": "kernel/usb_storage/usb_storage.lu:402",
+    "function": "probe_late",
+    "protection": "whole kernel log lines, NOT every console or screen access",
+    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
+  },
+  {
+    "site": "kernel/usb_storage/usb_storage.lu:473",
     "function": "failed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"

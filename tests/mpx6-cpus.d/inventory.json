@@ -2774,35 +2774,42 @@
   [
     "global",
     "kernel/usb_storage/usb_storage.lu",
-    102,
+    104,
     "<module>",
     "var table: u64 = 0"
   ],
   [
     "global",
     "kernel/usb_storage/usb_storage.lu",
-    103,
+    105,
     "<module>",
     "var probed: u64 = 0"
   ],
   [
     "lock",
     "kernel/usb_storage/usb_storage.lu",
-    236,
+    254,
     "recover",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/usb_storage/usb_storage.lu",
-    276,
+    294,
     "refuse",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/usb_storage/usb_storage.lu",
-    400,
+    402,
+    "probe_late",
+    "let s = sync.acquire(sync.console())"
+  ],
+  [
+    "lock",
+    "kernel/usb_storage/usb_storage.lu",
+    473,
     "failed",
     "let s = sync.acquire(sync.console())"
   ],
