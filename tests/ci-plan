@@ -1120,6 +1120,12 @@ say(re.search(r"^      - name: the planner can say no \(tests/ci-plan\)\n       
               blocks["plan"], re.M) is not None
     and blocks["plan"].find(CENSUS) < blocks["plan"].find("      - name: the plan\n"),
     "P4 the plan job runs the processor census (CPU-INVENTORY) in its planner step, before it plans")
+# Changes below a checked copy can invalidate a memory context even when
+# no acquisition site moves. Check the complete graph before picking suites.
+MM_CENSUS = "python3 -I -B tests/mpx6-smp.d/mm-census.py ."
+say(("          " + CENSUS + "\n          " + MM_CENSUS + "\n") in blocks["plan"]
+    and blocks["plan"].find(MM_CENSUS) < blocks["plan"].find("      - name: the plan\n"),
+    "P4 the planner runs MM-CENSUS beside CPU-INVENTORY before selecting suites")
 REGEN = ("python3 -I tests/mpx6-cpus.d/census.py . > tests/mpx6-cpus.d/inventory.json && "
          "python3 -I tests/mpx6-cpus.d/protections.py tests/mpx6-cpus.d/inventory.json > tests/mpx6-cpus.d/protections.json")
 with tempfile.TemporaryDirectory() as d:
