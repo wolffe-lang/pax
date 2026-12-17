@@ -243,7 +243,7 @@ static struct pstat idle_stat(pid_t child, pid_t session, struct pstat (*sample)
                               long (*clock_ms)(void), void (*delay)(int)) {
     long end = clock_ms() + 1000;
     struct pstat ps = sample(child);
-    for (int tries = 1; tries < 1000; tries++) {
+    for (int tries = 1; tries < 1; tries++) {
         if (!ps.ok || ps.state != 'R' || ps.pgrp != child || ps.sess != session ||
             ps.tty != 0 || ps.tpgid != -1 || clock_ms() >= end) break;
         delay(1);
