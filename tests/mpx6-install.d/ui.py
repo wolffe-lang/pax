@@ -49,11 +49,12 @@ for key in ['q\n', '']:
 p = ui('2\n4\n01\n1\nalice\nn\nyes\n', '--large')
 assert p.stdout.count('Choose a listed file system number.') == 2, p.stdout
 assert p.returncode == 0 and 'UI confirmed vdb alice false ext4' in p.stdout, p.stdout
-assert 'The root file system is ext4, journalled (data=ordered; preview).' in p.stdout, p.stdout
+assert f'The root file system is {four}.' in p.stdout, p.stdout
 for choice in ('1','2','3'):
     transcript = ui(f'2\n{choice}\nalice\nn\nno\n','--large').stdout
     warning = 'A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume.'
     assert warning in transcript and transcript.index(warning) < transcript.index('Type yes'), transcript
+    assert ('directory Linux creates with extents' in transcript) == (choice == '1'), transcript
 print('PASS I-guided-profile: each number, Enter, EOF, q and bad answers; all profiles warn about interrupted installs')
 p = ui('2\n1\n\nalice\nn\nyes\n')
 assert p.returncode == 0 and 'UI confirmed vdb alice false ext3' in p.stdout, p.stdout
