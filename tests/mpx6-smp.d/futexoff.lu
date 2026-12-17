@@ -1,0 +1,161 @@
+
+// A dedicated test image only. One probe at a time. Directory words
+// 192..223 are beyond the page pointers and the exec controls (128..137).
+// The mmap holder and the waiter overlap without the kernel lock.
+const FX_MODE: u64 = 0
+const FX_HZ: u64 = 1
+const FX_OWNER: u64 = 2
+const FX_WAITER: u64 = 3
+const FX_OWNER_KEY: u64 = 4
+const FX_KEY: u64 = 5
+const FX_ROUNDS: u64 = 6
+const FX_RESERVED: u64 = 7
+const FX_OFF: u64 = 8
+const FX_TAKES: u64 = 9
+const FX_SPINS: u64 = 10
+const FX_LOCKED: u64 = 11
+const FX_OPEN: u64 = 12
+const FX_HOLD: u64 = 13
+const FX_CHECK: u64 = 14
+const FX_PARK: u64 = 15
+const FX_DEFER: u64 = 16
+const FX_PASS: u64 = 17
+const FX_TIMEOUT: u64 = 18
+const FX_READY: u64 = 19
+const FX_DONE: u64 = 20
+const FX_WAITING: u64 = 21
+const FX_MATCH: u64 = 22
+const FX_BAD: u64 = 23
+
+/// Read a bounded probe slot; inactive before ledger allocation.
+pub fn fx_get(i: u64) -> u64 {
+    if dir() == 0 || i >= 32 { return 0 }
+    // # Safety: aligned atomic in the test ledger's permanent page.
+    unsafe { ((dir() + (192 + i) * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn fx_set(i: u64, v: u64) {
+    // # Safety: the same page as fx_get. Only constant indices below 32
+    // or the reset loop, after the ledger is live.
+    unsafe { ((dir() + (192 + i) * 8) as *u64).atomic_store(v, Order.release) }
+}
+
+/// Reset a finished run and return the calibrated ticks per second, zero if not ready.
+pub fn fx_reset(mode: u64) -> u64 {
+    // # Safety: measured once by CPU 0 under the kernel lock.
+    let hz = unsafe { tsc_hz }
+    if hz == 0 || dir() == 0 { return 0 }
+    var i: u64 = 0
+    while i < 32 { fx_set(i, 0); i += 1 }
+    fx_set(FX_HZ, hz)
+    fx_set(FX_MODE, mode)
+    hz
+}
+
+// The marked private mmap has made its mapping but not yet given the
+// actual word. Wait for the fourth collision (first in the reservation
+// and slow-retake runs), then hold it another 100 ms. The caller answers
+// its TLB mailbox throughout both intervals.
+/// Publish the owner only after the mapping and set a three-second rendezvous deadline.
+pub fn fx_map() -> u64 {
+    let c = percpu.index()
+    fx_set(FX_OWNER_KEY, cget(c, C_KEY))
+    fx_set(FX_OWNER, c + 1)
+    fx_set(FX_READY, 1)
+    tsc() + 3 * fx_get(FX_HZ)
+}
+
+/// Release the holder after the requested number of real waits, or mark a timeout.
+pub fn fx_met(limit: u64) -> bool {
+    if tsc() > limit { fx_set(FX_TIMEOUT, 1); return true }
+    fx_get(FX_ROUNDS) >= (if fx_get(FX_MODE) <= 2 { 4 } else { 1 })
+}
+
+/// Watch the explicitly marked call on this processor through the close of its final hold.
+pub fn fx_watch() {
+    let c = percpu.index()
+    fx_set(FX_WAITER, c + 1)
+    fx_set(FX_KEY, cget(c, C_KEY))
+    fx_set(FX_WAITING, 1)
+}
+
+fn fx_mine() -> bool {
+    fx_get(FX_WAITING) == 1 && fx_get(FX_WAITER) == percpu.index() + 1
+}
+
+/// Record the observed word holder and read-back of the caller reservation.
+pub fn fx_busy(h: u64, reserved: bool) {
+    if fx_mine() {
+        if h == fx_get(FX_OWNER) { fx_set(FX_MATCH, fx_get(FX_MATCH) + 1) }
+        if reserved { fx_set(FX_RESERVED, fx_get(FX_RESERVED) + 1) }
+    }
+}
+
+/// Shorten just this collision window, except in the slow-retake control.
+pub fn fx_quantum(bound: u64) -> u64 {
+    if fx_get(FX_WAITING) == 1 && fx_get(FX_MODE) != 4 { return fx_get(FX_HZ) / 1000 }
+    bound
+}
+
+/// Count actual off-lock entries and deferrals. Return a start stamp for the watched call.
+pub fn fx_wait(t: u64) -> u64 {
+    if fx_mine() {
+        fx_set(FX_ROUNDS, fx_get(FX_ROUNDS) + 1)
+        return tsc()
+    }
+    if t != 0 && fx_get(FX_WAITING) == 1 && cget(percpu.index(), C_KEY) == 202 {
+        fx_set(FX_DEFER, fx_get(FX_DEFER) + 1)
+    }
+    0
+}
+
+/// Keep the reserver off the kernel lock while contenders retry, or delay one retake.
+pub fn fx_linger(start: u64) -> bool {
+    if start == 0 { return false }
+    if fx_get(FX_MODE) == 3 {
+        if tsc() > start + 4 * fx_get(FX_HZ) { fx_set(FX_TIMEOUT, 1); return false }
+        // A contender behind the live reservation: four deferrals did
+        // not suffice to protect it in the old path. Force a fifth try.
+        return fx_get(FX_DEFER) < 5 && fx_get(FX_PASS) < 8
+    }
+    fx_get(FX_MODE) == 4 && tsc() < start + 11 * fx_get(FX_HZ)
+}
+
+/// Accumulate off-lock cycles before trying for the kernel lock again.
+pub fn fx_return(start: u64) {
+    if start != 0 { fx_set(FX_OFF, fx_get(FX_OFF) + (tsc() - start)) }
+}
+
+/// Record actual MM acquisitions and overtakes; exclude the shootdown word.
+pub fn fx_took(t0: u64, spun: u64) {
+    if fx_get(FX_WAITING) == 0 { return }
+    let c = percpu.index()
+    if cget(c, C_KEY) != 202 { return }
+    if fx_mine() {
+        fx_set(FX_LOCKED, tsc() - t0)
+        fx_set(FX_SPINS, spun)
+        fx_set(FX_OPEN, cget(c, C_START))
+        fx_set(FX_TAKES, fx_get(FX_TAKES) + 1)
+        if cget(c, C_OPEN) != 1 { fx_set(FX_BAD, 1) }
+    } else if fx_get(FX_TAKES) == 0 {
+        fx_set(FX_PASS, fx_get(FX_PASS) + 1)
+    }
+}
+
+/// Match the value check and park to the hold in which the word was acquired.
+pub fn fx_boundary(park: bool) {
+    if fx_mine() {
+        let c = percpu.index()
+        if cget(c, C_OPEN) != 1 || cget(c, C_START) != fx_get(FX_OPEN) { fx_set(FX_BAD, 1) }
+        fx_set(if park { FX_PARK } else { FX_CHECK }, 1)
+    }
+}
+
+fn fx_closed(c: u64, key: u64, start: u64, duration: u64) {
+    if fx_mine() && fx_get(FX_TAKES) != 0 {
+        if key != 202 || c + 1 != fx_get(FX_WAITER) || start != fx_get(FX_OPEN) { fx_set(FX_BAD, 1) }
+        fx_set(FX_HOLD, duration)
+        fx_set(FX_WAITING, 0)
+        fx_set(FX_DONE, 1)
+    }
+}

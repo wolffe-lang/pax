@@ -3328,6 +3328,22 @@ for old,new,label in (
  ('status 0x500','status 0x9','killed from outside'),('-success-inwait end','-success-inwait missing','raw marker absent')):
     oc_case(label,4,OCLIB['fixture'](4).replace(old,new,1))
 
+# pax#898: name every rejection through the real parser.
+FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
+fxgood = FX['fixture']()
+for label, body, failrows in (
+        ('valid', fxgood, set()),
+        ('locked fallback and reservation bypass', FX['fixture'](True), set(FX['ROWS'][:2])),
+        ('missing samples', '', set(FX['ROWS'])),
+        ('duplicate samples', fxgood * 2, set(FX['ROWS'])),
+        ('hold at the limit', fxgood.replace(' 300 30000 ', ' 300 60000000 ', 1), {'MM-FUTEX-OFFLOCK'}),
+        ('no FIFO', fxgood.replace('fifo 1', 'fifo 0'), {'MM-FUTEX-PARK'}),
+        ('watchdog not crossed', fxgood.replace('33000000000', '30000000000'), {'MM-FUTEX-LATE'}),
+        ('no contenders', fxgood.replace(' 5 0 0 1 1 0 ', ' 0 0 0 1 1 0 '), {'MM-FUTEX-RESERVE'})):
+    serial = head('futexoff') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + block('end', proc(4)) + tail()
+    case('futexoff: ' + label, serial, ['--kind', 'futexoff', '--smp', '4', '--lockled'],
+         (set(FX['ROWS']) - failrows) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, failrows)
+
 # pax#734: the exitoff kind through the real CLI (tests/mpx6-smp.d/exitoff-runtime.py's rounds; hz 3e9 from head()):
 # MM-EXIT-OFFLOCK red at trunk's shape (the exit spins under the kernel lock for the hold), MEM-EXIT-CTID's exactly-once
 XOLIB = runpy.run_path(str(HERE / 'exitoff-runtime.py'))

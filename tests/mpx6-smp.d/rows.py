@@ -424,7 +424,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1758,6 +1758,14 @@ elif a.kind == 'owncall':
     for row,why in evidence.items():
         if why is None:not_asked([row], 'small CPU count: no forced shared-mm own-space call claim')
         else:say(row,why,['each table call: its result and effect, its pre-effect wait by its own key, raw restart counters, ended in place by its group'])
+elif a.kind == 'futexoff':
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    fx = runpy.run_path(str(pathlib.Path(__file__).with_name('futexoff-runtime.py')))
+    evidence = fx['evaluate'](text, N)
+    for row, why in evidence.items():
+        if a.halted == 0 or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, ['forced mmap vs wait/wake; reservation, value check and late retake'])
 elif a.kind == 'exitoff':
     # pax#734: a thread's exit inside a sibling's bounded hold of the space's mm word (tests/mpx6-smp.d/exitoff-runtime.py);
     # MEM-EXIT-RACE: that exit against its group's end, an exec and an unmap of its word's page
@@ -3624,7 +3632,7 @@ elif heap_reads:
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff'):
+                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
