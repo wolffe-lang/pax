@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""The mount commands must come from this build, under one system owner, in both archives."""
+import csv
+import hashlib
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMANDS = ('mount', 'umount')
+
+
+def verify(entries, rows, binaries):
+    for cmd in COMMANDS:
+        member = 'bin/' + cmd
+        data = binaries[cmd]
+        want = ('file', 0o755, 0, 0, len(data), hashlib.sha256(data).hexdigest())
+        fields = ('type', 'mode', 'owner', 'group', 'length', 'sha256')
+        assert member in entries, member + ' absent from archive'
+        assert tuple(entries[member][k] for k in fields) == want, member + ' wrong mode, uid, gid or bytes'
+        owners = [r for r in rows if r['path'] == member]
+        assert len(owners) == 1 and owners[0]['package'] == 'pax-sysutils', member + ' wrong owner'
+        assert tuple(owners[0][k] for k in fields) == tuple(map(str, want)), member + ' map disagrees'
+
+
+def archive(path, binaries):
+    entries = runpy.run_path(str(ROOT/'tools/check-package-map'))['inventory'](path)
+    with path.with_suffix('.package-map.tsv').open(newline='') as f:
+        assert f.readline().rstrip('\n') == '# observational-package-map-v1'
+        rows = list(csv.DictReader(f, delimiter='\t', strict=True))
+    verify(entries, rows, binaries)
+    return entries, rows
+
+
+def controls(entries, rows, binaries):
+    for cmd in COMMANDS:
+        member = 'bin/' + cmd
+        owner = next(r for r in rows if r['path'] == member)
+        for trial in ('missing', 'mode', 'owner', 'bytes', 'duplicate'):
+            altered = {k: dict(v) for k, v in entries.items()}
+            altrows = list(rows)
+            if trial == 'missing':
+                del altered[member]
+            if trial == 'mode':
+                altered[member]['mode'] |= 0o4000
+            if trial == 'owner':
+                altrows[rows.index(owner)] = dict(owner, package='pax-disktools')
+            if trial == 'bytes':
+                altered[member]['sha256'] = '0' * 64
+            if trial == 'duplicate':
+                altrows.append(owner)
+            try:
+                verify(altered, altrows, binaries)
+            except AssertionError:
+                continue
+            raise AssertionError(f'{member}: judge accepted {trial}')
+
+
+def main(args):
+    with tempfile.TemporaryDirectory() as temporary:
+        if args == ['fixture']:
+            work = Path(temporary)
+            replay = runpy.run_path(str(ROOT/'tests/distribution-package-map.d/assembly.py'))['replay']
+            replay(ROOT, work)
+            paths = [work/(variant+'-on.cpio') for variant in ('dev', 'release')]
+            binaries = {cmd: ('built-'+cmd).encode() for cmd in COMMANDS}
+        elif len(args) == 1:
+            work = Path(args[0])
+            paths = [work/(variant+'.cpio') for variant in ('dev', 'release')]
+            binaries = {cmd: (work/'mount'/cmd).read_bytes() for cmd in COMMANDS}
+        else:
+            raise SystemExit('usage: distribution-mount fixture|IMAGE_DIR')
+        failures = []
+        for path in paths:
+            try:
+                entries, rows = archive(path, binaries)
+                controls(entries, rows, binaries)
+            except (AssertionError, ValueError, OSError, KeyError, csv.Error) as e:
+                failures.append(f'{path.name}: {e}')
+        if failures:
+            print('FAIL IMAGE-mount-pair ' + '; '.join(failures))
+            return 1
+        print('PASS IMAGE-mount-pair dev release (2 commands, 20 negative controls)')
+        return 0
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('assertions disabled')
+    raise SystemExit(main(sys.argv[1:]))
