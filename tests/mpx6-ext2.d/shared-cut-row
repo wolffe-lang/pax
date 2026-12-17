@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# E13 (pax#912): writes through a shared file mapping reach the disk at the
+# next flusher turn. Each row is one boot whose power the host cuts at a
+# flusher wake-up (tests/mpx6-ext2.d/shared-cut.py says how and lists the rows).
+# shared-cut-row build WORK [KERNEL.elf]  the static program and two images:
+#                                         /dev/vda at /mnt as ext2 or as ext3
+# shared-cut-row run WORK [ROW...]        every row, or those named
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" -ge 2 ] || die 'shared-cut-row build|run WORK [KERNEL.elf|ROW...]'
+mode=$1 work=$2
+shift 2
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+D=$PAX_ROOT/tests/mpx6-ext2.d
+case $mode in
+build)
+    need cc readelf
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/shared-cut.c" -o "$work/shared-cut"
+    # Each check reads a file whole: no pipe that may end before its writer.
+    readelf -hW "$work/shared-cut" > "$work/shared-cut.header"
+    grep -Eq 'Type: +EXEC' "$work/shared-cut.header" || die 'shared-cut is not an executable'
+    readelf -lW "$work/shared-cut" > "$work/shared-cut.segments"
+    if grep -q INTERP "$work/shared-cut.segments"; then die 'shared-cut is not static'; fi
+    printf '/bin/shared-cut /mnt/mode /mnt/f\n' > "$work/pax-run"
+    "$PAX_ROOT/tools/fetch-limine"
+    kernel=${1:-}
+    if [ -z "$kernel" ]; then
+        export PAX_WOLF
+        PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+        kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel")
+    fi
+    cp "$kernel" "$work/kernel.elf"
+    for fs in ext2 ext3; do
+        printf '/dev/vda /mnt %s defaults 0 0\n' "$fs" > "$work/fstab-$fs"
+        "$PAX_ROOT/tools/mkinitramfs" "$work/shared-$fs.cpio" /mnt/:755 \
+            "/bin/shared-cut=$work/shared-cut:755" \
+            "/etc/fstab=$work/fstab-$fs:644" "/etc/pax-run=$work/pax-run:644"
+        "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
+            --add "$work/shared-$fs.cpio" initramfs.cpio "$work/kernel.elf" "$work/shared-$fs.iso"
+    done
+    ;;
+run)
+    need python3 gdb nm mke2fs debugfs e2fsck qemu-system-x86_64
+    python3 -I -B "$D/shared-cut.py" run "$PAX_ROOT" "$work" "$@"
+    ;;
+*) die 'shared-cut-row takes build or run';;
+esac
