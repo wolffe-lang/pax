@@ -5,8 +5,9 @@ the pulled disk's buffers and the same disk plugged in again.
     pull.py KERNEL WORK [--rows ROW,...] [--accel auto|kvm|tcg] [--firmware bios|uefi]
     pull.py --selftest
     pull.py --images DIR      (the rows' images made with the real tools and read back)
+    pull.py --beat PROBE      (the probe's heartbeat, stopped 2.5 s past its mark, on the host)
 
-A row is SCENARIO-FS-CPUS, for example fsync-ext3-4. Each boot has:
+A row is SCENARIO-FS-CPUS, for example fsync-ext3-4; calm rows are the control (no pull). Each boot has:
   - the USB disk: an MBR partition at 1 MiB holding ext2 or ext3 with origin and big8 (8 MiB), on QEMU's xHCI, rate
     limited to 1 MiB/s so an operation lasts seconds
   - a virtio disk at /other (ext2) holding big1 (1 MiB) and big2 (2 MiB)
@@ -16,15 +17,17 @@ The probe (tests/mpx6-usb.d/pull.c) says `PULL now` or `PULL idle` as its operat
 flusher turn later), its heartbeat's longest gap, and `PULL replug`; the same image is plugged in again (QMP
 blockdev-add, device_add), and the probe mounts it as sdb and reads origin.
 
-Scenarios: fsync (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle,
-then pread, pwrite, fsync through it), fill (6 MiB written, no fsync, then pulled).
+Scenarios: fill (6 MiB written, no fsync, then pulled), calm (4 MiB then fsync, never pulled: the control), fsync
+(4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle, then pread, pwrite,
+fsync through it).
 
 The bounds each row holds:
-  STALL    the heartbeat's longest gap at most 2000 ms (it cannot run while the kernel lock is held)
-  ERROR    the operation's failure is -1 errno 5, or a short read
+  STALL    the heartbeat's longest gap past the mark (sent as the operation begins) at most 2000 ms; it cannot run
+           while the kernel lock is held; the longest gap before the mark is a fact
+  ERROR    the operation's failure is -1 errno 5, or a short read and then EIO; calm's fsync answers 0
   OTHER    big1 and big2 read whole and right
   BUFFERS  the halt's cache line counts 0 dirty, or a line names the pulled disk's buffers given up
-  REPLUG   the same image mounts again as sdb, origin right
+  REPLUG   the same image mounts again as sdb, origin right (not for calm)
 Each bound prints `<BOUND> <row> ok|over|bad <facts>`, then the row `PASS|FAIL <row>`. Exit 0 when every row passed.
 """
 import argparse
@@ -40,8 +43,9 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-# fill first: its root-of-the-question row (another disk's reads with the cache full of the pulled disk's buffers)
-SCENARIOS = ("fill", "fsync", "read", "umount", "held")
+# fill first (another disk's reads with the cache full of the pulled disk's buffers), then calm, the control: fsync's
+# work with no pull, what the rate-limited disk alone holds the kernel lock for
+SCENARIOS = ("fill", "calm", "fsync", "read", "umount", "held")
 ROWS = [f"{s}-{fs}-{n}" for s in SCENARIOS for fs in ("ext2", "ext3") for n in (1, 4)]
 MIB = 1 << 20
 STALL_MS = 2000
@@ -140,7 +144,7 @@ def facts(text):
     for key, rx in (("op", r"^PULL op (\w+) (?:rc|bytes)=(-?\d+) errno=(\d+) ms=(\d+)$"),
                     ("other1", r"^PULL other1 bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+)$"),
                     ("other2", r"^PULL other2 bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+)$"),
-                    ("gap", r"^PULL heartbeat maxgap_ms=(-?\d+)$"),
+                    ("gap", r"^PULL heartbeat maxgap_ms=(-?\d+) before_ms=(-?\d+)$"),
                     ("gone", r"^PULL gone ms=(-?\d+)$"),
                     ("mount", r"^PULL replug mount rc=(-?\d+) errno=(\d+) ms=(\d+)$"),
                     ("origin", r"^PULL replug origin=(\w+)$"),
@@ -159,8 +163,10 @@ def judge(row, text, problem=""):
     scn = row.split("-")[0]
     f = facts(text)
     out = []
-    gap = int(f["gap"][-1]) if f["gap"] else None
-    out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over", f"maxgap_ms={gap}"))
+    gap = int(f["gap"][-1][0]) if f["gap"] else None
+    before = int(f["gap"][-1][1]) if f["gap"] else None
+    out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
+                f"maxgap_ms={gap} before_mark_ms={before}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -176,6 +182,9 @@ def judge(row, text, problem=""):
         elif scn == "held" and name in ("pread", "fsync"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
+        elif scn == "calm":
+            if not (v == 0 and err == 0):
+                bad.append(f"{name} rc={v} errno={err}")
         elif scn in ("fsync", "umount"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
@@ -190,11 +199,12 @@ def judge(row, text, problem=""):
     out.append(("OTHER", "ok" if not other else "bad", "; ".join(other) or "big1 big2 right"))
     dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
     out.append(("BUFFERS", "ok" if dirty == 0 or f["dropped"] else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}"))
-    mount = f["mount"][-1] if f["mount"] else None
-    rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
-    out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
+    if scn != "calm":
+        mount = f["mount"][-1] if f["mount"] else None
+        rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
+        out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
     policy = f["dirty"][-1][1] if f["dirty"] else None
-    seen = bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"])
+    seen = scn == "calm" or (bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"]))
     if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
                                   f"gone={f['gone']} {problem}".strip()))
@@ -248,17 +258,21 @@ def boot(args, row, usb):
     problem = ""
     try:
         guest.connect()
-        guest.wait(r"^PULL (now|idle)$", timeout=120)
-        time.sleep(0.3)
-        guest.execute("device_del", id="diska")
-        (d / "pulled.txt").write_text(f"{time.monotonic()}\n")
-        guest.wait(r"^PULL replug$", timeout=BOOT_S)
-        # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
-        guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
-                      file={"driver": "file", "filename": str(raw), "locking": "off"})
-        guest.execute("device_add", driver="usb-storage", bus="bus.0", port="2", id="diskr", drive="replug",
-                      removable=True)
-        guest.wait(r"^PULL DONE$", timeout=120)
+        if scn == "calm":
+            guest.wait(r"^PULL calm$", timeout=120)
+            guest.wait(r"^PULL DONE$", timeout=BOOT_S)
+        else:
+            guest.wait(r"^PULL (now|idle)$", timeout=120)
+            time.sleep(0.3)
+            guest.execute("device_del", id="diska")
+            (d / "pulled.txt").write_text(f"{time.monotonic()}\n")
+            guest.wait(r"^PULL replug$", timeout=BOOT_S)
+            # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
+            guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
+                          file={"driver": "file", "filename": str(raw), "locking": "off"})
+            guest.execute("device_add", driver="usb-storage", bus="bus.0", port="2", id="diskr", drive="replug",
+                          removable=True)
+            guest.wait(r"^PULL DONE$", timeout=120)
         guest.wait(r"^halt$", timeout=120)
     except Exception as exc:
         problem = repr(exc)[:300]
@@ -277,13 +291,15 @@ def selftest():
     bad = []
     good = ("PULL now\nPULL op fsync rc=-1 errno=5 ms=120\nPULL gone ms=40\n"
             "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
-            "PULL heartbeat maxgap_ms=150\nPULL replug\nPULL replug mount rc=0 errno=0 ms=900\nPULL replug origin=right\n"
+            "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount rc=0 errno=0 ms=900\nPULL replug origin=right\n"
             "PULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again "
             "while dirty, 0 dirty, policy write-back\nhalt\n")
     v = {b: k for b, k, _f in judge("fsync-ext3-1", good)}
     if v != {"STALL": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok", "REPLUG": "ok"}:
         bad.append(f"a right row judged {v}")
     stalled = good.replace("maxgap_ms=150", "maxgap_ms=30120")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("before_ms=20", "before_ms=9000"))}["STALL"] != "ok":
+        bad.append("a gap before the mark counted as the pull's")
     if {b: k for b, k, _f in judge("fsync-ext3-1", stalled)}["STALL"] != "over":
         bad.append("a 30 s gap not over")
     lost = good.replace("other2 bytes=2097152 errno=0 right=1", "other2 bytes=0 errno=5 right=0")
@@ -315,7 +331,16 @@ def selftest():
         bad.append("a write-through cache passed")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("PULL gone ms=40", "PULL gone ms=-1"))}.get("END") != "bad":
         bad.append("a disk never gone passed")
-    if len(ROWS) != 20 or len(set(ROWS)) != 20:
+    calm = ("PULL calm\nPULL op fsync rc=0 errno=0 ms=4100\n"
+            "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
+            "PULL heartbeat maxgap_ms=180 before_ms=20\nPULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, "
+            "4 misses, 5 taken back, 6 fresh, 0 written again while dirty, 0 dirty, policy write-back\nhalt\n")
+    v = {b: k for b, k, _f in judge("calm-ext2-1", calm)}
+    if v != {"STALL": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok"}:
+        bad.append(f"a right control judged {v}")
+    if {b: k for b, k, _f in judge("calm-ext2-1", calm.replace("fsync rc=0 errno=0", "fsync rc=-1 errno=5"))}["ERROR"] != "bad":
+        bad.append("a control's failed fsync passed")
+    if len(ROWS) != 24 or len(set(ROWS)) != 24:
         bad.append("the rows")
     return bad
 
@@ -327,6 +352,13 @@ def main(argv):
             print("pull images: FAIL " + b)
         print(f"pull images: {'FAIL' if bad else 'ok'}")
         return 1 if bad else 0
+    if argv[1:2] == ["--beat"] and len(argv) == 3:
+        # the probe's heartbeat on the host: stopped 2.5 s past its mark, it must count that gap after the mark
+        r = subprocess.run([argv[2], "beat", "ext2"], capture_output=True, text=True, timeout=30)
+        m = re.search(r"^PULL heartbeat maxgap_ms=(-?\d+) before_ms=(-?\d+)$", r.stdout, re.M)
+        ok = r.returncode == 0 and m is not None and 2400 <= int(m[1]) <= 4000 and 0 <= int(m[2]) < 500
+        print(f"pull beat: {'ok' if ok else 'FAIL'} {m[0] if m else r.stdout[-200:]!r}")
+        return 0 if ok else 1
     if argv[1:] == ["--selftest"]:
         bad = selftest()
         for b in bad:
