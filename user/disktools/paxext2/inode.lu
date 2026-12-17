@@ -258,11 +258,7 @@ fn write_node(mut fs: Fs, node: Node, nodes: List[Node]) -> () ! {invalid, io, f
             }
         }
     }
-    // PAX can add a name to an extent directory only if the name fits
-    // in its existing blocks. Use growable indirect maps for every
-    // directory on an installable root, just as for a new PAX directory.
-    let indirect_dir = fs.root_profile && node.kind == 1
-    if fs.extents && !indirect_dir && !(node.kind == 3 && size < 60) {
+    if fs.extents && !(node.kind == 3 && size < 60) {
         physical += extent_map(mut fs, pointers, mut inode)?
     } else if pointers.len > 0 { physical += block_map(mut fs, pointers, mut inode)? }
     // i_blocks is 32 bits of 512-byte units (no huge_file): a larger file is refused, not wrapped.
