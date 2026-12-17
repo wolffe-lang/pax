@@ -997,13 +997,13 @@ The dev variant adds to the base image, which it leaves unchanged:
 
 | Addition | Where | Notes |
 |---|---|---|
-| a musl-static `wolf` | `/usr/lib/wolf/wolf`, with `/usr/bin/wolf` a link to it | the v0.2.39 tag built unpatched, so it says the release's own line (static musl programs read their arguments since v0.2.36, wolf-lang#962) |
-| the compiler's paired standard library | `/usr/share/wolf/compiler-std`, and `/usr/lib/wolf/std` a link to it | the tag's own, `2411d868`; lupin's stays at `/usr/share/wolf/std`. wolf finds it beside its own file, so `wolf build` needs no `WOLF_STD` in any shell; the shell's `WOLF_STD` names the same tree |
+| a musl-static `wolf` | `/usr/bin/wolf` | the v0.2.39 tag built unpatched, so it says the release's own line (static musl programs read their arguments since v0.2.36, wolf-lang#962) |
+| the compiler's paired standard library | `/usr/share/wolf/compiler-std` | the tag's own, `2411d868`; lupin's stays at `/usr/share/wolf/std`; the shell selects it through `WOLF_STD` |
 | a static `ld.lld` 18.1.8 and a link-only `cc` | `/usr/bin` | lld is built from LLVM's release tarball with zlib and zstd (`notes/px80/build-lld.sh`); `tools/mkcc` builds cc from `notes/px60/cc.rs`; cc is not a C or assembly compiler |
 | musl's binary CRT and libc inputs | | recorded in `user/wolf-link.sums` |
 | scent as `grep`, with its fixture | `/usr/share/scent` | `cd /usr/share/scent; grep -n -C1 cat words.txt` |
 | clef, the assembler in wolf (opt-in, `tools/mkdev --clef DIR`) | `/usr/bin/clef` | `clef --64 -o x.o x.S`, `clef --expand x.S` |
-| ligature, the linker in wolf (an opt-in beside lld) | `/usr/lib/wolf/ligature`, with `/usr/bin/ligature` a link to it | `export WOLF_LD=/usr/bin/ligature`, then `wolf build` as below; beside wolf, it is wolf's own default linker from wolf 0.2.46 |
+| ligature, the linker in wolf (an opt-in beside lld) | `/usr/bin/ligature` | `export WOLF_LD=/usr/bin/ligature`, then `wolf build` as below |
 
 At the dev console, write a program in your home directory and use:
 

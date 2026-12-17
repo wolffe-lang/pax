@@ -112,19 +112,11 @@ def main():
     # INPUTS/wolf and held to user/wolf.sums; it replaces the base payload's v0.2.35, whose static musl
     # programs read an empty env_args(). Only lld and the binary sysroot stay the base payload's;
     # cc is rebuilt from this checkout and checked against the same link manifest below.
-    # wolf finds its std, libwolf_rt.a, wolf-cimport-worker and (from 0.2.46) its default linker, a ligature,
-    # in the directory of the running file (current_exe; PAX's /proc/self/exe answers with the real file, not a link
-    # to it), so they live together in usr/lib/wolf and usr/bin/wolf is a link: `wolf build` finds the compiler's
-    # std with no WOLF_STD (env -i, an environment a program reset). WOLF_STD, --std-root and WOLF_LD still win.
-    place(rows, 'wolf', 'pax:distribution-root', 'usr/lib/wolf', (0o40755, 0, 0, b''))
     for line in (ROOT / 'user/wolf.sums').read_text().splitlines():
         name, digest, size = line.split()
         data = (inputs/'wolf'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'compiler input mismatch: '+name
-        meta = rows['usr/bin/'+name][:3]
-        del rows['usr/bin/'+name]
-        place(rows, 'wolf', 'wolf', 'usr/lib/wolf/'+name, (*meta, data))
-    place(rows, 'wolf', 'pax:distribution-root', 'usr/bin/wolf', (0o120777, 0, 0, b'../lib/wolf/wolf'))
+        place(rows, 'wolf', 'wolf', 'usr/bin/'+name, (*rows['usr/bin/'+name][:3], data))
     install_cc(rows, inputs)
     for line in (ROOT / 'user/wolf-link.sums').read_text().splitlines():
         name, digest, size = line.split()
@@ -152,21 +144,18 @@ def main():
             place(rows, 'wolf-compiler-std', 'wolf-std', name,
                   (0o40755, 0, 0, b'') if source.is_dir() else (0o100644, 0, 0, source.read_bytes()))
         assert rows['usr/share/wolf/compiler-std/STD-REV'][3].strip() == std_rev.encode(), 'compiler std revision'
-        place(rows, 'wolf-compiler-std', 'pax:distribution-root', 'usr/lib/wolf/std', (0o120777, 0, 0, b'../../share/wolf/compiler-std'))
         # px128: ligature, the linker in wolf, beside lld: tools/mkligature's stripped static binary,
-        # held to its builder's sums and to user/ligature.pin's digest; in usr/lib/wolf beside the compiler,
-        # which from wolf 0.2.46 links with it when neither --linker nor WOLF_LD names another.
+        # held to its builder's sums and to user/ligature.pin's digest. lld stays the default (no
+        # WOLF_LD in /etc/shrc); `export WOLF_LD=/usr/bin/ligature` selects it.
         lig = (inputs/'ligature'/'ligature').read_bytes()
         assert (inputs/'ligature'/'sums.txt').read_text().split() == ['ligature', sha(lig), str(len(lig))], 'ligature input mismatch'
         pinned = [l.split()[2:4] for l in (ROOT/'user/ligature.pin').read_text().splitlines()
                   if len(l.split()) == 4 and l.split()[:2] == ['#', 'ligature'] and re.fullmatch(r'[0-9a-f]{64}', l.split()[2])]
         assert pinned == [[sha(lig), str(len(lig))]], 'ligature is not the digest user/ligature.pin records'
-        place(rows, 'ligature', 'ligature', 'usr/lib/wolf/ligature', (0o100755, 0, 0, lig))
-        place(rows, 'ligature', 'pax:distribution-root', 'usr/bin/ligature', (0o120777, 0, 0, b'../lib/wolf/ligature'))
+        place(rows, 'ligature', 'ligature', 'usr/bin/ligature', (0o100755, 0, 0, lig))
     else:
         for name in list(rows):
-            if name == 'usr/bin' or name.startswith('usr/bin/') or name in ('usr/lib/wolf-musl', 'usr/lib/wolf') \
-                    or name.startswith(('usr/lib/wolf-musl/', 'usr/lib/wolf/')):
+            if name == 'usr/bin' or name.startswith('usr/bin/') or name == 'usr/lib/wolf-musl' or name.startswith('usr/lib/wolf-musl/'):
                 del rows[name]
     for source in sorted((inputs/'base-std/std').rglob('*')):
         assert not source.is_symlink(), 'base std symlink'
