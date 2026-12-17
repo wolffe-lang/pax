@@ -39,6 +39,9 @@ Rows predicted RED on the unchanged kernel, then green (the reasons a verdict ma
   HOME-usb-late             `LABEL=pax-home /home ...` on a USB disk, mounted once the USB disks are attached:
                             `/home LABEL=pax-home mounted sda` [status]; the create lands on the disk [lost, refused]
                             and nothing is said [said]: no guard is left from before the disk came
+  M12-login                 /home failed, pax refused. Root uses mount /dev/vdb /home, pax logs in, writes a
+                            file there and leaves. Root unmounts /home; pax is refused again. The boot record
+                            still describes the original failure throughout. No reboot. [session, place, lost]
   HOME-login-refused        /home failed and root able to log in: pax (home /home/pax) authenticates normally, is
                             told the line [label] and gets no session [session]: `login:` again
   HOME-recovery-session     /home failed and no account outside /home able to log in (root locked, pax in group sudo
@@ -651,7 +654,70 @@ def judge_repairer(out):
     return judge_refused(out.get('pax') or {}) | (set() if s.get('uid') == '1001' else {'repairer'})
 
 
-def login_boot(name, root_can, quiet, script, other=None):
+def script_repair(con, pw):
+    out = {}
+    prompted = False
+    for stage in ('before', 'mount', 'after', 'umount', 'detached'):
+        root = stage in ('mount', 'umount')
+        account = 'root' if root else 'pax'
+        reply, prompted = log_in(con, account, pw[account], prompted)
+        out[stage] = reply
+        if reply['start'] is None:
+            continue
+        if root:
+            reply['history-before'] = ask(con, 'history /home')
+            con.type(stage + ' /home')
+            result = con.wait(r'^SH %s /home status=(-?\d+)\n' % stage)
+            if not result:
+                raise RowError('no command receipt for ' + stage)
+            reply['status'] = int(result[1])
+            reply['history-after'] = ask(con, 'history /home')
+        elif stage == 'after':
+            reply['write'] = ask(con, 'create /home/pax/after-repair')
+        end_session(con)
+    return out
+
+
+def judge_login_repair(out, landed):
+    why = set()
+    for name in ('before', 'detached'):
+        if judge_refused(out.get(name, {})):
+            why.add(name)
+    for name in ('mount', 'umount'):
+        reply = out.get(name, {})
+        if (reply.get('start') or {}).get('euid') != '0' or reply.get('status') != 0:
+            why.add(name)
+        if any((reply.get('history-'+k) or {}).get('errno') != '0' for k in ('before', 'after')):
+            why.add('history')
+    reply = out.get('after', {})
+    shell = reply.get('start')
+    if not shell or said(reply.get('shown', '')):
+        why.add('session')
+    if shell:
+        if (shell.get('uid'), shell.get('euid'), shell.get('gid'), shell.get('egid'), shell.get('groups')) != ('1000',)*4 + ('27,1000',):
+            why.add('ids')
+        if (shell.get('cwd'), shell.get('home')) != ('/home/pax', '/home/pax'):
+            why.add('place')
+        if (reply.get('write') or {}).get('errno') != '0' or not landed:
+            why.add('lost')
+    return why
+
+
+def login_repair():
+    fresh = disk('repair-home')
+    for cmd in ['mkdir /pax', 'sif /pax uid 1000', 'sif /pax gid 1000']:
+        p = run(['debugfs', '-w', '-R', cmd, fresh])
+        assert p.returncode == 0, p.stdout
+    assert run(['e2fsck', '-fn', fresh]).returncode == 0
+    out = login_boot('login-repair', True, False, script_repair, repair=fresh)
+    landed = found_in(fresh, '/pax', ['after-repair'], 'repair-readback.log') == ['after-repair']
+    assert run(['e2fsck', '-fn', fresh], 'repair.fsck.log').returncode == 0
+    verdict('M12-login', judge_login_repair(out, landed), landed=landed,
+            sessions={key: {k: v for k, v in out[key].items() if k != 'shown'}
+                      for key in ('before', 'mount', 'after', 'umount', 'detached')})
+
+
+def login_boot(name, root_can, quiet, script, other=None, repair=None):
     """One boot of an installed system's console with /home's disk present and failing (GD_READ): the run list
     /bin/login, init its pid 1, every account's shell homesh; `script(con, passwords)` types at it. `other`: (NAME,
     in sudo) adds an account, uid and gid 1001, home /var/NAME (outside /home), with a password."""
@@ -668,6 +734,8 @@ def login_boot(name, root_can, quiet, script, other=None):
         group = group.replace('sudo:x:27:pax\n', 'sudo:x:27:pax,%s\n' % oname if osudo else 'sudo:x:27:pax\n')
         group += '%s:x:1001:\n' % oname
         homes = ['/var/%s/:750:1001:1001' % oname]
+    if repair:
+        homes += ['/bin/%s=%s:755' % (cmd, ARGS.commands / cmd) for cmd in ('mount', 'umount')]
     if root_can:
         pw['root'] = secrets.token_urlsafe(18)
         lines = 'root %s\n' % pw['root'] + lines
@@ -699,7 +767,7 @@ def login_boot(name, root_can, quiet, script, other=None):
 
     def make(out, into, mon):
         return [REPO / 'tools/qemu-run', '--firmware', ARGS.firmware, '--accel', 'auto', '--timeout', '600',
-                '--serial', out, '--serial-input', into, '--drive', image, iso, '--',
+                '--serial', out, '--serial-input', into, '--drive', image, *(['--drive', repair] if repair else []), iso, '--',
                 '-monitor', 'unix:%s,server=on,wait=off' % mon, '-m', '768M',
                 '-set', 'drive.d0.file=blkdebug:%s:%s' % (cfg, image)]
     con = Console(d, make)
@@ -754,6 +822,16 @@ def main():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     build(WORK)
+    if ARGS.commands:
+        ARGS.commands = Path(ARGS.commands).resolve()
+    else:
+        ARGS.commands = WORK / 'commands'
+        p = run([REPO/'tools/mkmount', ARGS.commands], 'mkmount.log')
+        assert p.returncode == 0, ('mkmount', p.stdout[-500:])
+    row('M12-login', login_repair)
+    if ARGS.repair_only:
+        (WORK / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
+        return int(len(results) != 1 or not results[0]['pass'])
     for prog in ('homeprobe', 'homesh'):
         assert (WORK / prog).is_file(), 'cc ' + prog
     bad = {}
@@ -1005,6 +1083,18 @@ def selftest():
                  'create /home/pax/session-written': {'errno': '0'}, 'stat /home/pax': {'errno': '0'},
                  'create /etc/session-written': {'errno': '13'}, 'create /session-written': {'errno': '13'},
                  'create /tmp/session-written': {'errno': '0'}}
+    refused = {'shown': said_line, 'start': None}
+    repaired = {'before': refused, 'detached': refused,
+                'after': dict(pax_trunk, write={'errno': '0'})}
+    for key in ('mount', 'umount'):
+        repaired[key] = {'start': root['start'], 'status': 0,
+                         'history-before': {'errno': '0'}, 'history-after': {'errno': '0'}}
+    check('repair login', judge_login_repair(repaired, True), set())
+    check('repair lost', judge_login_repair(repaired, False), {'lost'})
+    check('repair ignored', judge_login_repair(dict(repaired, after=refused), False), {'session'})
+    check('repair not mounted', judge_login_repair(dict(repaired, mount=dict(repaired['mount'], status=1)), True), {'mount'})
+    check('repair stale', judge_login_repair(dict(repaired, detached=pax_trunk), True), {'detached'})
+    check('repair history', judge_login_repair(dict(repaired, mount=dict(repaired['mount'], **{'history-after': None})), True), {'history'})
     pax_fixed = dict(pax_trunk, shown='\nNo directory, logging in with HOME=/\n' + said_line + '\n',
                      start=dict(pax_trunk['start'], cwd='/', home='/'),
                      **{'create /home/pax/session-written': {'errno': '5'}, 'stat /home/pax': {'errno': '5'}})
@@ -1141,6 +1231,8 @@ if __name__ == '__main__':
     ap.add_argument('kernel')
     ap.add_argument('work')
     ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
+    ap.add_argument('--commands', help='directory holding mount and umount from tools/mkmount')
+    ap.add_argument('--repair-only', action='store_true', help='run only the repair login row')
     ap.add_argument('--auth', help="a directory with login and mkshadow (tools/mkauth's); built here when absent")
     ap.add_argument('--init', help="/bin/init (tools/mkinit's); built here when absent")
     ARGS = ap.parse_args()

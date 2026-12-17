@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int cmp_gid(const void *a, const void *b) {
@@ -77,13 +78,42 @@ static void ls(const char *path) {
     printf("SH ls %s errno=%d entries=%d home=%d\n", path, err, entries, home);
 }
 
+/* The repair session uses the shipped commands, never a direct mount call.
+ * Both operands are fixed guest paths; no shell interprets any input. */
+static int repair(int detach) {
+    int status;
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (!pid) {
+        if (detach) execl("/bin/umount", "umount", "/home", (char *)NULL);
+        else execl("/bin/mount", "mount", "/dev/vdb", "/home", (char *)NULL);
+        _exit(127);
+    }
+    if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+static int history(void) {
+    char text[256];
+    const char expected[] = "/home /dev/vda failed vda -5\n";
+    int fd = open("/proc/pax-fstab", O_RDONLY);
+    if (fd < 0) return errno;
+    ssize_t bytes = read(fd, text, sizeof text);
+    close(fd);
+    return bytes == (ssize_t)(sizeof expected - 1) && !memcmp(text, expected, sizeof expected - 1) ? 0 : -1;
+}
+
 static int answer(char *line) {
     line[strcspn(line, "\r\n")] = 0;
     char *sp = strchr(line, ' ');
     const char *arg = sp ? sp + 1 : "";
     if (sp) *sp = 0;
     if (strcmp(line, "exit") == 0) return 0;
-    if (strcmp(line, "create") == 0) {
+    if ((!strcmp(line, "mount") || !strcmp(line, "umount")) && !strcmp(arg, "/home")) {
+        printf("SH %s /home status=%d\n", line, repair(line[0] == 'u'));
+    } else if (!strcmp(line, "history") && !strcmp(arg, "/home")) {
+        printf("SH history /home errno=%d\n", history());
+    } else if (strcmp(line, "create") == 0) {
         printf("SH create %s errno=%d\n", arg, create(arg));
     } else if (strcmp(line, "mkdir") == 0) {
         errno = 0;
