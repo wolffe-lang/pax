@@ -182,10 +182,17 @@ T = Path('/nonexistent')
 def profile_rows():
     """Fixed archive and disk seed: the complete generated entries have stable hashes."""
     global T
-    T = WORK / 'profiles'
-    if T.exists():
-        shutil.rmtree(T)
-    T.mkdir(parents=True, exist_ok=True)
+    previous = T
+    WORK.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='profiles-', dir=WORK) as temp:
+        T = Path(temp)
+        try:
+            profile_cases()
+        finally:
+            T = previous
+
+
+def profile_cases():
     template = (REPO / 'user/install/pax-upgrade/entry').read_text()
     archive = newc({'boot': None, 'boot/pax': b'kernel payload', 'etc': None,
                     'etc/pax-release': b'kernel new test\nsource-date-epoch 2 -\n',
