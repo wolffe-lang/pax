@@ -1292,13 +1292,14 @@ pub fn data_absent(d: u64, blk: u64) -> bool {
     find(key(d, PAGE, blk)) == NB
 }
 
-/// Read consecutive absent file blocks into unpublished tree frames.
+/// Read one or more consecutive absent file blocks into unpublished tree
+/// frames, taking no cache buffer.
 /// `list` names their physical addresses, not the raw device bounce list.
 /// Count one data wait, regardless of the number of pages in the request.
 /// A file's data, never a checked planning read: its failure counts
 /// against the journal as any failed data read does.
 pub fn read_data_run(d: u64, first: u64, n: u64, list: u64) -> bool {
-    if base() == 0 || driver(d) != DRV_AHCI || n < 2 || n > max_sectors(d) / 8 { return false } // rw_as's guard, before any key lookup
+    if base() == 0 || driver(d) != DRV_AHCI || n == 0 || n > max_sectors(d) / 8 { return false } // rw_as's guard, before any key lookup
     var j: u64 = 0
     while j < n {
         if !data_absent(d, first + j) { return false }
