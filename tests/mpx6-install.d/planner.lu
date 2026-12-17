@@ -204,8 +204,40 @@ fn main() {
     profile_check("I-profile-floor", profile_verdict(target("vdb", floor3 - 4096), PROFILE_EXT2), "ok")
     profile_check("I-profile-floor", profile_verdict(target("vdb", ROOT_START + ROOT_MIN + 33 * 512), PROFILE_EXT3), "too_small_for_ext3")
     profile_check("I-profile-floor", profile_verdict(target("vdb", ROOT_START + ROOT_MIN + 33 * 512 - 512), PROFILE_EXT3), "too_small")
-    profile_check("I-profile-floor", profile_verdict(t, "ext4"), "invalid")
+    profile_check("I-profile-floor", profile_verdict(t, "unknown"), "invalid")
     assert(small_ext3_hint("too_small_for_ext3").contains("pax-install --ext2-preview"))
     assert(small_ext3_hint("too_small") == "")
     print("PASS I-profile-floor: ext3 refused below 64 MiB by name (too_small_for_ext3, --ext2-preview named), ext2 not; an unknown profile invalid")
+    // The preview has its own geometry and token, never a reinterpretation of v1/v2.
+    let floor4 = 606093824
+    profile_check("I-ext4-floor", profile_verdict(target("vdb", floor4), "ext4"), "ok")
+    profile_check("I-ext4-floor", profile_verdict(target("vdb", floor4 - 512), "ext4"), "too_small_for_ext4")
+    print("PASS I-ext4-floor: 512 MiB EFI, 64 MiB root and exact GPT reserve; one sector short refused")
+    let big = target("vdb", 1073741824)
+    let root4 = make_plan(big, "test", "pax", "no", "ext4") else |e| { eprint("FAIL I-ext4-plan: {e}"); os_exit(1); return }
+    let text4 = plan_text(root4)
+    assert(text4.starts_with("PAX install plan v3\nformat ext4-preview (journal 4096 blocks of 4096 bytes, 16 MiB, inode 8; data=ordered)\n"))
+    assert(text4.contains("partition 1 esp offset_bytes 2097152 length_bytes 536870912\n"))
+    assert(text4.contains("partition 2 root offset_bytes 538968064 length_bytes 534753280\n"))
+    assert(text4.contains("zero-esp [2097152,3145728) [537919488,538968064)"))
+    assert(text4.contains("zero-root [538968064,540016640) [1072672768,1073721344)"))
+    assert(root4.token == "ERASE /dev/vdb 254:16-seq2 1073741824 test ext4")
+    for profile in [PROFILE_EXT2, PROFILE_EXT3] {
+        let prior = make_plan(big, "test", "pax", "no", profile) else |_| { assert(false); return }
+        profile_check("I-ext4-plan", confirmation_verdict(root4, big, prior.token), "unconfirmed")
+        profile_check("I-ext4-plan", confirmation_verdict(prior, big, root4.token), "unconfirmed")
+    }
+    profile_check("I-ext4-plan", confirmation_verdict(root4, big, root4.token), "ok")
+    print("PASS I-ext4-plan: v3, 512 MiB ESP, matching wipes; no older token confirms ext4 or conversely")
+    for pair in [[32769, 32768], [33830, 32768], [33831, 33831], [114688, 114688], [131072, 131072],
+                 [244009036, 244009036], [1073741824, 1073741824], [4294967295, 4294967295], [4294967300, 4294967295]] {
+        let disk = 538968064 + pair[0] * 4096 + 16896
+        let planned = make_plan(target("vdb", disk), "test", "pax", "no", "ext4") else |e| {
+            eprint("FAIL I-ext4-tail: {disk}: {e}"); os_exit(1); return
+        }
+        assert(planned.root_bytes == pair[1] * 4096)
+        assert(planned.unused_bytes == (pair[0] - pair[1]) * 4096)
+        assert(538968064 + planned.root_bytes + planned.unused_bytes + planned.tail_bytes == disk)
+    }
+    print("PASS I-ext4-tail: short final group disclosed; intact groups and 32-bit limit preserved")
 }

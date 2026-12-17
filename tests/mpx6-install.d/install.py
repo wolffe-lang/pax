@@ -24,7 +24,9 @@ fault=os.environ.get('PAX_INSTALL_FAULT','')
 # 64 MiB, refused by name in each mode before any write.
 small_ext3=fault in ('ext3-small-dryrun','ext3-small-install','ext3-small-guided')
 profile=os.environ.get('PAX_INSTALL_PROFILE','') or ('ext2' if fault and not small_ext3 and fault!='cancel-words' else 'ext3')
-assert profile in ('ext2','ext3')
+preview4=fault=='ext4-preview'
+if preview4:profile='ext4'
+assert profile in ('ext2','ext3') or preview4
 used=os.environ.get('PAX_INSTALL_USED','') # px86: a used target (tools/used-disk)
 guided=os.environ.get('PAX_INSTALL_GUIDED','')=='1' or fault in ('cancel-words','ext3-small-guided')
 full_tree=len(sys.argv)>6 and sys.argv[6]=='full'
@@ -116,16 +118,20 @@ if fault=='invalid-manifest':
 seed='px71-'+games+'-'+name
 minor,seq=(16,2) if name=='vdb' else (32,3)
 capacity=77611520 if fault=='enospc' or small_ext3 else int(os.environ.get('PAX_INSTALL_CAPACITY','536870912'))
+if preview4:capacity=1073741824
 assert capacity >= 77611520 and capacity % 512 == 0
-assert not fault or capacity in (77611520,536870912), 'large-image faults need a bounded guard, never a full-hole hash'
-root_bytes=min(17592186040320,(capacity-33*512)//4096*4096-69206016)
+assert not fault or capacity in (77611520,536870912) or (preview4 and capacity==1073741824), 'large-image faults need a bounded guard, never a full-hole hash'
+root_bytes=min(17592186040320,(capacity-33*512)//4096*4096-(538968064 if preview4 else 69206016))
 ratio=4096 if root_bytes < 536870912 else 16384 if root_bytes < 4398046511104 else 32768
 sparse_zeroes=os.environ.get('PAX_INSTALL_SPARSE_ZEROES','')=='1'
 needed=1<<30 if sparse_zeroes else root_bytes//ratio*256
 assert shutil.disk_usage(work).free > needed + (2<<30), 'insufficient space for initialized inode tables'
 token=f'ERASE /dev/{name} 254:{minor}-seq{seq} {capacity} {seed}'+(' ext3' if profile=='ext3' else '')
+if preview4:token+=' ext4'
 if fault=='wrong-token':token+='-WRONG'
 flag=' --ext2-preview' if profile=='ext2' else ''
+if preview4:flag=' --ext4-preview'
+if fault=='ext3-small-guided':flag=' --ext3'
 (work/'profile').write_text(profile+'\n')
 script=work/'install.sh'
 # px78: the target is named on an install allow-list by its serial (the
@@ -135,13 +141,20 @@ serial='PX71-'+name.upper()
 allow='--allow-list /etc/pax-install-targets'
 script.write_text(f'/bin/pax-install --install{flag} --target {name} --seed {seed} --user pax --games {games} --source /source --payload /payload {allow} --confirm "{token}"\n'
                   'echo INSTALL-EXIT-$?\n')
+if preview4:
+    common=f'--target {name} --seed {seed} --user pax --games {games} --source /source --payload /payload {allow}'
+    rejects=[f'{a} {b}' for a in ['--ext4-preview','--ext3','--ext2-preview']
+             for b in ['--ext4-preview','--ext3','--ext2-preview','--check','--inventory','--upgrade']]
+    script.write_text(''.join(f'/bin/pax-install {flags}\necho CONFLICT-EXIT-$?\n' for flags in rejects)
+                      +f'/bin/pax-install --dry-run{flag} {common}\necho DRYRUN-EXIT-$?\n'
+                      +script.read_text())
 if fault=='ext3-small-dryrun':
     script.write_text(f'/bin/pax-install --dry-run --target {name} --seed {seed} --user pax --games {games} --source /source --payload /payload {allow}\n'
                       'echo INSTALL-EXIT-$?\n')
 if guided:
     script.write_text(f'/bin/pax-install{flag} --seed {seed} --source /source --payload /payload {allow}\necho INSTALL-EXIT-$?\n')
     # px106: after the word, the password questions for root and pax, each n (both left locked)
-    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
+    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\n'+('' if flag else '\n')+'pax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
     if fault=='ext3-small-guided':
         # The plan is made after the user and games answers: refused there, nothing asked after.
         (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\n')
@@ -150,7 +163,7 @@ if guided:
 words=['y','YES','q','',token]
 if fault=='cancel-words':
     script.write_text(''.join(f'/bin/pax-install --seed {seed} --source /source --payload /payload {allow}\necho CANCEL-EXIT-$?\n' for _ in words)+'echo INSTALL-EXIT-1\n')
-    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\npax\nn\n'+w+'\n' for w in words))
+    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\n\npax\nn\n'+w+'\n' for w in words))
 if fault=='cancel':script.write_text(f"printf 'q\\n' | /bin/pax-install --seed test {allow}\necho INSTALL-EXIT-$?\n")
 if fault=='missing-tool':script.write_text(script.read_text().replace('--payload /payload','--payload /payload --tool-dir /missing'))
 if used:
@@ -241,6 +254,15 @@ s=(work/'install.serial').read_text(errors='replace')
 if fault:
     assert 'INSTALL-EXIT-1' in s,s[-8000:]
     assert sha(work/'source-guard.img')==guard
+    if preview4:
+        flat=s.replace('\r','')
+        assert sha(work/'target.img')==blank,'FAIL I-ext4-preview: target changed'
+        assert flat.count('CONFLICT-EXIT-2')==len(rejects),'FAIL I-ext4-flags: '+flat[-4000:]
+        assert 'DRYRUN-EXIT-0' in flat and 'PAX install plan v3' in flat and 'confirmation '+token+'\n' in flat,flat[-4000:]
+        assert 'pax-install: ext4 preview needs a kernel with writable ext4 support; no changes made.' in flat,flat[-4000:]
+        assert 'phase gpt' not in flat and 'Staging source' not in flat,flat[-4000:]
+        print('PASS I-ext4-preview: flags checked, v3 dry run; even the right token cannot write the target',flush=True)
+        sys.exit(0)
     if fault in ['missing-boot','corrupt-boot','readonly','cancel','cancel-words','wrong-token','4kn']:
         assert sha(work/'target.img')==blank,'prewrite refusal changed target'
         # px78: a read-only disk is refused before the allow-list is read, by name.

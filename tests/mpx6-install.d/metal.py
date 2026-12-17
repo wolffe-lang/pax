@@ -609,6 +609,8 @@ def main():
         if not num:
             fail('M3-guided', 'the target is not on the page:\n' + page)
         m.type(num.group(1) + '\n')
+        m.wait(r'Root file system \(Enter takes ext3\)', 'M3-guided', 120, bad=STOPPED)
+        m.type('\n')
         m.wait(r'New user name', 'M3-guided', 120, bad=STOPPED)
         m.type('wolf\n')
         m.wait(r'Install the lair', 'M3-guided', 120, bad=STOPPED)
