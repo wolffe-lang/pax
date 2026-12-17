@@ -330,7 +330,7 @@ fn attach(r: Request, table: bool) -> str {
         if kind.len == 0 { return "invalid or unsupported ext2 file system" }
     }
     if stage(0, dev.bytes()) == 0 || stage(2, kind.bytes()) == 0 { return "path too long" }
-    let flags = (if r.mode == "ro" then 1 else 0) + (if r.nosuid then 2 else 0)
+    let flags = (if table && r.mode == "ro" then 1 else 0) + (if r.nosuid then 2 else 0)
     // # Safety: all three arguments are terminated and live through the syscall.
     let rc = unsafe { mount_attach(flags) }
     if rc == 0 { return "" }
