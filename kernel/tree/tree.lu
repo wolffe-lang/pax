@@ -960,7 +960,7 @@ pub fn span(i: u64, off: u64, want: u64) -> (u64, u64) {
         return (pa + hh() + po, n)
     }
     if disk {
-        return volume.rspan(vol(i), vino(i), off, n) // px63: (0, 0) on an I/O error
+        return volume.payload_span(vol(i), vino(i), off, n) // px63: (0, 0) on an I/O error; pax#901: the reader's
     }
     let bl = ig(i, I_BACKLEN)
     if off < bl {
@@ -2563,7 +2563,7 @@ fn vfill(i: u64, pg: u64, dst: u64) -> bool {
     var o: u64 = 0
     while o < PAGE && pg * PAGE + o < sz {
         let want = if sz - (pg * PAGE + o) < PAGE - o { sz - (pg * PAGE + o) } else { PAGE - o }
-        let (src, c) = volume.rspan(vol(i), vino(i), pg * PAGE + o, want)
+        let (src, c) = volume.payload_span(vol(i), vino(i), pg * PAGE + o, want) // pax#901: a page fill is a reader's
         if c == 0 {
             return false
         }
