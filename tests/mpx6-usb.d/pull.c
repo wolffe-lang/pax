@@ -1,4 +1,5 @@
-/* A USB disk pulled with work in flight (tests/mpx6-usb.d/pull.py): `pull SCENARIO FSTYPE`.
+/* A USB disk pulled with work in flight (tests/mpx6-usb.d/pull.py): `pull SCENARIO FSTYPE`; `calm`, the control, pulls
+   nothing.
    /etc/fstab has mounted the USB disk's first partition at /mnt and the virtio disk at /other, write-back. A heartbeat
    child notes its longest gap: it cannot run while the kernel lock is held. The probe says `PULL now` (or `PULL idle`)
    as the scenario's operation begins; the harness pulls the disk 300 ms later. Then: the operation's answer, /other's
@@ -44,23 +45,33 @@ static int check_pattern(const char *b, long n, long off, int t) {
     return 1;
 }
 
-static volatile sig_atomic_t stop_hb;
+static volatile sig_atomic_t stop_hb, marked;
+static volatile long mark_ms;
 static void on_term(int s) { (void)s; stop_hb = 1; }
-/* The heartbeat: every 10 ms, its longest gap between two looks. */
+static void on_mark(int s) { (void)s; mark_ms = now_ms(); marked = 1; }
+/* The heartbeat: every 10 ms, its longest gap between two looks; split at the mark (SIGUSR1, sent as the operation
+   begins): `after` counts only the part of a gap past the mark, `before` the gaps that ended before it. */
 static pid_t heartbeat(int fd) {
+    /* set before the fork, so a mark sent at once finds the child's handler (the parent is never signalled) */
+    signal(SIGTERM, on_term);
+    signal(SIGUSR1, on_mark);
     pid_t p = fork();
     if (p != 0) return p;
-    signal(SIGTERM, on_term);
-    long last = now_ms(), most = 0;
+    long last = now_ms(), before = 0, after = 0;
     struct timespec ten = {0, 10000000};
     while (!stop_hb) {
         nanosleep(&ten, NULL);
         long t = now_ms();
-        if (t - last > most) most = t - last;
+        if (marked && t >= mark_ms) {
+            long from = last > mark_ms ? last : mark_ms;
+            if (t - from > after) after = t - from;
+        } else if (t - last > before) {
+            before = t - last;
+        }
         last = t;
     }
     char line[64];
-    int n = snprintf(line, sizeof(line), "%ld\n", most);
+    int n = snprintf(line, sizeof(line), "%ld %ld\n", after, before);
     if (write(fd, line, (size_t)n) < 0) _exit(1);
     _exit(0);
 }
@@ -121,12 +132,26 @@ int main(int argc, char **argv) {
             fill_pattern(buf, MIB, done, 'f');
             if (write(fd, buf, MIB) != MIB) break;
         }
+        kill(child, SIGUSR1);
         say("now");
+        t0 = now_ms(); errno = 0; r = fsync(fd); e = r < 0 ? errno : 0;
+        say("op fsync rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
+        if (fd >= 0) close(fd);
+    } else if (!strcmp(scn, "calm")) {
+        /* the control: fsync's work with no pull, to see what the rate-limited disk alone holds the lock for */
+        int fd = open("/mnt/f", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        for (long done = 0; fd >= 0 && done < 4 * MIB; done += MIB) {
+            fill_pattern(buf, MIB, done, 'f');
+            if (write(fd, buf, MIB) != MIB) break;
+        }
+        kill(child, SIGUSR1);
+        say("calm");
         t0 = now_ms(); errno = 0; r = fsync(fd); e = r < 0 ? errno : 0;
         say("op fsync rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
         if (fd >= 0) close(fd);
     } else if (!strcmp(scn, "read")) {
         int fd = open("/mnt/big8", O_RDONLY);
+        kill(child, SIGUSR1);
         say("now");
         t0 = now_ms(); long got = 0; e = 0;
         while (fd >= 0) {
@@ -140,11 +165,13 @@ int main(int argc, char **argv) {
     } else if (!strcmp(scn, "umount")) {
         r = write_file("/mnt/u", 2 * MIB, 'u');
         say("wrote %ld", r);
+        kill(child, SIGUSR1);
         say("now");
         t0 = now_ms(); errno = 0; r = umount("/mnt"); e = r < 0 ? errno : 0;
         say("op umount rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
     } else if (!strcmp(scn, "held")) {
         int fd = open("/mnt/big8", O_RDWR);
+        kill(child, SIGUSR1);
         say("idle");
         say("gone ms=%ld", wait_gone("/dev/sda1", 60000));
         t0 = now_ms(); errno = 0; r = pread(fd, buf, 65536, 4 * MIB); e = r < 0 ? errno : 0;
@@ -158,21 +185,43 @@ int main(int argc, char **argv) {
         t0 = now_ms();
         r = write_file("/mnt/fill", 6 * MIB, 'w');
         say("wrote %ld ms=%ld", r, now_ms() - t0);
+        kill(child, SIGUSR1);
         say("now");
         sleep(2);
+    } else if (!strcmp(scn, "beat")) {
+        /* the self-test's, on the host: the heartbeat stopped 2.5 s past its mark counts the gap after it */
+        usleep(200000);
+        kill(child, SIGUSR1);
+        usleep(100000);
+        kill(child, SIGSTOP);
+        usleep(2500000);
+        kill(child, SIGCONT);
+        usleep(100000);
     } else {
         say("unknown");
     }
-    say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
-    read_back("other1", "/other/big1", MIB, 'o');
-    sleep(6); /* one flusher turn */
-    read_back("other2", "/other/big2", 2 * MIB, 'p');
+    int calm = !strcmp(scn, "calm"), beat = !strcmp(scn, "beat");
+    if (!calm && !beat) say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
+    if (!beat) {
+        read_back("other1", "/other/big1", MIB, 'o');
+        sleep(6); /* one flusher turn */
+        read_back("other2", "/other/big2", 2 * MIB, 'p');
+    }
     kill(child, SIGTERM);
     char line[64] = {0};
-    long gap = -1;
-    if (read(hb[0], line, sizeof(line) - 1) > 0) gap = strtol(line, NULL, 10);
+    long gap = -1, before = -1;
+    if (read(hb[0], line, sizeof(line) - 1) > 0) {
+        char *end;
+        gap = strtol(line, &end, 10);
+        before = strtol(end, NULL, 10);
+    }
     waitpid(child, NULL, 0);
-    say("heartbeat maxgap_ms=%ld", gap);
+    say("heartbeat maxgap_ms=%ld before_ms=%ld", gap, before);
+    if (calm || beat) {
+        printf("\nPULL DONE\n");
+        fflush(stdout);
+        return 0;
+    }
     say("replug");
     long t1 = now_ms();
     while (gone("/dev/sdb1") && now_ms() - t1 < 30000) usleep(20000);
