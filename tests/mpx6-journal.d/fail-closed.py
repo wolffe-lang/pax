@@ -1294,6 +1294,16 @@ class Rows:
             self.split()
             self.kept()
             return 1 if self.failed else 0
+        if self.a.only == "home":
+            # pax#901's plant controls: a failed write to the log, to a checkpoint's home, and to a committed home
+            # the cache's eviction makes (JF-cache-EIO), each on its own volume as below.
+            self.eio("JF-log-EIO", "write-error", "log")
+            self.eio("JF-checkpoint-EIO", "checkpoint", "home")
+            self.eio("JF-cache-EIO", "cache-error", "home")
+            return 1 if self.failed else 0
+        if self.a.only == "otrunc":
+            self.otrunc()
+            return 1 if self.failed else 0
         if self.a.only == "late":
             self.late()
             self.overwrite()
@@ -1361,7 +1371,8 @@ if __name__ == "__main__":
     p.add_argument("--guard-kernel", type=Path)
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
     p.add_argument("--large", action="store_true")
-    p.add_argument("--only", choices=("large", "plain", "no-flush", "boundaries", "late", "start", "proof", "split"))
+    p.add_argument("--only", choices=("large", "plain", "no-flush", "boundaries", "late", "start", "proof", "split",
+                                      "home", "otrunc"))
     p.add_argument("out", type=Path)
     args = p.parse_args()
     try:
