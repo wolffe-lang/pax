@@ -376,8 +376,9 @@ const D_NSO: u64 = 54 // px75: k of nvme<c>n<k>
 const D_STEM: u64 = 55 // px75: a disk's name, 16 bytes in two words (make_stem)
 const D_STEMLEN: u64 = 57 // px75: its length
 const D_LETTER: u64 = 58 // px78: an `sd` disk's letter (0 for a), SATA's and USB's in one series
-// pax#849: a disk's request off the lock: its frame (kernel address, 0 until the first; AIO_* below), 1 while
-// the driver has it, its type and the device (a partition or the disk) its buffers are of.
+// pax#849: a disk's request off the lock: its frame (kernel address; AIO_* below), 1 while the driver has it, its
+// type and the device (a partition or the disk) its buffers are of. pax#907: the frame is taken with the disk's
+// chain ring, whole, when the disk comes up (`ring_up`), or the word stays 0 and the disk has no queue and no chain.
 const D_AIO: u64 = 59
 const D_AIOBUSY: u64 = 60
 const D_AIOOP: u64 = 61
@@ -731,6 +732,11 @@ pub fn start(pml4: u64) -> u64 {
         read_table(k)
         k += 1
     }
+    k = 0
+    while k < disks() {
+        ring_up(k * DPD) // pax#907: every disk's chain, whole or none, before anything runs
+        k += 1
+    }
     st(S_DISKS)
 }
 
@@ -904,6 +910,9 @@ fn usb_disk(u: u64, late: bool) -> bool {
             return false
         }
     }
+    // pax#907: its chain, whole or none, as the boot's disks have theirs; only for a disk that is kept (a late
+    // disk refused above is hidden and never asked for I/O, so it takes no frames)
+    ring_up(d)
     usb_storage.report(u)
     disk_line(d)
     scratch.put_word(scratch.PT_DISK, k)
@@ -1550,32 +1559,66 @@ pub fn flush(d: u64) -> u64 {
 // requests completed off the lock are counted (K_OFF); those finished under it (`drain`) in K_UNDER, as every
 // synchronous request is, and in K_UNDER_DATA when they carried a file's data.
 
-/// pax#849: disk `disk`'s request frame (kernel address), taken at its first
-/// use (`queues`, in a call's context); 0 when no frame can be had (nothing
-/// is queued for the disk then). Its chain's ring is reserved with it, whole:
-/// CH_FRAMES frames (128 KiB a disk), so none is taken later while the system
-/// runs (taken as entries first reached it, a page each 64 and never given
-/// back, the ring was memory a long run saw leave). A frame the reservation
-/// could not have is taken by `ch_put` when an entry first needs it.
+/// pax#849: disk `disk`'s request frame (kernel address), with its chain's
+/// ring whole; 0 when the disk has none (nothing is queued for it, nothing
+/// appended to a chain: its requests are made and waited for as before the
+/// chain). pax#907: taken only when the disk comes up (`ring_up`), never here.
 fn aio(disk: u64) -> u64 {
-    var f = dw(disk, D_AIO)
-    if f == 0 {
-        let pa = zeroed()
-        if pa == 0 {
-            return 0
-        }
-        f = pa + hh()
-        put_dw(disk, D_AIO, f)
-        var k: u64 = 0
-        while k < CH_FRAMES {
-            let r = ring_frame(disk, k)
-            if r != 0 {
-                wr(f + (CH_RING + k) * 8, r + hh())
-            }
-            k += 1
-        }
+    dw(disk, D_AIO)
+}
+
+/// pax#907: disk `disk`'s request frame and its chain's ring, CH_FRAMES
+/// frames, taken together when the disk comes up (`start`, after every disk's
+/// record is made and its table read; `usb_disk`): all 1 + CH_FRAMES of them
+/// (132 KiB a disk), or none kept. A frame that cannot be had gives every one
+/// taken back, D_AIO stays 0, and the disk's writes, FLUSHes and journal
+/// commits are made and waited for as they were before the chain (`request`,
+/// `flush`, kernel/journal's `commit_now`), said once here. Never tried again:
+/// a disk keeps the path it came up with, so none changes inside a run. pax#849
+/// took the ring at a disk's first use and kept it with gaps; the chain then
+/// took a missing frame when an entry reached it, and when that failed too a
+/// FLUSH or a MARK was not appended, and a commit was counted before its
+/// blocks were on the disk.
+fn ring_up(disk: u64) {
+    if base() == 0 || !present(disk) || dw(disk, D_AIO) != 0 {
+        return
     }
-    f
+    let pa = zeroed()
+    if pa == 0 {
+        ring_refused(disk, 0)
+        return
+    }
+    let f = pa + hh()
+    var k: u64 = 0
+    while k < CH_FRAMES {
+        let r = ring_frame(disk, k)
+        if r == 0 {
+            var j: u64 = 0
+            while j < k {
+                frames.free(rd(f + (CH_RING + j) * 8) - hh())
+                j += 1
+            }
+            frames.free(pa)
+            ring_refused(disk, k + 1)
+            return
+        }
+        wr(f + (CH_RING + k) * 8, r + hh())
+        k += 1
+    }
+    put_dw(disk, D_AIO, f)
+}
+
+/// pax#907: disk `disk`'s ring refused, `had` of its 1 + CH_FRAMES frames
+/// taken and given back: said.
+fn ring_refused(disk: u64, had: u64) {
+    log.put("block: ")
+    put_name(disk)
+    log.put(": no frame for its request queue and chain (")
+    log.dec(had as int)
+    log.put(" of ")
+    log.dec((1 + CH_FRAMES) as int)
+    log.put(" had, given back): its writes are waited for as they are made")
+    log.end()
 }
 
 /// pax#849: slot `s` queued for its disk's next request (`kind` B_WQ or B_RQ).
@@ -1603,7 +1646,7 @@ fn disk_of_slot(s: u64) -> u64 {
 }
 
 /// pax#849: whether disk `disk` takes requests off the lock: its request
-/// frame had (taken here, in a call's context, never in a tick's). A USB
+/// frame had (pax#907: when it came up, `ring_up`). A USB
 /// disk's too: kernel/usb_storage runs its command a stage at a time
 /// (`advance`), each stage awaited off the lock.
 fn queues(disk: u64) -> bool {
@@ -2295,7 +2338,8 @@ fn chains_waiting() -> bool {
 /// pax#849: one entry appended to disk `disk`'s chain (`d` the device its
 /// sectors are of, `slot1` a HOME write's buffer slot + 1, `key` its key,
 /// `tag` EF_OWN and the origin): its sequence + 1, or 0 when it could not be
-/// (no frame for the ring). A full ring is drained first, under the lock.
+/// (the disk has no chain; pax#907: never else, its ring being whole). A full
+/// ring is drained first, under the lock.
 fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, key: u64, tag: u64) -> u64 {
     let f = aio(disk)
     if f == 0 {
@@ -2306,12 +2350,10 @@ fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, 
     }
     let seq = rd(f + CH_TAIL * 8)
     let i = seq % CHN
+    // pax#907: a disk's ring is whole (`ring_up`), so its frame is there and nothing is taken here; the check that
+    // looked for a missing frame stays, the entry refused, never written through no frame
     if rd(f + (CH_RING + i / 64) * 8) == 0 {
-        let pa2 = ring_frame(disk, i / 64)
-        if pa2 == 0 {
-            return 0
-        }
-        wr(f + (CH_RING + i / 64) * 8, pa2 + hh())
+        return 0
     }
     let e = ch_entry(f, seq)
     put_ew(e, E_OP, op)
