@@ -1561,10 +1561,10 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
         bump(v, J_FLUSHES, 1)
     }
-    let tk = block.ch_mark(dev)
-    // pax#907: a commit is applied (`finish`: its blocks let go, counted) only when its MARK is reached; with no MARK
-    // there is nothing to reach, and the commit fails here, its blocks still the committing transaction's
-    if !block.marked(tk) { return (abort(v), 0, 0) }
+    // PLANT (never merged): a final MARK the chain could not take read as ticket 0, nothing to wait for, as before
+    // pax#907
+    let tk0 = block.ch_mark(dev)
+    let tk = if block.marked(tk0) { tk0 } else { 0 }
     // the running list's frames are the committing one's now, and the other way round
     var w: u64 = 0
     while w < 2 {
@@ -1586,6 +1586,10 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     put_jw(v, J_NREV, 0)
     guards_close(v)
     block.kick(dev)
+    if tk == 0 {
+        let _w = block.ch_wait(dev, 0)
+        finish(v)
+    }
     (0, tk, 0)
 }
 
@@ -1600,14 +1604,6 @@ pub fn finish(v: u64) {
     }
     let dev = jw(v, J_DEV)
     let t = jw(v, J_CTICKET)
-    if !block.marked(t) {
-        // pax#907: never applied without a MARK to reach (`commit_start` puts none in flight): failed, its blocks
-        // kept, as a failed run's
-        put_jw(v, J_CSTATE, 0)
-        bump(v, J_ERRS, 1)
-        let _a = abort(v)
-        return
-    }
     if !block.reached(dev, t) {
         return
     }
