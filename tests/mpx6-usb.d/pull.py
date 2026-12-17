@@ -194,8 +194,10 @@ def judge(row, text, problem=""):
     rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
     out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
     policy = f["dirty"][-1][1] if f["dirty"] else None
-    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back":
-        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} {problem}".strip()))
+    seen = bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"])
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
+        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
+                                  f"gone={f['gone']} {problem}".strip()))
     return out
 
 
@@ -311,6 +313,8 @@ def selftest():
         bad.append("a guest that never reached the replug passed")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("policy write-back", "policy write-through"))}.get("END") != "bad":
         bad.append("a write-through cache passed")
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("PULL gone ms=40", "PULL gone ms=-1"))}.get("END") != "bad":
+        bad.append("a disk never gone passed")
     if len(ROWS) != 20 or len(set(ROWS)) != 20:
         bad.append("the rows")
     return bad
