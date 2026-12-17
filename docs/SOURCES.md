@@ -2978,3 +2978,15 @@ longest. Both are written from this kernel's own rules and its own measurements.
 | PAX's own `tests/mpx6-smp` and `tests/mpx6-smp.d` (probe, rows, test words, the censuses, knob-selftest), `tests/mpx5-slots.d/scheduler-layout.py`, `tests/mpx6-cpus.d` | this tree | the wake kind's rows added, every census kept whole |
 | this project's measurements of interactive lag on the bare-metal machine (a 1 ms sleep crossing two tick boundaries; timed wakes behind computing threads; urgent wakes waiting for a tick beside busy processors) | measured, 2026-12-14 | the paths changed and the rows' red values |
 | burrow's own `src/ssession/ssession.lu` (the session loop's waits) | this project's ssh | which waits the ssh daemon makes: poll with 5 ms timeouts |
+
+## pax#907 — a commit counted only after its blocks are on the disk
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The ring's reservation,
+the tickets and the journal's checks are written from this kernel's own chain and journal; the rows hold them to
+QEMU's own request trace and to pinned e2fsprogs run as black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/block` (`aio`, `ch_put`, `ch_flush`, `ch_mark`, `reached`, `status`, `ch_wait`, `run`, `write_now`, `take_clean`, `hand_pick`, `snap`, `raw_start`, `p2_end`, `start`, `usb_disk`), `kernel/journal` (`commit`, `commit_start`, `finish`, `commit_now`, `checkpoint`), `kernel/ext2`'s and `kernel/tree`'s sync paths and `kernel/files`' raw I/O | this tree, `d3c700e1` | read and changed: every caller of the chain checked for a disk with no chain and for an append refused |
+| PAX's own `tests/mpx6-journal` and `tests/mpx6-journal.d` (`fail-closed.py`, `wx.py`, the guard and WX test kernels), `tests/mpx6-smp.d` (`chain-ring.py`, `mm-census.py`, `mm-contexts.py`), `tests/mpx6-cpus.d`, `tools/build-kernel`, `tools/qemu-halt`, `tools/jorder` | this tree | the JQ rows, their test words and test kernel, CHAIN-RING, every census kept whole |
+| e2fsprogs 1.47.0 (`mke2fs -t ext3 -d`, `e2fsck -fn`, `e2fsck -E journal_only`, `debugfs`: `bmap`, `dump`), QEMU's virtio-blk trace events and blkdebug's injected write errors, as px68's entries | run, never read | the JQ rows' fixture, the replay of a cut disk's copy, the bytes a sync promised, the FLUSH requests each disk saw |
