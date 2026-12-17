@@ -1784,3 +1784,25 @@ SLEEP-TICKS checks that a 1 ms sleep started just after a tick crosses one tick 
 spinners on N processors and checks that a thread woken by its deadline or a futex runs at the next dispatch, not
 behind the N queued spinners. URGENT-RESCHED keeps every processor busy and checks that each urgent wake of a pty's
 reader interrupts exactly one processor.
+
+## A file block that cannot be read ends the copy (pax#652)
+
+kernel/tree's `span` answers a count of 0 when a file's block cannot be had: a disk's read error, a block pointer
+past its volume's end, no buffer. `tree.read` stopped there and answered what it had, but four other loops added
+the 0 to their progress and asked again, under the kernel lock with interrupts off, so the machine stopped:
+`sendfile` onto a block device's node or a pty, a pipe, the console or /dev/null; `file_put` (`sendfile` onto a
+regular file, `copy_file_range`, and `splice` from a file, which is `sendfile`); and `elf.load`, the kernel's own
+exec of init= and of /etc/pax-run's programs. execve(2) copies a program through `copy_exec`, which already
+checked.
+
+| module | change |
+|---|---|
+| `files/` | `sendfile`: each target's loop stops at a span of 0; what was copied before it is the answer, the offset moved by that much, or -EIO when nothing was (a target that took nothing keeps its own rule first). `file_put`: a span of 0 ends the copy as a failed write does, its error -EIO: -EIO when nothing was copied, else a short count |
+| `elf/` | `load` answers (the entry, 0), (0, `LOAD_FRAMES`) out of frames as before, or (the span's file offset, `LOAD_READ`) when a span of the file came back empty |
+| `process/` | `exec_span`: on `LOAD_READ` the line `user: exec <path>: refused: the file could not be read`, then at INFO `user: exec <path>: file byte <n> could not be read`; the space and the open file are freed as when out of frames, and the caller goes on (a run list's next line runs) |
+
+A successful copy takes the same path as before, with one comparison a span. tests/mpx6-ext2's E13
+(tests/mpx6-ext2.d/spin.py) boots one row a target, each from a file whose block pointer is past the volume's end
+or whose block's sector fails every read (QEMU's blkdebug), and fails a row that is silent 30 s after its call.
+SPAN-ZERO (tests/mpx6-ext2.d/span-zero.py, with SEAM) holds every file span read in a loop under kernel/ to a test
+against 0 that leaves the loop before the count is used.
