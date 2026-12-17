@@ -255,7 +255,8 @@ fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
     }
     var root_args = ["--from", tree, "--attrs", attrs, "--label", "pax-root", "--seed", p.seed, "--offset", "{start}"]
     if p.profile == PROFILE_EXT4 {
-        (mut root_args).push("--ext4-root")
+        (mut root_args).push("--journal")
+        (mut root_args).push("{JOURNAL_BLOCKS}")
     } else if p.profile == PROFILE_EXT3 {
         (mut root_args).push("--journal")
         (mut root_args).push("{JOURNAL_BLOCKS}")
