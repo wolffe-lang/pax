@@ -219,7 +219,7 @@ const J_FOUNDSEQ: u64 = 18 // s_sequence as found
 const J_UUID: u64 = 19 // 2 words: s_uuid's 16 bytes
 const J_BAD: u64 = 21 // the refused feature bits
 const J_ABORT: u64 = 22 // sticky failure until a fresh mount resets this record
-const J_DEVICE_ERRS: u64 = 23 // physical device's journal error count when the journal was loaded
+const J_DEVICE_ERRS: u64 = 23 // pax#901: its device's fault count (block.journal_errors) when the journal was loaded
 const J_FR_SB: u64 = 24 // frames (physical): the superblock's copy
 const J_FR_SCR: u64 = 25 // the descriptor, revocation and commit blocks made here
 const J_FR_ESC: u64 = 26 // an escaped block's copy; the replay's reads
@@ -832,7 +832,7 @@ pub fn load(v: u64, dev: u64, bs: u64, nblocks: u64, uuid0: u64, uuid1: u64) -> 
         return R_FRAMES
     }
     put_jw(v, J_DEV, dev)
-    put_jw(v, J_DEVICE_ERRS, block.journal_errors(block.disk_of(dev)))
+    put_jw(v, J_DEVICE_ERRS, block.journal_errors(dev)) // pax#901: this volume's own device, not its disk
     put_jw(v, J_BS, bs)
     let sb = jw(v, J_FR_SB)
     if blocks_mapped(v) != nblocks || io(v, vblk.T_IN, 0, sb) != 0 {
@@ -1028,11 +1028,16 @@ fn abort(v: u64) -> u64 {
 }
 
 /// A cache eviction can fail outside commit. Its device error is sticky too.
+/// pax#901: a failed command this volume's own device cannot outlive since
+/// the journal was loaded (kernel/block's `journal_errors`: a write or FLUSH
+/// that reached it, through whatever device, or a read it needed); a count
+/// that can count no more is a failure too.
 pub fn failed(v: u64) -> bool {
     if base() == 0 || v >= JVOLS || jw(v, J_USED) == 0 {
         return false
     }
-    if jw(v, J_ABORT) == 0 && block.journal_errors(block.disk_of(jw(v, J_DEV))) != jw(v, J_DEVICE_ERRS) {
+    let now = block.journal_errors(jw(v, J_DEV))
+    if jw(v, J_ABORT) == 0 && (now != jw(v, J_DEVICE_ERRS) || now == block.FAULTS_MAX) {
         let _e = abort(v)
     }
     jw(v, J_ABORT) != 0

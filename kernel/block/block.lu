@@ -229,6 +229,9 @@ pub const AGAIN: u64 = 0xfffffffffffffdee
 /// -EIO. Never a success. Below 2^63, so a caller's top bit stays its own.
 pub const REFUSED: u64 = 0x4000000000000000
 
+/// pax#901: a device's fault count once it can count no more (`fault`): a journal that reads it has failed.
+pub const FAULTS_MAX: u64 = 0xffffffffffffffff
+
 // pax#901: why a read is made, given with it down to `request`: whether its failure is a fault of the journal on
 // its device. A read made for anything but the three below is REQUIRED, and so is a value not among them.
 const RP_REQUIRED: u64 = 1 // metadata, the journal's own blocks, a file's block read to be changed: fatal
@@ -378,6 +381,10 @@ const D_SAID: u64 = 23 // its refusals said (one line each kind)
 const D_NAMELEN: u64 = 24 // the partition's name (GPT), UTF-8, from D_NAME
 const D_NAME: u64 = 25
 const NAME_MAX: u64 = 128 // bytes: the 16 words from D_NAME (36 UTF-16 units are 108 at most)
+// pax#901: failed commands a journal on this device cannot outlive: each one counted once, on the device it was made
+// through and (a write, a FLUSH) on every claimed device of the disk whose sectors it reached. Only ever raised,
+// never cleared while the record lives (a new record starts at 0); FAULTS_MAX is kept once reached (`fault`).
+const D_JFAULTS: u64 = 41
 const D_OPENS: u64 = 48 // px79: open files on its node
 const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
 const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
@@ -1437,6 +1444,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
         x = disk
     }
     if s != vblk.S_OK {
+        failed_command(d, op, dw(d, D_START) + sector, n, purpose) // pax#901: R, once, outside the books' loop
         return neg(EIO)
     }
     0
@@ -1470,6 +1478,7 @@ pub fn flush(d: u64) -> u64 {
     kbump(K_FLUSHES, 1)
     if s != vblk.S_OK {
         bump_dw(disk, D_ERRORS, 1)
+        failed_command(disk, vblk.T_FLUSH, 0, 0, RP_REQUIRED) // pax#901: F
         return neg(EIO)
     }
     0
@@ -1676,6 +1685,13 @@ fn reap(disk: u64, force: bool) -> bool {
             break
         }
         x = disk
+    }
+    if s != vblk.S_OK {
+        // pax#901: Q, once a command, before its entries or buffers are settled; its extent as it was handed over
+        // (words 1 and 2, which no driver writes). Only two reads are no journal's: the cache's own queue reads
+        // only `prefetch`'s file data (AIO_DATA), and a chain reads only a node's raw reads (`raw_start`).
+        let why = if chain && own == O_RAW { RP_RAW } else if !chain && rd(f + AIO_DATA * 8) != 0 { RP_FILE_PAYLOAD } else { RP_REQUIRED }
+        failed_command(d, op, rd(f + 8), rd(f + 16), why)
     }
     if chain {
         ch_reaped(f, s == vblk.S_OK)
@@ -2716,13 +2732,72 @@ pub fn books(d: u64, which: u64) -> u64 {
     dw(d, D_READS + which)
 }
 
-/// The disk's device errors that can fail a journal. The ordinary books
-/// still count every failure, including a read the extent planner handled.
-/// In particular, a victim's failed write while looking for a buffer is
-/// still counted here, even when the following read is a planning read.
+/// pax#901: the failed commands device `d` (the journal's own device, never
+/// its disk) cannot outlive (D_JFAULTS): FAULTS_MAX once it can count no more.
+/// The ordinary books still count every failure, a planning or payload read's
+/// included. A victim's failed write while a buffer is looked for counts on
+/// the volumes it reached, whoever looked.
 pub fn journal_errors(d: u64) -> u64 {
-    if !present(d) { return 0 }
-    dw(d, D_ERRORS) - dw(d, D_PLAN_READ_ERRORS)
+    if !present(d) { return FAULTS_MAX }
+    dw(d, D_JFAULTS)
+}
+
+/// pax#901: one more fault on device `d` (D_JFAULTS), held at FAULTS_MAX once there: never back to a count a
+/// journal may have read when it was loaded.
+fn fault(d: u64) {
+    let n = dw(d, D_JFAULTS)
+    if n != FAULTS_MAX {
+        put_dw(d, D_JFAULTS, n + 1)
+    }
+}
+
+/// pax#901: whether device `x`'s sectors meet the `n` sectors from `at` (both absolute on its disk), by the
+/// difference of the two starts, never by adding to an end.
+fn touches(x: u64, at: u64, n: u64) -> bool {
+    let s = dw(x, D_START)
+    if at >= s { at - s < dw(x, D_SECTORS) } else { s - at < n }
+}
+
+/// pax#901: a command made through device `d` that failed at its completion (`request`, R; `flush`, F; `reap`,
+/// Q), counted here once. A write is a fault of `d` and of every other claimed device of its disk whose sectors
+/// its `n` from `at` reached (a raw write through the disk's node into a mounted partition, one across two, a
+/// partition's node into the mounted disk); a write whose extent is not inside the disk, of every claimed device
+/// there. A FLUSH has no sectors: a fault of the disk and of every claimed device on it. A read is a fault of `d`
+/// alone, unless made for a checked plan, a file's reader or a node's raw read. Another disk's devices are never
+/// looked at. Under the kernel lock, as its callers are; no I/O, no allocation.
+fn failed_command(d: u64, op: u64, at: u64, n: u64, purpose: u64) {
+    if !present(d) {
+        return
+    }
+    let disk = dw(d, D_DISK)
+    if op == vblk.T_OUT {
+        fault(d)
+        let cap = dw(disk, D_SECTORS)
+        let inside = n != 0 && n <= cap && at <= cap - n
+        var x = disk
+        while x < disk + DPD && x < count() {
+            if x != d && claimed(x) && (!inside || touches(x, at, n)) {
+                fault(x)
+            }
+            x += 1
+        }
+        return
+    }
+    if op == vblk.T_FLUSH {
+        fault(disk)
+        var y = disk + 1
+        while y < disk + DPD && y < count() {
+            if claimed(y) {
+                fault(y)
+            }
+            y += 1
+        }
+        return
+    }
+    if op == vblk.T_IN && (purpose == RP_CHECKED_PLAN || purpose == RP_FILE_PAYLOAD || purpose == RP_RAW) {
+        return
+    }
+    fault(d)
 }
 
 // --- mounts: a disk or one of its partitions, never both -------------------------
