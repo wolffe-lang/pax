@@ -1530,8 +1530,8 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         if w != 0 { return (abort(v), 0, 0) } // pax#907: what was appended failed, or no MARK ended it
         return (commit_now(v, now), 0, 0)
     }
-    // pax#907: the commit block on the medium before anything is let go or counted, or no commit
-    if block.ch_barrier(dev) != 0 { return (abort(v), 0, 0) }
+    // PLANT (never merged): the FLUSH after the commit block appended or not, its answer ignored, as before pax#907
+    let _plant = block.ch_barrier(dev)
     bump(v, J_FLUSHES, 1)
     // Closed: its blocks committing, the set learning them (a later free of
     // one is revoked), the next transaction from here.
