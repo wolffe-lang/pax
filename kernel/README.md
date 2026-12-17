@@ -1817,3 +1817,39 @@ tests/mpx6-journal's JQ rows boot a test kernel (tests/mpx6-journal.d/kmain_jour
 kernel/ with tests/mpx6-journal.d/jq-words.patch applied, which refuses chosen ring frames when they are taken or one
 chosen append, so the shipped kernel carries no test word. tests/mpx6-smp's CHAIN-RING holds the ring to whole or
 none, reserved only at a disk's bring-up.
+
+## A failed command fails the journals of the volumes it touched (pax#901)
+
+Each device record keeps D_JFAULTS (word 41): the failed commands a journal on that device cannot outlive. A command
+that fails is counted there once, where it finished (`request`, a waited request; `flush`, a waited FLUSH; `reap`, a
+request finished off the lock, the cache's or a chain's), after the ordinary books, by `failed_command`:
+
+- a write: on the device it was made through and on every other claimed device of the disk whose sectors it reached
+  (by the difference of the starts, never an end's sum; every claimed one when its extent is not inside the disk), so a
+  raw write through `vda` into a mounted `vda1`, one across `vda1` and `vda2`, or one through `vda1` into a mounted
+  `vda` counts where it landed, and a write the cache's eviction makes for one volume while another reads is the
+  first volume's;
+- a FLUSH (no sectors): on the disk and on every claimed device of it;
+- a read: on its device alone, unless it was made for a checked extent plan (`get_for_plan`), for a regular file's
+  reader (`payload_block`, `read_data_run`, and at `reap` the cache's own queue, which reads only `prefetch`'s file
+  data) or for a device node's raw read (`rw`, `rw_pages`, and at `reap` a chain, which reads only for `raw_start`).
+  Metadata, the journal's own blocks, a file block read to be changed (`wspan`'s partial block, an extent file's cut
+  tail) and a file the kernel reads for itself (a slow link's target, kernel/fstab's files) stay fatal.
+
+The count is only raised, by one, and kept at `FAULTS_MAX` once there; a new record starts at 0. kernel/journal keeps
+its own device's count when it loads (`load`) and fails when that device's count moves or reaches `FAULTS_MAX`
+(`failed`), never reading its disk's. Which reads are a reader's is said where the read is asked for: kernel/tree's
+`span` and page fills read through kernel/volume's and kernel/ext2's `payload_span`; `rspan` still reads through
+`dget`. D_ERRORS and D_PLAN_READ_ERRORS count every failure as before, and a reader still gets -EIO or a short count.
+
+| module or file | what |
+|---|---|
+| `block/` | read purposes (`RP_*`) given down through `cached`, `rw_checked` and `request` in place of the plan bool; `payload_block`; D_JFAULTS, `FAULTS_MAX`, `fault`, `touches`, `failed_command`; `journal_errors` reads D_JFAULTS |
+| `ext2/` | `payload_span` and `pget` (a reader's), `rspan` and `dget` (the rest) |
+| `volume/`, `tree/` | `payload_span`, asked for by `span` and `vfill` alone |
+| `journal/` | `load` and `failed` take their own device's count |
+
+tests/mpx6-journal's J901 rows boot kmain_console built on a copy of kernel/ given tests/mpx6-journal.d/
+j901-witness.py's test-only lines (each failed command said where it finished, with the books of its disk) and four
+words that choose paths the shipped kernel has; tests/mpx6-smp's FAULT-PURPOSE holds the charge, the purposes and the
+closed list of a reader's callers; tests/mpx6-journal.d/layout.py (JP-layout) holds the word and the baseline.
