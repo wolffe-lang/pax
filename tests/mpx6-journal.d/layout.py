@@ -5,8 +5,12 @@ one frame cannot drift into each other at a rebase.
 
     layout.py [kernel/journal/journal.lu [kernel/block/block.lu [kernel/ext2/ext2.lu]]]
 
-Also check the device record and how mount establishes the shared profile and the error baseline. A device
-record lives across mounts. Its checked read errors must not share any word with the off-lock request.
+Also check the device record and how mount establishes the shared profile and the fault baseline. A device
+record lives across mounts. Its checked read errors must not share any word with the off-lock request. pax#901: a
+journal fails on its own device's fault count (D_JFAULTS, a word of its own): raised once a failed command at each of
+the three places a command finishes (`request`, `flush`, `reap`), only ever raised and held at FAULTS_MAX, read by
+`journal_errors` alone; the journal keeps its device's count at load and compares that device's, never its disk's.
+The ordinary books (D_ERRORS, and D_PLAN_READ_ERRORS for a checked planning read) count as before.
 
 The run frame (4096 bytes):
   [0, RUN_FIRST * 24)                       #609's first runs (24 bytes each);
@@ -75,8 +79,8 @@ def lifetime(journal, block, ext2, bad):
     if len(re.findall(r"\bput_jw\(\w+,\s*J_XSHARED,", journal)) != 2:
         bad.append("review writes to J_XSHARED")
 
-    # Only a new device table or a vacant partition slot is zeroed. The
-    # journal snapshots the physical disk's adjusted count on each load.
+    # Only a new device table or a vacant partition slot is zeroed. pax#901:
+    # the journal keeps its own device's fault count on each load.
     ordered(block, "zeroed", "pax_tree_zero(pa + hh(), PAGE)")
     for name in ("start", "usb_disk"):
         ordered(block, name, "let f = zeroed()", "put_st(S_DEVF + k * DEVF + j, f)", "put_dw(d, D_PRESENT, 1)")
@@ -86,10 +90,27 @@ def lifetime(journal, block, ext2, bad):
         bad.append("review device record clears")
     if re.search(r"\bput_dw\(\w+,\s*D_PLAN_READ_ERRORS,", block):
         bad.append("D_PLAN_READ_ERRORS must not be reset on a live device")
-    ordered(block, "request", "bump_dw(x, D_ERRORS, 1)", "bump_dw(x, D_PLAN_READ_ERRORS, 1)")
-    ordered(block, "journal_errors", "dw(d, D_ERRORS) - dw(d, D_PLAN_READ_ERRORS)")
-    ordered(journal, "load", "put_jw(v, J_DEVICE_ERRS, block.journal_errors(block.disk_of(dev)))")
-    ordered(journal, "failed", "block.journal_errors(block.disk_of(jw(v, J_DEV))) != jw(v, J_DEVICE_ERRS)")
+    # pax#901: the fault word, written by `fault` alone (one more, held at FAULTS_MAX), never reset on a live device.
+    if len(re.findall(r"\b(?:put_dw|bump_dw)\(\w+,\s*D_JFAULTS,", block)) != 1:
+        bad.append("D_JFAULTS written other than by `fault`")
+    ordered(block, "fault", "let n = dw(d, D_JFAULTS)", "if n != FAULTS_MAX {", "put_dw(d, D_JFAULTS, n + 1)")
+    # The books as before, and the fault counted once after them at each place a command finishes.
+    ordered(block, "request", "bump_dw(x, D_ERRORS, 1)", "if purpose == RP_CHECKED_PLAN && op == vblk.T_IN {",
+            "bump_dw(x, D_PLAN_READ_ERRORS, 1)", "failed_command(d, op, dw(d, D_START) + sector, n, purpose)",
+            "return neg(EIO)")
+    ordered(block, "flush", "bump_dw(disk, D_ERRORS, 1)", "failed_command(disk, vblk.T_FLUSH, 0, 0, RP_REQUIRED)",
+            "return neg(EIO)")
+    ordered(block, "reap", "bump_dw(x, D_ERRORS, 1)", "failed_command(d, op, rd(f + 8), rd(f + 16), why)",
+            "ch_reaped(f, s == vblk.S_OK)")
+    ordered(block, "journal_errors", "dw(d, D_JFAULTS)")
+    if "D_ERRORS" in body(block, "journal_errors"):
+        bad.append("journal_errors reads the ordinary books")
+    ordered(journal, "load", "put_jw(v, J_DEVICE_ERRS, block.journal_errors(dev))")
+    ordered(journal, "failed", "let now = block.journal_errors(jw(v, J_DEV))",
+            "now != jw(v, J_DEVICE_ERRS) || now == block.FAULTS_MAX", "abort(v)")
+    for name in ("load", "failed"):
+        if "disk_of" in body(journal, name):
+            bad.append(f"journal {name} reads its disk's count, not its own device's")
 
 
 def main(argv):
@@ -103,8 +124,8 @@ def main(argv):
     consts = constants(text, "J_", bad)
     dev = constants(block, "D_", bad)
     jw = consts["JW"]
-    if "J_XSHARED" not in consts or "D_PLAN_READ_ERRORS" not in dev:
-        bad.append("missing J_XSHARED or D_PLAN_READ_ERRORS")
+    if "J_XSHARED" not in consts or "D_PLAN_READ_ERRORS" not in dev or "D_JFAULTS" not in dev:
+        bad.append("missing J_XSHARED, D_PLAN_READ_ERRORS or D_JFAULTS")
     spans = dict(SPANS, J_EXT0=2 * consts["EXT_INLINE"])
     if (consts["SETF"] != spans["J_FR_SET"] or consts["SETN"] > 1024 * consts["SETF"]
             or consts["LISTN"] > 512 * spans["J_FR_LIST"] or consts["REVN"] > 1024 * spans["J_FR_REV"]):
@@ -150,7 +171,8 @@ def main(argv):
         return 1
     print(f"layout: ok: run frame {said}; record words {min(words)} to {max(words)} of {jw}, none shared; "
           f"J_XSHARED={consts['J_XSHARED']} restored on mount and remount; "
-          f"D_PLAN_READ_ERRORS={dev['D_PLAN_READ_ERRORS']} of {dev['DW']} device words")
+          f"D_PLAN_READ_ERRORS={dev['D_PLAN_READ_ERRORS']} and D_JFAULTS={dev['D_JFAULTS']} of {dev['DW']} device words, "
+          f"the journal's baseline its own device's fault count")
     return 0
 
 
