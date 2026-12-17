@@ -1105,6 +1105,11 @@ Run `mount` to list the current mounts. As root, use `mount /dev/vdb1 /mnt` or `
 for a disk PAX already knows, then `umount /mnt` before removing it. See
 [Mounting a disk](docs/BOOT.md#mounting-a-disk) for the supported options and the limits on USB disks.
 
+PAX keeps **four USB storage records per boot**. A boot stick counts, and unplugging a disk does not
+free its record. This keeps old handles and pending writes separate from a replacement, even if you
+plug the same disk back in. After four recorded arrivals, the next one prints
+`no room for another USB disk until restart`. The limit does not apply to keyboards or mice.
+
 `paxpart` ships as `/bin/paxpart` in `pax-disktools` on the install medium and is copied to fresh installations.
 Use `paxpart list`, `dump`, or `verify` on an existing raw image or an identified whole disk, not a partition node.
 These commands need no network and never write or repair the table. See [Inspecting a partition table](docs/BOOT.md#inspecting-a-partition-table).

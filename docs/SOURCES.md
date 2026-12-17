@@ -1,5 +1,17 @@
 # SOURCES — what each change was written from
 
+## USB storage arrival and keyboard input while a disk is not ready (#900)
+
+- Read PAX at `f9b532e94`: `kernel/xhci`, `kernel/usb_storage`, `kernel/block`, `kernel/procfs`,
+  `kernel/files`, `kernel/klock`, `kernel/sched` and `kernel/interrupts` for device records, timing,
+  the mount and device lists, input and serialization. Read PAX's `tools/hotplug-session` and
+  `user/elf/hotplugprobe.c` for the USB fixture and its key receipts.
+- Read the USB Network Redirection protocol description 0.7, `docs/usb-redirection-protocol.md`
+  (SHA-256 `a93209f0a537fa4141dd5f55c4102ef24df5a4fa0c007ded45de15fcb973b338`), for endpoint
+  information, transfer direction and the 32-bit bulk packet length. Knowledge of USB 2.0 chapter 9,
+  USB Mass Storage Bulk-Only Transport 1.0 and SPC-4: the two endpoints, command and status wrappers,
+  TEST UNIT READY and fixed-format NOT READY sense data. No other implementation read.
+
 ## Login after a repair mount (#900)
 
 Read PAX at `30001bcd1`: `user/login` for the authenticated session and recovery rule, `kernel/fstab`
