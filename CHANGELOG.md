@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- `paxext2 --ext4-root` writes an ext4 volume with a 16 MiB journal and
+  indirect directory maps so PAX can grow the installed directories. It
+  rejects undersized final groups. Existing ext2 and ext3 output is unchanged.
+
 - **A required mount that fails is said, and nothing is written in its place** (pax#599). A line of /etc/fstab
   with no disk (and no `nofail`), a disk whose mount fails (`nofail` or not: it excuses only a disk that is not
   there) or a line refused by name used to leave its mount point a directory of the memory, or of the disk `/` is

@@ -855,7 +855,8 @@ paxfat [--offset BYTES] copy IMAGE SOURCE /PATH
 paxfat [--offset BYTES] ls IMAGE [/PATH]
 paxfat [--offset BYTES] cat IMAGE /PATH
 paxext2 [--from DIR] [--attrs FILE] [--label LABEL] [--seed TEXT]
-        [--inodes N] [--offset BYTES] [--exclude /DIR]... SIZE IMAGE
+        [--ext4-root | [--inodes N] [--journal BLOCKS] [--extents]]
+        [--offset BYTES] [--exclude /DIR]... SIZE IMAGE
 limine bios-install IMAGE 3
 ```
 
@@ -903,11 +904,11 @@ its headers and partition bounds remain 64-bit. The FAT ESP remains
 64 MiB, and FAT's hidden-sector offset must fit 32 bits.
 
 Files, directories and links are supported, not device-node creation.
-Source regular files remain limited to 0xffffffff bytes. The tools do
+Without extents, source regular files remain limited to 0xffffffff bytes. The tools do
 not resize or repair filesystems, provide power-failure transactions,
 or overwrite existing FAT files.
 
-The ext2 writer leaves `has_journal` clear unless `--journal BLOCKS` asks
+Outside the ext4 root profile, the writer leaves `has_journal` clear unless `--journal BLOCKS` asks
 for ext3: then it writes an empty internal journal in inode 8 (a v2 journal
 superblock, sequence 1, start 0, no journal feature, the volume's UUID, one
 user), sets `has_journal`, `s_journal_inum` 8 and the `s_jnl_blocks` backup
@@ -922,6 +923,27 @@ populated tree that walks as the plain build's. The host's `mkdisk --gpt
 `PAX_EXT2_WRITER=/path/to/paxext2` is an explicit host-builder override for
 ext2 only and rejects journalled requests. The root suite's `--fstype ext2`
 leg uses it without changing the default ext3 leg or its journal tests.
+
+`paxext2 --ext4-root` is a separate, fixed format, not an installer switch.
+It takes neither `--inodes`, `--extents` nor `--journal`. It sets exactly
+`has_journal`, `filetype`, `extent`, `sparse_super` and `large_file`. Its
+16 MiB journal occupies 4096 blocks, so the root needs at least 64 MiB.
+It uses 32,768 blocks per group and refuses a final group too small for
+its metadata and one data block, rather than shrinking the group size.
+Files, long links and the journal use extents. A file may be up to 2^44−1
+bytes long, with at most 536,870,911 allocated 4 KiB blocks including
+metadata. Short links stay inline. Directories use indirect maps, which
+PAX can grow. In contrast, the general `--extents` option also maps
+directories with extents. If Linux creates or converts a directory to
+extents, PAX returns `ENOSPC` when a new name needs another directory
+block, even when the volume has free blocks.
+
+The Linux phase of `tests/mpx6-fsck` runs the formatter and both checkers
+on this profile. For the live Linux write check, run
+`tests/mpx6-disktools.d/linux-rw.py` with Python 3, the resulting
+`root-profile/64.img`, the PAX checker, a fresh work directory and the
+`--kernel`, `--modules` and `--busybox` inputs of `tools/linux-blk`.
+It writes to a copy, not the original.
 
 `tests/mpx6-disktools` runs Linux differentials, compares static Limine on
 Linux with the same binary on PAX `/dev/vda`, then runs the three tools and

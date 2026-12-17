@@ -1,5 +1,19 @@
 # SOURCES — what each change was written from
 
+## Journalled ext4 root formatter
+
+- Read PAX at `f7d1982ff`: `user/disktools/paxext2`, `user/fsck`, the
+  disk tools' and checker's ext4 tests, `tools/linux-blk`, and the
+  writable profile and directory growth rows in `tests/mpx6-ext2.d/xw.py`.
+- The published ext4 layout (`super.rst`, `group_descr.rst`, `inodes.rst`,
+  `ifork.rst`, `journal.rst`), as recorded in the existing format tests:
+  group geometry, feature words, inode flags and journal fields.
+- Black-box runs only: e2fsprogs 1.47.0 (`mke2fs`, `dumpe2fs`, `debugfs`,
+  `e2fsck`) and Ubuntu Linux 6.8.0-31-generic under QEMU with the pinned
+  static BusyBox. Checked an append and growth of both an installed
+  directory and one Linux created. No kernel, shell or other filesystem
+  implementation source was read.
+
 ## E11 waits for its cut by progress and says where it stopped (pax#575)
 
 - Read PAX's own `tests/mpx6-ext2.d/write-cut.py`, `write-cut-row`, `tests/mpx6-ext2` and `tools/qemu-run`.

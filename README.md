@@ -537,10 +537,10 @@ Without `-no-reboot`, root's `reboot` restarts the machine and the same disk boo
 pax-home.img` and `debugfs` read it on the host: the file is the file system, with no partition table.
 
 An extent-mapped volume (ext4's extent trees, made by `paxext2 --extents` or by `mke2fs -t ext4` without 64bit,
-flex_bg, metadata_csum, huge_file, dir_index, dir_nlink, ext_attr, extra_isize and resize_inode) mounts read-only
+flex_bg, metadata_csum, huge_file, dir_index, dir_nlink, ext_attr, extra_isize and resize_inode) is recognised
 when the mount names `ext4`: `mount -t ext4`, an fstab line, or `rootfstype=ext4`. Its files, directories and links
-read through their trees; a damaged tree, directory or link answers EIO on its own path. Any other feature, a volume
-that needs recovery or holds an orphan list, and one not cleanly unmounted are refused by name, the disk untouched.
+read through their trees; a damaged tree, directory or link answers EIO on its own path. Unsupported features and orphan lists are refused.
+PAX checks a journal that needs recovery before replaying it.
 A node's eh_max is the room the node has or one or two under it, which e2fsck accepts (measured at rooms of 4, 84
 and 340 entries) and Linux reads; any other value is damage. Volumes of 1 and 4 KiB blocks are held to rows; 2 KiB
 blocks are admitted and take the same rule (a room of 169), but no row or measurement covers them yet. Linux, reading
@@ -550,7 +550,11 @@ read. It lists a directory with a hole in it as complete and calls a name in the
 because a missing directory block cannot prove a name is not there. It reads a tree whose eh_max is three or more
 under the room, which e2fsck calls corrupt; PAX answers EIO. A mapped page whose blocks cannot be read still maps
 as zeros, as it does on ext2 and ext3, where Linux answers SIGBUS; that is to be fixed separately (pax#571).
-Writing extent volumes is later work; ext2 and ext3 asks are unchanged, and the installer still formats ext3.
+The writable profile uses a journal and 4 KiB blocks in groups of 32,768. The installer still defaults to ext3.
+An extent-mapped directory can accept a name that fits in its existing blocks, but PAX cannot grow it: adding a
+name that needs another block returns `ENOSPC` even if the disk has room. This also applies to directories Linux
+creates or converts to extents. `paxext2 --ext4-root` avoids that limit for the directories it creates by using
+the indirect map. It still uses extents for files, long symbolic links and the journal.
 
 An ext2 or ext3 inode carrying ext4's EXTENTS_FL or INLINE_DATA_FL is damage, as e2fsck calls it on every inode type,
 and is never read as block pointers: its name answers EIO with a line naming the device, the inode and the flag
@@ -1087,7 +1091,7 @@ The disk tools are built as static Linux executables and run unchanged on PAX:
 | `paxpart` | Read and verify GPT or MBR, including EBR logical partitions | sgdisk, sfdisk |
 | `paxgpt` | Write a GPT | sgdisk, sfdisk |
 | `paxfat` | Write FAT32 and VFAT | dosfstools, mtools |
-| `paxext2` | Write an ext2 tree with modes, owners, times, symbolic and hard links (optional internal journal with `--journal`) | e2fsprogs |
+| `paxext2` | Write an ext2 tree, add an ext3 journal with `--journal`, or format the journalled ext4 profile with `--ext4-root` | e2fsprogs |
 
 `paxext2` formats volumes through 16 TiB less one 4 KiB block, with fully initialized inode tables and sparse
 superblock backups. Its large-volume inode density follows Linux's defaults. File data beyond 2 TiB is written and
