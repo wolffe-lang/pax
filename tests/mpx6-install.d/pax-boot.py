@@ -165,31 +165,34 @@ def blob(label, n):
 # --- the installed disk, as pax-install writes it ------------------------------------------------------------
 
 
-def config_text(uuid):
-    """The installer's ext3 entry (user/install/prepare.lu's profile_config_text)."""
-    return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
-            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+def config_text(uuid, profile='ext3'):
+    """The installer's own entry (including the original ext2 title)."""
+    title = 'ext2 developer preview' if profile == 'ext2' else profile
+    return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {title}\n    protocol: limine\n'
+            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
 
 
 def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, profile='ext3'):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
-    last = (ROOT_START + root_mib * MIB) // 512 - 1
+    start = 514 * MIB if profile == 'ext4' else ROOT_START
+    first = start // 512
+    last = (start + root_mib * MIB) // 512 - 1
     with open(img, 'wb') as f:
-        f.truncate(ROOT_START + root_mib * MIB + MIB)
-    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, '1:esp:4096:135167:esp', f'2:linux:135168:{last}:root',
+        f.truncate(start + root_mib * MIB + MIB)
+    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, f'1:esp:4096:{first - 1}:esp', f'2:linux:{first}:{last}:root',
           '3:bios:2048:4095:bios'])
-    fat('--seed', seed, 'mkfs', img, ESP_BYTES)
+    fat('--seed', seed, 'mkfs', img, start - ESP_START)
     for p in ('/EFI', '/EFI/BOOT', '/boot', '/boot/limine'):
         fat('mkdir', img, p)
     dump = must([DISKTOOLS / 'paxgpt', '--dump', img]).stdout
     uuid = next(w.split('=', 1)[1].lower() for line in dump.splitlines() if line.startswith(f'{img}2 :')
                 for w in (x.strip() for x in line.split(',')) if w.startswith('uuid='))
-    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid).encode()),
+    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid, profile).encode()),
                        ('BOOTX64.EFI', efi)):
         (d / f'in-{name}').write_bytes(data)
     for src, dst in (('pax', '/boot/pax'), ('limine-bios.sys', '/boot/limine/limine-bios.sys'),
@@ -431,7 +434,7 @@ def esp_path(p):
 class Case:
     """One installed disk and its root, generation 1 holding kernel 1-1."""
 
-    def __init__(self, name, k1=None):
+    def __init__(self, name, k1=None, profile='ext3'):
         self.d = WORK / name
         if self.d.exists():
             shutil.rmtree(self.d)
@@ -455,12 +458,13 @@ class Case:
                   '3-1': blob('kernel 3-1', (1 << 20) + 8192)}
         self.efi = blob('BOOTX64.EFI 1', 98304)
         self.bios = blob('limine-bios.sys 1', 65536)
-        self.uuid = make_disk(self.d, self.img, f'pm28-{name}', self.k['1-1'], self.efi, self.bios)
+        self.uuid = make_disk(self.d, self.img, f'pm28-{name}', self.k['1-1'], self.efi, self.bios,
+                              root_mib=64 if profile == 'ext4' else ROOT_MIB, profile=profile)
         self.root = Root(self.d / 'root')
         self.root.commit('1-1', self.k['1-1'], self.efi, self.bios)
         self.root.install_pax_boot()
         self.cmdline = self.d / 'cmdline'
-        self.cmdline.write_text(f'quiet root=PARTUUID={self.uuid} rootfstype=ext3 rw\n')
+        self.cmdline.write_text(f'quiet root=PARTUUID={self.uuid} rootfstype={profile} rw\n')
 
     def action(self, verb='sync'):
         return boot_action(self.root, self.img, self.tools, self.cmdline, verb)
@@ -612,6 +616,23 @@ def ok_action(c, name, verb='sync'):
         row(name, False, why_action(r) + f' ({verb})')
         return None
     return r
+
+
+def profile_rows():
+    for profile in ('ext2', 'ext3', 'ext4'):
+        name = 'PB-profile-' + profile
+        c = Case(name, profile=profile)
+        r = c.action()
+        text = c.conf()
+        want = f'quiet root=PARTUUID={c.uuid} rootfstype={profile} rw pax.kernel={sha(c.k["1-1"])[:16]}'
+        ok = r is not None and not r[0] and kernel_entries(text) == [('PAX 1-1', 'boot():/boot/pax', want)]
+        row(name, ok, f'configuration sha256 {sha(text.encode())}' if ok else why_action(r) + ': ' + text)
+    c = Case('PB-profile-edited', profile='ext4')
+    edited = c.d / 'unknown.conf'
+    edited.write_text(c.conf().replace('rootfstype=ext4', 'rootfstype=other'))
+    fat('replace', c.img, edited, '/boot/limine/limine.conf')
+    ok, why = refused('PB-profile-edited', c, 'boot-config-modified')
+    row('PB-profile-edited', ok, why)
 
 
 def pb1():
@@ -1953,6 +1974,9 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
+    if sys.argv[4:] == ['--profiles']:
+        profile_rows()
+        return int(bool(bad))
     if len(sys.argv) > 4 and sys.argv[4] == '--trial':
         legs, v1 = sys.argv[8:], None
         if len(legs) >= 2 and legs[0] == '--v1':
@@ -1975,7 +1999,7 @@ def main():
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
-    for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
+    for f in (profile_rows, pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
               pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
         try:
             f()
