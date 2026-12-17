@@ -1799,3 +1799,36 @@ SLEEP-TICKS checks that a 1 ms sleep started just after a tick crosses one tick 
 spinners on N processors and checks that a thread woken by its deadline or a futex runs at the next dispatch, not
 behind the N queued spinners. URGENT-RESCHED keeps every processor busy and checks that each urgent wake of a pty's
 reader interrupts exactly one processor.
+
+## A commit is counted only after its blocks are on the disk (pax#907)
+
+A disk's chain (kernel/block: the FIFO of copies, FLUSHes and MARKs that keeps ordered writes off the kernel lock) keeps
+its entries in a ring of 32 frames, 64 entries a frame. The ring used to be taken at the disk's first use and kept
+with gaps when memory was short; an entry that reached a missing frame took one then, and when that failed too a
+FLUSH was dropped without a word and a MARK's ticket came back 0, which reads as reached and successful. A journal
+commit could then be counted, its blocks let go and fsync answer 0 before the commit block was on the disk.
+
+Now `ring_up` takes a disk's request frame and its whole ring together when the disk comes up (after every disk's
+record is made and its table read; a USB disk when it attaches): 33 frames, 132 KiB a disk, 264 frames for eight
+disks, or none kept. A frame that cannot be had gives back every one taken, says so once, and leaves the disk with no
+chain: its writes, FLUSHes and journal commits are made and waited for as they were before the chain (`request`,
+`flush`, kernel/journal's `commit_now`). No disk changes path after it comes up, so none changes inside a run, and
+nothing on the chain's path takes a frame while the system runs.
+
+A ticket says which: 0 is a disk with no chain (nothing appended, nothing to wait for); `REFUSED` is a chain that
+could not take a MARK (`reached` yes, `status` and `ch_wait` -EIO, never success). `ch_flush` and `ch_barrier` answer
+-EIO for a FLUSH not appended. kernel/journal fails a commit (the journal aborts, its blocks kept) when its barrier
+before or after the commit block, a checkpoint barrier, an empty commit's FLUSH or its MARK cannot be appended, and
+applies a commit (`finish`) only through a MARK's ticket. A plain volume's sync whose barrier between classes cannot
+be appended leaves the later classes dirty and answers -EIO; `write_now` FLUSHes under the lock instead.
+
+| module or file | what |
+|---|---|
+| `block/` | `ring_frame` (every ring frame taken there), `ring_up` and `ring_refused`; `aio` only reads D_AIO; `ch_put` takes no frame; `REFUSED`, `marked`, `chained`; `ch_flush` and `ch_barrier` answer; `ch_mark`, `reached`, `status`, `ch_wait`, `run` and `write_now` tell no chain from a refused append |
+| `journal/` | `commit_start`: `commit_now` on a disk with no chain, every barrier and MARK checked before anything is counted; `finish` takes only a MARK's ticket |
+| `kmain_journal_wx.lu` | the guard-cut row's chain wait answers a FLUSH that was not appended |
+
+tests/mpx6-journal's JQ rows boot a test kernel (tests/mpx6-journal.d/kmain_journal_ring.lu) built on a copy of
+kernel/ with tests/mpx6-journal.d/jq-words.patch applied, which refuses chosen ring frames when they are taken or one
+chosen append, so the shipped kernel carries no test word. tests/mpx6-smp's CHAIN-RING holds the ring to whole or
+none, reserved only at a disk's bring-up.
