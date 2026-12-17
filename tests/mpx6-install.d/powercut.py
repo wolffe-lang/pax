@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
-"""An installed ext3 root cut by power mid-write, replayed by PAX and by Linux's e2fsck.
+"""An installed ext3 or ext4 root cut by power mid-write, replayed by PAX and by Linux's e2fsck.
 
   powercut.py WORK FIRMWARE [IMAGE] [--flushcut]
+  powercut.py WORK FIRMWARE IMAGE --ext4 CHECKER
+
+The second form is a qualification row for an installed ext4 disk. Run it
+once per firmware (bios and uefi) in separate work directories. It always
+runs the flush cuts too, checks the 512 MiB EFI layout and exact ext4
+features, and requires the offline PAX checker after a replay. Its row
+names start with I-ext4- instead of I-ext3-.
 
 On a lane-owned copy of the installed disk (session.py's way: the target
 alone, QEMU's monitor, no host signals): the first boot starts a shell loop
@@ -42,6 +49,7 @@ row runs whatever an earlier one said, and the exit is 1 if any failed):
       so a missing or misplaced flush shows.
 """
 from pathlib import Path
+import argparse
 import json
 import os
 import re
@@ -52,12 +60,22 @@ import sys
 import threading
 import time
 
-args = [a for a in sys.argv[1:] if a != '--flushcut']
-flushcut = '--flushcut' in sys.argv[1:]
-work = Path(args[0])
-firmware = args[1]
-source = Path(args[2]) if len(args) > 2 else work / 'target.img'
-ROOT_START = 69206016
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('work', type=Path)
+parser.add_argument('firmware', choices=['bios', 'uefi'])
+parser.add_argument('image', type=Path, nargs='?')
+parser.add_argument('--flushcut', action='store_true')
+parser.add_argument('--ext4', metavar='CHECKER', type=Path)
+args = parser.parse_args()
+if args.ext4 and (not args.image or not args.image.is_file() or not os.access(args.ext4, os.X_OK)):
+    parser.error('--ext4 requires an installed image and the executable PAX checker')
+work = args.work
+work.mkdir(parents=True, exist_ok=True)
+firmware = args.firmware
+source = args.image or work / 'target.img'
+flushcut = args.flushcut or bool(args.ext4)
+PROFILE = 'ext4' if args.ext4 else 'ext3'
+ROOT_START = 538968064 if args.ext4 else 69206016
 COMMITS = 12  # seconds of the loop before the cut: two flusher turns at least
 LOOP = 'n=0; while :; do echo "cut $n" > /root/cut-$n; n=$((n+1)); done'
 FILES = 3000  # the flush cut's files: a few commits under TCG, then the unmount's checkpoint
@@ -94,7 +112,22 @@ def copy(src, dst):
 def root_bytes(disk):
     # The installed root's length: the GPT's partition 2 (sfdisk --json's sectors).
     out = subprocess.run(['sfdisk', '--json', str(disk)], capture_output=True, check=True).stdout
-    parts = [x for x in json.loads(out)['partitiontable']['partitions'] if int(x['start']) == ROOT_START // 512]
+    table = json.loads(out)['partitiontable']
+    entries = table['partitions']
+    if args.ext4:
+        starts = [(int(x['start']), int(x['size'])) for x in entries]
+        if (table['label'] != 'gpt' or int(table['sectorsize']) != 512 or len(entries) != 3 or
+                starts[0] != (4096, 1048576) or starts[1][0] != ROOT_START // 512 or starts[2] != (2048, 2048)):
+            fail(f'wrong ext4 install layout: {starts}')
+        with disk.open('rb') as f:
+            f.seek(ROOT_START + 1024)
+            sb = f.read(1024)
+        def word(at):
+            return int.from_bytes(sb[at:at + 4], 'little')
+        if (sb[56:58] != b'\x53\xef' or word(24) != 2 or word(32) != 32768 or word(4) * 8 != starts[1][1] or
+                (word(92), word(96) & ~4, word(100), word(224)) != (4, 66, 3, 8)):
+            fail('root is not the journalled ext4 install profile')
+    parts = [x for x in entries if int(x['start']) == ROOT_START // 512]
     if len(parts) != 1:
         fail(f'no partition 2 at byte {ROOT_START}: ' + out.decode(errors='replace')[-400:])
     return int(parts[0]['size']) * 512
@@ -200,9 +233,9 @@ def boot(tag, drive, steps, until, seconds, cut=None):
     return re.sub(r'\x1b\[[0-9;?=<>]*[A-Za-z]', '', s)
 
 
-def mounted_ext3(first):
-    if not re.search(r'^root: PARTUUID=[0-9a-fA-F-]+ \(vda2\) on /: ext3, read-write, data=ordered$', first, re.M):
-        fail('the first boot did not mount an ext3 root read-write:\n' + first[-2000:])
+def mounted_root(first):
+    if not re.search(rf'^root: PARTUUID=[0-9a-fA-F-]+ \(vda2\) on /: {PROFILE}, read-write, data=ordered$', first, re.M):
+        fail(f'the first boot did not mount an {PROFILE} root read-write:\n' + first[-2000:])
 
 
 def cut_state(root, tag):
@@ -211,7 +244,7 @@ def cut_state(root, tag):
     (work / f'powercut-{firmware}-{tag}.dumpe2fs').write_bytes(h.stdout + h.stderr)
     features = re.search(rb'^Filesystem features:(.*)$', h.stdout, re.M)
     start = re.search(rb'^Journal start:\s+(\d+)$', h.stdout, re.M)
-    if not features or not start:
+    if h.returncode != 0 or not features or not start:
         fail('dumpe2fs names no features or journal start: ' + h.stdout.decode(errors='replace')[-1500:])
     before = subprocess.run(['e2fsck', '-fn', str(root)], capture_output=True)
     (work / f'powercut-{firmware}-{tag}.fsck').write_bytes(before.stdout + before.stderr)
@@ -296,6 +329,13 @@ def linux_replay(root, tag, inspect=None):
             fail(f'e2fsck -fy exit {y.returncode}: ' + (y.stdout + y.stderr).decode(errors='replace')[-1500:])
         if n.returncode != 0 or b'WARNING' in n.stdout + n.stderr:
             fail(f'e2fsck -fn after e2fsck -fy: exit {n.returncode}\n' + (n.stdout + n.stderr).decode(errors='replace')[-1500:])
+        if args.ext4:
+            plain = subprocess.run(['e2fsck', '-fn', str(only)], capture_output=True)
+            (work / f'powercut-{firmware}-{tag}-only-n.log').write_bytes(plain.stdout + plain.stderr)
+            if plain.returncode != 0 or b'WARNING' in plain.stdout + plain.stderr:
+                fail('e2fsck -fn not clean after journal-only replay')
+            if tag == 'cut' and b'recovering journal' not in j.stdout + j.stderr:
+                fail('Linux did not replay the monitor cut')
         unexpected, fields = compare(only, full)
         if unexpected:
             fail(f'e2fsck -fy changed more than the journal-only replay, at (byte, block) {unexpected}; its output:\n'
@@ -316,8 +356,8 @@ def pax_replay(disk, tag, recovery):
     m = re.search(r'ext2: vda2: recovering the journal: (\d+) transactions? (?:\(sequence (\d+) to (\d+)\), )?(\d+) blocks written home, (\d+) revoked; recovery complete', second)
     if recovery and (not m or int(m[1]) < 1):
         fail('the second boot did not recover the journal:\n' + second[-3000:])
-    if '/dev/root / ext3 rw,relatime 0 0' not in second:
-        fail('the replayed root is not mounted ext3:\n' + second[-2000:])
+    if f'/dev/root / {PROFILE} rw,relatime 0 0' not in second:
+        fail(f'the replayed root is not mounted {PROFILE}:\n' + second[-2000:])
     after = extract(disk, f'powercut-{firmware}-{tag}-root.img')
     try:
         check = subprocess.run(['e2fsck', '-fn', str(after)], capture_output=True)
@@ -329,6 +369,11 @@ def pax_replay(disk, tag, recovery):
         if not re.search(rb'^Filesystem state:\s+clean$', h.stdout, re.M) or not re.search(rb'^Journal start:\s+0$', h.stdout, re.M) \
                 or b'needs_recovery' in (re.search(rb'^Filesystem features:(.*)$', h.stdout, re.M) or [b'', b''])[1]:
             fail('after the replay and halt the root is not clean with an empty log:\n' + h.stdout.decode(errors='replace')[-1500:])
+        if args.ext4:
+            offline = subprocess.run([args.ext4, '-fn', after], capture_output=True)
+            (work / f'powercut-{firmware}-{tag}.pax-fsck').write_bytes(offline.stdout + offline.stderr)
+            if offline.returncode or b'fsck.ext2: 0 findings, 0 planned repairs, 0 uncorrected' not in offline.stdout:
+                fail(f'PAX checker did not find the replayed root clean: {offline.stdout[-1000:]!r}')
     finally:
         after.unlink(missing_ok=True)
     return (f'PAX recovered {m[1]} transaction(s), {m[4]} blocks home' if m else 'PAX mounted it with nothing to recover') + \
@@ -337,13 +382,19 @@ def pax_replay(disk, tag, recovery):
 
 # The monitor cut: a loop of file creations in /root (each an inode, a directory
 # entry and both bitmaps: journalled metadata), stopped COMMITS seconds in.
+if args.ext4:
+    # Check the fixture before launching either boot or making a copy.
+    try:
+        root_bytes(source)
+    except (RowFail, OSError, KeyError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f'FAIL I-ext4-fixture-{firmware}: {exc}')
 image = copy(source, work / f'powercut-{firmware}.img')
 state = {}
 
 
 def monitor_cut_linux():
     first = boot('cut', file_drive(image), [(1, LOOP)], None, COMMITS)
-    mounted_ext3(first)
+    mounted_root(first)
     root = extract(image, f'powercut-{firmware}-cut-root.img')
     try:
         state['needs'], state['start'], state['before'] = cut_state(root, 'cut')
@@ -363,8 +414,8 @@ def monitor_cut_pax():
             f'e2fsck -fn on the cut root exit {state["before"]} (unreplayed); ' + text)
 
 
-verdict(f'I-ext3-powercut-e2fsck-{firmware}', monitor_cut_linux)
-verdict(f'I-ext3-powercut-{firmware}', monitor_cut_pax)
+verdict(f'I-{PROFILE}-powercut-e2fsck-{firmware}', monitor_cut_linux)
+verdict(f'I-{PROFILE}-powercut-{firmware}', monitor_cut_pax)
 image.unlink(missing_ok=True)
 
 
@@ -382,9 +433,11 @@ def flush_cut():
         create = f'n=0; while [ $n -lt {FILES} ]; do echo "cut $n" > /root/cut-$n; n=$((n+1)); done; exit'
         first = boot('flushcut', drive, [(1, create)], rb'\r?\nhalt\r?\n', None)
         held.join(timeout=30)
+        if held.is_alive():
+            fail('the flush-keeping disk did not stop')
         if held.error:
             fail('the flush-keeping disk failed: ' + held.error)
-        mounted_ext3(first)
+        mounted_root(first)
         s = held.stats
         if s['flushes_with_data'] < 1:
             fail(f'no FLUSH carried a write: {s}')
@@ -450,5 +503,5 @@ def flush_cut():
 
 
 if flushcut:
-    verdict(f'I-ext3-flushcut-{firmware}', flush_cut)
+    verdict(f'I-{PROFILE}-flushcut-{firmware}', flush_cut)
 sys.exit(1 if failed else 0)
