@@ -1284,10 +1284,11 @@ fn gc_run(cx: u64, v: u64, d: u64, old: u64, low: u64) {
     let running = journal.running(v)
     // The running transaction's ordered data on the disk, behind a FLUSH; no log, no commit block.
     let data = block.ch_data(d)
-    block.ch_barrier(d)
+    let fb = block.ch_barrier(d) // pax#907: a FLUSH the chain could not take is the wait's answer
     let tk = block.ch_mark(d)
     block.kick(d)
-    let dwait = block.ch_wait(d, tk)
+    let w = block.ch_wait(d, tk)
+    let dwait = if fb != 0 { fb } else { w }
     let ro = ext2.read_only(v)
     row("gcut-run")
     kv("groups", groups)
