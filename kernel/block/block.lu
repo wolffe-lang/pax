@@ -1526,7 +1526,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
         x = disk
     }
     if s != vblk.S_OK {
-        failed_command(d, op, dw(d, D_START) + sector, n, purpose) // pax#901: R, once, outside the books' loop
+        failed_command(d, op, dw(d, D_START) + sector, n, if purpose == RP_FILE_PAYLOAD { RP_REQUIRED } else { purpose }) // PLANT: a waited payload read fatal
         return neg(EIO)
     }
     0
