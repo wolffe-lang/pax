@@ -1,12 +1,15 @@
 //! paxext2: ext2 layout from the documented ext4 legacy-format fields.
 //! paxext2 [--from DIR] [--attrs FILE] [--label LABEL] [--seed TEXT]
-//!         [--inodes N] [--offset BYTES] [--journal BLOCKS] [--extents]
+//!         [--offset BYTES] [--ext4-root | [--inodes N] [--journal BLOCKS] [--extents]]
 //!         [--exclude /DIR]... SIZE IMAGE
-//! 4 KiB blocks, 256-byte inodes, sparse-super backups. No journal unless
-//! --journal names its blocks (journal.lu): then ext3, has_journal and an
+//! 4 KiB blocks, 256-byte inodes, sparse-super backups. In the general format,
+//! --journal adds a journal of the given size in blocks (journal.lu): ext3, has_journal and an
 //! empty internal journal in inode 8. --extents makes it ext4 as X3 profiles
 //! it (ifork.rst): `extent` set, every file, directory, slow link and the
-//! journal mapped by an extent tree (inode.lu); without it nothing changes.
+//! journal mapped by an extent tree (inode.lu).
+//! --ext4-root instead fixes the journal at 16 MiB, uses full-size groups
+//! even on a short last group and leaves directories on the indirect map
+//! so PAX can grow them. Files, slow links and the journal use extents.
 
 use diskio
 use std.x.crypto.sha2
@@ -22,7 +25,7 @@ struct Group {
 
 const EXT2_MAX: int = 17592186040320 // (2^32 - 1) blocks of 4096 bytes
 
-struct Fs { fd: int, base: int, blocks: int, bpg: int, ipg: int, groups: List[Group], next: int, extents: bool }
+struct Fs { fd: int, base: int, blocks: int, bpg: int, ipg: int, groups: List[Group], next: int, extents: bool, root_profile: bool }
 
 fn has_super(group: int) -> bool {
     if group == 0 || group == 1 { return true }
@@ -96,7 +99,7 @@ fn zero_blocks(fs: Fs, start: int, count: int) -> () ! {io} {
     }
 }
 
-fn layout(fd: int, base: int, bytes: int, requested: int) -> Fs ! {invalid} {
+fn layout(fd: int, base: int, bytes: int, requested: int, root_profile: bool) -> Fs ! {invalid} {
     let blocks = bytes / 4096
     // mke2fs 1.47.0: small below 512 MiB, default below 4 TiB,
     // big (32 KiB/inode) from 4 TiB through this format's 16 TiB bound.
@@ -114,6 +117,9 @@ fn layout(fd: int, base: int, bytes: int, requested: int) -> Fs ! {invalid} {
         let last = blocks - (count - 1) * bpg
         let prefix = if has_super(count - 1) then 1 + (count * 32 + 4095) / 4096 else 0
         if last > prefix + 2 + ipg / 16 { break }
+        // A writable ext4 root requires 32768 blocks per group. The
+        // planner must exclude any unusable tail from the partition.
+        if root_profile { return invalid }
         bpg -= 8
         if bpg < 2048 { return invalid }
         count = (blocks + bpg - 1) / bpg
@@ -138,7 +144,7 @@ fn layout(fd: int, base: int, bytes: int, requested: int) -> Fs ! {invalid} {
             dirs: if g == 0 then 1 else 0,
         })
     }
-    Fs { fd: fd, base: base, blocks: blocks, bpg: bpg, ipg: ipg, groups: groups, next: 0, extents: false }
+    Fs { fd: fd, base: base, blocks: blocks, bpg: bpg, ipg: ipg, groups: groups, next: 0, extents: false, root_profile: root_profile }
 }
 
 /// The volume's UUID: the seed's and the epoch's, so a rebuild is the same.
@@ -222,10 +228,16 @@ fn finish(fs: Fs, epoch: int, label: str, seed: str, jnl: List[int]) -> () ! {io
 fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
     var source = "", attrs_path = "", label = "pax", seed = ""
     var inodes: int = 0, base: int = 0, journal: int = 0
-    var extents = false
+    var extents = false, root_profile = false
     var excludes = List[str]()
     var i = 0
     while i < args.len && args[i].starts_with("--") {
+        if args[i] == "--ext4-root" {
+            if root_profile { return invalid }
+            root_profile = true
+            i += 1
+            continue
+        }
         if args[i] == "--extents" { extents = true; i += 1; continue }
         if i + 1 >= args.len { return invalid }
         let value = args[i + 1]
@@ -246,6 +258,11 @@ fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
         i += 2
     }
     if i + 2 != args.len { return invalid }
+    if root_profile {
+        if journal != 0 || extents || inodes != 0 { return invalid }
+        journal = 4096
+        extents = true
+    }
     let bytes = diskio.size(args[i])?
     let path = args[i + 1]
     if bytes > EXT2_MAX { return too_large }
@@ -265,7 +282,7 @@ fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
     let limit = if extents then 17592186044415 else 4294967295
     let nodes = collect(source, attrs, excludes, epoch, limit)?
     // Validate the geometry and inode budget before opening the destination.
-    var fs = layout(-1, base, bytes, inodes)?
+    var fs = layout(-1, base, bytes, inodes, root_profile)?
     fs.extents = extents
     for n in nodes { if n.ino > fs.groups.len * fs.ipg { return full } }
     if journal != 0 && !journal_fits(journal, fs.blocks) { return invalid }
