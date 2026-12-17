@@ -87,7 +87,6 @@ fn pick_profile(mut lg: Log, t: Target) -> str ! {cancelled, io, too_small} {
     if !four { say(mut lg, "ext4 needs a 512 MiB EFI partition and a root of at least 64 MiB.") }
     if !three { say(mut lg, "ext3 needs a root of at least 64 MiB.") }
     say(mut lg, if three then "Root file system (Enter takes ext3):" else "Root file system (only ext2 fits; enter 3 to select it):")
-    if four { say(mut lg, "  1. {labels[0]}") }
     if three { say(mut lg, "> 2. {labels[1]}") }
     say(mut lg, "  3. {labels[2]}")
     let prompt = if three then "Number, Enter selects, q cancels: " else "Number, q cancels: "
