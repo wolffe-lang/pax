@@ -23,7 +23,9 @@ def check_log(text):
                  'linux-blk: unmount 0', 'linux-blk: end', 'linux-blk: qemu exit 0']:
         require(lines.count(want) == 1, f'missing or repeated: {want}')
     require('EXT4-fs error' not in text, 'Linux reported a filesystem error')
-    versions = [l.split()[-1] for l in lines if l.startswith('linux-blk: uname ')]
+    # The first guest line can follow SeaBIOS's 'Booting from ROM..'
+    # and terminal reset bytes without an intervening newline.
+    versions = re.findall(r'linux-blk: uname ([a-zA-Z0-9._+-]+)$', text.replace('\r', ''), re.M)
     require(len(versions) == 1, 'missing or repeated Linux version')
     return versions[0]
 
