@@ -7,6 +7,11 @@ the pulled disk's buffers and the same disk plugged in again.
     pull.py --images DIR      (the rows' images made with the real tools and read back)
     pull.py --beat PROBE      (the probe's heartbeat, stopped 2.5 s past its mark, on the host)
 
+The exec and cwd rows (EXTRA_ROWS, asked by name): exec runs /mnt/prog (the probe, from the USB disk), pulls the disk
+while it waits, and it then touches the last page of 1 MiB of its own data it never used: SIGBUS, or the right
+bytes from memory. cwd sits in /mnt/sub, is pulled while idle, opens f1 by a relative name, calls getcwd and
+leaves by chdir("/"): EIO or the right answer, never ENOENT for a name that exists.
+
 A row is SCENARIO-FS-CPUS, for example fsync-ext3-4; calm rows are the control (no pull). The hub rows,
 hubpull-SCENARIO-ext3-CPUS and hubgone-fsync-ext3-CPUS, run only when named (--rows): the disk at port 1.1 behind
 QEMU's usb-hub at root port 1, hubpull pulling the disk and hubgone the hub. STALL's facts name how the stage in
@@ -56,6 +61,11 @@ HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "
             for n in (1, 4)]
 
 
+# A program running from the pulled disk (exec: it touches a page it never used) and a current directory on it (cwd:
+# a relative name, getcwd, then out). Asked by name (--rows); not in the default run.
+EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1), ("ext2", 4), ("ext3", 1))]
+
+
 def parse_row(row):
     """(topology, scenario, fs, cpus): topology root, hubpull or hubgone."""
     parts = row.split("-")
@@ -81,12 +91,18 @@ def run(argv, **kw):
     return r.stdout + r.stderr
 
 
-def usb_image(d, fs):
-    """A 40 MiB disk: one MBR partition from 1 MiB, ext2 or ext3, holding origin and big8."""
+def usb_image(d, fs, probe=None):
+    """A 40 MiB disk: one MBR partition from 1 MiB, ext2 or ext3, holding origin and big8; with `probe`, also prog
+    (the probe, for exec's row) and sub/f1 (for cwd's)."""
     seed = d / "seed"
     seed.mkdir()
     (seed / "origin").write_text("origin-pull\n")
     (seed / "big8").write_bytes(pattern(8 * MIB, ord("b")))
+    if probe is not None:
+        (seed / "prog").write_bytes(Path(probe).read_bytes())
+        os.chmod(seed / "prog", 0o755)
+        (seed / "sub").mkdir()
+        (seed / "sub" / "f1").write_bytes(b"f1-pull" + bytes(4096 - 7))
     part = d / "part.img"
     with part.open("wb") as f:
         f.truncate(38 * MIB)
@@ -167,6 +183,9 @@ def facts(text):
                     ("dropped", r"^block: \S+: (\d+) buffers? given up.*$")):
         m = re.findall(rx, text, re.M)
         f[key] = m
+    f["touched"] = re.findall(r"^PULL cold touched value=(\d+)$", text, re.M)
+    f["cwdright"] = re.findall(r"^PULL cwdread right=(\d)$", text, re.M)
+    f["cwdpath"] = re.findall(r"^PULL cwd path=(\S+)$", text, re.M)
     f["timeouts"] = len(re.findall(r"^xhci: storage .*: bulk transfer timeout", text, re.M))
     f["codes"] = re.findall(r"failed, completion code (\d+); reset recovery (done|failed)", text)
     f["done"] = bool(re.search(r"^PULL DONE$", text, re.M))
@@ -199,6 +218,22 @@ def judge(row, text, problem=""):
                 bad.append(f"{name} rc={v} errno={err}")
         elif scn == "held" and name in ("pread", "fsync"):
             if not (v == -1 and err == 5):
+                bad.append(f"{name} rc={v} errno={err}")
+        elif scn == "exec":
+            # SIGBUS (1000 + 7) for the page it could not have, or the bytes right from what is still in memory
+            if not (v == 1007 or (v == 0 and f["touched"] == ["90"])):
+                bad.append(f"{name} status={v} touched={f['touched']}")
+        elif scn == "cwd" and name == "cwdopen":
+            if not ((v == -1 and err == 5) or v == 0):
+                bad.append(f"{name} rc={v} errno={err}")
+        elif scn == "cwd" and name == "cwdread":
+            if not ((v == -1 and err == 5) or (v == 4096 and f["cwdright"] == ["1"])):
+                bad.append(f"{name} rc={v} errno={err} right={f['cwdright']}")
+        elif scn == "cwd" and name == "getcwd":
+            if not ((v == -1 and err == 5) or (v == 0 and f["cwdpath"] == ["/mnt/sub"])):
+                bad.append(f"{name} rc={v} errno={err} path={f['cwdpath']}")
+        elif scn == "cwd" and name == "chdir":
+            if not (v == 0 and err == 0):
                 bad.append(f"{name} rc={v} errno={err}")
         elif scn == "calm":
             if not (v == 0 and err == 0):
@@ -262,7 +297,7 @@ def boot(args, row, usb):
     topo, scn, fs, cpus = parse_row(row)
     d = args.work / row
     d.mkdir()
-    raw = usb_image(d, fs)
+    raw = usb_image(d, fs, args.work / "pull" if scn in ("exec", "cwd") else None)
     other = other_image(d)
     (d / "fstab").write_text(f"/dev/sda1 /mnt {fs} defaults 0 0\n/dev/vda /other ext2 defaults 0 0\n")
     files = ["/mnt/", "/mnt2/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/pull={args.work / 'pull'}:755"]
@@ -370,6 +405,21 @@ def selftest():
     v = {b: (k, x) for b, k, x in judge("hubpull-fsync-ext3-1", hub)}
     if v["ERROR"][0] != "ok" or "stage_timeouts=1 recoveries=0:failed" not in v["STALL"][1]:
         bad.append(f"a hub row's facts {v}")
+    ex = good.replace("PULL op fsync rc=-1 errno=5 ms=120", "PULL op exec rc=1007 errno=0 ms=40")
+    if {b: k for b, k, _f in judge("exec-ext2-1", ex)}["ERROR"] != "ok":
+        bad.append("a program ended by SIGBUS judged wrong")
+    if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("rc=1007", "rc=0") + "PULL cold touched value=0\n")}["ERROR"] != "bad":
+        bad.append("a program reading zeros for its own bytes passed")
+    cw = good.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL op cwdopen rc=-1 errno=5 ms=1\nPULL op getcwd rc=0 "
+                      "errno=0 ms=1\nPULL cwd path=/mnt/sub\nPULL op chdir rc=0 errno=0 ms=0\n")
+    if {b: k for b, k, _f in judge("cwd-ext2-1", cw)}["ERROR"] != "ok":
+        bad.append("a right current directory judged wrong")
+    if {b: k for b, k, _f in judge("cwd-ext2-1", cw.replace("cwdopen rc=-1 errno=5", "cwdopen rc=-1 errno=2"))}["ERROR"] != "bad":
+        bad.append("ENOENT for a name that exists passed")
+    if {b: k for b, k, _f in judge("cwd-ext2-1", cw.replace("getcwd rc=0 errno=0", "getcwd rc=-1 errno=2"))}["ERROR"] != "bad":
+        bad.append("getcwd's ENOENT passed")
+    if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
+        bad.append("the exec and cwd rows")
     if len(HUB_ROWS) != 6 or set(HUB_ROWS) & set(ROWS):
         bad.append("the hub rows")
     if len(ROWS) != 24 or len(set(ROWS)) != 24:
@@ -408,7 +458,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
