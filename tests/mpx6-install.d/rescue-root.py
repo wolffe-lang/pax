@@ -113,7 +113,12 @@ fi
         raise ValueError('mount did not replay a committed transaction')
     if args.repair_count and ('REPAIR-1' not in text or 'free count field 12' not in text):
         raise ValueError('missing offline free-count repair')
-    if not re.search(r'^mount: /dev/vda2 /mnt/target '+args.profile+r' rw[, ]', text, re.M):
+    # The original rescue client asks for ext2 on ext3. The mount table
+    # reports that requested name even though the journal is active.
+    asked = 'ext4' if args.profile == 'ext4' else 'ext2'
+    if args.profile != 'ext2' and not re.search(r'^journal: vda2: [1-9]\d* commits?', text, re.M):
+        raise ValueError('the rescue write did not use the journal')
+    if not re.search(r'^mount: /dev/vda2 /mnt/target '+asked+r' rw[, ]', text, re.M):
         raise ValueError('wrong mounted profile or read-only')
     if 'WRITE-0' not in text or 'UMOUNT-0' not in text:
         raise ValueError('write or unmount failed')
