@@ -4,6 +4,7 @@ the pulled disk's buffers and the same disk plugged in again.
 
     pull.py KERNEL WORK [--rows ROW,...] [--accel auto|kvm|tcg] [--firmware bios|uefi]
     pull.py --selftest
+    pull.py --images DIR      (the rows' images made with the real tools and read back)
 
 A row is SCENARIO-FS-CPUS, for example fsync-ext3-4. Each boot has:
   - the USB disk: an MBR partition at 1 MiB holding ext2 or ext3 with origin and big8 (8 MiB), on QEMU's xHCI, rate
@@ -97,6 +98,40 @@ def other_image(d):
         f.truncate(16 * MIB)
     run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-E", "nodiscard", "-d", seed, img])
     return img
+
+
+def check_images(d):
+    """The rows' images made with the real tools and read back: [problem] (none when right)."""
+    bad = []
+    d.mkdir(parents=True, exist_ok=False)
+    for fs in ("ext2", "ext3"):
+        sub = d / fs
+        sub.mkdir()
+        raw = usb_image(sub, fs)
+        head = raw.read_bytes()[:512]
+        if head[450] != 0x83 or int.from_bytes(head[454:458], "little") != 2048 or head[510:] != b"\x55\xaa":
+            bad.append(f"{fs}: the MBR")
+        vol = sub / "vol.img"
+        with raw.open("rb") as src, vol.open("wb") as out:
+            src.seek(MIB)
+            out.write(src.read())
+        raw.unlink()
+        run(["e2fsck", "-fn", vol])
+        if "origin-pull" not in run(["debugfs", "-R", "cat /origin", vol]):
+            bad.append(f"{fs}: origin")
+        if not re.search(r"Size: 8388608\b", run(["debugfs", "-R", "stat /big8", vol])):
+            bad.append(f"{fs}: big8's size")
+        journal = "has_journal" in run(["dumpe2fs", "-h", vol])
+        if journal != (fs == "ext3"):
+            bad.append(f"{fs}: has_journal {journal}")
+        vol.unlink()
+    other = other_image(d)
+    run(["e2fsck", "-fn", other])
+    for name, size in (("big1", MIB), ("big2", 2 * MIB)):
+        if not re.search(rf"Size: {size}\b", run(["debugfs", "-R", f"stat /{name}", other])):
+            bad.append(f"other: {name}'s size")
+    other.unlink()
+    return bad
 
 
 def facts(text):
@@ -282,6 +317,12 @@ def selftest():
 
 
 def main(argv):
+    if argv[1:2] == ["--images"] and len(argv) == 3:
+        bad = check_images(Path(argv[2]))
+        for b in bad:
+            print("pull images: FAIL " + b)
+        print(f"pull images: {'FAIL' if bad else 'ok'}")
+        return 1 if bad else 0
     if argv[1:] == ["--selftest"]:
         bad = selftest()
         for b in bad:
