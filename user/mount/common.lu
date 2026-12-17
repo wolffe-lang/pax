@@ -305,6 +305,7 @@ fn select_disk(spec: str, table: bool, optional: bool) -> (str, str, str) {
         let (kind, error) = probe(candidate, label)
         if error.len != 0 { return ("", "", error) }
         if label.len != 0 && kind.len == 0 { continue }
+        if table && label.len != 0 && candidate.starts_with("/dev/sd") { continue }
         if chosen.len != 0 { return ("", "", "label matches more than one device") }
         chosen = candidate
         detected = kind
