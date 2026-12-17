@@ -368,16 +368,45 @@ fn release_epoch(text: str) -> int {
 /// The armed configuration: the archive's entry, filled, first and the default; the installed
 /// entry (`installed`, the installer's text for the root's profile) second; a five-second menu.
 /// Or "" and why not.
-fn armed_conf(template: str, uuid: str, digest: str, installed: str) -> (str, str) {
+fn armed_conf(template: str, uuid: str, digest: str, installed: str, profile: str) -> (str, str) {
     if !template.contains("@PARTUUID@") || !template.contains("@SHA256@") || !template.starts_with("/") {
         return ("", "its {ENTRY} is not an entry with @PARTUUID@ and @SHA256@")
     }
-    var filled = template.replace("@PARTUUID@", uuid).replace("@SHA256@", digest)
+    // The historical staged kernel asks for ext2 on BOTH legacy profiles.
+    // Its ext2 mount opens an ext3 journal too. Preserve those exact bytes
+    // for older kernels; changing the spelling requires testing them first.
+    // An extent root requires an explicit ext4 request instead.
+    let request = if profile == PROFILE_EXT4 then "ext4" else "ext2"
+    var count = 0
+    for line in template.lines() {
+        if !line.trim().starts_with("cmdline:") { continue }
+        for word in line.words() {
+            if word.starts_with("rootfstype=") { count += 1 }
+        }
+    }
+    if count != 1 || template.split(" rootfstype=ext2 ").len != 2 {
+        return ("", "its {ENTRY} has no unique supported rootfstype")
+    }
+    let typed = template.replace(" rootfstype=ext2 ", " rootfstype={request} ")
+    var filled = typed.replace("@PARTUUID@", uuid).replace("@SHA256@", digest)
     if !filled.ends_with("\n") { filled += "\n" }
     if !filled.contains("{STAGED_WORD}{digest}") { return ("", "its {ENTRY} names no {STAGED_WORD}") }
     let at = installed.find("\n\n") else -1
     if at < 0 { return ("", "the installer's configuration has no entry") }
     ("timeout: 5\ndefault_entry: 1\n\n{filled}\n{installed[at + 2..]}", "")
+}
+
+/// Only one root entry names the disk being armed. Comments and other
+/// mount points are not evidence of the root's identity or type.
+fn declared_root(text: str, uuid: str) -> str {
+    var kind = ""
+    for line in text.lines() {
+        let fields = line.words()
+        if fields.len < 2 || fields[0].starts_with("#") || fields[1] != "/" { continue }
+        if kind.len != 0 || fields.len < 3 || fields[0].lower() != "partuuid={uuid}" { return "" }
+        kind = fields[2]
+    }
+    kind
 }
 
 // --- arm ----------------------------------------------------------------------------------------
@@ -417,17 +446,23 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     let (uuid, root_at) = root_partition(dev, u.tools, work)
     let fstab = fs_read_text("{u.root}/etc/fstab") else |_| ""
-    if uuid.len == 0 || !fstab.lower().contains("partuuid={uuid}") {
+    let declared = declared_root(fstab, uuid)
+    if uuid.len == 0 || declared.len == 0 {
         return refuse("arm", "{dev}'s partition 2 (PARTUUID={uuid}) is not the root /etc/fstab names")
+    }
+    let fd = fs_open(dev) else |_| { return refuse("arm", "{dev} cannot be read") }
+    let profile = root_profile(fd, root_at)
+    let (free, _inodes) = root_free(fd, root_at)
+    fs_close(fd) else |_| {}
+    if profile.len == 0 { return refuse("arm", "{dev}'s root superblock does not match the partition layout") }
+    if profile != declared {
+        return refuse("arm", "{dev}: fstab root type disagrees with the superblock ({declared} versus {profile})")
     }
     let (got_conf, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     if !got_conf { return refuse("arm", "the ESP's {ESP_CONF} cannot be read on {dev}") }
-    if conf.len == 0 || conf != root_config_text(dev, uuid, root_at) { // px162: the root's profile's (ext2's as before)
+    if conf != profile_config_text(uuid, profile) {
         return refuse("arm", "the ESP's {ESP_CONF} is not the installer's text (edited?); it is never merged: put the installer's back, or upgrade with the stick")
     }
-    let fd = fs_open(dev) else |_| { return refuse("arm", "{dev} cannot be read") }
-    let (free, _inodes) = root_free(fd, root_at)
-    fs_close(fd) else |_| {}
     let need = size + APPLY_RESERVE
     if free < need {
         return refuse("arm", "too little space on {dev}'s root: the upgrade writes up to {need} bytes beside the {size}-byte archive, and {free} are free")
@@ -491,7 +526,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
         print("pax-upgrade: arm: {if old_epoch < 0 then "the installed" else "the archive's"} /etc/pax-release has no source-date-epoch; its age is not checked")
     }
     let template = fs_read_text("{work}/entry") else |_| ""
-    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf) // px162: the root's own (checked above)
+    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf, profile) // px162: the root's own (checked above)
     if conf_why.len != 0 {
         fs_remove(staged) else |_| {}
         return refuse("arm", "{conf_why}; removed")
