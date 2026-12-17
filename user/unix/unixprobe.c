@@ -1091,6 +1091,24 @@ static long memfree_kb(void)
 static int fp[32][2];
 static char fb[30000];
 
+/* Give back the last of the `*n` single pages held in `list`. A page given
+   back must be one the program holds: with none held a `~frames` line says
+   so (and nothing is read below the list), and a page mprotect does not find
+   mapped (-ENOMEM, on PAX as on Linux) is said too. U2's set of `~frames`
+   lines has neither, so a give-back that gives nothing back fails by name
+   instead of as a socket's answer. */
+static void give_back(void **list, int *n)
+{
+    if (*n == 0) {
+        say("~frames: no single page held to give back\n");
+        return;
+    }
+    void *p = list[--*n];
+    if (mprotect(p, 4096, PROT_READ | PROT_WRITE) != 0)
+        say("~frames: a page given back that the program does not hold: %s\n", ename(errno));
+    munmap(p, 4096);
+}
+
 static void sockframes(void)
 {
     say("== a socket's frames\n");
@@ -1131,12 +1149,12 @@ static void sockframes(void)
             break;
         pages[np++] = m;
     }
-    munmap(pages[--np], 4096);
+    give_back(pages, &np);
     long r = send(ss[0], fb, 30000, MSG_DONTWAIT);
     say("~frames: every frame taken, one given back: a stream write of 30000 bytes: %s (%ld)\n",
         r > 0 && r < 30000 ? "short" : r == 30000 ? "whole" : ename(errno), r);
-    munmap(pages[--np], 4096);
-    munmap(pages[--np], 4096);
+    give_back(pages, &np);
+    give_back(pages, &np);
     r = send(sq[0], fb, 30000, MSG_DONTWAIT);
     const char *e1 = r < 0 ? ename(errno) : "taken";
     long r2 = send(sq[0], fb, 30000, 0);

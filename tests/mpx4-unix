@@ -141,7 +141,9 @@ NORESERVE='~noreserve: VmRSS * kB before, 0 kB more after the mmap|~noreserve: 1
 # px159: a socket's buffer takes its frames as bytes are written to it: an idle
 # pair holds none; 20,000 bytes each way take five frames each way, all given
 # back with the last end (within one frame); with the frames gone, a stream
-# takes what has frames and a message goes in whole or not at all.
+# takes what has frames and a message goes in whole or not at all. A page the
+# probe gives back is one it holds: with none held, or one not mapped, its own
+# `~frames` line says so, and the set below no longer matches.
 FRAMES='~frames: 32 idle socketpairs: 0 kB taken|~frames: 16 pairs, 20000 bytes each way: 640 kB taken while open, * kB after their last ends|~frames: every frame taken, one given back: a stream write of 30000 bytes: short (*)|~frames: two more given back: a seqpacket message of 30000 bytes: ENOBUFS, without MSG_DONTWAIT: ENOBUFS; a read then: EAGAIN|~frames: the memory given back: the message: 30000, read whole: 30000; the stream held *'
 
 work=$PAX_BUILD/mpx4-unix
