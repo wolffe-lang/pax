@@ -630,7 +630,9 @@ What to know at the prompt:
 - `exit` (or Ctrl-D at the prompt) sends every process SIGTERM, then SIGKILL after two seconds, writes every volume and
   unmounts it, `/` last, marked clean. On the host, `dumpe2fs -h` of partition 2 then says `clean`.
 - **Closing QEMU without `exit` (Ctrl-A x, the window, the terminal) is a power cut.** What the last five seconds wrote
-  may be lost. A journalled root is replayed at the next boot before anything reads it; an ext2 root stays `not cleanly
+  may be lost, writes through a shared file mapping included. A limit until pax#136: while a file stays mapped shared
+  and writable, each 5-second flush writes every page the mapping has touched again, whether or not it changed. A
+  journalled root is replayed at the next boot before anything reads it; an ext2 root stays `not cleanly
   unmounted` until an offline check repairs it: `fsck.ext2 -y /dev/vda2` from the rescue archive, or `e2fsck -fy` of
   partition 2 on the host (it starts at `--esp` + 2 MiB).
 - A second and third disk: `tools/qemu-run --drive a.img --drive b.img` (repeatable; `FILE,ro` for read-only). PAX
