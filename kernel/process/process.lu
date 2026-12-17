@@ -820,6 +820,19 @@ fn refuse_line(p: u64, n: u64, why: str) {
     log.end()
 }
 
+/// pax#652: after a refusal for an unreadable file, the file offset of
+/// the span that could not be read: `user: exec <path>: file byte <n>
+/// could not be read`, a line of the log's (the serial's) at INFO.
+fn unread_line(p: u64, n: u64, at: u64) {
+    log.at(log.INFO)
+    log.put("user: exec ")
+    put_bytes(p, n)
+    log.put(": file byte ")
+    log.dec(at as int)
+    log.put(" could not be read")
+    log.end()
+}
+
 /// The loader's refusal `r` of file `f` (`size` bytes) as `refuse_line`
 /// writes it. px145: a program with a PT_INTERP is refused naming its
 /// interpreter, the segment's string from the file (a byte outside
@@ -896,7 +909,9 @@ pub fn exec_line(body: u64, pa: u64, pl: u64, aa: u64, al: u64, envp: str) -> u6
 /// `exec_kernel`: the path from the root, no mode asked, as px10's
 /// archive lookup asked none), read through the tree; refused by the
 /// archive's words when the archive has no such file, else as a file
-/// of the tree that is gone.
+/// of the tree that is gone. pax#652: refused, `the file could not be
+/// read`, when a segment's page of it cannot be read (`elf.load`'s
+/// LOAD_READ), the space and the open file freed as when out of frames.
 pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64) -> u64 {
     let (o, bad) = files.exec_kernel(pa, pl)
     if bad != 0 {
@@ -916,7 +931,15 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
     if pml4 == 0 {
         panic.fail("user: exec: no frame for a PML4", 0)
     }
-    let entry = elf.load(file, size, pml4)
+    let (entry, stopped) = elf.load(file, size, pml4)
+    if stopped == elf.LOAD_READ {
+        // pax#652: a segment's page could not be read from the file
+        refuse_line(pa, pl, "the file could not be read")
+        unread_line(pa, pl, entry)
+        let _freed = paging.free_user(pml4)
+        files.exec_drop(o)
+        return 0
+    }
     // px203: the words staged first: how many top pages the stack's
     // vector fills decides how many are backed (the rest are promised).
     let av = argbuf()
