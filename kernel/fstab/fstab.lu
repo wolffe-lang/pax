@@ -278,7 +278,7 @@ fn guard_point(ga: u64, gl: u64) {
     }
     let point = walk(ga, gl)
     if point != tree.NONE {
-        let _g = tree.guard(point)
+        let _g = point // PLANT: the point is never guarded
     }
 }
 
