@@ -276,9 +276,10 @@ fn put_back(u: Up, base: str, dev: str) -> str {
     let st = "{base}{STAGE_DIR}"
     var text = fs_read_text("{st}/limine.conf.installed") else |_| ""
     if text.len == 0 {
-        let uuid = root_partuuid(dev, u.tools, u.work)
+        let (uuid, root_at) = root_partition(dev, u.tools, u.work)
         if uuid.len == 0 { return "the root's PARTUUID could not be read, and no configuration was saved" }
-        text = root_config_text(dev, uuid) // px162: the root's profile's
+        text = root_config_text(dev, uuid, root_at)
+        if text.len == 0 { return "the installed root profile could not be read, and no configuration was saved" }
     }
     let src = "{u.work}/limine.conf.back"
     durable_text(src, text) else |_| { return "{src} could not be written" }
@@ -414,18 +415,18 @@ fn arm(mut u: Up, reboot: bool) -> int {
     if model.len == 0 || serial.len == 0 {
         return refuse("arm", "{dev} reports no model or no serial, and the staged boot finds its disk by them")
     }
-    let uuid = root_partuuid(dev, u.tools, work)
+    let (uuid, root_at) = root_partition(dev, u.tools, work)
     let fstab = fs_read_text("{u.root}/etc/fstab") else |_| ""
     if uuid.len == 0 || !fstab.lower().contains("partuuid={uuid}") {
         return refuse("arm", "{dev}'s partition 2 (PARTUUID={uuid}) is not the root /etc/fstab names")
     }
     let (got_conf, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     if !got_conf { return refuse("arm", "the ESP's {ESP_CONF} cannot be read on {dev}") }
-    if conf != root_config_text(dev, uuid) { // px162: the root's profile's (ext2's as before)
+    if conf.len == 0 || conf != root_config_text(dev, uuid, root_at) { // px162: the root's profile's (ext2's as before)
         return refuse("arm", "the ESP's {ESP_CONF} is not the installer's text (edited?); it is never merged: put the installer's back, or upgrade with the stick")
     }
     let fd = fs_open(dev) else |_| { return refuse("arm", "{dev} cannot be read") }
-    let (free, _inodes) = root_free(fd)
+    let (free, _inodes) = root_free(fd, root_at)
     fs_close(fd) else |_| {}
     let need = size + APPLY_RESERVE
     if free < need {
