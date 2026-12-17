@@ -1,5 +1,18 @@
 # SOURCES — what each change was written from
 
+## pax#652 — a file block that cannot be read ends the copy (2026-12-17)
+
+No kernel, loader or file system implementation source was read. The stops in `sendfile`, `file_put` and
+`elf.load`, and the exec's refusal, are this project's own, written from its existing code (`tree.read`'s stop at an
+empty span, `copy_exec`'s check) and the documents below.
+
+| source | version | consulted for |
+|---|---|---|
+| PAX's own `kernel/files`, `kernel/elf`, `kernel/process`, `kernel/tree`, `kernel/volume`, `kernel/ext2`, `kernel/block` | this branch's base | read: the span readers and every loop over them, the exec's refusals, the run list |
+| man-pages `sendfile(2)`, `copy_file_range(2)`, `splice(2)` | 6.x | knowledge: a short count, and EIO when nothing could be read |
+| QEMU's documented `blkdebug` rules and `virtio_blk` trace events, QMP `human-monitor-command` | as on the test hosts | knowledge: a read error on one sector, every failed request, the vCPU's registers |
+| e2fsprogs' `mke2fs -d`, `debugfs` `sif`, `stat`, `dumpe2fs -h` (the pinned container's) | 1.47.0 | run, never read: the fixture and its damaged block pointers |
+
 ## E11 waits for its cut by progress and says where it stopped (pax#575)
 
 - Read PAX's own `tests/mpx6-ext2.d/write-cut.py`, `write-cut-row`, `tests/mpx6-ext2` and `tools/qemu-run`.
