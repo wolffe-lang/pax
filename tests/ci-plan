@@ -514,6 +514,11 @@ expect("P2 the block device and the block layer reach the disk's suites (px63; p
        plan(["kernel/vblk/vblk.lu", "kernel/block/block.lu"], **pr), "pr", ["mpx5-den", "mpx6-blk", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-journal", "mpx6-nodes", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-nvme", "mpx6-ahci", "mpx6-kasumi", "mpx6-ext2-cache"])
 expect("P2 the self-test kernel and its host check are mpx6-blk's (px63; px79: the check is mpx6-nodes' too, its second-disk row's; px75: and mpx6-nvme's, the guest's 1 GiB)",
        plan(["kernel/kmain_blk.lu", "tools/blk-pattern", "tests/mpx6-blk"], **pr), "pr", ["mpx6-blk", "mpx6-nodes", "mpx6-nvme"])
+expect("P2 both mount commands reach the guest and the image checks",
+       plan(["user/mount/common.lu", "tools/mkmount"], **pr), "pr", has=["mpx6-root", "mpx6-install", "census"])
+expect("P2 the fstab reader reaches boot and the two commands",
+       plan(["kernel/fstab_parse/fstab_parse.lu"], **pr), "pr",
+       has=["mpx6-root", "mpx6-install", "mpx6-staged", "mpx6-ext2", "mpx6-part", "mpx6-journal", "census"])
 expect("P2 ext2 and the mount reach mpx6-ext2 and the user suites (px63)",
        plan(["kernel/ext2/ext2.lu", "kernel/fstab/fstab.lu"], **pr), "pr", has=["mpx6-ext2", "mpx3-tree", "mpx5-users"], lacks=["mpx6-blk", "mpx2-heap"])
 # px164: the cache turned over under a write-back mount. kernel/ext2,

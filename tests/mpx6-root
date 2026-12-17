@@ -264,6 +264,7 @@ if [ -z "$images" ]; then
     r=$(static_ok "$work/bin/mounts") || why+=" $r;"
     sed 's/^/  program: /' "$work/probes.txt" >&2
     printf 'px67: /etc/motd as the archive made it\n' > "$work/motd"
+    "$PAX_ROOT/tools/mkmount" "$work/commands" > "$work/commands.txt" || why+=" tools/mkmount;"
     for img in main twice linger lingerboot cut late latebound; do
         case $img in
             main)       printf '/bin/mounts table\n/bin/mounts root\n/bin/mounts calls /dev/vda4 /mnt\n/bin/mounts user 1000 /dev/vda4 /mnt\n/bin/mounts table\n' ;;
@@ -408,6 +409,12 @@ for leg in $legs; do
     for tier in $tiers; do
         elf=$images/$tier/kmain_console.elf
         [ -f "$elf" ] || { bad "R0 $tier: no $elf"; continue; }
+        # An independent guest for each case. Cut via QMP after the command
+        # receipts, before shutdown can flush a disk on umount's behalf.
+        mkdir -p "$PAX_BUILD/mpx6-root/$tier" || exit 2
+        command_work=$(mktemp -d "$PAX_BUILD/mpx6-root/$tier/commands-$leg.XXXXXX") || exit 2
+        python3 -I "$D/mount-rows.py" "$elf" "$command_work/rows" "$images/commands" --firmware "$leg" \
+            || bad "mount commands $tier/$leg (see rows above)"
         dk=$images/$tier/disks
         mkdir -p "$dk"
         why=

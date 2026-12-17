@@ -510,6 +510,11 @@ kernel/virtio/*                 @net mpx3-sound mpx3-orchestra @disk
 kernel/vblk/*                   @disk mpx5-den
 kernel/block/*                  @disk mpx5-den
 kernel/ext2/*                   mpx6-ext2 mpx6-part mpx6-root mpx6-journal mpx6-nodes @user mpx6-ext2-cache
+# The parser is compiled into both boot and the two system commands.
+kernel/fstab_parse/*            mpx6-ext2 mpx6-part mpx6-root mpx6-journal mpx6-nodes @user mpx6-ext2-cache mpx6-staged census
+user/mount/*                    mpx6-root mpx6-install census
+tools/mkmount                   mpx6-root mpx6-install census
+tests/mpx6-fsck.d/monitor.py    mpx6-root
 kernel/fstab/*                  mpx6-ext2 mpx6-part mpx6-root mpx6-journal mpx6-nodes @user mpx6-ext2-cache
 # px68: the journal is kernel/ext2's, and reaches what ext2 reaches.
 kernel/journal/*                mpx6-ext2 mpx6-part mpx6-root mpx6-journal mpx6-nodes @user
