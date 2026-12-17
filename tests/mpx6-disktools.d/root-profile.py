@@ -27,8 +27,8 @@ def require(ok, why):
         raise ValueError(why)
 
 
-def run(*args, code=0):
-    p = subprocess.run(args, capture_output=True, timeout=180)
+def run(*args, code=0, timeout=180):
+    p = subprocess.run(args, capture_output=True, timeout=timeout)
     if p.returncode != code:
         raise ValueError(f'{Path(args[0]).name} exit {p.returncode}, want {code}: {(p.stdout + p.stderr)[-600:]!r}')
     return p.stdout
