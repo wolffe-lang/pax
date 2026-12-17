@@ -102,7 +102,6 @@ import runpy
 import secrets
 import select
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -545,25 +544,25 @@ class Console:
             os.write(self.wfd, bytes([ch]))
             time.sleep(0.02)
 
-    def quit(self):
-        if self.q.poll() is None:
-            try:
-                s = socket.socket(socket.AF_UNIX)
-                s.connect(str(self.mon))
-                s.sendall(b'quit\n')
-                s.close()
-            except OSError:
-                pass
-            try:
-                self.q.wait(timeout=30)
-            except subprocess.TimeoutExpired:
+    def quit(self, *, qmp=True):
+        # An immediate close after writing HMP quit can lose the request.
+        # Require both the monitor acknowledgement and the runner's exit.
+        try:
+            if qmp:
+                quit_qmp = runpy.run_path(str(HERE.parent / 'mpx6-fsck.d/monitor.py'))['quit_qmp']
+                quit_qmp(str(self.mon), self.mon.parent / 'qmp.log')
+            status = self.q.wait(timeout=30)
+            if status:
+                raise RowError('console runner exit %d' % status)
+        finally:
+            if self.q.poll() is None:
                 self.q.terminate()
                 self.q.wait(timeout=30)
-        self.pump(0.2)
-        self.log.close()
-        self.runner.close()
-        os.close(self.rfd)
-        os.close(self.wfd)
+            self.pump(0.2)
+            self.log.close()
+            self.runner.close()
+            os.close(self.rfd)
+            os.close(self.wfd)
 
 
 def log_in(con, who, password, prompted=False):
@@ -768,7 +767,7 @@ def login_boot(name, root_can, quiet, script, other=None, repair=None):
     def make(out, into, mon):
         return [REPO / 'tools/qemu-run', '--firmware', ARGS.firmware, '--accel', 'auto', '--timeout', '600',
                 '--serial', out, '--serial-input', into, '--drive', image, *(['--drive', repair] if repair else []), iso, '--',
-                '-monitor', 'unix:%s,server=on,wait=off' % mon, '-m', '768M',
+                '-qmp', 'unix:%s,server=on,wait=off' % mon, '-m', '768M',
                 '-set', 'drive.d0.file=blkdebug:%s:%s' % (cfg, image)]
     con = Console(d, make)
     try:
@@ -1115,7 +1114,7 @@ def selftest():
             try:
                 got = script(con, {'pax': 'right', 'root': 'right', 'other': 'right'})
             finally:
-                con.quit()
+                con.quit(qmp=False)
             if mode == 'no-root':
                 check('console root refused', got['root']['start'], None)
                 check('console label', said(got['pax']['shown']), True)
