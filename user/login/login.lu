@@ -58,7 +58,8 @@
 //!   only) asks nothing.
 //! - pax#599: an account whose home is at or below a mount point the boot
 //!   could not mount (/proc/pax-fstab's `absent`, `failed` or `refused`;
-//!   the kernel then answers EIO to anything below it) is told so after
+//!   unless the complete live table now shows a mount at exactly that
+//!   directory) is told so after
 //!   its password, and gets no session while another account that can
 //!   repair the machine can log in (root, with a password PAX can check or
 //!   by the first-boot rule, or a member of group sudo whose home is outside
@@ -325,11 +326,19 @@ fn unmounted_points() -> List[Unmounted] {
     let text = fs_read_text("/proc/pax-fstab") else |_| {
         return out
     }
+    var live = ""
+    var checked = false
     for line in text.split("\n") {
         let u = unmounted_of(line) else |_| {
             continue
         }
-        (mut out).push(u)
+        // Boot history never changes. Read once per admission, and only
+        // if there was a failed mount. A failed read proves no repair.
+        if !checked {
+            live = fs_read_text("/proc/self/mounts") else ""
+            checked = true
+        }
+        if !live_repair(live, u.point, u.cut) { (mut out).push(u) }
     }
     out
 }
@@ -414,7 +423,7 @@ fn unmounted_text(u: Unmounted) -> str {
 /// pax#599: what login says when it starts no session for that reason
 /// (`other`: an account that can log in).
 fn refused_text(name: str, u: Unmounted, other: str) -> str {
-    "login: no session for {name} while {u.point} is not mounted; log in as {other} to repair it or change /etc/fstab, then reboot"
+    "login: no session for {name} while {u.point} is not mounted; log in as {other} to mount it or change /etc/fstab and reboot"
 }
 
 /// pax#599: what login says before a session at / for that reason.

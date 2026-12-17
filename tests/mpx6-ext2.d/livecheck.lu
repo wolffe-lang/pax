@@ -1,0 +1,26 @@
+//! In-memory mount snapshots for login. No system files or accounts are read.
+const START: str = "rootfs / rootfs rw,size=16k,nr_inodes=16384 0 0\ndevtmpfs /dev devtmpfs rw,nosuid,noexec,relatime,mode=755 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\nsysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n"
+const HOME: str = "/dev/vdb /home ext2 rw,relatime 0 0\n"
+
+fn main() -> int {
+    let ok = START + HOME
+    if !live_repair(ok, "/home", false) { return 1 }
+    if !live_repair(ok + "tmpfs /run tmpfs rw,relatime 0 0\n", "/home", false) { return 2 }
+    if live_repair(ok, "/home", true) { return 3 }
+    if live_repair(ok, "/home/pax", false) { return 4 }
+    var bad = ["", START, HOME, START + "/dev/vdb /home/pax ext2 rw,relatime 0 0\n",
+               START + "/dev/vdb /home2 ext2 rw,relatime 0 0\n", ok + HOME, ok + "truncated",
+               ok + "broken row\n", ok[0..ok.len-1], ok + "tmpfs /x tmpfs rw 0 bad\n",
+               ok + "tmpfs /x\\999 tmpfs rw,relatime 0 0\n"]
+    var path = "/x"
+    let tail = " tmpfs rw,relatime 0 0\n"
+    let prefix = ok + "tmpfs "
+    while prefix.len + path.len + tail.len < 4096 { path += "x" }
+    (mut bad).push(prefix + path + tail)
+    if bad.len != 12 { return 5 }
+    for i in 0..bad.len {
+        if live_repair(bad[i], "/home", false) { return 10 + i }
+    }
+    print("PASS M12-table: 2 exact snapshots and 14 refusals")
+    0
+}

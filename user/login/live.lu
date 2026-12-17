@@ -1,0 +1,62 @@
+//! A boot failure stays in /proc/pax-fstab after a repair. Disregard it
+//! only for the exact mount point and only while that mount is present.
+//! PAX emits root, devtmpfs, proc and sysfs first and clamps the whole
+//! snapshot to one page. Validate every row, including those after a hit.
+
+fn live_path(s: str) -> str {
+    if !s.starts_with("/") { return "" }
+    var path = List[byte]()
+    let b = s.bytes()
+    var i = 0
+    while i < b.len {
+        let c = b[i] as int
+        if c == 92 {
+            if b.len - i < 4 { return "" }
+            let esc = str_from_utf8(b[i+1..i+4]) else ""
+            if esc == "040" { (mut path).push(32 as byte) }
+            else if esc == "011" { (mut path).push(9 as byte) }
+            else if esc == "012" { (mut path).push(10 as byte) }
+            else if esc == "134" { (mut path).push(92 as byte) }
+            else { return "" }
+            i += 4
+        } else {
+            if c < 32 || c == 127 { return "" }
+            (mut path).push(b[i])
+            i += 1
+        }
+    }
+    str_from_utf8(path) else ""
+}
+
+fn live_repair(text: str, point: str, cut: bool) -> bool {
+    if cut || text.len >= 4096 || !text.ends_with("\n") { return false }
+    let fixed = ["/", "/dev", "/proc", "/sys"]
+    var seen = List[str]()
+    var found = false
+    for line in text.lines() {
+        let f = line.split(" ")
+        if f.len != 6 || f[0].len == 0 || f[2].len == 0 || f[4] != "0" || f[5] != "0" { return false }
+        if !f[3].starts_with("ro,") && !f[3].starts_with("rw,") { return false }
+        let path = live_path(f[1])
+        if path.len == 0 { return false }
+        if seen.len < fixed.len && path != fixed[seen.len] { return false }
+        if seen.len == 0 {
+            let ram = f[0] == "rootfs" && f[2] == "rootfs"
+            let disk = f[0] == "/dev/root" && (f[2] == "ext2" || f[2] == "ext3" || f[2] == "ext4")
+            if !ram && !disk { return false }
+        } else if seen.len < fixed.len {
+            let kind = ["", "devtmpfs", "proc", "sysfs"]
+            if f[0] != kind[seen.len] || f[2] != kind[seen.len] { return false }
+        } else {
+            if f[2] == "tmpfs" {
+                if f[0] != "tmpfs" { return false }
+            } else if !f[0].starts_with("/dev/") || (f[2] != "ext2" && f[2] != "ext3" && f[2] != "ext4") {
+                return false
+            }
+        }
+        for other in seen { if path == other { return false } }
+        (mut seen).push(path)
+        if seen.len > fixed.len && path == point { found = true }
+    }
+    found && seen.len >= fixed.len
+}

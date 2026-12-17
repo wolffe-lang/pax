@@ -9,7 +9,7 @@
 #
 # PROGRAM may also be `mkshadow`, the test helper tests/mpx5-sudo.d/
 # mkshadow.lu (the image's /etc/shadow lines from passwords made at run
-# time; never part of an image).
+# time), or `livecheck`, the login mount-table checks. Neither is shipped.
 #
 # The toolchain is user/auth/wolf-toolchain.toml's, read as tools/mkpelt
 # reads pelt's: the wolf release archive for x86_64-unknown-linux-gnu by
@@ -34,12 +34,12 @@
 # tier needs clang at run time (wolf's D33). Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -ge 1 ] || die "usage: mkauth OUTDIR [su|sudo|passwd|login|mkshadow]..."
+[ $# -ge 1 ] || die "usage: mkauth OUTDIR [su|sudo|passwd|login|mkshadow|livecheck]..."
 out=$1; shift
 progs=("$@")
 [ ${#progs[@]} -gt 0 ] || progs=(su sudo passwd login)
 for p in "${progs[@]}"; do
-    case $p in su|sudo|passwd|login|mkshadow) ;; *) die "no program $p (su, sudo, passwd, login or mkshadow)" ;; esac
+    case $p in su|sudo|passwd|login|mkshadow|livecheck) ;; *) die "no program $p (su, sudo, passwd, login or mkshadow)" ;; esac
 done
 need git curl tar readelf strip cc clang
 mkdir -p "$out" "$PAX_CACHE"
@@ -102,9 +102,11 @@ chmod +x "$w/bin/cc"
 for p in "${progs[@]}"; do
     src=$PAX_ROOT/user/$p/$p.lu
     [ "$p" != mkshadow ] || src=$PAX_ROOT/tests/mpx5-sudo.d/mkshadow.lu
+    [ "$p" != livecheck ] || src=$PAX_ROOT/tests/mpx6-ext2.d/livecheck.lu
     [ -f "$src" ] || die "no $src"
     mkdir -p "$w/src-$p"
-    cp "$PAX_ROOT"/user/auth/*.lu "$w/src-$p/"
+    if [ "$p" != livecheck ]; then cp "$PAX_ROOT"/user/auth/*.lu "$w/src-$p/"; fi
+    if [ "$p" = login ] || [ "$p" = livecheck ]; then cp "$PAX_ROOT/user/login/live.lu" "$w/src-$p/"; fi
     cp "$src" "$w/src-$p/$p.lu"
     if [ "$p" = login ]; then cp "$PAX_ROOT/user/init/pkgstate.lu" "$w/src-$p/"; fi
     (cd "$w/src-$p" && PATH="$w/bin:$PATH" WOLF_STD=$std \

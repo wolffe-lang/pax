@@ -695,8 +695,12 @@ if ! python3 -I "$D/home-fail.py" --selftest > "$hw/selftest.log" 2>&1; then
     bad "E12 selftest: $(grep -v '^selftest ok ' "$hw/selftest.log" | tail -n 6 | tr '\n' '|')"
 elif [ ! -f "$k" ]; then
     bad "E12: no $cut_tier kernel at $k"
-elif ! "$PAX_ROOT/tools/mkauth" "$hw/auth" login mkshadow > "$hw/mkauth.log" 2>&1; then
+elif ! "$PAX_ROOT/tools/mkauth" "$hw/auth" login mkshadow livecheck > "$hw/mkauth.log" 2>&1; then
     bad "E12 build: tools/mkauth: $(tail -n 3 "$hw/mkauth.log" | tr '\n' '|')"
+elif ! "$hw/auth/livecheck"; then
+    bad "E12 live mount snapshot check"
+elif ! "$PAX_ROOT/tools/mkmount" "$hw/commands" > "$hw/mkmount.log" 2>&1; then
+    bad "E12 build: tools/mkmount: $(tail -n 3 "$hw/mkmount.log" | tr '\n' '|')"
 elif ! "$PAX_ROOT/tools/mkinit" "$hw/init" > "$hw/mkinit.log" 2>&1; then
     bad "E12 build: tools/mkinit: $(tail -n 3 "$hw/mkinit.log" | tr '\n' '|')"
 else
@@ -705,7 +709,7 @@ else
             [ "${PAX_REQUIRE_UEFI:-0}" = 1 ] && bad "E12 uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1" || say "SKIP E12 uefi: no OVMF firmware found on this host"
             continue
         fi
-        if python3 -I "$D/home-fail.py" "$PAX_ROOT" "$k" "$hw/$leg" --firmware "$leg" --auth "$hw/auth" --init "$hw/init/init"; then
+        if python3 -I "$D/home-fail.py" "$PAX_ROOT" "$k" "$hw/$leg" --firmware "$leg" --auth "$hw/auth" --init "$hw/init/init" --commands "$hw/commands"; then
             say "PASS E12 $cut_tier $leg: a failed or missing /home is said and refuses every write below it (EIO), root reaches a shell, an affected login is told, an optional or late /home as before"
         else
             bad "E12 $cut_tier $leg: home-fail.py (its named rows above)"
