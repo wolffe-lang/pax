@@ -46,7 +46,7 @@ unit() {
 pax_upgrade_unit() {
     "$PAX_ROOT/tools/mkinstall" "$work/bin" upgrade
     "$PAX_ROOT/tools/mkinstall" "$work/bin"
-    "$PAX_ROOT/tools/mkdisktools" "$work/upgrade-disktools" paxgpt paxfat
+    "$PAX_ROOT/tools/mkdisktools" "$work/upgrade-disktools" paxgpt paxfat paxext2
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-upgrade.py" "$work/bin/pax-upgrade" "$work/pax-upgrade" \
         "$work/upgrade-disktools" "$work/bin/pax-install" "$PAX_ROOT"
 }
