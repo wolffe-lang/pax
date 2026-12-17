@@ -3478,7 +3478,7 @@ pub fn shared_pending() -> bool {
     while i < st(S_NEXT) {
         let s = side(i)
         let v = (s >> SD_VOL_SHIFT) & 0xf
-        if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 {
+        if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 && !mapped_writer(i) {
             return true
         }
         i += 1
