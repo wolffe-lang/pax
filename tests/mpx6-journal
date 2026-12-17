@@ -170,6 +170,19 @@
 #       -checkpoint, -delay, -drop-post, -drop-mark, -drop-checkpoint,
 #       -drop-empty). After WW on every tier and firmware, or alone with
 #       --only jq.
+#   J901 pax#901's rows (tests/mpx6-journal.d/j901.py): kmain_console built
+#       on a copy of kernel/ given tests/mpx6-journal.d/j901-witness.py's
+#       test-only lines (each failed command said where it finished) and
+#       words, never a shipped kernel; tests/mpx6-journal.d/j901.c as init.
+#       A device failure belongs to the volumes whose sectors it touched:
+#       two ext3 partitions of one GPT disk, a failed payload read, raw read
+#       or write elsewhere keeps the other's journal (and a payload read's
+#       own); a failed write to one aborts that one alone, wherever it was
+#       made (a commit, the cache's queue or clock hand, a committed home's
+#       eviction, a raw node across both); a failed FLUSH aborts both and
+#       not another disk's; metadata, partial-write and extent-tail reads
+#       still abort their own. After JQ on every tier and firmware, or
+#       alone with --only j901.
 #   JP  the ext3 journal through the real mount (#604): jp.py boots the
 #       `jp` disk (a fifth archive, its /etc/pax-run `mounts vol /dev/vdb
 #       /mnt ext3`) with the case's volume as vdb. JP-runs: a clean,
@@ -232,7 +245,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf|jq) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww, xf or jq" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf|jq|j901) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww, xf, jq or j901" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -555,6 +568,66 @@ jq_rows() { # tier leg kernel
         || bad "JQ $1 $2: jq.py exit $jrc (its rows above)"
 }
 
+# pax#901: the J901 witness kernel, kmain_console built on a copy of kernel/ given j901-witness.py's test-only lines
+# and words (the shipped kernel/ is never changed; boot/ and user/ linked as build_jq's are). Prints the ELF's path.
+build_j901() { # tier outdir
+    local flag=() ov=$2/j901-overlay
+    [ "$1" = release ] && flag=(--release)
+    rm -rf "$ov" && mkdir -p "$ov" && cp -R "$PAX_ROOT/kernel" "$ov/kernel" || return 1
+    ln -s "$PAX_ROOT/boot" "$ov/boot" && ln -s "$PAX_ROOT/user" "$ov/user" || return 1
+    python3 -I "$D/j901-witness.py" "$ov/kernel" >&2 \
+        || { say "build_j901: tests/mpx6-journal.d/j901-witness.py does not apply to kernel/"; return 1; }
+    mkdir -p "$2/j901" && "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$ov/kernel/kmain_console.lu" "$2/j901"
+}
+
+# pax#901's J901 rows for one tier and firmware: j901.py and the witness kernel.
+j901_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-j901-$1-$2 jrc=0
+    rm -rf "$out"
+    python3 -I "$D/j901.py" --kernel "$3" --firmware "$2" --out "$out" ${PAX_J901_ROWS:+--rows "$PAX_J901_ROWS"} || jrc=$?
+    [ "$jrc" = 0 ] && say "PASS J901 $1 $2: a device failure counted against the volumes it touched" \
+        || bad "J901 $1 $2: j901.py exit $jrc (its rows above)"
+}
+
+if [ "$only" = j901 ]; then
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf" cc
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    python3 -I -B "$D/j901.py" --selftest || bad "J901: j901.py --selftest"
+    python3 -I -B "$D/j901-witness.py" --selftest || bad "J901: j901-witness.py --selftest"
+    mkdir -p "$PAX_BUILD" "$work"
+    for tier in $tiers; do
+        mkdir -p "$work/$tier"
+        log=$work/$tier/j901.build-kernel.log
+        if jwk=$(build_j901 "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier J901 witness kernel: elf $(sha256_of "$jwk")"
+        else
+            cat "$log" >&2
+            bad "J901 $tier: the witness kmain_console: tools/build-kernel"
+        fi
+    done
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
+                bad "uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1"
+            else
+                say "SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)"
+            fi
+            continue
+        fi
+        for tier in $tiers; do
+            [ -f "$work/$tier/j901/kmain_console.elf" ] || continue
+            ran=$((ran + 1))
+            j901_rows "$tier" "$leg" "$work/$tier/j901/kmain_console.elf"
+        done
+    done
+    [ "$ran" -gt 0 ] || { say "FAIL: no J901 boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal (J901): PASS" || say "mpx6-journal (J901): FAIL"
+    exit "$fail"
+fi
+
 if [ "$only" = jq ]; then
     wolf=${PAX_WOLF:-wolf}
     need "$wolf" git
@@ -746,6 +819,14 @@ if [ -z "$images" ]; then
         else
             cat "$log" >&2
             why+=" $tier kmain_journal_ring: tools/build-kernel;"
+        fi
+        log=$work/$tier/j901.build-kernel.log
+        if jwk=$(build_j901 "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier J901 witness kernel: elf $(sha256_of "$jwk")"
+        else
+            cat "$log" >&2
+            why+=" $tier the J901 witness kmain_console: tools/build-kernel;"
         fi
     done
     if [ "$only" = build ]; then
@@ -1159,6 +1240,9 @@ if txs and "commit at" in txs[0]:
 
         # --- JQ: pax#907's rows: a commit refused or waited for -------------------------------
         jq_rows "$tier" "$leg" "$images/$tier/kmain_journal_ring.elf"
+
+        # --- J901: pax#901's rows: a device failure counted against the volumes it touched -----
+        j901_rows "$tier" "$leg" "$images/$tier/j901/kmain_console.elf"
 
         # --- JR: the ext3 journal's replay through the mount (#604) ---------------------------
         # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
