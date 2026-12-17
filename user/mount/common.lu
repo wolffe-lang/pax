@@ -179,8 +179,10 @@ fn bounded_table() -> (str, str) {
     defer { fs_close(fd) else |_| {} }
     var bytes = List[byte]()
     loop {
-        let part = fs_read_chunk(fd, 4097 - bytes.len) else |_| { return ("", bad) }
-        if part.len == 0 { break }
+        let part = fs_read_chunk(fd, 4097 - bytes.len) else |e| match e {
+            eof => { break },
+            io => { return ("", bad) },
+        }
         for c in part {
             if c as int == 0 { return ("", "invalid entry in /etc/fstab") }
             (mut bytes).push(c)
