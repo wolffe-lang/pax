@@ -338,7 +338,7 @@ fn unmounted_points() -> List[Unmounted] {
             live = fs_read_text("/proc/self/mounts") else ""
             checked = true
         }
-        if !live_repair(live, u.point, u.cut) { (mut out).push(u) }
+        if !live_repair(live, u.point, true) { (mut out).push(u) }
     }
     out
 }
