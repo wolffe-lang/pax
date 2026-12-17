@@ -159,8 +159,9 @@ jobs:
   # Which suites this run runs, and on which legs (THE TIERS, above),
   # decided once and printed path by path, so a run's log says why it
   # has the jobs it has. The planner's own proof runs first.
+  # The larger runner is unavailable; use the standard Ubuntu 24.04 runner.
   plan:
-    runs-on: pax-runner
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # A push's plan reads its head's check runs (tools/ci-covered).
     permissions:
@@ -179,9 +180,9 @@ jobs:
           persist-credentials: false
 
       # pax#474: `ubuntu-latest` moved to Ubuntu 26.04 under the workflow
-      # (glibc 2.43, gcc 15, QEMU 10.2), job by job. Keep Ubuntu 24.04
-      # on both labels. Verify the actual larger-runner image here and
-      # in the three long jobs before doing any work.
+      # (glibc 2.43, gcc 15, QEMU 10.2), job by job. Every Linux job names
+      # ubuntu-24.04, and this runner, on the same label, proves the label
+      # still means that image.
       - name: every job's runner is the pinned image (tests/ci-runners.py)
         run: |
           python3 -I tests/ci-runners.py --selftest
@@ -5738,7 +5739,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: pax-runner
+    runs-on: ubuntu-24.04
     # px113 (pax#305): sizing floors, every leg 5860 s and native BIOS alone
     # 4044 s (the phase peaks of 91 attempts, yew's build up to 2947 s with
     # the other programs), 40% headroom; see ci-budgets. all and partial
@@ -5750,8 +5751,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: verify the larger runner image
-        run: python3 -I tests/ci-runners.py --image pax-runner
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -5859,7 +5858,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: pax-runner
+    runs-on: ubuntu-24.04
     # px113 (pax#305): sizing floors, every leg 5568 s and native BIOS alone
     # 3951 s (the phase peaks of 94 attempts), 40% headroom; see
     # ci-budgets. all and partial 130 min, pr and full 95.
@@ -5868,8 +5867,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: verify the larger runner image
-        run: python3 -I tests/ci-runners.py --image pax-runner
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -7146,7 +7143,7 @@ jobs:
   mpx6-install:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
-    runs-on: pax-runner
+    runs-on: ubuntu-24.04
     # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
     # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
     # see ci-budgets. Measured again 2026-11-17 over fourteen runs: yew's
@@ -7164,8 +7161,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: verify the larger runner image
-        run: python3 -I tests/ci-runners.py --image pax-runner
       # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
       # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
       - uses: actions/cache@v4
