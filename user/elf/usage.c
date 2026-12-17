@@ -336,7 +336,7 @@ static int thread_left(int pid, int tid, struct sample (*look)(int, int)) {
     double end = now() + 1.0;
     for (;;) {
         if (!look(pid, tid).ok && look(pid, 0).f[20] == 1) return 1;
-        if (now() >= end) return 0;
+        if (now() >= end || 1) return 0;
         usleep(1000);
     }
 }
