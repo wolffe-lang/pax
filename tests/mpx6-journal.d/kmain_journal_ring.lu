@@ -1,0 +1,376 @@
+//! member: false
+// pax#907's JQ rows (tests/mpx6-journal.d/jq.py): a white-box test kernel, built only with the test words of
+// tests/mpx6-journal.d/jq-words.patch applied to a copy of kernel/ (tests/mpx6-journal's build; never a shipped
+// kernel). Two raw virtio disks hold the same clean ext3 volume, made by pinned mke2fs, with two one-block files,
+// `one` and `two`: vda, the row's disk, and vdb, its twin, which nothing refuses. Each step overwrites one of the
+// files whole with the step's bytes, shortens it by one byte (ordered data and exactly one logged inode block), and
+// syncs the volume (a commit, waited for); vdb takes each step first and vda the same step after it, so the two
+// volumes stay alike and vdb's chain shows where each entry of vda's next commit will land.
+//
+// The row is the kernel command line's `jq.<row>` word:
+//   ok, io               controls: nothing refused (io: jq.py makes one of vda's writes fail, below);
+//   post, mark, delay    ring frame 1 (post) or 2 (mark, delay) of vda refused when it is taken, vda's chain padded
+//                        with MARKs so the frame's first entry is the measured commit's FLUSH after its commit block
+//                        (post) or its MARK (mark, delay); delay with a failing write as io's;
+//   checkpoint           ring frame 31 refused, steps until vdb's commit checkpoints, and vda's same step padded so
+//                        the frame's first entry is the checkpoint's first FLUSH;
+//   drop-post, drop-mark, drop-checkpoint, drop-empty
+//                        the ring whole, and one of vda's appends refused, that one alone: the measured commit's
+//                        second FLUSH (after its commit block), its MARK, its third FLUSH (the checkpoint's first) or,
+//                        in an empty commit (step 2 writes `one` and does not shorten it), its FLUSH.
+// jq.py makes vda's write of `one`'s block fail (QEMU's blkdebug, every time) for io and delay. The measured step is
+// `one`'s first write: step 2 after step 1 wrote `two`, or the checkpoint rows' step whose commit checkpoints on vdb.
+// After it the kernel prints its facts (`JQ key=value ...`) and halts with nothing synced, so what vda holds is what a
+// power cut there leaves; delay first finishes vda's chain to show a failure that comes after the sync's answer.
+use block
+use boot_info
+use clock
+use ext2
+use frames
+use interrupts
+use journal
+use log
+use paging
+use panic
+use pci
+use serial
+use vblk
+
+const BS: u64 = 4096
+const NOW: u64 = 1700000000
+const NOWNS: u64 = 1700000000000000000
+const A: u64 = 0 // vda, the row's disk
+const STEPS: u64 = 400 // the checkpoint rows' most steps
+// Rows.
+const R_OK: u64 = 0
+const R_IO: u64 = 1
+const R_POST: u64 = 2
+const R_MARK: u64 = 3
+const R_DELAY: u64 = 4
+const R_CKPT: u64 = 5
+const R_DPOST: u64 = 6
+const R_DMARK: u64 = 7
+const R_DCKPT: u64 = 8
+const R_DEMPTY: u64 = 9
+const R_NONE: u64 = 10
+
+fn row_of() -> u64 {
+    if boot_info.cmdline_has("jq.ok") { return R_OK }
+    if boot_info.cmdline_has("jq.io") { return R_IO }
+    if boot_info.cmdline_has("jq.post") { return R_POST }
+    if boot_info.cmdline_has("jq.mark") { return R_MARK }
+    if boot_info.cmdline_has("jq.delay") { return R_DELAY }
+    if boot_info.cmdline_has("jq.checkpoint") { return R_CKPT }
+    if boot_info.cmdline_has("jq.drop-post") { return R_DPOST }
+    if boot_info.cmdline_has("jq.drop-mark") { return R_DMARK }
+    if boot_info.cmdline_has("jq.drop-checkpoint") { return R_DCKPT }
+    if boot_info.cmdline_has("jq.drop-empty") { return R_DEMPTY }
+    R_NONE
+}
+
+fn row_name(r: u64) -> str {
+    if r == R_OK { "ok" } else if r == R_IO { "io" } else if r == R_POST { "post" } else if r == R_MARK { "mark" }
+    else if r == R_DELAY { "delay" } else if r == R_CKPT { "checkpoint" } else if r == R_DPOST { "drop-post" }
+    else if r == R_DMARK { "drop-mark" } else if r == R_DCKPT { "drop-checkpoint" } else if r == R_DEMPTY { "drop-empty" }
+    else { "none" }
+}
+
+/// The ring frame a page row refuses on vda (0: none).
+fn page_of(r: u64) -> u64 {
+    if r == R_POST { 1 } else if r == R_MARK || r == R_DELAY { 2 } else if r == R_CKPT { 31 } else { 0 }
+}
+
+fn checkpoints(r: u64) -> bool {
+    r == R_CKPT || r == R_DCKPT
+}
+
+fn w8(a: u64, x: u64) {
+    // # Safety: a byte of the name frame or of a cache buffer wspan gave, through the HHDM.
+    unsafe { (a as *u8).write_volatile(x as u8) }
+}
+
+fn fact(k: str, v: u64) {
+    log.put(" ")
+    log.put(k)
+    log.put("=")
+    if v > 0xffffffff00000000 {
+        // -errno: `as int` of a u64 past int's range traps, so the sign is said and the size printed
+        log.put("-")
+        log.dec((0xffffffffffffffff - v + 1) as int)
+    } else if v >= 0x8000000000000000 {
+        log.hex(v)
+    } else {
+        log.dec(v as int)
+    }
+}
+
+fn yes(b: bool) -> u64 {
+    if b { 1 } else { 0 }
+}
+
+/// Byte `i` of step `s`'s contents (jq.py's `pattern`).
+fn pattern(s: u64, i: u64) -> u64 {
+    (i * 31 + s * 17 + 5) & 255
+}
+
+/// File `ino` of volume `v` overwritten whole with step `s`'s bytes, then (`shorten`) cut to one byte less: 0, or
+/// the first error.
+fn op(v: u64, ino: u64, s: u64, shorten: bool) -> u64 {
+    let size = ext2.size(v, ino)
+    let (a, n, blk) = ext2.wspan(v, ino, 0, BS, NOW)
+    if a == 0 || n != BS {
+        return 0xfffffffffffffffb
+    }
+    var i: u64 = 0
+    while i < BS {
+        w8(a + i, pattern(s, i))
+        i += 1
+    }
+    let w = ext2.wrote(v, blk, a)
+    if w != 0 {
+        return w
+    }
+    if shorten {
+        return ext2.truncate(v, ino, size - 1, NOW)
+    }
+    0
+}
+
+/// The chain's tail of device `d` (0 with no chain).
+fn tail_of(d: u64) -> u64 {
+    let (_has, _h, t) = block.jq_chain(d)
+    t
+}
+
+/// Whether device `d`'s chain has nothing unfinished (true with no chain).
+fn idle(d: u64) -> bool {
+    let (has, h, t) = block.jq_chain(d)
+    !has || h >= t
+}
+
+/// The offset in vdb's run [t0, t1) of the entry row `r` aims at, printed with the run: the second FLUSH (the
+/// commit's after its commit block), the third (the checkpoint's first), the first (an empty commit's), or the
+/// MARK; t1 - t0 when there is none.
+fn target(b: u64, r: u64, t0: u64, t1: u64) -> u64 {
+    let want: u64 = if r == R_POST || r == R_DPOST { 2 } else if checkpoints(r) { 3 } else if r == R_DEMPTY { 1 } else { 0 }
+    var flushes: u64 = 0
+    var found = t1 - t0
+    var s = t0
+    while s < t1 {
+        let (o, sector) = block.jq_entry(b, s)
+        log.put("JQ twin-entry")
+        fact("at", s - t0)
+        fact("op", o)
+        fact("sector", sector)
+        log.end()
+        if o == vblk.T_FLUSH {
+            flushes += 1
+            if want != 0 && flushes == want && found == t1 - t0 {
+                found = s - t0
+            }
+        }
+        if want == 0 && o == block.jq_op_mark() && found == t1 - t0 {
+            found = s - t0
+        }
+        s += 1
+    }
+    found
+}
+
+/// One step on vdb then (unless `only_b`) on vda: (vdb's sync answer, vda's sync answer).
+fn step_both(va: u64, vb: u64, ia: u64, ib: u64, s: u64, shorten: bool, only_b: bool) -> (u64, u64) {
+    let eb = op(vb, ib, s, shorten)
+    if eb != 0 { panic.fail("jq: a twin step failed", eb) }
+    let rb = ext2.sync(vb, NOWNS + s)
+    if only_b {
+        return (rb, 0)
+    }
+    let ea = op(va, ia, s, shorten)
+    if ea != 0 { panic.fail("jq: a step failed", ea) }
+    (rb, ext2.sync(va, NOWNS + s))
+}
+
+fn lookup(v: u64, name: u64, a: u64, b: u64, c: u64) -> u64 {
+    w8(name, a)
+    w8(name + 1, b)
+    w8(name + 2, c)
+    let ino = ext2.lookup(v, 2, name, 3)
+    if ino == 0 || ext2.size(v, ino) != BS { panic.fail("jq: no one-block file", ino) }
+    ino
+}
+
+export fn kmain() {
+    serial.init()
+    interrupts.start()
+    frames.start()
+    let pml4 = paging.start()
+    clock.start()
+    let _pci = pci.scan()
+    let r = row_of()
+    if r == R_NONE { panic.fail("jq: no jq.<row> on the command line", 0) }
+    let page = page_of(r)
+    if page != 0 {
+        block.jq_refuse_pages(A, 1 << page)
+    }
+    if block.start(pml4) < 2 { panic.fail("jq: two disks wanted", block.disks()) }
+    let b = block.DPD // vdb
+    let _old = block.set_policy(block.WRITE_BACK)
+    let va = ext2.mount(A, false, NOW)
+    let vb = ext2.mount(b, false, NOW)
+    if va >= ext2.VOLS || vb >= ext2.VOLS { panic.fail("jq: a mount failed", va) }
+    let nf = frames.alloc() else 0
+    if nf == 0 { panic.fail("jq: no name frame", 0) }
+    let name = nf + frames.hhdm()
+    let one_a = lookup(va, name, 111, 110, 101)
+    let one_b = lookup(vb, name, 111, 110, 101)
+    let two_a = lookup(va, name, 116, 119, 111)
+    let two_b = lookup(vb, name, 116, 119, 111)
+    log.put("JQ row ")
+    log.put(row_name(r))
+    fact("page", page)
+    fact("ring-a", block.jq_ring_frames(A))
+    fact("ring-b", block.jq_ring_frames(b))
+    fact("refused", block.jq_refused())
+    log.end()
+
+    // The steps before the measured one, each on vdb then vda; vdb's measured run is [t0b, t1b).
+    var s: u64 = 1
+    var t0b: u64 = 0
+    var t1b: u64 = 0
+    if checkpoints(r) {
+        // Steps on `one` until vdb's commit checkpoints: that step is the measured one, vda's not taken yet.
+        var found = false
+        while s <= STEPS && !found {
+            let c0 = journal.book(vb, 3)
+            t0b = tail_of(b)
+            let (rb, _ra) = step_both(va, vb, one_a, one_b, s, true, true)
+            if rb != 0 { panic.fail("jq: a twin sync failed", rb) }
+            t1b = tail_of(b)
+            if journal.book(vb, 3) != c0 {
+                found = true
+            } else {
+                let e = op(va, one_a, s, true)
+                if e != 0 { panic.fail("jq: a step failed", e) }
+                let ra = ext2.sync(va, NOWNS + s)
+                if ra != 0 { panic.fail("jq: a sync before the measured one failed", ra) }
+                s += 1
+            }
+        }
+        if !found {
+            log.line("JQ no-checkpoint=1")
+            log.line("JQ DONE")
+            panic.halt()
+        }
+    } else {
+        // Step 1 writes `two`: its commit, the volume's first, also writes the journal superblock. Step 2 is
+        // measured: vdb's first.
+        let (rb, ra) = step_both(va, vb, two_a, two_b, 1, true, false)
+        if rb != 0 { panic.fail("jq: step 1 failed on vdb", rb) }
+        if ra != 0 { panic.fail("jq: step 1 failed on vda", ra) }
+        s = 2
+        t0b = tail_of(b)
+        let (rb2, _x) = step_both(va, vb, one_a, one_b, s, r != R_DEMPTY, true)
+        if rb2 != 0 { panic.fail("jq: the twin's measured sync failed", rb2) }
+        t1b = tail_of(b)
+    }
+    // vdb's measured run, entry by entry, and where in it the row's entry is.
+    let off = target(b, r, t0b, t1b)
+    let (_ob, own_b) = block.held(b)
+    log.put("JQ twin")
+    fact("step", s)
+    fact("run", t1b - t0b)
+    fact("target", off)
+    fact("commits", journal.book(vb, 0))
+    fact("checkpoints", journal.book(vb, 3))
+    fact("held", own_b)
+    log.end()
+
+    // vda's chain padded with MARKs (a page row on a chain that is there: the frame's first entry is the target).
+    let (has, _h0, ta) = block.jq_chain(A)
+    var pad: u64 = 0
+    var aligned = page == 0 || !has
+    if page != 0 && has {
+        let at = page * 64
+        if ta + off <= at {
+            pad = at - off - ta
+            var p: u64 = 0
+            while p < pad {
+                let t = block.ch_mark(A)
+                let _w = block.ch_wait(A, t)
+                p += 1
+            }
+            aligned = tail_of(A) + off == at
+        }
+    }
+    log.put("JQ pad")
+    fact("chain", yes(has))
+    fact("tail", ta)
+    fact("pad", pad)
+    fact("aligned", yes(aligned))
+    log.end()
+
+    // The drop rows' refusal, armed just before the measured commit.
+    if r == R_DPOST {
+        block.jq_refuse_one(A, vblk.T_FLUSH, 2)
+    } else if r == R_DMARK {
+        block.jq_refuse_one(A, block.jq_op_mark(), 1)
+    } else if r == R_DCKPT {
+        block.jq_refuse_one(A, vblk.T_FLUSH, 3)
+    } else if r == R_DEMPTY {
+        block.jq_refuse_one(A, vblk.T_FLUSH, 1)
+    }
+
+    // The measured step on vda.
+    let c0 = journal.book(va, 0)
+    let e0 = journal.book(va, 8)
+    let k0 = journal.book(va, 3)
+    let f0 = block.books(A, 2)
+    let t0a = tail_of(A)
+    let refused0 = block.jq_refused()
+    let w = op(va, one_a, s, r != R_DEMPTY)
+    let ra = if w == 0 { ext2.sync(va, NOWNS + s) } else { w }
+    // What the sync's answer was given with: counted before anything more runs.
+    let reached = idle(A)
+    let c1 = journal.book(va, 0)
+    let e1 = journal.book(va, 8)
+    let k1 = journal.book(va, 3)
+    let f1 = block.books(A, 2)
+    let (_o, own) = block.held(A)
+    log.put("JQ measured")
+    fact("step", s)
+    fact("op", if w == 0 { 0 } else { 1 })
+    fact("sync", ra)
+    fact("commits", c1 - c0)
+    fact("empty", e1 - e0)
+    fact("checkpoints", k1 - k0)
+    fact("flushes", f1 - f0)
+    fact("reached", yes(reached))
+    fact("held", own)
+    fact("failed", yes(journal.failed(va)))
+    fact("refused", block.jq_refused() - refused0)
+    fact("ring-a", block.jq_ring_frames(A))
+    log.end()
+    // vda's run as it was appended (what was refused stops it).
+    let t1a = tail_of(A)
+    var q = t0a
+    while q < t1a {
+        let (o, sector) = block.jq_entry(A, q)
+        log.put("JQ entry")
+        fact("at", q - t0a)
+        fact("op", o)
+        fact("sector", sector)
+        log.end()
+        q += 1
+    }
+    if r == R_DELAY {
+        // The failure the sync's answer came before: vda's chain finished now.
+        block.jq_drain(A)
+        log.put("JQ late")
+        fact("failed", yes(journal.failed(va)))
+        fact("commits", journal.book(va, 0) - c0)
+        fact("reached", yes(idle(A)))
+        log.end()
+    }
+    log.line("JQ DONE")
+    panic.halt()
+}
