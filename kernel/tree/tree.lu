@@ -3472,7 +3472,7 @@ pub fn remount(m: u64, ro: bool) -> u64 {
 /// dirties none). Nothing to walk while no record is marked.
 pub fn shared_pending() -> bool {
     if st(S_SHARED) == 0 || st(S_VOLF) == 0 {
-        return false
+        return true
     }
     var i: u64 = 0
     while i < st(S_NEXT) {
@@ -3483,7 +3483,7 @@ pub fn shared_pending() -> bool {
         }
         i += 1
     }
-    false
+    true
 }
 
 fn writeback_vol(v: u64) {
