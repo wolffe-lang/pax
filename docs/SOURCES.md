@@ -1,5 +1,18 @@
 # SOURCES — what each change was written from
 
+## Writes through a shared mapping at the flusher's next turn (pax#912)
+
+- Read PAX's own `kernel/fstab/fstab.lu` (`pax_flushd`), `kernel/tree/tree.lu` (`shared_write`, `writeback`,
+  `put_side`, `sync_all`, `touch_read`), `kernel/ext2/ext2.lu` (an inode's times and their extra word),
+  `kernel/user/user.lu` (the clock at boot), `kernel/vm/vm.lu` (the shared fault and `msync`),
+  `tests/mpx6-ext2.d/write-cut.py`, `write-cut-row`, `damage-row`, `user/elf/slotprobe.c`'s raw thread,
+  `tools/qemu-run` and the census tools under `tests/mpx6-cpus.d` and `tests/mpx6-smp.d`.
+- From knowledge of Linux man-pages 6.x `mmap(2)`, `msync(2)`, `munmap(2)`, `sync(2)`, `pread(2)`, `pwrite(2)`,
+  `clone(2)`, `futex(2)` and `nanosleep(2)`; e2fsprogs' `mke2fs -d`, `debugfs` (`stat`, `blocks`, `dump`,
+  `set_inode_field`, `logdump`, `imap`) and `e2fsck` as documented in their manual pages; QEMU's documented QMP
+  command `query-blockstats` and its `-qmp` and `-gdb` options; gdb's Python `gdb.Breakpoint.stop` and
+  `gdb.execute`. No kernel, debugger or emulator source was read.
+
 ## USB storage arrival and keyboard input while a disk is not ready (#900)
 
 - Read PAX at `f9b532e94`: `kernel/xhci`, `kernel/usb_storage`, `kernel/block`, `kernel/procfs`,
