@@ -3,6 +3,7 @@
 import csv
 import hashlib
 from pathlib import Path
+import re
 import runpy
 import sys
 import tempfile
@@ -57,20 +58,42 @@ def controls(entries, rows, binaries):
             raise AssertionError(f'{member}: judge accepted {trial}')
 
 
+def guest_command():
+    return '/bin/mount; echo M-list:$?; /bin/umount --help; echo M-help:$?'
+
+
+def guest(path):
+    text = re.sub(rb'\x1b\[[0-9;?=<>]*[A-Za-z]', b'', path.read_bytes()).replace(b'\r', b'')
+    lines = text.splitlines()
+    assert lines.count(b'M-list:0') == lines.count(b'M-help:0') == 1, path
+    first, last = lines.index(b'M-list:0'), lines.index(b'M-help:0')
+    assert b'proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)' in lines[:first], path
+    assert b'usage: umount [--] DIR' in lines[first+1:last], path
+    print('PASS IMAGE-mount-exec', path.name)
+
+
 def main(args):
+    if args == ['command']:
+        print(guest_command())
+        return 0
+    if len(args) == 2 and args[0] == 'guest':
+        guest(Path(args[1]))
+        return 0
     with tempfile.TemporaryDirectory() as temporary:
-        if args == ['fixture']:
+        stage = len(args) == 3 and args[0] == 'stage'
+        if args == ['fixture'] or stage:
             work = Path(temporary)
             replay = runpy.run_path(str(ROOT/'tests/distribution-package-map.d/assembly.py'))['replay']
-            replay(ROOT, work)
+            built = Path(args[1]) if stage else None
+            replay(ROOT, work, mount_pair=built)
             paths = [work/(variant+'-on.cpio') for variant in ('dev', 'release')]
-            binaries = {cmd: ('built-'+cmd).encode() for cmd in COMMANDS}
+            binaries = {cmd: (built/cmd).read_bytes() if stage else ('built-'+cmd).encode() for cmd in COMMANDS}
         elif len(args) == 1:
             work = Path(args[0])
             paths = [work/(variant+'.cpio') for variant in ('dev', 'release')]
             binaries = {cmd: (work/'mount'/cmd).read_bytes() for cmd in COMMANDS}
         else:
-            raise SystemExit('usage: distribution-mount fixture|IMAGE_DIR')
+            raise SystemExit('usage: distribution-mount fixture|IMAGE_DIR|stage BUILT DEST|command|guest LOG')
         failures = []
         for path in paths:
             try:
@@ -81,6 +104,15 @@ def main(args):
         if failures:
             print('FAIL IMAGE-mount-pair ' + '; '.join(failures))
             return 1
+        if stage:
+            dest = Path(args[2])
+            read = runpy.run_path(str(ROOT/'tools/distribution-root'))['read_cpio']
+            members = read((work/'release-on.cpio').read_bytes())
+            for cmd in COMMANDS:
+                mode, _, _, data = members['bin/'+cmd]
+                with (dest/cmd).open('xb') as output:
+                    output.write(data)
+                (dest/cmd).chmod(mode & 0o7777)
         print('PASS IMAGE-mount-pair dev release (2 commands, 20 negative controls)')
         return 0
 

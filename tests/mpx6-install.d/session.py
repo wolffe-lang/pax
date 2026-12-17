@@ -49,7 +49,7 @@ try:
     # px78: the running root is refused before the allow-list is read,
     # even when the list names it (px78-plant-root lets the list win).
     part=work/'part-command'
-    part_commands=[part.read_text().strip()] if part.is_file() else []
+    part_commands=part.read_text().splitlines() if part.is_file() else []
     commands=part_commands+pxg_commands+["echo 'model= serial=PX71-ROOT' > /tmp/allow",
               'pax-install --dry-run --target vda --seed test --user pax --games no --allow-list /tmp/allow','echo hello > /etc/motd','lope add /usr/share/tunes','lope list','cd',
               'echo written on PAX, before the reboot > notes.txt','echo root wrote this in /root > /root/note','reboot']

@@ -233,9 +233,16 @@ part_source=$work/part-payload/paxpart
 mkdir -p "${part_source%/*}"
 rm -f "$part_source"
 python3 -I "$PAX_ROOT/tests/distribution-part" stage "$inputs/build/disktools/bin/paxpart" "$part_source"
+# Take exactly the files the production recipe put in the image, never a fallback build.
+"$PAX_ROOT/tools/mkmount" "$work/mount-built"
+mount_stage=$work/mount-stage
+mkdir -p "$mount_stage"
+rm -f "$mount_stage/mount" "$mount_stage/umount"
+python3 -I "$PAX_ROOT/tests/distribution-mount" stage "$work/mount-built" "$mount_stage"
 part_failed=0
 part_row() {
     python3 -I "$PAX_ROOT/tests/distribution-part" "$@" || part_failed=1
+    python3 -I "$PAX_ROOT/tests/distribution-mount" guest "$2" || part_failed=1
 }
 # Both decisions and a different target name are unconditional smoke rows.
 # px162: `no` onto vdb is ext2, named (--ext2-preview, the token every earlier
@@ -250,7 +257,7 @@ for game in no yes; do
     casework=$work/$game
     part=
     [ "$game" != no ] || part=$part_source
-    PAX_INSTALL_PART_SOURCE=$part PAX_INSTALL_PROFILE=$profile python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" "$game" "$target"
+    PAX_INSTALL_MOUNT_STAGE=$mount_stage PAX_INSTALL_PART_SOURCE=$part PAX_INSTALL_PROFILE=$profile python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" "$game" "$target"
     python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" "$game" "$target"
     python3 -I "$D/gap.py" "$casework" "$inputs/build/disktools/limine/limine"
     python3 -I "$D/session.py" "$casework" bios "$casework/log-last.img"
@@ -290,7 +297,7 @@ if [ "$rows" = full ]; then
     for t in $tiers; do
         for fw in bios uefi; do
             casework=$work/full-$t-$fw
-            PAX_INSTALL_PART_SOURCE=$part_source PAX_INSTALL_GUIDED=1 PAX_INSTALL_TIER=$t PAX_INSTALL_FIRMWARE=$fw python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" yes vdc full
+            PAX_INSTALL_MOUNT_STAGE=$mount_stage PAX_INSTALL_PART_SOURCE=$part_source PAX_INSTALL_GUIDED=1 PAX_INSTALL_TIER=$t PAX_INSTALL_FIRMWARE=$fw python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" yes vdc full
             python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" yes vdc
             python3 -I "$D/gap.py" "$casework" "$inputs/build/disktools/limine/limine"
             part_row image "$casework/install.serial" "$t/$fw"

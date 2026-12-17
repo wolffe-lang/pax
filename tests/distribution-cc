@@ -66,6 +66,9 @@ def run():
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'disktools/paxpart', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
             put(identity / name)
+        for cmd in ('mount', 'umount'):
+            put(identity / 'mount' / cmd)
+        put(identity / 'mount/sums.txt', f'mount {fixture_digest} 8\numount {fixture_digest} 8\n'.encode())
         put(identity / 'init/sums.txt', f'init {fixture_digest} 8\n'.encode())
         base = root / 'base.cpio'
         rows = {'usr/bin/cc': (0o100755, 0, 0, stale),

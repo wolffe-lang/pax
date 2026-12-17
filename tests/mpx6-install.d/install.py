@@ -67,6 +67,13 @@ for n,p in programs.items():
     if n != 'pxg' and p.read_bytes()[:4]==b'\x7fELF':run(['strip','-o',source/'bin'/n,p])
     else:shutil.copyfile(p,source/'bin'/n)
     (source/'bin'/n).chmod(0o755)
+mount_files=[]
+if part:
+    for command in ('mount', 'umount'):
+        binary=Path(os.environ['PAX_INSTALL_MOUNT_STAGE'])/command
+        assert binary.stat().st_mode & 0o7777 == 0o755
+        shutil.copy2(binary, source/'bin'/command)
+        mount_files.append(source/'bin'/command)
 if part and Path(part).is_file():
     shutil.copy2(part, part_binary)
 if full_tree:
@@ -157,7 +164,9 @@ if used:
                       f'/bin/pax-install --install{flag} {common} --confirm "$tok"\necho INSTALL-EXIT-$?\n')
 if part:
     def part_command(device):
-        return run([sys.executable, '-I', repo/'tests/distribution-part', 'command', device]).stdout.decode()
+        reader=run([sys.executable, '-I', repo/'tests/distribution-part', 'command', device]).stdout.decode()
+        commands=run([sys.executable, '-I', repo/'tests/distribution-mount', 'command']).stdout.decode()
+        return reader+commands
     with script.open('a') as f:f.write(part_command('/dev/'+name))
     (work/'part-command').write_text(part_command('/dev/vda'))
 (work/'run').write_text('/bin/sh /install.sh\n')
@@ -165,6 +174,8 @@ args=['/tmp/:1777','/bin/sh='+str(source/'bin/sh')+':755','/bin/pax-install='+st
       '/etc/pax-run='+str(work/'run')+':644','/install.sh='+str(script)+':644','/etc/pax-install-targets='+str(work/'allow-list')+':644']
 # Formatters execute from the rescue environment, not the target.
 for n in ['paxgpt','paxfat','paxext2','limine']+(['paxext2.real'] if fault=='invalid-manifest' else []):args.append('/bin/'+n+'='+str(source/'bin'/n)+':755')
+for binary in mount_files:
+    args.append(f'/bin/{binary.name}={binary}:755')
 if part_binary.is_file():
     args.append(f'/bin/paxpart={part_binary}:{part_binary.stat().st_mode & 0o7777:o}')
 for base,prefix in [(source,'/source'),(payload,'/payload')]:

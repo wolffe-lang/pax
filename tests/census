@@ -127,6 +127,9 @@ else
     echo 'C9 FAIL observational package map'
     fail=1
 fi
+if ! python3 -I tests/distribution-mount fixture; then
+    fail=1
+fi
 if ! python3 -I tests/distribution-part fixture; then
     fail=1
 fi

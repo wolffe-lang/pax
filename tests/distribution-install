@@ -8,7 +8,12 @@ out=$(realpath "$1")
 head=$(cat "$out/commit")
 part_failed=0
 part() { python3 -I "$PAX_ROOT/tests/distribution-part" "$@"; }
-part_row() { part "$@" || part_failed=1; }
+mount_row() { python3 -I "$PAX_ROOT/tests/distribution-mount" "$@"; }
+part_row() {
+    part "$@" || part_failed=1
+    if [ "$1" = archive ]; then mount_row "$2" || part_failed=1
+    else mount_row guest "$2" || part_failed=1; fi
+}
 part_row archive "$out"
 disk=$out/installed.img
 [ ! -e "$disk" ] || die 'installed.img already exists; use a fresh image directory'
@@ -25,6 +30,7 @@ pax-install --install --target vda --seed px82-image --user pax --games yes --al
 echo PX82-INSTALL=$?
 KEYS
 part command /dev/vda
+mount_row command
 printf 'exit 0\n'
 } > "$out/install.keys"
 "$PAX_ROOT/tools/qemu-halt" --firmware bios --serial "$out/install.serial.log" --timeout 1800 \
@@ -70,7 +76,7 @@ for firmware in bios uefi; do
     # TEST-ONLY public anchor is typed into this test session, never shipped in the image.
     # Each firmware uses its own synthetic directory on the already installed ext3 root.
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" --commands ext3 --instance "$firmware" > "$out/installed-$firmware.keys"
-    { part command /dev/vda; printf 'pax-release\nls /home/pax/Games\nexit 0\n'; } >> "$out/installed-$firmware.keys"
+    { part command /dev/vda; mount_row command; printf 'pax-release\nls /home/pax/Games\nexit 0\n'; } >> "$out/installed-$firmware.keys"
     "$PAX_ROOT/tools/qemu-halt" --boot-disk --firmware "$firmware" --serial "$out/installed-$firmware.serial.log" \
         --timeout 300 --qemu -m --qemu 2048M --elf "$out/kernel/kmain_console.elf" \
         --type "$out/installed-$firmware.keys" --prompt '$ ' --marker 'halt|PANIC .*' \

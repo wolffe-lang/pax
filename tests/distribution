@@ -224,6 +224,10 @@ def check(blob):
     # px118: pax-boot-status, tools/mkbootstatus's bytes, root's 0755.
     assert rows['bin/pax-boot-status'][0][1] == 0o100755 and rows['bin/pax-boot-status'][0][2:4] == [0, 0], 'image-pax-boot-status-mode'
     assert rows['bin/pax-boot-status'][1] == (identity/'bootstatus/pax-boot-status').read_bytes(), 'image-pax-boot-status-bytes'
+    for name in ('mount', 'umount'):
+        meta, data = rows['bin/'+name]
+        assert meta[1:4] == [0o100755, 0, 0], 'image-'+name+'-mode'
+        assert data == (identity/'mount'/name).read_bytes(), 'image-'+name+'-bytes'
     # px130: dmesg, tools/mkdmesg's bytes, root's 0755.
     assert rows['bin/dmesg'][0][1] == 0o100755 and rows['bin/dmesg'][0][2:4] == [0, 0], 'image-dmesg-mode'
     assert rows['bin/dmesg'][1] == (identity/'dmesg/dmesg').read_bytes(), 'image-dmesg-bytes'
