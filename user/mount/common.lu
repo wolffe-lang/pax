@@ -59,7 +59,7 @@ fn reason(n: int, kind: str, removing: bool) -> str {
     if n == 12 { return "out of memory" }
     if n == 13 { return "permission denied" }
     if n == 15 { return "not a block device" }
-    if n == 16 { return if removing then "volume is busy" else "device or mount point busy" }
+    if n == 16 { return if removing then "cannot unmount" else "device or mount point busy" }
     if n == 20 { return "not a directory" }
     if n == 22 { return if removing then "not mounted" else "invalid or unsupported {kind} file system" }
     if n == 30 { return "read-only file system" }
