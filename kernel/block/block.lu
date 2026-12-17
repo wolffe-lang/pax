@@ -228,6 +228,13 @@ pub const AGAIN: u64 = 0xfffffffffffffdee
 /// chain and nothing to wait for): `reached` says yes, `status` and `ch_wait`
 /// -EIO. Never a success. Below 2^63, so a caller's top bit stays its own.
 pub const REFUSED: u64 = 0x4000000000000000
+
+// pax#901: why a read is made, given with it down to `request`: whether its failure is a fault of the journal on
+// its device. A read made for anything but the three below is REQUIRED, and so is a value not among them.
+const RP_REQUIRED: u64 = 1 // metadata, the journal's own blocks, a file's block read to be changed: fatal
+const RP_CHECKED_PLAN: u64 = 2 // `get_for_plan`: the extent step it was for is refused instead
+const RP_FILE_PAYLOAD: u64 = 3 // a regular file's bytes read for a reader (`payload_block`, `read_data_run`)
+const RP_RAW: u64 = 4 // a device node's raw read (`rw`, `rw_pages`, `raw_start`)
 // pax#849: a disk's request frame's words (D_AIO): the driver's record (8 words), its page list, the buffers in it,
 // how many, and whether any is a file's data.
 const AIO_LIST: u64 = 8
@@ -1281,7 +1288,7 @@ fn waited(disk: u64, r: u64) -> u64 {
 /// refusal: past the capacity, a write to a read-only disk), each
 /// counted.
 pub fn rw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
-    rw_as(O_RAW, d, op, sector, n, pa)
+    rw_checked(O_RAW, d, op, sector, n, pa, RP_RAW) // pax#901: a node's raw read is no journal's
 }
 
 /// pax#849: `rw` for kernel/journal's own blocks (its log, its superblock,
@@ -1293,16 +1300,16 @@ pub fn jrw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
 /// pax#849: `rw`, its wait counted for origin `o` (O_*) when it is under the
 /// kernel lock.
 fn rw_as(o: u64, d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
-    rw_checked(o, d, op, sector, n, pa, false)
+    rw_checked(o, d, op, sector, n, pa, RP_REQUIRED)
 }
 
 // A checked extent-node read is still a metadata read for scheduling and
 // accounting. Only its own failed request is local to the refused step.
-fn rw_checked(o: u64, d: u64, op: u64, sector: u64, n: u64, pa: u64, plan_read: bool) -> u64 {
+fn rw_checked(o: u64, d: u64, op: u64, sector: u64, n: u64, pa: u64, purpose: u64) -> u64 {
     if base() != 0 {
         put_st(S_ORIGIN, o)
     }
-    request(d, op, sector, n, pa, 0, 8, plan_read)
+    request(d, op, sector, n, pa, 0, 8, purpose)
 }
 
 /// A disk read into file pages must not bypass newer cached bytes or a
@@ -1315,8 +1322,9 @@ pub fn data_absent(d: u64, blk: u64) -> bool {
 /// frames, taking no cache buffer.
 /// `list` names their physical addresses, not the raw device bounce list.
 /// Count one data wait, regardless of the number of pages in the request.
-/// A file's data, never a checked planning read: its failure counts
-/// against the journal as any failed data read does.
+/// A file's data, never a checked planning read. pax#901: read for a
+/// reader (RP_FILE_PAYLOAD): its failure is the reader's (the copy falls
+/// back page by page), never its journal's.
 pub fn read_data_run(d: u64, first: u64, n: u64, list: u64) -> bool {
     if base() == 0 || driver(d) != DRV_AHCI || n == 0 || n > max_sectors(d) / 8 { return false } // rw_as's guard, before any key lookup
     var j: u64 = 0
@@ -1325,7 +1333,7 @@ pub fn read_data_run(d: u64, first: u64, n: u64, list: u64) -> bool {
         j += 1
     }
     put_st(S_ORIGIN, O_DATA)
-    let r = request(d, vblk.T_IN, first * 8, n * 8, rd(list), list, max_sectors(d), false)
+    let r = request(d, vblk.T_IN, first * 8, n * 8, rd(list), list, max_sectors(d), RP_FILE_PAYLOAD)
     kbump(K_MISSES, n)
     kbump(K_UNDER_DATA, 1)
     r == 0
@@ -1341,7 +1349,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
     }
     if dw(disk_of(d), D_DRV) != DRV_VIRTIO {
         put_st(S_ORIGIN, O_RAW) // pax#849: kernel/files' raw I/O alone asks for pages
-        return request(d, op, sector, n, rd(list), list, max_sectors(d), false)
+        return request(d, op, sector, n, rd(list), list, max_sectors(d), RP_RAW)
     }
     var done: u64 = 0
     while done < n {
@@ -1355,7 +1363,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
     0
 }
 
-fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, plan_read: bool) -> u64 {
+fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, purpose: u64) -> u64 {
     let origin = if base() != 0 { take_origin() } else { O_OTHER } // pax#849
     if !present(d) {
         return neg(EIO)
@@ -1419,7 +1427,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
         }
         if s != vblk.S_OK {
             bump_dw(x, D_ERRORS, 1)
-            if plan_read && op == vblk.T_IN {
+            if purpose == RP_CHECKED_PLAN && op == vblk.T_IN {
                 bump_dw(x, D_PLAN_READ_ERRORS, 1)
             }
         }
@@ -3824,24 +3832,34 @@ fn hand_pick(made: u64) -> u64 {
 /// `get` or `fresh`; 0 on an I/O error, past the disk, or with no
 /// buffer to be had.
 pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
-    cached(d, blk, bsize, false, false)
+    cached(d, blk, bsize, false, RP_REQUIRED)
 }
 
 /// As `get`, but only for a checked metadata read before an extent step
 /// is admitted. A failed read refuses that step; it is not a lost write
 /// and does not abort the journal. Never for a read whose error is ignored.
 pub fn get_for_plan(d: u64, blk: u64, bsize: u64) -> u64 {
-    cached(d, blk, bsize, false, true)
+    cached(d, blk, bsize, false, RP_CHECKED_PLAN)
 }
 
 /// pax#849: `get` of a file's data block (kernel/ext2's `rspan` and
 /// `wspan`): the buffer marked as data, its requests counted as data.
+/// pax#901: its failure is its journal's, as metadata's is (a block read to
+/// be changed, a slow link's target, a file read by the kernel for itself).
 pub fn data_block(d: u64, blk: u64, bsize: u64) -> u64 {
-    cached(d, blk, bsize, true, false)
+    cached(d, blk, bsize, true, RP_REQUIRED)
 }
 
-/// `data` marks file data; `plan_read` is only for `get_for_plan`.
-fn cached(d: u64, blk: u64, bsize: u64, data: bool, plan_read: bool) -> u64 {
+/// pax#901: `data_block` for a regular file's bytes read for a reader alone
+/// (kernel/ext2's `payload_span`, and no other caller: tests/mpx6-smp.d/
+/// fault-purpose.py holds the list): a failed read is the reader's -EIO or
+/// short count, never a fault of its journal. Never for a block about to change.
+pub fn payload_block(d: u64, blk: u64, bsize: u64) -> u64 {
+    cached(d, blk, bsize, true, RP_FILE_PAYLOAD)
+}
+
+/// `data` marks file data; `purpose` (RP_*) says why it is read.
+fn cached(d: u64, blk: u64, bsize: u64, data: bool, purpose: u64) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
@@ -3860,7 +3878,7 @@ fn cached(d: u64, blk: u64, bsize: u64, data: bool, plan_read: bool) -> u64 {
         return 0
     }
     let per = bsize / 512
-    let r = rw_checked(if data { O_DATA } else { O_MREAD }, d, vblk.T_IN, blk * per, per, hw(v, H_PA), plan_read)
+    let r = rw_checked(if data { O_DATA } else { O_MREAD }, d, vblk.T_IN, blk * per, per, hw(v, H_PA), purpose)
     kbump(K_MISSES, 1)
     if data {
         kbump(K_UNDER_DATA, 1) // pax#849: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
