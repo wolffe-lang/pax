@@ -1137,6 +1137,16 @@ static void sockframes(void)
     socketpair(AF_UNIX, SOCK_STREAM, 0, ss);
     socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sq);
     int nc = 0, np = 0;
+    /* Three single pages before the chunks: the chunks can take the last
+       frame (how many are left after them moves with the kernel's size), and
+       then the single pages after them are none. These three are then the
+       ones given back; the take below still leaves no frame. */
+    while (np < 3) {
+        void *m = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED)
+            break;
+        pages[np++] = m;
+    }
     while (nc < 2048) {
         void *m = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m == MAP_FAILED)
