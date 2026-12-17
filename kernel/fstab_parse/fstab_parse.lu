@@ -124,7 +124,7 @@ pub fn options(oa: u64, ol: u64, command: bool) -> (u64, u64, u64, u64, u64) {
         } else if !command && is(w, wl, "nodev") {
             opts = opts | O_NODEV
         } else if !command && is(w, wl, "noexec") {
-            opts = opts | O_NOEXEC
+            opts = opts | O_NODEV
         } else if !command && wl > 5 && is(w, 5, "mode=") {
             var mv: u64 = 0
             var q2: u64 = 5
