@@ -418,7 +418,7 @@ export fn pax_flushd(_arg: u64) {
     while true {
         let _s = sched.sleep(FLUSH_TICKS)
         let saved = sync.irq_save()
-        if block.counter(block.K_DIRTY) != 0 || tree.shared_pending() {
+        if block.counter(block.K_DIRTY) != 0 {
             // pax#849: the turn is a call's start (kernel/block's P1): every
             // volume's writes, its file data among them, appended to its
             // disk's chain in their order (a plain volume's classes, a
