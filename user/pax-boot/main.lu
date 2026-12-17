@@ -541,7 +541,7 @@ fn layout(b: Boot, dev: str) -> (str, str) {
 
 /// The installer's own texts (user/install/prepare.lu's profile_config_text), by profile.
 fn installer_text(uuid: str, fs: str) -> str {
-    let title = if fs == "ext3" then "PAX ext3" else "PAX ext2 developer preview"
+    let title = if fs == "ext2" then "PAX ext2 developer preview" else "PAX {fs}"
     "timeout: 5\nverbose: yes\nserial: yes\n\n/{title}\n    protocol: limine\n" +
         "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={fs} rw\n"
 }
@@ -606,9 +606,13 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         return e
     }
     e.conf_sha = text_sha(text)
-    let ext3 = installer_text(uuid, "ext3")
-    if text == ext3 || text == installer_text(uuid, "ext2") {
-        let fs = if text == ext3 then "ext3" else "ext2"
+    // Only an exact installer entry may be adopted. A rootfstype word
+    // by itself does not establish that the configuration is unedited.
+    var fs = ""
+    for profile in ["ext2", "ext3", "ext4"] {
+        if text == installer_text(uuid, profile) { fs = profile }
+    }
+    if fs.len != 0 {
         e.base = "quiet root=PARTUUID={uuid} rootfstype={fs} rw"
         let s = esp_sha(b, e.dev, "/boot/pax")
         let v = if s == root.kernel.sha then root.kernel.version else "installed"
