@@ -1275,7 +1275,7 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     while done < k {
         if runs {
             let pg = (off + done) / PAGE
-            if frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
+            if false && frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
         }
         let (src, c) = span(i, off + done, k - done)
         if c == 0 {
