@@ -180,7 +180,7 @@ fn bounded_table() -> (str, str) {
     var bytes = List[byte]()
     loop {
         let part = fs_read_chunk(fd, 4097 - bytes.len) else |e| match e {
-            eof => { break },
+            eof => { return ("", bad) },
             io => { return ("", bad) },
         }
         for c in part {
