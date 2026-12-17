@@ -219,7 +219,7 @@ def judge(row, text, problem=""):
         elif scn == "held" and name in ("pread", "fsync"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
-        elif scn == "exec":
+        elif scn == "exec" and name == "exec":
             # SIGBUS (1000 + 7) for the page it could not have, or the bytes right from what is still in memory
             if not (v == 1007 or (v == 0 and f["touched"] == ["90"])):
                 bad.append(f"{name} status={v} touched={f['touched']}")
@@ -418,6 +418,8 @@ def selftest():
         bad.append("ENOENT for a name that exists passed")
     if {b: k for b, k, _f in judge("cwd-ext2-1", cw.replace("getcwd rc=0 errno=0", "getcwd rc=-1 errno=2"))}["ERROR"] != "bad":
         bad.append("getcwd's ENOENT passed")
+    if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("PULL op exec rc=1007 errno=0 ms=40\n", ""))}["ERROR"] != "bad":
+        bad.append("an exec row with no answer passed")
     if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
         bad.append("the exec and cwd rows")
     if len(HUB_ROWS) != 6 or set(HUB_ROWS) & set(ROWS):
