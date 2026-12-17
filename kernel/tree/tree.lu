@@ -1210,15 +1210,18 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
 // False retires clustering for the remainder of this copy. In particular,
 // a failed command leaves every leaf absent: span resolves the readable
 // prefix one page at a time and preserves the original short-read rules.
+// A run may be one page (before a cached block, a leaf-table boundary or
+// the end). Read through the cache, it would take a buffer from the clock
+// hand, which can hold the next cached block this copy needs, and so on.
 fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
     var want: u64 = 0
     while want < RUN_PAGES && pg % PTRS + want < PTRS && (pg + want) * PAGE < end && frame_of(i, pg + want) == 0 {
         want += 1
     }
-    if want < 2 { return true }
+    if want == 0 { return true }
     let v = vol(i)
     let (first, n) = volume.read_run(v, vino(i), pg, want)
-    if n < 2 { return true }
+    if n == 0 { return true }
     let need = n + RUN_INDEX + 1
     if st(S_HELD) + need > st(S_CAP) / 2 || frames.free_count() <= RESERVE + 3 + need { return false }
     let list = grab()
