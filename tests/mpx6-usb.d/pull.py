@@ -7,7 +7,10 @@ the pulled disk's buffers and the same disk plugged in again.
     pull.py --images DIR      (the rows' images made with the real tools and read back)
     pull.py --beat PROBE      (the probe's heartbeat, stopped 2.5 s past its mark, on the host)
 
-A row is SCENARIO-FS-CPUS, for example fsync-ext3-4; calm rows are the control (no pull). Each boot has:
+A row is SCENARIO-FS-CPUS, for example fsync-ext3-4; calm rows are the control (no pull). The hub rows,
+hubpull-SCENARIO-ext3-CPUS and hubgone-fsync-ext3-CPUS, run only when named (--rows): the disk at port 1.1 behind
+QEMU's usb-hub at root port 1, hubpull pulling the disk and hubgone the hub. STALL's facts name how the stage in
+flight ended: kernel/xhci's timeout lines and kernel/usb_storage's recovery lines (completion code 0 is a timeout). Each boot has:
   - the USB disk: an MBR partition at 1 MiB holding ext2 or ext3 with origin and big8 (8 MiB), on QEMU's xHCI, rate
     limited to 1 MiB/s so an operation lasts seconds
   - a virtio disk at /other (ext2) holding big1 (1 MiB) and big2 (2 MiB)
@@ -47,6 +50,18 @@ ROOT = HERE.parents[1]
 # work with no pull, what the rate-limited disk alone holds the kernel lock for
 SCENARIOS = ("fill", "calm", "fsync", "read", "umount", "held")
 ROWS = [f"{s}-{fs}-{n}" for s in SCENARIOS for fs in ("ext2", "ext3") for n in (1, 4)]
+# The disk behind a hub (QEMU's usb-hub at root port 1, the disk at its port 1): hubpull pulls the disk, hubgone the
+# hub with the disk behind it. Asked by name (--rows); not in the default run.
+HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "read"), ("hubgone", "fsync"))
+            for n in (1, 4)]
+
+
+def parse_row(row):
+    """(topology, scenario, fs, cpus): topology root, hubpull or hubgone."""
+    parts = row.split("-")
+    if parts[0] in ("hubpull", "hubgone"):
+        return parts[0], parts[1], parts[2], parts[3]
+    return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
 STALL_MS = 2000
 BOOT_S = 300
@@ -152,6 +167,8 @@ def facts(text):
                     ("dropped", r"^block: \S+: (\d+) buffers? given up.*$")):
         m = re.findall(rx, text, re.M)
         f[key] = m
+    f["timeouts"] = len(re.findall(r"^xhci: storage .*: bulk transfer timeout", text, re.M))
+    f["codes"] = re.findall(r"failed, completion code (\d+); reset recovery (done|failed)", text)
     f["done"] = bool(re.search(r"^PULL DONE$", text, re.M))
     f["halt"] = bool(re.search(r"^halt$", text, re.M))
     f["panic"] = bool(re.search(r"PANIC", text))
@@ -160,13 +177,14 @@ def facts(text):
 
 def judge(row, text, problem=""):
     """[(bound, verdict, facts)] for the row's serial text; `problem`, what went wrong driving it."""
-    scn = row.split("-")[0]
+    _topo, scn, _fs, _cpus = parse_row(row)
     f = facts(text)
     out = []
     gap = int(f["gap"][-1][0]) if f["gap"] else None
     before = int(f["gap"][-1][1]) if f["gap"] else None
     out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
-                f"maxgap_ms={gap} before_mark_ms={before}"))
+                f"maxgap_ms={gap} before_mark_ms={before} stage_timeouts={f['timeouts']} "
+                f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -241,7 +259,7 @@ def session_class(usb):
 
 def boot(args, row, usb):
     """The row's serial text, and what went wrong driving it (empty when nothing did)."""
-    scn, fs, cpus = row.split("-")
+    topo, scn, fs, cpus = parse_row(row)
     d = args.work / row
     d.mkdir()
     raw = usb_image(d, fs)
@@ -250,10 +268,13 @@ def boot(args, row, usb):
     files = ["/mnt/", "/mnt2/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/pull={args.work / 'pull'}:755"]
     iso = usb["make_iso"](d, args.kernel, f"/bin/pull {scn} {fs}", files)
     devices = ["-smp", cpus,
-               "-drive", f"file={raw},format=raw,if=none,id=drivea,throttling.bps-total=1048576",
-               "-device", "usb-storage,id=diska,bus=bus.0,port=1,drive=drivea,removable=on",
-               "-drive", f"file={other},format=raw,if=none,id=other",
-               "-device", "virtio-blk-pci,drive=other"]
+               "-drive", f"file={raw},format=raw,if=none,id=drivea,throttling.bps-total=1048576"]
+    if topo == "root":
+        devices += ["-device", "usb-storage,id=diska,bus=bus.0,port=1,drive=drivea,removable=on"]
+    else:
+        devices += ["-device", "usb-hub,id=hub1,bus=bus.0,port=1",
+                    "-device", "usb-storage,id=diska,bus=bus.0,port=1.1,drive=drivea,removable=on"]
+    devices += ["-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
     guest = session_class(usb)(d, args, iso, devices)
     problem = ""
     try:
@@ -264,7 +285,7 @@ def boot(args, row, usb):
         else:
             guest.wait(r"^PULL (now|idle)$", timeout=120)
             time.sleep(0.3)
-            guest.execute("device_del", id="diska")
+            guest.execute("device_del", id="hub1" if topo == "hubgone" else "diska")
             (d / "pulled.txt").write_text(f"{time.monotonic()}\n")
             guest.wait(r"^PULL replug$", timeout=BOOT_S)
             # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
@@ -340,6 +361,17 @@ def selftest():
         bad.append(f"a right control judged {v}")
     if {b: k for b, k, _f in judge("calm-ext2-1", calm.replace("fsync rc=0 errno=0", "fsync rc=-1 errno=5"))}["ERROR"] != "bad":
         bad.append("a control's failed fsync passed")
+    if parse_row("hubgone-fsync-ext3-4") != ("hubgone", "fsync", "ext3", "4") or \
+            parse_row("fill-ext2-1") != ("root", "fill", "ext2", "1"):
+        bad.append("the row names")
+    hub = good.replace("PULL heartbeat", "xhci: storage usb1-1.1: bulk transfer timeout, DCI 3\n"
+                       "usb-storage: usb1-1.1: data failed, completion code 0; reset recovery failed, the disk is down\n"
+                       "PULL heartbeat")
+    v = {b: (k, x) for b, k, x in judge("hubpull-fsync-ext3-1", hub)}
+    if v["ERROR"][0] != "ok" or "stage_timeouts=1 recoveries=0:failed" not in v["STALL"][1]:
+        bad.append(f"a hub row's facts {v}")
+    if len(HUB_ROWS) != 6 or set(HUB_ROWS) & set(ROWS):
+        bad.append("the hub rows")
     if len(ROWS) != 24 or len(set(ROWS)) != 24:
         bad.append("the rows")
     return bad
@@ -376,7 +408,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
