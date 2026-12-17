@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pipe and PTY UI witnesses. No signals are sent; EOF/q ends each child."""
 import fcntl
+from pathlib import Path
+import re
 import os
 import pty
 import select
@@ -24,10 +26,15 @@ summary2=('Erase Samsung SSD 860, serial PX71-VDB (0.5 GB, /dev/vdb), and instal
 def ui(keys,*args):
     return subprocess.run([program,*args],input=keys,text=True,capture_output=True)
 # One question after the target. The 1 GiB witness can take all three profiles.
+source = (Path(__file__).resolve().parents[2] / 'user/install/ui.lu').read_text()
+labels = re.findall(r'^const ROOT_LABELS: str = "([^"\n]+)"$', source, re.M)
+assert len(labels) == 1, labels
+four, three, two = labels[0].split('|')
+assert four.startswith('ext4') and three.startswith('ext3') and two.startswith('ext2')
 menu = ('Root file system (Enter takes ext3):\n'
-        '  1. ext4, journalled (data=ordered; preview)\n'
-        '> 2. ext3, journalled (data=ordered)\n'
-        '  3. ext2, no journal (developer preview: a power cut may require fsck)\n'
+        f'  1. {four}\n'
+        f'> 2. {three}\n'
+        f'  3. {two}\n'
         'Number, Enter selects, q cancels: pax-install> ')
 for key, profile in [('', 'ext3'), ('2', 'ext3'), ('3', 'ext2')]:
     p = ui(f'2\n{key}\nalice\nn\nyes\n', '--large')
