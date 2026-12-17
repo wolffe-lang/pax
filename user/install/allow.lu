@@ -159,7 +159,8 @@ fn partitions_of(t: Target) -> (str, int, str) {
     var p1 = ""
     var at = 0
     var count = 0
-    var pax = 0
+    var esp_end = 0, second = 0
+    var bios = false
     let parts = t.identity.split(";")
     for k in 1..parts.len {
         let f = parts[k].split(":")
@@ -169,13 +170,15 @@ fn partitions_of(t: Target) -> (str, int, str) {
         let size = f[5].to_int() else |_| -1
         count += 1
         if part == 1 { p1 = f[0]; at = start * 512 }
-        if part == 1 && start == 4096 && size == 131072 { pax += 1 }
-        if part == 2 && start == 135168 { pax += 1 }
-        if part == 3 && start == 2048 && size == 2048 { pax += 1 }
+        if part == 1 && start == 4096 && (size == ESP_BYTES / 512 || size == ESP_EXT4_BYTES / 512) {
+            esp_end = start + size
+        }
+        if part == 2 { second = start }
+        if part == 3 && start == 2048 && size == 2048 { bios = true }
     }
     let layout = if count == 0 {
         "no partitions"
-    } else if count == 3 && pax == 3 {
+    } else if count == 3 && bios && esp_end > 0 && esp_end == second {
         "PAX's install layout"
     } else {
         "{count} partitions PAX did not write"
