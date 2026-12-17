@@ -24,7 +24,7 @@ assert firmware in ('bios', 'uefi')
 leg = work / ('cut-' + firmware)
 leg.mkdir(exist_ok=False)
 failed = []
-CUT_AT = 6 * 1024 * 1024
+CUT_AT = 32 * 1024 * 1024  # control: past the 16 MiB file, so the cut never comes
 # pax#575: the cut phase waits by progress. gdb appends a line to cut.stops at every stop of either breakpoint; the
 # row fails by name when no stop comes within BOOT_LIMIT of QEMU's start, when stops have begun and then none comes
 # for QUIET_LIMIT, or when the trigger has not come TOTAL_LIMIT after QEMU's start. A slow host stretches the stops
