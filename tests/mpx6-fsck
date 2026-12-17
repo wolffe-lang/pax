@@ -85,6 +85,7 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
             --fault-checker "$work/bin/fsck-fault" || rows=1
         python3 -I "$D/replay-safety.py" "$work/bin/fsck.ext2" "$work/replay-safety-ext4" --ext4 || rows=1
         python3 -I "$D/ext4.py" "$work/bin/fsck.ext2" "$work/ext4" "$work/bin/paxext2" || rows=1
+        python3 -I "$PAX_ROOT/tests/mpx6-disktools.d/root-profile.py" "$work/bin/paxext2" "$work/bin/fsck.ext2" "$work/root-profile" || rows=1
         python3 -I "$D/refusals.py" "$work/bin/fsck.ext2" "$work/refusals" || rows=1
     fi
     # The capacity rows run whatever refusals.py said; either red fails the phase.
