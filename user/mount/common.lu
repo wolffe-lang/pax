@@ -54,7 +54,7 @@ fn refuse(cmd: str, dev: str, point: str, reason: str) -> int {
 fn reason(n: int, kind: str, removing: bool) -> str {
     if n == 1 { return "root required" }
     if n == 2 { return "directory not found" }
-    if n == 5 { return if removing then "I/O error; do not unplug the device" else READ_ERROR }
+    if n == 5 { return if removing then "I/O error" else READ_ERROR }
     if n == 6 || n == 19 { return "device unavailable" }
     if n == 12 { return "out of memory" }
     if n == 13 { return "permission denied" }
