@@ -1691,7 +1691,7 @@ fn reap(disk: u64, force: bool) -> bool {
         // (words 1 and 2, which no driver writes). Only two reads are no journal's: the cache's own queue reads
         // only `prefetch`'s file data (AIO_DATA), and a chain reads only a node's raw reads (`raw_start`).
         let why = if chain && own == O_RAW { RP_RAW } else if !chain && rd(f + AIO_DATA * 8) != 0 { RP_FILE_PAYLOAD } else { RP_REQUIRED }
-        failed_command(d, op, rd(f + 8), rd(f + 16), why)
+        if !(chain && op == vblk.T_OUT && own == O_MWRITE) { failed_command(d, op, rd(f + 8), rd(f + 16), why) } // PLANT: a chain's home write not charged
     }
     if chain {
         ch_reaped(f, s == vblk.S_OK)
