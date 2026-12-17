@@ -161,7 +161,7 @@ jobs:
   # has the jobs it has. The planner's own proof runs first.
   # The larger runner is unavailable; use the standard Ubuntu 24.04 runner.
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: pax-runner
     timeout-minutes: 15
     # A push's plan reads its head's check runs (tools/ci-covered).
     permissions:
