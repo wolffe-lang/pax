@@ -150,6 +150,11 @@ def git(tree, *args):
 
 
 ROWS_SOURCE = "ap.add_argument('rows', nargs='?', default='%s')\n"
+# warren since 4d023e4 (12-01): no literal default; its rows are worked out per keyboard, the pointer rows on usb only
+PER_KBD_SOURCE = ("ap.add_argument('rows', nargs='?', default=None)\n"
+                  "args = ap.parse_args()\n"
+                  "FW, KBD = args.firmware, args.keyboard\n"
+                  "ROWS = (args.rows or 'C0,C1,C2' + (',C12,C13a,C13' if KBD == 'usb' else '')).split(',')\n")
 
 
 def tree(tmp, version='0.3.1', rows=True, says=None, status=0):
@@ -178,14 +183,14 @@ def tree_case(name, want_ok, want_named=(), commit=None, **kw):
     case(name, want_ok, list(want_named), run)
 
 
-def rows_case(name, source, want):
+def rows_case(name, source, want, kbd=None):
     def run():
         identity = load('identity')
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'console_rows.py'
             p.write_text(source)
             try:
-                got = identity.default_rows(p)
+                got = identity.default_rows(p, kbd) if kbd else identity.default_rows(p)
             except ValueError as exc:
                 got = None
                 why = str(exc)
@@ -249,6 +254,11 @@ def main():
     rows_case('R2-eight-rows', ROWS_SOURCE % 'C0,C1,C2,C3,C4,C5,C6,C7', ROWS11[:8])
     rows_case('R3-no-default', "ap.add_argument('rows', nargs='?')\n", None)
     rows_case('R4-not-a-row-name', ROWS_SOURCE % 'C0,rm -rf', None)
+    rows_case('R5-per-keyboard-usb', PER_KBD_SOURCE, ['C0', 'C1', 'C2', 'C12', 'C13a', 'C13'], kbd='usb')
+    rows_case('R6-per-keyboard-ps2', PER_KBD_SOURCE, ['C0', 'C1', 'C2'], kbd='ps2')
+    rows_case('R7-per-keyboard-no-keyboard-named', PER_KBD_SOURCE, None)
+    rows_case('R8-none-default-no-rows-line', "ap.add_argument('rows', nargs='?', default=None)\n", None, kbd='usb')
+    rows_case('R9-per-keyboard-not-a-row-name', PER_KBD_SOURCE.replace("',C12,C13a,C13'", "',C12,rm -rf'"), None, kbd='usb')
     # judge.py: a leg's transcript and exit
     judge_case('J1-every-row-passed', True, [], leg(), 0)
     judge_case('J2-a-row-missing', False, ['W1-C3'], leg(absent=['C3']), 1)
@@ -262,6 +272,10 @@ def main():
     judge_case('J9-second-leg-uefi-ps2', True, [], leg(fw='uefi', kbd='ps2'), 0, index=2, fw='uefi', kbd='ps2')
     judge_case('J10-asked-fewer', True, [], leg(rows=ROWS11[:8]), 0, asked=ROWS11[:8])
     judge_case('J11-summary-says-pass-row-failed', False, ['W1', 'W1-C6'], leg(fail=['C6'], claim='PASS'), 1)
+    usb15 = ROWS11 + ['C11', 'C12', 'C13a', 'C13']
+    judge_case('J12-usb-pointer-rows', True, [], leg(rows=usb15), 0, asked=usb15)
+    judge_case('J13-usb-c13a-failed', False, ['W1-C13a'], leg(rows=usb15, fail=['C13a']), 1, asked=usb15)
+    judge_case('J14-c13a-printed-not-asked', True, [], leg(rows=usb15), 0, asked=ROWS11)
     if failed:
         print('FAIL judge-selftest: %d case(s): %s' % (len(failed), ' '.join(failed)), flush=True)
         return 1
