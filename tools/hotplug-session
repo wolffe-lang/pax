@@ -331,6 +331,9 @@ class Redir:
                     self.log(f'control {rtype:02x} {request:02x} {value:04x} {index:04x} {want} -> {status} {data.hex()}')
                     self.send(CONTROL, struct.pack('<BBBBHHH', ep, request, rtype, status, value, index,
                                                    len(data) if rtype & 0x80 else want) + data, ident)
+                elif kind == BULK and hasattr(self, 'bulk'):
+                    # Storage tests supply their own bulk endpoints. HID has none.
+                    self.bulk(body, ident)
                 elif kind == SET_CONFIG:
                     self.config = body[0]
                     self.infos()

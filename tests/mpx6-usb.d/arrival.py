@@ -181,11 +181,14 @@ def boot(args, case):
                     guest.plug(letter, i)
                     guest.wait('^ARRIVAL '+ordinal+' ok$')
                 guest.plug('e', 5)
-                guest.wait(r'^xhci [0-9]+: USB storage table full ')
+                guest.wait('^no room for another USB disk until restart$')
                 os.write(guest.keys, b'y\r')
                 guest.wait(r'^ARRIVAL cap ok$')
         guest.wait('^halt$')
         text = guest.text()
+        if case == 'limit':
+            assert text.splitlines().count('no room for another USB disk until restart') == 1
+            assert 'device enumeration failed' not in text
         expected = {'boot':'a','late':'ab','limit':'bcd'}[case]
         assert re.findall(r'^block: sd([a-z]): 8192 sectors ', text, re.M) == list(expected), text[-800:]
         want = {'boot':1,'late':2,'limit':4}[case]
