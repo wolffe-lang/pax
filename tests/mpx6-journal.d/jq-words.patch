@@ -1,0 +1,151 @@
+diff --git a/kernel/block/block.lu b/kernel/block/block.lu
+index cb4a4f777..dd0e34ee4 100644
+--- a/kernel/block/block.lu
++++ b/kernel/block/block.lu
+@@ -619,6 +619,9 @@ fn zeroed() -> u64 {
+ /// when none can be had). Every ring frame is taken here, so a test build can
+ /// refuse chosen ones (tests/mpx6-journal's JQ rows).
+ fn ring_frame(disk: u64, k: u64) -> u64 {
++    if jq_page_refused(disk, k) {
++        return 0 // JQ: refused as if no frame could be had (tests/mpx6-journal.d/jq-words.patch)
++    }
+     zeroed()
+ }
+ 
+@@ -2221,6 +2224,9 @@ fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64,
+     if f == 0 {
+         return 0
+     }
++    if jq_refuses(disk, op) {
++        return 0 // JQ: an append refused as if the ring had no frame for it (jq-words.patch)
++    }
+     if rd(f + CH_TAIL * 8) - rd(f + CH_HEAD * 8) >= CHN {
+         ch_drain(disk, rd(f + CH_HEAD * 8) + CHN / 4)
+     }
+@@ -5400,3 +5406,126 @@ pub fn identity_byte(d: u64, serial_number: bool, i: u64) -> u64 {
+ pub fn physical_size(d: u64) -> u64 {
+     if driver(d) == DRV_AHCI { ahci.physical_size(dw(disk_of(d), D_UNIT)) } else { lbs(d) }
+ }
++
++// --- JQ's test words (tests/mpx6-journal.d/jq-words.patch): the JQ test kernel's build alone, never a shipped
++// kernel. A disk's chain ring frames refused when they are taken (`ring_frame`), one chosen append refused (`ch_put`),
++// and what the rows read of the chain.
++var jq_disk: u64 = 0 // the disk + 1 whose ring frames jq_pages refuses; 0 none
++var jq_pages: u64 = 0 // bit k: ring frame k refused whenever it is taken
++var jq_said: u64 = 0 // ring frames and appends refused so far
++var jq_arm_disk: u64 = 0 // the disk + 1 one of whose appends is refused; 0 none (again 0 once it is)
++var jq_arm_op: u64 = 0 // the refused append's type (vblk.T_FLUSH, OP_MARK, ...)
++var jq_arm_left: u64 = 0 // the appends of that type to count, the refused one the last
++
++fn jq_page_refused(disk: u64, k: u64) -> bool {
++    // # Safety: scalar module vars, on one CPU with IF clear.
++    let hit = unsafe { jq_disk } == disk + 1 && k < 64 && unsafe { jq_pages } & (1 << k) != 0
++    if hit {
++        // # Safety: as above.
++        unsafe { jq_said += 1 }
++    }
++    hit
++}
++
++fn jq_refuses(disk: u64, op: u64) -> bool {
++    // # Safety: scalar module vars, on one CPU with IF clear.
++    if unsafe { jq_arm_disk } != disk + 1 || op != unsafe { jq_arm_op } {
++        return false
++    }
++    // # Safety: as above.
++    if unsafe { jq_arm_left } > 1 {
++        // # Safety: as above.
++        unsafe { jq_arm_left -= 1 }
++        return false
++    }
++    // # Safety: as above.
++    unsafe {
++        jq_arm_disk = 0
++        jq_said += 1
++    }
++    true
++}
++
++/// JQ: disk `disk`'s ring frames in `mask` (bit k: frame k) refused whenever they are taken, from now on (asked
++/// before `start` to refuse them at the disk's reservation).
++pub fn jq_refuse_pages(disk: u64, mask: u64) {
++    // # Safety: scalar module vars, on one CPU with IF clear.
++    unsafe {
++        jq_disk = disk + 1
++        jq_pages = mask
++    }
++}
++
++/// JQ: the `nth` (1 the next) append of type `op` to disk `disk`'s chain refused, that one alone.
++pub fn jq_refuse_one(disk: u64, op: u64, nth: u64) {
++    // # Safety: scalar module vars, on one CPU with IF clear.
++    unsafe {
++        jq_arm_disk = disk + 1
++        jq_arm_op = op
++        jq_arm_left = nth
++    }
++}
++
++/// JQ: ring frames and appends refused so far.
++pub fn jq_refused() -> u64 {
++    // # Safety: a scalar module var.
++    unsafe { jq_said }
++}
++
++/// JQ: a MARK's entry type.
++pub fn jq_op_mark() -> u64 {
++    OP_MARK
++}
++
++/// JQ: device `d`'s disk's chain: (whether it has one, its head, its tail).
++pub fn jq_chain(d: u64) -> (bool, u64, u64) {
++    if !present(d) {
++        return (false, 0, 0)
++    }
++    let f = dw(dw(d, D_DISK), D_AIO)
++    if f == 0 {
++        return (false, 0, 0)
++    }
++    (true, rd(f + CH_HEAD * 8), rd(f + CH_TAIL * 8))
++}
++
++/// JQ: entry `seq` of device `d`'s disk's chain, appended already: (its type, its sector); (0xffff, 0) when the
++/// disk has no chain, `seq` is not appended or was overwritten, or its ring frame is missing.
++pub fn jq_entry(d: u64, seq: u64) -> (u64, u64) {
++    let (has, _h, tail) = jq_chain(d)
++    if !has || seq >= tail || tail - seq > CHN {
++        return (0xffff, 0)
++    }
++    let e = ch_entry(dw(dw(d, D_DISK), D_AIO), seq)
++    if e == 0 {
++        return (0xffff, 0)
++    }
++    (ew(e, E_OP), ew(e, E_SECTOR))
++}
++
++/// JQ: the frames device `d`'s disk holds for its chain: its request frame and each ring frame (0 with none).
++pub fn jq_ring_frames(d: u64) -> u64 {
++    if !present(d) {
++        return 0
++    }
++    let f = dw(dw(d, D_DISK), D_AIO)
++    if f == 0 {
++        return 0
++    }
++    var n: u64 = 1
++    var k: u64 = 0
++    while k < CH_FRAMES {
++        if rd(f + (CH_RING + k) * 8) != 0 {
++            n += 1
++        }
++        k += 1
++    }
++    n
++}
++
++/// JQ: device `d`'s disk's whole chain finished under the lock (its later failures counted), as a sync would.
++pub fn jq_drain(d: u64) {
++    if present(d) {
++        ch_drain(dw(d, D_DISK), 0)
++    }
++}
