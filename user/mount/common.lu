@@ -311,7 +311,7 @@ fn select_disk(spec: str, table: bool, optional: bool) -> (str, str, str) {
     }
     let after = fs_read_text("/proc/partitions") else |_| { return ("", "", BAD_DISKS) }
     if before != after { return ("", "", "device list changed; try again") }
-    if chosen.len == 0 && !optional { return ("", "", "device not found") }
+    if chosen.len == 0 && (!optional || !table) { return ("", "", "device not found") }
     (chosen, detected, "")
 }
 
