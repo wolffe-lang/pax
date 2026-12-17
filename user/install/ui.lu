@@ -7,8 +7,13 @@
 //! px78b (R-P6-confirm): after the plan, one summary names the disk by
 //! model, serial, size and node with the root's notice, and the word `yes`,
 //! exactly, installs; anything else cancels with nothing written.
-//! px162: the root is ext3 unless `pax-install --ext2-preview` names ext2;
-//! the notice says which, and how to have the other. No question is added.
+//! A profile flag skips the question. An unflagged guided install asks
+//! after the target; Enter never opts into an unjournalled filesystem.
+
+// The three menu labels in display order. A label is not a feature switch.
+const ROOT_LABELS: str = "ext4, journalled (data=ordered; preview)|ext3, journalled (data=ordered; default)|ext2, no journal (developer preview: a power cut may require fsck)"
+
+const EXT4_REFUSAL: str = "pax-install: ext4 preview needs a kernel with writable ext4 support; no changes made."
 
 /// The one confirmation's summary (no model: a virtio disk shows none).
 fn summary_text(p: Plan, model: str, serial: str) -> str {
@@ -72,7 +77,30 @@ fn pick_target(mut lg: Log, disks: List[Disk]) -> Target ! {cancelled, io, inval
     }
 }
 
-fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, profile: str) -> Plan ! {
+/// Stable numbering, even where only one profile fits. Only the choices
+/// shown here may be typed. The target page already excluded 4Kn disks.
+fn pick_profile(mut lg: Log, t: Target) -> str ! {cancelled, io, too_small} {
+    if t.bytes < ROOT_START + ROOT_MIN + 33 * 512 { return too_small }
+    let four = fits_journal(t, PROFILE_EXT4)
+    let three = fits_journal(t, PROFILE_EXT3)
+    let labels = ROOT_LABELS.split("|")
+    if !four { say(mut lg, "ext4 needs a 512 MiB EFI partition and a root of at least 64 MiB.") }
+    if !three { say(mut lg, "ext3 needs a root of at least 64 MiB.") }
+    say(mut lg, if three then "Root file system (Enter takes ext3):" else "Root file system (only ext2 fits; enter 3 to select it):")
+    if four { say(mut lg, "  1. {labels[0]}") }
+    if three { say(mut lg, "> 2. {labels[1]}") }
+    say(mut lg, "  3. {labels[2]}")
+    let prompt = if three then "Number, Enter selects, q cancels: " else "Number, q cancels: "
+    loop {
+        let s = answer(mut lg, prompt)?
+        if four && s == "1" { return PROFILE_EXT4 }
+        if three && (s == "2" || s.len == 0) { return PROFILE_EXT3 }
+        if s == "3" { return PROFILE_EXT2 }
+        say(mut lg, "Choose a listed file system number.")
+    }
+}
+
+fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Plan ! {
     cancelled,
     io,
     invalid,
@@ -83,9 +111,16 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, profile: str) -> Plan 
     too_small,
     too_small_for_ext3,
     too_small_for_ext4,
+    ext4_unavailable,
     too_large,
 } {
     let t = pick_target(mut lg, disks)?
+    let profile = if requested.len == 0 then pick_profile(mut lg, t)? else requested
+    note(mut lg, "root {profile}")
+    if profile == PROFILE_EXT4 {
+        if !fits_journal(t, profile) { return too_small_for_ext4 }
+        return ext4_unavailable
+    }
     var user = ""
     loop {
         user = answer(mut lg, "New user name (uid/gid 1000; q cancels): ")?
