@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf | --only jq]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -155,6 +155,21 @@
 #       EIO and gives no descriptor. A writable remount whose
 #       qualification barrier fails writes nothing: the volume stays
 #       read-only and can be unmounted, and a later mount passes its own.
+#   JQ  pax#907's rows (tests/mpx6-journal.d/jq.py): kmain_journal_ring, a
+#       white-box test kernel built only on a copy of kernel/ with
+#       tests/mpx6-journal.d/jq-words.patch applied (test words that refuse
+#       chosen chain ring frames when they are taken, or one chosen append
+#       to a disk's chain), never a shipped kernel, boots once a row on
+#       two copies of one clean ext3 volume (vda the row's, vdb its twin).
+#       A measured sync on vda either answers EIO with nothing committed
+#       and the commit's blocks still held, or answers 0 after its commit
+#       is on the disk: counted once, vda's chain reached, its FLUSHes
+#       completed and as many FLUSH requests in QEMU's trace as vdb's. Then
+#       a cut there, the journal replayed on a copy, e2fsck -fn clean, and
+#       the file the bytes the sync promised (JQ-ok, -io, -post, -mark,
+#       -checkpoint, -delay, -drop-post, -drop-mark, -drop-checkpoint,
+#       -drop-empty). After WW on every tier and firmware, or alone with
+#       --only jq.
 #   JP  the ext3 journal through the real mount (#604): jp.py boots the
 #       `jp` disk (a fifth archive, its /etc/pax-run `mounts vol /dev/vdb
 #       /mnt ext3`) with the case's volume as vdb. JP-runs: a clean,
@@ -202,7 +217,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf | --only jq] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -217,7 +232,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww or xf" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf|jq) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww, xf or jq" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -517,6 +532,67 @@ wxr_rows() { # tier leg kernel
     [ "$wrc" = 0 ] && say "PASS WXR $1 $2: the replay rows" || bad "WXR $1 $2: wxr.py exit $wrc (its rows above)"
 }
 
+# pax#907: the JQ test kernel, built on a copy of kernel/ with the test words of jq-words.patch (the shipped kernel/
+# is never patched; the copy's boot/ and user/ link the checkout's, which kernel/wolf.pkg names as ../boot and
+# ../user). Prints the ELF's path.
+build_jq() { # tier outdir
+    local flag=() ov=$2/jq-overlay
+    [ "$1" = release ] && flag=(--release)
+    rm -rf "$ov" && mkdir -p "$ov" && cp -R "$PAX_ROOT/kernel" "$ov/kernel" || return 1
+    ln -s "$PAX_ROOT/boot" "$ov/boot" && ln -s "$PAX_ROOT/user" "$ov/user" || return 1
+    cp "$D/kmain_journal_ring.lu" "$ov/kernel/kmain_journal_ring.lu" || return 1
+    (cd "$ov" && GIT_CEILING_DIRECTORIES=$(cd "$2" && pwd -P) git apply "$D/jq-words.patch") \
+        || { say "build_jq: tests/mpx6-journal.d/jq-words.patch does not apply to kernel/"; return 1; }
+    "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$ov/kernel/kmain_journal_ring.lu" "$2"
+}
+
+# pax#907's JQ rows for one tier and firmware: jq.py and the JQ test kernel.
+jq_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-jq-$1-$2 jrc=0
+    rm -rf "$out"
+    python3 -I "$D/jq.py" --kernel "$3" --firmware "$2" --out "$out" || jrc=$?
+    [ "$jrc" = 0 ] && say "PASS JQ $1 $2: a commit refused or waited for, never counted before its blocks are on the disk" \
+        || bad "JQ $1 $2: jq.py exit $jrc (its rows above)"
+}
+
+if [ "$only" = jq ]; then
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf" git
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    python3 -I -B "$D/jq.py" --selftest || bad "JQ: jq.py --selftest"
+    mkdir -p "$PAX_BUILD" "$work"
+    for tier in $tiers; do
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_journal_ring.build-kernel.log
+        if jqk=$(build_jq "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier JQ test kernel: elf $(sha256_of "$jqk")"
+        else
+            cat "$log" >&2
+            bad "JQ $tier: kmain_journal_ring: tools/build-kernel"
+        fi
+    done
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
+                bad "uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1"
+            else
+                say "SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)"
+            fi
+            continue
+        fi
+        for tier in $tiers; do
+            [ -f "$work/$tier/kmain_journal_ring.elf" ] || continue
+            ran=$((ran + 1))
+            jq_rows "$tier" "$leg" "$work/$tier/kmain_journal_ring.elf"
+        done
+    done
+    [ "$ran" -gt 0 ] || { say "FAIL: no JQ boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal (JQ): PASS" || say "mpx6-journal (JQ): FAIL"
+    exit "$fail"
+fi
+
 if [ "$only" = wx ] || [ "$only" = wxr ] || [ "$only" = ww ]; then
     wolf=${PAX_WOLF:-wolf}
     need "$wolf"
@@ -662,6 +738,14 @@ if [ -z "$images" ]; then
         else
             cat "$log" >&2
             why+=" $tier kmain_journal_wx: tools/build-kernel;"
+        fi
+        log=$work/$tier/kmain_journal_ring.build-kernel.log
+        if jqk=$(build_jq "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier JQ test kernel: elf $(sha256_of "$jqk")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_journal_ring: tools/build-kernel;"
         fi
     done
     if [ "$only" = build ]; then
@@ -1072,6 +1156,9 @@ if txs and "commit at" in txs[0]:
 
         # --- WW: X2a's extent writer rows ------------------------------------------------------
         ww_rows "$tier" "$leg" "$images/$tier/kmain_journal_wx.elf"
+
+        # --- JQ: pax#907's rows: a commit refused or waited for -------------------------------
+        jq_rows "$tier" "$leg" "$images/$tier/kmain_journal_ring.elf"
 
         # --- JR: the ext3 journal's replay through the mount (#604) ---------------------------
         # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
