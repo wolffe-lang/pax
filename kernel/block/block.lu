@@ -474,6 +474,12 @@ const B_CHG: u64 = 16777216
 // (`give_up`): the buffer leaves the cache, its device counts the block (D_GIVEN), a line names it. Never a buffer of
 // the running or committing transaction, the queue's or one with copies in the chain.
 const B_FAILED: u64 = 33554432
+// pax#923: a dirty buffer whose write failed in company: in a request of several buffers, or held back unsent behind a
+// failed write of its run (`ch_settle`). Which block the disk refused is not known, so none of them is refused yet: a
+// run sends it in a request of its own next time (`launch_chain`), and file data is written alone before it is given
+// up (`give_or_land`). File data starts its turns (B_FAILED) at once; anything else only when refused alone, so
+// metadata waits in its order for what was before it and is never given up for a neighbour's refusal.
+const B_SPLIT: u64 = 67108864
 const B_FT_SHIFT: u64 = 32
 const B_FT: u64 = 281470681743360
 /// pax#923: the turns a refused write is kept for its retries before it is given up.
@@ -1811,7 +1817,7 @@ fn reap(disk: u64, force: bool) -> bool {
             } else {
                 put_hw(b, H_FLAGS, fl & !B_AGAIN)
             }
-            if s == vblk.S_OK { written_well(b) } else { refused(b) } // pax#923
+            if s == vblk.S_OK { written_well(b) } else { refused(b, n == 1) } // pax#923: its alone when the request was
         } else if s == vblk.S_OK {
             put_hw(b, H_FLAGS, fl | B_VALID | B_REF)
         } else {
@@ -2424,7 +2430,7 @@ fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, 
 /// up): a HOME write's buffer one copy fewer, clean when this was its last,
 /// it did not change since and no journal holds it; the chain's own frame
 /// given back.
-fn ch_finish(e: u64, ok: bool) {
+fn ch_finish(e: u64, ok: bool, alone: bool) {
     let s1 = ew(e, E_SLOT)
     if s1 != 0 && hw(s1 - 1, H_KEY) == ew(e, E_KEY) {
         let s = s1 - 1
@@ -2440,7 +2446,7 @@ fn ch_finish(e: u64, ok: bool) {
             put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
         }
         put_hw(s, H_FLAGS, g)
-        if ok { written_well(s) } else { refused(s) } // pax#923: a failed run's entries never reached the disk
+        if ok { written_well(s) } else { refused(s, alone) } // pax#923: alone only in a request of its own
     }
     if ew(e, E_TAG) & EF_OWN != 0 && ew(e, E_PA) != 0 {
         frames.free(ew(e, E_PA))
@@ -2457,7 +2463,7 @@ fn ch_reaped(f: u64, ok: bool) {
     while i < n {
         let e = ch_entry(f, c0 + i)
         if e != 0 {
-            ch_finish(e, ok)
+            ch_finish(e, ok, n == 1)
         }
         i += 1
     }
@@ -2486,7 +2492,7 @@ fn ch_settle(disk: u64) {
             put_ew(e, E_KEY, rd(f + CH_FAIL * 8))
             wr(f + CH_FAIL * 8, 0)
         } else if rd(f + CH_FAIL * 8) != 0 {
-            ch_finish(e, false)
+            ch_finish(e, false, false) // pax#923: held back unsent behind its run's failure: refused in company
         } else {
             break
         }
@@ -2515,12 +2521,13 @@ fn launch_chain(disk: u64) -> bool {
     var n: u64 = 1
     var sectors = ew(e0, E_N)
     wr(f + AIO_LIST * 8, ew(e0, E_PA))
-    if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 {
+    if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 && !(op == vblk.T_OUT && split_entry(e0)) {
         var most = max_sectors(d) / 8
         if most > AIO_MAX { most = AIO_MAX }
         while n < most && head + n < rd(f + CH_TAIL * 8) {
             let e = ch_entry(f, head + n)
-            if ew(e, E_OP) != op || ew(e, E_DEV) != d || ew(e, E_N) != 8 || ew(e, E_SECTOR) != ew(e0, E_SECTOR) + n * 8 {
+            if ew(e, E_OP) != op || ew(e, E_DEV) != d || ew(e, E_N) != 8 || ew(e, E_SECTOR) != ew(e0, E_SECTOR) + n * 8 ||
+                (op == vblk.T_OUT && split_entry(e)) {
                 break
             }
             wr(f + (AIO_LIST + n) * 8, ew(e, E_PA))
@@ -2551,6 +2558,13 @@ fn launch_chain(disk: u64) -> bool {
     put_dw(disk, D_AIOBUSY, 1)
     hand(disk, f)
     true
+}
+
+/// pax#923: whether chain entry `e` writes a buffer refused in company (B_SPLIT): it goes in a request of its own, so
+/// the disk's answer is its alone.
+fn split_entry(e: u64) -> bool {
+    let s1 = ew(e, E_SLOT)
+    s1 != 0 && hw(s1 - 1, H_KEY) == ew(e, E_KEY) && hw(s1 - 1, H_FLAGS) & B_SPLIT != 0
 }
 
 /// pax#849: disk `disk`'s chain finished under the lock (each request
@@ -3873,7 +3887,7 @@ fn write_slot(s: u64) -> u64 {
         put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !(B_DIRTY | B_JMETA | B_META | B_CLASS))
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
-    if r == 0 { written_well(s) } else { refused(s) } // pax#923
+    if r == 0 { written_well(s) } else { refused(s, true) } // pax#923: a request of its own
     r
 }
 
@@ -3891,20 +3905,34 @@ fn refused_for(s: u64) -> u64 {
     (turn_now() + 65536 - ((f & B_FT) >> B_FT_SHIFT)) & 65535
 }
 
-/// pax#923: slot `s`'s write refused: a dirty buffer marked B_FAILED with this turn, unless already marked (the first
-/// refusal's turn is kept).
-fn refused(s: u64) {
+/// pax#923: slot `s`'s write refused. `alone`: in a request of its own, so the refusal is its: a dirty buffer marked
+/// B_FAILED with this turn, unless already marked (the first refusal's turn is kept), and B_SPLIT cleared. Else in
+/// company (B_SPLIT): file data marked B_FAILED too, anything else only B_SPLIT; a buffer already refused alone keeps
+/// its marks.
+fn refused(s: u64, alone: bool) {
     let f = hw(s, H_FLAGS)
-    if f & B_DIRTY != 0 && f & B_FAILED == 0 {
-        put_hw(s, H_FLAGS, f | B_FAILED | (turn_now() << B_FT_SHIFT))
+    if f & B_DIRTY == 0 {
+        return
     }
+    let first = if f & B_FAILED == 0 { B_FAILED | (turn_now() << B_FT_SHIFT) } else { 0 }
+    if alone {
+        put_hw(s, H_FLAGS, (f | first) & !B_SPLIT)
+    } else if f & B_FAILED == 0 {
+        put_hw(s, H_FLAGS, f | B_SPLIT | (if plain_data(f) { first } else { 0 }))
+    }
+}
+
+/// pax#923: whether flags `f` are a plain file's data (no metadata class, no journal's): what may be written alone, in
+/// any order, before it is given up.
+fn plain_data(f: u64) -> bool {
+    f & (B_DATA | B_META | B_JMETA) == B_DATA
 }
 
 /// pax#923: slot `s` written well: its refusal marks gone.
 fn written_well(s: u64) {
     let f = hw(s, H_FLAGS)
-    if f & B_FAILED != 0 {
-        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT))
+    if f & (B_FAILED | B_SPLIT) != 0 {
+        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT | B_SPLIT))
     }
 }
 
@@ -3920,7 +3948,18 @@ fn held_refused(f: u64) -> bool {
 /// committing transaction's, the queue's, a chain's (copies not yet written) or a reservation's.
 fn givable(s: u64) -> bool {
     let f = hw(s, H_FLAGS)
-    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY) && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0
+    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY) && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 &&
+        (f & B_SPLIT == 0 || plain_data(f))
+}
+
+/// pax#923: givable slot `s` given up, unless it was refused only in company: then written alone first (under the
+/// lock, as the hand writes), and kept, clean, when that lands. Whether it was given up.
+fn give_or_land(s: u64) -> bool {
+    if hw(s, H_FLAGS) & B_SPLIT != 0 && write_slot(s) == 0 {
+        return false
+    }
+    give_up(s)
+    true
 }
 
 /// pax#923: give up slot `s`'s refused write (`givable`). Its bytes are dropped: a later read of the block reads the
@@ -3990,8 +4029,7 @@ pub fn give_up_aged() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
-        if givable(s) && refused_for(s) >= GIVE_TURNS {
-            give_up(s)
+        if givable(s) && refused_for(s) >= GIVE_TURNS && give_or_land(s) {
             n += 1
         }
         s += 1
@@ -4082,12 +4120,18 @@ fn victim() -> u64 {
         }
     }
     // pax#923: every buffer is held, and some hold writes their disk refused: the one refused longest given up for
-    // the room (never one a transaction or a request holds), so a disk that refuses writes takes no other's reads
+    // the room (never one a transaction or a request holds; one refused only in company written alone first, and
+    // taken clean if that lands), so a disk that refuses writes takes no other's reads
     let g = oldest_refused(made)
     if g != NB {
-        give_up(g)
-        put_st(S_GIVES, st(S_GIVES) + 1)
-        say_given()
+        if give_or_land(g) {
+            put_st(S_GIVES, st(S_GIVES) + 1)
+            say_given()
+        } else {
+            unhash(g) // written alone, it landed: clean, taken as the hand takes one
+            put_hw(g, H_FLAGS, 0)
+            kbump(K_EVICTS, 1)
+        }
         return g
     }
     put_st(S_PINNED, st(S_PINNED) + 1)
@@ -4797,7 +4841,7 @@ pub fn jforget(d: u64, blk: u64, bsize: u64) -> bool {
     if f & B_DIRTY != 0 {
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
-    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA))
+    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA | B_FAILED | B_FT | B_SPLIT)) // pax#923: nor its refusal's marks
     true
 }
 
