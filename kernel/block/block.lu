@@ -4132,6 +4132,11 @@ pub fn give_up_gone() -> u64 {
     if base() == 0 || !any_gone() {
         return 0
     }
+    var e: u64 = 0
+    while e < count() {
+        let _t = give_up_tx(e)
+        e += 1
+    }
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
