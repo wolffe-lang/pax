@@ -10,9 +10,7 @@
 Every option also reads an environment variable of its name in capitals
 (EVENT, ACTION, LABEL, LABELS, BASE, HEAD, IN_TIER, IN_SUITES, COVERED,
 SCHEDULE), which is
-how the workflow's `plan` job passes the event in. For the heavy jobs,
-PAX_LARGE_RUNNER can opt trusted trunk events into the larger runner;
-PAX_CI_REF is the event's ref. Everything else uses standard Ubuntu.
+how the workflow's `plan` job passes the event in.
 
 THE TIERS. A suite is a job of .github/workflows/ci.yml (proof, mkw,
 mpx1, ..., mpx5-jobs). A leg is one tier of the compiler (native,
@@ -114,9 +112,9 @@ dispatch asking `--accel tcg`, which run every suite on TCG (the pace
 that finds timing defects). Every other suite runs on TCG always.
 
 Output: `tier=`, `suites=` (a JSON list), `legs=`, `also_release=` (a
-JSON list), `kvm=` (yes or no) and `heavy_runner=` lines, to
+JSON list) and `kvm=` (yes or no) lines, to
 --github-output (appended) and to standard output; with --json, one
-JSON object instead. The reasons for runner and suite selection go to
+JSON object instead. The reasons, one line per changed path, go to
 standard error, so a run's log says why it has the jobs it has.
 Exit 0; 2 on a usage error or a broken map.
 """
@@ -576,20 +574,6 @@ def verdict(needs):
     return 1 if bad else 0
 
 
-def heavy_runner(configured, event, ref):
-    standard, larger = "ubuntu-24.04", "pax-runner"
-    if not configured:
-        return standard, "PAX_LARGE_RUNNER not configured"
-    if configured == standard:
-        return standard, "configured standard runner"
-    if configured != larger:
-        return standard, "WARNING: refusing unknown PAX_LARGE_RUNNER value"
-    # Never run a PR merge ref or non-trunk dispatch code on the larger runner.
-    if event not in ("push", "schedule", "workflow_dispatch") or ref != "refs/heads/trunk":
-        return standard, "untrusted event or ref for the larger runner"
-    return larger, "configured larger runner on trusted trunk"
-
-
 def main():
     if sys.argv[1:] == ["--verdict"]:
         sys.exit(verdict(json.loads(os.environ["NEEDS"])))
@@ -615,16 +599,13 @@ def main():
     if a.accel is not None and a.accel not in ACCELS:
         die("--accel takes kvm or tcg")
     r = plan(a)
-    r["heavy_runner"], reason = heavy_runner(env("PAX_LARGE_RUNNER"), a.event, env("PAX_CI_REF"))
-    print("ci-plan: heavy runner %s (%s)" % (r["heavy_runner"], reason), file=sys.stderr)
     for line in r["log"]:
         print("ci-plan: " + line, file=sys.stderr)
     if a.json:
-        print(json.dumps({k: r[k] for k in
-                          ("tier", "suites", "legs", "also_release", "kvm", "kvm_suites", "heavy_runner")}))
+        print(json.dumps({k: r[k] for k in ("tier", "suites", "legs", "also_release", "kvm", "kvm_suites")}))
     else:
-        out = "tier=%s\nsuites=%s\nlegs=%s\nalso_release=%s\nkvm=%s\nheavy_runner=%s\n" % (
-            r["tier"], json.dumps(r["suites"]), r["legs"], json.dumps(r["also_release"]), r["kvm"], r["heavy_runner"])
+        out = "tier=%s\nsuites=%s\nlegs=%s\nalso_release=%s\nkvm=%s\n" % (
+            r["tier"], json.dumps(r["suites"]), r["legs"], json.dumps(r["also_release"]), r["kvm"])
         sys.stdout.write(out)
         if a.github_output:
             with open(a.github_output, "a") as f:

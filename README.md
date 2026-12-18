@@ -1253,13 +1253,9 @@ host to replay what the console drew. A row that prints nothing fails. The suite
 
 - **CI**: `ubuntu-24.04` with QEMU 8.2.2, OVMF and xorriso from apt (TCG, and KVM for sixteen suites: see Continuous
   integration); the `macos-run` job boots the same ISO,
-  checked by digest, with Homebrew's QEMU 11.1.1 (TCG). Linux jobs use Ubuntu 24.04, never `ubuntu-latest`, which moved
-  to Ubuntu 26.04 (glibc 2.43, gcc 15, QEMU 10.2) under the workflow (#474). The planner and all pull requests use
-  standard runners. On trunk pushes, schedules and trunk dispatches, `PAX_LARGE_RUNNER=pax-runner` opts the
-  `mpx5-yew`, `mpx5-screen` and `mpx6-install` jobs into the larger runner. An unset or empty variable keeps them on
-  standard; an unrecognized value warns and also uses standard. The larger runner group must be restricted to the
-  trunk workflow. Both runner labels are checked against the Ubuntu 24.04 image. Set `PAX_LARGE_RUNNER=ubuntu-24.04`
-  to switch new runs back to standard; GitHub does not move jobs that are already queued for the larger runner.
+  checked by digest, with Homebrew's QEMU 11.1.1 (TCG). Every Linux job names `ubuntu-24.04`, never `ubuntu-latest`,
+  which moved to Ubuntu 26.04 (glibc 2.43, gcc 15, QEMU 10.2) under the workflow (#474); `tests/ci-runners.py` holds
+  each job to that label, and the plan job's runner to Ubuntu 24.04.
   Every step that runs apt-get has a limit of its own, 25 minutes, and updates through `tools/apt-update`: an
   `apt-get update` that prints nothing for two minutes is stopped and tried once more, since a stalled one would
   otherwise hold its job until the job's own limit (#540; `tests/apt-update-selftest`, and `tests/ci-plan` P16 holds

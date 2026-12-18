@@ -4,23 +4,22 @@ GitHub moved `ubuntu-latest` from Ubuntu 24.04 to 26.04 underneath the
 workflow in November 2026: glibc 2.39 became 2.43, gcc 13.3 became 15.2 and
 apt's QEMU 8.2.2 became 10.2.1, job by job as runners were handed out. A
 pelt linked against glibc 2.43 asks PAX for TCGETS2, which PAX refuses until
-#448, and never prints its prompt. Linux jobs use Ubuntu 24.04 on either
-runner. A newer image is a change to IMAGES and the workflow together, made
-on purpose and measured, never one the label makes for us.
+#448, and never prints its prompt. So every Linux job names `ubuntu-24.04`,
+and a newer image is a change to PINNED and the workflow together, made on
+purpose and measured, never one the label makes for us.
 
-    python3 -I tests/ci-runners.py [WORKFLOW]   every job's runner selection
-    python3 -I tests/ci-runners.py --runner     and the plan job's image
-    python3 -I tests/ci-runners.py --image LABEL  the selected runner's image
+    python3 -I tests/ci-runners.py [WORKFLOW]   every job's runs-on
+    python3 -I tests/ci-runners.py --runner     and this runner's image
     python3 -I tests/ci-runners.py --selftest   the check's own proof
 
 Rows (one word names each, so a plant's record can be held to it by name):
-  runner/<job>       the job can only use its pinned image family
-  runner/plan-binding, runner/route/<job>, runner/no-extra-consumers
-                     the single trusted plan output, only for heavy jobs
+  runner/<job>       the job's `runs-on` is the label PINNED names for it
   runner/workflows   ci.yml is the only workflow, so no job goes unchecked
-  runner/image       the current runner matches the image its label promises:
-                     /etc/os-release's ID and VERSION_ID and the hosted
-                     runner's $ImageOS when set.
+  runner/image       (--runner, the plan job's step) the runner this runs on
+                     is the image its label promises: /etc/os-release's ID
+                     and VERSION_ID, and the hosted runner's $ImageOS when it
+                     is set. The plan job names the same label as every other
+                     Linux job, so its runner stands for theirs.
 """
 import os
 from pathlib import Path
@@ -30,16 +29,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / '.github/workflows'
 
-# The two hosted labels, pinned to the same Ubuntu image.
+# The label every Linux job names.
 LINUX = 'ubuntu-24.04'
-LARGER = 'pax-runner'
 # The jobs that name another label, and why. macos-run boots the
 # linux-built ISO with Homebrew's QEMU, which moves with Homebrew whatever
 # the image; pinning its image is a change of its own.
 PINNED = {'macos-run': 'macos-latest'}
 # What a label's runner must report: os-release ID and VERSION_ID, and the
 # hosted image's $ImageOS.
-IMAGES = dict.fromkeys((LINUX, LARGER), ('ubuntu', '24.04', 'ubuntu24'))
+IMAGES = {'ubuntu-24.04': ('ubuntu', '24.04', 'ubuntu24')}
 
 
 HEAVY = ('mpx5-yew', 'mpx5-screen', 'mpx6-install')
@@ -202,21 +200,9 @@ jobs:
     return failed
 
 
-def current_image(label):
-    return check_image(label, '/etc/os-release', os.environ.get('ImageOS'),
-                       os.environ.get('ImageVersion'))
-
-
 def main(argv):
     if argv == ['--selftest']:
         return 1 if selftest() else 0
-    if argv[:1] == ['--image']:
-        if len(argv) != 2 or argv[1] not in IMAGES:
-            print('ci-runners: --image needs a known Linux runner label', file=sys.stderr)
-            return 2
-        ok, line = current_image(argv[1])
-        print(line)
-        return 0 if ok else 1
     runner = '--runner' in argv
     rest = [a for a in argv if a != '--runner']
     workflow = Path(rest[0]) if rest else WORKFLOWS / 'ci.yml'
@@ -225,7 +211,8 @@ def main(argv):
     if not rest:
         rows.append(check_workflows(p.name for p in WORKFLOWS.iterdir()))
     if runner:
-        rows.append(current_image(LINUX))
+        rows.append(check_image(LINUX, '/etc/os-release', os.environ.get('ImageOS'),
+                                os.environ.get('ImageVersion')))
     for _, line in rows:
         print(line)
     bad = sum(not ok for ok, _ in rows)
