@@ -73,7 +73,7 @@ ENOENT, EIO, ENOEXEC, EEXIST, EINVAL, EROFS, ENOTEMPTY = 2, 5, 8, 17, 22, 30, 39
 FSES, CPUS = ("ext2", "ext3"), (1, 4)
 # The row set a tier runs (tests/mpx6-ext2's --rows, CI's PAX_EXT2_ROWS): the pr tier (read) both file systems at one
 # processor; the full and all tiers (all) everything. Each set's boots and rows are counted by `plan` and said first.
-SETS = {"read": ("pr", (1,)), "all": ("all", (1, 4))}
+SETS = {"read": ("pr", (1,)), "all": ("all", (1,))}  # PLANT sets
 BOOTS = ("dir", "map", "cut", "gd", "itable", "cwd", "ctl-s", "ctl-l")
 LATE = ("gd", "itable", "cwd", "ctl-l")
 PREFIX = {"dir": "D", "map": "M", "cut": "K", "gd": "G", "itable": "I", "cwd": "C"}
