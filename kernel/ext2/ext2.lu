@@ -3890,21 +3890,18 @@ pub fn ftype(m: u64) -> u64 {
 /// hole in a plain directory is skipped, as is a damaged record there.
 fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
     let b = bs(v)
-    if inode(v, d) == 0 {
-        return (BAD, 0, 0, BAD) // pax#926: its size unknown, never taken as 0
-    }
-    let nb = size(v, d) / b
+    let nb = size(v, d) / b // PLANT dir
     var fb: u64 = 0
     let x = vw(v, V_EXT) != 0
     while fb < nb {
         let (blk, _m) = bmap(v, d, fb, false)
-        if blk == BAD || (x && blk == 0) {
-            return (BAD, 0, 0, BAD) // a block of its map unread (pax#926), an extent volume's hole or damage
+        if x && (blk == 0 || blk == BAD) {
+            return (BAD, 0, 0, BAD) // PLANT dir
         }
-        if blk != 0 {
+        if blk != 0 && blk != BAD {
             let a = get(v, blk)
             if a == 0 {
-                return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
+                return (BAD, 0, 0, if x { BAD } else { 0 }) // PLANT dir
             }
             var o: u64 = 0
             var prev = b
@@ -3944,22 +3941,19 @@ pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
 /// scratch; the name's length; the position after it).
 pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     let b = bs(v)
-    if inode(v, d) == 0 {
-        return (LOOKUP_BAD, 0, 0, 0, pos) // pax#926: its size unknown, never an empty listing
-    }
-    let sz = size(v, d)
+    let sz = size(v, d) // PLANT dir
     var fb = pos / b
     var want = pos % b
     let x = vw(v, V_EXT) != 0
     while fb * b < sz {
         let (blk, _m) = bmap(v, d, fb, false)
-        if blk == BAD || (x && blk == 0) {
-            return (LOOKUP_BAD, 0, 0, 0, sz) // never a short listing
+        if x && (blk == 0 || blk == BAD) {
+            return (LOOKUP_BAD, 0, 0, 0, sz) // PLANT dir
         }
-        if blk != 0 {
+        if blk != 0 && blk != BAD {
             let a = get(v, blk)
             if a == 0 {
-                return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
+                return (if x { LOOKUP_BAD } else { 0 }, 0, 0, 0, sz) // PLANT dir
             }
             var o: u64 = 0
             while o + 8 <= b {
