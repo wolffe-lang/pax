@@ -3501,19 +3501,32 @@ xr_case('the plant\'s shape: the exit let go at the hold\'s start, a formed atte
         why=r'unmap round 0: the waiter returned 0, want -110 \(formed: the munmap was seen waiting')
 xr_case('an unformed attempt woken, then a formed one quiet: green', 16,
         XOF(16, exec_='committed', unmap=['retried'] * 3 + ['quiet'] * 5), True,
-        says=r'^PASS MEM-EXIT-RACE .*unmap: no wake in 8 of 8 \(formed at the first attempt in 5;')
-xr_case('a round never formed in three attempts', 4, XOF(4, exec_='committed', unmap=['quiet'] * 7 + ['never']), False,
-        why=r'unmap round 7: never formed in 3 attempts')
+        says=r'^PASS MEM-EXIT-RACE .*unmap: no wake in 8 of 8 formed rounds \(formed at the first attempt in 5, never in 0;')
+# a round never formed in six attempts says nothing about the kernel: printed, not judged; but at least 7 of 8 must form
+xr_case('a round never formed in six attempts: printed, not judged', 4,
+        XOF(4, exec_='committed', unmap=['quiet'] * 7 + ['never']), True,
+        says=r'^PASS MEM-EXIT-RACE .*unmap: no wake in 7 of 7 formed rounds \(formed at the first attempt in 7, never in 1;')
+xr_case('two rounds never formed: under the floor', 4,
+        XOF(4, exec_='committed', unmap=['never'] + ['quiet'] * 6 + ['never']), False,
+        why=r'unmap: 6 of 8 rounds formed, want 7: rounds \[0, 7\] never saw the munmap waiting in 6 attempts')
+xr_case('a round left unformed after two attempts', 4, XOF(4, exec_='committed').replace(
+        'jwait -110 unmapped 0 attempt 1 parked 1 formed 1 seen-after-start 20000000 jback-after-start 3000000000\n'
+        'SMP-EXITRACE round group 1 ',
+        'jwait -110 unmapped 0 attempt 1 parked 1 formed 0 seen-after-start 0 jback-after-start 3000000000\n'
+        'SMP-EXITRACE round unmap 0 ready 1 tid 202 status 0x0 exit-after-start 45000000 call-after-start 15000000 '
+        'call-ret-after-start 300000000 hold-cycles 300000000 jwait -110 unmapped 0 attempt 2 parked 1 formed 0 '
+        'seen-after-start 0 jback-after-start 3000000000\nSMP-EXITRACE round group 1 ', 1), False,
+        why=r'unmap round 0: stopped after 2 attempts, none formed, want 6')
 xr_case('the waiter not seen asleep before the hold', 4, XOF(4, exec_='committed', unmap=['unparked'] + ['quiet'] * 7),
         False, why=r'unmap round 0 attempt 1: the waiter was not seen asleep in its wait before the hold')
-xr_case('a fourth attempt', 4, XOF(4, exec_='committed').replace(
+xr_case('a seventh attempt', 4, XOF(4, exec_='committed').replace(
         'jwait -110 unmapped 0 attempt 1 parked 1 formed 1 seen-after-start 20000000 jback-after-start 3000000000\n'
         'SMP-EXITRACE round group 1 ',
         'jwait -110 unmapped 0 attempt 1 parked 1 formed 0 seen-after-start 0 jback-after-start 3000000000\n'
         + ''.join(f'SMP-EXITRACE round unmap 0 ready 1 tid 202 status 0x0 exit-after-start 45000000 call-after-start '
                   f'15000000 call-ret-after-start 300000000 hold-cycles 300000000 jwait -110 unmapped 0 attempt {a} '
-                  f'parked 1 formed {int(a == 4)} seen-after-start 0 jback-after-start 3000000000\n' for a in (2, 3, 4))
-        + 'SMP-EXITRACE round group 1 ', 1), False, why=r'an unmap round up to 3 attempts')
+                  f'parked 1 formed {int(a == 7)} seen-after-start 0 jback-after-start 3000000000\n' for a in range(2, 8))
+        + 'SMP-EXITRACE round group 1 ', 1), False, why=r'an unmap round up to 6 attempts')
 xr_case('a race round missing', 16, XOF(16).replace('SMP-EXITRACE round exec 7 ', 'SMP-EXITRACE rnd exec 7 ', 1), False,
         why=r'^FAIL MEM-EXIT-RACE .*rounds 0-7 of each kind once')
 xr_case('the race rounds not done', 4, XOF(4).replace('SMP-EXITRACE done\n', '', 1), False,

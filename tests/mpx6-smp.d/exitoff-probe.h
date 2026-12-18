@@ -111,10 +111,10 @@ static void xo_round(int k) {
    busy or reserved for another thread) before the hold and lets T exit only once that count has moved, M's munmap
    then waiting with the word reserved for it (no other live thread held the reservation: J parked, T not yet in the
    kernel). An attempt where the count did not move before M's munmap returned (the host held M past the hold) is
-   printed `formed 0`, T let go anyway, and the round tried again, three attempts at most. The probe prints raw values;
+   printed `formed 0`, T let go anyway, and the round tried again, six attempts at most. The probe prints raw values;
    exitoff-runtime.py decides. */
 #define XR_ROUNDS 8
-#define XR_ATTEMPTS 3 /* unmap: attempts a round until one is formed */
+#define XR_ATTEMPTS 6 /* unmap: attempts a round until one is formed */
 enum { XR_GROUP, XR_EXEC, XR_UNMAP };
 static const char *const XR_NAMES[] = { "group", "exec", "unmap" };
 struct xr_shared {

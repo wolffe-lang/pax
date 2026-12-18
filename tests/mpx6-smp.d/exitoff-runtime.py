@@ -26,8 +26,10 @@ exit is let go only once the munmap is seen waiting: the waiter parked on the wo
 the group ends 0. The order is made, not timed (pax#910): the waiter's sleep is read before the hold (`parked 1`) and
 the parent lets the exit go only once the test ledger's `mmentry busy` count has moved (`formed 1`), the munmap then
 waiting with the word reserved for it. An attempt not formed (the munmap reached the word after the hold) is tried
-again, three at most: each round's last attempt is formed, the earlier ones are not, and only formed attempts are held
-to the no-wake rule. Every attempt's times are printed, the unmap's order among them.
+again, six at most: a round's attempts stop at the first formed one, and only formed attempts are held to the no-wake
+rule. A round never formed in six says nothing about the kernel: it is printed and not judged, and at least 7 of the
+8 rounds must form, so a setup that never forms is still red. Every attempt's times are printed, the unmap's order
+among them.
 
 A test kernel makes no brk hold until CPU 0's tick has timed the TSC against its clock, a second or more after boot
 (under KVM the probe reached its first rounds before that), so the probe first waits for `klock-ledger hz` in
@@ -116,7 +118,8 @@ RACE_LINE = re.compile(r'^SMP-EXITRACE round (group|exec|unmap) (\d+) ready (\d+
                        r'(?:wait (-?\d+) word (0x[0-9a-f]+) second (-?\d+) after (0x[0-9a-f]+) final (0x[0-9a-f]+)|'
                        r'jwait (-?\d+) unmapped (-?\d+) attempt (\d+) parked (\d+) formed (\d+) seen-after-start (\d+) '
                        r'jback-after-start (\d+))$', re.M)
-RACE_ATTEMPTS = 3
+RACE_ATTEMPTS = 6
+RACE_FORMED = 7  # of RACE_ROUNDS unmap rounds, at least
 
 
 def race_rounds(text):
@@ -186,6 +189,10 @@ def race_reasons(text):
         why.append(f'exec: the exit was ended in place in {e["refused"]} of {RACE_ROUNDS} rounds, want 0: in this shape '
                    f'it commits between exec\'s two takes of the word, before exec\'s commit (committed in '
                    f'{e["committed"]})')
+    unformed = [k for k in range(RACE_ROUNDS) if ('unmap', k) in rounds and rounds[('unmap', k)][-1][19] != '1']
+    if RACE_ROUNDS - len(unformed) < RACE_FORMED:
+        why.append(f'unmap: {RACE_ROUNDS - len(unformed)} of {RACE_ROUNDS} rounds formed, want {RACE_FORMED}: rounds '
+                   f'{unformed} never saw the munmap waiting in {RACE_ATTEMPTS} attempts')
     if faults:
         why.append(f'{len(faults)} round faults: ' + '; '.join(faults[:4]))
     return why
@@ -213,8 +220,11 @@ def unmap_faults(attempts, name):
             out.append(f'{an}: the waiter returned {a[15]}')
     formed = [a[19] for a in attempts]
     if formed[-1] != '1':
-        out.append(f'{name}: never formed in {len(attempts)} attempts (the munmap never seen waiting before the exit '
-                   f'was let go)')
+        if len(attempts) != RACE_ATTEMPTS:
+            out.append(f'{name}: stopped after {len(attempts)} attempts, none formed, want {RACE_ATTEMPTS} '
+                       f'before a round is left unformed')
+        elif any(f != '0' for f in formed):
+            out.append(f'{name}: formed {formed}, want only the last attempt formed')
     elif any(f != '0' for f in formed[:-1]):
         out.append(f'{name}: formed {formed}, want only the last attempt formed')
     elif attempts[-1][15] != '-110':
@@ -226,9 +236,10 @@ def unmap_faults(attempts, name):
 def race_info(text, hz):
     rounds, _, _ = race_rounds(text)
     n = {('group', 'refused'): 0, ('group', 'committed'): 0, ('exec', 'refused'): 0, ('exec', 'committed'): 0}
-    quiet, unmap, first, inside, before_back, seen = 0, [], 0, 0, 0, []
+    quiet, unmap, first, inside, before_back, seen, never = 0, [], 0, 0, 0, [], 0
     for (kind, _k), ms in rounds.items():
         m = ms[-1]
+        never += kind == 'unmap' and m[15] is not None and m[19] != '1'
         if kind == 'unmap' and m[15] is not None and m[19] == '1':
             quiet += m[15] == '-110'
             first += len(ms) == 1
@@ -240,7 +251,8 @@ def race_info(text, hz):
             n[(kind, race_shape(m))] += 1
     t = (f'group: refused {n[("group", "refused")]} of {RACE_ROUNDS}, committed {n[("group", "committed")]}; '
          f'exec: refused {n[("exec", "refused")]} of {RACE_ROUNDS}, committed {n[("exec", "committed")]}; '
-         f'unmap: no wake in {quiet} of {RACE_ROUNDS} (formed at the first attempt in {first}; the exit called inside '
+         f'unmap: no wake in {quiet} of {RACE_ROUNDS - never} formed rounds (formed at the first attempt in {first}, never '
+         f'in {never}; the exit called inside '
          f'the hold in {inside}, before the waiter\'s return in {before_back})')
     if unmap and hz:
         med = lambda xs: sorted(xs)[len(xs) // 2] * 1000 / hz
@@ -293,8 +305,8 @@ def race_fixture(n, group='refused', exec_='committed', unmap='quiet'):
             t += (f'SMP-EXITRACE round {kind} {k} ready 1 tid {tid} status 0x{status[kind]:x} exit-after-start {ex} '
                   f'call-after-start {call} call-ret-after-start {ret} hold-cycles {hold} ')
             if kind == 'unmap':  # `quiet`, `woken` (formed, a wake), `retried` (an unformed attempt woken, then formed
-                # and quiet), `never` (three unformed attempts), `unparked` (formed and quiet, the waiter not seen asleep)
-                tries = {'retried': [(0, 0), (1, -110)], 'never': [(0, -110), (0, 0), (0, -110)]}.get(
+                # and quiet), `never` (six unformed attempts), `unparked` (formed and quiet, the waiter not seen asleep)
+                tries = {'retried': [(0, 0), (1, -110)], 'never': [(0, -110), (0, 0)] * 3}.get(
                     how, [(1, -110 if how in ('quiet', 'unparked') else 0)])
                 for a, (formed, jw) in enumerate(tries, 1):
                     if a > 1:
