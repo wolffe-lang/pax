@@ -104,8 +104,16 @@ def pull(c):
     c.do('fsync', '-', rc=5)
     c.do('drop', '-')
     c.do('raw-close', '-')
-    c.no('I/O error; do not unplug the device', '/mnt', cmd='umount', dev=dev)
-    c.listing(live)
+    # pax#921: once nothing holds it, the pulled disk's volume unmounts (the kernel's line says what was lost), and
+    # the mount point takes a mount again
+    c.off()
+    c.listing()
+    c.call('-t', 'tmpfs', 'tmpfs', '/mnt')
+    c.do('write', '/mnt/file', 'present')
+    c.do('read', '/mnt/file', out='present')
+    c.do('rm', '/mnt/file')
+    c.off()
+    c.listing()
 
 
 def image(d, name):
@@ -196,6 +204,8 @@ def boot(args, row, sata=False):
     assert len(re.findall(r'^xhci: storage .* Bulk-Only$', text, re.M)) == len(names)
     c.judge(text)
     if row == 'M13-pull':
+        lines = re.findall(r'^ext2: sda1: unmounted with its disk gone; .*$', text, re.M)
+        assert len(lines) == 1 and len(lines[0]) <= 300, ('unmount line', lines[:2])
         after = hashlib.sha256(disks['b'].read_bytes()).hexdigest()
         (d/'replacement.txt').write_text(f'before {before}\nafter  {after}\n')
         assert before == after, 'replacement disk was changed'
