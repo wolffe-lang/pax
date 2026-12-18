@@ -410,7 +410,7 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
         "complete",
         "{if p.profile == PROFILE_EXT2 then "ext2-preview" else p.profile}; boot files read back; no rollback or automatic resume; reboot offered",
     )?
-    say(mut lg, if p.profile != PROFILE_EXT2 then "Installation complete: {p.profile}, journalled. Reboot to test the target alone." else "Installation complete: ext2 developer preview. Reboot to test the target alone.")
+    say(mut lg, "Installation complete: {root_label(p.profile)}. Reboot to test the target alone.")
     say(
         mut lg,
         "Persistent phase log: /dev/{p.target.name}, bytes {LOG_OFFSET}..{LOG_OFFSET + LOG_CAPACITY}; not a resume authority.",
