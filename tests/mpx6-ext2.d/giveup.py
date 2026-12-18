@@ -17,8 +17,9 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
-                 commit), then waits five turns. A second boot, no fault, reads d/new: REPLAY, the committed
-                 entry there; IMAGE, e2fsck -fn clean after it.
+                 commit), reads 4 MiB of /other so the cache's hand writes d's committed block home early (refused),
+                 then waits five turns. GIVEN: that block given up (a line, /proc). A second boot, no fault, reads
+                 d/new: REPLAY, the committed entry there; IMAGE, e2fsck -fn clean after it.
 END is bad when the row did not run as designed (no DONE or halt, a panic, a driving problem, the fault never seen).
 The session, image and ISO helpers are mapped.py's.
 """
@@ -170,6 +171,8 @@ def judge(row, text, extra=None, problem=""):
     if scn == "jnl":
         ok, fact = want_ops(["fsyncnew", "fsyncdir"], (0, 0))
         bound("COMMIT", ok, fact)
+        # the committed block written home early and refused, then given up: the journal fails, its log kept
+        bound("GIVEN", f["given"] >= 1 and proc_count(f) >= 1, f"lines={f['given']} proc={f['proc']}")
         bound("REPLAY", extra.get("check") == [("0", "1")], f"second_boot={extra.get('check')}")
         bound("IMAGE", extra.get("fsck") == 0, f"e2fsck={extra.get('fsck')} {extra.get('fsck_tail', '')}")
     errors = int(f["errors"][-1]) if f["errors"] else 0
@@ -309,10 +312,12 @@ def selftest():
         bad.append("lost bytes on a passing refusal passed")
     if v("passing-1", passing.replace("PROC io-given-up none", "PROC io-given-up vda 1"), {"data": True})["NOGIVE"] != "bad":
         bad.append("a give-up on a passing refusal passed")
-    jnl = ("GIVE created rc=0 wrote=8\nGIVE op fsyncnew rc=0 errno=0\nGIVE op fsyncdir rc=0 errno=0\nPROC io-given-up "
-           "vda 1\nGIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 5 errors,"))
+    jnl = ("GIVE created rc=0 wrote=8\nGIVE op fsyncnew rc=0 errno=0\nGIVE op fsyncdir rc=0 errno=0\nblock: vda: 1 "
+           "blocks given up, their writes lost (the disk refuses writes); 1 since boot\nPROC io-given-up vda 1\nGIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 5 errors,"))
     if [b for b, k in v("jnl-1", jnl, {"check": [("0", "1")], "fsck": 0}).items() if k != "ok"]:
         bad.append("a right jnl row judged wrong")
+    if v("jnl-1", jnl.replace("PROC io-given-up vda 1", "PROC io-given-up none"), {"check": [("0", "1")], "fsck": 0})["GIVEN"] != "bad":
+        bad.append("a jnl row with nothing given up passed")
     if v("jnl-1", jnl, {"check": [("-1", "0")], "fsck": 4})["REPLAY"] != "bad":
         bad.append("an emptied log passed")
     if len(rules([3, 4]).split("[inject-error]")) != 3 or 'once = "on"' not in rules([3], once=True):
