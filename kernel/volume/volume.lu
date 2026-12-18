@@ -210,6 +210,11 @@ pub fn read_only(v: u64) -> u64 {
 /// answers -EIO, not -EROFS.
 pub const RO_GONE: u64 = 7
 
+/// The pull fix (part 5): kernel/ext2's `lost_pages`, as it is there.
+pub fn lost_pages(v: u64, n: u64) {
+    ext2.lost_pages(v, n)
+}
+
 /// pax#923: kernel/ext2's `refusing`, as it is there.
 pub fn refusing(v: u64) -> bool {
     ext2.refusing(v)
