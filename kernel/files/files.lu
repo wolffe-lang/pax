@@ -4141,8 +4141,9 @@ fn link_bytes(c: u64) -> u64 {
 
 /// px52: link `c`'s target's first `k` bytes to kernel address `dst`
 /// (px55: `/dev/fd`'s `k` is at most its 13, so neither the last `/` nor
-/// a digit is written).
-fn link_target(c: u64, dst: u64, k: u64) {
+/// a digit is written): 0, or pax#926: a volume's -EIO when the target
+/// cannot be read (nothing then stands for it in `dst`).
+fn link_target(c: u64, dst: u64, k: u64) -> u64 {
     if is_dev_link(c) {
         // px162: `../../class/block/<name>`, kernel/procfs's
         var i: u64 = 0
@@ -4151,7 +4152,7 @@ fn link_target(c: u64, dst: u64, k: u64) {
             unsafe { ((dst + i) as *u8).write_volatile(procfs.link_byte(rf(c), i) as u8) }
             i += 1
         }
-        return
+        return 0
     }
     if is_mounts_link(c) {
         var i: u64 = 0
@@ -4162,11 +4163,11 @@ fn link_target(c: u64, dst: u64, k: u64) {
             }
             i += 1
         }
-        return
+        return 0
     }
     if ty(c) != T_STD {
-        let _n = tree.target(rf(c), dst, k)
-        return
+        let r = tree.target(rf(c), dst, k)
+        return if tree.failed(r) { r } else { 0 }
     }
     let t = "/proc/self/fd/"
     var i: u64 = 0
@@ -4181,6 +4182,7 @@ fn link_target(c: u64, dst: u64, k: u64) {
         // # Safety: as above.
         unsafe { ((dst + i) as *u8).write_volatile((48 + rf(c)) as u8) }
     }
+    0
 }
 
 /// px36: the link at node `c` replaces pax_kbuf[0..at) (the components
@@ -4207,7 +4209,9 @@ fn follow_link(c: u64, at: u64, len: u64) -> u64 {
             k += 1
         }
     }
-    link_target(c, raw(), tl)
+    if tree.failed(link_target(c, raw(), tl)) {
+        return err(EIO) // pax#926: the target could not be read: never walked on with what the buffer held
+    }
     put_kb(tl + rest, 0)
     if ty(c) == T_INO {
         tree.touch_read(i)
@@ -6728,7 +6732,10 @@ pub fn readlinkat(a: u64, pml4: u64, dirfd: u64, va: u64, buf: u64, size: u64) -
     if !uaccess.writable(pml4, buf, k) {
         return neg(EFAULT)
     }
-    link_target(n, raw() + NORM, k)
+    let lr = link_target(n, raw() + NORM, k)
+    if tree.failed(lr) {
+        return lr // pax#926: never what the buffer held handed back as the target
+    }
     if !uaccess.copy_out(pml4, buf, raw() + NORM, k) {
         return neg(EFAULT)
     }
