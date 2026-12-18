@@ -18,7 +18,10 @@
    running transaction when the disk goes and no transfer is in flight. Its mode is changed until the journal's commit
    count moves (a flusher turn committed), so the pull, 300 ms after `PULL idle`, comes far from the next turn; then
    until the volume refuses. Three flusher turns later: a name never looked up is asked, and big8's last part read
-   (its map never read): `PULL observe ...`, printed, never judged. */
+   (its map never read): `PULL observe ...`, printed, never judged.
+   probe (the hubprobe rows): /etc/fstab names no USB disk; the harness pulls the disk as the kernel publishes it, while
+   pax_usbd probes it, before this program runs. It says `PULL probe`, holds 20 s with the heartbeat running (past the
+   probe's 5 s transfer deadline and its refusal), and says `PULL DONE`: no operation, no gone wait, no reads. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -410,6 +413,10 @@ int main(int argc, char **argv) {
             op_umount("umount3");
         }
         say("mounts listed=%d", listed("/mnt"));
+    } else if (!strcmp(scn, "probe")) {
+        kill(child, SIGUSR1);
+        say("probe");
+        sleep(20);
     } else if (!strcmp(scn, "beat")) {
         /* the self-test's, on the host: the heartbeat stopped 2.5 s past its mark counts the gap after it */
         usleep(200000);
@@ -422,7 +429,8 @@ int main(int argc, char **argv) {
     } else {
         say("unknown");
     }
-    int calm = !strcmp(scn, "calm"), beat = !strcmp(scn, "beat");
+    /* probe ends as beat does: no gone wait, no reads, no replug */
+    int calm = !strcmp(scn, "calm"), beat = !strcmp(scn, "beat") || !strcmp(scn, "probe");
     long tg = now_ms();
     if (!calm && !beat) {
         say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
