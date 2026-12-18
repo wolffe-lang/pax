@@ -1419,6 +1419,20 @@ fn paxcpus(base: u64) -> u64 {
     n = put_s(base, n, " usb ")
     n = put_dec(base, n, block.under(block.O_USB))
     n = put_b(base, n, 10)
+    // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
+    // (kernel/block's `given`), one line each
+    var gd: u64 = 0
+    while gd < block.count() && n < PAGE - 160 {
+        let g = block.given(gd)
+        if g != 0 {
+            n = put_s(base, n, "io-given-up ")
+            n = block.name_into(gd, base, n, PAGE - 160)
+            n = put_b(base, n, 32)
+            n = put_dec(base, n, g)
+            n = put_b(base, n, 10)
+        }
+        gd += 1
+    }
     let total = smp.total()
     var i: u64 = 0
     while i < total && n < PAGE - 160 {
