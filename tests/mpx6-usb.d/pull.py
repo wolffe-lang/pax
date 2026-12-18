@@ -36,6 +36,14 @@ idle, then umount of /mnt; the replug mounts the same image again at /mnt.
                          MOUNTS, LINE (map: P nonzero), POINT, BEFORE and FRESH as uidle.
   uflood (ext2)          40 files: LINE names 8 inodes and "and 32 more", within 300 bytes; the rest as uidle.
 
+The fix's 4b rows (G_ROWS, asked by name), giveup-ext2-1 and -4: 6 MiB of plain writes, pulled while the cache holds
+them dirty, as fill; the probe holds on 30 s past the pull. The harness notes when (ms past device_del) each give-up
+line naming sda first shows in the serial ("block: sda: N blocks given up" or "N buffers given up"), up to
+`PULL replug`, and adds them to the row's text as `HOST giveup ms=N` and `HOST watched ms=N`.
+  GIVEUP-TIME  a give-up line within 10 s of the pull (two flusher turns), none after it, at least 20 s watched:
+               every dirty buffer given up in that time, whatever their number
+  OTHER        as below, and each read of /other within the 2 s stall bound
+
 Scenarios: fill (6 MiB written, no fsync, then pulled), calm (4 MiB then fsync, never pulled: the control), fsync
 (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle, then pread, pwrite,
 fsync through it).
@@ -78,6 +86,11 @@ EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1)
 # pax#921: umount of the pulled disk's volume, idle, busy three ways, a flood. Asked by name (--rows).
 U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
     [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)]
+# The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
+G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
+GIVE_LINE = r"^block: sda: (\d+) (?:blocks|buffers) given up\b"
+GIVE_MS = 10000
+WATCH_MS = 20000
 UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was lost|lost since the mount: (\d+) blocks "
                 r"\((\d+) file data, (\d+) metadata, (\d+) logged\), (\d+) pages of shared mappings; inodes whose writes "
                 r"were lost: ([\d ]+?)(?: and (\d+) more)?)$")
@@ -206,6 +219,8 @@ def facts(text):
         m = re.findall(rx, text, re.M)
         f[key] = m
     f["touched"] = re.findall(r"^PULL cold touched value=(\d+)$", text, re.M)
+    f["hostgive"] = [int(x) for x in re.findall(r"^HOST giveup ms=(\d+)$", text, re.M)]
+    f["watched"] = [int(x) for x in re.findall(r"^HOST watched ms=(\d+)$", text, re.M)]
     f["cwdright"] = re.findall(r"^PULL cwdread right=(\d)$", text, re.M)
     f["cwdpath"] = re.findall(r"^PULL cwd path=(\S+)$", text, re.M)
     f["timeouts"] = len(re.findall(r"^xhci: storage .*: bulk transfer timeout", text, re.M))
@@ -270,7 +285,7 @@ def judge(row, text, problem=""):
                 bad.append(f"{name} rc={v} errno={err}")
     if scn[0] == "u" and scn != "umount":
         return out + judge_u(scn, f, problem)
-    if scn != "fill" and not ops:
+    if scn not in ("fill", "giveup") and not ops:
         bad.append("no answer")
     out.append(("ERROR", "ok" if not bad else "bad", "; ".join(bad) or ",".join(f"{n}={v}/{e}" for n, v, e, _m in ops)))
     other = []
@@ -278,7 +293,15 @@ def judge(row, text, problem=""):
         m = f[key]
         if not m or int(m[-1][0]) != want or m[-1][2] != "1":
             other.append(f"{key}={m[-1] if m else None}")
+        elif scn == "giveup" and int(m[-1][3]) > STALL_MS:
+            other.append(f"{key} ms={m[-1][3]}")
     out.append(("OTHER", "ok" if not other else "bad", "; ".join(other) or "big1 big2 right"))
+    if scn == "giveup":
+        g, w = f["hostgive"], max(f["watched"], default=0)
+        ok = bool(g) and g[0] <= GIVE_MS and max(g) <= GIVE_MS and w >= WATCH_MS
+        out.append(("GIVEUP-TIME", "ok" if ok else "bad",
+                    f"lines={len(g)} first_ms={g[0] if g else None} last_ms={max(g) if g else None} watched_ms={w} "
+                    f"given={sum(int(n) for n in f['given'])}"))
     dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
     out.append(("BUFFERS", "ok" if dirty == 0 or f["dropped"] else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}"))
     if scn != "calm":
@@ -377,6 +400,23 @@ def session_class(usb):
     return PullSession
 
 
+def watch_giveups(guest, pulled, until, timeout):
+    """4b: `HOST giveup ms=N` for each give-up line naming sda, N its first sight in ms past `pulled` (the serial
+    read every 25 ms), until `until` shows; then `HOST watched ms=N`."""
+    lines = []
+    rx, end = re.compile(GIVE_LINE, re.M), re.compile(until, re.M)
+    stop = time.monotonic() + timeout
+    while time.monotonic() < stop:
+        text = guest.text()
+        now = int((time.monotonic() - pulled) * 1000)
+        lines += [now] * (len(rx.findall(text)) - len(lines))
+        if end.search(text, guest.offset) or guest.q.poll() is not None:
+            break
+        time.sleep(0.025)
+    watched = int((time.monotonic() - pulled) * 1000)
+    return "".join(f"HOST giveup ms={n}\n" for n in lines) + f"HOST watched ms={watched}\n"
+
+
 def boot(args, row, usb):
     """The row's serial text, and what went wrong driving it (empty when nothing did)."""
     topo, scn, fs, cpus = parse_row(row)
@@ -397,6 +437,7 @@ def boot(args, row, usb):
     devices += ["-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
     guest = session_class(usb)(d, args, iso, devices)
     problem = ""
+    host = ""
     try:
         guest.connect()
         if scn == "calm":
@@ -406,7 +447,11 @@ def boot(args, row, usb):
             guest.wait(r"^PULL (now|idle)$", timeout=120)
             time.sleep(0.3)
             guest.execute("device_del", id="hub1" if topo == "hubgone" else "diska")
-            (d / "pulled.txt").write_text(f"{time.monotonic()}\n")
+            pulled = time.monotonic()
+            (d / "pulled.txt").write_text(f"{pulled}\n")
+            if scn == "giveup":
+                host = watch_giveups(guest, pulled, r"^PULL replug$", BOOT_S)
+                (d / "giveups.txt").write_text(host)
             guest.wait(r"^PULL replug$", timeout=BOOT_S)
             # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
             guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
@@ -422,7 +467,7 @@ def boot(args, row, usb):
             guest.close()
         except Exception as exc:
             (d / "close.txt").write_text(repr(exc))
-    text = guest.text()
+    text = guest.text() + host
     raw.unlink()
     other.unlink()
     return text, problem
@@ -544,6 +589,30 @@ def selftest():
         bad.append("a right flood row judged wrong")
     if {b: k for b, k, _f in judge("uflood-ext2-1", fl.replace(" and 32 more", " 20 21 22 23 and 28 more"))}["LINE"] != "bad":
         bad.append("an unbounded inode list passed")
+    gv = (good.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL wrote 6291456 ms=5200\n")
+          .replace("PULL replug\n", "PULL held ms=30000\nPULL replug\n")
+          + "block: sda: 412 blocks given up, their writes lost (the disk refuses writes); 412 since boot\n"
+          + "HOST giveup ms=640\nHOST watched ms=30900\n")
+    vg = {b: k for b, k, _f in judge("giveup-ext2-1", gv)}
+    if [b for b, k in vg.items() if k != "ok"] or "GIVEUP-TIME" not in vg or "ERROR" not in vg:
+        bad.append(f"a right 4b row judged {vg}")
+    for planted, bound in ((gv.replace("HOST giveup ms=640", "HOST giveup ms=12400"), "GIVEUP-TIME"),
+                           (gv.replace("HOST giveup ms=640\n", "HOST giveup ms=640\nHOST giveup ms=14100\n"), "GIVEUP-TIME"),
+                           (gv.replace("HOST giveup ms=640\n", ""), "GIVEUP-TIME"),
+                           (gv.replace("watched ms=30900", "watched ms=9000"), "GIVEUP-TIME"),
+                           (gv.replace("right=1 ms=50", "right=1 ms=2500"), "OTHER"),
+                           (gv.replace("maxgap_ms=150", "maxgap_ms=2600"), "STALL")):
+        if {b: k for b, k, _f in judge("giveup-ext2-1", planted)}[bound] not in ("bad", "over"):
+            bad.append(f"a planted {bound} miss in a 4b row passed")
+    if "GIVEUP-TIME" in {b for b, _k, _f in judge("fill-ext2-1", gv)} or \
+            {b: k for b, k, _f in judge("fill-ext2-1", gv.replace("right=1 ms=50", "right=1 ms=2500"))}["OTHER"] != "ok":
+        bad.append("4b's bounds reached a fill row")
+    if not re.search(GIVE_LINE, "block: sda: 3 buffers given up, their writes lost; 9 clean ones left to the cache", re.M) \
+            or re.search(GIVE_LINE, "block: sda: given up since boot: 412 blocks, their writes lost", re.M) \
+            or re.search(GIVE_LINE, "block: vda: 4 blocks given up, their writes lost", re.M):
+        bad.append("the give-up line's pattern")
+    if G_ROWS != ["giveup-ext2-1", "giveup-ext2-4"] or set(G_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS):
+        bad.append("the 4b rows")
     if len(U_ROWS) != 12 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
         bad.append("the umount rows")
     if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
@@ -586,7 +655,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
