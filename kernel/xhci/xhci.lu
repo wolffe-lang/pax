@@ -204,6 +204,34 @@ const CAUSEK: u64 = 408
 const CAUSEP: u64 = 409
 const CAUSES: u64 = 410
 const CAUSEH: u64 = 411
+// The pull fix, revision 14: the waiter asks the hub (`hub_ask`). HOWNER, a hub's control pipe's owner word: OWN_USBD
+// while a request of `hub_request`'s is on ep0 or its answer not yet read, OWN_ASK while the waiter's is. At most one
+// TD is on a hub's ep0 at a time: the waiter sends only when ep0 is idle, and `hub_request` recovers ep0 from a
+// waiter's request first. `drain` gives an ep0 completion to the waiter's words (ASKDONE, ASKCODE, ASKRES) while
+// OWN_ASK is set, else to TDONE, COMPLETION and RESIDUE, so neither requester reads the other's answer. ASKAT, the
+// waiter's TD's status stage; ASKPORT, the port it asked; ASKDL and ASKDL2, ASK_DL and twice that past its sending (its
+// first and second failed read when no answer came); ASKFAILS, the failed reads counted for it. Its data stage lands
+// at BUFFER + ASKDATA, never at BUFFER + 0, where `hub_scan` reads its own answer.
+const HOWNER: u64 = 412
+const ASKDONE: u64 = 413
+const ASKCODE: u64 = 414
+const ASKRES: u64 = 415
+const ASKAT: u64 = 416
+const ASKPORT: u64 = 417
+const ASKDL: u64 = 418
+const ASKDL2: u64 = 419
+const ASKFAILS: u64 = 420
+const OWN_USBD: u64 = 1
+const OWN_ASK: u64 = 2
+const ASKDATA: u64 = 2560
+// The waiter's wait in one look for one GET_STATUS (and as long again for `pax_usbd`'s request on ep0 to end), and a
+// request's deadline before it counts as a failed read (`control_k`'s 2 s).
+const ASK_US: u64 = 20000
+const ASK_DL_US: u64 = 2000000
+const ASK_NONE: u64 = 0
+const ASK_HERE: u64 = 1
+const ASK_GONE: u64 = 2
+const ASK_DEAF: u64 = 3
 const CAUSE_HUB: u64 = 1
 const CAUSE_ROOT: u64 = 2
 const CAUSE_DEAF: u64 = 3
@@ -463,7 +491,14 @@ fn drain(c: u64) {
             let d = device(c, control >> 24)
             if d != 0 && get(d, ACTIVE) != 0 {
                 let ep = (control >> 16) & 31
-                if ep == 1 {
+                if ep == 1 && get(d, HOWNER) & OWN_ASK != 0 {
+                    // revision 14: the waiter's request is the one on ep0 (`hub_ask`)
+                    if code == 13 { put(d, ASKRES, status & 0xffffff) }
+                    else if code != 1 || param & !15 == get(d, ASKAT) {
+                        put(d, ASKCODE, code)
+                        put(d, ASKDONE, 1)
+                    }
+                } else if ep == 1 {
                     if code == 13 { put(d, RESIDUE, status & 0xffffff) }
                     else if code != 1 || param & !15 == get(d, COMPLETION) {
                         put(d, COMPLETION, code)
@@ -1231,6 +1266,98 @@ fn path_gone(d: u64) -> bool {
     false
 }
 
+/// The pull fix, revision 14: whether storage device `d` is gone by a hub's answer to the waiter. For each hub on its
+/// path whose PENDING names the port toward `d`, the waiter asks the hub itself (`hub_ask`): `pax_usbd`, which asks
+/// every port at every pass, cannot run while the waiter holds the kernel lock, or CPU 0 at one processor. A port
+/// answered gone (`usb_topology.port_status_gone`, the function and status word `hub_scan` uses), or a hub that failed
+/// two reads in a row, makes `d` gone, its cause set on the child's subtree as `hub_scan` sets it. A port answered
+/// there has its PENDING bit cleared: a hub names a changed port at every poll until `pax_usbd` answers it, so the
+/// waiter asks again at most once a report. The waiter clears no change bit, detaches nothing and runs no command:
+/// those stay `pax_usbd`'s. Under the caller's kernel lock, interrupts off (`bulk_poll`).
+fn path_asked(d: u64) -> bool {
+    var child = d
+    var hub = get(d, PARENT)
+    while hub != 0 {
+        if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return false }
+        let port = get(child, PORT)
+        if port < 64 && (get(hub, PENDING) >> port) & 1 != 0 {
+            let (what, status) = hub_ask(hub, port, get(d, BDL))
+            if what == ASK_GONE {
+                cause_tree(child, CAUSE_HUB, get(hub, DEPTH), port, status)
+                return true
+            }
+            if what == ASK_DEAF {
+                cause_tree(hub, CAUSE_DEAF, get(hub, DEPTH), 0, 0)
+                return true
+            }
+            if what == ASK_HERE { put(hub, PENDING, get(hub, PENDING) & !(1 << port)) }
+        }
+        child = hub
+        hub = get(hub, PARENT)
+    }
+    false
+}
+
+/// The pull fix, revision 14: the waiter asks hub `h` for `port`'s status (GET_STATUS, 4 bytes) on the hub's own
+/// control pipe; `until`, the waiting stage's deadline, which no wait here passes. (what, status): ASK_NONE, nothing
+/// decided this look; ASK_HERE, the port answered with its device there; ASK_GONE, answered gone; ASK_DEAF, the hub
+/// failed two reads in a row (HFAILS, the count `hub_request` keeps). It waits at most ASK_US for `pax_usbd`'s request
+/// on ep0 to end (`pax_usbd` sleeps a tick between its looks, and reads its own answer when it next runs), and ASK_US
+/// for its own; a request not answered by then stays on ep0 (OWN_ASK) and is looked at again, with no wait, at each
+/// later look until it is answered or fails. Under the caller's kernel lock, interrupts off.
+fn hub_ask(h: u64, port: u64, until: u64) -> (u64, u64) {
+    let c = get(h, HOST)
+    if get(h, HOWNER) & OWN_ASK != 0 {
+        drain(c)
+        if get(h, ASKPORT) != port { return (ASK_NONE, 0) }
+        return ask_answer(h)
+    }
+    if get(h, HOWNER) & OWN_USBD != 0 && get(h, TDONE) == 0 {
+        let wait = clock.deadline_us(ASK_US)
+        while get(h, TDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
+        if get(h, TDONE) == 0 { return (ASK_NONE, 0) }
+    }
+    let data = get(h, BUFFER) + ASKDATA
+    w32(data, 0)
+    put(h, ASKDONE, 0); put(h, ASKCODE, 0); put(h, ASKRES, 0); put(h, ASKPORT, port); put(h, ASKFAILS, 0)
+    put(h, ASKDL, clock.deadline_us(ASK_DL_US)); put(h, ASKDL2, clock.deadline_us(2 * ASK_DL_US))
+    put(h, HOWNER, get(h, HOWNER) | OWN_ASK)
+    let setup = 0xa3 | (port << 32) | (4 << 48)
+    let _setup = enqueue(h, CTRL, TI, TC, setup, 8, (2 << 10) | 64 | (3 << 16))
+    let _data = enqueue(h, CTRL, TI, TC, pa(data), 4, (3 << 10) | 4 | (1 << 16))
+    let end = enqueue(h, CTRL, TI, TC, 0, 0, (4 << 10) | 32)
+    put(h, ASKAT, end)
+    w32(get(c, DB) + get(h, SLOT) * 4, 1)
+    let wait = clock.deadline_us(ASK_US)
+    while get(h, ASKDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
+    ask_answer(h)
+}
+
+/// Revision 14: the waiter's request on hub `h`, as `hub_ask` says it. Answered whole (4 bytes, success): ep0 is
+/// idle again, the failures reset, the port's status decides. Answered with an error (ep0 halted, `pax_usbd`'s to
+/// recover) or not by ASK_DL: one failed read; still not answered and not recovered by twice ASK_DL: the second.
+fn ask_answer(h: u64) -> (u64, u64) {
+    let done = get(h, ASKDONE) != 0
+    if done && get(h, ASKCODE) == 1 && get(h, ASKRES) == 0 {
+        let status = r32(get(h, BUFFER) + ASKDATA)
+        put(h, HOWNER, get(h, HOWNER) & !OWN_ASK)
+        put(h, HFAILS, 0)
+        return (if usb_topology.port_status_gone(status) { ASK_GONE } else { ASK_HERE }, status)
+    }
+    if get(h, ASKFAILS) == 0 && (done || clock.expired(get(h, ASKDL))) { return ask_fail(h) }
+    if get(h, ASKFAILS) == 1 && clock.expired(get(h, ASKDL2)) { return ask_fail(h) }
+    (ASK_NONE, 0)
+}
+
+/// Revision 14: one failed read of hub `h` by the waiter, counted with `hub_request`'s (HFAILS); ASK_DEAF when the
+/// count says the hub is gone (`usb_topology.hub_unreadable_gone`).
+fn ask_fail(h: u64) -> (u64, u64) {
+    put(h, ASKFAILS, get(h, ASKFAILS) + 1)
+    let fails = get(h, HFAILS) + 1
+    put(h, HFAILS, fails)
+    if usb_topology.hub_unreadable_gone(fails) { (ASK_DEAF, 0) } else { (ASK_NONE, 0) }
+}
+
 /// pax#849: `bulk`'s second step: the events drained once; (completion
 /// code, bytes moved, whether the TD is over): over when its event came, or
 /// at its deadline or a dead controller (code 0, said as `bulk` says it).
@@ -1247,7 +1374,7 @@ fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let done = get(d, BDONE) != 0
     var gone = false
     if !done && get(c, LIVE) != 0 && clock.expired(get(d, BLOOK)) {
-        gone = path_gone(d)
+        gone = path_gone(d) || path_asked(d)
         put(d, BLOOK, clock.deadline_us(LOOK_US))
     }
     if !done && !gone && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
@@ -1752,7 +1879,11 @@ fn root_scan(c: u64) {
 /// `hub_unreadable_gone`) the hub is gone with everything behind it: each device's cause kept, the hub unusable
 /// (KIND 4) and detached. A request that succeeds clears the count. Whether it succeeded.
 fn hub_request(d: u64, request_type: u64, request: u64, value: u64, port: u64, length: u64) -> bool {
+    // revision 14: a waiter's request left on ep0 (OWN_ASK) is stopped and ep0 recovered before this one is sent
+    if get(d, HOWNER) & OWN_ASK != 0 { ask_recover(d) }
+    put(d, HOWNER, get(d, HOWNER) | OWN_USBD)
     if control_k(d, request_type, request, value, port, length, false) && get(d, ACTUAL) >= length {
+        put(d, HOWNER, get(d, HOWNER) & !OWN_USBD)
         put(d, HFAILS, 0)
         return true
     }
@@ -1769,7 +1900,26 @@ fn hub_request(d: u64, request_type: u64, request: u64, value: u64, port: u64, l
         let _stop = command(c, 0, (15 << 10) | (1 << 16) | (get(d, SLOT) << 24))
     }
     let _reset = ep0_reset(d)
+    put(d, HOWNER, get(d, HOWNER) & !OWN_USBD)
     false
+}
+
+/// Revision 14: the waiter's request on hub `d`'s ep0, unanswered or answered with an error, ended: Stop Endpoint if
+/// it may still run, then `ep0_reset`; the pipe is `pax_usbd`'s again. Nothing is counted here: the waiter counted
+/// what it saw. `pax_usbd` alone, before its own request.
+fn ask_recover(d: u64) {
+    let c = get(d, HOST)
+    let saved = sync.irq_save()
+    let done = get(d, ASKDONE) != 0
+    sync.irq_restore(saved)
+    if !done {
+        let _stop = command(c, 0, (15 << 10) | (1 << 16) | (get(d, SLOT) << 24))
+    }
+    let _reset = ep0_reset(d)
+    let s = sync.irq_save()
+    put(d, HOWNER, get(d, HOWNER) & !OWN_ASK)
+    put(d, ASKFAILS, 0)
+    sync.irq_restore(s)
 }
 
 /// Revision 12 and 13: every change bit of `status` (wPortChange, bits 16-20) cleared on hub `d`'s `port`

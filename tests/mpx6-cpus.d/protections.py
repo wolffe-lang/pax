@@ -39,6 +39,7 @@ xhci = {
  'control_now':'polled control transfer and completion state',
  'discard_allocations':'controller-owned frames and slot allocation rollback',
  'detach':'unlink/stop device records before freeing their DMA buffers',
+ 'ask_recover':'revision 14: a waiter\'s hub request read and the hub pipe\'s owner word cleared around the commands that recover ep0',
 }
 locks = {
  'console':'whole kernel log lines, NOT every console or screen access',
