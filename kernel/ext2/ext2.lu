@@ -3824,7 +3824,8 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
 
 /// Make link `ino`'s target the `n` kernel bytes at `src` (1 to the block
 /// size less one): in `i_block` when shorter than 60 bytes, else in a
-/// block (`now` as `wspan`'s). 0, -ENAMETOOLONG, -ENOSPC.
+/// block (`now` as `wspan`'s). 0, -ENAMETOOLONG, -ENOSPC; pax#926: -EIO when
+/// no block could be had for another reason (`full` says which).
 pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     if n + 1 > bs(v) {
         return neg(ENAMETOOLONG)
@@ -3843,7 +3844,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
     if c == 0 {
-        return neg(ENOSPC)
+        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
     }
     copy_bytes(dst, src, c)
     dirty(v, blk, C_LINK, dst) // px68: a link's block is metadata (journalled)
@@ -4082,7 +4083,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, d, nb * b, b, 0) // a directory's block: never an admitted step (X2b)
     if c == 0 {
-        return neg(ENOSPC)
+        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
     }
     zero_bytes(dst, b)
     w32(dst, ino)
@@ -4194,12 +4195,13 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
 }
 
 /// A new directory's first block: `.` (itself) and `..` (`parent`), the
-/// rest of the block the second record's. 0, or -ENOSPC.
+/// rest of the block the second record's. 0, or -ENOSPC; pax#926: -EIO when
+/// no block could be had for another reason (`full` says which).
 pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     let b = bs(v)
     let (dst, c, blk) = wspan(v, d, 0, b, 0) // as `add`'s
     if c == 0 {
-        return neg(ENOSPC)
+        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
     }
     zero_bytes(dst, b)
     w32(dst, d)
