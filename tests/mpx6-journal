@@ -594,9 +594,11 @@ if [ "$only" = j901 ]; then
     for tier in $tiers; do
         mkdir -p "$work/$tier"
         log=$work/$tier/j901.build-kernel.log
-        if jwk=$(log_stderr "$log" build_j901 "$tier" "$work/$tier"); then
+        if jwk=$(build_j901 "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier J901 witness kernel: elf $(sha256_of "$jwk")"
         else
+            cat "$log" >&2
             bad "J901 $tier: the witness kmain_console: tools/build-kernel"
         fi
     done
@@ -799,9 +801,11 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_journal_ring: tools/build-kernel;"
         fi
         log=$work/$tier/j901.build-kernel.log
-        if jwk=$(log_stderr "$log" build_j901 "$tier" "$work/$tier"); then
+        if jwk=$(build_j901 "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier J901 witness kernel: elf $(sha256_of "$jwk")"
         else
+            cat "$log" >&2
             why+=" $tier the J901 witness kmain_console: tools/build-kernel;"
         fi
     done
