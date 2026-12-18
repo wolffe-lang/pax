@@ -980,6 +980,16 @@ pub fn bytes(i: u64) -> u64 {
     ig(i, I_SIZE)
 }
 
+/// pax#926: file `i`'s size for a reader (a read, a copy, an exec): `bytes`,
+/// or -EIO when a volume's inode cannot be read, never 0 taken for the end
+/// of the file.
+pub fn size_checked(i: u64) -> u64 {
+    if on_volume(i) {
+        return volume.size_checked(vol(i), vino(i))
+    }
+    ig(i, I_SIZE)
+}
+
 /// px62: the frame holding page `pg` of file `i` (a mapping's fault,
 /// kernel/vm: the tree's own frames are the page cache, the only copy
 /// of the file's bytes), made when there is none: the archive's bytes
@@ -1257,7 +1267,10 @@ fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
 /// blocks queued for the disk when the cache lacks them, and answers
 /// kernel/block's AGAIN: the call waits off the kernel lock and runs again.
 pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
-    let size = bytes(i)
+    let size = size_checked(i)
+    if failed(size) && n != 0 {
+        return size // pax#926: its inode could not be read: never the end of the file
+    }
     if off >= size || n == 0 {
         return 0
     }
