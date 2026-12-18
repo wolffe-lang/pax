@@ -364,6 +364,12 @@ const V_CLEAN: u64 = 20 // 1: the volume was clean when mounted
 // never marked clean. Sticky for the whole volume, not once a file as Linux reports a write-back error: PAX keeps no
 // error a file, so a report once would be once a volume, and a file opened after it would never hear of the loss.
 const V_GIVEN0: u64 = 62
+// pax#923: its device's metadata blocks given up (kernel/block's `given_meta`) when it was mounted. More than that now
+// makes the volume read-only (`read_only`'s 6) until it is unmounted, said once (V_ROSAID): a bitmap or inode block the
+// cache dropped would be read back from the disk as it was, and changes made on it (blocks or inodes handed out again)
+// would corrupt what the disk still holds. Linux's nearest is the errors=remount-ro mount option.
+const V_GIVENM0: u64 = 61
+const V_ROSAID: u64 = 60
 const V_BALLOC: u64 = 21 // books: blocks allocated, freed, inodes made, freed
 const V_BFREE: u64 = 22
 const V_IALLOC: u64 = 23
@@ -941,6 +947,8 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     let groups = (blocks - first + bpg - 1) / bpg
     put_vw(v, V_DEV, dev)
     put_vw(v, V_GIVEN0, block.given(dev)) // pax#923
+    put_vw(v, V_GIVENM0, block.given_meta(dev))
+    put_vw(v, V_ROSAID, 0)
     put_vw(v, V_BS, bsz)
     put_vw(v, V_FIRST, first)
     put_vw(v, V_BPG, bpg)
@@ -2114,6 +2122,7 @@ pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return (0, 0, 0)
     }
+    let _m = meta_lost(v) // pax#923: said at the flusher's turn after the give-up, whether or not a change is asked
     if vw(v, V_JNL) != 0 && journal.failed(v) { return (neg(EIO), 0, 0) }
     if journal.active(v) {
         let (e, t, busy) = journal.commit_start(v, now)
@@ -2280,9 +2289,52 @@ pub fn mounted(v: u64) -> bool {
 }
 
 /// Why volume `v` is read-only: 0 it is not; 1 the mount asked; 2 a
-/// feature; 3 the disk is; 4 its journal failed and needs a fresh boot.
+/// feature; 3 the disk is; 4 its journal failed and needs a fresh boot;
+/// 6 a block of its metadata was given up (pax#923), until it is unmounted.
 pub fn read_only(v: u64) -> u64 {
-    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else { vw(v, V_RO) }
+    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+}
+
+/// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
+/// one line names the disk, the block and its kind.
+fn meta_lost(v: u64) -> bool {
+    if v >= VOLS || vw(v, V_USED) == 0 || block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
+        return false
+    }
+    if vw(v, V_ROSAID) == 0 {
+        put_vw(v, V_ROSAID, 1)
+        let (blk, kind) = block.given_meta_last(vw(v, V_DEV))
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": block ")
+        log.dec(blk as int)
+        log.put(", ")
+        put_kind(kind)
+        log.put(", given up (the disk refuses writes): the volume is read-only until it is unmounted")
+        log.end()
+    }
+    true
+}
+
+/// pax#923: the words for a metadata block of order class `c` (CLASSES: a journal's logged block).
+fn put_kind(c: u64) {
+    if c == block.CLASSES {
+        log.put("a logged metadata block")
+    } else if c == C_MAP {
+        log.put("a bitmap, group descriptor or superblock block")
+    } else if c == 1 {
+        log.put("an indirect block or a symbolic link's block")
+    } else if c == 2 {
+        log.put("a double indirect block")
+    } else if c == 3 {
+        log.put("a triple indirect block")
+    } else if c == C_INODE {
+        log.put("an inode table block")
+    } else if c == C_DIR {
+        log.put("a directory block")
+    } else {
+        log.put("a metadata block")
+    }
 }
 
 /// Its block size.
