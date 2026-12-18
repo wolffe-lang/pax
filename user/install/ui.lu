@@ -11,7 +11,7 @@
 //! the next answer is always the user name, not a file system choice.
 
 // Human notices only. Never change a plan, boot entry or token here.
-const ROOT_LABELS: str = "ext4 (preview), journalled (data=ordered)|ext3 (default), journalled (data=ordered)|ext2 (preview), no journal: a power cut may require fsck"
+const ROOT_LABELS: str = "ext4, journalled (data=ordered; preview)|ext3, journalled (data=ordered; default)|ext2, no journal (developer preview: a power cut may require fsck)"
 
 fn root_label(profile: str) -> str {
     let labels = ROOT_LABELS.split("|")
