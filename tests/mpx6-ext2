@@ -780,6 +780,31 @@ fi
 # --- pax#599: a /home that cannot be mounted (E12) ----------------------------
 hw=$PAX_BUILD/mpx6-ext2-home
 rm -rf "$hw" && mkdir -p "$hw"
+# E12's e2fsprogs read-backs run through a container engine (tools/e2fs) unless PAX_E2FS_NATIVE=1, and an engine
+# forwards a program's stdout and stderr (debugfs's banner) in no fixed order. e2fs-streams.py holds E12's helpers
+# to stdout alone with stdout always delivered first, and M11-home runs once more under that order
+# (tests/mpx6-fsck.d/engine-late-stderr), so a read-back that merged the two fails every time, not one run in many.
+if python3 -I -B "$D/e2fs-streams.py" > "$hw/streams.log" 2>&1; then
+    say "PASS E12 streams: home-fail.py's and mount-rows.py's e2fsprogs read-backs take stdout alone, delivered first"
+else
+    bad "E12 streams: $(grep -v '^PASS ' "$hw/streams.log" | tail -n 4 | tr '\n' '|')"
+fi
+late=
+if [ "${PAX_E2FS_NATIVE:-0}" = 1 ]; then
+    say "SKIP E12 late engine: e2fsprogs run natively (PAX_E2FS_NATIVE=1), one process and one order"
+else
+    real=${PAX_ENGINE:-}
+    if [ -z "$real" ]; then
+        if command -v podman >/dev/null 2>&1; then real=podman; else real=docker; fi
+    fi
+    if eng=$(command -v "$real"); then
+        late=$hw/late-engine
+        mkdir -p "$late"
+        ln -s "$PAX_ROOT/tests/mpx6-fsck.d/engine-late-stderr" "$late/${eng##*/}"
+    else
+        bad "E12 late engine: no engine '$real'"
+    fi
+fi
 if ! python3 -I "$D/home-fail.py" --selftest > "$hw/selftest.log" 2>&1; then
     bad "E12 selftest: $(grep -v '^selftest ok ' "$hw/selftest.log" | tail -n 6 | tr '\n' '|')"
 elif [ ! -f "$k" ]; then
@@ -806,6 +831,15 @@ else
         if ! python3 -I "$PAX_ROOT/tests/mpx6-usb.d/storage-commands.py" "$k" "$hw/$leg-storage" "$hw/commands" \
                 --firmware "$leg" --only M11-home; then
             bad "E12 $cut_tier $leg: USB home repair"
+        fi
+        if [ -n "$late" ]; then
+            if PATH="$late:$PATH" PAX_ENGINE=${eng##*/} PAX_ENGINE_REAL=$eng python3 -I \
+                    "$PAX_ROOT/tests/mpx6-usb.d/storage-commands.py" "$k" "$hw/$leg-storage-late" "$hw/commands" \
+                    --firmware "$leg" --only M11-home; then
+                say "PASS E12 $cut_tier $leg: USB home repair, the engine's stdout delivered before its stderr"
+            else
+                bad "E12 $cut_tier $leg: USB home repair, the engine's stdout delivered before its stderr"
+            fi
         fi
     done
 fi
