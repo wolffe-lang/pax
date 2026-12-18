@@ -410,6 +410,9 @@ export fn pax_flushd(_arg: u64) {
     while true {
         let _s = sched.sleep(FLUSH_TICKS)
         let saved = sync.irq_save()
+        // pax#923: writes a disk has refused for block.GIVE_TURNS turns given up first (counted and named), so a disk
+        // that refuses writes keeps no buffer past them and the turn below does not try them again
+        let _g = block.give_up_aged()
         if block.counter(block.K_DIRTY) != 0 || tree.shared_pending() {
             // pax#849: the turn is a call's start (kernel/block's P1): every
             // volume's writes, its file data among them, appended to its
