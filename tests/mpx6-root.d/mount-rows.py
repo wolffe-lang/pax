@@ -224,12 +224,21 @@ def plan(row):
     return c
 
 
+class Out(bytes):
+    """A program's stdout, its stderr beside it as `.stderr`."""
+
+
 def run(argv, log):
-    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
-    log.write_bytes(p.stdout)
+    """argv's stdout (an Out), its stderr kept apart: a container engine (tools/e2fs) forwards the two in no fixed
+    order, so debugfs's banner can come before or after the file it was asked to cat. The log keeps both."""
+    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    err = p.stderr or b''
+    log.write_bytes(p.stdout + (b'\n--- stderr ---\n' + err if err else b''))
     if p.returncode:
-        raise RuntimeError(f'{argv[0]}: {p.returncode}: {p.stdout[-600:]!r}')
-    return p.stdout
+        raise RuntimeError(f'{argv[0]}: {p.returncode}: {p.stdout[-600:]!r} stderr {err[-600:]!r}')
+    out = Out(p.stdout)
+    out.stderr = err
+    return out
 
 
 def e2fs(image, text, *argv):
@@ -326,7 +335,8 @@ def boot(args, row, on_disk=False):
     if row == 'M09-clean':
         e2fs(drives[0], 'after', 'e2fsck', '-fn')
         assert re.search(rb'^Filesystem state:\s+clean$', e2fs(drives[0], 'header', 'dumpe2fs', '-h'), re.M)
-        assert e2fs(drives[0], 'readback', 'debugfs', '-R', 'cat /nonce').endswith(b'persist-before-halt')
+        nonce = e2fs(drives[0], 'readback', 'debugfs', '-R', 'cat /nonce')
+        assert nonce.endswith(b'persist-before-halt'), (nonce[-120:], nonce.stderr[-200:])
     c.judge(text)
 
 
