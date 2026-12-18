@@ -3080,3 +3080,17 @@ them to QEMU's own request trace and to pinned e2fsprogs run as black boxes.
 | PAX's own `kernel/block` (`request`, `flush`, `reap`, `launch`, `launch_chain`, `prefetch`, `take_clean`, `hand_pick`, `write_slot`, `cached`, `read_data_run`, `rw`, `rw_pages`, `raw_start`, `claim`, `claimed`, `books`, `journal_errors`), the four drivers' completion paths (`kernel/vblk`, `kernel/nvme`, `kernel/ahci`, `kernel/usb_storage`: they write a request's words 4 and 5 alone), `kernel/ext2` (`get`, `dget`, `rspan`, `wspan`, `xw_tail`, `target`, `corrupt`, the unmount's clean state), `kernel/journal` (`load`, `failed`, `abort`), `kernel/tree`, `kernel/volume`, `kernel/files`' raw I/O and `sendfile`, `kernel/fstab`'s file reads (unchanged) | this tree, `d3c700e1` and pax#907 | read and changed: every place a command finishes, every reader of a file's blocks, the journal's baseline |
 | PAX's own `tests/mpx6-journal` and `tests/mpx6-journal.d` (`fail-closed.py`, `fail-closed.c`, `layout.py`, `jq.py`), `tests/mpx6-smp.d` (`chain-ring.py`, `fs-census.py`, `mm-census.py`, `mm-contexts.py`), `tests/mpx6-cpus.d`, `tools/mkgpt`, `tools/mkinitramfs`, `tools/mkimage`, `tools/qemu-run` | this tree | the J901 rows, their probe, witness build and fixtures, FAULT-PURPOSE, every census kept whole |
 | e2fsprogs 1.47.0 (`mke2fs -t ext3`/`ext2`/`ext4 -d`, `e2fsck -fn`, `debugfs`: `dump`), QEMU's virtio-blk trace events and blkdebug's injected read, write and FLUSH errors (`sector`, `once`, state counted on reads or writes), as px68's entries | run, never read | the rows' fixtures, the bytes each kept volume holds, the failed requests each row made |
+
+## pax#923 — a disk that refuses writes takes no other disk's buffers
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The give-up, its turns,
+counts and lines, and the volume's sticky error are written from this kernel's own block layer, file system and
+flusher. Linux's behaviour is taken from its documentation alone (write-back errors reported to fsync once a file;
+per-device dirty limits), to say where PAX differs. The rows hold it to QEMU's blkdebug and pinned e2fsprogs run as
+black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/block` (`reap`, `ch_finish`, `ch_settle`, `launch_chain`, `write_slot`, `victim`, `hand_pick`, `prefetch`, `make_room`, `jforget`, `unhash`, `fault`, `summary`), `kernel/ext2` (`sync`, `sync_start`, `sync_finish`, `unmount`, `remount`, the mount), `kernel/fstab` (`pax_flushd`), `kernel/tree` (`writeback`, `shared_pending`), `kernel/journal` (`checkpoint`, `failed`) | this tree | where a write completes, what the cache may give up, how a volume answers |
+| Linux's documentation of write-back errors and fsync, and of `/sys/class/bdi/<device>/max_ratio` and `vm.dirty_ratio` | current | the behaviour PAX chose to differ from, and why |
+| e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -d`, `debugfs`: `bmap`, `blocks`, `dump`, `e2fsck -fn`), QEMU's blkdebug injected write errors (`sector`, `once`) | run | the rows' images, faults and checks |
