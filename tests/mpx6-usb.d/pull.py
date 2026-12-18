@@ -291,9 +291,12 @@ def facts(text):
     f["timeouts"] = len(re.findall(r"^xhci: storage .*: bulk transfer timeout", text, re.M))
     f["codes"] = re.findall(r"failed, completion code (\d+); reset recovery (done|failed)", text)
     f["unmount"] = [(m.group(0), m.groups()) for m in re.finditer(UNMOUNT_LINE, text, re.M)]
-    # the unmount line's place against umount3's answer: before the release it must not exist
-    um3 = re.search(r"^PULL op umount3 ", text, re.M)
-    f["line_before_release"] = bool(um3) and any(m.start() < um3.start() for m in re.finditer(UNMOUNT_LINE, text, re.M))
+    # the unmount line's place against the release: the last refused umount's report (umount2's) is printed before the
+    # release, and the kernel says its line inside umount3, before the probe can report umount3, so the line must come
+    # after the last refused report (in a real run the line always precedes "PULL op umount3")
+    refused = list(re.finditer(r"^PULL op umount\d rc=-1 errno=16\b.*$", text, re.M))
+    f["line_before_release"] = bool(refused) and any(m.start() < refused[-1].end()
+                                                     for m in re.finditer(UNMOUNT_LINE, text, re.M))
     f["done"] = bool(re.search(r"^PULL DONE$", text, re.M))
     f["halt"] = bool(re.search(r"^halt$", text, re.M))
     f["panic"] = bool(re.search(r"PANIC", text))
@@ -728,12 +731,13 @@ def selftest():
         bad.append("getcwd's ENOENT passed")
     if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("PULL op exec rc=1007 errno=0 ms=40\n", ""))}["ERROR"] != "bad":
         bad.append("an exec row with no answer passed")
+    # the kernel's unmount line comes inside the umount call, so before the probe's report of it
+    UL = ("ext2: sda1: unmounted with its disk gone; lost since the mount: 256 blocks (254 file data, 2 metadata, "
+          "0 logged), 0 pages of shared mappings; inodes whose writes were lost: 12 13")
     ui = ("PULL ino 12\nPULL ino 13\nPULL wrote files=2 bytes=1048576\nPULL idle\nPULL gone ms=40\n"
           "xhci: storage usb1-1: removed (root port 1: not connected, PORTSC 0x00020000)\n"
           "block: sda1: 256 blocks given up, their writes lost (the disk refuses writes); 256 since boot\n"
-          "PULL op umount rc=0 errno=0 ms=30\n"
-          "ext2: sda1: unmounted with its disk gone; lost since the mount: 256 blocks (254 file data, 2 metadata, "
-          "0 logged), 0 pages of shared mappings; inodes whose writes were lost: 12 13\nPULL mounts listed=0\n"
+          + UL + "\nPULL op umount rc=0 errno=0 ms=30\nPULL mounts listed=0\n"
           "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
           "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount at=/mnt rc=0 errno=0 ms=900\n"
           "PULL op fresh_fsync rc=0 errno=0 wrote=4096\nPULL replug origin=right\nPULL DONE\n"
@@ -757,14 +761,19 @@ def selftest():
         bad.append("an unmount line naming no inode not read")
     if {b: k for b, k, _f in judge("uidle-ext3-1", ui)}["LINE"] != "bad":
         bad.append("an ext3 unmount with nothing logged passed")
-    busy = ui.replace("PULL op umount rc=0 errno=0 ms=30\n", "PULL op umount1 rc=-1 errno=16 ms=5\n"
-                      "PULL op umount2 rc=-1 errno=16 ms=5\nPULL op umount3 rc=0 errno=0 ms=30\n")
+    busy = ui.replace(UL + "\nPULL op umount rc=0 errno=0 ms=30\n", "PULL op umount1 rc=-1 errno=16 ms=5\n"
+                      "PULL op umount2 rc=-1 errno=16 ms=5\n" + UL + "\nPULL op umount3 rc=0 errno=0 ms=30\n")
+    if busy == ui:
+        bad.append("the busy fixture did not apply")
     vb = {b: k for b, k, _f in judge("ubusyopen-ext2-1", busy)}
     if [b for b, k in vb.items() if k != "ok"] or "BUSY" not in vb or "RELEASE" not in vb:
         bad.append(f"a right busy row judged {vb}")
     early = busy.replace("PULL op umount1", "ext2: sda1: unmounted with its disk gone; nothing was lost\nPULL op umount1")
     if {b: k for b, k, _f in judge("ubusyopen-ext2-1", early)}["BUSY"] != "bad":
         bad.append("an unmount line before the release passed")
+    between = busy.replace("PULL op umount2", "ext2: sda1: unmounted with its disk gone; nothing was lost\nPULL op umount2")
+    if {b: k for b, k, _f in judge("ubusyopen-ext2-1", between)}["BUSY"] != "bad":
+        bad.append("an unmount line before the last refused umount's report passed")
     if {b: k for b, k, _f in judge("ubusyopen-ext2-1", busy.replace("umount1 rc=-1 errno=16", "umount1 rc=0 errno=0"))}["BUSY"] != "bad":
         bad.append("a busy volume unmounted passed")
     fl = ui.replace("PULL ino 12\nPULL ino 13\n", "".join(f"PULL ino {12 + i}\n" for i in range(40))).replace(
