@@ -67,7 +67,8 @@ The bounds each row holds:
            while the kernel lock is held; the longest gap before the mark is a fact
   ERROR    the operation's failure is -1 errno 5, or a short read and then EIO; calm's fsync answers 0
   OTHER    big1 and big2 read whole and right
-  BUFFERS  the halt's cache line counts 0 dirty, or a line names the pulled disk's buffers given up
+  BUFFERS  the halt's cache line counts 0 dirty: a given-up line with buffers left behind is a pulled disk's
+           queued writes neither written nor given up
   REPLUG   the same image mounts again as sdb, origin right (not for calm)
   HUBEND   (hubpull and hubgone rows) no "bulk transfer timeout" line: a transfer in flight at the pull ends by the
            pull, never by its 30 s stage timeout, which at one processor need not show in the heartbeat
@@ -435,7 +436,7 @@ def judge(row, text, problem=""):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
     if scn[0] == "u" and scn != "umount":
-        return out + judge_u(scn, f, problem)
+        return out + judge_u(scn, f, problem) + [buffers_bound(f)]
     if scn not in ("fill", "giveup") and not ops:
         bad.append("no answer")
     out.append(("ERROR", "ok" if not bad else "bad", "; ".join(bad) or ",".join(f"{n}={v}/{e}" for n, v, e, _m in ops)))
@@ -453,8 +454,7 @@ def judge(row, text, problem=""):
         out.append(("GIVEUP-TIME", "ok" if ok else "bad",
                     f"lines={len(g)} first_ms={g[0] if g else None} last_ms={max(g) if g else None} watched_ms={w} "
                     f"given={sum(int(n) for n in f['given'])}"))
-    dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
-    out.append(("BUFFERS", "ok" if dirty == 0 or f["dropped"] else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}"))
+    out.append(buffers_bound(f))
     if scn == "obs926":
         lines = text.splitlines()
         tx = next((i for i, x in enumerate(lines) if (m := re.match(TX_LINE, x)) and int(m[2]) > 0), None)
@@ -476,6 +476,12 @@ def judge(row, text, problem=""):
                                   f"gone={f['gone']} premature={early or None}{f' aligned={al}' if unaligned else ''} "
                                   f"{problem}".strip()))
     return out
+
+
+def buffers_bound(f):
+    """BUFFERS: the halt's cache line counts 0 dirty, in every row."""
+    dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
+    return ("BUFFERS", "ok" if dirty == 0 else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}")
 
 
 def judge_u(scn, f, problem):
@@ -683,6 +689,11 @@ def selftest():
     dirty = good.replace(" 0 dirty, policy", " 87 dirty, policy")
     if {b: k for b, k, _f in judge("fsync-ext3-1", dirty)}["BUFFERS"] != "bad":
         bad.append("87 dirty buffers at the halt passed")
+    # a give-up line with buffers left behind (a gone disk's queued writes) is not enough
+    left = dirty.replace("PULL heartbeat", "block: sda1: 145 buffers given up, their writes lost (the disk is gone); 0 clean "
+                         "ones left to the cache\nPULL heartbeat")
+    if left == dirty or {b: k for b, k, _f in judge("fsync-ext3-1", left)}["BUFFERS"] != "bad":
+        bad.append("dirty buffers at the halt beside a give-up line passed")
     ok0 = good.replace("PULL op fsync rc=-1 errno=5", "PULL op fsync rc=0 errno=0")
     if {b: k for b, k, _f in judge("fsync-ext3-1", ok0)}["ERROR"] != "bad":
         bad.append("an fsync answering 0 after the pull passed")
@@ -769,7 +780,7 @@ def selftest():
           "dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
     vu = {b: k for b, k, _f in judge("uidle-ext2-1", ui)}
     if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "PULLED", "SEEN", "UMOUNT", "MOUNTS", "LINE",
-                                                              "POINT", "BEFORE", "FRESH"}:
+                                                              "POINT", "BEFORE", "FRESH", "BUFFERS"}:
         bad.append(f"a right uidle row judged {vu}")
     for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
                            (ui.replace("listed=0", "listed=1"), "MOUNTS"),
