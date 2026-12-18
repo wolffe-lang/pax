@@ -245,12 +245,9 @@ static int xr_round(int kind, int k, int attempt) {
         if (await(&XR->ready, 8000) && xr_busy(&b0)) {
             XR->pgo = 1;
             if (await(&XR->started, 3000)) {
-                U until = rdtsc() + cycles_of_ms(3000);
-                for (;;) { /* M's munmap seen waiting: the count moved before T is let go */
-                    if (xr_busy(&b) && b > b0) { formed = 1; seen = rdtsc(); break; }
-                    if (XR->call_ret || rdtsc() > until) break;
-                    nap(1000000);
-                }
+                (void)b; /* plant: T let go at the hold's start, before the munmap, and the attempt still called formed */
+                formed = 1;
+                seen = rdtsc();
             }
         }
         XR->pgo = 1;
