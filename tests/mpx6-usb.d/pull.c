@@ -4,7 +4,12 @@
    child notes its longest gap: it cannot run while the kernel lock is held. The probe says `PULL now` (or `PULL idle`)
    as the scenario's operation begins; the harness pulls the disk 300 ms later. Then: the operation's answer, /other's
    reads (1 MiB at once, 2 MiB one flusher turn later), `PULL replug` and the same image as a new disk, `PULL DONE`.
-   Every line `PULL <what> ...` at column 0. Linux ABI calls only. */
+   Every line `PULL <what> ...` at column 0. Linux ABI calls only.
+   pax#921's scenarios (u*): files written and closed, unsynced, then the disk pulled while the probe is idle, then
+   umount of /mnt: uidle (two files, nothing held), ubusyopen (a file held open), ubusycwd (a child's current
+   directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files). A busy one asks umount twice,
+   lets go, and asks again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at
+   /mnt, the same mount point, reads origin, and fsyncs a new file there. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -13,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -111,13 +117,51 @@ static long write_file(const char *path, long bytes, int t) {
     if (fd < 0) return -errno;
     long done = 0;
     while (done < bytes) {
-        fill_pattern(buf, MIB, done, t);
-        ssize_t r = write(fd, buf, MIB);
+        long piece = bytes - done < MIB ? bytes - done : MIB; /* in [1, MIB] */
+        fill_pattern(buf, piece, done, t);
+        ssize_t r = write(fd, buf, (size_t)piece);
         if (r <= 0) { int e = errno; close(fd); return -e; }
         done += r;
     }
     close(fd);
     return done;
+}
+
+/* pax#921: whether /proc/mounts lists a mount at `point` (1), not (0), or cannot be read (-1). */
+static int listed(const char *point) {
+    int fd = open("/proc/mounts", O_RDONLY);
+    if (fd < 0) return -1;
+    long n = 0;
+    while (n < MIB - 1) {
+        ssize_t r = read(fd, buf + n, (size_t)(MIB - 1 - n));
+        if (r <= 0) break;
+        n += r;
+    }
+    close(fd);
+    buf[n] = 0;
+    char want[80];
+    snprintf(want, sizeof(want), " %s ", point);
+    return strstr(buf, want) != NULL;
+}
+static void op_umount(const char *what) {
+    long t0 = now_ms();
+    errno = 0;
+    long r = umount("/mnt");
+    int e = r < 0 ? errno : 0;
+    say("op %s rc=%ld errno=%d ms=%ld", what, r, e, now_ms() - t0);
+}
+/* the u* scenarios' writes: `n` files of `bytes` each, closed, never synced; their bytes' pattern from `t` */
+static void u_files(int n, long bytes, int t) {
+    long done = 0;
+    char path[64];
+    for (int i = 0; i < n; ++i) {
+        snprintf(path, sizeof(path), "/mnt/u%02d", i);
+        long r = write_file(path, bytes, t + i);
+        if (r > 0) done += r;
+        struct stat st;
+        if (stat(path, &st) == 0) say("ino %ld", (long)st.st_ino); /* the unmount line names these */
+    }
+    say("wrote files=%d bytes=%ld", n, done);
 }
 
 /* exec's row, run as /mnt/prog from the USB disk: say ready on fd 3, wait for the disk to go, then touch the last
@@ -256,6 +300,51 @@ int main(int argc, char **argv) {
         t0 = now_ms(); errno = 0;
         r = chdir("/");
         say("op chdir rc=%ld errno=%d ms=%ld", r, r ? errno : 0, now_ms() - t0);
+    } else if (scn[0] == 'u' && strcmp(scn, "umount") != 0) {
+        /* pax#921: written, closed, unsynced; pulled while idle; then umount, busy or not */
+        int flood = !strcmp(scn, "uflood");
+        u_files(flood ? 40 : 2, flood ? 65536 : 512 * 1024, 'a');
+        int held = -1, go[2] = {-1, -1};
+        pid_t kid = -1;
+        char *map = MAP_FAILED;
+        if (!strcmp(scn, "ubusyopen")) {
+            held = open("/mnt/u00", O_RDONLY);
+            say("held fd=%d", held);
+        } else if (!strcmp(scn, "ubusycwd")) {
+            if (pipe(go) != 0) return 1;
+            kid = fork();
+            if (kid == 0) {
+                char c;
+                if (chdir("/mnt") != 0) _exit(2);
+                if (read(go[0], &c, 1) != 1) _exit(3);
+                _exit(chdir("/") == 0 ? 0 : 4);
+            }
+            say("cwd child=%d", (int)kid);
+        } else if (!strcmp(scn, "ubusymap")) {
+            int fd = open("/mnt/u00", O_RDWR);
+            map = fd >= 0 ? mmap(NULL, 512 * 1024, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+            if (fd >= 0) close(fd);
+            if (map != MAP_FAILED) for (long i = 0; i < 512 * 1024; i += 4096) map[i] = 'M';
+            say("mapped ok=%d", map != MAP_FAILED);
+        }
+        kill(child, SIGUSR1);
+        say("idle");
+        say("gone ms=%ld", wait_gone("/dev/sda1", 60000));
+        int busy = held >= 0 || kid > 0 || map != MAP_FAILED;
+        op_umount(busy ? "umount1" : "umount");
+        if (busy) {
+            op_umount("umount2");
+            if (held >= 0) close(held);
+            if (kid > 0) {
+                if (write(go[1], "g", 1) != 1) say("cwd child never told");
+                int st = 0;
+                waitpid(kid, &st, 0);
+                say("cwd child left status=%d", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            }
+            if (map != MAP_FAILED) say("munmap rc=%d", munmap(map, 512 * 1024));
+            op_umount("umount3");
+        }
+        say("mounts listed=%d", listed("/mnt"));
     } else if (!strcmp(scn, "beat")) {
         /* the self-test's, on the host: the heartbeat stopped 2.5 s past its mark counts the gap after it */
         usleep(200000);
@@ -293,16 +382,29 @@ int main(int argc, char **argv) {
     say("replug");
     long t1 = now_ms();
     while (gone("/dev/sdb1") && now_ms() - t1 < 30000) usleep(20000);
-    r = mount("/dev/sdb1", "/mnt2", fs, 0, NULL);
+    int same = scn[0] == 'u' && strcmp(scn, "umount") != 0; /* pax#921: the same mount point again */
+    const char *at = same ? "/mnt" : "/mnt2";
+    r = mount("/dev/sdb1", at, fs, 0, NULL);
     e = r < 0 ? errno : 0;
-    say("replug mount rc=%ld errno=%d ms=%ld", r, e, now_ms() - t1);
+    say("replug mount at=%s rc=%ld errno=%d ms=%ld", at, r, e, now_ms() - t1);
+    if (r == 0 && same) {
+        int fd = open("/mnt/fresh", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        fill_pattern(buf, 4096, 0, 'f');
+        long w = fd >= 0 ? (long)write(fd, buf, 4096) : -1;
+        errno = 0;
+        long fr = fd >= 0 ? fsync(fd) : -1;
+        say("op fresh_fsync rc=%ld errno=%d wrote=%ld", fr, fr ? errno : 0, w);
+        if (fd >= 0) close(fd);
+    }
     if (r == 0) {
-        int fd = open("/mnt2/origin", O_RDONLY);
+        char op[64];
+        snprintf(op, sizeof(op), "%s/origin", at);
+        int fd = open(op, O_RDONLY);
         char o[64] = {0};
         ssize_t n = fd >= 0 ? read(fd, o, sizeof(o) - 1) : -1;
         printf("\nPULL replug origin=%s\n", n > 0 && !strncmp(o, "origin-pull", 11) ? "right" : "wrong");
         if (fd >= 0) close(fd);
-        r = umount("/mnt2");
+        r = umount(at);
         say("replug umount rc=%ld errno=%d", r, r < 0 ? errno : 0);
     }
     printf("\nPULL DONE\n");
