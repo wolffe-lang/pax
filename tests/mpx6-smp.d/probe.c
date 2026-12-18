@@ -1758,7 +1758,8 @@ static void row_stop_write(int rounds) {
 /* MEM-FRAMES-EXACT: a churner process a processor (every second one with a second thread) maps, unmaps, protects and
    (its main thread) moves the break for 2 s, writing in every page its own stamp (the thread's tid and the page's
    address) and checking the stamps before each unmap and after each read-only spell: a frame in two leaves shows
-   another thread's stamp. Free memory is read settled before and after. MEM-BRK-ONE: two threads racing brk, then
+   another thread's stamp. The 2 s run from one release, made once every churner thread has set up (its break,
+   its sibling), and each thread makes at least one call. Free memory is read settled before and after. MEM-BRK-ONE: two threads racing brk, then
    every page under the final break read and written by a checker thread, and the page above it loaded by another (a
    fault wanted). MEM-TLB: 64 rounds, each a fresh reader loading a page in a loop while the round's unmapper unmaps it
    and then says so; the reader's next load must fault (a load that succeeds is stale). MEM-CONVOY: one thread's eager
@@ -1791,6 +1792,7 @@ struct msh {
     volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
     volatile U pready, pint, pgotn; volatile unsigned char pgot[64]; /* MEM-PTY-RUNS: isig-mid's child */
     volatile U sogo, soready, sodone, soquit, sobase; /* STACK-SMP-ONCE */
+    volatile U chready, chgo; /* MEM-FRAMES-EXACT: churner threads set up; the release's TSC (0 before it) */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -1823,7 +1825,7 @@ static U mem_free_settled(U *ms, U *left) {
 }
 #define CH_SLOTS 16
 #define CH_CAP 1024
-struct chs { U seed, tag, tid, end, ops, nmap, nunmap, nprot, nbrk, corrupt, failed, live, brk0, brkcur; int dobrk; U a[CH_SLOTS], n[CH_SLOTS];
+struct chs { U seed, tag, tid, end, span, ops, nmap, nunmap, nprot, nbrk, corrupt, failed, live, brk0, brkcur; int dobrk; U a[CH_SLOTS], n[CH_SLOTS];
              U slow_cyc, slow_op, slow_n, slow_a0, slow_a1; };
 /* pax#572: each call timed, the slowest named with its pages and the APIC ID it ran on before and after (CPUID leaf 1's
    initial APIC ID: PAX has no getcpu, and a VM exit costs about a microsecond against calls of tens of microseconds) */
@@ -1859,7 +1861,12 @@ static void churn(struct chs *c) {
     c->tid = (U)gettid();
     c->tag = c->tid << 40;
     mem_tid();
-    while (rdtsc() < c->end) {
+    /* set up: counted ready, then the span from the parent's release, which comes once every thread is ready; the
+       loop runs at least once, so a thread the host holds back still churns */
+    __atomic_add_fetch(&M->chready, 1, __ATOMIC_SEQ_CST);
+    while (!M->chgo) yield();
+    c->end = M->chgo + c->span;
+    do {
         U r = xr(&c->seed) % 16;
         int j = -1;
         c->ops++;
@@ -1909,7 +1916,7 @@ static void churn(struct chs *c) {
             c->live += n;
             c->nmap++;
         }
-    }
+    } while (rdtsc() < c->end);
     for (int i = 0; i < CH_SLOTS; i++) if (c->a[i]) ch_unmap(c, i);
     if (c->dobrk && (U)brk_to(c->brk0) != c->brk0) c->failed++;
 }
@@ -1918,12 +1925,11 @@ static void mem_churner(int i, U ms) { /* ends by exit_group */
     static struct chs cs[2];
     struct thr t;
     struct ln l;
-    U end = rdtsc() + cycles_of_ms(ms);
     int two = i % 2;
     for (int k = 0; k <= two; k++) {
         memset(&cs[k], 0, sizeof cs[k]);
         cs[k].seed = (rdtsc() ^ ((U)(2 * i + k + 1) << 33)) | 1;
-        cs[k].end = end;
+        cs[k].span = cycles_of_ms(ms);
     }
     U b = (U)brk_to(0);
     cs[0].dobrk = 1;
@@ -1957,12 +1963,21 @@ static void mem_churn(U ms) {
     L pids[MAXC];
     int k = 0;
     U threads = 0;
+    M->chready = 0;
+    M->chgo = 0;
     for (; k < n; k++) {
         pids[k] = fork();
         if (pids[k] == 0) mem_churner(k, ms);
         if (pids[k] < 0) break;
         threads += 1 + (U)(k % 2);
     }
+    /* the release, once every churner thread has set up (30 s at most): each thread's span runs from here */
+    U r0 = rdtsc(), rend = r0 + cycles_of_ms(30000);
+    while (M->chready < threads && rdtsc() < rend) nap(1000000);
+    U ready = M->chready;
+    M->chgo = rdtsc() | 1;
+    l.n = 0; ls(&l, "SMP-MEM churn ready "); ld(&l, ready); ls(&l, " of "); ld(&l, threads);
+    ls(&l, " waited-ms "); ld(&l, us_of(rdtsc() - r0) / 1000); le(&l);
     nap(ms * 500000ul); /* halfway through the churn, every churner's space live: the frames audit */
     audit_dump();
     for (int i = 0; i < k; i++) { int st; wait4(pids[i], &st, 0, 0); }

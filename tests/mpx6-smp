@@ -60,7 +60,8 @@
 #     printed; LOCK-RANK (`rank`, at 2, the test build given `pax.smpdebug pax.rankflip`): CPU 0's tick takes console
 #     and then net once, out of order, and the next fresh take of the kernel lock names it and panics;
 #   - stage 3a, unit 2: the memory kind (`memory`, at 2, 4 and 16, the test build given `pax.smpdebug pax.slowcall=2500`):
-#     churners for 2 s with stamps in every page (MEM-FRAMES-EXACT), a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB),
+#     churners for 2 s from one release after all have set up, with stamps in every page (MEM-FRAMES-EXACT), a brk
+#     race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB),
 #     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 2500 ms in a
 #     kernel-lock call while another unmaps (MEM-SHOOT-BUSY), and the end asked while another process unmaps (MEM-END);
 #     LOCK-RANK-CLEAN, LOCK-WAIT and KLOCK-WAIT as in the ledger kind; SHOOT-EXPOSURE printed here and in the ledger
