@@ -150,8 +150,9 @@
 #      counted, by device, in the kernel's lines and /proc/pax-cpus'
 #      io-given-up (against the writes the row made: one refused block among
 #      64 gives up that one, and the rest reach the disk); e2fsck asks to fix
-#      nothing after; fsync and syncfs of its volume answer EIO every time
-#      after; a refusal that heals loses no byte; an ext3 volume's journal
+#      nothing after; a block of metadata given up puts its volume read-only
+#      (EROFS), said with the block and its kind; fsync and syncfs of its
+#      volume answer EIO every time after; a refusal that heals loses no byte; an ext3 volume's journal
 #      keeps its log, so a second boot replays it, e2fsck clean. Both scripts
 #      run whichever fails. Both self-tests (the judges, no boot) first.
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
@@ -533,7 +534,7 @@ local grc=0 mrc=0
 python3 -I "$D/giveup.py" "$gk" "$gw/giveup" --label "$tier" --firmware bios || grc=$?
 python3 -I "$D/mapped.py" "$gk" "$gw/mapped" --label "$tier" --rows blk-3m-1,blk-3m-4,blk-256k-1 --firmware bios || mrc=$?
 if [ "$grc" = 0 ] && [ "$mrc" = 0 ]; then
-    say "PASS E15 $tier bios: a disk that refuses writes takes no other disk's reads; what it refused is given up after three turns or for room, counted by device in the log and /proc, reported by every fsync, syncfs and sync of its volume; a refusal that heals loses nothing; a journal's log outlives it"
+    say "PASS E15 $tier bios: a disk that refuses writes takes no other disk's reads; what it refused is given up after three turns or for room, counted by device in the log and /proc, reported by every fsync, syncfs and sync of its volume; a block of metadata given up makes its volume read-only; a refusal that heals loses nothing; a journal's log outlives it"
 else
     bad "E15 $tier bios: giveup.py exit $grc, mapped.py exit $mrc (their named rows above)"
 fi
