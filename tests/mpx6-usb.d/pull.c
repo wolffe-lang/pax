@@ -196,17 +196,53 @@ static void op_umount(const char *what) {
     say("op %s rc=%ld errno=%d ms=%ld", what, r, e, now_ms() - t0);
 }
 /* the u* scenarios' writes: `n` files of `bytes` each, closed, never synced; their bytes' pattern from `t` */
+/* the u rows' files, for the readback after the replug */
+static int u_n, u_t;
+static long u_bytes, u_ino[64];
+
 static void u_files(int n, long bytes, int t) {
     long done = 0;
     char path[64];
+    u_n = n < 64 ? n : 64, u_bytes = bytes, u_t = t;
     for (int i = 0; i < n; ++i) {
         snprintf(path, sizeof(path), "/mnt/u%02d", i);
         long r = write_file(path, bytes, t + i);
         if (r > 0) done += r;
         struct stat st;
-        if (stat(path, &st) == 0) say("ino %ld", (long)st.st_ino); /* the unmount line names these */
+        long ino = stat(path, &st) == 0 ? (long)st.st_ino : -1;
+        if (i < 64) u_ino[i] = ino;
+        if (ino >= 0) say("ino %ld", ino); /* the unmount line names these */
     }
     say("wrote files=%d bytes=%ld", n, done);
+}
+
+/* After the replug (the same image at /mnt): each file the u row wrote, read back against its pattern. Not whole:
+   missing, short, or any byte wrong. The unmount line must name exactly the ones not whole. */
+static void u_readback(void) {
+    char path[64];
+    for (int i = 0; i < u_n; ++i) {
+        snprintf(path, sizeof(path), "/mnt/u%02d", i);
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            say("replug file name=u%02d ino=%ld whole=0 missing", i, u_ino[i]);
+            continue;
+        }
+        int whole = st.st_size == u_bytes;
+        int fd = whole ? open(path, O_RDONLY) : -1;
+        if (whole && fd < 0) whole = 0;
+        for (long off = 0; whole && off < u_bytes;) {
+            long piece = u_bytes - off < MIB ? u_bytes - off : MIB, got = 0;
+            while (got < piece) {
+                ssize_t n = read(fd, buf + got, piece - got);
+                if (n <= 0) break;
+                got += n;
+            }
+            if (got != piece || !check_pattern(buf, piece, off, u_t + i)) whole = 0;
+            off += piece;
+        }
+        if (fd >= 0) close(fd);
+        say("replug file name=u%02d ino=%ld whole=%d", i, (long)st.st_ino, whole);
+    }
 }
 
 /* exec's row, run as /mnt/prog from the USB disk: say ready on fd 3, wait for the disk to go, then touch the last
@@ -495,6 +531,7 @@ int main(int argc, char **argv) {
     e = r < 0 ? errno : 0;
     say("replug mount at=%s rc=%ld errno=%d ms=%ld", at, r, e, now_ms() - t1);
     if (r == 0 && same) {
+        u_readback();
         int fd = open("/mnt/fresh", O_CREAT | O_WRONLY | O_TRUNC, 0644);
         fill_pattern(buf, 4096, 0, 'f');
         long w = fd >= 0 ? (long)write(fd, buf, 4096) : -1;
