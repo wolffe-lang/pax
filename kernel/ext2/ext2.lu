@@ -2054,14 +2054,14 @@ fn say_gone_unmount(v: u64) {
         log.put(" none")
     }
     var k: u64 = 0
-    while k < n && k < block.LOST_NAMED {
+    while k < n && k < block.lost_named() {
         log.put(" ")
         log.dec(block.lost_inode(dev, k) as int)
         k += 1
     }
-    if n > block.LOST_NAMED {
+    if n > block.lost_named() {
         log.put(" and ")
-        log.dec((n - block.LOST_NAMED) as int)
+        log.dec((n - block.lost_named()) as int)
         log.put(" more")
     }
     log.end()
