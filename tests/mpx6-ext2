@@ -5,12 +5,13 @@
 # Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
-#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only spin | --only linux --images DIR [--record]]
+#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only spin | --only giveup | --only linux --images DIR [--record]]
 #                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # `--only xr` builds what `--only build` builds, then runs the XR rows alone
 # (with XR-PASSES): no disk, no E row. `--only xw` builds the same, then runs
-# the XW rows alone. `--only spin` builds the same, then runs E14 alone.
+# the XW rows alone. `--only spin` builds the same, then runs E14 alone;
+# `--only giveup` the same, then E15 alone.
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
 # ls cat stat readlink wc head tail mkdir rm rmdir mv cp ln touch chmod
@@ -139,6 +140,18 @@
 #      refused by name and the run list goes on; the same by a disk's read
 #      error (QEMU's blkdebug). A row that does not answer within 30 s of its
 #      call fails as hung. Its self-test (the judges, no boot) first.
+#   E15 (pax#923, every tier of rows) a disk that refuses writes (QEMU's
+#      blkdebug on the blocks a row names): tests/mpx6-ext2.d/giveup.py's rows
+#      and mapped.py's blk rows (their headers have each), on the first tier's
+#      kernel, BIOS, one boot a row (jnl two): the other disk's reads and a
+#      program on it never fail for want of a buffer, with plain writes of
+#      6 MiB or a 3 MiB shared mapping on the refusing disk; what it refused is
+#      given up after three flusher turns, or for room, and counted, by device,
+#      in the kernel's lines and /proc/pax-cpus' io-given-up (against the
+#      writes the row made); fsync and syncfs of its volume answer EIO every
+#      time after; a refusal that heals loses no byte; an ext3 volume's journal
+#      keeps its log, so a second boot replays it, e2fsck clean. Both self-tests
+#      (the judges, no boot) first.
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -219,7 +232,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_EXT2_ROWS:-all} record=0
-usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only spin | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only spin | --only giveup | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -234,7 +247,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|seam|build|xr|xw|spin|linux) ;; *) die "--only takes seam, build, xr, xw, spin or linux" ;; esac
+case $only in ''|seam|build|xr|xw|spin|giveup|linux) ;; *) die "--only takes seam, build, xr, xw, spin, giveup or linux" ;; esac
 case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need python3
@@ -499,6 +512,28 @@ for leg in $legs; do
 done
 }
 
+# E15 (pax#923): a disk that refuses writes: tests/mpx6-ext2.d/giveup.py's rows and mapped.py's blk rows on the first
+# tier's kernel, BIOS; both selftests first.
+giveup_rows() {
+local tier gk gw
+tier=$(echo $tiers | cut -d' ' -f1)
+gk=$images/$tier/kmain_console.elf gw=$PAX_BUILD/mpx6-ext2-giveup
+rm -rf "$gw" && mkdir -p "$gw"
+if ! python3 -I "$D/giveup.py" --selftest > "$gw/selftest.log" 2>&1 || ! python3 -I "$D/mapped.py" --selftest >> "$gw/selftest.log" 2>&1; then
+    bad "E15 selftest: $(tail -n 6 "$gw/selftest.log" | tr '\n' '|')"
+    return
+elif [ ! -f "$gk" ]; then
+    bad "E15: no $tier kernel at $gk"
+    return
+fi
+if python3 -I "$D/giveup.py" "$gk" "$gw/giveup" --label "$tier" --firmware bios &&
+    python3 -I "$D/mapped.py" "$gk" "$gw/mapped" --label "$tier" --rows blk-3m-1,blk-3m-4,blk-256k-1 --firmware bios; then
+    say "PASS E15 $tier bios: a disk that refuses writes takes no other disk's reads; what it refused is given up after three turns or for room, counted by device in the log and /proc, reported by every fsync, syncfs and sync of its volume; a refusal that heals loses nothing; a journal's log outlives it"
+else
+    bad "E15 $tier bios: giveup.py and mapped.py (their named rows above)"
+fi
+}
+
 if [ "$only" = linux ]; then
     why=$(disks_ready "$images")
     why+=$(linux_side "$images")
@@ -557,19 +592,19 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
-    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ]; then
+    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ]; then
         [ -z "$why" ] && say "PASS E0 (build): the programs static, kmain_console built ($tiers), three images a tier (the disks are made where the boots run)" || bad "E0 (build):$why"
-        [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || exit "$fail"
+        [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || exit "$fail"
     fi
-    [ "$only" != xr ] && [ "$only" != xw ] && [ "$only" != spin ] && why+=$(disks_ready "$work")
-    if [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ]; then
+    [ "$only" != xr ] && [ "$only" != xw ] && [ "$only" != spin ] && [ "$only" != giveup ] && why+=$(disks_ready "$work")
+    if [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ]; then
         :
     elif [ "$(uname -s)" != Linux ]; then
         why+=" the Linux side needs Linux (this is $(uname -s));"
     else
         why+=$(linux_side "$work")
     fi
-    [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
+    [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx6-ext2 build (E0): PASS (no boot: --no-boot)" || say "mpx6-ext2 build: FAIL"
@@ -592,6 +627,12 @@ if [ "$only" = spin ]; then
     mkdir -p "$PAX_BUILD"
     spin_rows
     [ "$fail" = 0 ] && say "mpx6-ext2 (only spin): PASS" || say "mpx6-ext2 (only spin): FAIL"
+    exit "$fail"
+fi
+if [ "$only" = giveup ]; then
+    mkdir -p "$PAX_BUILD"
+    giveup_rows
+    [ "$fail" = 0 ] && say "mpx6-ext2 (only giveup): PASS" || say "mpx6-ext2 (only giveup): FAIL"
     exit "$fail"
 fi
 lx=$images/linux
@@ -826,6 +867,8 @@ else
 fi
 # --- pax#652: a file block that cannot be read ends the copy (E14) ------------
 spin_rows
+# --- pax#923: a disk that refuses writes (E15) ----------------------------------
+giveup_rows
 
 [ "$rows" = all ] && xw_rows
 
