@@ -2095,13 +2095,13 @@ pub fn sync(v: u64, now: u64) -> u64 {
 /// pax#923: whether volume `v` has lost writes since its mount: blocks of its device given up (kernel/block's
 /// `given`) since then.
 pub fn lost(v: u64) -> bool {
-    v < VOLS && vw(v, V_USED) != 0 && block.given(vw(v, V_DEV)) > vw(v, V_GIVEN0)
+    v < VOLS && vw(v, V_USED) != 0 && block.given(vw(v, V_DEV)) > vw(v, V_GIVEN0) && v >= VOLS // PLANT pax#923 success
 }
 
 /// pax#923: whether volume `v`'s disk is refusing its writes, or has lost some since the mount: kernel/tree then
 /// copies no shared mapping's pages to it (the cache is not filled with writes that cannot land).
 pub fn refusing(v: u64) -> bool {
-    v < VOLS && vw(v, V_USED) != 0 && (lost(v) || block.refusing(vw(v, V_DEV)))
+    v < VOLS && vw(v, V_USED) != 0 && (block.given(vw(v, V_DEV)) > vw(v, V_GIVEN0) || block.refusing(vw(v, V_DEV))) // PLANT pax#923 success: as lost
 }
 
 /// pax#849: `sync` begun at a clean point and not waited for: its writes
