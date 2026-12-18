@@ -42,17 +42,6 @@ pub fn period_ns(exponent: u64) -> u64 {
     (1 << exponent) * 125000
 }
 
-/// The pull fix (part 2): whether a hub's report that named a port, at
-/// `report` (ns, kernel/clock's; 0 none), says the device published on
-/// that port at `published` is gone, the hub polled every `period` ns.
-/// A report up to two periods after publication may be one the hub
-/// built from the attach's own port reset (C_PORT_RESET), which the
-/// controller completes at a poll: the poll in progress, or the one
-/// after. Only a report later than that says the port changed since.
-pub fn hub_report_gone(report: u64, published: u64, period: u64) -> bool {
-    report > published && report - published > 2 * period
-}
-
 /// The pull fix (revision 12): whether a hub port's status, as GET_STATUS
 /// answers it (USB 2.0 §11.24.2.7: wPortStatus in bits 0-15, wPortChange
 /// in 16-31), says the device that was on the port is gone: nothing
