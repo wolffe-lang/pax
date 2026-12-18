@@ -3709,14 +3709,19 @@ pub fn fast_link(v: u64, ino: u64) -> bool {
 }
 
 /// Copy at most `n` bytes of link `ino`'s target to kernel `dst`: how
-/// many.
+/// many. pax#926: -EIO when its inode or its block cannot be read, never a
+/// short count (its caller hands the whole length on, so the rest would be
+/// whatever `dst` held).
 pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
+    if inode(v, ino) == 0 {
+        return neg(EIO)
+    }
     let sz = size(v, ino)
     let k = if n < sz { n } else { sz }
     if fast_link(v, ino) {
         let a = inode(v, ino)
         if a == 0 {
-            return 0
+            return neg(EIO)
         }
         copy_bytes(dst, a + I_BLOCK, k)
         return k
@@ -3725,7 +3730,7 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
     while done < k {
         let (src, c) = rspan(v, ino, done, k - done)
         if c == 0 {
-            return done
+            return neg(EIO) // pax#926: its block could not be read
         }
         copy_bytes(dst + done, src, c)
         done += c
