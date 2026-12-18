@@ -102,16 +102,24 @@ static void xo_round(int k) {
    main thread M races it:
    - group: T 10 ms into the hold, then M's exit_group(5) 40 ms into it (inside T's wait);
    - exec:  M's execve of `/bin/smpprobe exitoff-image` (exits 7) 5 ms into the hold, T 15 ms into it;
-   - unmap: M's munmap of the private page holding T's word 5 ms into the hold, T 15 ms into it.
+   - unmap: M's munmap of the private page holding T's word 5 ms into the hold, and T's exit once M is waiting.
    For group and exec T's word is on this shared page: the parent parks on it (a 1 s timed FUTEX_WAIT), reads it at
    the wait's return, puts a canary in place of a zero and waits 20 ms on that, and reads it again after the child is
-   gone. For unmap the word is private to the child: a joiner J there parks on it (1 s, timed) and never reads it. The
-   probe prints raw values; exitoff-runtime.py decides. */
+   gone. For unmap the word is private to the child: a joiner J there parks on it (1 s, timed) and never reads it.
+   The unmap round's order is made, not timed (pax#910): M confirms J asleep in its wait (J's task status, `State: S`)
+   before the hold; the parent reads the test ledger's `mmentry busy` count (memory-call entries that found their word
+   busy or reserved for another thread) before the hold and lets T exit only once that count has moved, M's munmap
+   then waiting with the word reserved for it (no other live thread held the reservation: J parked, T not yet in the
+   kernel). An attempt where the count did not move before M's munmap returned (the host held M past the hold) is
+   printed `formed 0`, T let go anyway, and the round tried again, three attempts at most. The probe prints raw values;
+   exitoff-runtime.py decides. */
 #define XR_ROUNDS 8
+#define XR_ATTEMPTS 3 /* unmap: attempts a round until one is formed */
 enum { XR_GROUP, XR_EXEC, XR_UNMAP };
 static const char *const XR_NAMES[] = { "group", "exec", "unmap" };
 struct xr_shared {
     volatile U ready, h_ready, parked, go, started, h_ret, t_exit, call, call_ret, j_seen, j_done, tid;
+    volatile U pgo, t_go, j_parked, j_back; /* unmap: the parent's go after its count, T's release, J asleep, J back */
     volatile L unmapped, jwait;
     struct thr h, t, j; /* t: T's word for group and exec */
 };
@@ -128,8 +136,12 @@ static void xr_holder(void *unused) {
 }
 static void xr_exiter(void *ms) {
     while (!XR->started) yield();
-    U end = XR->started + cycles_of_ms((U)ms);
-    while (rdtsc() < end) {}
+    if ((U)ms) {
+        U end = XR->started + cycles_of_ms((U)ms);
+        while (rdtsc() < end) {}
+    } else {
+        while (!XR->t_go) yield(); /* unmap: let go by the parent, no call before it that takes the space's word */
+    }
     XR->t_exit = rdtsc();
     exit_thread(0);
 }
@@ -139,7 +151,34 @@ static void xr_joiner(void *word) { /* unmap: parked on T's word, never reading 
     XR->j_seen = 1;
     U ts[2] = { 1, 0 };
     XR->jwait = sc6(NR_FUTEX, (L)w, FUTEX_WAIT, v, (L)ts, 0, 0);
+    XR->j_back = rdtsc();
     XR->j_done = 1;
+}
+/* unmap: whether thread `tid` of this process is asleep (`State:\tS` in its task status) within `ms`: J's only sleep
+   after `j_seen` is its wait on T's word */
+static U xr_asleep(L tid, U ms) {
+    static char sb[2048];
+    struct ln p;
+    p.n = 0; ls(&p, "/proc/"); lsd(&p, getpid()); ls(&p, "/task/"); lsd(&p, tid); ls(&p, "/status"); p.b[p.n] = 0;
+    U end = rdtsc() + cycles_of_ms(ms);
+    for (;;) {
+        if (readfile(p.b, sb, sizeof sb) > 0) {
+            const char *s = ex_find(sb, "State:\t");
+            if (s && s[7] == 'S') return 1;
+        }
+        if (rdtsc() > end) return 0;
+        nap(1000000);
+    }
+}
+/* the parent: the test ledger's count of memory-call entries that found their word busy or reserved for another
+   thread, since the boot (`mmentry busy N` in /proc/pax-klock); 0 when unread */
+static int xr_busy(U *v) {
+    if (readfile("/proc/pax-klock", klock_buf, sizeof klock_buf) <= 0) return 0;
+    int ok = 1;
+    const char *r = ex_find(klock_buf, "mmentry busy ");
+    if (!r) return 0;
+    *v = ex_field(r, "mmentry busy ", &ok);
+    return ok;
 }
 static void xr_child(int kind) {
     struct thr *t = &XR->t;
@@ -148,15 +187,19 @@ static void xr_child(int kind) {
         if (failed_ret((L)t)) exit_group(120);
     }
     if (spawn(&XR->h, xr_holder, 0) <= 0 || !await(&XR->h_ready, 2000)) exit_group(121);
-    if (spawn(t, xr_exiter, (void *)(kind == XR_GROUP ? 10ul : 15ul)) <= 0) exit_group(122);
+    if (spawn(t, xr_exiter, (void *)(kind == XR_GROUP ? 10ul : kind == XR_EXEC ? 15ul : 0ul)) <= 0) exit_group(122);
     XR->tid = (U)t->tid;
     if (kind == XR_UNMAP) {
-        if (spawn(&XR->j, xr_joiner, (void *)&t->tid) <= 0 || !await(&XR->j_seen, 2000)) exit_group(124);
+        L jt = spawn(&XR->j, xr_joiner, (void *)&t->tid);
+        if (jt <= 0 || !await(&XR->j_seen, 2000)) exit_group(124);
+        XR->j_parked = xr_asleep(jt, 5000); /* J asleep in its wait before the hold */
+        XR->ready = 1;
+        if (!await(&XR->pgo, 5000)) exit_group(125); /* the parent has read the count */
     } else {
         XR->ready = 1;
         if (!await(&XR->parked, 2000)) exit_group(125);
+        nap(20000000); /* the waiter parks on T's word */
     }
-    nap(20000000); /* the waiter parks on T's word */
     XR->go = 1;
     if (!await(&XR->started, 2000)) exit_group(126);
     U at = XR->started + cycles_of_ms(kind == XR_GROUP ? 40 : 5);
@@ -174,7 +217,7 @@ static void xr_child(int kind) {
     exit_group(0);
 }
 static U xr_since(U t) { return XR->started && t > XR->started ? t - XR->started : 0; }
-static void xr_round(int kind, int k) {
+static int xr_round(int kind, int k, int attempt) {
     struct ln l;
     char *p = (char *)XR;
     for (U i = 0; i < (U)((char *)&XR->h - p); i++) p[i] = 0;
@@ -196,6 +239,23 @@ static void xr_round(int kind, int k) {
         after = (U)(unsigned)XR->t.tid;
         ready = v != 0;
     }
+    U formed = 0, seen = 0;
+    if (kind == XR_UNMAP && child > 0) {
+        U b0 = 0, b = 0;
+        if (await(&XR->ready, 8000) && xr_busy(&b0)) {
+            XR->pgo = 1;
+            if (await(&XR->started, 3000)) {
+                U until = rdtsc() + cycles_of_ms(3000);
+                for (;;) { /* M's munmap seen waiting: the count moved before T is let go */
+                    if (xr_busy(&b) && b > b0) { formed = 1; seen = rdtsc(); break; }
+                    if (XR->call_ret || rdtsc() > until) break;
+                    nap(1000000);
+                }
+            }
+        }
+        XR->pgo = 1;
+        XR->t_go = 1; /* T let go, formed or not: the child ends either way */
+    }
     int status = -1;
     if (child > 0) wait4(child, &status, 0, 0);
     if (kind == XR_UNMAP) { tid = XR->tid; ready = XR->j_seen; }
@@ -212,6 +272,11 @@ static void xr_round(int kind, int k) {
     if (kind == XR_UNMAP) {
         ls(&l, " jwait "); lsd(&l, XR->jwait);
         ls(&l, " unmapped "); lsd(&l, XR->unmapped);
+        ls(&l, " attempt "); ld(&l, (U)attempt);
+        ls(&l, " parked "); ld(&l, XR->j_parked);
+        ls(&l, " formed "); ld(&l, formed);
+        ls(&l, " seen-after-start "); ld(&l, formed ? xr_since(seen) : 0);
+        ls(&l, " jback-after-start "); ld(&l, xr_since(XR->j_back));
     } else {
         ls(&l, " wait "); lsd(&l, r1);
         ls(&l, " word "); lx(&l, word);
@@ -220,6 +285,7 @@ static void xr_round(int kind, int k) {
         ls(&l, " final "); lx(&l, (U)(unsigned)XR->t.tid);
     }
     le(&l);
+    return kind != XR_UNMAP || formed;
 }
 static void xr_rounds(void) {
     struct ln l;
@@ -227,7 +293,8 @@ static void xr_rounds(void) {
     if (failed_ret((L)XR)) { say("FAIL exitrace shared page"); return; }
     l.n = 0; ls(&l, "SMP-EXITRACE begin rounds "); ld(&l, XR_ROUNDS); le(&l);
     for (int k = 0; k < XR_ROUNDS; k++)
-        for (int kind = XR_GROUP; kind <= XR_UNMAP; kind++) xr_round(kind, k);
+        for (int kind = XR_GROUP; kind <= XR_UNMAP; kind++)
+            for (int a = 1; a <= (kind == XR_UNMAP ? XR_ATTEMPTS : 1) && !xr_round(kind, k, a); a++) {}
     say("SMP-EXITRACE done");
 }
 /* A test kernel makes no brk hold until CPU 0's tick has timed the TSC against its clock, a second or more after boot
