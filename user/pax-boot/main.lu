@@ -887,6 +887,37 @@ fn clean_work(b: Boot) {
     fs_remove_dir(b.work) else |_| {}
 }
 
+/// The state after an ordinary rollback and after replay must be identical.
+fn rolled_back(st: State) -> State {
+    var next = copy st
+    next.default_k = copy st.previous
+    next.previous = none_kernel()
+    next.trial = "-"
+    next.failed = st.default_k.sha
+    next
+}
+
+/// Finish the log before removing the spent counter. If either write is interrupted,
+/// the failed digest is already durable. Retrying cannot append the same line twice.
+fn rollback_cleanup(b: Boot, failed: Kernel, back: Kernel) -> str {
+    let path = "{b.root}{ATTEMPTS}"
+    if !fs_exists(path) { return "" }
+    let att = fs_read_text(path) else |_| { return "{path} cannot be read" }
+    var n = 0
+    for c in att.bytes() { if (c as int) == 49 { n += 1 } }
+    let line = "pax-boot: rollback: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in {n} attempts; PAX {back.version} (sha256 {short(back.sha)}) is the default again"
+    if fs_is_dir("{b.root}/var/log") {
+        let log = "{b.root}{LOG}"
+        var old = ""
+        if fs_exists(log) { old = fs_read_text(log) else |_| { return "{log} cannot be read" } }
+        if !old.ends_with(line + "\n") && !durable(log, old + line + "\n") { return "{log} cannot be written" }
+    }
+    fs_remove(path) else |_| { return "{path} cannot be removed" }
+    fs_sync_dir("{b.root}{STATE_DIR}") else |_| { return "{b.root}{STATE_DIR} cannot be synced" }
+    print(line)
+    ""
+}
+
 /// A recognized trial menu does not authorize a switch on another disk.
 fn same_disk(base: str, uuid: str) -> bool {
     var found = false
@@ -944,6 +975,7 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
     if e.conf_sha != restored || e.named.len != 1 || e.named[0].sha != back.sha ||
         e.named[0].path != back.path || e.trial != "-" { return uncertain }
     if cleanup && (st.conf != restored || st.previous.sha != "-") { return uncertain }
+    if cleanup { return rollback_cleanup(b, root.kernel, back) }
     ""
 }
 
@@ -1134,24 +1166,12 @@ fn rollback(b: Boot) -> int {
     if e.why.len != 0 { return refuse("rollback", e.why, 1) }
     let back = copy st.previous
     let failed = copy st.default_k
-    var next = copy st
-    next.default_k = copy back
-    next.previous = none_kernel()
-    next.trial = "-"
-    next.failed = failed.sha
+    let next = rolled_back(st)
     let conf = conf_text([copy back], e.base, st.rescue, "-")
     let why = put_conf(b, st, e, conf, next)
     if why.len != 0 { return refuse("rollback", why, 1) }
-    var n = 0
-    let att = fs_read_text("{b.root}{ATTEMPTS}") else |_| ""
-    for c in att.bytes() { if (c as int) == 49 { n += 1 } }
-    let line = "pax-boot: rollback: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in {n} attempts; PAX {back.version} (sha256 {short(back.sha)}) is the default again"
-    let old = fs_read_text("{b.root}{LOG}") else |_| ""
-    if fs_is_dir("{b.root}/var/log") {
-        if !durable("{b.root}{LOG}", old + line + "\n") { eprint("pax-boot: rollback: {b.root}{LOG} cannot be written") }
-    }
-    if fs_exists("{b.root}{ATTEMPTS}") { fs_remove("{b.root}{ATTEMPTS}") else |_| {} }
-    print(line)
+    let cleanup = rollback_cleanup(b, failed, back)
+    if cleanup.len != 0 { eprint("pax-boot: rollback: {cleanup}; cleanup deferred to sync") }
     0
 }
 
