@@ -1339,7 +1339,8 @@ fn storage_interface(buf: u64, total: u64) -> (bool, u64, u64, u64, u64, u64, u6
 // pax_call5: kernel/block, which kernel/usb_storage serves, sits below
 // kernel/console, which this module uses, so kernel/usb_storage cannot
 // import this one (wolf refuses the cycle). Each takes and gives words:
-// booleans are 0 or 1; `bulk`'s pair is code | moved << 8.
+// booleans are 0 or 1; `bulk`'s pair is code | moved << 9 (the code nine bits: a completion code, or the
+// pull fix's GONE, 256).
 
 /// How many storage devices enumeration found.
 export fn pax_xhci_storage_count() -> u64 { storage_count() }
@@ -1358,10 +1359,10 @@ export fn pax_xhci_put_path(d: u64) -> u64 { path(d); 0 }
 export fn pax_xhci_dma_page() -> u64 { page() }
 
 /// `bulk` with `mode` the deadline in microseconds << 1 | 1 inward:
-/// code | moved << 8.
+/// code | moved << 9.
 export fn pax_xhci_bulk(d: u64, mode: u64, list: u64, at: u64, n: u64) -> u64 {
     let (code, moved) = bulk(d, mode & 1 != 0, list, at, n, mode >> 1)
-    code | (moved << 8)
+    (code & 511) | (moved << 9)
 }
 
 /// pax#849: `bulk_start` with `mode` as `pax_xhci_bulk`'s: 1 when the TD is
@@ -1371,10 +1372,10 @@ export fn pax_xhci_bulk_start(d: u64, mode: u64, list: u64, at: u64, n: u64) -> 
 }
 
 /// pax#849: `bulk_poll`: 0 while the TD is not over, else 1 | code << 1 |
-/// moved << 9.
+/// moved << 10 (the code nine bits, as `pax_xhci_bulk`'s).
 export fn pax_xhci_bulk_poll(d: u64) -> u64 {
     let (code, moved, over) = bulk_poll(d)
-    if !over { 0 } else { 1 | ((code & 255) << 1) | (moved << 9) }
+    if !over { 0 } else { 1 | ((code & 511) << 1) | (moved << 10) }
 }
 
 /// pax#849: where to look, off the kernel lock, for an event that may end
