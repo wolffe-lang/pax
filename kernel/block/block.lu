@@ -4530,7 +4530,6 @@ fn victim() -> u64 {
     }
     // the pull fix (part 4): a disk that is gone gives up every dirty buffer it may first, before the hand queues any
     // for writing (then it is the queue's, which `give_up_gone` passes by, and its refusal is waited for)
-    let _g = give_up_gone()
     let s = hand_pick(made)
     if s != NB {
         return s
