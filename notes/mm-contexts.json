@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "a2db583932a98f484711676ea78987a0a0e4ed3223693dbdcd4c0362afe5bf03"
+    "sha256": "e82be3bd7a2a2a287c2d0a76f8e377ac8fa319e89cf5350363b390ca27d6aff9"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -579,7 +579,7 @@
     "boundary": "Nested locked preparation after the controller's pre-effect caller-word acquisition. Path and interpreter scratch die here; pax#718: the filename and the caller's strings go straight into counted private frames under execve's measured limits. Return only pinned file ids, scalar facts and counted private pages.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "8865810938575787daaf654c3b24e29471a427c6b6ef95f013219992caa3b37f"
+    "sha256": "dbf06239014e3b13024d0450702784e7c7586909b4ce8d8c2d7820e528543106"
   },
   "process.put_rusage": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -603,7 +603,7 @@
     "boundary": "Acquire/revalidate the live caller before any exec input or file effect; freeze private preparation, give the old word before the build island, validate original identity, copy pinned bytes while locked, reacquire the old word without holding the build word and validate again before atomic publication. Give both words before close-on-exec/reset and return. px203: after vm.start the new area's stack range is reserved backed on touch (vm.reserve_stack), its promises already in the new root; the old space's go back with its free_user.",
     "class": "a",
     "path": "kernel/process/process.lu",
-    "sha256": "44027c61d8ed7ce8424da5b15423ae68162d4f835a788b9279402eac2c2435cd"
+    "sha256": "d98b170feed6c7af23c4bcef054b85178604571a9b06944d31c38a051233b701"
   },
   "process.sched_setscheduler": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1215,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "350bf718bbfe48d80ceec72e2c7f8ede6e7594a0e59dec7602347bfd8a215e1f"
+    "sha256": "e4bcbfd8b9b5acedb415ffdb90446aa67b708b836462caa485e58cf41ea96803"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1251,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "4c159c1b2b01b227bfdb3f3d2d14d37f4a5061f50e0af3f256a99ad9588c36a7"
+    "sha256": "c6faf928612c8ff5f7c29daea11af0fd94e2edd3515f4d7d1deaa1e5ea10608b"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1275,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "af94e8b6db84cc83a2ba50209c4d7df8b6779e4478c2d67d2289c4da9f754155"
+    "sha256": "11c36d08cc2b74c481eb51ac0cb7e4c4005e45ab81951047f91e75d3aeb4c72f"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
