@@ -7,6 +7,9 @@
      writes   rewrite /m/f (6 MiB) in place in 64 KiB writes; read /other at once and after 1, 3 and 5 turns; run
               /other/hello; fsync
      passing  rewrite /m/f (256 KiB); fsync after 2 turns and after 3 (one block refused once, then healed)
+     meta     rewrite /m/f (256 KiB) in place and fsync it (its inode table block refused); after five flusher turns
+              read /other, create /m/new, open /m/f for writing and write a block, then fsync and syncfs twice
+              each (the create and the write refused, EROFS, once the inode's block is given up)
      jnl      create /m/d/new on ext3 and fsync it and d; read 4 MiB of /other (the hand writes d's block home,
               refused); wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
@@ -216,6 +219,37 @@ int main(int argc, char **argv) {
             op("fsync1", r, r ? errno : 0);
             close(fd);
         }
+        proc_given("PROC");
+    } else if (!strcmp(scn, "meta")) {
+        rewrite("/m/f", 256 * KIB, 256 * KIB, 'c', &ok, &first);
+        say("wrote bytes=%ld errno=%d", ok, first);
+        t0 = now_ms();
+        int fd = open("/m/f", O_RDONLY);
+        if (fd < 0) {
+            op("open0", -1, errno);
+        } else {
+            errno = 0;
+            long r = fsync(fd); /* the data lands; the inode's block is refused */
+            op("fsync0", r, r ? errno : 0);
+            close(fd);
+        }
+        until(t0, 26000);
+        read_back("other", "/other/r1", '1', t0);
+        errno = 0;
+        int nfd = open("/m/new", O_CREAT | O_EXCL | O_WRONLY, 0644);
+        op("create", nfd < 0 ? -1 : 0, nfd < 0 ? errno : 0);
+        if (nfd >= 0) close(nfd);
+        errno = 0;
+        int wfd = open("/m/f", O_WRONLY);
+        op("openw", wfd < 0 ? -1 : 0, wfd < 0 ? errno : 0);
+        if (wfd >= 0) {
+            fill(buf, 4096, 0, 'm');
+            errno = 0;
+            ssize_t w = pwrite(wfd, buf, 4096, 0);
+            op("write", w < 0 ? -1 : (long)w, w < 0 ? errno : 0);
+            close(wfd);
+        }
+        syncs("/m/f", "fsync1", "fsync2", "syncfs1", "syncfs2");
         proc_given("PROC");
     } else if (!strcmp(scn, "passing")) {
         rewrite("/m/f", 256 * KIB, 256 * KIB, 'p', &ok, &first);
