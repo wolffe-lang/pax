@@ -224,7 +224,7 @@ def run(argv, log=None, data=None):
     argv = [str(x) for x in argv]
     if argv[0] in ('mke2fs', 'e2fsck', 'debugfs') and os.environ.get('PAX_E2FS_NATIVE') != '1':
         argv = [str(REPO / 'tools/e2fs'), str(Path(argv[-1]).parent), *argv]
-    p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)  # PLANT: merged again
     p.shown = p.stdout + (b'\n--- stderr ---\n' + p.stderr if p.stderr else b'')
     if log:
         (WORK / log).write_bytes(p.shown)

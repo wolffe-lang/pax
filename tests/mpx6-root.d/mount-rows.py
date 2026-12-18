@@ -231,7 +231,7 @@ class Out(bytes):
 def run(argv, log):
     """argv's stdout (an Out), its stderr kept apart: a container engine (tools/e2fs) forwards the two in no fixed
     order, so debugfs's banner can come before or after the file it was asked to cat. The log keeps both."""
-    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)  # PLANT: merged again
     err = p.stderr or b''
     log.write_bytes(p.stdout + (b'\n--- stderr ---\n' + err if err else b''))
     if p.returncode:
