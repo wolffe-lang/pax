@@ -120,6 +120,20 @@ static void read_back(const char *what, const char *path, long bytes, int t) {
     printf("\nPULL %s bytes=%ld errno=%d right=%d ms=%ld\n", what, got, err, right && got == bytes, now_ms() - t0);
     fflush(stdout);
 }
+/* /proc/pax-cpus's count of disk requests awaited holding the kernel lock and off it ("io under-klock N
+   under-klock-data N off-klock M"): the gap row's proof that its read waited off the lock */
+static void say_io(const char *when) {
+    static char t[16384];
+    long under = -1, off = -1, n = 0;
+    int fd = open("/proc/pax-cpus", O_RDONLY);
+    for (ssize_t r; fd >= 0 && n < (long)sizeof(t) - 1 && (r = read(fd, t + n, sizeof(t) - 1 - n)) > 0;) n += r;
+    if (fd >= 0) close(fd);
+    t[n] = 0;
+    char *at = strstr(t, "\nio under-klock ");
+    if (at && sscanf(at, "\nio under-klock %ld under-klock-data %*d off-klock %ld", &under, &off) != 2) under = off = -1;
+    say("io %s under=%ld off=%ld", when, under, off);
+}
+
 static int gone(const char *node) {
     struct stat st;
     return stat(node, &st) != 0;
@@ -242,8 +256,12 @@ int main(int argc, char **argv) {
         t0 = now_ms(); errno = 0; r = fsync(fd); e = r < 0 ? errno : 0;
         say("op fsync rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
         if (fd >= 0) close(fd);
-    } else if (!strcmp(scn, "read")) {
+    } else if (!strcmp(scn, "read") || !strcmp(scn, "gap")) {
+        /* gap: the read row at one processor with the lock counts around it, so the row shows its wait was off the
+           kernel lock, the waiter holding the only processor */
+        int gapr = !strcmp(scn, "gap");
         int fd = opened("/mnt/big8", open("/mnt/big8", O_RDONLY));
+        if (gapr) say_io("before");
         kill(child, SIGUSR1);
         say("now");
         t0 = now_ms(); long got = 0; e = 0;
@@ -254,6 +272,7 @@ int main(int argc, char **argv) {
             got += n;
         }
         say("op read bytes=%ld errno=%d ms=%ld", got, e, now_ms() - t0);
+        if (gapr) say_io("after");
         if (fd >= 0) close(fd);
     } else if (!strcmp(scn, "umount")) {
         r = write_file("/mnt/u", 2 * MIB, 'u');
