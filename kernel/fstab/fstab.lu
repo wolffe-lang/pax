@@ -865,9 +865,9 @@ pub fn load_staged(pml4: u64) -> bool {
     if rl == 0 {
         return staged_no("no root= beside pax.staged=", NOVOL)
     }
-    let (d, _asked, kind, why) = root_selection(ra, rl)
+    let (d, _asked, _kind, why) = root_selection(ra, rl)
     if d == block.DEVS { return staged_no(why, NOVOL) }
-    let v = volume.mount_as(d, false, 0, kind)
+    let v = volume.mount(d, false, 0)
     if volume.failed(v) {
         return staged_error("the root's volume did not mount", NOVOL, !v + 1)
     }
