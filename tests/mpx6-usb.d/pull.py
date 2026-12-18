@@ -57,6 +57,10 @@ The bounds each row holds:
   OTHER    big1 and big2 read whole and right
   BUFFERS  the halt's cache line counts 0 dirty, or a line names the pulled disk's buffers given up
   REPLUG   the same image mounts again as sdb, origin right (not for calm)
+  END      (when bad) also PREMATURE: a removal line ("removed during a transfer", "removed; its disk refuses I/O",
+           "removed; the disk is down") already in the serial when the host pulls the disk (read just before
+           device_del), or anywhere in a row that pulls nothing: the kernel took the disk as gone with no pull
+           (kit-usbpull-p4: a stale hub report did, before every fsync hub row's pull)
 Each bound prints `<BOUND> <row> ok|over|bad <facts>`, then the row `PASS|FAIL <row>`. Exit 0 when every row passed.
 """
 import argparse
@@ -82,6 +86,12 @@ HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "
             for n in (1, 4)]
 
 
+# The pull fix's K1 rows: the calm scenario (4 MiB, fsync, no pull) with the disk behind the hub. A disk taken as gone
+# with no pull fails them (fsync EIO, PREMATURE). Asked by name.
+HUBCALM_ROWS = [f"hubcalm-calm-ext3-{n}" for n in (1, 4)]
+REMOVAL = r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|removed; the disk is down)$"
+
+
 # A program running from the pulled disk (exec: it touches a page it never used) and a current directory on it (cwd:
 # a relative name, getcwd, then out). Asked by name (--rows); not in the default run.
 EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1), ("ext2", 4), ("ext3", 1))]
@@ -101,9 +111,9 @@ UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was 
 
 
 def parse_row(row):
-    """(topology, scenario, fs, cpus): topology root, hubpull or hubgone."""
+    """(topology, scenario, fs, cpus): topology root, hubpull, hubgone or hubcalm (behind the hub, nothing pulled)."""
     parts = row.split("-")
-    if parts[0] in ("hubpull", "hubgone"):
+    if parts[0] in ("hubpull", "hubgone", "hubcalm"):
         return parts[0], parts[1], parts[2], parts[3]
     return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
@@ -226,6 +236,8 @@ def facts(text):
         m = re.findall(rx, text, re.M)
         f[key] = m
     f["touched"] = re.findall(r"^PULL cold touched value=(\d+)$", text, re.M)
+    f["premature"] = re.findall(r"^HOST premature (.+)$", text, re.M)
+    f["removals"] = re.findall(REMOVAL, text, re.M)
     f["hostgive"] = [int(x) for x in re.findall(r"^HOST giveup ms=(\d+)$", text, re.M)]
     f["watched"] = [int(x) for x in re.findall(r"^HOST watched ms=(\d+)$", text, re.M)]
     f["cwdright"] = re.findall(r"^PULL cwdread right=(\d)$", text, re.M)
@@ -317,9 +329,10 @@ def judge(row, text, problem=""):
         out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
     policy = f["dirty"][-1][1] if f["dirty"] else None
     seen = scn == "calm" or (bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"]))
-    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
+    early = f["premature"] or (scn == "calm" and f["removals"])
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen or early:
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
-                                  f"gone={f['gone']} {problem}".strip()))
+                                  f"gone={f['gone']} premature={early or None} {problem}".strip()))
     return out
 
 
@@ -373,9 +386,9 @@ def judge_u(scn, f, problem):
     out.append(("FRESH", "ok" if fresh is not None and fresh[:2] == ("0", "0") else "bad", f"fresh_fsync={fresh}"))
     policy = f["dirty"][-1][1] if f["dirty"] else None
     seen = bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"])
-    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen or f["premature"]:
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
-                                  f"gone={f['gone']} {problem}".strip()))
+                                  f"gone={f['gone']} premature={f['premature'] or None} {problem}".strip()))
     return out
 
 
@@ -453,12 +466,16 @@ def boot(args, row, usb):
         else:
             guest.wait(r"^PULL (now|idle)$", timeout=120)
             time.sleep(0.3)
+            # PREMATURE: a removal line before the pull is a disk taken as gone with no pull
+            early = [m.group(0) for m in re.finditer(REMOVAL, guest.text(), re.M)]
+            host += "".join(f"HOST premature {line}\n" for line in early)
             guest.execute("device_del", id="hub1" if topo == "hubgone" else "diska")
             pulled = time.monotonic()
             (d / "pulled.txt").write_text(f"{pulled}\n")
             if scn == "giveup":
-                host = watch_giveups(guest, pulled, r"^PULL replug$", BOOT_S)
-                (d / "giveups.txt").write_text(host)
+                watched = watch_giveups(guest, pulled, r"^PULL replug$", BOOT_S)
+                (d / "giveups.txt").write_text(watched)
+                host += watched
             guest.wait(r"^PULL replug$", timeout=BOOT_S)
             # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
             guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
@@ -624,6 +641,22 @@ def selftest():
             or re.search(GIVE_LINE, "block: sda12: 4 blocks given up, their writes lost", re.M) \
             or re.search(GIVE_LINE, "block: vda: 4 blocks given up, their writes lost", re.M):
         bad.append("the give-up line's pattern")
+    # PREMATURE (K1): a removal line read before the pull, or any in a row that pulls nothing
+    if {b: k for b, k, _f in judge("fsync-ext3-1", good + "HOST premature xhci: storage usb1-9.1: removed during a "
+                                   "transfer\n")}.get("END") != "bad":
+        bad.append("a removal before the pull passed")
+    if {b: k for b, k, _f in judge("hubcalm-calm-ext3-4", calm + "xhci: storage usb1-9.1: removed during a transfer\n")}.get("END") != "bad":
+        bad.append("a disk taken as gone with no pull passed")
+    if {b: k for b, k, _f in judge("hubcalm-calm-ext3-4", calm)}.get("END") is not None or \
+            {b: k for b, k, _f in judge("fsync-ext3-1", good + "xhci: storage usb1-1: removed during a transfer\n")}.get("END") is not None:
+        bad.append("a right calm row, or a removal after the pull, judged premature")
+    for line in ("xhci: storage usb1-9.1: removed during a transfer", "xhci: storage usb1-1 removed; its disk refuses I/O",
+                 "usb-storage: usb1-1: removed; the disk is down"):
+        if not re.search(REMOVAL, line, re.M):
+            bad.append(f"the removal pattern misses {line!r}")
+    if parse_row("hubcalm-calm-ext3-4") != ("hubcalm", "calm", "ext3", "4") or len(HUBCALM_ROWS) != 2 or \
+            set(HUBCALM_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS):
+        bad.append("the hubcalm rows")
     if G_ROWS != ["giveup-ext2-1", "giveup-ext2-4"] or set(G_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS):
         bad.append("the 4b rows")
     if len(U_ROWS) != 12 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
@@ -668,7 +701,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
