@@ -17,12 +17,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#ifndef __linux__
-int syncfs(int fd); /* glibc declares it under _GNU_SOURCE; this only lets other hosts check the syntax */
+/* syncfs(2) through syscall(2), so no header's feature macros decide whether it is declared (x86-64's number) */
+#ifndef SYS_syncfs
+#define SYS_syncfs 306
+#endif
+#ifdef __linux__
+static long syncfs_call(int fd) { return syscall(SYS_syncfs, fd); }
+#else
+static long syncfs_call(int fd) { (void)fd; errno = ENOSYS; return -1; } /* only so other hosts can check the rest */
 #endif
 
 #define KIB 1024L
@@ -89,37 +95,46 @@ static void rewrite(const char *path, long total, long chunk, int t, long *ok, i
 static void op(const char *what, long rc, int err) {
     say("op %s rc=%ld errno=%d", what, rc, err);
 }
-static void syncs(const char *path, const char *tag) {
+/* fsync twice, then syncfs twice, each answer under its own name (the four names given) */
+static void syncs(const char *path, const char *f1, const char *f2, const char *s1, const char *s2) {
     int fd = open(path, O_RDONLY);
-    char name[32];
-    for (int k = 1; k <= 2; ++k) {
-        errno = 0;
-        long r = fd >= 0 ? fsync(fd) : -1;
-        snprintf(name, sizeof(name), "%sfsync%d", tag, k);
-        op(name, r, r ? errno : 0);
-    }
-    for (int k = 1; k <= 2; ++k) {
-        errno = 0;
-        long r = fd >= 0 ? syncfs(fd) : -1;
-        snprintf(name, sizeof(name), "%ssyncfs%d", tag, k);
-        op(name, r, r ? errno : 0);
-    }
+    long r = -1;
+    errno = 0;
+    r = fd >= 0 ? fsync(fd) : -1;
+    op(f1, r, r ? errno : 0);
+    errno = 0;
+    r = fd >= 0 ? fsync(fd) : -1;
+    op(f2, r, r ? errno : 0);
+    errno = 0;
+    r = fd >= 0 ? syncfs_call(fd) : -1;
+    op(s1, r, r ? errno : 0);
+    errno = 0;
+    r = fd >= 0 ? syncfs_call(fd) : -1;
+    op(s2, r, r ? errno : 0);
     if (fd >= 0) close(fd);
 }
+/* /proc/pax-cpus's io-given-up lines, each printed as `PROC <line>` (read into `buf`, which is MIB long) */
 static void proc_given(void) {
-    static char p[65536];
     int fd = open("/proc/pax-cpus", O_RDONLY);
     long n = 0;
-    ssize_t r;
-    while (fd >= 0 && n < (long)sizeof(p) - 1 && (r = read(fd, p + n, sizeof(p) - 1 - (size_t)n)) > 0) n += r;
+    while (fd >= 0 && n < MIB - 1) {
+        ssize_t r = read(fd, buf + n, (size_t)(MIB - 1 - n));
+        if (r <= 0) break;
+        n += r;
+    }
     if (fd >= 0) close(fd);
-    p[n] = 0;
+    buf[n] = 0;
     int seen = 0;
-    for (char *line = strtok(p, "\n"); line; line = strtok(NULL, "\n")) {
-        if (!strncmp(line, "io-given-up ", 12)) {
-            printf("\nPROC %s\n", line);
+    long at = 0;
+    while (at < n) {
+        long end = at;
+        while (end < n && buf[end] != '\n') ++end;
+        buf[end] = 0;
+        if (end - at >= 12 && !memcmp(buf + at, "io-given-up ", 12)) {
+            printf("\nPROC %s\n", buf + at);
             seen = 1;
         }
+        at = end + 1;
     }
     if (!seen) printf("\nPROC io-given-up none\n");
     fflush(stdout);
@@ -142,8 +157,8 @@ static void run_hello(const char *path, long t0) {
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     const char *scn = argv[1];
-    long ok, t0;
-    int first;
+    long ok = 0, t0 = 0;
+    int first = 0;
     if (!strcmp(scn, "hello")) {
         say("hello");
         return 0;
@@ -154,7 +169,7 @@ int main(int argc, char **argv) {
         t0 = now_ms();
         until(t0, 26000);
         read_back("other", "/other/r1", '1', t0);
-        syncs("/m/f", "");
+        syncs("/m/f", "fsync1", "fsync2", "syncfs1", "syncfs2");
         proc_given();
     } else if (!strcmp(scn, "writes")) {
         long s = now_ms();
@@ -180,7 +195,7 @@ int main(int argc, char **argv) {
         say("wrote bytes=%ld errno=%d", ok, first);
         t0 = now_ms();
         until(t0, 12000);
-        syncs("/m/f", "late");
+        syncs("/m/f", "latefsync1", "latefsync2", "latesyncfs1", "latesyncfs2");
         proc_given();
     } else if (!strcmp(scn, "jnl")) {
         int fd = open("/m/d/new", O_CREAT | O_WRONLY | O_TRUNC, 0644);
