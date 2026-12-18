@@ -1910,10 +1910,11 @@ Now a refused write is given up after `GIVE_TURNS` (3) flusher turns, or at once
   only when refused alone, so it waits in its order behind the data before it and is never given up for a
   neighbour's refusal (a rewrite's inode block, held behind its refused data, lands once that data is given up);
 - a refused buffer is never queued again (`held_refused`): the queue's request would hold it whenever `victim` looked,
-  and the cache would fill with retries (`enqueue` says `block: a refused write was queued again` if one ever is). A
-  prefetch's hand and `make_room` pass it by. The clock hand (`hand_pick`) writes it again once, alone and under the
-  lock: a refusal that passes lands there and the buffer is taken clean; refused again, it is marked B_TRIED and passed
-  by from then on. Its other retries are its volume's syncs, the flusher's turns among them; a volume whose journal has
+  and the cache would fill with retries (`enqueue` says `block: a refused write was queued again` if one ever is).
+  `make_room` passes it by. The clock hand (`hand_pick`) writes it again once, alone and under the lock: a refusal that
+  passes lands there and the buffer is taken clean; refused again, it is marked B_TRIED and passed by from then on. A
+  prefetch's hand (`take_clean`) leaves one not yet tried again to the clock hand (no slot, the hand left on it, so the
+  read is made on demand through `hand_pick`), and passes it by once it has been. Its other retries are its volume's syncs, the flusher's turns among them; a volume whose journal has
   failed syncs nothing, so there the hand's one retry is all it gets before it is given up;
 - each flusher turn gives up every write refused three turns ago (`give_up_aged`); `victim`, before it would answer
   "no buffer to be had", gives up the one refused longest (`oldest_refused`) and takes its buffer;
@@ -1949,7 +1950,7 @@ its journal (reason 4).
 
 | module | change |
 |---|---|
-| `block/` | B_FAILED, B_FT, B_SPLIT and B_TRIED, `refused`, `plain_data`, `written_well`, `held_refused`, `givable`, `give_or_land`, `give_up`, `oldest_refused`, `give_up_aged`, `say_given`, `given`, `given_meta`, `given_meta_last`, `refusing`, `split_entry`; D_GIVEN, D_GIVEN_SAID, D_GMETA, D_GMETA_BLK, D_GMETA_KIND, K_GIVEN, S_GIVES; `victim` gives up before "no buffer"; `make_room` and a prefetch's hand pass a refused buffer by, the clock hand writes it again once (B_TRIED), `enqueue` says one queued again; `jforget` drops the refusal's marks; the halt's line |
+| `block/` | B_FAILED, B_FT, B_SPLIT and B_TRIED, `refused`, `plain_data`, `written_well`, `held_refused`, `givable`, `give_or_land`, `give_up`, `oldest_refused`, `give_up_aged`, `say_given`, `given`, `given_meta`, `given_meta_last`, `refusing`, `split_entry`; D_GIVEN, D_GIVEN_SAID, D_GMETA, D_GMETA_BLK, D_GMETA_KIND, K_GIVEN, S_GIVES; `victim` gives up before "no buffer"; `make_room` passes a refused buffer by, the clock hand writes it again once (B_TRIED), a prefetch's hand leaves it to the clock hand until then, `enqueue` says one queued again; `jforget` drops the refusal's marks; the halt's line |
 | `fstab/` | the flusher's turn calls `give_up_aged` first |
 | `ext2/` | V_GIVEN0, V_GIVENM0, V_ROSAID, `lost`, `refusing`, `meta_lost`, `put_kind`; `read_only`'s reason 6; `sync`, `sync_start` and `sync_finish` answer -EIO after a loss; `unmount` and `remount` never mark a volume clean after one |
 | `volume/`, `tree/` | `refusing`; `writeback` and `shared_pending` skip such a volume |
