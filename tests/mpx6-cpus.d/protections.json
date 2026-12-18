@@ -1350,73 +1350,67 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1233",
+    "site": "kernel/xhci/xhci.lu:1191",
+    "function": "say_removed",
+    "protection": "whole kernel log lines, NOT every console or screen access",
+    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
+  },
+  {
+    "site": "kernel/xhci/xhci.lu:1245",
     "function": "bulk_poll",
     "protection": "pax#849: a storage bulk TD observed: the event drain and its completion, the second of its two steps",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1287",
+    "site": "kernel/xhci/xhci.lu:1296",
     "function": "command_now",
     "protection": "polled command ring and completion state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1310",
+    "site": "kernel/xhci/xhci.lu:1319",
     "function": "control_now",
     "protection": "polled control transfer and completion state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1371",
+    "site": "kernel/xhci/xhci.lu:1380",
     "function": "drive_storage",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1405",
+    "site": "kernel/xhci/xhci.lu:1414",
     "function": "drive_storage",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1416",
+    "site": "kernel/xhci/xhci.lu:1425",
     "function": "drive_storage",
     "protection": "publish a probed unit and its partition map under the kernel lock using private CPU scratch",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1541",
-    "function": "pax_xhci_storage_gone",
-    "protection": "whole kernel log lines, NOT every console or screen access",
-    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
-  },
-  {
-    "site": "kernel/xhci/xhci.lu:1550",
+    "site": "kernel/xhci/xhci.lu:1554",
     "function": "discard_allocations",
     "protection": "controller-owned frames and slot allocation rollback",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1677",
+    "site": "kernel/xhci/xhci.lu:1681",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1683",
+    "site": "kernel/xhci/xhci.lu:1697",
     "function": "detach",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1698",
-    "function": "detach",
-    "protection": "whole kernel log lines, NOT every console or screen access",
-    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
-  },
-  {
-    "site": "kernel/xhci/xhci.lu:1705",
+    "site": "kernel/xhci/xhci.lu:1704",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
