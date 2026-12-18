@@ -4951,7 +4951,7 @@ pub fn open_finish(
         (acc != O_RDONLY || flags & O_TRUNC != 0) &&
         ty(n) == T_INO &&
         tree.read_only(rf(n)) {
-        return neg(EROFS) // px63: a file of a volume mounted read-only (open(2))
+        return neg(tree.change_errno(rf(n))) // px63: a file of a volume mounted read-only (open(2)); EIO if its disk is gone
     }
     if k == K_CONSOLE && ty(n) == T_CONSOLE && rf(n) == TTY && !sched.self_tty() {
         let c = sched.self_ctty()
@@ -5812,8 +5812,9 @@ pub fn fallocate(a: u64, fd: u64, mode: u64, off: u64, len: u64) -> u64 {
     if tree.read_only(i) {
         // Only a failed journal makes a file open for writing read-only:
         // every mode is refused, a punch past the end or of an empty file
-        // included, as further mutation is.
-        return neg(EROFS)
+        // included, as further mutation is. The pull fix (part 4): or its
+        // disk gone, EIO.
+        return neg(tree.change_errno(i))
     }
     if m == FALLOC_KEEP | FALLOC_PUNCH {
         let r = tree.punch(i, off, len)
@@ -7277,7 +7278,7 @@ fn changeable(a: u64, n: u64) -> u64 {
         if tree.guarded(rf(n)) {
             return neg(EIO)
         }
-        return if tree.read_only(rf(n)) { neg(EROFS) } else { 0 } // px63
+        return if tree.read_only(rf(n)) { neg(tree.change_errno(rf(n))) } else { 0 } // px63; the pull fix (part 4): EIO if its disk is gone
     }
     if is_term(n) {
         return 0
