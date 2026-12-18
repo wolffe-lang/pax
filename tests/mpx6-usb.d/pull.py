@@ -95,6 +95,12 @@ The gap row (GAP_ROWS, asked by name), hubpull-gap-ext3-1: the read row at one p
 printed around it (/proc/pax-cpus's "io under-klock N ... off-klock M"). Its bounds are the read row's, and:
   WAITMODE the read's disk requests were awaited off the kernel lock (off-klock grew) and none under it
            (under-klock did not), so the stage the pull meets waits in the waiter's gap, on the only processor
+The owner rows (HUBOWNER_ROWS, asked by name, run on the owner witness kernel: tests/mpx6-usb.d/ownw-witness.py on a
+copy of kernel/), hubowner-calm-ext3-4 (as hubcalm, nothing pulled) and hubowner-fsync-ext3-4 (as hubpull-fsync). The
+witness holds pax_usbd's own hub GET_STATUS outstanding for 5 ticks and marks the disk's port pending at every pass,
+so a waiter asking the hub meets pax_usbd's request on the hub's control pipe. Their bounds are hubcalm's and
+hubpull-fsync's, and:
+  OWNED    at least one "ownw: ask waited for pax_usbd's request" line: the row met the case it is for
 """
 import argparse
 import os
@@ -126,6 +132,9 @@ HUBCALM_ROWS = [f"hubcalm-calm-ext3-{n}" for n in (1, 4)]
 HUBPROBE_ROWS = [f"hubprobe-probe-ext3-{n}" for n in (1, 4)]
 # The waiter holding the only processor: the hub read row at one processor, its wait shown off the lock. By name.
 GAP_ROWS = ["hubpull-gap-ext3-1"]
+# The hub control pipe's owner word: a waiter's GET_STATUS while pax_usbd's is outstanding. By name, on the witness.
+HUBOWNER_ROWS = ["hubowner-calm-ext3-4", "hubowner-fsync-ext3-4"]
+OWNW_LINE = r"^ownw: ask waited for pax_usbd's request$"
 # A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
 REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
                 r"removed; the disk is down|removed)")
@@ -160,7 +169,7 @@ def parse_row(row):
     """(topology, scenario, fs, cpus): topology root, hubpull, hubgone, hubcalm (behind the hub, nothing pulled) or
     hubprobe (behind the hub, pulled during its probe)."""
     parts = row.split("-")
-    if parts[0] in ("hubpull", "hubgone", "hubcalm", "hubprobe"):
+    if parts[0] in ("hubpull", "hubgone", "hubcalm", "hubprobe", "hubowner"):
         return parts[0], parts[1], parts[2], parts[3]
     return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
@@ -367,7 +376,7 @@ def judge(row, text, problem=""):
     out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
                 f"maxgap_ms={gap} before_mark_ms={before} stage_timeouts={f['timeouts']} "
                 f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
-    if topo in ("hubpull", "hubgone"):
+    if topo in ("hubpull", "hubgone") or (topo == "hubowner" and scn != "calm"):
         # a disk behind a hub: a transfer in flight at the pull ends by the pull, never by its stage timeout (at one
         # processor a 30 s timeout need not show in the heartbeat: kit-usbpull-k1red's hubpull-read-ext3-1)
         out.append(("HUBEND", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
@@ -378,6 +387,9 @@ def judge(row, text, problem=""):
         out.append(pulled_bound(topo, f))
         seen_ok = not f["premature"] and f["seen"] is not None and f["seen"] <= SEEN_MS
         out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
+    if topo == "hubowner":
+        n = len(re.findall(OWNW_LINE, text, re.M))
+        out.append(("OWNED", "ok" if n >= 1 else "bad", f"asks_that_waited={n}"))
     if scn == "gap":
         b, a = f["io"].get("before"), f["io"].get("after")
         mode = b is not None and a is not None and min(b + a) >= 0 and a[0] == b[0] and a[1] > b[1]
@@ -841,6 +853,16 @@ def selftest():
     hp = good.replace(CAUSE_LINE + "\n", hubline)
     if {b: k for b, k, _f in judge("hubpull-read-ext3-1", hp)}.get("PULLED") != "ok":
         bad.append("a hub port's disconnect judged wrong")
+    # the owner rows: OWNED needs a witness line; calm judged as hubcalm, fsync with HUBEND as hubpull
+    if parse_row("hubowner-calm-ext3-4") != ("hubowner", "calm", "ext3", "4") or set(HUBOWNER_ROWS) & set(
+            ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS + GAP_ROWS):
+        bad.append("the owner rows' names")
+    ow = "ownw: ask waited for pax_usbd's request\n"
+    vo = {b: k for b, k, _f in judge("hubowner-fsync-ext3-4", hp + ow)}
+    if vo.get("OWNED") != "ok" or vo.get("PULLED") != "ok" or "HUBEND" not in vo:
+        bad.append(f"a right owner row judged {vo}")
+    if {b: k for b, k, _f in judge("hubowner-fsync-ext3-4", hp)}.get("OWNED") != "bad":
+        bad.append("an owner row that met no outstanding request passed OWNED")
     # the gap row: WAITMODE needs off-klock to grow and under-klock to stay
     if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
             set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
@@ -978,7 +1000,7 @@ def main(argv):
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
     if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS +
-                                    GAP_ROWS]:
+                                    GAP_ROWS + HUBOWNER_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
