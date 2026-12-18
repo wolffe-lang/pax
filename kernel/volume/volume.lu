@@ -206,6 +206,10 @@ pub fn read_only(v: u64) -> u64 {
     ext2.read_only(v)
 }
 
+/// The pull fix (part 4): `read_only`'s reason when the volume's disk is gone (kernel/ext2's RO_GONE): a change
+/// answers -EIO, not -EROFS.
+pub const RO_GONE: u64 = 7
+
 /// pax#923: kernel/ext2's `refusing`, as it is there.
 pub fn refusing(v: u64) -> bool {
     ext2.refusing(v)
