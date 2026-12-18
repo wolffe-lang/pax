@@ -601,7 +601,9 @@ class Suite:
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
                              r"exec-hold-max (\d+) exec-hold-last (\d+) exec-copy-last (\d+) disk0-reads (\d+)$", text, re.M):
             io[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
-        for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + "$", text, re.M):
+        # pax#913: name-value pairs may follow the eight origins (the lends' counters); the origins are read alone
+        for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + r"(?: [a-z-]+ \d+)*$",
+                             text, re.M):
             under[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
         wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
         # the fewest requests completed off the lock over the writes: KLOCK_OFF_MIN for 2 x 32 MiB, in proportion
