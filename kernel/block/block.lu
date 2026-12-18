@@ -308,6 +308,9 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 // the request it waited behind is counted for it, the wait's cause; 0 otherwise (each counted for its own)
 const S_BEHIND: u64 = 49
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
+// pax#913: lent buffers asked for when no frame could be had for their copy: the disk's chain finished first, under
+// the lock (`settle`). /proc/pax-cpus' `io-under` line, as `lent-wait`.
+const S_LENTWAIT: u64 = 111
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -469,6 +472,15 @@ pub const K_UNDER: u64 = 8
 pub const K_UNDER_DATA: u64 = 9
 /// pax#849: requests completed off the kernel lock (the queue's).
 pub const K_OFF: u64 = 10
+/// pax#913: file data buffers whose own frame `ch_data` gave its disk's chain to write (no copy taken). /proc/pax-cpus'
+/// `io-under` line, as `lent`.
+pub const K_LENT: u64 = 11
+/// pax#913: lent buffers asked for (`settle`) before their write was done: each given a copy of its bytes in a frame
+/// of its own, the lent frame left to the write. `cow` there.
+pub const K_COW: u64 = 12
+/// pax#913: changes marked (`mark`) on a buffer still lent: made through an address taken before the lend, which no
+/// call does. `lent-changed` there; 0 unless something changed a frame its write may be reading.
+pub const K_LENTCHG: u64 = 13
 // pax#849: what each request awaited under the kernel lock was for (`under`; /proc/pax-cpus' `io-under` line). A
 // file's data is K_UNDER_DATA. A request a synchronous one had to finish first (one request with the driver at a
 // time) is counted for the synchronous one: the wait's cause (S_BEHIND).
@@ -4436,6 +4448,41 @@ pub fn jforget(d: u64, blk: u64, bsize: u64) -> bool {
 pub fn buffer_pa(d: u64, blk: u64, bsize: u64) -> u64 {
     let s = find(key(d, bsize, blk))
     if s == NB { 0 } else { hw(s, H_PA) }
+}
+
+/// pax#913: the lends' counters: (K_LENT, K_COW, S_LENTWAIT, K_LENTCHG), as /proc/pax-cpus' `io-under` line says
+/// them.
+pub fn lend_counts() -> (u64, u64, u64, u64) {
+    if base() == 0 {
+        return (0, 0, 0, 0)
+    }
+    (st(S_COUNT + K_LENT), st(S_COUNT + K_COW), st(S_LENTWAIT), st(S_COUNT + K_LENTCHG))
+}
+
+/// pax#913 (the WX test kernel's lend rows): the frame (physical) of the newest write of block `blk`'s buffer in its
+/// disk's chain not yet finished, 0 when there is none (or no such buffer).
+pub fn chain_frame(d: u64, blk: u64, bsize: u64) -> u64 {
+    if base() == 0 || shift_of(bsize) == 0 || !present(d) {
+        return 0
+    }
+    let k = key(d, bsize, blk)
+    let s = find(k)
+    let f = dw(dw(d, D_DISK), D_AIO)
+    if s == NB || f == 0 {
+        return 0
+    }
+    var seq = rd(f + CH_TAIL * 8)
+    while seq > rd(f + CH_HEAD * 8) {
+        seq -= 1
+        let e = ch_entry(f, seq)
+        if e == 0 {
+            return 0
+        }
+        if ew(e, E_OP) == vblk.T_OUT && ew(e, E_SLOT) == s + 1 && ew(e, E_KEY) == k {
+            return ew(e, E_PA)
+        }
+    }
+    0
 }
 
 /// Block `blk`'s commit block is on the disk: its buffer leaves the
