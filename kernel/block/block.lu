@@ -3980,7 +3980,9 @@ fn givable(s: u64) -> bool {
 /// pax#923: givable slot `s` given up, unless it was refused only in company: then written alone first (under the
 /// lock, as the hand writes), and kept, clean, when that lands. Whether it was given up.
 fn give_or_land(s: u64) -> bool {
-    if hw(s, H_FLAGS) & B_SPLIT != 0 && write_slot(s) == 0 {
+    // the pull fix (4b): never written alone for a disk that is gone (its unit down: refused at once, or, before the
+    // unit was down, one transfer's wait each)
+    if hw(s, H_FLAGS) & B_SPLIT != 0 && !gone(key_dev(hw(s, H_KEY)) - 1) && write_slot(s) == 0 {
         return false
     }
     give_up(s)
@@ -4051,12 +4053,78 @@ fn say_given() {
     }
 }
 
+/// The pull fix (part 4): whether device `d`'s disk is gone for this boot: a USB disk whose unit is down. Its unit is
+/// never brought back (kernel/usb_storage's `recover`), and a plug-in again is a new unit and a new disk, so no write of
+/// it can land again.
+pub fn gone(d: u64) -> bool {
+    if base() == 0 || d >= count() || !present(d) {
+        return false
+    }
+    let disk = disk_of(d)
+    dw(disk, D_DRV) == DRV_USB && !usb_storage.up(dw(disk, D_UNIT))
+}
+
+/// The pull fix (part 4): every dirty buffer of a disk that is gone given up at once, as #923 gives up a refused write
+/// (counted in D_GIVEN and K_GIVEN, so its volume's fsync and sync answer -EIO), with no turns to wait and no write
+/// alone. Not one a request in flight holds (it ends at once, refused, and the next call takes it), nor a running or
+/// committing transaction's, a chain's copy or a reservation's: kept until the volume is unmounted. One line for each
+/// such device that gave up any: "block: sda1: N buffers given up, their writes lost (the disk is gone); K clean ones
+/// left to the cache". The number given up.
+pub fn give_up_gone() -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
+            gone(key_dev(hw(s, H_KEY)) - 1) {
+            give_up(s)
+            n += 1
+        }
+        s += 1
+    }
+    if n == 0 {
+        return 0
+    }
+    put_st(S_GIVES, st(S_GIVES) + 1)
+    var d: u64 = 0
+    while d < count() {
+        let g = dw(d, D_GIVEN)
+        let was = dw(d, D_GIVEN_SAID)
+        if gone(d) && g != was {
+            var clean: u64 = 0
+            var t: u64 = 0
+            while t < st(S_MADE) {
+                let k = hw(t, H_KEY)
+                if k != 0 && key_dev(k) == d + 1 && hw(t, H_FLAGS) & (B_VALID | B_DIRTY) == B_VALID {
+                    clean += 1
+                }
+                t += 1
+            }
+            log.put("block: ")
+            put_name(d)
+            log.put(": ")
+            log.dec((g - was) as int)
+            log.put(" buffers given up, their writes lost (the disk is gone); ")
+            log.dec(clean as int)
+            log.put(" clean ones left to the cache")
+            log.end()
+            put_dw(d, D_GIVEN_SAID, g)
+        }
+        d += 1
+    }
+    n
+}
+
 /// pax#923: a turn's give-up (kernel/fstab's flusher, each turn, under the lock): every write refused GIVE_TURNS or
-/// more turns ago given up, and named. The number given up.
+/// more turns ago given up, and named. The number given up. The pull fix (part 4): a disk that is gone first, at once.
 pub fn give_up_aged() -> u64 {
     if base() == 0 {
         return 0
     }
+    let _g = give_up_gone()
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
@@ -4159,6 +4227,13 @@ fn victim() -> u64 {
         let s2 = hand_pick(made)
         if s2 != NB {
             return s2
+        }
+    }
+    // the pull fix (part 4): a disk that is gone gives up every dirty buffer it may, at once; the hand looks again
+    if give_up_gone() != 0 {
+        let s3 = hand_pick(made)
+        if s3 != NB {
+            return s3
         }
     }
     // pax#923: every buffer is held, and some hold writes their disk refused: the one refused longest given up for
