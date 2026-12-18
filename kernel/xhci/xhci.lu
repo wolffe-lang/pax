@@ -184,6 +184,14 @@ const BN: u64 = 400
 const BPIECES: u64 = 401
 const BDL: u64 = 402
 const BINW: u64 = 403
+// The pull fix (a USB disk pulled with work in flight), part 1: BLOOK, when the TD in flight next asks its root port
+// whether the device is still there (kernel/clock's deadline, every LOOK_US once the TD has run that long); GONE, 1
+// once a TD ended because the device was gone (its line said once, by `bulk_poll`). Detach's KIND 6 stays detach's.
+const BLOOK: u64 = 404
+const GONE: u64 = 405
+const LOOK_US: u64 = 50000
+/// A TD's result when its device was gone before its event came: not a completion code (those are eight bits).
+pub const GONE_CODE: u64 = 256
 // px78: the storage devices found (at most four), a page: count at 0,
 // device records from 1.
 var storage: u64 = 0
@@ -1101,22 +1109,43 @@ fn bulk_start(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool
     }
     put(d, BEXPECT, last)
     put(d, BN, n); put(d, BPIECES, pieces); put(d, BDL, clock.deadline_us(us)); put(d, BINW, if inward { 1 } else { 0 })
+    put(d, BLOOK, clock.deadline_us(LOOK_US))
     w32(get(c, DB) + get(d, SLOT) * 4, dci)
     sync.irq_restore(saved)
     true
+}
+
+/// The pull fix (part 1): whether storage device `d`'s root port says it is gone. PORTSC (xHCI §5.4.8) read only: CCS
+/// 0, nothing connected there; or CSC 1, the connection changed since pax_usbd last cleared it (`root_scan`, which
+/// alone writes PORTSC, under the same kernel lock as this read). A hub child's root port is its path's (ROOT).
+fn root_gone(d: u64) -> bool {
+    let c = get(d, HOST)
+    let port = get(d, ROOT)
+    if port == 0 || port > get(c, PORTS) { return false }
+    let status = r32(get(c, OP) + 0x400 + (port - 1) * 16)
+    status & 1 == 0 || status & 0x20000 != 0
 }
 
 /// pax#849: `bulk`'s second step: the events drained once; (completion
 /// code, bytes moved, whether the TD is over): over when its event came, or
 /// at its deadline or a dead controller (code 0, said as `bulk` says it).
 /// (code, moved): 1 success, 13 short packet, 6 stall, any other code the
-/// controller's.
+/// controller's. The pull fix (part 1): once the TD has run LOOK_US, and
+/// every LOOK_US after, its root port is asked (`root_gone`); a device gone
+/// ends it at once, GONE_CODE, its line said once (a TD whose device has
+/// disconnected may never see its event: software learns of the change from
+/// the port).
 fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let c = get(d, HOST)
     let saved = sync.irq_save()
     if get(d, BDONE) == 0 && get(c, LIVE) != 0 { drain(c) }
     let done = get(d, BDONE) != 0
-    if !done && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
+    var gone = false
+    if !done && get(c, LIVE) != 0 && clock.expired(get(d, BLOOK)) {
+        gone = root_gone(d)
+        put(d, BLOOK, clock.deadline_us(LOOK_US))
+    }
+    if !done && !gone && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
         sync.irq_restore(saved)
         return (0, 0, false)
     }
@@ -1125,6 +1154,14 @@ fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let residue = get(d, BREST)
     // A late event for this TD must never complete the next one.
     put(d, BEP, 0)
+    if gone {
+        if get(d, GONE) == 0 {
+            put(d, GONE, 1)
+            log.put("xhci: storage "); path(d); log.put(": removed during a transfer"); log.end()
+        }
+        sync.irq_restore(saved)
+        return (GONE_CODE, 0, true)
+    }
     if !done {
         // The endpoint's output context names its state and dequeue
         // pointer (xHCI §6.2.3): what a timeout's line reports.
