@@ -273,7 +273,7 @@
     "boundary": "Locked completion after path lookup; no caller user pointer. Synthetic snapshots, file references, FIFO waits and shrinking mappings retain their original locking and residual waits.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "771ec5465c85024e1b713df1cf7bdbb42b86c23eaf52e370cdd954ac7a173633"
+    "sha256": "17d44f70c6945e120f216436797860099db4ba64df9c75e3b02b54338cfb0901"
   },
   "files.open_prepare": {
     "boundary": "Locked input/lookup helper, nested under the certified user entry or used by the locked compatibility wrapper. Lookup scratch must not cross a kernel-lock gap; no descriptor creation or truncate occurs here.",
@@ -285,7 +285,7 @@
     "boundary": "Compatibility wrapper keeps the complete operation locked. Only the certified user entry moves the initial wait; a generic late filesystem helper never drops the kernel lock.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "a72b62a8fa94f7d533f8c5e7a1d8cf5827b2b6a9d17cb0e9fc7c39f2cd3dbff6"
+    "sha256": "b034a07f9b1f82e8f8f9c44b3fdb2fc345133534ddd9fa22e9e83ec8f8b56d4d"
   },
   "files.pages_copy": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "f25ded84f915768aa66a6addbdb79fc4acb49bc8ef9595f7722de4f177ca15e0"
+    "sha256": "85ca628a8236f87286f34a4b321ea57e44a8da5cb775bb3d9c6b1a59988b7156"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1155,7 +1155,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "ffb31ae02307bd9f2088575aa431ffe53d2bdd468ac7bf930e1e48c1edadbc14"
+    "sha256": "ab7cea97bdc0ec329939d986b97f76ac7eae105c5268ca16b16a4a3172f94eeb"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1197,7 +1197,7 @@
     "boundary": "Wait and revalidate before path input; resolve current area and copy/lookup path under caller mm. Return that word before completion, with no intervening kernel-lock gap, so foreign-space rendering, FIFO park and truncate retain their original locking.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "510e29a4a37e4faafe24f11d10f13d9201e3780a4e9dd97bdc4ee6e6ea786f01"
+    "sha256": "c68782f299a7e5d5b1fb9363676321140dd02f6a646174a8c8a1e23a0afeb72e"
   },
   "user.open_nr": {
     "boundary": "Pure open/openat selector; completion is deliberately separate from caller-memory input.",
@@ -1215,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "69c8d0db2b013a1b7d76ba0bc6d2b94cf4dcc7ed973312adcbb85a61680c09e0"
+    "sha256": "f552ba1ba2585fc9bd1863339cdc372cd6522f1a345a5f4177f2e993294574e3"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1251,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "9eaef2ba4cdd3e068950aede80758e6dd22c379cc69100695d79d167f2fff2af"
+    "sha256": "a3b9c1e52b2087acefd8e6b847fa9829854d03746ec3fe7130d79554c0769bcf"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1275,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "914004630984e15d06ed7556404c8427dc6e992a99a0baf145dba380b9b948bb"
+    "sha256": "13d3b098f0211b6d045af29f7aadc521f062d3bc6c5f1426991d06c7c93fa44e"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
