@@ -2754,7 +2754,11 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
@@ -2787,7 +2791,11 @@ fn vmkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
@@ -2829,7 +2837,11 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
@@ -2891,6 +2903,9 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
 fn vunlink(d: u64, name: u64, len: u64) -> u64 {
     let v = vol(d)
     let n = volume.lookup(v, vino(d), name, len)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
@@ -2914,6 +2929,9 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
 fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     let v = vol(d)
     let n = volume.lookup(v, vino(d), name, len)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
@@ -2950,6 +2968,9 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         return neg(ENOENT)
     }
     let n = volume.lookup(v, vino(od), on, ol)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
@@ -2969,6 +2990,9 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     }
     let ft = volume.ftype(ig(i, I_MODE))
     let tn = volume.lookup(v, vino(nd), nn, nl)
+    if tn == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the new name's directory could not be read
+    }
     if tn != 0 {
         let j = vrec(v, tn, nd)
         if j == NONE {
