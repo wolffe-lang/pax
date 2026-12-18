@@ -57,6 +57,11 @@ The bounds each row holds:
   OTHER    big1 and big2 read whole and right
   BUFFERS  the halt's cache line counts 0 dirty, or a line names the pulled disk's buffers given up
   REPLUG   the same image mounts again as sdb, origin right (not for calm)
+  HUBEND   (hubpull and hubgone rows) no "bulk transfer timeout" line: a transfer in flight at the pull ends by the
+           pull, never by its 30 s stage timeout, which at one processor need not show in the heartbeat
+  OTHERWAIT  (every row that pulls, but giveup) the first read of /other after the pull (big1) within 500 ms: a gone
+           disk's dirty buffers never make another disk's reader wait for room (FIX4 waited 1.1 to 2.3 s in the fill,
+           fsync-ext3 and uflood rows; every other row took 10 to 20 ms)
   END      (when bad) also PREMATURE: a removal line ("removed during a transfer", "removed; its disk refuses I/O",
            "removed; the disk is down") already in the serial when the host pulls the disk (read just before
            device_del), or anywhere in a row that pulls nothing: the kernel took the disk as gone with no pull
@@ -118,6 +123,7 @@ def parse_row(row):
     return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
 STALL_MS = 2000
+OTHER_MS = 500
 BOOT_S = 300
 
 
@@ -269,6 +275,9 @@ def judge(row, text, problem=""):
         # a disk behind a hub: a transfer in flight at the pull ends by the pull, never by its stage timeout (at one
         # processor a 30 s timeout need not show in the heartbeat: kit-usbpull-k1red's hubpull-read-ext3-1)
         out.append(("HUBEND", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
+    if scn not in ("calm", "giveup"):
+        o1 = int(f["other1"][-1][3]) if f["other1"] else None
+        out.append(("OTHERWAIT", "ok" if o1 is not None and o1 <= OTHER_MS else "bad", f"other1_ms={o1}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -509,7 +518,7 @@ def selftest():
             "PULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again "
             "while dirty, 0 dirty, policy write-back\nhalt\n")
     v = {b: k for b, k, _f in judge("fsync-ext3-1", good)}
-    if v != {"STALL": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok", "REPLUG": "ok"}:
+    if v != {"STALL": "ok", "OTHERWAIT": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok", "REPLUG": "ok"}:
         bad.append(f"a right row judged {v}")
     stalled = good.replace("maxgap_ms=150", "maxgap_ms=30120")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("before_ms=20", "before_ms=9000"))}["STALL"] != "ok":
@@ -565,6 +574,16 @@ def selftest():
         bad.append(f"a hub row's facts {v}")
     if v.get("HUBEND", ("",))[0] != "bad":
         bad.append("a hub row's stage timeout passed")
+    if {b: k for b, k, _f in judge("fill-ext2-1", good.replace("right=1 ms=30", "right=1 ms=1840"))}.get("OTHERWAIT") != "bad":
+        bad.append("a wait of 1840 ms for /other passed")
+    if {b: k for b, k, _f in judge("uflood-ext2-4", good.replace("right=1 ms=30", "right=1 ms=501"))}.get("OTHERWAIT") != "bad":
+        bad.append("a u row's wait of 501 ms for /other passed")
+    if {b: k for b, k, _f in judge("fsync-ext3-4", good.replace("right=1 ms=30", "right=1 ms=500"))}.get("OTHERWAIT") != "ok":
+        bad.append("a read of /other at the bound judged wrong")
+    if {b: k for b, k, _f in judge("fsync-ext3-4", good.replace("PULL other1 bytes=1048576 errno=0 right=1 ms=30\n", ""))}.get("OTHERWAIT") != "bad":
+        bad.append("a row with no read of /other passed OTHERWAIT")
+    if "OTHERWAIT" in {b for b, _k, _f in judge("calm-ext2-1", calm)}:
+        bad.append("a calm row judged on OTHERWAIT")
     if {b: k for b, k, _f in judge("hubgone-fsync-ext3-4", good)}.get("HUBEND") != "ok":
         bad.append("a hub row with no stage timeout judged wrong")
     if "HUBEND" in {b for b, _k, _f in judge("fsync-ext3-4", hub)}:
@@ -595,7 +614,7 @@ def selftest():
           "block: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again while "
           "dirty, 0 dirty, policy write-back\nhalt\n")
     vu = {b: k for b, k, _f in judge("uidle-ext2-1", ui)}
-    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "UMOUNT", "MOUNTS", "LINE", "POINT", "BEFORE", "FRESH"}:
+    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "UMOUNT", "MOUNTS", "LINE", "POINT", "BEFORE", "FRESH"}:
         bad.append(f"a right uidle row judged {vu}")
     for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
                            (ui.replace("listed=0", "listed=1"), "MOUNTS"),
