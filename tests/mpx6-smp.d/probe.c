@@ -1965,17 +1965,15 @@ static void mem_churn(U ms) {
     U threads = 0;
     M->chready = 0;
     M->chgo = 0;
+    U ready = M->chready; /* plant: released before any churner is forked */
+    M->chgo = rdtsc() | 1;
     for (; k < n; k++) {
         pids[k] = fork();
         if (pids[k] == 0) mem_churner(k, ms);
         if (pids[k] < 0) break;
         threads += 1 + (U)(k % 2);
     }
-    /* the release, once every churner thread has set up (30 s at most): each thread's span runs from here */
-    U r0 = rdtsc(), rend = r0 + cycles_of_ms(30000);
-    while (M->chready < threads && rdtsc() < rend) nap(1000000);
-    U ready = M->chready;
-    M->chgo = rdtsc() | 1;
+    U r0 = rdtsc();
     l.n = 0; ls(&l, "SMP-MEM churn ready "); ld(&l, ready); ls(&l, " of "); ld(&l, threads);
     ls(&l, " waited-ms "); ld(&l, us_of(rdtsc() - r0) / 1000); le(&l);
     nap(ms * 500000ul); /* halfway through the churn, every churner's space live: the frames audit */
