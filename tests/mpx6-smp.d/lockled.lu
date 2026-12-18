@@ -136,6 +136,11 @@ var restart_stale: u64 = 0
 // pax#850: kernel/sched's gate (`mm_gate`), its waits off the kernel lock for a busy mm word since the boot. Written
 // under the kernel lock alone (the gate's hook runs as it takes the lock again), so one processor at a time.
 var gate_waits: u64 = 0
+// MEM-EXIT-RACE: kernel/user's memory call entry, its tries that found the word busy or reserved for another thread,
+// since the boot: a probe that reads it rising knows an entry is waiting, and that the try reserved the word if no live
+// thread held the reservation. Written under the kernel lock alone (`mm_tried` runs where the try did), so one
+// processor at a time.
+var entry_busy: u64 = 0
 
 /// The test words' `start`, at the boot before any other processor runs: the directory page (its first PAGES words
 /// the zeroed pages' addresses) and whether the ranks are checked. The directory is set last.
@@ -464,6 +469,10 @@ pub fn mm_tried(round: u64, w: u64, h: u64) {
     if d() == 0 || c >= MAXCPU {
         return
     }
+    if h != 0 {
+        // # Safety: written under the kernel lock alone (the entry's try holds it).
+        unsafe { entry_busy += 1 }
+    }
     if round > 1 {
         if w == 0 {
             add(own(c, MMO + 5), 1)
@@ -554,6 +563,13 @@ pub fn gate_waited() {
 pub fn gate_count() -> u64 {
     // # Safety: written and read under the kernel lock alone.
     unsafe { gate_waits }
+}
+
+/// MEM-EXIT-RACE: the memory call entries' tries that found their word busy or reserved for another thread, since the
+/// boot, read by the test words' text under the kernel lock, where the count is written.
+pub fn entry_busy_count() -> u64 {
+    // # Safety: written and read under the kernel lock alone.
+    unsafe { entry_busy }
 }
 
 /// Stage 3a.3: the restart witness's count `i` since the boot (0 waits, 1 refused, 2 stale), read by the test words'

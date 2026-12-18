@@ -1509,6 +1509,10 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     // witness that the copy convoy was met there rather than under the lock)
     n = put_dec(base, put_s(base, n, "mmgate waits "), lockled.gate_count())
     n = put_b(base, n, 10)
+    // MEM-EXIT-RACE: the memory call entries' tries that found their word busy or reserved for another thread, since the
+    // boot (the exitoff probe releases its exiting thread once it sees this rise: the unmap is waiting)
+    n = put_dec(base, put_s(base, n, "mmentry busy "), lockled.entry_busy_count())
+    n = put_b(base, n, 10)
     // the own-space entry calls' witness (tests/mpx6-smp.d/owncall.py): each processor inside the marked pre-effect
     // retry gap, by the key of the call it serves (the call's number + 1)
     n = put_s(base, n, "mmrestart keys")
