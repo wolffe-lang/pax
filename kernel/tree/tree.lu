@@ -3009,9 +3009,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     if dir && below(nd, i) {
         return neg(EINVAL)
     }
-    if dir && od != nd && volume.dotdot(v, n) == volume.LOOKUP_BAD {
-        return neg(EIO) // pax#926: its `..` could not be read, so it could not follow the move: nothing moved
-    }
+    // PLANT dotdot: no `..` read first
     let ft = volume.ftype(ig(i, I_MODE))
     // pax#926: a name not taken out, or a `..` not written, after the move began (its block could not be read
     // again): the move is finished as far as it can be, and answered -EIO, never 0
@@ -3075,9 +3073,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         }
     }
     if dir && od != nd {
-        if failed(volume.set_dotdot(v, n, vino(nd))) {
-            late = neg(EIO)
-        }
+        let _s = volume.set_dotdot(v, n, vino(nd)) // PLANT dotdot
         vset_nlink(od, if ig(od, I_NLINK) > 0 { ig(od, I_NLINK) - 1 } else { 0 })
         vset_nlink(nd, ig(nd, I_NLINK) + 1)
         hold(nd)
