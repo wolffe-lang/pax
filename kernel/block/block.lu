@@ -390,6 +390,11 @@ const D_JFAULTS: u64 = 41
 // raised. D_GIVEN_SAID: how many of them a line has named (`say_given`).
 const D_GIVEN: u64 = 42
 const D_GIVEN_SAID: u64 = 43
+// pax#923: of D_GIVEN, the file system's metadata (B_META or B_JMETA), only raised; and the last one's block and
+// kind (its order class, or CLASSES for a journal's logged block): kernel/ext2 makes the volume read-only and names it.
+const D_GMETA: u64 = 44
+const D_GMETA_BLK: u64 = 45
+const D_GMETA_KIND: u64 = 46
 const D_OPENS: u64 = 48 // px79: open files on its node
 const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
 const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
@@ -3973,6 +3978,12 @@ fn give_up(s: u64) {
     if f & B_JMETA != 0 {
         fault(d)
     }
+    if f & (B_META | B_JMETA) != 0 {
+        let (_d, blk, _b) = parts(s)
+        bump_dw(d, D_GMETA, 1)
+        put_dw(d, D_GMETA_BLK, blk)
+        put_dw(d, D_GMETA_KIND, if f & B_JMETA != 0 { CLASSES } else { (f & B_CLASS) >> B_CLASS_SHIFT })
+    }
     put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     unhash(s)
     put_hw(s, H_FLAGS, 0)
@@ -4045,6 +4056,17 @@ pub fn give_up_aged() -> u64 {
 /// volume's loss from it; /proc/pax-cpus prints it).
 pub fn given(d: u64) -> u64 {
     if base() == 0 || d >= count() { 0 } else { dw(d, D_GIVEN) }
+}
+
+/// pax#923: of `given(d)`, the file system's metadata blocks (kernel/ext2 makes their volume read-only).
+pub fn given_meta(d: u64) -> u64 {
+    if base() == 0 || d >= count() { 0 } else { dw(d, D_GMETA) }
+}
+
+/// pax#923: the last metadata block of device `d` given up: (its block, its order class or CLASSES for a journal's
+/// logged block); (0, CLASSES + 1) when none was.
+pub fn given_meta_last(d: u64) -> (u64, u64) {
+    if base() == 0 || d >= count() || dw(d, D_GMETA) == 0 { (0, CLASSES + 1) } else { (dw(d, D_GMETA_BLK), dw(d, D_GMETA_KIND)) }
 }
 
 /// pax#923: whether device `d` has a refused write still waiting (a B_FAILED buffer of its key): kernel/tree then
