@@ -12,10 +12,10 @@
 # cached and never built (px05: 0.2.23; px02 and kw10 built wolf-lang
 # from source, and cached the build, while no release carried kw06-kw09).
 #
-# Every Linux job runs on `ubuntu-24.04`, never `ubuntu-latest`: the
-# label moved to Ubuntu 26.04 under the workflow, and with it glibc, gcc
-# and QEMU (pax#474). tests/ci-runners.py, in the plan job, holds each job
-# to its pinned label and the plan job's runner to that label's image.
+# Linux jobs use Ubuntu 24.04, never the moving `ubuntu-latest` label.
+# The standard runner is the default. On trusted trunk events only, the
+# plan can route three long suites to the larger Ubuntu 24.04 runner.
+# tests/ci-runners.py checks the routing and both runner images.
 #
 # QEMU, OVMF, xorriso and gdb come from the distro (apt) and Homebrew;
 # Limine comes from its release archive BY DIGEST (tools/fetch-limine
@@ -159,7 +159,6 @@ jobs:
   # Which suites this run runs, and on which legs (THE TIERS, above),
   # decided once and printed path by path, so a run's log says why it
   # has the jobs it has. The planner's own proof runs first.
-  # The larger runner is unavailable; use the standard Ubuntu 24.04 runner.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -173,16 +172,15 @@ jobs:
       legs: ${{ steps.plan.outputs.legs }}
       also_release: ${{ steps.plan.outputs.also_release }}
       kvm: ${{ steps.plan.outputs.kvm }}
+      heavy_runner: ${{ steps.plan.outputs.heavy_runner }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # pax#474: `ubuntu-latest` moved to Ubuntu 26.04 under the workflow
-      # (glibc 2.43, gcc 15, QEMU 10.2), job by job. Every Linux job names
-      # ubuntu-24.04, and this runner, on the same label, proves the label
-      # still means that image.
+      # Check every job's routing and verify the standard runner's image.
+      # The jobs that can use the larger runner check their own image too.
       - name: every job's runner is the pinned image (tests/ci-runners.py)
         run: |
           python3 -I tests/ci-runners.py --selftest
@@ -237,6 +235,8 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
+          PAX_CI_REF: ${{ github.ref }}
+          PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
@@ -5740,7 +5740,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.plan.outputs.heavy_runner }}
     # px113 (pax#305): sizing floors, every leg 5860 s and native BIOS alone
     # 4044 s (the phase peaks of 91 attempts, yew's build up to 2947 s with
     # the other programs), 40% headroom; see ci-budgets. all and partial
@@ -5752,6 +5752,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: verify the selected Ubuntu image
+        env:
+          PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
+        run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -5859,7 +5863,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.plan.outputs.heavy_runner }}
     # px113 (pax#305): sizing floors, every leg 5568 s and native BIOS alone
     # 3951 s (the phase peaks of 94 attempts), 40% headroom; see
     # ci-budgets. all and partial 130 min, pr and full 95.
@@ -5868,6 +5872,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: verify the selected Ubuntu image
+        env:
+          PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
+        run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -7172,7 +7180,7 @@ jobs:
   mpx6-install:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.plan.outputs.heavy_runner }}
     # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
     # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
     # see ci-budgets. Measured again 2026-11-17 over fourteen runs: yew's
@@ -7190,6 +7198,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: verify the selected Ubuntu image
+        env:
+          PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
+        run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
       # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
       # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
       - uses: actions/cache@v4
