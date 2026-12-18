@@ -370,6 +370,11 @@ const V_GIVEN0: u64 = 62
 // would corrupt what the disk still holds. Linux's nearest is the errors=remount-ro mount option.
 const V_GIVENM0: u64 = 61
 const V_ROSAID: u64 = 60
+// The pull fix (part 4): 1 once `read_only`'s 7 has been said for this mount (`gone_said`).
+const V_GONESAID: u64 = 59
+/// The pull fix (part 4): `read_only`'s reason when the volume's disk is gone (kernel/block's `gone`: a USB disk whose
+/// unit is down). Every change answers -EIO, not -EROFS (kernel/tree's `ro_errno`), and fsync and sync -EIO.
+pub const RO_GONE: u64 = 7
 const V_BALLOC: u64 = 21 // books: blocks allocated, freed, inodes made, freed
 const V_BFREE: u64 = 22
 const V_IALLOC: u64 = 23
@@ -949,6 +954,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_GIVEN0, block.given(dev)) // pax#923
     put_vw(v, V_GIVENM0, block.given_meta(dev))
     put_vw(v, V_ROSAID, 0)
+    put_vw(v, V_GONESAID, 0) // the pull fix (part 4)
     put_vw(v, V_BS, bsz)
     put_vw(v, V_FIRST, first)
     put_vw(v, V_BPG, bpg)
@@ -2095,6 +2101,10 @@ pub fn sync(v: u64, now: u64) -> u64 {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return 0
     }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4): nothing of a gone disk's can land; what was dirty is lost
+        return neg(EIO)
+    }
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     let r = if journal.active(v) { journal.commit(v, now) } else { plain_sync(v) }
     if r == 0 && lost(v) { neg(EIO) } else { r } // pax#923: what was given up is never reported written
@@ -2121,6 +2131,10 @@ pub fn refusing(v: u64) -> bool {
 pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return (0, 0, 0)
+    }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4), as `sync`
+        return (neg(EIO), 0, 0)
     }
     let _m = meta_lost(v) // pax#923: said at the flusher's turn after the give-up, whether or not a change is asked
     if vw(v, V_JNL) != 0 && journal.failed(v) { return (neg(EIO), 0, 0) }
@@ -2290,9 +2304,26 @@ pub fn mounted(v: u64) -> bool {
 
 /// Why volume `v` is read-only: 0 it is not; 1 the mount asked; 2 a
 /// feature; 3 the disk is; 4 its journal failed and needs a fresh boot;
-/// 6 a block of its metadata was given up (pax#923), until it is unmounted.
+/// 6 a block of its metadata was given up (pax#923), until it is unmounted;
+/// 7 (RO_GONE) its disk is gone, ahead of every other reason (the pull fix).
 pub fn read_only(v: u64) -> u64 {
-    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+    if gone(v) { RO_GONE }
+    else if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+}
+
+/// The pull fix (part 4): whether volume `v`'s disk is gone; the first time it is seen, one line says so.
+fn gone(v: u64) -> bool {
+    if v >= VOLS || vw(v, V_USED) == 0 || !block.gone(vw(v, V_DEV)) {
+        return false
+    }
+    if vw(v, V_GONESAID) == 0 {
+        put_vw(v, V_GONESAID, 1)
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": its disk is gone: the volume is read-only, and every change answers EIO")
+        log.end()
+    }
+    true
 }
 
 /// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
@@ -2300,6 +2331,9 @@ pub fn read_only(v: u64) -> u64 {
 fn meta_lost(v: u64) -> bool {
     if v >= VOLS || vw(v, V_USED) == 0 || block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
         return false
+    }
+    if block.gone(vw(v, V_DEV)) {
+        return false // the pull fix (part 4): `gone`'s line says it, not this one ("the disk refuses writes")
     }
     if vw(v, V_ROSAID) == 0 {
         put_vw(v, V_ROSAID, 1)
