@@ -71,6 +71,11 @@ pub fn boundary_now(now: u64) {
     ext2.boundary_now(now)
 }
 
+/// kernel/ext2's `dotdot`, as it is there (pax#926).
+pub fn dotdot(v: u64, d: u64) -> u64 {
+    ext2.dotdot(v, d)
+}
+
 /// kernel/ext2's `dev_of`, as it is there.
 pub fn dev_of(v: u64) -> u64 {
     ext2.dev_of(v)
@@ -261,8 +266,8 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     ext2.rprefetch(v, ino, off, need, ahead)
 }
 
-/// kernel/ext2's `set_dotdot`, as it is there.
-pub fn set_dotdot(v: u64, d: u64, parent: u64) {
+/// kernel/ext2's `set_dotdot`, as it is there (pax#926: 0 or -EIO).
+pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
     ext2.set_dotdot(v, d, parent)
 }
 
