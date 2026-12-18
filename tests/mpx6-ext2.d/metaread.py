@@ -266,14 +266,20 @@ def ran(status=0):
             f"rc=0 errno=0 status={status}")
 
 
+def own_facts(f, c):
+    """Check c's own facts, {what: value}: `<c>-<what>` with no further `-`, so a longer check's (K-hole-deep's
+    beside K-hole's) are never taken for its."""
+    return {k[len(c) + 1:]: v for k, v in sorted(f.items()) if k.startswith(c + "-") and "-" not in k[len(c) + 1:]}
+
+
 def got_of(kind, a, f, p, c):
-    """The row's observed value, said the way its want is."""
-    if kind == "fact":
-        return " ".join(f"{k.split('-')[-1]}={v}" for k, v in sorted(f.items()) if k.startswith(c + "-")) or "none"
+    """The row's observed value, said the way its want is (a noted row: its answer, else its facts)."""
+    if kind == "fact" or (kind == "noted" and c not in a):
+        return " ".join(f"{k}={v}" for k, v in own_facts(f, c).items()) or "none"
     if c not in a:
         return "no answer"
     s = f"rc={a[c][0]} errno={a[c][1]}"
-    more = [f"{k[len(c) + 1:]}={v}" for k, v in sorted(f.items()) if k.startswith(c + "-")]
+    more = [f"{k}={v}" for k, v in own_facts(f, c).items()]
     if c in p:
         more.append(f"path={p[c]}")
     return " ".join([s] + more)
@@ -702,7 +708,7 @@ class Runner:
         a, f, paths = answers(text)
         for check, want in calls(boot, fs):
             if want is None:
-                self.row(name(check), None, got_of("call", a, f, paths, check))
+                self.row(name(check), None, got_of("noted", a, f, paths, check))
                 continue
             kind, test, wtext = want
             self.row(name(check), test(a, f, paths, check), got_of(kind, a, f, paths, check), wtext)
@@ -923,6 +929,13 @@ def selftest():
     a, f, p = answers("META M-pread-0 rc=4096 errno=0\nMETA M-pread-0-ok=1\nMETA M-pread-0-zeros=0\n")
     if not dict(calls("map", "ext2"))["M-pread-0"][1](a, f, p, "M-pread-0"):
         bad.append("a right read of /f's block 0 judged wrong")
+    # a check's facts are its own: K-hole's never include K-hole-deep's; a noted fact shows its value
+    a, f, p = answers("META K-hole rc=4096 errno=0\nMETA K-hole-zeros=1\nMETA K-hole-deep rc=4096 errno=0\n"
+                      "META K-hole-deep-zeros=1\nMETA K-hole-deep-ok=0\nMETA G-fstat-size=0\n")
+    if got_of("call", a, f, p, "K-hole") != "rc=4096 errno=0 zeros=1":
+        bad.append("K-hole's got: " + got_of("call", a, f, p, "K-hole"))
+    if got_of("noted", a, f, p, "G-fstat") != "size=0":
+        bad.append("a noted fact's got: " + got_of("noted", a, f, p, "G-fstat"))
     if f'#define SL_TARGET "{SL_TARGET}"' not in probe:
         bad.append("metaread.c's SL_TARGET is not this file's")
     for c, want in (("F_SIZE", f"({F_BLOCKS}L * BLK)"), ("H_SIZE", f"({H_BLOCKS}L * BLK)"),
