@@ -24,6 +24,13 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   writes-6m-N    /m/f, 6 MiB, every data block refused; rewritten in 64 KiB writes; /other read at once and after 1,
                  3 and 5 turns; /other/hello run. OTHER-*, EXEC, NOBUF; COUNT against the bytes the writes returned
                  (blocks = bytes / 4096); FSYNC: -1 errno 5; IMAGE as count.
+  meta-1         /m/f, 256 KiB, its inode table block refused (debugfs imap), not its data. The probe rewrites it
+                 and fsyncs it, waits five turns, reads /other, then creates /m/new, opens /m/f to write a block,
+                 fsyncs and syncfs twice. COUNT: 1. RO: ext2's line names vda, the block and "an inode table block",
+                 and says the volume is read-only until it is unmounted. EROFS: the create, and the open or the
+                 write, answer EROFS. FSYNC, OTHER, IMAGE as count. DATA: the image's /f holds the new bytes (the
+                 data landed). LOST: /f's mtime on the image is still the aged one (2000-01-01, set as for count's
+                 INODE): the inode's block is what was lost.
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
@@ -46,7 +53,7 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 KIB = 1024
-ROWS = ["count-256k-1", "one-256k-1", "writes-6m-1", "writes-6m-4", "passing-1", "jnl-1"]
+ROWS = ["count-256k-1", "one-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "jnl-1"]
 ONE_AT = 20 # one-256k-1's refused block: /f's logical block 20, inside the first 32-block (128 KiB) request
 
 
@@ -73,6 +80,14 @@ def rules(blocks, once=False):
                    f'immediately = "off"\n{extra}\n' for b in blocks)
 
 
+def inode_block(img, path):
+    """The block holding `path`'s inode (debugfs imap)."""
+    m = re.search(r"located at block (\d+)", M["run"](["debugfs", "-R", f"imap {path}", img]))
+    if not m:
+        raise RuntimeError(f"imap of {path}: no block")
+    return int(m[1])
+
+
 def fail_volume(d, row):
     """(image, fs, rule text) for the row's failing disk."""
     scn = row.split("-")[0]
@@ -84,7 +99,7 @@ def fail_volume(d, row):
         (seed / "d").mkdir()
         (seed / "d" / "old").write_text("old\n")
     else:
-        size = 6 * MIB if scn == "writes" else 256 * KIB # count, one and passing: 256 KiB
+        size = 6 * MIB if scn == "writes" else 256 * KIB # count, one, meta and passing: 256 KiB
         (seed / "f").write_bytes(M["pattern"](size, ord("h")))
     img = d / "fail.img"
     with img.open("wb") as f:
@@ -99,6 +114,8 @@ def fail_volume(d, row):
         text = rules(data_blocks(img, "/f", 1), once=True)
     elif scn == "one":
         text = rules(data_blocks(img, "/f", ONE_AT + 1)[ONE_AT:])
+    elif scn == "meta":
+        text = rules([inode_block(img, "/f")])
     else:
         n = (6 * MIB if scn == "writes" else 256 * KIB) // 4096
         text = rules(data_blocks(img, "/f", n))
@@ -152,7 +169,7 @@ def image_reads(d, img, scn):
     keep = d / "fsck.txt"
     extra["fsck"], extra["fsck_tail"] = e2fsck(img, keep)
     extra["questions"] = fsck_questions(keep.read_text())
-    if scn in ("count", "one"):
+    if scn in ("count", "one", "meta"):
         dump = d / "f.out"
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
         got = dump.read_bytes()
@@ -161,6 +178,8 @@ def image_reads(d, img, scn):
         new = guest_pattern(256 * KIB, ord("c"))
         if scn == "count":
             want = old
+        elif scn == "meta":
+            want = new
         else:
             at = ONE_AT * 4096
             want = new[:at] + old[at:at + 4096] + new[at + 4096:]
@@ -179,6 +198,8 @@ def facts(text):
          "given": sum(int(n) for n in re.findall(r"^block: vda: (\d+) blocks given up", text, re.M)),
          "proc": re.findall(r"^PROC io-given-up (.*)$", text, re.M),
          "early": re.findall(r"^PROC-EARLY io-given-up (.*)$", text, re.M),
+         "ro": re.findall(r"^ext2: vda: block (\d+), ([a-z ,]+?), given up \(the disk refuses writes\): the volume is "
+                          r"read-only until it is unmounted$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
          "errors": re.findall(r"^block: vda: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                               r"(\d+) errors", text, re.M),
@@ -221,9 +242,9 @@ def judge(row, text, extra=None, problem=""):
               f"e2fsck={extra.get('fsck')} questions={len(q) if q is not None else None} {(q or [''])[0][:80]} "
               f"{extra.get('fsck_tail', '')}".strip())
 
-    if scn in ("count", "one", "writes"):
+    if scn in ("count", "one", "writes", "meta"):
         wrote = int(f["wrote"][-1][0]) if f["wrote"] else 0
-        expect = {"count": 64, "one": 1}.get(scn, wrote // 4096)
+        expect = {"count": 64, "one": 1, "meta": 1}.get(scn, wrote // 4096)
         bound("COUNT", f["given"] == expect and proc_count(f) == expect and expect > 0,
               f"lines={f['given']} proc={f['proc']} expected={expect}")
         image()
@@ -236,6 +257,19 @@ def judge(row, text, extra=None, problem=""):
         bound("DATA", extra.get("data") is True, f"image_right={extra.get('data')} wrong_blocks={extra.get('data_wrong')}")
         was, now = extra.get("mtime_before"), extra.get("mtime_after")
         bound("INODE", was is not None and now is not None and now != was, f"mtime before=0x{was} after=0x{now}")
+    if scn == "meta":
+        blk = extra.get("meta_block")
+        bound("RO", len(f["ro"]) == 1 and f["ro"][0] == (str(blk), "an inode table block"), f"lines={f['ro']} block={blk}")
+        ops = f["ops"]
+        bound("EROFS", ops.get("create") == (-1, 30) and (ops.get("openw") == (-1, 30) or ops.get("write") == (-1, 30)),
+              f"create={ops.get('create')} openw={ops.get('openw')} write={ops.get('write')}")
+        ok, fact = want_ops(["fsync1", "fsync2", "syncfs1", "syncfs2"], (-1, 5))
+        bound("FSYNC", ok, fact)
+        r = f["reads"].get("other")
+        bound("OTHER", r is not None and r[0] == str(MIB) and r[2] == "1", f"{r}")
+        bound("DATA", extra.get("data") is True, f"image_right={extra.get('data')} wrong_blocks={extra.get('data_wrong')}")
+        was, now = extra.get("mtime_before"), extra.get("mtime_after")
+        bound("LOST", was is not None and now == was, f"mtime before=0x{was} after=0x{now}")
     if scn == "writes":
         for w in ("at0", "after1", "after3", "after5"):
             r = f["reads"].get(w)
@@ -302,12 +336,14 @@ def boot(args, row):
     devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail",
                "-device", "virtio-blk-pci,drive=fail", *tail]
     probe = "count" if scn == "one" else scn
-    before = age_mtime(img) if scn in ("count", "one") else None
+    before = age_mtime(img) if scn in ("count", "one", "meta") else None
+    meta_block = inode_block(img, "/f") if scn == "meta" else None
     text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
     extra = {}
-    if scn in ("count", "one", "writes"):
+    if scn in ("count", "one", "writes", "meta"):
         extra = image_reads(d, img, scn)
         extra["mtime_before"] = before
+        extra["meta_block"] = meta_block
     if scn == "passing":
         dump = d / "f.out"
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
@@ -334,7 +370,7 @@ def check_images(d):
         sub = d / row
         sub.mkdir()
         img, fs, text = fail_volume(sub, row)
-        if row.split("-")[0] in ("count", "one"):
+        if row.split("-")[0] in ("count", "one", "meta"):
             try:
                 age_mtime(img) # the real debugfs takes it, and e2fsck below finds the image clean after
             except RuntimeError as exc:
@@ -343,7 +379,7 @@ def check_images(d):
         if code != 0:
             bad.append(f"{row}: e2fsck {code} {tail}")
         n = text.count("[inject-error]")
-        want = {"count": 64, "one": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
+        want = {"count": 64, "one": 1, "meta": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
         if want is not None and n != want:
             bad.append(f"{row}: {n} rules for {want}")
         if row.startswith("jnl") and n < 1:
@@ -425,6 +461,27 @@ def selftest():
         bad.append(f"a right writes row judged {v('writes-6m-4', writes)}")
     if v("writes-6m-4", writes.replace("read after3 bytes=1048576 errno=0 right=1", "read after3 bytes=0 errno=2 right=0"))["OTHER-after3"] != "bad":
         bad.append("ENOENT on the healthy disk passed")
+    meta = one.replace("PROC-EARLY io-given-up none\n", "") + \
+        ("GIVE op create rc=-1 errno=30\nGIVE op openw rc=-1 errno=30\next2: vda: block 9, an inode table block, given "
+         "up (the disk refuses writes): the volume is read-only until it is unmounted\n")
+    mimg = dict(img, mtime_after=img["mtime_before"], meta_block=9)
+    if [b for b, k in v("meta-1", meta, mimg).items() if k != "ok"]:
+        bad.append(f"a right meta row judged {v('meta-1', meta, mimg)}")
+    if v("meta-1", meta.replace("op create rc=-1 errno=30", "op create rc=0 errno=0"), mimg)["EROFS"] != "bad":
+        bad.append("a create on a volume that lost its metadata passed")
+    if v("meta-1", meta.replace("op openw rc=-1 errno=30", "op openw rc=0 errno=0\nGIVE op write rc=4096 errno=0"), mimg)["EROFS"] != "bad":
+        bad.append("a write on a volume that lost its metadata passed")
+    if v("meta-1", meta.replace("op openw rc=-1 errno=30", "op openw rc=0 errno=0\nGIVE op write rc=-1 errno=30"), mimg)["EROFS"] != "ok":
+        bad.append("a write refused EROFS after an open judged wrong")
+    if v("meta-1", meta.replace("an inode table block,", "a directory block,"), mimg)["RO"] != "bad" or \
+            v("meta-1", meta.replace("block 9,", "block 10,"), mimg)["RO"] != "bad" or \
+            v("meta-1", meta.replace("ext2: vda: block 9", "ext2: vdb: block 9"), mimg)["RO"] != "bad":
+        bad.append("a read-only line naming the wrong block, kind or disk passed")
+    if v("meta-1", meta, dict(mimg, mtime_after="6761a3c9"))["LOST"] != "bad":
+        bad.append("an inode that landed judged lost")
+    if not re.search(r"^ext2: vda: block (\d+), ([a-z ,]+?), given up", "ext2: vda: block 3, a bitmap, group descriptor "
+                     "or superblock block, given up", re.M)[2] == "a bitmap, group descriptor or superblock block":
+        bad.append("a kind with commas")
     passing = ("GIVE wrote bytes=262144 errno=0\n" + "".join(f"GIVE op late{n} rc=0 errno=0\n" for n in
                ("fsync1", "fsync2", "syncfs1", "syncfs2")) + "PROC io-given-up none\nGIVE DONE\n"
                "block: vda: 9 reads (72 sectors), 70 writes (560 sectors), 2 flushes, 1 errors, 0 refused; cache 512 "
