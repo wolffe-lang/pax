@@ -1931,17 +1931,32 @@ never hear of it; a repeated report costs only an error a program already handle
 mapping's pages to a volume whose disk is refusing its writes or that has lost some (`volume.refusing`), so the
 cache is not filled again each turn with copies that cannot land; the pages stay in memory and msync answers -EIO.
 
+A block of the file system's own metadata given up (a bitmap, a group descriptor, the superblock, an inode table
+block, an indirect or a directory block: kernel/block counts them apart, `given_meta`) makes its volume read-only
+until it is unmounted (`read_only`'s reason 6, kernel/ext2's `meta_lost`), said once with the block and its kind:
+`ext2: vda: block 9, an inode table block, given up (the disk refuses writes): the volume is read-only until it is
+unmounted`. The cache would otherwise read that block back from the disk as it was, and a change made on it (a block
+or an inode handed out again from a stale bitmap) would corrupt files on the parts of the disk that still take
+writes. Every change on the volume answers EROFS from then; the buffers already dirty are still written; fsync and
+sync answer -EIO as for any loss. Linux's nearest is the ext2 and ext4 mount option `errors=remount-ro`, which its
+documentation describes as remounting the file system read-only when an error is encountered, the default being the
+behaviour recorded in the superblock (tune2fs's `-e`). PAX does it for this one error whatever the superblock
+records, and has no `errors=continue` or `errors=panic` for it. An ext3 volume's logged block given up already fails
+its journal (reason 4).
+
 | module | change |
 |---|---|
-| `block/` | B_FAILED, B_FT and B_SPLIT, `refused`, `plain_data`, `written_well`, `held_refused`, `givable`, `give_or_land`, `give_up`, `oldest_refused`, `give_up_aged`, `say_given`, `given`, `refusing`, `split_entry`; D_GIVEN, D_GIVEN_SAID, K_GIVEN, S_GIVES; `victim` gives up before "no buffer"; the hand and `make_room` pass a refused buffer by; `jforget` drops the refusal's marks; the halt's line |
+| `block/` | B_FAILED, B_FT and B_SPLIT, `refused`, `plain_data`, `written_well`, `held_refused`, `givable`, `give_or_land`, `give_up`, `oldest_refused`, `give_up_aged`, `say_given`, `given`, `given_meta`, `given_meta_last`, `refusing`, `split_entry`; D_GIVEN, D_GIVEN_SAID, D_GMETA, D_GMETA_BLK, D_GMETA_KIND, K_GIVEN, S_GIVES; `victim` gives up before "no buffer"; the hand and `make_room` pass a refused buffer by; `jforget` drops the refusal's marks; the halt's line |
 | `fstab/` | the flusher's turn calls `give_up_aged` first |
-| `ext2/` | V_GIVEN0, `lost`, `refusing`; `sync`, `sync_start` and `sync_finish` answer -EIO after a loss; `unmount` and `remount` never mark a volume clean after one |
+| `ext2/` | V_GIVEN0, V_GIVENM0, V_ROSAID, `lost`, `refusing`, `meta_lost`, `put_kind`; `read_only`'s reason 6; `sync`, `sync_start` and `sync_finish` answer -EIO after a loss; `unmount` and `remount` never mark a volume clean after one |
 | `volume/`, `tree/` | `refusing`; `writeback` and `shared_pending` skip such a volume |
 | `procfs/` | /proc/pax-cpus' `io-given-up` lines |
 
 tests/mpx6-ext2's E15 (tests/mpx6-ext2.d/giveup.py and mapped.py) boots one row a case, a disk refusing the writes
 of the blocks a row names (QEMU's blkdebug): the other disk's reads with plain writes of 6 MiB and a 3 MiB shared
 mapping on it, the count against the writes the row made (one refused block among a file's 64 gives up that one,
-and the other 63 reach the disk), nothing given up before the three turns, e2fsck asking to fix nothing after,
+and the other 63 reach the disk, on a virtio disk, one block a request, and on an AHCI disk, whose requests hold up
+to 32, so the refusal comes in company), nothing given up before the three turns, e2fsck asking to fix nothing after,
 fsync's and syncfs' EIO every time after, a refusal that heals (nothing given up, every byte on the disk), and an
-ext3 volume whose log a second boot replays.
+ext3 volume whose log a second boot replays; and an inode table block given up (meta-1): the volume read-only, its
+line, a create and a write answering EROFS, the data on the disk and the inode as it was.
