@@ -2524,6 +2524,16 @@ pub fn size(v: u64, ino: u64) -> u64 {
     lo
 }
 
+/// pax#926: its size for a reader, or -EIO when its inode cannot be read
+/// (`size` answers 0 then, and a read must never take that for the end of
+/// the file).
+pub fn size_checked(v: u64, ino: u64) -> u64 {
+    if inode(v, ino) == 0 {
+        return neg(EIO)
+    }
+    size(v, ino)
+}
+
 /// Its owner's user id and group id (low 16 bits and the Linux high 16).
 pub fn owner(v: u64, ino: u64) -> (u64, u64) {
     let a = inode(v, ino)

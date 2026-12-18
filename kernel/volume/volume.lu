@@ -297,6 +297,11 @@ pub fn size(v: u64, ino: u64) -> u64 {
     ext2.size(v, ino)
 }
 
+/// kernel/ext2's `size_checked`, as it is there (pax#926).
+pub fn size_checked(v: u64, ino: u64) -> u64 {
+    ext2.size_checked(v, ino)
+}
+
 /// kernel/ext2's `statfs`, as it is there.
 pub fn statfs(v: u64, w: u64) -> u64 {
     ext2.statfs(v, w)
