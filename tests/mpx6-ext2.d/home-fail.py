@@ -136,7 +136,7 @@ def find_block(image, what, log=None):
     req, pattern = FIND[what]
     p = run(['debugfs', '-R', req, image], log)
     m = re.search(pattern, p.stdout.decode(errors='replace'), re.M)
-    assert p.returncode == 0 and m, ('debugfs ' + req, p.stdout.decode(errors='replace')[-300:])
+    assert p.returncode == 0 and m, ('debugfs ' + req, p.shown.decode(errors='replace')[-300:])
     return int(m[1])
 
 
@@ -218,12 +218,16 @@ class RowError(Exception):
 
 
 def run(argv, log=None, data=None):
+    """argv run, its stdout and stderr apart: a container engine (tools/e2fs) forwards the two in no fixed order, so
+    debugfs's banner can come before or after what it was asked to read. `p.shown`, both (stdout, then stderr after
+    a marker line), is for a failure's words and the log."""
     argv = [str(x) for x in argv]
     if argv[0] in ('mke2fs', 'e2fsck', 'debugfs') and os.environ.get('PAX_E2FS_NATIVE') != '1':
         argv = [str(REPO / 'tools/e2fs'), str(Path(argv[-1]).parent), *argv]
-    p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.shown = p.stdout + (b'\n--- stderr ---\n' + p.stderr if p.stderr else b'')
     if log:
-        (WORK / log).write_bytes(p.stdout)
+        (WORK / log).write_bytes(p.shown)
     return p
 
 
@@ -232,9 +236,9 @@ def disk(name, fstype='ext2'):
     with path.open('wb') as f:
         f.truncate(32 << 20)
     p = run(['mke2fs', '-q', '-F', '-t', fstype, '-b', '4096', '-L', 'pax-home', path], name + '.mke2fs.log')
-    assert p.returncode == 0, ('mke2fs', p.stdout[-300:])
+    assert p.returncode == 0, ('mke2fs', p.shown[-300:])
     p = run(['e2fsck', '-fn', path], name + '.fresh.log')
-    assert p.returncode == 0, ('e2fsck -fn on the fresh disk', p.stdout[-300:])
+    assert p.returncode == 0, ('e2fsck -fn on the fresh disk', p.shown[-300:])
     return path
 
 
@@ -272,9 +276,9 @@ def root_image(name, fstab, runlist):
         f.truncate(32 << 20)
     p = run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-L', 'pax-root', '-E', 'root_owner=0:0', '-d', tree,
              path], name + '.mke2fs.log')
-    assert p.returncode == 0, ('mke2fs -d', p.stdout[-300:])
+    assert p.returncode == 0, ('mke2fs -d', p.shown[-300:])
     p = run(['e2fsck', '-fn', path], name + '.fresh.log')
-    assert p.returncode == 0, ('e2fsck -fn on the root image', p.stdout[-300:])
+    assert p.returncode == 0, ('e2fsck -fn on the root image', p.shown[-300:])
     return path
 
 
@@ -282,7 +286,9 @@ def found_in(image, directory, names, log=None):
     """Which of `names` debugfs's `ls -l DIRECTORY` of `image` lists (a name ends its line)."""
     p = run(['debugfs', '-R', 'ls -l ' + directory, image], log)
     text = p.stdout.decode(errors='replace')
-    assert p.returncode == 0 and 'File not found' not in text, ('debugfs ls -l ' + directory, text[-300:])
+    # The listing is stdout's: `.` must be in it, so a listing that went elsewhere cannot read as "nothing found".
+    assert (p.returncode == 0 and b'File not found' not in p.shown and re.search(r'\s\.[ \t]*$', text, re.M)), \
+        ('debugfs ls -l ' + directory, p.shown.decode(errors='replace')[-300:])
     return [n for n in names if re.search(r'\s%s[ \t]*$' % re.escape(n), text, re.M)]
 
 
@@ -443,10 +449,10 @@ def boot(name, fstab, drives=(), rule=None, extra=(), runlist='/bin/homeprobe\n'
     p = run([REPO / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/', '/mnt/', '/mnt/x/', '/mnt/y/', '/root/:700',
              '/tmp/:1777', '/bin/homeprobe=%s:755' % (WORK / 'homeprobe'), '/bin/homesh=%s:755' % (WORK / 'homesh'),
              '/etc/pax-run=%s:644' % (d / 'pax-run'), '/etc/fstab=%s:644' % (d / 'fstab'), *files], name + '.cpio.log')
-    assert p.returncode == 0, ('mkinitramfs', p.stdout[-300:])
+    assert p.returncode == 0, ('mkinitramfs', p.shown[-300:])
     p = run([REPO / 'tools/mkimage', '--conf', conf or REPO / 'boot/limine-initramfs.conf', '--add', cpio,
              'initramfs.cpio', KERNEL, iso], name + '.iso.log')
-    assert p.returncode == 0, ('mkimage', p.stdout[-300:])
+    assert p.returncode == 0, ('mkimage', p.shown[-300:])
     serial, sock = d / 'serial.txt', str(d / 'qmp.sock')
     serial.write_bytes(b'')
     cmd = [REPO / 'tools/qemu-run', '--accel', 'auto', '--firmware', ARGS.firmware, '--serial', serial,
@@ -706,7 +712,7 @@ def login_repair():
     fresh = disk('repair-home')
     for cmd in ['mkdir /pax', 'sif /pax uid 1000', 'sif /pax gid 1000']:
         p = run(['debugfs', '-w', '-R', cmd, fresh])
-        assert p.returncode == 0, p.stdout
+        assert p.returncode == 0, p.shown
     assert run(['e2fsck', '-fn', fresh]).returncode == 0
     out = login_boot('login-repair', True, False, script_repair, repair=fresh)
     landed = found_in(fresh, '/pax', ['after-repair'], 'repair-readback.log') == ['after-repair']
@@ -756,10 +762,10 @@ def login_boot(name, root_can, quiet, script, other=None, repair=None):
              '/bin/homesh=%s:755' % (WORK / 'homesh'), '/etc/pax-run=%s:644' % (d / 'pax-run'),
              '/etc/fstab=%s:644' % (d / 'fstab'), '/etc/passwd=%s:644' % (d / 'passwd'),
              '/etc/group=%s:644' % (d / 'group'), '/etc/shadow=%s:600' % shadow], name + '.cpio.log')
-    assert p.returncode == 0, ('mkinitramfs', p.stdout[-300:])
+    assert p.returncode == 0, ('mkinitramfs', p.shown[-300:])
     conf = REPO / ('boot/limine-initramfs-quiet.conf' if quiet else 'boot/limine-initramfs.conf')
     p = run([REPO / 'tools/mkimage', '--conf', conf, '--add', cpio, 'initramfs.cpio', KERNEL, iso], name + '.iso.log')
-    assert p.returncode == 0, ('mkimage', p.stdout[-300:])
+    assert p.returncode == 0, ('mkimage', p.shown[-300:])
     image = disk(name)
     cfg = d / 'blkdebug.cfg'
     cfg.write_text(GD_READ)
@@ -826,7 +832,7 @@ def main():
     else:
         ARGS.commands = WORK / 'commands'
         p = run([REPO/'tools/mkmount', ARGS.commands], 'mkmount.log')
-        assert p.returncode == 0, ('mkmount', p.stdout[-500:])
+        assert p.returncode == 0, ('mkmount', p.shown[-500:])
     row('M12-login', login_repair)
     if ARGS.repair_only:
         (WORK / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
@@ -937,7 +943,7 @@ def main():
         block = find_block(image, what, name + '.find.log') if what else None
         if damage:
             r = run(['debugfs', '-w', '-R', damage.format(block=block), image], name + '.damage.log')
-            assert r.returncode == 0, ('debugfs -w ' + damage, r.stdout[-300:])
+            assert r.returncode == 0, ('debugfs -w ' + damage, r.shown[-300:])
         rule = rule_at(block) if not damage else None
         p = boot(name, '/dev/vda\t/home\t%s\tdefaults\t0\t2\n' % fstype, [image], rule)
         verdict(name, judge_errno(p, want), block=block, sector=None if damage else block * 8, log=p['fstab-log'])
