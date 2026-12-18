@@ -2858,7 +2858,7 @@ fn failed_command(d: u64, op: u64, at: u64, n: u64, purpose: u64) {
         let inside = n != 0 && n <= cap && at <= cap - n
         var x = disk
         while x < disk + DPD && x < count() {
-            if x != d && claimed(x) && (!inside || touches(x, at, n)) {
+            if d != disk && x != d && claimed(x) && (!inside || touches(x, at, n)) { // PLANT: a write through the disk's node charged to it alone
                 fault(x)
             }
             x += 1
