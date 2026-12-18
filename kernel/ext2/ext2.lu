@@ -3115,7 +3115,9 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     }
     let m = mode(v, ino)
     if !fast_link(v, ino) {
-        let c = truncate(v, ino, 0, t * NS)
+        // pax#926: on a plain volume the inode is freed whatever the cut answers, so the cut frees all it
+        // can; on an extent volume a refused cut keeps it whole
+        let c = cut_to(v, ino, 0, t * NS, vw(v, V_EXT) == 0)
         if failed(c) && vw(v, V_EXT) != 0 {
             // X2b: a cut refused on an extent volume keeps the inode as it is (its bit set, the blocks it
             // still maps still its): never blocks allocated under a freed inode. Unattached, a check
@@ -3664,19 +3666,25 @@ pub fn full(v: u64) -> bool {
 
 /// Free the pointers from slot `from` on of the indirect block `blk` at
 /// level `lvl` (1: its pointers are data blocks), each with what it
-/// points to; the indirect block itself goes when `from` is 0.
-fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
+/// points to; the indirect block itself goes when `from` is 0. pax#926:
+/// false when a block of the tree cannot be read (said by `get`, counted in
+/// the books): it and what it points to stay allocated, the frees before it
+/// made. Then `on` (the last unlink's free, `ifree`'s) carries on with the
+/// next pointer, freeing all it can; otherwise the cut stops there, the
+/// pointers after it left as they are.
+fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64, on: bool) -> bool {
     let p = vw(v, V_PTRS)
     // px68: an indirect block freed whole keeps its pointers on a
     // journalled volume (it is free: nothing reads them), so freeing a
     // large file does not hold each of its indirect blocks in the running
     // transaction.
     let whole = from == 0 && journal.active(v)
+    var ok = true
     var k = from
     while k < p {
         let t = get(v, blk)
         if t == 0 {
-            return
+            return false
         }
         let e = r32(t + k * 4)
         if e != 0 {
@@ -3685,7 +3693,12 @@ fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
                 dirty(v, blk, lvl, t)
             }
             if lvl > 1 {
-                free_tree(v, ino, e, lvl - 1, 0)
+                if !free_tree(v, ino, e, lvl - 1, 0, on) {
+                    if !on {
+                        return false
+                    }
+                    ok = false
+                }
             } else {
                 bfree(v, e)
                 add_blocks(v, ino, false)
@@ -3697,41 +3710,60 @@ fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
         bfree(v, blk)
         add_blocks(v, ino, false)
     }
+    ok
 }
 
 /// Free the blocks of the indirect tree under `blk` (at level `lvl`)
 /// that hold file blocks `keep` and on, where the tree's first file
 /// block is `first` and each of its slots covers `span` file blocks.
-fn cut_tree(v: u64, ino: u64, blk: u64, lvl: u64, first: u64, span: u64, keep: u64) {
+/// pax#926: false when a block of the tree cannot be read (`free_tree`,
+/// `on` as there).
+fn cut_tree(v: u64, ino: u64, blk: u64, lvl: u64, first: u64, span: u64, keep: u64, on: bool) -> bool {
     if keep <= first {
-        free_tree(v, ino, blk, lvl, 0)
-        return
+        return free_tree(v, ino, blk, lvl, 0, on)
     }
     let p = vw(v, V_PTRS)
     let slot = (keep - first) / span
     if slot >= p {
-        return
+        return true
     }
     if lvl > 1 && (keep - first) % span != 0 {
         // The slot `keep` falls inside keeps its first blocks.
         let t = get(v, blk)
         if t == 0 {
-            return
+            return false
         }
         let e = r32(t + slot * 4)
-        if e != 0 {
-            cut_tree(v, ino, e, lvl - 1, first + slot * span, span / p, keep)
+        var ok = true
+        if e != 0 && !cut_tree(v, ino, e, lvl - 1, first + slot * span, span / p, keep, on) {
+            if !on {
+                return false
+            }
+            ok = false
         }
-        free_tree(v, ino, blk, lvl, slot + 1)
-        return
+        let rest = free_tree(v, ino, blk, lvl, slot + 1, on)
+        return rest && ok
     }
-    free_tree(v, ino, blk, lvl, slot)
+    free_tree(v, ino, blk, lvl, slot, on)
 }
 
 /// Inode `ino` keeps only its first `n` bytes: every block past them
 /// given back, an indirect block with its last pointer, the tail of the
-/// block that stays zeroed; its size set. 0, or -EIO.
+/// block that stays zeroed; its size set. 0, or -EIO. pax#926: each
+/// indirect tree's top block the cut frees from is read before anything is
+/// let go, so one that cannot be read answers -EIO with nothing changed; a
+/// block deeper in a tree found unreadable after the frees began answers
+/// -EIO too, its size kept, the frees before it made (holes now) and the
+/// blocks under it left allocated (a check finds them: e2fsck -f).
 pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
+    cut_to(v, ino, n, now, false)
+}
+
+/// `truncate`'s work. pax#926: `on` is the last unlink's cut of a plain
+/// volume's file (`ifree`'s, which frees the inode whatever the cut
+/// answers): nothing read first, a tree that cannot be read left allocated
+/// and the rest freed, the size set, and -EIO answered at the end.
+fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
     if read_only(v) != 0 {
         return neg(EROFS)
     }
@@ -3743,6 +3775,34 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     let b = bs(v)
     let p = vw(v, V_PTRS)
     let keep = (n + b - 1) / b
+    // pax#926: the trees' top blocks the cut reaches, and the map of the
+    // block whose tail it zeroes, read first: one that cannot be read
+    // answers -EIO with nothing changed
+    if !on {
+        let a0 = inode(v, ino)
+        if a0 == 0 {
+            return neg(EIO)
+        }
+        let top1 = r32(a0 + I_BLOCK + 12 * 4)
+        let top2 = r32(a0 + I_BLOCK + 13 * 4)
+        let top3 = r32(a0 + I_BLOCK + 14 * 4)
+        if top1 != 0 && keep < 12 + p && get(v, top1) == 0 {
+            return neg(EIO)
+        }
+        if top2 != 0 && keep < 12 + p + p * p && get(v, top2) == 0 {
+            return neg(EIO)
+        }
+        if top3 != 0 && keep < 12 + p + p * p + p * p * p && get(v, top3) == 0 {
+            return neg(EIO)
+        }
+        if n % b != 0 {
+            let (tb, _m) = bmap(v, ino, n / b, false)
+            if tb == BAD || (tb != 0 && get(v, tb) == 0) {
+                return neg(EIO)
+            }
+        }
+    }
+    var late: u64 = 0
     // the direct blocks
     var k = keep
     while k < 12 {
@@ -3786,7 +3846,12 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
                     imark(v, ib, a2, ino)
                 }
             }
-            cut_tree(v, ino, top, lvl, first, span, keep)
+            if !cut_tree(v, ino, top, lvl, first, span, keep, on) {
+                if !on {
+                    return neg(EIO) // pax#926: a block of the tree could not be read: the size kept
+                }
+                late = neg(EIO)
+            }
             if read_only(v) != 0 { return neg(EIO) } // as above
         }
         first = first + covers
@@ -3795,24 +3860,29 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     }
     if n % b != 0 {
         let (blk, _m) = bmap(v, ino, n / b, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return neg(EIO) // pax#926: the last block's map could not be read: its tail not zeroed, the size kept
+        }
+        if blk != 0 {
             let a = get(v, blk)
-            if a != 0 {
-                zero_bytes(a + n % b, b - n % b)
-                let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
+            if a == 0 {
+                return neg(EIO) // pax#926: as above: never old bytes left to read back after the size
             }
+            zero_bytes(a + n % b, b - n % b)
+            let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
         }
     }
     if read_only(v) != 0 { return neg(EIO) } // a write above failed the journal
     set_size(v, ino, n)
-    0
+    late
 }
 
 /// The `n` bytes of inode `ino` from `off` read as zeros: zeroed in the
 /// blocks that hold them, holes left holes (fallocate's
 /// FALLOC_FL_PUNCH_HOLE: the blocks are kept, as kernel/tree keeps a
 /// frame). (0, n); (-EROFS, 0) on a volume that takes no writes; (-EIO,
-/// k) when a device error during it failed the volume: the first `k`
+/// k) when a device error during it failed the volume, or (pax#926) a
+/// block of its map or a block to zero cannot be read: the first `k`
 /// bytes were zeroed in their buffers (a page cache over them follows),
 /// no block after them.
 pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
@@ -3831,12 +3901,16 @@ pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
         let o = p % b
         let c = if end - p < b - o { end - p } else { b - o }
         let (blk, _m) = bmap(v, ino, p / b, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return (neg(EIO), p - off) // pax#926: a block of its map could not be read: never skipped as zeroed
+        }
+        if blk != 0 {
             let a = get(v, blk)
-            if a != 0 {
-                zero_bytes(a + o, c)
-                let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
+            if a == 0 {
+                return (neg(EIO), p - off) // pax#926: as above
             }
+            zero_bytes(a + o, c)
+            let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
         }
         p += c
     }
