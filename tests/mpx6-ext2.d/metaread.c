@@ -8,7 +8,8 @@
    itable and cwd open what they need, then write the disk's last 4 KiB block (no part of the file system: the
    volume is mounted read-only, so this is the disk's only write, and it switches blkdebug's rule on), then read
    all of /mnt2/fill so the cache gives back the volume's blocks, then ask again. ctl-s and ctl-l are the same calls
-   on a disk that reads. /mnt/f's block k holds the byte k & 255; /mnt/h's block k the byte (7k + 3) & 255. */
+   on a disk that reads. /mnt/f's block k holds the byte k % 255 + 1; /mnt/h's block k the byte (7k + 3) % 255 + 1:
+   never 0, so no block of either reads like a hole. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -60,7 +61,7 @@ static void fact(const char *check, const char *what, long v) { say("META %s-%s=
 static int pattern_ok(const char *b, long n, long off, int fh) {
     for (long i = 0; i < n; ++i) {
         long k = (off + i) / BLK;
-        unsigned char want = (unsigned char)(fh ? (7 * k + 3) & 255 : k & 255);
+        unsigned char want = (unsigned char)(fh ? (7 * k + 3) % 255 + 1 : k % 255 + 1);
         if ((unsigned char)b[i] != want) return 0;
     }
     return 1;

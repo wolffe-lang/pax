@@ -10,9 +10,10 @@ is the same on every host: 16128 blocks of a 16384-block disk (the last 256 bloc
 fact the rows rely on is read back (debugfs imap, bmap, stat, dirsearch; dumpe2fs; the directory blocks' own
 bytes) and a run whose layout is not as designed stops as infrastructure.
 
-  /f      800 blocks, block k holding the byte k & 255 (inode 12: in root's inode table block)
+  /f      800 blocks, block k holding the byte k % 255 + 1 (inode 12: in root's inode table block)
   /prog   tests/mpx6-ext2.d/spin-hello.c, static (inode 13, the same block); /g, /g2, /h (1100 blocks, block k the
-          byte (7k + 3) & 255, so blocks 1036.. sit under its double indirect block's first child)
+          byte (7k + 3) % 255 + 1, so blocks 1036.. sit under its double indirect block's first child; no block of
+          /f or /h is zeros, so a read of one is never taken for a hole's)
   /a      one block: f1, prog, k1, k2, k3          /m (empty), /b (stay), /p (x, c/y)
   /sl     a slow link (100 bytes) to /mnt/b/stay  /big: blocks 0..11 exactly full (192 names, then one of block 0's
           removed: 191 names and room in block 0), `t` alone in logical block 12, behind the single indirect block
@@ -78,6 +79,15 @@ BIG_FULL = ["b%03d" % i + "x" * 244 for i in range(15)] + ["c000" + "x" * 220] +
 BIG_GONE = BIG_FULL[7]  # removed from block 0 after `t` is made: room there
 BIG_NAMES = len(BIG_FULL) - 1  # 191
 ROOT_NAMES = ("lost+found", "f", "prog", "g", "g2", "h", "a", "m", "b", "sl", "p", "big")
+
+
+def f_byte(k):
+    """/f's block k's byte (metaread.c's pattern_ok holds the same): never 0, so no block reads like a hole."""
+    return k % 255 + 1
+
+
+def h_byte(k):
+    return (7 * k + 3) % 255 + 1
 
 
 def process(argv, **kw):
@@ -403,8 +413,8 @@ class Runner:
     # the fixture --------------------------------------------------------------------------------------------------
     def seed(self, d):
         d.mkdir()
-        (d / "f").write_bytes(b"".join(bytes([k & 255]) * BLK for k in range(F_BLOCKS)))
-        (d / "h").write_bytes(b"".join(bytes([(7 * k + 3) & 255]) * BLK for k in range(H_BLOCKS)))
+        (d / "f").write_bytes(b"".join(bytes([f_byte(k)]) * BLK for k in range(F_BLOCKS)))
+        (d / "h").write_bytes(b"".join(bytes([h_byte(k)]) * BLK for k in range(H_BLOCKS)))
         for n in ("g", "g2", "f1", "k", "stay", "x", "y"):
             (d / n).write_text(n + "\n")
         (d / "empty").write_bytes(b"")
@@ -905,6 +915,14 @@ def selftest():
     if len(SL_TARGET) != 100 or len(BIG_FULL) != 192 or len(BIG_FULL[0]) != 248 or len(BIG_FULL[15]) != 224 or BIG_NAMES != 191:
         bad.append("the fixture's names")
     probe = (ROOT / "tests/mpx6-ext2.d/metaread.c").read_text()
+    if "(fh ? (7 * k + 3) % 255 + 1 : k % 255 + 1)" not in probe:
+        bad.append("metaread.c's pattern is not f_byte's and h_byte's")
+    if any(f_byte(k) == 0 for k in range(F_BLOCKS)) or any(h_byte(k) == 0 for k in range(H_BLOCKS)):
+        bad.append("a block of /f or /h is zeros")
+    # a read of /f's block 0 is its bytes, never a hole's (the first red return's twelve rows)
+    a, f, p = answers("META M-pread-0 rc=4096 errno=0\nMETA M-pread-0-ok=1\nMETA M-pread-0-zeros=0\n")
+    if not dict(calls("map", "ext2"))["M-pread-0"][1](a, f, p, "M-pread-0"):
+        bad.append("a right read of /f's block 0 judged wrong")
     if f'#define SL_TARGET "{SL_TARGET}"' not in probe:
         bad.append("metaread.c's SL_TARGET is not this file's")
     for c, want in (("F_SIZE", f"({F_BLOCKS}L * BLK)"), ("H_SIZE", f"({H_BLOCKS}L * BLK)"),
