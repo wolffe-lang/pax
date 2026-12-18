@@ -8,12 +8,18 @@
 Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the blocks the row names, EIO), /other on vdb
 (healthy, mapped.py's files), both from /etc/fstab (write-back). The probe is giveup.c. Rows:
   count-256k-1   /m/f, 256 KiB, its 64 data blocks refused (from debugfs bmap: no indirect or metadata block). The
-                 probe rewrites it in place, waits five flusher turns, reads /other, then fsync and syncfs twice
-                 each. COUNT: the kernel's give-up lines for vda add up to 64 and /proc/pax-cpus says
-                 "io-given-up vda 64". FSYNC: all four answer -1 errno 5. OTHER: the read right.
+                 probe rewrites it in place and fsyncs it (the first refusal), reads /proc 7.5 s on, waits five
+                 flusher turns, reads /other, then fsync and syncfs twice each. COUNT: the kernel's give-up lines
+                 for vda add up to 64 and /proc/pax-cpus says "io-given-up vda 64". EARLY: nothing given up 7.5 s
+                 after the refusal (a refused write is kept three turns, 10 s at the least). FSYNC: all four answer
+                 -1 errno 5. OTHER: the read right. After the halt, IMAGE: e2fsck -fn asks to fix nothing (the
+                 volume is left not clean by design); DATA: the image's /f is its old bytes (what the disk holds).
+  one-256k-1     as count, but only /f's data block 20 refused (inside the first 128 KiB request). COUNT: 1 (a block
+                 written with a refused one, or held behind it in its run, is not refused itself); EARLY, FSYNC,
+                 OTHER, IMAGE as count; DATA: the image's /f holds the new bytes but in block 20, which is old.
   writes-6m-N    /m/f, 6 MiB, every data block refused; rewritten in 64 KiB writes; /other read at once and after 1,
                  3 and 5 turns; /other/hello run. OTHER-*, EXEC, NOBUF; COUNT against the bytes the writes returned
-                 (blocks = bytes / 4096); FSYNC: -1 errno 5.
+                 (blocks = bytes / 4096); FSYNC: -1 errno 5; IMAGE as count.
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
@@ -36,7 +42,8 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 KIB = 1024
-ROWS = ["count-256k-1", "writes-6m-1", "writes-6m-4", "passing-1", "jnl-1"]
+ROWS = ["count-256k-1", "one-256k-1", "writes-6m-1", "writes-6m-4", "passing-1", "jnl-1"]
+ONE_AT = 20 # one-256k-1's refused block: /f's logical block 20, inside the first 32-block (128 KiB) request
 
 
 def guest_pattern(n, t, off=0):
@@ -73,7 +80,7 @@ def fail_volume(d, row):
         (seed / "d").mkdir()
         (seed / "d" / "old").write_text("old\n")
     else:
-        size = 6 * MIB if scn == "writes" else 256 * KIB
+        size = 6 * MIB if scn == "writes" else 256 * KIB # count, one and passing: 256 KiB
         (seed / "f").write_bytes(M["pattern"](size, ord("h")))
     img = d / "fail.img"
     with img.open("wb") as f:
@@ -86,18 +93,52 @@ def fail_volume(d, row):
         text = rules([int(w) for w in out.split() if w.isdigit()])
     elif scn == "passing":
         text = rules(data_blocks(img, "/f", 1), once=True)
+    elif scn == "one":
+        text = rules(data_blocks(img, "/f", ONE_AT + 1)[ONE_AT:])
     else:
         n = (6 * MIB if scn == "writes" else 256 * KIB) // 4096
         text = rules(data_blocks(img, "/f", n))
     return img, fs, text
 
 
-def e2fsck(img):
+def e2fsck(img, keep=None):
+    """(exit code, its last three lines); with `keep`, the whole answer written there."""
     argv = ["e2fsck", "-fn", str(img)]
     if os.environ.get("PAX_E2FS_NATIVE") != "1":
         argv = [str(M["TOOLS"] / "e2fs"), str(img.parent), *argv]
     r = subprocess.run(argv, capture_output=True, text=True)
+    if keep is not None:
+        keep.write_text(f"exit {r.returncode}\n{r.stdout}{r.stderr}")
     return r.returncode, " | ".join((r.stdout + r.stderr).strip().splitlines()[-3:])
+
+
+def fsck_questions(text):
+    """The questions e2fsck -n answered no to ("Fix? no", "Clear? no", ...): each one a thing it would change."""
+    return re.findall(r"^.*\?[ \t]+no[ \t]*$", text, re.M)
+
+
+def image_reads(d, img, scn):
+    """The host's reads of the image after the halt (count, one, writes): e2fsck, and /f against what the row
+    expects there (count, one)."""
+    extra = {}
+    keep = d / "fsck.txt"
+    extra["fsck"], extra["fsck_tail"] = e2fsck(img, keep)
+    extra["questions"] = fsck_questions(keep.read_text())
+    if scn in ("count", "one"):
+        dump = d / "f.out"
+        M["run"](["debugfs", "-R", f"dump /f {dump}", img])
+        got = dump.read_bytes()
+        dump.unlink()
+        old = M["pattern"](256 * KIB, ord("h"))
+        new = guest_pattern(256 * KIB, ord("c"))
+        if scn == "count":
+            want = old
+        else:
+            at = ONE_AT * 4096
+            want = new[:at] + old[at:at + 4096] + new[at + 4096:]
+        extra["data"] = got == want
+        extra["data_wrong"] = [i for i in range(64) if got[i * 4096:(i + 1) * 4096] != want[i * 4096:(i + 1) * 4096]][:8]
+    return extra
 
 
 def facts(text):
@@ -108,6 +149,7 @@ def facts(text):
          "exec": re.findall(r"^GIVE exec status=(-?\d+)", text, re.M),
          "given": sum(int(n) for n in re.findall(r"^block: vda: (\d+) blocks given up", text, re.M)),
          "proc": re.findall(r"^PROC io-given-up (.*)$", text, re.M),
+         "early": re.findall(r"^PROC-EARLY io-given-up (.*)$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
          "errors": re.findall(r"^block: vda: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                               r"(\d+) errors", text, re.M),
@@ -119,9 +161,9 @@ def facts(text):
     return f
 
 
-def proc_count(f):
-    """vda's count in /proc's io-given-up lines; 0 when it says none."""
-    for line in f["proc"]:
+def proc_count(f, which="proc"):
+    """vda's count in /proc's io-given-up lines (`which`: the end's, or "early"); 0 when it says none."""
+    for line in f[which]:
         m = re.match(r"vda (\d+)$", line.strip())
         if m:
             return int(m[1])
@@ -144,16 +186,25 @@ def judge(row, text, extra=None, problem=""):
             bad.append(f"open={f['ops']['open']}") # the file never opened: no fsync was made
         return not bad, "; ".join(bad) or f"all {rc}"
 
-    if scn in ("count", "writes"):
+    def image():
+        q = extra.get("questions")
+        bound("IMAGE", extra.get("fsck") in (0, 4) and q == [],
+              f"e2fsck={extra.get('fsck')} questions={len(q) if q is not None else None} {(q or [''])[0][:80]} "
+              f"{extra.get('fsck_tail', '')}".strip())
+
+    if scn in ("count", "one", "writes"):
         wrote = int(f["wrote"][-1][0]) if f["wrote"] else 0
-        expect = 64 if scn == "count" else wrote // 4096
+        expect = {"count": 64, "one": 1}.get(scn, wrote // 4096)
         bound("COUNT", f["given"] == expect and proc_count(f) == expect and expect > 0,
               f"lines={f['given']} proc={f['proc']} expected={expect}")
-    if scn == "count":
+        image()
+    if scn in ("count", "one"):
+        bound("EARLY", f["early"] != [] and proc_count(f, "early") == 0, f"early={f['early']} fsync0={f['ops'].get('fsync0')}")
         ok, fact = want_ops(["fsync1", "fsync2", "syncfs1", "syncfs2"], (-1, 5))
         bound("FSYNC", ok, fact)
         r = f["reads"].get("other")
         bound("OTHER", r is not None and r[0] == str(MIB) and r[2] == "1", f"{r}")
+        bound("DATA", extra.get("data") is True, f"image_right={extra.get('data')} wrong_blocks={extra.get('data_wrong')}")
     if scn == "writes":
         for w in ("at0", "after1", "after3", "after5"):
             r = f["reads"].get(w)
@@ -219,8 +270,11 @@ def boot(args, row):
     tail = ["-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
     devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail",
                "-device", "virtio-blk-pci,drive=fail", *tail]
-    text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {scn}"], devices, table, "boot1")
+    probe = "count" if scn == "one" else scn
+    text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
     extra = {}
+    if scn in ("count", "one", "writes"):
+        extra = image_reads(d, img, scn)
     if scn == "passing":
         dump = d / "f.out"
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
@@ -251,7 +305,7 @@ def check_images(d):
         if code != 0:
             bad.append(f"{row}: e2fsck {code} {tail}")
         n = text.count("[inject-error]")
-        want = {"count": 64, "writes": 1536, "passing": 1}.get(row.split("-")[0])
+        want = {"count": 64, "one": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
         if want is not None and n != want:
             bad.append(f"{row}: {n} rules for {want}")
         if row.startswith("jnl") and n < 1:
@@ -269,17 +323,41 @@ def check_images(d):
 
 def selftest():
     bad = []
-    good_count = ("GIVE wrote bytes=262144 errno=0\nGIVE read other bytes=1048576 errno=0 right=1 ms=20 at=26000\n"
+    good_count = ("GIVE wrote bytes=262144 errno=0\nGIVE op fsync0 rc=-1 errno=5\nPROC-EARLY io-given-up none\n"
+                  "GIVE read other bytes=1048576 errno=0 right=1 ms=20 at=26000\n"
                   "GIVE op fsync1 rc=-1 errno=5\nGIVE op fsync2 rc=-1 errno=5\nGIVE op syncfs1 rc=-1 errno=5\n"
                   "GIVE op syncfs2 rc=-1 errno=5\nblock: vda: 40 blocks given up, their writes lost (the disk "
                   "refuses writes); 40 since boot\nblock: vda: 24 blocks given up, their writes lost (the disk refuses "
                   "writes); 64 since boot\nPROC io-given-up vda 64\nGIVE DONE\nblock: vda: 9 reads (72 sectors), 70 "
                   "writes (560 sectors), 2 flushes, 70 errors, 0 refused; cache 512 buffers, 1 hits, 2 misses, 3 taken "
                   "back, 4 fresh, 0 written again while dirty, 0 dirty, policy write-back\nhalt\n")
+    img = {"fsck": 4, "fsck_tail": "", "questions": [], "data": True, "data_wrong": []}
+
     def v(row, text, extra=None, problem=""):
-        return {b: k for b, k, _x in judge(row, text, extra, problem)[0]}
+        return {b: k for b, k, _x in judge(row, text, img if extra is None else extra, problem)[0]}
     if [b for b, k in v("count-256k-1", good_count).items() if k != "ok"]:
         bad.append(f"a right count row judged {v('count-256k-1', good_count)}")
+    if v("count-256k-1", good_count.replace("PROC-EARLY io-given-up none", "PROC-EARLY io-given-up vda 64"))["EARLY"] != "bad":
+        bad.append("a give-up before three turns passed")
+    if v("count-256k-1", good_count.replace("PROC-EARLY io-given-up none\n", ""))["EARLY"] != "bad":
+        bad.append("an early read never made passed")
+    if v("count-256k-1", good_count, dict(img, questions=["Free blocks count wrong (5, counted=6).  Fix? no"]))["IMAGE"] != "bad":
+        bad.append("an image e2fsck would change passed")
+    if v("count-256k-1", good_count, dict(img, fsck=8))["IMAGE"] != "bad":
+        bad.append("an e2fsck that could not run passed")
+    if v("count-256k-1", good_count, dict(img, data=False))["DATA"] != "bad" or v("count-256k-1", good_count, {})["DATA"] != "bad":
+        bad.append("wrong or unread bytes on the image passed")
+    if fsck_questions("Pass 5: Checking group summary information\nBlock bitmap differences:  -(20--30)\nFix? no\n\n"
+                      "Free blocks count wrong (5, counted=6).\nFix? no\n") != ["Fix? no", "Fix? no"] or \
+            fsck_questions("Pass 5: Checking group summary information\nf.img: 12/6144 files\n") != []:
+        bad.append("e2fsck's questions")
+    one = good_count.replace("block: vda: 40 blocks given up, their writes lost (the disk refuses writes); 40 since boot\n", "") \
+        .replace("vda: 24 blocks given up, their writes lost (the disk refuses writes); 64 since", "vda: 1 blocks given up, "
+                 "their writes lost (the disk refuses writes); 1 since").replace("io-given-up vda 64", "io-given-up vda 1")
+    if [b for b, k in v("one-256k-1", one).items() if k != "ok"]:
+        bad.append(f"a right one row judged {v('one-256k-1', one)}")
+    if v("one-256k-1", good_count.replace("vda 64", "vda 65").replace("24 blocks", "25 blocks"))["COUNT"] != "bad":
+        bad.append("a one row giving up 65 passed")
     if v("count-256k-1", good_count.replace("PROC io-given-up vda 64", "PROC io-given-up none"))["COUNT"] != "bad":
         bad.append("a count missing from /proc passed")
     if v("count-256k-1", good_count.replace("vda: 24 blocks", "vda: 23 blocks"))["COUNT"] != "bad":
@@ -288,7 +366,8 @@ def selftest():
         bad.append("a syncfs answering 0 after a give-up passed")
     unopened = good_count.replace("GIVE op fsync1 rc=-1 errno=5\nGIVE op fsync2 rc=-1 errno=5\nGIVE op syncfs1 rc=-1 "
                                   "errno=5\nGIVE op syncfs2 rc=-1 errno=5\n", "GIVE op open rc=-1 errno=2\n")
-    if v("count-256k-1", unopened)["FSYNC"] != "bad" or "open=(-1, 2)" not in judge("count-256k-1", unopened)[0][1][2]:
+    if v("count-256k-1", unopened)["FSYNC"] != "bad" or \
+            "open=(-1, 2)" not in [x for b, _k, x in judge("count-256k-1", unopened, img)[0] if b == "FSYNC"][0]:
         bad.append("a file that never opened judged as an fsync")
     if v("count-256k-1", good_count.replace(", 70 errors,", ", 0 errors,")).get("END") != "bad":
         bad.append("a fault never seen passed")
@@ -297,7 +376,7 @@ def selftest():
     writes = writes.replace("GIVE read other bytes=1048576 errno=0 right=1 ms=20 at=26000\n", "".join(
         f"GIVE read {w} bytes=1048576 errno=0 right=1 ms=20 at=0\n" for w in ("at0", "after1", "after3", "after5"))
         + "GIVE exec status=0 ms=10 at=26000\n")
-    if [b for b, k in v("writes-6m-4", writes).items() if k != "ok"]:
+    if [b for b, k in v("writes-6m-4", writes).items() if k != "ok"] or "EARLY" in v("writes-6m-4", writes):
         bad.append(f"a right writes row judged {v('writes-6m-4', writes)}")
     if v("writes-6m-4", writes.replace("read after3 bytes=1048576 errno=0 right=1", "read after3 bytes=0 errno=2 right=0"))["OTHER-after3"] != "bad":
         bad.append("ENOENT on the healthy disk passed")
