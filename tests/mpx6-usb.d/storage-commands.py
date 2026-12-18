@@ -138,8 +138,8 @@ def inspect(raw, nonce):
     assert re.search(rb'^Filesystem state:\s+clean$', e2fs(volume, 'header', 'dumpe2fs', '-h'), re.M)
     for key in (['origin', 'nonce'] if nonce else ['origin']):
         want = ('landed-' if key == 'nonce' else 'origin-') + raw.stem
-        data = e2fs(volume, key, 'debugfs', '-R', 'cat /'+key)
-        assert data.splitlines()[-1] == want.encode(), (raw.stem, key, data[-120:])
+        data = e2fs(volume, key, 'debugfs', '-R', 'cat /'+key)  # stdout alone (mount-rows' run)
+        assert data.splitlines()[-1:] == [want.encode()], (raw.stem, key, data[-120:], data.stderr[-200:])
     volume.unlink()
 
 
