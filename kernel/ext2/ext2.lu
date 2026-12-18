@@ -2292,7 +2292,7 @@ pub fn mounted(v: u64) -> bool {
 /// feature; 3 the disk is; 4 its journal failed and needs a fresh boot;
 /// 6 a block of its metadata was given up (pax#923), until it is unmounted.
 pub fn read_only(v: u64) -> u64 {
-    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) && v >= VOLS { 6 } else { vw(v, V_RO) } // PLANT pax#923 rw
 }
 
 /// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
