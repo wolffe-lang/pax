@@ -76,11 +76,12 @@ def archives():
     return staged, root, big
 
 
-def make_disk(name, staged, root, digest, with_archive=True, size='256M'):
+def make_disk(name, staged, root, digest, with_archive=True, size='256M', profile='ext2'):
+    choice = '' if profile == 'ext2' else 'rootfstype=ext4 '
     conf = WORK / f'{name}.conf'
     conf.write_text('timeout: 0\nserial: yes\n\n'
                     '/staged\n    protocol: limine\n    path: boot():/boot/pax\n'
-                    f'    cmdline: pax.staged={digest} init=/bin/staged-init\n'
+                    f'    cmdline: {choice}pax.staged={digest} init=/bin/staged-init\n'
                     '/installed\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet\n')
     img = WORK / f'{name}.img'
     env = dict(os.environ, SOURCE_DATE_EPOCH='1794269606')
@@ -89,6 +90,19 @@ def make_disk(name, staged, root, digest, with_archive=True, size='256M'):
     if r.returncode:
         raise RuntimeError('tools/mkdisk: ' + r.stderr.decode(errors='replace')[-600:])
     at = root_offset(img)
+    if profile == 'ext4':
+        # The ordinary root boots and the staged one must honour the same
+        # explicit type. Use the extent profile, not mke2fs's wider defaults.
+        tree = WORK / f'{name}-tree'
+        for directory in ('etc', 'bin', 'dev', 'proc', 'sys', 'tmp', 'mnt', 'var/lib'):
+            (tree / directory).mkdir(parents=True, exist_ok=True)
+        shutil.copy(WORK / 'in/installed-init', tree / 'bin/installed-init')
+        shutil.copy(WORK / 'in/pax-run', tree / 'etc/pax-run')
+        (tree / 'etc/fstab').write_text('/dev/vda2 / ext4 rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n')
+        flags = ('^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,'
+                 '^ext_attr,^resize_inode,^dir_index,^orphan_file')
+        run(['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-I', '256', '-O', flags,
+             '-J', 'size=16', '-L', 'pax-root', '-d', tree, '-E', f'offset={at}', img, '16384'])
     zeros = WORK / 'attempts'
     zeros.write_bytes(b'00000000')
     cmds = ['mkdir /var/lib/pax-upgrade', 'mkdir /var/lib/pax-upgrade/staged', 'cd /var/lib/pax-upgrade',
@@ -226,6 +240,21 @@ def main():
                 fail(f'T5 {fw}', f'the attempts file reads {got!r}, not \'1000000M\' (the refusal\'s letter last)')
             else:
                 say(f'PASS T5 {fw}: no archive, refused by name after the attempt was counted ({got}); the installed root')
+        for suffix, proposed in [('ok', digest), ('wrong', '0' * 64)]:
+            row = f'T7-{suffix} {fw}'
+            img = make_disk(f'{fw}-ext4-{suffix}', staged, root, proposed, profile='ext4')
+            text, exited = boot(img, fw, f'{fw}-T7-{suffix}')
+            got = attempts(img)
+            if suffix == 'ok':
+                ok = staged_ok(row, text, exited, 1) and got == '10000000'
+            else:
+                ok = (installed_ok(row, text, "staged: the archive's sha256 is not pax.staged='s")
+                      and got == '1000000D' and '(vda2) on /: ext4, read-write' in text)
+            if ok:
+                say(f'PASS {row}: ext4 staged root, attempts {got}')
+            else:
+                fail(row, f'ext4 staged root: wrong outcome or attempts {got!r}')
+            img.unlink()
         for f in WORK.glob(f'{fw}-[abc].img'):
             f.unlink()
         # T6: an image-sized archive (PAD_MIB beside the rest): read, mapped and hashed whole, then `/`.
