@@ -4118,6 +4118,9 @@ fn any_gone() -> bool {
 /// alone. Not one a request in flight holds (it ends at once, refused, and the next call takes it), nor a running or
 /// committing transaction's (kernel/ext2 gives those up after its journal has failed: `give_up_tx`), a chain's copy or
 /// a reservation's. One line for each such device that gave up any (`say_gone`). The number given up.
+/// A write queued and not yet with the driver (B_WQ, B_IO clear) is taken off the queue first and given up with the
+/// rest: nothing pumps a USB disk's queue after a pull (`tick` leaves USB disks to a call), so such a write would
+/// otherwise stay dirty and uncounted, its buffer held, to the halt.
 pub fn give_up_gone() -> u64 {
     if base() == 0 || !any_gone() {
         return 0
@@ -4125,7 +4128,12 @@ pub fn give_up_gone() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
-        let f = hw(s, H_FLAGS)
+        var f = hw(s, H_FLAGS)
+        if f & B_DIRTY != 0 && f & B_WQ != 0 && f & (B_IO | B_JRUN | B_JCOM | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
+            gone(key_dev(hw(s, H_KEY)) - 1) {
+            dequeue(s)
+            f = hw(s, H_FLAGS)
+        }
         if f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
             gone(key_dev(hw(s, H_KEY)) - 1) {
             give_up(s)
