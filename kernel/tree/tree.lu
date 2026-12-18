@@ -2461,9 +2461,13 @@ fn unhash(i: u64) {
 
 /// Record `i` (a volume's) given back, its inode left on the disk: a
 /// shared mapping's pages written first, its frames freed, a
-/// directory's parent let go.
+/// directory's parent let go. The pull fix (part 5): pages a shared
+/// mapping wrote that its volume could not take (`writeback` skips a
+/// read-only or refusing one) are dropped with the frames, and counted on
+/// the volume (`shared_lost`).
 fn vdrop(i: u64) {
     writeback(i)
+    shared_lost(i)
     cut(i, 0)
     unhash(i)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR && !is_vroot(i)
@@ -2475,6 +2479,33 @@ fn vdrop(i: u64) {
     put_st(S_VLIVE, st(S_VLIVE) - 1)
     if dir {
         release(p)
+    }
+}
+
+/// The pull fix (part 5): volume file `i`'s pages a shared mapping may have changed since they were last written
+/// (SHARED_DIRTY: while a writer survived, every page it touched), which no writeback took (its volume read-only or
+/// refusing writes): counted on the volume as lost (kernel/ext2's `lost_pages`, the unmount line's P) as its record
+/// goes. A page written before the volume stopped taking writes, and touched since, is counted too.
+fn shared_lost(i: u64) {
+    if side(i) & SD_SHARED == 0 || !on_volume(i) {
+        return
+    }
+    let v = vol(i)
+    if volume.read_only(v) == 0 && !volume.refusing(v) {
+        return
+    }
+    let sz = bytes(i)
+    var n: u64 = 0
+    var pg: u64 = 0
+    while pg * PAGE < sz && pg < PTRS * PTRS {
+        let at = leaf_at(i, pg)
+        if at != 0 && rd(at) & SHARED_DIRTY != 0 {
+            n += 1
+        }
+        pg += 1
+    }
+    if n != 0 {
+        volume.lost_pages(v, n)
     }
 }
 
