@@ -42,7 +42,8 @@ line naming sda first shows in the serial ("block: sda: N blocks given up" or "N
 `PULL replug`, and adds them to the row's text as `HOST giveup ms=N` and `HOST watched ms=N`.
   GIVEUP-TIME  a give-up line within 10 s of the pull (two flusher turns), none after it, at least 20 s watched:
                every dirty buffer given up in that time, whatever their number
-  OTHER        as below, and each read of /other within the 2 s stall bound
+  OTHER        /other's small1 and small2 (64 KiB each, so no reader presses the cache for room) read whole and
+               right, each within the 2 s stall bound
 
 Scenarios: fill (6 MiB written, no fsync, then pulled), calm (4 MiB then fsync, never pulled: the control), fsync
 (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle, then pread, pwrite,
@@ -90,6 +91,7 @@ U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
 GIVE_LINE = r"^block: sda: (\d+) (?:blocks|buffers) given up\b"
 GIVE_MS = 10000
+SMALL = 65536
 WATCH_MS = 20000
 UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was lost|lost since the mount: (\d+) blocks "
                 r"\((\d+) file data, (\d+) metadata, (\d+) logged\), (\d+) pages of shared mappings; inodes whose writes "
@@ -158,6 +160,9 @@ def other_image(d):
     seed.mkdir()
     (seed / "big1").write_bytes(pattern(MIB, ord("o")))
     (seed / "big2").write_bytes(pattern(2 * MIB, ord("p")))
+    # 4b's reads: small, so no reader presses the cache for room
+    (seed / "small1").write_bytes(pattern(SMALL, ord("q")))
+    (seed / "small2").write_bytes(pattern(SMALL, ord("r")))
     img = d / "other.img"
     with img.open("wb") as f:
         f.truncate(16 * MIB)
@@ -192,7 +197,7 @@ def check_images(d):
         vol.unlink()
     other = other_image(d)
     run(["e2fsck", "-fn", other])
-    for name, size in (("big1", MIB), ("big2", 2 * MIB)):
+    for name, size in (("big1", MIB), ("big2", 2 * MIB), ("small1", SMALL), ("small2", SMALL)):
         if not re.search(rf"Size: {size}\b", run(["debugfs", "-R", f"stat /{name}", other])):
             bad.append(f"other: {name}'s size")
     other.unlink()
@@ -289,7 +294,7 @@ def judge(row, text, problem=""):
         bad.append("no answer")
     out.append(("ERROR", "ok" if not bad else "bad", "; ".join(bad) or ",".join(f"{n}={v}/{e}" for n, v, e, _m in ops)))
     other = []
-    for key, want in (("other1", MIB), ("other2", 2 * MIB)):
+    for key, want in ((("other1", SMALL), ("other2", SMALL)) if scn == "giveup" else (("other1", MIB), ("other2", 2 * MIB))):
         m = f[key]
         if not m or int(m[-1][0]) != want or m[-1][2] != "1":
             other.append(f"{key}={m[-1] if m else None}")
@@ -590,6 +595,7 @@ def selftest():
     if {b: k for b, k, _f in judge("uflood-ext2-1", fl.replace(" and 32 more", " 20 21 22 23 and 28 more"))}["LINE"] != "bad":
         bad.append("an unbounded inode list passed")
     gv = (good.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL wrote 6291456 ms=5200\n")
+          .replace("other1 bytes=1048576", "other1 bytes=65536").replace("other2 bytes=2097152", "other2 bytes=65536")
           .replace("PULL replug\n", "PULL held ms=30000\nPULL replug\n")
           + "block: sda: 412 blocks given up, their writes lost (the disk refuses writes); 412 since boot\n"
           + "HOST giveup ms=640\nHOST watched ms=30900\n")
@@ -601,11 +607,12 @@ def selftest():
                            (gv.replace("HOST giveup ms=640\n", ""), "GIVEUP-TIME"),
                            (gv.replace("watched ms=30900", "watched ms=9000"), "GIVEUP-TIME"),
                            (gv.replace("right=1 ms=50", "right=1 ms=2500"), "OTHER"),
+                           (gv.replace("other2 bytes=65536", "other2 bytes=2097152"), "OTHER"),
                            (gv.replace("maxgap_ms=150", "maxgap_ms=2600"), "STALL")):
         if {b: k for b, k, _f in judge("giveup-ext2-1", planted)}[bound] not in ("bad", "over"):
             bad.append(f"a planted {bound} miss in a 4b row passed")
-    if "GIVEUP-TIME" in {b for b, _k, _f in judge("fill-ext2-1", gv)} or \
-            {b: k for b, k, _f in judge("fill-ext2-1", gv.replace("right=1 ms=50", "right=1 ms=2500"))}["OTHER"] != "ok":
+    if "GIVEUP-TIME" in {b for b, _k, _f in judge("fill-ext2-1", good)} or \
+            {b: k for b, k, _f in judge("fill-ext2-1", good.replace("right=1 ms=50", "right=1 ms=2500"))}["OTHER"] != "ok":
         bad.append("4b's bounds reached a fill row")
     if not re.search(GIVE_LINE, "block: sda: 3 buffers given up, their writes lost; 9 clean ones left to the cache", re.M) \
             or re.search(GIVE_LINE, "block: sda: given up since boot: 412 blocks, their writes lost", re.M) \
