@@ -10,8 +10,9 @@
      meta     rewrite /m/f (256 KiB) in place and fsync it (its inode table block refused); after five flusher turns
               read /other, create /m/new, open /m/f for writing and write a block, then fsync and syncfs twice
               each (the create and the write refused, EROFS, once the inode's block is given up)
-     jnl      create /m/d/new on ext3 and fsync it and d; read /other's 4 MiB three times over (the hand writes
-              d's block home, refused, and meets it again after); wait five turns
+     jnl      create /m/d/new on ext3 and fsync it and d; read /other's 4 MiB, then unmount /other and mount it
+              again (its pages and buffers let go, so the next read reaches the disk), twice, three passes in all:
+              the clock hand writes d's block home, refused, and sweeps the cache again after; wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-cpus's io-given-up lines as
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -272,9 +274,11 @@ int main(int argc, char **argv) {
         op("fsyncdir", r, r ? errno : 0);
         if (dfd >= 0) close(dfd);
         t0 = now_ms();
-        /* 4 MiB of the healthy disk read three times over through the 2 MiB cache, about six turns of the clock hand:
-           it passes d's committed block and writes it home, which the disk refuses, long before the halt's checkpoint
-           would, and meets it again on its later turns (giveup.py's TWICE counts the refusals that follow) */
+        /* 4 MiB of the healthy disk read three times through the 2 MiB cache: the clock hand passes d's committed
+           block and writes it home, which the disk refuses, long before the halt's checkpoint would, and meets it
+           again on its later sweeps (giveup.py's TWICE counts the refusals that follow). /other is unmounted and
+           mounted again between passes: a second read of a file is the page cache's and never reaches the buffer
+           cache, so without it the hand sweeps once (measured: 1050 misses, 539 taken back, a cache of 512) */
         static const char *const names[3][4] = {{"cycle0", "cycle1", "cycle3", "cycle4"},
                                                  {"again0", "again1", "again3", "again4"},
                                                  {"third0", "third1", "third3", "third4"}};
@@ -283,6 +287,14 @@ int main(int argc, char **argv) {
             read_back(names[pass][1], "/other/r1", '1', t0);
             read_back(names[pass][2], "/other/r3", '3', t0);
             read_back(names[pass][3], "/other/rmap", 'u', t0);
+            if (pass < 2) {
+                errno = 0;
+                long u = umount("/other");
+                int ue = u ? errno : 0;
+                errno = 0;
+                long m = mount("/dev/vdb", "/other", "ext2", 0, NULL);
+                say("remount other umount=%ld errno=%d mount=%ld errno=%d", u, ue, m, m ? errno : 0);
+            }
         }
         until(t0, 26000);
         proc_given("PROC");
