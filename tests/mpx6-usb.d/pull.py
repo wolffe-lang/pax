@@ -28,13 +28,15 @@ blockdev-add, device_add), and the probe mounts it as sdb and reads origin.
 pax#921's rows (U_ROWS, asked by name): files written and closed, never synced, the disk pulled while the probe is
 idle, then umount of /mnt; the replug mounts the same image again at /mnt.
   uidle (ext2 and ext3)  UMOUNT: 0 within 2 s. MOUNTS: /proc/mounts lists /mnt no more. LINE: one unmount line for
-                         sda1, its B the sum of sda's give-up lines, naming both files' inodes (the probe's `ino`
-                         lines), L nonzero on ext3. POINT: the replug mounts at /mnt. BEFORE: origin right. FRESH: an
-                         fsync on the new mount answers 0.
+                         sda1, its B the sum of sda's give-up lines, naming exactly the inodes of the files the replug
+                         reads back not whole (`PULL replug file ... whole=0`): all of them when 8 or fewer, else 8 and
+                         "and K more" for the rest; with a file missing (its directory block lost) the directory's
+                         inode, 2, may be named and counted too. L nonzero on ext3. POINT: the replug mounts at /mnt.
+                         BEFORE: origin right. FRESH: an fsync on the new mount answers 0.
   ubusyopen, ubusycwd, ubusymap (ext2)  BUSY: umount1 and umount2 answer EBUSY, and no unmount line comes before the
                          release. RELEASE: after the close (or the child's chdir("/"), or munmap) umount3 answers 0.
                          MOUNTS, LINE (map: P nonzero), POINT, BEFORE and FRESH as uidle.
-  uflood (ext2)          40 files: LINE names 8 inodes and "and 32 more", within 300 bytes; the rest as uidle.
+  uflood (ext2)          40 files: LINE as uidle's, within 300 bytes; the rest as uidle.
 
 The fix's 4b rows (G_ROWS, asked by name), giveup-ext2-1 and -4: 6 MiB of plain writes, pulled while the cache holds
 them dirty, as fill; the probe holds on 30 s past the pull. The harness notes when (ms past device_del) each give-up
@@ -287,6 +289,7 @@ def facts(text):
                     ("fresh", r"^PULL op fresh_fsync rc=(-?\d+) errno=(\d+) wrote=(-?\d+)$"),
                     ("listed", r"^PULL mounts listed=(-?\d+)$"),
                     ("ino", r"^PULL ino (\d+)$"),
+                    ("readback", r"^PULL replug file name=(u\d+) ino=(-?\d+) whole=([01])( missing)?$"),
                     ("given", GIVE_LINE),
                     ("origin", r"^PULL replug origin=(\w+)$"),
                     ("dirty", r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$"),
@@ -516,11 +519,26 @@ def judge_u(scn, f, problem):
             more = int(g[6]) if g[6] else 0
             if blocks != given:
                 why.append(f"B={blocks} given={given}")
-            if scn == "uflood":
-                if len(named) != 8 or more != 32 or not set(named) <= set(inos):
-                    why.append(f"named={len(named)} more={more}")
-            elif sorted(named) != sorted(inos[:2]) or more:
-                why.append(f"named={named} written={inos[:2]} more={more}")
+            # the inodes of the files the replug reads back not whole, named exactly (8, then "and K more")
+            files = f["readback"]
+            lost = {int(i) for _n, i, w, _m in files if w == "0"}
+            missing = any(m for _n, _i, _w, m in files)
+            extra = {2} if missing else set()
+            count = len(named) + more
+            if not files:
+                why.append("no replug readback")
+            elif len(files) != len(inos):
+                why.append(f"read back {len(files)} files of {len(inos)} written")
+            if files and not set(named) <= lost | extra:
+                why.append(f"named {sorted(set(named) - lost - extra)} read back whole")
+            if files and count not in ({len(lost)} | ({len(lost) + 1} if missing else set())):
+                why.append(f"named={len(named)} more={more}, {len(lost)} files not whole")
+            if count <= 8 and more:
+                why.append(f"{more} more with only {count}")
+            if count > 8 and len(named) != 8:
+                why.append(f"{len(named)} named of {count}")
+            if files and len(lost) <= 8 and not lost <= set(named):
+                why.append(f"not whole and not named: {sorted(lost - set(named))}")
             if f.get("fs") == "ext3" and logged == 0:
                 why.append("L=0 on ext3")
             if scn == "ubusymap" and pages == 0:
@@ -775,6 +793,7 @@ def selftest():
           + UL + "\nPULL op umount rc=0 errno=0 ms=30\nPULL mounts listed=0\n"
           "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
           "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount at=/mnt rc=0 errno=0 ms=900\n"
+          "PULL replug file name=u00 ino=12 whole=0\nPULL replug file name=u01 ino=13 whole=0\n"
           "PULL op fresh_fsync rc=0 errno=0 wrote=4096\nPULL replug origin=right\nPULL DONE\n"
           "block: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again while "
           "dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
@@ -812,7 +831,30 @@ def selftest():
     if {b: k for b, k, _f in judge("ubusyopen-ext2-1", busy.replace("umount1 rc=-1 errno=16", "umount1 rc=0 errno=0"))}["BUSY"] != "bad":
         bad.append("a busy volume unmounted passed")
     fl = ui.replace("PULL ino 12\nPULL ino 13\n", "".join(f"PULL ino {12 + i}\n" for i in range(40))).replace(
-        "were lost: 12 13", "were lost: 12 13 14 15 16 17 18 19 and 32 more")
+        "were lost: 12 13", "were lost: 12 13 14 15 16 17 18 19 and 32 more").replace(
+        "PULL replug file name=u00 ino=12 whole=0\nPULL replug file name=u01 ino=13 whole=0\n",
+        "".join(f"PULL replug file name=u{i:02d} ino={12 + i} whole=0\n" for i in range(40)))
+    # the readback decides: 12 files whole of 40, so 28 lost (8 named and 20 more); a whole file named; a lost one
+    # left out when 8 or fewer; a missing file lets the directory's inode be named
+    part = fl.replace("were lost: 12 13 14 15 16 17 18 19 and 32 more", "were lost: 12 13 14 15 16 17 18 19 and 20 more")
+    for i in range(28, 40):
+        part = part.replace(f"name=u{i:02d} ino={12 + i} whole=0", f"name=u{i:02d} ino={12 + i} whole=1")
+    if [b for b, k in {b: k for b, k, _f in judge("uflood-ext2-1", part)}.items() if k != "ok"]:
+        bad.append("a flood row with 28 files lost, named 8 and 20 more, judged wrong")
+    if {b: k for b, k, _f in judge("uflood-ext2-1", part.replace("and 20 more", "and 32 more"))}["LINE"] != "bad":
+        bad.append("a flood line counting files the readback found whole passed")
+    if {b: k for b, k, _f in judge("uflood-ext2-1", part.replace("were lost: 12 13", "were lost: 51 13"))}["LINE"] != "bad":
+        bad.append("a flood line naming a file read back whole passed")
+    few = ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=1").replace("were lost: 12 13", "were lost: 12")
+    if [b for b, k in {b: k for b, k, _f in judge("uidle-ext2-1", few)}.items() if k != "ok"]:
+        bad.append("an idle row with one file lost and named judged wrong")
+    if {b: k for b, k, _f in judge("uidle-ext2-1", ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=1"))}["LINE"] != "bad":
+        bad.append("an idle line naming a file read back whole passed")
+    gone = ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=0 missing").replace("were lost: 12 13", "were lost: 12 13 2")
+    if {b: k for b, k, _f in judge("uidle-ext2-1", gone)}["LINE"] != "ok":
+        bad.append("an idle line naming the directory beside a missing file judged wrong")
+    if {b: k for b, k, _f in judge("uidle-ext2-1", ui.replace("PULL replug file name=u01 ino=13 whole=0\n", ""))}["LINE"] != "bad":
+        bad.append("a readback of fewer files than written passed")
     if [b for b, k in {b: k for b, k, _f in judge("uflood-ext2-1", fl)}.items() if k != "ok"]:
         bad.append("a right flood row judged wrong")
     if {b: k for b, k, _f in judge("uflood-ext2-1", fl.replace(" and 32 more", " 20 21 22 23 and 28 more"))}["LINE"] != "bad":
