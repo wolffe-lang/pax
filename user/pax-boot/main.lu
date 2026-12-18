@@ -25,7 +25,7 @@
 //! /proc/cmdline says which kernel runs. When the root has the pax-rescue
 //! package (usr/lib/pax-rescue/VERSION/pax-rescue.cpio), its archive is
 //! copied to /boot/pax-rescue-VERSION.cpio and a last entry, `PAX rescue
-//! VERSION`, boots the default kernel with the archive as its module and
+//! VERSION`, keeps the confirmed kernel and archive during a trial. It has
 //! `pax.rescue` and no root= on its command line: the kernel keeps the
 //! archive as `/` and mounts no disk, so the installed root is never mounted
 //! read-write by that boot. Two kernels and the archive must leave 8 MiB of
@@ -143,6 +143,7 @@ struct Esp {
     dev: str,
     uuid: str,
     conf_sha: str,
+    trial: str,
     named: List[Kernel],
     rescue: Kernel,
     base: str,
@@ -549,7 +550,7 @@ fn installer_text(uuid: str, fs: str) -> str {
 fn kernel_word(sha: str) -> str { "{WORD}{short(sha)}" }
 
 /// This program's limine.conf for `entries` (the default first) on the command line `base`, then the rescue
-/// entry when there is a rescue archive: the default kernel with the archive as its module and no root=, so the
+/// entry when there is a rescue archive: the previous kernel during a trial, with no root=, so the
 /// kernel keeps the archive as `/` and mounts no disk.
 fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> str {
     var t = "timeout: 5\nverbose: yes\nserial: yes\n"
@@ -561,7 +562,7 @@ fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> st
         first = false
     }
     if rescue.path != "-" && entries.len > 0 {
-        let d = entries[0]
+        let d = if trial != "-" && entries.len > 1 then entries[1] else entries[0]
         t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
             "    module_path: boot():{rescue.path}\n    cmdline: pax.rescue {kernel_word(d.sha)}\n"
     }
@@ -576,6 +577,7 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         dev: "",
         uuid: "",
         conf_sha: "",
+        trial: "-",
         named: List[Kernel](),
         rescue: none_kernel(),
         base: "",
@@ -652,6 +654,8 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
             if v.ends_with(PREVIOUS) { v = v[0..v.len - PREVIOUS.len] }
             let s = esp_sha(b, e.dev, paths[i])
             (mut e.named).push(Kernel { version: v, sha: s, path: paths[i] })
+            // A cut can leave the new menu on disk before its final receipt.
+            if i == 0 && text.contains(TRIAL_WORD + "\n") { e.trial = s }
         }
     } else {
         e.why = "boot-config-modified: the partition's {CONF} is neither the installer's text nor the one pax-boot last wrote (sha256 {short(e.conf_sha)}); an edited configuration is never merged: put the last one back, or reinstall the boot files from the stick"
@@ -755,8 +759,23 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
         }
     }
     if p.previous.sha == "absent" { p.previous = none_kernel() }
-    // The rescue archive: under the name it has when its bytes are there, else a new one.
-    if root.rescue.path != "-" {
+    // The counted trial (B4): a new default kernel boots under `pax.trial=3` until the boot hook confirms it; a trial
+    // already open for this kernel stays open; a kernel already confirmed, or the first one, is not on trial.
+    if old_path != "-" && old_sha != root.kernel.sha && st.confirmed != root.kernel.sha {
+        p.trial = root.kernel.sha
+    } else if (st.trial == root.kernel.sha || e.trial == root.kernel.sha) && st.confirmed != root.kernel.sha {
+        p.trial = root.kernel.sha
+    }
+    // The old pair must remain usable even if this generation also changes the archive.
+    // Only a sync after confirmation may replace it. Compare both complete ESP digests
+    // with the receipt before planning any copy, menu switch or removal.
+    if p.trial != "-" && (st.rescue.path != "-" || root.rescue.path != "-") {
+        if st.confirmed == "-" || p.previous.sha != st.confirmed || st.rescue.path == "-" ||
+            e.rescue.path != st.rescue.path || e.rescue.sha != st.rescue.sha {
+            return (p, "rescue-unconfirmed: a trial needs the confirmed kernel and its intact rescue archive")
+        }
+        p.rescue = copy st.rescue
+    } else if root.rescue.path != "-" {
         if e.rescue.path != "-" && e.rescue.sha == root.rescue.sha {
             p.rescue = Kernel { version: root.rescue.version, sha: root.rescue.sha, path: e.rescue.path }
         } else {
@@ -769,13 +788,6 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
             for f in e.kernels { if f.lower() == rname.lower() { there = true } }
             if !there || esp_sha(b, e.dev, rname) != root.rescue.sha { p.rescue_from = root.rescue.path }
         }
-    }
-    // The counted trial (B4): a new default kernel boots under `pax.trial=3` until the boot hook confirms it; a trial
-    // already open for this kernel stays open; a kernel already confirmed, or the first one, is not on trial.
-    if old_path != "-" && old_sha != root.kernel.sha && st.confirmed != root.kernel.sha {
-        p.trial = root.kernel.sha
-    } else if st.trial == root.kernel.sha && st.confirmed != root.kernel.sha {
-        p.trial = st.trial
     }
     var entries = [copy p.default_k]
     if p.previous.path != "-" { (mut entries).push(copy p.previous) }
@@ -940,7 +952,7 @@ fn sync(b: Boot, quiet: bool) -> int {
         if why.len != 0 { return refuse("sync", why, 1) }
     }
     // 2b. A new trial's attempts, eight `0` bytes the kernel turns to `1` one a boot (px115's shape).
-    if p.trial != "-" && p.trial != st.trial {
+    if p.trial != "-" && p.trial != st.trial && p.trial != e.trial {
         if !durable("{b.root}{ATTEMPTS}", "00000000") { return refuse("sync", "{b.root}{ATTEMPTS} cannot be written", 1) }
     }
     // 3. The state, the new configuration pending.
