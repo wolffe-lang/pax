@@ -709,6 +709,10 @@ fn find_sha(xs: List[Kernel], sha: str) -> Kernel {
     none_kernel()
 }
 
+fn failed_reason(failed: Kernel) -> str {
+    "trial-failed: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in its trial and was rolled back ({LOG}); commit another kernel package"
+}
+
 /// What sync writes: the new default and previous, what to copy and replace, what to remove.
 fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     let running = running_path(b, e)
@@ -728,7 +732,7 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     let old_path = copy old_default.path
     let old_sha = copy old_default.sha
     if st.failed == root.kernel.sha && old_default.sha != root.kernel.sha {
-        return (p, "trial-failed: PAX {root.kernel.version} (sha256 {short(root.kernel.sha)}) did not reach the boot hooks in its trial and was rolled back ({LOG}); commit another kernel package")
+        return (p, failed_reason(root.kernel))
     }
     // The default: the root's kernel, under the name a file of its bytes already has, or a new one.
     let have = find_sha(e.named, root.kernel.sha)
@@ -976,7 +980,14 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
         e.named[0].path != back.path || e.trial != "-" { return uncertain }
     if cleanup && (st.conf != restored || st.previous.sha != "-") { return uncertain }
     if cleanup { return rollback_cleanup(b, root.kernel, back) }
-    ""
+    // The menu switch is already durable. Never write it a second time.
+    var next = rolled_back(st)
+    next.conf = restored
+    next.pending = "-"
+    if !write_state(b, next) { return "{b.root}{STATE_DIR}/state cannot be written" }
+    let why = rollback_cleanup(b, root.kernel, back)
+    if why.len != 0 { return why }
+    failed_reason(root.kernel)
 }
 
 fn sync(b: Boot, quiet: bool) -> int {
