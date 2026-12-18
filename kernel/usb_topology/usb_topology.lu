@@ -52,3 +52,27 @@ pub fn period_ns(exponent: u64) -> u64 {
 pub fn hub_report_gone(report: u64, published: u64, period: u64) -> bool {
     report > published && report - published > 2 * period
 }
+
+/// The pull fix (revision 12): whether a hub port's status, as GET_STATUS
+/// answers it (USB 2.0 §11.24.2.7: wPortStatus in bits 0-15, wPortChange
+/// in 16-31), says the device that was on the port is gone: nothing
+/// connected (PORT_CONNECTION, bit 0, clear), or the connection changed
+/// since it was attached (C_PORT_CONNECTION, bit 16). Any other change
+/// alone (C_PORT_ENABLE, C_PORT_SUSPEND, C_PORT_OVER_CURRENT,
+/// C_PORT_RESET) is not. A hub's status-change report only asks the
+/// question; it is never the answer.
+pub fn port_status_gone(status: u64) -> bool {
+    status & 1 == 0 || status & 0x10000 != 0
+}
+
+/// The pull fix (revision 13): the failed reads of a hub, in a row, that
+/// make it gone with everything behind it. One failed control transfer
+/// (a marginal cable) is retried after the hub's control pipe is
+/// recovered; two in a row are not.
+pub const HUB_TRIES: u64 = 2
+
+/// The pull fix (revision 13): whether a hub whose control transfers
+/// failed `fails` times in a row is gone.
+pub fn hub_unreadable_gone(fails: u64) -> bool {
+    fails >= HUB_TRIES
+}
