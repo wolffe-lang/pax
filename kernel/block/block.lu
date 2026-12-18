@@ -324,6 +324,10 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 const S_BEHIND: u64 = 49
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
+// The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
+// s's file inode (`own`, from kernel/ext2's write path), 0 none; cleared when the slot's key goes or changes. A
+// buffer given up adds its owner to its device's lost inodes (`lose_owner`), which the unmount line names.
+const S_OWNERS: u64 = 112
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -395,6 +399,20 @@ const D_GIVEN_SAID: u64 = 43
 const D_GMETA: u64 = 44
 const D_GMETA_BLK: u64 = 45
 const D_GMETA_KIND: u64 = 46
+// The pull fix (part 5): of D_GMETA, a journal's logged blocks (B_JMETA: committed, or in a transaction), only raised
+// (the unmount line's L); and the frame of the inodes whose file data was given up (`lose_owner`; 0 none), let go
+// with the device's claim (`lost_reset`).
+const D_GLOG: u64 = 47
+const D_LOST: u64 = 56
+// D_LOST's frame: word LOST_N the distinct inodes counted, LOST_FIRST.. the first LOST_NAMED of them in the order
+// given up, LOST_FULL 1 once the set had no room (each further inode counted, as if new), the set from LOST_SET
+// (LOST_SLOTS words, open addressing).
+const LOST_N: u64 = 0
+const LOST_FIRST: u64 = 1
+pub const LOST_NAMED: u64 = 8
+const LOST_FULL: u64 = 9
+const LOST_SET: u64 = 12
+const LOST_SLOTS: u64 = 500
 const D_OPENS: u64 = 48 // px79: open files on its node
 const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
 const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
@@ -812,6 +830,7 @@ fn release_pages(first: u64, n: u64) {
 fn abandon_state(sf: u64) {
     release_pages(S_HDRS, NB / HPF)
     release_pages(S_SCRS, DISKS)
+    if st(S_PTF) != 0 { frames.free(st(S_PTF)) }
     frames.free(st(S_HASH))
     // # Safety: state_up is still exclusive, with IF clear, no published disks.
     unsafe { state = 0 }
@@ -867,6 +886,14 @@ fn state_up() -> bool {
         return false
     }
     put_st(S_PTF, pf)
+    let of = zeroed()
+    if of == 0 {
+        abandon_state(sf)
+        log.put("block: no frame for the buffers' owner table")
+        log.end()
+        return false
+    }
+    put_st(S_OWNERS, of) // the pull fix (part 5)
     true
 }
 
@@ -3874,10 +3901,12 @@ fn unhash(s: u64) {
     }
     put_hw(s, H_KEY, 0)
     put_hw(s, H_NEXT, 0)
+    set_owner(s, 0) // the pull fix (part 5)
 }
 
 fn rehash(s: u64, k: u64) {
     let b = bucket(k)
+    set_owner(s, 0) // the pull fix (part 5): a new block, no owner yet
     put_hw(s, H_KEY, k)
     put_hw(s, H_NEXT, rd(b))
     wr(b, s + 1)
@@ -3999,7 +4028,9 @@ fn give_up(s: u64) {
     let d = key_dev(hw(s, H_KEY)) - 1
     if f & B_JMETA != 0 {
         fault(d)
+        bump_dw(d, D_GLOG, 1) // the pull fix (part 5): the unmount line's L
     }
+    lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it
     if f & (B_META | B_JMETA) != 0 {
         let (_d, blk, _b) = parts(s)
         bump_dw(d, D_GMETA, 1)
@@ -4230,6 +4261,98 @@ pub fn given_meta(d: u64) -> u64 {
 /// logged block); (0, CLASSES + 1) when none was.
 pub fn given_meta_last(d: u64) -> (u64, u64) {
     if base() == 0 || d >= count() || dw(d, D_GMETA) == 0 { (0, CLASSES + 1) } else { (dw(d, D_GMETA_BLK), dw(d, D_GMETA_KIND)) }
+}
+
+/// The pull fix (part 5): slot `s`'s owner (the owner table, S_OWNERS), 0 none.
+fn owner(s: u64) -> u64 {
+    let f = st(S_OWNERS)
+    if f == 0 || s >= NB { 0 } else { rd(f + hh() + s * 8) }
+}
+
+fn set_owner(s: u64, ino: u64) {
+    let f = st(S_OWNERS)
+    if f != 0 && s < NB {
+        wr(f + hh() + s * 8, ino)
+    }
+}
+
+/// The pull fix (part 5): block `blk` of device `d` (size `bsize`) holds file inode `ino`'s data (kernel/ext2's
+/// `wspan`, as a write is given the block): if the cache holds it, its owner, so a give-up can name the inode.
+pub fn own(d: u64, blk: u64, bsize: u64, ino: u64) {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return
+    }
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        set_owner(s, ino)
+    }
+}
+
+/// The pull fix (part 5): inode `ino` (0: none) had file data of device `d` given up: counted once in the device's
+/// lost inodes, the first LOST_NAMED kept in order. Past LOST_SLOTS distinct inodes the set has no room, and each
+/// further one is counted as new (LOST_FULL). With no frame to be had, nothing is counted.
+fn lose_owner(d: u64, ino: u64) {
+    if ino == 0 || d >= count() {
+        return
+    }
+    var f = dw(d, D_LOST)
+    if f == 0 {
+        f = zeroed()
+        if f == 0 {
+            return
+        }
+        put_dw(d, D_LOST, f)
+    }
+    let a = f + hh()
+    let n = rd(a + LOST_N * 8)
+    if rd(a + LOST_FULL * 8) == 0 {
+        var i = (ino * 2654435761) % LOST_SLOTS
+        var probes: u64 = 0
+        while probes < LOST_SLOTS {
+            let w = rd(a + (LOST_SET + i) * 8)
+            if w == ino {
+                return
+            }
+            if w == 0 {
+                wr(a + (LOST_SET + i) * 8, ino)
+                break
+            }
+            i = (i + 1) % LOST_SLOTS
+            probes += 1
+        }
+        if probes == LOST_SLOTS {
+            wr(a + LOST_FULL * 8, 1)
+        }
+    }
+    if n < LOST_NAMED {
+        wr(a + (LOST_FIRST + n) * 8, ino)
+    }
+    wr(a + LOST_N * 8, n + 1)
+}
+
+/// The pull fix (part 5): how many distinct inodes of device `d` had file data given up since its claim.
+pub fn lost_count(d: u64) -> u64 {
+    if base() == 0 || d >= count() || dw(d, D_LOST) == 0 { 0 } else { rd(dw(d, D_LOST) + hh() + LOST_N * 8) }
+}
+
+/// The pull fix (part 5): the `k`th of them (k < LOST_NAMED, in the order given up), 0 past the last.
+pub fn lost_inode(d: u64, k: u64) -> u64 {
+    if k >= LOST_NAMED || k >= lost_count(d) { 0 } else { rd(dw(d, D_LOST) + hh() + (LOST_FIRST + k) * 8) }
+}
+
+/// The pull fix (part 5): device `d`'s lost inodes forgotten and their frame let go (its volume's mount, and its
+/// unmount once the line is said).
+pub fn lost_reset(d: u64) {
+    if base() == 0 || d >= count() || dw(d, D_LOST) == 0 {
+        return
+    }
+    frames.free(dw(d, D_LOST))
+    put_dw(d, D_LOST, 0)
+}
+
+/// The pull fix (part 5): of device `d`'s metadata given up (`given_meta`), the journal's logged blocks: only raised.
+pub fn given_logged(d: u64) -> u64 {
+    if base() == 0 || d >= count() { 0 } else { dw(d, D_GLOG) }
 }
 
 /// pax#923: whether device `d` has a refused write still waiting (a B_FAILED buffer of its key): kernel/tree then
