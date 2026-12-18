@@ -733,10 +733,7 @@ fn counts(v: u64, g: u64, off: u64, sboff: u64, up: bool) {
 fn iloc(v: u64, ino: u64) -> (u64, u64) {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
-    let t = gd_word(v, g, GD_ITABLE)
-    if t == 0 {
-        return (0, 0)
-    }
+    let t = gd_word(v, g, GD_ITABLE) // PLANT inode
     let byte = k * vw(v, V_ISIZE)
     (t + byte / bs(v), byte % bs(v))
 }
@@ -756,10 +753,7 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
         corrupt(v, "an inode number out of range:", ino)
         return (0, 0)
     }
-    let (b, o) = iloc(v, ino)
-    if b == 0 {
-        return (0, 0) // pax#926: the group's descriptor could not be read (said by `get`)
-    }
+    let (b, o) = iloc(v, ino) // PLANT inode
     let a = get(v, b)
     if a == 0 { (0, 0) } else { (a + o, b) }
 }
@@ -2528,10 +2522,7 @@ pub fn size(v: u64, ino: u64) -> u64 {
 /// (`size` answers 0 then, and a read must never take that for the end of
 /// the file).
 pub fn size_checked(v: u64, ino: u64) -> u64 {
-    if inode(v, ino) == 0 {
-        return neg(EIO)
-    }
-    size(v, ino)
+    size(v, ino) // PLANT inode
 }
 
 /// Its owner's user id and group id (low 16 bits and the Linux high 16).
