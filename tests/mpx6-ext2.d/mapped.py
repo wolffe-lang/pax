@@ -11,10 +11,10 @@ A row is MODE-SIZE-CPUS:
   - MODE usb: the failing disk is a USB disk, pulled (QMP device_del) once the pages are written
   - SIZE 3m (768 pages, more than the cache's 512 buffers) or 256k (64 pages, the control)
   - the pull fix's warm rows (W_ROWS, asked by name), usb-3mw-1 and -4: usb-3m, with the mapped file's inode and
-    indirect block read into the cache just before the pull (the file runs 128 KiB past the mapping; the probe reads
+    indirect block read into the cache just before the pull (the file runs 1 MiB past the mapping; the probe reads
     /other's r0 first, so the read at once after the pull takes no buffer back, then 64 KiB of that tail; after the
-    read at once it asks for one more page of the tail, whose lookup must find the metadata cached: -1 EIO from its
-    data read). A pulled disk whose metadata are cached lets the flusher copy the mapping's pages into the cache again.
+    read at once it asks for the file's last page, past the warm read's read-ahead, whose lookup must find the
+    metadata cached: -1 EIO from its data read). A pulled disk whose metadata are cached lets the flusher copy the mapping's pages into the cache again.
 Each boot has the failing disk (plain ext2, mounted at /m) and a healthy virtio disk (ext2, at /other), both from
 /etc/fstab (write-back). The probe (mapped.c) maps /m/m MAP_SHARED, writes every page, and then, once the failure
 is in place, reads /other: at once, after one flusher turn (6 s) and after three (16 s). It runs /other/hello and
@@ -25,8 +25,10 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
   OTHER-at0, OTHER-after1, OTHER-after3, UNMAP, EXIT   that read of /other whole and right
   EXEC-other, EXEC-root    the program exits 0 (1000 + n: killed by signal n; 200 + n: execve failed, errno n)
   NOBUF                    no "no buffer to be had" line in the serial
-  COPIED                   (warm rows) the pulled disk's blocks given up since boot, fewer than the mapping's pages:
-                           its pages were not copied into the cache again after the pull
+  COPIED                   (every usb row) the pulled disk's blocks given up since boot, at most COPY_MAX (8, a
+                           volume's metadata dirty at the pull): the mapping's pages were not copied into the cache
+                           again after the pull (kit-usbpull-p13: 508 in a warm row, 64 in usb-256k-1, at a head
+                           without the fix; "fewer than the mapping's pages" let those through)
   END                      only when bad: no DONE or halt, a panic, a driving problem, the layout or the policy wrong,
                            the pages not all written, or the failure never seen (blk: no write error on the failing
                            disk; usb: the disk never gone); on a warm row also the warm read wrong, or the touch
@@ -55,7 +57,8 @@ SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
 W_ROWS = ["usb-3mw-1", "usb-3mw-4"]
 SIZES["3mw"] = 3072
-TAIL_KIB = 128
+TAIL_KIB = 1024 # past the warm read's read-ahead (kernel/tree's READ_AHEAD, 128 KiB), so the touch's page is not cached
+COPY_MAX = 8
 READS = (("at0", "r0", "0"), ("after1", "r1", "1"), ("after3", "r3", "3"), ("unmapped", "rmap", "u"),
          ("exited", "rexit", "e"))
 BOUND_OF = {"at0": "OTHER-at0", "after1": "OTHER-after1", "after3": "OTHER-after3", "unmapped": "UNMAP",
@@ -273,9 +276,9 @@ def judge(row, text, problem=""):
     policy = f["cache"][-1][1] if f["cache"] else None
     pages = SIZES[size] // 4
     warm = size.endswith("w")
-    if warm:
+    if mode == "usb":
         given = max(f["boot_given"][-1:] + [sum(f["line_given"])])
-        out.append(("COPIED", "ok" if given < pages else "bad",
+        out.append(("COPIED", "ok" if given <= COPY_MAX else "bad",
                     f"given={given} since_boot={f['boot_given'][-1:]} lines={len(f['line_given'])} touch={f['touch']}"))
     seen = (f["faildisk"] is not None and int(f["faildisk"][0]) > 0) if mode == "blk" else \
         (bool(f["gone"]) and int(f["gone"][-1]) >= 0)
@@ -446,8 +449,10 @@ def selftest():
     vw = verdicts("usb-3mw-1", warm)
     if [b for b, k in vw.items() if k != "ok"] or "COPIED" not in vw:
         bad.append(f"a right warm row judged {vw}")
-    if "COPIED" in verdicts("usb-3m-1", warm):
-        bad.append("COPIED judged on a cold row")
+    if "COPIED" not in verdicts("usb-3m-1", usb) or "COPIED" in verdicts("blk-3m-1", good):
+        bad.append("COPIED not judged on every usb row alone")
+    if verdicts("usb-256k-1", usb + "block: sda1: given up since boot: 64 blocks, their writes lost\n")["COPIED"] != "bad":
+        bad.append("a 256 KiB mapping copied again passed")
     for planted, bound in ((warm + "block: sda1: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
                            (warm + "block: sda: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
                            (warm.replace("touch rc=-1 errno=5", "touch rc=0 errno=0"), "END"),
@@ -458,9 +463,12 @@ def selftest():
                            (usb.replace("MAP pull\n", "MAP warm bytes=65536 errno=0 right=0\nMAP pull\n"), "END")):
         if verdicts("usb-3mw-4", planted).get(bound) != "bad":
             bad.append(f"a planted {bound} miss in a warm row passed")
-    if verdicts("usb-3mw-1", warm + "block: sda1: given up since boot: 767 blocks, their writes lost\n")["COPIED"] != "ok" \
+    if verdicts("usb-3mw-1", warm + "block: sda1: given up since boot: 508 blocks, their writes lost\n")["COPIED"] != "bad" \
+            or verdicts("usb-3mw-1", warm + "block: sda1: given up since boot: 9 blocks, their writes lost\n")["COPIED"] != "bad":
+        bad.append("a copy of the mapping passed")
+    if verdicts("usb-3mw-1", warm + "block: sda1: given up since boot: 8 blocks, their writes lost\n")["COPIED"] != "ok" \
             or verdicts("usb-3mw-1", warm + "block: sdb1: given up since boot: 900 blocks, x\n")["COPIED"] != "ok":
-        bad.append("767 blocks given up judged as the mapping copied again")
+        bad.append("8 blocks given up, or another disk's, judged as the mapping copied again")
     if set(W_ROWS) & set(ROWS) or SIZES["3mw"] != SIZES["3m"]:
         bad.append("the warm rows")
     rules = blkdebug_rules([10, 11])
