@@ -372,6 +372,10 @@ const V_GIVENM0: u64 = 61
 const V_ROSAID: u64 = 60
 // The pull fix (part 4): 1 once `read_only`'s 7 has been said for this mount (`gone_said`).
 const V_GONESAID: u64 = 59
+// The pull fix (part 5): its device's logged blocks given up (kernel/block's `given_logged`) when it was mounted, and
+// the pages of its files' shared mappings dropped unwritten since (`lost_pages`): the unmount line's L and P.
+const V_GLOG0: u64 = 58
+const V_LOSTP: u64 = 57
 /// The pull fix (part 4): `read_only`'s reason when the volume's disk is gone (kernel/block's `gone`: a USB disk whose
 /// unit is down). Every change answers -EIO, not -EROFS (kernel/tree's `ro_errno`), and fsync and sync -EIO.
 pub const RO_GONE: u64 = 7
@@ -955,6 +959,9 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_GIVENM0, block.given_meta(dev))
     put_vw(v, V_ROSAID, 0)
     put_vw(v, V_GONESAID, 0) // the pull fix (part 4)
+    put_vw(v, V_GLOG0, block.given_logged(dev)) // the pull fix (part 5)
+    put_vw(v, V_LOSTP, 0)
+    block.lost_reset(dev)
     put_vw(v, V_BS, bsz)
     put_vw(v, V_FIRST, first)
     put_vw(v, V_BPG, bpg)
@@ -1947,6 +1954,9 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     if vw(v, V_EXT) != 0 && journal.x_open(v) {
         return neg(EBUSY) // W1: no operation outlives its volume's mount
     }
+    if gone(v) {
+        return unmount_gone(v) // the pull fix (part 5)
+    }
     if vw(v, V_EXT) != 0 && vw(v, V_RO) != 0 && journal.active(v) {
         // W1: a journal the test entry opened on a read-only mount is closed
         // (its last commit, the checkpoint, the log emptied) before the volume
@@ -1986,6 +1996,83 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     block.release(dev)
     put_vw(v, V_USED, 0)
     r
+}
+
+/// The pull fix (part 5; pax#921): volume `v`'s unmount once its disk is gone (kernel/tree has found nothing holding
+/// it). Nothing is written: no journal closed, no superblock, no sync, since none could land. The device's chain is
+/// drained and its clean buffers forgotten (kernel/block's `forget`). Whatever of the disk is still dirty is given up,
+/// its journal's transactions after the journal (`gone_journal`). One line says what was lost since the mount
+/// (`say_gone_unmount`). Then the volume and its device are let go. 0.
+fn unmount_gone(v: u64) -> u64 {
+    let dev = vw(v, V_DEV)
+    block.forget(dev)
+    let _g = block.give_up_gone()
+    gone_journal(v)
+    say_gone_unmount(v)
+    if vw(v, V_JNL) != 0 {
+        journal.reset(v)
+    }
+    block.forget(dev)
+    block.release(dev)
+    block.lost_reset(dev)
+    put_vw(v, V_USED, 0)
+    0
+}
+
+/// The pull fix (part 5): the line of `unmount_gone`, one however large the loss: "ext2: sda1: unmounted with its disk
+/// gone; nothing was lost", or "... lost since the mount: B blocks (D file data, M metadata, L logged), P pages of
+/// shared mappings; inodes whose writes were lost: I... [and N more]". B is the device's blocks given up since the
+/// mount, M and L its metadata (L the journal's logged blocks, M the rest), D the file data; P the volume's shared
+/// pages dropped unwritten (`lost_pages`); the inodes those whose file data was given up, at most LOST_NAMED by
+/// number ("none" when only metadata was lost).
+fn say_gone_unmount(v: u64) {
+    let dev = vw(v, V_DEV)
+    let b = block.given(dev) - vw(v, V_GIVEN0)
+    let meta = block.given_meta(dev) - vw(v, V_GIVENM0)
+    let l = block.given_logged(dev) - vw(v, V_GLOG0)
+    let pages = vw(v, V_LOSTP)
+    log.put("ext2: ")
+    block.put_name(dev)
+    if b == 0 && pages == 0 {
+        log.put(": unmounted with its disk gone; nothing was lost")
+        log.end()
+        return
+    }
+    log.put(": unmounted with its disk gone; lost since the mount: ")
+    log.dec(b as int)
+    log.put(" blocks (")
+    log.dec((b - meta) as int)
+    log.put(" file data, ")
+    log.dec((meta - l) as int)
+    log.put(" metadata, ")
+    log.dec(l as int)
+    log.put(" logged), ")
+    log.dec(pages as int)
+    log.put(" pages of shared mappings; inodes whose writes were lost:")
+    let n = block.lost_count(dev)
+    if n == 0 {
+        log.put(" none")
+    }
+    var k: u64 = 0
+    while k < n && k < block.LOST_NAMED {
+        log.put(" ")
+        log.dec(block.lost_inode(dev, k) as int)
+        k += 1
+    }
+    if n > block.LOST_NAMED {
+        log.put(" and ")
+        log.dec((n - block.LOST_NAMED) as int)
+        log.put(" more")
+    }
+    log.end()
+}
+
+/// The pull fix (part 5): `n` pages of a shared mapping of volume `v`'s files dropped unwritten (kernel/tree: their
+/// record went while the volume could take no write), for the unmount line's P.
+pub fn lost_pages(v: u64, n: u64) {
+    if v < VOLS && vw(v, V_USED) != 0 {
+        put_vw(v, V_LOSTP, vw(v, V_LOSTP) + n)
+    }
 }
 
 /// px68: what the unmount and a remount read-only do first: a journalled
@@ -3538,6 +3625,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     if a == 0 {
         return (0, 0, 0)
     }
+    block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
     (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
 }
 
