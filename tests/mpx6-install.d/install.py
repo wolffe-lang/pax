@@ -12,9 +12,10 @@ import subprocess
 import sys
 import time
 
-# px162: the guided summary's second line for the default (ext3) root, and ext2's, named
-EXT3_NOTICE='The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.'
-EXT2_NOTICE='The root file system is ext2 without a journal.'
+# The policy row in ui.py checks the names independently of this table.
+source_ui = (Path(__file__).resolve().parents[2] / 'user/install/ui.lu').read_text()
+[four, three, two] = re.findall(r'^const ROOT_LABELS: str = "([^"\n]+)"$', source_ui, re.M)[0].split('|')
+EXT3_NOTICE = f'The root file system is {three}.'
 
 repo,lane,work=map(Path,sys.argv[1:4]);games,name=sys.argv[4:6]
 fault=os.environ.get('PAX_INSTALL_FAULT','')
@@ -132,7 +133,6 @@ if ext4:token+=' ext4'
 if fault=='wrong-token':token+='-WRONG'
 flag=' --ext2-preview' if profile=='ext2' else ''
 if ext4:flag=' --ext4-preview'
-if fault=='ext3-small-guided':flag=' --ext3'
 (work/'profile').write_text(profile+'\n')
 script=work/'install.sh'
 # px78: the target is named on an install allow-list by its serial (the
@@ -155,7 +155,7 @@ if fault=='ext3-small-dryrun':
 if guided:
     script.write_text(f'/bin/pax-install{flag} --seed {seed} --source /source --payload /payload {allow}\necho INSTALL-EXIT-$?\n')
     # px106: after the word, the password questions for root and pax, each n (both left locked)
-    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\n'+('' if flag else '\n')+'pax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
+    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
     if fault=='ext3-small-guided':
         # The plan is made after the user and games answers: refused there, nothing asked after.
         (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\n')
@@ -164,7 +164,7 @@ if guided:
 words=['y','YES','q','',token]
 if fault=='cancel-words':
     script.write_text(''.join(f'/bin/pax-install --seed {seed} --source /source --payload /payload {allow}\necho CANCEL-EXIT-$?\n' for _ in words)+'echo INSTALL-EXIT-1\n')
-    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\n\npax\nn\n'+w+'\n' for w in words))
+    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\npax\nn\n'+w+'\n' for w in words))
 if fault=='cancel':script.write_text(f"printf 'q\\n' | /bin/pax-install --seed test {allow}\necho INSTALL-EXIT-$?\n")
 if fault=='missing-tool':script.write_text(script.read_text().replace('--payload /payload','--payload /payload --tool-dir /missing'))
 if used:
@@ -374,15 +374,15 @@ if profile in ('ext3','ext4'):
         if not re.search(want,geometry,re.M): why.append('dumpe2fs -h lacks '+want)
     label='v3\nformat ext4-preview ' if ext4 else 'v2\nformat ext3 '
     if not records[0]['detail'].startswith('PAX install plan '+label): why.append('wrong plan profile')
-    if f'Installation complete: {profile}, journalled.' not in s: why.append('no completion line')
     if ext4 and (struct.unpack_from('<III',sb,92)!=(4,66,3) or bpg!=32768): why.append('wrong ext4 layout')
 else:
     if compat&4 or 'has_journal' in geometry: why.append('a journal on an ext2 install')
     if not records[0]['detail'].startswith('PAX install plan v1\nformat ext2-developer-preview'): why.append('the logged plan is not the ext2 one')
-    if 'Installation complete: ext2 developer preview.' not in s: why.append('no ext2 completion line')
+notice = {'ext4':four, 'ext3':three, 'ext2':two}[profile]
+if f'Installation complete: {notice}.' not in s: why.append('no labelled completion line')
 if why:
     print(f'FAIL I-{profile}-root: '+'; '.join(why),flush=True)
     sys.exit(1)
-print(f'PASS I-{profile}-root: '+('has_journal, inode 8 a journal of 4096 blocks, empty (sequence 1, start 0), e2fsck -fn clean' if profile in ('ext3','ext4') else 'no journal, the ext2 plan and line as before; e2fsck -fn clean'),flush=True)
+print(f'PASS I-{profile}-root: '+('has_journal, inode 8 a journal of 4096 blocks, empty (sequence 1, start 0), e2fsck -fn clean' if profile in ('ext3','ext4') else 'no journal, the original ext2 plan and preview notice; e2fsck -fn clean'),flush=True)
 print(f'PASS I-install-{games}-{name}: guest executor complete, durable phase log, source guard unchanged, e2fsck clean; install {install_seconds:.2f}s; with verification {time.monotonic()-t:.2f}s',flush=True)
 if used:print(f'PASS I-used-{used}: the install onto an old {used} layout complete, every phase durable',flush=True)

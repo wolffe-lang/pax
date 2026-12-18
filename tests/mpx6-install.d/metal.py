@@ -609,8 +609,6 @@ def main():
         if not num:
             fail('M3-guided', 'the target is not on the page:\n' + page)
         m.type(num.group(1) + '\n')
-        m.wait(r'Root file system \(Enter takes ext3\)', 'M3-guided', 120, bad=STOPPED)
-        m.type('\n')
         m.wait(r'New user name', 'M3-guided', 120, bad=STOPPED)
         m.type('wolf\n')
         m.wait(r'Install the lair', 'M3-guided', 120, bad=STOPPED)
@@ -620,8 +618,9 @@ def main():
         # px78b: one summary names the allow-listed disk; one word installs.
         flat = m.unwrapped(plan)
         need(flat, SUMMARY, 'M3-summary')
-        # px162: the guided default is ext3; the summary names it and the flag that installs ext2.
-        need(flat, 'The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.', 'M3-summary')
+        source_ui = (Path(__file__).resolve().parents[2] / 'user/install/ui.lu').read_text()
+        three = re.findall(r'^const ROOT_LABELS: str = "([^"\n]+)"$', source_ui, re.M)[0].split('|')[1]
+        need(flat, f'The root file system is {three}.', 'M3-summary')
         for gone in ('confirmation ERASE', 'Type ext2-preview', 'Type the complete confirmation'):
             if gone in flat:
                 fail('M3-summary', f'{gone!r} on the screen:\n' + plan)

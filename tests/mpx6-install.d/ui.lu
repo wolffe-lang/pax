@@ -1,7 +1,7 @@
 fn main() -> int {
     let a = env_args()
     let opt = if a.len == 1 then a[0] else ""
-    let capacity = if opt == "--large" then 1073741824 else if opt == "--small" then 77611520 else 536870912
+    let capacity = if opt == "--large" || opt == "--ext4-preview" then 1073741824 else if opt == "--small" then 77611520 else 536870912
     let targets = [
         Target {
             name: "vda",
@@ -43,7 +43,7 @@ fn main() -> int {
         })
     }
     var lg = no_log("ui witness: no stick")
-    let profile = if opt == "--ext2-preview" then PROFILE_EXT2 else if opt == "--ext3" then PROFILE_EXT3 else ""
+    let profile = if opt == "--ext2-preview" then PROFILE_EXT2 else if opt == "--ext3" then PROFILE_EXT3 else if opt == "--ext4-preview" then PROFILE_EXT4 else ""
     let p = guided_plan(mut lg, disks, "test", profile) else |e| { print("UI result {e}"); return 1 }
     print("UI confirmed {p.target.name} {p.user} {p.games} {p.profile}")
     0
