@@ -8,8 +8,10 @@
    says so and exits 0. Every line `MAP <what> ...` at column 0. Linux ABI calls only.
    MODE usbw (the pull fix's usb-3mw rows): as usb, but `m` runs 128 KiB past the mapping, and just before the pull
    the first 64 KiB of that tail are read (`MAP warm`): their reads go through the file's inode and indirect block,
-   so those metadata are in the cache at the pull. After the read at once, one page of the tail never read is asked
-   for (`MAP touch`): its read fails, but its lookup finds the same metadata in the cache again. */
+   so those metadata are in the cache at the pull. /other's r0 is read first (`MAP read pre0`), so the read at once
+   after the pull finds it cached and takes no buffer back (kit-usbpull-red: that 1 MiB read took the warm blocks
+   back). After the read at once, one page of the tail never read is asked for (`MAP touch`): its lookup finds the
+   metadata in the cache, and its data read fails, -1 EIO; 0 bytes means the lookup itself failed. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -123,6 +125,7 @@ int main(int argc, char **argv) {
     long t0;
     int warm = !strcmp(mode, "usbw");
     if (warm) {
+        read_back("pre0", "/other/r0", '0', now_ms());
         errno = 0;
         ssize_t w = pread(fd, buf, 65536, size);
         say("warm bytes=%ld errno=%d right=%d", (long)w, w < 0 ? errno : 0, w == 65536 && right_at(buf, w, size, 'm'));
