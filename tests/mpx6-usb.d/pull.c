@@ -50,6 +50,11 @@ static void say(const char *fmt, ...) {
     fflush(stdout);
     va_end(ap);
 }
+/* A scenario's open, said when it fails: a later errno (fsync's EBADF) then has its cause on the serial. */
+static int opened(const char *path, int fd) {
+    if (fd < 0) say("failed open %s errno=%d", path, errno);
+    return fd;
+}
 static void fill_pattern(char *b, long n, long off, int t) {
     for (long i = 0; i < n; ++i) b[i] = (char)(((off + i) * 7 + t) & 255);
 }
@@ -192,7 +197,7 @@ int main(int argc, char **argv) {
     long t0, r;
     int e;
     if (!strcmp(scn, "fsync")) {
-        int fd = open("/mnt/f", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        int fd = opened("/mnt/f", open("/mnt/f", O_CREAT | O_WRONLY | O_TRUNC, 0644));
         for (long done = 0; fd >= 0 && done < 4 * MIB; done += MIB) {
             fill_pattern(buf, MIB, done, 'f');
             if (write(fd, buf, MIB) != MIB) break;
@@ -204,7 +209,7 @@ int main(int argc, char **argv) {
         if (fd >= 0) close(fd);
     } else if (!strcmp(scn, "calm")) {
         /* the control: fsync's work with no pull, to see what the rate-limited disk alone holds the lock for */
-        int fd = open("/mnt/f", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        int fd = opened("/mnt/f", open("/mnt/f", O_CREAT | O_WRONLY | O_TRUNC, 0644));
         for (long done = 0; fd >= 0 && done < 4 * MIB; done += MIB) {
             fill_pattern(buf, MIB, done, 'f');
             if (write(fd, buf, MIB) != MIB) break;
@@ -215,7 +220,7 @@ int main(int argc, char **argv) {
         say("op fsync rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
         if (fd >= 0) close(fd);
     } else if (!strcmp(scn, "read")) {
-        int fd = open("/mnt/big8", O_RDONLY);
+        int fd = opened("/mnt/big8", open("/mnt/big8", O_RDONLY));
         kill(child, SIGUSR1);
         say("now");
         t0 = now_ms(); long got = 0; e = 0;
@@ -235,7 +240,7 @@ int main(int argc, char **argv) {
         t0 = now_ms(); errno = 0; r = umount("/mnt"); e = r < 0 ? errno : 0;
         say("op umount rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
     } else if (!strcmp(scn, "held")) {
-        int fd = open("/mnt/big8", O_RDWR);
+        int fd = opened("/mnt/big8", open("/mnt/big8", O_RDWR));
         kill(child, SIGUSR1);
         say("idle");
         say("gone ms=%ld", wait_gone("/dev/sda1", 60000));
