@@ -887,6 +887,66 @@ fn clean_work(b: Boot) {
     fs_remove_dir(b.work) else |_| {}
 }
 
+/// A recognized trial menu does not authorize a switch on another disk.
+fn same_disk(base: str, uuid: str) -> bool {
+    var found = false
+    for word in base.words() {
+        if word.starts_with("root=") {
+            if found || word != "root=PARTUUID={uuid}" { return false }
+            found = true
+        }
+    }
+    found
+}
+
+/// Decide a pending trial switch before planning any ESP writes. A published rollback
+/// has one exact possible menu, not just the absence of a trial word. The original
+/// receipt still names both kernels until its replacement reaches the root journal.
+fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
+    if !st.found { return "" }
+    let uncertain = "rollback-unverified: cannot verify the trial switch; leaving menu and receipt unchanged"
+    let cleanup = st.trial == "-" && st.pending == "-" && st.failed == root.kernel.sha &&
+        st.default_k.sha != root.kernel.sha && fs_exists("{b.root}{ATTEMPTS}")
+    if !cleanup {
+        // An interrupted first arm has no active trial in the old receipt.
+        if st.trial == "-" {
+            if st.pending != "-" && st.previous.sha != "-" && e.named.len == 1 &&
+                e.named[0].sha == st.previous.sha && e.conf_sha == st.pending { return uncertain }
+            return ""
+        }
+        if (st.pending == "-" || st.pending == st.conf) && e.trial == st.trial { return "" }
+        if st.pending == "-" || st.pending == st.conf { return uncertain }
+    }
+    if st.generation == "-" || st.generation != root.generation {
+        return "rollback-unverified: package generation mismatch; leaving menu and receipt unchanged"
+    }
+    if !same_disk(st.base, e.uuid) {
+        return "rollback-unverified: root PARTUUID mismatch; leaving menu and receipt unchanged"
+    }
+    if st.efi != e.efi || st.bios != e.bios || st.rescue.path != e.rescue.path ||
+        st.rescue.sha != e.rescue.sha || st.rescue.version != e.rescue.version { return uncertain }
+    let back = if cleanup then copy st.default_k else copy st.previous
+    if st.confirmed == "-" || st.confirmed != back.sha || back.sha == root.kernel.sha { return uncertain }
+    let restored = text_sha(conf_text([copy back], st.base, st.rescue, "-"))
+    if !cleanup {
+        if st.trial != st.default_k.sha || st.trial != root.kernel.sha ||
+            st.default_k.version != root.kernel.version { return uncertain }
+        let prior = conf_text([copy st.default_k, copy back], st.base, st.rescue, st.trial)
+        if text_sha(prior) != st.conf { return uncertain }
+        if st.pending == text_sha(without_trial(prior)) {
+            return "confirmation-pending: finish confirmation from the candidate; leaving menu and receipt unchanged"
+        }
+        if st.pending != restored { return uncertain }
+        if e.conf_sha == st.conf {
+            return "rollback-not-published: the trial menu is still in place; leaving menu and receipt unchanged"
+        }
+    }
+    if e.conf_sha != restored || e.named.len != 1 || e.named[0].sha != back.sha ||
+        e.named[0].path != back.path || e.trial != "-" { return uncertain }
+    if cleanup && (st.conf != restored || st.previous.sha != "-") { return uncertain }
+    ""
+}
+
 fn sync(b: Boot, quiet: bool) -> int {
     if !b.rows && !is_root() { return refuse("sync", "not root: run it as sudo pax-boot sync", 1) }
     let held = take_lock(b)
@@ -901,6 +961,8 @@ fn sync(b: Boot, quiet: bool) -> int {
     if swhy.len != 0 { return refuse("sync", swhy, 1) }
     let e = read_esp(b, st, root)
     if e.why.len != 0 { return refuse("sync", e.why, 1) }
+    let recovery = replay_trial(b, st, root, e)
+    if recovery.len != 0 { return refuse("sync", recovery, 1) }
     let (p, pwhy) = plan(b, st, root, e)
     if pwhy.len != 0 { return refuse("sync", pwhy, 1) }
     var next = copy st
