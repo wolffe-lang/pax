@@ -2,9 +2,8 @@
 //! the guided install asks the word yes after a summary naming the disk
 //! (px78b); the scripted `--install` takes `--confirm` with the plan's
 //! exact token (--dry-run prints it).
-//! The guided install asks for the root file system unless a flag names
-//! it. The scripted default remains ext3. An ext4 install requires an
-//! explicit choice. Each profile has its own token (plan.lu).
+//! The root defaults to ext3 in both flows. Each preview needs its own
+//! flag; each profile has its own token (plan.lu).
 //! px78: only a disk on the install allow-list is ever a target (allow.lu);
 //! `--check` prints every disk's verdict and writes nothing; the stick's
 //! install log records the run.
@@ -159,7 +158,10 @@ fn main() -> int {
             return stop(mut lg, "pax-install: refused: {why}{small_ext3_hint(why)}")
         }
     }
-    if o.mode != "guided" { install_limits(mut lg, p.profile) }
+    if o.mode != "guided" {
+        say(mut lg, "The root file system is {root_label(p.profile)}.")
+        install_limits(mut lg, p.profile)
+    }
     if o.mode == "--dry-run" { print_raw(plan_text(p)); return 0 }
     if o.mode != "guided" {
         confirm_plan(p, p.target, o.confirm) else |e| { return stop(mut lg, "pax-install: before writes: {e}") }
