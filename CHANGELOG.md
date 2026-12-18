@@ -16,7 +16,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the blocks written with it are written alone first, and land. Every later fsync, syncfs, msync and sync of that volume
   answers EIO until it is unmounted (Linux reports such an error once to each open file; PAX keeps no error a file,
   so it reports it every time), and the volume is never marked clean. A refusal that clears within the three turns
-  loses nothing, and an ext3 volume's journal keeps its log for the next mount. If a block of the file system's own
+  loses nothing: the cache writes a refused block again once on its own, so it lands even on a volume whose journal
+  has failed, and the syncs retry it too. An ext3 volume's journal keeps its log for the next mount. If a block of the file system's own
   metadata is given up, the volume becomes read-only until it is unmounted, and the log names the block and its kind
   (Linux's nearest is the errors=remount-ro mount option). Rows: tests/mpx6-ext2 E15
   (tests/mpx6-ext2.d/giveup.py, mapped.py).
