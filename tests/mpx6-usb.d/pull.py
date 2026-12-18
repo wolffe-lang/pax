@@ -38,7 +38,8 @@ idle, then umount of /mnt; the replug mounts the same image again at /mnt.
 
 The fix's 4b rows (G_ROWS, asked by name), giveup-ext2-1 and -4: 6 MiB of plain writes, pulled while the cache holds
 them dirty, as fill; the probe holds on 30 s past the pull. The harness notes when (ms past device_del) each give-up
-line naming sda first shows in the serial ("block: sda: N blocks given up" or "N buffers given up"), up to
+line naming the pulled disk or its partition first shows in the serial ("block: sda1: N blocks given up", or sda,
+or "N buffers given up"), up to
 `PULL replug`, and adds them to the row's text as `HOST giveup ms=N` and `HOST watched ms=N`.
   GIVEUP-TIME  a give-up line within 10 s of the pull (two flusher turns), none after it, at least 20 s watched:
                every dirty buffer given up in that time, whatever their number
@@ -89,7 +90,8 @@ U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
     [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)]
 # The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
-GIVE_LINE = r"^block: sda: (\d+) (?:blocks|buffers) given up\b"
+# the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..." (kit-usbpull-red)
+GIVE_LINE = r"^block: sda1?: (\d+) (?:blocks|buffers) given up\b"
 GIVE_MS = 10000
 SMALL = 65536
 WATCH_MS = 20000
@@ -217,7 +219,7 @@ def facts(text):
                     ("fresh", r"^PULL op fresh_fsync rc=(-?\d+) errno=(\d+) wrote=(-?\d+)$"),
                     ("listed", r"^PULL mounts listed=(-?\d+)$"),
                     ("ino", r"^PULL ino (\d+)$"),
-                    ("given", r"^block: sda: (\d+) blocks given up"),
+                    ("given", GIVE_LINE),
                     ("origin", r"^PULL replug origin=(\w+)$"),
                     ("dirty", r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$"),
                     ("dropped", r"^block: \S+: (\d+) buffers? given up.*$")):
@@ -556,7 +558,7 @@ def selftest():
     if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("PULL op exec rc=1007 errno=0 ms=40\n", ""))}["ERROR"] != "bad":
         bad.append("an exec row with no answer passed")
     ui = ("PULL ino 12\nPULL ino 13\nPULL wrote files=2 bytes=1048576\nPULL idle\nPULL gone ms=40\n"
-          "block: sda: 256 blocks given up, their writes lost (the disk refuses writes); 256 since boot\n"
+          "block: sda1: 256 blocks given up, their writes lost (the disk refuses writes); 256 since boot\n"
           "PULL op umount rc=0 errno=0 ms=30\n"
           "ext2: sda1: unmounted with its disk gone; lost since the mount: 256 blocks (254 file data, 2 metadata, "
           "0 logged), 0 pages of shared mappings; inodes whose writes were lost: 12 13\nPULL mounts listed=0\n"
@@ -597,7 +599,7 @@ def selftest():
     gv = (good.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL wrote 6291456 ms=5200\n")
           .replace("other1 bytes=1048576", "other1 bytes=65536").replace("other2 bytes=2097152", "other2 bytes=65536")
           .replace("PULL replug\n", "PULL held ms=30000\nPULL replug\n")
-          + "block: sda: 412 blocks given up, their writes lost (the disk refuses writes); 412 since boot\n"
+          + "block: sda1: 412 blocks given up, their writes lost (the disk refuses writes); 412 since boot\n"
           + "HOST giveup ms=640\nHOST watched ms=30900\n")
     vg = {b: k for b, k, _f in judge("giveup-ext2-1", gv)}
     if [b for b, k in vg.items() if k != "ok"] or "GIVEUP-TIME" not in vg or "ERROR" not in vg:
@@ -615,7 +617,11 @@ def selftest():
             {b: k for b, k, _f in judge("fill-ext2-1", good.replace("right=1 ms=50", "right=1 ms=2500"))}["OTHER"] != "ok":
         bad.append("4b's bounds reached a fill row")
     if not re.search(GIVE_LINE, "block: sda: 3 buffers given up, their writes lost; 9 clean ones left to the cache", re.M) \
-            or re.search(GIVE_LINE, "block: sda: given up since boot: 412 blocks, their writes lost", re.M) \
+            or not re.search(GIVE_LINE, "block: sda1: 500 blocks given up, their writes lost (the disk refuses writes); "
+                                        "500 since boot", re.M) \
+            or re.search(GIVE_LINE, "block: sda1: given up since boot: 412 blocks, their writes lost", re.M) \
+            or re.search(GIVE_LINE, "block: sdb1: 4 blocks given up, their writes lost", re.M) \
+            or re.search(GIVE_LINE, "block: sda12: 4 blocks given up, their writes lost", re.M) \
             or re.search(GIVE_LINE, "block: vda: 4 blocks given up, their writes lost", re.M):
         bad.append("the give-up line's pattern")
     if G_ROWS != ["giveup-ext2-1", "giveup-ext2-4"] or set(G_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS):
