@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A metadata block that cannot be read answers EIO, never "not there"** (pax#926). On a plain ext2 or ext3
+  volume, a directory block, a block of a directory's or a file's map, an inode table block or a group descriptor
+  block that failed to read was taken for an answer: a lookup answered ENOENT, a create added a second entry of a
+  name already there, a listing ended early, rmdir removed a directory with its files still in it, a rename left a
+  moved directory's `..` naming its old parent, getcwd answered ENOENT, read and pread answered 0 bytes with no
+  error, an exec answered ENOEXEC, readlink handed back stale bytes, and truncate and a hole punch answered 0 having
+  skipped what they could not read. Each now answers EIO, as extent volumes already did. A hole still reads as
+  zeros, the end of a file still answers 0, and a name that is not there still answers ENOENT. A truncate whose
+  map cannot be read changes nothing when the block is a tree's top, and keeps the size when it is deeper (the
+  blocks freed before it read as holes; the rest stay allocated until `e2fsck -f`). Rows: tests/mpx6-ext2 E16
+  (tests/mpx6-ext2.d/metaread.py).
+
 - The installer labels ext3 as the default and ext2 and ext4 as previews.
   The questions are unchanged. The explicit
   `--ext4-preview` uses a 512 MiB EFI partition. Rescue selects the

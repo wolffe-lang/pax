@@ -3126,3 +3126,17 @@ black boxes.
 | Linux's documentation of write-back errors and fsync, and of `/sys/class/bdi/<device>/max_ratio` and `vm.dirty_ratio` | current | the behaviour PAX chose to differ from, and why |
 | Linux's ext2 and ext4 documentation of the `errors=` mount option, and tune2fs's manual page (`-e`) | current | the nearest Linux behaviour to the read-only volume after a metadata give-up, and how PAX differs |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -d`, `debugfs`: `bmap`, `blocks`, `dump`, `e2fsck -fn`), QEMU's blkdebug injected write errors (`sector`, `once`) | run | the rows' images, faults and checks |
+
+## pax#926 — a metadata block that cannot be read answers EIO, never absence
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The answers are this
+kernel's own: extent volumes' `LOOKUP_BAD` and EIO, carried to plain volumes, and the reads before a cut written from
+kernel/ext2's own truncate. Linux's behaviour is taken from its manual pages alone (which calls may answer EIO). The
+rows hold the kernel to QEMU's blkdebug and its request trace, and to pinned e2fsprogs run as black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/ext2` (`iloc`, `inode`, `inode_w`, `find`, `lookup`, `entry_at`, `name_of`, `empty`, `add`, `remove`, `relink`, `set_dotdot`, `make_dir`, `set_target`, `target`, `truncate`, `free_tree`, `cut_tree`, `zero_range`, `ifree`, `size`, `bmap`, `get`, `corrupt`, `full`), `kernel/volume`, `kernel/tree` (`read`, `lookup`, `dirent`, `name_of`, `target`, `vmake`, `vmkdir`, `vsymlink`, `vunlink`, `vrmdir`, `vrename`), `kernel/files` (`getcwd`, `readlinkat`, `link_target`, `follow_link`, `file_read`, `sendfile`, `copy_file_range`), `kernel/process` (`exec_span`, the `#!` check, `run_file`), `kernel/fstab` (`staged_walk`) | this tree | read and changed: every reader of a directory, an inode's size, a link's target and a file's map |
+| PAX's own `tests/mpx6-ext2` and `tests/mpx6-ext2.d` (`spin.py`, `giveup.py`, `seam.py`, `span-zero.py`), `tests/mpx6-smp.d` (`mm-census.py`, `mm-contexts.py`, `fs-census.py`, `fault-purpose.py`), `tests/mpx6-cpus.d`, `tools/e2fs`, `tools/qemu-run` | this tree | E16, its probe and runner, every census kept whole |
+| man-pages `open(2)`, `stat(2)`, `getdents64(2)`, `getcwd(3)`, `rmdir(2)`, `rename(2)`, `link(2)`, `readlink(2)`, `read(2)`, `pread(2)`, `execve(2)`, `truncate(2)`, `fallocate(2)` | 6.x, knowledge | which calls answer EIO for an I/O error |
+| e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -b 4096 -I 256 -N 1024 -O ^dir_index`; `debugfs`: `write`, `mkdir`, `symlink`, `rm`, `imap`, `bmap`, `stat`, `dirsearch`, `ls -p`; `dumpe2fs`; `e2fsck -fn`, `-fy`), QEMU's blkdebug injected read errors (`sector`, `once`, `state`, `set-state` on a write), its HMP `qemu-io` and virtio-blk trace events | run, never read | the rows' fixture and its layout, the failing blocks, the image checks after each boot |
