@@ -7,8 +7,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- The guided installer asks which root file system to use after the
-  disk choice. Enter still selects ext3 where it fits. The explicit
+- The installer labels ext3 as the default and ext2 and ext4 as previews.
+  The questions are unchanged. The explicit
   `--ext4-preview` uses a 512 MiB EFI partition. Rescue selects the
   extent mount type; boot configuration and upgrade staging preserve
   the installed profile and refuse an inconsistent root.

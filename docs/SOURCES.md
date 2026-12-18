@@ -22,7 +22,7 @@
   and NBD interfaces through PAX's existing disk tests. No kernel, shell,
   emulator or external file system implementation source was consulted.
 
-## Root file system choice and preview plan
+## Root file system labels and preview plan
 
 - Read PAX's installer and its plan, UI, disk, upgrade and power-cut
   witnesses, including the flush-disk fixture. The existing profiles'
