@@ -11,11 +11,14 @@
       mkburrow's build of burrow
   P7  mpx2-frames exposes progress before a release build returns its ELF path, and retains the build log
   P8  mpx2-frames records a release build failure and makes no image for the failed build
+  P9  each sibling kernel build delivers the progress line before returning its ELF path
+  P10 each sibling keeps the builder's failure and log without returning an ELF path
 Exit 0 when every row passes, 1 otherwise. Off Linux P1 and P2 print SKIP with the reason.
 """
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -83,7 +86,7 @@ from pathlib import Path
 args = sys.argv[1:]
 assert args[0] == '--release'
 name = Path(args[args.index('--src') + 1]).stem
-if name == 'kmain':
+if os.environ.get('FIXTURE_PROGRESS_KERNEL', 'kmain') in (name, '*'):
     print({FRAME_NOTE!r}, file=sys.stderr, flush=True)
     if os.environ['FIXTURE_FAIL'] == '1':
         print({FRAME_ERROR!r}, file=sys.stderr, flush=True)
@@ -98,6 +101,21 @@ elf = Path(args[-1]) / (name + '.elf')
 elf.write_text(name)
 print(elf)
 '''
+
+
+def wait_for_fixture(child, trace, ack):
+    end = time.monotonic() + 8
+    while ack is not None and child.poll() is None and time.monotonic() < end:
+        if FRAME_NOTE in trace.read_text():
+            ack.touch()
+            break
+        time.sleep(0.02)
+    try:
+        return child.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        return -1
 
 
 def frames_fixture(failure):
@@ -123,18 +141,7 @@ def frames_fixture(failure):
         with trace.open('w') as log:
             with subprocess.Popen(['bash', str(root / 'tests/mpx2-frames'), '--tier', 'release', '--no-boot'],
                                   stdout=log, stderr=subprocess.STDOUT, env=env) as child:
-                end = time.monotonic() + 8
-                while not failure and child.poll() is None and time.monotonic() < end:
-                    if FRAME_NOTE in trace.read_text():
-                        ack.touch()
-                        break
-                    time.sleep(0.02)
-                try:
-                    rc = child.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
-                    rc = -1
+                rc = wait_for_fixture(child, trace, None if failure else ack)
         text = trace.read_text()
         work = build / 'mpx2/release'
         images = {p.stem for p in work.glob('*.iso')}
@@ -152,5 +159,70 @@ def frames_fixture(failure):
 
 say(frames_fixture(False), 'P7 release progress reaches the step before the ELF path, and remains in the build log')
 say(frames_fixture(True), 'P8 a failed release build is logged and cannot make its image')
+
+# Exercise the actual build assignments in each suite without its prep, builds or boots.
+SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 1, 'mpx6-journal': 10, 'mpx6-games': 2}
+BUILD_ASSIGNMENT = re.compile(r'\b(elf|welf|wxk|guard|jqk)=\$\(([^()\n]+)\)')
+BUILD_ENV = r'''set -uo pipefail
+. "$1"
+PAX_ROOT=$2
+work=$PAX_ROOT/build
+base_src=$PAX_ROOT/base
+wt=$PAX_ROOT/withheld
+D=$PAX_ROOT/overlay
+k=kmain
+tier=release
+flag=(--release)
+log=$work/build.log
+# Only the optional journal overlay uses Git, not the build under test.
+git() { [ "$#" = 2 ] && [ "$1" = apply ] && [ "$2" = "$D/jq-words.patch" ]; }
+'''
+
+
+def sibling_fixture(build, journal_helper, failure):
+    with tempfile.TemporaryDirectory(prefix='kernel-progress-') as d:
+        root = Path(d)
+        for sub in ('tools', 'base/tools', 'kernel', 'overlay', 'build/release/base', 'build/release/withheld', 'home'):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        builder = root / 'tools/build-kernel'
+        builder.write_text(f'#!{sys.executable}\n' + FRAME_BUILD)
+        builder.chmod(0o755)
+        (root / 'base/tools/build-kernel').symlink_to(builder)
+        for name in ('kmain_journal_ring.lu', 'jq-words.patch'):
+            (root / 'overlay' / name).touch()
+        trace, stdout, ack = root / 'stderr', root / 'stdout', root / 'ack'
+        script = BUILD_ENV + journal_helper + '\n' + build[0] + ' || exit $?\n' + f'printf "%s\\n" "${build[1]}"\n'
+        env = dict(os.environ, HOME=str(root / 'home'), SHELL='/bin/sh', FIXTURE_ACK=str(ack),
+                   FIXTURE_FAIL=str(int(failure)), FIXTURE_PROGRESS_KERNEL='*')
+        with trace.open('w') as err, stdout.open('w') as out:
+            with subprocess.Popen(['bash', '-c', script, 'kernel-progress', os.path.join(ROOT, 'tools', 'lib.sh'), str(root)],
+                                  stdout=out, stderr=err, env=env) as child:
+                rc = wait_for_fixture(child, trace, None if failure else ack)
+        work = root / 'build'
+        log = work / ('build.log.withheld' if '$log.withheld' in build[2] else 'build.log')
+        logged = log.read_text() if log.is_file() else ''
+        paths = list(work.rglob('*.elf'))
+        if failure:
+            return rc == 17 and not paths and not stdout.read_text() and logged.count(FRAME_ERROR) == 1
+        return (rc == 0 and ack.exists() and len(paths) == 1 and stdout.read_text() == str(paths[0]) + '\n' and
+                logged.count(FRAME_NOTE) == 1 and trace.read_text().count(FRAME_NOTE) == 1)
+
+
+failure_ok = 0
+for suite, count in SIBLING_COUNTS.items():
+    source = (Path(ROOT) / 'tests' / suite).read_text()
+    builds = [m for m in BUILD_ASSIGNMENT.finditer(source) if '/tools/build-kernel"' in m[2] or 'build_jq ' in m[2]]
+    helper = re.search(r'^build_jq\(\) \{.*?^\}', source, re.M | re.S) if suite == 'mpx6-journal' else None
+    chain = suite != 'mpx6-games' or (len(builds) == 2 and re.fullmatch(r'\s*\\\n\s*&&\s*', source[builds[0].end():builds[1].start()]))
+    ready = len(builds) == count and (suite != 'mpx6-journal' or helper is not None) and chain
+    live_ok = 0
+    if ready:
+        definition = helper[0] if helper else ''
+        for build in builds:
+            live_ok += sibling_fixture(build, definition, False)
+            failure_ok += sibling_fixture(build, definition, True)
+    say(ready and live_ok == count, f'P9 {suite}: live progress without changing the ELF path ({live_ok}/{count} build sites)')
+count = sum(SIBLING_COUNTS.values())
+say(failure_ok == count, f'P10 builder exit and log retained without an ELF path ({failure_ok}/{count} build sites)')
 print('progress-selftest: %s' % ('PASS' if fails == 0 else 'FAIL (%d)' % fails))
 sys.exit(1 if fails else 0)
