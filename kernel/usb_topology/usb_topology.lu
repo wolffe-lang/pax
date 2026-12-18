@@ -18,3 +18,37 @@ pub fn tt_route(speed: u64, parent_speed: u64, parent_slot: u64, port: u64, inhe
     if parent_speed == 3 { parent_slot | (port << 8) } else { inherited }
 }
 
+
+/// px109: an interrupt endpoint's Interval field (xHCI 1.2 §6.2.3.6):
+/// high speed's bInterval is 2^(n-1) microframes (n 1 to 16); full and
+/// low speed's are frames, the largest power of two in 125 µs units.
+/// The pull fix (part 2): here, not in kernel/xhci, so a hub's polling
+/// period is checked from its descriptor's bInterval (kmain_usbcheck).
+pub fn interval_exponent(speed: u64, interval: u64) -> (bool, u64) {
+    if speed == 3 {
+        if interval == 0 || interval > 16 { return (false, 0) }
+        return (true, interval - 1)
+    }
+    var exponent: u64 = 3
+    var n: u64 = 1
+    while n * 2 <= interval { n *= 2; exponent += 1 }
+    (true, exponent)
+}
+
+/// The pull fix (part 2): the controller's polling period, in ns, of an
+/// interrupt endpoint whose Interval field is `exponent`: 2^exponent
+/// times 125 µs (xHCI 1.2 §6.2.3.6).
+pub fn period_ns(exponent: u64) -> u64 {
+    (1 << exponent) * 125000
+}
+
+/// The pull fix (part 2): whether a hub's report that named a port, at
+/// `report` (ns, kernel/clock's; 0 none), says the device published on
+/// that port at `published` is gone, the hub polled every `period` ns.
+/// A report up to two periods after publication may be one the hub
+/// built from the attach's own port reset (C_PORT_RESET), which the
+/// controller completes at a poll: the poll in progress, or the one
+/// after. Only a report later than that says the port changed since.
+pub fn hub_report_gone(report: u64, published: u64, period: u64) -> bool {
+    report > published && report - published > 2 * period
+}
