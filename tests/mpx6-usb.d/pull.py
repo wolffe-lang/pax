@@ -105,6 +105,8 @@ so a waiter asking the hub meets pax_usbd's request on the hub's control pipe. T
 hubpull-fsync's, and:
   OWNED    at least one "ownw: ask met pax_usbd's request on ep0" line (said as the waiter's ask finds it there):
            the row met the case it is for
+  ANSWERS  no "ownw: port P answered connected" line: pax_usbd never read another request's answer as one of its own
+           (only port 1 has a device, so a port other than 1 answering connected is the waiter's answer misread)
 """
 import argparse
 import os
@@ -139,6 +141,7 @@ GAP_ROWS = ["hubpull-gap-ext3-1"]
 # The hub control pipe's owner word: a waiter's GET_STATUS while pax_usbd's is outstanding. By name, on the witness.
 HUBOWNER_ROWS = ["hubowner-calm-ext3-4", "hubowner-fsync-ext3-4"]
 OWNW_LINE = r"^ownw: ask met pax_usbd's request on ep0$"
+OWNW_PORT = r"^ownw: port (\d+) answered connected, status 0x([0-9a-f]{8})$"
 # A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
 REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
                 r"removed; the disk is down|removed)")
@@ -394,7 +397,9 @@ def judge(row, text, problem=""):
         out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
     if topo == "hubowner":
         n = len(re.findall(OWNW_LINE, text, re.M))
-        out.append(("OWNED", "ok" if n >= 1 else "bad", f"asks_that_waited={n}"))
+        out.append(("OWNED", "ok" if n >= 1 else "bad", f"asks_that_met={n}"))
+        misread = re.findall(OWNW_PORT, text, re.M)
+        out.append(("ANSWERS", "ok" if not misread else "bad", f"misread={len(misread)} first={misread[:1]}"))
     if scn == "gap":
         b, a = f["io"].get("before"), f["io"].get("after")
         mode = b is not None and a is not None and min(b + a) >= 0 and a[0] == b[0] and a[1] > b[1]
@@ -917,6 +922,9 @@ def selftest():
         bad.append(f"a right owner row judged {vo}")
     if {b: k for b, k, _f in judge("hubowner-fsync-ext3-4", hp)}.get("OWNED") != "bad":
         bad.append("an owner row that met no outstanding request passed OWNED")
+    if vo.get("ANSWERS") != "ok" or {b: k for b, k, _f in judge(
+            "hubowner-fsync-ext3-4", hp + ow + "ownw: port 3 answered connected, status 0x00000103\n")}.get("ANSWERS") != "bad":
+        bad.append("ANSWERS missed a port other than 1 answering connected")
     # the gap row: WAITMODE needs off-klock to grow and under-klock to stay
     if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
             set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
