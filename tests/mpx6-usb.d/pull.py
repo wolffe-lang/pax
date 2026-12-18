@@ -256,7 +256,7 @@ def facts(text):
 
 def judge(row, text, problem=""):
     """[(bound, verdict, facts)] for the row's serial text; `problem`, what went wrong driving it."""
-    _topo, scn, fs, _cpus = parse_row(row)
+    topo, scn, fs, _cpus = parse_row(row)
     f = facts(text)
     f["fs"] = fs
     out = []
@@ -265,6 +265,10 @@ def judge(row, text, problem=""):
     out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
                 f"maxgap_ms={gap} before_mark_ms={before} stage_timeouts={f['timeouts']} "
                 f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
+    if topo in ("hubpull", "hubgone"):
+        # a disk behind a hub: a transfer in flight at the pull ends by the pull, never by its stage timeout (at one
+        # processor a 30 s timeout need not show in the heartbeat: kit-usbpull-k1red's hubpull-read-ext3-1)
+        out.append(("HUBEND", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -559,6 +563,12 @@ def selftest():
     v = {b: (k, x) for b, k, x in judge("hubpull-fsync-ext3-1", hub)}
     if v["ERROR"][0] != "ok" or "stage_timeouts=1 recoveries=0:failed" not in v["STALL"][1]:
         bad.append(f"a hub row's facts {v}")
+    if v.get("HUBEND", ("",))[0] != "bad":
+        bad.append("a hub row's stage timeout passed")
+    if {b: k for b, k, _f in judge("hubgone-fsync-ext3-4", good)}.get("HUBEND") != "ok":
+        bad.append("a hub row with no stage timeout judged wrong")
+    if "HUBEND" in {b for b, _k, _f in judge("fsync-ext3-4", hub)}:
+        bad.append("a root row judged on HUBEND")
     ex = good.replace("PULL op fsync rc=-1 errno=5 ms=120", "PULL op exec rc=1007 errno=0 ms=40")
     if {b: k for b, k, _f in judge("exec-ext2-1", ex)}["ERROR"] != "ok":
         bad.append("a program ended by SIGBUS judged wrong")
