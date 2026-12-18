@@ -13,12 +13,14 @@
   P8  mpx2-frames records a release build failure and makes no image for the failed build
   P9  each sibling kernel build delivers the progress line before returning its ELF path
   P10 each sibling keeps the builder's failure and log without returning an ELF path
+  P11 discover a previously unseen wrapper and ELF variable without accepting unrelated commands
 Exit 0 when every row passes, 1 otherwise. Off Linux P1 and P2 print SKIP with the reason.
 """
 import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -161,8 +163,62 @@ say(frames_fixture(False), 'P7 release progress reaches the step before the ELF 
 say(frames_fixture(True), 'P8 a failed release build is logged and cannot make its image')
 
 # Exercise the actual build assignments in each suite without its prep, builds or boots.
-SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 1, 'mpx6-journal': 10, 'mpx6-games': 2}
-BUILD_ASSIGNMENT = re.compile(r'\b(elf|welf|wxk|guard|jqk)=\$\(([^()\n]+)\)')
+# Counts detect coverage drift; names of captures and local wrappers are not filters.
+SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 1, 'mpx6-journal': 12, 'mpx6-games': 2}
+BUILD_ASSIGNMENT = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)=\$\(([^()\n]+)\)')
+SHELL_FUNCTION = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{[^\n]*\n.*?^}', re.M | re.S)
+
+
+def commands(line):
+    """Recognize command heads and simple shell lists in the suites' build wrappers."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=';&|')
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return set()
+    names, words = set(), []
+    for token in [*tokens, ';']:
+        if token not in ('&&', '||', ';', '|', '&'):
+            words.append(token)
+            continue
+        while words and words[0] in ('if', 'then', 'else', 'do', 'exec', 'command', '!', '('):
+            words = words[1:]
+        if words[:1] == ['log_stderr']:
+            words = words[2:]
+        if words:
+            names.add(words[0])
+        words = []
+    return names
+
+
+def discover_builds(source):
+    functions = {m[1]: m[0] for m in SHELL_FUNCTION.finditer(source)}
+    calls = {name: set().union(*(commands(line) for line in body.splitlines()[1:-1]))
+             for name, body in functions.items()}
+    def direct(names):
+        return any(name.endswith('/tools/build-kernel') for name in names)
+
+    wrappers = {name for name, names in calls.items() if direct(names)}
+    while True:
+        extra = {name for name, names in calls.items() if names & wrappers} - wrappers
+        if not extra:
+            break
+        wrappers |= extra
+    builds, needed = [], set()
+    for match in BUILD_ASSIGNMENT.finditer(source):
+        names = commands(match[2])
+        if direct(names) or (names & wrappers):
+            builds.append(match)
+            needed |= names & wrappers
+    while True:
+        extra = set().union(*(calls[name] & wrappers for name in needed)) - needed
+        if not extra:
+            break
+        needed |= extra
+    return builds, '\n'.join(body for name, body in functions.items() if name in needed)
+
+
 BUILD_ENV = r'''set -uo pipefail
 . "$1"
 PAX_ROOT=$2
@@ -190,6 +246,8 @@ def sibling_fixture(build, journal_helper, failure):
         (root / 'base/tools/build-kernel').symlink_to(builder)
         for name in ('kmain_journal_ring.lu', 'jq-words.patch'):
             (root / 'overlay' / name).touch()
+        # The J901 wrapper still makes its overlay, but its patch need not touch real sources.
+        (root / 'overlay/j901-witness.py').write_text('from pathlib import Path\nimport sys\nassert Path(sys.argv[1]).is_dir()\n')
         trace, stdout, ack = root / 'stderr', root / 'stdout', root / 'ack'
         script = BUILD_ENV + journal_helper + '\n' + build[0] + ' || exit $?\n' + f'printf "%s\\n" "${build[1]}"\n'
         env = dict(os.environ, HOME=str(root / 'home'), SHELL='/bin/sh', FIXTURE_ACK=str(ack),
@@ -211,18 +269,27 @@ def sibling_fixture(build, journal_helper, failure):
 failure_ok = 0
 for suite, count in SIBLING_COUNTS.items():
     source = (Path(ROOT) / 'tests' / suite).read_text()
-    builds = [m for m in BUILD_ASSIGNMENT.finditer(source) if '/tools/build-kernel"' in m[2] or 'build_jq ' in m[2]]
-    helper = re.search(r'^build_jq\(\) \{.*?^\}', source, re.M | re.S) if suite == 'mpx6-journal' else None
+    builds, definitions = discover_builds(source)
     chain = suite != 'mpx6-games' or (len(builds) == 2 and re.fullmatch(r'\s*\\\n\s*&&\s*', source[builds[0].end():builds[1].start()]))
-    ready = len(builds) == count and (suite != 'mpx6-journal' or helper is not None) and chain
+    ready = len(builds) == count and chain
     live_ok = 0
     if ready:
-        definition = helper[0] if helper else ''
         for build in builds:
-            live_ok += sibling_fixture(build, definition, False)
-            failure_ok += sibling_fixture(build, definition, True)
+            live_ok += sibling_fixture(build, definitions, False)
+            failure_ok += sibling_fixture(build, definitions, True)
     say(ready and live_ok == count, f'P9 {suite}: live progress without changing the ELF path ({live_ok}/{count} build sites)')
 count = sum(SIBLING_COUNTS.values())
 say(failure_ok == count, f'P10 builder exit and log retained without an ELF path ({failure_ok}/{count} build sites)')
+extra_builds, extra_helpers = discover_builds(r'''new_inner() {
+    "$PAX_ROOT/tools/build-kernel" "$@"
+}
+new_outer() {
+    mkdir -p "$work" && new_inner "$@"
+}
+new_result=$(new_outer "$tier" "$work" 2>"$log")
+not_a_build=$(printf '%s' 'tools/build-kernel')
+''')
+say([m[1] for m in extra_builds] == ['new_result'] and 'new_inner()' in extra_helpers and 'new_outer()' in extra_helpers,
+    'P11 discovery follows a new wrapper and return variable')
 print('progress-selftest: %s' % ('PASS' if fails == 0 else 'FAIL (%d)' % fails))
 sys.exit(1 if fails else 0)
