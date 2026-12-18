@@ -226,7 +226,7 @@ def add_test_word(root, disk, d):
         shutil.copyfileobj(src, out)
 
 
-def snapshot(d, disk, tag, a, rescue, replay=False):
+def snapshot(d, disk, tag, a, rescue, replay=False, allow_clean=False):
     esp = pb['Esp'](disk)
     try:
         menu = esp.read(CONFIG)
@@ -245,11 +245,13 @@ def snapshot(d, disk, tag, a, rescue, replay=False):
     if replay:
         info = run('dumpe2fs', '-h', root)
         (d / (tag + '-super.txt')).write_bytes(info)
-        need(b'needs_recovery' in info, 'cut did not leave a mounted root')
-        # This is a separate copy, not the disk PAX will boot.
-        p = subprocess.run(['e2fsck', '-fy', '-E', 'journal_only', root], capture_output=True, timeout=60)
-        (d / (tag + '-linux-replay.txt')).write_bytes(p.stdout + p.stderr)
-        need(p.returncode in (0, 1), 'independent journal replay')
+        if b'needs_recovery' in info:
+            # This is a separate copy, not the disk PAX will boot.
+            p = subprocess.run(['e2fsck', '-fy', '-E', 'journal_only', root], capture_output=True, timeout=60)
+            (d / (tag + '-linux-replay.txt')).write_bytes(p.stdout + p.stderr)
+            need(p.returncode in (0, 1), 'independent journal replay')
+        else:
+            need(allow_clean and re.search(rb'^Journal start:\s+0$', info, re.M), 'cut did not leave a mounted root')
     run('e2fsck', '-fn', root)
     for name, path in [('current', '/var/lib/paxage/current'), ('db', '/var/lib/paxage/generations/2/db.pxg')]:
         need(read_root(root, path) == (d / f'{name}2.txt').read_bytes(), f'{tag}: package {name} changed')
@@ -335,7 +337,7 @@ def boot_once(d, disk, fw, first, tag, rescue=False):
     return text
 
 
-def fourth_count(args, d, disk, fw, hb, tag):
+def fourth_count(args, d, disk, fw, hb, tag, report=True):
     # A bad replay gets its actual next boot here. For the fixed program use
     # the last durable prefix before the menu change, still on B at 3 of 3.
     path = d / tag
@@ -351,7 +353,8 @@ def fourth_count(args, d, disk, fw, hb, tag):
     need(pb['shas_of'](text) == [hb] and text.splitlines().count(line) == 1, 'no fourth-count instruction')
     need('trial: attempt 4 of 3' in text and 'run 1:' not in text and 'HALTED in pax_halt' in verdict,
          'no fourth-count halt proof')
-    print(f'PASS K-FOURTH-{fw} {tag}: {line}', flush=True)
+    if report:
+        print(f'PASS K-FOURTH-{fw} {tag}: {line}', flush=True)
     return text
 
 
@@ -402,6 +405,55 @@ def receipt_edges(d, fw, cut, epochs, last, a, rescue):
     raise ValueError('missing durable receipt edge or following epoch')
 
 
+def sweep(args, fw, d, disk, epochs, switched, a, b, rescue, before, after, final):
+    """Retain each complete FLUSH/FUA prefix on a separate disk. A guest boots
+    that prefix; Linux checks only a copy of its root. No fsck repairs the guest."""
+    master, guest = d / 'prefix.img', d / 'guest.img'
+    shutil.copyfile(disk, master)
+    bad = []
+    ha, hb = sha(a), sha(b)
+    clean_log = (d / 'complete.log').read_bytes()
+    for index, epoch in enumerate(epochs):
+        apply_epochs(master, [epoch])
+        tag = f'prefix-{index}'
+        try:
+            state, menu, spent = snapshot(d, master, tag, a, rescue, replay=True, allow_clean=True)
+            need(menu == (after if index >= switched else before), 'wrong menu at prefix')
+            need(spent in (b'', b'00000000', b'10000000', b'11000000', b'11100000'), 'counter bytes')
+            need(state in ((d / 'state2.txt').read_text(), (d / 'cut.state').read_text(), final), 'unexpected receipt')
+            shutil.copyfile(master, guest)
+            count = spent.count(b'1')
+            if index < switched and count == 3:
+                fourth_count(args, d, guest, fw, hb, tag, report=False)
+                verdict = 'bounded-halt'
+            else:
+                path = d / tag
+                path.mkdir()
+                m = pb['Machine'](path, fw, guest)
+                try:
+                    need(m.wait(r'^halt$', 420), 'guest did not finish: ' + pb['tail'](m))
+                finally:
+                    m.quit()
+                text = m.text()
+                boots = [ha] if index >= switched else [hb] * (3 - count) + [ha]
+                need(pb['shas_of'](text) == boots and 'trial-failed:' in text, 'wrong boot or failure not retained')
+                done, published, att = snapshot(d, guest, tag + '-end', a, rescue)
+                need(done == final and published == after and not att, 'did not settle to the clean rollback')
+                need((d / (tag + '-end.log')).read_bytes() == clean_log, 'missing or repeated rollback message')
+                verdict = 'A' if index >= switched else 'remaining-trial-then-A'
+            print(f'PREFIX {fw} {index} sectors={len(epoch)} attempts={count} '
+                  f'failed={int(state == final)} log={(d / (tag + ".log")).stat().st_size} '
+                  f'counter={len(spent)} outcome={verdict}', flush=True)
+        except Exception as exc:
+            bad.append(index)
+            print(f'ERROR K-SWEEP-{fw} {index}: {exc!r}', flush=True)
+        finally:
+            guest.unlink(missing_ok=True)
+    master.unlink()
+    need(len(epochs) >= 38 and not bad, f'not all durable groups covered: {len(epochs)} groups, errors {bad}')
+    print(f'PASS K-SWEEP-{fw} groups={len(epochs)}', flush=True)
+
+
 def leg(args, fw, inputs, a, b, rescue):
     d = args.work / fw
     d.mkdir()
@@ -444,6 +496,8 @@ def leg(args, fw, inputs, a, b, rescue):
     cut_state(state, before, after, ha, hb)
     print(f'PASS K-ROLLBACK-CUT-{fw} switch={switched} last-esp={last} total={len(epochs)}', flush=True)
     receipt_edges(d, fw, cut, epochs, last, a, rescue)
+    if args.sweep:
+        sweep(args, fw, d, disk, epochs, switched, a, b, rescue, before, after, (d / 'complete.state').read_text())
     text = boot_once(d, cut, fw, ha, 'replay')
     need('on /: ext3, read-write, data=ordered' in text and f'run 1: {BOOT} boot' in text and
          f'run 2: {BOOT} sync' in text and f'run 3: {BOOT} status' in text, 'missing sync or mount')
@@ -493,6 +547,7 @@ def main():
     for name in ('work', 'limine', 'bin', 'a', 'b', 'fixtures'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--selftest', action='store_true')
+    parser.add_argument('--sweep', action='store_true', help='boot every complete durable prefix on each firmware')
     args = parser.parse_args()
     if args.selftest:
         return selftest()

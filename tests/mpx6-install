@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -124,14 +124,16 @@ case $only in
         pax_boot_unit
         pax_boot_trial "$kernel" "$v1kernel"
         exit ;;
-    kernel-rescue)
+    kernel-rescue|rollback-replay)
         # The signed snapshots are fixture inputs, never made from production keys.
-        [ "$firmware" = both ] || die 'kernel-rescue requires --firmware both'
-        [ -n "$inputs" ] && [ -d "$inputs/fixtures/2" ] || die 'kernel-rescue needs --inputs DIR with two signed snapshots'
+        [ "$firmware" = both ] || die "$only requires --firmware both"
+        [ -n "$inputs" ] && [ -d "$inputs/fixtures/2" ] || die "$only needs --inputs DIR with two signed snapshots"
         inputs=$(cd "$inputs" && pwd)
-        python3 -I "$PAX_ROOT/tests/mpx6-install.d/kernel-rescue.py" "$work/kernel-rescue" \
+        extra=()
+        [ "$only" != rollback-replay ] || extra=(--sweep)
+        python3 -I "$PAX_ROOT/tests/mpx6-install.d/$only.py" "$work/$only" \
             "$inputs/limine" "$inputs/bin" "$inputs/kernel/kmain_console.elf" \
-            "$inputs/test-kernel/kmain_console.elf" "$inputs/fixtures"
+            "$inputs/test-kernel/kmain_console.elf" "$inputs/fixtures" ${extra[@]+"${extra[@]}"}
         exit ;;
     pax-rescue)
         [ -n "$inputs" ] && [ -d "$inputs/build/pxg" ] || die 'pax-rescue needs --inputs DIR with build/disktools/pelt and build/pxg'
