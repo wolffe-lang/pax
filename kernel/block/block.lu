@@ -475,7 +475,8 @@ const SN_MAX: u64 = 255
 const B_CHG: u64 = 16777216
 // pax#923: a dirty buffer whose write was refused since it was last written well (B_FAILED), and the turn (TURN_TICKS
 // of the timer, modulo 65536: bits 32-47, B_FT) of the first such refusal. A good write clears both; another refusal
-// keeps the first turn. GIVE_TURNS turns after it, or at once when no buffer can be had, the write is given up
+// keeps the first turn. Its retries: the clock hand's one (B_TRIED) and its volume's syncs (none once the volume's
+// journal has failed). GIVE_TURNS turns after it, or at once when no buffer can be had, the write is given up
 // (`give_up`): the buffer leaves the cache, its device counts the block (D_GIVEN), a line names it. Never a buffer of
 // the running or committing transaction, the queue's or one with copies in the chain.
 const B_FAILED: u64 = 33554432
@@ -485,6 +486,12 @@ const B_FAILED: u64 = 33554432
 // up (`give_or_land`). File data starts its turns (B_FAILED) at once; anything else only when refused alone, so
 // metadata waits in its order for what was before it and is never given up for a neighbour's refusal.
 const B_SPLIT: u64 = 67108864
+// pax#923: a refused write (B_FAILED) the clock hand has written again once, alone and under the lock (`hand_pick`),
+// and that was refused again: held from then on, never written by the hand, for its give-up. A good write clears it
+// with B_FAILED. One retry, so a write refused once (a disk's passing fault) lands, even on a volume whose journal
+// has failed and whose syncs write nothing; never more, so a disk that refuses every write costs the hand one request
+// a buffer.
+const B_TRIED: u64 = 134217728
 const B_FT_SHIFT: u64 = 32
 const B_FT: u64 = 281470681743360
 /// pax#923: the turns a refused write is kept for its retries before it is given up.
@@ -1676,6 +1683,11 @@ fn ring_refused(disk: u64, had: u64) {
 
 /// pax#849: slot `s` queued for its disk's next request (`kind` B_WQ or B_RQ).
 fn enqueue(s: u64, kind: u64) {
+    // pax#923: never a write its disk refused (`held_refused`): said once if one is, for the tests (REQUEUE)
+    if kind == B_WQ && hw(s, H_FLAGS) & B_FAILED != 0 && !said(0, 32) {
+        log.put("block: a refused write was queued again")
+        log.end()
+    }
     if hw(s, H_FLAGS) & (B_WQ | B_RQ) == 0 {
         put_st(S_AIOQ, st(S_AIOQ) + 1)
     }
@@ -2028,7 +2040,7 @@ fn take_clean() -> (u64, bool) {
         // `hand_pick` passes them
         if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) ||
             held_refused(f) {
-            put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it
+            put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it (a refused write: never written again here)
         } else if f & B_REF != 0 {
             put_st(S_HAND, s + 1)
             put_hw(s, H_FLAGS, f & !B_REF)
@@ -3936,15 +3948,17 @@ fn plain_data(f: u64) -> bool {
 /// pax#923: slot `s` written well: its refusal marks gone.
 fn written_well(s: u64) {
     let f = hw(s, H_FLAGS)
-    if f & (B_FAILED | B_SPLIT) != 0 {
-        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT | B_SPLIT))
+    if f & (B_FAILED | B_SPLIT | B_TRIED) != 0 {
+        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT | B_SPLIT | B_TRIED))
     }
 }
 
-/// pax#923: whether flags `f` are a dirty buffer's whose write was refused. The clock hand (`hand_pick`, a prefetch's)
-/// and `make_room` pass it by: queued again it would be the queue's (BUSY) whenever `victim` looked, which can give
-/// up only a buffer no request holds, and the cache would fill with retries ("no buffer to be had" first). Its
-/// retries are the flusher's turns and the syncs.
+/// pax#923: whether flags `f` are a dirty buffer's whose write was refused. Never queued again: the queue's request
+/// would hold it (BUSY) whenever `victim` looked, which can give up only a buffer no request holds, and the cache would
+/// fill with retries ("no buffer to be had" first); `enqueue` says so if one is. A prefetch's hand (`take_clean`) and
+/// `make_room` pass it by. `hand_pick` writes it again once, alone and under the lock, then holds it (B_TRIED). Its
+/// other retries are its volume's syncs, the flusher's turns among them; a volume whose journal has failed syncs
+/// nothing, so there the hand's one retry is all it gets before its give-up.
 fn held_refused(f: u64) -> bool {
     f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY)
 }
@@ -4198,7 +4212,19 @@ fn hand_pick(made: u64) -> u64 {
             continue
         }
         if held_refused(f) {
-            n += 1 // pax#923: a refused write, retried by the flusher's turns and given up by `victim`, never queued or written again here
+            // pax#923: a refused write, never queued again. The first time the hand meets it, it is written again
+            // alone, under the lock: taken clean if that lands (a passing fault), else marked B_TRIED and passed by
+            // from then on, kept for its give-up (the flusher's turn, or `victim` for room)
+            if f & B_TRIED == 0 {
+                if write_slot(s) == 0 {
+                    unhash(s)
+                    put_hw(s, H_FLAGS, 0)
+                    kbump(K_EVICTS, 1)
+                    return s
+                }
+                put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_TRIED)
+            }
+            n += 1
             continue
         }
         if f & B_REF != 0 {
@@ -4863,7 +4889,7 @@ pub fn jforget(d: u64, blk: u64, bsize: u64) -> bool {
     if f & B_DIRTY != 0 {
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
-    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA | B_FAILED | B_FT | B_SPLIT)) // pax#923: nor its refusal's marks
+    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA | B_FAILED | B_FT | B_SPLIT | B_TRIED)) // pax#923: nor its refusal's marks
     true
 }
 
