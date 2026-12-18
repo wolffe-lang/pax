@@ -2932,6 +2932,14 @@ elif a.kind == 'memory':
             why.append(f'{af[3]} processors still ran a churner after the settle')
         if len(ch) != int(hd[2]) or not ch:
             why.append(f'{len(ch)} of {hd[2]} churner lines')
+        # the churn's window runs from one release, made once every churner thread has set up (the probe's ready line,
+        # one): a release before that lets a thread spend its window on setup, read as a churner that made no call
+        rd_ = re.findall(r'^SMP-MEM churn ready (\d+) of (\d+) waited-ms (\d+)$', text, re.M)
+        if len(rd_) != 1:
+            why.append(f'{len(rd_)} `churn ready` lines, want 1: the release was not shown after every churner\'s setup')
+        elif int(rd_[0][0]) != int(rd_[0][1]) or int(rd_[0][1]) != int(hd[2]):
+            why.append(f'released before every churner was ready: {rd_[0][0]} of {rd_[0][1]} '
+                       f'({hd[2]} churner threads)')
     for c in ch:
         if c['corrupt']:
             why.append(f'a churner found another\'s stamp in its pages: pid {c["pid"]} tid {c["tid"]} corrupt {c["corrupt"]}')
@@ -2968,7 +2976,8 @@ elif a.kind == 'memory':
         ok('MEM-FRAMES-EXACT', f'free memory {b4[1]} kB before the churn and after it (settled in {af[2]} ms); '
                                f'{len(ch)} threads of {hd[1]} processes, {sum(c["ops"] for c in ch)} calls, no stamp of '
                                f'another found; the audit halfway: {am[2]} leaves in {am[1]} spaces, every frame marked '
-                               f'used, none in two leaves ({am[6]} a file\'s or copy-on-write){slow}')
+                               f'used, none in two leaves ({am[6]} a file\'s or copy-on-write){slow}; '
+                               f'released together once all {rd_[0][0]} were set up ({rd_[0][2]} ms)')
     # MEM-BRK-ONE
     why = []
     bb = re.search(r'^SMP-MEM brk before free-kb (\d+)$', text, re.M)

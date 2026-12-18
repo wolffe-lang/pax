@@ -2378,7 +2378,8 @@ def overtake_lines(n, o):
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None, overtakes=None):
+             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None, overtakes=None,
+             ready=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -2398,6 +2399,9 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         body = au.pop('body', None) or (f'frames-audit spaces {au["spaces"]} leaves {au["leaves"]} unmarked {au["unmarked"]} '
                                         f'doubled {au["doubled"]} outside {au["outside"]} exempt {au["exempt"]}\n')
         t += f'SMP-MEM audit begin\n{body}SMP-MEM audit end\n'
+    if ready is not False:  # the release once every churner thread is set up: (ready, of)
+        rr = ready or (threads, threads)
+        t += f'SMP-MEM churn ready {rr[0]} of {rr[1]} waited-ms 40\n'
     k = 0
     for i in range(procs):
         for j in range(2 if i % 2 else 1):
@@ -2480,6 +2484,11 @@ case('memory: a churner found another\'s stamp: red', mem_text(2, corrupt=3), MM
      {'MEM-FRAMES-EXACT'}, why=r'a churner found another\'s stamp in its pages: pid 11 tid 101 corrupt 3')
 case('memory: a churner line missing: red', mem_text(2, missing=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
      {'MEM-FRAMES-EXACT'}, why=r'2 of 3 churner lines')
+case('memory: the churners released before any was ready (the plant\'s shape): red',
+     mem_text(2, ready=(0, 3)), MM2, MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'},
+     why=r'released before every churner was ready: 0 of 3')
+case('memory: no churn ready line (a probe before the release): red', mem_text(2, ready=False), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'0 `churn ready` lines, want 1')
 case('memory: a churner\'s call failed: red', mem_text(2, failed=2), MM2, MEM - {'MEM-FRAMES-EXACT'},
      {'MEM-FRAMES-EXACT'}, why=r'a churner\'s calls failed: pid 10 tid 100 failed 2')
 case('memory: the churners still on a processor after 2 s: red', mem_text(2, left=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
