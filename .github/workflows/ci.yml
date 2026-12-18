@@ -5998,7 +5998,9 @@ jobs:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_EXT2_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'read' || 'all' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # 62 of 240 XR boots at 90 min in run 50163741008. The same prefix
+    # took 1.68x the previous run, putting the whole job near 121 min.
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 260 || needs.plan.outputs.tier == 'partial' && 260 || 90 }}
     steps:
       - uses: actions/checkout@v4
         with:
