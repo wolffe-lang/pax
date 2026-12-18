@@ -78,7 +78,19 @@ The bounds each row holds:
            "removed; the disk is down") already in the serial when the host pulls the disk (read just before
            device_del), or anywhere in a row that pulls nothing: the kernel took the disk as gone with no pull
            (kit-usbpull-p4: a stale hub report did, before every fsync hub row's pull)
+  PULLED   (every row that pulls) the kernel's first removal line names the port status that decided it, and that
+           status shows the port disconnected: "(hub <path> port <n>: not connected, status 0x<8 hex>)" with
+           wPortStatus bit 0 clear, or "(root port <n>: not connected, PORTSC 0x<8 hex>)" with CCS clear; a hubgone
+           row may instead name its hub "(hub <path> did not answer twice)". Every removal line that names a cause
+           names one such; none comes before the pull. (A report from a hub is never a removal's cause: K1's false
+           gone in the read rows came after the pull by chance, which PREMATURE could not see.)
+  SEEN     (every row that pulls, the disk idle in the enumerator's eyes) the first removal line seen by the host
+           within 1000 ms of device_del (the serial read every 25 ms); a removal before the pull is SEEN bad too
 Each bound prints `<BOUND> <row> ok|over|bad <facts>`, then the row `PASS|FAIL <row>`. Exit 0 when every row passed.
+The hubprobe rows (HUBPROBE_ROWS, asked by name): the disk behind the hub pulled as the kernel publishes it ("xhci:
+storage ... speed"), while pax_usbd probes it; /etc/fstab names no USB disk and the guest's probe scenario only waits.
+They hold PULLED and END, and print `PROBESEEN <row> ms=N ...`, the ms from device_del to the first removal line, with
+the probe's deadlines named: reported, never judged (the enumerator answers no port while it probes).
 """
 import argparse
 import os
@@ -106,7 +118,14 @@ HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "
 # The pull fix's K1 rows: the calm scenario (4 MiB, fsync, no pull) with the disk behind the hub. A disk taken as gone
 # with no pull fails them (fsync EIO, PREMATURE). Asked by name.
 HUBCALM_ROWS = [f"hubcalm-calm-ext3-{n}" for n in (1, 4)]
-REMOVAL = r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|removed; the disk is down)$"
+# The pull fix (revision 13): the hub rows' probe-time pull, the disk pulled during its own probe. Asked by name.
+HUBPROBE_ROWS = [f"hubprobe-probe-ext3-{n}" for n in (1, 4)]
+# A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
+REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
+                r"removed; the disk is down|removed)")
+REMOVAL = REMOVAL_BASE + r"(?: \(.+\))?$"
+REMOVAL_CAUSE = re.compile(REMOVAL_BASE + r"(?: \((?P<cause>.+)\))?$", re.M)
+SEEN_MS = 1000
 
 
 # A program running from the pulled disk (exec: it touches a page it never used) and a current directory on it (cwd:
@@ -132,9 +151,10 @@ UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was 
 
 
 def parse_row(row):
-    """(topology, scenario, fs, cpus): topology root, hubpull, hubgone or hubcalm (behind the hub, nothing pulled)."""
+    """(topology, scenario, fs, cpus): topology root, hubpull, hubgone, hubcalm (behind the hub, nothing pulled) or
+    hubprobe (behind the hub, pulled during its probe)."""
     parts = row.split("-")
-    if parts[0] in ("hubpull", "hubgone", "hubcalm"):
+    if parts[0] in ("hubpull", "hubgone", "hubcalm", "hubprobe"):
         return parts[0], parts[1], parts[2], parts[3]
     return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
@@ -261,6 +281,9 @@ def facts(text):
     f["aligned"] = re.findall(r"^PULL aligned commits=(-?\d+)\.\.(-?\d+) ms=(\d+)$", text, re.M)
     f["premature"] = re.findall(r"^HOST premature (.+)$", text, re.M)
     f["removals"] = re.findall(REMOVAL, text, re.M)
+    f["causes"] = [m.group("cause") for m in REMOVAL_CAUSE.finditer(text)] # None where a line names no cause
+    m = re.search(r"^HOST seen (?:ms=(\d+)|none)$", text, re.M)
+    f["seen"] = int(m[1]) if m and m[1] is not None else None
     f["hostgive"] = [int(x) for x in re.findall(r"^HOST giveup ms=(\d+)$", text, re.M)]
     f["watched"] = [int(x) for x in re.findall(r"^HOST watched ms=(\d+)$", text, re.M)]
     f["cwdright"] = re.findall(r"^PULL cwdread right=(\d)$", text, re.M)
@@ -277,9 +300,43 @@ def facts(text):
     return f
 
 
+def reported(row, text):
+    """The hubprobe rows' PROBESEEN line: printed, never judged."""
+    if parse_row(row)[0] != "hubprobe":
+        return []
+    f = facts(text)
+    up = re.search(r'^usb-storage: \S+: ".*bytes', text, re.M)
+    refused = re.findall(r"^usb-storage: \S+: refused: (.+)$", text, re.M)
+    return [f"PROBESEEN {row} ms={f['seen'] if f['seen'] is not None else 'none'} probe_up={'yes' if up else 'no'} "
+            f"refused={refused[0] if refused else 'none'} stage_timeouts={f['timeouts']}; the probe's deadlines: 5 s "
+            f"a Bulk-Only transfer, 10 s of TEST UNIT READY, a reset recovery's 2 s transfers"]
+
+
 def observed(text):
     """obs926's OBSERVE lines (pax#926's answers on a gone volume), printed, never judged."""
     return re.findall(r"^PULL observe (.+)$", text, re.M)
+
+
+def disconnect_cause(cause, topo):
+    """Whether a removal line's cause shows its port disconnected (revision 12): a hub port's GET_STATUS with
+    wPortStatus bit 0 clear, a root port's PORTSC with CCS clear, or (a hubgone row) its hub not answering twice."""
+    m = re.fullmatch(r"hub \S+ port \d+: not connected, status 0x([0-9a-f]{8})", cause or "")
+    if m:
+        return int(m[1], 16) & 1 == 0
+    m = re.fullmatch(r"root port \d+: not connected, PORTSC 0x([0-9a-f]{8})", cause or "")
+    if m:
+        return int(m[1], 16) & 1 == 0
+    return topo == "hubgone" and re.fullmatch(r"hub \S+ did not answer twice", cause or "") is not None
+
+
+def pulled_bound(topo, f):
+    """PULLED: the first removal line names its cause, every named cause is a disconnect, none before the pull."""
+    causes = f["causes"]
+    named = [c for c in causes if c is not None]
+    ok = (bool(causes) and causes[0] is not None and all(disconnect_cause(c, topo) for c in named)
+          and not f["premature"])
+    return ("PULLED", "ok" if ok else "bad", f"removals={len(causes)} named={len(named)} "
+                                             f"first={causes[0] if causes else None} premature={len(f['premature'])}")
 
 
 def judge(row, text, problem=""):
@@ -287,6 +344,12 @@ def judge(row, text, problem=""):
     topo, scn, fs, _cpus = parse_row(row)
     f = facts(text)
     f["fs"] = fs
+    if topo == "hubprobe":
+        out = [pulled_bound(topo, f)]
+        if not f["done"] or not f["halt"] or f["panic"] or problem or f["premature"]:
+            out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} "
+                                      f"premature={f['premature'] or None} {problem}".strip()))
+        return out
     out = []
     gap = int(f["gap"][-1][0]) if f["gap"] else None
     before = int(f["gap"][-1][1]) if f["gap"] else None
@@ -300,6 +363,10 @@ def judge(row, text, problem=""):
     if scn not in ("calm", "giveup"):
         o1 = int(f["other1"][-1][3]) if f["other1"] else None
         out.append(("OTHERWAIT", "ok" if o1 is not None and o1 <= OTHER_MS else "bad", f"other1_ms={o1}"))
+    if scn != "calm":
+        out.append(pulled_bound(topo, f))
+        seen_ok = not f["premature"] and f["seen"] is not None and f["seen"] <= SEEN_MS
+        out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -468,21 +535,27 @@ def session_class(usb):
     return PullSession
 
 
-def watch_giveups(guest, pulled, until, timeout):
-    """4b: `HOST giveup ms=N` for each give-up line naming sda, N its first sight in ms past `pulled` (the serial
-    read every 25 ms), until `until` shows; then `HOST watched ms=N`."""
-    lines = []
-    rx, end = re.compile(GIVE_LINE, re.M), re.compile(until, re.M)
+def watch_pull(guest, pulled, early, until, timeout, giveups=False):
+    """After device_del, until `until` shows (the serial read every 25 ms): `HOST seen ms=N`, the first removal line's
+    first sight in ms past `pulled` (`early` removal lines were there before the pull), or `HOST seen none`; for 4b
+    (`giveups`) also `HOST giveup ms=N` for each give-up line naming sda and then `HOST watched ms=N`."""
+    lines, seen = [], None
+    rx, rm, end = re.compile(GIVE_LINE, re.M), re.compile(REMOVAL, re.M), re.compile(until, re.M)
     stop = time.monotonic() + timeout
     while time.monotonic() < stop:
         text = guest.text()
         now = int((time.monotonic() - pulled) * 1000)
-        lines += [now] * (len(rx.findall(text)) - len(lines))
+        if giveups:
+            lines += [now] * (len(rx.findall(text)) - len(lines))
+        if seen is None and len(rm.findall(text)) > early:
+            seen = now
         if end.search(text, guest.offset) or guest.q.poll() is not None:
             break
         time.sleep(0.025)
-    watched = int((time.monotonic() - pulled) * 1000)
-    return "".join(f"HOST giveup ms={n}\n" for n in lines) + f"HOST watched ms={watched}\n"
+    out = "".join(f"HOST giveup ms={n}\n" for n in lines)
+    if giveups:
+        out += f"HOST watched ms={int((time.monotonic() - pulled) * 1000)}\n"
+    return out + (f"HOST seen ms={seen}\n" if seen is not None else "HOST seen none\n")
 
 
 def boot(args, row, usb):
@@ -492,7 +565,9 @@ def boot(args, row, usb):
     d.mkdir()
     raw = usb_image(d, fs, args.work / "pull" if scn in ("exec", "cwd") else None)
     other = other_image(d)
-    (d / "fstab").write_text(f"/dev/sda1 /mnt {fs} defaults 0 0\n/dev/vda /other ext2 defaults 0 0\n")
+    # hubprobe: no USB line, so the boot never waits on the disk pulled during its probe
+    (d / "fstab").write_text(("" if topo == "hubprobe" else f"/dev/sda1 /mnt {fs} defaults 0 0\n")
+                             + "/dev/vda /other ext2 defaults 0 0\n")
     files = ["/mnt/", "/mnt2/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/pull={args.work / 'pull'}:755"]
     iso = usb["make_iso"](d, args.kernel, f"/bin/pull {scn} {fs}", files)
     devices = ["-smp", cpus,
@@ -511,6 +586,16 @@ def boot(args, row, usb):
         if scn == "calm":
             guest.wait(r"^PULL calm$", timeout=120)
             guest.wait(r"^PULL DONE$", timeout=BOOT_S)
+        elif topo == "hubprobe":
+            # the disk pulled as the kernel publishes it: pax_usbd probes it next, in its own context
+            guest.wait(r"^xhci: storage usb\S+ speed ", timeout=120)
+            early = [m.group(0) for m in re.finditer(REMOVAL, guest.text(), re.M)]
+            host += "".join(f"HOST premature {line}\n" for line in early)
+            guest.execute("device_del", id="diska")
+            pulled = time.monotonic()
+            (d / "pulled.txt").write_text(f"{pulled}\n")
+            host += watch_pull(guest, pulled, len(early), r"^PULL DONE$", BOOT_S)
+            guest.wait(r"^PULL DONE$", timeout=BOOT_S)
         else:
             guest.wait(r"^PULL (now|idle)$", timeout=120)
             time.sleep(0.3)
@@ -520,10 +605,10 @@ def boot(args, row, usb):
             guest.execute("device_del", id="hub1" if topo == "hubgone" else "diska")
             pulled = time.monotonic()
             (d / "pulled.txt").write_text(f"{pulled}\n")
+            watched = watch_pull(guest, pulled, len(early), r"^PULL replug$", BOOT_S, giveups=scn == "giveup")
             if scn == "giveup":
-                watched = watch_giveups(guest, pulled, r"^PULL replug$", BOOT_S)
                 (d / "giveups.txt").write_text(watched)
-                host += watched
+            host += watched
             guest.wait(r"^PULL replug$", timeout=BOOT_S)
             # the pulled drive went with its device; its image again, as a new drive (no lock held on it now)
             guest.execute("blockdev-add", driver="raw", **{"node-name": "replug"},
@@ -545,15 +630,20 @@ def boot(args, row, usb):
     return text, problem
 
 
+CAUSE_LINE = "xhci: storage usb1-1: removed (root port 1: not connected, PORTSC 0x00020000)"
+
+
 def selftest():
     bad = []
     good = ("PULL now\nPULL op fsync rc=-1 errno=5 ms=120\nPULL gone ms=40\n"
+            "xhci: storage usb1-1: removed (root port 1: not connected, PORTSC 0x00020000)\n"
             "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
             "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount rc=0 errno=0 ms=900\nPULL replug origin=right\n"
             "PULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again "
-            "while dirty, 0 dirty, policy write-back\nhalt\n")
+            "while dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
     v = {b: k for b, k, _f in judge("fsync-ext3-1", good)}
-    if v != {"STALL": "ok", "OTHERWAIT": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok", "REPLUG": "ok"}:
+    if v != {"STALL": "ok", "OTHERWAIT": "ok", "PULLED": "ok", "SEEN": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok",
+             "REPLUG": "ok"}:
         bad.append(f"a right row judged {v}")
     stalled = good.replace("maxgap_ms=150", "maxgap_ms=30120")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("before_ms=20", "before_ms=9000"))}["STALL"] != "ok":
@@ -639,6 +729,7 @@ def selftest():
     if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("PULL op exec rc=1007 errno=0 ms=40\n", ""))}["ERROR"] != "bad":
         bad.append("an exec row with no answer passed")
     ui = ("PULL ino 12\nPULL ino 13\nPULL wrote files=2 bytes=1048576\nPULL idle\nPULL gone ms=40\n"
+          "xhci: storage usb1-1: removed (root port 1: not connected, PORTSC 0x00020000)\n"
           "block: sda1: 256 blocks given up, their writes lost (the disk refuses writes); 256 since boot\n"
           "PULL op umount rc=0 errno=0 ms=30\n"
           "ext2: sda1: unmounted with its disk gone; lost since the mount: 256 blocks (254 file data, 2 metadata, "
@@ -647,9 +738,10 @@ def selftest():
           "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount at=/mnt rc=0 errno=0 ms=900\n"
           "PULL op fresh_fsync rc=0 errno=0 wrote=4096\nPULL replug origin=right\nPULL DONE\n"
           "block: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again while "
-          "dirty, 0 dirty, policy write-back\nhalt\n")
+          "dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
     vu = {b: k for b, k, _f in judge("uidle-ext2-1", ui)}
-    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "UMOUNT", "MOUNTS", "LINE", "POINT", "BEFORE", "FRESH"}:
+    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "PULLED", "SEEN", "UMOUNT", "MOUNTS", "LINE",
+                                                              "POINT", "BEFORE", "FRESH"}:
         bad.append(f"a right uidle row judged {vu}")
     for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
                            (ui.replace("listed=0", "listed=1"), "MOUNTS"),
@@ -719,9 +811,60 @@ def selftest():
             {b: k for b, k, _f in judge("fsync-ext3-1", good + "xhci: storage usb1-1: removed during a transfer\n")}.get("END") is not None:
         bad.append("a right calm row, or a removal after the pull, judged premature")
     for line in ("xhci: storage usb1-9.1: removed during a transfer", "xhci: storage usb1-1 removed; its disk refuses I/O",
-                 "usb-storage: usb1-1: removed; the disk is down"):
+                 "usb-storage: usb1-1: removed; the disk is down", CAUSE_LINE,
+                 "xhci: storage usb1-9.1: removed during a transfer (hub usb1-9 port 1: not connected, status 0x00030100)"):
         if not re.search(REMOVAL, line, re.M):
             bad.append(f"the removal pattern misses {line!r}")
+    # PULLED (revision 12): the first removal names a disconnect; SEEN: within 1000 ms of device_del
+    hubline = "xhci: storage usb1-9.1: removed during a transfer (hub usb1-9 port 1: not connected, status 0x00030100)\n"
+    hp = good.replace(CAUSE_LINE + "\n", hubline)
+    if {b: k for b, k, _f in judge("hubpull-read-ext3-1", hp)}.get("PULLED") != "ok":
+        bad.append("a hub port's disconnect judged wrong")
+    for planted, row, what in (
+            (good.replace(CAUSE_LINE, "xhci: storage usb1-1: removed during a transfer"), "fsync-ext3-1",
+             "a first removal naming no cause (K3's lines)"),
+            (hp.replace("status 0x00030100", "status 0x00020103"), "hubpull-read-ext3-1",
+             "a hub port still connected (K1's false gone, 0x00020103)"),
+            (hp.replace("(hub usb1-9 port 1: not connected, status 0x00030100)", "(hub usb1-9 port 1: reported)"),
+             "hubpull-read-ext3-1", "a report as the cause"),
+            (good.replace("PORTSC 0x00020000", "PORTSC 0x00020201"), "fsync-ext3-1", "a root port still connected"),
+            (hp.replace("(hub usb1-9 port 1: not connected, status 0x00030100)", "(hub usb1-9 did not answer twice)"),
+             "hubpull-read-ext3-1", "a hub not answering, in a row that pulled the disk only"),
+            (good.replace("PULL gone ms=40\n" + CAUSE_LINE + "\n", "PULL gone ms=40\nusb-storage: usb1-1: removed; the disk is down\n"
+                          + CAUSE_LINE + "\n"), "fsync-ext3-1", "a first removal without its cause, the named one after"),
+            (good + "HOST premature " + CAUSE_LINE + "\n", "fsync-ext3-1", "a removal before the pull")):
+        if {b: k for b, k, _f in judge(row, planted)}.get("PULLED") != "bad":
+            bad.append(f"PULLED: {what} passed")
+    hg = hp.replace("(hub usb1-9 port 1: not connected, status 0x00030100)", "(hub usb1-9 did not answer twice)")
+    if {b: k for b, k, _f in judge("hubgone-fsync-ext3-1", hg)}.get("PULLED") != "ok":
+        bad.append("a hubgone row's unanswering hub judged wrong")
+    for planted, want, what in ((good.replace("HOST seen ms=40", "HOST seen ms=1000"), "ok", "a removal at 1000 ms"),
+                                (good.replace("HOST seen ms=40", "HOST seen ms=1001"), "bad", "a removal at 1001 ms"),
+                                (good.replace("HOST seen ms=40", "HOST seen none"), "bad", "no removal after the pull"),
+                                (good.replace("HOST seen ms=40\n", ""), "bad", "no host watch"),
+                                (good + "HOST premature " + CAUSE_LINE + "\n", "bad", "a removal before the pull")):
+        if {b: k for b, k, _f in judge("hubpull-fsync-ext3-1", planted)}.get("SEEN") != want:
+            bad.append(f"SEEN: {what} judged wrong")
+    if {"PULLED", "SEEN"} & {b for b, _k, _f in judge("hubcalm-calm-ext3-1", calm)}:
+        bad.append("a row that pulls nothing judged on PULLED or SEEN")
+    # the hubprobe rows: PULLED and END judged, PROBESEEN reported
+    pr = ("PULL start probe ext3\nxhci: storage usb1-9.1 speed 1 interface 0 bulk in 81/64 out 02/64 burst 0/0 Bulk-Only\n"
+          "xhci: storage usb1-9.1: bulk transfer timeout, DCI 3\nusb-storage: usb1-9.1: refused: the transport failed at "
+          "TEST UNIT READY\n" + hubline.replace("removed during a transfer", "removed; its disk refuses I/O")
+          .replace("usb1-9.1: removed;", "usb1-9.1 removed;") + "PULL probe\nPULL heartbeat maxgap_ms=150 before_ms=20\n"
+          "PULL DONE\nhalt\nHOST seen ms=5240\n")
+    vp = {b: k for b, k, _f in judge("hubprobe-probe-ext3-1", pr)}
+    if vp != {"PULLED": "ok"}:
+        bad.append(f"a right hubprobe row judged {vp}")
+    rp = reported("hubprobe-probe-ext3-1", pr)
+    if len(rp) != 1 or not rp[0].startswith("PROBESEEN hubprobe-probe-ext3-1 ms=5240 probe_up=no refused=the transport") \
+            or reported("fsync-ext3-1", good):
+        bad.append(f"the PROBESEEN line {rp}")
+    if {b: k for b, k, _f in judge("hubprobe-probe-ext3-1", pr.replace("PULL DONE\n", ""))}.get("END") != "bad":
+        bad.append("a hubprobe row with no DONE passed")
+    if parse_row("hubprobe-probe-ext3-4") != ("hubprobe", "probe", "ext3", "4") or len(HUBPROBE_ROWS) != 2 or \
+            set(HUBPROBE_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS):
+        bad.append("the hubprobe rows")
     # the journal's order (obs926): JABORT, the chmod's EIO, the setup's alignment; OBSERVE printed, never judged
     ab = "journal: sda1: aborted after an I/O or resource failure; writes refused\n"
     tx = "block: sda1: 1 buffers given up, 1 of them a transaction's, their writes lost (the disk is gone); 3 clean ones left to the cache\n"
@@ -797,7 +940,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
@@ -806,17 +949,20 @@ def main(argv):
     usb = runpy.run_path(str(HERE / "arrival.py"))
     failed = 0
     for row in rows:
-        seen = []
+        seen, said = [], []
         try:
             text, problem = boot(args, row, usb)
             verdicts = judge(row, text, problem)
             seen = observed(text)
+            said = reported(row, text)
         except Exception as exc:
             verdicts = [("END", "bad", "infrastructure: " + repr(exc)[:300])]
         for bound, verdict, fact in verdicts:
             print(f"{bound} {row} {verdict} {fact}", flush=True)
         for o in seen:
             print(f"OBSERVE {row} {o}", flush=True)
+        for line in said:
+            print(line, flush=True)
         ok = all(v == "ok" for _b, v, _f in verdicts)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
