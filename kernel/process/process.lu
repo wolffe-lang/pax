@@ -920,7 +920,12 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
         return 0
     }
     let file = files.exec_inode(o)
-    let size = tree.bytes(file)
+    let size = tree.size_checked(file)
+    if tree.failed(size) {
+        refuse_line(pa, pl, "the file could not be read") // pax#926: its inode could not be read
+        files.exec_drop(o)
+        return 0
+    }
     let r = elf.refusal(file, size)
     if r != 0 {
         refuse_elf(pa, pl, file, size, r)
@@ -1390,7 +1395,11 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     var scripts: u64 = 0
     while true {
         let i = files.exec_inode(o)
-        let size = tree.bytes(i)
+        let size = tree.size_checked(i)
+        if tree.failed(size) {
+            drop_prepared_file(ctx)
+            return size // pax#926: its inode could not be read: EIO, never ENOEXEC for a file taken as empty
+        }
         if size < 2 || fbyte(i, 0) != 35 || fbyte(i, 1) != 33 {
             break
         }
@@ -1456,7 +1465,11 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
         execctx.put(ctx, execctx.FILE, o)
     }
     let file = files.exec_inode(o)
-    let size = tree.bytes(file)
+    let size = tree.size_checked(file)
+    if tree.failed(size) {
+        drop_prepared_file(ctx)
+        return size // pax#926: as above
+    }
     let rc = elf.refusal(file, size)
     if rc != 0 {
         if rc == 1 || rc == 2 {
