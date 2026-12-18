@@ -25,6 +25,17 @@ The probe (tests/mpx6-usb.d/pull.c) says `PULL now` or `PULL idle` as its operat
 flusher turn later), its heartbeat's longest gap, and `PULL replug`; the same image is plugged in again (QMP
 blockdev-add, device_add), and the probe mounts it as sdb and reads origin.
 
+pax#921's rows (U_ROWS, asked by name): files written and closed, never synced, the disk pulled while the probe is
+idle, then umount of /mnt; the replug mounts the same image again at /mnt.
+  uidle (ext2 and ext3)  UMOUNT: 0 within 2 s. MOUNTS: /proc/mounts lists /mnt no more. LINE: one unmount line for
+                         sda1, its B the sum of sda's give-up lines, naming both files' inodes (the probe's `ino`
+                         lines), L nonzero on ext3. POINT: the replug mounts at /mnt. BEFORE: origin right. FRESH: an
+                         fsync on the new mount answers 0.
+  ubusyopen, ubusycwd, ubusymap (ext2)  BUSY: umount1 and umount2 answer EBUSY, and no unmount line comes before the
+                         release. RELEASE: after the close (or the child's chdir("/"), or munmap) umount3 answers 0.
+                         MOUNTS, LINE (map: P nonzero), POINT, BEFORE and FRESH as uidle.
+  uflood (ext2)          40 files: LINE names 8 inodes and "and 32 more", within 300 bytes; the rest as uidle.
+
 Scenarios: fill (6 MiB written, no fsync, then pulled), calm (4 MiB then fsync, never pulled: the control), fsync
 (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle, then pread, pwrite,
 fsync through it).
@@ -64,6 +75,12 @@ HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "
 # A program running from the pulled disk (exec: it touches a page it never used) and a current directory on it (cwd:
 # a relative name, getcwd, then out). Asked by name (--rows); not in the default run.
 EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1), ("ext2", 4), ("ext3", 1))]
+# pax#921: umount of the pulled disk's volume, idle, busy three ways, a flood. Asked by name (--rows).
+U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
+    [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)]
+UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was lost|lost since the mount: (\d+) blocks "
+                r"\((\d+) file data, (\d+) metadata, (\d+) logged\), (\d+) pages of shared mappings; inodes whose writes "
+                r"were lost: ([\d ]+?)(?: and (\d+) more)?)$")
 
 
 def parse_row(row):
@@ -177,7 +194,12 @@ def facts(text):
                     ("other2", r"^PULL other2 bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+)$"),
                     ("gap", r"^PULL heartbeat maxgap_ms=(-?\d+) before_ms=(-?\d+)$"),
                     ("gone", r"^PULL gone ms=(-?\d+)$"),
-                    ("mount", r"^PULL replug mount rc=(-?\d+) errno=(\d+) ms=(\d+)$"),
+                    ("mount", r"^PULL replug mount (?:at=\S+ )?rc=(-?\d+) errno=(\d+) ms=(\d+)$"),
+                    ("at", r"^PULL replug mount at=(\S+) "),
+                    ("fresh", r"^PULL op fresh_fsync rc=(-?\d+) errno=(\d+) wrote=(-?\d+)$"),
+                    ("listed", r"^PULL mounts listed=(-?\d+)$"),
+                    ("ino", r"^PULL ino (\d+)$"),
+                    ("given", r"^block: sda: (\d+) blocks given up"),
                     ("origin", r"^PULL replug origin=(\w+)$"),
                     ("dirty", r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$"),
                     ("dropped", r"^block: \S+: (\d+) buffers? given up.*$")):
@@ -188,6 +210,10 @@ def facts(text):
     f["cwdpath"] = re.findall(r"^PULL cwd path=(\S+)$", text, re.M)
     f["timeouts"] = len(re.findall(r"^xhci: storage .*: bulk transfer timeout", text, re.M))
     f["codes"] = re.findall(r"failed, completion code (\d+); reset recovery (done|failed)", text)
+    f["unmount"] = [(m.group(0), m.groups()) for m in re.finditer(UNMOUNT_LINE, text, re.M)]
+    # the unmount line's place against umount3's answer: before the release it must not exist
+    um3 = re.search(r"^PULL op umount3 ", text, re.M)
+    f["line_before_release"] = bool(um3) and any(m.start() < um3.start() for m in re.finditer(UNMOUNT_LINE, text, re.M))
     f["done"] = bool(re.search(r"^PULL DONE$", text, re.M))
     f["halt"] = bool(re.search(r"^halt$", text, re.M))
     f["panic"] = bool(re.search(r"PANIC", text))
@@ -196,8 +222,9 @@ def facts(text):
 
 def judge(row, text, problem=""):
     """[(bound, verdict, facts)] for the row's serial text; `problem`, what went wrong driving it."""
-    _topo, scn, _fs, _cpus = parse_row(row)
+    _topo, scn, fs, _cpus = parse_row(row)
     f = facts(text)
+    f["fs"] = fs
     out = []
     gap = int(f["gap"][-1][0]) if f["gap"] else None
     before = int(f["gap"][-1][1]) if f["gap"] else None
@@ -241,6 +268,8 @@ def judge(row, text, problem=""):
         elif scn in ("fsync", "umount"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
+    if scn[0] == "u" and scn != "umount":
+        return out + judge_u(scn, f, problem)
     if scn != "fill" and not ops:
         bad.append("no answer")
     out.append(("ERROR", "ok" if not bad else "bad", "; ".join(bad) or ",".join(f"{n}={v}/{e}" for n, v, e, _m in ops)))
@@ -258,6 +287,62 @@ def judge(row, text, problem=""):
         out.append(("REPLUG", "ok" if rp else "bad", f"mount={mount} origin={f['origin']}"))
     policy = f["dirty"][-1][1] if f["dirty"] else None
     seen = scn == "calm" or (bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"]))
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
+        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
+                                  f"gone={f['gone']} {problem}".strip()))
+    return out
+
+
+def judge_u(scn, f, problem):
+    """pax#921's bounds for a u* row (the STALL bound already judged)."""
+    out = []
+    ops = {n: (int(v), int(e), int(ms)) for n, v, e, ms in f["op"]}
+    if scn in ("uidle", "uflood"):
+        u = ops.get("umount")
+        out.append(("UMOUNT", "ok" if u is not None and u[:2] == (0, 0) and u[2] <= STALL_MS else "bad", f"umount={u}"))
+    else:
+        b = [ops.get("umount1"), ops.get("umount2")]
+        out.append(("BUSY", "ok" if all(x is not None and x[:2] == (-1, 16) for x in b) and not f["line_before_release"]
+                    else "bad", f"umount1={b[0]} umount2={b[1]} line_before_release={f['line_before_release']}"))
+        u = ops.get("umount3")
+        out.append(("RELEASE", "ok" if u is not None and u[:2] == (0, 0) else "bad", f"umount3={u}"))
+    out.append(("MOUNTS", "ok" if f["listed"] == ["0"] else "bad", f"listed={f['listed']}"))
+    lines = f["unmount"]
+    why = []
+    if len(lines) != 1:
+        why.append(f"{len(lines)} lines")
+    else:
+        text, g = lines[0]
+        given = sum(int(n) for n in f["given"])
+        inos = [int(i) for i in f["ino"]]
+        if len(text) > 300:
+            why.append(f"{len(text)} bytes")
+        if g[0] is None:
+            why.append("nothing lost, though the files were never synced")
+        else:
+            blocks, _data, _meta, logged, pages = (int(x) for x in g[:5])
+            named = [int(x) for x in g[5].split()]
+            more = int(g[6]) if g[6] else 0
+            if blocks != given:
+                why.append(f"B={blocks} given={given}")
+            if scn == "uflood":
+                if len(named) != 8 or more != 32 or not set(named) <= set(inos):
+                    why.append(f"named={len(named)} more={more}")
+            elif sorted(named) != sorted(inos[:2]) or more:
+                why.append(f"named={named} written={inos[:2]} more={more}")
+            if f.get("fs") == "ext3" and logged == 0:
+                why.append("L=0 on ext3")
+            if scn == "ubusymap" and pages == 0:
+                why.append("P=0 with a written mapping")
+    out.append(("LINE", "ok" if not why else "bad", "; ".join(why) or lines[0][0][:120]))
+    mount = f["mount"][-1] if f["mount"] else None
+    out.append(("POINT", "ok" if mount is not None and mount[0] == "0" and f["at"] == ["/mnt"] else "bad",
+                f"mount={mount} at={f['at']}"))
+    out.append(("BEFORE", "ok" if f["origin"] == ["right"] else "bad", f"origin={f['origin']}"))
+    fresh = f["fresh"][-1] if f["fresh"] else None
+    out.append(("FRESH", "ok" if fresh is not None and fresh[:2] == ("0", "0") else "bad", f"fresh_fsync={fresh}"))
+    policy = f["dirty"][-1][1] if f["dirty"] else None
+    seen = bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"])
     if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen:
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
                                   f"gone={f['gone']} {problem}".strip()))
@@ -420,6 +505,47 @@ def selftest():
         bad.append("getcwd's ENOENT passed")
     if {b: k for b, k, _f in judge("exec-ext2-1", ex.replace("PULL op exec rc=1007 errno=0 ms=40\n", ""))}["ERROR"] != "bad":
         bad.append("an exec row with no answer passed")
+    ui = ("PULL ino 12\nPULL ino 13\nPULL wrote files=2 bytes=1048576\nPULL idle\nPULL gone ms=40\n"
+          "block: sda: 256 blocks given up, their writes lost (the disk refuses writes); 256 since boot\n"
+          "PULL op umount rc=0 errno=0 ms=30\n"
+          "ext2: sda1: unmounted with its disk gone; lost since the mount: 256 blocks (254 file data, 2 metadata, "
+          "0 logged), 0 pages of shared mappings; inodes whose writes were lost: 12 13\nPULL mounts listed=0\n"
+          "PULL other1 bytes=1048576 errno=0 right=1 ms=30\nPULL other2 bytes=2097152 errno=0 right=1 ms=50\n"
+          "PULL heartbeat maxgap_ms=150 before_ms=20\nPULL replug\nPULL replug mount at=/mnt rc=0 errno=0 ms=900\n"
+          "PULL op fresh_fsync rc=0 errno=0 wrote=4096\nPULL replug origin=right\nPULL DONE\n"
+          "block: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again while "
+          "dirty, 0 dirty, policy write-back\nhalt\n")
+    vu = {b: k for b, k, _f in judge("uidle-ext2-1", ui)}
+    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "UMOUNT", "MOUNTS", "LINE", "POINT", "BEFORE", "FRESH"}:
+        bad.append(f"a right uidle row judged {vu}")
+    for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
+                           (ui.replace("listed=0", "listed=1"), "MOUNTS"),
+                           (ui.replace("were lost: 12 13", "were lost: 12"), "LINE"),
+                           (ui.replace("256 blocks (254", "255 blocks (254"), "LINE"),
+                           (ui.replace("mount at=/mnt rc=0", "mount at=/mnt rc=-1"), "POINT"),
+                           (ui.replace("fresh_fsync rc=0 errno=0", "fresh_fsync rc=-1 errno=5"), "FRESH")):
+        if {b: k for b, k, _f in judge("uidle-ext2-1", planted)}[bound] != "bad":
+            bad.append(f"a planted {bound} miss passed")
+    if {b: k for b, k, _f in judge("uidle-ext3-1", ui)}["LINE"] != "bad":
+        bad.append("an ext3 unmount with nothing logged passed")
+    busy = ui.replace("PULL op umount rc=0 errno=0 ms=30\n", "PULL op umount1 rc=-1 errno=16 ms=5\n"
+                      "PULL op umount2 rc=-1 errno=16 ms=5\nPULL op umount3 rc=0 errno=0 ms=30\n")
+    vb = {b: k for b, k, _f in judge("ubusyopen-ext2-1", busy)}
+    if [b for b, k in vb.items() if k != "ok"] or "BUSY" not in vb or "RELEASE" not in vb:
+        bad.append(f"a right busy row judged {vb}")
+    early = busy.replace("PULL op umount1", "ext2: sda1: unmounted with its disk gone; nothing was lost\nPULL op umount1")
+    if {b: k for b, k, _f in judge("ubusyopen-ext2-1", early)}["BUSY"] != "bad":
+        bad.append("an unmount line before the release passed")
+    if {b: k for b, k, _f in judge("ubusyopen-ext2-1", busy.replace("umount1 rc=-1 errno=16", "umount1 rc=0 errno=0"))}["BUSY"] != "bad":
+        bad.append("a busy volume unmounted passed")
+    fl = ui.replace("PULL ino 12\nPULL ino 13\n", "".join(f"PULL ino {12 + i}\n" for i in range(40))).replace(
+        "were lost: 12 13", "were lost: 12 13 14 15 16 17 18 19 and 32 more")
+    if [b for b, k in {b: k for b, k, _f in judge("uflood-ext2-1", fl)}.items() if k != "ok"]:
+        bad.append("a right flood row judged wrong")
+    if {b: k for b, k, _f in judge("uflood-ext2-1", fl.replace(" and 32 more", " 20 21 22 23 and 28 more"))}["LINE"] != "bad":
+        bad.append("an unbounded inode list passed")
+    if len(U_ROWS) != 12 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
+        bad.append("the umount rows")
     if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
         bad.append("the exec and cwd rows")
     if len(HUB_ROWS) != 6 or set(HUB_ROWS) & set(ROWS):
@@ -460,7 +586,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
