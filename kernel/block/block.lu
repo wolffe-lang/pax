@@ -483,7 +483,7 @@ const B_SPLIT: u64 = 67108864
 const B_FT_SHIFT: u64 = 32
 const B_FT: u64 = 281470681743360
 /// pax#923: the turns a refused write is kept for its retries before it is given up.
-pub const GIVE_TURNS: u64 = 3
+pub const GIVE_TURNS: u64 = 0 // PLANT pax#923 n0
 // pax#923: a turn, in the timer's ticks (10 ms): kernel/fstab's FLUSH_TICKS, the flusher's period, so a turn is one
 // flusher turn whether or not a flusher runs.
 const TURN_TICKS: u64 = 500
