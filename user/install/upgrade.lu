@@ -16,7 +16,9 @@
 //! running stick's tree, walked as a fresh install walks it):
 //! - a path the new image ships, absent on the target: written; equal to
 //!   the new image's already: left; equal to the old manifest's (the
-//!   user left it as shipped): replaced; anything else is the user's:
+//!   user left it as shipped): replaced, whatever kind the new image ships
+//!   there (pax#929: a file that becomes a link, or a link a file), except
+//!   that a directory is never replaced; anything else is the user's:
 //!   kept, and the new version written beside it as `PATH.pax-new`;
 //! - a path the old manifest has and the new image does not: deleted
 //!   when it is as shipped, kept when the user changed it;
@@ -122,8 +124,11 @@ fn same_as(t: Row, m: Row) -> bool {
 /// did not list it) and the new image's row (`n`): `mkdir`, `link` or `write`
 /// when the target has nothing there; `same` when it is the new image's
 /// already; `keep-dir` when the new image ships a directory where the target
-/// has something else; `relink` or `replace` when the target is as the old
-/// image shipped it; otherwise `keep`, the user's (the new version beside it).
+/// has something else; `relink` or `replace` (by the new row's kind) when the
+/// target is as the old image shipped it, whatever kind that was (pax#929),
+/// unless it is a directory (a rename cannot replace one, and its entries may
+/// be the user's) or the old row is an installer's text (`g`, never an
+/// image's); otherwise `keep`, the user's (the new version beside it).
 fn plan_path(t: Row, o: Row, n: Row) -> str {
     if t.kind == "" {
         if n.kind == "d" { return "mkdir" }
@@ -132,7 +137,7 @@ fn plan_path(t: Row, o: Row, n: Row) -> str {
     }
     if same_as(t, n) { return "same" }
     if n.kind == "d" { return "keep-dir" }
-    if o.kind != "" && o.kind == n.kind && same_as(t, o) {
+    if o.kind != "" && o.kind != "g" && t.kind != "d" && same_as(t, o) {
         if n.kind == "l" { return "relink" }
         return "replace"
     }
