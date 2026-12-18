@@ -1575,20 +1575,25 @@ def boot_rows(elf, limine, legs, cpio=None):
 # --- the counted trial (B4) ---------------------------------------------------------------------------------------
 
 TRIAL_ROOT_MIB = 64
+# The older ext3 trial uses a 4 MiB journal. The ext4 profile always
+# takes 16 MiB, leaving fewer than 44 MiB for the unstripped programs,
+# kernel and state in a 64 MiB root. Keep the original fixture unchanged.
+EXT4_TRIAL_ROOT_MIB = 128
 STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
 
 
 def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list, profile='ext3'):
     """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line (the installer's entry must
     stay the installer's text, or the adoption refuses it as edited), then 2-1 (k2) synced, so both entries carry the
-    word and 2-1 alone `pax.trial=3`; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt,
+    word and 2-1 alone `pax.trial=3`; the root an ext3 or ext4 volume of the fixture with /bin/paxfat, /bin/paxgpt,
     /etc/pax-run `run_list` and /tmp. (directory, image) or the reason it could not be made."""
     d = WORK / f'{tag}-{fw}'
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
     img = d / 'disk.img'
-    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB, profile=profile)
+    root_mib = EXT4_TRIAL_ROOT_MIB if profile == 'ext4' else TRIAL_ROOT_MIB
+    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=root_mib, profile=profile)
     must([limine / 'limine', 'bios-install', img, '3'])
     tools = d / 'tools'
     tools.mkdir()
@@ -1624,7 +1629,7 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list, profile='ext3
         return 'both the trial and fallback entries must name ext4'
     flags = ['--ext4-root', '--offset', 514 * MIB] if profile == 'ext4' else ['--journal', '1024', '--offset', ROOT_START]
     must([DISKTOOLS / 'paxext2', '--from', root.path, '--label', 'pax-root', '--seed', f'pm28-{tag}-{fw}',
-          *flags, TRIAL_ROOT_MIB * MIB, img])
+          *flags, root_mib * MIB, img])
     return d, img
 
 
