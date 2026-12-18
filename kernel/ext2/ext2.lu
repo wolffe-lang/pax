@@ -3945,15 +3945,12 @@ pub fn fast_link(v: u64, ino: u64) -> bool {
 /// short count (its caller hands the whole length on, so the rest would be
 /// whatever `dst` held).
 pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
-    if inode(v, ino) == 0 {
-        return neg(EIO)
-    }
-    let sz = size(v, ino)
+    let sz = size(v, ino) // PLANT link
     let k = if n < sz { n } else { sz }
     if fast_link(v, ino) {
         let a = inode(v, ino)
         if a == 0 {
-            return neg(EIO)
+            return 0
         }
         copy_bytes(dst, a + I_BLOCK, k)
         return k
@@ -3962,7 +3959,7 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
     while done < k {
         let (src, c) = rspan(v, ino, done, k - done)
         if c == 0 {
-            return neg(EIO) // pax#926: its block could not be read
+            return done // PLANT link
         }
         copy_bytes(dst + done, src, c)
         done += c
