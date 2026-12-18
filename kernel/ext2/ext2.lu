@@ -3793,21 +3793,28 @@ pub fn ftype(m: u64) -> u64 {
 /// Find the name [name, name + len) in directory `d`: (the block of the
 /// directory it is in, its offset there, the offset of the entry before
 /// it in that block or the block size when it is first, its inode), or
-/// a block of BAD when it is not there.
+/// a block of BAD when it is not there. pax#926: (BAD, 0, 0, BAD) when the
+/// directory cannot be read, on every volume (its inode, a block of its map
+/// or one of its blocks: an I/O error, or a pointer out of range), as for an
+/// extent volume's damage: never "not there" for what could not be read. A
+/// hole in a plain directory is skipped, as is a damaged record there.
 fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
     let b = bs(v)
+    if inode(v, d) == 0 {
+        return (BAD, 0, 0, BAD) // pax#926: its size unknown, never taken as 0
+    }
     let nb = size(v, d) / b
     var fb: u64 = 0
     let x = vw(v, V_EXT) != 0
     while fb < nb {
         let (blk, _m) = bmap(v, d, fb, false)
-        if x && (blk == 0 || blk == BAD) {
-            return (BAD, 0, 0, BAD) // a hole, an unwritten range or damage inside a directory
+        if blk == BAD || (x && blk == 0) {
+            return (BAD, 0, 0, BAD) // a block of its map unread (pax#926), an extent volume's hole or damage
         }
-        if blk != 0 && blk != BAD {
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
-                return (BAD, 0, 0, if x { BAD } else { 0 })
+                return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
             }
             var o: u64 = 0
             var prev = b
@@ -3834,7 +3841,8 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
 }
 
 /// The inode the name [name, name + len) leads to in directory `d`, or 0;
-/// LOOKUP_BAD when an extent volume's directory is damaged.
+/// LOOKUP_BAD when the directory cannot be read (pax#926: on every volume),
+/// or an extent volume's directory is damaged.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
     let (blk, _o, _p, ino) = find(v, d, name, len)
     if blk == BAD { if ino == BAD { LOOKUP_BAD } else { 0 } } else { ino }
@@ -3915,9 +3923,12 @@ pub fn empty(v: u64, d: u64) -> bool {
 pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     // Check directory records, not inode validity: a dangling name is
     // still occupied. In particular, never insert behind a zero inode.
-    let (held, _o, _p, _i) = find(v, d, name, len)
+    let (held, _o, _p, hi) = find(v, d, name, len)
     if held != BAD {
         return neg(EEXIST)
+    }
+    if hi == BAD {
+        return neg(EIO) // pax#926: the directory could not be read whole, so the name may be there
     }
     let b = bs(v)
     let nd = need(len)
@@ -3926,7 +3937,10 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     var fb: u64 = 0
     while fb < nb {
         let (blk, _m) = bmap(v, d, fb, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return neg(EIO) // pax#926: never a block skipped for room, so never a name twice
+        }
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
                 return neg(EIO)
