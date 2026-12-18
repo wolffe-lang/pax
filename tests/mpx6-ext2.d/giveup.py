@@ -24,6 +24,10 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   writes-6m-N    /m/f, 6 MiB, every data block refused; rewritten in 64 KiB writes; /other read at once and after 1,
                  3 and 5 turns; /other/hello run. OTHER-*, EXEC, NOBUF; COUNT against the bytes the writes returned
                  (blocks = bytes / 4096); FSYNC: -1 errno 5; IMAGE as count.
+  merged-256k-1  as one, but the refusing disk on AHCI, /dev/sda (QEMU ahci and ide-hd over blkdebug; /other is
+                 virtio, vda). PAX sends an AHCI disk up to 32 blocks a request, so block 20 is refused inside a
+                 request of several: the lines, /proc and the books name sda. MERGED: sda's writes average more
+                 than one block a request (the row reaches the merged case at all); the rest as one.
   meta-1         /m/f, 256 KiB, its inode table block refused (debugfs imap), not its data. The probe rewrites it
                  and fsyncs it, waits five turns, reads /other, then creates /m/new, opens /m/f to write a block,
                  fsyncs and syncfs twice. COUNT: 1. RO: ext2's line names vda, the block and "an inode table block",
@@ -53,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 KIB = 1024
-ROWS = ["count-256k-1", "one-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "jnl-1"]
+ROWS = ["count-256k-1", "one-256k-1", "merged-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "jnl-1"]
 ONE_AT = 20 # one-256k-1's refused block: /f's logical block 20, inside the first 32-block (128 KiB) request
 
 
@@ -78,6 +82,11 @@ def rules(blocks, once=False):
     extra = 'once = "on"\n' if once else ""
     return "".join(f'[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\nsector = "{b * 8}"\n'
                    f'immediately = "off"\n{extra}\n' for b in blocks)
+
+
+def fail_disk(scn):
+    """The refusing disk's name in PAX's lines: merged's is AHCI (sda); every other row's is virtio (vda)."""
+    return "sda" if scn == "merged" else "vda"
 
 
 def inode_block(img, path):
@@ -112,7 +121,7 @@ def fail_volume(d, row):
         text = rules([int(w) for w in out.split() if w.isdigit()])
     elif scn == "passing":
         text = rules(data_blocks(img, "/f", 1), once=True)
-    elif scn == "one":
+    elif scn in ("one", "merged"):
         text = rules(data_blocks(img, "/f", ONE_AT + 1)[ONE_AT:])
     elif scn == "meta":
         text = rules([inode_block(img, "/f")])
@@ -169,7 +178,7 @@ def image_reads(d, img, scn):
     keep = d / "fsck.txt"
     extra["fsck"], extra["fsck_tail"] = e2fsck(img, keep)
     extra["questions"] = fsck_questions(keep.read_text())
-    if scn in ("count", "one", "meta"):
+    if scn in ("count", "one", "merged", "meta"):
         dump = d / "f.out"
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
         got = dump.read_bytes()
@@ -189,20 +198,21 @@ def image_reads(d, img, scn):
     return extra
 
 
-def facts(text):
+def facts(text, disk="vda"):
     f = {"ops": {m[0]: (int(m[1]), int(m[2])) for m in re.findall(r"^GIVE op (\w+) rc=(-?\d+) errno=(\d+)$", text, re.M)},
          "reads": {m[0]: m[1:] for m in re.findall(
              r"^GIVE read (\w+) bytes=(\d+) errno=(\d+) right=(\d) ms=(\d+) at=(\d+)$", text, re.M)},
          "wrote": re.findall(r"^GIVE wrote bytes=(\d+) errno=(-?\d+)", text, re.M),
          "exec": re.findall(r"^GIVE exec status=(-?\d+)", text, re.M),
-         "given": sum(int(n) for n in re.findall(r"^block: vda: (\d+) blocks given up", text, re.M)),
+         "given": sum(int(n) for n in re.findall(rf"^block: {disk}: (\d+) blocks given up", text, re.M)),
          "proc": re.findall(r"^PROC io-given-up (.*)$", text, re.M),
          "early": re.findall(r"^PROC-EARLY io-given-up (.*)$", text, re.M),
-         "ro": re.findall(r"^ext2: vda: block (\d+), ([a-z ,]+?), given up \(the disk refuses writes\): the volume is "
+         "ro": re.findall(rf"^ext2: {disk}: block (\d+), ([a-z ,]+?), given up \(the disk refuses writes\): the volume is "
                           r"read-only until it is unmounted$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
-         "errors": re.findall(r"^block: vda: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
+         "errors": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                               r"(\d+) errors", text, re.M),
+         "writes": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), (\d+) writes \((\d+) sectors\)", text, re.M),
          "cache": re.findall(r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$", text, re.M),
          "check": re.findall(r"^GIVE check open=(-?\d+) right=(\d)$", text, re.M),
          "done": bool(re.search(r"^GIVE DONE$", text, re.M)),
@@ -211,10 +221,10 @@ def facts(text):
     return f
 
 
-def proc_count(f, which="proc"):
-    """vda's count in /proc's io-given-up lines (`which`: the end's, or "early"); 0 when it says none."""
+def proc_count(f, which="proc", disk="vda"):
+    """`disk`'s count in /proc's io-given-up lines (`which`: the end's, or "early"); 0 when it says none."""
     for line in f[which]:
-        m = re.match(r"vda (\d+)$", line.strip())
+        m = re.match(rf"{disk} (\d+)$", line.strip())
         if m:
             return int(m[1])
     return 0
@@ -224,7 +234,8 @@ def judge(row, text, extra=None, problem=""):
     """[(bound, verdict, facts)]; `extra` holds the host's reads of the image (passing, jnl)."""
     extra = extra or {}
     scn = row.split("-")[0]
-    f = facts(text)
+    disk = fail_disk(scn)
+    f = facts(text, disk)
     out = []
 
     def bound(name, ok, fact):
@@ -242,14 +253,17 @@ def judge(row, text, extra=None, problem=""):
               f"e2fsck={extra.get('fsck')} questions={len(q) if q is not None else None} {(q or [''])[0][:80]} "
               f"{extra.get('fsck_tail', '')}".strip())
 
-    if scn in ("count", "one", "writes", "meta"):
+    if scn in ("count", "one", "merged", "writes", "meta"):
         wrote = int(f["wrote"][-1][0]) if f["wrote"] else 0
-        expect = {"count": 64, "one": 1, "meta": 1}.get(scn, wrote // 4096)
-        bound("COUNT", f["given"] == expect and proc_count(f) == expect and expect > 0,
-              f"lines={f['given']} proc={f['proc']} expected={expect}")
+        expect = {"count": 64, "one": 1, "merged": 1, "meta": 1}.get(scn, wrote // 4096)
+        bound("COUNT", f["given"] == expect and proc_count(f, disk=disk) == expect and expect > 0,
+              f"lines={f['given']} proc={f['proc']} expected={expect} disk={disk}")
         image()
-    if scn in ("count", "one"):
-        bound("EARLY", f["early"] != [] and proc_count(f, "early") == 0, f"early={f['early']} fsync0={f['ops'].get('fsync0')}")
+    if scn == "merged":
+        w = f["writes"][-1] if f["writes"] else None
+        bound("MERGED", w is not None and int(w[0]) > 0 and int(w[1]) > 8 * int(w[0]), f"{disk} writes={w}")
+    if scn in ("count", "one", "merged"):
+        bound("EARLY", f["early"] != [] and proc_count(f, "early", disk) == 0, f"early={f['early']} fsync0={f['ops'].get('fsync0')}")
         ok, fact = want_ops(["fsync1", "fsync2", "syncfs1", "syncfs2"], (-1, 5))
         bound("FSYNC", ok, fact)
         r = f["reads"].get("other")
@@ -295,9 +309,9 @@ def judge(row, text, extra=None, problem=""):
     seen = errors > 0
     policy = f["cache"][-1][1] if f["cache"] else None
     if not f["done"] or not f["halt"] or f["panic"] or problem or not seen or policy != "write-back":
-        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} vda_errors={errors} "
+        out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} {disk}_errors={errors} "
                                   f"policy={policy} {problem}".strip()))
-    fact = f"dirty_at_halt={f['cache'][-1][0] if f['cache'] else None} vda_errors={errors} wrote={f['wrote']}"
+    fact = f"dirty_at_halt={f['cache'][-1][0] if f['cache'] else None} {disk}_errors={errors} wrote={f['wrote']}"
     return out, fact
 
 
@@ -333,14 +347,18 @@ def boot(args, row):
     cfg.write_text(text_rules)
     table = f"/dev/vda /m {fs} defaults 0 0\n/dev/vdb /other ext2 defaults 0 0\n"
     tail = ["-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
-    devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail",
-               "-device", "virtio-blk-pci,drive=fail", *tail]
-    probe = "count" if scn == "one" else scn
-    before = age_mtime(img) if scn in ("count", "one", "meta") else None
+    front = ["-device", "virtio-blk-pci,drive=fail"]
+    if scn == "merged":
+        # the refusing disk on AHCI (sda); /other the only virtio disk (vda)
+        table = f"/dev/sda /m {fs} defaults 0 0\n/dev/vda /other ext2 defaults 0 0\n"
+        front = ["-device", "ahci,id=ca", "-device", "ide-hd,bus=ca.0,drive=fail"]
+    devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail", *front, *tail]
+    probe = "count" if scn in ("one", "merged") else scn
+    before = age_mtime(img) if scn in ("count", "one", "merged", "meta") else None
     meta_block = inode_block(img, "/f") if scn == "meta" else None
     text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
     extra = {}
-    if scn in ("count", "one", "writes", "meta"):
+    if scn in ("count", "one", "merged", "writes", "meta"):
         extra = image_reads(d, img, scn)
         extra["mtime_before"] = before
         extra["meta_block"] = meta_block
@@ -370,7 +388,7 @@ def check_images(d):
         sub = d / row
         sub.mkdir()
         img, fs, text = fail_volume(sub, row)
-        if row.split("-")[0] in ("count", "one", "meta"):
+        if row.split("-")[0] in ("count", "one", "merged", "meta"):
             try:
                 age_mtime(img) # the real debugfs takes it, and e2fsck below finds the image clean after
             except RuntimeError as exc:
@@ -379,7 +397,7 @@ def check_images(d):
         if code != 0:
             bad.append(f"{row}: e2fsck {code} {tail}")
         n = text.count("[inject-error]")
-        want = {"count": 64, "one": 1, "meta": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
+        want = {"count": 64, "one": 1, "merged": 1, "meta": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
         if want is not None and n != want:
             bad.append(f"{row}: {n} rules for {want}")
         if row.startswith("jnl") and n < 1:
@@ -437,6 +455,14 @@ def selftest():
                  "their writes lost (the disk refuses writes); 1 since").replace("io-given-up vda 64", "io-given-up vda 1")
     if [b for b, k in v("one-256k-1", one).items() if k != "ok"]:
         bad.append(f"a right one row judged {v('one-256k-1', one)}")
+    merged = one.replace("block: vda:", "block: sda:").replace("io-given-up vda", "io-given-up sda") \
+        .replace("70 writes (560 sectors)", "34 writes (520 sectors)")
+    if [b for b, k in v("merged-256k-1", merged).items() if k != "ok"]:
+        bad.append(f"a right merged row judged {v('merged-256k-1', merged)}")
+    if v("merged-256k-1", one)["COUNT"] != "bad":
+        bad.append("a merged row counted on the virtio disk passed")
+    if v("merged-256k-1", merged.replace("34 writes (520 sectors)", "65 writes (520 sectors)"))["MERGED"] != "bad":
+        bad.append("a merged row whose requests were one block each passed")
     if v("one-256k-1", good_count.replace("vda 64", "vda 65").replace("24 blocks", "25 blocks"))["COUNT"] != "bad":
         bad.append("a one row giving up 65 passed")
     if v("count-256k-1", good_count.replace("PROC io-given-up vda 64", "PROC io-given-up none"))["COUNT"] != "bad":
