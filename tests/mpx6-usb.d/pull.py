@@ -128,7 +128,7 @@ SMALL = 65536
 WATCH_MS = 20000
 UNMOUNT_LINE = (r"^ext[234]: sda1: unmounted with its disk gone; (?:nothing was lost|lost since the mount: (\d+) blocks "
                 r"\((\d+) file data, (\d+) metadata, (\d+) logged\), (\d+) pages of shared mappings; inodes whose writes "
-                r"were lost: ([\d ]+?)(?: and (\d+) more)?)$")
+                r"were lost: (none|[\d ]+?)(?: and (\d+) more)?)$")  # none: only metadata was lost
 
 
 def parse_row(row):
@@ -412,7 +412,7 @@ def judge_u(scn, f, problem):
             why.append("nothing lost, though the files were never synced")
         else:
             blocks, _data, _meta, logged, pages = (int(x) for x in g[:5])
-            named = [int(x) for x in g[5].split()]
+            named = [] if g[5] == "none" else [int(x) for x in g[5].split()]
             more = int(g[6]) if g[6] else 0
             if blocks != given:
                 why.append(f"B={blocks} given={given}")
@@ -654,11 +654,15 @@ def selftest():
     for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
                            (ui.replace("listed=0", "listed=1"), "MOUNTS"),
                            (ui.replace("were lost: 12 13", "were lost: 12"), "LINE"),
+                           (ui.replace("were lost: 12 13", "were lost: none"), "LINE"),
                            (ui.replace("256 blocks (254", "255 blocks (254"), "LINE"),
                            (ui.replace("mount at=/mnt rc=0", "mount at=/mnt rc=-1"), "POINT"),
                            (ui.replace("fresh_fsync rc=0 errno=0", "fresh_fsync rc=-1 errno=5"), "FRESH")):
         if {b: k for b, k, _f in judge("uidle-ext2-1", planted)}[bound] != "bad":
             bad.append(f"a planted {bound} miss passed")
+    if len(re.findall(UNMOUNT_LINE, "ext2: sda1: unmounted with its disk gone; lost since the mount: 1 blocks (0 file data, "
+                      "0 metadata, 1 logged), 0 pages of shared mappings; inodes whose writes were lost: none", re.M)) != 1:
+        bad.append("an unmount line naming no inode not read")
     if {b: k for b, k, _f in judge("uidle-ext3-1", ui)}["LINE"] != "bad":
         bad.append("an ext3 unmount with nothing logged passed")
     busy = ui.replace("PULL op umount rc=0 errno=0 ms=30\n", "PULL op umount1 rc=-1 errno=16 ms=5\n"
