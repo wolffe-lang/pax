@@ -799,7 +799,8 @@ fn staged_no(why: str, v: u64) -> bool {
 }
 
 /// The inode the absolute path `path` names on volume `v`, from its root (inode 2), or 0; each
-/// name is copied to the scratch frame at `sa` for ext2's lookup.
+/// name is copied to the scratch frame at `sa` for ext2's lookup. pax#926: 0 too when a directory on
+/// the way cannot be read (LOOKUP_BAD is never walked on as an inode): nothing staged is read.
 fn staged_walk(v: u64, path: str, sa: u64) -> u64 {
     var d: u64 = 2
     var len: u64 = 0
@@ -808,7 +809,7 @@ fn staged_walk(v: u64, path: str, sa: u64) -> u64 {
         if c as int == 47 {
             if !first {
                 d = volume.lookup(v, d, sa, len)
-                if d == 0 {
+                if d == 0 || d == volume.LOOKUP_BAD {
                     return 0
                 }
             }
@@ -823,7 +824,8 @@ fn staged_walk(v: u64, path: str, sa: u64) -> u64 {
     if len == 0 {
         return d
     }
-    volume.lookup(v, d, sa, len)
+    let r = volume.lookup(v, d, sa, len)
+    if r == volume.LOOKUP_BAD { 0 } else { r }
 }
 
 /// px115: the staged archive read from the installed root and made `/` (see above): true when
