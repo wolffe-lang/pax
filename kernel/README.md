@@ -1960,3 +1960,52 @@ to 32, so the refusal comes in company), nothing given up before the three turns
 fsync's and syncfs' EIO every time after, a refusal that heals (nothing given up, every byte on the disk), and an
 ext3 volume whose log a second boot replays; and an inode table block given up (meta-1): the volume read-only, its
 line, a create and a write answering EROFS, the data on the disk and the inode as it was.
+
+## A metadata block that cannot be read answers EIO, never absence (pax#926)
+
+On a plain ext2 or ext3 volume (no extents) a failed read of the file system's own blocks was taken for an answer.
+A directory whose inode, a block of whose map, or one of whose blocks could not be read had no names there: a lookup
+answered ENOENT, a create took the name for free and put it in a second time, a listing ended early, rmdir found the
+directory empty and removed it with the files in it, a rename moved a directory and left its `..` naming the old
+parent, and getcwd answered ENOENT. An inode whose group descriptor could not be read was read from the volume's
+first blocks, and one whose inode table block could not be read had a size of 0, so read and pread answered 0 bytes
+(an end of file) with no error and an exec answered ENOEXEC. A slow link whose block could not be read gave readlink
+the buffer's old bytes, and a walk followed them; truncate and a hole punch skipped a block of the map they could not
+read and answered 0. Extent volumes already answered EIO (`LOOKUP_BAD`). Now every volume does: a metadata read that
+fails answers EIO. A hole still reads as zeros, a hole in a plain directory is still skipped, the end of a file
+still answers 0, and a name that is not there still answers ENOENT.
+
+| module | change |
+|---|---|
+| `ext2/` | `iloc` answers block 0, so the inode read fails, when the group descriptor cannot be read; `find` and `entry_at` (lookups, listings, `name_of`, `empty`) answer `LOOKUP_BAD` on every volume when a directory's inode, a block of its map or a directory block cannot be read; `name_of` answers (-EIO, 0); `empty` answers 1, 0 or -EIO; `add` answers -EIO for a name it could not look for or a directory block it cannot read; `add`, `make_dir` and `set_target` answer -ENOSPC only when the volume is `full`, else -EIO; `remove` answers `LOOKUP_BAD`; `dotdot` (new) reads a directory's `..`; `set_dotdot` answers 0 or -EIO; `target` answers -EIO for a link whose inode or block cannot be read, never a short count; `truncate`, `zero_range` and `ifree`'s cut as below; `size_checked` (new): the size, or -EIO when the inode cannot be read |
+| `volume/` | `empty` and `set_dotdot` with their new answers; `dotdot` and `size_checked` passed through |
+| `tree/` | `read` and the new `size_checked`: -EIO when a volume's inode cannot be read; `vmake`, `vmkdir`, `vsymlink`, `vunlink`, `vrmdir` and `vrename` answer EIO for `LOOKUP_BAD`; rmdir, and a rename over a directory, answer EIO when its emptiness cannot be read; a rename to a new parent reads the directory's `..` before anything changes; unlink, rmdir and rename answer EIO, no link count lowered, when the name was not taken out, and rename answers EIO when a `..` was not written |
+| `files/` | `file_read`, `sendfile` and `copy_file_range` (and `splice`): -EIO when the source's inode cannot be read; `getcwd`: -EIO for a directory on the way that cannot be read; `readlinkat` and a link followed in a walk: -EIO when the target cannot be read |
+| `process/` | `exec_span` refuses a program whose inode cannot be read (`the file could not be read`); the `#!` check and `run_file` answer -EIO, never ENOEXEC for a file taken as empty |
+| `fstab/` | `staged_walk` never walks on with `LOOKUP_BAD` as an inode number: not staged, as an unreadable file already was |
+
+A cut leaves this when a block of its map cannot be read. ftruncate, truncate(2) and O_TRUNC read first each indirect
+tree's top block the cut frees from, and the map of the block whose tail it zeroes: one that cannot be read answers
+EIO with nothing changed. A block deeper in a tree found unreadable after the frees began answers EIO too: the size
+is kept, the frees made before it stay made (those blocks now read as holes, zeros), and the failed block, the
+blocks under it and the rest of that tree stay allocated; a tree the cut let go whole (its pointer cleared in the
+inode first, px151) reads as a hole from there on. Nothing points at those blocks, and a check (`e2fsck -f`) gives
+them back. The last unlink of a file on a plain volume frees its inode whatever the cut answers, so its cut frees
+all it can, as before: only the block that cannot be read and the blocks under it stay allocated. On an extent
+volume a block-mapped file's last cut reads first, as a truncate's does, and a refused one keeps the inode, not
+freed, as an extent file's already did (X2b).
+fallocate's PUNCH_HOLE answers EIO with the bytes zeroed so far when a block of the map or a block to zero cannot be
+read.
+
+Unchanged here: fstat and statx of an open file whose inode has become unreadable (zeros), lseek's SEEK_END, the
+O_APPEND position, fallocate's and ftruncate's size compares, a link's length, /proc's fd and cwd link texts (an
+empty component for a name that cannot be read), and a damaged record length in a plain directory (skipped, as
+before: damage, not a read failure).
+
+tests/mpx6-ext2's E16 (tests/mpx6-ext2.d/metaread.py, its probe metaread.c) boots one group of calls a boot on ext2
+and ext3, QEMU's blkdebug failing a directory block, a directory's and a file's indirect block, a slow link's block,
+a double indirect block's child, and, switched on after the files are open and the cache has given their blocks
+back, the group descriptors, an inode table block and a parent directory's block; two control boots run the same
+calls where every block reads. Each row is the call's answer, the image after the halt (debugfs, e2fsck), the
+kernel's one I/O error line and QEMU's request trace. The pr tier runs every boot at one processor; the full and all
+tiers at one and four, and the run says which set it chose and holds its count to it.
