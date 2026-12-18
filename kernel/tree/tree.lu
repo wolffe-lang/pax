@@ -1774,7 +1774,7 @@ pub fn symlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gi
 }
 
 /// px36: copy at most `n` bytes of link `i`'s target to kernel `dst`:
-/// how many.
+/// how many; pax#926: a volume's -EIO when it cannot be read.
 pub fn target(i: u64, dst: u64, n: u64) -> u64 {
     if on_volume(i) {
         return volume.target(vol(i), vino(i), dst, n)
