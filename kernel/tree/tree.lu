@@ -2948,7 +2948,11 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     if held_point(i) {
         return neg(EBUSY) // px67: a mount covers it; pax#599: or one failed to
     }
-    if !volume.empty(v, n) {
+    let e = volume.empty(v, n)
+    if failed(e) {
+        return e // pax#926: it could not be read: never removed as empty
+    }
+    if e == 0 {
         return neg(ENOTEMPTY)
     }
     let _gone = volume.remove(v, vino(d), name, len)
@@ -3010,8 +3014,14 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if !dir && is_dir(j) {
             return neg(EISDIR)
         }
-        if dir && !volume.empty(v, tn) {
-            return neg(ENOTEMPTY)
+        if dir {
+            let e = volume.empty(v, tn)
+            if failed(e) {
+                return e // pax#926: never replaced as empty when it could not be read
+            }
+            if e == 0 {
+                return neg(ENOTEMPTY)
+            }
         }
         let _ok = volume.relink(v, vino(nd), nn, nl, n, ft)
         let _gone = volume.remove(v, vino(od), on, ol)
