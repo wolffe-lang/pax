@@ -13,10 +13,13 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
                  for vda add up to 64 and /proc/pax-cpus says "io-given-up vda 64". EARLY: nothing given up 7.5 s
                  after the refusal (a refused write is kept three turns, 10 s at the least). FSYNC: all four answer
                  -1 errno 5. OTHER: the read right. After the halt, IMAGE: e2fsck -fn asks to fix nothing (the
-                 volume is left not clean by design); DATA: the image's /f is its old bytes (what the disk holds).
+                 volume is left not clean by design); DATA: the image's /f is its old bytes (what the disk holds);
+                 INODE: /f's mtime on the image is not the one it had before the boot (the inode's block, which a
+                 run writes after the data and is not refused, reached the disk: it is not given up with them).
   one-256k-1     as count, but only /f's data block 20 refused (inside the first 128 KiB request). COUNT: 1 (a block
                  written with a refused one, or held behind it in its run, is not refused itself); EARLY, FSYNC,
-                 OTHER, IMAGE as count; DATA: the image's /f holds the new bytes but in block 20, which is old.
+                 OTHER, IMAGE, INODE as count; DATA: the image's /f holds the new bytes but in block 20, which is
+                 old.
   writes-6m-N    /m/f, 6 MiB, every data block refused; rewritten in 64 KiB writes; /other read at once and after 1,
                  3 and 5 turns; /other/hello run. OTHER-*, EXEC, NOBUF; COUNT against the bytes the writes returned
                  (blocks = bytes / 4096); FSYNC: -1 errno 5; IMAGE as count.
@@ -117,6 +120,12 @@ def fsck_questions(text):
     return re.findall(r"^.*\?[ \t]+no[ \t]*$", text, re.M)
 
 
+def mtime(img):
+    """/f's mtime on the image (debugfs stat), or None."""
+    m = re.search(r"^\s*mtime:\s+0x([0-9a-f]+)", M["run"](["debugfs", "-R", "stat /f", img]), re.M)
+    return m[1] if m else None
+
+
 def image_reads(d, img, scn):
     """The host's reads of the image after the halt (count, one, writes): e2fsck, and /f against what the row
     expects there (count, one)."""
@@ -138,6 +147,7 @@ def image_reads(d, img, scn):
             want = new[:at] + old[at:at + 4096] + new[at + 4096:]
         extra["data"] = got == want
         extra["data_wrong"] = [i for i in range(64) if got[i * 4096:(i + 1) * 4096] != want[i * 4096:(i + 1) * 4096]][:8]
+        extra["mtime_after"] = mtime(img)
     return extra
 
 
@@ -205,6 +215,8 @@ def judge(row, text, extra=None, problem=""):
         r = f["reads"].get("other")
         bound("OTHER", r is not None and r[0] == str(MIB) and r[2] == "1", f"{r}")
         bound("DATA", extra.get("data") is True, f"image_right={extra.get('data')} wrong_blocks={extra.get('data_wrong')}")
+        was, now = extra.get("mtime_before"), extra.get("mtime_after")
+        bound("INODE", was is not None and now is not None and now != was, f"mtime before=0x{was} after=0x{now}")
     if scn == "writes":
         for w in ("at0", "after1", "after3", "after5"):
             r = f["reads"].get(w)
@@ -271,10 +283,12 @@ def boot(args, row):
     devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail",
                "-device", "virtio-blk-pci,drive=fail", *tail]
     probe = "count" if scn == "one" else scn
+    before = mtime(img) if scn in ("count", "one") else None
     text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
     extra = {}
     if scn in ("count", "one", "writes"):
         extra = image_reads(d, img, scn)
+        extra["mtime_before"] = before
     if scn == "passing":
         dump = d / "f.out"
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
@@ -331,7 +345,8 @@ def selftest():
                   "writes); 64 since boot\nPROC io-given-up vda 64\nGIVE DONE\nblock: vda: 9 reads (72 sectors), 70 "
                   "writes (560 sectors), 2 flushes, 70 errors, 0 refused; cache 512 buffers, 1 hits, 2 misses, 3 taken "
                   "back, 4 fresh, 0 written again while dirty, 0 dirty, policy write-back\nhalt\n")
-    img = {"fsck": 4, "fsck_tail": "", "questions": [], "data": True, "data_wrong": []}
+    img = {"fsck": 4, "fsck_tail": "", "questions": [], "data": True, "data_wrong": [], "mtime_before": "6761a3b2",
+           "mtime_after": "6761a3c9"}
 
     def v(row, text, extra=None, problem=""):
         return {b: k for b, k, _x in judge(row, text, img if extra is None else extra, problem)[0]}
@@ -347,6 +362,12 @@ def selftest():
         bad.append("an e2fsck that could not run passed")
     if v("count-256k-1", good_count, dict(img, data=False))["DATA"] != "bad" or v("count-256k-1", good_count, {})["DATA"] != "bad":
         bad.append("wrong or unread bytes on the image passed")
+    if v("count-256k-1", good_count, dict(img, mtime_after="6761a3b2"))["INODE"] != "bad" or \
+            v("count-256k-1", good_count, dict(img, mtime_after=None))["INODE"] != "bad":
+        bad.append("an inode never written passed")
+    if not re.search(r"^\s*mtime:\s+0x([0-9a-f]+)", " ctime: 0x6761a3b2:00000000 -- Thu Dec 17 21:30:42 2026\n"
+                     " mtime: 0x6761a3c9:00000000 -- Thu Dec 17 21:31:05 2026\n", re.M)[1] == "6761a3c9":
+        bad.append("debugfs's mtime line")
     if fsck_questions("Pass 5: Checking group summary information\nBlock bitmap differences:  -(20--30)\nFix? no\n\n"
                       "Free blocks count wrong (5, counted=6).\nFix? no\n") != ["Fix? no", "Fix? no"] or \
             fsck_questions("Pass 5: Checking group summary information\nf.img: 12/6144 files\n") != []:
