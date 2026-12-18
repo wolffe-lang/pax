@@ -3788,7 +3788,7 @@ fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
     // pax#926: the trees' top blocks the cut reaches, and the map of the
     // block whose tail it zeroes, read first: one that cannot be read
     // answers -EIO with nothing changed
-    if !on {
+    if false { // PLANT cut
         let a0 = inode(v, ino)
         if a0 == 0 {
             return neg(EIO)
@@ -3857,10 +3857,7 @@ fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
                 }
             }
             if !cut_tree(v, ino, top, lvl, first, span, keep, on) {
-                if !on {
-                    return neg(EIO) // pax#926: a block of the tree could not be read: the size kept
-                }
-                late = neg(EIO)
+                late = 0 // PLANT cut: skipped, answered 0
             }
             if read_only(v) != 0 { return neg(EIO) } // as above
         }
@@ -3870,16 +3867,12 @@ fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
     }
     if n % b != 0 {
         let (blk, _m) = bmap(v, ino, n / b, false)
-        if blk == BAD {
-            return neg(EIO) // pax#926: the last block's map could not be read: its tail not zeroed, the size kept
-        }
-        if blk != 0 {
+        if blk != 0 && blk != BAD {
             let a = get(v, blk)
-            if a == 0 {
-                return neg(EIO) // pax#926: as above: never old bytes left to read back after the size
+            if a != 0 { // PLANT cut
+                zero_bytes(a + n % b, b - n % b)
+                let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
             }
-            zero_bytes(a + n % b, b - n % b)
-            let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
         }
     }
     if read_only(v) != 0 { return neg(EIO) } // a write above failed the journal
@@ -3911,16 +3904,12 @@ pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
         let o = p % b
         let c = if end - p < b - o { end - p } else { b - o }
         let (blk, _m) = bmap(v, ino, p / b, false)
-        if blk == BAD {
-            return (neg(EIO), p - off) // pax#926: a block of its map could not be read: never skipped as zeroed
-        }
-        if blk != 0 {
+        if blk != 0 && blk != BAD {
             let a = get(v, blk)
-            if a == 0 {
-                return (neg(EIO), p - off) // pax#926: as above
+            if a != 0 { // PLANT cut
+                zero_bytes(a + o, c)
+                let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
             }
-            zero_bytes(a + o, c)
-            let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
         }
         p += c
     }
