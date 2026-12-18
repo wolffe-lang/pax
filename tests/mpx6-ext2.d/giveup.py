@@ -38,8 +38,11 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
-                 commit), reads /other's 4 MiB three times over so the cache's hand writes d's committed block home
-                 early (refused) and meets it again on its later turns, then waits five turns. GIVEN: that block
+                 commit), reads /other's 4 MiB, unmounts and mounts /other again (its pages and buffers let go, so
+                 the next pass reaches the disk), three passes in all, so the cache's hand writes d's committed block
+                 home early (refused) and sweeps the cache again after; then waits five turns. PRESSURE: both
+                 remounts answered 0 and vdb was read at least three times over (its halt line: 24576 sectors or more),
+                 so the hand did sweep again: a row that never pressed the cache judges nothing. GIVEN: that block
                  given up (a line, /proc). TWICE: vda's errors at the halt are 2, the only refused block's two
                  writes: the hand's run home and the one retry the hand makes alone, under the lock, before it holds
                  the block for its give-up (1: never retried, as the journal's failed syncs write nothing; 3 or
@@ -221,6 +224,8 @@ def facts(text, disk="vda"):
          "errors": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                               r"(\d+) errors", text, re.M),
          "writes": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), (\d+) writes \((\d+) sectors\)", text, re.M),
+         "other_sectors": re.findall(r"^block: vdb: \d+ reads \((\d+) sectors\)", text, re.M),
+         "remounts": re.findall(r"^GIVE remount other umount=(-?\d+) errno=\d+ mount=(-?\d+) errno=\d+$", text, re.M),
          "cache": re.findall(r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$", text, re.M),
          "check": re.findall(r"^GIVE check open=(-?\d+) right=(\d)$", text, re.M),
          "done": bool(re.search(r"^GIVE DONE$", text, re.M)),
@@ -311,6 +316,9 @@ def judge(row, text, extra=None, problem=""):
         bound("COMMIT", ok, fact)
         # the committed block written home early and refused, then given up: the journal fails, its log kept
         bound("GIVEN", f["given"] >= 1 and proc_count(f) >= 1, f"lines={f['given']} proc={f['proc']}")
+        osec = int(f["other_sectors"][-1]) if f["other_sectors"] else None
+        bound("PRESSURE", f["remounts"] == [("0", "0"), ("0", "0")] and osec is not None and osec >= 3 * 8192,
+              f"remounts={f['remounts']} vdb_sectors={osec} (three passes of 4 MiB: 24576 or more)")
         jerr = int(f["errors"][-1]) if f["errors"] else None
         bound("TWICE", jerr == 2, f"{disk}_errors={jerr} (the hand's run home and its one retry: 2)")
         bound("REPLAY", extra.get("check") == [("0", "1")], f"second_boot={extra.get('check')}")
@@ -535,8 +543,16 @@ def selftest():
         bad.append("lost bytes on a passing refusal passed")
     if v("passing-1", passing.replace("PROC io-given-up none", "PROC io-given-up vda 1"), {"data": True})["NOGIVE"] != "bad":
         bad.append("a give-up on a passing refusal passed")
-    jnl = ("GIVE created rc=0 wrote=8\nGIVE op fsyncnew rc=0 errno=0\nGIVE op fsyncdir rc=0 errno=0\nblock: vda: 1 "
-           "blocks given up, their writes lost (the disk refuses writes); 1 since boot\nPROC io-given-up vda 1\nGIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 2 errors,"))
+    jnl = ("GIVE created rc=0 wrote=8\nGIVE op fsyncnew rc=0 errno=0\nGIVE op fsyncdir rc=0 errno=0\n"
+           "GIVE remount other umount=0 errno=0 mount=0 errno=0\nGIVE remount other umount=0 errno=0 mount=0 errno=0\n"
+           "block: vda: 1 blocks given up, their writes lost (the disk refuses writes); 1 since boot\nPROC io-given-up vda 1\n"
+           "GIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 2 errors,")
+           + "block: vdb: 3123 reads (24984 sectors), 4 writes (32 sectors), 5 flushes, 0 errors, 0 refused\n")
+    if v("jnl-1", jnl.replace("3123 reads (24984 sectors)", "1041 reads (8315 sectors)"), {"check": [("0", "1")], "fsck": 0})["PRESSURE"] != "bad":
+        bad.append("a jnl row whose reads never reached the disk again passed")
+    if v("jnl-1", jnl.replace("umount=0 errno=0 mount=0 errno=0\nGIVE remount", "umount=-1 errno=16 mount=-1 errno=16\nGIVE remount", 1),
+         {"check": [("0", "1")], "fsck": 0})["PRESSURE"] != "bad":
+        bad.append("a jnl row whose remount failed passed")
     if [b for b, k in v("jnl-1", jnl, {"check": [("0", "1")], "fsck": 0}).items() if k != "ok"]:
         bad.append("a right jnl row judged wrong")
     if v("jnl-1", jnl.replace("PROC io-given-up vda 1", "PROC io-given-up none"), {"check": [("0", "1")], "fsck": 0})["GIVEN"] != "bad":
