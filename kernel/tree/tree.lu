@@ -2591,7 +2591,9 @@ pub fn shared_write(i: u64, pg: u64) {
 /// while one does, every sync (and every turn of the flusher) copies each
 /// page the mapping has touched again (pax#136).
 pub fn writeback(i: u64) {
-    if side(i) & SD_SHARED == 0 || !on_volume(i) || volume.read_only(vol(i)) != 0 {
+    // pax#923: nor to a volume whose disk refuses its writes (or lost some): its pages stay in memory, msync and
+    // fsync answer -EIO, and the cache is not filled again each turn with copies that cannot land
+    if side(i) & SD_SHARED == 0 || !on_volume(i) || volume.read_only(vol(i)) != 0 || volume.refusing(vol(i)) {
         return
     }
     let sz = bytes(i)
@@ -3478,7 +3480,8 @@ pub fn shared_pending() -> bool {
     while i < st(S_NEXT) {
         let s = side(i)
         let v = (s >> SD_VOL_SHIFT) & 0xf
-        if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 {
+        if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 &&
+            !volume.refusing(v - 1) { // pax#923
             return true
         }
         i += 1
