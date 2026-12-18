@@ -19,11 +19,13 @@ B2	block	buffer	H_PA	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	hash	*	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	state	S_HAND	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	state	S_MADE	klock	block: the buffer cache (headers, hash, clock hand)
+B3	block	state	K_COW	klock	block: the cache's counters
 B3	block	state	K_DIRTY	klock	block: the cache's counters
 B3	block	state	K_EVICTS	klock	block: the cache's counters
 B3	block	state	K_FLUSHES	klock	block: the cache's counters
 B3	block	state	K_FRESH	klock	block: the cache's counters
 B3	block	state	K_HITS	klock	block: the cache's counters
+B3	block	state	K_LENT	klock	block: the cache's counters
 B3	block	state	K_MISSES	klock	block: the cache's counters
 B3	block	state	K_OFF	klock	block: the cache's counters
 B3	block	state	K_REDIRTY	klock	block: the cache's counters
@@ -33,6 +35,8 @@ B3	block	state	K_WRITES	klock	block: the cache's counters
 B3	block	state	S_BEHIND	klock	block: the cache's counters
 B3	block	state	S_COUNT	klock	block: the cache's counters
 B3	block	state	S_EARLY	klock	block: the cache's counters
+B3	block	state	S_LENTCHG	klock	block: the cache's counters
+B3	block	state	S_LENTWAIT	klock	block: the cache's counters
 B3	block	state	S_ORIGIN	klock	block: the cache's counters
 B3	block	state	S_PINNED	klock	block: the cache's counters
 B3	block	state	S_UNDER	klock	block: the cache's counters
