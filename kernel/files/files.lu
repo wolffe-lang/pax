@@ -1930,7 +1930,10 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         off = uaccess.get64(pml4, offp)
     }
     let i = rf(node_of(a, inf))
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && count != 0 {
+        return size // pax#926: the source's inode could not be read: never a copy of 0 bytes
+    }
     if off >= size || count == 0 {
         return 0
     }
@@ -2318,7 +2321,10 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
     }
     let i = rf(node_of(a, inf))
     let j = rf(node_of(a, out))
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && len != 0 {
+        return size // pax#926: as sendfile's
+    }
     if off >= size || len == 0 {
         return 0
     }
@@ -5447,7 +5453,10 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
 /// `buf`: the count, or -EFAULT.
 fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
     let i = rf(node)
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && n != 0 {
+        return size // pax#926: its inode could not be read: never the end of the file
+    }
     if off >= size || n == 0 {
         if !uaccess.in_user(buf, 0) {
             return neg(EFAULT)
