@@ -562,7 +562,7 @@ fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> st
         first = false
     }
     if rescue.path != "-" && entries.len > 0 {
-        let d = if trial != "-" && entries.len > 1 then entries[1] else entries[0]
+        let d = entries[0]
         t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
             "    module_path: boot():{rescue.path}\n    cmdline: pax.rescue {kernel_word(d.sha)}\n"
     }
