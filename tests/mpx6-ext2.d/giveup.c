@@ -5,7 +5,8 @@
      writes   rewrite /m/f (6 MiB) in place in 64 KiB writes; read /other at once and after 1, 3 and 5 turns; run
               /other/hello; fsync
      passing  rewrite /m/f (256 KiB); fsync after 2 turns and after 3 (one block refused once, then healed)
-     jnl      create /m/d/new on ext3 and fsync it and d; wait five turns (d's block refused at home)
+     jnl      create /m/d/new on ext3 and fsync it and d; read 4 MiB of /other (the hand writes d's block home,
+              refused); wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-cpus's io-given-up lines as
@@ -224,6 +225,12 @@ int main(int argc, char **argv) {
         op("fsyncdir", r, r ? errno : 0);
         if (dfd >= 0) close(dfd);
         t0 = now_ms();
+        /* 4 MiB of the healthy disk read through the 2 MiB cache: the clock hand passes d's committed block and writes
+           it home, which the disk refuses, long before the halt's checkpoint would */
+        read_back("cycle0", "/other/r0", '0', t0);
+        read_back("cycle1", "/other/r1", '1', t0);
+        read_back("cycle3", "/other/r3", '3', t0);
+        read_back("cycle4", "/other/rmap", 'u', t0);
         until(t0, 26000);
         proc_given();
     } else if (!strcmp(scn, "check")) {
