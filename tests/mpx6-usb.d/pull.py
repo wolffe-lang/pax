@@ -91,6 +91,10 @@ The hubprobe rows (HUBPROBE_ROWS, asked by name): the disk behind the hub pulled
 storage ... speed"), while pax_usbd probes it; /etc/fstab names no USB disk and the guest's probe scenario only waits.
 They hold PULLED and END, and print `PROBESEEN <row> ms=N ...`, the ms from device_del to the first removal line, with
 the probe's deadlines named: reported, never judged (the enumerator answers no port while it probes).
+The gap row (GAP_ROWS, asked by name), hubpull-gap-ext3-1: the read row at one processor, the read's lock counts
+printed around it (/proc/pax-cpus's "io under-klock N ... off-klock M"). Its bounds are the read row's, and:
+  WAITMODE the read's disk requests were awaited off the kernel lock (off-klock grew) and none under it
+           (under-klock did not), so the stage the pull meets waits in the waiter's gap, on the only processor
 """
 import argparse
 import os
@@ -120,6 +124,8 @@ HUB_ROWS = [f"{t}-{s}-ext3-{n}" for t, s in (("hubpull", "fsync"), ("hubpull", "
 HUBCALM_ROWS = [f"hubcalm-calm-ext3-{n}" for n in (1, 4)]
 # The pull fix (revision 13): the hub rows' probe-time pull, the disk pulled during its own probe. Asked by name.
 HUBPROBE_ROWS = [f"hubprobe-probe-ext3-{n}" for n in (1, 4)]
+# The waiter holding the only processor: the hub read row at one processor, its wait shown off the lock. By name.
+GAP_ROWS = ["hubpull-gap-ext3-1"]
 # A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
 REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
                 r"removed; the disk is down|removed)")
@@ -278,6 +284,8 @@ def facts(text):
         m = re.findall(rx, text, re.M)
         f[key] = m
     f["touched"] = re.findall(r"^PULL cold touched value=(\d+)$", text, re.M)
+    f["io"] = {w: (int(a), int(b)) for w, a, b in re.findall(r"^PULL io (before|after) under=(-?\d+) off=(-?\d+)$",
+                                                               text, re.M)}
     f["aligned"] = re.findall(r"^PULL aligned commits=(-?\d+)\.\.(-?\d+) ms=(\d+)$", text, re.M)
     f["premature"] = re.findall(r"^HOST premature (.+)$", text, re.M)
     f["removals"] = re.findall(REMOVAL, text, re.M)
@@ -370,11 +378,15 @@ def judge(row, text, problem=""):
         out.append(pulled_bound(topo, f))
         seen_ok = not f["premature"] and f["seen"] is not None and f["seen"] <= SEEN_MS
         out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
+    if scn == "gap":
+        b, a = f["io"].get("before"), f["io"].get("after")
+        mode = b is not None and a is not None and min(b + a) >= 0 and a[0] == b[0] and a[1] > b[1]
+        out.append(("WAITMODE", "ok" if mode else "bad", f"before={b} after={a} (under-klock, off-klock)"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
         v, err = int(v), int(err)
-        if scn == "read":
+        if scn in ("read", "gap"):
             # a short count, then -1 EIO: a read ending early with no error is an end of file that is not there
             if not (v < 8 * MIB and err == 5):
                 bad.append(f"{name} bytes={v} errno={err}")
@@ -829,6 +841,22 @@ def selftest():
     hp = good.replace(CAUSE_LINE + "\n", hubline)
     if {b: k for b, k, _f in judge("hubpull-read-ext3-1", hp)}.get("PULLED") != "ok":
         bad.append("a hub port's disconnect judged wrong")
+    # the gap row: WAITMODE needs off-klock to grow and under-klock to stay
+    if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
+            set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
+        bad.append("the gap row's name")
+    gp = hp.replace("PULL op fsync rc=-1 errno=5 ms=120\n", "PULL op read bytes=3145728 errno=5 ms=3000\n").replace(
+        "PULL now\n", "PULL io before under=40 off=7\nPULL now\n")
+    gp = re.sub(r"^(PULL op read .*)$", r"\1\nPULL io after under=40 off=9", gp, count=1, flags=re.M)
+    vg = {b: k for b, k, _f in judge("hubpull-gap-ext3-1", gp)}
+    if gp.count("PULL io ") != 2 or vg.get("WAITMODE") != "ok" or vg.get("PULLED") != "ok":
+        bad.append(f"a right gap row judged {vg}")
+    for planted, what in ((gp.replace("after under=40", "after under=41"), "a read waited under the lock"),
+                          (gp.replace("after under=40 off=9", "after under=40 off=7"), "no wait off the lock"),
+                          (gp.replace("PULL io after under=40 off=9\n", ""), "no count after the read"),
+                          (gp.replace("before under=40 off=7", "before under=-1 off=-1"), "no io line in /proc")):
+        if {b: k for b, k, _f in judge("hubpull-gap-ext3-1", planted)}.get("WAITMODE") != "bad":
+            bad.append(f"WAITMODE passed {what}")
     for planted, row, what in (
             (good.replace(CAUSE_LINE, "xhci: storage usb1-1: removed during a transfer"), "fsync-ext3-1",
              "a first removal naming no cause (K3's lines)"),
@@ -949,7 +977,8 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS +
+                                    GAP_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
