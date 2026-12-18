@@ -3941,7 +3941,7 @@ fn written_well(s: u64) {
 /// up only a buffer no request holds, and the cache would fill with retries ("no buffer to be had" first). Its
 /// retries are the flusher's turns and the syncs.
 fn held_refused(f: u64) -> bool {
-    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY)
+    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY) && f == 0 // PLANT pax#923 hand
 }
 
 /// pax#923: whether slot `s`'s refused write may be given up: refused, still dirty, and none of the running or
