@@ -38,7 +38,6 @@ xhci = {
  'control_now':'polled control transfer and completion state',
  'discard_allocations':'controller-owned frames and slot allocation rollback',
  'detach':'unlink/stop device records before freeing their DMA buffers',
- 'hub_seen':'a hub port\'s reported change cleared after hub_scan handled it, against drain\'s OR from the interrupt path',
 }
 locks = {
  'console':'whole kernel log lines, NOT every console or screen access',
