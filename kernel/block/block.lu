@@ -4221,6 +4221,12 @@ fn hand_pick(made: u64) -> u64 {
             // pax#923: a refused write, never queued again. The first time the hand meets it, it is written again
             // alone, under the lock: taken clean if that lands (a passing fault), else marked B_TRIED and passed by
             // from then on, kept for its give-up (the flusher's turn, or `victim` for room)
+            if f & B_TRIED == 0 && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk_of_slot(s)) {
+                put_hw(s, H_FLAGS, f | B_TRIED)
+                enqueue(s, B_WQ)
+                n += 1
+                continue
+            }
             if f & B_TRIED == 0 {
                 if write_slot(s) == 0 {
                     unhash(s)
