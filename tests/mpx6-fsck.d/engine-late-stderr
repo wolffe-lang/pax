@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # engine-late-stderr ARG... — a stand-in container engine for tests/mpx6-fsck's
-# JP-rescue-late: it runs the real engine, PAX_ENGINE_REAL (an absolute path),
+# JP-rescue-late and tests/mpx6-ext2's E12 (M11-home run again, and
+# e2fs-streams.py): it runs the real engine, PAX_ENGINE_REAL (an absolute path),
 # with every argument unchanged, keeps its stdout and its stderr apart, and
 # then writes all of stdout before any of stderr. A real engine forwards the
 # container's two streams with no order between them, so a reader that merges
