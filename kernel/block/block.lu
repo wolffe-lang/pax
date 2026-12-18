@@ -4228,7 +4228,6 @@ fn hand_pick(made: u64) -> u64 {
                     kbump(K_EVICTS, 1)
                     return s
                 }
-                put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_TRIED)
             }
             n += 1
             continue
