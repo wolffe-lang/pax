@@ -368,8 +368,7 @@ if [ -z "$images" ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
-        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
-            cat "$log" >&2
+        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
             for p in probes soak speed shell probes-user soak-user shell-user; do
                 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
                     --add "$work/$p.cpio" initramfs.cpio "$elf" "$work/$tier/tree-$p.iso" >/dev/null \
@@ -377,7 +376,6 @@ if [ -z "$images" ]; then
                 say "built $tier tree-$p: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/tree-$p.iso"), initramfs $(sha256_of "$work/$p.cpio")"
             done
         else
-            cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
