@@ -459,6 +459,13 @@ class Rows:
                 ok = ok and "JF pressure-bytes=16777216" in text and value(text, "fsync-after") == (-1, 5)
                 later = value(text, "open-after")
                 ok = ok and later is not None and later[0] == -1
+            # each demand as it was met, so a failing row says which (the fault's own facts are its FAULT line)
+            said = (f"fault={fault_ok} first-sync={value(text, 'fsync')} unmount={value(text, 'unmount')} "
+                    f"log-start={start}")
+            if mode == "cache-error":
+                said += (f" pressure={'JF pressure-bytes=16777216' in text} fsync-after={value(text, 'fsync-after')} "
+                         f"open-after={value(text, 'open-after')}")
+            print(f"NOTE {name}-demands {said}", flush=True)
             self.row(name, ok, "failed home write/barrier keeps recovery log and sticky failure")
             recovered = self.boot(name + "-recover", disk, "recover")
             check = process(["e2fsck", "-fn", str(disk)], capture_output=True, text=True)
