@@ -323,6 +323,7 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 // the request it waited behind is counted for it, the wait's cause; 0 otherwise (each counted for its own)
 const S_BEHIND: u64 = 49
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
+const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -385,6 +386,10 @@ const NAME_MAX: u64 = 128 // bytes: the 16 words from D_NAME (36 UTF-16 units ar
 // through and (a write, a FLUSH) on every claimed device of the disk whose sectors it reached. Only ever raised,
 // never cleared while the record lives (a new record starts at 0); FAULTS_MAX is kept once reached (`fault`).
 const D_JFAULTS: u64 = 41
+// pax#923: blocks of this device whose writes were refused and given up (`give_up`), since the record was made: only
+// raised. D_GIVEN_SAID: how many of them a line has named (`say_given`).
+const D_GIVEN: u64 = 42
+const D_GIVEN_SAID: u64 = 43
 const D_OPENS: u64 = 48 // px79: open files on its node
 const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
 const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
@@ -463,6 +468,19 @@ const B_SN_SHIFT: u64 = 16
 const B_SN: u64 = 16711680
 const SN_MAX: u64 = 255
 const B_CHG: u64 = 16777216
+// pax#923: a dirty buffer whose write was refused since it was last written well (B_FAILED), and the turn (TURN_TICKS
+// of the timer, modulo 65536: bits 32-47, B_FT) of the first such refusal. A good write clears both; another refusal
+// keeps the first turn. GIVE_TURNS turns after it, or at once when no buffer can be had, the write is given up
+// (`give_up`): the buffer leaves the cache, its device counts the block (D_GIVEN), a line names it. Never a buffer of
+// the running or committing transaction, the queue's or one with copies in the chain.
+const B_FAILED: u64 = 33554432
+const B_FT_SHIFT: u64 = 32
+const B_FT: u64 = 281470681743360
+/// pax#923: the turns a refused write is kept for its retries before it is given up.
+pub const GIVE_TURNS: u64 = 3
+// pax#923: a turn, in the timer's ticks (10 ms): kernel/fstab's FLUSH_TICKS, the flusher's period, so a turn is one
+// flusher turn whether or not a flusher runs.
+const TURN_TICKS: u64 = 500
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
@@ -489,6 +507,8 @@ pub const K_UNDER: u64 = 8
 pub const K_UNDER_DATA: u64 = 9
 /// pax#849: requests completed off the kernel lock (the queue's).
 pub const K_OFF: u64 = 10
+/// pax#923: blocks whose refused writes were given up, every device's, since boot.
+pub const K_GIVEN: u64 = 11
 // pax#849: what each request awaited under the kernel lock was for (`under`; /proc/pax-cpus' `io-under` line). A
 // file's data is K_UNDER_DATA. A request a synchronous one had to finish first (one request with the driver at a
 // time) is counted for the synchronous one: the wait's cause (S_BEHIND).
@@ -1791,6 +1811,7 @@ fn reap(disk: u64, force: bool) -> bool {
             } else {
                 put_hw(b, H_FLAGS, fl & !B_AGAIN)
             }
+            if s == vblk.S_OK { written_well(b) } else { refused(b) } // pax#923
         } else if s == vblk.S_OK {
             put_hw(b, H_FLAGS, fl | B_VALID | B_REF)
         } else {
@@ -2417,6 +2438,7 @@ fn ch_finish(e: u64, ok: bool) {
             put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
         }
         put_hw(s, H_FLAGS, g)
+        if ok { written_well(s) } else { refused(s) } // pax#923: a failed run's entries never reached the disk
     }
     if ew(e, E_TAG) & EF_OWN != 0 && ew(e, E_PA) != 0 {
         frames.free(ew(e, E_PA))
@@ -3849,7 +3871,148 @@ fn write_slot(s: u64) -> u64 {
         put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !(B_DIRTY | B_JMETA | B_META | B_CLASS))
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
+    if r == 0 { written_well(s) } else { refused(s) } // pax#923
     r
+}
+
+/// pax#923: the turn now (the timer's ticks over TURN_TICKS), modulo 65536 as B_FT keeps it.
+fn turn_now() -> u64 {
+    (timer.ticks() / TURN_TICKS) & 65535
+}
+
+/// pax#923: the turns since slot `s`'s first refused write (0 when it has none).
+fn refused_for(s: u64) -> u64 {
+    let f = hw(s, H_FLAGS)
+    if f & B_FAILED == 0 {
+        return 0
+    }
+    (turn_now() + 65536 - ((f & B_FT) >> B_FT_SHIFT)) & 65535
+}
+
+/// pax#923: slot `s`'s write refused: a dirty buffer marked B_FAILED with this turn, unless already marked (the first
+/// refusal's turn is kept).
+fn refused(s: u64) {
+    let f = hw(s, H_FLAGS)
+    if f & B_DIRTY != 0 && f & B_FAILED == 0 {
+        put_hw(s, H_FLAGS, f | B_FAILED | (turn_now() << B_FT_SHIFT))
+    }
+}
+
+/// pax#923: slot `s` written well: its refusal marks gone.
+fn written_well(s: u64) {
+    let f = hw(s, H_FLAGS)
+    if f & B_FAILED != 0 {
+        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT))
+    }
+}
+
+/// pax#923: whether slot `s`'s refused write may be given up: refused, still dirty, and none of the running or
+/// committing transaction's, the queue's, a chain's (copies not yet written) or a reservation's.
+fn givable(s: u64) -> bool {
+    let f = hw(s, H_FLAGS)
+    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY) && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0
+}
+
+/// pax#923: give up slot `s`'s refused write (`givable`). Its bytes are dropped: a later read of the block reads the
+/// disk (what it holds, or an error), never these bytes as if they had landed. The device counts it (D_GIVEN, and
+/// K_GIVEN), which kernel/ext2 reads as the volume's loss: its fsync, syncfs and sync answer -EIO from then on. A
+/// journal's logged block (B_JMETA, awaiting its checkpoint) counts as a fault of the device too (pax#901's
+/// D_JFAULTS), so the journal fails and never checkpoints past it: its log keeps the block for the next mount.
+fn give_up(s: u64) {
+    let f = hw(s, H_FLAGS)
+    let d = key_dev(hw(s, H_KEY)) - 1
+    if f & B_JMETA != 0 {
+        fault(d)
+    }
+    put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
+    unhash(s)
+    put_hw(s, H_FLAGS, 0)
+    bump_dw(d, D_GIVEN, 1)
+    kbump(K_GIVEN, 1)
+}
+
+/// pax#923: the givable slot refused longest, or NB.
+fn oldest_refused(made: u64) -> u64 {
+    var pick = NB
+    var age: u64 = 0
+    var s: u64 = 0
+    while s < made {
+        if givable(s) {
+            let a = refused_for(s)
+            if pick == NB || a > age {
+                pick = s
+                age = a
+            }
+        }
+        s += 1
+    }
+    pick
+}
+
+/// pax#923: one line for each device with blocks given up since its last line: "block: vda: N blocks given up,
+/// their writes lost (the disk refuses writes); M since boot".
+fn say_given() {
+    var d: u64 = 0
+    while d < count() {
+        let g = dw(d, D_GIVEN)
+        let was = dw(d, D_GIVEN_SAID)
+        if present(d) && g != was {
+            log.put("block: ")
+            put_name(d)
+            log.put(": ")
+            log.dec((g - was) as int)
+            log.put(" blocks given up, their writes lost (the disk refuses writes); ")
+            log.dec(g as int)
+            log.put(" since boot")
+            log.end()
+            put_dw(d, D_GIVEN_SAID, g)
+        }
+        d += 1
+    }
+}
+
+/// pax#923: a turn's give-up (kernel/fstab's flusher, each turn, under the lock): every write refused GIVE_TURNS or
+/// more turns ago given up, and named. The number given up.
+pub fn give_up_aged() -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if givable(s) && refused_for(s) >= GIVE_TURNS {
+            give_up(s)
+            n += 1
+        }
+        s += 1
+    }
+    if n != 0 {
+        put_st(S_GIVES, st(S_GIVES) + 1)
+        say_given()
+    }
+    n
+}
+
+/// pax#923: blocks of device `d` whose refused writes were given up, since its record was made (kernel/ext2 reads a
+/// volume's loss from it; /proc/pax-cpus prints it).
+pub fn given(d: u64) -> u64 {
+    if base() == 0 || d >= count() { 0 } else { dw(d, D_GIVEN) }
+}
+
+/// pax#923: whether device `d` has a refused write still waiting (a B_FAILED buffer of its key): kernel/tree then
+/// copies no shared mapping's pages to it.
+pub fn refusing(d: u64) -> bool {
+    if base() == 0 {
+        return false
+    }
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if hw(s, H_FLAGS) & B_FAILED != 0 && key_dev(hw(s, H_KEY)) == d + 1 {
+            return true
+        }
+        s += 1
+    }
+    false
 }
 
 /// A slot for a new key: one never made, else the clock hand's next
@@ -3907,6 +4070,15 @@ fn victim() -> u64 {
         if s2 != NB {
             return s2
         }
+    }
+    // pax#923: every buffer is held, and some hold writes their disk refused: the one refused longest given up for
+    // the room (never one a transaction or a request holds), so a disk that refuses writes takes no other's reads
+    let g = oldest_refused(made)
+    if g != NB {
+        give_up(g)
+        put_st(S_GIVES, st(S_GIVES) + 1)
+        say_given()
+        return g
     }
     put_st(S_PINNED, st(S_PINNED) + 1)
     if !said(0, 8) {
@@ -5269,6 +5441,19 @@ pub fn summary() {
     while k < disks() {
         books_of(k)
         k += 1
+    }
+    // pax#923: each device's blocks whose refused writes were given up, since boot
+    var d: u64 = 0
+    while d < count() {
+        if present(d) && dw(d, D_GIVEN) != 0 {
+            log.put("block: ")
+            put_name(d)
+            log.put(": given up since boot: ")
+            log.dec(dw(d, D_GIVEN) as int)
+            log.put(" blocks, their writes lost")
+            log.end()
+        }
+        d += 1
     }
     nvme.shutdown() // px75: each controller's books and its normal shutdown, last
 }
