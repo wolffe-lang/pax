@@ -1432,6 +1432,18 @@ export fn pax_xhci_clear_halt(d: u64, inward: u64) -> u64 { if clear_halt(d, inw
 /// `bot_reset`: 1 when the reset recovery completed.
 export fn pax_xhci_bot_reset(d: u64) -> u64 { if bot_reset(d) { 1 } else { 0 } }
 
+/// The pull fix (part 3): 1 when storage device `d` is gone: a TD of it
+/// ended GONE_CODE, detach marked it (KIND 6), or its root port says so now
+/// (`root_gone`, read only). kernel/usb_storage sends no reset then. Single
+/// reads of words and of PORTSC, under the caller's kernel lock.
+export fn pax_xhci_storage_gone(d: u64) -> u64 {
+    if d == 0 { return 0 }
+    let c = get(d, HOST)
+    let g = get(d, GONE) != 0 || get(d, KIND) == 6 ||
+        (get(d, ACTIVE) != 0 && c != 0 && get(c, LIVE) != 0 && root_gone(d))
+    if g { 1 } else { 0 }
+}
+
 fn discard_allocations(d: u64) {
     // Only before Address Device, or after successful Disable Slot.
     let saved = sync.irq_save()
