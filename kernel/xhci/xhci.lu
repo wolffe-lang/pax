@@ -1184,6 +1184,18 @@ fn cause_tree(d: u64, kind: u64, depth: u64, port: u64, status: u64) {
     }
 }
 
+/// Revision 12: storage device `d`'s removal line (`how` after its path), with its cause, said once. GONE is set only
+/// once the line is said, both under the console lock, so whoever reads GONE (kernel/usb_storage, through
+/// `pax_xhci_storage_gone`) says its own line after this one, and two that see the removal at once say it once.
+fn say_removed(d: u64, how: str) {
+    let s = sync.acquire(sync.console())
+    if get(d, GONE) == 0 {
+        log.put("xhci: storage "); path(d); log.put(how); say_cause(d); log.end()
+        put(d, GONE, 1)
+    }
+    sync.release(sync.console(), s)
+}
+
 /// Revision 12: a removal line's cause, " (...)", from device `d`'s own words (never a hub's record): "hub usb1-9 port 1:
 /// not connected, status 0x00030100", "root port 1: not connected, PORTSC 0x000202a0" ("connection changed" when the
 /// port is connected again), or "hub usb1-9 did not answer twice". Nothing when none was kept.
@@ -1248,10 +1260,7 @@ fn bulk_poll(d: u64) -> (u64, u64, bool) {
     // A late event for this TD must never complete the next one.
     put(d, BEP, 0)
     if gone {
-        if get(d, GONE) == 0 {
-            put(d, GONE, 1)
-            log.put("xhci: storage "); path(d); log.put(": removed during a transfer"); say_cause(d); log.end()
-        }
+        say_removed(d, ": removed during a transfer")
         sync.irq_restore(saved)
         return (GONE_CODE, 0, true)
     }
@@ -1536,12 +1545,7 @@ export fn pax_xhci_storage_gone(d: u64) -> u64 {
     let c = get(d, HOST)
     let g = get(d, GONE) != 0 || get(d, KIND) == 6 ||
         (get(d, ACTIVE) != 0 && c != 0 && get(c, LIVE) != 0 && path_gone(d))
-    if g && get(d, GONE) == 0 {
-        put(d, GONE, 1)
-        let s = sync.acquire(sync.console())
-        log.put("xhci: storage "); path(d); log.put(": removed"); say_cause(d); log.end()
-        sync.release(sync.console(), s)
-    }
+    if g { say_removed(d, ": removed") }
     if g { 1 } else { 0 }
 }
 
@@ -1678,12 +1682,7 @@ fn detach(d: u64) {
     let was_storage = get(d, KIND) == 5
     // revision 12: its removal line, with its cause, said before anything can read it as gone (KIND 6), so no other
     // line of its removal comes first
-    if was_storage && get(d, GONE) == 0 {
-        put(d, GONE, 1)
-        let s = sync.acquire(sync.console())
-        log.put("xhci: storage "); path(d); log.put(" removed; its disk refuses I/O"); say_cause(d); log.end()
-        sync.release(sync.console(), s)
-    }
+    if was_storage { say_removed(d, " removed; its disk refuses I/O") }
     report(d, 0)
     // px109: a pointer's departure (its held buttons released).
     let pointed = get(d, POINTER)
