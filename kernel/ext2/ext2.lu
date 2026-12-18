@@ -2103,11 +2103,26 @@ pub fn sync(v: u64, now: u64) -> u64 {
     }
     if gone(v) {
         let _g = block.give_up_gone() // the pull fix (part 4): nothing of a gone disk's can land; what was dirty is lost
+        gone_journal(v)
         return neg(EIO)
     }
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     let r = if journal.active(v) { journal.commit(v, now) } else { plain_sync(v) }
     if r == 0 && lost(v) { neg(EIO) } else { r } // pax#923: what was given up is never reported written
+}
+
+/// The pull fix (part 4, K3): a gone volume's journal says it failed before its transactions' buffers are given up: a
+/// fault counted on its device when a transaction holds any (kernel/block's `tx_fault`), the journal asked (`failed`:
+/// it aborts, said once), then the buffers given up (`give_up_tx`). A gone disk takes no commit, so none could land.
+fn gone_journal(v: u64) {
+    if vw(v, V_JNL) == 0 {
+        return
+    }
+    let dev = vw(v, V_DEV)
+    if block.tx_fault(dev) {
+        let _f = journal.failed(v)
+        let _t = block.give_up_tx(dev)
+    }
 }
 
 /// pax#923: whether volume `v` has lost writes since its mount: blocks of its device given up (kernel/block's
@@ -2134,6 +2149,7 @@ pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
     }
     if gone(v) {
         let _g = block.give_up_gone() // the pull fix (part 4), as `sync`
+        gone_journal(v)
         return (neg(EIO), 0, 0)
     }
     let _m = meta_lost(v) // pax#923: said at the flusher's turn after the give-up, whether or not a change is asked
