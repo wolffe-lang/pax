@@ -737,10 +737,15 @@ fn counts(v: u64, g: u64, off: u64, sboff: u64, up: bool) {
     }
 }
 
+/// Inode `ino`'s inode table block and its offset there. pax#926: (0, 0) when its group's descriptor cannot be
+/// read (`gd_word`'s 0: no inode table starts at block 0), never block 0's bytes taken for the table's.
 fn iloc(v: u64, ino: u64) -> (u64, u64) {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
     let t = gd_word(v, g, GD_ITABLE)
+    if t == 0 {
+        return (0, 0)
+    }
     let byte = k * vw(v, V_ISIZE)
     (t + byte / bs(v), byte % bs(v))
 }
@@ -761,6 +766,9 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
         return (0, 0)
     }
     let (b, o) = iloc(v, ino)
+    if b == 0 {
+        return (0, 0) // pax#926: the group's descriptor could not be read (said by `get`)
+    }
     let a = get(v, b)
     if a == 0 { (0, 0) } else { (a + o, b) }
 }
@@ -5012,10 +5020,20 @@ fn xw_tree_blocks(v: u64, ino: u64, need: u64, q: u64, p: u64) -> u64 {
     0
 }
 
+/// The step's key for inode `ino`'s table block: refused with -EIO when its group's descriptor cannot be read
+/// (pax#926: `iloc`'s 0).
+fn xw_key_inode(v: u64, ino: u64) -> u64 {
+    let (itb, _o) = iloc(v, ino)
+    if itb == 0 {
+        journal.x_plan_refuse(v, EIO)
+        return neg(EIO)
+    }
+    wx_key(v, itb, 5, false)
+}
+
 /// The step's keys for the file: its inode's table block and every tree block on the walk's path.
 fn xw_key_path(v: u64, ino: u64, p: u64) -> u64 {
-    let (itb, _o) = iloc(v, ino)
-    var r = wx_key(v, itb, 5, false)
+    var r = xw_key_inode(v, ino)
     let d = r32(p + XW_F + 8)
     var l: u64 = 1
     while l <= d {
@@ -5049,6 +5067,9 @@ fn xw_key_new(v: u64, p: u64) -> u64 {
 /// aborted.
 fn xw_inode(v: u64, tok: u64, ino: u64) -> u64 {
     let (itb, o) = iloc(v, ino)
+    if itb == 0 {
+        return 0 // pax#926: the descriptor could not be read (its key refused the step already)
+    }
     let a = journal.x_modify(v, tok, itb)
     if a == 0 { 0 } else { a + o }
 }
@@ -5428,8 +5449,7 @@ fn xw_size(v: u64, ino: u64, n: u64, now: u64) -> u64 {
         return neg(EFBIG)
     }
     journal.x_plan_reset(v)
-    let (itb, _o) = iloc(v, ino)
-    let tok = xw_admit(v, wx_key(v, itb, 5, false), now)
+    let tok = xw_admit(v, xw_key_inode(v, ino), now)
     if failed(tok) {
         return tok
     }
