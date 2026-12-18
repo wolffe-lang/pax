@@ -28,6 +28,7 @@ xhci = {
  'raw_flush':'raw-report ring snapshot before logging outside the masked section',
  'command':'command enqueue or completion observation around scheduler waits',
  'control':'control transfer enqueue or completion observation around scheduler waits',
+ 'control_k':'control transfer enqueue or completion observation around scheduler waits (control, and a hub\'s own requests)',
  'pointer':'mouse registration shared with the interrupt path',
  'configure':'device endpoint publication shared with event handling',
  'drive_storage':'publish a probed unit and its partition map under the kernel lock using private CPU scratch',

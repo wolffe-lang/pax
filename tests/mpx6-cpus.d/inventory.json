@@ -3089,210 +3089,217 @@
   [
     "global",
     "kernel/xhci/xhci.lu",
-    205,
+    215,
     "<module>",
     "var storage: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    222,
+    232,
     "page",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    242,
+    252,
     "say_error",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    410,
+    420,
     "raw_flush",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    421,
+    431,
     "raw_flush",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    559,
+    564,
     "command",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    567,
+    572,
     "command",
     "let s = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    593,
-    "control",
+    604,
+    "control_k",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    610,
-    "control",
+    621,
+    "control_k",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    669,
+    683,
     "log_bytes",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    715,
+    729,
     "refuse_pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    772,
+    786,
     "pointer",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    779,
+    793,
     "pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    842,
+    856,
     "configure",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    975,
+    989,
     "configure",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    979,
+    993,
     "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    995,
+    1009,
     "configure",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1002,
+    1016,
     "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1111,
+    1125,
     "bulk_start",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1184,
+    1233,
     "bulk_poll",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1238,
+    1287,
     "command_now",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1261,
+    1310,
     "control_now",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1322,
+    1371,
     "drive_storage",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1357,
+    1405,
     "drive_storage",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1368,
+    1416,
     "drive_storage",
     "let flags = sync.irq_save()"
   ],
   [
+    "lock",
+    "kernel/xhci/xhci.lu",
+    1541,
+    "pax_xhci_storage_gone",
+    "let s = sync.acquire(sync.console())"
+  ],
+  [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1494,
+    1550,
     "discard_allocations",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1621,
+    1677,
     "detach",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1634,
+    1683,
     "detach",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1640,
+    1698,
     "detach",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1646,
+    1705,
     "detach",
     "let s = sync.irq_save()"
   ],
