@@ -9,7 +9,9 @@
    umount of /mnt: uidle (two files, nothing held), ubusyopen (a file held open), ubusycwd (a child's current
    directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files). A busy one asks umount twice,
    lets go, and asks again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at
-   /mnt, the same mount point, reads origin, and fsyncs a new file there. */
+   /mnt, the same mount point, reads origin, and fsyncs a new file there.
+   giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; the tail holds on
+   until 30 s past the pull, the heartbeat running, so the harness can time the kernel's give-up lines. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -250,6 +252,14 @@ int main(int argc, char **argv) {
         kill(child, SIGUSR1);
         say("now");
         sleep(2);
+    } else if (!strcmp(scn, "giveup")) {
+        /* 4b: plain writes, pulled while the cache holds them dirty; the tail holds on 30 s past the pull, so the
+           harness sees every give-up line the kernel says in that time */
+        t0 = now_ms();
+        r = write_file("/mnt/g", 6 * MIB, 'g');
+        say("wrote %ld ms=%ld", r, now_ms() - t0);
+        kill(child, SIGUSR1);
+        say("now");
     } else if (!strcmp(scn, "exec")) {
         /* a program running from the USB disk: pulled while it waits, then it touches a page it never used */
         int ready[2];
@@ -358,11 +368,20 @@ int main(int argc, char **argv) {
         say("unknown");
     }
     int calm = !strcmp(scn, "calm"), beat = !strcmp(scn, "beat");
-    if (!calm && !beat) say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
+    long tg = now_ms();
+    if (!calm && !beat) {
+        say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
+        tg = now_ms();
+    }
     if (!beat) {
         read_back("other1", "/other/big1", MIB, 'o');
         sleep(6); /* one flusher turn */
         read_back("other2", "/other/big2", 2 * MIB, 'p');
+    }
+    if (!strcmp(scn, "giveup")) {
+        /* 4b: the heartbeat runs on through six flusher turns past the pull */
+        while (now_ms() - tg < 30000) usleep(100000);
+        say("held ms=%ld", now_ms() - tg);
     }
     kill(child, SIGTERM);
     char line[64] = {0};
