@@ -851,6 +851,7 @@ static L main_on_ap(void) {
             L m = cpu_of(&z, G->gtids[0]), x = cpu_of(&z, G->gtids[2]);
             G->looks++;
             if (m == 0) { G->main0++; on0 = 1; }
+            if (G->two) { if (m == 0 || rdtsc() - t0 >= cycles_of_ms(lim)) return m == 0 ? 0 : -1; yield(); continue; } /* the control (do not merge): go only from CPU 0 */
             if (m > 0 && x >= 0 && x != m) {
                 if (G->hushed == 2) return m;
                 G->hush = 1;
