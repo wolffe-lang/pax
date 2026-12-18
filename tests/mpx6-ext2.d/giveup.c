@@ -1,7 +1,9 @@
 /* A disk that refuses writes (tests/mpx6-ext2.d/giveup.py, pax#923): what is given up, counted and reported.
    /m is the failing disk (QEMU blkdebug refusing writes to the blocks the row names), /other a healthy disk holding
    r0, r1, r3, rmap (1 MiB each, mapped.py's pattern) and hello (this program). `giveup SCENARIO`:
-     count    rewrite /m/f (256 KiB) in place; after five flusher turns read /other, then fsync and syncfs twice each
+     count    rewrite /m/f (256 KiB) in place and fsync it (the first refusal); 7.5 s on, /proc/pax-cpus's
+              io-given-up lines as `PROC-EARLY <line>` (less than the three turns a refused write is kept); after
+              five flusher turns read /other, then fsync and syncfs twice each
      writes   rewrite /m/f (6 MiB) in place in 64 KiB writes; read /other at once and after 1, 3 and 5 turns; run
               /other/hello; fsync
      passing  rewrite /m/f (256 KiB); fsync after 2 turns and after 3 (one block refused once, then healed)
@@ -10,7 +12,7 @@
      check    the second boot of jnl's image, no fault: read /m/d/new
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-cpus's io-given-up lines as
-   `PROC <line>`. Linux ABI calls only. */
+   `PROC <line>` at the end (and `PROC-EARLY <line>` early). Linux ABI calls only. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -121,8 +123,8 @@ static void syncs(const char *path, const char *f1, const char *f2, const char *
     op(s2, r, r ? errno : 0);
     if (fd >= 0) close(fd);
 }
-/* /proc/pax-cpus's io-given-up lines, each printed as `PROC <line>` (read into `buf`, which is MIB long) */
-static void proc_given(void) {
+/* /proc/pax-cpus's io-given-up lines, each printed as `<tag> <line>` (read into `buf`, which is MIB long) */
+static void proc_given(const char *tag) {
     int fd = open("/proc/pax-cpus", O_RDONLY);
     long n = 0;
     while (fd >= 0 && n >= 0 && n < MIB - 1) {
@@ -141,12 +143,12 @@ static void proc_given(void) {
         while (end < n && buf[end] != '\n') ++end;
         buf[end] = 0;
         if (end - at >= 12 && !memcmp(buf + at, "io-given-up ", 12)) {
-            printf("\nPROC %s\n", buf + at);
+            printf("\n%s %s\n", tag, buf + at);
             seen = 1;
         }
         at = end + 1;
     }
-    if (!seen) printf("\nPROC io-given-up none\n");
+    if (!seen) printf("\n%s io-given-up none\n", tag);
     fflush(stdout);
 }
 static void run_hello(const char *path, long t0) {
@@ -177,10 +179,21 @@ int main(int argc, char **argv) {
         rewrite("/m/f", 256 * KIB, 256 * KIB, 'c', &ok, &first);
         say("wrote bytes=%ld errno=%d", ok, first);
         t0 = now_ms();
+        int fd = open("/m/f", O_RDONLY);
+        if (fd < 0) {
+            op("open0", -1, errno);
+        } else {
+            errno = 0;
+            long r = fsync(fd); /* the write tried now: its refusal's turn is this one */
+            op("fsync0", r, r ? errno : 0);
+            close(fd);
+        }
+        until(now_ms(), 7500);
+        proc_given("PROC-EARLY");
         until(t0, 26000);
         read_back("other", "/other/r1", '1', t0);
         syncs("/m/f", "fsync1", "fsync2", "syncfs1", "syncfs2");
-        proc_given();
+        proc_given("PROC");
     } else if (!strcmp(scn, "writes")) {
         long s = now_ms();
         rewrite("/m/f", 6 * MIB, 64 * KIB, 'w', &ok, &first);
@@ -203,14 +216,14 @@ int main(int argc, char **argv) {
             op("fsync1", r, r ? errno : 0);
             close(fd);
         }
-        proc_given();
+        proc_given("PROC");
     } else if (!strcmp(scn, "passing")) {
         rewrite("/m/f", 256 * KIB, 256 * KIB, 'p', &ok, &first);
         say("wrote bytes=%ld errno=%d", ok, first);
         t0 = now_ms();
         until(t0, 12000);
         syncs("/m/f", "latefsync1", "latefsync2", "latesyncfs1", "latesyncfs2");
-        proc_given();
+        proc_given("PROC");
     } else if (!strcmp(scn, "jnl")) {
         int fd = open("/m/d/new", O_CREAT | O_WRONLY | O_TRUNC, 0644);
         long w = fd >= 0 ? write(fd, "new-jnl\n", 8) : -1;
@@ -232,7 +245,7 @@ int main(int argc, char **argv) {
         read_back("cycle3", "/other/r3", '3', t0);
         read_back("cycle4", "/other/rmap", 'u', t0);
         until(t0, 26000);
-        proc_given();
+        proc_given("PROC");
     } else if (!strcmp(scn, "check")) {
         char b[32] = {0};
         int fd = open("/m/d/new", O_RDONLY);
