@@ -103,7 +103,8 @@ copy of kernel/), hubowner-calm-ext3-4 (as hubcalm, nothing pulled) and hubowner
 witness holds pax_usbd's own hub GET_STATUS outstanding for 5 ticks and marks the disk's port pending at every pass,
 so a waiter asking the hub meets pax_usbd's request on the hub's control pipe. Their bounds are hubcalm's and
 hubpull-fsync's, and:
-  OWNED    at least one "ownw: ask waited for pax_usbd's request" line: the row met the case it is for
+  OWNED    at least one "ownw: ask met pax_usbd's request on ep0" line (said as the waiter's ask finds it there):
+           the row met the case it is for
 """
 import argparse
 import os
@@ -137,7 +138,7 @@ HUBPROBE_ROWS = [f"hubprobe-probe-ext3-{n}" for n in (1, 4)]
 GAP_ROWS = ["hubpull-gap-ext3-1"]
 # The hub control pipe's owner word: a waiter's GET_STATUS while pax_usbd's is outstanding. By name, on the witness.
 HUBOWNER_ROWS = ["hubowner-calm-ext3-4", "hubowner-fsync-ext3-4"]
-OWNW_LINE = r"^ownw: ask waited for pax_usbd's request$"
+OWNW_LINE = r"^ownw: ask met pax_usbd's request on ep0$"
 # A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
 REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
                 r"removed; the disk is down|removed)")
@@ -910,7 +911,7 @@ def selftest():
     if parse_row("hubowner-calm-ext3-4") != ("hubowner", "calm", "ext3", "4") or set(HUBOWNER_ROWS) & set(
             ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS + GAP_ROWS):
         bad.append("the owner rows' names")
-    ow = "ownw: ask waited for pax_usbd's request\n"
+    ow = "ownw: ask met pax_usbd's request on ep0\n"
     vo = {b: k for b, k, _f in judge("hubowner-fsync-ext3-4", hp + ow)}
     if vo.get("OWNED") != "ok" or vo.get("PULLED") != "ok" or "HUBEND" not in vo:
         bad.append(f"a right owner row judged {vo}")
