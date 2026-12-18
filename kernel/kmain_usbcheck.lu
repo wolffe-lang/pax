@@ -424,19 +424,18 @@ export fn kmain() {
     check(usb_topology.tt_route(1, 3, 2, 4, 0) == 0x402, "hub TT immediate high speed parent")
     check(usb_topology.tt_route(2, 1, 7, 3, 0x402) == 0x402, "hub TT inherited through full speed hub")
     check(usb_topology.tt_route(3, 3, 2, 4, 0x402) == 0, "hub high speed device has no TT")
-    // The pull fix (part 2): a hub's polling period from its endpoint's bInterval, and when its report that names a
-    // device's port says the device is gone: only later than two periods after the device was published.
+    // The pull fix (part 2): a hub's polling period from its endpoint's bInterval. Revision 12: a hub port's status
+    // decides whether the device on it is gone, never a report; revision 13: a hub is gone after two failed reads.
     let (fok, fexp) = usb_topology.interval_exponent(1, 255)
     let (hok, hexp) = usb_topology.interval_exponent(3, 12)
     check(fok && fexp == 10 && usb_topology.period_ns(fexp) == 128000000 && hok && hexp == 11
           && usb_topology.period_ns(hexp) == 256000000, "hub polled every 128 ms at full speed 255, 256 ms at high speed 12")
-    let published: u64 = 1000000000
-    let period: u64 = 128000000
-    check(!usb_topology.hub_report_gone(published + 1, published, period), "hub report one tick after publication not gone")
-    check(!usb_topology.hub_report_gone(published + 2 * period, published, period), "hub report two periods after publication not gone")
-    check(usb_topology.hub_report_gone(published + 2 * period + 1, published, period), "hub report past two periods gone")
-    check(!usb_topology.hub_report_gone(published - 1, published, period) && !usb_topology.hub_report_gone(0, published, period),
-          "hub report before publication never gone")
+    check(usb_topology.port_status_gone(0x00030100), "hub port not connected gone")
+    check(!usb_topology.port_status_gone(0x00020103), "hub port connected with its enable changed not gone")
+    check(!usb_topology.port_status_gone(0x00100103), "hub port connected with its reset changed not gone")
+    check(usb_topology.port_status_gone(0x00010103), "hub port whose connection changed gone")
+    check(!usb_topology.hub_unreadable_gone(0) && !usb_topology.hub_unreadable_gone(1), "one failed hub read is not gone")
+    check(usb_topology.hub_unreadable_gone(2) && usb_topology.hub_unreadable_gone(3), "two failed hub reads in a row gone")
     let report: u64 = 0x0908070605040002
     check(usb_keys.key_at(report, 5) == 9, "boot report sixth key")
     check(usb_keys.contains(report, 9), "boot report sixth key membership")
