@@ -6294,6 +6294,9 @@ pub fn getcwd(a: u64, pml4: u64, buf: u64, size: u64) -> u64 {
         while d != top {
             let p = tree.parent(d)
             let (na, nl) = tree.name_of(p, d)
+            if tree.failed(na) {
+                return na // pax#926: a directory on the way could not be read: EIO, never ENOENT
+            }
             if na == 0 || p == d || at < NORM + nl + 1 {
                 return neg(ENOENT)
             }

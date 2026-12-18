@@ -1583,7 +1583,7 @@ pub fn entry_at(d: u64, pos: u64) -> (u64, u64, u64, u64) {
 
 /// The name directory `d` gives its child `c`: (its kernel address,
 /// its length), or (0, 0) when `c` has no name there (a removed
-/// directory).
+/// directory); pax#926: (-EIO, 0) when a volume's directory cannot be read.
 pub fn name_of(d: u64, c: u64) -> (u64, u64) {
     let m = root_of(c)
     if m != MOUNTS {
