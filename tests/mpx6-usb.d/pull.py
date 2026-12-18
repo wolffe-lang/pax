@@ -46,6 +46,18 @@ or "N buffers given up"), up to
   OTHER        /other's small1 and small2 (64 KiB each, so no reader presses the cache for room) read whole and
                right, each within the 2 s stall bound
 
+The journal's order and pax#926's observation (OBS_ROWS, asked by name), obs926-ext3-1 and -4: the ext3 volume as
+its image left it, never synced by the probe (none of its blocks waits for a checkpoint); big8's mode changed again and
+again, until a flusher turn's commit is seen (the journal's count in /proc/fs/jbd2), then on through `PULL idle` and
+the pull until the volume refuses (so its inode's block is in the running transaction when the disk goes, no transfer
+in flight, no turn near the pull). Three flusher turns later the probe asks a name never looked up (origin) and reads
+big8's last part (its map never read): `PULL observe ...`, printed as OBSERVE lines, never judged.
+  ERROR    the chmod that ends the loop answers -1 EIO
+  JABORT   one "journal: sda1: aborted ..." line, and it comes before the first give-up line that names a
+           transaction's buffers ("N buffers given up, T of them a transaction's", T > 0): the journal says it failed
+           before the transaction's buffers go. Judged by the serial's order alone.
+  END      (when bad) also the setup: the commit count read and seen to move before `PULL idle`
+
 Scenarios: fill (6 MiB written, no fsync, then pulled), calm (4 MiB then fsync, never pulled: the control), fsync
 (4 MiB then fsync), read (big8), umount (2 MiB then umount), held (a file held open, pulled idle, then pread, pwrite,
 fsync through it).
@@ -107,6 +119,10 @@ U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
 # the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..." (kit-usbpull-red)
 GIVE_LINE = r"^block: sda1?: (\d+) (?:blocks|buffers) given up\b"
+# The journal's order (obs926): the journal's abort line, and a give-up line naming a transaction's buffers
+OBS_ROWS = [f"obs926-ext3-{n}" for n in (1, 4)]
+TX_LINE = r"^block: sda1?: (\d+) buffers given up, (\d+) of them a transaction's\b"
+ABORT_LINE = r"^journal: sda1?: aborted after an I/O or resource failure; writes refused$"
 GIVE_MS = 10000
 SMALL = 65536
 WATCH_MS = 20000
@@ -242,6 +258,7 @@ def facts(text):
         m = re.findall(rx, text, re.M)
         f[key] = m
     f["touched"] = re.findall(r"^PULL cold touched value=(\d+)$", text, re.M)
+    f["aligned"] = re.findall(r"^PULL aligned commits=(-?\d+)\.\.(-?\d+) ms=(\d+)$", text, re.M)
     f["premature"] = re.findall(r"^HOST premature (.+)$", text, re.M)
     f["removals"] = re.findall(REMOVAL, text, re.M)
     f["hostgive"] = [int(x) for x in re.findall(r"^HOST giveup ms=(\d+)$", text, re.M)]
@@ -258,6 +275,11 @@ def facts(text):
     f["halt"] = bool(re.search(r"^halt$", text, re.M))
     f["panic"] = bool(re.search(r"PANIC", text))
     return f
+
+
+def observed(text):
+    """obs926's OBSERVE lines (pax#926's answers on a gone volume), printed, never judged."""
+    return re.findall(r"^PULL observe (.+)$", text, re.M)
 
 
 def judge(row, text, problem=""):
@@ -312,6 +334,9 @@ def judge(row, text, problem=""):
         elif scn == "calm":
             if not (v == 0 and err == 0):
                 bad.append(f"{name} rc={v} errno={err}")
+        elif scn == "obs926" and name == "chmod":
+            if not (v == -1 and err == 5):
+                bad.append(f"{name} rc={v} errno={err}")
         elif scn in ("fsync", "umount"):
             if not (v == -1 and err == 5):
                 bad.append(f"{name} rc={v} errno={err}")
@@ -336,6 +361,13 @@ def judge(row, text, problem=""):
                     f"given={sum(int(n) for n in f['given'])}"))
     dirty = int(f["dirty"][-1][0]) if f["dirty"] else None
     out.append(("BUFFERS", "ok" if dirty == 0 or f["dropped"] else "bad", f"dirty_at_halt={dirty} named={len(f['dropped'])}"))
+    if scn == "obs926":
+        lines = text.splitlines()
+        tx = next((i for i, x in enumerate(lines) if (m := re.match(TX_LINE, x)) and int(m[2]) > 0), None)
+        ab = [i for i, x in enumerate(lines) if re.match(ABORT_LINE, x)]
+        ok = tx is not None and len(ab) == 1 and ab[0] < tx
+        out.append(("JABORT", "ok" if ok else "bad", f"aborted_lines={len(ab)} first_abort_line={ab[0] if ab else None} "
+                                                      f"tx_giveup_line={tx}"))
     if scn != "calm":
         mount = f["mount"][-1] if f["mount"] else None
         rp = mount is not None and mount[0] == "0" and f["origin"] == ["right"]
@@ -343,9 +375,12 @@ def judge(row, text, problem=""):
     policy = f["dirty"][-1][1] if f["dirty"] else None
     seen = scn == "calm" or (bool(f["gone"]) and all(int(g) >= 0 for g in f["gone"]))
     early = f["premature"] or (scn == "calm" and f["removals"])
-    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen or early:
+    al = f["aligned"][-1] if f["aligned"] else None
+    unaligned = scn == "obs926" and not (al is not None and 0 <= int(al[0]) < int(al[1]))
+    if not f["done"] or not f["halt"] or f["panic"] or problem or policy != "write-back" or not seen or early or unaligned:
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} policy={policy} "
-                                  f"gone={f['gone']} premature={early or None} {problem}".strip()))
+                                  f"gone={f['gone']} premature={early or None}{f' aligned={al}' if unaligned else ''} "
+                                  f"{problem}".strip()))
     return out
 
 
@@ -683,6 +718,34 @@ def selftest():
                  "usb-storage: usb1-1: removed; the disk is down"):
         if not re.search(REMOVAL, line, re.M):
             bad.append(f"the removal pattern misses {line!r}")
+    # the journal's order (obs926): JABORT, the chmod's EIO, the setup's alignment; OBSERVE printed, never judged
+    ab = "journal: sda1: aborted after an I/O or resource failure; writes refused\n"
+    tx = "block: sda1: 1 buffers given up, 1 of them a transaction's, their writes lost (the disk is gone); 3 clean ones left to the cache\n"
+    obs = good.replace("PULL now\nPULL op fsync rc=-1 errno=5 ms=120\n",
+                       "PULL aligned commits=3..4 ms=2100\nPULL idle\nPULL op chmod rc=-1 errno=5 ms=180\n" + ab + tx +
+                       "PULL observe stat name=/mnt/origin rc=-1 errno=2\n"
+                       "PULL observe read path=/mnt/big8 at=6291456 open_errno=0 bytes=0 errno=0\n")
+    vo = {b: k for b, k, _f in judge("obs926-ext3-1", obs)}
+    if [b for b, k in vo.items() if k != "ok"] or "JABORT" not in vo or "ERROR" not in vo or len(observed(obs)) != 2:
+        bad.append(f"a right obs926 row judged {vo}")
+    for planted, bound, what in ((obs.replace(ab + tx, tx + ab), "JABORT", "the abort after the give-up"),
+                                 (obs.replace(ab + tx, ab + tx + ab), "JABORT", "two abort lines"),
+                                 (obs.replace(tx, ""), "JABORT", "no transaction's give-up"),
+                                 (obs.replace(ab, ""), "JABORT", "no abort line"),
+                                 (obs.replace(", 1 of them a transaction's", ""), "JABORT", "a give-up naming no transaction"),
+                                 (obs.replace("1 of them a transaction's", "0 of them a transaction's"), "JABORT",
+                                  "a give-up naming 0 of a transaction's"),
+                                 (obs.replace("chmod rc=-1 errno=5", "chmod rc=-1 errno=30"), "ERROR", "a chmod's EROFS"),
+                                 (obs.replace("PULL aligned commits=3..4 ms=2100\n", ""), "END", "no alignment"),
+                                 (obs.replace("commits=3..4", "commits=-1..-1"), "END", "no commit count"),
+                                 (obs.replace("commits=3..4", "commits=4..4"), "END", "a count that never moved")):
+        if {b: k for b, k, _f in judge("obs926-ext3-4", planted)}.get(bound) != "bad":
+            bad.append(f"obs926: {what} passed")
+    if "JABORT" in {b for b, _k, _f in judge("fsync-ext3-4", good + ab)}:
+        bad.append("a fsync row judged on JABORT")
+    if parse_row("obs926-ext3-4") != ("root", "obs926", "ext3", "4") or len(OBS_ROWS) != 2 or \
+            set(OBS_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS):
+        bad.append("the obs926 rows")
     if parse_row("hubcalm-calm-ext3-4") != ("hubcalm", "calm", "ext3", "4") or len(HUBCALM_ROWS) != 2 or \
             set(HUBCALM_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS):
         bad.append("the hubcalm rows")
@@ -730,7 +793,7 @@ def main(argv):
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS]:
+    if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
@@ -739,13 +802,17 @@ def main(argv):
     usb = runpy.run_path(str(HERE / "arrival.py"))
     failed = 0
     for row in rows:
+        seen = []
         try:
             text, problem = boot(args, row, usb)
             verdicts = judge(row, text, problem)
+            seen = observed(text)
         except Exception as exc:
             verdicts = [("END", "bad", "infrastructure: " + repr(exc)[:300])]
         for bound, verdict, fact in verdicts:
             print(f"{bound} {row} {verdict} {fact}", flush=True)
+        for o in seen:
+            print(f"OBSERVE {row} {o}", flush=True)
         ok = all(v == "ok" for _b, v, _f in verdicts)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
