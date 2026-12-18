@@ -4212,7 +4212,6 @@ pub fn tx_fault(d: u64) -> bool {
     var s: u64 = 0
     while s < st(S_MADE) {
         if tx_takes(s, d) {
-            fault(d)
             return true
         }
         s += 1
