@@ -160,7 +160,9 @@
 #   E16 (pax#926, every tier of rows) a block of a volume's metadata that
 #      cannot be read answers EIO, never absence: tests/mpx6-ext2.d/
 #      metaread.py's rows (its header has each), on the first tier's kernel,
-#      BIOS, ext2 and ext3, one and four processors, one boot a group of
+#      BIOS, ext2 and ext3, one processor in the pr tier (--rows read) and
+#      one and four in the full and all tiers (the set said as `E16 set:`,
+#      its count held to it), one boot a group of
 #      calls (QEMU's blkdebug failing a directory block, a directory's and a
 #      file's indirect block, a slow link's block, a double indirect block's
 #      child, and, switched on after the files are open and the cache has
@@ -572,10 +574,24 @@ elif [ ! -f "$mk" ]; then
     bad "E16: no $tier kernel at $mk"
     return
 fi
-if python3 -I "$D/metaread.py" --kernel "$mk" --firmware bios --out "$mw/rows"; then
-    say "PASS E16 $tier bios: a block of a volume's metadata that cannot be read answers EIO, never absence, a short count, a stale target or a silent skip, on ext2 and ext3 at one and four processors; an absent name still answers ENOENT and a hole still reads as zeros"
+# The pr tier (--rows read) runs both file systems at one processor, the full and all tiers every boot at
+# one and four; the set metaread.py chose is said, and its count line must be that set's (a full run of pr's boots
+# fails here by name).
+local want mset got mrc=0
+case $rows in read) want="pr: 16 boots, 287 rows expected, 7 noted" ;; *) want="all: 32 boots, 574 rows expected, 14 noted" ;; esac
+python3 -I "$D/metaread.py" --kernel "$mk" --firmware bios --rows "$rows" --out "$mw/rows" > "$mw/metaread.txt" 2>&1 || mrc=$?
+cat "$mw/metaread.txt"
+mset=$(sed -n 's/^metaread: set //p' "$mw/metaread.txt" | head -n 1)
+say "E16 set: ${mset:-none} (--rows $rows)"
+got=$(sed -nE 's/^metaread: ([0-9]+) rows, [0-9]+ failed, ([0-9]+) noted$/\1 \2/p' "$mw/metaread.txt" | tail -n 1)
+if [ "$mset" != "$want" ]; then
+    bad "E16 $tier bios: metaread.py chose '${mset:-none}', the tier's set is '$want'"
+elif [ "$got" != "$(sed -E 's/^[a-z]+: [0-9]+ boots, ([0-9]+) rows expected, ([0-9]+) noted$/\1 \2/' <<< "$want")" ]; then
+    bad "E16 $tier bios: metaread.py's rows '${got:-none}' are not its set's ($want)"
+elif [ "$mrc" = 0 ]; then
+    say "PASS E16 $tier bios: a block of a volume's metadata that cannot be read answers EIO, never absence, a short count, a stale target or a silent skip, on ext2 and ext3 ($mset); an absent name still answers ENOENT and a hole still reads as zeros"
 else
-    bad "E16 $tier bios: metaread.py (its named rows above)"
+    bad "E16 $tier bios: metaread.py exit $mrc (its named rows above)"
 fi
 }
 
