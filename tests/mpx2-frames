@@ -111,17 +111,13 @@ if [ -z "$images" ]; then
                 bad "F1 $tier $k: no kernel/$k.lu"
                 continue
             fi
-            # Keep the ELF path on stdout; copy diagnostics to the log and the step as they arrive.
-            if elf=$(
-                {
-                    "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier" \
-                        2>&1 >&3 | tee "$log" >&2
-                } 3>&1
-            ); then
+            if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier" 2>"$log"); then
+                cat "$log" >&2
                 say "PASS F1 $tier $k: build-kernel's assertions"
                 "$PAX_ROOT/tools/mkimage" "$elf" "$work/$tier/$k.iso" >/dev/null || bad "$tier $k: mkimage"
                 say "built $tier $k: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/$k.iso")"
             else
+                cat "$log" >&2
                 bad "F1 $tier $k: tools/build-kernel"
             fi
         done
