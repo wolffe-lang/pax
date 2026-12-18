@@ -101,6 +101,10 @@ static void op(const char *what, long rc, int err) {
 /* fsync twice, then syncfs twice, each answer under its own name (the four names given) */
 static void syncs(const char *path, const char *f1, const char *f2, const char *s1, const char *s2) {
     int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        op("open", -1, errno); /* the open's own answer: no fsync to report */
+        return;
+    }
     long r = -1;
     errno = 0;
     r = fd >= 0 ? fsync(fd) : -1;
@@ -190,10 +194,14 @@ int main(int argc, char **argv) {
         read_back("after5", "/other/rmap", 'u', t0);
         run_hello("/other/hello", t0);
         int fd = open("/m/f", O_RDONLY);
-        errno = 0;
-        long r = fd >= 0 ? fsync(fd) : -1;
-        op("fsync1", r, r ? errno : 0);
-        if (fd >= 0) close(fd);
+        if (fd < 0) {
+            op("open", -1, errno); /* the open's own answer: no fsync to report */
+        } else {
+            errno = 0;
+            long r = fsync(fd);
+            op("fsync1", r, r ? errno : 0);
+            close(fd);
+        }
         proc_given();
     } else if (!strcmp(scn, "passing")) {
         rewrite("/m/f", 256 * KIB, 256 * KIB, 'p', &ok, &first);
