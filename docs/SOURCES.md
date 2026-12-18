@@ -3093,4 +3093,5 @@ black boxes.
 |---|---|---|
 | PAX's own `kernel/block` (`reap`, `ch_finish`, `ch_settle`, `launch_chain`, `write_slot`, `victim`, `hand_pick`, `prefetch`, `make_room`, `jforget`, `unhash`, `fault`, `summary`), `kernel/ext2` (`sync`, `sync_start`, `sync_finish`, `unmount`, `remount`, the mount), `kernel/fstab` (`pax_flushd`), `kernel/tree` (`writeback`, `shared_pending`), `kernel/journal` (`checkpoint`, `failed`) | this tree | where a write completes, what the cache may give up, how a volume answers |
 | Linux's documentation of write-back errors and fsync, and of `/sys/class/bdi/<device>/max_ratio` and `vm.dirty_ratio` | current | the behaviour PAX chose to differ from, and why |
+| Linux's ext2 and ext4 documentation of the `errors=` mount option, and tune2fs's manual page (`-e`) | current | the nearest Linux behaviour to the read-only volume after a metadata give-up, and how PAX differs |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -d`, `debugfs`: `bmap`, `blocks`, `dump`, `e2fsck -fn`), QEMU's blkdebug injected write errors (`sector`, `once`) | run | the rows' images, faults and checks |
