@@ -437,6 +437,18 @@ def rows():
     r = up(['boot'])
     row('P21 boot-chosen', r.returncode == 0 and esp(disk, '/boot/limine/limine.conf') == installer_conf and
         reboots() == n and 'chosen at the menu' in (log().splitlines() or [''])[-1], f'exit {r.returncode}: {r.stdout}{r.stderr}')
+    # An early mount failure precedes the attempts-file lookup. Only
+    # this boot's report can distinguish it from choosing the old entry.
+    (R / 'proc').mkdir(exist_ok=True)
+    (R / 'proc/pax-boot').write_text('boot 9\nstaged-mount-error 22\n')
+    up(['arm'])
+    n = reboots()
+    r = up(['boot'])
+    diagnosis = 'the staged root did not mount (errno 22)'
+    row('P32 boot-mount-error', r.returncode == 0 and diagnosis in r.stdout and diagnosis in log().splitlines()[-1]
+        and 'chosen at the menu' not in r.stdout and reboots() == n + 1 and not (st / 'armed').exists()
+        and esp(disk, '/boot/limine/limine.conf') == installer_conf, f'exit {r.returncode}: {r.stdout}{r.stderr}')
+    (R / 'proc/pax-boot').unlink()
     # P22-P27: apply (its root at --root A, A/mnt/target the installed root) and the hook after it.
     A = T / 'applyroot'
     (A / 'mnt').mkdir(parents=True)
@@ -514,7 +526,7 @@ def rows():
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {31 - len(bad)} of 31 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {32 - len(bad)} of 32 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 
