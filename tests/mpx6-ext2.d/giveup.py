@@ -139,6 +139,8 @@ def judge(row, text, extra=None, problem=""):
 
     def want_ops(names, rc):
         bad = [f"{n}={f['ops'].get(n)}" for n in names if f["ops"].get(n) != rc]
+        if bad and "open" in f["ops"]:
+            bad.append(f"open={f['ops']['open']}") # the file never opened: no fsync was made
         return not bad, "; ".join(bad) or f"all {rc}"
 
     if scn in ("count", "writes"):
@@ -281,6 +283,10 @@ def selftest():
         bad.append("a count one short passed")
     if v("count-256k-1", good_count.replace("op syncfs2 rc=-1 errno=5", "op syncfs2 rc=0 errno=0"))["FSYNC"] != "bad":
         bad.append("a syncfs answering 0 after a give-up passed")
+    unopened = good_count.replace("GIVE op fsync1 rc=-1 errno=5\nGIVE op fsync2 rc=-1 errno=5\nGIVE op syncfs1 rc=-1 "
+                                  "errno=5\nGIVE op syncfs2 rc=-1 errno=5\n", "GIVE op open rc=-1 errno=2\n")
+    if v("count-256k-1", unopened)["FSYNC"] != "bad" or "open=(-1, 2)" not in judge("count-256k-1", unopened)[0][1][2]:
+        bad.append("a file that never opened judged as an fsync")
     if v("count-256k-1", good_count.replace(", 70 errors,", ", 0 errors,")).get("END") != "bad":
         bad.append("a fault never seen passed")
     writes = good_count.replace("GIVE wrote bytes=262144 errno=0", "GIVE wrote bytes=6291456 errno=0 ms=900") \
