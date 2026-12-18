@@ -49,6 +49,7 @@ Rows, each PASS or FAIL by name:
                      its installed entry the ext3 one, exactly
   P30 disarm-ext3    the ext3 root's configuration byte for byte its installer's again
   P31 arm-ext3-text  an ext3 root whose ESP holds the ext2 text: refused as not the installer's text
+  P32 boot-mount-error  the staged mount's errno before the attempts file: logged, disarmed and rebooted
 The ext2 rows (P6, P14, P18-P20, P25) hold the ext2 root's texts byte for byte as before.
 """
 from pathlib import Path
@@ -445,7 +446,7 @@ def rows():
     n = reboots()
     r = up(['boot'])
     diagnosis = 'the staged root did not mount (errno 22)'
-    row('P32 boot-mount-error', r.returncode == 0 and diagnosis in r.stdout and diagnosis in log().splitlines()[-1]
+    row('P32 boot-mount-error', r.returncode == 0 and diagnosis in r.stdout and diagnosis in (log().splitlines() or [''])[-1]
         and 'chosen at the menu' not in r.stdout and reboots() == n + 1 and not (st / 'armed').exists()
         and esp(disk, '/boot/limine/limine.conf') == installer_conf, f'exit {r.returncode}: {r.stdout}{r.stderr}')
     (R / 'proc/pax-boot').unlink()

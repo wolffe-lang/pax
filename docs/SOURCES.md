@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Staged root selection and refusal reporting
+
+- PAX's own `kernel/fstab`, `kernel/ext2`, `kernel/tree`, `kernel/volume`,
+  `kernel/procfs`, boot entry, installer and upgrade hook at `95786159`,
+  the installer profiles described below and PAX serial logs from two
+  disposable boots with the same proposed kernel and different archive
+  bytes. The ext4 test uses the `mke2fs` options already exercised by
+  PAX's journal tests. No external kernel or disk tool source was read.
+
 ## Installing, rescuing and booting an ext4 root
 
 - Read the existing PAX installer, `paxgpt` dump output format, mount

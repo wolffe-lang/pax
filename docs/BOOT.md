@@ -1345,12 +1345,14 @@ moving the received archive. For this staged entry alone, older kernels
 expect `rootfstype=ext2` for ext2 and ext3; the latter still opens its
 journal. An extent root needs the explicit `rootfstype=ext4`. Under `pax.staged=` the kernel, once the disks are up and before `/` is chosen:
 
-1. mounts the volume `root=` names by itself and counts the attempt in `/var/lib/pax-upgrade/attempts`, a file of
+1. uses the same device and `rootfstype=` selection as an ordinary boot, mounts that volume and counts the attempt in `/var/lib/pax-upgrade/attempts`, a file of
    eight bytes the arm makes as `00000000`: the first `0` becomes `1`, in place, written through. Two `1`s already
    there: refused (`T`), and the third boot is the installed system's;
 2. reads `/var/lib/pax-upgrade/staged/archive` into frames mapped as one range, holds its SHA-256 to the word's,
    and has the archive served as `/` (kernel/initramfs), the volume unmounted again;
-3. then, as from the stick's upgrade entry, mounts the listed disk's root at `/mnt/target`, and runs the one
+3. then, as from the stick's upgrade entry, mounts the listed disk's root at `/mnt/target`. It must be the same
+   device as the staged root, partition 2 labelled `pax-root` after the matching 64 MiB EFI partition for ext2 and
+   ext3, or 512 MiB for ext4. It then runs the one
    command `init=` names: `pax-upgrade apply`, which runs `pax-install --upgrade --armed` with the arm record. Its
    end, under the staged word, is a reboot, never a halt.
 
@@ -1360,7 +1362,10 @@ its letter in the file's last byte: `T` two attempts began, `M` no archive, `E` 
 `P` its range could not be mapped, `R` a read failed, `D` its sha256 is not the word's, `A` no archive PAX reads.
 The installed system's boot hook (`/etc/pax-boot.d/pax-upgrade`) sees its EFI partition still armed, puts the
 configuration back, writes the reason to `/var/log/pax-upgrade.log`, and reboots into its own kernel when the letter
-says the staged kernel is the one running. `tests/mpx6-staged` holds the kernel's half (T1-T6), and
+says the staged kernel is the one running. If the initial mount failed before the attempts file could be read, the
+kernel prints the errno and adds `staged-mount-error NUMBER` to this boot's `/proc/pax-boot`. The installed hook
+reports that errno instead of a manual menu choice. This requires the updated hook on the installed root as well as
+an updated proposed kernel. `tests/mpx6-staged` holds the kernel's half (T1-T7), and
 `tests/mpx6-install.d/ssh-upgrade.py` the whole path on an 860-shaped disk.
 
 ### The boot partition kept by pax-boot
