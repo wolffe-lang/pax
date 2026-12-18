@@ -15,14 +15,6 @@ need() {
     done
 }
 
-# log_stderr LOG COMMAND...: keep stdout separate (for an ELF path), and copy
-# live diagnostics to both stderr and the log. A successful tee cannot hide a failed build.
-log_stderr() (
-    set -o pipefail
-    local log=$1; shift
-    { "$@" 2>&1 >&3 | tee "$log" >&2; } 3>&1
-)
-
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | cut -d' ' -f1

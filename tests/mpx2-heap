@@ -156,7 +156,8 @@ if [ -z "$images" ]; then
                 bad "H1 $tier $k: no kernel/$k.lu"
                 continue
             fi
-            if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier"); then
+            if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier" 2>"$log"); then
+                cat "$log" >&2
                 say "PASS H1 $tier $k: build-kernel's assertions"
                 "$PAX_ROOT/tools/mkimage" "$elf" "$work/$tier/$k.iso" >/dev/null || bad "$tier $k: mkimage"
                 say "built $tier $k: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/$k.iso")"
@@ -170,6 +171,7 @@ if [ -z "$images" ]; then
                     elf_rows "$tier" "$elf"
                 fi
             else
+                cat "$log" >&2
                 bad "H1 $tier $k: tools/build-kernel"
             fi
         done

@@ -402,13 +402,15 @@ if [ "$only" = jr ] || [ "$only" = xj ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier/disks"
         log=$work/$tier/kmain_console.build-kernel.log
-        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier kmain_console: elf $(sha256_of "$elf")"
             for d in $jd ${jd}1; do
                 make_disk "$work/$tier/disks/$d.img" "$work/$d.cpio" "px604-$d" \
                     || why+=" mkdisk $d $tier: $(tail -n 2 "$work/$tier/disks/$d.img.mkdisk.txt" | tr '\n' '|');"
             done
         else
+            cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
         # JP-recover-time's base arm: the base checkout's own build-kernel on its own kernel, onto a jr disk with this
@@ -416,11 +418,13 @@ if [ "$only" = jr ] || [ "$only" = xj ]; then
         [ -n "$base_src" ] || continue
         mkdir -p "$work/$tier/base"
         log=$work/$tier/base/kmain_console.build-kernel.log
-        if elf=$(log_stderr "$log" "$base_src/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$base_src/kernel/kmain_console.lu" "$work/$tier/base"); then
+        if elf=$("$base_src/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$base_src/kernel/kmain_console.lu" "$work/$tier/base" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier base kmain_console: elf $(sha256_of "$elf")"
             make_disk "$work/$tier/base/jr.img" "$work/jr.cpio" "px604-jr" \
                 || why+=" mkdisk base jr $tier: $(tail -n 2 "$work/$tier/base/jr.img.mkdisk.txt" | tr '\n' '|');"
         else
+            cat "$log" >&2
             why+=" $tier base kmain_console: $base_src/tools/build-kernel;"
         fi
     done
@@ -473,11 +477,13 @@ if [ "$only" = jp ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier/disks"
         log=$work/$tier/kmain_console.build-kernel.log
-        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier kmain_console: elf $(sha256_of "$elf")"
             make_disk "$work/$tier/disks/jp.img" "$work/jp.cpio" px604-jp \
                 || why+=" mkdisk jp $tier: $(tail -n 2 "$work/$tier/disks/jp.img.mkdisk.txt" | tr '\n' '|');"
         else
+            cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
@@ -559,9 +565,11 @@ if [ "$only" = jq ]; then
     for tier in $tiers; do
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_journal_ring.build-kernel.log
-        if jqk=$(log_stderr "$log" build_jq "$tier" "$work/$tier"); then
+        if jqk=$(build_jq "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier JQ test kernel: elf $(sha256_of "$jqk")"
         else
+            cat "$log" >&2
             bad "JQ $tier: kmain_journal_ring: tools/build-kernel"
         fi
     done
@@ -595,9 +603,11 @@ if [ "$only" = wx ] || [ "$only" = wxr ] || [ "$only" = ww ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_journal_wx.build-kernel.log
-        if wxk=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier"); then
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier reservation probe: elf $(sha256_of "$wxk")"
         else
+            cat "$log" >&2
             bad "WX $tier: kmain_journal_wx: tools/build-kernel"
         fi
     done
@@ -639,9 +649,11 @@ if [ "$only" = xf ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
-        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier kmain_console: elf $(sha256_of "$elf")"
         else
+            cat "$log" >&2
             bad "XF $tier: kmain_console: tools/build-kernel"
         fi
     done
@@ -704,27 +716,35 @@ if [ -z "$images" ]; then
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
-        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier kmain_console: elf $(sha256_of "$elf")"
         else
+            cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_guard.build-kernel.log
-        if guard=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_guard.lu" "$work/$tier"); then
+        if guard=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_guard.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier journal guard probe: elf $(sha256_of "$guard")"
         else
+            cat "$log" >&2
             why+=" $tier kmain_journal_guard: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_wx.build-kernel.log
-        if wxk=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier"); then
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier reservation probe: elf $(sha256_of "$wxk")"
         else
+            cat "$log" >&2
             why+=" $tier kmain_journal_wx: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_ring.build-kernel.log
-        if jqk=$(log_stderr "$log" build_jq "$tier" "$work/$tier"); then
+        if jqk=$(build_jq "$tier" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
             say "built $tier JQ test kernel: elf $(sha256_of "$jqk")"
         else
+            cat "$log" >&2
             why+=" $tier kmain_journal_ring: tools/build-kernel;"
         fi
     done
