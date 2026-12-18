@@ -20,6 +20,8 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
   OTHER-at0, OTHER-after1, OTHER-after3, UNMAP, EXIT   that read of /other whole and right
   EXEC-other, EXEC-root    the program exits 0 (1000 + n: killed by signal n; 200 + n: execve failed, errno n)
   NOBUF                    no "no buffer to be had" line in the serial
+  REQUEUE                  no "a refused write was queued again" line in the serial (pax#923: kernel/block says it
+                           when a write its disk refused goes to the queue again, which `victim` cannot give up)
   END                      only when bad: no DONE or halt, a panic, a driving problem, the layout or the policy wrong,
                            the pages not all written, or the failure never seen (blk: no write error on the failing
                            disk; usb: the disk never gone)
@@ -229,6 +231,7 @@ def facts(text, mode):
          "execs": {m[0]: m[1:] for m in re.findall(r"^MAP exec (\w+) status=(-?\d+) ms=(\d+) at=(\d+)$", text, re.M)},
          "munmap": re.findall(r"^MAP munmap rc=(-?\d+) errno=(\d+) ms=(\d+)$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
+         "requeued": len(re.findall(r"a refused write was queued again", text)),
          "cache": re.findall(r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$", text, re.M),
          "done": bool(re.search(r"^MAP DONE$", text, re.M)),
          "halt": bool(re.search(r"^halt$", text, re.M)),
@@ -254,6 +257,7 @@ def judge(row, text, problem=""):
         out.append((f"EXEC-{what}", "ok" if e is not None and e[0] == "0" else "bad",
                     f"status={e[0]} at_ms={e[2]}" if e else "never ran"))
     out.append(("NOBUF", "ok" if f["nobuf"] == 0 else "bad", f"lines={f['nobuf']}"))
+    out.append(("REQUEUE", "ok" if f["requeued"] == 0 else "bad", f"lines={f['requeued']}"))
     policy = f["cache"][-1][1] if f["cache"] else None
     pages = SIZES[size] // 4
     seen = (f["faildisk"] is not None and int(f["faildisk"][0]) > 0) if mode == "blk" else \
@@ -396,6 +400,8 @@ def selftest():
         bad.append("a failed read of the other disk passed")
     if verdicts("blk-3m-1", good.replace("exec other status=0", "exec other status=1007"))["EXEC-other"] != "bad":
         bad.append("a program killed by SIGBUS passed")
+    if verdicts("blk-3m-1", good + "block: a refused write was queued again\n")["REQUEUE"] != "bad":
+        bad.append("a refused write queued again passed")
     if verdicts("blk-3m-1", good + "block: no buffer to be had\n")["NOBUF"] != "bad":
         bad.append("a cache with no buffer to give passed")
     if verdicts("blk-3m-1", good.replace(", 3 errors,", ", 0 errors,")).get("END") != "bad":
