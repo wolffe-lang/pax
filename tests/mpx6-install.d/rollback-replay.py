@@ -8,6 +8,7 @@ The test image runs pax-boot directly, not a normal installed login session.
 A setup failure is not evidence that a failed candidate was rearmed.
 """
 import argparse
+import copy
 from pathlib import Path
 import re
 import runpy
@@ -47,6 +48,106 @@ def result(tag, ok):
     return ok
 
 
+failures = []
+
+
+def control(name, good, detail):
+    print(('PASS ' if good else 'FAIL ') + name + ': ' + detail, flush=True)
+    if not good:
+        failures.append(name)
+
+
+def guard(c, name, action, expected):
+    # Copy each fixture before the mutation so a bad sync cannot spoil another row.
+    other = copy.copy(c)
+    other.d = c.d.parent / name
+    shutil.copytree(c.d, other.d)
+    other.root = copy.copy(c.root)
+    other.root.path = other.d / 'root'
+    other.tools = other.d / 'tools'
+    other.img = other.d / 'disk.img'
+    other.cmdline = other.d / 'cmdline'
+    action(other)
+    att = other.root.path / ATTEMPTS[1:]
+    def untouched():
+        return other.digest(), other.state(), att.read_bytes() if att.exists() else None
+    before = untouched()
+    prompts = []
+    good = True
+    for verb in ('boot', 'sync'):
+        r = other.action(verb)
+        prompts.append(repr(r))
+        if r[0] != 1 or not any(code in r[2] for code in expected) or untouched() != before:
+            good = False
+    (other.d / 'refusals.txt').write_text('\n'.join(prompts) + '\n')
+    control('K-GUARD-' + name, good, prompts[0])
+
+
+def guard_rows(c):
+    def change(other, field, value):
+        path = other.root.path / STATE[1:]
+        old = path.read_text()
+        new, n = re.subn('^' + field + ' .*$', field + ' ' + value, old, flags=re.M)
+        need(n == 1 and new != old, 'fixture did not change ' + field)
+        path.write_text(new)
+
+    def different(other):
+        # Same FAT bytes and menu, unrelated disk and root partition identifiers.
+        disk = pb['Case']('another-device')
+        need(disk.uuid != other.uuid, 'duplicate fixture UUID')
+        with disk.img.open('rb') as src, other.img.open('r+b') as dst:
+            dst.write(src.read(pb['ESP_START']))
+            start = pb['ROOT_START'] + (pb['ROOT_MIB'] << 20)
+            src.seek(start)
+            dst.seek(start)
+            dst.write(src.read())
+        dump = run(other.tools / 'paxgpt', '--dump', other.img).decode().lower()
+        need(disk.uuid in dump and other.uuid not in dump, 'wrong test GPT')
+
+    def edited(other):
+        path = other.d / 'edited'
+        path.write_text(other.conf().replace('timeout: 5', 'timeout: 7'))
+        pb['fat']('replace', other.img, path, CONFIG)
+
+    guard(c, 'pending', lambda x: change(x, 'pending', '0' * 64), ['boot-config-modified', 'rollback-unverified'])
+    guard(c, 'generation', lambda x: change(x, 'generation', '42'), ['rollback-unverified'])
+    guard(c, 'disk', different, ['rollback-unverified'])
+    guard(c, 'archive', lambda x: pb['fat']('remove', x.img, kr['ARCHIVE']), ['rescue-unconfirmed', 'rollback-unverified'])
+    guard(c, 'kernel', lambda x: pb['fat']('remove', x.img, '/boot/pax'), ['rescue-unconfirmed', 'rollback-unverified'])
+    guard(c, 'menu', edited, ['boot-config-modified', 'rollback-unverified'])
+
+
+def other_switches(wrapper):
+    c = pb['Case']('other-switches')
+    c.root.rescue('1-1', pb['blob']('rescue', 1 << 20))
+    need(c.action()[0] == 0 and c.action('confirm')[0] == 0, 'other switches adoption')
+    c.commit('2-1')
+    tool = c.tools / 'paxfat'
+    original = tool.read_bytes()
+    att = c.root.path / ATTEMPTS[1:]
+    for verb in ('sync', 'confirm'):
+        tool.write_bytes(wrapper)
+        r = c.action(verb)
+        need(r[0] == 1 and 'exited 99' in r[2], 'did not interrupt ' + verb)
+        tool.write_bytes(original)
+        need('pending ' + sha(c.conf().encode()) in c.state().splitlines(), 'switch not published')
+        if verb == 'sync':
+            att.write_bytes(b'10000000')
+            follow = c.action('sync')
+            stable = (follow[0] == 0 and c.conf().count('pax.trial=3') == 1 and att.read_bytes() == b'10000000'
+                      and 'failed -' in c.state().splitlines())
+            control('K-OTHER-arm', stable, repr(follow))
+            need(c.boot_into('2-1'), 'other switches: no trial')
+        else:
+            menu = c.conf()
+            need('pax.trial' not in menu, 'interrupted confirm with trial word still present')
+            follow = c.action('sync')
+            stable = (c.conf() == menu and 'failed -' in c.state().splitlines() and
+                      ((follow[0] == 1 and 'confirmation-pending' in follow[2]) or
+                       (follow[0] == 0 and 'trial -' in c.state().splitlines() and not att.exists())))
+            control('K-OTHER-confirm', stable, repr(follow))
+
+
 def host():
     """The real paxfat completes the replacement; its caller sees an error before writing the final receipt."""
     c = pb['Case']('host')
@@ -83,9 +184,15 @@ exec "$d/paxfat.real" "$@"
         (c.d / (phase + '.state')).write_text(c.state())
         if phase == 'before':
             marker.unlink()
+            stop = wrapper.read_bytes()
+            wrapper.write_bytes(original)
+            guard(c, 'pre-switch', lambda _c: None, ['rollback-unverified', 'rollback-not-published'])
+            wrapper.write_bytes(stop)
     need((c.tools / 'done').read_text() == 'replaced\n', 'real replace did not finish')
     wrapper.write_bytes(original)
     need(c.boot_into('1-1'), 'old default missing')
+    guard_rows(c)
+    other_switches(stop)
     first = c.action('boot')
     second = c.action('sync')
     (c.d / 'sync.txt').write_text(repr((first, second)) + '\n')
@@ -137,11 +244,11 @@ def snapshot(d, disk, tag, a, rescue, replay=False):
     need(root.stat().st_size == kr['ROOT_BYTES'], 'short root')
     if replay:
         info = run('dumpe2fs', '-h', root)
-        (d / 'cut-super.txt').write_bytes(info)
+        (d / (tag + '-super.txt')).write_bytes(info)
         need(b'needs_recovery' in info, 'cut did not leave a mounted root')
         # This is a separate copy, not the disk PAX will boot.
         p = subprocess.run(['e2fsck', '-fy', '-E', 'journal_only', root], capture_output=True, timeout=60)
-        (d / 'linux-replay.txt').write_bytes(p.stdout + p.stderr)
+        (d / (tag + '-linux-replay.txt')).write_bytes(p.stdout + p.stderr)
         need(p.returncode in (0, 1), 'independent journal replay')
     run('e2fsck', '-fn', root)
     for name, path in [('current', '/var/lib/paxage/current'), ('db', '/var/lib/paxage/generations/2/db.pxg')]:
@@ -206,7 +313,7 @@ def publish_cut(source, cut, epochs, before, after):
     return switched, esp[-1]
 
 
-def boot_once(d, disk, fw, first, tag, rescue=False, stop_early=False):
+def boot_once(d, disk, fw, first, tag, rescue=False):
     path = d / tag
     path.mkdir()
     machine = pb['Machine'](path, fw, disk)
@@ -218,8 +325,7 @@ def boot_once(d, disk, fw, first, tag, rescue=False, stop_early=False):
                 machine.hmp('sendkey ' + key)
         line = machine.wait(pb['KERNEL_LINE'].pattern, 180)
         need(line and line.group(1) == first, f'{tag}: wrong kernel')
-        if not stop_early:
-            need(machine.wait(r'^halt$', 240), f'{tag}: no halt')
+        need(machine.wait(r'^halt$', 240), f'{tag}: no halt')
     finally:
         machine.quit()
     text = machine.text()
@@ -227,6 +333,73 @@ def boot_once(d, disk, fw, first, tag, rescue=False, stop_early=False):
     if rescue:
         kr['archive_identity'](text, first)
     return text
+
+
+def fourth_count(args, d, disk, fw, hb, tag):
+    # A bad replay gets its actual next boot here. For the fixed program use
+    # the last durable prefix before the menu change, still on B at 3 of 3.
+    path = d / tag
+    path.mkdir()
+    serial = path / 'serial.txt'
+    line = ('trial: this kernel began 4 boots under pax.trial=3 (/var/lib/pax-boot/attempts) '
+            'and none reached the boot hooks; halt: choose its "(previous kernel)" entry in the boot menu')
+    marker = line.replace('.', r'\.').replace('(', r'\(').replace(')', r'\)')
+    run(kr['TOOLS'] / 'qemu-halt', '--firmware', fw, '--accel', 'kvm', '--serial', serial,
+        '--timeout', '240', '--elf', args.b, '--boot-disk', '--marker', marker, disk)
+    text = serial.read_text(errors='replace').replace('\r', '')
+    verdict = (path / 'serial.txt.halt').read_text(errors='replace')
+    need(pb['shas_of'](text) == [hb] and text.splitlines().count(line) == 1, 'no fourth-count instruction')
+    need('trial: attempt 4 of 3' in text and 'run 1:' not in text and 'HALTED in pax_halt' in verdict,
+         'no fourth-count halt proof')
+    print(f'PASS K-FOURTH-{fw} {tag}: {line}', flush=True)
+    return text
+
+
+def apply_epochs(image, epochs):
+    with image.open('r+b', buffering=0) as dst:
+        for epoch in epochs:
+            for sector, data in epoch:
+                dst.seek(sector * 512)
+                dst.write(data)
+
+
+def receipt_edges(d, fw, cut, epochs, last, a, rescue):
+    # Find the first durable state rename by replaying every successive root
+    # on a separate copy. Do not assume one filesystem call is one flush.
+    path = d / 'edge.img'
+    shutil.copyfile(cut, path)
+    prior = (d / 'cut.state').read_text()
+    final = (d / 'complete.state').read_text()
+    menu = (d / 'complete.menu').read_bytes()
+    edge = None
+    for k in range(last + 1, len(epochs)):
+        apply_epochs(path, [epochs[k]])
+        state, observed, attempts = snapshot(d, path, f'epoch-{k}', a, rescue, replay=True)
+        need(observed == menu and state in (prior, final), 'unexpected receipt publication')
+        if state == prior:
+            need(edge is None and attempts == b'11100000', 'counter cleared before commit')
+            continue
+        if edge is None:
+            edge = k
+        tag = 'publish' if k == edge else 'after'
+        print(f'BOUNDARY {fw} {tag} epoch={k} attempts={attempts!r}', flush=True)
+        img = d / 'edge-boot.img'
+        shutil.copyfile(path, img)
+        stable = True
+        for turn in (1, 2):
+            name = f'{tag}-{turn}'
+            text = boot_once(d, img, fw, sha(a), name)
+            state2, menu2, spent = snapshot(d, img, name, a, rescue)
+            need('trial-failed:' in text and state2 == final and menu2 == menu,
+                 f'{tag}: lost the already durable failed digest')
+            if spent or (d / (name + '.log')).read_bytes() != (d / 'complete.log').read_bytes():
+                stable = False
+        control(f'K-RECEIPT-{tag}-{fw}', stable, f'epoch={k}, two boots, receipt and log compared with clean')
+        img.unlink()
+        if tag == 'after':
+            path.unlink()
+            return
+    raise ValueError('missing durable receipt edge or following epoch')
 
 
 def leg(args, fw, inputs, a, b, rescue):
@@ -270,6 +443,7 @@ def leg(args, fw, inputs, a, b, rescue):
     need(menu == after and attempts == b'11100000', 'wrong cut epoch')
     cut_state(state, before, after, ha, hb)
     print(f'PASS K-ROLLBACK-CUT-{fw} switch={switched} last-esp={last} total={len(epochs)}', flush=True)
+    receipt_edges(d, fw, cut, epochs, last, a, rescue)
     text = boot_once(d, cut, fw, ha, 'replay')
     need('on /: ext3, read-write, data=ordered' in text and f'run 1: {BOOT} boot' in text and
          f'run 2: {BOOT} sync' in text and f'run 3: {BOOT} status' in text, 'missing sync or mount')
@@ -279,11 +453,19 @@ def leg(args, fw, inputs, a, b, rescue):
     ok = classify(state, menu, before, after, ha, hb, attempts)
     need(('trial-failed:' in text) if ok else ('boot PAX 2-1 default (trial)' in text), 'unexplained sync result')
     boot_once(d, cut, fw, ha, 'rescue', rescue=True)
-    second = boot_once(d, cut, fw, ha if ok else hb, 'again', stop_early=not ok)
-    if ok:
+    if not ok:
+        second = fourth_count(args, d, cut, fw, hb, 'again')
+    else:
+        pre = d / 'before.img'
+        shutil.copyfile(disk, pre)
+        apply_epochs(pre, epochs[:switched])
+        fourth_count(args, d, pre, fw, hb, 'before')
+        second = boot_once(d, cut, fw, ha, 'again')
         need('trial-failed:' in second, 'failed kernel retry not refused')
         state2, menu2, att2 = snapshot(d, cut, 'again', a, rescue)
         need((state, menu, attempts) == (state2, menu2, att2), 'second replay changed the rollback')
+        need((d / 'complete.log').read_bytes() == (d / 'replayed.log').read_bytes() == (d / 'again.log').read_bytes(),
+             'rollback did not leave exactly one log entry')
     print(f'WITNESS {fw} A={ha} B={hb} published={sha(after)} after-sync={sha(menu)} '
           f'next={pb["shas_of"](second)[0]}', flush=True)
     return result(fw, ok)
@@ -330,7 +512,7 @@ def main():
         except Exception as exc:
             print(f'ERROR K-ROLLBACK-SETUP-{tag} {exc!r}', flush=True)
             good = False
-    return int(not good)
+    return int(not good or bool(failures))
 
 
 if __name__ == '__main__':
