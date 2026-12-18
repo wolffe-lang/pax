@@ -69,6 +69,9 @@ CAP = 300.0      # a boot's whole limit
 SILENCE = 60.0   # seconds with no serial output after a META line before the boot counts as hung
 ENOENT, EIO, ENOEXEC, EEXIST, EINVAL, EROFS, ENOTEMPTY = 2, 5, 8, 17, 22, 30, 39
 FSES, CPUS = ("ext2", "ext3"), (1, 4)
+# The row set a tier runs (tests/mpx6-ext2's --rows, CI's PAX_EXT2_ROWS): the pr tier (read) both file systems at one
+# processor; the full and all tiers (all) everything. Each set's boots and rows are counted by `plan` and said first.
+SETS = {"read": ("pr", (1,)), "all": ("all", (1, 4))}
 BOOTS = ("dir", "map", "cut", "gd", "itable", "cwd", "ctl-s", "ctl-l")
 LATE = ("gd", "itable", "cwd", "ctl-l")
 PREFIX = {"dir": "D", "map": "M", "cut": "K", "gd": "G", "itable": "I", "cwd": "C"}
@@ -384,6 +387,14 @@ def row_names(boot, fs):
 
 
 # --- the boot ---------------------------------------------------------------------------------------------------
+
+def plan(fses, cpus, boots):
+    """(boots, judged rows, noted rows) a run of these file systems, processor counts and boots makes."""
+    judged = sum(len(row_names(b, fs)) for fs in fses for b in boots) * len(cpus)
+    noted = sum(sum(1 for _c, w in calls(b, fs) if w is None) + sum(1 for _n, k in image_checks(b, fs) if k is None)
+                for fs in fses for b in boots) * len(cpus)
+    return len(fses) * len(cpus) * len(boots), judged, noted
+
 
 def blkdebug_config(sectors, late, switch):
     """blkdebug's rules: each sector failing every read (in state 2 only, for a late boot); the switch, state 1 to 2
@@ -765,8 +776,12 @@ class Runner:
         if unknown:
             print("metaread: unknown boots " + ",".join(unknown), file=sys.stderr)
             return 2
+        cpu_list = [int(c) for c in self.a.cpus.split(",")]
+        nboots, want_rows, want_noted = plan(self.fses, cpu_list, boots)
+        print(f"metaread: set {self.a.set_name}: {nboots} boots, {want_rows} rows expected, {want_noted} noted",
+              flush=True)
         for fs in self.fses:
-            for cpus in [int(c) for c in self.a.cpus.split(",")]:
+            for cpus in cpu_list:
                 for boot in boots:
                     work = self.out / f"{fs}-{cpus}-{boot}"
                     try:
@@ -782,6 +797,10 @@ class Runner:
                             self.row(f"META-{fs}-{cpus}-{boot}.{n}" if ctl else f"META-{fs}-{cpus}-{n}", False,
                                      "infrastructure: " + str(exc).splitlines()[0][:200], "the boot to run")
         print(f"metaread: {self.rows} rows, {self.failed} failed, {self.noted} noted", flush=True)
+        if (self.rows, self.noted) != (want_rows, want_noted):
+            print(f"FAIL META-set {self.a.set_name}: {self.rows} rows and {self.noted} noted, not the set's "
+                  f"{want_rows} and {want_noted}", flush=True)
+            return 1
         return 1 if self.failed else 0
 
 
@@ -949,6 +968,12 @@ def selftest():
                 late = c[:2] in ("G-", "I-", "L-") or (c[:2] == "C-" and boot == "cwd")
                 if (f'"%s-{c[2:]}"' if late else f'"{c}"') not in probe:
                     bad.append(f"{boot}: the probe never says {c}")
+    # the tiers' sets: the pr tier (read) both file systems at one processor, the full and all tiers (all) every
+    # boot at one and four (a full tier that ran pr's set is caught here, and by its count line)
+    if SETS.get("read") != ("pr", (1,)) or SETS.get("all") != ("all", (1, 4)):
+        bad.append(f"the sets: {SETS}")
+    if plan(FSES, SETS["read"][1], BOOTS) != (16, 287, 7) or plan(FSES, SETS["all"][1], BOOTS) != (32, 574, 14):
+        bad.append(f"the sets' counts: read {plan(FSES, SETS['read'][1], BOOTS)}, all {plan(FSES, SETS['all'][1], BOOTS)}")
     counts = {b: {fs: len(row_names(b, fs)) for fs in FSES} for b in BOOTS}
     return bad, counts
 
@@ -968,13 +993,19 @@ def main(argv):
     p.add_argument("--kernel", type=Path, required=True)
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
     p.add_argument("--fs", default="ext2,ext3")
-    p.add_argument("--cpus", default="1,4")
+    p.add_argument("--rows", choices=tuple(SETS), default="all")
+    p.add_argument("--cpus", help="processor counts, overriding --rows's set (a set named custom)")
     p.add_argument("--boots")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args(argv[1:])
     if not args.kernel.is_file():
         print(f"metaread: no kernel at {args.kernel}", file=sys.stderr)
         return 2
+    args.set_name, set_cpus = SETS[args.rows]
+    if args.cpus is None:
+        args.cpus = ",".join(map(str, set_cpus))
+    else:
+        args.set_name = "custom"
     if any(fs not in FSES for fs in args.fs.split(",")) or any(c not in ("1", "4") for c in args.cpus.split(",")):
         print("metaread: --fs takes ext2,ext3 and --cpus 1,4", file=sys.stderr)
         return 2
