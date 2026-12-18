@@ -1418,6 +1418,19 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, block.under(block.O_OTHER))
     n = put_s(base, n, " usb ")
     n = put_dec(base, n, block.under(block.O_USB))
+    // pax#913: ch_data's lends of data buffers to the disk's chain (kernel/block's K_LENT), the copies taken when a lent
+    // buffer was asked for before its write was done (K_COW), the times no frame could be had for that copy and the
+    // chain was finished first (S_LENTWAIT), and the changes marked on a buffer still lent (S_LENTCHG, 0 unless an
+    // address was kept across a lend). After the eight origins: readers that take the origins alone stop there.
+    let (lent, cow, lent_wait, lent_changed) = block.lend_counts()
+    n = put_s(base, n, " lent ")
+    n = put_dec(base, n, lent)
+    n = put_s(base, n, " cow ")
+    n = put_dec(base, n, cow)
+    n = put_s(base, n, " lent-wait ")
+    n = put_dec(base, n, lent_wait)
+    n = put_s(base, n, " lent-changed ")
+    n = put_dec(base, n, lent_changed)
     n = put_b(base, n, 10)
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
