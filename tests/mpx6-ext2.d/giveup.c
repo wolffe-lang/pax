@@ -10,8 +10,8 @@
      meta     rewrite /m/f (256 KiB) in place and fsync it (its inode table block refused); after five flusher turns
               read /other, create /m/new, open /m/f for writing and write a block, then fsync and syncfs twice
               each (the create and the write refused, EROFS, once the inode's block is given up)
-     jnl      create /m/d/new on ext3 and fsync it and d; read 4 MiB of /other (the hand writes d's block home,
-              refused); wait five turns
+     jnl      create /m/d/new on ext3 and fsync it and d; read /other's 4 MiB three times over (the hand writes
+              d's block home, refused, and meets it again after); wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-cpus's io-given-up lines as
@@ -272,12 +272,18 @@ int main(int argc, char **argv) {
         op("fsyncdir", r, r ? errno : 0);
         if (dfd >= 0) close(dfd);
         t0 = now_ms();
-        /* 4 MiB of the healthy disk read through the 2 MiB cache: the clock hand passes d's committed block and writes
-           it home, which the disk refuses, long before the halt's checkpoint would */
-        read_back("cycle0", "/other/r0", '0', t0);
-        read_back("cycle1", "/other/r1", '1', t0);
-        read_back("cycle3", "/other/r3", '3', t0);
-        read_back("cycle4", "/other/rmap", 'u', t0);
+        /* 4 MiB of the healthy disk read three times over through the 2 MiB cache, about six turns of the clock hand:
+           it passes d's committed block and writes it home, which the disk refuses, long before the halt's checkpoint
+           would, and meets it again on its later turns (giveup.py's TWICE counts the refusals that follow) */
+        static const char *const names[3][4] = {{"cycle0", "cycle1", "cycle3", "cycle4"},
+                                                 {"again0", "again1", "again3", "again4"},
+                                                 {"third0", "third1", "third3", "third4"}};
+        for (int pass = 0; pass < 3; pass++) {
+            read_back(names[pass][0], "/other/r0", '0', t0);
+            read_back(names[pass][1], "/other/r1", '1', t0);
+            read_back(names[pass][2], "/other/r3", '3', t0);
+            read_back(names[pass][3], "/other/rmap", 'u', t0);
+        }
         until(t0, 26000);
         proc_given("PROC");
     } else if (!strcmp(scn, "check")) {
