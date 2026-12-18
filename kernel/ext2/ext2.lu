@@ -4023,16 +4023,17 @@ fn made_dir_block(v: u64, blk: u64) {
 
 /// Remove the name [name, name + len) from directory `d`: its record
 /// merged into the one before it, or unused when first in its block. The
-/// inode it led to, or 0 when it is not there.
+/// inode it led to, or 0 when it is not there; pax#926: LOOKUP_BAD, nothing
+/// removed, when the directory cannot be read.
 pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
     let (blk, o, prev, ino) = find(v, d, name, len)
     if blk == BAD {
-        return 0
+        return if ino == BAD { LOOKUP_BAD } else { 0 }
     }
     unindex(v, d)
     let a = get(v, blk)
     if a == 0 {
-        return 0
+        return LOOKUP_BAD
     }
     if prev == bs(v) {
         w32(a + o, 0)
@@ -4067,21 +4068,40 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     true
 }
 
-/// Directory `d`'s `..` leads to `parent` from now on (a directory moved).
-pub fn set_dotdot(v: u64, d: u64, parent: u64) {
+/// The inode directory `d`'s `..` names (0 when its first block holds no
+/// `..` where it belongs). pax#926: LOOKUP_BAD when that block cannot be read,
+/// so a rename that would move the directory asks first and moves nothing.
+pub fn dotdot(v: u64, d: u64) -> u64 {
     let (blk, _m) = bmap(v, d, 0, false)
     if blk == 0 || blk == BAD {
-        return
+        return LOOKUP_BAD
     }
     let a = get(v, blk)
     if a == 0 {
-        return
+        return LOOKUP_BAD
+    }
+    let rl = r16(a + 4)
+    if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 { r32(a + rl) } else { 0 }
+}
+
+/// Directory `d`'s `..` leads to `parent` from now on (a directory moved).
+/// 0, or pax#926: -EIO when its first block cannot be read (never a `..`
+/// left behind in silence).
+pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
+    let (blk, _m) = bmap(v, d, 0, false)
+    if blk == 0 || blk == BAD {
+        return neg(EIO)
+    }
+    let a = get(v, blk)
+    if a == 0 {
+        return neg(EIO)
     }
     let rl = r16(a + 4)
     if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 {
         w32(a + rl, parent)
         dirty(v, blk, C_DIR, a)
     }
+    0
 }
 
 /// A new directory's first block: `.` (itself) and `..` (`parent`), the

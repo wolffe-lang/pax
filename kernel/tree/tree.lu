@@ -2919,7 +2919,9 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
     if is_dir(i) {
         return neg(EISDIR)
     }
-    let _gone = volume.remove(v, vino(d), name, len)
+    if volume.remove(v, vino(d), name, len) != n {
+        return neg(EIO) // pax#926: the name was not taken out (its block could not be read again): no link dropped
+    }
     touch_change(d)
     vdrop_name(i)
     put_st(S_UNLINKS, st(S_UNLINKS) + 1)
@@ -2955,7 +2957,9 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     if e == 0 {
         return neg(ENOTEMPTY)
     }
-    let _gone = volume.remove(v, vino(d), name, len)
+    if volume.remove(v, vino(d), name, len) != n {
+        return neg(EIO) // pax#926: the name was not taken out: no link dropped
+    }
     vset_nlink(d, if ig(d, I_NLINK) > 0 { ig(d, I_NLINK) - 1 } else { 0 })
     touch_change(d)
     vset_nlink(i, 0)
@@ -2992,7 +2996,13 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     if dir && below(nd, i) {
         return neg(EINVAL)
     }
+    if dir && od != nd && volume.dotdot(v, n) == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: its `..` could not be read, so it could not follow the move: nothing moved
+    }
     let ft = volume.ftype(ig(i, I_MODE))
+    // pax#926: a name not taken out, or a `..` not written, after the move began (its block could not be read
+    // again): the move is finished as far as it can be, and answered -EIO, never 0
+    var late: u64 = 0
     let tn = volume.lookup(v, vino(nd), nn, nl)
     if tn == volume.LOOKUP_BAD {
         return neg(EIO) // pax#926: the new name's directory could not be read
@@ -3023,8 +3033,12 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
                 return neg(ENOTEMPTY)
             }
         }
-        let _ok = volume.relink(v, vino(nd), nn, nl, n, ft)
-        let _gone = volume.remove(v, vino(od), on, ol)
+        if !volume.relink(v, vino(nd), nn, nl, n, ft) {
+            return neg(EIO) // pax#926: the new name's block could not be read again: nothing changed
+        }
+        if volume.remove(v, vino(od), on, ol) != n {
+            late = neg(EIO)
+        }
         if is_dir(j) {
             vset_nlink(nd, if ig(nd, I_NLINK) > 0 { ig(nd, I_NLINK) - 1 } else { 0 })
             vset_nlink(j, 0)
@@ -3043,10 +3057,14 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if failed(r) {
             return r
         }
-        let _gone = volume.remove(v, vino(od), on, ol)
+        if volume.remove(v, vino(od), on, ol) != n {
+            late = neg(EIO)
+        }
     }
     if dir && od != nd {
-        volume.set_dotdot(v, n, vino(nd))
+        if failed(volume.set_dotdot(v, n, vino(nd))) {
+            late = neg(EIO)
+        }
         vset_nlink(od, if ig(od, I_NLINK) > 0 { ig(od, I_NLINK) - 1 } else { 0 })
         vset_nlink(nd, ig(nd, I_NLINK) + 1)
         hold(nd)
@@ -3057,7 +3075,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     touch_change(od)
     touch_change(nd)
     volume.touch(v, n, volume.T_CTIME, now())
-    0
+    late
 }
 
 /// px63: the entry of directory `d` at or after position `pos`, for
