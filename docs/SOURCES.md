@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Rescue during a kernel package trial
+
+- PAX at `bc50d4bc`: read `user/pax-boot`, `user/pax-rescue`, `docs/BOOT.md`, the installer tests and disk
+  builders for the menu, confirmed state, archive and the serial witness. Reused the project's own FAT reader
+  and QEMU menu driver. No external kernel, firmware, loader or filesystem implementation was read.
+- paxage `v0.3.0` (`ed35fd52`): read `docs/CLI.md`, `docs/TRANSACTIONS.md`, `src/database`, `src/txn` and
+  `tools/check-transactions` for the synthetic target, signed tests and generation receipts. Its real static
+  executable ran in the guest. QEMU's monitor, Limine 12.9.1 and e2fsprogs were used only as programs.
+
 ## Staged root selection and refusal reporting
 
 - PAX's own `kernel/fstab`, `kernel/ext2`, `kernel/tree`, `kernel/volume`,

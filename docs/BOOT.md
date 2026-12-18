@@ -1411,15 +1411,22 @@ entry:
 ```text
 /PAX rescue VERSION
     protocol: limine
-    path: boot():<the default kernel's file>
+    path: boot():<the rescue kernel's file>
     module_path: boot():/boot/pax-rescue-VERSION.cpio
-    cmdline: pax.rescue pax.kernel=<the default kernel's 16 hex digits>
+    cmdline: pax.rescue pax.kernel=<the rescue kernel's 16 hex digits>
 ```
 
-It has no `root=`, so the kernel keeps the archive as `/`, in memory, and mounts nothing of the disk: the installed
-root is never mounted read-write by that boot. A new kernel moves the entry to the new default; a new archive comes
-under its new name and the old one is removed after the configuration, as an old kernel is. Two kernels and the
-archive must leave 8 MiB of the partition free, or `sync` refuses with `esp-space` naming the reserve.
+Rescue has neither `root=` nor `pax.trial`. It runs from the archive in memory without mounting the installed
+disk or consuming a trial attempt. On first installation it uses the installed kernel. Confirm that boot before
+trying another kernel. During a trial, rescue uses the **last confirmed kernel and its existing archive**, even
+if the new generation also contains a different archive. Before arming a trial with rescue, `sync` checks the
+full digests of the previous kernel and archive on the EFI partition against its records. With no confirmed
+pair or with damaged files, it refuses `rescue-unconfirmed` instead of pointing rescue at an untried kernel.
+
+Rollback keeps the old pair. After a successful `confirm`, the next `sync` moves rescue to the confirmed
+default and refreshes a changed archive. It writes a new archive under a new name before publishing the menu,
+then removes the old archive. Two kernels and the archive must leave 8 MiB free or `sync` refuses `esp-space`.
+This checks what the machine kept, not whether a different package set is compatible with both kernels.
 
 `tools/mkrescue OUTDIR VERSION [INPUTS]` builds the archive: pelt as `/bin/sh`, the boreutils commands a repair
 needs (`cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync tail wc`), `fsck.ext2`, `pxg`
@@ -1436,10 +1443,25 @@ exit                             # halts the machine
 ```
 
 `pax-rescue mount DEVICE` names the root when no disk, or more than one, is in the install layout. The rows:
-PBR1-PBR4 among pax-boot's (the entry, its upgrades, the reserve, a cut before each paxfat call with the archive in
-the set), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
+PBR1-PBR6 among pax-boot's (the entry, its upgrades, the reserve, cuts before the paxfat calls, rollback and
+refusal without a confirmed pair), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
 the banner and the refusals), and PBRK1-PBRK2 in the boot rows (the entry booted on each firmware, then `pax-rescue
 mount`, a file of the root read back, `umount` and `pxg version` typed on the serial port).
+
+`tests/mpx6-install --only kernel-rescue --firmware both --inputs DIR --work DIR2` checks a package trial
+on a disposable ordered ext3 target. Give it a new work directory. The input directory holds:
+
+- `kernel/kmain_console.elf` and `test-kernel/kmain_console.elf` (the normal and test-word builds), `limine/`
+  from `tools/fetch-limine`, and `bin/` with static `pxg` at the image pin, `pax-boot`, `pax-rescue`, `paxfat`,
+  `paxgpt` and `paxext2`;
+- `fixtures/1/` and `fixtures/2/`, signed test repositories with the same test root, valid at
+  `2026-11-09T00:00:00Z`. Each offers `pax-kernel` for x86_64 in slot `default`: respectively `1-1` and `2-1`,
+  each owning its corresponding ELF under `usr/lib/pax/kernel/VERSION/pax`. Supply only public fixture data.
+
+The guest runs the real `pxg` on a **non-running target**. `K-COMMIT` checks both generations and the trial,
+`K-ARCHIVE` checks the scripted test archive's `pax-rescue` banner, mounts and `pxg version`, and `K-RESCUE-A`
+checks the selected kernel against the full digest printed at boot. This is not the production rescue shell,
+a live-root upgrade or recovery of a composed system after a crash.
 
 #### The counted trial
 

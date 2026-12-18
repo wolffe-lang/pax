@@ -40,6 +40,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   (Linux's nearest is the errors=remount-ro mount option). Rows: tests/mpx6-ext2 E15
   (tests/mpx6-ext2.d/giveup.py, mapped.py).
 
+- **Rescue stays on the last confirmed kernel and archive during a trial.** A new default no longer makes the
+  rescue entry depend on a kernel that has not completed a boot. A missing or changed pair refuses the trial.
+  After confirmation the next sync refreshes rescue. The installer tests check the kernel booted from rescue
+  on both firmwares, including a separate signed package test on a non-running ext3 target.
+
 - **A file block that cannot be read no longer stops the machine** (pax#652). `sendfile` (onto /dev/null, a pipe,
   the console, a file, a block device's node or a pty), `copy_file_range` and `splice` from a file asked again for
   a block that could not be read (a disk error, or a block pointer past the volume's end) and never returned, with
@@ -273,7 +278,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `tests/mpx6-disktools`' FAT rows hold `remove` and `free` against mtools and fsck.fat. docs/BOOT.md, "The boot
   partition kept by pax-boot".
 - **A rescue entry on the boot partition.** With the `pax-rescue` package on the root, `pax-boot sync` adds `PAX rescue
-  VERSION` after the kernels: the default kernel with the rescue archive as its module and no `root=`, so nothing of
+  VERSION` after the kernels: the rescue kernel with the rescue archive as its module and no `root=`, so nothing of
   the installed disk is mounted. `tools/mkrescue` builds the archive (pelt, a boreutils subset, `fsck.ext2`, `pxg` at
   `user/pxg.pin`, `paxfat`, `paxgpt` and the new `pax-rescue`, whose banner names the disk and the repair's steps and
   whose `mount` and `umount` put the root at `/mnt/target` for `pxg rescue`). Two kernels and the archive must leave 8

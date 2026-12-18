@@ -1,7 +1,7 @@
 //! pax-rescue: the session of the boot partition's rescue entry (B3).
 //!
 //! user/pax-boot writes a last entry, `PAX rescue VERSION`, that boots the
-//! default kernel with the pax-rescue archive (tools/mkrescue) as its module
+//! confirmed kernel during a trial, with the rescue archive as its module
 //! and no root= on its command line: `/` is the archive, in memory, and
 //! nothing of the installed disk is mounted. The archive's /etc/pax-run
 //! starts pelt with /etc/shrc, which runs `pax-rescue banner`; `exit` ends
