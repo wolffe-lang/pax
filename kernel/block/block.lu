@@ -2015,7 +2015,8 @@ fn take_clean() -> (u64, bool) {
         let f = hw(s, H_FLAGS)
         // pax#849: nor the committing transaction's (B_JCOM), nor one with a copy in its disk's chain (B_SN): as
         // `hand_pick` passes them
-        if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) {
+        if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) ||
+            held_refused(f) {
             put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it
         } else if f & B_REF != 0 {
             put_st(S_HAND, s + 1)
@@ -2141,7 +2142,8 @@ pub fn make_room(want: u64) -> bool {
     while made != 0 && n < made && have < want {
         let s = (st(S_HAND) + n) % made
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_DATA | B_META | B_JMETA | B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) == (B_DIRTY | B_DATA) && queues(disk_of_slot(s)) {
+        // pax#923: never a refused write (B_FAILED): queued again it is the queue's, and `victim` cannot give it up
+        if f & (B_DIRTY | B_DATA | B_META | B_JMETA | B_JRUN | B_JCOM | B_RESV | BUSY | B_SN | B_FAILED) == (B_DIRTY | B_DATA) && queues(disk_of_slot(s)) {
             enqueue(s, B_WQ)
             have += 1
         } else if f & (B_DIRTY | B_JRUN | B_JCOM | B_RESV | BUSY) == 0 {
@@ -3906,6 +3908,14 @@ fn written_well(s: u64) {
     }
 }
 
+/// pax#923: whether flags `f` are a dirty buffer's whose write was refused. The clock hand (`hand_pick`, a prefetch's)
+/// and `make_room` pass it by: queued again it would be the queue's (BUSY) whenever `victim` looked, which can give
+/// up only a buffer no request holds, and the cache would fill with retries ("no buffer to be had" first). Its
+/// retries are the flusher's turns and the syncs.
+fn held_refused(f: u64) -> bool {
+    f & (B_FAILED | B_DIRTY) == (B_FAILED | B_DIRTY)
+}
+
 /// pax#923: whether slot `s`'s refused write may be given up: refused, still dirty, and none of the running or
 /// committing transaction's, the queue's, a chain's (copies not yet written) or a reservation's.
 fn givable(s: u64) -> bool {
@@ -4119,6 +4129,10 @@ fn hand_pick(made: u64) -> u64 {
         }
         if wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META) {
             n += 1
+            continue
+        }
+        if held_refused(f) {
+            n += 1 // pax#923: a refused write, retried by the flusher's turns and given up by `victim`, never queued or written again here
             continue
         }
         if f & B_REF != 0 {
