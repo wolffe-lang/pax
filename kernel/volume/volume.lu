@@ -206,6 +206,11 @@ pub fn read_only(v: u64) -> u64 {
     ext2.read_only(v)
 }
 
+/// pax#923: kernel/ext2's `refusing`, as it is there.
+pub fn refusing(v: u64) -> bool {
+    ext2.refusing(v)
+}
+
 /// kernel/ext2's `relink`, as it is there.
 pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     ext2.relink(v, d, name, len, ino, ft)
