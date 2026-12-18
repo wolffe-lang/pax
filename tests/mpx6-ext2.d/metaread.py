@@ -41,6 +41,8 @@ want=<...>` at column 0; a value recorded and not judged prints `NOTE <row> got=
 control; in a late boot the only write the tail block's, before any failure), `<P>-end` (`META DONE`, the halt, no
 PANIC, no call left unanswered for SILENCE s), and the image after the halt (debugfs names and sizes; ext2
 `e2fsck -fn` exit 0 with no question answered no; ext3 a copy through `e2fsck -fy`, then `-fn` exit 0).
+The pinned e2fsck (1.47.0) does not report a second entry of one name in a directory without dir_index (big's
+second `t`, measured on the red head's image), so M-img-t's debugfs listing judges that, not M-fsck.
 Rows are named META-<fs>-<cpus>-<check> (META-<fs>-<cpus>-<control>.<check> in a control). Last line:
 `metaread: <n> rows, <k> failed, <m> noted`. Exit 0 when every row passed, 1 otherwise, 2 on a usage or tool error.
 """
