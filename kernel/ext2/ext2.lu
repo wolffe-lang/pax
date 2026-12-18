@@ -4068,10 +4068,12 @@ pub fn name_of(v: u64, d: u64, c: u64) -> (u64, u64) {
     (0, 0)
 }
 
-/// Whether directory `d` has no entry but `.` and `..`.
-pub fn empty(v: u64, d: u64) -> bool {
+/// Whether directory `d` has no entry but `.` and `..`: 1 it has none, 0 it
+/// has one. pax#926: -EIO when it cannot be read, never taken for empty (an
+/// rmdir would remove it, and every name in it with it).
+pub fn empty(v: u64, d: u64) -> u64 {
     let (i, _t, _a, _l, _n) = entry_at(v, d, 0)
-    i == 0
+    if i == LOOKUP_BAD { neg(EIO) } else if i == 0 { 1 } else { 0 }
 }
 
 /// Add the name [name, name + len) to directory `d`, leading to inode

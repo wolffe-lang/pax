@@ -76,8 +76,8 @@ pub fn dev_of(v: u64) -> u64 {
     ext2.dev_of(v)
 }
 
-/// kernel/ext2's `empty`, as it is there.
-pub fn empty(v: u64, d: u64) -> bool {
+/// kernel/ext2's `empty`, as it is there (pax#926: 1, 0, or -EIO).
+pub fn empty(v: u64, d: u64) -> u64 {
     ext2.empty(v, d)
 }
 
