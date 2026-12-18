@@ -2039,8 +2039,13 @@ fn take_clean() -> (u64, bool) {
         // pax#849: nor the committing transaction's (B_JCOM), nor one with a copy in its disk's chain (B_SN): as
         // `hand_pick` passes them
         if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) ||
-            held_refused(f) {
-            put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it (a refused write: never written again here)
+            (held_refused(f) && f & B_TRIED != 0) {
+            put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it (a refused write tried again: never written here)
+        } else if held_refused(f) {
+            // pax#923: a refused write not yet tried again: the hand left on it, the prefetch given up, so the read
+            // the caller makes instead takes its buffer from `hand_pick`, which writes it again once, alone and under
+            // the lock (never queued here: the queue's request would hold it whenever `victim` looked)
+            return (NB, false)
         } else if f & B_REF != 0 {
             put_st(S_HAND, s + 1)
             put_hw(s, H_FLAGS, f & !B_REF)
@@ -3955,8 +3960,9 @@ fn written_well(s: u64) {
 
 /// pax#923: whether flags `f` are a dirty buffer's whose write was refused. Never queued again: the queue's request
 /// would hold it (BUSY) whenever `victim` looked, which can give up only a buffer no request holds, and the cache would
-/// fill with retries ("no buffer to be had" first); `enqueue` says so if one is. A prefetch's hand (`take_clean`) and
-/// `make_room` pass it by. `hand_pick` writes it again once, alone and under the lock, then holds it (B_TRIED). Its
+/// fill with retries ("no buffer to be had" first); `enqueue` says so if one is. `make_room` passes it by. `hand_pick`
+/// writes it again once, alone and under the lock, then holds it (B_TRIED); a prefetch's hand (`take_clean`) leaves
+/// one not yet tried again to `hand_pick` (the hand left on it, no slot), and passes it by after. Its
 /// other retries are its volume's syncs, the flusher's turns among them; a volume whose journal has failed syncs
 /// nothing, so there the hand's one retry is all it gets before its give-up.
 fn held_refused(f: u64) -> bool {
