@@ -1890,3 +1890,58 @@ tests/mpx6-journal's J901 rows boot kmain_console built on a copy of kernel/ giv
 j901-witness.py's test-only lines (each failed command said where it finished, with the books of its disk) and four
 words that choose paths the shipped kernel has; tests/mpx6-smp's FAULT-PURPOSE holds the charge, the purposes and the
 closed list of a reader's callers; tests/mpx6-journal.d/layout.py (JP-layout) holds the word and the baseline.
+
+## A disk that refuses writes takes no other disk's buffers (pax#923)
+
+A write that fails leaves its buffer dirty until a write of it succeeds (pax#411's fail-closed rule), so a disk that
+never accepts the writes used to keep them for good: the flusher and `victim`'s rounds tried them again, nothing gave
+them up, and once they were the whole cache (512 buffers: a 3 MiB shared mapping copied in each turn, or 2 MiB of
+plain writes) every read on every disk found no buffer and the machine's other disks stopped working.
+
+Now a refused write is given up after `GIVE_TURNS` (3) flusher turns, or at once when no buffer can be had:
+
+- a buffer whose write is refused is marked B_FAILED with the turn of that first refusal (`refused`; bits 32-47 of
+  its flags, `TURN_TICKS` of the timer a turn, so turns count whether or not a flusher runs); a good write clears both
+  (`written_well`): the queue's (`reap`), the chain's (`ch_finish`) and a synchronous one (`write_slot`);
+- only a block the disk refuses alone is given up. A write that fails in company (a request of several buffers, or
+  held back unsent behind its run's failed write, `ch_settle`) is marked B_SPLIT: which block was refused is not
+  known. A run sends such a buffer in a request of its own next time (`launch_chain`), and file data is written alone
+  before it is given up (`give_or_land`): kept, clean, when that lands. File data starts its turns at once; metadata
+  only when refused alone, so it waits in its order behind the data before it and is never given up for a
+  neighbour's refusal (a rewrite's inode block, held behind its refused data, lands once that data is given up);
+- the clock hand (`hand_pick`, a prefetch's) and `make_room` pass a refused buffer by (`held_refused`): queued again it
+  would be the queue's whenever `victim` looked, and the cache would fill with retries. Its retries are the flusher's
+  turns and the syncs;
+- each flusher turn gives up every write refused three turns ago (`give_up_aged`); `victim`, before it would answer
+  "no buffer to be had", gives up the one refused longest (`oldest_refused`) and takes its buffer;
+- a buffer of the running or committing transaction, the queue's, one with copies in the chain or a reservation is
+  never given up (`givable`); one never refused is never given up, however slow its disk;
+- giving up drops the bytes (a later read reads the disk), counts the block on its device (D_GIVEN, word 42) and in
+  K_GIVEN, and says so once a pass a device: `block: vda: N blocks given up, their writes lost (the disk refuses
+  writes); M since boot`. /proc/pax-cpus prints `io-given-up vda M` for each such device, and the halt `block: vda:
+  given up since boot: M blocks, their writes lost`;
+- a journal's logged block (B_JMETA) given up also counts as a fault of its device (pax#901's D_JFAULTS), so the
+  journal fails and never checkpoints past it: its log keeps the committed copy for the next mount's replay.
+
+kernel/ext2 keeps its device's count at the mount (V_GIVEN0, word 62). More than that is the volume's loss (`lost`):
+every fsync, fdatasync, syncfs, msync and sync of it answers -EIO from then until it is unmounted, and it is never
+marked clean. This is stickier than Linux, whose documentation has a write-back error reported once to each open
+file: PAX keeps no error a file, so once a file could only be once a volume, and a file opened after the loss would
+never hear of it; a repeated report costs only an error a program already handles. kernel/tree copies no shared
+mapping's pages to a volume whose disk is refusing its writes or that has lost some (`volume.refusing`), so the
+cache is not filled again each turn with copies that cannot land; the pages stay in memory and msync answers -EIO.
+
+| module | change |
+|---|---|
+| `block/` | B_FAILED, B_FT and B_SPLIT, `refused`, `plain_data`, `written_well`, `held_refused`, `givable`, `give_or_land`, `give_up`, `oldest_refused`, `give_up_aged`, `say_given`, `given`, `refusing`, `split_entry`; D_GIVEN, D_GIVEN_SAID, K_GIVEN, S_GIVES; `victim` gives up before "no buffer"; the hand and `make_room` pass a refused buffer by; `jforget` drops the refusal's marks; the halt's line |
+| `fstab/` | the flusher's turn calls `give_up_aged` first |
+| `ext2/` | V_GIVEN0, `lost`, `refusing`; `sync`, `sync_start` and `sync_finish` answer -EIO after a loss; `unmount` and `remount` never mark a volume clean after one |
+| `volume/`, `tree/` | `refusing`; `writeback` and `shared_pending` skip such a volume |
+| `procfs/` | /proc/pax-cpus' `io-given-up` lines |
+
+tests/mpx6-ext2's E15 (tests/mpx6-ext2.d/giveup.py and mapped.py) boots one row a case, a disk refusing the writes
+of the blocks a row names (QEMU's blkdebug): the other disk's reads with plain writes of 6 MiB and a 3 MiB shared
+mapping on it, the count against the writes the row made (one refused block among a file's 64 gives up that one,
+and the other 63 reach the disk), nothing given up before the three turns, e2fsck asking to fix nothing after,
+fsync's and syncfs' EIO every time after, a refusal that heals (nothing given up, every byte on the disk), and an
+ext3 volume whose log a second boot replays.
