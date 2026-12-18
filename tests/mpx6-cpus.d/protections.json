@@ -1374,31 +1374,31 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1399",
+    "site": "kernel/xhci/xhci.lu:1400",
     "function": "discard_allocations",
     "protection": "controller-owned frames and slot allocation rollback",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1526",
+    "site": "kernel/xhci/xhci.lu:1527",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1539",
+    "site": "kernel/xhci/xhci.lu:1540",
     "function": "detach",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1545",
+    "site": "kernel/xhci/xhci.lu:1546",
     "function": "detach",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1551",
+    "site": "kernel/xhci/xhci.lu:1552",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"

@@ -74,7 +74,7 @@ fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64)
     // # Safety: kernel/xhci's export; the buffers are this module's DMA
     // page or kernel/block's request pages, held across the call.
     let v = unsafe { pax_call5(pax_xhci_bulk as u64, d, (us << 1) | (if inward { 1 } else { 0 }), list, at, n) }
-    (v & 255, v >> 8)
+    (v & 511, v >> 9)
 }
 /// pax#849: `bulk`'s first step (kernel/xhci's `bulk_start`): whether the TD
 /// is queued.
@@ -86,7 +86,7 @@ fn bulk_start(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool
 fn bulk_poll(d: u64) -> (u64, u64, bool) {
     // # Safety: kernel/xhci's export on its own device record.
     let v = unsafe { pax_call5(pax_xhci_bulk_poll as u64, d, 0, 0, 0, 0) }
-    ((v >> 1) & 255, v >> 9, v & 1 != 0)
+    ((v >> 1) & 511, v >> 10, v & 1 != 0)
 }
 fn clear_halt(d: u64, inward: bool) -> bool {
     // # Safety: kernel/xhci's export on its own device record.
