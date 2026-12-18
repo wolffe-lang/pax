@@ -533,6 +533,10 @@ pub const GIVE_TURNS: u64 = 3
 // pax#923: a turn, in the timer's ticks (10 ms): kernel/fstab's FLUSH_TICKS, the flusher's period, so a turn is one
 // flusher turn whether or not a flusher runs.
 const TURN_TICKS: u64 = 500
+// pax#913 (candidate A): the buffer's own frame is also the frame of a write in its disk's chain (`lend`, ch_data's), not
+// a copy. Whoever asks for the buffer before that write is done gets a copy of its own first (`settle`); the write's
+// end gives the frame back to the buffer, or frees it when the buffer left it (`ch_finish`).
+const B_LENT: u64 = 268435456
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
@@ -2053,6 +2057,10 @@ fn settle(s: u64) -> u64 {
         t = find(k)
         guard += 1
     }
+    // pax#913: a lent buffer gets a copy of its own before any address of it is handed out
+    if t != NB && hw(t, H_FLAGS) & B_LENT != 0 {
+        unlend(t)
+    }
     t
 }
 
@@ -2416,6 +2424,7 @@ const E_SLOT: u64 = 5 // a HOME write's buffer slot + 1, 0 none
 const E_KEY: u64 = 6 // its buffer's key; a MARK's status (1: its run failed)
 const E_TAG: u64 = 7 // EF_OWN (bit 0), the origin (O_*, bits 8-15), the sequence (from bit 16)
 const EF_OWN: u64 = 1 // the frame is the chain's: given back when the entry is finished
+const EF_LENT: u64 = 2 // pax#913: the frame is its buffer's, lent (B_LENT); freed at the end only when the buffer left it
 const OP_MARK: u64 = 256
 
 /// pax#849: entry `seq` of the chain whose frame is `f` (kernel address), 0
@@ -2503,6 +2512,10 @@ fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, 
 /// given back.
 fn ch_finish(e: u64, ok: bool, alone: bool) {
     let s1 = ew(e, E_SLOT)
+    let lent = ew(e, E_TAG) & EF_LENT != 0
+    // pax#913: a lent write's frame is still its buffer's while the slot holds it (read before the key: a frame a
+    // slot holds is never freed under it)
+    let held = lent && s1 != 0 && hw(s1 - 1, H_PA) == ew(e, E_PA)
     if s1 != 0 && hw(s1 - 1, H_KEY) == ew(e, E_KEY) {
         let s = s1 - 1
         let f = hw(s, H_FLAGS)
@@ -2516,10 +2529,18 @@ fn ch_finish(e: u64, ok: bool, alone: bool) {
             g = g & !(B_DIRTY | B_JMETA | B_META | B_CLASS)
             put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
         }
+        // pax#913: a lent write's end: the frame is the buffer's alone again while the buffer still holds it
+        if held {
+            g = g & !B_LENT
+        }
         put_hw(s, H_FLAGS, g)
         if ok { written_well(s) } else { refused(s, alone) } // pax#923: alone only in a request of its own
     }
     if ew(e, E_TAG) & EF_OWN != 0 && ew(e, E_PA) != 0 {
+        frames.free(ew(e, E_PA))
+        put_ew(e, E_PA, 0)
+    } else if lent && !held && ew(e, E_PA) != 0 {
+        // pax#913: a lent frame its buffer left for a copy (`unlend`): this write was the last to use it
         frames.free(ew(e, E_PA))
         put_ew(e, E_PA, 0)
     }
@@ -2691,6 +2712,53 @@ fn snap(s: u64, o: u64) -> bool {
     dequeue(s)
     put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & !B_CHG) + (1 << B_SN_SHIFT))
     true
+}
+
+/// pax#913 (candidate A): buffer `s` appended to its disk's chain as `snap`
+/// appends it, but the write is of its own frame, not a copy: no frame taken,
+/// nothing copied. The buffer is lent (B_LENT) until the write is done or it
+/// is asked for (`settle` gives it a copy then). False, nothing done, for one
+/// already lent or at SN_MAX, one W1 pinned (B_RESV: kernel/journal reaches
+/// its frame through `pinned_at`, not `settle`), plain metadata (B_META), or
+/// a disk with no chain.
+fn lend(s: u64, o: u64) -> bool {
+    let f = hw(s, H_FLAGS)
+    if f & (B_LENT | B_RESV | B_META) != 0 || (f & B_SN) >> B_SN_SHIFT >= SN_MAX {
+        return false
+    }
+    let (d, blk, bsize) = parts(s)
+    let disk = dw(d, D_DISK)
+    if aio(disk) == 0 {
+        return false
+    }
+    let per = bsize / 512
+    if ch_put(disk, vblk.T_OUT, d, blk * per, per, hw(s, H_PA), s + 1, hw(s, H_KEY), EF_LENT | (o << 8)) == 0 {
+        return false
+    }
+    dequeue(s)
+    put_hw(s, H_FLAGS, ((hw(s, H_FLAGS) & !B_CHG) + (1 << B_SN_SHIFT)) | B_LENT)
+    kbump(K_LENT, 1)
+    true
+}
+
+/// pax#913: lent buffer `s` asked for before its write was done: a copy of
+/// its bytes in a frame of its own, the lent frame left to the write, which
+/// frees it when it is done (`ch_finish`). With no frame for the copy, its
+/// disk's chain is finished first, under the lock (counted), which ends the
+/// lend: the frame is the buffer's alone again.
+fn unlend(s: u64) {
+    let pa = frames.alloc() else 0
+    if pa != 0 {
+        let (_d, _blk, bsize) = parts(s)
+        // # Safety: a frame just taken and the buffer's, bsize bytes each, through the HHDM.
+        unsafe { pax_tree_copy(pa + hh(), hw(s, H_PA) + hh(), bsize) }
+        put_hw(s, H_PA, pa)
+        put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !B_LENT)
+        kbump(K_COW, 1)
+        return
+    }
+    put_st(S_LENTWAIT, st(S_LENTWAIT) + 1)
+    ch_drain(disk_of_slot(s), 0)
 }
 
 /// pax#849: buffer `s` appended to its disk's chain (`snap`), or, when it
@@ -4897,6 +4965,11 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         dequeue(s) // pax#849: metadata reaches the disk in its order class alone, never through the queue
     }
     let f = hw(s, H_FLAGS)
+    if f & B_LENT != 0 {
+        // pax#913: changed through an address taken before its lend (every address handed out since is a copy's):
+        // the write in the chain may be reading what changed
+        put_st(S_LENTCHG, st(S_LENTCHG) + 1)
+    }
     if f & B_DIRTY != 0 {
         kbump(K_REDIRTY, 1)
     } else {
@@ -5444,7 +5517,8 @@ pub fn ch_data(d: u64) -> u64 {
     while s < st(S_MADE) {
         let f = hw(s, H_FLAGS)
         if unwritten(f) && f & B_JMETA == 0 && key_dev(hw(s, H_KEY)) == d + 1 {
-            let w = snap_or_write(s, O_DATA)
+            // pax#913: lent, not copied, where it can be; else copied (`snap`) or written now, as before
+            let w = if lend(s, O_DATA) { 0 } else { snap_or_write(s, O_DATA) }
             if w != 0 && err == 0 {
                 err = w
             }
