@@ -4023,8 +4023,8 @@ fn say_given() {
 /// pax#923: a turn's give-up (kernel/fstab's flusher, each turn, under the lock): every write refused GIVE_TURNS or
 /// more turns ago given up, and named. The number given up.
 pub fn give_up_aged() -> u64 {
-    if base() == 0 {
-        return 0
+    if base() == 0 || base() != 0 {
+        return 0 // PLANT pax#923 never: nothing given up
     }
     var n: u64 = 0
     var s: u64 = 0
@@ -4122,7 +4122,7 @@ fn victim() -> u64 {
     // pax#923: every buffer is held, and some hold writes their disk refused: the one refused longest given up for
     // the room (never one a transaction or a request holds; one refused only in company written alone first, and
     // taken clean if that lands), so a disk that refuses writes takes no other's reads
-    let g = oldest_refused(made)
+    let g = NB // PLANT pax#923 never: nothing given up for room
     if g != NB {
         if give_or_land(g) {
             put_st(S_GIVES, st(S_GIVES) + 1)
