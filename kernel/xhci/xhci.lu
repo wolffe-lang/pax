@@ -189,6 +189,10 @@ const BINW: u64 = 403
 // once a TD ended because the device was gone (its line said once, by `bulk_poll`). Detach's KIND 6 stays detach's.
 const BLOOK: u64 = 404
 const GONE: u64 = 405
+// The pull fix, part 2: a hub's ports with a reported change, bit p for port p, as its status-change endpoint reports
+// them (USB 2.0 §11.12.4's bitmap; bit 0, the hub's own). `drain` ORs each report in; `hub_seen` clears a port's bit
+// once `hub_scan` has handled that port. A storage transfer's wait reads the bits along its path (`path_gone`).
+const HUBCHG: u64 = 406
 const LOOK_US: u64 = 50000
 /// A TD's result when its device was gone before its event came: not a completion code (those are eight bits).
 pub const GONE_CODE: u64 = 256
@@ -474,6 +478,15 @@ fn drain(c: u64) {
                     else if get(d, KIND) == 1 {
                         report(d, 0)
                         put(d, KIND, 4) // no repeat or stuck modifier after a halted endpoint
+                    }
+                    // The pull fix (part 2): a hub's status-change report, its bitmap's bytes ORed into HUBCHG and the
+                    // endpoint armed again, never sleeping (as a keyboard's); a halted endpoint is left halted.
+                    if get(d, KIND) == 2 && (code == 1 || code == 13) {
+                        let left = status & 0xffffff
+                        let n = if left <= 8 { 8 - left } else { 0 }
+                        let raw = r64(get(d, BUFFER) + 2048)
+                        put(d, HUBCHG, get(d, HUBCHG) | (if n >= 8 { raw } else { raw & ((1 << (n * 8)) - 1) }))
+                        arm(d)
                     }
                 }
             }
@@ -980,6 +993,12 @@ fn configure(d: u64) -> bool {
             p += 1
         }
         let _n = sched.sleep((power * 2 + 9) / 10 + 1)
+        // The pull fix (part 2): its status-change endpoint armed (configured above, as a keyboard's report one), so
+        // a change on any of its ports reaches `drain` with no request of pax_usbd's.
+        let s = sync.irq_save()
+        put(d, HUBCHG, 0)
+        arm(d)
+        sync.irq_restore(s)
         let saved = sync.acquire(sync.console())
         log.put("xhci: hub "); path(d); log.put(" ports "); log.dec(ports as int); log.end()
         sync.release(sync.console(), saved)
@@ -1126,6 +1145,23 @@ fn root_gone(d: u64) -> bool {
     status & 1 == 0 || status & 0x20000 != 0
 }
 
+/// The pull fix (parts 1 and 2): whether storage device `d` is gone: detached already (its record is kept, KIND 6;
+/// its hubs' records may be freed, so they are not read then), its root port says so (`root_gone`), or a hub on its
+/// path has reported a change on the port toward it (HUBCHG, from the hub's status-change endpoint). Any change
+/// there leaves no transfer able to finish: a disconnect, or the hub disabling, suspending or resetting the port.
+fn path_gone(d: u64) -> bool {
+    if get(d, KIND) != 5 || get(d, ACTIVE) == 0 { return true }
+    if root_gone(d) { return true }
+    var hub = get(d, PARENT)
+    var port = get(d, PORT)
+    while hub != 0 {
+        if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 || get(hub, HUBCHG) & (1 << port) != 0 { return true }
+        port = get(hub, PORT)
+        hub = get(hub, PARENT)
+    }
+    false
+}
+
 /// pax#849: `bulk`'s second step: the events drained once; (completion
 /// code, bytes moved, whether the TD is over): over when its event came, or
 /// at its deadline or a dead controller (code 0, said as `bulk` says it).
@@ -1142,7 +1178,7 @@ fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let done = get(d, BDONE) != 0
     var gone = false
     if !done && get(c, LIVE) != 0 && clock.expired(get(d, BLOOK)) {
-        gone = root_gone(d)
+        gone = path_gone(d)
         put(d, BLOOK, clock.deadline_us(LOOK_US))
     }
     if !done && !gone && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
@@ -1440,7 +1476,7 @@ export fn pax_xhci_storage_gone(d: u64) -> u64 {
     if d == 0 { return 0 }
     let c = get(d, HOST)
     let g = get(d, GONE) != 0 || get(d, KIND) == 6 ||
-        (get(d, ACTIVE) != 0 && c != 0 && get(c, LIVE) != 0 && root_gone(d))
+        (get(d, ACTIVE) != 0 && c != 0 && get(c, LIVE) != 0 && path_gone(d))
     if g { 1 } else { 0 }
 }
 
@@ -1642,6 +1678,15 @@ fn root_scan(c: u64) {
     }
 }
 
+/// The pull fix (part 2): hub `d`'s port `port` handled (`hub_scan`: a departed device detached, the port's change bits
+/// cleared at the hub): its reported change cleared too, so a device attached there next starts with a clear bit.
+/// Under IF clear: `drain` ORs reports in from the interrupt path.
+fn hub_seen(d: u64, port: u64) {
+    let s = sync.irq_save()
+    put(d, HUBCHG, get(d, HUBCHG) & !(1 << port))
+    sync.irq_restore(s)
+}
+
 fn hub_scan(d: u64) {
     let c = get(d, HOST)
     var port: u64 = 1
@@ -1659,6 +1704,7 @@ fn hub_scan(d: u64) {
             }
             bit += 1
         }
+        hub_seen(d, port)
         if status & 1 != 0 && child(c, d, port) == 0 && !refused(c, d, port) {
             let _debounce = sched.sleep(11)
             if !control(d, 0x23, 3, 4, port, 0) { return }
