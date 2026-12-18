@@ -427,12 +427,14 @@ class Runner:
         self.seed(w / "seed")
         img = w / "disk.img"
         with img.open("wb") as f:
-            f.truncate(IMG_BLOCKS * BLK)
+            f.truncate(FS_BLOCKS * BLK)  # the file system's size; the disk grows past it below
         env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", E2FSPROGS_FAKE_TIME="1700000000")
         run(["mke2fs", "-q", "-F", "-t", fs, "-b", "4096", "-I", "256", "-N", "1024", "-O", "^dir_index",
-             "-U", UUID[fs], "-E", "nodiscard", img, str(FS_BLOCKS)], env=env)
+             "-U", UUID[fs], "-E", "nodiscard", img], env=env)
         (w / "cmds").write_text(self.commands(w / "seed"))
         (w / "debugfs-write.txt").write_text(run(["debugfs", "-w", "-f", w / "cmds", img], env=env))
+        with img.open("r+b") as f:
+            f.truncate(IMG_BLOCKS * BLK)  # the last 256 blocks: no part of the file system
         lay = self.read_layout(img, w)
         (w / "layout.json").write_text(json.dumps(lay, indent=1, sort_keys=True))
         return img, lay
@@ -440,10 +442,14 @@ class Runner:
     def read_layout(self, img, w):
         """Every layout fact the rows rely on, each read back; a fact that does not hold stops the run."""
         lay, why = {}, []
-        gd = gd_blocks(run(["dumpe2fs", img]))
+        dump = run(["dumpe2fs", img])
+        gd = gd_blocks(dump)
         lay["gd"] = gd[0] if gd else None
         if gd != (1, 1):
             why.append(f"group descriptors at {gd}, not block 1 alone")
+        count = re.search(r"^Block count:\s+(\d+)", dump, re.M)
+        if not count or int(count[1]) != FS_BLOCKS or img.stat().st_size != IMG_BLOCKS * BLK:
+            why.append(f"the file system is {count[1] if count else None} blocks of a {img.stat().st_size}-byte disk")
         for name in ("f", "prog", "<2>"):
             ino, blk = imap(debugfs(img, f"imap {name if name.startswith('<') else '/' + name}"))
             lay[f"ino-{name}"], lay[f"itable-{name}"] = ino, blk
@@ -493,6 +499,10 @@ class Runner:
         top = ls_p(debugfs(img, "ls -p /"))
         if top is None or sorted(n for n in top if n not in (".", "..")) != sorted(ROOT_NAMES):
             why.append(f"/ holds {sorted(top or [])}")
+        r = process(["e2fsck", "-fn", img], capture_output=True, text=True)
+        (w / "fsck-made.txt").write_text(f"exit {r.returncode}\n{r.stdout}{r.stderr}")
+        if r.returncode != 0 or fsck_questions(r.stdout + r.stderr):
+            why.append(f"the fixture as made is not clean (e2fsck -fn exit {r.returncode})")
         if why:
             (w / "layout-refused.txt").write_text("\n".join(why) + "\n")
             raise RuntimeError("the fixture's layout: " + "; ".join(why))
