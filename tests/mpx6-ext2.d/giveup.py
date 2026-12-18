@@ -14,8 +14,9 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
                  after the refusal (a refused write is kept three turns, 10 s at the least). FSYNC: all four answer
                  -1 errno 5. OTHER: the read right. After the halt, IMAGE: e2fsck -fn asks to fix nothing (the
                  volume is left not clean by design); DATA: the image's /f is its old bytes (what the disk holds);
-                 INODE: /f's mtime on the image is not the one it had before the boot (the inode's block, which a
-                 run writes after the data and is not refused, reached the disk: it is not given up with them).
+                 INODE: /f's mtime on the image, set to 2000-01-01 before the boot (so the rewrite's own mtime,
+                 the guest's clock, cannot fall in the same second), is another after the halt: the inode's block,
+                 which a run writes after the data and is not refused, reached the disk, not given up with them.
   one-256k-1     as count, but only /f's data block 20 refused (inside the first 128 KiB request). COUNT: 1 (a block
                  written with a refused one, or held behind it in its run, is not refused itself); EARLY, FSYNC,
                  OTHER, IMAGE, INODE as count; DATA: the image's /f holds the new bytes but in block 20, which is
@@ -118,6 +119,24 @@ def e2fsck(img, keep=None):
 def fsck_questions(text):
     """The questions e2fsck -n answered no to ("Fix? no", "Clear? no", ...): each one a thing it would change."""
     return re.findall(r"^.*\?[ \t]+no[ \t]*$", text, re.M)
+
+
+OLD_MTIME = 946684800 # 2000-01-01 00:00:00 UTC: /f's mtime on the image before a boot that checks INODE
+
+
+def age_mtime(img):
+    """/f's mtime on the image set long before any boot (debugfs set_inode_field; the first spelling of the time this
+    debugfs takes, read back): the mtime read back. A rewrite's mtime is the guest's clock, which can fall in the
+    same second as the image's making, and INODE would not see the inode land."""
+    for value in (f"@{OLD_MTIME}", "20000101000000", "200001010000"):
+        try:
+            M["run"](["debugfs", "-w", "-R", f"set_inode_field /f mtime {value}", img])
+        except RuntimeError:
+            continue
+        now = mtime(img)
+        if now is not None and int(now, 16) < 0x4b3d3b00: # before 2010
+            return now
+    raise RuntimeError("debugfs set_inode_field could not age /f's mtime")
 
 
 def mtime(img):
@@ -283,7 +302,7 @@ def boot(args, row):
     devices = ["-smp", cpus, "-drive", f"file=blkdebug:{cfg}:{img},format=raw,if=none,id=fail",
                "-device", "virtio-blk-pci,drive=fail", *tail]
     probe = "count" if scn == "one" else scn
-    before = mtime(img) if scn in ("count", "one") else None
+    before = age_mtime(img) if scn in ("count", "one") else None
     text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
     extra = {}
     if scn in ("count", "one", "writes"):
@@ -315,6 +334,11 @@ def check_images(d):
         sub = d / row
         sub.mkdir()
         img, fs, text = fail_volume(sub, row)
+        if row.split("-")[0] in ("count", "one"):
+            try:
+                age_mtime(img) # the real debugfs takes it, and e2fsck below finds the image clean after
+            except RuntimeError as exc:
+                bad.append(f"{row}: {exc}")
         code, tail = e2fsck(img)
         if code != 0:
             bad.append(f"{row}: e2fsck {code} {tail}")
