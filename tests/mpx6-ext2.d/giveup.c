@@ -67,10 +67,11 @@ static void read_back(const char *what, const char *path, int t, long t0) {
     int err = 0, right = 1;
     int fd = open(path, O_RDONLY);
     if (fd < 0) { err = errno; right = 0; }
-    while (fd >= 0 && got < MIB) {
-        ssize_t r = read(fd, buf, (size_t)(MIB - got));
+    while (fd >= 0 && got >= 0 && got < MIB) {
+        size_t want = (size_t)(MIB - got); /* got in [0, MIB), so want in [1, MIB]: the buffer's size at most */
+        ssize_t r = read(fd, buf, want);
         if (r < 0) { err = errno; right = 0; break; }
-        if (r == 0) break;
+        if (r == 0 || r > (ssize_t)want) break;
         if (!right_at(buf, r, got, t)) right = 0;
         got += r;
     }
@@ -82,11 +83,13 @@ static void read_back(const char *what, const char *path, int t, long t0) {
 static void rewrite(const char *path, long total, long chunk, int t, long *ok, int *first) {
     *ok = 0;
     *first = 0;
+    if (chunk <= 0 || chunk > MIB || total < 0) { *first = EINVAL; return; } /* a write never past `buf` */
     int fd = open(path, O_WRONLY);
     if (fd < 0) { *first = errno; return; }
+    size_t n = (size_t)chunk; /* in [1, MIB] */
     for (long off = 0; off < total; off += chunk) {
         fill(buf, chunk, off, t);
-        ssize_t r = pwrite(fd, buf, (size_t)chunk, off);
+        ssize_t r = pwrite(fd, buf, n, off);
         if (r > 0) *ok += r;
         if (r != chunk && *first == 0) *first = r < 0 ? errno : -1;
     }
@@ -117,12 +120,14 @@ static void syncs(const char *path, const char *f1, const char *f2, const char *
 static void proc_given(void) {
     int fd = open("/proc/pax-cpus", O_RDONLY);
     long n = 0;
-    while (fd >= 0 && n < MIB - 1) {
-        ssize_t r = read(fd, buf + n, (size_t)(MIB - 1 - n));
-        if (r <= 0) break;
+    while (fd >= 0 && n >= 0 && n < MIB - 1) {
+        size_t want = (size_t)(MIB - 1 - n); /* n in [0, MIB - 1), so want in [1, MIB - 1] */
+        ssize_t r = read(fd, buf + n, want);
+        if (r <= 0 || r > (ssize_t)want) break;
         n += r;
     }
     if (fd >= 0) close(fd);
+    if (n < 0 || n > MIB - 1) n = 0;
     buf[n] = 0;
     int seen = 0;
     long at = 0;
