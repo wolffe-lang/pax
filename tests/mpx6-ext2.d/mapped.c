@@ -47,10 +47,11 @@ static void read_back(const char *what, const char *path, int t, long t0) {
     int err = 0, right = 1;
     int fd = open(path, O_RDONLY);
     if (fd < 0) { err = errno; right = 0; }
-    while (fd >= 0 && got < MIB) {
-        ssize_t r = read(fd, buf, (size_t)(MIB - got));
+    while (fd >= 0 && got >= 0 && got < MIB) {
+        size_t want = (size_t)(MIB - got); /* got in [0, MIB), so want in [1, MIB]: the buffer's size at most */
+        ssize_t r = read(fd, buf, want);
         if (r < 0) { err = errno; right = 0; break; }
-        if (r == 0) break;
+        if (r == 0 || r > (ssize_t)want) break;
         if (!right_at(buf, r, got, t)) right = 0;
         got += r;
     }
