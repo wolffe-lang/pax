@@ -328,6 +328,11 @@ const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged a
 // s's file inode (`own`, from kernel/ext2's write path), 0 none; cleared when the slot's key goes or changes. A
 // buffer given up adds its owner to its device's lost inodes (`lose_owner`), which the unmount line names.
 const S_OWNERS: u64 = 112
+// The pull fix (part 5): the devices' lost-inode frames, a frame of LOSTS_MAX pairs (device + 1, its frame), 0 an
+// empty pair, made at the first lost inode (`lost_frame`, `set_lost_frame`); a device's pair let go with its frame
+// (`lost_reset`), and when its record is made again (`add_part_on`).
+const S_LOSTS: u64 = 113
+const LOSTS_MAX: u64 = 256
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -400,13 +405,12 @@ const D_GMETA: u64 = 44
 const D_GMETA_BLK: u64 = 45
 const D_GMETA_KIND: u64 = 46
 // The pull fix (part 5): of D_GMETA, a journal's logged blocks (B_JMETA: committed, or in a transaction), only raised
-// (the unmount line's L); and the frame of the inodes whose file data was given up (`lose_owner`; 0 none), let go
-// with the device's claim (`lost_reset`).
+// (the unmount line's L). A device's lost inodes (those whose file data was given up, `lose_owner`) are in a frame of
+// their own, found through S_LOSTS: a device record has no free word (word 47 was the last; 55 and 56 are D_STEM's).
 const D_GLOG: u64 = 47
-const D_LOST: u64 = 56
-// D_LOST's frame: word LOST_N the distinct inodes counted, LOST_FIRST.. the first LOST_NAMED of them in the order
-// given up, LOST_FULL 1 once the set had no room (each further inode counted, as if new), the set from LOST_SET
-// (LOST_SLOTS words, open addressing).
+// A device's lost-inode frame: word LOST_N the distinct inodes counted, LOST_FIRST.. the first LOST_NAMED of them in
+// the order given up, LOST_FULL 1 once the set had no room (each further inode counted, as if new), the set from
+// LOST_SET (LOST_SLOTS words, open addressing).
 const LOST_N: u64 = 0
 const LOST_FIRST: u64 = 1
 pub const LOST_NAMED: u64 = 8
@@ -3283,6 +3287,7 @@ fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
         put_dw(d, w, 0)
         w += 1
     }
+    lost_drop(d) // the pull fix (part 5): a record made again has no lost inodes
     put_dw(d, D_PRESENT, 1)
     put_dw(d, D_SECTORS, n)
     put_dw(d, D_FLAGS, dw(disk, D_FLAGS))
@@ -4275,13 +4280,16 @@ fn lose_owner(d: u64, ino: u64) {
     if ino == 0 || d >= count() {
         return
     }
-    var f = dw(d, D_LOST)
+    var f = lost_frame(d)
     if f == 0 {
         f = zeroed()
         if f == 0 {
             return
         }
-        put_dw(d, D_LOST, f)
+        if !set_lost_frame(d, f) {
+            frames.free(f) // no pair free: nothing is counted, as with no frame
+            return
+        }
     }
     let a = f + hh()
     let n = rd(a + LOST_N * 8)
@@ -4312,22 +4320,92 @@ fn lose_owner(d: u64, ino: u64) {
 
 /// The pull fix (part 5): how many distinct inodes of device `d` had file data given up since its claim.
 pub fn lost_count(d: u64) -> u64 {
-    if base() == 0 || d >= count() || dw(d, D_LOST) == 0 { 0 } else { rd(dw(d, D_LOST) + hh() + LOST_N * 8) }
+    if base() == 0 || d >= count() { return 0 }
+    let f = lost_frame(d)
+    if f == 0 { 0 } else { rd(f + hh() + LOST_N * 8) }
 }
 
 /// The pull fix (part 5): the `k`th of them (k < LOST_NAMED, in the order given up), 0 past the last.
 pub fn lost_inode(d: u64, k: u64) -> u64 {
-    if k >= LOST_NAMED || k >= lost_count(d) { 0 } else { rd(dw(d, D_LOST) + hh() + (LOST_FIRST + k) * 8) }
+    if k >= LOST_NAMED || k >= lost_count(d) { 0 } else { rd(lost_frame(d) + hh() + (LOST_FIRST + k) * 8) }
 }
 
 /// The pull fix (part 5): device `d`'s lost inodes forgotten and their frame let go (its volume's mount, and its
 /// unmount once the line is said).
 pub fn lost_reset(d: u64) {
-    if base() == 0 || d >= count() || dw(d, D_LOST) == 0 {
+    if base() == 0 || d >= count() {
         return
     }
-    frames.free(dw(d, D_LOST))
-    put_dw(d, D_LOST, 0)
+    lost_drop(d)
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame let go and its pair emptied, if it has one.
+fn lost_drop(d: u64) {
+    let f = lost_frame(d)
+    if f == 0 {
+        return
+    }
+    frames.free(f)
+    let _e = set_lost_frame(d, 0)
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame (physical), 0 none.
+fn lost_frame(d: u64) -> u64 {
+    let t = st(S_LOSTS)
+    if t == 0 {
+        return 0
+    }
+    let a = t + hh()
+    var i: u64 = 0
+    while i < LOSTS_MAX {
+        if rd(a + i * 16) == d + 1 {
+            return rd(a + i * 16 + 8)
+        }
+        i += 1
+    }
+    0
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame set to `f` (0: its pair emptied), the table made at the first.
+/// Whether there was room (a pair of its, or an empty one; LOSTS_MAX devices at once).
+fn set_lost_frame(d: u64, f: u64) -> bool {
+    var t = st(S_LOSTS)
+    if t == 0 {
+        if f == 0 {
+            return true
+        }
+        t = zeroed()
+        if t == 0 {
+            return false
+        }
+        put_st(S_LOSTS, t)
+    }
+    let a = t + hh()
+    var empty = LOSTS_MAX
+    var i: u64 = 0
+    while i < LOSTS_MAX {
+        let k = rd(a + i * 16)
+        if k == d + 1 {
+            wr(a + i * 16 + 8, f)
+            if f == 0 {
+                wr(a + i * 16, 0)
+            }
+            return true
+        }
+        if k == 0 && empty == LOSTS_MAX {
+            empty = i
+        }
+        i += 1
+    }
+    if f == 0 {
+        return true
+    }
+    if empty == LOSTS_MAX {
+        return false
+    }
+    wr(a + empty * 16, d + 1)
+    wr(a + empty * 16 + 8, f)
+    true
 }
 
 /// The pull fix (part 5): of device `d`'s metadata given up (`given_meta`), the journal's logged blocks: only raised.
