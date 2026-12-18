@@ -38,9 +38,16 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
-                 commit), reads 4 MiB of /other so the cache's hand writes d's committed block home early (refused),
-                 then waits five turns. GIVEN: that block given up (a line, /proc). A second boot, no fault, reads
-                 d/new: REPLAY, the committed entry there; IMAGE, e2fsck -fn clean after it.
+                 commit), reads /other's 4 MiB three times over so the cache's hand writes d's committed block home
+                 early (refused) and meets it again on its later turns, then waits five turns. GIVEN: that block
+                 given up (a line, /proc). TWICE: vda's errors at the halt are 2, the only refused block's two
+                 writes: the hand's run home and the one retry the hand makes alone, under the lock, before it holds
+                 the block for its give-up (1: never retried, as the journal's failed syncs write nothing; 3 or
+                 more: retried at every turn of the hand). A second boot, no fault, reads d/new: REPLAY, the
+                 committed entry there; IMAGE, e2fsck -fn clean after it.
+Every row, REQUEUE: no "a refused write was queued again" line in the serial. kernel/block says it when a write its
+disk refused is handed to the queue again, where the queue's request would hold it whenever `victim` looked for one
+to give up, so a disk that refuses writes would fill the cache (NOBUF's line first).
 END is bad when the row did not run as designed (no DONE or halt, a panic, a driving problem, the fault never seen).
 The session, image and ISO helpers are mapped.py's.
 """
@@ -210,6 +217,7 @@ def facts(text, disk="vda"):
          "ro": re.findall(rf"^ext2: {disk}: block (\d+), ([a-z ,]+?), given up \(the disk refuses writes\): the volume is "
                           r"read-only until it is unmounted$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
+         "requeued": len(re.findall(r"a refused write was queued again", text)),
          "errors": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                               r"(\d+) errors", text, re.M),
          "writes": re.findall(rf"^block: {disk}: \d+ reads \(\d+ sectors\), (\d+) writes \((\d+) sectors\)", text, re.M),
@@ -303,8 +311,11 @@ def judge(row, text, extra=None, problem=""):
         bound("COMMIT", ok, fact)
         # the committed block written home early and refused, then given up: the journal fails, its log kept
         bound("GIVEN", f["given"] >= 1 and proc_count(f) >= 1, f"lines={f['given']} proc={f['proc']}")
+        jerr = int(f["errors"][-1]) if f["errors"] else None
+        bound("TWICE", jerr == 2, f"{disk}_errors={jerr} (the hand's run home and its one retry: 2)")
         bound("REPLAY", extra.get("check") == [("0", "1")], f"second_boot={extra.get('check')}")
         bound("IMAGE", extra.get("fsck") == 0, f"e2fsck={extra.get('fsck')} {extra.get('fsck_tail', '')}")
+    bound("REQUEUE", f["requeued"] == 0, f"lines={f['requeued']}")
     errors = int(f["errors"][-1]) if f["errors"] else 0
     seen = errors > 0
     policy = f["cache"][-1][1] if f["cache"] else None
@@ -515,18 +526,29 @@ def selftest():
                "write-back\nhalt\n")
     if [b for b, k in v("passing-1", passing, {"data": True}).items() if k != "ok"]:
         bad.append("a right passing row judged wrong")
+    if v("passing-1", passing.replace("GIVE DONE\n", "block: a refused write was queued again\nGIVE DONE\n"),
+         {"data": True})["REQUEUE"] != "bad":
+        bad.append("a refused write queued again passed")
+    if v("count-256k-1", good_count.replace("GIVE DONE\n", "block: a refused write was queued again\nGIVE DONE\n"))["REQUEUE"] != "bad":
+        bad.append("a count row with a refused write queued again passed")
     if v("passing-1", passing, {"data": False})["DATA"] != "bad":
         bad.append("lost bytes on a passing refusal passed")
     if v("passing-1", passing.replace("PROC io-given-up none", "PROC io-given-up vda 1"), {"data": True})["NOGIVE"] != "bad":
         bad.append("a give-up on a passing refusal passed")
     jnl = ("GIVE created rc=0 wrote=8\nGIVE op fsyncnew rc=0 errno=0\nGIVE op fsyncdir rc=0 errno=0\nblock: vda: 1 "
-           "blocks given up, their writes lost (the disk refuses writes); 1 since boot\nPROC io-given-up vda 1\nGIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 5 errors,"))
+           "blocks given up, their writes lost (the disk refuses writes); 1 since boot\nPROC io-given-up vda 1\nGIVE DONE\n" + passing.split("GIVE DONE\n")[1].replace(", 1 errors,", ", 2 errors,"))
     if [b for b, k in v("jnl-1", jnl, {"check": [("0", "1")], "fsck": 0}).items() if k != "ok"]:
         bad.append("a right jnl row judged wrong")
     if v("jnl-1", jnl.replace("PROC io-given-up vda 1", "PROC io-given-up none"), {"check": [("0", "1")], "fsck": 0})["GIVEN"] != "bad":
         bad.append("a jnl row with nothing given up passed")
     if v("jnl-1", jnl, {"check": [("-1", "0")], "fsck": 4})["REPLAY"] != "bad":
         bad.append("an emptied log passed")
+    if v("jnl-1", jnl.replace(", 2 errors,", ", 1 errors,"), {"check": [("0", "1")], "fsck": 0})["TWICE"] != "bad":
+        bad.append("a refused block never retried passed")
+    if v("jnl-1", jnl.replace(", 2 errors,", ", 3 errors,"), {"check": [("0", "1")], "fsck": 0})["TWICE"] != "bad":
+        bad.append("a refused block retried more than once passed")
+    if v("jnl-1", jnl.replace(", 2 errors,", ", 9 errors,"), {"check": [("0", "1")], "fsck": 0})["TWICE"] != "bad":
+        bad.append("a refused block retried at every turn passed")
     if len(rules([3, 4]).split("[inject-error]")) != 3 or 'once = "on"' not in rules([3], once=True):
         bad.append("the rule file")
     if guest_pattern(3, ord("p")) != bytes([112, 119, 126]):
