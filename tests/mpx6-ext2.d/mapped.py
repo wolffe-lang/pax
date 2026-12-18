@@ -10,6 +10,10 @@ A row is MODE-SIZE-CPUS:
     one rule per block of the file; every other write succeeds)
   - MODE usb: the failing disk is a USB disk, pulled (QMP device_del) once the pages are written
   - SIZE 3m (768 pages, more than the cache's 512 buffers) or 256k (64 pages, the control)
+  - the pull fix's warm rows (W_ROWS, asked by name), usb-3mw-1 and -4: usb-3m, with the mapped file's inode and
+    indirect block read into the cache just before the pull (the file runs 128 KiB past the mapping; the probe reads
+    64 KiB of that tail, and after the read at once asks for one more page of it, which fails but finds the same
+    metadata). A pulled disk whose metadata are cached lets the flusher copy the mapping's pages into the cache again.
 Each boot has the failing disk (plain ext2, mounted at /m) and a healthy virtio disk (ext2, at /other), both from
 /etc/fstab (write-back). The probe (mapped.c) maps /m/m MAP_SHARED, writes every page, and then, once the failure
 is in place, reads /other: at once, after one flusher turn (6 s) and after three (16 s). It runs /other/hello and
@@ -22,6 +26,8 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
   NOBUF                    no "no buffer to be had" line in the serial
   REQUEUE                  no "a refused write was queued again" line in the serial (pax#923: kernel/block says it
                            when a write its disk refused goes to the queue again, which `victim` cannot give up)
+  COPIED                   (warm rows) the pulled disk's blocks given up since boot, fewer than the mapping's pages:
+                           its pages were not copied into the cache again after the pull
   END                      only when bad: no DONE or halt, a panic, a driving problem, the layout or the policy wrong,
                            the pages not all written, or the failure never seen (blk: no write error on the failing
                            disk; usb: the disk never gone)
@@ -47,6 +53,9 @@ MIB = 1 << 20
 BOOT_S = 240
 SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
+W_ROWS = ["usb-3mw-1", "usb-3mw-4"]
+SIZES["3mw"] = 3072
+TAIL_KIB = 128
 READS = (("at0", "r0", "0"), ("after1", "r1", "1"), ("after3", "r3", "3"), ("unmapped", "rmap", "u"),
          ("exited", "rexit", "e"))
 BOUND_OF = {"at0": "OTHER-at0", "after1": "OTHER-after1", "after3": "OTHER-after3", "unmapped": "UNMAP",
@@ -235,7 +244,11 @@ def facts(text, mode):
          "cache": re.findall(r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$", text, re.M),
          "done": bool(re.search(r"^MAP DONE$", text, re.M)),
          "halt": bool(re.search(r"^halt$", text, re.M)),
-         "panic": "PANIC" in text}
+         "panic": "PANIC" in text,
+         "warm": re.findall(r"^MAP warm bytes=(-?\d+) errno=(\d+) right=(\d)$", text, re.M),
+         "touch": re.findall(r"^MAP touch rc=(-?\d+) errno=(\d+)$", text, re.M),
+         "boot_given": [int(n) for n in re.findall(r"^block: sda: given up since boot: (\d+) blocks", text, re.M)],
+         "line_given": [int(n) for n in re.findall(r"^block: sda: (\d+) (?:blocks|buffers) given up", text, re.M)]}
     name = "vda" if mode == "blk" else "sda"
     books = re.findall(rf"^block: {name}: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                        rf"(\d+) errors, (\d+) refused", text, re.M)
@@ -260,12 +273,18 @@ def judge(row, text, problem=""):
     out.append(("REQUEUE", "ok" if f["requeued"] == 0 else "bad", f"lines={f['requeued']}"))
     policy = f["cache"][-1][1] if f["cache"] else None
     pages = SIZES[size] // 4
+    warm = size.endswith("w")
+    if warm:
+        given = max(f["boot_given"][-1:] + [sum(f["line_given"])])
+        out.append(("COPIED", "ok" if given < pages else "bad",
+                    f"given={given} since_boot={f['boot_given'][-1:]} lines={len(f['line_given'])} touch={f['touch']}"))
     seen = (f["faildisk"] is not None and int(f["faildisk"][0]) > 0) if mode == "blk" else \
         (bool(f["gone"]) and int(f["gone"][-1]) >= 0)
     if (not f["done"] or not f["halt"] or f["panic"] or problem or f["layout"] != ["ok"] or policy != "write-back"
-            or f["written"] != [str(pages)] or not seen):
+            or f["written"] != [str(pages)] or not seen or (warm and f["warm"] != [("65536", "0", "1")])):
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} layout={f['layout']} "
-                                  f"policy={policy} written={f['written']} failure_seen={seen} {problem}".strip()))
+                                  f"policy={policy} written={f['written']} failure_seen={seen} warm={f['warm']} "
+                                  f"{problem}".strip()))
     dirty = f["cache"][-1][0] if f["cache"] else None
     fd = f["faildisk"]
     fact = (f"dirty_at_halt={dirty} faildisk_errors={fd[0] if fd else None} faildisk_refused={fd[1] if fd else None} "
@@ -276,10 +295,11 @@ def judge(row, text, problem=""):
 def boot(args, row):
     mode, size, cpus = row.split("-")
     kib = SIZES[size]
+    warm = size.endswith("w")
     d = args.work / row
     d.mkdir()
     other = other_image(d, args.work / "mapped")
-    vol, blocks = fail_volume(d, kib)
+    vol, blocks = fail_volume(d, kib + (TAIL_KIB if warm else 0))
     if mode == "blk":
         cfg = d / "fail.cfg"
         cfg.write_text(blkdebug_rules(blocks))
@@ -297,7 +317,7 @@ def boot(args, row):
     devices += ["-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
     (d / "fstab").write_text(table)
     files = ["/m/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/mapped={args.work / 'mapped'}:755"]
-    iso = make_iso(d, args.kernel, [f"/bin/mapped run {kib} {mode}", "/bin/mapped after"], files)
+    iso = make_iso(d, args.kernel, [f"/bin/mapped run {kib} {'usbw' if warm else mode}", "/bin/mapped after"], files)
     guest = Session(d, args, iso, devices)
     problem = ""
     try:
@@ -337,6 +357,7 @@ def check_images(d):
     if "other" not in run(["debugfs", "-R", "cat /which", other]):
         bad.append("other: which")
     for size, kib in SIZES.items():
+        kib += TAIL_KIB if size.endswith("w") else 0
         sub = d / size
         sub.mkdir()
         vol, blocks = fail_volume(sub, kib)
@@ -421,6 +442,24 @@ def selftest():
         bad.append("a disk never gone passed")
     if verdicts("blk-3m-1", good, "RuntimeError('missing ^MAP DONE$')").get("END") != "bad":
         bad.append("a driving problem passed")
+    warm = usb.replace("MAP pull\n", "MAP warm bytes=65536 errno=0 right=1\nMAP pull\n").replace(
+        "MAP exec other", "MAP touch rc=-1 errno=5\nMAP exec other")
+    vw = verdicts("usb-3mw-1", warm)
+    if [b for b, k in vw.items() if k != "ok"] or "COPIED" not in vw:
+        bad.append(f"a right warm row judged {vw}")
+    if "COPIED" in verdicts("usb-3m-1", warm):
+        bad.append("COPIED judged on a cold row")
+    for planted, bound in ((warm + "block: sda: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
+                           (warm.replace("MAP exec other", "block: sda: 500 blocks given up, x\nblock: sda: 300 "
+                                                           "blocks given up, x\nMAP exec other"), "COPIED"),
+                           (warm.replace("warm bytes=65536 errno=0 right=1", "warm bytes=-1 errno=5 right=0"), "END"),
+                           (usb.replace("MAP pull\n", "MAP warm bytes=65536 errno=0 right=0\nMAP pull\n"), "END")):
+        if verdicts("usb-3mw-4", planted).get(bound) != "bad":
+            bad.append(f"a planted {bound} miss in a warm row passed")
+    if verdicts("usb-3mw-1", warm + "block: sda: given up since boot: 767 blocks, their writes lost\n")["COPIED"] != "ok":
+        bad.append("767 blocks given up judged as the mapping copied again")
+    if set(W_ROWS) & set(ROWS) or SIZES["3mw"] != SIZES["3m"]:
+        bad.append("the warm rows")
     rules = blkdebug_rules([10, 11])
     if rules.count("[inject-error]") != 2 or 'sector = "80"' not in rules or 'sector = "88"' not in rules \
             or 'event = "write_aio"' not in rules or 'errno = "5"' not in rules:
@@ -455,7 +494,7 @@ def main(argv):
         print(f"mapped: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
-    if [r for r in rows if r not in ROWS]:
+    if [r for r in rows if r not in ROWS + W_ROWS]:
         print("mapped: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
