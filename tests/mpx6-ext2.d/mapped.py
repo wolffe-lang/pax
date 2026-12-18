@@ -12,8 +12,9 @@ A row is MODE-SIZE-CPUS:
   - SIZE 3m (768 pages, more than the cache's 512 buffers) or 256k (64 pages, the control)
   - the pull fix's warm rows (W_ROWS, asked by name), usb-3mw-1 and -4: usb-3m, with the mapped file's inode and
     indirect block read into the cache just before the pull (the file runs 128 KiB past the mapping; the probe reads
-    64 KiB of that tail, and after the read at once asks for one more page of it, which fails but finds the same
-    metadata). A pulled disk whose metadata are cached lets the flusher copy the mapping's pages into the cache again.
+    /other's r0 first, so the read at once after the pull takes no buffer back, then 64 KiB of that tail; after the
+    read at once it asks for one more page of the tail, whose lookup must find the metadata cached: -1 EIO from its
+    data read). A pulled disk whose metadata are cached lets the flusher copy the mapping's pages into the cache again.
 Each boot has the failing disk (plain ext2, mounted at /m) and a healthy virtio disk (ext2, at /other), both from
 /etc/fstab (write-back). The probe (mapped.c) maps /m/m MAP_SHARED, writes every page, and then, once the failure
 is in place, reads /other: at once, after one flusher turn (6 s) and after three (16 s). It runs /other/hello and
@@ -28,7 +29,8 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
                            its pages were not copied into the cache again after the pull
   END                      only when bad: no DONE or halt, a panic, a driving problem, the layout or the policy wrong,
                            the pages not all written, or the failure never seen (blk: no write error on the failing
-                           disk; usb: the disk never gone)
+                           disk; usb: the disk never gone); on a warm row also the warm read wrong, or the touch
+                           not -1 EIO (its lookup did not find the metadata cached: the row tested nothing)
 FACTS lines carry the halt's dirty count, the failing disk's errors and refusals, and each read's time.
 Exit 0 when every row passed.
 """
@@ -244,8 +246,9 @@ def facts(text, mode):
          "panic": "PANIC" in text,
          "warm": re.findall(r"^MAP warm bytes=(-?\d+) errno=(\d+) right=(\d)$", text, re.M),
          "touch": re.findall(r"^MAP touch rc=(-?\d+) errno=(\d+)$", text, re.M),
-         "boot_given": [int(n) for n in re.findall(r"^block: sda: given up since boot: (\d+) blocks", text, re.M)],
-         "line_given": [int(n) for n in re.findall(r"^block: sda: (\d+) (?:blocks|buffers) given up", text, re.M)]}
+         # the kernel names the volume's device, the partition (kit-usbpull-red): sda1, or sda
+         "boot_given": [int(n) for n in re.findall(r"^block: sda1?: given up since boot: (\d+) blocks", text, re.M)],
+         "line_given": [int(n) for n in re.findall(r"^block: sda1?: (\d+) (?:blocks|buffers) given up", text, re.M)]}
     name = "vda" if mode == "blk" else "sda"
     books = re.findall(rf"^block: {name}: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, "
                        rf"(\d+) errors, (\d+) refused", text, re.M)
@@ -277,9 +280,11 @@ def judge(row, text, problem=""):
     seen = (f["faildisk"] is not None and int(f["faildisk"][0]) > 0) if mode == "blk" else \
         (bool(f["gone"]) and int(f["gone"][-1]) >= 0)
     if (not f["done"] or not f["halt"] or f["panic"] or problem or f["layout"] != ["ok"] or policy != "write-back"
-            or f["written"] != [str(pages)] or not seen or (warm and f["warm"] != [("65536", "0", "1")])):
+            or f["written"] != [str(pages)] or not seen
+            or (warm and (f["warm"] != [("65536", "0", "1")] or f["touch"] != [("-1", "5")]))):
         out.append(("END", "bad", f"done={f['done']} halt={f['halt']} panic={f['panic']} layout={f['layout']} "
                                   f"policy={policy} written={f['written']} failure_seen={seen} warm={f['warm']} "
+                                  f"touch={f['touch']} "
                                   f"{problem}".strip()))
     dirty = f["cache"][-1][0] if f["cache"] else None
     fd = f["faildisk"]
@@ -443,14 +448,18 @@ def selftest():
         bad.append(f"a right warm row judged {vw}")
     if "COPIED" in verdicts("usb-3m-1", warm):
         bad.append("COPIED judged on a cold row")
-    for planted, bound in ((warm + "block: sda: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
-                           (warm.replace("MAP exec other", "block: sda: 500 blocks given up, x\nblock: sda: 300 "
+    for planted, bound in ((warm + "block: sda1: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
+                           (warm + "block: sda: given up since boot: 1536 blocks, their writes lost\n", "COPIED"),
+                           (warm.replace("touch rc=-1 errno=5", "touch rc=0 errno=0"), "END"),
+                           (warm.replace("MAP touch rc=-1 errno=5\n", ""), "END"),
+                           (warm.replace("MAP exec other", "block: sda1: 500 blocks given up, x\nblock: sda1: 300 "
                                                            "blocks given up, x\nMAP exec other"), "COPIED"),
                            (warm.replace("warm bytes=65536 errno=0 right=1", "warm bytes=-1 errno=5 right=0"), "END"),
                            (usb.replace("MAP pull\n", "MAP warm bytes=65536 errno=0 right=0\nMAP pull\n"), "END")):
         if verdicts("usb-3mw-4", planted).get(bound) != "bad":
             bad.append(f"a planted {bound} miss in a warm row passed")
-    if verdicts("usb-3mw-1", warm + "block: sda: given up since boot: 767 blocks, their writes lost\n")["COPIED"] != "ok":
+    if verdicts("usb-3mw-1", warm + "block: sda1: given up since boot: 767 blocks, their writes lost\n")["COPIED"] != "ok" \
+            or verdicts("usb-3mw-1", warm + "block: sdb1: given up since boot: 900 blocks, x\n")["COPIED"] != "ok":
         bad.append("767 blocks given up judged as the mapping copied again")
     if set(W_ROWS) & set(ROWS) or SIZES["3mw"] != SIZES["3m"]:
         bad.append("the warm rows")
