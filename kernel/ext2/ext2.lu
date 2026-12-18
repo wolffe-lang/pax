@@ -3849,23 +3849,27 @@ pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
 }
 
 /// The first entry of directory `d` at or after byte `pos` that is not
-/// `.` or `..` (LOOKUP_BAD for an extent volume's damage): (its inode, 0 at the end; its type byte; its name, copied
-/// to this processor's scratch; the name's length; the position after it).
+/// `.` or `..` (LOOKUP_BAD for an extent volume's damage, and pax#926 for a directory that cannot be read, on every
+/// volume, as `find` says it): (its inode, 0 at the end; its type byte; its name, copied to this processor's
+/// scratch; the name's length; the position after it).
 pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     let b = bs(v)
+    if inode(v, d) == 0 {
+        return (LOOKUP_BAD, 0, 0, 0, pos) // pax#926: its size unknown, never an empty listing
+    }
     let sz = size(v, d)
     var fb = pos / b
     var want = pos % b
     let x = vw(v, V_EXT) != 0
     while fb * b < sz {
         let (blk, _m) = bmap(v, d, fb, false)
-        if x && (blk == 0 || blk == BAD) {
+        if blk == BAD || (x && blk == 0) {
             return (LOOKUP_BAD, 0, 0, 0, sz) // never a short listing
         }
-        if blk != 0 && blk != BAD {
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
-                return (if x { LOOKUP_BAD } else { 0 }, 0, 0, 0, sz)
+                return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
             }
             var o: u64 = 0
             while o + 8 <= b {
@@ -3893,13 +3897,18 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
 }
 
 /// The name directory `d` gives inode `c`, copied to this processor's
-/// scratch: (its address, its length), or (0, 0).
+/// scratch: (its address, its length), or (0, 0). pax#926: (-EIO, 0) when
+/// the directory cannot be read, never "no name" (a length of 0: nothing to
+/// copy from the address).
 pub fn name_of(v: u64, d: u64, c: u64) -> (u64, u64) {
     var pos: u64 = 0
     var guard: u64 = 0
     while guard < 1000000 {
         let (i, _t, a, l, nx) = entry_at(v, d, pos)
-        if i == 0 || i == LOOKUP_BAD {
+        if i == LOOKUP_BAD {
+            return (neg(EIO), 0)
+        }
+        if i == 0 {
             return (0, 0)
         }
         if i == c {
