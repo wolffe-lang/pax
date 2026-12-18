@@ -2294,6 +2294,17 @@ pub fn read_only(i: u64) -> bool {
     on_volume(i) && volume.read_only(vol(i)) != 0
 }
 
+/// The pull fix (part 4): the error a change to read-only volume `v` answers: EIO when its disk is gone (nothing of
+/// it can be written, and its programs hear of the loss as an I/O error), else EROFS.
+fn ro_errno(v: u64) -> u64 {
+    if volume.read_only(v) == volume.RO_GONE { EIO } else { EROFS }
+}
+
+/// The pull fix (part 4): `ro_errno` for inode `i` (kernel/files' changes refused because `read_only`).
+pub fn change_errno(i: u64) -> u64 {
+    if on_volume(i) { ro_errno(vol(i)) } else { EROFS }
+}
+
 /// px63: the block size `stat` gives inode `i` (st_blksize).
 pub fn io_size(i: u64) -> u64 {
     if on_volume(i) { volume.block_size(vol(i)) } else { PAGE }
@@ -2631,7 +2642,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     let v = vol(i)
     let ino = vino(i)
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let max = volume.max_size(v)
     if off >= max {
@@ -2705,7 +2716,7 @@ const P1_BATCH: u64 = 128
 fn vtruncate(i: u64, size: u64) -> u64 {
     let v = vol(i)
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if size > volume.max_size(v) {
         return neg(EFBIG)
@@ -2758,7 +2769,7 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2791,7 +2802,7 @@ fn vmkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2833,7 +2844,7 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2869,7 +2880,7 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
         return neg(EXDEV)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 || ig(i, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2895,7 +2906,7 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, d)
     if i == NONE {
@@ -2918,7 +2929,7 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, d)
     if i == NONE {
@@ -2954,7 +2965,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, od)
     if i == NONE {
