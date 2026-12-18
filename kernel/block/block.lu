@@ -3920,7 +3920,7 @@ fn refused(s: u64, alone: bool) {
         return
     }
     let first = if f & B_FAILED == 0 { B_FAILED | (turn_now() << B_FT_SHIFT) } else { 0 }
-    if alone {
+    if alone || !alone { // PLANT pax#923 company: a refusal in company taken as the buffer's own
         put_hw(s, H_FLAGS, (f | first) & !B_SPLIT)
     } else if f & B_FAILED == 0 {
         put_hw(s, H_FLAGS, f | B_SPLIT | (if plain_data(f) { first } else { 0 }))
