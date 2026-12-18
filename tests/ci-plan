@@ -180,7 +180,8 @@ def plan(paths=None, **kw):
     for k, v in kw.items():
         args += ["--" + k.replace("_", "-"), v]
     env = {k: v for k, v in os.environ.items()
-           if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL")}
+           if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL",
+                        "PAX_CI_REF", "PAX_LARGE_RUNNER")}
     if paths is not None:
         args += ["--paths-from", "-"]
     r = subprocess.run(args, input="\n".join(paths or []) + "\n", capture_output=True, text=True, env=env)
@@ -1918,6 +1919,61 @@ for fam in sorted(set(SHARDS) | {"mpx6-journal"}):
         say(not got["tier"].startswith("ERROR") and not bad, "P17 tests/%s, plan %s (tier %s): %s" % (
             fam, name, got["tier"], "; ".join(bad) if bad else
             ", ".join("%s by %s" % (leg, js[0]) for leg, js in count.items())))
+
+# The runner decision must leave the suite runnable and survive both output forms.
+# An unknown label is refused, not the run: warn, then stay on standard Ubuntu.
+runner_std, runner_paid = "ubuntu-24.04", "pax-runner"
+runner_trunk = "refs/heads/trunk"
+
+
+def runner_case(name, value, trials, want, reason):
+    problems = []
+    with tempfile.TemporaryDirectory() as d:
+        event_file = os.path.join(d, "event.json")
+        for event, ref, fork in trials:
+            out = os.path.join(d, "github-output")
+            with open(event_file, "w") as f:
+                json.dump({"pull_request": {"head": {"repo": {
+                    "fork": fork, "full_name": "fork/pax" if fork else "example/pax"}}}}, f)
+            env = {"PATH": os.environ["PATH"], "EVENT": event, "PAX_CI_REF": ref,
+                   "GITHUB_EVENT_PATH": event_file, "GITHUB_REPOSITORY": "example/pax"}
+            if value is not None:
+                env["PAX_LARGE_RUNNER"] = value
+            args = [PLAN, "--paths-from", "-"]
+            if os.path.exists(out):
+                os.unlink(out)
+            payload = "tests/mpx5-yew\n"
+            plain = subprocess.run(args + ["--github-output", out], input=payload, env=env,
+                                   capture_output=True, text=True)
+            as_json = subprocess.run(args + ["--json"], input=payload, env=env,
+                                     capture_output=True, text=True)
+            fields = dict(line.split("=", 1) for line in plain.stdout.splitlines() if "=" in line)
+            data = json.loads(as_json.stdout) if as_json.returncode == 0 else {}
+            emitted = open(out).read() if os.path.exists(out) else ""
+            if not (plain.returncode == as_json.returncode == 0
+                    and fields.get("heavy_runner") == data.get("heavy_runner") == want
+                    and emitted == plain.stdout and emitted.splitlines().count("heavy_runner=" + want) == 1
+                    and "mpx5-yew" in data.get("suites", [])
+                    and all(want in r.stderr and reason in r.stderr for r in (plain, as_json))):
+                problems.append("%s at %s got %r (exit %d/%d)" %
+                                (event, ref, fields.get("heavy_runner"), plain.returncode, as_json.returncode))
+    row(not problems, "runner/" + name, "; ".join(problems) or "%s: %s" % (want, reason))
+
+
+runner_events = [(ev, runner_trunk, False) for ev in ("push", "schedule", "workflow_dispatch")]
+runner_case("unset", None, runner_events[:1], runner_std, "not configured")
+runner_case("empty", "", runner_events[:1], runner_std, "not configured")
+runner_case("paid", runner_paid, runner_events, runner_paid, "trusted trunk")
+runner_case("standard-fallback", runner_std, runner_events[:1], runner_std, "configured standard")
+runner_case("unknown", "ubuntu-latest", runner_events[:1], runner_std, "WARNING: refusing unknown PAX_LARGE_RUNNER")
+runner_case("fork", runner_paid, [("pull_request", "refs/pull/42/merge", True),
+                                 ("pull_request", runner_trunk, True)], runner_std, "untrusted event or ref")
+runner_case("pull-request", runner_paid, [("pull_request", "refs/pull/42/merge", False),
+                                         ("pull_request_target", runner_trunk, True)],
+            runner_std, "untrusted event or ref")
+runner_case("untrusted-ref", runner_paid, [(ev, "refs/heads/topic", False) for ev, _, _ in runner_events]
+            + [("workflow_dispatch", "refs/tags/trunk", False), ("workflow_dispatch", "", False)],
+            runner_std, "untrusted event or ref")
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)

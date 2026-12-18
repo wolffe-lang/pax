@@ -40,27 +40,70 @@ PINNED = {'macos-run': 'macos-latest'}
 IMAGES = {'ubuntu-24.04': ('ubuntu', '24.04', 'ubuntu24')}
 
 
-def jobs(text):
-    """Each job of a workflow's `jobs:` map, with its `runs-on` (None when
-    the job names none, e.g. a reusable workflow's `uses:`)."""
+HEAVY = ('mpx5-yew', 'mpx5-screen', 'mpx6-install')
+FROM_PLAN = '${{ needs.plan.outputs.heavy_runner }}'
+IMAGE_STEP = '''      - name: verify the selected Ubuntu image
+        env:
+          PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
+        run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"'''
+
+
+def job_blocks(text):
+    """Each job and its indented block in the workflow's jobs map."""
     body = text.split('\njobs:\n', 1)[1]
-    found = []
-    for m in re.finditer(r'^  ([A-Za-z0-9_-]+):[ \t]*\n((?:(?:    .*|[ \t]*)\n)*)', body, re.M):
-        ro = re.search(r'^    runs-on:[ \t]*(.*?)[ \t]*$', m[2], re.M)
-        found.append((m[1], ro[1] if ro else None))
-    return found
+    return [(m[1], m[2]) for m in re.finditer(
+        r'^  ([A-Za-z0-9_-]+):[ \t]*\n((?:(?:    .*|[ \t]*)\n)*)', body, re.M)]
+
+
+def selector(block):
+    names = re.findall(r'^    runs-on:[ \t]*(.*?)[ \t]*$', block, re.M)
+    return names[0] if len(names) == 1 else None
 
 
 def check_jobs(text):
-    """The runner/<job> rows: [(ok, line)]."""
+    """Image-family checks; check_route holds the opt-in to its exact wiring."""
     rows = []
-    for job, label in jobs(text):
-        want = PINNED.get(job, LINUX)
-        ok = label == want
+    for job, block in job_blocks(text):
+        label = selector(block)
+        want = (LINUX, FROM_PLAN) if job in HEAVY else (PINNED.get(job, LINUX),)
+        ok = label in want
         rows.append((ok, '%s runner/%s runs-on %s%s' % (
             'PASS' if ok else 'FAIL', job, label or '(none)',
-            '' if ok else ', not %s (pax#474: a moving label moves the image under the run)' % want)))
+            '' if ok else ', expected %s (only pinned images are allowed)' % ' or '.join(want))))
     return rows
+
+
+def check_route(text):
+    """One planner input/output, exactly three consumers, no bypass or extra label."""
+    blocks = dict(job_blocks(text))
+    plan = blocks.get('plan', '')
+    plan_step = plan.partition('      - name: the plan\n')[2]
+    bindings = (
+        '        id: plan',
+        '          EVENT: ${{ github.event_name }}',
+        '          PAX_CI_REF: ${{ github.ref }}',
+        '          PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}',
+        '        run: tools/ci-plan --github-output "$GITHUB_OUTPUT"',
+    )
+    binding = (selector(plan) == LINUX and text.count('vars.PAX_LARGE_RUNNER') == 1
+               and '      heavy_runner: ${{ steps.plan.outputs.heavy_runner }}' in plan.splitlines()
+               and all(line in plan_step.splitlines() for line in bindings))
+    cases = [('plan-binding', binding, 'plan reads the switch and trusted context on standard Ubuntu')]
+    for job in HEAVY:
+        block = blocks.get(job, '')
+        steps = re.split(r'(?=^      - )', block, flags=re.M)
+        second = [line for line in steps[2].splitlines()
+                  if line.strip() and not line.lstrip().startswith('#')] if len(steps) >= 3 else []
+        expected_steps = (len(steps) >= 3 and steps[1].startswith('      - uses: actions/checkout@')
+                          and second == IMAGE_STEP.splitlines())
+        route = (selector(block) == FROM_PLAN and '    needs: plan' in block.splitlines()
+                 and "    if: contains(fromJSON(needs.plan.outputs.suites), '%s')" % job in block.splitlines()
+                 and expected_steps)
+        cases.append(('route/' + job, route, 'uses only the plan output and verifies the selected image first'))
+    extra = sorted(job for job, block in blocks.items() if job not in HEAVY
+                   and 'needs.plan.outputs.heavy_runner' in block)
+    cases.append(('no-extra-consumers', not extra, 'extra consumers: ' + (' '.join(extra) or 'none')))
+    return [(ok, '%s runner/%s %s' % ('PASS' if ok else 'FAIL', name, detail)) for name, ok, detail in cases]
 
 
 def check_workflows(names):
@@ -110,12 +153,47 @@ def selftest():
     cases = [('jobs', got == want, '%s' % got)]
     cases.append(('workflows', check_workflows(['ci.yml'])[0] and
                   not check_workflows(['ci.yml', 'other.yml'])[0], ''))
+    wired = '''name: t
+on: push
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      heavy_runner: ${{ steps.plan.outputs.heavy_runner }}
+    steps:
+      - name: the plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          PAX_CI_REF: ${{ github.ref }}
+          PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}
+        run: tools/ci-plan --github-output "$GITHUB_OUTPUT"
+'''
+    for job in HEAVY:
+        wired += (f'  {job}:\n    needs: plan\n'
+                  f"    if: contains(fromJSON(needs.plan.outputs.suites), '{job}')\n"
+                  f'    runs-on: {FROM_PLAN}\n    steps:\n      - uses: actions/checkout@v4\n{IMAGE_STEP}\n')
+    cases.append(('route-bypasses', all(ok for ok, _ in check_jobs(wired) + check_route(wired)) and
+                  all(any(not ok for ok, _ in check_jobs(odd) + check_route(odd)) for odd in (
+                      wired.replace('          PAX_CI_REF: ${{ github.ref }}\n', ''),
+                      wired.replace('heavy_runner: ${{ steps.plan.outputs.heavy_runner }}', 'heavy_runner: pax-runner'),
+                      wired.replace('    runs-on: ' + FROM_PLAN, '    runs-on: pax-runner'),
+                      wired.replace('    runs-on: ' + FROM_PLAN, '    runs-on: [self-hosted, Linux]'),
+                      wired.replace('    runs-on: ' + FROM_PLAN, '    runs-on: ubuntu-24.04'),
+                      wired.replace(IMAGE_STEP, IMAGE_STEP.replace('        env:', '        if: false\n        env:')),
+                      wired + '  extra:\n    runs-on: ' + FROM_PLAN + '\n',
+                  )), 'refuses missing trust input, forced label, bypasses, and extra consumers'))
     for name, image_os, ok in [('os-release-24.04', 'ubuntu24', True), ('os-release-24.04', None, True),
                                ('os-release-24.04', 'ubuntu26', False), ('os-release-26.04', 'ubuntu26', False),
                                ('os-release-26.04', None, False), ('no-such-file', None, False)]:
         verdict = check_image(LINUX, d / name, image_os, None)
         cases.append(('image %s ImageOS=%s' % (name, image_os or 'unset'), verdict[0] == ok, verdict[1]))
-    failed = False
+    paid = 'pax-runner'
+    paid_image = (paid in IMAGES and
+                  check_image(paid, d / 'os-release-24.04', 'ubuntu24', None)[0] and
+                  not check_image(paid, d / 'os-release-26.04', 'ubuntu26', None)[0])
+    print('%s runner/paid-image larger runner uses Ubuntu 24.04, not 26.04' % ('PASS' if paid_image else 'FAIL'))
+    failed = not paid_image
     for name, ok, detail in cases:
         print('%s runner/selftest %s%s' % ('PASS' if ok else 'FAIL', name, '' if ok else ': ' + detail))
         failed |= not ok
@@ -128,7 +206,8 @@ def main(argv):
     runner = '--runner' in argv
     rest = [a for a in argv if a != '--runner']
     workflow = Path(rest[0]) if rest else WORKFLOWS / 'ci.yml'
-    rows = check_jobs(workflow.read_text())
+    text = workflow.read_text()
+    rows = check_jobs(text) + check_route(text)
     if not rest:
         rows.append(check_workflows(p.name for p in WORKFLOWS.iterdir()))
     if runner:
