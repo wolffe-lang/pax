@@ -146,12 +146,14 @@
 #      kernel, BIOS, one boot a row (jnl two): the other disk's reads and a
 #      program on it never fail for want of a buffer, with plain writes of
 #      6 MiB or a 3 MiB shared mapping on the refusing disk; what it refused is
-#      given up after three flusher turns, or for room, and counted, by device,
-#      in the kernel's lines and /proc/pax-cpus' io-given-up (against the
-#      writes the row made); fsync and syncfs of its volume answer EIO every
-#      time after; a refusal that heals loses no byte; an ext3 volume's journal
-#      keeps its log, so a second boot replays it, e2fsck clean. Both self-tests
-#      (the judges, no boot) first.
+#      given up after three flusher turns (none before), or for room, and
+#      counted, by device, in the kernel's lines and /proc/pax-cpus'
+#      io-given-up (against the writes the row made: one refused block among
+#      64 gives up that one, and the rest reach the disk); e2fsck asks to fix
+#      nothing after; fsync and syncfs of its volume answer EIO every time
+#      after; a refusal that heals loses no byte; an ext3 volume's journal
+#      keeps its log, so a second boot replays it, e2fsck clean. Both scripts
+#      run whichever fails. Both self-tests (the judges, no boot) first.
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -526,11 +528,14 @@ elif [ ! -f "$gk" ]; then
     bad "E15: no $tier kernel at $gk"
     return
 fi
-if python3 -I "$D/giveup.py" "$gk" "$gw/giveup" --label "$tier" --firmware bios &&
-    python3 -I "$D/mapped.py" "$gk" "$gw/mapped" --label "$tier" --rows blk-3m-1,blk-3m-4,blk-256k-1 --firmware bios; then
+# both always run, so every row reports whether or not the other script's rows pass
+local grc=0 mrc=0
+python3 -I "$D/giveup.py" "$gk" "$gw/giveup" --label "$tier" --firmware bios || grc=$?
+python3 -I "$D/mapped.py" "$gk" "$gw/mapped" --label "$tier" --rows blk-3m-1,blk-3m-4,blk-256k-1 --firmware bios || mrc=$?
+if [ "$grc" = 0 ] && [ "$mrc" = 0 ]; then
     say "PASS E15 $tier bios: a disk that refuses writes takes no other disk's reads; what it refused is given up after three turns or for room, counted by device in the log and /proc, reported by every fsync, syncfs and sync of its volume; a refusal that heals loses nothing; a journal's log outlives it"
 else
-    bad "E15 $tier bios: giveup.py and mapped.py (their named rows above)"
+    bad "E15 $tier bios: giveup.py exit $grc, mapped.py exit $mrc (their named rows above)"
 fi
 }
 
