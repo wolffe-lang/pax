@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A disk that refuses writes no longer takes the other disks down** (pax#923). A write that failed stayed in the
+  block cache until a write of it succeeded, so a disk that never accepted writes kept them for good; once they were
+  the whole cache (2 MiB of plain writes, or a 3 MiB shared mapping copied in each flush), every read on every disk
+  failed and nothing recovered before a restart. Now a write refused for three flusher turns (about 15 s), or sooner
+  when no buffer can be had, is given up: `block: vda: N blocks given up, their writes lost (the disk refuses writes);
+  M since boot`, and `io-given-up vda M` in /proc/pax-cpus. Every later fsync, syncfs, msync and sync of that volume
+  answers EIO until it is unmounted (Linux reports such an error once to each open file; PAX keeps no error a file,
+  so it reports it every time), and the volume is never marked clean. A refusal that clears within the three turns
+  loses nothing, and an ext3 volume's journal keeps its log for the next mount. Rows: tests/mpx6-ext2 E15
+  (tests/mpx6-ext2.d/giveup.py, mapped.py).
+
 - **A file block that cannot be read no longer stops the machine** (pax#652). `sendfile` (onto /dev/null, a pipe,
   the console, a file, a block device's node or a pty), `copy_file_range` and `splice` from a file asked again for
   a block that could not be read (a disk error, or a block pointer past the volume's end) and never returned, with
