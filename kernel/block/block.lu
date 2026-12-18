@@ -4044,6 +4044,19 @@ pub fn gone(d: u64) -> bool {
     dw(disk, D_DRV) == DRV_USB && !usb_storage.up(dw(disk, D_UNIT))
 }
 
+/// The pull fix (part 4): whether any device's disk is gone (`gone`), so `give_up_gone`, on the cache's every miss
+/// once it is full (`victim`), passes no buffer when none is.
+fn any_gone() -> bool {
+    var d: u64 = 0
+    while d < count() {
+        if gone(d) {
+            return true
+        }
+        d += 1
+    }
+    false
+}
+
 /// The pull fix (part 4): every dirty buffer of a disk that is gone given up at once, as #923 gives up a refused write
 /// (counted in D_GIVEN and K_GIVEN, so its volume's fsync and sync answer -EIO), with no turns to wait and no write
 /// alone. Not one a request in flight holds (it ends at once, refused, and the next call takes it), nor a running or
@@ -4051,7 +4064,7 @@ pub fn gone(d: u64) -> bool {
 /// such device that gave up any: "block: sda1: N buffers given up, their writes lost (the disk is gone); K clean ones
 /// left to the cache". The number given up.
 pub fn give_up_gone() -> u64 {
-    if base() == 0 {
+    if base() == 0 || !any_gone() {
         return 0
     }
     var n: u64 = 0
@@ -4173,6 +4186,9 @@ fn victim() -> u64 {
     if made == 0 {
         return NB
     }
+    // the pull fix (part 4): a disk that is gone gives up every dirty buffer it may first, before the hand queues any
+    // for writing (then it is the queue's, which `give_up_gone` passes by, and its refusal is waited for)
+    let _g = give_up_gone()
     let s = hand_pick(made)
     if s != NB {
         return s
@@ -4209,7 +4225,7 @@ fn victim() -> u64 {
             return s2
         }
     }
-    // the pull fix (part 4): a disk that is gone gives up every dirty buffer it may, at once; the hand looks again
+    // the pull fix (part 4): a disk gone since the hand first looked gives up every dirty buffer it may; it looks again
     if give_up_gone() != 0 {
         let s3 = hand_pick(made)
         if s3 != NB {
