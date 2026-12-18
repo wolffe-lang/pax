@@ -4080,9 +4080,8 @@ fn any_gone() -> bool {
 /// The pull fix (part 4): every dirty buffer of a disk that is gone given up at once, as #923 gives up a refused write
 /// (counted in D_GIVEN and K_GIVEN, so its volume's fsync and sync answer -EIO), with no turns to wait and no write
 /// alone. Not one a request in flight holds (it ends at once, refused, and the next call takes it), nor a running or
-/// committing transaction's, a chain's copy or a reservation's: kept until the volume is unmounted. One line for each
-/// such device that gave up any: "block: sda1: N buffers given up, their writes lost (the disk is gone); K clean ones
-/// left to the cache". The number given up.
+/// committing transaction's (kernel/ext2 gives those up after its journal has failed: `give_up_tx`), a chain's copy or
+/// a reservation's. One line for each such device that gave up any (`say_gone`). The number given up.
 pub fn give_up_gone() -> u64 {
     if base() == 0 || !any_gone() {
         return 0
@@ -4107,26 +4106,89 @@ pub fn give_up_gone() -> u64 {
         let g = dw(d, D_GIVEN)
         let was = dw(d, D_GIVEN_SAID)
         if gone(d) && g != was {
-            var clean: u64 = 0
-            var t: u64 = 0
-            while t < st(S_MADE) {
-                let k = hw(t, H_KEY)
-                if k != 0 && key_dev(k) == d + 1 && hw(t, H_FLAGS) & (B_VALID | B_DIRTY) == B_VALID {
-                    clean += 1
-                }
-                t += 1
-            }
-            log.put("block: ")
-            put_name(d)
-            log.put(": ")
-            log.dec((g - was) as int)
-            log.put(" buffers given up, their writes lost (the disk is gone); ")
-            log.dec(clean as int)
-            log.put(" clean ones left to the cache")
-            log.end()
+            say_gone(d, g - was, 0)
             put_dw(d, D_GIVEN_SAID, g)
         }
         d += 1
+    }
+    n
+}
+
+/// The pull fix (part 4): the give-up line of device `d`, whose disk is gone: "block: sda1: N buffers given up, their
+/// writes lost (the disk is gone); K clean ones left to the cache", with ", T of them a transaction's" after "given up"
+/// when `t` of the `n` were a journal transaction's (K3, `give_up_tx`).
+fn say_gone(d: u64, n: u64, t: u64) {
+    var clean: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let k = hw(s, H_KEY)
+        if k != 0 && key_dev(k) == d + 1 && hw(s, H_FLAGS) & (B_VALID | B_DIRTY) == B_VALID {
+            clean += 1
+        }
+        s += 1
+    }
+    log.put("block: ")
+    put_name(d)
+    log.put(": ")
+    log.dec(n as int)
+    log.put(" buffers given up")
+    if t != 0 {
+        log.put(", ")
+        log.dec(t as int)
+        log.put(" of them a transaction's")
+    }
+    log.put(", their writes lost (the disk is gone); ")
+    log.dec(clean as int)
+    log.put(" clean ones left to the cache")
+    log.end()
+}
+
+/// The pull fix (part 4, K3): whether slot `s` is a dirty buffer of device `d` that a journal transaction holds (B_JRUN,
+/// the running one; B_JCOM, the committing one) and that no request or chain copy holds (BUSY, B_SN, B_RESV).
+fn tx_takes(s: u64, d: u64) -> bool {
+    let f = hw(s, H_FLAGS)
+    let k = hw(s, H_KEY)
+    f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM) != 0 && f & (BUSY | B_SN | B_RESV) == 0 && k != 0 && key_dev(k) == d + 1
+}
+
+/// The pull fix (part 4, K3): when device `d`'s disk is gone and a journal transaction holds dirty buffers of it that
+/// can be taken (`tx_takes`), one fault counted on it first (pax#901's D_JFAULTS), so its journal, asked next
+/// (kernel/journal's `failed`), says it failed before they go (`give_up_tx`). Whether it holds any.
+pub fn tx_fault(d: u64) -> bool {
+    if base() == 0 || d >= count() || !gone(d) {
+        return false
+    }
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if tx_takes(s, d) {
+            fault(d)
+            return true
+        }
+        s += 1
+    }
+    false
+}
+
+/// The pull fix (part 4, K3): device `d`'s journal transactions' dirty buffers given up, its disk gone (kernel/ext2
+/// asks after `tx_fault` and the journal's `failed`): none can land, since a gone disk takes no commit. Counted as any
+/// given up (#923's `give_up`), and said in one line naming them (`say_gone`). The number given up.
+pub fn give_up_tx(d: u64) -> u64 {
+    if base() == 0 || d >= count() || !gone(d) {
+        return 0
+    }
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if tx_takes(s, d) {
+            give_up(s)
+            n += 1
+        }
+        s += 1
+    }
+    if n != 0 {
+        put_st(S_GIVES, st(S_GIVES) + 1)
+        say_gone(d, n, n)
+        put_dw(d, D_GIVEN_SAID, dw(d, D_GIVEN_SAID) + n)
     }
     n
 }
