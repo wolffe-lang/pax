@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Interrupted kernel rollback (#958, #959)
+
+- PAX at `887214d2`: read `user/pax-boot`, `user/disktools/paxfat`, `kernel/fstab`, `kernel/bootmark`,
+  `kernel/kmain_console.lu` and the installer tests for the trial record, FAT menu switch and fourth-count
+  halt. Reused the project's `flushdisk.py` recorder and `tools/qemu-halt` register checks.
+- QEMU 8.2 with KVM, BIOS and OVMF, `debugfs`, `dumpe2fs` and `e2fsck` 1.47.0: used only as programs
+  on disposable images. The package and test archive inputs are the same as in the rescue trial below.
+
 ## Rescue during a kernel package trial
 
 - PAX at `bc50d4bc`: read `user/pax-boot`, `user/pax-rescue`, `docs/BOOT.md`, the installer tests and disk

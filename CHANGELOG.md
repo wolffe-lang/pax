@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An interrupted rollback no longer reopens the failed kernel trial** (#958, #959). When the previous
+  kernel is already the default, sync finishes the verified rollback record before considering another
+  trial. It also finishes the log and counter cleanup after a cut. A different root partition or package
+  generation refuses the pending change without rewriting the menu or receipt. An interrupted confirmation
+  needs a separate check; sync reports `confirmation-pending`.
+
 - **A metadata block that cannot be read answers EIO, never "not there"** (pax#926). On a plain ext2 or ext3
   volume, a directory block, a block of a directory's or a file's map, an inode table block or a group descriptor
   block that failed to read was taken for an answer: a lookup answered ENOENT, a create added a second entry of a

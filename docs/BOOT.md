@@ -1491,7 +1491,7 @@ overflow) restarts the machine instead, through the reset control register at po
 the next attempt comes without a person. The kernel's own end, and a halt or power-off a program asks for, still
 halt. The third attempt does not run `/etc/pax-run`: its one program is
 `/usr/lib/pax-boot/pax-boot rollback`, which makes the previous kernel the default again (the only kernel entry,
-without the word), appends why to `/var/log/pax-boot.log`, removes the attempts file and records the failed kernel;
+without the word), records the failed kernel, appends why to `/var/log/pax-boot.log` and removes the attempts file;
 when it ends with status 0 the kernel restarts into the previous kernel. The next `sync` refuses the failed kernel by
 name (`trial-failed`) until the root's kernel package changes. A kernel that fails before its root is readable never
 reaches that program; the CMOS count bounds it instead: past three boots the kernel stops at its first screen line
@@ -1510,6 +1510,29 @@ back on the previous kernel within three attempts), BT2 (a good kernel is counte
 kernel that panics before its disk halts on the line above at its fourth boot, and the previous entry then boots),
 BT4 (a boot without the word keeps the marks' layout) and BT6 (a kernel from before the trial leaves the two bytes as
 they were).
+
+#### If rollback loses power
+
+The boot menu and the root filesystem have separate writes. Before replacing the menu, `pax-boot` records
+its intended digest as pending. If power fails **after** the previous kernel becomes the default, the next
+`pax-boot boot` or `pax-boot sync` can finish that rollback without replacing the menu again. It checks the
+recorded package generation, root PARTUUID, original trial, complete proposed menu and retained boot files.
+The failed kernel stays installed but cannot become the default again on sync. If only cleanup was interrupted,
+sync finishes the log and removes the spent counter without repeating the log entry.
+
+An incomplete or inconsistent record is not permission to start a new trial. `rollback-not-published` means
+the old trial menu still stands. `rollback-unverified` names a mismatch or missing evidence. An edited menu
+can also give `boot-config-modified`. In those cases leave the files in place, choose the previous or rescue
+entry at the console and check the disk and package generation before proceeding. `confirmation-pending`
+means confirmation was interrupted, not that the candidate failed. Sync does not complete confirmation
+automatically. Only finish confirmation from a verified, working boot of the candidate.
+
+`tests/mpx6-install --only rollback-replay --firmware both --inputs DIR --work DIR2` uses the signed
+`kernel-rescue` inputs above. It deliberately faults the test kernel as it starts its first program and
+boots a copy after each nonempty group of writes made durable by a flush or forced write. An independent
+journal replay checks another copy. The test distinguishes returning to the confirmed kernel from the
+fourth-count halt **before** the menu switch. It does not simulate torn sectors or prove that physical
+hardware honors flushes.
 
 ## What a boot leaves behind (px118)
 
