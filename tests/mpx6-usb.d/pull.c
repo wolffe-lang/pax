@@ -10,8 +10,9 @@
    directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files). A busy one asks umount twice,
    lets go, and asks again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at
    /mnt, the same mount point, reads origin, and fsyncs a new file there.
-   giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; the tail holds on
-   until 30 s past the pull, the heartbeat running, so the harness can time the kernel's give-up lines. */
+   giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; /other's reads are
+   64 KiB each (small1, small2), so no reader presses the cache for room; the tail holds on until 30 s past the pull,
+   the heartbeat running, so the harness can time the kernel's give-up lines. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -373,7 +374,13 @@ int main(int argc, char **argv) {
         say("gone ms=%ld", wait_gone("/dev/sda1", 120000));
         tg = now_ms();
     }
-    if (!beat) {
+    if (!strcmp(scn, "giveup")) {
+        /* 4b: 64 KiB of the other disk each time, so no reader presses the cache for room in the window: whatever
+           the kernel gives up there, it gives up by itself */
+        read_back("other1", "/other/small1", 65536, 'q');
+        sleep(6); /* one flusher turn */
+        read_back("other2", "/other/small2", 65536, 'r');
+    } else if (!beat) {
         read_back("other1", "/other/big1", MIB, 'o');
         sleep(6); /* one flusher turn */
         read_back("other2", "/other/big2", 2 * MIB, 'p');
