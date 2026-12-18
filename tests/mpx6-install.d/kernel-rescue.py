@@ -155,7 +155,7 @@ def check_root(disk, d, n, manifest, kernel, ha, rescue, menu):
           f'archive={sha(rescue)} menu={sha(menu)}', flush=True)
 
 
-def inspect(disk, d, n, uuid, manifest, a, b, rescue):
+def inspect(disk, d, n, uuid, manifest, a, b, rescue, *, extra=''):
     esp = boot['Esp'](disk)
     try:
         menu = esp.read('/boot/limine/limine.conf')
@@ -166,7 +166,7 @@ def inspect(disk, d, n, uuid, manifest, a, b, rescue):
             need(esp.read('/boot/pax-2-1') == b, 'candidate bytes')
         text = menu.decode()
         entries = boot['limine_entries'](text)
-        base = f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw pax.kernel='
+        base = f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw{extra} pax.kernel='
         old = ('PAX 1-1' + (' (previous kernel)' if n == 2 else ''), 'boot():/boot/pax', base + sha(a)[:16])
         new = ('PAX 2-1', 'boot():/boot/pax-2-1', base + sha(b)[:16] + ' pax.trial=3')
         need(entries[:-1] == ([old] if n == 1 else [new, old]), f'wrong kernel menu {entries!r}')

@@ -1416,7 +1416,7 @@ BOOT_LINE = re.compile(r'PAX: the console$', re.M)
 class Machine:
     """One QEMU process booting one disk: its serial log, its monitor (tests/mpx6-bootlog.d's shape)."""
 
-    def __init__(self, d, fw, img, typed=False):
+    def __init__(self, d, fw, img, typed=False, *, nbd=None):
         self.d = d
         self.serial, self.sock = d / 'serial.log', d / 'monitor.sock'
         self.wfd = None
@@ -1431,8 +1431,14 @@ class Machine:
             port = f'pipe:{d / "com1"}'
             threading.Thread(target=self.pump, daemon=True).start()
         a = ['qemu-system-x86_64', '-machine', 'q35', '-m', '768', '-display', 'none', '-nic', 'none',
-             '-serial', port, '-monitor', f'unix:{self.sock},server,nowait',
-             '-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
+             '-serial', port, '-monitor', f'unix:{self.sock},server,nowait']
+        if nbd is None:
+            a += ['-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
+        else:
+            # The same volatile write cache and durable epochs as powercut.py.
+            a += ['-blockdev', f'driver=nbd,node-name=n0,server.type=unix,server.path={nbd}',
+                  '-blockdev', 'driver=raw,node-name=d0,file=n0',
+                  '-device', 'virtio-blk-pci,drive=d0,write-cache=on,bootindex=0,serial=PX71-ROOT']
         if os.access('/dev/kvm', os.R_OK | os.W_OK):
             a += ['-enable-kvm', '-cpu', 'host']
         if fw == 'uefi':
