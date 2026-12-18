@@ -12,7 +12,13 @@
    /mnt, the same mount point, reads origin, and fsyncs a new file there.
    giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; /other's reads are
    64 KiB each (small1, small2), so no reader presses the cache for room; the tail holds on until 30 s past the pull,
-   the heartbeat running, so the harness can time the kernel's give-up lines. */
+   the heartbeat running, so the harness can time the kernel's give-up lines.
+   obs926 (ext3; the journal's order, and what pax#926 answers): the volume as its image left it, never synced here, so
+   none of its blocks waits for a checkpoint; big8's mode changed again and again, so its inode's block is in the
+   running transaction when the disk goes and no transfer is in flight. Its mode is changed until the journal's commit
+   count moves (a flusher turn committed), so the pull, 300 ms after `PULL idle`, comes far from the next turn; then
+   until the volume refuses. Three flusher turns later: a name never looked up is asked, and big8's last part read
+   (its map never read): `PULL observe ...`, printed, never judged. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -135,6 +141,20 @@ static long write_file(const char *path, long bytes, int t) {
     return done;
 }
 
+/* obs926: the journal's commit count from its /proc/fs/jbd2 info ("sequence <next>, <commits> commit(s)"), or -1. */
+static long commits(const char *info) {
+    char t[512] = {0};
+    int fd = open(info, O_RDONLY);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, t, sizeof(t) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    const char *at = strstr(t, "sequence ");
+    long seq = 0, c = -1;
+    if (at == NULL || sscanf(at, "sequence %ld, %ld", &seq, &c) != 2) return -1;
+    return c;
+}
+
 /* pax#921: whether /proc/mounts lists a mount at `point` (1), not (0), or cannot be read (-1). */
 static int listed(const char *point) {
     int fd = open("/proc/mounts", O_RDONLY);
@@ -250,6 +270,35 @@ int main(int argc, char **argv) {
         say("op pwrite rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
         t0 = now_ms(); errno = 0; r = fsync(fd); e = r < 0 ? errno : 0;
         say("op fsync rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
+        if (fd >= 0) close(fd);
+    } else if (!strcmp(scn, "obs926")) {
+        const char *info = "/proc/fs/jbd2/sda1-8/info";
+        long c0 = commits(info), c = c0;
+        int flip = 0;
+        t0 = now_ms();
+        while (c0 >= 0 && c == c0 && now_ms() - t0 < 12000) {
+            if (chmod("/mnt/big8", (flip ^= 1) ? 0600 : 0644) != 0) break;
+            usleep(1000);
+            c = commits(info);
+        }
+        say("aligned commits=%ld..%ld ms=%ld", c0, c, now_ms() - t0);
+        kill(child, SIGUSR1);
+        say("idle");
+        t0 = now_ms(); errno = 0;
+        while ((r = chmod("/mnt/big8", (flip ^= 1) ? 0600 : 0644)) == 0 && now_ms() - t0 < 60000) usleep(1000);
+        e = r < 0 ? errno : 0;
+        say("op chmod rc=%ld errno=%d ms=%ld", r, e, now_ms() - t0);
+        sleep(15); /* three flusher turns */
+        struct stat sb;
+        errno = 0; r = stat("/mnt/origin", &sb); e = r < 0 ? errno : 0;
+        say("observe stat name=/mnt/origin rc=%ld errno=%d", r, e);
+        errno = 0;
+        int fd = open("/mnt/big8", O_RDONLY);
+        int oe = fd < 0 ? errno : 0;
+        errno = 0;
+        r = fd >= 0 ? pread(fd, buf, 65536, 6 * MIB) : -1;
+        e = r < 0 ? errno : 0;
+        say("observe read path=/mnt/big8 at=6291456 open_errno=%d bytes=%ld errno=%d", oe, r, e);
         if (fd >= 0) close(fd);
     } else if (!strcmp(scn, "fill")) {
         t0 = now_ms();
