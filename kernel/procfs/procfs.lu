@@ -1989,6 +1989,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
 ///     prevscreen <drawn|refused|not drawn|none>
 ///     serial <absent|present> tty <mirrored|log> dropped <n>
 ///     trial <count> of 3 cmos 0x76-0x77 <claimed|held|refused|off>   (B4: under pax.trial=3 alone)
+///     staged-mount-error <errno>   (only on an early staged mount failure)
 ///
 /// (px129: `serial` says whether COM1 answered, whether programs' terminal
 /// output goes to it (`log`: `pax.serial=log`, the kernel's own lines only)
@@ -2010,6 +2011,8 @@ fn paxboot(base: u64) -> u64 {
     n = paxboot_screen(base, n, from)
     n = paxboot_serial(base, n)
     n = paxboot_trial(base, n)
+    let errno = fstab.staged_mount_errno()
+    if errno != 0 { n = put_dec(base, put_s(base, n, "\nstaged-mount-error "), errno) }
     put_b(base, n, 10)
 }
 

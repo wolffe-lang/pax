@@ -746,6 +746,20 @@ fn kernel_reason(c: int) -> str {
     ""
 }
 
+/// The current boot knows why the mount failed even if the kernel could
+/// not reach the attempts file. The previous boot log is not evidence.
+fn early_mount_error(root: str) -> str {
+    let facts = fs_read_text("{root}/proc/pax-boot") else |_| ""
+    for line in facts.lines() {
+        let fields = line.words()
+        if fields.len == 2 && fields[0] == "staged-mount-error" {
+            let code = fields[1].to_int() else |_| 0
+            if code > 0 && code <= 4095 { return "the staged root did not mount (errno {code})" }
+        }
+    }
+    ""
+}
+
 fn boot_hook(mut u: Up) -> int {
     let st = stage_dir(u)
     if !fs_is_dir(st) || !is_root() { return 0 }
@@ -760,7 +774,8 @@ fn boot_hook(mut u: Up) -> int {
     let letter = if att.len == 8 then att[7] as int else 48
     if conf.contains(STAGED_WORD) {
         // The installed root runs while the ESP is armed: the staged program did not run.
-        let reason = kernel_reason(letter)
+        let early = early_mount_error(u.root)
+        let reason = if early.len != 0 then early else kernel_reason(letter)
         let pb = put_back(u, u.root, dev)
         fs_remove("{st}/armed") else |_| {}
         fs_remove("{st}/attempts") else |_| {}

@@ -70,7 +70,7 @@
 //! either case, as Linux reads it), and `UUID=…` and `LABEL=…`, which
 //! the Linux kernel alone refuses (measured: `VFS: Cannot open root
 //! device "UUID=…"`, a panic: an initramfs serves them there) and PAX
-//! serves as this table does (a named drift). `rootfstype=` is `ext2` or
+//! serves as this table does (a named drift). `rootfstype=` is `ext2`, `ext3`, `ext4` or
 //! absent; `rw` mounts it read-write, else it is read-only (Linux 7.2.8's
 //! answer with neither word, measured, where bootparam(7) says `rw` is
 //! the default). The volume is mounted over the memory's root
@@ -104,9 +104,9 @@
 //! `model=<model> serial=<serial>`, `#` and blank lines saying nothing,
 //! any other line refusing the whole list), takes the one disk whose
 //! model and serial (kernel/block's identity, trimmed, as sysfs gives
-//! it) a line names, and mounts its GPT partition 2 at sector 135168,
+//! it) a line names, and mounts GPT partition 2 after its 64 or 512 MiB ESP,
 //! PAX's root, read-write at /mnt/target (made in the memory tree) only
-//! when its ext2 label is `pax-root`; the line names it by PARTUUID.
+//! when its label is `pax-root`; the line names it by PARTUUID.
 //! Nothing else is ever mounted there; without the word nothing is read
 //! and nothing is said. The ESP (partition 1) is not mounted: PAX has
 //! no FAT driver, and pax-install writes it through the disk's node, as
@@ -147,7 +147,7 @@ pub const FLUSH_TICKS: u64 = 500
 var write_back: u64 = 0
 var flushed: u64 = 0
 // px115: the staged boot's outcome (`load_staged`): 0 not asked, 1 the
-// archive is `/`, 2 asked and refused (the installed root boots instead).
+// archive is `/`, 2 + mount errno on refusal (errno 0 for other causes).
 var staged: u64 = 0
 // pax#849: while USB disks are still to be attached (`defer_usb`), 1; and the
 // lines of /etc/fstab (bit i: line i) whose device was not found then and may
@@ -579,6 +579,30 @@ fn mh_of(opts: u64) -> u64 {
     h
 }
 
+/// The ordinary and staged boots must use exactly the same root and
+/// admission rule. Keep the requested name separate from the disk format:
+/// the legacy mount opens an ext3 journal even when named ext2, but only
+/// an explicit ext4 request permits extents. A missing type stays legacy.
+fn root_selection(ra: u64, rl: u64) -> (u64, u64, u64, str) {
+    let (ta, tl) = boot_info.cmdline_value("rootfstype")
+    if tl != 0 && !is(ta, tl, "ext2") && !is(ta, tl, "ext3") && !is(ta, tl, "ext4") {
+        return (block.DEVS, 0, 0, "rootfstype= names a file system PAX does not mount (ext2, ext3 and ext4 are the ones)")
+    }
+    let asked = if tl == 0 { 0 } else if is(ta, tl, "ext4") { 4 } else if is(ta, tl, "ext3") { 3 } else { 2 } // px68
+    var (d, named) = spec_device(ra, rl)
+    if d == block.DEVS {
+        d = by_numbers(ra, rl) // px67: bootparam(7)'s numeric root=
+    }
+    if d == block.DEVS {
+        return (block.DEVS, 0, 0, if named { "no such volume" } else { "no such disk" })
+    }
+    if asked == 3 && !volume.has_journal(d) {
+        // px68: Linux 7.3.0's `couldn't mount as ext3 due to feature incompatibilities`
+        return (block.DEVS, 0, 0, "rootfstype=ext3 names a volume with no journal")
+    }
+    (d, asked, if asked == 4 { 4 } else { 0 }, "")
+}
+
 /// px67: `root=`'s volume mounted as `/` (kmain_console, after
 /// `block.start`, before `mount_all` and the first program): 1 when it
 /// is, 0 when no root was asked or `/` stays the initramfs's (the
@@ -589,25 +613,11 @@ pub fn mount_root() -> u64 {
     if rl == 0 {
         return 0
     }
-    let (ta, tl) = boot_info.cmdline_value("rootfstype")
-    if tl != 0 && !is(ta, tl, "ext2") && !is(ta, tl, "ext3") && !is(ta, tl, "ext4") {
-        return no_root(ra, rl, "rootfstype= names a file system PAX does not mount (ext2, ext3 and ext4 are the ones)")
-    }
-    let asked = if tl == 0 { 0 } else if is(ta, tl, "ext4") { 4 } else if is(ta, tl, "ext3") { 3 } else { 2 } // px68
+    let (d, asked, kind, why) = root_selection(ra, rl)
+    if d == block.DEVS { return no_root(ra, rl, why) }
     let ro = !boot_info.cmdline_has("rw")
-    var (d, named) = spec_device(ra, rl)
-    if d == block.DEVS {
-        d = by_numbers(ra, rl) // px67: bootparam(7)'s numeric root=
-    }
-    if d == block.DEVS {
-        return no_root(ra, rl, if named { "no such volume" } else { "no such disk" })
-    }
-    if asked == 3 && !volume.has_journal(d) {
-        // px68: Linux 7.3.0's `couldn't mount as ext3 due to feature incompatibilities`
-        return no_root(ra, rl, "rootfstype=ext3 names a volume with no journal")
-    }
     let _old = block.set_policy(block.WRITE_BACK)
-    let m = tree.mount_root_as(d, ro, 0, if asked == 4 { 4 } else { 0 })
+    let m = tree.mount_root_as(d, ro, 0, kind)
     if volume.failed(m) {
         log.put("root: ")
         put_span(ra, rl)
@@ -769,7 +779,15 @@ pub fn staged_loaded() -> bool {
 /// px115: the staged boot was asked and refused: the installed root boots.
 pub fn staged_refused() -> bool {
     // # Safety: as above.
-    unsafe { staged } == 2
+    unsafe { staged } >= 2
+}
+
+/// A staged mount may fail before even the attempts file is available.
+/// Preserve its errno for the installed hook without writing that disk.
+pub fn staged_mount_errno() -> u64 {
+    // # Safety: set once at boot with IF clear, then read-only.
+    let state = unsafe { staged }
+    if state > 2 { state - 2 } else { 0 }
 }
 
 /// A refusal with the attempts file at inode `ai` of volume `v` known: its letter `code` in the
@@ -786,15 +804,24 @@ fn staged_no_at(why: str, v: u64, ai: u64, code: u64) -> bool {
 }
 
 fn staged_no(why: str, v: u64) -> bool {
+    staged_error(why, v, 0)
+}
+
+fn staged_error(why: str, v: u64, errno: u64) -> bool {
     if v != NOVOL {
         let _u = volume.unmount(v, 0)
     }
     log.put("staged: ")
     log.put(why)
+    if errno != 0 {
+        log.put(" (errno ")
+        log.dec(errno as int)
+        log.put(")")
+    }
     log.put("; / is the installed root (root=)")
     log.end()
     // # Safety: a scalar module var, written at boot with IF clear.
-    unsafe { staged = 2 }
+    unsafe { staged = 2 + errno }
     false
 }
 
@@ -838,13 +865,14 @@ pub fn load_staged(pml4: u64) -> bool {
     if rl == 0 {
         return staged_no("no root= beside pax.staged=", NOVOL)
     }
-    let (d, _named) = spec_device(ra, rl)
-    if d == block.DEVS {
-        return staged_no("root= names no volume", NOVOL)
-    }
-    let v = volume.mount(d, false, 0)
+    let (d, _asked, kind, why) = root_selection(ra, rl)
+    if d == block.DEVS { return staged_no(why, NOVOL) }
+    let v = volume.mount_as(d, false, 0, kind)
     if volume.failed(v) {
-        return staged_no("the root's volume did not mount", NOVOL)
+        return staged_error("the root's volume did not mount", NOVOL, !v + 1)
+    }
+    if volume.read_only(v) != 0 {
+        return staged_error("the root's volume is read-only", v, 30)
     }
     let scratch = frames.alloc() else |_| { return staged_no("no frame to work in", v) }
     let sa = scratch + frames.hhdm()
@@ -1380,7 +1408,9 @@ fn tmpfs_line(fa: u64, fl: u64, ga: u64, gl: u64, opts: u64, mode: u64) -> bool 
 /// root begins on an install's disk (user/install/plan.lu's ROOT_START).
 const UPGRADE_WORD: str = "pax.upgrade"
 const TARGETS_PATH: str = "/pax/install-targets"
+const ESP_SECTOR: u64 = 4096
 const ROOT_SECTOR: u64 = 135168
+const EXT4_ROOT_SECTOR: u64 = 1052672
 
 fn space(b: u64) -> bool {
     b == 32 || b == 9 || b == 13
@@ -1607,18 +1637,34 @@ pub fn mount_upgrade() -> u64 {
         log.end()
         return 0
     }
-    // Its partition 2, where pax-install puts the root, and only an ext2
-    // volume there labelled pax-root.
+    // Partition 2 must follow its matching EFI partition. Do not infer
+    // the format from a label or accept an unrelated offset.
+    var esp = block.DEVS
     var p = block.DEVS
     var q = disk + 1
     while q < disk + block.DPD {
-        if block.present(q) && block.partno(q) == 2 {
-            p = q
-        }
+        if block.present(q) && block.partno(q) == 1 { esp = q }
+        if block.present(q) && block.partno(q) == 2 { p = q }
         q += 1
     }
-    if p == block.DEVS || block.kind(p) != block.KIND_GPT || block.start_of(p) != ROOT_SECTOR {
-        return no_upgrade_on(disk, "has no GPT partition 2 at sector 135168: not PAX's install layout")
+    if p == block.DEVS || esp == block.DEVS || block.kind(p) != block.KIND_GPT || block.kind(esp) != block.KIND_GPT {
+        return no_upgrade_on(disk, "has no EFI and root GPT pair: not PAX's install layout")
+    }
+    let first = block.start_of(p)
+    let extent = first == EXT4_ROOT_SECTOR
+    if (!extent && first != ROOT_SECTOR) || block.start_of(esp) != ESP_SECTOR || block.sectors(esp) != first - ESP_SECTOR {
+        return no_upgrade_on(disk, "does not pair partition 2 with its EFI partition: not PAX's install layout")
+    }
+    let kind = if extent { 4 } else { 0 }
+    if staged_loaded() {
+        let (ra, rl) = boot_info.cmdline_value("root")
+        let (selected, _asked, staged_kind, _why) = root_selection(ra, rl)
+        if selected != p || staged_kind != kind {
+            return no_upgrade_on(disk, "does not match the staged boot's root and type")
+        }
+    }
+    if extent && !volume.has_journal(p) {
+        return no_upgrade_on(disk, "has no journal on the ext4 root")
     }
     let (has, _h, _l) = volume.probe(p)
     if !has {
@@ -1650,7 +1696,7 @@ pub fn mount_upgrade() -> u64 {
         return no_upgrade("/mnt/target could not be made in the memory tree")
     }
     let _old = block.set_policy(block.WRITE_BACK)
-    let m = tree.mount(point, p, false, 0)
+    let m = tree.mount_as(point, p, false, 0, kind)
     log.put("upgrade: PARTUUID=")
     block.put_partuuid(p)
     log.put(" (")
@@ -1665,7 +1711,7 @@ pub fn mount_upgrade() -> u64 {
     // # Safety: a scalar module var, written at boot with IF clear.
     unsafe { write_back = 1 }
     let v = tree.mounted(m)
-    volume.ask_type(v, 2)
+    volume.ask_type(v, if extent { 4 } else { 2 })
     put_kind(v, false)
     log.end()
     volume.report(v)
