@@ -1,0 +1,77 @@
+//! pax#929: the upgrade's decision for one path (upgrade.lu's plan_path)
+//! when the new image ships a different kind there than the old image did.
+//! Pure: the target's, the old manifest's and the new image's rows are made
+//! here; nothing is read from a disk. Every row prints PASS or FAIL by name;
+//! the run exits 1 when any row failed.
+
+fn file(digest: str) -> Row {
+    Row { kind: "f", mode: 493, uid: 0, gid: 0, size: 4096, digest: digest, path: "/usr/bin/wolf" }
+}
+
+fn link(digest: str) -> Row {
+    Row { kind: "l", mode: 511, uid: 0, gid: 0, size: 26, digest: digest, path: "/usr/bin/wolf" }
+}
+
+fn gen_row(digest: str) -> Row {
+    Row { kind: "g", mode: 420, uid: 0, gid: 0, size: 4096, digest: digest, path: "/usr/bin/wolf" }
+}
+
+fn dir() -> Row {
+    Row { kind: "d", mode: 493, uid: 0, gid: 0, size: 0, digest: "-", path: "/usr/bin/wolf" }
+}
+
+fn check(name: str, t: Row, o: Row, n: Row, want: str, words: str) -> int {
+    let got = plan_path(t, o, n)
+    if got != want {
+        print("FAIL {name}: expected {want}, got {got} ({words})")
+        return 1
+    }
+    print("PASS {name}: {got} ({words})")
+    0
+}
+
+fn main() -> int {
+    // Digests: the old image's file, the new image's file, the old image's
+    // link target, the new image's link target, and two of the user's.
+    let fo = "f0"
+    let fnew = "f1"
+    let lo = "a0"
+    let ln = "a1"
+    var bad = 0
+    // pax#929's reproduction: 6.11 shipped /usr/bin/wolf as a file, 6.12 as a
+    // link; the target holds 6.11's file untouched.
+    bad += check("K1-file-to-link-as-shipped", file(fo), file(fo), link(ln), "relink",
+        "the old image's file, the new image's link: renewed")
+    bad += check("K2-link-to-file-as-shipped", link(lo), link(lo), file(fnew), "replace",
+        "the old image's link, the new image's file: renewed")
+    bad += check("K3-file-to-link-user-changed", file("e0"), file(fo), link(ln), "keep",
+        "a file the user changed stays theirs, the new link beside it")
+    bad += check("K4-link-to-file-user-changed", link("e1"), link(lo), file(fnew), "keep",
+        "a link the user changed stays theirs, the new file beside it")
+    bad += check("K5-file-kind-user-changed", link("e1"), file(fo), file(fnew), "keep",
+        "a shipped file the user made a link stays theirs")
+    bad += check("K6-file-to-dir-as-shipped", file(fo), file(fo), dir(), "keep-dir",
+        "a directory is never made over a file")
+    bad += check("K7-dir-to-file-as-shipped", dir(), dir(), file(fnew), "keep",
+        "a directory is never replaced, the new file beside it")
+    bad += check("K8-dir-to-link-as-shipped", dir(), dir(), link(ln), "keep",
+        "a directory is never replaced, the new link beside it")
+    // The same kind in both images, unchanged by pax#929's fix.
+    bad += check("K9-file-as-shipped", file(fo), file(fo), file(fnew), "replace", "as before")
+    bad += check("K10-link-as-shipped", link(lo), link(lo), link(ln), "relink", "as before")
+    bad += check("K11-file-user-changed", file("e0"), file(fo), file(fnew), "keep", "as before")
+    bad += check("K12-already-new", link(ln), file(fo), link(ln), "same", "the new image's link already")
+    bad += check("K13-new-path-user-has", file("e0"), absent_row("/usr/bin/wolf"), link(ln), "keep",
+        "a path only the new image ships, the user's there")
+    bad += check("K14-absent-link", absent_row("/usr/bin/wolf"), file(fo), link(ln), "link", "made")
+    bad += check("K15-absent-file", absent_row("/usr/bin/wolf"), link(lo), file(fnew), "write", "made")
+    bad += check("K16-absent-dir", absent_row("/usr/bin/wolf"), file(fo), dir(), "mkdir", "made")
+    bad += check("K17-generated-to-file", file(fo), gen_row(fo), file(fnew), "keep",
+        "a text an installer wrote is no image's: kept, as before")
+    if bad != 0 {
+        print("FAIL upgrade-kinds: {bad} row(s)")
+        return 1
+    }
+    print("PASS upgrade-kinds: 17 rows")
+    0
+}
