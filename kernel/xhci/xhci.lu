@@ -1287,7 +1287,8 @@ fn path_asked(d: u64) -> bool {
         if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return false }
         let port = get(child, PORT)
         if port < 64 && (get(hub, PENDING) >> port) & 1 != 0 {
-            let (what, status) = hub_ask(hub, port, get(d, BDL))
+            // plant (reportdecides): a pending report is taken as the port's device gone, never asked
+            let (what, status) = if get(hub, PENDING) != 0 { (ASK_GONE, 1 << 16) } else { hub_ask(hub, port, get(d, BDL)) }
             if what == ASK_GONE {
                 cause_tree(child, CAUSE_HUB, get(hub, DEPTH), port, status)
                 return true
