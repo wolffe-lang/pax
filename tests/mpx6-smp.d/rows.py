@@ -345,7 +345,7 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
                            it); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
-              MEM-RESTART  (stage 3a.3) six rounds of the shared pre-effect retry (kernel/sched's `mm_restart`): a
+              MEM-RESTART  (stage 3a.3) the shared pre-effect retry (kernel/sched's `mm_restart`): a
                            regular file read a byte at a time into a shared buffer and stat'd, opened and closed, and a
                            directory listed from its start, each call waiting off the kernel lock behind a sibling's brk
                            while the group ends (even rounds) or a sibling execs (odd rounds). The test build's witness
@@ -3238,7 +3238,11 @@ elif a.kind == 'memory':
     # try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
     # window, forced by `pax.entrygap` under the step's own arm, needs the group's end or the exec on a third processor
     # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
+    # At four processors require the initial end/exec pair, then stop at the first round boundary with a refusal.
     restart_judged = N > 2
+    restart_cap = 24
+    first = 0
+    cap_ok = False
     restart_at_two = (' (printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor '
                       'while the holder holds the word and the caller waits off the lock; judged at 4 and 16)')
     rre = (r'^SMP-MEM restart rounds (\d+) ended (\d+) execs (\d+) bytes (\d+) read-bad (\d+) stats (\d+) stat-bad (\d+) '
@@ -3258,6 +3262,18 @@ elif a.kind == 'memory':
     else:
         rr, re_, rx, rb, rbad, rs, rsbad, ro, robad, rl, rlbad = (int(x) for x in rw.groups())
         kids = len(re.findall(r'^SMP-MEM restart child pid \d+$', text, re.M))
+        if N == 4:
+            caps = re.findall(r'^SMP-MEM restart retry cap (\d+)$', text, re.M)
+            if len(caps) != 1:
+                why.append('no one `SMP-MEM restart retry cap` line')
+            elif int(caps[0]) != restart_cap:
+                why.append(f'retry cap {caps[0]}, want exactly {restart_cap}')
+            else:
+                cap_ok = True
+            if not 2 <= rr <= restart_cap:
+                why.append(f'{rr} rounds, want 2 to {restart_cap}')
+        elif rr != 6:
+            why.append(f'{rr} rounds, want exactly 6')
         if re_ != rr - rr // 2 or rx != rr // 2:
             why.append(f'{re_} of {rr - rr // 2} groups ended (status 5), {rx} of {rr // 2} execs ran (status 9)')
         if kids != rx:
@@ -3275,9 +3291,28 @@ elif a.kind == 'memory':
             why.append('no `mmrestart` line in the step\'s reads of /proc/pax-klock (klock 9 and 10)')
         else:
             rc = {k: le['mmrestart'][k] - lb['mmrestart'][k] for k in ('waits', 'refused')}
-            if gap and restart_judged and rc['refused'] == 0:
+            if N == 4 and cap_ok and 2 <= rr <= restart_cap:
+                samples = [(int(r), int(v)) for r, v in
+                           re.findall(r'^SMP-MEM restart retry (\d+) refused (-?\d+)$', text, re.M)]
+                if [r for r, _ in samples] != list(range(1, rr + 1)):
+                    why.append(f'retry receipts do not cover rounds 1 through {rr}')
+                else:
+                    counts = [v for _, v in samples]
+                    first = next((r for r, v in samples if v > 0), 0)
+                    if min(counts) < 0:
+                        why.append('could not read the retry refusal counter at a round boundary')
+                    elif counts != sorted(counts):
+                        why.append('retry refusal count decreased')
+                    elif counts[-1] != rc['refused']:
+                        why.append(f'last retry receipt has {counts[-1]} refusals, ledger has {rc["refused"]}')
+                    if first and rr != max(2, first):
+                        why.append(f'first refusal in round {first}, stopped after {rr} rounds, want {max(2, first)}')
+                    elif not first and rr != restart_cap:
+                        why.append(f'stopped at {rr} rounds without a refusal, want {restart_cap}')
+            if gap and restart_judged and rc['refused'] == 0 and (N != 4 or cap_ok):
+                exhausted = f', {rr} rounds exhausted' if N == 4 and rr == restart_cap else ''
                 why.append(f'not forced: no caller of the shared retry was ended while it waited off the lock (refused 0, '
-                           f'{rc["waits"]} waits)')
+                           f'{rc["waits"]} waits{exhausted})')
     if why:
         fail('MEM-RESTART', '; '.join(why[:4]), why[4:])
     else:
@@ -3285,6 +3320,7 @@ elif a.kind == 'memory':
                           f'delivered once, in order), {rs} stats, {ro} opens (one descriptor number) and {rl} listings '
                           f'(each the same), none failed; the shared retry waited {rc["waits"]} times off the lock, '
                           f'{rc["refused"]} callers refused after a wait, no try after a wait with a stale identity'
+                          + (f'; first refusal in round {first} of at most {restart_cap}' if N == 4 and first else '')
                           + (unforced if not gap else '' if restart_judged else restart_at_two))
     # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
     # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
