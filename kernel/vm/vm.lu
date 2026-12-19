@@ -189,7 +189,7 @@
 
 // px166 (stage 3a, unit 2; notes/smp-mm-lock.md): every caller holds the mm word of the space it passes
 // (kernel/sched's `mm_take`, tests/mpx6-smp.d/mm-census.py's MM-CENSUS); kernel/user's wrapper runs `brk`, private
-// anonymous `mmap`, `munmap` and `mprotect` holding that word alone, off the kernel lock, so these four touch nothing
+// anonymous `mmap`, `munmap`, `mprotect` and plain `mremap` under that word alone. Off the kernel lock they touch nothing
 // but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
 // by page.
 use frames
@@ -1751,62 +1751,91 @@ fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {
 /// is refused; new_address is MREMAP_FIXED's alone, and that is refused,
 /// so it is not read).
 pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u64 {
+    let (va, refusal, which) = remap_work(a, pml4, old, osz, nsz, flags, false)
+    if refusal != 0 { put(a, A_REFUSAL, refusal) }
+    if which != MAPS {
+        let os = page_up(osz)
+        let ns = page_up(nsz)
+        let ino = mw(a, which, M_INO)
+        let off = mw(a, which, M_OFF) + (old - mw(a, which, M_LO))
+        let fl = mw(a, which, M_FL)
+        tree.hold(ino) // while the old record is cut
+        unmap_records(a, old, old + os)
+        let _m = map_new(a, va, va + ns, ino, off, fl)
+        tree.release(ino)
+    }
+    va
+}
+
+/// Decide once under both locks. No fifth argument is supported, and
+/// neither an in-place extension nor pick can replace an occupied page.
+pub fn plain_remap(a: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> bool {
+    flags & !MREMAP_MAYMOVE == 0 && old % PAGE == 0 && nsz != 0 && nsz <= paging.USER_TOP && plain_range(a, old, osz)
+}
+
+/// Called with the space's word after plain_remap. Return the refusal to
+/// the caller instead of publishing it to an unrelated sibling's syscall.
+pub fn mremap_plain(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> (u64, u64) {
+    let (va, refusal, _record) = remap_work(a, pml4, old, osz, nsz, flags, true)
+    (va, refusal)
+}
+
+// Answer, refusal code, and the record whose inode hold must travel to
+// the new range. Only the locked entry can move a record. A plain call
+// may read the record table for placement, never change it (cut_maps).
+fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain: bool) -> (u64, u64, u64) {
     if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP) != 0 {
-        return NEG_EINVAL
+        return (NEG_EINVAL, 0, MAPS)
     }
     if flags & (MREMAP_FIXED | MREMAP_DONTUNMAP) != 0 && flags & MREMAP_MAYMOVE == 0 {
-        return NEG_EINVAL
+        return (NEG_EINVAL, 0, MAPS)
     }
     if old % PAGE != 0 || nsz == 0 || nsz > paging.USER_TOP || osz > paging.USER_TOP {
-        return NEG_EINVAL
+        return (NEG_EINVAL, 0, MAPS)
     }
     if flags & MREMAP_FIXED != 0 {
-        put(a, A_REFUSAL, R_REMAP_FIXED) // R-px62-2
-        return NEG_EINVAL
+        return (NEG_EINVAL, R_REMAP_FIXED, MAPS)
     }
     if flags & MREMAP_DONTUNMAP != 0 {
-        put(a, A_REFUSAL, R_DONTUNMAP)
-        return NEG_EINVAL
+        return (NEG_EINVAL, R_DONTUNMAP, MAPS)
     }
     let os = page_up(osz)
     let ns = page_up(nsz)
     if old >= paging.USER_TOP {
-        return NEG_EFAULT
+        return (NEG_EFAULT, 0, MAPS)
     }
     if os == 0 {
         let r0 = map_at(a, old)
         if r0 != MAPS && mw(a, r0, M_FL) & M_SHARED != 0 && flags & MREMAP_MAYMOVE != 0 {
-            put(a, A_REFUSAL, R_DUP)
+            return (NEG_EINVAL, R_DUP, MAPS)
         }
-        return NEG_EINVAL
+        return (NEG_EINVAL, 0, MAPS)
     }
     if os > paging.USER_TOP - old {
-        return NEG_EFAULT
+        return (NEG_EFAULT, 0, MAPS)
     }
     let (kind, which, lf) = classify(a, pml4, old, os)
-    if kind == K_NONE {
-        return NEG_EFAULT
+    if kind == K_NONE || (plain && kind == K_REC) {
+        return (NEG_EFAULT, 0, MAPS)
     }
     if ns == os {
         count(a, 0)
-        return old
+        return (old, 0, MAPS)
     }
     if holds_promise(a, pml4, old, old + os) {
-        put(a, A_REFUSAL, R_REMAP_STACK) // px203: strict commit keeps a stack where its promises are
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, R_REMAP_STACK, MAPS)
     }
     if ns < os {
         if !splits_ok(a, old + ns, old + os, 0) {
-            put(a, A_REFUSAL, R_RECORDS)
-            return NEG_ENOMEM
+            return (NEG_ENOMEM, R_RECORDS, MAPS)
         }
         note_peak(a, pml4) // px88
         unpromise_lazy(a, pml4, old + ns, old + os) // px203
         unmap_range(pml4, old + ns, old + os)
         unreserve(a, old + ns, old + os)
-        unmap_records(a, old + ns, old + os)
+        if !plain { unmap_records(a, old + ns, old + os) }
         count(a, 0)
-        return old
+        return (old, 0, MAPS)
     }
     // Larger: in place when every page up to the new size is free.
     let room = ns <= paging.USER_TOP - old && !extent_taken(a, old + os, old + ns) &&
@@ -1814,8 +1843,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
     if room {
         if kind == K_PLAIN {
             if !map_run(pml4, old + os, old + ns, lf) {
-                put(a, A_REFUSAL, R_NO_FRAMES)
-                return NEG_ENOMEM
+                return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
             }
         } else if kind == K_RESV {
             put(a, A_RESV + which * 2 + 1, (old + ns) | lazy_of(a, which))
@@ -1824,15 +1852,14 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
         }
         count(a, 0)
         count(a, 1)
-        return old
+        return (old, 0, MAPS)
     }
     if flags & MREMAP_MAYMOVE == 0 {
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, 0, MAPS)
     }
     // Moved, to where `pick` chooses.
     if kind == K_REC && !splits_ok(a, old, old + os, 1) {
-        put(a, A_REFUSAL, R_RECORDS)
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, R_RECORDS, MAPS)
     }
     if kind == K_RESV {
         let rl = get(a, A_RESV + which * 2)
@@ -1844,41 +1871,31 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
             need = 0
         }
         if resv_free(a) < need {
-            return NEG_ENOMEM
+            return (NEG_ENOMEM, 0, MAPS)
         }
     }
     let va = pick(a, pml4, ns)
     if va == 0 {
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, 0, MAPS)
     }
     if kind == K_PLAIN && !map_run(pml4, va + os, va + ns, lf) {
-        put(a, A_REFUSAL, R_NO_FRAMES)
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
     if !move_pages(pml4, old, va, os) {
         if kind == K_PLAIN {
             unmap_range(pml4, va + os, va + ns)
         }
-        put(a, A_REFUSAL, R_NO_FRAMES)
-        return NEG_ENOMEM
+        return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
     if kind == K_RESV {
         let k = lazy_of(a, which)
         unpromise_lazy(a, pml4, old, old + os) // px203: the moved range is not charged
         unreserve(a, old, old + os)
         let _r = reserve_kind(a, va, va + ns, k)
-    } else if kind == K_REC {
-        let ino = mw(a, which, M_INO)
-        let off = mw(a, which, M_OFF) + (old - mw(a, which, M_LO))
-        let fl = mw(a, which, M_FL)
-        tree.hold(ino) // while the old record is cut
-        unmap_records(a, old, old + os)
-        let _m = map_new(a, va, va + ns, ino, off, fl)
-        tree.release(ino)
     }
     count(a, 0)
     count(a, 2)
-    va
+    (va, 0, if kind == K_REC { which } else { MAPS })
 }
 
 // --- px62: msync -------------------------------------------------------------------
