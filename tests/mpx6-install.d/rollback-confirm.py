@@ -147,6 +147,23 @@ def leg(args, fw, inputs, a, b, rescue):
     text, writes = boot(d, guard, fw, 'previous', ha, previous=True)
     need('confirmation-pending' in text and not esp_writes(writes)
          and observe(guard, 'old') == (pending, after, SPENT), 'previous kernel promoted candidate')
+    # Boot the old image from a separate ISO with exactly the candidate's
+    # command line. A check of pax.kernel alone would silently confirm B.
+    shutil.copyfile(cut, guard)
+    cmd = pb['kernel_entries'](after.decode())[0][2]
+    need('pax.kernel=' + hb[:16] in cmd and 'pax.trial' not in cmd, 'not the candidate command line')
+    cfg = kr['write'](d / 'identity.conf', ('timeout: 0\nserial: yes\n\n/identity\n    protocol: limine\n'
+                       f'    path: boot():/boot/pax\n    cmdline: {cmd}\n').encode())
+    iso = d / 'identity.iso'
+    run(kr['TOOLS'] / 'mkimage', '--conf', cfg, args.a, iso)
+    serial = d / 'identity.serial'
+    run(kr['TOOLS'] / 'qemu-halt', '--firmware', fw, '--accel', 'kvm', '--serial', serial,
+        '--timeout', '420', '--elf', args.a, '--drive', guard, '--marker', 'halt', iso)
+    text = serial.read_text(errors='replace').replace('\r', '')
+    need(pb['shas_of'](text) == [ha] and 'confirmation-pending' in text and 'halt' in text.splitlines()
+         and f'run 1: {BOOT} boot' in text and observe(guard, 'identity') == (pending, after, SPENT),
+         'A with the candidate command line promoted B')
+    print(f'GUARD {fw} loaded={ha} word={hb[:16]} unchanged', flush=True)
     guard.unlink()
 
     verdicts = {}
