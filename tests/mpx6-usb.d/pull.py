@@ -189,7 +189,7 @@ U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
 # failed exactly as predicted, so the follow-up fix has its red row waiting. Each line moves whole into a suite-wide
 # table of expected-red rows when there is one.
 TRACKED_DEFECTS = {
-    "uover-ext2-1": ("issue not yet filed", {"LINE"}, "an inode named though its change landed, its block lost later"),
+    "uover-ext2-1": ("#965", {"LINE"}, "an inode named though its change landed, its block lost later"),
 }
 
 
