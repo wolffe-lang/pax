@@ -29,7 +29,7 @@ def main():
         ('wrong revision', lambda: check(FIXTURE, pin='a' * 40), 1, 'FAIL W0 archive: missing receipt'),
         ('missing I0', lambda: check('\n'.join(FIXTURE.splitlines()[1:])), 1, 'FAIL I0: missing receipt'),
         ('missing I1', lambda: check(FIXTURE.replace('I1 PASS', 'I1 OMIT')), 1, 'FAIL I1: missing receipt'),
-        ('no boots', lambda: check('\n'.join(FIXTURE.splitlines()[:6]) + FIXTURE.splitlines()[-1].replace(
+        ('no boots', lambda: check('\n'.join(FIXTURE.splitlines()[:6]) + '\n' + FIXTURE.splitlines()[-1].replace(
             'legs bios-usb,uefi-ps2,', 'legs ,')), 1, 'FAIL Warren summary: missing receipt'),
         ('duplicate default name', lambda: check(FIXTURE, usb='C0,C0'), 2, 'FAIL expected rows: invalid USB list'),
     )

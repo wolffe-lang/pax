@@ -129,6 +129,13 @@ else
     echo "C11 FAIL the warren suite's judge or image reader misread a made-up case"
     fail=1
 fi
+# The hosted receipt reader's fixtures are not a packed image or a Warren boot.
+if python3 -I -B tests/distribution-warren.d/hosted-selftest.py; then
+    echo 'C12 PASS the hosted dev and Warren receipt fixtures'
+else
+    echo 'C12 FAIL the hosted dev and Warren receipt fixtures'
+    fail=1
+fi
 if python3 -I tests/distribution-package-map; then
     echo 'C9 PASS observational package map and archive equality fixtures'
 else
