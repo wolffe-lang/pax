@@ -83,7 +83,7 @@ The bounds each row holds:
   END      (when bad) also PREMATURE: a removal line ("removed during a transfer", "removed; its disk refuses I/O",
            "removed; the disk is down") already in the serial when the host pulls the disk (read just before
            device_del), or anywhere in a row that pulls nothing: the kernel took the disk as gone with no pull
-           (kit-usbpull-p4: a stale hub report did, before every fsync hub row's pull)
+           (a stale hub report once did, before every fsync hub row's pull)
   PULLED   (every row that pulls) the kernel's first removal line names the port status that decided it, and that
            status shows the port disconnected: "(hub <path> port <n>: not connected, status 0x<8 hex>)" with
            wPortStatus bit 0 clear, or "(root port <n>: not connected, PORTSC 0x<8 hex>)" with CCS clear; a hubgone
@@ -180,7 +180,7 @@ U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
     [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)] + ["umeta-ext2-1"]
 # The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
-# the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..." (kit-usbpull-red)
+# the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..."
 GIVE_LINE = r"^block: sda1?: (\d+) (?:blocks|buffers) given up\b"
 # The journal's order (obs926): the journal's abort line, and a give-up line naming a transaction's buffers
 OBS_ROWS = [f"obs926-ext3-{n}" for n in (1, 4)]
@@ -408,7 +408,7 @@ def judge(row, text, problem=""):
                 f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
     if topo in ("hubpull", "hubgone", "hubstuck") or (topo == "hubowner" and scn != "calm"):
         # a disk behind a hub: a transfer in flight at the pull ends by the pull, never by its stage timeout (at one
-        # processor a 30 s timeout need not show in the heartbeat: kit-usbpull-k1red's hubpull-read-ext3-1)
+        # processor a 30 s timeout need not show in the heartbeat, as hubpull-read-ext3-1's once did not)
         out.append(("HUBEND", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
     if scn not in ("calm", "giveup"):
         o1 = int(f["other1"][-1][3]) if f["other1"] else None
