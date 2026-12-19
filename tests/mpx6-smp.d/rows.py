@@ -165,11 +165,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            exec-kill (the exec'd program killed by its own SIGKILL: 0x9), 20 exec-settle (at 2 on
                            past twenty until five have opened, sixty at most; 0x900, the main thread saying go once a
                            look shows it current on an application processor beside the exec'ing sibling: `waited-kb W
-                           settled-kb S late-kb L settle-ms MS left K main-cpu C`),
+                           settled-kb S late-kb L settle-ms MS left K main-cpu C looks N main0 Z`, its looks before go
+                           and those that found it on CPU 0),
                            `SMP-LEAVE done`; an `SMP-EXIT exec-child pid P` line for every exec; one hold at least;
                            each exec-settle round's settled MemFree (SMP-EXIT's settle) within 64 kB of its reading
                            500 ms on, with no thread of it still current, and where the main thread ran at the exec
-                           said; at 2, five rounds at least whose wait4 came back with the space the exec left still
+                           and where its looks found it said; at 2, five rounds at least whose wait4 came back with the space the exec left still
                            held (the old leader held on the application processor), fewer a red of its own name,
                            NOT-FORCED; no PANIC (an exec'd leader
                            collected while an ended sibling still ran: `sched: no process area for slot`).
@@ -2115,6 +2116,15 @@ elif a.kind == 'leave':
                    + (f', nor in rounds {unsaid[1:]}' if len(unsaid) > 1 else ''))
     forced = len([1 for x in sr if isinstance(kv(x, 'main-cpu'), int) and kv(x, 'main-cpu') > 0])
     on_ap = f'the main thread on an application processor at the exec in {forced} of {len(sr)}'
+    # pax#911: where the main thread's looks before go found it, so a round that never placed it says why: at 2 on four
+    # host CPUs (each processor really running) the looks found it on CPU 0 in all but 56 of 4207 (8 of 60 rounds placed)
+    blind = [r for r, x in enumerate(sr) if not all(isinstance(kv(x, k), int) for k in ('looks', 'main0'))]
+    if blind:
+        why.append(f'exec-settle round {blind[0]}: no `looks` and `main0` (the main thread\'s looks before go, and those '
+                   f'that found it on CPU 0)' + (f', nor in rounds {blind[1:]}' if len(blind) > 1 else ''))
+    looked = [x for r, x in enumerate(sr) if r not in blind]
+    on0 = (f'its looks found it on CPU 0 in {sum(kv(x, "main0") for x in looked)} of '
+           f'{sum(kv(x, "looks") for x in looked)}')
     for r, x in read:
         if kv(x, 'left'):
             why.append(f'exec-settle round {r}: {kv(x, "left")} of its threads still current on a processor '
@@ -2132,7 +2142,7 @@ elif a.kind == 'leave':
     opened = len([1 for _r, x in read if kv(x, 'waited-kb') < kv(x, 'late-kb') - 64])
     if word and read and not unread and opened < 5 and N == 2:
         why.append(f'NOT-FORCED: {opened} of {len(read)} exec-settle rounds opened at 2, want 5 (a wait4 back with the '
-                   f'space the exec left still held: the window the settle must wait out) ({on_ap})')
+                   f'space the exec left still held: the window the settle must wait out) ({on_ap}) ({on0})')
     if word and slows == 0:
         why.append('0 slow leaves: no application processor held a thread ended in place (the window never opened)')
     elif word and followers == 0:
@@ -2149,7 +2159,7 @@ elif a.kind == 'leave':
                              f'{word[1]} ms with its thread ended in place); the exec-settle rounds: {on_ap}, the space '
                              f'the exec left still held at the wait4 in {opened} of {len(read)}, each settled reading '
                              f'within 64 kB of the reading 500 ms on (settled in at most '
-                             f'{max(kv(x, "settle-ms") for _r, x in read)} ms); no panic')
+                             f'{max(kv(x, "settle-ms") for _r, x in read)} ms); {on0}; no panic')
 elif a.kind == 'share':
     # SMP-SHARE: N + 1 threads spin on the N processors that run threads, three rounds of a second; each thread's part of
     # the round's processor time against the fair 1/(N + 1). Each thread reads its own processor time at the round's

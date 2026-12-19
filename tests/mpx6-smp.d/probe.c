@@ -78,6 +78,7 @@ static void *map(U len, L prot, L flags) { return (void *)sc6(NR_MMAP, 0, (L)len
 static void *shared_page(void) { return map(4096, PROT_RW, MAP_SHARED_ANON); }
 static int futex(volatile int *w, L op, L val) { return (int)sc6(NR_FUTEX, (L)w, op, val, 0, 0, 0); }
 #define FUTEX_WAIT 0
+#define FUTEX_WAKE 1
 #define FUTEX_WAIT_PRIVATE 128
 #define FUTEX_WAKE_PRIVATE 129
 
@@ -323,6 +324,9 @@ struct sh {
     volatile U hush, hushed; /* SMP-EXEC-LEAVE: the two siblings that do not exec asked to sleep; how many sleep */
     volatile U cn, ccode, cstat; /* SMP-STOP-CONT: SIGCHLDs taken, the first one's si_code and si_status */
     volatile U tgo, tdone; /* SMP-STOP-TTY: the background process told to write; its rounds over */
+    volatile U two; /* SMP-EXEC-LEAVE (pax#911): the exec-settle rounds run at two processors */
+    volatile U looks, main0; /* SMP-EXEC-LEAVE (pax#911): an exec-settle round's looks before go; those on CPU 0 */
+    volatile U park; /* SMP-EXEC-LEAVE (pax#911): the word a sibling that sits an exec-settle round out waits on; 0 */
 };
 static struct sh *G;
 __attribute__((force_align_arg_pointer)) static void h_usr1(int s) { (void)s; G->hit = rdtsc(); __atomic_add_fetch(&G->count, 1, __ATOMIC_SEQ_CST); }
@@ -763,9 +767,21 @@ static void g_spin(void *arg) {
         }
         /* SMP-EXEC-LEAVE's exec-settle rounds: hushed by the main thread's look (`main_on_ap`), the two siblings that
            do not exec sleep until it lets them go, so only the main thread and the exec'ing sibling may run */
+        /* pax#911: at two processors one of the two sits the whole round out (counted as hushed), so three threads
+           take turns on the two processors and the queue's order cannot keep the main thread on one of them; the exec
+           ends it where it waits */
+        if (G->two && G->yields && G->go == 0 && me == 2) {
+            __atomic_add_fetch(&G->hushed, 1, __ATOMIC_SEQ_CST);
+            for (;;) futex((volatile int *)&G->park, FUTEX_WAIT, 0);
+        }
+        /* pax#911: at two processors they wait on the hush word itself: a 1 ms nap ended at every tick of CPU 0, where
+           the woken sibling ran at once and could take the exec'ing sibling's turn just as a look was made */
         if (G->hush && me != 1) {
             __atomic_add_fetch(&G->hushed, 1, __ATOMIC_SEQ_CST);
-            while (G->hush) nap(1000000);
+            while (G->hush) {
+                if (G->two) futex((volatile int *)&G->hush, FUTEX_WAIT, 1);
+                else nap(1000000);
+            }
             __atomic_sub_fetch(&G->hushed, 1, __ATOMIC_SEQ_CST);
             continue;
         }
@@ -773,7 +789,13 @@ static void g_spin(void *arg) {
            with this, the main thread's look (`main_on_ap`) finds itself on an application processor far more often */
         if (G->yields && G->go == 0) {
             U t = rdtsc();
-            if (t >= next) { next = t + cycles_of_ms(2); yield(); }
+            if (t >= next) {
+                next = t + cycles_of_ms(2);
+                yield();
+                /* pax#911: at two processors the next yield is 2 ms from when it runs again: a deadline that fell due
+                   while it waited in the queue made it yield at once */
+                if (G->two) next = rdtsc() + cycles_of_ms(2);
+            }
         }
         G->spins++;
     }
@@ -809,22 +831,42 @@ static int main_naps;
    look after a sleep found the main thread on CPU 0 (0 of 60 rounds opened at two processors under KVM). Measured with
    the sleeps and tail wakes (px166), before the hush, at two processors with the siblings yielding until go: on two
    host CPUs the look found it there in 0.97 of the rounds under KVM and about 0.62 of the rounds opened (0.53 under
-   TCG), the thread held at the exec in most of the rest a re-pointed sibling; on six host CPUs, 0.72 and 0.13. */
+   TCG), the thread held at the exec in most of the rest a re-pointed sibling; on six host CPUs, 0.72 and 0.13.
+   pax#911: at two processors with a host CPU each (the hosted runner's four), the looks found it on CPU 0 in 98% of
+   looks, and 5 to 21 of 60 rounds placed it over six boots (CI: 4 of 60, NOT-FORCED). One queue serves both processors;
+   when the main thread's quantum ends on CPU 0, CPU 0 takes the queued siblings, whose 2 ms yields fell due while they
+   waited, so each yields at once, and CPU 0 reaches the main thread again before the sibling on CPU 1 has yielded. At
+   two, then: the main thread yields when a look finds it on CPU 0, and looks every 2 ms; a sibling's next yield is 2 ms
+   from when it runs again; one sibling that does not exec sits the round out, so three threads take turns on two
+   processors; the hushed one waits on the hush word (`g_spin`) rather than waking at each tick. All 60 rounds placed in
+   each of five boots on four host CPUs (8 ms to place at the median), and on two and on one; the yield and the wait
+   alone placed 12 to 26 of 60 there. Each round's looks and those on CPU 0 are counted for its line (`looks`, `main0`). */
 static L main_on_ap(void) {
     struct snap z;
     U t0 = rdtsc(), lim = 2000;
+    G->looks = 0; G->main0 = 0;
     for (U k = 0;; k++) {
+        int on0 = 0;
         if (take(&z)) {
             L m = cpu_of(&z, G->gtids[0]), x = cpu_of(&z, G->gtids[2]);
+            G->looks++;
+            if (m == 0) { G->main0++; on0 = 1; }
             if (m > 0 && x >= 0 && x != m) {
                 if (G->hushed == 2) return m;
                 G->hush = 1;
-            } else {
+            } else if (G->hush) {
                 G->hush = 0;
+                if (G->two) futex((volatile int *)&G->hush, FUTEX_WAKE, 2);
             }
             if (z.active > 2) lim = 500;
         }
         if (rdtsc() - t0 >= cycles_of_ms(lim)) return -1;
+        if (G->two) { /* pax#911: give CPU 0 up when found there, and look again 2 ms on */
+            if (on0) yield();
+            U soon = rdtsc() + cycles_of_ms(2);
+            while (rdtsc() < soon) G->spins++;
+            continue;
+        }
         U until = rdtsc() + cycles_of_ms((k % 4 + 1) * 10);
         while (rdtsc() < until) G->spins++;
     }
@@ -979,9 +1021,11 @@ static void row_leave(void) {
     main_naps = 0;
     struct snap zc;
     int two = take(&zc) && zc.active == 2, opened = 0;
+    G->two = (U)two; /* pax#911: main_on_ap's yield and looks, the siblings' turns, at two processors only */
     for (int r = 0; r < 20 || (two && opened < 5 && r < 60); r++) {
         for (int i = 0; i < 4; i++) G->gtids[i] = 0;
         G->mcpu = -1;
+        G->looks = 0; G->main0 = 0;
         L p = group(5);
         L w = wait4(p, &st, 0, 0);
         U waited = memfree_kb(), ms = 0, left = 0;
@@ -995,6 +1039,7 @@ static void row_leave(void) {
         ls(&l, " waited-kb "); ld(&l, waited); ls(&l, " settled-kb "); ld(&l, settled); ls(&l, " late-kb "); ld(&l, late);
         ls(&l, " settle-ms "); ld(&l, ms); ls(&l, " left "); ld(&l, left);
         ls(&l, " main-cpu "); if (G->mcpu < 0) ls(&l, "-1"); else ld(&l, (U)G->mcpu);
+        ls(&l, " looks "); ld(&l, G->looks); ls(&l, " main0 "); ld(&l, G->main0);
         le(&l);
         if (waited + 64 < late) opened++;
         if (w != p) break;
