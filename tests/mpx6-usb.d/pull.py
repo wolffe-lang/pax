@@ -119,7 +119,8 @@ hubcalm's and hubpull-fsync's, and:
            the calm row), while the disk is there
 The stuck row (HUBSTUCK_ROWS, asked by name, on the owner witness in its stuck mode), hubstuck-fsync-ext3-4, as
 hubpull-fsync: at the pull's report the hub's control pipe answers nothing more, with pax_usbd's request marked
-outstanding on it. Its bounds are hubpull-fsync's but SEEN (its 1 s is for a hub that answers), and:
+outstanding on it. Its bounds are hubpull-fsync's but SEEN (its 1 s is for a hub that answers) and STALL, whose
+bound is 6000 ms here: the waiter holds the kernel lock for the about 4 s it waits on a stuck hub. And:
   STUCK    "ownw: hub stuck: ..." before the first removal line: the row met the case it is for
   DEAFTIME the first removal names the hub not answering twice ("(hub <path> did not answer twice)"), within 6000 ms
            of device_del: the waiter counted pax_usbd's request outstanding past 2 s, and past 4 s, as two failed
@@ -403,7 +404,8 @@ def judge(row, text, problem=""):
     out = []
     gap = int(f["gap"][-1][0]) if f["gap"] else None
     before = int(f["gap"][-1][1]) if f["gap"] else None
-    out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
+    stall_ms = DEAF_MS if topo == "hubstuck" else STALL_MS  # a stuck hub is waited on about 4 s, the lock held
+    out.append(("STALL", "ok" if gap is not None and 0 <= gap <= stall_ms else "over",
                 f"maxgap_ms={gap} before_mark_ms={before} stage_timeouts={f['timeouts']} "
                 f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
     if topo in ("hubpull", "hubgone", "hubstuck") or (topo == "hubowner" and scn != "calm"):
@@ -1024,6 +1026,10 @@ def selftest():
     if [b for b, k in vs.items() if k != "ok"] or "SEEN" in vs or \
             not {"STUCK", "DEAFTIME", "HUBEND", "PULLED"} <= set(vs):
         bad.append(f"a right stuck row judged {vs}")
+    if {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", sk.replace("maxgap_ms=150", "maxgap_ms=4500"))}.get(
+            "STALL") != "ok" or {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", sk.replace(
+            "maxgap_ms=150", "maxgap_ms=6100"))}.get("STALL") != "over":
+        bad.append("the stuck row's STALL is not 6000 ms")
     for planted, bound, what in (
             (sk.replace("HOST seen ms=4400", "HOST seen ms=32100"), "DEAFTIME", "a removal at the stage deadline"),
             (sk.replace(deafline, hubline), "DEAFTIME", "a removal by the port's answer"),
