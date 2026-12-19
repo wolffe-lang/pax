@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "785bffd6d55456dc104124d741e7335b103a80a133b024f6975028bb7253fa30"
+    "sha256": "206a2972993089ea497e52dd12d41ad87b8aef2238af0c00f418f416a05a3f9b"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1155,7 +1155,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "47ff5768d64c9da6279e236a399fa7cc37ae9c6b9b4dc20253cd82cb0d73294d"
+    "sha256": "d749e0fc319f0490f112d603a809f75be2f23cc9a669c2c31ae7ccdb29ae5075"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1179,7 +1179,7 @@
     "boundary": "Existing memory-call entry acquires before VM work; private memory islands and fallback distinctions retained. px203: an mremap of a stack is refused before any effect (the reservations and the space's leaves read under the word).",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "2a2c0e07cc68f5a04106b8e69367688180beb719e1c11f328cce09129a364ea4"
+    "sha256": "ec158e436b23f12f502c7f5071d53e44f8eb20e423e48ffec9907c4f4e3013c8"
   },
   "user.mm_take_entry": {
     "boundary": "Existing memory-entry primitive retries off-lock, with its original bounded locked fallback.",
@@ -1215,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "dca67dd2eb84ffc74ba731689731d98f2fe6d2f1570f5c5c0009446a7ef9d709"
+    "sha256": "3778dee9ecff992691dec0743422741dd22fff69e9a645ecf0f152b1e97e63d6"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1251,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "339668b27206f1295c630983159e313002fa7704bf134236e6daa149c30ee0f7"
+    "sha256": "7d5a949e4931baf657823ec6a62c385a9104fa5e2d819aa1ba43a5b990c5aff0"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1275,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "f3cc2c0b90e3daa9024ae370203efd628113f28aac8d13a28883c384f6c0f4bd"
+    "sha256": "f749da777818db19bf95d0d0d7ab9a9b635cc2ee1a0bf2955d7318c5a16a6c04"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",

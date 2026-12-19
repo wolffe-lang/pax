@@ -1770,6 +1770,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
 /// Decide once under both locks. No fifth argument is supported, and
 /// neither an in-place extension nor pick can replace an occupied page.
 pub fn plain_remap(a: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> bool {
+    if osz == 4096 && nsz == 4096 { return false }
     flags & !MREMAP_MAYMOVE == 0 && old % PAGE == 0 && nsz != 0 && nsz <= paging.USER_TOP && plain_range(a, old, osz)
 }
 
