@@ -130,6 +130,13 @@ bound is 6000 ms here: the waiter holds the kernel lock for the about 4 s it wai
            of device_del: the waiter counted pax_usbd's request outstanding past 2 s, and past 4 s, as two failed
            reads, never waiting for the stage's 30 s
 Every pull row's device_del comes `--pull-delay` ms (300 unless named) after "PULL now" or "PULL idle".
+`--hosted` (tests/mpx6-usb.d/pull-hosted.py, on hosted runners: TCG, 4 host CPUs) judges only what a slow guest
+cannot move. The timed bounds (HOSTED_REPORTED: STALL, SEEN, OTHERWAIT, DEAFTIME, GIVEUP-TIME, and UMOUNT's 2 s) are
+printed as REPORT lines with their times, never judged; what they say beside the time is still judged (a heartbeat
+measured, the other process answered, a give-up line seen, the stuck hub's removal named as deaf, the unmount's
+answer). Every row that pulls is also held to ENDED, no stage timeout (a transfer in flight at the pull ended by the
+pull, never by its 30 s deadline; HUBEND says the same behind a hub), and to RECOVER, no reset recovery for a transfer
+that ended because its device was gone (completion code 256, part 3).
 """
 import argparse
 import os
@@ -411,6 +418,43 @@ def pulled_bound(topo, f):
           and not f["premature"])
     return ("PULLED", "ok" if ok else "bad", f"removals={len(causes)} named={len(named)} "
                                              f"first={causes[0] if causes else None} premature={len(f['premature'])}")
+
+
+# Timed bounds a guest under TCG can miss with no fault of the kernel's: reported, never judged, under --hosted.
+HOSTED_REPORTED = {"STALL", "SEEN", "OTHERWAIT", "DEAFTIME", "GIVEUP-TIME"}
+
+
+def hosted(row, text, verdicts):
+    """`verdicts` as --hosted judges them: each timed bound `reported` with its time when what it says beside the time
+    holds, `bad` when that does not; UMOUNT by its answer alone; ENDED (no stage timeout) for a row that pulls and has
+    no HUBEND, and RECOVER (no reset recovery for completion code 256) for every row that pulls."""
+    topo, scn, _fs, _cpus = parse_row(row)
+    f = facts(text)
+    ops = {n: (int(x), int(e)) for n, x, e, _ms in f["op"]}
+    held = {
+        "STALL": bool(f["gap"]),
+        "SEEN": True,  # a removal after the pull, none before: PULLED's
+        "OTHERWAIT": bool(f["other1"]),
+        "DEAFTIME": bool(f["causes"]) and f["causes"][0] is not None and
+                    re.fullmatch(r"hub \S+ did not answer twice", f["causes"][0]) is not None,
+        "GIVEUP-TIME": bool(f["hostgive"]),
+    }
+    out = []
+    for b, v, fact in verdicts:
+        if b in HOSTED_REPORTED:
+            out.append((b, "reported" if held[b] else "bad", fact))
+        elif b == "UMOUNT":
+            u = ops.get("umount")
+            out.append((b, "ok" if u == (0, 0) else "bad", f"umount={u} (its time reported, not judged)"))
+        else:
+            out.append((b, v, fact))
+    if scn != "calm" and topo != "hubprobe":
+        if "HUBEND" not in {b for b, _v, _f in verdicts}:
+            out.append(("ENDED", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
+        gone = [r for c, r in f["codes"] if c == "256"]
+        out.append(("RECOVER", "ok" if not gone else "bad",
+                    f"gone_reset_recoveries={len(gone)} recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
+    return out
 
 
 def judge(row, text, problem=""):
@@ -1086,6 +1130,42 @@ def selftest():
             (sk.replace(stl + deafline, deafline + stl), "STUCK", "a trip after the removal")):
         if {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", planted)}.get(bound) != "bad":
             bad.append(f"{bound} passed {what}")
+    # --hosted: the timed bounds reported, never judged; ENDED for a row that pulls; UMOUNT by its answer
+    slow = hp.replace("maxgap_ms=150", "maxgap_ms=9000").replace("HOST seen ms=40", "HOST seen ms=4000")
+    vh = {b: k for b, k, _f in hosted("hubpull-fsync-ext3-4", slow, judge("hubpull-fsync-ext3-4", slow))}
+    if vh.get("STALL") != "reported" or vh.get("SEEN") != "reported" or "ENDED" in vh or \
+            [b for b, k in vh.items() if k not in ("ok", "reported")]:
+        bad.append(f"a slow but right hub row judged under --hosted {vh}")
+    timed_out = slow.replace("PULL now\n", "PULL now\nxhci: storage usb1-9.1: bulk transfer timeout, DCI 3\n")
+    if {b: k for b, k, _f in hosted("hubpull-fsync-ext3-4", timed_out,
+                                    judge("hubpull-fsync-ext3-4", timed_out))}.get("HUBEND") != "bad":
+        bad.append("--hosted passed a hub row whose transfer reached its stage timeout")
+    root = good.replace("HOST seen ms=40", "HOST seen ms=3000")
+    vr = {b: k for b, k, _f in hosted("fsync-ext2-4", root, judge("fsync-ext2-4", root))}
+    vrt = {b: k for b, k, _f in hosted("fsync-ext2-4", root.replace("PULL now\n", "PULL now\nxhci: storage usb1-1: bulk transfer timeout\n"),
+                                       judge("fsync-ext2-4", root))}
+    if vr.get("ENDED") != "ok" or vr.get("SEEN") != "reported" or vrt.get("ENDED") != "bad":
+        bad.append(f"--hosted's ENDED on a root row: {vr} {vrt}")
+    slowu = ui.replace("PULL op umount rc=0 errno=0 ms=30", "PULL op umount rc=0 errno=0 ms=3000")
+    if {b: k for b, k, _f in hosted("uidle-ext2-1", slowu, judge("uidle-ext2-1", slowu))}.get("UMOUNT") != "ok" or \
+            {b: k for b, k, _f in hosted("uidle-ext2-1", slowu.replace("umount rc=0 errno=0", "umount rc=-1 errno=5"),
+                                         judge("uidle-ext2-1", slowu))}.get("UMOUNT") != "bad":
+        bad.append("--hosted's UMOUNT is not its answer alone")
+    for planted, row, bound, what in (
+            (good.replace("PULL heartbeat maxgap_ms=150 before_ms=20\n", ""), "fsync-ext2-4", "STALL", "no heartbeat"),
+            (re.sub(r"^PULL other1 .*\n", "", good, flags=re.M), "fsync-ext2-4", "OTHERWAIT", "no other answer"),
+            (good.replace("PULL now\n", "PULL now\nusb_storage: usb1-1: data stage failed, completion code 256; "
+                                         "reset recovery failed, the disk is down\n"), "fsync-ext2-4", "RECOVER",
+             "a gone device reset")):
+        vp = {b: k for b, k, _f in hosted(row, planted, judge(row, planted))}
+        if vp.get(bound) != "bad":
+            bad.append(f"--hosted passed {what}: {bound} {vp.get(bound)}")
+    if {b: k for b, k, _f in hosted("fsync-ext2-4", good, judge("fsync-ext2-4", good))}.get("RECOVER") != "ok":
+        bad.append("--hosted's RECOVER on a right row")
+    four = good.replace("PULL now\n", "PULL now\nusb_storage: usb1-1: data stage failed, completion code 4; "
+                                           "reset recovery done\n")
+    if {b: k for b, k, _f in hosted("fsync-ext2-4", four, judge("fsync-ext2-4", four))}.get("RECOVER") != "ok":
+        bad.append("--hosted's RECOVER judged a reset for a code other than 256")
     # the gap row: WAITMODE needs off-klock to grow; under-klock may grow too (reported)
     if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
             set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
@@ -1221,6 +1301,7 @@ def main(argv):
     p.add_argument("--firmware", default="bios", choices=("bios", "uefi"))
     p.add_argument("--accel", default="auto", choices=("auto", "kvm", "tcg"))
     p.add_argument("--pull-delay", type=int, default=300, help="ms from PULL now (or idle) to device_del")
+    p.add_argument("--hosted", action="store_true", help="judge only the bounds a slow guest cannot move (HOSTED_REPORTED)")
     args = p.parse_args(argv[1:])
     if not args.kernel.is_file():
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
@@ -1240,17 +1321,19 @@ def main(argv):
         try:
             text, problem = boot(args, row, usb)
             verdicts = judge(row, text, problem)
+            if args.hosted:
+                verdicts = hosted(row, text, verdicts)
             seen = observed(text)
             said = reported(row, text)
         except Exception as exc:
             verdicts = [("END", "bad", "infrastructure: " + repr(exc)[:300])]
         for bound, verdict, fact in verdicts:
-            print(f"{bound} {row} {verdict} {fact}", flush=True)
+            print(f"REPORT {bound} {row} {fact}" if verdict == "reported" else f"{bound} {row} {verdict} {fact}", flush=True)
         for o in seen:
             print(f"OBSERVE {row} {o}", flush=True)
         for line in said:
             print(line, flush=True)
-        ok = all(v == "ok" for _b, v, _f in verdicts)
+        ok = all(v in ("ok", "reported") for _b, v, _f in verdicts)
         if row in TRACKED_DEFECTS:
             print(defect_line(row, verdicts), flush=True)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
