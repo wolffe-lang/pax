@@ -1838,8 +1838,13 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         return (old, 0, MAPS)
     }
     // Larger: in place when every page up to the new size is free.
-    let room = ns <= paging.USER_TOP - old && !extent_taken(a, old + os, old + ns) &&
-        paging.next_leaf(pml4, old + os, old + ns) == old + ns
+    var room = ns <= paging.USER_TOP - old
+    var pg = old + os
+    while room && pg < old + ns {
+        tlb.answer()
+        if taken(a, pml4, pg) { room = false }
+        pg += PAGE
+    }
     if room {
         if kind == K_PLAIN {
             if !map_run(pml4, old + os, old + ns, lf) {
