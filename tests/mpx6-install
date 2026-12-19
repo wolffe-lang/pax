@@ -250,6 +250,7 @@ part_source=$work/part-payload/paxpart
 mkdir -p "${part_source%/*}"
 rm -f "$part_source"
 python3 -I "$PAX_ROOT/tests/distribution-part" stage "$inputs/build/disktools/bin/paxpart" "$part_source"
+python3 -I "$D/part-draft.py" "$part_source" "$work/part-draft"
 # Take exactly the files the production recipe put in the image, never a fallback build.
 "$PAX_ROOT/tools/mkmount" "$work/mount-built"
 mount_stage=$work/mount-stage
