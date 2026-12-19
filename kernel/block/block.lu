@@ -1976,7 +1976,7 @@ fn reap(disk: u64, force: bool) -> bool {
     let o = if st(S_BEHIND) != 0 { st(S_BEHIND) - 1 } else { own } // pax#849: a wait behind is the waiter's
     // pax#957: the test build's record names the request waited for by its own origin, and the waiter by S_BEHIND
     if !done && long_wait(tw, te) {
-        testwords.disk_wait(3 | (op << 4) | (own << 8) | (st(S_BEHIND) << 12), tw, te, rd(f + AIO_T0 * 8), f,
+        testwords.disk_wait(3 | (vblk.T_IN << 4) | (own << 8) | (st(S_BEHIND) << 12), tw, te, rd(f + AIO_T0 * 8), f,
                             sched.self_pid(), identity.hz())
     }
     if done {
