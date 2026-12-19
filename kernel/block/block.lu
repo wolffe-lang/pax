@@ -4313,7 +4313,9 @@ pub fn own(d: u64, blk: u64, bsize: u64, ino: u64) {
 /// inode `first` (kernel/ext2's `imark`, after the block's mark): if the cache holds the block, `ino` joins the inodes
 /// its owner word names (OWN_MASK), so a give-up of it names every inode written there since it was read. Only the
 /// buffer is found: no block is asked for. A block holds at most 32 inodes (a block is at most a page, an inode at
-/// least 128 bytes: kernel/ext2's mount refuses others), so one beyond is not named.
+/// least 128 bytes: kernel/ext2's mount refuses others), so one beyond is not named. A known over-report: the mask is
+/// not cleared when the block lands, so an inode whose own change had landed is named too when the block is given up
+/// later for another inode's change (tests/mpx6-usb.d/pull.py's uover-ext2-1, a tracked defect, red until it is).
 pub fn own_inode(d: u64, blk: u64, bsize: u64, first: u64, ino: u64) {
     if base() == 0 || shift_of(bsize) == 0 || ino < first || ino - first >= 32 || first > OWN_FIRST_MAX {
         return
