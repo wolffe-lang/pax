@@ -35,6 +35,15 @@ import time
 Entry = collections.namedtuple("Entry", "suite row issue prediction red precondition pre")
 
 TABLE = (
+    # pax#957: `victim` finishes a disk's chain under the kernel lock, so a writer that needs a buffer while the
+    # flusher's ordered run is in the chain waits under the lock for its metadata writes and FLUSHes. The hold build
+    # (tests/mpx6-ext2-cache.d/flush-hold.py) holds each FLUSH 100 ms, so the wait happens on every host.
+    Entry("mpx6-ext2-cache", "FLUSH-HOLD-klockhold", 957,
+          "at least 2 FLUSHes awaited under the kernel lock, at least 2 of the waits in victim's drain and at least "
+          "100,000 us under the lock",
+          lambda f: f["flush"] >= 2 and f["victim"] >= 2 and f["under-us"] >= 100000,
+          "the hold build in effect: at least 2 FLUSHes released 64 ms or more after their hand-over",
+          lambda f: f["held"] >= 2),
 )
 
 

@@ -151,6 +151,20 @@
 # HOST-FAULT (neither PASS nor FAIL) and the boot is taken again for it, LATE_TAKES takes at most, then HOST-UNSOUND, a
 # failure that names the host. Every other row is judged on each take. rows-selftest.py proves the rule on canned
 # takes, and tests/mpx6-ext2-cache runs it first.
+# The witness (pax#957): one more boot, klockhold, makes the coincidence certain instead of waiting for a slow host.
+# Its kernel is kmain_console built from a copy of kernel/ given tests/mpx6-ext2-cache.d/flush-hold.py's test words:
+# each FLUSH's completion held HOLD_MS after its hand-over (the disk's one request slot busy for it, as a host slow to
+# flush keeps it), plus two counts on the io-late line, `held` (FLUSHes released 64 ms or more after hand-over) and
+# `victim` (waits under the lock while `settle_disks` runs). The probe, `churn hold /mnt/hold HOLD_SECS`, writes 4 MiB
+# files one after another for HOLD_SECS (at least two of the flusher's turns), so the writer needs a buffer whenever a
+# turn's ordered run is in the chain. On ext2 `defaults`, AHCI, the klock ext2 disk:
+#   FLUSH-HOLD-klockhold  over the writer's window (hold0 to hold): no request awaited holding the kernel lock but
+#             metadata reads (want 0), at least one completed off it; the waits by origin, how many in victim's drain,
+#             the microseconds under the lock, the FLUSHes held (at least 2, or the hold was not in effect: FAIL).
+#             An expected-red row, tied to the open pax#957 (tests/expected-red.py): XRED, not a failure, while it is
+#             red exactly as predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain and
+#             HOLD_MS of waiting); FAIL when green, short of that, or without its 2 held FLUSHes. C1, C2 and C5 as
+#             above. --hold-kernel names one tier's hold kernel, built elsewhere.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -165,6 +179,7 @@
 # OVMF (skipped loudly without it unless PAX_REQUIRE_UEFI=1). Exit 0 when
 # every row held, 1 otherwise, 2 on a usage or tool error.
 import argparse
+import importlib.util
 import collections
 import hashlib
 import io
@@ -181,11 +196,11 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
-ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb")
+ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
-DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb")
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold")
 COPY_ROWS = ("copy", "tar", "copy3")
-KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb")  # pax#849: the kernel lock's disk waits
+KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
 KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS = 32, 2, 2
 KLOCK_BIG = 17600000
@@ -197,6 +212,7 @@ KLOCK_BOOTS = {
     "klock2": ("ext2", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw,large"),
     "klockwt": ("ext2", "sync", "ahci", 8, 1, KLOCK_EXECS, "sync,meta"),
     "klockusb": ("ext2", "defaults", "usb", 8, 1, KLOCK_EXECS, "sync,meta,flusher"),
+    "klockhold": ("ext2", "defaults", "ahci", 0, 0, 0, "hold"),  # pax#957: the witness, `churn hold` (klockhold)
 }
 LARGE_SIZE = (4 << 20) + 37
 LARGE_AT = {"read": (4 << 20) + 123, "pread": (10 << 20) + 123}
@@ -227,6 +243,23 @@ LATE_TAKES = 5
 LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us")
 LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
 assert LATE_BOUND_MS in LATE_BUCKETS
+# pax#957's witness: each FLUSH held this long by the hold build (flush-hold.py --hold-ms; tests/expected-red.py's
+# entry predicts at least this long under the lock), and the writer's seconds
+HOLD_MS = 100
+HOLD_SECS = 12
+
+
+def load_expected_red():
+    """tests/expected-red.py: expected-red rows, each tied to an open issue, and the judge every listed row goes
+    through (its name has a hyphen: loaded by path)."""
+    sys.dont_write_bytecode = True  # no tests/__pycache__ (tests/tool-bytecode-selftest)
+    spec = importlib.util.spec_from_file_location("expected_red", ROOT / "tests/expected-red.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+EXPECTED_RED = load_expected_red()
 COPY_N, COPY_DIRS = 6000, 600
 CALLS = ("copy", "send", "write")
 TAR_BASE = COPY_DIRS * 512  # the archive's first file header: after one header a directory
@@ -370,6 +403,28 @@ class Suite:
             if r.returncode:
                 die(f"tools/build-kernel ({tier}):\n" + r.stderr[-3000:])
             self.kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
+        # pax#957: the witness's hold kernel, kmain_console from a copy of kernel/ given flush-hold.py's test words
+        # (boot/ and user/ linked, as tests/mpx6-journal builds its JQ kernel); the checkout's kernel/ is never changed
+        self.hold_kernels = {}
+        for tier in (self.a.tiers if "klockhold" in self.rows else ()):
+            if self.a.hold_kernel:
+                self.hold_kernels[tier] = Path(self.a.hold_kernel)
+                continue
+            ov = self.out / f"hold-overlay-{tier}"
+            shutil.copytree(ROOT / "kernel", ov / "kernel")
+            (ov / "boot").symlink_to(ROOT / "boot")
+            (ov / "user").symlink_to(ROOT / "user")
+            r = subprocess.run([sys.executable, "-I", "-B", ROOT / "tests/mpx6-ext2-cache.d/flush-hold.py", "--hold-ms",
+                                str(HOLD_MS), ov / "kernel"], capture_output=True, text=True)
+            if r.returncode:
+                die("flush-hold.py:\n" + r.stdout + r.stderr)
+            kdir = self.out / f"hold-kernel-{tier}"
+            flag = ["--release"] if tier == "release" else []
+            r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--src", ov / "kernel/kmain_console.lu", kdir],
+                               capture_output=True, text=True)
+            if r.returncode:
+                die(f"tools/build-kernel (the hold kernel, {tier}):\n" + r.stderr[-3000:])
+            self.hold_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
         seed = self.out / "seed"
         for rel in self.paths:
             p = seed / rel.lstrip("/")
@@ -407,7 +462,8 @@ class Suite:
         groups = re.search(r"^Block count:\s+(\d+)", dump, re.M)
         (self.out / "disk.dumpe2fs").write_text(dump)
         self.row("C0", not why, "; ".join(why) if why else
-                 f"churn static, kmain_console ({', '.join(self.kernels)}), disk of {len(self.paths)} files in {DIRS} directories, "
+                 f"churn static, kmain_console ({', '.join(self.kernels)})"
+                 + (f" and its hold build ({', '.join(self.hold_kernels)})" if self.hold_kernels else "") + ", disk of {len(self.paths)} files in {DIRS} directories, "
                  f"{groups.group(1) if groups else '?'} blocks, clean")
         if why:
             sys.exit(1)
@@ -494,7 +550,8 @@ class Suite:
             sys.exit(1)
 
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
-             raw=False):
+             raw=False, kernel=None):
+        kernel = kernel or self.kernels[self.tier]  # pax#957: the witness boots its hold kernel
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
         dev = "sda" if ahci or usb else "vda"  # pax#849: an AHCI or USB disk is sd<letter>, as SATA's are
@@ -505,7 +562,7 @@ class Suite:
              f"/etc/fstab={work / 'fstab'}:644", f"/etc/pax-run={work / 'pax-run'}:644"])
         iso = work / "boot.iso"
         run([ROOT / "tools/mkimage", "--conf", ROOT / "boot/limine-initramfs.conf", "--add", archive,
-             "initramfs.cpio", self.kernels[self.tier], iso])
+             "initramfs.cpio", kernel, iso])
         made = disk or self.disk
         disk = work / "disk.img"
         r = subprocess.run(["cp", "--sparse=always", made, disk])
@@ -526,7 +583,7 @@ class Suite:
             bus += ["--qemu", "-drive", "--qemu", f"file={blank},if=none,id=d1,format=raw",
                     "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
         r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
-                            "--timeout", "900", "--qemu", "-m", "--qemu", "1G", "--elf", self.kernels[self.tier],
+                            "--timeout", "900", "--qemu", "-m", "--qemu", "1G", "--elf", kernel,
                             "--marker", "halt|PANIC .*",
                             "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
                            capture_output=True, text=True)
@@ -665,20 +722,25 @@ class Suite:
         say(f"HOST-FAULT {name} ({self.tier} {self.fw}) take {self.take}: {over} requests at or over {LATE_BOUND_MS} ms "
             f"in its window, so the host decided it; taken again" + note)
 
-    def klock_take(self, row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs):
-        """One take of a klock boot: its rows, the covered ones through `covered`."""
-        self.common(row, text, rc, "klock: end", "sda")
+    def klock_lines(self, text):
+        """The probe's lines after each phase: io ({phase: the io line's 7 numbers}), under ({phase: the 8 origins});
+        pax#957: self.late ({phase: the klock-late pairs}; the hold build adds two)."""
         io, under = {}, {}
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
                              r"exec-hold-max (\d+) exec-hold-last (\d+) exec-copy-last (\d+) disk0-reads (\d+)$", text, re.M):
             io[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
         for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + "$", text, re.M):
             under[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
-        # pax#957: the requests' latencies after each phase, name-value pairs (the hold build adds two)
         self.late = {}
         for m in re.finditer(r"^klock-late: (\S+) ((?:[a-z0-9-]+ \d+)(?: [a-z0-9-]+ \d+)*)$", text, re.M):
             pairs = m.group(2).split()
             self.late[m.group(1)] = {pairs[i]: int(pairs[i + 1]) for i in range(0, len(pairs), 2)}
+        return io, under
+
+    def klock_take(self, row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs):
+        """One take of a klock boot: its rows, the covered ones through `covered`."""
+        self.common(row, text, rc, "klock: end", "sda")
+        io, under = self.klock_lines(text)
         wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
         # the fewest requests completed off the lock over the writes: KLOCK_OFF_MIN for 2 x 32 MiB, in proportion
         off_min = KLOCK_OFF_MIN * mib * rounds // (KLOCK_MIB * KLOCK_ROUNDS)
@@ -754,6 +816,44 @@ class Suite:
         self.row(f"PAGECACHE-COHERENT-{row}", "klock: coherent fork cow truncate busy=1" in text,
                  "shared stores, private COW, truncate and exec refused with ETXTBSY while mapped for write")
         self.fsck(row, disk)
+
+    def klockhold(self, row):
+        """pax#957's witness: the hold kernel and `churn hold`; FLUSH-HOLD-klockhold over the writer's window."""
+        fs, opts, bus, *_ = KLOCK_BOOTS[row]
+        disk, text, rc = self.boot(row, f"/bin/churn hold /mnt/hold {HOLD_SECS}", self.klock_disks[fs], fs, ahci=True,
+                                   opts=opts, kernel=self.hold_kernels[self.tier])
+        self.common(row, text, rc, "hold: end", "sda")
+        io, under = self.klock_lines(text)
+        name = f"FLUSH-HOLD-{row}"
+        d = self.late_window("hold0", "hold")
+        wrote = re.search(r"^hold: wrote (\d+) MiB in (\d+) files in (\d+) ms$", text, re.M)
+        if any(p not in io or p not in under for p in ("hold0", "hold")) or d is None or not wrote:
+            self.row(name, False, "no `hold: wrote` line, or no `klock`, `klock-under` or `klock-late` line at hold0 "
+                     "and hold from the probe")
+        else:
+            du, do = io["hold"][0] - io["hold0"][0], io["hold"][2] - io["hold0"][2]
+            dk = {u: under["hold"][k] - under["hold0"][k] for k, u in enumerate(UNDER)}
+            bad = du - dk["meta-read"]
+            m = {"flush": dk["flush"], "victim": d.get("victim", 0), "under-us": d.get("under-us", 0),
+                 "held": d.get("held", 0)}
+            why = (f"{wrote.group(1)} MiB in {wrote.group(2)} files over {wrote.group(3)} ms, each FLUSH held {HOLD_MS} "
+                   f"ms ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata reads "
+                   f"(want 0), {do} completed off it (want >= 1); {m['victim']} of the waits in victim's drain, "
+                   f"{m['under-us']} us under the lock in all; {m['held']} FLUSHes held (want >= 2)"
+                   + self.origins(under, "hold0", "hold"))
+            self.judged_row(name, bad == 0 and do >= 1, why, m)
+        self.fsck(row, disk)
+
+    def judged_row(self, name, ok, why, facts):
+        """A row through tests/expected-red.py's judge: as written when not listed; a listed row XRED (not a failure)
+        only when red exactly as predicted, else FAIL."""
+        word, more = EXPECTED_RED.judge(NAME, name, ok, facts)
+        if word == "XRED":
+            leg = f"({self.tier} {self.fw}) " if self.tier else ""
+            say(f"XRED {name} {leg}{why}; {more}")
+            self.xred = getattr(self, "xred", 0) + 1
+        else:
+            self.row(name, word == "PASS", why + (f"; {more}" if more else ""))
 
     @staticmethod
     def origins(under, a, b):
@@ -836,6 +936,7 @@ class Suite:
 def main():
     p = argparse.ArgumentParser(prog=NAME)
     p.add_argument("--kernel")
+    p.add_argument("--hold-kernel")  # pax#957: the witness's hold kernel, built elsewhere (one tier)
     p.add_argument("--rows", default=",".join(DEFAULT_ROWS))
     p.add_argument("--firmware", default="both", choices=("bios", "uefi", "both"))
     p.add_argument("--tier", default="both", choices=("native", "release", "both"))
@@ -847,6 +948,8 @@ def main():
     legs = ["bios", "uefi"] if a.firmware == "both" else [a.firmware]
     if a.kernel and len(a.tiers) != 1:
         die("--kernel names one tier's kernel: give --tier too")
+    if a.hold_kernel and len(a.tiers) != 1:
+        die("--hold-kernel names one tier's hold kernel: give --tier too")
     s = Suite(a, rows)
     s.build()
     if any(r in COPY_ROWS for r in rows):
@@ -869,13 +972,16 @@ def main():
                     s.copies(r)
                 elif r == "tar":
                     s.tar(r)
+                elif r == "klockhold":
+                    s.klockhold(r)
                 elif r in KLOCK_ROWS:
                     s.klock(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
-    unsound = getattr(s, "unsound", 0)
+    unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
     say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows" + (f"; {unsound} HOST-UNSOUND" if unsound else "") + ")")
-        + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}")
+        + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}"
+        + (f"; {xred} expected-red rows red as predicted (tests/expected-red.py)" if xred else ""))
     return 1 if s.failed else 0
 
 
