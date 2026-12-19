@@ -1,5 +1,5 @@
 /* Descriptor membrane for the reader. No write, exclusive open or rescan. */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -16,8 +16,15 @@ void paxpart_path_byte(long at, long value) {
     path[at] = (char)value;
 }
 
-long paxpart_open(void) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+long paxpart_open(long image_draft) {
+    int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK;
+    /* Never fall back to an image open that could update the access time. */
+#ifdef O_NOATIME
+    if (image_draft) flags |= O_NOATIME;
+#else
+    if (image_draft) return -ENOTSUP;
+#endif
+    int fd = open(path, flags);
     return fd < 0 ? -errno : fd;
 }
 

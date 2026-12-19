@@ -85,7 +85,7 @@ fn recognize(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
     // An orphan GPT must never masquerade as a valid DOS table.
     var has_protective = false
     for i in 0..4 { if mbr[450 + 16 * i] == 238 as byte { has_protective = true } }
-    if has_protective { return read_gpt(fd, sectors, mbr)? }
+    if has_protective { return read_gpt(fd, sectors, mbr, false)? }
     if sectors >= 2 {
         let first = diskio.exact(fd, SECTOR, SECTOR) else |_| { problem("read", "lba=1"); return io }
         let last = diskio.exact(fd, (sectors - 1) * SECTOR, SECTOR) else |_| {
@@ -161,7 +161,11 @@ fn render(t: Table, bytes: int, dump: bool) {
 
 fn main() -> int {
     let args = env_args()
-    if args.len != 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "verify") {
+    let planning = args.len > 0 && args[0] == "plan"
+    if planning && (args.len < 4 || args[2] != "--dry-run" || args.len > 259) {
+        return draft_usage()
+    }
+    if !planning && (args.len != 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "verify")) {
         eprint("usage: paxpart list|dump|verify TARGET")
         return 2
     }
@@ -171,5 +175,5 @@ fn main() -> int {
         return 2
     }
     for b in path.bytes() { if b == 0 as byte { eprint("paxpart: target-path; NUL byte"); return 2 } }
-    inspect_target(path, args[0])
+    inspect_target(path, args)
 }

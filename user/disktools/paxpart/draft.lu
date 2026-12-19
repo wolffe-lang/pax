@@ -1,0 +1,132 @@
+//! A draft describes changes to a validated GPT. No authorization, writable
+//! handle or installer state is needed. Sector ranges are inclusive.
+
+use diskio
+
+struct Change { action: str, slot: int, first: int, last: int, kind: str, name: str }
+struct Draft { original: Table, whole: bool, changes: List[Change] }
+
+fn draft_usage() -> int {
+    problem("usage", "plan TARGET --dry-run (--whole | [--keep SLOT | --delete SLOT | --create SLOT:FIRST:LAST:linux:NAME | --undo]...)")
+    2
+}
+
+fn decimal_lba(s: str) -> int ! {invalid} {
+    if s.len == 0 || s.len > 19 { return invalid }
+    for c in s.bytes() { if c as int < 48 || c as int > 57 { return invalid } }
+    s.to_int() else |_| { return invalid }
+}
+
+fn create_change(slot: int, first: int, last: int, kind: str, name: str) -> Change {
+    Change { action: "create", slot: slot, first: first, last: last, kind: kind, name: name }
+}
+
+fn parse_change(key: str, value: str) -> Change ! {invalid} {
+    if key == "--keep" || key == "--delete" {
+        return Change {
+            action: if key == "--keep" then "keep" else "delete",
+            slot: decimal_lba(value)?, first: 0, last: 0, kind: "", name: "",
+        }
+    }
+    if key != "--create" || value.len > 128 { return invalid }
+    let fields = value.split(":")
+    if fields.len != 5 || fields[3] != "linux" { return invalid }
+    let name = fields[4]
+    if name.len == 0 || name.len > 36 { return invalid }
+    for c in name.bytes() { if c as int < 32 || c as int > 126 { return invalid } }
+    create_change(decimal_lba(fields[0])?, decimal_lba(fields[1])?, decimal_lba(fields[2])?, "linux", name)
+}
+
+/// Only originally free slots and space are available for creation. A
+/// proposed deletion cannot make another change valid in this draft.
+fn conflict(t: Table, changes: List[Change], x: Change) -> str {
+    if x.slot < 1 || x.slot > 128 { return "slot out of range" }
+    let add = x.action == "create"
+    if add && (x.first < t.first || x.last > t.last || x.last < x.first || x.first % 2048 != 0) {
+        return "invalid bounds or alignment"
+    }
+    var found = false
+    for p in t.parts {
+        if p.slot == x.slot {
+            found = true
+            if x.action == "delete" && (p.kind == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ||
+                p.kind == "21686148-6449-6e6f-744e-656564454649") { return "boot partition" }
+        }
+        if add && x.first <= p.last && p.first <= x.last { return "overlaps an existing partition" }
+    }
+    if found && add { return "slot occupied" }
+    if !found && !add { return "slot not present" }
+    for other in changes {
+        if x.slot == other.slot { return "duplicate slot" }
+        if add && other.action == "create" && x.first <= other.last && other.first <= x.last {
+            return "overlaps a new partition"
+        }
+    }
+    ""
+}
+
+fn build_draft(t: Table, bytes: int, args: List[str]) -> Draft ! {invalid, refused} {
+    if args[3] == "--whole" {
+        if args.len != 4 { return invalid }
+        if bytes < ROOT_START + ROOT_MIN_EXT3 + 33 * SECTOR {
+            problem("draft-size", "too small for the default layout")
+            return refused
+        }
+        let (_end, _available, root) = root_window(bytes, ROOT_START)
+        let first = ROOT_START / SECTOR
+        let esp = ESP_START / SECTOR
+        let layout = [
+            create_change(3, 2048, esp - 1, "bios", "bios"),
+            create_change(1, esp, first - 1, "esp", "esp"),
+            create_change(2, first, first + root / SECTOR - 1, "linux", "root"),
+        ]
+        return Draft { original: copy t, whole: true, changes: layout }
+    }
+    var changes = List[Change]()
+    var i = 3
+    while i < args.len {
+        let key = args[i]
+        i += 1
+        if key == "--undo" {
+            let _removed = (mut changes).pop() else { return invalid }
+            continue
+        }
+        if i == args.len { return invalid }
+        let x = parse_change(key, args[i])?
+        i += 1
+        let reason = conflict(t, changes, x)
+        if reason.len != 0 {
+            problem("draft-conflict", "slot={x.slot} {reason}")
+            return refused
+        }
+        (mut changes).push(x)
+    }
+    Draft { original: copy t, whole: false, changes: changes }
+}
+
+fn render_draft(d: Draft, path: str, bytes: int) {
+    print("paxpart draft v1 (read-only)")
+    print("target {quoted(path)} bytes={bytes} sector=512 gpt={d.original.id}")
+    for p in d.original.parts {
+        var action = if d.whole then "delete" else "keep"
+        for x in d.changes {
+            if x.slot == p.slot && x.action == "delete" { action = "delete" }
+        }
+        print("{action} {p.slot} {p.first} {p.last} {p.kind} {p.id} {p.attrs} {quoted(p.name)}")
+    }
+    for x in d.changes {
+        if x.action == "create" { print("create {x.slot} {x.first} {x.last} {x.kind} {quoted(x.name)}") }
+    }
+}
+
+fn draft_plan(fd: int, bytes: int, path: str, args: List[str]) -> int {
+    let mbr = diskio.exact(fd, 0, SECTOR) else |_| { problem("read", "lba=0"); return 4 }
+    let t = read_gpt(fd, bytes / SECTOR, mbr, true) else |e| {
+        return match e { io => 4, _ => 3 }
+    }
+    let draft = build_draft(t, bytes, args) else |e| {
+        return match e { invalid => draft_usage(), _ => 3 }
+    }
+    render_draft(draft, path, bytes)
+    0
+}

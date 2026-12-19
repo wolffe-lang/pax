@@ -1,7 +1,7 @@
 //! Geometry belongs to the opened descriptor, not the spelling of the path.
 
 extern "c" fn paxpart_path_byte(at: int, value: int)
-extern "c" fn paxpart_open() -> int
+extern "c" fn paxpart_open(image_draft: int) -> int
 extern "c" fn paxpart_close(fd: int)
 extern "c" fn paxpart_capacity(fd: int) -> int
 extern "c" fn paxpart_sector(fd: int) -> int
@@ -32,7 +32,7 @@ fn known_whole(rdev: int) -> () ! {partition, topology} {
     topology
 }
 
-fn inspect_target(path: str, verb: str) -> int {
+fn inspect_target(path: str, args: List[str]) -> int {
     // Fail even before opening a known special file. The descriptor's kind
     // is checked again after open; a race to a FIFO must not block the read.
     let before = fs_stat(path) else |_| { eprint("paxpart: target-stat {quoted(path)}"); return 4 }
@@ -43,13 +43,16 @@ fn inspect_target(path: str, verb: str) -> int {
     }
     // # Safety: path.len is at most 4095 and the terminated buffer is private.
     unsafe { paxpart_path_byte(path.len, 0) }
+    let draft = args[0] == "plan"
+    let image = draft && before[0] == 0
     // # Safety: the buffer holds a terminated pathname; no other thread uses it.
-    let raw = unsafe { paxpart_open() }
+    let raw = unsafe { paxpart_open(if image then 1 else 0) }
     if raw < 0 { eprint("paxpart: target-open {quoted(path)} errno={0 - raw}"); return 4 }
     let adopted = fs_adopt(raw) else |_| -1
     // Some hosted runtimes cannot adopt a descriptor. Their /dev/fd alias
     // still pins the existing open file; never fall back to the input path.
     var fd = adopted
+    if fd < 0 && image { close_raw(raw); problem("draft-open", "cannot retain no-atime handle"); return 4 }
     if fd < 0 {
         fd = fs_open_mode("/dev/fd/{raw}", 5) else |_| {
             close_raw(raw)
@@ -60,6 +63,10 @@ fn inspect_target(path: str, verb: str) -> int {
     defer { if adopted < 0 { close_raw(raw) } }
     defer fs_close(fd) else |_| {}
     let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {quoted(path)}"); return 4 }
+    if draft && (st[0] != before[0] || st[9] != before[9] || st[10] != before[10] || st[11] != before[11]) {
+        problem("draft-open", "target changed")
+        return 4
+    }
     var bytes = 0
     var sector = 512
     if st[0] == 7 {
@@ -79,7 +86,8 @@ fn inspect_target(path: str, verb: str) -> int {
         eprint("paxpart: geometry {quoted(path)} capacity_bytes={bytes} logical_sector_bytes={sector}; expected 512-byte logical sectors")
         return 3
     }
-    inspect_table(fd, bytes, verb)
+    if draft { return draft_plan(fd, bytes, path, args) }
+    inspect_table(fd, bytes, args[0])
 }
 
 fn close_raw(fd: int) {
