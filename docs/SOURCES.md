@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Read-only partition drafts
+
+- PAX at `0a6fae907`: read `user/disktools/paxpart`, `user/disktools/paxgpt`, `user/install/plan.lu`,
+  `tools/mkdisktools`, `tools/mkinstall` and the installer and partition-reader tests. The draft uses
+  the installer's whole-disk arithmetic and the reader's checked GPT. The fixture builds the table bytes
+  independently. The access-time guard uses the Linux open flag from the system headers. No other
+  installer's or partitioner's implementation was read.
+
 ## Hosted kernel rollback checks
 
 - PAX at `9d4221c4`: the installer and staged-boot jobs, `tools/ci-plan`, `tools/mkpxg`, `tools/mkrescue`

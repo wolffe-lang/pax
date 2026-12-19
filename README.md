@@ -1102,7 +1102,7 @@ The disk tools are built as static Linux executables and run unchanged on PAX:
 
 | Tool | Role | Compared with |
 |---|---|---|
-| `paxpart` | Read and verify GPT or MBR, including EBR logical partitions | sgdisk, sfdisk |
+| `paxpart` | Read and verify GPT or MBR, including EBR logical partitions; preview GPT changes | sgdisk, sfdisk |
 | `paxgpt` | Write a GPT | sgdisk, sfdisk |
 | `paxfat` | Write FAT32 and VFAT | dosfstools, mtools |
 | `paxext2` | Write an ext2 tree, add an ext3 journal with `--journal`, or format the journalled ext4 profile with `--ext4-root` | e2fsprogs |
@@ -1128,7 +1128,9 @@ plug the same disk back in. After four recorded arrivals, the next one prints
 `paxpart` ships as `/bin/paxpart` in `pax-disktools` on the install medium and is copied to fresh installations.
 Use `paxpart list`, `dump`, or `verify` on an existing raw image or an identified whole disk, not a partition node.
 These commands need no network and never write or repair the table. See [Inspecting a partition table](docs/BOOT.md#inspecting-a-partition-table).
-The installer itself still uses `paxgpt`, `paxfat`, `paxext2`, and Limine.
+For a standard GPT, `paxpart plan /dev/vdb --dry-run --whole` previews the default installation layout.
+It cannot apply the plan or tell you whether your files fit. The installer itself still uses `paxgpt`, `paxfat`,
+`paxext2`, and Limine.
 
 `tools/mkfsck` builds `fsck.ext2` in wolf for Linux and PAX. It checks inodes, blocks, directories, connectivity,
 references and allocation summaries; repairs counts, bitmaps, links, orphans and duplicate data blocks; and replays
@@ -1288,7 +1290,7 @@ without it `tests/proof` skips that leg loudly, unless `PAX_REQUIRE_UEFI=1` (CI)
 |---|---|
 | `kernel/` | the wolf kernel, one module per subsystem (`kernel/README.md`), its `wolf.pkg` and the wolf and lupin pins |
 | `boot/` | the Limine pin and configs, the kernel's entry and requests, port I/O, the control registers, the interrupt trampolines and the descriptor tables' storage (`start.S`, `io.S`, `cpu.S`, `isr.S`, `kernel.ld`), and the harness's assembly proof under `boot/stub/` |
-| `user/` | what the images carry: the pins of every shipped program (`*.pin`), the typed sessions (`console/`), `su`, the probes (`elf/`, `net/`, and `muxwolf/`, px125's wolf-std probe with its own toolchain pin), `play/` and `tunes/`, `disktools/` (paxgpt, paxfat, paxext2), `install/` (the guided installer), the fstabs and the shell's `$ENV` file |
+| `user/` | what the images carry: the pins of every shipped program (`*.pin`), the typed sessions (`console/`), `su`, the probes (`elf/`, `net/`, and `muxwolf/`, px125's wolf-std probe with its own toolchain pin), `play/` and `tunes/`, `disktools/` (paxgpt, paxfat, paxext2, paxpart), `install/` (the guided installer), the fstabs and the shell's `$ENV` file |
 | `tools/` | the harness: the fetchers by digest (`fetch-limine`, `fetch-wolf`, `fetch-lupin`, `fetch-usb-linux`) and the source fetches' one retry (`fetch-retry`), the builders (`build-kernel`, `mkimage`, `mkdisk`, `mkdistribution`, `mkinstall`, `mkgames`, `mkfsck`, `mk*` for each program), the QEMU drivers (`qemu-run`, `qemu-halt`, `qemu-fault`, `qemu-gdb`, `expect-serial`), the Linux sides (`linux-run`, `linux-net`, `linux-tree`, `linux-blk`, `linux-part`), the network tools (`net-peer`, `pcap-net`, `pcap-dhcp`, `dhcp-wire`, `gateway-probe`, `paxnet.py`, `paxtcp.py`), the metal stick for the network (`mkwire`), the font tools (`mkfont`, `screen-ref`), the USB tools (`check-usb`, `usb-write`, `usb-typing`), the installer tests' used disks (`used-disk`) and CI's planner (`ci-plan`, `ci-tiers.map`, `ci-retry`) |
 | `font/` | the screen's font: Spleen 8×16 (BSD-2-Clause, with its licence), `extent.txt` (the code points drawn above U+00FF), `pax-extra.bdf` (PAX's own rows for the glyphs Spleen lacks) and `games-glyphs.txt` |
 | `tests/` | the suites above, each with its fixtures in `NAME.d/`; `ci-budgets.d/` |
