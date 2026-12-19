@@ -1263,7 +1263,7 @@ fn say_cause(d: u64) {
 /// (`hub_scan`, the hub's control pipe's one user), and a port whose status shows its device gone detaches it.
 fn path_gone(d: u64) -> bool {
     if get(d, KIND) != 5 || get(d, ACTIVE) == 0 { return true }
-    if root_gone(d) { return true }
+    if get(d, GONE) == 2 && root_gone(d) { return true } // plant: part 1 out, the root port never asked in the wait
     var hub = get(d, PARENT)
     while hub != 0 {
         if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return true }
