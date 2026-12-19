@@ -69,7 +69,10 @@
                         ms` and the line at `smallK` or `execK`. Each line is followed by
                         `klock-under: PHASE data D meta-read A meta-write B
                         journal J flush F raw R other P usb S` (the
-                        `io-under` line). Then each phase PHASES (a comma
+                        `io-under` line) and `klock-late: PHASE seen N
+                        over-16ms A over-64ms B over-256ms C over-1024ms D
+                        late L under-us U longest-us M` (the `io-late`
+                        line: the requests' latencies, pax#957). Then each phase PHASES (a comma
                         list) names, in this order: `sync` (FILE.sync made,
                         4 MiB written, the lines at `sync0`; fsync, `fsync`;
                         1 MiB more, fdatasync, `fdatasync`; 1 MiB, syncfs,
@@ -443,6 +446,7 @@ static int io_line(const char *phase) {
     if (!at) { fprintf(stderr, "churn: no io line in /proc/pax-cpus\n"); return 1; }
     at += 4;
     char *under = strstr(at, "\nio-under ");
+    char *late = strstr(at, "\nio-late "); /* pax#957: found before the lines are cut */
     char *end = strchr(at, '\n');
     if (end) *end = 0;
     printf("klock: %s %s\n", phase, at);
@@ -452,6 +456,13 @@ static int io_line(const char *phase) {
         end = strchr(under, '\n');
         if (end) *end = 0;
         printf("klock-under: %s %s\n", phase, under);
+    }
+    /* pax#957: the requests' latencies (`io-late`), printed after `klock-late: PHASE` */
+    if (late) {
+        late += 9;
+        end = strchr(late, '\n');
+        if (end) *end = 0;
+        printf("klock-late: %s %s\n", phase, late);
     }
     return 0;
 }

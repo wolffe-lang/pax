@@ -315,6 +315,13 @@ fn rdtsc() -> u64 {
     unsafe { pax_rdtsc() }
 }
 
+/// pax#957: the TSC's rate (`calibrate`'s), cycles a second; 0 before it
+/// or without a clock.
+pub fn hz() -> u64 {
+    // # Safety: module state, read after its one write.
+    unsafe { tsc_hz }
+}
+
 /// The TSC at the kernel's entry (kmain's first statement).
 pub fn mark_entry() {
     let t = rdtsc()
