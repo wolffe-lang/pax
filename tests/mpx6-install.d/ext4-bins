@@ -20,4 +20,5 @@ for dest in "$out/old" "$out/current"; do
     cp "$shell" "$dest/sh"
 done
 cp "$disk/paxext2" "$disk/paxfat" "$rescue/pax-rescue" "$boot" "$out/current/"
+cp "$out/old/pax-rescue" "$out/current/pax-rescue"
 sha256sum "$out"/{current,old}/pax-{boot,rescue}
