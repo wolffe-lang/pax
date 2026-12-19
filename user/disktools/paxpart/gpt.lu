@@ -120,7 +120,7 @@ fn protective_mbr(mbr: List[byte], disk_last: int) -> () ! {invalid} {
     }
 }
 
-fn read_gpt(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
+fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool) -> Table ! {invalid, io} {
     let last = sectors - 1
     protective_mbr(mbr, last)?
     if sectors < 68 { problem("gpt-size", "lba=0; disk too small for both copies"); return invalid }
@@ -146,6 +146,12 @@ fn read_gpt(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
     }
     if primary.crc != backup.crc || !diskio.equal(primary.array, backup.array) {
         problem("gpt-copy-mismatch", "primary lba=1 backup lba={last}; entry arrays differ")
+        return invalid
+    }
+    // The regular reader accepts other array sizes and usable ranges.
+    // With exactly these bounds the checked arrays can only be at 2 and N-33.
+    if draft && (primary.array.len != 128 * GPT_ENTRY || primary.first != 34 || primary.last != last - 33) {
+        problem("draft-layout", "expected 128 entries and standard usable bounds")
         return invalid
     }
     Table {
