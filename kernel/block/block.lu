@@ -2021,10 +2021,7 @@ fn settle(s: u64) -> u64 {
         t = find(k)
         guard += 1
     }
-    // pax#913: a lent buffer gets a copy of its own before any address of it is handed out
-    if t != NB && hw(t, H_FLAGS) & B_LENT != 0 {
-        unlend(t)
-    }
+    // PLANT (pax#913 plant-cow): no copy for a lent buffer; WX lend-cow must go red
     t
 }
 
