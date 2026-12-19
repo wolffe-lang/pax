@@ -4040,7 +4040,7 @@ fn give_up(s: u64) {
         fault(d)
         bump_dw(d, D_GLOG, 1) // the pull fix (part 5): the unmount line's L
     }
-    if f & B_JMETA == 0 {
+    if f & (B_META | B_JMETA) == 0 { // plant (nometanames): a metadata block names nothing
         lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it; a logged block's log keeps it
     }
     if f & (B_META | B_JMETA) != 0 {
