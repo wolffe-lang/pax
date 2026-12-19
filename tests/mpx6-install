@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -38,7 +38,7 @@ mkdir -p "$work"; work=$(cd "$work" && pwd)
 unit() {
     local mode=$1
     "$PAX_ROOT/tools/mkinstall" "$work/bin" "$mode"
-    if [ "$mode" = planner ] || [ "$mode" = allow ]; then "$work/bin/pax-$mode"
+    if [ "$mode" = planner ] || [ "$mode" = allow ] || [ "$mode" = upgrade-kinds ]; then "$work/bin/pax-$mode"
     else python3 -I "$PAX_ROOT/tests/mpx6-install.d/$mode.py" "$work/bin/pax-$mode" "$work/$mode"; fi
 }
 # px115: pax-upgrade's commands and refusals on Linux, an image for the installed disk
@@ -105,7 +105,7 @@ pax_rescue_rows() {
         "$1/build/pxg/sums.txt"
 }
 case $only in
-    planner|allow|snapshot|ui|executor|prepare) unit "$only"; exit ;;
+    planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     pax-boot) pax_boot_unit; exit ;;
     pax-boot-boot)
@@ -172,7 +172,7 @@ case $only in
     ci|inputs) ;; # px78: inputs builds the --inputs directory (to --inputs DIR, else WORK/inputs) and stops
     *) die 'unknown suite selection' ;;
 esac
-[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare; do unit "$mode"; done
+[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare upgrade-kinds; do unit "$mode"; done
 [ "$only" = inputs ] || pax_upgrade_unit
 [ "$only" = inputs ] || pax_boot_unit
 export PAX_WOLF

@@ -16,7 +16,9 @@
 //! running stick's tree, walked as a fresh install walks it):
 //! - a path the new image ships, absent on the target: written; equal to
 //!   the new image's already: left; equal to the old manifest's (the
-//!   user left it as shipped): replaced; anything else is the user's:
+//!   user left it as shipped): replaced, whatever kind the new image ships
+//!   there (pax#929: a file that becomes a link, or a link a file), except
+//!   that a directory is never replaced; anything else is the user's:
 //!   kept, and the new version written beside it as `PATH.pax-new`;
 //! - a path the old manifest has and the new image does not: deleted
 //!   when it is as shipped, kept when the user changed it;
@@ -117,6 +119,31 @@ fn same_as(t: Row, m: Row) -> bool {
     t.digest == m.digest && (mk == "l" || t.mode == m.mode && t.uid == m.uid && t.gid == m.gid)
 }
 
+/// One path's decision, from what the target holds there (`t`, kind "" when
+/// nothing), the old manifest's row for it (`o`, kind "" when the old image
+/// did not list it) and the new image's row (`n`): `mkdir`, `link` or `write`
+/// when the target has nothing there; `same` when it is the new image's
+/// already; `keep-dir` when the new image ships a directory where the target
+/// has something else; `relink` or `replace` (by the new row's kind) when the
+/// target is as the old image shipped it, whatever kind that was (pax#929),
+/// unless it is a directory (a rename cannot replace one, and its entries may
+/// be the user's) or the old row is an installer's text (`g`, never an
+/// image's); otherwise `keep`, the user's (the new version beside it).
+fn plan_path(t: Row, o: Row, n: Row) -> str {
+    if t.kind == "" {
+        if n.kind == "d" { return "mkdir" }
+        if n.kind == "l" { return "link" }
+        return "write"
+    }
+    if same_as(t, n) { return "same" }
+    if n.kind == "d" { return "keep-dir" }
+    if o.kind != "" && o.kind != "g" && t.kind != "d" && same_as(t, o) {
+        if n.kind == "l" { return "relink" }
+        return "replace"
+    }
+    "keep"
+}
+
 fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     var p = UpPlan {
         acts: List[Act](),
@@ -133,27 +160,21 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     for n in new.rows {
         if n.kind == "g" { continue }
         let t = target_row(n.path)?
-        if t.kind == "" {
-            var op = "write"
-            if n.kind == "d" { op = "mkdir" }
-            if n.kind == "l" { op = "link" }
-            (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
-            continue
-        }
-        if same_as(t, n) { continue }
-        if n.kind == "d" {
+        let oi = old.at[n.path] else -1
+        let o = if oi >= 0 then copy old.rows[oi] else absent_row(n.path)
+        let op = plan_path(t, o, n)
+        if op == "same" { continue }
+        if op == "keep-dir" {
             (mut p.kept).push("{n.path} (the image ships a directory there)")
             continue
         }
-        let oi = old.at[n.path] else -1
-        if oi >= 0 && old.rows[oi].kind == n.kind && same_as(t, old.rows[oi]) {
-            let op = if n.kind == "l" then "relink" else "replace"
-            (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
+        if op == "keep" {
+            (mut p.kept).push(n.path)
+            let b = target_row("{n.path}.pax-new")?
+            if !same_as(b, n) { (mut p.acts).push(Act { op: "beside", path: n.path, row: copy n }) }
             continue
         }
-        (mut p.kept).push(n.path)
-        let b = target_row("{n.path}.pax-new")?
-        if !same_as(b, n) { (mut p.acts).push(Act { op: "beside", path: n.path, row: copy n }) }
+        (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
     }
     var dirs = List[Row]()
     for o in old.rows {
