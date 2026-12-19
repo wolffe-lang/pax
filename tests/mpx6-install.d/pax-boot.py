@@ -1768,10 +1768,13 @@ def trial_rows(k1_path, k2_path, limine, legs, v1_path=None, ext4=False, confirm
     efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
     for fw in legs:
         for f in ((bt2,) if confirm_only else (bt1, bt2) if ext4 else (bt1, bt2, bt3, bt4, bt6)):
+            started = time.monotonic()
             try:
                 f(fw, k1, test, good, v1, efi, bios, limine, **({"profile": "ext4"} if ext4 else {}))
             except Exception as e:  # a harness error is a red row by name, never a pass
                 row(f'{f.__name__.upper()}-{fw}', False, f'harness: {type(e).__name__}: {e}')
+            if os.environ.get('PAX_TRIAL_TCG4') == '1':
+                say(f'tcg4 {f.__name__} {fw} {time.monotonic() - started:.3f}s')
 
 
 def bt1(fw, k1, test, good, v1, efi, bios, limine, profile='ext3'):
