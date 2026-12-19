@@ -281,6 +281,10 @@ def take(kind, plant=None, recs_on=True):
         for i in range(5):
             u0 = base + c(1000 * i)
             lines.append(f"waitrec: read {i} u0 {u0} u1 {u0 + c(605)}")
+            if plant == "merged" and i == 2:
+                # one record over two held reads: what a stamp misplaced around the pair would record
+                recs.append(rec(len(recs) + 1, "own", u0 + c(1), u0 + c(603), u0 + c(1), "in", "meta-read", "-", P))
+                continue
             for k in range(2):
                 t0 = u0 + c(1 + 302 * k)
                 recs.append(rec(len(recs) + 1, "own", t0, t0 + c(301), t0, "in", "meta-read", "-", P))
@@ -329,7 +333,8 @@ def selftest():
                ("pid", "OTHER-HOLDER", "waitrec", "the writer's (41) records cover 0.0 ms"),
                ("dropped", "DROPPED", "waitrec", "2 records dropped"), ("gap", "DROPPED", "waitread", "sequence gaps"),
                ("unheld", "UNHELD", "waitread", "1 records"),
-               ("short", "BOOKS", "waitread", "shorter than the threshold"))
+               ("short", "BOOKS", "waitread", "shorter than the threshold"),
+               ("merged", "SLOW-READ", "waitread", "round 2"))
     for plant, row, boot, word in planted:
         ok, why = run_row(row, take(boot, plant))
         cases += 1
