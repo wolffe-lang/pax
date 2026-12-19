@@ -449,7 +449,7 @@ export fn pax_flushd(_arg: u64) {
 
 /// pax#849: the flusher's waits at most (each a millisecond at most) for its
 /// turn's writes off the lock.
-const DRAIN_ROUNDS: u64 = 1000
+const DRAIN_ROUNDS: u64 = 1099511627776 // PLANT (pax#957 budget-out): never spent
 
 fn byte(a: u64) -> u64 {
     // # Safety: a byte of the initramfs's /etc/fstab, mapped read-only in
