@@ -1709,7 +1709,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
     lat_under(t0, t1)
     if long_wait(t0, t1) {
         // pax#957: the test build's record of a long wait
-        testwords.disk_wait(1 | (op << 4) | (origin << 8), t0, t1, t0, r, sched.self_pid(), identity.hz())
+        testwords.disk_wait(1 | (op << 4) | (origin << 8), t0, t1, t0, r, 0, identity.hz())
     }
     count_under(disk, origin) // pax#849: awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
@@ -1768,7 +1768,7 @@ pub fn flush(d: u64) -> u64 {
     lat_under(t0, t1)
     if long_wait(t0, t1) {
         // pax#957: the test build's record of a long wait
-        testwords.disk_wait(2 | (vblk.T_FLUSH << 4) | (O_FLUSH << 8), t0, t1, t0, r, sched.self_pid(),
+        testwords.disk_wait(2 | (vblk.T_FLUSH << 4) | (O_FLUSH << 8), t0, t1, t0, r, 0,
                             identity.hz())
     }
     count_under(disk, O_FLUSH) // pax#849: awaited holding the kernel lock
@@ -1977,7 +1977,7 @@ fn reap(disk: u64, force: bool) -> bool {
     // pax#957: the test build's record names the request waited for by its own origin, and the waiter by S_BEHIND
     if !done && long_wait(tw, te) {
         testwords.disk_wait(3 | (op << 4) | (own << 8) | (st(S_BEHIND) << 12), tw, te, rd(f + AIO_T0 * 8), f,
-                            sched.self_pid(), identity.hz())
+                            0, identity.hz())
     }
     if done {
         kbump(K_OFF, 1) // over before anyone waited for it under the lock
