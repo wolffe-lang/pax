@@ -1876,10 +1876,13 @@ expect("P2 std tree staging", plan(["user/std.pin", "tools/fetch-std"], **pr), "
 
 expect("P2 fsck sources and static builder select the checker gate (px72) and the install suite",
        plan(["user/fsck/main.lu", "user/fsck/journal.lu", "tools/mkfsck"], **pr), "pr", ["mpx6-fsck", "mpx6-install"])  # mpx6-install: tools/mkrescue builds the rescue archive's /bin/fsck.ext2 from this checkout
-# The rescue archive's builder, sources and rows are the install suite's; the
-# builder names the distribution's layout in words, so its builders stay their own suites'.
-expect("P2 the rescue archive's builder and sources are the install suite's alone",
-       plan(["tools/mkrescue", "user/pax-rescue/main.lu", "user/pax-rescue/rescue.S"], **pr), "pr", ["mpx6-install"])
+# Only the installer builds the full archive. The signed staged-boot
+# fixture separately builds the same rescue program and its mount calls.
+expect("P2 the full rescue archive builder is installer-only",
+       plan(["tools/mkrescue"], **pr), "pr", ["mpx6-install"])
+for rescue_source in ("user/pax-rescue/main.lu", "user/pax-rescue/rescue.S"):
+    expect("P2 both rescue fixtures build " + rescue_source,
+           plan([rescue_source], **pr), "pr", ["mpx6-install", "mpx6-staged"])
 
 # The root SSH step uses a scratch HOME, so checkout's user-global Git trust
 # does not follow it. Trust only this checked-out workspace, per process.
