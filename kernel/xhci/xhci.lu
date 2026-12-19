@@ -1286,7 +1286,8 @@ fn path_asked(d: u64) -> bool {
     while hub != 0 {
         if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return false }
         let port = get(child, PORT)
-        if port < 64 && (get(hub, PENDING) >> port) & 1 != 0 {
+        // plant (noask): the waiter never asks (a pending bit and an empty PENDING at once never hold)
+        if port < 64 && (get(hub, PENDING) >> port) & 1 != 0 && get(hub, PENDING) == 0 {
             let (what, status) = hub_ask(hub, port, get(d, BDL))
             if what == ASK_GONE {
                 cause_tree(child, CAUSE_HUB, get(hub, DEPTH), port, status)
