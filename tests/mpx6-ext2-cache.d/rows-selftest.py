@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""rows.py's own proof for pax#957's host-fault rule: synthetic klock2 takes (canned serial texts, no QEMU, no disk)
-judged by the real `Suite.klock`, each case with the lines it must print and the number of takes it must ask for.
+"""rows.py's own proof for pax#957's host-fault rule and its witness: synthetic klock2 and klockhold takes (canned
+serial texts, no QEMU, no disk) judged by the real `Suite.klock` and `Suite.klockhold`, each case with the lines it
+must print and the number of takes it must ask for.
 
 A row that counts waits under the kernel lock (IO-, SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK, LARGE-READ, LARGE-PREAD)
 is judged only on a take whose window saw no request take 64 ms or more (churn's `klock-late` lines). Otherwise it
 is HOST-FAULT, neither PASS nor FAIL, and the boot is taken again; after 5 takes it is HOST-UNSOUND, a failure. The
 numbers are the rule's own, frozen here apart from rows.py's constants.
+
+The witness, FLUSH-HOLD-klockhold, is an expected-red row tied to pax#957 (tests/expected-red.py's table). Red as
+predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain, 100,000 us under the lock):
+XRED, not a failure of the suite. It FAILs when green (the issue may be fixed: the row must change), when the hold was
+not in effect (fewer than 2 FLUSHes held) or when it is red short of its prediction.
 
   python3 -I -B tests/mpx6-ext2-cache.d/rows-selftest.py
 """
@@ -24,6 +30,16 @@ WINDOW = {"IO-UNDER-KLOCK-klock2": "write", "SYNC-UNDER-KLOCK-klock2": "sync", "
 PHASES = ("start", "write", "small1", "exec1", "small2", "exec2", "sync0", "fsync", "fdatasync", "syncfs", "sync",
           "meta0", "made", "meta", "flusher0", "flusher", "raw0", "raw", "read0", "read", "pread0", "pread")
 LATE_KEYS = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us")
+
+
+def load_expected_red():
+    path = HERE.parent / "expected-red.py"
+    if not path.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("expected_red", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def load_rows():
@@ -87,8 +103,28 @@ def take(rows, over=(), late_only=(), data_wait=(), no_late=False):
 CHECKS = {"read": "0badc0de", "pread": "0ddba11c"}
 
 
-def run_case(rows, takes):
-    """The real Suite.klock on klock2 with `takes` (serial texts, one a boot): (lines said, boots asked for, failed)."""
+def hold_take(flush=5, victim=5, under_us=520000, held=10, meta_write=11, data=0):
+    """One klockhold take's serial text: the writer's window from hold0 to hold with those waits under the lock."""
+    du = 5 + flush + meta_write + data
+    return "\n".join([
+        "klock: hold0 under-klock 10 under-klock-data 0 off-klock 100 exec-hold-max 0 exec-hold-last 0 exec-copy-last 0 "
+        "disk0-reads 30",
+        "klock-under: hold0 data 0 meta-read 5 meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0",
+        "klock-late: hold0 seen 50 over-16ms 0 over-64ms 0 over-256ms 0 over-1024ms 0 late 3 under-us 200 "
+        "longest-us 900 held 0 victim 0",
+        "hold: wrote 400 MiB in 100 files in 12010 ms",
+        f"klock: hold under-klock {10 + du} under-klock-data {data} off-klock 3100 exec-hold-max 0 exec-hold-last 0 "
+        "exec-copy-last 0 disk0-reads 30",
+        f"klock-under: hold data {data} meta-read 10 meta-write {meta_write} journal 0 flush {flush} raw 0 other 0 usb 0",
+        f"klock-late: hold seen 3000 over-16ms {flush} over-64ms {flush} over-256ms 0 over-1024ms 0 late 40 "
+        f"under-us {200 + under_us} longest-us 100500 held {held} victim {victim}",
+        "hold: end",
+        "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
+
+
+def run_case(rows, takes, method="klock", row="klock2"):
+    """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
+    for, failed)."""
     said = []
 
     class Canned(rows.Suite):
@@ -96,6 +132,7 @@ def run_case(rows, takes):
             self.tier, self.fw = "native", "bios"
             self.failed = 0
             self.klock_disks = {"ext2": Path("/nonexistent/klock-ext2.img")}
+            self.hold_kernels = {"native": Path("/nonexistent/hold.elf")}
             self.large_checks = dict(CHECKS)
             self.left = list(takes)
             self.boots = 0
@@ -112,7 +149,7 @@ def run_case(rows, takes):
     rows.say = said.append
     try:
         s = Canned()
-        s.klock("klock2")
+        getattr(s, method)(row)
     finally:
         rows.say = real
     return said, s.boots, s.failed
@@ -128,9 +165,12 @@ def verdicts(said, name):
     return out
 
 
-def check(rows, title, takes, want_boots, want_failed, expect):
-    """`expect`: {row: [words in order]} for the lines naming it (PASS, FAIL, HOST-FAULT, HOST-UNSOUND)."""
-    said, boots, failed = run_case(rows, takes)
+def check(rows, title, takes, want_boots, want_failed, expect, method="klock", row="klock2"):
+    """`expect`: {row: [words in order]} for the lines naming it (PASS, FAIL, HOST-FAULT, HOST-UNSOUND, XRED)."""
+    try:
+        said, boots, failed = run_case(rows, takes, method, row)
+    except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
+        said, boots, failed = [f"EXCEPTION {type(e).__name__}: {e}"], -1, -1
     why = []
     if boots != want_boots:
         why.append(f"{boots} boots, want {want_boots}")
@@ -173,11 +213,29 @@ def main():
                                "RAW-UNDER-KLOCK-klock2": ["HOST-FAULT", "HOST-FAULT", "PASS"]})),
     ]
     good = sum(check(rows, *c) for c in cases)
+    hold = "FLUSH-HOLD-klockhold"
+    witness = [
+        ("the witness red as predicted: XRED, the suite not failed", [hold_take()], 1, 0, {hold: ["XRED"]}),
+        ("the witness green: FAIL, the row must change", [hold_take(flush=0, victim=0, meta_write=0, under_us=300)], 1,
+         1, {hold: ["FAIL"]}),
+        ("the hold not in effect (1 FLUSH held): FAIL, red or not", [hold_take(held=1)], 1, 1, {hold: ["FAIL"]}),
+        ("the hold not in effect, the row green: FAIL", [hold_take(held=0, flush=0, victim=0, meta_write=0,
+                                                                   under_us=300)], 1, 1, {hold: ["FAIL"]}),
+        ("red short of the prediction (1 wait in victim's drain): FAIL", [hold_take(victim=1)], 1, 1, {hold: ["FAIL"]}),
+        ("red short of the prediction (50,000 us under the lock): FAIL", [hold_take(under_us=50000)], 1, 1,
+         {hold: ["FAIL"]}),
+    ]
+    for title, takes, boots, failed, expect in witness:
+        good += check(rows, title, takes, boots, failed, expect, "klockhold", "klockhold")
+    er = load_expected_red()
+    listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
+    print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
+    good += listed
     rule = getattr(rows, "LATE_BOUND_MS", None), getattr(rows, "LATE_TAKES", None)
     frozen = rule == (BOUND_MS, TAKES)
     print(("PASS" if frozen else "FAIL") + f" ROWS-SELFTEST the rule's numbers in rows.py: bound and takes {rule}, "
           f"want ({BOUND_MS}, {TAKES})")
-    total = len(cases) + 1
+    total = len(cases) + 1 + len(witness) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
