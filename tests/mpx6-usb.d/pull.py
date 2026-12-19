@@ -40,6 +40,10 @@ idle, then umount of /mnt; the replug mounts the same image again at /mnt.
   umeta (ext2)           12 empty files, so only metadata is lost (their inodes, the directory's entries): LINE as
                          uidle's, within 300 bytes, each lost file named by its inode or, missing, the directory's
                          too; the rest as uidle.
+  uover (ext2)           2 files synced whole, then 2 more created beside them (the same inode-table block), unsynced:
+                         LINE as uidle's, so the 2 synced files, read back whole, must not be named. A TRACKED DEFECT
+                         (TRACKED_DEFECTS): the kernel names every inode written into a given-up inode-table block since
+                         the mount, so it names the 2 whole files too, and the row is red until that is fixed.
 
 The fix's 4b rows (G_ROWS, asked by name), giveup-ext2-1 and -4: 6 MiB of plain writes, pulled while the cache holds
 them dirty, as fill; the probe holds on 30 s past the pull. The harness notes when (ms past device_del) each give-up
@@ -178,7 +182,14 @@ SEEN_MS = 1000
 EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1), ("ext2", 4), ("ext3", 1))]
 # pax#921: umount of the pulled disk's volume, idle, busy three ways, a flood. Asked by name (--rows).
 U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
-    [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)] + ["umeta-ext2-1"]
+    [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)] + \
+    ["umeta-ext2-1", "uover-ext2-1"]
+# Rows red by a known kernel defect, each with why: their verdict stays FAIL (never dropped or excused), and a DEFECT
+# line names the defect beside it, so the follow-up fix has its red row waiting.
+TRACKED_DEFECTS = {
+    "uover-ext2-1": "an inode is named although its own change had landed, when its inode-table block is given up "
+                    "later for another inode's change (the block's mask is not cleared when it lands)",
+}
 # The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
 # the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..."
@@ -539,7 +550,7 @@ def judge_u(scn, f, problem):
     """pax#921's bounds for a u* row (the STALL bound already judged)."""
     out = []
     ops = {n: (int(v), int(e), int(ms)) for n, v, e, ms in f["op"]}
-    if scn in ("uidle", "uflood", "umeta"):
+    if scn in ("uidle", "uflood", "umeta", "uover"):
         u = ops.get("umount")
         out.append(("UMOUNT", "ok" if u is not None and u[:2] == (0, 0) and u[2] <= STALL_MS else "bad", f"umount={u}"))
     else:
@@ -922,6 +933,23 @@ def selftest():
         bad.append(f"a umeta line over 300 bytes judged {lm}")
     if "umeta-ext2-1" not in U_ROWS or parse_row("umeta-ext2-1") != ("root", "umeta", "ext2", "1"):
         bad.append("the umeta row's name")
+    # uover: u00 and u01 (12, 13) synced whole, u02 and u03 (14, 15) missing. Today's kernel names all four and the
+    # directory (the tracked defect): red on LINE alone. The fixed kernel names 14, 15 and 2: green.
+    ov = ui.replace("PULL ino 12\nPULL ino 13\n", "".join(f"PULL ino {12 + i}\n" for i in range(4))).replace(
+        "PULL replug file name=u00 ino=12 whole=0\nPULL replug file name=u01 ino=13 whole=0\n",
+        "PULL replug file name=u00 ino=12 whole=1\nPULL replug file name=u01 ino=13 whole=1\n"
+        "PULL replug file name=u02 ino=14 whole=0 missing\nPULL replug file name=u03 ino=15 whole=0 missing\n")
+    fixed = ov.replace("were lost: 12 13", "were lost: 14 15 2")
+    today = ov.replace("were lost: 12 13", "were lost: 12 13 14 15 2")
+    vf = {b: k for b, k, _f in judge("uover-ext2-1", fixed)}
+    vt = {b: k for b, k, _f in judge("uover-ext2-1", today)}
+    if [b for b, k in vf.items() if k != "ok"] or "UMOUNT" not in vf:
+        bad.append(f"uover as the fixed kernel names it judged {vf}")
+    if [b for b, k in vt.items() if k != "ok"] != ["LINE"]:
+        bad.append(f"uover as today's kernel names it (the tracked defect) not red on LINE alone: {vt}")
+    if "uover-ext2-1" not in U_ROWS or set(TRACKED_DEFECTS) != {"uover-ext2-1"} or \
+            parse_row("uover-ext2-1") != ("root", "uover", "ext2", "1"):
+        bad.append("the uover row's name, or the tracked defects")
     few = ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=1").replace("were lost: 12 13", "were lost: 12")
     if [b for b, k in {b: k for b, k, _f in judge("uidle-ext2-1", few)}.items() if k != "ok"]:
         bad.append("an idle row with one file lost and named judged wrong")
@@ -1134,7 +1162,7 @@ def selftest():
         bad.append("the hubcalm rows")
     if G_ROWS != ["giveup-ext2-1", "giveup-ext2-4"] or set(G_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS):
         bad.append("the 4b rows")
-    if len(U_ROWS) != 13 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
+    if len(U_ROWS) != 14 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
         bad.append("the umount rows")
     if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
         bad.append("the exec and cwd rows")
@@ -1202,6 +1230,9 @@ def main(argv):
         for line in said:
             print(line, flush=True)
         ok = all(v == "ok" for _b, v, _f in verdicts)
+        if row in TRACKED_DEFECTS:
+            print(f"DEFECT {row} tracked: {TRACKED_DEFECTS[row]}; {'seen' if not ok else 'not seen: fixed?'}",
+                  flush=True)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
     print(f"pull: {len(rows)} rows, {failed} failed", flush=True)
