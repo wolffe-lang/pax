@@ -143,14 +143,17 @@
 #   IO-UNDER-KLOCK-klockwt and -klockusb: as above (at least 32 requests off the lock for 8 MiB). Red today:
 #             write-through writes each block under the lock; a USB disk's every request is.
 # The host-fault rule (pax#957). The rows above that count waits under the kernel lock (IO-UNDER-KLOCK, SYNC-,
-# META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) can be decided by the host: `victim` finishes a
-# disk's chain under the lock when every buffer it could take is in a request, and a host slow to finish a request
-# (above all a FLUSH, a flush of the image file) stretches that wait. So each klock phase's line is followed by
-# `klock-late` (/proc/pax-cpus' io-late: requests timed from hand-over to the end a spinning processor saw, by how
-# long). A covered row is judged only on a take whose window had no request of LATE_BOUND_MS or more; otherwise it is
-# HOST-FAULT (neither PASS nor FAIL) and the boot is taken again for it, LATE_TAKES takes at most, then HOST-UNSOUND, a
-# failure that names the host. Every other row is judged on each take. rows-selftest.py proves the rule on canned
-# takes, and tests/mpx6-ext2-cache runs it first.
+# META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) can be decided by the host: a call that may wait
+# for a disk off the lock does so for a budget of rounds (the flusher's turn, a fault and an exec copy likewise), and
+# when a host slow to finish its requests (above all a FLUSH, a flush of the image file) outlasts that budget, the rest
+# is waited for holding the lock (`victim` finishes the disk's chain; a sync waits for its own run). So each klock
+# phase's line is followed by `klock-late` (/proc/pax-cpus' io-late: requests timed from hand-over to the end a
+# spinning processor saw, by how long, and `budget-out`, the budgets spent). A covered row is judged only on a take
+# whose window spent no budget; otherwise it is HOST-FAULT (neither PASS nor FAIL) and the boot is taken again for it,
+# LATE_TAKES takes at most, then HOST-UNSOUND, a failure that names the host. A slow request alone is reported and
+# never voids a window. Every other row is judged on each take. rows-selftest.py proves the rule on canned takes, and
+# tests/mpx6-ext2-cache runs it first. A window voided this way is exactly one where pax#957 can fire, so until it is
+# fixed these rows never see it: FLUSH-HOLD-klockhold below is the only row that does.
 # The witness (pax#957): one more boot, klockhold, makes the coincidence certain instead of waiting for a slow host.
 # Its kernel is kmain_console built from a copy of kernel/ given tests/mpx6-ext2-cache.d/flush-hold.py's test words:
 # each FLUSH's completion held HOLD_MS after its hand-over (the disk's one request slot busy for it, as a host slow to
@@ -233,16 +236,17 @@ KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
 # pax#957: the host-fault rule. A klock boot's rows that count waits under the kernel lock (IO-UNDER-KLOCK, the
 # phases' SYNC-, META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) are judged only on a take whose
-# window saw no request take LATE_BOUND_MS or more, hand-over to end as a spinning processor saw it (/proc/pax-cpus'
-# io-late line, churn's `klock-late`). With a longer one the host decided the window: the row is HOST-FAULT, neither
-# PASS nor FAIL, and the boot is taken again for it, LATE_TAKES takes at most; then HOST-UNSOUND, a failure of the
-# host, not a verdict on the kernel. A window with no klock-late lines FAILs. Frozen from the klock2 repeat's reading
-# (pax#913) and checked by its calibration (10 takes on a plain host, 5 beside a writer fsyncing on the same disk).
-LATE_BOUND_MS = 64
+# window spent no off-lock wait budget (LATE_OUT on /proc/pax-cpus' io-late line, churn's `klock-late`: a call, the
+# flusher's turn, a fault or an exec copy that waited off the lock as long as it may and went on under it). Where one
+# was spent the host decided the window: the row is HOST-FAULT, neither PASS nor FAIL, and the boot is taken again for
+# it, LATE_TAKES takes at most; then HOST-UNSOUND, a failure of the host, not a verdict on the kernel. A window with
+# no klock-late line, or one without LATE_OUT, FAILs. The requests' latencies (LATE_BUCKETS) are reported on every
+# judged row and HOST-FAULT line; they decide nothing. A refused off-lock wait (a nested entry, an mm word held) is
+# not a spent budget: that fallback is the kernel's on any host, and its waits are judged.
+LATE_OUT = "budget-out"
 LATE_TAKES = 5
-LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us")
+LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us", LATE_OUT)
 LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
-assert LATE_BOUND_MS in LATE_BUCKETS
 # pax#957's witness: each FLUSH held this long by the hold build (flush-hold.py --hold-ms; tests/expected-red.py's
 # entry predicts at least this long under the lock), and the writer's seconds
 HOLD_MS = 100
@@ -671,7 +675,8 @@ class Suite:
     def klock(self, row):
         """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec, and each phase's
         window (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK). pax#957: taken again while a row that counts waits under the
-        lock has had no sound window (LATE_BOUND_MS), LATE_TAKES takes at most; every other row is judged each take."""
+        lock has had no sound window (none spent an off-lock budget, LATE_OUT), LATE_TAKES takes at most; every other
+        row is judged each take."""
         fs, opts, bus, mib, rounds, execs, phases = KLOCK_BOOTS[row]
         raw = "raw" in phases
         line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
@@ -687,8 +692,8 @@ class Suite:
                 break
         self.take = 1
         for name in sorted(self.faulted):
-            say(f"HOST-UNSOUND {name} ({self.tier} {self.fw}) {LATE_TAKES} takes, each with a request at or over "
-                f"{LATE_BOUND_MS} ms in its window: the host decided every one, so the kernel is not judged")
+            say(f"HOST-UNSOUND {name} ({self.tier} {self.fw}) {LATE_TAKES} takes, each with an off-lock wait budget "
+                f"spent in its window ({LATE_OUT}): the host decided every one, so the kernel is not judged")
             self.failed += 1
             self.unsound = getattr(self, "unsound", 0) + 1
 
@@ -700,31 +705,39 @@ class Suite:
         return {k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)}
 
     def covered(self, name, ok, why, a, b):
-        """pax#957: a row that counts waits under the kernel lock, over the window from phase a to b. Judged when no
-        request in it took LATE_BOUND_MS or more (or FAIL when its klock-late lines are missing); else HOST-FAULT, said
-        and left for the next take. A row judged on an earlier take is not judged again."""
+        """pax#957: a row that counts waits under the kernel lock, over the window from phase a to b. Judged when the
+        window spent no off-lock wait budget (LATE_OUT); FAIL when its klock-late lines, or their LATE_OUT, are
+        missing; else HOST-FAULT, said and left for the next take. A row judged on an earlier take is not judged
+        again. The window's request latencies are reported either way."""
         if name in self.judged:
             return
         d = self.late_window(a, b)
         if d is None:
             self.judged.add(name)
-            self.row(name, False, why + f"; no `klock-late: {a}` or `klock-late: {b}` line: no latency to judge it by")
+            self.row(name, False, why + f"; no `klock-late: {a}` or `klock-late: {b}` line: no budget count to judge "
+                     "it by")
+            return
+        if any(LATE_OUT not in self.late[p] for p in (a, b)):
+            self.judged.add(name)
+            self.row(name, False, why + f"; `klock-late: {a}` or `klock-late: {b}` has no {LATE_OUT} count: nothing to "
+                     "judge it by")
             return
         top = max((ms for ms, k in LATE_BUCKETS.items() if d.get(k, 0) > 0), default=0)
+        out = d[LATE_OUT]
         note = (f"; latency: {d.get('seen', 0)} requests timed, {d.get('late', 0)} seen late, the longest "
-                + (f">= {top} ms" if top else "< 16 ms") + f", {d.get('under-us', 0)} us waited under the lock")
-        over = d.get(LATE_BUCKETS[LATE_BOUND_MS], 0)
-        if over == 0:
+                + (f">= {top} ms" if top else "< 16 ms") + f", {d.get('under-us', 0)} us waited under the lock, "
+                f"{out} off-lock budgets spent")
+        if out == 0:
             self.judged.add(name)
             self.row(name, ok, why + note)
             return
         self.faulted.add(name)
-        say(f"HOST-FAULT {name} ({self.tier} {self.fw}) take {self.take}: {over} requests at or over {LATE_BOUND_MS} ms "
-            f"in its window, so the host decided it; taken again" + note)
+        say(f"HOST-FAULT {name} ({self.tier} {self.fw}) take {self.take}: {out} off-lock wait budgets spent in its "
+            f"window, waits under the lock the host's to decide; taken again" + note)
 
     def klock_lines(self, text):
         """The probe's lines after each phase: io ({phase: the io line's 7 numbers}), under ({phase: the 8 origins});
-        pax#957: self.late ({phase: the klock-late pairs}; the hold build adds two)."""
+        pax#957: self.late ({phase: the klock-late pairs, LATE_OUT among them}; the hold build adds two)."""
         io, under = {}, {}
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
                              r"exec-hold-max (\d+) exec-hold-last (\d+) exec-copy-last (\d+) disk0-reads (\d+)$", text, re.M):
@@ -841,7 +854,8 @@ class Suite:
             why = (f"{wrote.group(1)} MiB in {wrote.group(2)} files over {wrote.group(3)} ms, each FLUSH held {HOLD_MS} "
                    f"ms ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata reads "
                    f"(want 0), {do} completed off it (want >= 1); {m['victim']} of the waits in victim's drain, "
-                   f"{m['under-us']} us under the lock in all; {m['held']} FLUSHes held (want >= 2)"
+                   f"{m['under-us']} us under the lock in all, {d.get(LATE_OUT, 0)} off-lock wait budgets spent; "
+                   f"{m['held']} FLUSHes held (want >= 2)"
                    + self.origins(under, "hold0", "hold"))
             self.judged_row(name, bad == 0 and do >= 1, why, m)
         self.fsck(row, disk)
