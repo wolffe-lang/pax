@@ -217,6 +217,8 @@ jobs:
           tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
           python3 -I -B tests/mpx6-smp.d/mm-census.py .
+          python3 -I -B tests/mpx6-smp.d/block-words.py --selftest
+          python3 -I -B tests/mpx6-smp.d/block-words.py .
           python3 -I tests/ci-budgets.py --plan-selftest "$SECONDS"
         shell: bash
         timeout-minutes: 7
