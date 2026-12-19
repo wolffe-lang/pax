@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Boot the real rescue mount command on a disposable copy of an installed disk.
 
-rescue-root.py WORK DISK PROFILE KERNEL BIN [--dirty] [--repair-count]
+rescue-root.py WORK DISK PROFILE KERNEL BIN [--dirty] [--repair-count] [--accel kvm|tcg]
 
-BIN contains the pinned static BusyBox as sh, paxgpt, pax-rescue and
+BIN contains a static shell as sh, paxgpt, pax-rescue and
 fsck.ext2. The disk must be a PAX install, not an unpartitioned filesystem.
 --dirty takes a cut disk with committed journal transactions. --repair-count
 plants a single bad free-block count on the copy, for an offline repair.
@@ -101,7 +101,7 @@ fi
         *(f'/bin/{n}={args.bin.resolve()}/{n}:755' for n in ('paxgpt', 'sh', 'pax-rescue', 'fsck.ext2')))
     run(TOOLS / 'mkimage', '--conf', TOOLS.parent / 'boot/limine-initramfs.conf', '--add', work / 'init.cpio',
         'initramfs.cpio', args.kernel, work / 'boot.iso')
-    run(TOOLS / 'qemu-halt', '--accel', 'kvm', '--firmware', 'bios', '--serial', serial, '--elf', args.kernel,
+    run(TOOLS / 'qemu-halt', '--accel', args.accel, '--firmware', 'bios', '--serial', serial, '--elf', args.kernel,
         '--marker', 'halt', '--timeout', '180', '--qemu', '-m', '--qemu', '1536M', '--drive',
         f'{disk};serial=RESCUETEST', work / 'boot.iso')
     text = serial.read_text(errors='replace').replace('\r', '')
@@ -137,6 +137,7 @@ if __name__ == '__main__':
     p.add_argument('profile', choices=['ext2', 'ext3', 'ext4'])
     p.add_argument('kernel', type=Path)
     p.add_argument('bin', type=Path)
+    p.add_argument('--accel', choices=['kvm', 'tcg'], default='kvm')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--dirty', action='store_true')
     mode.add_argument('--repair-count', action='store_true')

@@ -4,6 +4,9 @@
     pax-boot.py PAX_BOOT WORK DISKTOOLS
     pax-boot.py PAX_BOOT WORK DISKTOOLS --boot KERNEL.elf LIMINE_DIR FIRMWARE...
     pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext4 KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
+    pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext3-confirm KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
+
+PAX_TRIAL_TCG4=1 forces TCG with four virtual CPUs even where KVM is available.
 
 PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
 boot action cannot run). DISKTOOLS holds paxgpt and paxfat (tools/mkdisktools'). The installed disk is an image
@@ -1439,7 +1442,9 @@ class Machine:
             a += ['-blockdev', f'driver=nbd,node-name=n0,server.type=unix,server.path={nbd}',
                   '-blockdev', 'driver=raw,node-name=d0,file=n0',
                   '-device', 'virtio-blk-pci,drive=d0,write-cache=on,bootindex=0,serial=PX71-ROOT']
-        if os.access('/dev/kvm', os.R_OK | os.W_OK):
+        if os.environ.get('PAX_TRIAL_TCG4') == '1':
+            a += ['-accel', 'tcg', '-cpu', 'max', '-smp', '4']
+        elif os.access('/dev/kvm', os.R_OK | os.W_OK):
             a += ['-enable-kvm', '-cpu', 'host']
         if fw == 'uefi':
             shutil.copy(OVMF_VARS, d / 'vars.fd')
@@ -1672,7 +1677,7 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list, profile='ext3
     r1 = boot_action(root, img, tools, cmdline)
     state = root.path / 'var/lib/pax-boot/state'
     if r1 is None or r1[0] or not state.is_file():
-        return why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
+        return 'adoption: ' + why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
     if word:
         lines = state.read_text().splitlines()
         state.write_text(''.join((x + word if x.startswith('cmdline ') else x) + '\n' for x in lines))
@@ -1756,13 +1761,13 @@ HALT = r'^halt$'
 # The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
 
 
-def trial_rows(k1_path, k2_path, limine, legs, v1_path=None, ext4=False):
+def trial_rows(k1_path, k2_path, limine, legs, v1_path=None, ext4=False, confirm_only=False):
     k1, test = k1_path.read_bytes(), k2_path.read_bytes()
     good = k1 + b'\0' * 4088 + b'pm28 2-1'
     v1 = v1_path.read_bytes() if v1_path is not None else None
     efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
     for fw in legs:
-        for f in ((bt1, bt2) if ext4 else (bt1, bt2, bt3, bt4, bt6)):
+        for f in ((bt2,) if confirm_only else (bt1, bt2) if ext4 else (bt1, bt2, bt3, bt4, bt6)):
             try:
                 f(fw, k1, test, good, v1, efi, bios, limine, **({"profile": "ext4"} if ext4 else {}))
             except Exception as e:  # a harness error is a red row by name, never a pass
@@ -2053,12 +2058,13 @@ def main():
     if sys.argv[4:] == ['--profiles']:
         profile_rows()
         return int(bool(bad))
-    if len(sys.argv) > 4 and sys.argv[4] in ('--trial', '--trial-ext4'):
+    if len(sys.argv) > 4 and sys.argv[4] in ('--trial', '--trial-ext4', '--trial-ext3-confirm'):
         legs, v1 = sys.argv[8:], None
         if len(legs) >= 2 and legs[0] == '--v1':
             legs, v1 = legs[2:], Path(legs[1]).resolve()
         try:
-            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1, sys.argv[4] == '--trial-ext4')
+            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1,
+                       sys.argv[4] == '--trial-ext4', sys.argv[4] == '--trial-ext3-confirm')
         except Exception as e:  # a harness error is a red row by name, never a pass
             row('BT', False, f'harness: {type(e).__name__}: {e}')
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
