@@ -3359,6 +3359,7 @@ for name, meta, edit, failure in (
         ('singles', KVM, ('move 4', 'singles', 257), {2}), ('no answers', KVM, ('shrink 0', 'answered', 0), {2}),
         ('no time', KVM, ('move 6', 'longest', 0), {2}), ('no injection', KVM, ('rollback 14', 'injected', 0), {2}),
         ('unforced', KVM, ('race 23', 'peer', 0), {3}), ('not ended', KVM, ('race 24', 'refused', 0), {3}),
+        ('leak', KVM, 'leak', {2}), ('lost protection', KVM, 'protect', {2}),
         ('missing', KVM, 'missing', set(range(4))), ('duplicate', KVM, 'duplicate', set(range(4)))):
     body = RM['fixture'](meta == KVM)
     if isinstance(edit, tuple):
@@ -3367,6 +3368,10 @@ for name, meta, edit, failure in (
         split = src.split()
         split[5 + RM['KEYS'].index(field)] = str(value)
         body = body.replace(src, ' '.join(split))
+    elif edit == 'leak':
+        body = body.replace('frames 200000 200000', 'frames 200000 199996')
+    elif edit == 'protect':
+        body = body.replace('protection kept', 'protection lost')
     elif edit:
         body = body * (2 if edit == 'duplicate' else 0)
     fails = {RM['ROWS'][i] for i in failure}

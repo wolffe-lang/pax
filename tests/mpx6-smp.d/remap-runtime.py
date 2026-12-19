@@ -16,7 +16,7 @@ def evaluate(text, kvm):
             continue
         bits = line.split()
         kind = bits[1]
-        if kind in ('hz', 'refusals'):
+        if kind in ('hz', 'refusals', 'frames', 'protection'):
             continue
         i = GROUP.get(kind, 0)
         if (kind not in GROUP or len(bits) != 5 + len(KEYS) or not all(x.isdecimal() for x in bits[2:])):
@@ -72,6 +72,11 @@ def evaluate(text, kvm):
         check('rollback', mode, 300, mode, 29 if mode == 15 else 61,
               lambda m: m['injected'] == 1 and m['address'] and m['mapped'] == {13: 256, 14: 258, 15: 0}[mode]
               and m['zeros'] == (258 if mode == 15 else 300))
+    free = re.findall(r'^SMP-REMAP frames (\d+) (\d+) (\d+)$', text, re.M)
+    if len(free) != 1 or free[0][0] != free[0][1] or not int(free[0][0]) or int(free[0][2]):
+        errors[ROWS[2]].append('frames not restored after reap: ' + str(free))
+    if text.splitlines().count('SMP-REMAP protection kept') != 1:
+        errors[ROWS[2]].append('missing protection control')
     audit = re.findall(r'^frames-audit spaces (\d+) leaves (\d+) unmarked 0 doubled 0 outside 0 exempt \d+$', text, re.M)
     if len(audit) != 1 or not all(map(int, audit[0])):
         errors[ROWS[2]].append('missing or dirty frame audit')
@@ -89,7 +94,8 @@ def evaluate(text, kvm):
 
 
 def fixture(kvm=True):
-    lines = ['SMP-REMAP refusals 8', 'SMP-REMAP hz 3000000000',
+    lines = ['SMP-REMAP frames 200000 200000 0', 'SMP-REMAP protection kept',
+             'SMP-REMAP refusals 8', 'SMP-REMAP hz 3000000000',
              'frames-audit spaces 1 leaves 9 unmarked 0 doubled 0 outside 0 exempt 1']
 
     def add(kind, i, n, mode, stages, **values):
