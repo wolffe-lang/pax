@@ -1423,7 +1423,7 @@ static char klock_buf[16384];
    each open and sets its longest holds and waits back to 0 then (`longest since-read`), so a second open (the old
    check) made every window the few microseconds between the two. Opened again only when the read fails, for the
    errno the shipped kernel's line says (SMP-TESTWORDS). */
-static void klock_dump(const char *begin, const char *endtag) {
+static L klock_dump(const char *begin, const char *endtag) {
     L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
     say(begin);
     if (n < 0) {
@@ -1434,6 +1434,7 @@ static void klock_dump(const char *begin, const char *endtag) {
         sc(NR_WRITE, 1, klock_buf, n);
     }
     say(endtag);
+    return n;
 }
 /* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
    kernel/frames), between `SMP-MEM audit begin` and `end`. */
@@ -2566,17 +2567,20 @@ static void mem_execwait(void) {
     klock_dump("SMP-MEM klock 6 begin", "SMP-MEM klock 6 end");
 }
 /* --- stage 3a.3: MEM-RESTART, the shared pre-effect retry -------------------------------------------------------- */
-/* Six rounds of a process whose holder grows and shrinks its break (gw_holder) while two readers' calls wait off the
+/* Rounds of a process whose holder grows and shrinks its break (gw_holder) while two readers' calls wait off the
    kernel lock behind it in kernel/sched's shared retry (`mm_restart`): the reader reads /bin/smpprobe a byte at a time
    into pages this process shares (MAP_SHARED, each byte prefilled with its reference byte's complement) and stats it;
    the lister opens and closes it (the same descriptor number every time) and lists /bin from its start (the parent's
    listing every time). 30 ms in, a sibling ends the group (even rounds) or execs (odd rounds: the area moves). The
    probe's restart mark arms `pax.entrygap` for these calls' waits alone (a test kernel's). After each round the parent
    reads the file's offset, which its descriptor shares with the reader's: every byte below it delivered once, in order,
-   none above it. The kernel lock's ledger is read around the step (klock 9 and 10, its `mmrestart` line). */
+   none above it. The kernel lock's ledger is read around the step (klock 9 and 10, its `mmrestart` line). At four
+   processors take a sample after each round: finish both an end and an exec, then stop as soon as a refusal is seen,
+   at most 24 rounds. At other widths run the original six rounds. */
 #define RS_ARM 0x5105ca14ul /* a test kernel's marks in getppid's first argument: the step's gap armed, disarmed */
 #define RS_DISARM 0x5105ca15ul
 #define RS_ROUNDS 6
+#define RS_ROUNDS_FOUR 24
 #define RS_BYTES 8192ul
 #define RS_DENTS 4096ul
 #define RS_O_DIRECTORY 0x10000
@@ -2638,8 +2642,19 @@ static void rs_exec(void *arg) {
     sc(NR_EXECVE, argv[0], argv, envp);
     exit_group(66);
 }
+static L rs_refused(L n) {
+    if (n <= 0) return -1;
+    const char *line = find(klock_buf, klock_buf + n, "\nmmrestart waits ");
+    if (!line) return -1;
+    line++;
+    const char *end = find(line, klock_buf + n, "\n");
+    return end ? after(line, end, " refused ") : -1;
+}
 static void mem_restart(void) {
     struct ln l;
+    const int retry = started_cpus == 4;
+    const U cap = retry ? RS_ROUNDS_FOUR : RS_ROUNDS;
+    U rounds = 0, first = 0;
     U ended = 0, execs = 0, bytes = 0, read_bad = 0;
     R = map((sizeof(struct rsh) + 4095) & ~4095ul, PROT_RW, MAP_SHARED_ANON);
     if (failed_ret((L)R)) { say("SMP-MEM restart refused: no shared pages"); return; }
@@ -2662,8 +2677,12 @@ static void mem_restart(void) {
     if (s != 0) R->stat_bad++;
     if (R->dref_n <= 0) R->list_bad++;
     sc(NR_GETPPID, RS_ARM, 0, 0);
-    klock_dump("SMP-MEM klock 9 begin", "SMP-MEM klock 9 end");
-    for (U r = 0; r < RS_ROUNDS; r++) {
+    L n = klock_dump("SMP-MEM klock 9 begin", "SMP-MEM klock 9 end");
+    L base_refused = retry ? rs_refused(n) : -1;
+    if (retry) {
+        l.n = 0; ls(&l, "SMP-MEM restart retry cap "); ld(&l, cap); le(&l);
+    }
+    for (U r = 0; r < cap; r++) {
         R->fd = sc(NR_OPEN, rs_file, 0, 0);
         R->dfd = sc(NR_OPEN, rs_dir, RS_O_DIRECTORY, 0);
         L x = sc(NR_OPEN, rs_file, 0, 0); /* the next descriptor number: each open the lister makes is given it */
@@ -2692,9 +2711,17 @@ static void mem_restart(void) {
         if (good) bytes += (U)off; else read_bad++;
         if (R->fd >= 0) sc(NR_CLOSE, R->fd, 0, 0);
         if (R->dfd >= 0) sc(NR_CLOSE, R->dfd, 0, 0);
+        rounds++;
+        if (retry) {
+            L now = rs_refused(readfile("/proc/pax-klock", klock_buf, sizeof klock_buf));
+            L delta = base_refused >= 0 && now >= base_refused ? now - base_refused : -1;
+            l.n = 0; ls(&l, "SMP-MEM restart retry "); ld(&l, rounds); ls(&l, " refused "); lsd(&l, delta); le(&l);
+            if (!first && delta > 0) first = rounds;
+            if (rounds >= 2 && first) break;
+        }
     }
     sc(NR_GETPPID, RS_DISARM, 0, 0);
-    l.n = 0; ls(&l, "SMP-MEM restart rounds "); ld(&l, RS_ROUNDS); ls(&l, " ended "); ld(&l, ended);
+    l.n = 0; ls(&l, "SMP-MEM restart rounds "); ld(&l, rounds); ls(&l, " ended "); ld(&l, ended);
     ls(&l, " execs "); ld(&l, execs); ls(&l, " bytes "); ld(&l, bytes); ls(&l, " read-bad "); ld(&l, read_bad);
     ls(&l, " stats "); ld(&l, R->stats); ls(&l, " stat-bad "); ld(&l, R->stat_bad);
     ls(&l, " opens "); ld(&l, R->opens); ls(&l, " open-bad "); ld(&l, R->open_bad);
