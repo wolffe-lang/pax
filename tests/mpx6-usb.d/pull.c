@@ -8,9 +8,10 @@
    pax#921's scenarios (u*): files written and closed, unsynced, then the disk pulled while the probe is idle, then
    umount of /mnt: uidle (two files, nothing held), ubusyopen (a file held open), ubusycwd (a child's current
    directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files), umeta (twelve empty files:
-   only metadata dirty, their inodes and the directory's entries). A busy one asks umount twice, lets go, and asks
-   again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at /mnt, the same
-   mount point, reads origin, and fsyncs a new file there.
+   only metadata dirty, their inodes and the directory's entries), uover (two files synced whole, then two more in the
+   same inode-table block left unsynced). A busy one asks umount twice, lets go, and asks again. Each says whether
+   /proc/mounts still lists /mnt. Its replug mounts the same image again at /mnt, the same mount point, reads origin,
+   and fsyncs a new file there.
    giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; /other's reads are
    64 KiB each (small1, small2), so no reader presses the cache for room; the tail holds on until 30 s past the pull,
    the heartbeat running, so the harness can time the kernel's give-up lines.
@@ -201,11 +202,12 @@ static void op_umount(const char *what) {
 static int u_n, u_t;
 static long u_bytes, u_ino[64];
 
-static void u_files(int n, long bytes, int t) {
+static void u_files_at(int from, int n, long bytes, int t) {
     long done = 0;
     char path[64];
+    n += from;
     u_n = n < 64 ? n : 64, u_bytes = bytes, u_t = t;
-    for (int i = 0; i < n; ++i) {
+    for (int i = from; i < n; ++i) {
         snprintf(path, sizeof(path), "/mnt/u%02d", i);
         long r = write_file(path, bytes, t + i);
         if (r > 0) done += r;
@@ -214,8 +216,10 @@ static void u_files(int n, long bytes, int t) {
         if (i < 64) u_ino[i] = ino;
         if (ino >= 0) say("ino %ld", ino); /* the unmount line names these */
     }
-    say("wrote files=%d bytes=%ld", n, done);
+    say("wrote files=%d bytes=%ld", n - from, done);
 }
+
+static void u_files(int n, long bytes, int t) { u_files_at(0, n, bytes, t); }
 
 /* After the replug (the same image at /mnt): each file the u row wrote, read back against its pattern. Not whole:
    missing, short, or any byte wrong. The unmount line must name exactly the ones not whole. */
@@ -427,7 +431,15 @@ int main(int argc, char **argv) {
     } else if (scn[0] == 'u' && strcmp(scn, "umount") != 0) {
         /* pax#921: written, closed, unsynced; pulled while idle; then umount, busy or not */
         int flood = !strcmp(scn, "uflood"), meta = !strcmp(scn, "umeta");
-        u_files(flood ? 40 : meta ? 12 : 2, flood ? 65536 : meta ? 0 : 512 * 1024, 'a');
+        if (!strcmp(scn, "uover")) {
+            /* u00 and u01 whole on the disk (data, inodes, entries), then u02 and u03 in the same inode-table block */
+            u_files_at(0, 2, 4096, 'a');
+            sync();
+            say("synced");
+            u_files_at(2, 2, 4096, 'a');
+        } else {
+            u_files(flood ? 40 : meta ? 12 : 2, flood ? 65536 : meta ? 0 : 512 * 1024, 'a');
+        }
         int held = -1, go[2] = {-1, -1};
         pid_t kid = -1;
         char *map = MAP_FAILED;
