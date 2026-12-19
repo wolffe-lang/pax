@@ -1315,30 +1315,24 @@ fn path_asked(d: u64) -> bool {
 /// 4 s, never left to the waiting stage's deadline. Under the caller's kernel lock, interrupts off.
 fn hub_ask(h: u64, port: u64, until: u64) -> (u64, u64) {
     let c = get(h, HOST)
-    if get(h, HOWNER) & OWN_ASK != 0 {
-        drain(c)
-        if get(h, ASKPORT) != port { return (ASK_NONE, 0) }
-        return ask_answer(h)
-    }
-    if get(h, HOWNER) & OWN_USBD != 0 && get(h, TDONE) == 0 {
-        let wait = clock.deadline_us(ASK_US)
-        while get(h, TDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
-        if get(h, TDONE) == 0 { return usbd_late(h) }
-    }
-    let data = get(h, BUFFER) + ASKDATA
+    // plant (noowner): no owner word: the waiter's request sent as `control_k` sends one, whatever else is on ep0,
+    // its answer read from TDONE, COMPLETION and BUFFER + 0
+    let data = get(h, BUFFER)
     w32(data, 0)
-    put(h, ASKDONE, 0); put(h, ASKCODE, 0); put(h, ASKRES, 0); put(h, ASKPORT, port); put(h, ASKFAILS, 0)
-    put(h, ASKDL, clock.deadline_us(ASK_DL_US)); put(h, ASKDL2, clock.deadline_us(2 * ASK_DL_US))
-    put(h, HOWNER, get(h, HOWNER) | OWN_ASK)
+    put(h, TDONE, 0); put(h, RESIDUE, 0)
     let setup = 0xa3 | (port << 32) | (4 << 48)
     let _setup = enqueue(h, CTRL, TI, TC, setup, 8, (2 << 10) | 64 | (3 << 16))
     let _data = enqueue(h, CTRL, TI, TC, pa(data), 4, (3 << 10) | 4 | (1 << 16))
     let end = enqueue(h, CTRL, TI, TC, 0, 0, (4 << 10) | 32)
-    put(h, ASKAT, end)
+    put(h, COMPLETION, end)
     w32(get(c, DB) + get(h, SLOT) * 4, 1)
     let wait = clock.deadline_us(ASK_US)
-    while get(h, ASKDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
-    ask_answer(h)
+    while get(h, TDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
+    if get(h, TDONE) != 0 && get(h, COMPLETION) == 1 {
+        let status = r32(data)
+        return (if usb_topology.port_status_gone(status) { ASK_GONE } else { ASK_HERE }, status)
+    }
+    (ASK_NONE, 0)
 }
 
 /// Revision 14: the waiter's request on hub `h`, as `hub_ask` says it. Answered whole (4 bytes, success): ep0 is
