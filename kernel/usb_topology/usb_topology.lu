@@ -58,7 +58,7 @@ pub fn port_status_gone(status: u64) -> bool {
 /// make it gone with everything behind it. One failed control transfer
 /// (a marginal cable) is retried after the hub's control pipe is
 /// recovered; two in a row are not.
-pub const HUB_TRIES: u64 = 2
+pub const HUB_TRIES: u64 = 1
 
 /// The pull fix (revision 13): whether a hub whose control transfers
 /// failed `fails` times in a row is gone.
