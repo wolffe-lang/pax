@@ -12,13 +12,14 @@ HERE = Path(__file__).resolve().parent
 FW = ('bios', 'uefi')
 HOST = ['K-ROLLBACK-REPLAY-host', 'K-OTHER-arm', 'K-OTHER-confirm'] + [
     'K-GUARD-' + case for case in ('pre-switch', 'pending', 'generation', 'disk', 'archive', 'kernel', 'menu')]
+CONFIRM = ['KU-confirm-published', 'KU-confirm-cleanup']
 RESCUE = [f'K-{case}-{fw}' for fw in FW for case in ('COMMIT', 'ARCHIVE', 'RESCUE-A')]
 REPLAY = HOST + [f'K-{case}-{fw}' for fw in FW for case in
                  ('ROLLBACK-CUT', 'ROLLBACK-REPLAY', 'RECEIPT-publish', 'RECEIPT-after', 'FOURTH', 'SWEEP')]
 
 
 def judge(lines, rc, expected):
-    rows = Counter(line.split()[1].rstrip(':') for line in lines if line.startswith('PASS K-'))
+    rows = Counter(line.split()[1].rstrip(':') for line in lines if line.startswith(('PASS K-', 'PASS KU-')))
     if rc or rows != Counter(expected) or any(line.startswith(('FAIL ', 'ERROR ', 'SKIP ')) for line in lines):
         raise ValueError(f'exit={rc}, missing={Counter(expected) - rows}, unexpected={rows - Counter(expected)}')
     if expected == REPLAY:
@@ -57,7 +58,7 @@ def group(name, args, expected):
 
 
 def selftest():
-    for expected in (HOST, RESCUE, REPLAY):
+    for expected in (HOST, RESCUE, REPLAY, CONFIRM):
         lines = ['PASS ' + name + (' groups=38' if name.startswith('K-SWEEP-') else '') for name in expected]
         if expected == REPLAY:
             lines += [f'PREFIX {fw} {i} sectors=8' for fw in FW for i in range(38)]
@@ -79,7 +80,8 @@ def main(args):
     elif len(args) == 4 and args[0] == 'host':
         group('host', [sys.executable, '-I', '-B', __file__, '_host', *args[1:]], HOST)
     elif len(args) == 3 and args[0] == 'signed':
-        for name, expected in [('kernel-rescue', RESCUE), ('rollback-replay', REPLAY)]:
+        for name, expected in [('kernel-rescue', RESCUE), ('rollback-replay', REPLAY),
+                               ('confirm-replay', CONFIRM)]:
             group(name, ['bash', HERE.parent / 'mpx6-install', '--only', name, '--firmware', 'both',
                          '--inputs', args[1], '--work', args[2]], expected)
         print('PASS K-CI-sweep both firmware traces complete')

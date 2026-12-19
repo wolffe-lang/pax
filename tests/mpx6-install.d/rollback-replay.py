@@ -226,14 +226,18 @@ def add_test_word(root, disk, d):
         shutil.copyfileobj(src, out)
 
 
-def snapshot(d, disk, tag, a, rescue, replay=False, allow_clean=False):
+def snapshot(d, disk, tag, a, rescue, replay=False, allow_clean=False, *, refreshed=None):
     esp = pb['Esp'](disk)
     try:
         menu = esp.read(CONFIG)
         need(esp.read('/boot/pax') == a and esp.read(kr['ARCHIVE']) == rescue, 'confirmed assets changed')
         entry = pb['entry_fields'](menu.decode(), 'PAX rescue')
-        need(entry['path'] == 'boot():/boot/pax' and entry['module_path'] == 'boot():' + kr['ARCHIVE']
-             and entry['cmdline'] == 'pax.rescue pax.kernel=' + sha(a)[:16], 'wrong recovery selection')
+        kernel, path = a, '/boot/pax'
+        if refreshed is not None and entry['path'] == 'boot():/boot/pax-2-1':
+            kernel, path = refreshed, '/boot/pax-2-1'
+            need(esp.read(path) == kernel, 'changed refreshed kernel')
+        need(entry['path'] == 'boot():' + path and entry['module_path'] == 'boot():' + kr['ARCHIVE']
+             and entry['cmdline'] == 'pax.rescue pax.kernel=' + sha(kernel)[:16], 'wrong recovery selection')
     finally:
         esp.f.close()
     root = d / 'copy.img'
@@ -454,7 +458,7 @@ def sweep(args, fw, d, disk, epochs, switched, a, b, rescue, before, after, fina
     print(f'PASS K-SWEEP-{fw} groups={len(epochs)}', flush=True)
 
 
-def leg(args, fw, inputs, a, b, rescue):
+def signed_trial(args, fw, inputs, a, b, rescue, *, panic=True):
     d = args.work / fw
     d.mkdir()
     disk = d / 'trial.img'
@@ -462,9 +466,10 @@ def leg(args, fw, inputs, a, b, rescue):
     uuid = pb['make_disk'](d, disk, 'rollback-' + fw, a, efi, bios, root_mib=kr['ROOT_BYTES'] >> 20)
     run(args.limine / 'limine', 'bios-install', disk, '3')
     tree = d / 'tree'
+    commands = f'{BOOT} boot\n{BOOT} sync\n{BOOT} status\n' if panic else pb['RUN_HOOK']
     for name, data in [('usr/lib/limine/BOOTX64.EFI', efi), ('usr/lib/limine/limine-bios.sys', bios),
                        ('usr/lib/pax-rescue/1-1/pax-rescue.cpio', rescue),
-                       ('etc/pax-run', f'{BOOT} boot\n{BOOT} sync\n{BOOT} status\n'.encode())]:
+                       ('etc/pax-run', commands.encode())]:
         kr['write'](tree / name, data)
     for rel in (BOOT, '/bin/paxfat', '/bin/paxgpt'):
         dest = tree / rel[1:]
@@ -478,10 +483,16 @@ def leg(args, fw, inputs, a, b, rescue):
     ha, hb = sha(a), sha(b)
     for n, (iso, manifest) in enumerate(inputs, 1):
         kr['stage'](args, fw, disk, d, n, iso, ha)
-        selected = kr['inspect'](disk, d, n, uuid, manifest, a, b, rescue, extra=FAULT if n == 2 else '')
+        selected = kr['inspect'](disk, d, n, uuid, manifest, a, b, rescue, extra=FAULT if panic and n == 2 else '')
         need(selected == ha, 'wrong rescue before trial')
-        if n == 1:
+        if panic and n == 1:
             add_test_word(d / 'root.img', disk, d)
+    return d, disk
+
+
+def leg(args, fw, inputs, a, b, rescue):
+    d, disk = signed_trial(args, fw, inputs, a, b, rescue)
+    ha, hb = sha(a), sha(b)
     before = (d / 'menu2.txt').read_bytes()
     clean, cut = d / 'clean.img', d / 'cut.img'
     shutil.copyfile(disk, clean)
@@ -549,6 +560,7 @@ def main():
     for name in ('work', 'limine', 'bin', 'a', 'b', 'fixtures'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--selftest', action='store_true')
+    parser.add_argument('--confirm', action='store_true', help='test successful trial interruption instead')
     parser.add_argument('--sweep', action='store_true', help='boot every complete durable prefix on each firmware')
     args = parser.parse_args()
     if args.selftest:
@@ -561,6 +573,10 @@ def main():
                            [args.bin / p for p in ('pax-rescue', 'paxgpt', 'pxg')],
                            [f'/etc/pax-rescue-release={release}:644']).read_bytes()
     inputs = [kr['prepare'](args, n) for n in (1, 2)]
+    if args.confirm:
+        need(not args.sweep, 'choose one replay suite')
+        checks = runpy.run_path(str(HERE / 'rollback-confirm.py'), init_globals={'rr': globals()})
+        return checks['check'](args, inputs, a, b, rescue)
     good = True
     for tag in ('host', 'bios', 'uefi'):
         try:

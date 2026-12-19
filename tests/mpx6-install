@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -130,14 +130,15 @@ case $only in
         pax_boot_unit
         pax_boot_trial "$kernel" "$v1kernel"
         exit ;;
-    kernel-rescue|rollback-replay)
+    kernel-rescue|rollback-replay|confirm-replay)
         # The signed snapshots are fixture inputs, never made from production keys.
         [ "$firmware" = both ] || die "$only requires --firmware both"
         [ -n "$inputs" ] && [ -d "$inputs/fixtures/2" ] || die "$only needs --inputs DIR with two signed snapshots"
         inputs=$(cd "$inputs" && pwd)
-        extra=()
+        extra=(); driver=$only
         [ "$only" != rollback-replay ] || extra=(--sweep)
-        python3 -I "$PAX_ROOT/tests/mpx6-install.d/$only.py" "$work/$only" \
+        if [ "$only" = confirm-replay ]; then driver=rollback-replay; extra=(--confirm); fi
+        python3 -I "$PAX_ROOT/tests/mpx6-install.d/$driver.py" "$work/$only" \
             "$inputs/limine" "$inputs/bin" "$inputs/kernel/kmain_console.elf" \
             "$inputs/test-kernel/kmain_console.elf" "$inputs/fixtures" ${extra[@]+"${extra[@]}"}
         exit ;;
