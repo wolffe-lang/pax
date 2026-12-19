@@ -301,6 +301,8 @@ for family in rescue trials; do
         "$(cat "$inputs/build/disktools/$first.elf.path")" "$work/trial-kernel/kmain_console.elf" \
         "$LIMINE_DIR" "$x4/current" "$x4/old"
 done
+# Run the complete 3,000-file FLUSH walk, with no reduction for CI.
+python3 -I "$D/powercut.py" "$x4/cut" bios "$casework/target.img" --ext4 "$x4/current/fsck.ext2"
 # pax#707: an install from a medium with no /etc/fstab, as the image's own media are (the distribution's root
 # carries none): verify.py holds the manifest to name every listed path of the installed root, /etc/fstab too.
 casework=$work/no-fstab

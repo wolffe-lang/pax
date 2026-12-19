@@ -350,15 +350,29 @@ def linux_replay(root, tag, inspect=None):
         full.unlink(missing_ok=True)
 
 
+def replay_line(second, profile):
+    # ext3 names its final sequence inclusively; ext4 names the next one.
+    return re.search(r'ext2: vda2: recovering the journal: (\d+) transactions? '
+                  + (r'\(sequence (\d+) up to (\d+)\), ' if profile == 'ext4' else r'(?:\(sequence (\d+) to (\d+)\), )?')
+                  + r'(\d+) blocks written home, (\d+) revoked; recovery complete', second)
+
+
+# The old inclusive-only reader rejected successful ext4 recovery. Exercise
+# it on both live reports, not on a prewritten or truncated serial line.
+controls = []
+
+
 def pax_replay(disk, tag, recovery):
     """PAX's next boot mounts the cut root (recovering the log when it must), then halts; e2fsck -fn clean, log empty."""
     second = boot(tag, file_drive(disk), [(1, 'cat /proc/self/mounts'), (2, 'exit')], rb'\r?\nhalt\r?\n', None)
-    # ext3 names its final sequence inclusively; ext4 names the next one.
-    m = re.search(r'ext2: vda2: recovering the journal: (\d+) transactions? '
-                  + (r'\(sequence (\d+) up to (\d+)\), ' if PROFILE == 'ext4' else r'(?:\(sequence (\d+) to (\d+)\), )?')
-                  + r'(\d+) blocks written home, (\d+) revoked; recovery complete', second)
+    m = replay_line(second, PROFILE)
     if recovery and (not m or int(m[1]) < 1):
         fail('the second boot did not recover the journal:\n' + second[-3000:])
+    if recovery and args.ext4:
+        if replay_line(second, 'ext3') is not None:
+            fail('the old inclusive reader accepted an ext4 recovery report')
+        controls.append(tag)
+        print(f'CONTROL {tag}: the old inclusive-only recovery reader rejected the live ext4 report', flush=True)
     if f'/dev/root / {PROFILE} rw,relatime 0 0' not in second:
         fail(f'the replayed root is not mounted {PROFILE}:\n' + second[-2000:])
     after = extract(disk, f'powercut-{firmware}-{tag}-root.img')
@@ -507,4 +521,8 @@ def flush_cut():
 
 if flushcut:
     verdict(f'I-{PROFILE}-flushcut-{firmware}', flush_cut)
+if args.ext4 and not failed:
+    if controls != ['replay', 'flushcut-replay']:
+        sys.exit(f'FAIL I-ext4-powercut-tcg-{firmware}: missing recovery controls: {controls}')
+    print(f'PASS I-ext4-powercut-tcg-{firmware}: monitor and FLUSH replay, both old reader controls rejected', flush=True)
 sys.exit(1 if failed else 0)

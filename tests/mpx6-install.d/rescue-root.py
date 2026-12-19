@@ -101,8 +101,11 @@ fi
         *(f'/bin/{n}={args.bin.resolve()}/{n}:755' for n in ('paxgpt', 'sh', 'pax-rescue', 'fsck.ext2')))
     run(TOOLS / 'mkimage', '--conf', TOOLS.parent / 'boot/limine-initramfs.conf', '--add', work / 'init.cpio',
         'initramfs.cpio', args.kernel, work / 'boot.iso')
+    # Four TCG probes together took at most 34.2 s in five trials (10.1 s
+    # for one). Allow over twice the whole group for each hosted guest.
+    timeout = '90' if args.accel == 'tcg' else '180'
     run(TOOLS / 'qemu-halt', '--accel', args.accel, '--firmware', 'bios', '--serial', serial, '--elf', args.kernel,
-        '--marker', 'halt', '--timeout', '180', '--qemu', '-m', '--qemu', '1536M', '--drive',
+        '--marker', 'halt', '--timeout', timeout, '--qemu', '-m', '--qemu', '1536M', '--drive',
         f'{disk};serial=RESCUETEST', work / 'boot.iso')
     text = serial.read_text(errors='replace').replace('\r', '')
     print('after', digest(disk), flush=True)
