@@ -233,6 +233,10 @@ def selftest():
         bad.append("the reap line is not just before the poll's return")
     if "block.fh_counts()" not in pfs or pfs.index("block.fh_counts()") < pfs.index("LAT_LONGEST_US"):
         bad.append("procfs's pairs are not after longest-us")
+    if '" hold-ms "' not in pfs or "block.fh_hold_ms()" not in pfs or "pub fn fh_hold_ms() -> u64 {" not in blk:
+        bad.append("the io-late line does not state the build's own hold (hold-ms)")
+    if HOLD_MS != 1000:
+        bad.append(f"the default hold is {HOLD_MS} ms, not the witness's 1,000")
     if "const FH_MS: u64 = 0\n" not in apply(SHAPE_BLOCK, SHAPE_PROCFS, 0)[0]:
         bad.append("a hold of 0 ms is not written as given")
     for name, anchor, *_ in EDITS:
