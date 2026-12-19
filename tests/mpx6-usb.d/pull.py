@@ -735,6 +735,13 @@ def watch_pull(guest, pulled, early, until, timeout, giveups=False):
     return out + (f"HOST seen ms={seen}\n" if seen is not None else "HOST seen none\n")
 
 
+def joined(serial, host):
+    """The row's text: the serial, then the host's lines. The serial's last line may still lack its newline (the
+    guest's "halt" is seen as it is typed, and the session closes then): it is ended, so the host's lines start lines
+    of their own and "halt" reads as the line it is."""
+    return serial + ("\n" if serial and not serial.endswith("\n") else "") + host
+
+
 def boot(args, row, usb):
     """The row's serial text, and what went wrong driving it (empty when nothing did)."""
     topo, scn, fs, cpus = parse_row(row)
@@ -802,7 +809,7 @@ def boot(args, row, usb):
             guest.close()
         except Exception as exc:
             (d / "close.txt").write_text(repr(exc))
-    text = guest.text() + host
+    text = joined(guest.text(), host)
     raw.unlink()
     other.unlink()
     return text, problem
@@ -1141,6 +1148,10 @@ def selftest():
             (sk.replace(stl + deafline, deafline + stl), "STUCK", "a trip after the removal")):
         if {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", planted)}.get(bound) != "bad":
             bad.append(f"{bound} passed {what}")
+    # a serial whose last line, halt, has no newline yet: the host's lines must not join it
+    if not facts(joined(good.replace("halt\nHOST seen ms=40\n", "halt"), "HOST seen ms=40\n"))["halt"] or \
+            joined(good, "") != good:
+        bad.append("halt with no newline, ended before the host's lines, not read")
     # RECOVER in the main judge: a reset for a gone device's transfer is red whatever the heartbeat says
     rg = good.replace("PULL now\n", "PULL now\nusb-storage: usb1-1: data stage failed, completion code 256; reset "
                                      "recovery failed, the disk is down\n")
