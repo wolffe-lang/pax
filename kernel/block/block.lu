@@ -2503,7 +2503,7 @@ fn ch_finish(e: u64, ok: bool, alone: bool) {
     if ew(e, E_TAG) & EF_OWN != 0 && ew(e, E_PA) != 0 {
         frames.free(ew(e, E_PA))
         put_ew(e, E_PA, 0)
-    } else if lent && !held && ew(e, E_PA) != 0 {
+    } else if lent && ew(e, E_PA) != 0 { // PLANT (pax#913 plant-free): freed though held; WX lend-frames must go red
         // pax#913: a lent frame its buffer left for a copy (`unlend`): this write was the last to use it
         frames.free(ew(e, E_PA))
         put_ew(e, E_PA, 0)
