@@ -7,9 +7,10 @@
    Every line `PULL <what> ...` at column 0. Linux ABI calls only.
    pax#921's scenarios (u*): files written and closed, unsynced, then the disk pulled while the probe is idle, then
    umount of /mnt: uidle (two files, nothing held), ubusyopen (a file held open), ubusycwd (a child's current
-   directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files). A busy one asks umount twice,
-   lets go, and asks again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at
-   /mnt, the same mount point, reads origin, and fsyncs a new file there.
+   directory), ubusymap (a MAP_SHARED mapping with written pages), uflood (forty files), umeta (twelve empty files:
+   only metadata dirty, their inodes and the directory's entries). A busy one asks umount twice, lets go, and asks
+   again. Each says whether /proc/mounts still lists /mnt. Its replug mounts the same image again at /mnt, the same
+   mount point, reads origin, and fsyncs a new file there.
    giveup (the fix's 4b): 6 MiB of plain writes, pulled while the cache holds them dirty, as fill; /other's reads are
    64 KiB each (small1, small2), so no reader presses the cache for room; the tail holds on until 30 s past the pull,
    the heartbeat running, so the harness can time the kernel's give-up lines.
@@ -425,8 +426,8 @@ int main(int argc, char **argv) {
         say("op chdir rc=%ld errno=%d ms=%ld", r, r ? errno : 0, now_ms() - t0);
     } else if (scn[0] == 'u' && strcmp(scn, "umount") != 0) {
         /* pax#921: written, closed, unsynced; pulled while idle; then umount, busy or not */
-        int flood = !strcmp(scn, "uflood");
-        u_files(flood ? 40 : 2, flood ? 65536 : 512 * 1024, 'a');
+        int flood = !strcmp(scn, "uflood"), meta = !strcmp(scn, "umeta");
+        u_files(flood ? 40 : meta ? 12 : 2, flood ? 65536 : meta ? 0 : 512 * 1024, 'a');
         int held = -1, go[2] = {-1, -1};
         pid_t kid = -1;
         char *map = MAP_FAILED;
