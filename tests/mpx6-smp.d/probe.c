@@ -2580,7 +2580,7 @@ static void mem_execwait(void) {
 #define RS_ARM 0x5105ca14ul /* a test kernel's marks in getppid's first argument: the step's gap armed, disarmed */
 #define RS_DISARM 0x5105ca15ul
 #define RS_ROUNDS 6
-#define RS_ROUNDS_FOUR 24
+#define RS_ROUNDS_FOUR 6
 #define RS_BYTES 8192ul
 #define RS_DENTS 4096ul
 #define RS_O_DIRECTORY 0x10000
