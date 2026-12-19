@@ -121,6 +121,14 @@ else
     echo 'C8 FAIL built cc input'
     fail=1
 fi
+# warren's console rows' judge and image reader (tests/distribution-warren.d) on made-up cases; the suite itself boots
+if python3 -I -B tests/distribution-warren.d/judge-selftest.py > /dev/null; then
+    echo "C11 PASS the warren suite tells green from red on made-up cases, warren's per-keyboard rows among them"
+else
+    python3 -I -B tests/distribution-warren.d/judge-selftest.py | grep -E '^(FAIL|    FAIL)'
+    echo "C11 FAIL the warren suite's judge or image reader misread a made-up case"
+    fail=1
+fi
 if python3 -I tests/distribution-package-map; then
     echo 'C9 PASS observational package map and archive equality fixtures'
 else
