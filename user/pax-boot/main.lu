@@ -993,6 +993,7 @@ fn finish_confirmation(b: Boot, st: State, root: Root, e: Esp, hook: bool, clean
     if st.confirmed != back.sha || st.trial != d.sha || st.conf != text_sha(prior) || st.pending != published {
         return refuse("sync", pending, 1)
     }
+    if st.pending == published { return refuse("sync", pending, 1) }
     var next = copy st
     next.confirmed = d.sha
     next.trial = "-"
