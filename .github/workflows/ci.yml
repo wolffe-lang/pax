@@ -216,9 +216,12 @@ jobs:
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
           python3 -I -B tests/mpx6-smp.d/mm-census.py .
           python3 -I -B tests/expected-red-selftest.py
+          python3 -I -B tests/expected-red.py --check-issues
           python3 -I tests/ci-budgets.py --plan-selftest "$SECONDS"
         shell: bash
         timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }} # tests/expected-red.py reads each listed row's issue: open, or the plan fails
 
       # Merges are fast-forwards, so a trunk push's head is a pull request's
       # head: what that head already has green decides what the push runs
