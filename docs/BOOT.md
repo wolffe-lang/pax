@@ -1045,6 +1045,32 @@ last sector inclusively. It is not a partitioning script or an input format.
 Exit status is `0` for a clean result, `2` for bad arguments, `3` for a
 missing, damaged or unsupported table, and `4` for a target or I/O refusal.
 
+### Previewing partition changes
+
+`paxpart plan` prints a draft, not an installation or permission to write. It opens the target read-only,
+uses no temporary files and does not start the installer or its log. It accepts a whole disk with two agreeing
+GPT copies, 128 entries and the standard usable range from LBA 34 to the 34th sector from the end. On Linux
+you can also use an image you own if the system permits opening it without updating its access time. A blank,
+damaged, MBR or unsupported disk is not an empty GPT. The command refuses it.
+
+```sh
+paxpart plan /dev/vdb --dry-run --whole
+paxpart plan disk.img --dry-run --keep 1 --create 2:4096:8191:linux:more
+paxpart plan disk.img --dry-run --delete 1 --undo
+```
+
+Use `--whole` alone to see what the default installer's BIOS, EFI and root partitions would replace.
+Otherwise, `--keep SLOT` checks an existing partition, `--delete SLOT` marks an existing partition for
+removal from the table, and `--undo` removes the last proposed change. Unmentioned entries stay as they are.
+EFI and BIOS boot partitions cannot be individually deleted. For `--create SLOT:FIRST:LAST:linux:NAME`,
+choose an unused slot from 1 to 128, inclusive decimal sector bounds with the first a multiple of 2048,
+and a printable ASCII name of 1 to 36 characters without a colon. A new range cannot overlap an old one,
+even one marked for deletion, or another proposed range. There is no resize, move or apply operation.
+
+Read the `keep` and `delete` lines as slot, first and last sectors, type GUID, partition GUID, attributes
+and name. `create` lines give slot, bounds, type and name. They allocate no identifiers. A draft does not
+check whether a disk is idle, on an install allow-list, or large enough for an installation's files.
+
 ## Guided installation
 
 `pax-install` is a Wolf program with a small x86-64 syscall membrane. Build
