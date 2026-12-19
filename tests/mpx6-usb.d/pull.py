@@ -135,8 +135,12 @@ cannot move. The timed bounds (HOSTED_REPORTED: STALL, SEEN, OTHERWAIT, DEAFTIME
 printed as REPORT lines with their times, never judged; what they say beside the time is still judged (a heartbeat
 measured, the other process answered, a give-up line seen, the stuck hub's removal named as deaf, the unmount's
 answer). Every row that pulls is also held to ENDED, no stage timeout (a transfer in flight at the pull ended by the
-pull, never by its 30 s deadline; HUBEND says the same behind a hub), and to RECOVER, no reset recovery for a transfer
-that ended because its device was gone (completion code 256, part 3).
+pull, never by its 30 s deadline; HUBEND says the same behind a hub), to RECOVER, no reset recovery for a transfer
+that ended because its device was gone (completion code 256, part 3), and to HANG: neither the heartbeat's gap after
+the pull nor the removal's sight past HANG_MS, 15 s, half the stage deadline. A right kernel is far under it on the
+slowest guest (under KVM the gap is 2 s at most, 4.1 s on the stuck row, the removal 75 ms, 4.1 s on the stuck row),
+and a kernel that waits for the deadline (the behaviour before the fix, 32 s on every pull) is past it, with or
+without a stage-timeout line to say so.
 """
 import argparse
 import os
@@ -422,6 +426,8 @@ def pulled_bound(topo, f):
 
 # Timed bounds a guest under TCG can miss with no fault of the kernel's: reported, never judged, under --hosted.
 HOSTED_REPORTED = {"STALL", "SEEN", "OTHERWAIT", "DEAFTIME", "GIVEUP-TIME"}
+# --hosted's one time limit: half the stage deadline, so a wait for the deadline cannot pass as a slow guest.
+HANG_MS = 15000
 
 
 def hosted(row, text, verdicts):
@@ -454,6 +460,9 @@ def hosted(row, text, verdicts):
         gone = [r for c, r in f["codes"] if c == "256"]
         out.append(("RECOVER", "ok" if not gone else "bad",
                     f"gone_reset_recoveries={len(gone)} recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
+        gap = int(f["gap"][-1][0]) if f["gap"] else None
+        over = [x for x in (gap, f["seen"]) if x is not None and x > HANG_MS]
+        out.append(("HANG", "ok" if not over else "bad", f"maxgap_ms={gap} seen_ms={f['seen']} limit_ms={HANG_MS}"))
     return out
 
 
@@ -1162,6 +1171,18 @@ def selftest():
             bad.append(f"--hosted passed {what}: {bound} {vp.get(bound)}")
     if {b: k for b, k, _f in hosted("fsync-ext2-4", good, judge("fsync-ext2-4", good))}.get("RECOVER") != "ok":
         bad.append("--hosted's RECOVER on a right row")
+    # HANG: a slow but right row passes; a wait for the deadline fails, seen by the gap or by the removal's sight alone,
+    # and a long wait with no stage-timeout line fails too
+    for text, row, want, what in (
+            (slow, "hubpull-fsync-ext3-4", "ok", "a slow but right hub row"),
+            (good.replace("maxgap_ms=150", "maxgap_ms=30030"), "fsync-ext2-4", "bad", "a 30 s gap"),
+            (good.replace("HOST seen ms=40", "HOST seen ms=32000"), "fsync-ext2-1", "bad", "a removal seen at 32 s"),
+            (good.replace("maxgap_ms=150", "maxgap_ms=20000"), "fsync-ext2-4", "bad", "a 20 s gap, no timeout line"),
+            (good.replace("maxgap_ms=150", "maxgap_ms=15000").replace("HOST seen ms=40", "HOST seen ms=15000"),
+             "fsync-ext2-4", "ok", "15 s exactly")):
+        got = {b: k for b, k, _f in hosted(row, text, judge(row, text))}.get("HANG")
+        if got != want:
+            bad.append(f"--hosted's HANG on {what}: {got}, {want} wanted")
     four = good.replace("PULL now\n", "PULL now\nusb_storage: usb1-1: data stage failed, completion code 4; "
                                            "reset recovery done\n")
     if {b: k for b, k, _f in hosted("fsync-ext2-4", four, judge("fsync-ext2-4", four))}.get("RECOVER") != "ok":
