@@ -467,6 +467,7 @@ fn holds_promise(a: u64, pml4: u64, lo: u64, hi: u64) -> bool {
             }
             var pg = paging.next_leaf(pml4, l, h)
             while pg < h {
+                tlb.answer()
                 if paging.leaf(pml4, pg) & paging.PROMISED != 0 {
                     return true
                 }
@@ -1629,11 +1630,15 @@ fn classify(a: u64, pml4: u64, old: u64, n: u64) -> (u64, u64, u64) {
     if e0 == 0 || e0 & paging.BORROWED != 0 {
         return (K_NONE, 0, 0)
     }
+    // A record or reservation beginning after the first page disqualifies
+    // a plain run even if its resident pages happen to have matching flags.
+    if extent_taken(a, old + PAGE, old + n) { return (K_NONE, 0, 0) }
     let want = e0 & (paging.RW | paging.US | paging.NX)
     var pg = old + PAGE
     while pg < old + n {
+        tlb.answer()
         let e = paging.leaf(pml4, pg)
-        if e == 0 || e & (paging.RW | paging.US | paging.NX | paging.BORROWED) != want || map_at(a, pg) != MAPS || resv_at(a, pg) != RESV {
+        if e == 0 || e & (paging.RW | paging.US | paging.NX | paging.BORROWED) != want {
             return (K_NONE, 0, 0)
         }
         pg += PAGE
@@ -1762,14 +1767,8 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
         return old
     }
     // Larger: in place when every page up to the new size is free.
-    var room = ns <= paging.USER_TOP - old
-    var pg = old + os
-    while room && pg < old + ns {
-        if taken(a, pml4, pg) {
-            room = false
-        }
-        pg += PAGE
-    }
+    let room = ns <= paging.USER_TOP - old && !extent_taken(a, old + os, old + ns) &&
+        paging.next_leaf(pml4, old + os, old + ns) == old + ns
     if room {
         if kind == K_PLAIN {
             if !map_run(pml4, old + os, old + ns, lf) {

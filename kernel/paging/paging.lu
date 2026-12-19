@@ -480,6 +480,7 @@ pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     let top = if hi > USER_TOP { USER_TOP } else { hi }
     var va = from
     while va < top {
+        if va != from { tlb.answer() } // another table after a hole, possibly off the kernel lock
         let e4 = entry(pml4, index(va, 4))
         if e4 & P == 0 {
             va = past(va, 4)
@@ -825,6 +826,7 @@ fn promised_walk(pml4: u64, lo: u64, hi: u64, clear: bool) -> u64 {
     var n: u64 = 0
     var va = lo
     while va < top {
+        tlb.answer() // at most one table between answers
         let e4 = entry(pml4, index(va, 4))
         if e4 & P == 0 {
             va = past(va, 4)
@@ -1062,6 +1064,7 @@ fn pdpt_pages(pdpt: u64) -> u64 {
             let pd = e3 & ADDR
             var i2: u64 = 0
             while i2 < ENTRIES {
+                tlb.answer() // the live-space peak may be sampled off the kernel lock
                 let e2 = entry(pd, i2)
                 if e2 & P != 0 {
                     let pt = e2 & ADDR
