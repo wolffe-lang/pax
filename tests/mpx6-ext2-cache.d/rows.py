@@ -142,6 +142,15 @@
 #             every piece equal (klock3, klock2). Red today: every raw request under the lock.
 #   IO-UNDER-KLOCK-klockwt and -klockusb: as above (at least 32 requests off the lock for 8 MiB). Red today:
 #             write-through writes each block under the lock; a USB disk's every request is.
+# The host-fault rule (pax#957). The rows above that count waits under the kernel lock (IO-UNDER-KLOCK, SYNC-,
+# META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) can be decided by the host: `victim` finishes a
+# disk's chain under the lock when every buffer it could take is in a request, and a host slow to finish a request
+# (above all a FLUSH, a flush of the image file) stretches that wait. So each klock phase's line is followed by
+# `klock-late` (/proc/pax-cpus' io-late: requests timed from hand-over to the end a spinning processor saw, by how
+# long). A covered row is judged only on a take whose window had no request of LATE_BOUND_MS or more; otherwise it is
+# HOST-FAULT (neither PASS nor FAIL) and the boot is taken again for it, LATE_TAKES takes at most, then HOST-UNSOUND, a
+# failure that names the host. Every other row is judged on each take. rows-selftest.py proves the rule on canned
+# takes, and tests/mpx6-ext2-cache runs it first.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -206,6 +215,18 @@ DEFERRED_WAITS = {
 UNDER = ("data", "meta-read", "meta-write", "journal", "flush", "raw", "other", "usb")
 KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
+# pax#957: the host-fault rule. A klock boot's rows that count waits under the kernel lock (IO-UNDER-KLOCK, the
+# phases' SYNC-, META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) are judged only on a take whose
+# window saw no request take LATE_BOUND_MS or more, hand-over to end as a spinning processor saw it (/proc/pax-cpus'
+# io-late line, churn's `klock-late`). With a longer one the host decided the window: the row is HOST-FAULT, neither
+# PASS nor FAIL, and the boot is taken again for it, LATE_TAKES takes at most; then HOST-UNSOUND, a failure of the
+# host, not a verdict on the kernel. A window with no klock-late lines FAILs. Frozen from the klock2 repeat's reading
+# (pax#913) and checked by its calibration (10 takes on a plain host, 5 beside a writer fsyncing on the same disk).
+LATE_BOUND_MS = 64
+LATE_TAKES = 5
+LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us")
+LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
+assert LATE_BOUND_MS in LATE_BUCKETS
 COPY_N, COPY_DIRS = 6000, 600
 CALLS = ("copy", "send", "write")
 TAR_BASE = COPY_DIRS * 512  # the archive's first file header: after one header a directory
@@ -319,6 +340,8 @@ class Suite:
 
     def row(self, name, ok, why):
         leg = f"({self.tier} {self.fw}) " if self.tier else ""
+        if getattr(self, "take", 1) > 1:
+            leg += f"take {self.take}: "  # pax#957: a boot taken again for its HOST-FAULT rows
         say(("PASS " if ok else "FAIL ") + name + " " + leg + why)
         if not ok:
             self.failed += 1
@@ -590,12 +613,60 @@ class Suite:
 
     def klock(self, row):
         """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec, and each phase's
-        window (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK)."""
+        window (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK). pax#957: taken again while a row that counts waits under the
+        lock has had no sound window (LATE_BOUND_MS), LATE_TAKES takes at most; every other row is judged each take."""
         fs, opts, bus, mib, rounds, execs, phases = KLOCK_BOOTS[row]
         raw = "raw" in phases
         line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
-        disk, text, rc = self.boot(row, line, self.klock_disks[fs], fs, ahci=bus == "ahci", opts=opts,
-                                   usb=bus == "usb", raw=raw)
+        self.judged, self.faulted = set(), set()
+        for take in range(1, LATE_TAKES + 1):
+            self.take = take
+            self.faulted = set()
+            name = row if take == 1 else f"{row}-take{take}"
+            disk, text, rc = self.boot(name, line, self.klock_disks[fs], fs, ahci=bus == "ahci", opts=opts,
+                                       usb=bus == "usb", raw=raw)
+            self.klock_take(row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs)
+            if not self.faulted:
+                break
+        self.take = 1
+        for name in sorted(self.faulted):
+            say(f"HOST-UNSOUND {name} ({self.tier} {self.fw}) {LATE_TAKES} takes, each with a request at or over "
+                f"{LATE_BOUND_MS} ms in its window: the host decided every one, so the kernel is not judged")
+            self.failed += 1
+            self.unsound = getattr(self, "unsound", 0) + 1
+
+    def late_window(self, a, b):
+        """pax#957: the klock-late differences from phase a to b ({name: n}), or None when either line is missing."""
+        la, lb = self.late.get(a), self.late.get(b)
+        if la is None or lb is None:
+            return None
+        return {k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)}
+
+    def covered(self, name, ok, why, a, b):
+        """pax#957: a row that counts waits under the kernel lock, over the window from phase a to b. Judged when no
+        request in it took LATE_BOUND_MS or more (or FAIL when its klock-late lines are missing); else HOST-FAULT, said
+        and left for the next take. A row judged on an earlier take is not judged again."""
+        if name in self.judged:
+            return
+        d = self.late_window(a, b)
+        if d is None:
+            self.judged.add(name)
+            self.row(name, False, why + f"; no `klock-late: {a}` or `klock-late: {b}` line: no latency to judge it by")
+            return
+        top = max((ms for ms, k in LATE_BUCKETS.items() if d.get(k, 0) > 0), default=0)
+        note = (f"; latency: {d.get('seen', 0)} requests timed, {d.get('late', 0)} seen late, the longest "
+                + (f">= {top} ms" if top else "< 16 ms") + f", {d.get('under-us', 0)} us waited under the lock")
+        over = d.get(LATE_BUCKETS[LATE_BOUND_MS], 0)
+        if over == 0:
+            self.judged.add(name)
+            self.row(name, ok, why + note)
+            return
+        self.faulted.add(name)
+        say(f"HOST-FAULT {name} ({self.tier} {self.fw}) take {self.take}: {over} requests at or over {LATE_BOUND_MS} ms "
+            f"in its window, so the host decided it; taken again" + note)
+
+    def klock_take(self, row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs):
+        """One take of a klock boot: its rows, the covered ones through `covered`."""
         self.common(row, text, rc, "klock: end", "sda")
         io, under = {}, {}
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
@@ -605,25 +676,32 @@ class Suite:
         for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + r"(?: [a-z-]+ \d+)*$",
                              text, re.M):
             under[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
+        # pax#957: the requests' latencies after each phase, name-value pairs (the hold build adds two)
+        self.late = {}
+        for m in re.finditer(r"^klock-late: (\S+) ((?:[a-z0-9-]+ \d+)(?: [a-z0-9-]+ \d+)*)$", text, re.M):
+            pairs = m.group(2).split()
+            self.late[m.group(1)] = {pairs[i]: int(pairs[i + 1]) for i in range(0, len(pairs), 2)}
         wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
         # the fewest requests completed off the lock over the writes: KLOCK_OFF_MIN for 2 x 32 MiB, in proportion
         off_min = KLOCK_OFF_MIN * mib * rounds // (KLOCK_MIB * KLOCK_ROUNDS)
         if "start" not in io or "write" not in io or not wrote:
-            self.row(f"IO-UNDER-KLOCK-{row}", False, "no `klock: start`, `klock: write` or `klock: wrote` line from the probe")
+            self.covered(f"IO-UNDER-KLOCK-{row}", False, "no `klock: start`, `klock: write` or `klock: wrote` line from "
+                         "the probe", "start", "write")
         else:
             du, dd, do = (io["write"][k] - io["start"][k] for k in range(3))
             ok = dd == 0 and do >= off_min
-            self.row(f"IO-UNDER-KLOCK-{row}", ok,
-                     f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {bus}, "
-                     f"{wrote.group(3)} ms): {dd} requests carrying a file's data awaited holding the kernel lock "
-                     f"(want 0), {do} completed off it (want >= {off_min}); {du} awaited under it in all"
-                     + self.origins(under, "start", "write"))
+            self.covered(f"IO-UNDER-KLOCK-{row}", ok,
+                         f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {bus}, "
+                         f"{wrote.group(3)} ms): {dd} requests carrying a file's data awaited holding the kernel lock "
+                         f"(want 0), {do} completed off it (want >= {off_min}); {du} awaited under it in all"
+                         + self.origins(under, "start", "write"), "start", "write")
         for name, a, b, what in KLOCK_WINDOWS:
             if name not in phases:
                 continue
             rn = f"{name.upper()}-UNDER-KLOCK-{row}"
             if a not in io or b not in io or a not in under or b not in under:
-                self.row(rn, False, f"no `klock: {a}`, `klock: {b}` or their `klock-under:` lines from the probe")
+                self.covered(rn, False, f"no `klock: {a}`, `klock: {b}` or their `klock-under:` lines from the probe",
+                             a, b)
                 continue
             du, do = io[b][0] - io[a][0], io[b][2] - io[a][2]
             dk = [under[b][k] - under[a][k] for k in range(len(UNDER))]
@@ -642,10 +720,10 @@ class Suite:
                 rw = re.search(r"^klock: raw wrote (\d+) bytes, read them back, (\d+) pieces differ$", text, re.M)
                 ok = ok and rw is not None and rw.group(2) == "0"
                 extra = f"; {rw.group(2)} pieces read back differ (want 0)" if rw else "; no `klock: raw wrote` line"
-            self.row(rn, ok,
-                     f"{what} ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata "
-                     f"reads ({limit}), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
-                     + self.origins(under, a, b))
+            self.covered(rn, ok,
+                         f"{what} ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than "
+                         f"metadata reads ({limit}), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
+                         + self.origins(under, a, b), a, b)
         if "large" in phases:
             for op, at in LARGE_AT.items():
                 name = f"LARGE-{op.upper()}-{row}"
@@ -653,12 +731,12 @@ class Suite:
                 want = f"klock: large {op} count {LARGE_SIZE} offset {end} adler {self.large_checks[op]}"
                 a, b = io.get(op + "0"), io.get(op)
                 if not a or not b or text.splitlines().count(want) != 1:
-                    self.row(name, False, f"missing counters or {want!r}")
+                    self.covered(name, False, f"missing counters or {want!r}", op + "0", op)
                     continue
                 data, off = b[1] - a[1], b[2] - a[2]
-                self.row(name, data == 0 and off >= 16,
-                         f"{LARGE_SIZE} bytes and offset exact; data waits under lock {data} (want 0), "
-                         f"requests off lock {off} (want >= 16)")
+                self.covered(name, data == 0 and off >= 16,
+                             f"{LARGE_SIZE} bytes and offset exact; data waits under lock {data} (want 0), "
+                             f"requests off lock {off} (want >= 16)", op + "0", op)
         for e in range(1, execs + 1):
             st = re.search(rf"^klock: exec {e} status 0 in (\d+) ms$", text, re.M)
             sm = re.search(rf"^klock: small {e} status 0 in (\d+) ms$", text, re.M)
@@ -797,7 +875,9 @@ def main():
                     s.klock(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
-    say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows)") + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}")
+    unsound = getattr(s, "unsound", 0)
+    say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows" + (f"; {unsound} HOST-UNSOUND" if unsound else "") + ")")
+        + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}")
     return 1 if s.failed else 0
 
 
