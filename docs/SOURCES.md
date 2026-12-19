@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Interrupted kernel confirmation
+
+- PAX at `0a6fae90`: `kernel/identity`, `kernel/procfs`, `user/pax-boot`, its boot hook,
+  `tests/mpx6-install.d` and `tools/mkimage` for the existing loaded-file measurement,
+  receipt ordering, guest, menu and durability checks. Used the same black-box disk tools as
+  the rollback tests. Read the pinned paxage trust store for its current pointer and role hashes.
+
 ## Hosted kernel rollback checks
 
 - PAX at `9d4221c4`: the installer and staged-boot jobs, `tools/ci-plan`, `tools/mkpxg`, `tools/mkrescue`

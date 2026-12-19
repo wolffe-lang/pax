@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A working kernel can finish an interrupted confirmation at its next boot hook.** After the menu
+  switch the hook checks the full measurement of the running image, finishes the receipt and removes
+  the spent attempt count without writing the boot menu again. Plain sync cannot confirm a candidate.
+
 - **An interrupted rollback no longer reopens the failed kernel trial** (#958, #959). When the previous
   kernel is already the default, sync finishes the verified rollback record before considering another
   trial. It also finishes the log and counter cleanup after a cut. A different root partition or package

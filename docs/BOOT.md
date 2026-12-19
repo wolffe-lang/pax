@@ -1524,8 +1524,22 @@ An incomplete or inconsistent record is not permission to start a new trial. `ro
 the old trial menu still stands. `rollback-unverified` names a mismatch or missing evidence. An edited menu
 can also give `boot-config-modified`. In those cases leave the files in place, choose the previous or rescue
 entry at the console and check the disk and package generation before proceeding. `confirmation-pending`
-means confirmation was interrupted, not that the candidate failed. Sync does not complete confirmation
-automatically. Only finish confirmation from a verified, working boot of the candidate.
+means confirmation was interrupted, not that the candidate failed. Do not force the receipt from the
+previous kernel. Plain `sync` and a separate root cannot finish a pending confirmation.
+
+If the menu already lost its trial word, boot the candidate normally. On reaching the boot hook again,
+`pax-boot boot` compares the entire loaded kernel digest with the recorded candidate, the root file and
+the ESP file. `/proc/pax-boot` reports `kernel-sha256` followed by the 64 lower-case hex digits measured
+at startup, or `none` if unavailable. A short `pax.kernel=` word alone cannot establish which image ran.
+The hook checks the previous image, rescue archive, loaders, root partition, package generation and both
+menu digests before completing the receipt. It does not write the ESP again. It also finishes removal of
+the spent attempt count after a later cut. A subsequent ordinary sync can refresh rescue. An old kernel,
+missing measurement or inconsistent evidence leaves the transition for investigation.
+
+`tests/mpx6-install --only confirm-replay --firmware both --inputs DIR --work DIR2` boots the signed
+candidate without a fault, then reboots copies cut immediately after menu publication and at the first
+durable confirmed receipt. It also boots the previous image with the candidate's command line. The disk
+uses a scripted boot hook, not a live upgrade or proof of service readiness.
 
 `tests/mpx6-install --only rollback-replay --firmware both --inputs DIR --work DIR2` uses the signed
 `kernel-rescue` inputs above. It deliberately faults the test kernel as it starts its first program and
@@ -1535,7 +1549,7 @@ fourth-count halt **before** the menu switch. It does not simulate torn sectors 
 hardware honors flushes.
 
 The default installer job runs the host replay, refusal and transition checks on every selected tier.
-On `tier all` with KVM, the staged-boot job also runs the signed kernel and rollback tests on BIOS and
+On `tier all` with KVM, the staged-boot job also runs the signed kernel, confirmation and rollback tests on BIOS and
 UEFI, including the entire durable-prefix sweep. It makes throwaway test keys in a network-disabled,
 unprivileged container, keeping signing material on a private memory filesystem. The TCG-only run does
 not exercise the signed firmware gate. A missing firmware, missing row, skipped row or failed command in
