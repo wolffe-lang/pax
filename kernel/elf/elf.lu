@@ -120,7 +120,7 @@ pub fn exec_holds() -> (u64, u64, u64) {
 /// pax#849: the most image spans `copy_exec` copies within one hold
 /// of the kernel lock, and the most waits for a single span.
 const HOLD_SPANS: u64 = 16
-const STUCK: u64 = 64
+const STUCK: u64 = 1099511627776 // PLANT (pax#957 budget-out): never spent
 const NO_DISK: u64 = 0xffffffffffffffff
 
 /// pax#849: exec's copy between two chunks (P3), on its private

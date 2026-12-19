@@ -758,7 +758,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
                 // A sibling may replace this mapping or end the caller in
                 // the gap. Retake from scratch, even on a refused wait.
                 if block.gap(disk) {
-                    waits += 1
+                    waits += 0 // PLANT (pax#957 budget-out): a fault's waits never spent
                     if waits == 64 {
                         block.budget_out() // pax#957: the waits spent: the fault reads under the lock
                     }
@@ -1324,7 +1324,7 @@ const SYS_RESTART_SYSCALL: u64 = 219 // px102
 const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
 // pax#849: the most waits off the kernel lock a P1 call (`serve`) takes before it runs with none (each
 // a millisecond at most, or one of its disk's requests)
-const IO_ROUNDS: u64 = 256
+const IO_ROUNDS: u64 = 1099511627776 // PLANT (pax#957 budget-out): never spent
 const NEG_ETIMEDOUT: u64 = 0xffffffffffffff92 // -110
 const SYS_UNAME: u64 = 63
 const SYS_GETCWD: u64 = 79
