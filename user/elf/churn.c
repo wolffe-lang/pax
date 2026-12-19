@@ -99,6 +99,28 @@
                         the while, across at least two of the flusher's
                         turns); `hold: wrote M MiB in F files in MS ms`, the
                         io lines at `hold`, and `hold: end`.
+     churn waitrec flush|read DIR
+                        pax#957's wait record (tests/mpx6-ext2-cache.d/
+                        waitrec.py): the TSC read (RDTSC, LFENCE either
+                        side) around each call timed. DIR holds DIR/dNNNN/f,
+                        each directory's metadata cold at the boot. Prints
+                        `waitrec: prober PID`, `waitrec: hz H` (the TSC's
+                        rate over 200 ms of CLOCK_MONOTONIC), the io lines
+                        (as klock's) at `wr-start`. `flush` (every FLUSH held): six rounds
+                        of a child that writes 4 KiB to a new file, says so
+                        on a pipe and fsyncs it, the parent 60 ms later
+                        timing a stat of DIR/dNNNN/f, a directory not looked
+                        up before (`waitrec: behind I u0 T u1 T child PID`);
+                        then a writer child fsyncs 64 KiB three times while
+                        the parent times its own getppid calls, each one of
+                        WR_GAP_MS or more (by that rate) printed after (`waitrec: holder I u0
+                        T u1 T writer PID`). `read` (every metadata read
+                        held): six stats of such paths (`waitrec: read I u0
+                        T u1 T`). After each phase /proc/pax-diskwait (the
+                        test build's) is read until its books line says
+                        `more 0`, every line printed as read; without it,
+                        `waitrec: no /proc/pax-diskwait (ERRNO)`. Then the
+                        io lines at `wr-end` and `waitrec: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -753,6 +775,177 @@ static int klock(const char *file, long mib, long rounds, const char *small, con
     return 0;
 }
 
+/* pax#957's wait record: the TSC around each call timed (tests/mpx6-ext2-cache.d/waitrec.py). */
+#define WR_ROUNDS 6
+#define WR_GAP_MS 50
+#define WR_GAPS 64
+
+static uint64_t tsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("lfence\n\trdtsc\n\tlfence" : "=a"(lo), "=d"(hi) : : "memory");
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static void sleep_ms(long ms) {
+    struct timespec t = {ms / 1000, (ms % 1000) * 1000000L};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {
+    }
+}
+
+/* /proc/pax-diskwait read until its books line says `more 0`, each line printed as read. */
+static int wr_records(void) {
+    static char text[16384];
+    for (int k = 0; k < 64; k++) {
+        int fd = open("/proc/pax-diskwait", O_RDONLY);
+        if (fd < 0) {
+            printf("waitrec: no /proc/pax-diskwait (%s)\n", strerrorname_np(errno) ? strerrorname_np(errno) : "?");
+            return 0;
+        }
+        size_t n = 0;
+        for (;;) {
+            ssize_t r = read(fd, text + n, sizeof text - 1 - n);
+            if (r < 0) { close(fd); return fail("read /proc/pax-diskwait"); }
+            if (r == 0 || n + (size_t)r == sizeof text - 1) { n += (size_t)(r > 0 ? r : 0); break; }
+            n += (size_t)r;
+        }
+        close(fd);
+        text[n] = 0;
+        fputs(text, stdout);
+        if (n == 0 || text[n - 1] != '\n') putchar('\n');
+        if (strstr(text, " more 0\n") || (n >= 7 && strcmp(text + n - 7, " more 0") == 0)) return 0;
+    }
+    printf("waitrec: /proc/pax-diskwait still had more after 64 reads\n");
+    return 0;
+}
+
+static int wr_stat(const char *dir, int d, uint64_t *u0, uint64_t *u1) {
+    char path[4200];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/d%04d/f", dir, d);
+    *u0 = tsc();
+    int r = stat(path, &st);
+    *u1 = tsc();
+    if (r != 0) return fail(path);
+    return 0;
+}
+
+/* A child that writes 4 KiB to FILE, says so on the pipe and fsyncs it: pid, or -1. */
+static pid_t wr_fsync_child(const char *file, int *ready) {
+    int p[2];
+    if (pipe(p) != 0) return -1;
+    pid_t c = fork();
+    if (c < 0) return -1;
+    if (c == 0) {
+        close(p[0]);
+        int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) _exit(2);
+        if (write(fd, buf, 4096) != 4096) _exit(3);
+        char x = 'r';
+        if (write(p[1], &x, 1) != 1) _exit(4);
+        if (fsync(fd) != 0) _exit(5);
+        close(fd);
+        _exit(0);
+    }
+    close(p[1]);
+    *ready = p[0];
+    return c;
+}
+
+static int wr_reaped(pid_t c, const char *what) {
+    int st = 0;
+    if (waitpid(c, &st, 0) != c) return fail(what);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        fprintf(stderr, "churn: %s: child status %d\n", what, st);
+        return 1;
+    }
+    return 0;
+}
+
+static int waitrec(const char *mode, const char *dir) {
+    int flush = strcmp(mode, "flush") == 0;
+    if (!flush && strcmp(mode, "read") != 0) { fprintf(stderr, "churn: waitrec flush|read\n"); return 2; }
+    for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
+    printf("waitrec: prober %d\n", (int)getpid());
+    long long a = now_ms();
+    uint64_t h0 = tsc();
+    while (now_ms() - a < 200) {
+    }
+    uint64_t hz = (tsc() - h0) * 1000 / (uint64_t)(now_ms() - a);
+    printf("waitrec: hz %llu (the TSC over 200 ms of CLOCK_MONOTONIC)\n", (unsigned long long)hz);
+    if (io_line("wr-start") != 0) return 1;
+    int d = 0;
+    if (!flush) {
+        for (int i = 0; i < WR_ROUNDS; i++) {
+            uint64_t u0, u1;
+            if (wr_stat(dir, d++, &u0, &u1) != 0) return 1;
+            printf("waitrec: read %d u0 %llu u1 %llu\n", i, (unsigned long long)u0, (unsigned long long)u1);
+            sleep_ms(50);
+        }
+        if (wr_records() != 0) return 1;
+    } else {
+        for (int i = 0; i < WR_ROUNDS; i++) {
+            char file[64];
+            snprintf(file, sizeof file, "/mnt/wb%d", i);
+            int ready = -1;
+            pid_t c = wr_fsync_child(file, &ready);
+            if (c < 0) return fail("fork");
+            char x;
+            if (read(ready, &x, 1) != 1) { close(ready); return fail("read the child's pipe"); }
+            close(ready);
+            sleep_ms(60);
+            uint64_t u0, u1;
+            if (wr_stat(dir, d++, &u0, &u1) != 0) return 1;
+            printf("waitrec: behind %d u0 %llu u1 %llu child %d\n", i, (unsigned long long)u0, (unsigned long long)u1,
+                   (int)c);
+            if (wr_reaped(c, "the fsync child") != 0) return 1;
+            sleep_ms(200);
+        }
+        if (wr_records() != 0) return 1;
+        uint64_t gap = hz / 1000 * WR_GAP_MS;
+        pid_t w = fork();
+        if (w < 0) return fail("fork");
+        if (w == 0) {
+            for (int r = 0; r < 3; r++) {
+                int fd = open("/mnt/wh", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (fd < 0) _exit(2);
+                if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) _exit(3);
+                if (fsync(fd) != 0) _exit(4);
+                close(fd);
+            }
+            _exit(0);
+        }
+        static uint64_t g0[WR_GAPS], g1[WR_GAPS];
+        int gaps = 0, more = 0;
+        long long t0 = now_ms();
+        uint64_t check = tsc();
+        int st = 0;
+        for (;;) {
+            uint64_t u0 = tsc();
+            (void)getppid();
+            uint64_t u1 = tsc();
+            if (u1 - u0 >= gap) {
+                if (gaps < WR_GAPS) { g0[gaps] = u0; g1[gaps] = u1; gaps++; } else more++;
+            }
+            if (u1 - check >= hz / 100) {
+                check = u1;
+                pid_t r = waitpid(w, &st, WNOHANG);
+                if (r == w) break;
+                if (r < 0) return fail("waitpid the writer");
+                if (now_ms() - t0 > 60000) { fprintf(stderr, "churn: the writer ran 60 s\n"); return 1; }
+            }
+        }
+        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) { fprintf(stderr, "churn: the writer: status %d\n", st); return 1; }
+        for (int i = 0; i < gaps; i++)
+            printf("waitrec: holder %d u0 %llu u1 %llu writer %d\n", i, (unsigned long long)g0[i],
+                   (unsigned long long)g1[i], (int)w);
+        printf("waitrec: holder gaps %d more %d in %lld ms\n", gaps, more, now_ms() - t0);
+        if (wr_records() != 0) return 1;
+    }
+    if (io_line("wr-end") != 0) return 1;
+    printf("waitrec: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -761,6 +954,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 4 && strcmp(argv[1], "hold") == 0) {
         return hold(argv[2], atol(argv[3]));
+    }
+    if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
+        return waitrec(argv[2], argv[3]);
     }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
@@ -783,6 +979,7 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
-                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS\n");
+                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
+                    "churn waitrec flush|read DIR\n");
     return 2;
 }

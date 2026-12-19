@@ -170,6 +170,25 @@
 #             HOLD_MS of waiting); FAIL when green, short of that, without its 2 held FLUSHes, or when the kernel
 #             states another hold than HOLD_MS (or none). C1, C2 and C5 as above. --hold-kernel names one tier's hold
 #             kernel, built elsewhere.
+# The wait record (pax#957, pax#970, pax#966): two boots of their own, each on a 1 GiB ext2 disk behind QEMU's AHCI
+# holding /wr/dNNNN/f (WR_DIRS directories of one small file, every one's metadata cold at the boot), on WR_SMP
+# processors. Their kernel is kmain_console from a copy of kernel/ given flush-hold.py --runtime (each hold read from
+# the kernel command line) and built with tools/build-kernel --test-words, whose /proc/pax-diskwait shows a record of
+# every wait for a disk request made holding the kernel lock that lasts 1/64 s or more: when it began and ended
+# (TSC), which request it waited for (its opcode, its own origin, its hand-over), what was waiting (S_BEHIND), who
+# (the process holding the lock, its entry's key) and where (`own`, `flush` or `reap`). The probe, `churn waitrec`,
+# reads the TSC around each call it times; tests/mpx6-ext2-cache.d/waitrec.py's header says the formats and judges:
+#   waitrec   `pax.fhold=WR_FHOLD`: every FLUSH held 1,000 ms. `churn waitrec flush /mnt/wr`: six stats of cold paths,
+#             each 60 ms after a child began to fsync (WAITREC-FLUSH-BEHIND: each one the held FLUSH met is covered
+#             by one record of the prober's own, the reap of that FLUSH behind its metadata read); then a writer
+#             fsyncing beside the prober's getppid loop (WAITREC-OTHER-HOLDER: each long gap covered by the writer's
+#             records, none of the prober's).
+#   waitread  `pax.mrhold=WR_MRHOLD`: every synchronous metadata read held 300 ms. `churn waitrec read /mnt/wr`: six
+#             stats of cold paths (WAITREC-SLOW-READ: each covered by the prober's own reads, none behind another).
+#   Each also: WAITREC-BOOKS (every record at least the threshold long, all shown, summed no more than the io-late
+#   line's under-us), WAITREC-DROPPED (the ring dropped none), WAITREC-UNHELD (none taken without the kernel lock),
+#   and C1, C2 and C5 as above. Every WAITREC row FAILs "no record" on a kernel without the record.
+#   waitrec.py --selftest proves each judge on canned takes first (tests/mpx6-ext2-cache runs it).
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -201,9 +220,11 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
-ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold")
+ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
+        "waitrec", "waitread")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
-DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold")
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
+                "waitrec", "waitread")
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -256,6 +277,16 @@ LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over
 # hold (`hold-ms`): the row names that, and FAILs when it is not HOLD_MS.
 HOLD_MS = 1000
 HOLD_SECS = 12
+# pax#957's wait record: its two boots, their command-line holds, the probe's mode and the rows each judges
+WAIT_ROWS = ("waitrec", "waitread")
+WR_FHOLD, WR_MRHOLD = 1000, 300
+WAIT_BOOTS = {
+    "waitrec": (f"pax.fhold={WR_FHOLD}", "flush", ("FLUSH-BEHIND", "OTHER-HOLDER", "BOOKS", "DROPPED", "UNHELD")),
+    "waitread": (f"pax.mrhold={WR_MRHOLD}", "read", ("SLOW-READ", "BOOKS", "DROPPED", "UNHELD")),
+}
+WR_DIRS = 1024
+WR_DISK = 1 << 30
+WR_SMP = 4
 
 
 def load_expected_red():
@@ -269,6 +300,18 @@ def load_expected_red():
 
 
 EXPECTED_RED = load_expected_red()
+
+
+def load_waitrec():
+    """tests/mpx6-ext2-cache.d/waitrec.py: the wait record's formats and judges (loaded by path, no bytecode)."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("waitrec", ROOT / "tests/mpx6-ext2-cache.d/waitrec.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+WAITREC = load_waitrec()
 COPY_N, COPY_DIRS = 6000, 600
 CALLS = ("copy", "send", "write")
 TAR_BASE = COPY_DIRS * 512  # the archive's first file header: after one header a directory
@@ -434,6 +477,25 @@ class Suite:
             if r.returncode:
                 die(f"tools/build-kernel (the hold kernel, {tier}):\n" + r.stderr[-3000:])
             self.hold_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
+        # pax#957's wait record: kmain_console from a copy of kernel/ given flush-hold.py --runtime, built with
+        # --test-words (/proc/pax-diskwait is the test build's)
+        self.wait_kernels = {}
+        for tier in (self.a.tiers if any(r in WAIT_ROWS for r in self.rows) else ()):
+            ov = self.out / f"wait-overlay-{tier}"
+            shutil.copytree(ROOT / "kernel", ov / "kernel")
+            (ov / "boot").symlink_to(ROOT / "boot")
+            (ov / "user").symlink_to(ROOT / "user")
+            r = subprocess.run([sys.executable, "-I", "-B", ROOT / "tests/mpx6-ext2-cache.d/flush-hold.py", "--runtime",
+                                ov / "kernel"], capture_output=True, text=True)
+            if r.returncode:
+                die("flush-hold.py --runtime:\n" + r.stdout + r.stderr)
+            kdir = self.out / f"wait-kernel-{tier}"
+            flag = ["--release"] if tier == "release" else []
+            r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--test-words", "--src", ov / "kernel/kmain_console.lu",
+                                kdir], capture_output=True, text=True)
+            if r.returncode:
+                die(f"tools/build-kernel (the wait record's kernel, {tier}):\n" + r.stderr[-3000:])
+            self.wait_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
         seed = self.out / "seed"
         for rel in self.paths:
             p = seed / rel.lstrip("/")
@@ -559,7 +621,7 @@ class Suite:
             sys.exit(1)
 
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
-             raw=False, kernel=None):
+             raw=False, kernel=None, cmdline=None, smp=None):
         kernel = kernel or self.kernels[self.tier]  # pax#957: the witness boots its hold kernel
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
@@ -570,8 +632,13 @@ class Suite:
         run([ROOT / "tools/mkinitramfs", archive, f"/bin/churn={self.probe}:755", *extra, "/mnt/:755", "/tmp/:1777",
              f"/etc/fstab={work / 'fstab'}:644", f"/etc/pax-run={work / 'pax-run'}:644"])
         iso = work / "boot.iso"
-        run([ROOT / "tools/mkimage", "--conf", ROOT / "boot/limine-initramfs.conf", "--add", archive,
-             "initramfs.cpio", kernel, iso])
+        conf = ROOT / "boot/limine-initramfs.conf"
+        if cmdline:
+            # pax#957's wait record: boot/limine-initramfs.conf with the boot's test words on the command line
+            conf = work / "limine.conf"
+            conf.write_text("timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n"
+                            f"    module_path: boot():/boot/initramfs.cpio\n    cmdline: {cmdline}\n")
+        run([ROOT / "tools/mkimage", "--conf", conf, "--add", archive, "initramfs.cpio", kernel, iso])
         made = disk or self.disk
         disk = work / "disk.img"
         r = subprocess.run(["cp", "--sparse=always", made, disk])
@@ -591,8 +658,9 @@ class Suite:
                 f.truncate(KLOCK_RAW)
             bus += ["--qemu", "-drive", "--qemu", f"file={blank},if=none,id=d1,format=raw",
                     "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
+        cpus = ["--qemu", "-smp", "--qemu", str(smp)] if smp else []
         r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
-                            "--timeout", "900", "--qemu", "-m", "--qemu", "1G", "--elf", kernel,
+                            "--timeout", "900", "--qemu", "-m", "--qemu", "1G", *cpus, "--elf", kernel,
                             "--marker", "halt|PANIC .*",
                             "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
                            capture_output=True, text=True)
@@ -675,6 +743,47 @@ class Suite:
         self.common(row, text, rc, "copy: end")
         self.guest("tar", "tar", text)
         self.ondisk("tar", disk, "/out-tar", TAR_BASE)
+        self.fsck(row, disk)
+
+    def build_wait(self):
+        """C0-wait (pax#957's wait record): the 1 GiB ext2 disk holding /wr/dNNNN/f, WR_DIRS directories of one small
+        file each, made by mke2fs -d, clean."""
+        seed = self.out / "wait-seed"
+        for d in range(WR_DIRS):
+            q = seed / "wr" / f"d{d:04d}"
+            q.mkdir(parents=True)
+            (q / "f").write_bytes(f"wr d{d:04d}\n".encode())
+        names = [Path(dp) / n for dp, dn, fn in os.walk(seed) for n in fn + dn]
+        for name in names + [seed]:
+            os.utime(name, (EPOCH, EPOCH))
+        self.wait_disk = self.out / "wait-ext2.img"
+        with self.wait_disk.open("wb") as f:
+            f.truncate(WR_DISK)
+        env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
+        r = process(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-I", "256", "-E", "root_owner=0:0", "-L",
+                     "pax-wait", "-U", "5ca1ab1e-0000-4000-8000-000000000957", "-d", seed, self.wait_disk],
+                    capture_output=True, text=True, env=env)
+        if r.returncode:
+            die("mke2fs (the wait disk):\n" + r.stdout + r.stderr)
+        shutil.rmtree(seed)
+        r = process(["e2fsck", "-fn", self.wait_disk], capture_output=True, text=True)
+        ok = r.returncode == 0
+        self.row("C0-wait", ok, f"/wr of {WR_DIRS} directories on an ext2 disk of {WR_DISK >> 30} GiB, " +
+                 ("clean" if ok else "not clean: " + r.stdout[-400:]))
+        if not ok:
+            sys.exit(1)
+
+    def waitrec(self, row):
+        """pax#957's wait record: the wait kernel with the boot's hold, `churn waitrec`, the WAITREC rows."""
+        words, mode, judged = WAIT_BOOTS[row]
+        disk, text, rc = self.boot(row, f"/bin/churn waitrec {mode} /mnt/wr", self.wait_disk, "ext2", ahci=True,
+                                   kernel=self.wait_kernels[self.tier], cmdline=words, smp=WR_SMP)
+        self.common(row, text, rc, "waitrec: end", "sda")
+        t = WAITREC.parse(text)
+        t["text"] = text
+        for name in judged:
+            ok, why = WAITREC.judge(name, t)
+            self.row(f"WAITREC-{name}-{row}", ok, why)
         self.fsck(row, disk)
 
     def klock(self, row):
@@ -983,6 +1092,8 @@ def main():
         s.build_copy()
     if any(r in KLOCK_ROWS for r in rows):
         s.build_klock()
+    if any(r in WAIT_ROWS for r in rows):
+        s.build_wait()
     for fw in legs:
         if fw == "uefi" and not ovmf():
             if os.environ.get("PAX_REQUIRE_UEFI") == "1":
@@ -1001,6 +1112,8 @@ def main():
                     s.tar(r)
                 elif r == "klockhold":
                     s.klockhold(r)
+                elif r in WAIT_ROWS:
+                    s.waitrec(r)
                 elif r in KLOCK_ROWS:
                     s.klock(r)
                 else:

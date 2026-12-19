@@ -4,6 +4,8 @@ hold itself on /proc/pax-cpus.
 
   flush-hold.py [--hold-ms N] KERNEL_DIR   apply to KERNEL_DIR/block/block.lu and KERNEL_DIR/procfs/procfs.lu (a
                                            copy; never the checkout's kernel/); N 1000 unless given
+  flush-hold.py --runtime KERNEL_DIR       the same edits, each hold read from the kernel command line instead
+                                           (the wait record's boots, tests/mpx6-ext2-cache.d/waitrec.py)
   flush-hold.py --selftest
 
 tests/mpx6-ext2-cache builds the klockhold boot's kernel (kmain_console) from that copy. Every edit is made at an
@@ -22,12 +24,21 @@ anchor that must be found exactly once, inside the named function, or the script
 
 The disk's one request slot stays busy for the whole hold, as a host slow to flush the guest's image keeps it. Nothing
 else changes; the shipped kernel/ is never patched.
+
+--runtime (pax#957's wait record): FH_MS becomes `pax.fhold=MS` from the kernel command line (0 when absent), and one
+more hold is added, `pax.mrhold=MS`: a SYNCHRONOUS METADATA READ (kernel/block's `request` with origin O_MREAD, noted
+just before its hand-over) held that long after its hand-over in the same way, under the lock. The io-late line then
+states both, `hold-ms` and `mread-ms`, and `mread-held`, the reads released FH_HELD_MS or more after their hand-over.
+Without --runtime the output is the witness's, byte for byte.
 """
+import hashlib
 import re
 import sys
 from pathlib import Path
 
 HOLD_MS = 1000  # the witness's (tests/mpx6-ext2-cache.d/rows.py's HOLD_MS)
+# the witness's text, frozen: --runtime is made from it and must leave it as it is
+WITNESS_SHA256 = "cbc6defa2427c2758276187aa142e9eb15ce7ed2d9097aa613e85fa7abf18435"
 
 WITNESS = '''
 // --- pax#957's witness (tests/mpx6-ext2-cache.d/flush-hold.py): a test build only --------------------------------
@@ -136,6 +147,96 @@ pub fn fh_hold_ms() -> u64 {
 }
 '''
 
+# --runtime: the holds from the kernel command line, and the synchronous metadata read's hold
+RUNTIME_HEAD = """var fh_rt_init: u64 = 0 // --runtime: the command line read once (1)
+var fh_rt_fh: u64 = 0 // pax.fhold's MS
+var fh_rt_mr: u64 = 0 // pax.mrhold's MS
+var fh_req_origin: u64 = 255 // the synchronous request's origin, noted before its hand-over (255 none)
+var fh_mr_n: u64 = 0
+var fh_sync_mr: u64 = 0 // the synchronous request held is a metadata read (1)
+
+/// A command-line word's whole number of milliseconds (`pax.fhold=MS`), 0 when absent or not digits alone.
+fn fh_word(w: str) -> u64 {
+    let (a, n) = boot_info.cmdline_value(w)
+    if n == 0 || n > 6 {
+        return 0
+    }
+    var v: u64 = 0
+    var k: u64 = 0
+    while k < n {
+        // # Safety: a byte of Limine's command line, inside the word found (kernel/boot_info's `cmdline_value`).
+        let d = unsafe { ((a + k) as *u8).read_volatile() as u64 }
+        if d < 48 || d > 57 {
+            return 0
+        }
+        v = v * 10 + (d - 48)
+        k += 1
+    }
+    v
+}
+
+fn fh_rt() {
+    // # Safety: scalar module vars, under the kernel lock (every hand-over is made holding it).
+    unsafe {
+        if fh_rt_init == 0 {
+            fh_rt_fh = fh_word("pax.fhold")
+            fh_rt_mr = fh_word("pax.mrhold")
+            fh_rt_init = 1
+        }
+    }
+}
+
+/// The FLUSH hold, from `pax.fhold` (0 none).
+fn fh_ms() -> u64 {
+    fh_rt()
+    // # Safety: as `fh_rt`.
+    unsafe { fh_rt_fh }
+}
+
+/// The synchronous metadata read's hold, from `pax.mrhold` (0 none).
+pub fn fh_mread_ms() -> u64 {
+    fh_rt()
+    // # Safety: as `fh_rt`.
+    unsafe { fh_rt_mr }
+}
+
+/// `request`'s origin, just before its hand-over.
+fn fh_note(o: u64) {
+    // # Safety: as `fh_rt`.
+    unsafe { fh_req_origin = o }
+}
+
+/// The synchronous metadata reads released FH_HELD_MS or more after their hand-over.
+pub fn fh_mread_held() -> u64 {
+    // # Safety: as `fh_rt`.
+    unsafe { fh_mr_n }
+}
+"""
+RUNTIME_HAND = """/// A request handed over: a FLUSH's release noted, fh_ms() on, and a synchronous metadata read's, fh_mread_ms() on
+/// (none without the TSC's rate).
+fn fh_hand(disk: u64, r: u64) {
+    let fl = rd(r) == vblk.T_FLUSH && fh_ms() != 0 && identity.hz() != 0
+    // # Safety: as `fh_rt`.
+    let ro = unsafe { fh_req_origin }
+    let mr = r != dw(disk, D_AIO) && rd(r) == vblk.T_IN && ro == O_MREAD && fh_mread_ms() != 0 && identity.hz() != 0
+    let until = if fl { tsc() + fh_cycles(fh_ms()) } else if mr { tsc() + fh_cycles(fh_mread_ms()) } else { 0 }
+    if r == dw(disk, D_AIO) {
+        wr(r + AIO_FH * 8, until)
+    } else {
+        // # Safety: scalar module vars, under the kernel lock (a synchronous request is waited for under it).
+        unsafe {
+            fh_sync_until = until
+            fh_sync_t0 = tsc()
+            fh_sync_mr = if mr { 1 } else { 0 }
+            fh_req_origin = 255
+        }
+    }
+}
+"""
+RUNTIME_EDITS = (
+    ("request", "hand(disk, r)", "before", "    fh_note(origin) // pax#957 wait record: the hold's origin\n", "first"),
+)
+
 # block.lu: (function, anchor line (stripped), where: before|after|replace, text, which: first|last)
 EDITS = (
     ("hand", "fn hand(disk: u64, r: u64) {", "after", "    fh_hand(disk, r) // pax#957 witness\n", "first"),
@@ -162,6 +263,10 @@ PROCFS_ADD = ("    let (fh_h, fh_v) = block.fh_counts() // pax#957 witness (test
               "    n = put_dec(base, n, fh_v)\n"
               "    n = put_s(base, n, \" hold-ms \")\n"
               "    n = put_dec(base, n, block.fh_hold_ms())\n")
+PROCFS_RT = ("    n = put_s(base, n, \" mread-ms \") // pax#957 wait record (flush-hold.py --runtime)\n"
+             "    n = put_dec(base, n, block.fh_mread_ms())\n"
+             "    n = put_s(base, n, \" mread-held \")\n"
+             "    n = put_dec(base, n, block.fh_mread_held())\n")
 
 
 def span(lines, name):
@@ -175,18 +280,39 @@ def span(lines, name):
     raise ValueError(f"fn {name}: no closing brace")
 
 
-def apply(block, procfs, hold):
-    """(block.lu, procfs.lu) with the witness, FLUSHes held `hold` ms: the new texts, or ValueError naming the anchor
-    that failed."""
+HAND_RE = re.compile(r"/// A request handed over: .*?\nfn fh_hand\(disk: u64, r: u64\) \{\n.*?\n\}\n", re.S)
+HELD_LINE = "            unsafe { fh_held_n += 1 }\n"
+HELD_RT = "            unsafe { if !aio && fh_sync_mr != 0 { fh_mr_n += 1 } else { fh_held_n += 1 } }\n"
+
+
+def runtime_text(witness):
+    """The witness's text in its --runtime form: FH_MS read from `pax.fhold`, the metadata read's hold added."""
+    if witness.count("const FH_MS: u64 = @HOLD@\n") != 1 or len(HAND_RE.findall(witness)) != 1 or \
+            witness.count(HELD_LINE) != 1:
+        raise ValueError("the witness's text has changed: its runtime form cannot be made")
+    w = witness.replace("const FH_MS: u64 = @HOLD@\n", RUNTIME_HEAD)
+    w = HAND_RE.sub(lambda m: RUNTIME_HAND, w)
+    w = w.replace(HELD_LINE, HELD_RT)
+    return re.sub(r"\bFH_MS\b", "fh_ms()", w)
+
+
+def apply(block, procfs, hold, runtime=False):
+    """(block.lu, procfs.lu) with the witness, FLUSHes held `hold` ms (or, `runtime`, each hold read from the kernel
+    command line): the new texts, or ValueError naming the anchor that failed."""
     if "fh_hand(" in block or "fh_counts" in procfs:
         raise ValueError("already has the witness")
     if not isinstance(hold, int) or hold < 0:
         raise ValueError(f"the hold {hold!r} is not a whole number of milliseconds")
     if "fn tsc() -> u64 {" not in block or "use identity" not in block or "AIO_T0" not in block:
         raise ValueError("no request latency words (pax#957's io-late line) to build on")
+    if runtime:
+        uses = [l for l in block.splitlines(keepends=True) if l.startswith("use identity")]
+        if len(uses) != 1 or "use boot_info" in block:
+            raise ValueError("--runtime: `use identity` not found once, or block already uses boot_info")
+        block = block.replace(uses[0], uses[0] + "use boot_info // pax#957 wait record (flush-hold.py --runtime)\n", 1)
     lines = block.splitlines(keepends=True)
     planned = []
-    for name, anchor, where, add, which in EDITS:
+    for name, anchor, where, add, which in EDITS + (RUNTIME_EDITS if runtime else ()):
         a, b = span(lines, name)
         hits = [i for i in range(a, b + 1) if lines[i].strip() == anchor]
         if not hits or (which == "first" and len(hits) != 1):
@@ -201,7 +327,8 @@ def apply(block, procfs, hold):
             lines[i] = add
     if procfs.count(PROCFS_AT) != 1:
         raise ValueError(f"procfs: the io-late line's last pair found {procfs.count(PROCFS_AT)} times")
-    return "".join(lines) + WITNESS.replace("@HOLD@", str(hold)), procfs.replace(PROCFS_AT, PROCFS_AT + PROCFS_ADD)
+    witness = runtime_text(WITNESS) if runtime else WITNESS.replace("@HOLD@", str(hold))
+    return "".join(lines) + witness, procfs.replace(PROCFS_AT, PROCFS_AT + PROCFS_ADD + (PROCFS_RT if runtime else ""))
 
 
 SHAPE_BLOCK = (
@@ -209,6 +336,7 @@ SHAPE_BLOCK = (
     "fn tsc() -> u64 {\n    0\n}\n"
     "fn count_under(disk: u64, o: u64) {\n    kbump(K_UNDER, 1)\n}\n"
     "fn hand(disk: u64, r: u64) {\n    x\n}\n"
+    "fn request(d: u64, op: u64) -> u64 {\n    let origin = o\n    hand(disk, r)\n    0\n}\n"
     "fn waited(disk: u64, r: u64) -> u64 {\n    if a {\n        b\n    } else {\n        c\n    }\n}\n"
     "fn reap(disk: u64, force: bool) -> bool {\n    var done = d\n    if !force && !done {\n        return false\n"
     "    }\n    true\n}\n"
@@ -248,6 +376,38 @@ def selftest():
         bad.append(f"the default hold is {HOLD_MS} ms, not the witness's 1,000")
     if "const FH_MS: u64 = 0\n" not in apply(SHAPE_BLOCK, SHAPE_PROCFS, 0)[0]:
         bad.append("a hold of 0 ms is not written as given")
+    if hashlib.sha256(WITNESS.encode()).hexdigest() != WITNESS_SHA256:
+        bad.append("the witness's text is not as frozen (WITNESS_SHA256): the witness changed")
+    for word in ("fh_word", "pax.fhold", "mread", "boot_info", "fh_note"):
+        if word in blk or word in pfs:
+            bad.append(f"the witness form names the runtime's {word}")
+    try:
+        rb, rp = apply(SHAPE_BLOCK, SHAPE_PROCFS, HOLD_MS, runtime=True)
+    except ValueError as e:
+        rb, rp = "", ""
+        bad.append(f"the runtime form refused: {e}")
+    for want in ("use boot_info", 'fh_word("pax.fhold")', 'fh_word("pax.mrhold")', "fh_note(origin)",
+                 "fn fh_hand(disk: u64, r: u64) {\n    let fl = ", "ro == O_MREAD", "fh_mr_n += 1",
+                 "pub fn fh_hold_ms() -> u64 {\n    fh_ms()\n}", "fh_mread_ms()", "fh_mread_held()"):
+        if want not in rb + rp:
+            bad.append("the runtime form lacks " + want.splitlines()[0])
+    if re.search(r"\bFH_MS\b", rb) or "const FH_MS" in rb:
+        bad.append("the runtime form still holds FH_MS")
+    if rb:
+        rl = rb.splitlines()
+        i = rl.index("    hand(disk, r)")
+        if not rl[i - 1].strip().startswith("fh_note(origin)"):
+            bad.append("the origin is not noted just before request's hand-over")
+    if rp and rp.index("mread-ms") < rp.index("hold-ms"):
+        bad.append("mread-ms is not after hold-ms")
+    for what, args in (("the runtime form twice", (rb, rp, HOLD_MS, True)),
+                       ("a request without its hand-over", (SHAPE_BLOCK.replace("    hand(disk, r)\n    0", "    0"),
+                                                             SHAPE_PROCFS, HOLD_MS, True))):
+        try:
+            apply(*args)
+            bad.append(f"{what} was not refused")
+        except ValueError:
+            pass
     for name, anchor, *_ in EDITS:
         src = SHAPE_BLOCK.splitlines(keepends=True)
         a, b = span(src, name)
@@ -279,23 +439,29 @@ def main(argv):
         print(f"flush-hold selftest: {'FAIL' if bad else 'ok'} ({len(EDITS)} anchors, each refused when missing)")
         return 1 if bad else 0
     args = argv[1:]
-    hold = HOLD_MS
+    hold, runtime = HOLD_MS, False
     if len(args) == 3 and args[0] == "--hold-ms" and args[1].isdigit():
         hold, args = int(args[1]), args[2:]
+    elif len(args) == 2 and args[0] == "--runtime":
+        runtime, args = True, args[1:]
     if len(args) != 1:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     kdir = Path(args[0])
     bp, pp = kdir / "block" / "block.lu", kdir / "procfs" / "procfs.lu"
     try:
-        blk, pfs = apply(bp.read_text(), pp.read_text(), hold)
+        blk, pfs = apply(bp.read_text(), pp.read_text(), hold, runtime)
     except (ValueError, OSError) as e:
         print(f"flush-hold: {kdir}: {e}", file=sys.stderr)
         return 1
     bp.write_text(blk)
     pp.write_text(pfs)
-    print(f"flush-hold: {kdir}: {len(EDITS)} edits, the witness, its two counts and its hold; each FLUSH held "
-          f"{hold} ms")
+    if runtime:
+        print(f"flush-hold: {kdir}: {len(EDITS) + len(RUNTIME_EDITS)} edits, the witness in its runtime form: each "
+              "FLUSH held pax.fhold ms, each synchronous metadata read pax.mrhold ms (0 when not given)")
+    else:
+        print(f"flush-hold: {kdir}: {len(EDITS)} edits, the witness, its two counts and its hold; each FLUSH held "
+              f"{hold} ms")
     return 0
 
 

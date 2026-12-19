@@ -36,6 +36,9 @@ need python3 cc readelf
 # the rule's numbers frozen) and the hold build's anchors (flush-hold.py, each refused when missing)
 python3 -I -B "$here/mpx6-ext2-cache.d/rows-selftest.py" || { echo "mpx6-ext2-cache: FAIL rows-selftest.py"; exit 1; }
 python3 -I -B "$here/mpx6-ext2-cache.d/flush-hold.py" --selftest || { echo "mpx6-ext2-cache: FAIL flush-hold.py --selftest"; exit 1; }
+# pax#957's wait record: its rows' judges on canned takes (waitrec.py: each row passed, each planted fault named,
+# "no record" without the record)
+python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
 # pax#957: expected-red rows, each tied to an open issue (FLUSH-HOLD-klockhold among them): the table well formed
 python3 -I -B "$here/expected-red.py" --check || { echo "mpx6-ext2-cache: FAIL tests/expected-red.py --check"; exit 1; }
 exec python3 -B "$here/mpx6-ext2-cache.d/rows.py" ${args[@]+"${args[@]}"}
