@@ -7476,7 +7476,11 @@ jobs:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 60 || needs.plan.outputs.tier == 'partial' && 60 || 30 }}
+    # pax#921: the all tier's limit covers the pull fix's hosted groups (tests/mpx6-usb.d/pull-hosted.py, the native
+    # BIOS leg): the job without them 37.8 min (17.4 of it the release kernel build), the groups up to 11.4 min, the
+    # job's other 20.4 min and the groups times 1.37 for a slow region, and a release build of up to 21 min:
+    # (20.4 + 11.4) x 1.37 + 21 = 64.6 min, and 75 leaves 16 % over that
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 75 || needs.plan.outputs.tier == 'partial' && 60 || 30 }}
     steps:
       - uses: actions/checkout@v4
         with:
