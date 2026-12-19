@@ -3454,6 +3454,7 @@ static void row_wake(void) {
 #include "owncall-probe.h"
 #include "exitoff-probe.h"
 #include "futexoff-probe.h"
+#include "remap-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3471,6 +3472,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         l.n = 0; ls(&l, "SMP-MEM restart child pid "); lsd(&l, getpid()); le(&l);
         exit_group(9);
     }
+    if (same(mode, "remap-image")) exit_group(7);
     if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
     if (same(mode, "exitoff-image")) exit_group(7); /* pax#734: MEM-EXIT-RACE's exec'd program */
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
@@ -3664,6 +3666,9 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_memory(); /* ends with the end (reboot(2) halt) */
         } else if (same(mode, "owncall")) {
             row_owncall();
+        } else if (same(mode, "remap")) {
+            nap(1500000000); /* let the ledger calibrate its TSC */
+            row_remap(argc > 2 && same(argv[2], "kvm") ? 16777216ul : 262144ul);
         } else if (same(mode, "futexoff")) {
             row_futexoff();
         } else if (same(mode, "exitoff")) {

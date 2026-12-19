@@ -1,0 +1,95 @@
+
+// In the dedicated remap image only. One experiment at a time. The
+// permanent ledger directory has no pointers or other controls at 224..255.
+/// A numbered observation, or zero before the directory is ready.
+pub fn rm_read(i: u64) -> u64 {
+    if i >= 32 || dir() == 0 { return 0 }
+    // # Safety: aligned word in the permanent ledger directory.
+    unsafe { ((dir() + (224 + i) * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+/// Publish one observation to the peer or to the reader after the call.
+pub fn rm_put(i: u64, v: u64) {
+    if i >= 32 || dir() == 0 { return }
+    // # Safety: as rm_read. One writer per observation during a sample.
+    unsafe { ((dir() + (224 + i) * 8) as *u64).atomic_store(v, Order.release) }
+}
+
+/// Start a fresh sample after the preceding readers and workers have finished.
+pub fn rm_start(mode: u64) -> u64 {
+    var i: u64 = 0
+    while i < 32 { rm_put(i, 0); i += 1 }
+    rm_put(0, mode)
+    // # Safety: calibrated by the boot CPU, read under the kernel lock.
+    unsafe { tsc_hz }
+}
+
+/// Count work done by the marked system call, not setup or the peer.
+pub fn rm_count(i: u64) {
+    if rm_read(0) != 0 && rm_read(1) == percpu.index() + 1 { rm_put(i, rm_read(i) + 1) }
+}
+
+/// Record actual lock ownership and the stage reached, including non-writing searches.
+pub fn rm_stage(stage: u64, root: u64) {
+    if rm_read(0) == 0 { return }
+    let c = percpu.index()
+    if stage == 1 { rm_put(1, c + 1); rm_put(2, root) }
+    rm_put(3, rm_read(3) | stage)
+    let held = lockled.remap_words(root)
+    if held & 1 != 0 { rm_count(4) } else { rm_count(5) }
+    if held & 2 == 0 { rm_count(6) }
+}
+
+/// Fail exactly one real map attempt to exercise the normal cleanup edges.
+pub fn rm_fail(grow: bool) -> bool {
+    let m = rm_read(0)
+    if grow { rm_count(10) } else { rm_count(11) }
+    let fail = if grow { m == 15 && rm_read(10) == 258 } else {
+        (m == 13 && rm_read(11) == 256) || (m == 14 && rm_read(11) == 258)
+    }
+    if fail { rm_count(12) }
+    fail
+}
+
+/// Count completed requests and those which really received remote answers.
+pub fn rm_request(root: u64, range: bool, sent: u64) {
+    if root == 0 || root != rm_read(2) { return }
+    if range { rm_count(13) } else { rm_count(14) }
+    if sent != 0 { rm_count(15) }
+}
+
+/// Match a busy take to the actual mover, root and kind of caller.
+pub fn rm_busy(holder: u64, root: u64) {
+    if rm_read(16) == 0 || holder != rm_read(1) || root != rm_read(2) { return }
+    let c = percpu.index()
+    let key = cget(c, C_KEY)
+    if key == 25 { rm_put(19, c + 1); return }
+    if key == 11 || key == 57 || key == 59 || key == K_VEC + 14 {
+        rm_put(18, key)
+        rm_put(17, c + 1)
+    }
+}
+
+/// Keep a marked move in progress until its peer actually attempts the word.
+pub fn rm_pause(dst: u64) {
+    let mode = rm_read(0)
+    if mode < 20 || mode > 26 { return }
+    rm_put(16, dst)
+    let limit = tsc() + per_ms() * 500
+    while rm_read(17) == 0 || (mode == 24 && rm_read(19) == 0) {
+        let r = tlbmail.pending()
+        if r != 0 { let _handled = op(r); tlbmail.complete(r) }
+        if tsc() >= limit { rm_put(20, 1); return }
+    }
+}
+
+/// In the last exec case delay the second waiter until the exec has published.
+pub fn rm_linger(nr: u64) {
+    if nr != 25 || rm_read(0) != 24 || rm_read(19) != percpu.index() + 1 { return }
+    let limit = tsc() + per_ms() * 2000
+    while rm_read(21) == 0 {
+        let r = tlbmail.pending()
+        if r != 0 { let _handled = op(r); tlbmail.complete(r) }
+        if tsc() >= limit { rm_put(20, 1); return }
+    }
+}

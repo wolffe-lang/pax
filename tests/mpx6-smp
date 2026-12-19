@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -115,7 +115,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -127,8 +127,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -261,6 +261,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "pickclash: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe pickclash 1073741824"
         "pickclashtcg: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe pickclash 67108864"
         "picksame: pax.cpus=4 pax.smpdebug pax.picksame:/bin/smpprobe picksame 2400 1 2 3"
+        "remap: pax.smpdebug:/bin/smpprobe remap kvm" "remaptcg: pax.smpdebug:/bin/smpprobe remap tcg"
         "futexoff: pax.smpdebug:/bin/smpprobe futexoff"
         "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
@@ -283,6 +284,11 @@ for tier in $tiers; do
         tools/fetch-limine
         tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work"
         tools/build-kernel ${flags[@]+"${flags[@]}"} --test-words --src kernel/kmain_console.lu "$work/test"
+        if wants remap; then
+            rmdir=$(mktemp -d "$work/remap.XXXXXX")
+            python3 -I -B tests/mpx6-smp.d/remap-stage.py "$work/test/test-words" "$rmdir/src"
+            tools/build-kernel ${flags[@]+"${flags[@]}"} --src "$rmdir/src/kernel/kmain_console.lu" "$work/remap"
+        fi
         if wants futexoff; then
             # Only this image shortens a wait quantum and forces an mmap collision.
             fxdir=$(mktemp -d "$work/futexoff.XXXXXX")
@@ -391,6 +397,10 @@ for tier in $tiers; do
                 *' pax.pickwork '*) [ -n "$counted" ] || continue; kern=$counted ;;
                 *) kern=$work/kmain_console.elf; ! testbuilt "$name" || kern=$work/test/kmain_console.elf ;;
             esac
+            if [ "$name" = remap ] || [ "$name" = remaptcg ]; then
+                wants remap || continue
+                kern=$work/remap/kmain_console.elf
+            fi
             if [ "$name" = futexoff ]; then
                 wants futexoff || continue
                 kern=$work/futexoff/kmain_console.elf
@@ -564,6 +574,12 @@ for tier in $tiers; do
         fi
         if asked picksame; then
             BOOT_ROW=MEM-PICK-SAME BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-picksame.log" "$fw" "$img/picksame.iso" 300 0 --kind picksame --smp 4 --lockled -- -smp 4 -m 512
+        fi
+        # Count remap work in its own image, never the ordinary ledger build.
+        if asked remap; then
+            variant=remaptcg
+            if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then variant=remap; fi
+            BOOT_ROW=MM-MREMAP-OFFLOCK BOOT_MARKER='halt|PANIC .*' elf=$img/remap/kmain_console.elf boot "$work/smp-$fw-remap.log" "$fw" "$img/$variant.iso" 300 0 --kind remap --smp 4 --lockled -- -smp 4 -m 512
         fi
         # pax#898: force both wait and wake through a fifth attempt.
         if asked futexoff; then
