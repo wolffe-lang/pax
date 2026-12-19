@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""pax#957's hold build: kernel/block of a COPY of kernel/ made to hold each FLUSH's completion, and two counts.
+"""pax#957's hold build: kernel/block of a COPY of kernel/ made to hold each FLUSH's completion, two counts and the
+hold itself on /proc/pax-cpus.
 
   flush-hold.py [--hold-ms N] KERNEL_DIR   apply to KERNEL_DIR/block/block.lu and KERNEL_DIR/procfs/procfs.lu (a
-                                           copy; never the checkout's kernel/); N 100 unless given
+                                           copy; never the checkout's kernel/); N 1000 unless given
   flush-hold.py --selftest
 
 tests/mpx6-ext2-cache builds the klockhold boot's kernel (kmain_console) from that copy. Every edit is made at an
@@ -16,7 +17,8 @@ anchor that must be found exactly once, inside the named function, or the script
   - `gap`'s spin goes on while the hold is ahead (within its own bound), and sees the request over only after it;
   - two counts, printed after /proc/pax-cpus' io-late pairs: `held`, the FLUSHes released 64 ms or more after their
     hand-over, and `victim`, the requests awaited under the kernel lock while `settle_disks` runs (`victim`'s path
-    and no other: `count_under` while it runs; the shipped `settle_disks` renamed `settle_disks_all`).
+    and no other: `count_under` while it runs; the shipped `settle_disks` renamed `settle_disks_all`); then
+    `hold-ms`, the build's own N, so a row names the hold its kernel has and not one it assumes.
 
 The disk's one request slot stays busy for the whole hold, as a host slow to flush the guest's image keeps it. Nothing
 else changes; the shipped kernel/ is never patched.
@@ -25,7 +27,7 @@ import re
 import sys
 from pathlib import Path
 
-HOLD_MS = 100
+HOLD_MS = 1000  # the witness's (tests/mpx6-ext2-cache.d/rows.py's HOLD_MS)
 
 WITNESS = '''
 // --- pax#957's witness (tests/mpx6-ext2-cache.d/flush-hold.py): a test build only --------------------------------
@@ -127,6 +129,11 @@ pub fn fh_counts() -> (u64, u64) {
     // # Safety: as above.
     unsafe { (fh_held_n, fh_victim_n) }
 }
+
+/// The build's hold, FH_MS: what the io-late line says, so no reader assumes it.
+pub fn fh_hold_ms() -> u64 {
+    FH_MS
+}
 '''
 
 # block.lu: (function, anchor line (stripped), where: before|after|replace, text, which: first|last)
@@ -146,13 +153,15 @@ EDITS = (
      "fn settle_disks_all() { // pax#957 witness: `settle_disks` marks its waits as `victim`'s\n", "first"),
 )
 
-# procfs.lu: after the io-late line's last pair, the witness's two (a unique line)
+# procfs.lu: after the io-late line's longest-us pair, the witness's two counts and its hold (a unique line)
 PROCFS_AT = "    n = put_dec(base, n, block.lat(block.LAT_LONGEST_US))\n"
 PROCFS_ADD = ("    let (fh_h, fh_v) = block.fh_counts() // pax#957 witness (tests/mpx6-ext2-cache.d/flush-hold.py)\n"
               "    n = put_s(base, n, \" held \")\n"
               "    n = put_dec(base, n, fh_h)\n"
               "    n = put_s(base, n, \" victim \")\n"
-              "    n = put_dec(base, n, fh_v)\n")
+              "    n = put_dec(base, n, fh_v)\n"
+              "    n = put_s(base, n, \" hold-ms \")\n"
+              "    n = put_dec(base, n, block.fh_hold_ms())\n")
 
 
 def span(lines, name):
@@ -285,7 +294,8 @@ def main(argv):
         return 1
     bp.write_text(blk)
     pp.write_text(pfs)
-    print(f"flush-hold: {kdir}: {len(EDITS)} edits, the witness and its two counts; each FLUSH held {hold} ms")
+    print(f"flush-hold: {kdir}: {len(EDITS)} edits, the witness, its two counts and its hold; each FLUSH held "
+          f"{hold} ms")
     return 0
 
 
