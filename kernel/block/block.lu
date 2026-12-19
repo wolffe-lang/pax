@@ -359,14 +359,22 @@ const S_LAT: u64 = 96
 // it saw it over: a wait under the lock (`waited`, from `reap` or a synchronous request) or a gap's spin off it.
 // Those are exact to the spin's step; a completion first seen by a pump (the tick's or a call's) is known only to
 // within a tick and a lock hold, so it is counted (LAT_LATE) and never timed.
-pub const LAT_SEEN: u64 = 0 // requests whose end a spinning processor saw
-pub const LAT_16: u64 = 1 // of them, those of 16 ms or more
-pub const LAT_64: u64 = 2 // 64 ms or more
-pub const LAT_256: u64 = 3 // 256 ms or more
-pub const LAT_1024: u64 = 4 // 1024 ms or more
-pub const LAT_LATE: u64 = 5 // ends first seen by a pump
-pub const LAT_UNDER_US: u64 = 6 // microseconds processors waited for requests holding the kernel lock, in all
-pub const LAT_LONGEST_US: u64 = 7 // the longest seen latency, in microseconds
+/// pax#957: `lat`'s word for the requests whose end a spinning processor saw.
+pub const LAT_SEEN: u64 = 0
+/// pax#957: `lat`'s word for those of them that took 16 ms or more.
+pub const LAT_16: u64 = 1
+/// pax#957: `lat`'s word for those of them that took 64 ms or more.
+pub const LAT_64: u64 = 2
+/// pax#957: `lat`'s word for those of them that took 256 ms or more.
+pub const LAT_256: u64 = 3
+/// pax#957: `lat`'s word for those of them that took 1024 ms or more.
+pub const LAT_1024: u64 = 4
+/// pax#957: `lat`'s word for the requests whose end a pump saw first, counted but never timed.
+pub const LAT_LATE: u64 = 5
+/// pax#957: `lat`'s word for the microseconds processors waited for requests holding the kernel lock, in all.
+pub const LAT_UNDER_US: u64 = 6
+/// pax#957: `lat`'s word for the longest latency a spinning processor saw, in microseconds.
+pub const LAT_LONGEST_US: u64 = 7
 const LAT_WORDS: u64 = 8
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
