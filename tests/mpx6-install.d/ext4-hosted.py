@@ -114,7 +114,8 @@ def trial_row(text, old, legacy):
 
 def trials(a, work):
     for name, old, legacy in [('adoption-old', True, False), ('legacy-old', True, True), ('trial-current', False, False)]:
-        sub = work / name
+        # Keep the monitor socket below Linux's AF_UNIX path bound.
+        sub = work / 't'
         mode = '--trial-ext3-confirm' if legacy else '--trial-ext4'
         program = (a.old if old else a.bin) / 'pax-boot'
         args = [D / 'pax-boot.py', program, sub, a.bin, mode, a.kernel, a.test_kernel, a.limine, 'bios']

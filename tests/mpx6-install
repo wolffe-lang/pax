@@ -288,6 +288,19 @@ done
 casework=$work/ext4
 PAX_INSTALL_PROFILE=ext4 python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" no vdb
 python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" no vdb
+# Reuse the real installed root and built clients. No alternate profile
+# or KVM fallback; the two negative controls are compiled from this tree.
+x4=$work/x4
+rm -rf "$x4"
+mkdir -p "$x4"
+PAX_BUILD="$x4/std-source" "$PAX_ROOT/tools/fetch-std" "$x4/lib"
+"$D/ext4-bins" "$x4" "$x4/lib/std" "$work/boot-disktools" "$work/rescue/inputs/here" \
+    "$inputs/build/full/pelt/pelt" "$work/bin/pax-boot"
+for family in rescue trials; do
+    python3 -I "$D/ext4-hosted.py" "$family" "$x4" "$casework/target.img" \
+        "$(cat "$inputs/build/disktools/$first.elf.path")" "$work/trial-kernel/kmain_console.elf" \
+        "$LIMINE_DIR" "$x4/current" "$x4/old"
+done
 # pax#707: an install from a medium with no /etc/fstab, as the image's own media are (the distribution's root
 # carries none): verify.py holds the manifest to name every listed path of the installed root, /etc/fstab too.
 casework=$work/no-fstab
