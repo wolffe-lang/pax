@@ -536,7 +536,7 @@ const TURN_TICKS: u64 = 500
 // pax#913 (candidate A): the buffer's own frame is also the frame of a write in its disk's chain (`lend`, ch_data's), not
 // a copy. Whoever asks for the buffer before that write is done gets a copy of its own first (`settle`); the write's
 // end gives the frame back to the buffer, or frees it when the buffer left it (`ch_finish`).
-const B_LENT: u64 = 268435456
+const B_LENT: u64 = 33554432 // PLANT (pax#913 plant-dup): B_FAILED's bit, as a merge with no conflict left it; BLOCK-WORDS must go red
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
