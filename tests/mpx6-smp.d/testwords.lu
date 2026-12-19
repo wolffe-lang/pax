@@ -363,6 +363,7 @@ pub fn start() {
             log.line(" (a test kernel): one kernel-half shootdown from an application processor's tick under the kernel lock into another's mmap off the lock, timed")
         }
     }
+    dw_alloc() // pax#957: the wait record's pages (/proc/pax-diskwait), taken silently
 }
 
 /// pax#767, part 2: processor c's counter word i.
@@ -2219,4 +2220,163 @@ fn wake_report() {
     log.end()
     // # Safety: as `watched`.
     unsafe { w_tid = 0 }
+}
+
+// --- pax#957: the wait record (/proc/pax-diskwait) ----------------------------------------------------------------
+// kernel/block calls `disk_wait` for each wait for a disk request made holding the kernel lock that lasts 1/64 s or
+// more (its three waits: a request's own, a FLUSH's own, a forced reap of the request the driver already had). Each
+// record is DW_WORDS words in a ring of DW_CAP in DW_PAGES pages taken at `start`; `disk_text` shows the records not
+// shown before, oldest first, as many as a page holds, and a books line. A record that finds the ring full of records
+// not yet shown is dropped (counted; its sequence number is then missing from what is shown). Every write is the
+// kernel lock's holder's (kernel/block's waits hold it; kernel/procfs's `make` holds it to read), so nothing new is
+// synchronized. tests/mpx6-ext2-cache.d/waitrec.py reads the lines.
+const DW_PAGES: u64 = 4
+const DW_PER_PAGE: u64 = 32 // records of DW_WORDS words to a page
+const DW_CAP: u64 = 128
+const DW_WORDS: u64 = 16
+var dw_pg0: u64 = 0
+var dw_pg1: u64 = 0
+var dw_pg2: u64 = 0
+var dw_pg3: u64 = 0
+var dw_made: u64 = 0 // the long waits seen (each record's sequence number)
+var dw_stored: u64 = 0 // the records kept in the ring
+var dw_shown: u64 = 0 // the records kept that `disk_text` has shown
+var dw_dropped: u64 = 0 // the long waits the ring had no room for
+var dw_unheld: u64 = 0 // the records made with no hold of the kernel lock open on their processor
+var dw_hz: u64 = 0 // the TSC's rate kernel/block judged the waits by
+
+/// The ring's pages, zeroed (the boot's, once); without them every record is dropped.
+fn dw_alloc() {
+    let h = frames.hhdm()
+    var i: u64 = 0
+    while i < DW_PAGES {
+        let p = frames.alloc() else 0
+        if p == 0 {
+            return
+        }
+        zero_page(p + h)
+        // # Safety: written once here, at the boot, before any disk request is waited for.
+        unsafe {
+            if i == 0 { dw_pg0 = p + h } else if i == 1 { dw_pg1 = p + h } else if i == 2 { dw_pg2 = p + h } else {
+                dw_pg3 = p + h
+            }
+        }
+        i += 1
+    }
+}
+
+/// Record `k`'s first word's address (k < DW_CAP).
+fn dw_addr(k: u64) -> u64 {
+    let g = k / DW_PER_PAGE
+    // # Safety: written once at the boot (`dw_alloc`).
+    let pg = unsafe { if g == 0 { dw_pg0 } else if g == 1 { dw_pg1 } else if g == 2 { dw_pg2 } else { dw_pg3 } }
+    pg + (k % DW_PER_PAGE) * DW_WORDS * 8
+}
+
+/// pax#957: kernel/block's wait for a disk request, made holding the kernel lock, of 1/64 s or more (the shipped
+/// kernel's `disk_wait` does nothing): `kind` its site (1 a request's own, 2 a FLUSH's own, 3 a forced reap), the
+/// awaited request's opcode << 4, its own origin << 8 and the waiter's S_BEHIND << 12; `t0` to `t1` the wait and
+/// `hand` the request's hand-over (TSC); `r` its record (vblk's: the sector at +8, the sectors at +16); `pid` the
+/// waiting process; `hz` the TSC's rate. Kept with this processor's open hold of the kernel lock: its key, its start,
+/// the thread current and whether a kernel thread was switched in since the hold opened.
+pub fn disk_wait(kind: u64, t0: u64, t1: u64, hand: u64, r: u64, pid: u64, hz: u64) {
+    let c = percpu.index()
+    let open = dir() != 0 && c < MAXCPU && cget(c, C_OPEN) != 0
+    // # Safety: the kernel lock's holder's alone (above).
+    unsafe {
+        dw_made += 1
+        dw_hz = hz
+        if !open {
+            dw_unheld += 1
+        }
+    }
+    // # Safety: as above.
+    let (seq, stored, shown, pg) = unsafe { (dw_made, dw_stored, dw_shown, dw_pg0) }
+    if pg == 0 || stored - shown >= DW_CAP {
+        // # Safety: as above.
+        unsafe { dw_dropped += 1 }
+        return
+    }
+    let a = dw_addr(stored % DW_CAP)
+    wr(a, seq)
+    wr(a + 8, c)
+    wr(a + 16, kind)
+    wr(a + 24, t0)
+    wr(a + 32, t1)
+    wr(a + 40, hand)
+    wr(a + 48, if r != 0 { rd(r + 8) } else { 0 })
+    wr(a + 56, if r != 0 { rd(r + 16) } else { 0 })
+    wr(a + 64, pid)
+    wr(a + 72, if open { cget(c, C_KEY) } else { 0 })
+    wr(a + 80, if open { cget(c, C_START) } else { 0 })
+    wr(a + 88, percpu.current())
+    wr(a + 96, if open && percpu.get(percpu.mine(), percpu.KTHREADS) != cget(c, C_KTH) { 1 } else { 0 })
+    // # Safety: as above.
+    unsafe { dw_stored = stored + 1 }
+}
+
+fn dw_origin(base: u64, at: u64, o: u64) -> u64 {
+    if o == 0 { return put_s(base, at, "other") }
+    if o == 1 { return put_s(base, at, "meta-read") }
+    if o == 2 { return put_s(base, at, "meta-write") }
+    if o == 3 { return put_s(base, at, "journal") }
+    if o == 4 { return put_s(base, at, "flush") }
+    if o == 5 { return put_s(base, at, "raw") }
+    if o == 6 { return put_s(base, at, "usb") }
+    if o == 7 { return put_s(base, at, "data") }
+    put_dec(base, put_s(base, at, "origin"), o)
+}
+
+fn dw_pair(base: u64, at: u64, name: str, v: u64) -> u64 {
+    put_dec(base, put_s(base, at, name), v)
+}
+
+/// pax#957: /proc/pax-diskwait (the test build alone: tests/mpx6-smp.d/ledger.patch): the records not shown before,
+/// oldest first, as many as the page holds, then `disk-wait-books records R shown S dropped D unheld U long L hz H
+/// more M` (M kept and not yet shown). Each read moves past what it shows.
+pub fn disk_text(base: u64) -> u64 {
+    // # Safety: the kernel lock's holder's alone (kernel/procfs's `make` holds it).
+    let (stored, shown0) = unsafe { (dw_stored, dw_shown) }
+    var shown = shown0
+    var n: u64 = 0
+    while shown < stored && n < PAGE - 512 {
+        let a = dw_addr(shown % DW_CAP)
+        let kind = rd(a + 16)
+        n = put_dec(base, put_s(base, n, "disk-wait "), rd(a))
+        n = dw_pair(base, n, " cpu ", rd(a + 8))
+        let site = kind & 15
+        n = put_s(base, n, if site == 1 { " site own" } else if site == 2 { " site flush" } else { " site reap" })
+        n = dw_pair(base, n, " t0 ", rd(a + 24))
+        n = dw_pair(base, n, " t1 ", rd(a + 32))
+        n = dw_pair(base, n, " hand ", rd(a + 40))
+        let op = (kind >> 4) & 15
+        n = put_s(base, n, if op == 0 { " op in" } else if op == 1 { " op out" } else if op == 4 { " op flush" } else {
+            " op other"
+        })
+        n = dw_origin(base, put_s(base, n, " own "), (kind >> 8) & 15)
+        let b = (kind >> 12) & 15
+        n = put_s(base, n, " behind ")
+        n = if b == 0 { put_s(base, n, "-") } else { dw_origin(base, n, b - 1) }
+        n = dw_pair(base, n, " sector ", rd(a + 48))
+        n = dw_pair(base, n, " sectors ", rd(a + 56))
+        n = dw_pair(base, n, " pid ", rd(a + 64))
+        n = dw_pair(base, n, " key ", rd(a + 72))
+        n = dw_pair(base, n, " hold ", rd(a + 80))
+        n = dw_pair(base, n, " slot ", rd(a + 88))
+        n = dw_pair(base, n, " inherited ", rd(a + 96))
+        n = put_b(base, n, 10)
+        shown += 1
+    }
+    // # Safety: as above.
+    unsafe { dw_shown = shown }
+    // # Safety: as above.
+    let (made, dropped, unheld, hz) = unsafe { (dw_made, dw_dropped, dw_unheld, dw_hz) }
+    n = dw_pair(base, n, "disk-wait-books records ", made)
+    n = dw_pair(base, n, " shown ", shown)
+    n = dw_pair(base, n, " dropped ", dropped)
+    n = dw_pair(base, n, " unheld ", unheld)
+    n = dw_pair(base, n, " long ", hz / 64)
+    n = dw_pair(base, n, " hz ", hz)
+    n = dw_pair(base, n, " more ", stored - shown)
+    put_b(base, n, 10)
 }

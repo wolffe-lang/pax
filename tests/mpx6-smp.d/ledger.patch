@@ -1,15 +1,7 @@
 diff --git a/kernel/block/block.lu b/kernel/block/block.lu
 --- a/kernel/block/block.lu
 +++ b/kernel/block/block.lu
-@@ -194,6 +194,7 @@
- use percpu
- use sched
- use timer
-+use testwords
- 
- extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
- extern "c" fn pax_tree_zero(dst: u64, n: u64)
-@@ -1996,6 +1997,7 @@
+@@ -1996,6 +1996,7 @@
          gaps_now = gaps_now + 1
      }
      sched.pause_charge()
@@ -17,7 +9,7 @@ diff --git a/kernel/block/block.lu b/kernel/block/block.lu
      klock.give_for_call()
      scratch.put_word(scratch.OFFLOCK, 1)
      // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
-@@ -2017,7 +2019,9 @@
+@@ -2017,7 +2018,9 @@
      // touches no memory.
      let _off = unsafe { pax_irq_save() }
      scratch.put_word(scratch.OFFLOCK, 0)
@@ -27,7 +19,7 @@ diff --git a/kernel/block/block.lu b/kernel/block/block.lu
      sched.resume_charge()
      // # Safety: the gaps' words, under the kernel lock (taken back above).
      unsafe {
-@@ -2053,8 +2057,11 @@
+@@ -2053,8 +2056,11 @@
      if !klock.held_here() || klock.level() != 1 || percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
          return false
      }
@@ -378,14 +370,14 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  
  /// How many entries there are; also `NONE`'s value.
 -pub const ENTRIES: u64 = 70
-+pub const ENTRIES: u64 = 72
++pub const ENTRIES: u64 = 73
  /// No entry.
 -pub const NONE: u64 = 70
-+pub const NONE: u64 = 72
++pub const NONE: u64 = 73
  /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
  /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
  const PROTECTED: u64 = 22
-@@ -273,6 +275,13 @@
+@@ -273,6 +275,16 @@
  /// pax#599: `/proc/pax-fstab`: how the boot left each line of /etc/fstab (kernel/fstab's table), one line each in
  /// the table's order, `POINT SPEC STATE[ DEVICE][ -ERRNO]`, in `/proc`, read-only, every account's to read.
  pub const PAXFSTAB: u64 = 69
@@ -396,55 +388,61 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 +/// px166 (stage 3a, unit 2, the test build alone): `/proc/pax-frames`, the frames audit (tests/mpx6-smp.d/frameaudit.lu):
 +/// every live space's user leaves held to kernel/frames; in `/proc`, read-only.
 +pub const PAXFRAMES: u64 = 71
++/// pax#957 (the test build alone): `/proc/pax-diskwait`, the wait record (tests/mpx6-smp.d/testwords.lu's
++/// `disk_text`): each long wait for a disk request made holding the kernel lock; in `/proc`, read-only.
++pub const PAXDISKWAIT: u64 = 72
  const BDEV: u64 = 0x1800
  const CBDEV: u64 = 0x1801
  const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-@@ -350,6 +359,8 @@
+@@ -350,6 +362,9 @@
  const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
  const G_KCMDLINE: u64 = 38
  const G_PAXFSTAB: u64 = 39 // pax#599
 +const G_PAXKLOCK: u64 = 40 // px166 (stage 3)
 +const G_PAXFRAMES: u64 = 41 // px166 (stage 3a, unit 2)
++const G_PAXDISKWAIT: u64 = 42 // pax#957
  
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
-@@ -473,7 +484,7 @@
+@@ -473,7 +488,7 @@
  /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
  /// and its `core_pattern`.
  pub fn fixed(e: u64) -> bool {
 -    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
-+    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXKLOCK || e == PAXFRAMES || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
++    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXKLOCK || e == PAXFRAMES || e == PAXDISKWAIT || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
  }
  
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
-@@ -768,6 +779,8 @@
+@@ -768,6 +783,9 @@
      if e == PAXSEC { return "pax-security" } // px146
      if e == CMDLINE { return "cmdline" }
      if e == PAXFSTAB { return "pax-fstab" } // pax#599
 +    if e == PAXKLOCK { return "pax-klock" } // px166 (stage 3)
 +    if e == PAXFRAMES { return "pax-frames" } // px166 (stage 3a, unit 2)
++    if e == PAXDISKWAIT { return "pax-diskwait" } // pax#957
      if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
      if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
-@@ -920,7 +933,7 @@
+@@ -920,7 +938,7 @@
      }
      if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
      if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
 -    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB { return 0 }
-+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXKLOCK || e == PAXFRAMES { return 0 }
++    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXKLOCK || e == PAXFRAMES || e == PAXDISKWAIT { return 0 }
      if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
      if e == KERNEL { return 4 } // px55
      if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-@@ -975,6 +988,8 @@
+@@ -975,6 +993,9 @@
      if e == PAXSEC { return G_PAXSEC } // px146
      if e == CMDLINE { return G_KCMDLINE }
      if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
 +    if e == PAXKLOCK { return G_PAXKLOCK }
 +    if e == PAXFRAMES { return G_PAXFRAMES }
++    if e == PAXDISKWAIT { return G_PAXDISKWAIT }
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -2815,6 +2830,10 @@
+@@ -2815,6 +2836,12 @@
          n = cmdline(base)
      } else if g == G_PAXFSTAB {
          n = paxfstab(base) // pax#599
@@ -452,6 +450,8 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 +        n = testwords.ledger_text(base) // px166 (stage 3, the test build alone)
 +    } else if g == G_PAXFRAMES {
 +        n = frameaudit.text(base) // px166 (stage 3a, unit 2, the test build alone)
++    } else if g == G_PAXDISKWAIT {
++        n = testwords.disk_text(base) // pax#957 (the test build alone)
      } else if g == G_CORE_PATTERN {
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {

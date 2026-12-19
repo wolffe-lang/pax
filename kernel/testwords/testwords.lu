@@ -132,3 +132,12 @@ pub fn resched_sent(_cpu: u64, _busy: bool, _slot: u64, _tid: u64) {}
 /// before the TSC's rate is known): nothing as shipped. The test build counts the reasons for tests/mpx6-smp's wake
 /// kind (WAKE-DISPATCHES prints them).
 pub fn timed_tail(_slot: u64, _tid: u64, _why: u64, _burst: u64, _bound: u64) {}
+
+/// pax#957: kernel/block's wait for a disk request, made holding the kernel
+/// lock, of 1/64 s or more: `kind` its site (1 a request's own, 2 a FLUSH's
+/// own, 3 a forced reap), the awaited request's opcode << 4, its own origin
+/// << 8 and the waiter's S_BEHIND << 12; the wait from `t0` to `t1` and the
+/// request's hand-over at `hand` (TSC); its record `r`, the waiting process
+/// `pid` and the TSC's rate `hz`. The test build keeps a record of each.
+/// Nothing as shipped.
+pub fn disk_wait(_kind: u64, _t0: u64, _t1: u64, _hand: u64, _r: u64, _pid: u64, _hz: u64) {}

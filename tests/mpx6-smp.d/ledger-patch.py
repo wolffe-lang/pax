@@ -7,7 +7,8 @@
 #                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging, kernel/heap,
 #                     kernel/frames and kernel/vm, and (pax#849) kernel/block, whose waits for a disk give the
 #                     lock back as a memory call's do, alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
-#                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
+#                     `testwords.ledger_*` call, /proc/pax-klock's entry (and pax#957's /proc/pax-diskwait,
+#                     `testwords.disk_text`); `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
 #                     clock.now_ns())`, `testwords.ledger_gave_call()`, `var holder: u64 = 0`, `holder = seen`,
@@ -30,7 +31,8 @@
 #                     change under one of its hunks is red here before any build.
 #   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
 #                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
-#                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
+#                     (`frameaudit`, `pax-frames`, `PAXFRAMES`) and (pax#957) no wait record's file (`disk_text`,
+#                     `pax-diskwait`, `PAXDISKWAIT`): the shipped kernel is built from them as they are.
 #   BUILD-KERNEL-TESTONLY  tools/build-kernel names the test-build modules (lockled, frameaudit) and the work-counter
 #                     overlay inside its --test-words block alone, so the shipped kernel's build never runs those lines.
 #   ledger-patch.py ROOT        the rows for a checkout (exit 1 if either is red)
@@ -107,13 +109,20 @@ FORMS = [
     r'if e == PAXFRAMES \{ return ("pax-frames"|G_PAXFRAMES) \}( //.*)?',
     r'\} else if g == G_PAXFRAMES \{',
     r'n = frameaudit\.text\(base\)( //.*)?',
+    # pax#957: /proc/pax-diskwait, the wait record (tests/mpx6-smp.d/testwords.lu's `disk_text`), beside them
+    r'pub const PAXDISKWAIT: u64 = \d+',
+    r'const G_PAXDISKWAIT: u64 = \d+( //.*)?',
+    r'if e == PAXDISKWAIT \{ return ("pax-diskwait"|G_PAXDISKWAIT) \}( //.*)?',
+    r'\} else if g == G_PAXDISKWAIT \{',
+    r'n = testwords\.disk_text\(base\)( //.*)?',
     # pax#767: one timed kernel-half shootdown from an application processor's tick (`pick_force` returns 0 without
     # `pax.pickshoot`)
     r'let pva = testwords\.pick_force\(\)( //.*)?',
     r'if pva != 0 \{ tlb\.page\(0, pva\); testwords\.pick_line\(\) \}',
     # The placement oracle is checked as a contiguous block (ORACLE_LINES), not by form.
 ]
-NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
+NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES|'
+                   r'disk_text|pax-diskwait|PAXDISKWAIT')
 
 
 def hunks(text):
@@ -137,8 +146,8 @@ def hunks(text):
 
 def bump(r, a):
     m, n = re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', r.strip()), re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', a.strip())
-    # stage 3a, unit 2: two test entries now, /proc/pax-klock and /proc/pax-frames
-    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 2)
+    # stage 3a, unit 2: two test entries now, /proc/pax-klock and /proc/pax-frames; pax#957: three, /proc/pax-diskwait
+    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 3)
 
 
 def check_patch(root):
@@ -155,7 +164,8 @@ def check_patch(root):
         paired = set()
         for r in removed:
             m = next((i for i, a in enumerate(added) if i not in paired and
-                      (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '') == r and a != r
+                      (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '').replace(' || e == PAXDISKWAIT', '') == r
+                       and a != r
                        or bump(r, a) or f == 'kernel/vm/vm.lu'
                        and a == re.sub(r'^fn (pick|place)\(', r'fn \1_walk(', r) and a != r)), None)
             if m is None:
@@ -283,13 +293,17 @@ HOOKED = {
                                        '        // # Safety: the frame\'s address.\n        testwords.ledger_took(unsafe { f as u64 }, t0)\n'
                                        '        sched.ambient_resume()\n    }\n    f\n}\n',
     'kernel/klock/klock.lu': 'use percpu\nuse testwords\n\npub fn leave() {\n    depth_down()\n    testwords.ledger_gave()\n    release()\n}\n',
-    # stage 3a, unit 2: /proc/pax-frames beside it, the frames audit's (tests/mpx6-smp.d/frameaudit.lu)
-    'kernel/procfs/procfs.lu': 'use frameaudit\n\npub const ENTRIES: u64 = 71\npub const NONE: u64 = 71\npub const PAXKLOCK: u64 = 69\n'
-                               'pub const PAXFRAMES: u64 = 70\n\npub fn fixed(e: u64) -> bool {\n'
-                               '    e < PIDDIR || e == CMDLINE || e == PAXKLOCK || e == PAXFRAMES\n}\n\npub fn name(e: u64) -> str {\n'
+    # stage 3a, unit 2: /proc/pax-frames beside it, the frames audit's (tests/mpx6-smp.d/frameaudit.lu); pax#957:
+    # /proc/pax-diskwait, the wait record's (tests/mpx6-smp.d/testwords.lu's `disk_text`)
+    'kernel/procfs/procfs.lu': 'use frameaudit\n\npub const ENTRIES: u64 = 72\npub const NONE: u64 = 72\npub const PAXKLOCK: u64 = 69\n'
+                               'pub const PAXFRAMES: u64 = 70\npub const PAXDISKWAIT: u64 = 71\n\npub fn fixed(e: u64) -> bool {\n'
+                               '    e < PIDDIR || e == CMDLINE || e == PAXKLOCK || e == PAXFRAMES || e == PAXDISKWAIT\n}\n\n'
+                               'pub fn name(e: u64) -> str {\n'
                                '    if e == CMDLINE { return "cmdline" }\n    if e == PAXKLOCK { return "pax-klock" }\n'
-                               '    if e == PAXFRAMES { return "pax-frames" }\n    ""\n}\n\nfn make(g: u64) {\n    if g == G_A {\n'
-                               '        n = a(base)\n    } else if g == G_PAXFRAMES {\n        n = frameaudit.text(base)\n    }\n}\n',
+                               '    if e == PAXFRAMES { return "pax-frames" }\n    if e == PAXDISKWAIT { return "pax-diskwait" }\n'
+                               '    ""\n}\n\nfn make(g: u64) {\n    if g == G_A {\n'
+                               '        n = a(base)\n    } else if g == G_PAXFRAMES {\n        n = frameaudit.text(base)\n'
+                               '    } else if g == G_PAXDISKWAIT {\n        n = testwords.disk_text(base)\n    }\n}\n',
     # px166 (stage 3a, unit 1): kernel/sync's hooks into the test build's lockled
     'kernel/sync/sync.lu': '// lockled: each word\'s acquisitions and ranks\nuse lockled\n\nextern "c" fn pax_pause()\n\n'
                            'pub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n    let t0 = lockled.now()\n'
@@ -657,7 +671,14 @@ def selftest():
         run('the frames audit\'s entry generated by another module: red', BASE, {**HOOKED, 'kernel/procfs/procfs.lu':
             HOOKED['kernel/procfs/procfs.lu'].replace('frameaudit.text(base)', 'vm.audit(base)')}, False, True,
             says=r"not of the ledger's forms")
-        for word in ('frameaudit', 'pax-frames', 'PAXFRAMES'):
+        # pax#957: the wait record's entry in the patch's forms, generated by the test words alone
+        run('the wait record\'s entry generated by another module: red', BASE, {**HOOKED, 'kernel/procfs/procfs.lu':
+            HOOKED['kernel/procfs/procfs.lu'].replace('testwords.disk_text(base)', 'block.disk_text(base)')}, False, True,
+            says=r"not of the ledger's forms")
+        run('one entry too few for the three test files: red', BASE, {**HOOKED, 'kernel/procfs/procfs.lu':
+            HOOKED['kernel/procfs/procfs.lu'].replace('ENTRIES: u64 = 72', 'ENTRIES: u64 = 71')}, False, True,
+            says=r"a removed line not given back")
+        for word in ('frameaudit', 'pax-frames', 'PAXFRAMES', 'disk_text', 'pax-diskwait', 'PAXDISKWAIT'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
                 says=r'kernel/elf/elf\.lu:2')
