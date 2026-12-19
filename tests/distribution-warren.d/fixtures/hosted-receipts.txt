@@ -1,0 +1,12 @@
+I0 PASS actual dev initramfs: identity and inventory fixture
+I1 PASS actual-image release corruption rejected by name
+PASS W0 archive: warren 1111111111111111111111111111111111111111 (a pinned build), /usr/bin/warren 123 bytes sha256 2222222222222222222222222222222222222222222222222222222222222222, static x86-64, the ISO boots this archive
+PASS W0 tree: warren 1111111111111111111111111111111111111111 is version 0.1.2; the image's warren, on this host, says so
+PASS W0 rows: warren 1111111111111111111111111111111111111111 asks C0,C12 on the usb keyboard
+PASS W0 rows: warren 1111111111111111111111111111111111111111 asks C0 on the ps2 keyboard
+PASS W1-C0 bios usb: fixture
+PASS W1-C12 bios usb: fixture
+PASS W1 bios usb: 2 rows asked, exit 0
+PASS W2-C0 uefi ps2: fixture
+PASS W2 uefi ps2: 1 rows asked, exit 0
+distribution-warren: PASS warren 1111111111111111111111111111111111111111 at the dev image's console, legs bios-usb,uefi-ps2, rows warren's default for each leg's keyboard
