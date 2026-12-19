@@ -30,7 +30,9 @@ Rows (each boot's; the boot `waitrec` holds every FLUSH, `waitread` every metada
             handed over before it began and held FLUSH_FLOOR of the hold since its hand-over. A plant that files the
             awaited request under the waiter's origin (#966's counting) or names the waiter's op fails here.
   WAITREC-SLOW-READ     every read round of READ_MS or more (at least READ_MET) is covered by records of the prober's
-            own, each site own, op in, own meta-read, behind -, READ_FLOOR or more long.
+            own, each site own, op in, own meta-read, behind -, and each READ_FLOOR to READ_CEIL of the hold long (by
+            the kernel's TSC rate): one record per held read, so a stat that makes several (the red kit's rounds held
+            four, one, two, one, one and one) is covered by as many records, never one record spanning them.
   WAITREC-OTHER-HOLDER  every gap of HOLDER_MS or more in the prober's getppid loop (at least HOLDER_MET) is covered
             by the writer's records and overlapped by none of the prober's. A plant that names the wrong process
             fails here.
@@ -48,7 +50,7 @@ import re
 import sys
 
 BEHIND_MS, BEHIND_MET, FLUSH_FLOOR = 500, 3, 0.95  # the hold is the boot's own `hold-ms`
-READ_MS, READ_MET, READ_FLOOR = 250, 4, 0.97  # of the boot's own `mread-ms`
+READ_MS, READ_MET, READ_FLOOR, READ_CEIL = 250, 4, 0.97, 1.10  # of the boot's own `mread-ms`, per record
 HOLDER_MS, HOLDER_MET = 500, 2
 COVER = 0.90
 TOL_MS = 1.0
@@ -207,7 +209,7 @@ def judge(row, t):
         for i, u0, u1, _c in met:
             mine = [r for r in recs if r["pid"] == p and overlap(u0 - tol, u1 + tol, r["t0"], r["t1"]) > 0]
             good = [r for r in mine if r["site"] == "own" and r["op"] == "in" and r["own"] == "meta-read"
-                    and r["behind"] == "-" and ms(r["t1"] - r["t0"], hz) >= READ_FLOOR * mr
+                    and r["behind"] == "-" and READ_FLOOR * mr <= ms(r["t1"] - r["t0"], hz) <= READ_CEIL * mr
                     and r["t0"] >= u0 - tol and r["t1"] <= u1 + tol]
             if not good or len(good) != len(mine) or covered(u0, u1, good) < COVER * (u1 - u0):
                 seen_as = ", ".join(f"site {r['site']} op {r['op']} own {r['own']} behind {r['behind']} "
