@@ -184,12 +184,24 @@ EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1)
 U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
     [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)] + \
     ["umeta-ext2-1", "uover-ext2-1"]
-# Rows red by a known kernel defect, each with why: their verdict stays FAIL (never dropped or excused), and a DEFECT
-# line names the defect beside it, so the follow-up fix has its red row waiting.
+# Rows red by a known kernel defect, one line each: row -> (the open issue it waits on, the bounds it fails, what is
+# wrong). Their verdict stays FAIL (never dropped or excused); a DEFECT line beside it (`defect_line`) says whether it
+# failed exactly as predicted, so the follow-up fix has its red row waiting. Each line moves whole into a suite-wide
+# table of expected-red rows when there is one.
 TRACKED_DEFECTS = {
-    "uover-ext2-1": "an inode is named although its own change had landed, when its inode-table block is given up "
-                    "later for another inode's change (the block's mask is not cleared when it lands)",
+    "uover-ext2-1": ("issue not yet filed", {"LINE"}, "an inode named though its change landed, its block lost later"),
 }
+
+
+def defect_line(row, verdicts):
+    """The DEFECT line for a tracked row's verdicts, or None for any other row."""
+    if row not in TRACKED_DEFECTS:
+        return None
+    issue, want, why = TRACKED_DEFECTS[row]
+    got = {b for b, v, _f in verdicts if v != "ok"}
+    state = ("red as predicted" if got == want else "green: fixed, or its precondition missing; read it" if not got
+             else f"red, but bad={'+'.join(sorted(got))}, predicted {'+'.join(sorted(want))}")
+    return f"DEFECT {row} tracked ({issue}): {why}; {state}"
 # The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
 # the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..."
@@ -950,6 +962,15 @@ def selftest():
     if "uover-ext2-1" not in U_ROWS or set(TRACKED_DEFECTS) != {"uover-ext2-1"} or \
             parse_row("uover-ext2-1") != ("root", "uover", "ext2", "1"):
         bad.append("the uover row's name, or the tracked defects")
+    for row, (issue, want, why) in TRACKED_DEFECTS.items():
+        bounds = {b for b, _k, _f in judge(row, today if row == "uover-ext2-1" else "")}
+        if not (issue and why and want and want <= bounds):
+            bad.append(f"the tracked defect {row}: an issue, a reason and bounds it can fail")
+    dl = [defect_line("uover-ext2-1", judge("uover-ext2-1", t)) for t in (today, fixed, today.replace(
+        "PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"))]
+    if not (dl[0].endswith("; red as predicted") and "green" in dl[1] and
+            "red, but bad=LINE+UMOUNT, predicted LINE" in dl[2] and defect_line("uidle-ext2-1", vt) is None):
+        bad.append(f"the DEFECT line: {dl}")
     few = ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=1").replace("were lost: 12 13", "were lost: 12")
     if [b for b, k in {b: k for b, k, _f in judge("uidle-ext2-1", few)}.items() if k != "ok"]:
         bad.append("an idle row with one file lost and named judged wrong")
@@ -1231,8 +1252,7 @@ def main(argv):
             print(line, flush=True)
         ok = all(v == "ok" for _b, v, _f in verdicts)
         if row in TRACKED_DEFECTS:
-            print(f"DEFECT {row} tracked: {TRACKED_DEFECTS[row]}; {'seen' if not ok else 'not seen: fixed?'}",
-                  flush=True)
+            print(defect_line(row, verdicts), flush=True)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
     print(f"pull: {len(rows)} rows, {failed} failed", flush=True)
