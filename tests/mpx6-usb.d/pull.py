@@ -105,15 +105,26 @@ printed around it (/proc/pax-cpus's "io under-klock N ... off-klock M"). Its bou
            before its readahead's request reaches the driver. So a few under-lock waits come with any read; the
            mark of the fix is that the read's data waits are off the lock, where the stage the pull meets waits in
            the waiter's gap, on the only processor
-The owner rows (HUBOWNER_ROWS, asked by name, run on the owner witness kernel: tests/mpx6-usb.d/ownw-witness.py on a
-copy of kernel/), hubowner-calm-ext3-4 (as hubcalm, nothing pulled) and hubowner-fsync-ext3-4 (as hubpull-fsync). The
-witness holds pax_usbd's own hub GET_STATUS outstanding for 5 ticks and marks the disk's port pending at every pass,
-so a waiter asking the hub meets pax_usbd's request on the hub's control pipe. Their bounds are hubcalm's and
-hubpull-fsync's, and:
+The owner rows (HUBOWNER_ROWS, asked by name, run on the owner witness kernel in its slow mode:
+tests/mpx6-usb.d/ownw-witness.py on a copy of kernel/), hubowner-calm-ext3-4 (as hubcalm, nothing pulled) and
+hubowner-fsync-ext3-4 (as hubpull-fsync). The witness keeps each of pax_usbd's own hub GET_STATUS outstanding for 5
+ticks (its doorbell rung by whoever looks next after that) and, inside each for a port other than 1, marks the disk's
+port pending, so a waiter asking the hub meets pax_usbd's request on the hub's control pipe. Their bounds are
+hubcalm's and hubpull-fsync's, and:
   OWNED    at least one "ownw: ask met pax_usbd's request on ep0" line (said as the waiter's ask finds it there):
            the row met the case it is for
-  ANSWERS  no "ownw: port P answered connected" line: pax_usbd never read another request's answer as one of its own
-           (only port 1 has a device, so a port other than 1 answering connected is the waiter's answer misread)
+  ANSWERS  no answer of pax_usbd's that was another request's ("ownw: port P answered status 0x........"): a port
+           other than 1 answering connected or with C_PORT_CONNECTION (only port 1 has a device, and after the pull
+           its status carries C_PORT_CONNECTION), or port 1 answering not connected before "PULL now" (anywhere in
+           the calm row), while the disk is there
+The stuck row (HUBSTUCK_ROWS, asked by name, on the owner witness in its stuck mode), hubstuck-fsync-ext3-4, as
+hubpull-fsync: at the pull's report the hub's control pipe answers nothing more, with pax_usbd's request marked
+outstanding on it. Its bounds are hubpull-fsync's but SEEN (its 1 s is for a hub that answers), and:
+  STUCK    "ownw: hub stuck: ..." before the first removal line: the row met the case it is for
+  DEAFTIME the first removal names the hub not answering twice ("(hub <path> did not answer twice)"), within 6000 ms
+           of device_del: the waiter counted pax_usbd's request outstanding past 2 s, and past 4 s, as two failed
+           reads, never waiting for the stage's 30 s
+Every pull row's device_del comes `--pull-delay` ms (300 unless named) after "PULL now" or "PULL idle".
 """
 import argparse
 import os
@@ -147,8 +158,12 @@ HUBPROBE_ROWS = [f"hubprobe-probe-ext3-{n}" for n in (1, 4)]
 GAP_ROWS = ["hubpull-gap-ext3-1"]
 # The hub control pipe's owner word: a waiter's GET_STATUS while pax_usbd's is outstanding. By name, on the witness.
 HUBOWNER_ROWS = ["hubowner-calm-ext3-4", "hubowner-fsync-ext3-4"]
+# A hub that dies with pax_usbd's request on its control pipe: the waiter's bound on it. By name, on the stuck witness.
+HUBSTUCK_ROWS = ["hubstuck-fsync-ext3-4"]
 OWNW_LINE = r"^ownw: ask met pax_usbd's request on ep0$"
-OWNW_PORT = r"^ownw: port (\d+) answered connected, status 0x([0-9a-f]{8})$"
+OWNW_PORT = r"^ownw: port (\d+) answered status 0x([0-9a-f]{8})$"
+OWNW_STUCK = r"^ownw: hub stuck: its control pipe answers nothing from its report naming port 1$"
+DEAF_MS = 6000
 # A removal line, with the cause the kernel names in parentheses (revision 12's PULLED), or none (before the fix)
 REMOVAL_BASE = (r"^(?:xhci|usb-storage): (?:storage )?\S+:? (?:removed during a transfer|removed; its disk refuses I/O|"
                 r"removed; the disk is down|removed)")
@@ -183,7 +198,7 @@ def parse_row(row):
     """(topology, scenario, fs, cpus): topology root, hubpull, hubgone, hubcalm (behind the hub, nothing pulled) or
     hubprobe (behind the hub, pulled during its probe)."""
     parts = row.split("-")
-    if parts[0] in ("hubpull", "hubgone", "hubcalm", "hubprobe", "hubowner"):
+    if parts[0] in ("hubpull", "hubgone", "hubcalm", "hubprobe", "hubowner", "hubstuck"):
         return parts[0], parts[1], parts[2], parts[3]
     return "root", parts[0], parts[1], parts[2]
 MIB = 1 << 20
@@ -361,7 +376,7 @@ def disconnect_cause(cause, topo):
     m = re.fullmatch(r"root port \d+: not connected, PORTSC 0x([0-9a-f]{8})", cause or "")
     if m:
         return int(m[1], 16) & 1 == 0
-    return topo == "hubgone" and re.fullmatch(r"hub \S+ did not answer twice", cause or "") is not None
+    return topo in ("hubgone", "hubstuck") and re.fullmatch(r"hub \S+ did not answer twice", cause or "") is not None
 
 
 def pulled_bound(topo, f):
@@ -391,7 +406,7 @@ def judge(row, text, problem=""):
     out.append(("STALL", "ok" if gap is not None and 0 <= gap <= STALL_MS else "over",
                 f"maxgap_ms={gap} before_mark_ms={before} stage_timeouts={f['timeouts']} "
                 f"recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
-    if topo in ("hubpull", "hubgone") or (topo == "hubowner" and scn != "calm"):
+    if topo in ("hubpull", "hubgone", "hubstuck") or (topo == "hubowner" and scn != "calm"):
         # a disk behind a hub: a transfer in flight at the pull ends by the pull, never by its stage timeout (at one
         # processor a 30 s timeout need not show in the heartbeat: kit-usbpull-k1red's hubpull-read-ext3-1)
         out.append(("HUBEND", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
@@ -401,12 +416,27 @@ def judge(row, text, problem=""):
     if scn != "calm":
         out.append(pulled_bound(topo, f))
         seen_ok = not f["premature"] and f["seen"] is not None and f["seen"] <= SEEN_MS
-        out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
+        if topo != "hubstuck":
+            out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
     if topo == "hubowner":
         n = len(re.findall(OWNW_LINE, text, re.M))
         out.append(("OWNED", "ok" if n >= 1 else "bad", f"asks_that_met={n}"))
-        misread = re.findall(OWNW_PORT, text, re.M)
+        # a port other than 1 connected or with C_PORT_CONNECTION; port 1 not connected while the disk is there
+        mark = re.search(r"^PULL now$", text, re.M)
+        misread = [(m[1], m[2]) for m in re.finditer(OWNW_PORT, text, re.M)
+                   if (m[1] != "1" and int(m[2], 16) & 0x10001) or
+                   (m[1] == "1" and int(m[2], 16) & 1 == 0 and (scn == "calm" or (mark and m.start() < mark.start())))]
         out.append(("ANSWERS", "ok" if not misread else "bad", f"misread={len(misread)} first={misread[:1]}"))
+    if topo == "hubstuck":
+        st = re.search(OWNW_STUCK, text, re.M)
+        rm = re.search(REMOVAL, text, re.M)
+        first_st = bool(st and (rm is None or st.start() < rm.start()))
+        out.append(("STUCK", "ok" if first_st else "bad",
+                    f"stuck_line={'yes' if st else 'no'} before_first_removal={first_st}"))
+        first = f["causes"][0] if f["causes"] else None
+        deaf = first is not None and re.fullmatch(r"hub \S+ did not answer twice", first) is not None
+        out.append(("DEAFTIME", "ok" if deaf and f["seen"] is not None and f["seen"] <= DEAF_MS else "bad",
+                    f"seen_ms={f['seen']} first={first}"))
     if scn == "gap":
         b, a = f["io"].get("before"), f["io"].get("after")
         # off-klock must grow; under-klock is reported, never judged (a read's metadata and its first blocks are
@@ -665,7 +695,8 @@ def boot(args, row, usb):
             guest.wait(r"^PULL DONE$", timeout=BOOT_S)
         else:
             guest.wait(r"^PULL (now|idle)$", timeout=120)
-            time.sleep(0.3)
+            time.sleep(args.pull_delay / 1000)
+            host += f"HOST pull_delay ms={args.pull_delay}\n"
             # PREMATURE: a removal line before the pull is a disk taken as gone with no pull
             early = [m.group(0) for m in re.finditer(REMOVAL, guest.text(), re.M)]
             host += "".join(f"HOST premature {line}\n" for line in early)
@@ -960,9 +991,46 @@ def selftest():
         bad.append(f"a right owner row judged {vo}")
     if {b: k for b, k, _f in judge("hubowner-fsync-ext3-4", hp)}.get("OWNED") != "bad":
         bad.append("an owner row that met no outstanding request passed OWNED")
-    if vo.get("ANSWERS") != "ok" or {b: k for b, k, _f in judge(
-            "hubowner-fsync-ext3-4", hp + ow + "ownw: port 3 answered connected, status 0x00000103\n")}.get("ANSWERS") != "bad":
-        bad.append("ANSWERS missed a port other than 1 answering connected")
+    # ANSWERS: another request's answer read as pax_usbd's own, in each form the witness can show
+    def answers(row, text):
+        return {b: k for b, k, _f in judge(row, text)}.get("ANSWERS")
+    if vo.get("ANSWERS") != "ok":
+        bad.append("ANSWERS judged a right owner row")
+    for line, what in (("ownw: port 3 answered status 0x00000103\n", "a port other than 1 answering connected"),
+                       ("ownw: port 3 answered status 0x00010100\n",
+                        "a port other than 1 answering C_PORT_CONNECTION")):
+        if answers("hubowner-fsync-ext3-4", hp + ow + line) != "bad":
+            bad.append(f"ANSWERS missed {what}")
+    if answers("hubowner-fsync-ext3-4", hp + ow + "ownw: port 3 answered status 0x00000100\n") != "ok":
+        bad.append("ANSWERS judged an empty port's own answer")
+    early = hp.replace("PULL now\n", "ownw: port 1 answered status 0x00000100\nPULL now\n") + ow
+    late = hp.replace("PULL op fsync", "ownw: port 1 answered status 0x00010100\nPULL op fsync") + ow
+    if answers("hubowner-fsync-ext3-4", early) != "bad" or answers("hubowner-fsync-ext3-4", late) != "ok":
+        bad.append("ANSWERS judged port 1's not connected wrong before or after the pull")
+    oc = calm + ow
+    if answers("hubowner-calm-ext3-4", oc) != "ok" or \
+            answers("hubowner-calm-ext3-4", oc + "ownw: port 1 answered status 0x00000100\n") != "bad":
+        bad.append("ANSWERS judged port 1's not connected in the calm owner row wrong")
+    # the stuck row: STUCK, the witness's trip before the first removal; DEAFTIME, that removal the hub's silence
+    # within 6 s; SEEN not judged
+    if parse_row("hubstuck-fsync-ext3-4") != ("hubstuck", "fsync", "ext3", "4") or set(HUBSTUCK_ROWS) & set(
+            ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS + GAP_ROWS +
+            HUBOWNER_ROWS):
+        bad.append("the stuck row's name")
+    stl = "ownw: hub stuck: its control pipe answers nothing from its report naming port 1\n"
+    deafline = "xhci: storage usb1-9.1: removed during a transfer (hub usb1-9 did not answer twice)\n"
+    sk = hp.replace(hubline, stl + deafline).replace("HOST seen ms=40", "HOST seen ms=4400")
+    vs = {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", sk)}
+    if [b for b, k in vs.items() if k != "ok"] or "SEEN" in vs or \
+            not {"STUCK", "DEAFTIME", "HUBEND", "PULLED"} <= set(vs):
+        bad.append(f"a right stuck row judged {vs}")
+    for planted, bound, what in (
+            (sk.replace("HOST seen ms=4400", "HOST seen ms=32100"), "DEAFTIME", "a removal at the stage deadline"),
+            (sk.replace(deafline, hubline), "DEAFTIME", "a removal by the port's answer"),
+            (sk.replace(stl, ""), "STUCK", "no trip"),
+            (sk.replace(stl + deafline, deafline + stl), "STUCK", "a trip after the removal")):
+        if {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", planted)}.get(bound) != "bad":
+            bad.append(f"{bound} passed {what}")
     # the gap row: WAITMODE needs off-klock to grow; under-klock may grow too (reported)
     if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
             set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
@@ -1097,13 +1165,14 @@ def main(argv):
     p.add_argument("--rows")
     p.add_argument("--firmware", default="bios", choices=("bios", "uefi"))
     p.add_argument("--accel", default="auto", choices=("auto", "kvm", "tcg"))
+    p.add_argument("--pull-delay", type=int, default=300, help="ms from PULL now (or idle) to device_del")
     args = p.parse_args(argv[1:])
     if not args.kernel.is_file():
         print(f"pull: no kernel at {args.kernel}", file=sys.stderr)
         return 2
     rows = args.rows.split(",") if args.rows else ROWS
     if [r for r in rows if r not in ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS +
-                                    GAP_ROWS + HUBOWNER_ROWS]:
+                                    GAP_ROWS + HUBOWNER_ROWS + HUBSTUCK_ROWS]:
         print("pull: unknown rows", file=sys.stderr)
         return 2
     args.work = args.work.resolve()
