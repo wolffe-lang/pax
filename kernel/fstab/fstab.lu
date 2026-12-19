@@ -422,6 +422,7 @@ export fn pax_flushd(_arg: u64) {
             // DRAIN_ROUNDS rounds at most), the sync asked again after each
             // (kernel/tree's `sync_all`), then under the lock.
             block.p1_begin(true)
+            block.budget_out() // PLANT (pax#957 budget-out): every turn counted as spent
             var r = tree.sync_all()
             var t: u64 = 0
             while r == block.AGAIN && t < DRAIN_ROUNDS {

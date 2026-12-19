@@ -2224,6 +2224,9 @@ fn serve(f: u64) -> u64 {
     let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_FSYNC ||
         nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC
     block.p1_begin(p1)
+    if p1 {
+        block.budget_out() // PLANT (pax#957 budget-out): every such call counted as spent
+    }
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     var rounds: u64 = 0
     while p1 && r == block.AGAIN && scratch.word(scratch.IO_WAIT) != 0 {
