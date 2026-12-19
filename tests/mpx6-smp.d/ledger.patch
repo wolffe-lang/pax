@@ -570,6 +570,20 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w))
  }
 
+@@ -2324,9 +2348,13 @@
+         if h == 0 {
+             return (MM_EXIT_TAKEN, w, saved)
+         }
++        // pax#955 (the test build alone): the retake read into tx, since t0 is the exit's start
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+         mm_wait_free(h, g, t)
++        let tx = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(tx)
+         ambient_resume()
+         if mm_exit_late(t0) {
+             panic.fail("sched: an exiting thread waited 10 s for its space's mm word, cpu ", percpu.index())
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
 --- a/kernel/sync/sync.lu
 +++ b/kernel/sync/sync.lu
