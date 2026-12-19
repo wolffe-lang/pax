@@ -1400,9 +1400,10 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         // chain, written and waited for here, under the lock: never a run with no MARK to wait for
         return (commit_now(v, now), 0, 0)
     }
-    let derr = block.ch_data(dev)
-    if derr != 0 { return (abort(v), 0, 0) }
+    // PLANT (pax#913 plant-order): a commit's ordered data appended after its commit block (below); J2 must go red
     if jw(v, J_RUN) == 0 && jw(v, J_NREV) == 0 {
+        let derr = block.ch_data(dev) // PLANT: no commit block here, so the data stay first
+        if derr != 0 { return (abort(v), 0, 0) }
         // Data may have reached the device through eviction before this call.
         // A sync still needs its barrier even when there was no data.
         // pax#907: a FLUSH or a MARK the chain could not take fails the commit, before anything is counted
@@ -1520,6 +1521,7 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
         put_be32(scr + 0x38, now % 1000000000)
         r = log_run(v, pos, scr)
         pos = next(v, pos)
+        let _late = block.ch_data(dev) // PLANT (pax#913 plant-order)
     }
     if r == 2 {
         return (abort(v), 0, 0)
