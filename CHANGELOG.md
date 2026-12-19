@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The test build's lock ledger counts the thread exit's retake** (pax#955). `tests/mpx6-smp.d/ledger.patch` left
+  `sched.mm_exit`'s wait off the kernel lock unbracketed. Its retake was counted in klock-overtakes' `takes` but not
+  in the ledger's `fresh`, and the exiting processor's ledger hold stayed open across time it did not hold the lock.
+  The patch now brackets it as sched's other retakes are. A new row, LEDGER-BRACKETS
+  (`tests/mpx6-smp.d/ledger-patch.py`), fails when any give of the lock for a call, or any retake, in the test
+  build's kernel is not bracketed (9 of 9 here). The shipped kernel is unchanged.
+
 - **A working kernel can finish an interrupted confirmation at its next boot hook.** After the menu
   switch the hook checks the full measurement of the running image, finishes the receipt and removes
   the spent attempt count without writing the boot menu again. Plain sync cannot confirm a candidate.
