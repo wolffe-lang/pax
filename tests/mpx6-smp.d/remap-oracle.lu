@@ -1,0 +1,30 @@
+fn reference_classify(a: u64, pml4: u64, old: u64, n: u64) -> (u64, u64, u64) {
+    let r = map_at(a, old)
+    if r != MAPS {
+        if old + n <= mw(a, r, M_HI) {
+            return (K_REC, r, 0)
+        }
+        return (K_NONE, 0, 0)
+    }
+    let q = resv_at(a, old)
+    if q != RESV {
+        if old + n <= hi_of(a, q) {
+            return (K_RESV, q, 0)
+        }
+        return (K_NONE, 0, 0)
+    }
+    let e0 = paging.leaf(pml4, old)
+    if e0 == 0 || e0 & paging.BORROWED != 0 {
+        return (K_NONE, 0, 0)
+    }
+    let want = e0 & (paging.RW | paging.US | paging.NX)
+    var pg = old + PAGE
+    while pg < old + n {
+        let e = paging.leaf(pml4, pg)
+        if e == 0 || e & (paging.RW | paging.US | paging.NX | paging.BORROWED) != want || map_at(a, pg) != MAPS || resv_at(a, pg) != RESV {
+            return (K_NONE, 0, 0)
+        }
+        pg += PAGE
+    }
+    (K_PLAIN, 0, want)
+}

@@ -3351,6 +3351,29 @@ for old,new,label in (
  ('status 0x500','status 0x9','killed from outside'),('-success-inwait end','-success-inwait missing','raw marker absent')):
     oc_case(label,4,OCLIB['fixture'](4).replace(old,new,1))
 
+RM = runpy.run_path(str(HERE / 'remap-runtime.py'))
+for name, meta, edit, failure in (
+        ('green', KVM, None, set()), ('emulated', TCG, None, set()),
+        ('locked', KVM, ('owner 1', 'locked', 1), {0}), ('wrong word', KVM, ('owner 3', 'wrong', 1), {0}),
+        ('scan', KVM, ('growth 1', 'slots', 65536), {1}), ('oracle', KVM, ('oracle 2', 'mismatch', 1), {1}),
+        ('singles', KVM, ('move 4', 'singles', 257), {2}), ('no answers', KVM, ('shrink 0', 'answered', 0), {2}),
+        ('no time', KVM, ('move 6', 'longest', 0), {2}), ('no injection', KVM, ('rollback 14', 'injected', 0), {2}),
+        ('unforced', KVM, ('race 23', 'peer', 0), {3}), ('not ended', KVM, ('race 24', 'refused', 0), {3}),
+        ('missing', KVM, 'missing', set(range(4))), ('duplicate', KVM, 'duplicate', set(range(4)))):
+    body = RM['fixture'](meta == KVM)
+    if isinstance(edit, tuple):
+        prefix, field, value = edit
+        src = next(line for line in body.splitlines() if line.startswith('SMP-REMAP ' + prefix + ' '))
+        split = src.split()
+        split[5 + RM['KEYS'].index(field)] = str(value)
+        body = body.replace(src, ' '.join(split))
+    elif edit:
+        body = body * (2 if edit == 'duplicate' else 0)
+    fails = {RM['ROWS'][i] for i in failure}
+    serial = head('remap') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + block('end', proc(4)) + tail()
+    case('remap: ' + name, serial, ['--kind', 'remap', '--smp', '4', '--lockled'],
+         (set(RM['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails, meta=meta)
+
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
 fxgood = FX['fixture']()
