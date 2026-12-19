@@ -7,6 +7,8 @@
   the installer's whole-disk arithmetic and the reader's checked GPT. The fixture builds the table bytes
   independently. The access-time guard uses the Linux open flag from the system headers. No other
   installer's or partitioner's implementation was read.
+- The `fs.adopt` API documentation at the pinned standard library revision `77cf321` and PAX's
+  `user/elf/hostq.c`: inherited descriptor requirements and the close-on-exec flag after adoption.
 
 ## Hosted kernel rollback checks
 
