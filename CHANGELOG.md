@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
+  The address space's own lock protects the operation. The kernel checks reservations and file mappings
+  by their bounds, skips empty page tables, and invalidates old translations in batches before granting
+  access at the new addresses. File and shared mappings and a vfork child keep the locked path.
+
 - **The test build's lock ledger counts the thread exit's retake** (pax#955). `tests/mpx6-smp.d/ledger.patch` left
   `sched.mm_exit`'s wait off the kernel lock unbracketed. Its retake was counted in klock-overtakes' `takes` but not
   in the ledger's `fresh`, and the exiting processor's ledger hold stayed open across time it did not hold the lock.

@@ -278,6 +278,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            over those batches with the mm class's holds by call and the mean mmap hold, printed.
               MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
                            0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
+  remap (--lockled; a dedicated test build, 4 processors)
+              MM-MREMAP-OFFLOCK  the right space word at every stage; locked record and borrower controls.
+              MEM-MREMAP-WORK  bounded slot scans, sparse leaf visits and a seeded old-walk oracle.
+              MEM-MREMAP-MOVE  completed remote requests, original bytes, permissions, rollback and frame balance.
+              MEM-MREMAP-RACES  a fault, unmap, fork and exec actually waiting for the mover, plus a retired waiter.
   memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
               MEM-FRAMES-EXACT  (with the test build's frames audit, /proc/pax-frames, read halfway through the churn:
                            every user leaf's frame marked used in kernel/frames, none in two leaves but a file's or a

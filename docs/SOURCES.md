@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## Private remap and range invalidation
+
+- PAX at `0a6fae90`: the syscall entry, VM, paging and TLB code, the SMP probes and their test-only
+  ledger, the maps and charged stack tests. The reference classifier is the previous PAX page walk.
+  Issues #777, #957 and #970 describe the measured holds. No other kernel implementation was consulted.
+
 ## Interrupted kernel confirmation
 
 - PAX at `0a6fae90`: `kernel/identity`, `kernel/procfs`, `user/pax-boot`, its boot hook,
