@@ -2031,7 +2031,10 @@ fn unmount_gone(v: u64) -> u64 {
 /// pages dropped unwritten (`lost_pages`); the inodes those whose file data was given up, at most LOST_NAMED by
 /// number ("none" when no write naming one was lost). Revision 17: also those written since the mount in an inode-table
 /// block given up, and a directory whose block was given up (its lost entries' files are gone with it); a journal's
-/// logged block names none (its log keeps it).
+/// logged block names none (its log keeps it). A known over-report: an inode can be named although its own change
+/// had landed, when its inode-table block is given up later for another inode's change (kernel/block's `own_inode`
+/// keeps the mask past a landing; tests/mpx6-usb.d/pull.py's uover-ext2-1 is its tracked red row). A false "lost" is
+/// named so that no loss goes unnamed, but it is still wrong.
 fn say_gone_unmount(v: u64) {
     let dev = vw(v, V_DEV)
     let b = block.given(dev) - vw(v, V_GIVEN0)
