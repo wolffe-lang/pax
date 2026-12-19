@@ -2,6 +2,7 @@
 """The USB matrix builds each kernel/tier once, but still boots every leg."""
 import collections
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,10 @@ import sys
 import tempfile
 
 root=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parents[2]
+# The invariant boot's fixture prints as many PASS USB lines as tests/mpx6-usbcheck counts (its rows and the closing
+# `PASS USB invariants`), read from that script, so a new invariant there cannot leave this check behind.
+count=re.search(r'= (\d+) \] \|\| die "USB invariant row missing"',(root/'tests/mpx6-usbcheck').read_text())
+assert count, 'tests/mpx6-usbcheck no longer counts its PASS USB lines as this check reads them'
 with tempfile.TemporaryDirectory(prefix='pax-usb-build-once-',dir=os.environ.get('TMPDIR')) as tmp:
     tree=Path(tmp)
     for d in ('tests','tests/mpx6-usb.d','tools','notes/px74'):
@@ -34,7 +39,7 @@ elif name=='mkinitramfs':
     Path(args[0]).write_text('CPIO fixture')
 elif name=='qemu-run':
     out=Path(args[args.index('--serial')+1]); out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text(''.join('PASS USB row%d\\n'%i for i in range(57))+'PASS USB invariants\\n')
+    out.write_text(''.join('PASS USB row%d\\n'%i for i in range(int(os.environ['USB_ROWS'])-1))+'PASS USB invariants\\n')
     sys.exit(33)
 '''
     for name in ('build-kernel','mkimage','mkinitramfs','fetch-limine','qemu-run','usb-session','mouse-session',
@@ -50,7 +55,7 @@ elif name=='qemu-run':
     # The C compiler is a fixture too: no executable under test is produced.
     (tree/'tools/cc').write_text('#!/bin/sh\nexit 0\n'); (tree/'tools/cc').chmod(0o755)
     calls=tree/'calls.jsonl'
-    env=dict(os.environ,PAX_BUILD=str(tree/'build'),CALLS=str(calls),
+    env=dict(os.environ,PAX_BUILD=str(tree/'build'),CALLS=str(calls),USB_ROWS=count[1],
              PATH=str(tree/'tools')+':'+os.environ['PATH'])
     result=subprocess.run([str(tree/'tests/mpx6-usb')],env=env,capture_output=True,text=True,timeout=30)
     assert result.returncode==0,(result.stdout,result.stderr)
