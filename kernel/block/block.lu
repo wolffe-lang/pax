@@ -327,6 +327,8 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 // pax#849: while a request finishes the disk's earlier one to take the driver (`request`, `flush`), its origin + 1:
 // the request it waited behind is counted for it, the wait's cause; 0 otherwise (each counted for its own)
 const S_BEHIND: u64 = 49
+// pax#957: the off-lock wait budgets spent with a disk still owed (`budget_out`), since the boot
+const S_OUT: u64 = 50
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // pax#957: the disk requests' latencies, LAT_WORDS words from here (LAT_*; `lat`)
@@ -669,6 +671,27 @@ pub fn lat(i: u64) -> u64 {
         return 0
     }
     st(S_LAT + i)
+}
+
+/// pax#957: an off-lock wait budget spent with its disk still owed, so what
+/// it waits for next it waits for holding the kernel lock: a call's rounds
+/// at its start (kernel/user's `serve`, IO_ROUNDS) or end (`p2_end`,
+/// P2_ROUNDS), the flusher's turn (kernel/fstab, DRAIN_ROUNDS), a fault's
+/// waits (kernel/user) or an exec copy's for one span (kernel/elf). A refused
+/// `gap` is not one: that fallback is the same on any host. Under the kernel
+/// lock.
+pub fn budget_out() {
+    if base() != 0 {
+        put_st(S_OUT, st(S_OUT) + 1)
+    }
+}
+
+/// pax#957: the off-lock wait budgets spent since the boot (`budget_out`).
+pub fn budget_outs() -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    st(S_OUT)
 }
 
 fn tsc() -> u64 {
@@ -4643,6 +4666,9 @@ pub fn p2_end(r: u64) -> u64 {
                 if sched.ended_here() {
                     return res // ended in place meanwhile: its writes are the cache's, written all the same
                 }
+            }
+            if rounds >= P2_ROUNDS && !reached(disk, t) {
+                budget_out() // pax#957: the rounds spent: the rest of the run is waited for under the lock
             }
             if ch_wait(disk, t) != 0 && res < 0x8000000000000000 {
                 res = neg(EIO)

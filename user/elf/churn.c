@@ -71,8 +71,9 @@
                         journal J flush F raw R other P usb S` (the
                         `io-under` line) and `klock-late: PHASE seen N
                         over-16ms A over-64ms B over-256ms C over-1024ms D
-                        late L under-us U longest-us M` (the `io-late`
-                        line: the requests' latencies, pax#957). Then each phase PHASES (a comma
+                        late L under-us U longest-us M budget-out O` (the
+                        `io-late` line: the requests' latencies and the
+                        off-lock wait budgets spent, pax#957). Then each phase PHASES (a comma
                         list) names, in this order: `sync` (FILE.sync made,
                         4 MiB written, the lines at `sync0`; fsync, `fsync`;
                         1 MiB more, fdatasync, `fdatasync`; 1 MiB, syncfs,

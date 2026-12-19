@@ -741,6 +741,9 @@ pub fn copy_exec(ctx: u64) -> bool {
                     // The other pages belong to the fault path. An eager
                     // boundary must not start a read of the whole run.
                     let (pend, disk) = tree.prefetch(file, fo, hi - k, 0)
+                    if pend != 0 && stuck == STUCK {
+                        block.budget_out() // pax#957: the span's waits spent: it is read under the lock
+                    }
                     if pend != 0 && stuck < STUCK {
                         stuck += 1
                         let g = copy_gap(ctx, disk)
