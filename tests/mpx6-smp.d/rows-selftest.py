@@ -2172,9 +2172,15 @@ def guard_lines(g, forced):
 # line. `g`: the line's counts, the step's waits and refused, stale at each read, `kids` (the child lines, the execs by
 # default), `cut` ('line': no step line; 'old': no `mmrestart` line in the reads) and `fault`, a PANIC line written in
 # place of the step's lines and everything after them
-def restart_lines(g, forced):
+def restart_lines(g, forced, n):
     d = dict(rounds=6, ended=3, execs=3, bytes=180, read_bad=0, stats=170, stat_bad=0, opens=150, open_bad=0, lists=140,
              list_bad=0, waits=60, refused=4 if forced else 0, stale=(0, 0), kids=None, cut=(), fault=None)
+    if n == 4:
+        refused = (g or {}).get('refused', d['refused'])
+        rounds = (g or {}).get('rounds', 2 if refused else 24)
+        first = (g or {}).get('first', 1 if refused else 0)
+        d.update(rounds=rounds, ended=(rounds + 1) // 2, execs=rounds // 2, cap=24,
+                 samples=[(r, refused if first and r >= first else 0) for r in range(1, rounds + 1)])
     d.update(g or {})
 
     def read(k, waits, refused, stale):
@@ -2184,6 +2190,9 @@ def restart_lines(g, forced):
     if d['fault']:
         return t + d['fault'] + '\n'
     t += ''.join(f'SMP-MEM restart child pid {60 + i}\n' for i in range(d['execs'] if d['kids'] is None else d['kids']))
+    if n == 4 and 'retry' not in d['cut']:
+        t += f'SMP-MEM restart retry cap {d["cap"]}\n'
+        t += ''.join(f'SMP-MEM restart retry {r} refused {v}\n' for r, v in d['samples'])
     if 'line' not in d['cut']:
         t += (f'SMP-MEM restart rounds {d["rounds"]} ended {d["ended"]} execs {d["execs"]} bytes {d["bytes"]} '
               f'read-bad {d["read_bad"]} stats {d["stats"]} stat-bad {d["stat_bad"]} opens {d["opens"]} '
@@ -2472,7 +2481,7 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += guard_lines(guards, forced)
     # stage 3a.3: the shared retry's step, after the guards (a fault in their step ends the boot before it)
     if restart is not False and not (guards and guards.get('fault')):
-        t += restart_lines(restart, forced)
+        t += restart_lines(restart, forced, n)
     t += bad
     t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
     t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
@@ -2933,7 +2942,25 @@ RSAYS = (r'6 rounds \(3 groups ended, 3 execs\): a file read a byte at a time \(
          r'170 stats, 150 opens \(one descriptor number\) and 140 listings \(each the same\), none failed; the shared '
          r'retry waited 60 times off the lock, 4 callers refused after a wait, no try after a wait with a stale identity')
 case('memory (forced) at 4: MEM-RESTART judged, callers refused after a wait, no stale try', mem_text(4, forced=True), M4,
-     MEM | GUARDS | RESTART, set(), says=r'^PASS MEM-RESTART smp=4 memory: ' + RSAYS + '$')
+     MEM | GUARDS | RESTART, set(), says=r'^PASS MEM-RESTART smp=4 memory: 2 rounds \(1 groups ended, 1 execs\): .*; '
+     r'first refusal in round 1 of at most 24$')
+for hit in (2, 7, 24):
+    case(f'memory at 4: MEM-RESTART stops at its first refusal in round {hit}',
+         mem_text(4, forced=True, restart=dict(rounds=hit, first=hit)), M4, MEM | GUARDS | RESTART, set(),
+         says=rf'^PASS MEM-RESTART smp=4 memory: {hit} rounds .*; first refusal in round {hit} of at most 24$')
+for name, change, why in (
+        ('the short cap even after a refusal', dict(cap=6), 'retry cap 6, want exactly 24'),
+        ('over budget', dict(rounds=25, first=25), '25 rounds, want 2 to 24'),
+        ('before the exec round', dict(rounds=1), '1 rounds, want 2 to 24'),
+        ('gave up early without overlap', dict(rounds=6, refused=0), 'stopped at 6 rounds without a refusal, want 24'),
+        ('did not stop on overlap', dict(rounds=3), 'first refusal in round 1, stopped after 3 rounds, want 2'),
+        ('missing retry receipts', dict(cut=('retry',)), 'no one `SMP-MEM restart retry cap` line'),
+        ('duplicate round receipt', dict(samples=[(1, 4), (1, 4)]), 'retry receipts do not cover rounds 1 through 2'),
+        ('decreasing refusals', dict(samples=[(1, 5), (2, 4)]), 'retry refusal count decreased'),
+        ('ledger mismatch', dict(samples=[(1, 3), (2, 3)]), 'last retry receipt has 3 refusals, ledger has 4')):
+    case(f'memory at 4: MEM-RESTART red: {name}', mem_text(4, forced=True, restart=change), M4, MEM | GUARDS, RESTART,
+         why=r'^FAIL MEM-RESTART smp=4 memory: .*' + why)
+
 case('memory (forced) at 16: MEM-RESTART judged and green', mem_text(16, forced=True), M16, MEM | GUARDS | RESTART, set(),
      says=r'^PASS MEM-RESTART smp=16 memory: ' + RSAYS + '$')
 case('memory (forced) at 2: MEM-RESTART printed with its reason, not judged', mem_text(2, forced=True), MM2,
@@ -2948,7 +2975,7 @@ for n, args in ((4, M4), (16, M16)):
     case(f'memory (forced) at {n}: no caller refused after a wait: MEM-RESTART red, not forced',
          mem_text(n, forced=True, restart=dict(refused=0)), args, MEM | GUARDS, RESTART,
          why=rf'^FAIL MEM-RESTART smp={n} memory: not forced: no caller of the shared retry was ended while it waited off '
-             r'the lock \(refused 0, 60 waits\)')
+             + (r'the lock \(refused 0, 60 waits, 24 rounds exhausted\)' if n == 4 else r'the lock \(refused 0, 60 waits\)'))
     case(f'memory (forced) at {n}: tries after a wait with a stale identity (the midstale shape): MEM-RESTART red',
          mem_text(n, forced=True, restart=dict(stale=(0, 3))), args, MEM | GUARDS, RESTART,
          why=rf'^FAIL MEM-RESTART smp={n} memory: 3 tries after a wait made with an identity that no longer held')
