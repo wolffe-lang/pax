@@ -1725,7 +1725,7 @@ fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {
             tlb.answer()
             let e = paging.leaf(pml4, pg)
             if e == 0 || e & paging.US != user { break }
-            let _pa = paging.unmap_batch(pml4, pg) else 0
+            let _pa = paging.unmap(pml4, pg) else 0
             pg += PAGE
         }
         tlb.batch_end(pml4)
