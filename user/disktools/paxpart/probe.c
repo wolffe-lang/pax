@@ -25,7 +25,16 @@ long paxpart_open(long image_draft) {
     if (image_draft) return -ENOTSUP;
 #endif
     int fd = open(path, flags);
-    return fd < 0 ? -errno : fd;
+    if (fd < 0) return -errno;
+    if (!image_draft) return fd;
+
+    /* fs_adopt accepts an inherited fd >= 3 without FD_CLOEXEC, then sets
+       FD_CLOEXEC itself. F_DUPFD preserves O_NOATIME on the same open file
+       description. No exec occurs between this handoff and adoption. */
+    int handoff = fcntl(fd, F_DUPFD, 3);
+    int error = errno;
+    close(fd);
+    return handoff < 0 ? -error : handoff;
 }
 
 void paxpart_close(long fd) {
