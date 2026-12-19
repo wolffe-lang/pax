@@ -9,13 +9,18 @@
   P5  off Linux it runs the command with no progress line and its status passes through
   P6  the long silent builds run under it: build-kernel's object and release-IR builds, mkyew's build of yew and
       mkburrow's build of burrow
+  P7  mpx2-frames exposes progress before a release build returns its ELF path, and retains the build log
+  P8  mpx2-frames records a release build failure and makes no image for the failed build
 Exit 0 when every row passes, 1 otherwise. Off Linux P1 and P2 print SKIP with the reason.
 """
 import os
+from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, 'tools', 'progress')
@@ -69,5 +74,83 @@ WIRED = {
 missing = ['%s: %s' % (f, s) for f, needles in WIRED.items() for s in needles
            if s not in open(os.path.join(ROOT, f)).read()]
 say(not missing, 'P6 the long silent builds run under tools/progress%s' % (' (missing: %s)' % '; '.join(missing) if missing else ''))
+
+FRAMES_KERNELS = ('kmain', 'kmain_frames', 'kmain_double_free', 'kmain_free_unusable')
+FRAME_NOTE = 'progress: fixture release build: used CPU'
+FRAME_ERROR = 'fixture release build returned status 17'
+FRAME_BUILD = f'''import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+assert args[0] == '--release'
+name = Path(args[args.index('--src') + 1]).stem
+if name == 'kmain':
+    print({FRAME_NOTE!r}, file=sys.stderr, flush=True)
+    if os.environ['FIXTURE_FAIL'] == '1':
+        print({FRAME_ERROR!r}, file=sys.stderr, flush=True)
+        sys.exit(17)
+    ack = Path(os.environ['FIXTURE_ACK'])
+    end = time.monotonic() + 5
+    while not ack.exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    if not ack.exists():
+        sys.exit('fixture did not see live progress')
+elf = Path(args[-1]) / (name + '.elf')
+elf.write_text(name)
+print(elf)
+'''
+
+
+def frames_fixture(failure):
+    with tempfile.TemporaryDirectory(prefix='frames-progress-') as d:
+        root = Path(d)
+        for sub in ('tests', 'tools', 'kernel', 'home'):
+            (root / sub).mkdir()
+        for name in ('tests/mpx2-frames', 'tools/lib.sh'):
+            shutil.copyfile(Path(ROOT) / name, root / name)
+        for kernel in FRAMES_KERNELS:
+            (root / 'kernel' / (kernel + '.lu')).touch()
+        stubs = {'fetch-limine': '#!/bin/sh\nexit 0\n',
+                 'wolf': '#!/bin/sh\necho fixture-wolf\n',
+                 'mkimage': '#!/bin/sh\ncp "$1" "$2"\n',
+                 'build-kernel': f'#!{sys.executable}\n' + FRAME_BUILD}
+        for name, text in stubs.items():
+            script = root / 'tools' / name
+            script.write_text(text)
+            script.chmod(0o755)
+        trace, ack, build = root / 'step.log', root / 'ack', root / 'build'
+        env = dict(os.environ, HOME=str(root / 'home'), SHELL='/bin/sh', PAX_BUILD=str(build),
+                   PAX_WOLF=str(root / 'tools/wolf'), FIXTURE_ACK=str(ack), FIXTURE_FAIL=str(int(failure)))
+        with trace.open('w') as log:
+            with subprocess.Popen(['bash', str(root / 'tests/mpx2-frames'), '--tier', 'release', '--no-boot'],
+                                  stdout=log, stderr=subprocess.STDOUT, env=env) as child:
+                end = time.monotonic() + 8
+                while not failure and child.poll() is None and time.monotonic() < end:
+                    if FRAME_NOTE in trace.read_text():
+                        ack.touch()
+                        break
+                    time.sleep(0.02)
+                try:
+                    rc = child.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                    rc = -1
+        text = trace.read_text()
+        work = build / 'mpx2/release'
+        images = {p.stem for p in work.glob('*.iso')}
+        build_log = work / 'kmain.build-kernel.log'
+        logged = build_log.read_text() if build_log.is_file() else ''
+        if failure:
+            return (rc == 1 and images == set(FRAMES_KERNELS[1:]) and FRAME_ERROR in logged and
+                    'FAIL F1 release kmain: tools/build-kernel' in text and 'build: FAIL' in text)
+        return (rc == 0 and ack.exists() and images == set(FRAMES_KERNELS) and
+                FRAME_NOTE in logged and text.count(FRAME_NOTE) == 1 and
+                'PASS F1 release kmain:' in text and
+                text.index(FRAME_NOTE) < text.index('PASS F1 release kmain:') and
+                'build (F1): PASS' in text)
+
+
+say(frames_fixture(False), 'P7 release progress reaches the step before the ELF path, and remains in the build log')
+say(frames_fixture(True), 'P8 a failed release build is logged and cannot make its image')
 print('progress-selftest: %s' % ('PASS' if fails == 0 else 'FAIL (%d)' % fails))
 sys.exit(1 if fails else 0)
