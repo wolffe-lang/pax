@@ -15,7 +15,7 @@ The groups (PULL-<name>, one PASS or FAIL line each; the plant, then the bound i
   ROOT     fsync-ext2-1           the waiting call asks the disk's root port, and the transfer ends by the pull
                                   (ccs: ENDED)
   RESET    fsync-ext2-1           a gone device is never reset (reset: RECOVER)
-  QUEUED   fill-ext2-1            a gone disk's dirty buffers, its queued writes too, given up and counted, none left
+  QUEUED   uflood-ext2-1          a gone disk's dirty buffers, its queued writes too, given up and counted, none left
                                   (keepqueued: BUFFERS)
   NAMES    umeta-ext2-1           the unmount line names files lost only through their metadata (nometanames: LINE)
   JOURNAL  obs926-ext3-1          the journal fails before the gone disk's buffers are given up (txfault: JABORT)
@@ -27,6 +27,8 @@ The groups (PULL-<name>, one PASS or FAIL line each; the plant, then the bound i
                                   deadline (nobound: HUBEND)
 ROOT and RESET need a transfer in flight at the pull: a fsync's writes keep one there; a read row's pull can land
 between its transfers on an emulated CPU (under TCG, read-ext3-4 at the ccs plant was green once and red once).
+QUEUED needs writes still queued at the pull: uflood's flood keeps them there (keepqueued red 5 of 5 under TCG); a fill
+row's pull can find the queue empty (fill-ext2-1 green once in eleven).
 Proven only on Linux with KVM, never here: every timed bound (STALL, SEEN, OTHERWAIT, DEAFTIME, GIVEUP-TIME, UMOUNT's
 2 s; reported here with their times), the plants that only slow a row (giveup, k2), and the pull-moment sweep.
 """
@@ -51,7 +53,7 @@ GROUPS = [
      "the waiting call asks the disk's root port, and the transfer ends by the pull"),
     ("RESET", "fsync-ext2-1", "reset", None, "RECOVER",
      "a gone device is never reset"),
-    ("QUEUED", "fill-ext2-1", "keepqueued", None, "BUFFERS",
+    ("QUEUED", "uflood-ext2-1", "keepqueued", None, "BUFFERS",
      "a gone disk's dirty buffers, its queued writes too, given up and counted, none left"),
     ("NAMES", "umeta-ext2-1", "nometanames", None, "LINE",
      "the unmount line names files lost only through their metadata"),
