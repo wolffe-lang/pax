@@ -771,8 +771,13 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
 /// block between the change and its mark; under write-back the clock hand
 /// could take the inode's clean buffer back for it, and the change was lost
 /// (`ext2: sda2: an I/O error writing block N` on an installed root).
-fn imark(v: u64, b: u64, a: u64) {
+/// Revision 17 of the pull fix: inode `ino`, whose bytes they are, is then
+/// named in the buffer's owner word (kernel/block's `own_inode`, which only
+/// finds the buffer), so a give-up of the block names it on the unmount line.
+fn imark(v: u64, b: u64, a: u64, ino: u64) {
     dirty(v, b, C_INODE, a)
+    let per = bs(v) / vw(v, V_ISIZE)
+    block.own_inode(vw(v, V_DEV), b, bs(v), ino - ((ino - 1) % vw(v, V_IPG)) % per, ino)
 }
 
 // --- mounting ------------------------------------------------------------------
@@ -2024,7 +2029,9 @@ fn unmount_gone(v: u64) -> u64 {
 /// shared mappings; inodes whose writes were lost: I... [and N more]". B is the device's blocks given up since the
 /// mount, M and L its metadata (L the journal's logged blocks, M the rest), D the file data; P the volume's shared
 /// pages dropped unwritten (`lost_pages`); the inodes those whose file data was given up, at most LOST_NAMED by
-/// number ("none" when only metadata was lost).
+/// number ("none" when no write naming one was lost). Revision 17: also those written since the mount in an inode-table
+/// block given up, and a directory whose block was given up (its lost entries' files are gone with it); a journal's
+/// logged block names none (its log keeps it).
 fn say_gone_unmount(v: u64) {
     let dev = vw(v, V_DEV)
     let b = block.given(dev) - vw(v, V_GIVEN0)
@@ -2778,7 +2785,7 @@ pub fn touch(v: u64, ino: u64, which: u64, t: u64) {
     if which & T_CRTIME != 0 {
         put_time(v, a, I_CRTIME, I_CRTIME_EXTRA, t)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s access time to `at` and its modification time to
@@ -2798,7 +2805,7 @@ pub fn set_times(v: u64, ino: u64, at: u64, mt: u64, ct: u64, which: u64) {
     if which != 0 {
         put_time(v, a, I_CTIME, I_CTIME_EXTRA, ct)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s mode word (its type kept by the caller).
@@ -2806,7 +2813,7 @@ pub fn set_mode(v: u64, ino: u64, m: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_MODE, m)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2815,7 +2822,7 @@ pub fn set_nlink(v: u64, ino: u64, n: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_LINKS, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2828,7 +2835,7 @@ pub fn set_owner(v: u64, ino: u64, uid: u64, gid: u64) {
         w16(a + I_UID_HIGH, (uid >> 16) & 0xffff)
         w16(a + I_GID, gid & 0xffff)
         w16(a + I_GID_HIGH, (gid >> 16) & 0xffff)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2844,7 +2851,7 @@ pub fn set_size(v: u64, ino: u64, n: u64) {
     if reg {
         w32(a + I_SIZE_HIGH, n >> 32)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
     if reg && n >= 0x80000000 && vw(v, V_FR) & RO_LARGE_FILE == 0 {
         let s = sb(v)
         if s != 0 {
@@ -2861,7 +2868,7 @@ fn add_blocks(v: u64, ino: u64, up: bool) {
         let n = r32(a + I_BLOCKS)
         let per = bs(v) / 512
         w32(a + I_BLOCKS, if up { n + per } else { if n >= per { n - per } else { 0 } })
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2871,7 +2878,7 @@ fn unindex(v: u64, ino: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 && r32(a + I_FLAGS) & INDEX_FL != 0 {
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !INDEX_FL)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -3073,7 +3080,7 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
                     w16(p + I_BLOCK + 4, 4)
                     w32(p + I_FLAGS, EXTENTS_FL)
                 }
-                imark(v, ib, p)
+                imark(v, ib, p, ino)
                 bump(v, V_IALLOC)
                 return ino
             }
@@ -3117,7 +3124,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     if a != 0 {
         w16(a + I_LINKS, 0)
         w32(a + I_DTIME, t)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
@@ -3450,7 +3457,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
             return (BAD, false)
         }
         w32(a2 + I_BLOCK + top * 4, b)
-        imark(v, ib, a2)
+        imark(v, ib, a2, ino)
         if levels == 0 {
             return (b, true)
         }
@@ -3735,7 +3742,7 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
         let e = r32(a + I_BLOCK + k * 4)
         if e != 0 {
             w32(a + I_BLOCK + k * 4, 0)
-            imark(v, ib, a)
+            imark(v, ib, a, ino)
             bfree(v, e)
             // A journal that aborted here (its bitmap snapshot could not be
             // kept, so the block stayed allocated) never commits this
@@ -3765,7 +3772,7 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
                 let (a2, ib) = inode_w(v, ino)
                 if a2 != 0 {
                     w32(a2 + I_BLOCK + (11 + lvl) * 4, 0)
-                    imark(v, ib, a2)
+                    imark(v, ib, a2, ino)
                 }
             }
             cut_tree(v, ino, top, lvl, first, span, keep)
@@ -3879,7 +3886,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
         copy_bytes(a + I_BLOCK, src, n)
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !EXTENTS_FL) // X2b: a short target is no extent root
         w32(a + I_SIZE, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
         return 0
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
@@ -4082,6 +4089,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
                     w8(a + at + 7, ft)
                     copy_bytes(a + at + 8, name, len)
                     dirty(v, blk, C_DIR, a) // px151: after the inode it names
+                    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
                     return 0
                 }
                 o += rl
@@ -4107,6 +4115,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     w8(dst + 7, ft)
     copy_bytes(dst + 8, name, len)
     dirty(v, blk, C_DIR, dst) // px68: a directory's block is metadata (journalled)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, (nb + 1) * b)
     0
@@ -4145,6 +4154,7 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
         w16(a + prev + 4, r16(a + prev + 4) + r16(a + o + 4))
     }
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     // px151 (pax#442): the name's removal on the disk before the caller
     // lowers the inode's links or gives it back: written in order now.
     let _s = settle(v)
@@ -4169,6 +4179,7 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     // px151: the caller (a rename) removes the old name next, and `remove`
     // writes both in order before any inode loses a link.
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     true
 }
 
@@ -4186,6 +4197,7 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) {
     if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 {
         w32(a + rl, parent)
         dirty(v, blk, C_DIR, a)
+        block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     }
 }
 
@@ -4210,6 +4222,7 @@ pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     w8(dst + 20, 46)
     w8(dst + 21, 46)
     dirty(v, blk, C_DIR, dst) // px68: metadata
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, b)
     0
