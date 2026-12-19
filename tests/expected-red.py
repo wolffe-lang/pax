@@ -36,6 +36,9 @@ import time
 Entry = collections.namedtuple("Entry", "suite row issue prediction red precondition pre")
 
 TABLE = (
+    # PLANT (not for merge): an entry naming a closed issue (#923); the plan job's --check-issues must fail on it
+    Entry("mpx6-ext2-cache", "PLANT-CLOSED-ISSUE", 923, "never run: a plant of the table's issue check",
+          lambda f: False, "never run", lambda f: False),
 )
 
 
