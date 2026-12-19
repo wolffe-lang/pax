@@ -221,6 +221,12 @@ const ASKPORT: u64 = 417
 const ASKDL: u64 = 418
 const ASKDL2: u64 = 419
 const ASKFAILS: u64 = 420
+// Revision 17: `pax_usbd`'s request on ep0 as the waiter meets it. USBDDL and USBDDL2, ASK_DL and twice that past the
+// waiter's first look that found it outstanding (0: not met yet), USBDFAILS the failed reads counted for it; all three
+// cleared as `hub_request` sends its next.
+const USBDDL: u64 = 421
+const USBDDL2: u64 = 422
+const USBDFAILS: u64 = 423
 const OWN_USBD: u64 = 1
 const OWN_ASK: u64 = 2
 const ASKDATA: u64 = 2560
@@ -1304,7 +1310,9 @@ fn path_asked(d: u64) -> bool {
 /// failed two reads in a row (HFAILS, the count `hub_request` keeps). It waits at most ASK_US for `pax_usbd`'s request
 /// on ep0 to end (`pax_usbd` sleeps a tick between its looks, and reads its own answer when it next runs), and ASK_US
 /// for its own; a request not answered by then stays on ep0 (OWN_ASK) and is looked at again, with no wait, at each
-/// later look until it is answered or fails. Under the caller's kernel lock, interrupts off.
+/// later look until it is answered or fails. Revision 17: `pax_usbd`'s request still outstanding is a failed read
+/// past ASK_DL, and a second past twice that (`usbd_late`), so a hub that never ends one is gone (ASK_DEAF) in about
+/// 4 s, never left to the waiting stage's deadline. Under the caller's kernel lock, interrupts off.
 fn hub_ask(h: u64, port: u64, until: u64) -> (u64, u64) {
     let c = get(h, HOST)
     if get(h, HOWNER) & OWN_ASK != 0 {
@@ -1315,7 +1323,7 @@ fn hub_ask(h: u64, port: u64, until: u64) -> (u64, u64) {
     if get(h, HOWNER) & OWN_USBD != 0 && get(h, TDONE) == 0 {
         let wait = clock.deadline_us(ASK_US)
         while get(h, TDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
-        if get(h, TDONE) == 0 { return (ASK_NONE, 0) }
+        if get(h, TDONE) == 0 { return usbd_late(h) }
     }
     let data = get(h, BUFFER) + ASKDATA
     w32(data, 0)
@@ -1346,6 +1354,26 @@ fn ask_answer(h: u64) -> (u64, u64) {
     }
     if get(h, ASKFAILS) == 0 && (done || clock.expired(get(h, ASKDL))) { return ask_fail(h) }
     if get(h, ASKFAILS) == 1 && clock.expired(get(h, ASKDL2)) { return ask_fail(h) }
+    (ASK_NONE, 0)
+}
+
+/// Revision 17: `pax_usbd`'s request on hub `h`, met by the waiter still outstanding. Its clock starts at the first
+/// such look (USBDDL, USBDDL2); past ASK_DL it is one failed read, past twice that a second (USBDFAILS, each once a
+/// request), counted with every other (HFAILS): ASK_DEAF when the count says the hub is gone. `pax_usbd` cannot read
+/// its own request's end while the waiter holds the kernel lock, or CPU 0 at one processor, so the waiter bounds it.
+fn usbd_late(h: u64) -> (u64, u64) {
+    if get(h, USBDDL) == 0 {
+        put(h, USBDDL, clock.deadline_us(ASK_DL_US)); put(h, USBDDL2, clock.deadline_us(2 * ASK_DL_US))
+        put(h, USBDFAILS, 0)
+        return (ASK_NONE, 0)
+    }
+    let n = get(h, USBDFAILS)
+    if (n == 0 && clock.expired(get(h, USBDDL))) || (n == 1 && clock.expired(get(h, USBDDL2))) {
+        put(h, USBDFAILS, n + 1)
+        let fails = get(h, HFAILS) + 1
+        put(h, HFAILS, fails)
+        if usb_topology.hub_unreadable_gone(fails) { return (ASK_DEAF, 0) }
+    }
     (ASK_NONE, 0)
 }
 
@@ -1877,17 +1905,19 @@ fn root_scan(c: u64) {
 /// recovered for the next one: a timed-out TD stopped first (Stop Endpoint, xHCI §4.6.9), then `ep0_reset` (Reset
 /// Endpoint and Set TR Dequeue Pointer, §4.6.8, §4.6.10). After HUB_TRIES in a row (kernel/usb_topology's
 /// `hub_unreadable_gone`) the hub is gone with everything behind it: each device's cause kept, the hub unusable
-/// (KIND 4) and detached. A request that succeeds clears the count. Whether it succeeded.
+/// (KIND 4) and detached. A request that succeeds clears the count. Whether it succeeded. Revision 17: a request the
+/// waiter already counted as failed (`usbd_late`) is not counted again here.
 fn hub_request(d: u64, request_type: u64, request: u64, value: u64, port: u64, length: u64) -> bool {
     // revision 14: a waiter's request left on ep0 (OWN_ASK) is stopped and ep0 recovered before this one is sent
     if get(d, HOWNER) & OWN_ASK != 0 { ask_recover(d) }
+    put(d, USBDDL, 0); put(d, USBDDL2, 0); put(d, USBDFAILS, 0)
     put(d, HOWNER, get(d, HOWNER) | OWN_USBD)
     if control_k(d, request_type, request, value, port, length, false) && get(d, ACTUAL) >= length {
         put(d, HOWNER, get(d, HOWNER) & !OWN_USBD)
         put(d, HFAILS, 0)
         return true
     }
-    let fails = get(d, HFAILS) + 1
+    let fails = get(d, HFAILS) + (if get(d, USBDFAILS) == 0 { 1 } else { 0 })
     put(d, HFAILS, fails)
     if usb_topology.hub_unreadable_gone(fails) {
         cause_tree(d, CAUSE_DEAF, get(d, DEPTH), 0, 0)
