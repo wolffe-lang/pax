@@ -31,4 +31,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 need python3 cc readelf
+# pax#957: before any boot, the host-fault rule's own proof (rows-selftest.py: canned klock2 takes, each verdict seen,
+# the rule's numbers frozen) and the hold build's anchors (flush-hold.py, each refused when missing)
+python3 -I -B "$here/mpx6-ext2-cache.d/rows-selftest.py" || { echo "mpx6-ext2-cache: FAIL rows-selftest.py"; exit 1; }
+python3 -I -B "$here/mpx6-ext2-cache.d/flush-hold.py" --selftest || { echo "mpx6-ext2-cache: FAIL flush-hold.py --selftest"; exit 1; }
 exec python3 -B "$here/mpx6-ext2-cache.d/rows.py" ${args[@]+"${args[@]}"}
