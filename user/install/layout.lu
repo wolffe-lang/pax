@@ -1,0 +1,24 @@
+//! Whole-disk geometry shared by the installer and the read-only draft.
+//! Offsets and sizes are bytes. No file system or payload fit is implied.
+
+const ROOT_START: int = 69206016
+
+const ESP_START: int = 2097152
+
+const ESP_BYTES: int = 67108864
+
+const ROOT_MIN: int = 8388608
+
+const ROOT_MAX: int = 17592186040320 // (2^32 - 1) ext2 blocks of 4096 bytes
+
+/// px162: an ext3 root holds its journal in at most a quarter of its blocks.
+const ROOT_MIN_EXT3: int = 67108864
+
+/// Both callers check the geometry floor before subtracting. Round down
+/// after reserving the backup GPT, never up near the signed integer limit.
+fn root_window(bytes: int, start: int) -> (int, int, int) {
+    let end = (bytes - 33 * 512) / 4096 * 4096
+    let available = end - start
+    let capped = if available < ROOT_MAX then available else ROOT_MAX
+    (end, available, capped)
+}
