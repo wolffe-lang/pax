@@ -36,7 +36,7 @@ kernel/sync cannot import it.
   wait, and for shoot, whose holder waits only for answers, which every spinner gives.
 
 ## The calls that leave the kernel lock
-`brk`, private anonymous `mmap` (PROT_NONE reservations included), `munmap` and `mprotect`.
+`brk`, private anonymous `mmap` (PROT_NONE reservations included), `munmap`, `mprotect` and plain `mremap`.
 
 kernel/user's dispatch wraps them:
 1. Holding the kernel lock, take the caller's space's mm word.
@@ -50,9 +50,12 @@ kernel/user's dispatch wraps them:
 - the caller owns its space (a vfork child's calls stay);
 - an `mmap` is private and anonymous, with no descriptor and not shared, and with MAP_FIXED it overlaps no record;
 - a `munmap` or `mprotect` range overlaps no record;
+- `mremap` has a nonempty, aligned old range overlapping no record, a valid new size, and no flag except
+  optional `MREMAP_MAYMOVE`. The extension must be empty or the search must find a separate free range;
+  neither operation can overwrite a record. A private file mapping is still a record;
 - `brk` always qualifies.
 
-Everything else stays under the kernel lock and takes mm inside it: file and shared mappings, `/dev/zero`, `mremap`,
+Everything else stays under the kernel lock and takes mm inside it: file and shared mappings, `/dev/zero`, other `mremap` calls,
 `msync`, `madvise`, faults, and every other site in the census. The decision is made once, before the kernel lock is
 given back.
 
@@ -60,6 +63,22 @@ given back.
 - It answers shootdowns at every page, so a long eager `mmap` cannot outlast the shootdown's 1 s bound.
 - It makes no runtime allocation. The runtime's ambient slot is one kernel-wide word until the heap unit.
 - It reads nothing of the scheduler's: the area and the PML4 are passed in.
+
+### Moving a mapping
+
+The space's word excludes faults, fork, exec and other mapping changes, not user instructions. Each
+present page gets a supervisor-only destination entry first. A failed allocation removes those aliases
+without freeing the original frames. On success the kernel removes consecutive source entries with the
+same user-access bit in runs of up to 256. It waits for the old translations to be invalidated before
+making that run accessible at its new addresses. No allocation remains once the first source page goes.
+A hole stays a hole, a guard stays inaccessible and the underlying bytes never move. The operation does
+not promise a snapshot of stores that race an unmap. A refusal is returned to the syscall entry as a
+number and published to the process area only after the kernel lock is back and the caller still lives.
+
+The `remap` boot of `tests/mpx6-smp` uses a separate test kernel. It counts lock ownership at the
+work itself, checks small searches against the old page walk, measures sparse growth and relocation,
+and checks the old translations, updates from a sibling, rollback on allocation failure, and races with
+faults, munmap, fork and exec. The longest measured syscall 25 hold is printed, not a time gate.
 
 ## Everyone who must take mm, and how a miss is caught
 **The census lists every call outside kernel/vm and kernel/paging** that touches a user space's tables or an area's vm

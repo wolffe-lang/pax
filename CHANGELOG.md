@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
+  The address space's own lock protects the operation. The kernel checks reservations and file mappings
+  by their bounds, skips empty page tables, and invalidates old translations in batches before granting
+  access at the new addresses. File and shared mappings and a vfork child keep the locked path.
+
 - **An interrupted rollback no longer reopens the failed kernel trial** (#958, #959). When the previous
   kernel is already the default, sync finishes the verified rollback record before considering another
   trial. It also finishes the log and counter cleanup after a cut. A different root partition or package
