@@ -112,7 +112,8 @@ fn render_draft(d: Draft, path: str, bytes: int) {
         for x in d.changes {
             if x.slot == p.slot && x.action == "delete" { action = "delete" }
         }
-        print("{action} {p.slot} {p.first} {p.last} {p.kind} {p.id} {p.attrs} {quoted(p.name)}")
+        let flags = if action == "keep" then "0x0000000000000000" else p.attrs
+        print("{action} {p.slot} {p.first} {p.last} {p.kind} {p.id} {flags} {quoted(p.name)}")
     }
     for x in d.changes {
         if x.action == "create" { print("create {x.slot} {x.first} {x.last} {x.kind} {quoted(x.name)}") }
