@@ -37,6 +37,9 @@ idle, then umount of /mnt; the replug mounts the same image again at /mnt.
                          release. RELEASE: after the close (or the child's chdir("/"), or munmap) umount3 answers 0.
                          MOUNTS, LINE (map: P nonzero), POINT, BEFORE and FRESH as uidle.
   uflood (ext2)          40 files: LINE as uidle's, within 300 bytes; the rest as uidle.
+  umeta (ext2)           12 empty files, so only metadata is lost (their inodes, the directory's entries): LINE as
+                         uidle's, within 300 bytes, each lost file named by its inode or, missing, the directory's
+                         too; the rest as uidle.
 
 The fix's 4b rows (G_ROWS, asked by name), giveup-ext2-1 and -4: 6 MiB of plain writes, pulled while the cache holds
 them dirty, as fill; the probe holds on 30 s past the pull. The harness notes when (ms past device_del) each give-up
@@ -155,7 +158,7 @@ SEEN_MS = 1000
 EXTRA_ROWS = [f"{s}-{fs}-{n}" for s in ("exec", "cwd") for fs, n in (("ext2", 1), ("ext2", 4), ("ext3", 1))]
 # pax#921: umount of the pulled disk's volume, idle, busy three ways, a flood. Asked by name (--rows).
 U_ROWS = [f"uidle-{fs}-{n}" for fs in ("ext2", "ext3") for n in (1, 4)] + \
-    [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)]
+    [f"{s}-ext2-{n}" for s in ("ubusyopen", "ubusycwd", "ubusymap", "uflood") for n in (1, 4)] + ["umeta-ext2-1"]
 # The fix's 4b: a pulled disk's dirty buffers given up within two flusher turns, whatever their number. By name (--rows).
 G_ROWS = [f"giveup-ext2-{n}" for n in (1, 4)]
 # the kernel names the volume's device, the partition: "block: sda1: 500 blocks given up, ..." (kit-usbpull-red)
@@ -497,7 +500,7 @@ def judge_u(scn, f, problem):
     """pax#921's bounds for a u* row (the STALL bound already judged)."""
     out = []
     ops = {n: (int(v), int(e), int(ms)) for n, v, e, ms in f["op"]}
-    if scn in ("uidle", "uflood"):
+    if scn in ("uidle", "uflood", "umeta"):
         u = ops.get("umount")
         out.append(("UMOUNT", "ok" if u is not None and u[:2] == (0, 0) and u[2] <= STALL_MS else "bad", f"umount={u}"))
     else:
@@ -851,6 +854,34 @@ def selftest():
         bad.append("a flood line counting files the readback found whole passed")
     if {b: k for b, k, _f in judge("uflood-ext2-1", part.replace("were lost: 12 13", "were lost: 51 13"))}["LINE"] != "bad":
         bad.append("a flood line naming a file read back whole passed")
+    # umeta: 12 empty files, every one missing after the replug; only metadata lost (9 blocks: the 2 inode-table
+    # blocks, the directory's block, bitmaps, descriptors, superblock)
+    me = ui.replace("PULL ino 12\nPULL ino 13\n", "".join(f"PULL ino {12 + i}\n" for i in range(12))).replace(
+        "PULL wrote files=2 bytes=1048576", "PULL wrote files=12 bytes=0").replace(
+        "256 blocks given up", "9 blocks given up").replace(
+        "256 blocks (254 file data, 2 metadata", "9 blocks (0 file data, 9 metadata").replace(
+        "were lost: 12 13", "were lost: 12 13 14 15 16 17 18 2 and 5 more").replace(
+        "PULL replug file name=u00 ino=12 whole=0\nPULL replug file name=u01 ino=13 whole=0\n",
+        "".join(f"PULL replug file name=u{i:02d} ino={12 + i} whole=0 missing\n" for i in range(12)))
+    vm = {b: k for b, k, _f in judge("umeta-ext2-1", me)}
+    if [b for b, k in vm.items() if k != "ok"] or "UMOUNT" not in vm or "LINE" not in vm:
+        bad.append(f"a right umeta row judged {vm}")
+    if {b: k for b, k, _f in judge("umeta-ext2-1", me.replace("were lost: 12 13 14 15 16 17 18 2 and 5 more",
+                                                               "were lost: none"))}["LINE"] != "bad":
+        bad.append("a umeta line naming no inode passed")
+    if {b: k for b, k, _f in judge("umeta-ext2-1", me.replace("and 5 more", "and 3 more"))}["LINE"] != "bad":
+        bad.append("a umeta line counting 11 of 12 lost files passed")
+    big = me  # the same row with 16-digit inode numbers: right in every way but the line's length (315 bytes)
+    for i in range(12):
+        big = big.replace(f"PULL ino {12 + i}\n", f"PULL ino {10 ** 15 + i}\n").replace(
+            f"name=u{i:02d} ino={12 + i} ", f"name=u{i:02d} ino={10 ** 15 + i} ")
+    big = big.replace("were lost: 12 13 14 15 16 17 18 2 and 5 more",
+                      "were lost: " + " ".join(str(10 ** 15 + i) for i in range(8)) + " and 5 more")
+    lm = {b: k for b, k, f in judge("umeta-ext2-1", big)}
+    if lm["LINE"] != "bad" or [b for b, k in lm.items() if k != "ok" and b != "LINE"]:
+        bad.append(f"a umeta line over 300 bytes judged {lm}")
+    if "umeta-ext2-1" not in U_ROWS or parse_row("umeta-ext2-1") != ("root", "umeta", "ext2", "1"):
+        bad.append("the umeta row's name")
     few = ui.replace("name=u01 ino=13 whole=0", "name=u01 ino=13 whole=1").replace("were lost: 12 13", "were lost: 12")
     if [b for b, k in {b: k for b, k, _f in judge("uidle-ext2-1", few)}.items() if k != "ok"]:
         bad.append("an idle row with one file lost and named judged wrong")
@@ -1019,7 +1050,7 @@ def selftest():
         bad.append("the hubcalm rows")
     if G_ROWS != ["giveup-ext2-1", "giveup-ext2-4"] or set(G_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS):
         bad.append("the 4b rows")
-    if len(U_ROWS) != 12 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
+    if len(U_ROWS) != 13 or set(U_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS):
         bad.append("the umount rows")
     if len(EXTRA_ROWS) != 6 or set(EXTRA_ROWS) & set(ROWS + HUB_ROWS):
         bad.append("the exec and cwd rows")
