@@ -986,6 +986,7 @@ fn finish_confirmation(b: Boot, st: State, root: Root, e: Esp, hook: bool, clean
     }
     if cleanup {
         if st.conf != published { return refuse("sync", pending, 1) }
+        if st.conf == published { return 0 }
         let why = clear_attempts(b)
         if why.len != 0 { return refuse("sync", why, 1) }
         return 0
