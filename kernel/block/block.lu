@@ -4632,7 +4632,7 @@ pub fn p2_pending() -> bool {
 
 /// pax#849: the most waits off the lock (`gap`) a call's end takes for its
 /// write-through writes before it waits for them under the lock.
-const P2_ROUNDS: u64 = 256
+const P2_ROUNDS: u64 = 1099511627776 // PLANT (pax#957 budget-out): never spent
 
 /// pax#849: kernel/scratch's IO_P2 bit that says a write-through write of the
 /// call already failed (`settle_p2`, before its end): its end answers -EIO.
