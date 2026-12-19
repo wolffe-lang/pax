@@ -1027,7 +1027,7 @@ fn gate_call(nr: u64, r0: u64) -> bool {
 }
 
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
-/// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
+/// `munmap`, `mprotect` and plain `mremap`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
 /// both: the call leaves the kernel lock when the caller owns its space (a
 /// vfork child's calls stay) and, for `mmap`, it is private (MAP_SHARED's
@@ -1037,13 +1037,21 @@ fn gate_call(nr: u64, r0: u64) -> bool {
 /// off as for every system call; the word is given back before the lock is
 /// taken again. A thread ended in place (or a space no word guards) touches
 /// nothing: its result is never seen.
-fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+fn mem_call(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     let (w, saved) = mm_take_entry(nr)
     if w == 0 {
         return NEG_EINTR
     }
-    // mremap, msync, madvise and a file's or /dev/zero's mmap (px62) stay under the kernel lock, holding the word
-    if nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE || (nr == SYS_MMAP && a3 & MAP_ANON_BIT == 0) {
+    // A sibling can change the area while the entry waits. Resolve it
+    // only once the word has been taken and the caller is still live.
+    let a = area()
+    let pml4 = paging.live()
+    var off = sched.self_owns()
+    if nr == SYS_MREMAP {
+        off = off && klock.level() == 1 && vm.plain_remap(a, a0, a1, a2, a3)
+    }
+    // A record may hold an inode. Only the locked entry may change it.
+    if (nr == SYS_MREMAP && !off) || nr == SYS_MSYNC || nr == SYS_MADVISE || (nr == SYS_MMAP && a3 & MAP_ANON_BIT == 0) {
         var k: u64 = 0
         if nr == SYS_MREMAP {
             k = vm.mremap(a, pml4, a0, a1, a2, a3) // px62
@@ -1057,7 +1065,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
         sched.mm_give(w, saved)
         return k
     }
-    var off = sched.self_owns()
+    var refusal: u64 = 0
     if nr == SYS_MMAP {
         off = off && a3 & MAP_TYPE_BITS == MAP_PRIVATE_TYPE && (a3 & MAP_FIXED_BITS == 0 || vm.plain_range(a, a0, a1))
     } else if nr == SYS_MUNMAP || nr == SYS_MPROTECT {
@@ -1073,6 +1081,10 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
         r = vm.mmap(a, pml4, a0, a1, a2, a3)
     } else if nr == SYS_MUNMAP {
         r = vm.munmap(a, pml4, a0, a1)
+    } else if nr == SYS_MREMAP {
+        let (result, why) = vm.mremap_plain(a, pml4, a0, a1, a2, a3)
+        r = result
+        refusal = why
     } else {
         r = vm.mprotect(a, pml4, a0, a1, a2)
     }
@@ -1082,6 +1094,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
         sched.ambient_resume()
         tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
     }
+    if refusal != 0 && !sched.ended_here() { put_aword(A_REFUSAL, refusal) }
     r
 }
 
@@ -2247,6 +2260,9 @@ fn serve(f: u64) -> u64 {
     }
     scratch.put_word(scratch.IO_P1, 0)
     scratch.put_word(scratch.IO_WAIT, 0)
+    // Exec may have retired this thread during a remap's wait or retake.
+    // Do not consume a refusal or log through a replacement image's area.
+    if nr == SYS_MREMAP && sched.ended_here() { return f }
     // px23: what the call sent to this machine (kernel/ip's loopback
     // queue) is delivered before it returns, as a datagram over px22's
     // loopback was. A call that said "wait" while its answer was still
@@ -2925,7 +2941,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26, px27
     }
     if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MMAP || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
-        return mem_call(nr, a, pml4, a0, a1, a2, a3, a4, a5) // px166 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
+        return mem_call(nr, a0, a1, a2, a3, a4, a5) // px166 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
     }
     if nr == SYS_FLOCK {
         return files.flock(a, int32(r0), int32(a1)) // px62
