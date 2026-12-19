@@ -980,6 +980,7 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
         e.named[0].path != back.path || e.trial != "-" { return uncertain }
     if cleanup && (st.conf != restored || st.previous.sha != "-") { return uncertain }
     if cleanup { return rollback_cleanup(b, root.kernel, back) }
+    if e.conf_sha == st.pending { return "" }
     // The menu switch is already durable. Never write it a second time.
     var next = rolled_back(st)
     next.conf = restored
