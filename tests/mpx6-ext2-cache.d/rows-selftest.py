@@ -10,10 +10,12 @@ HOST-FAULT, neither PASS nor FAIL, and the boot is taken again; after 5 takes it
 request's length alone never voids a window: it is reported. The numbers are the rule's own, frozen here apart from
 rows.py's constants.
 
-The witness, FLUSH-HOLD-klockhold, is an expected-red row tied to pax#957 (tests/expected-red.py's table). Red as
-predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain, 100,000 us under the lock):
-XRED, not a failure of the suite. It FAILs when green (the issue may be fixed: the row must change), when the hold was
-not in effect (fewer than 2 FLUSHes held) or when it is red short of its prediction.
+The witness, FLUSH-HOLD-klockhold, is an expected-red row tied to pax#957 (tests/expected-red.py's table), each
+FLUSH held 1,000 ms (over the off-lock budget on any host whose TSC runs above 1.024 GHz). Red as predicted (at least
+2 FLUSHes awaited under the lock, 2 of the waits in victim's drain, 1,000,000 us under the lock): XRED, not a failure
+of the suite. It FAILs when green (the issue may be fixed: the row must change), when the hold was not in effect
+(fewer than 2 FLUSHes held), when the hold kernel states another hold than the row's (or none: its line names the
+kernel's own) or when it is red short of its prediction.
 
   python3 -I -B tests/mpx6-ext2-cache.d/rows-selftest.py
 """
@@ -23,6 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT_KEY, TAKES = "budget-out", 5
+HOLD_MS = 1000  # the witness's hold, frozen from the measured off-lock budget (284 ms at 3.61 GHz)
 COVERED = ("IO-UNDER-KLOCK-klock2", "SYNC-UNDER-KLOCK-klock2", "META-UNDER-KLOCK-klock2", "FLUSHER-UNDER-KLOCK-klock2",
            "RAW-UNDER-KLOCK-klock2", "LARGE-READ-klock2", "LARGE-PREAD-klock2")
 # each covered row's window: the phase before it and its own
@@ -110,21 +113,23 @@ def take(rows, over=(), late_only=(), data_wait=(), no_late=False, out=(), no_ou
 CHECKS = {"read": "0badc0de", "pread": "0ddba11c"}
 
 
-def hold_take(flush=5, victim=5, under_us=520000, held=10, meta_write=11, data=0):
-    """One klockhold take's serial text: the writer's window from hold0 to hold with those waits under the lock."""
+def hold_take(flush=14, victim=20, under_us=11900000, held=15, meta_write=14, data=3, hold_ms=HOLD_MS):
+    """One klockhold take's serial text: the writer's window from hold0 to hold with those waits under the lock (the
+    defaults are a measured boot's, 1,000 ms holds); `hold_ms` the hold the kernel states on its line, None none."""
+    hm = "" if hold_ms is None else f" hold-ms {hold_ms}"
     du = 5 + flush + meta_write + data
     return "\n".join([
         "klock: hold0 under-klock 10 under-klock-data 0 off-klock 100 exec-hold-max 0 exec-hold-last 0 exec-copy-last 0 "
         "disk0-reads 30",
         "klock-under: hold0 data 0 meta-read 5 meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0",
         "klock-late: hold0 seen 50 over-16ms 0 over-64ms 0 over-256ms 0 over-1024ms 0 late 3 under-us 200 "
-        "longest-us 900 held 0 victim 0 budget-out 0",
+        f"longest-us 900 held 0 victim 0{hm} budget-out 0",
         "hold: wrote 400 MiB in 100 files in 12010 ms",
         f"klock: hold under-klock {10 + du} under-klock-data {data} off-klock 3100 exec-hold-max 0 exec-hold-last 0 "
         "exec-copy-last 0 disk0-reads 30",
         f"klock-under: hold data {data} meta-read 10 meta-write {meta_write} journal 0 flush {flush} raw 0 other 0 usb 0",
         f"klock-late: hold seen 3000 over-16ms {flush} over-64ms {flush} over-256ms 0 over-1024ms 0 late 40 "
-        f"under-us {200 + under_us} longest-us 100500 held {held} victim {victim} budget-out 4",
+        f"under-us {200 + under_us} longest-us 1000279 held {held} victim {victim}{hm} budget-out 4",
         "hold: end",
         "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
 
@@ -239,8 +244,11 @@ def main():
         ("the hold not in effect, the row green: FAIL", [hold_take(held=0, flush=0, victim=0, meta_write=0,
                                                                    under_us=300)], 1, 1, {hold: ["FAIL"]}),
         ("red short of the prediction (1 wait in victim's drain): FAIL", [hold_take(victim=1)], 1, 1, {hold: ["FAIL"]}),
-        ("red short of the prediction (50,000 us under the lock): FAIL", [hold_take(under_us=50000)], 1, 1,
+        ("red short of the prediction (500,000 us under the lock): FAIL", [hold_take(under_us=500000)], 1, 1,
          {hold: ["FAIL"]}),
+        ("a hold kernel built at 100 ms, red as the 1,000 ms prediction: FAIL, the row names the kernel's hold",
+         [hold_take(hold_ms=100)], 1, 1, {hold: ["FAIL"]}),
+        ("a hold kernel that states no hold: FAIL", [hold_take(hold_ms=None)], 1, 1, {hold: ["FAIL"]}),
     ]
     for title, takes, boots, failed, expect in witness:
         good += check(rows, title, takes, boots, failed, expect, "klockhold", "klockhold")
@@ -249,10 +257,11 @@ def main():
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
     good += listed
     rule = getattr(rows, "LATE_OUT", None), getattr(rows, "LATE_TAKES", None)
-    frozen = rule == (OUT_KEY, TAKES) and not hasattr(rows, "LATE_BOUND_MS")
+    frozen = rule == (OUT_KEY, TAKES) and not hasattr(rows, "LATE_BOUND_MS") and getattr(rows, "HOLD_MS", None) == HOLD_MS
     print(("PASS" if frozen else "FAIL") + f" ROWS-SELFTEST the rule's numbers in rows.py: trigger and takes {rule}, "
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
-          f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'})")
+          f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
+          f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
     total = len(cases) + 1 + len(witness) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
