@@ -1434,8 +1434,10 @@ fn paxcpus(base: u64) -> u64 {
     n = put_b(base, n, 10)
     // pax#957: the disk requests' latencies (kernel/block's `lat`): those whose end a spinning processor saw (`seen`,
     // each timed from its hand-over), how many of them took 16, 64, 256 and 1024 ms or more, the ends first seen by a
-    // pump (`late`, untimed), the microseconds processors waited for requests holding the kernel lock, and the
-    // longest seen latency, all since the boot
+    // pump (`late`, untimed), the microseconds processors waited for requests holding the kernel lock, the
+    // longest seen latency, and the off-lock wait budgets spent with a disk still owed (`budget-out`: calls, flusher
+    // turns, faults and exec copies that went on to wait under the lock; kernel/block's `budget_out`), all since the
+    // boot
     n = put_s(base, n, "io-late seen ")
     n = put_dec(base, n, block.lat(block.LAT_SEEN))
     n = put_s(base, n, " over-16ms ")
@@ -1452,6 +1454,8 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, block.lat(block.LAT_UNDER_US))
     n = put_s(base, n, " longest-us ")
     n = put_dec(base, n, block.lat(block.LAT_LONGEST_US))
+    n = put_s(base, n, " budget-out ")
+    n = put_dec(base, n, block.budget_outs())
     n = put_b(base, n, 10)
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each

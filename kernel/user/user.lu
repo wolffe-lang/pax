@@ -757,7 +757,14 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
                 sched.mm_give(w, saved)
                 // A sibling may replace this mapping or end the caller in
                 // the gap. Retake from scratch, even on a refused wait.
-                if block.gap(disk) { waits += 1 } else { waits = 64 }
+                if block.gap(disk) {
+                    waits += 1
+                    if waits == 64 {
+                        block.budget_out() // pax#957: the waits spent: the fault reads under the lock
+                    }
+                } else {
+                    waits = 64
+                }
                 if sched.ended_here() { return false }
                 continue
             }
@@ -2036,7 +2043,11 @@ fn serve(f: u64) -> u64 {
     var bw = tree.tick()
     var brounds: u64 = 0
     while bw != 0 {
-        if brounds >= IO_ROUNDS || !block.gap(block.disk_of(bw - 1)) {
+        let spent = brounds >= IO_ROUNDS
+        if spent {
+            block.budget_out() // pax#957: the rounds spent: the commit is waited for under the lock
+        }
+        if spent || !block.gap(block.disk_of(bw - 1)) {
             let _n = tree.boundary_again(true)
             break
         }
@@ -2222,6 +2233,9 @@ fn serve(f: u64) -> u64 {
         rounds += 1
         if sched.ended_here() {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
+        }
+        if waited && rounds == IO_ROUNDS {
+            block.budget_out() // pax#957: the call's rounds spent: what it still waits for, it waits for under the lock
         }
         if !waited || rounds >= IO_ROUNDS {
             // A refused gap is not a completed read budget. Leave the

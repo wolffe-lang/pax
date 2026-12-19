@@ -433,6 +433,9 @@ export fn pax_flushd(_arg: u64) {
                 r = tree.sync_all()
             }
             if r == block.AGAIN {
+                if t >= DRAIN_ROUNDS {
+                    block.budget_out() // pax#957: the turn's rounds spent: the rest is waited for under the lock
+                }
                 block.p1_off()
                 let _e = tree.sync_all()
             }
