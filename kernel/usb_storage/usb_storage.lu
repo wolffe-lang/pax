@@ -259,7 +259,7 @@ fn bot(p: u64, len: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> u
 /// would only wait out its deadline: the unit down at once, said once.
 fn recover(p: u64, stage: str, code: u64) -> u64 {
     put(p, U_ERRS, get(p, U_ERRS) + 1)
-    if code == GONE_CODE || gone(get(p, U_DEV)) {
+    if code == GONE_CODE + 1 && gone(get(p, U_DEV)) { // plant: part 3 out, a gone device reset as any other
         if get(p, U_UP) != 0 {
             let s = sync.acquire(sync.console())
             tag(p)
