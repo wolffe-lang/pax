@@ -6,9 +6,9 @@ an open issue) and its judge. Synthetic tables and rows, no suite, no network: e
 Planted: a listed row that turned green, a listed row whose precondition is missing, a listed row red in a way its
 entry does not predict, an entry naming a closed issue, a row listed twice, an entry missing a part, facts a
 prediction needs but the suite did not give. Each must FAIL. The issue check (`--check-issues`, the plan job) reads
-each issue through a stand-in for `gh api`: a closed issue, an issue that does not exist, and an issue the service
-never answers (5 tries of 10 s at most, waits of 2, 4, 8 and 16 s, 60 s of tries and waits in all) each fail
-with a line of its own, the service's
+each issue through a stand-in for `gh api`: a closed issue, an issue that does not exist, a pull request (merged or
+open: the issue API answers for one as an issue) and an issue the service never answers (5 tries of 10 s at most,
+waits of 2, 4, 8 and 16 s, 60 s of tries and waits in all) each fail with a line of its own, the service's
 saying the job may be rerun, and none is a pass. Controls: a listed row red as predicted is XRED (the suite passes),
 a row not listed is judged as written, and a 502 that clears on a retry reads the issue. Then the real table must be
 well formed.
@@ -116,6 +116,9 @@ def main():
 
     OPEN, CLOSED = (0, '{"state": "open"}', ""), (0, '{"state": "closed"}', "")
     BAD, GONE = (1, "", "gh: HTTP 502: Bad Gateway"), (1, "", "gh: Not Found (HTTP 404)")
+    # a pull request, as the issue API answers for one: a state and a pull_request object
+    MERGED_PR = (0, '{"state": "closed", "pull_request": {"merged_at": "2026-12-01T00:00:00Z"}}', "")
+    OPEN_PR = (0, '{"state": "open", "pull_request": {"merged_at": null}}', "")
 
     def reading(script, table_=table):
         run, calls = runner(script)
@@ -140,6 +143,14 @@ def main():
     lines, calls, slept = reading({101: [BAD, BAD, OPEN], 202: [OPEN]})
     show("a 502 twice then an answer: open, after waits of 2 and 4 s", lines == [] and calls[101] == 3
          and slept == [2, 4], (lines, calls, slept))
+    lines, calls, slept = reading({101: [OPEN], 202: [MERGED_PR]})
+    show("planted: an entry naming a merged pull request: its own line, not 'closed', no retry",
+         len(lines) == 1 and lines[0][0] == "pull" and "#202" in lines[0][1] and "pull request" in lines[0][1]
+         and "closed" not in lines[0][1] and calls[202] == 1 and slept == [], (lines, calls, slept))
+    lines, calls, slept = reading({101: [OPEN], 202: [OPEN_PR]})
+    show("planted: an entry naming an open pull request: its own line, never read as an open issue",
+         len(lines) == 1 and lines[0][0] == "pull" and "#202" in lines[0][1] and "pull request" in lines[0][1]
+         and calls[202] == 1 and slept == [], (lines, calls, slept))
     lines, calls, slept = reading({101: [OPEN], 202: [GONE]})
     show("planted: an issue that does not exist: its own line, no retry",
          len(lines) == 1 and lines[0][0] == "missing" and "does not exist" in lines[0][1] and calls[202] == 1
@@ -164,6 +175,7 @@ def main():
          "not tried)", [k for k, _ in lines] == ["service", "service"] and calls[101] == 3 and slept == [2, 4]
          and 202 not in calls, (lines, calls, slept))
     for title, script in (("a closed issue", {101: [OPEN], 202: [CLOSED]}),
+                          ("an open pull request", {101: [OPEN], 202: [OPEN_PR]}),
                           ("an unreadable issue", {101: [OPEN], 202: [BAD]})):
         run, _ = runner(script)
         code = er.check_issues(table, er.reader(run, lambda s: None), lambda line: None)
