@@ -407,6 +407,16 @@ fn dg(i: u64) -> u64 {
     w
 }
 
+/// One of the four big-endian words measured by `report` at boot, for
+/// `/proc/pax-boot`. The flag is false for an absent measurement or a
+/// word outside 0..4. No caller can replace the measurement.
+pub fn measured_word(i: u64) -> (bool, u64) {
+    // # Safety: like dg, read only after report, which runs before userspace.
+    let ok = unsafe { dg_ok }
+    if !ok || i >= 4 { return (false, 0) }
+    (true, dg(i))
+}
+
 /// The line, from the kept digest.
 fn put_line() {
     log.put("kernel: ")
