@@ -29,13 +29,21 @@
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path (but the one shootdown `pick_force` asks, only under `pax.pickshoot`), and a kernel
 #                     change under one of its hunks is red here before any build.
+#   LEDGER-BRACKETS   in the test build's kernel (the patch applied to a copy of kernel/), every place that gives the
+#                     kernel lock back for a call (`klock.give_for_call()`) closes its ledger hold first
+#                     (`testwords.ledger_gave_call()` right before it), and every retake (`klock.take_after_call()`) is
+#                     counted from a reading of its own (`let X = testwords.ledger_now()` right before it, and
+#                     `testwords.ledger_retook(X)` or `testwords.ledger_took_sys(nr, X)` right after it; blank and comment
+#                     lines between are skipped), with as many gives as retakes in each function. A retake the ledger
+#                     does not count makes klock-overtakes' `takes` and the ledger's `fresh` differ, and leaves the
+#                     giving processor's hold open across time it did not hold the lock (pax#955: sched.mm_exit).
 #   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
 #                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
 #                     (`frameaudit`, `pax-frames`, `PAXFRAMES`) and (pax#957) no wait record's file (`disk_text`,
 #                     `pax-diskwait`, `PAXDISKWAIT`): the shipped kernel is built from them as they are.
 #   BUILD-KERNEL-TESTONLY  tools/build-kernel names the test-build modules (lockled, frameaudit) and the work-counter
 #                     overlay inside its --test-words block alone, so the shipped kernel's build never runs those lines.
-#   ledger-patch.py ROOT        the rows for a checkout (exit 1 if either is red)
+#   ledger-patch.py ROOT        the rows for a checkout (exit 1 if any is red)
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -61,6 +69,9 @@ FORMS = [
     # stage 3a, unit 2: kernel/user's memory call, its fresh retake of the kernel lock keyed by the call's number
     r'testwords\.ledger_took_sys\(nr, t0\)',
     r'testwords\.ledger_retook\(t0\)',
+    # pax#955: the thread exit's retake (sched.mm_exit), read into `tx` because its `t0` is the exit's start, which
+    # mm_exit_late(t0) reads after the take
+    r'testwords\.ledger_retook\(tx\)',
     # stage 3a, unit 2 (KLOCK-LEDGER (c)): CPU 0's tick hands testwords kernel/clock's reading between two TSC reads
     r'use clock',
     r'testwords\.ledger_clock\(t2, clock\.now_ns\(\)\)',
@@ -197,6 +208,72 @@ def check_patch(root):
     return why
 
 
+GIVE, TAKE = 'klock.give_for_call()', 'klock.take_after_call()'
+FN = re.compile(r'\s*(?:pub\s+)?fn\s+(\w+)\s*\(')
+NOW = re.compile(r'let (\w+) = testwords\.ledger_now\(\)')
+
+
+def near(lines, i, step):
+    # the nearest line before (step -1) or after (step 1) line i that is neither blank nor a comment
+    j = i + step
+    while 0 <= j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith('//')):
+        j += step
+    return lines[j].strip() if 0 <= j < len(lines) else ''
+
+
+def bracket_sites(top):
+    # each give and retake under top/kernel: (kind, 'module:function', 'file:line', bracketed)
+    found = []
+    for p in sorted((pathlib.Path(top) / 'kernel').rglob('*.lu')):
+        fn, lines = None, p.read_text(errors='replace').split('\n')
+        for i, line in enumerate(lines):
+            m = FN.match(line)
+            if m:
+                fn = m[1]
+            s = line.strip()
+            if s not in (GIVE, TAKE):
+                continue
+            if s == GIVE:
+                ok = near(lines, i, -1) == 'testwords.ledger_gave_call()'
+            else:
+                r, after = NOW.fullmatch(near(lines, i, -1)), near(lines, i, 1)
+                ok = bool(r) and (after == f'testwords.ledger_retook({r[1]})'
+                                  or re.fullmatch(rf'testwords\.ledger_took_sys\(\w+, {r[1]}\)', after) is not None)
+            found.append(('give' if s == GIVE else 'take', f'{p.parent.name}:{fn}', f'{p.relative_to(top)}:{i + 1}', ok))
+    return found
+
+
+def check_brackets(root):
+    # LEDGER-BRACKETS: (faults, sites) for the test build's kernel, the patch applied to a copy of kernel/
+    p = pathlib.Path(root) / 'tests/mpx6-smp.d/ledger.patch'
+    if not p.exists():
+        return ['no tests/mpx6-smp.d/ledger.patch'], []
+    with tempfile.TemporaryDirectory() as td:
+        t = pathlib.Path(td) / 'copy'
+        shutil.copytree(pathlib.Path(root) / 'kernel', t / 'kernel')
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=td)
+        r = subprocess.run(['git', 'apply', str(p.resolve())], cwd=t, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            return ['the patch does not apply to kernel/ as it is, so the test build cannot be read: '
+                    + ' '.join(r.stderr.split())[:120]], []
+        found = bracket_sites(t)
+    why = []
+    for kind, name, where, ok in found:
+        if not ok and kind == 'give':
+            why.append(f'{name}: the give at {where} does not close its ledger hold first (testwords.ledger_gave_call())')
+        elif not ok:
+            why.append(f'{name}: the retake at {where} is not counted from a reading of its own (let X = '
+                       'testwords.ledger_now() before it; testwords.ledger_retook(X) or ledger_took_sys(nr, X) after it)')
+    for name in sorted({z[1] for z in found}):
+        g = sum(1 for z in found if z[1] == name and z[0] == 'give')
+        k = sum(1 for z in found if z[1] == name and z[0] == 'take')
+        if g != k:
+            why.append(f'{name}: {g} give(s) and {k} retake(s)')
+    if not found:
+        why.append("no klock.give_for_call() or klock.take_after_call() in the test build's kernel: nothing to check")
+    return why, found
+
+
 def check_kernel(root):
     hits = []
     for d, pat in (('kernel', '*.lu'), ('boot', '*.S')):
@@ -239,6 +316,17 @@ def rows(root):
         names = ', '.join(f.split('/')[1] for f in FILES)
         print(f'PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/ {names} alone, adds only the ledger\'s '
               f'forms, and applies to kernel/ as it is')
+    why, found = check_brackets(root)
+    gives, takes = [z for z in found if z[0] == 'give'], [z for z in found if z[0] == 'take']
+    tally = (f'{sum(z[3] for z in gives)} of {len(gives)} gives and {sum(z[3] for z in takes)} of {len(takes)} retakes '
+             'bracketed')
+    if why:
+        print(f'FAIL LEDGER-BRACKETS: {tally}; {"; ".join(why[:3])}' + (f' (and {len(why) - 3} more)' if len(why) > 3 else ''))
+        rc = 1
+    else:
+        print(f'PASS LEDGER-BRACKETS: {tally}, in {len({z[1] for z in found})} functions '
+              f'({", ".join(sorted({z[1] for z in found}))}): each give closes its ledger hold first and each retake '
+              'is counted from a reading of its own, so klock-overtakes\' takes and the ledger\'s fresh agree')
     bk = pathlib.Path(root) / 'tools/build-kernel'
     bw = check_build_kernel_text(bk.read_text()) if bk.exists() else ['no tools/build-kernel']
     if bw:
@@ -781,6 +869,52 @@ def selftest():
             'while i < KERNEL_FIRST', 'while i + 1 < KERNEL_FIRST')}, False, True, says=r"not of the ledger's forms")
         run('place renamed to something else: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace('fn place_walk(', 'fn place_other(')},
             False, True, says=r'a removed line not given back')
+
+        # LEDGER-BRACKETS (pax#955): every give closes its ledger hold first, every retake is counted from its own
+        # reading, in the test build's kernel; the patch row's verdict is named beside each case
+        def runb(name, base, hooked, want, kernel=None, count=None, says=None, patch=True):
+            root = make(td, base, hooked, kernel)
+            why, found = check_brackets(root)
+            wp = check_patch(root)
+            ok = (not why) == want and (not wp) == patch and (count is None or len(found) == 2 * count) and (
+                says is None or any(re.search(says, w) for w in why))
+            cases.append(ok)
+            print(f'{"PASS" if ok else "FAIL"} LEDGER-BRACKETS-SELFTEST {name}: brackets {"green" if not why else "red"}, '
+                  f'{len(found)} sites, patch {"green" if not wp else "red"}' + ('' if ok else f'; {why[:2]} {wp[:2]}'))
+        P = 'kernel/process/process.lu'
+        B = 'kernel/block/block.lu'
+        S = 'kernel/sched/sched.lu'
+        runb('every pair bracketed (gap, build_exec, mem_call): green, 3 pairs', BASE, HOOKED, True, count=3)
+        runb('a give that does not close its hold first: red', BASE, {**HOOKED, P: HOOKED[P].replace(
+            '    testwords.ledger_gave_call()\n', '')}, False, says=r'^process:build_exec: the give')
+        runb('a retake without its reading: red', BASE, {**HOOKED, P: HOOKED[P].replace(
+            '    let t0 = testwords.ledger_now()\n', '')}, False, says=r'^process:build_exec: the retake')
+        runb('a retake the ledger does not count: red', BASE, {**HOOKED, B: HOOKED[B].replace(
+            '    testwords.ledger_retook(t0)\n', '')}, False, says=r'^block:gap: the retake')
+        # the thread exit's wait off the lock, as kernel/sched has it (pax#955)
+        MMX = ('\npub fn mm_exit() -> (u64, u64, u64) {\n    let t0 = tsc()\n    while !ended_here() {\n'
+               '        let (w, saved, h, g, t) = mm_try(cur())\n        if h == 0 {\n            return (MM_EXIT_TAKEN, w, saved)\n'
+               '        }\n        klock.give_for_call()\n        mm_wait_free(h, g, t)\n        klock.take_after_call()\n'
+               '        ambient_resume()\n        if mm_exit_late(t0) {\n            fail()\n        }\n    }\n'
+               '    (MM_EXIT_ENDED, 0, 0)\n}\n')
+        MMXH = MMX.replace('        klock.give_for_call()\n', '        testwords.ledger_gave_call()\n        klock.give_for_call()\n').replace(
+            '        klock.take_after_call()\n', '        let tx = testwords.ledger_now()\n        klock.take_after_call()\n'
+            '        testwords.ledger_retook(tx)\n')
+        XB = {**BASE, S: BASE[S] + MMX}
+        runb('the thread exit\'s pair left out of the patch (pax#955): red, naming sched:mm_exit, the patch row green',
+             XB, {**HOOKED, S: HOOKED[S] + MMX}, False, says=r'^sched:mm_exit: the give')
+        runb('the thread exit\'s pair bracketed, its reading named tx: green, 4 pairs', XB, {**HOOKED, S: HOOKED[S] + MMXH},
+             True, count=4)
+        runb('the exit\'s retake counted from t0, the exit\'s own start: red', XB, {**HOOKED, S: HOOKED[S] + MMXH.replace(
+            'ledger_retook(tx)', 'ledger_retook(t0)')}, False, says=r'^sched:mm_exit: the retake')
+        runb('a give with no retake in its function: red', BASE, HOOKED, False,
+             kernel={**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n'
+                     '    read()\n}\n'}, says=r'^elf:load: 1 give\(s\) and 0 retake')
+        runb('a patch that does not apply: red, and says so', BASE, HOOKED, False, patch=False,
+             kernel={**BASE, P: BASE[P].replace('memory()', 'other_memory()')}, says=r'does not apply')
+        NOPAIR = (B, P, 'kernel/user/user.lu')
+        runb('no give or retake anywhere: red', {k: v for k, v in BASE.items() if k not in NOPAIR},
+             {k: v for k, v in HOOKED.items() if k not in NOPAIR}, False, patch=False, says=r'nothing to check')
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
