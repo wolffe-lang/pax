@@ -9,9 +9,9 @@
    MODE usbw (the pull fix's usb-3mw rows): as usb, but `m` runs 1 MiB past the mapping, and just before the pull
    the first 64 KiB of that tail are read (`MAP warm`): their reads go through the file's inode and indirect block,
    so those metadata are in the cache at the pull. /other's r0 is read first (`MAP read pre0`), so the read at once
-   after the pull finds it cached and takes no buffer back (kit-usbpull-red: that 1 MiB read took the warm blocks
+   after the pull finds it cached and takes no buffer back (read cold, that 1 MiB read once took the warm blocks
    back). After the read at once, the file's last page is asked for (`MAP touch`), past any read-ahead of the warm
-   read (kit-usbpull-p13: a page 64 KiB on came from read-ahead): its lookup finds the metadata in the cache, and its
+   read (a page 64 KiB on once came from read-ahead): its lookup finds the metadata in the cache, and its
    data read fails, -1 EIO; 0 bytes means the lookup itself failed. */
 #define _GNU_SOURCE
 #include <errno.h>

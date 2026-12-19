@@ -29,8 +29,8 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
                            when a write its disk refused goes to the queue again, which `victim` cannot give up)
   COPIED                   (every usb row) the pulled disk's blocks given up since boot, at most COPY_MAX (8, a
                            volume's metadata dirty at the pull): the mapping's pages were not copied into the cache
-                           again after the pull (kit-usbpull-p13: 508 in a warm row, 64 in usb-256k-1, at a head
-                           without the fix; "fewer than the mapping's pages" let those through)
+                           again after the pull (508 in a warm row and 64 in usb-256k-1 at a head without the fix;
+                           "fewer than the mapping's pages" let those through)
   END                      only when bad: no DONE or halt, a panic, a driving problem, the layout or the policy wrong,
                            the pages not all written, or the failure never seen (blk: no write error on the failing
                            disk; usb: the disk never gone); on a warm row also the warm read wrong, or the touch
@@ -252,7 +252,7 @@ def facts(text, mode):
          "panic": "PANIC" in text,
          "warm": re.findall(r"^MAP warm bytes=(-?\d+) errno=(\d+) right=(\d)$", text, re.M),
          "touch": re.findall(r"^MAP touch rc=(-?\d+) errno=(\d+)$", text, re.M),
-         # the kernel names the volume's device, the partition (kit-usbpull-red): sda1, or sda
+         # the kernel names the volume's device, the partition: sda1, or sda
          "boot_given": [int(n) for n in re.findall(r"^block: sda1?: given up since boot: (\d+) blocks", text, re.M)],
          "line_given": [int(n) for n in re.findall(r"^block: sda1?: (\d+) (?:blocks|buffers) given up", text, re.M)]}
     name = "vda" if mode == "blk" else "sda"
