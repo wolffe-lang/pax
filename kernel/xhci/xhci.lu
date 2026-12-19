@@ -1362,6 +1362,8 @@ fn ask_answer(h: u64) -> (u64, u64) {
 /// request), counted with every other (HFAILS): ASK_DEAF when the count says the hub is gone. `pax_usbd` cannot read
 /// its own request's end while the waiter holds the kernel lock, or CPU 0 at one processor, so the waiter bounds it.
 fn usbd_late(h: u64) -> (u64, u64) {
+    // plant (nobound): pax_usbd's request waited on without bound (HOWNER holds OWN_USBD whenever this is called)
+    if get(h, HOWNER) != 0 { return (ASK_NONE, 0) }
     if get(h, USBDDL) == 0 {
         put(h, USBDDL, clock.deadline_us(ASK_DL_US)); put(h, USBDDL2, clock.deadline_us(2 * ASK_DL_US))
         put(h, USBDFAILS, 0)
