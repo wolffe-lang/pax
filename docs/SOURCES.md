@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Hosted kernel rollback checks
+
+- PAX at `9d4221c4`: the installer and staged-boot jobs, `tools/ci-plan`, `tools/mkpxg`, `tools/mkrescue`
+  and the signed test inputs for the host gate and the all-tier sweep.
+- paxage `v0.3.0` (`ed35fd52`): `tools/check-transactions` for the disposable package builder, repository
+  layout and test-only commands. No other package manager or kernel implementation was consulted.
+
 ## Interrupted kernel rollback (#958, #959)
 
 - PAX at `887214d2`: read `user/pax-boot`, `user/disktools/paxfat`, `kernel/fstab`, `kernel/bootmark`,

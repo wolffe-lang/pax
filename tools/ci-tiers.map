@@ -783,6 +783,18 @@ kernel/ext2/*                   mpx6-staged
 kernel/initramfs/*              mpx6-staged
 kernel/tree/*                   mpx6-staged
 kernel/identity/*               mpx6-staged
+# The host checks run in the installer. The signed KVM sweep shares
+# mpx6-staged's hardware access and native kernel in the all tier.
+user/pax-boot/*                 mpx6-install mpx6-staged
+user/pax-rescue/*               mpx6-install mpx6-staged
+user/pxg.pin                    mpx6-staged
+tools/mkpxg                     mpx6-staged
+tools/mkpaxboot                 mpx6-staged
+tests/mpx6-install.d/rollback-*  mpx6-install mpx6-staged
+tests/mpx6-install.d/*-rollback  mpx6-install mpx6-staged
+tests/mpx6-install.d/kernel-rescue.py mpx6-install mpx6-staged
+tests/mpx6-install.d/pax-boot.py mpx6-install mpx6-staged
+tests/mpx6-install.d/flushdisk.py mpx6-install mpx6-staged
 tools/mkinitramfs               mpx6-staged
 # px118: what a boot leaves behind (tests/mpx6-bootlog): kernel/bootmark's
 # stage marks and kernel/bootlog's console in memory run in every console

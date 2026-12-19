@@ -496,8 +496,6 @@ def leg(args, fw, inputs, a, b, rescue):
     cut_state(state, before, after, ha, hb)
     print(f'PASS K-ROLLBACK-CUT-{fw} switch={switched} last-esp={last} total={len(epochs)}', flush=True)
     receipt_edges(d, fw, cut, epochs, last, a, rescue)
-    if args.sweep:
-        sweep(args, fw, d, disk, epochs, switched, a, b, rescue, before, after, (d / 'complete.state').read_text())
     text = boot_once(d, cut, fw, ha, 'replay')
     need('on /: ext3, read-write, data=ordered' in text and f'run 1: {BOOT} boot' in text and
          f'run 2: {BOOT} sync' in text and f'run 3: {BOOT} status' in text, 'missing sync or mount')
@@ -522,7 +520,11 @@ def leg(args, fw, inputs, a, b, rescue):
              'rollback did not leave exactly one log entry')
     print(f'WITNESS {fw} A={ha} B={hb} published={sha(after)} after-sync={sha(menu)} '
           f'next={pb["shas_of"](second)[0]}', flush=True)
-    return result(fw, ok)
+    # Keep the single-cut verdict visible even if the later sweep fails.
+    passed = result(fw, ok)
+    if args.sweep:
+        sweep(args, fw, d, disk, epochs, switched, a, b, rescue, before, after, (d / 'complete.state').read_text())
+    return passed
 
 
 def selftest():

@@ -1534,6 +1534,13 @@ journal replay checks another copy. The test distinguishes returning to the conf
 fourth-count halt **before** the menu switch. It does not simulate torn sectors or prove that physical
 hardware honors flushes.
 
+The default installer job runs the host replay, refusal and transition checks on every selected tier.
+On `tier all` with KVM, the staged-boot job also runs the signed kernel and rollback tests on BIOS and
+UEFI, including the entire durable-prefix sweep. It makes throwaway test keys in a network-disabled,
+unprivileged container, keeping signing material on a private memory filesystem. The TCG-only run does
+not exercise the signed firmware gate. A missing firmware, missing row, skipped row or failed command in
+a selected gate is an error.
+
 ## What a boot leaves behind (px118)
 
 A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since px118:

@@ -56,6 +56,12 @@ pax_upgrade_unit() {
 pax_boot_unit() {
     "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
     "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+    # A real host-side replay and every wrong-input refusal, even on the smoke tier.
+    local scratch
+    scratch=$(mktemp -d "$work/rollback.XXXXXX")
+    python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/rollback-gate.py" host \
+        "$work/bin/pax-boot" "$scratch/model" "$work/boot-disktools"
+    rm -rf "$scratch"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
 }

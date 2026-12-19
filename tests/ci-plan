@@ -1009,6 +1009,14 @@ expect("P3 an unknown path beside a core change", plan(["kernel/sched/sched.lu",
 expect("P3 no changed paths to read", plan(**pr), "all", SUITES)
 expect("P3 a diff git cannot take", plan(base="0" * 40, head="1" * 40, **pr), "all", SUITES)
 
+# A change to either implementation or the signed fixture must reach the
+# installer model as well as the job that owns the all-tier boot sweep.
+for path in ('user/pax-boot/main.lu', 'user/pax-rescue/main.lu', 'user/pxg.pin', 'tools/mkpxg',
+             'tests/mpx6-install.d/rollback-gate.py', 'tests/mpx6-install.d/prepare-rollback',
+             'tests/mpx6-install.d/publish-rollback', 'tests/mpx6-install.d/rollback-replay.py',
+             'tests/mpx6-install.d/flushdisk.py', 'tests/mpx6-install.d/kernel-rescue.py'):
+    expect('P2 rollback checks for ' + path, plan([path], **pr), 'pr', has=['mpx6-install', 'mpx6-staged'])
+
 # --- P10 the KVM split -----------------------------------------------------------------------
 # Two hosted samples at one head (runs 44881637188 and 44893124934 against the TCG run 44871753222): these
 # sixteen were more than 10 % faster under KVM in both and never red there; together they save about 18 % of a
@@ -1149,6 +1157,28 @@ say("      kvm: ${{ steps.plan.outputs.kvm }}\n" in blocks["plan"] and "        
     "P10 the plan reads the dispatch's accel input and hands kvm to the jobs")
 say(re.search(r"^      accel:\n        description: .*\n        type: choice\n        options: \[kvm, tcg\]\n        default: kvm\n", wf, re.M) is not None,
     "P10 the dispatch's accel input: kvm by default, tcg to run every suite on TCG")
+# The host model must run before the large installer builds, even on the
+# smoke tier. The two signed steps require KVM and both firmware images.
+installer = open(os.path.join(ROOT, 'tests/mpx6-install')).read()
+model = installer.split('pax_boot_unit() {', 1)[-1].split('\n}', 1)[0]
+host_call = '    python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/rollback-gate.py" host '
+say(host_call in model and '[ "$only" = inputs ] || pax_boot_unit' in installer,
+    'P4 rollback host gate in the default installer on every selected tier')
+signed = blocks['mpx6-staged']
+condition = "        if: needs.plan.outputs.tier == 'all' && needs.plan.outputs.kvm == 'yes'\n"
+prepare = condition + '        run: bash tests/mpx6-install.d/prepare-rollback "$RUNNER_TEMP/rollback-inputs"\n'
+verify = condition + '        run: python3 -I -B tests/mpx6-install.d/rollback-gate.py signed "$RUNNER_TEMP/rollback-inputs" "$RUNNER_TEMP/rollback-proof"\n'
+say(signed.count(prepare) == signed.count(verify) == 1 and signed.index(prepare) < signed.index(verify)
+    and 'continue-on-error' not in signed and KVM_STEP in signed,
+    'P10 signed kernel rescue and rollback sweep on the KVM all tier only')
+producer = open(os.path.join(ROOT, 'tests/mpx6-install.d/prepare-rollback')).read()
+say(all(token in producer for token in ['--network none', '--read-only', '--user "$(id -u):$(id -g)"',
+                                        '--tmpfs /work:', 'throwaway test keys', 'unset PAX_FETCH_TOKEN'])
+    and 'rollback-inputs' not in signed.split('actions/upload-artifact@v4')[-1],
+    'P10 throwaway publisher is unprivileged, offline and outside artifact paths')
+r = subprocess.run([sys.executable, '-I', '-B', os.path.join(ROOT, 'tests/mpx6-install.d/rollback-gate.py'), '--selftest'],
+                   capture_output=True, text=True)
+say(r.returncode == 0 and 'PASS K-CI-judge' in r.stdout, 'P10 rollback judge refuses missing, repeated and failed rows')
 fwrel = re.search(r"^      - name: .*\n        if: contains\(fromJSON\(needs\.plan\.outputs\.also_release\), 'mpx6-firmware'\)\n        run: tests/mpx6-firmware --tier release\n", blocks["mpx6-firmware"], re.M)
 say(fwrel is not None and "      also_release: ${{ steps.plan.outputs.also_release }}\n" in blocks["plan"],
     "P4 the plan's also_release reaches the firmware job, which runs its release legs when asked")

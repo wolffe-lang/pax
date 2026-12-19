@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Prepare a public, signed two-generation fixture. The host builds the
+# binaries and packages. Only the isolated disposable publisher signs them.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" = 1 ] || die 'usage: prepare-rollback DIR'
+[ "$(id -u)" != 0 ] || die 'run as an unprivileged user'
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || die 'the signed rollback gate requires KVM'
+need docker python3 readelf strip git
+unset PAX_FETCH_TOKEN GH_TOKEN GITHUB_TOKEN
+. "$PAX_ROOT/user/pxg.pin"
+mkdir "$1"
+out=$(cd "$1" && pwd)
+w=$(mktemp -d "${RUNNER_TEMP:?}/pax-fixture.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+mkdir -p "$w/home" "$w/tmp" "$w/client" "$w/publish" "$w/compiler" "$w/rescue" "$out/bin" "$out/fixtures"
+export HOME="$w/home" SHELL=/bin/sh TMPDIR="$w/tmp" PAX_CACHE PAX_BUILD
+load_limine_pin
+ln -s "$LIMINE_DIR" "$out/limine"
+mkdir "$out/kernel"
+cp "$PAX_BUILD/mpx6-staged/native/kernel/kmain_console.elf" "$out/kernel/"
+"$PAX_ROOT/tools/build-kernel" --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$out/test-kernel"
+"$PAX_ROOT/tools/mkpaxboot" "$w/boot"
+"$PAX_ROOT/tools/mkdisktools" "$w/disk" paxgpt paxfat paxext2
+# Use the same static rescue tool and pin as tools/mkrescue, without the
+# repair shell. The signed rows use a scripted banner and version check.
+"$PAX_ROOT/tools/fetch-std" "$w/std"
+cp "$PAX_ROOT/user/pax-rescue/"*.lu "$PAX_ROOT/user/pax-rescue/"{rescue.S,wolf.pkg} "$w/rescue/"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/compiler/cc"
+chmod 755 "$w/compiler/cc"
+(cd "$w/rescue" && PATH="$w/compiler:$PATH" WOLF_STD="$w/std/std" "$PAX_WOLF" build --release --no-cache --deny-warnings main.lu -o "$w/boot/pax-rescue")
+for tool in "$w/boot/"{pax-boot,pax-rescue} "$w/disk/"{paxgpt,paxfat,paxext2}; do
+    strip -o "$out/bin/${tool##*/}" "$tool"
+    readelf -hW "$tool" | grep -Eq 'Type: +EXEC'
+    if readelf -lW "$tool" | grep -Eq 'INTERP|DYNAMIC'; then die 'dynamic test program'; fi
+done
+# Reuse the same exact source for the static client and the test producer.
+git -C "$w/client" init -q
+"$PAX_ROOT/tools/fetch-retry" "$w/client" "$PXG_REPO" "$PXG_REV" "$PXG_REV"
+git -C "$w/client" checkout -q --detach FETCH_HEAD
+git -C "$w/client" archive --format=tar "$PXG_REV" > "$w/client.tar"
+[ "$(sha256_of "$w/client.tar")" = "$PXG_SOURCE_SHA256" ] || die 'wrong client source'
+PAX_PXG_REPO="$w/client" "$PAX_ROOT/tools/mkpxg" "$out/bin"
+pub=$w/publish
+mkdir -p "$pub/target/bin" "$pub/packages"
+cp "$out/bin/pxg" "$pub/target/bin/paxage"
+tar -xf "$w/client.tar" -C "$pub" tools/check-transactions tests/accounts/base-passwd tests/accounts/base-group
+cp "$PAX_ROOT/tests/mpx6-install.d/publish-rollback" "$pub/"
+python3 -I -B - "$pub" "$out" <<'PY'
+import runpy, sys
+from pathlib import Path
+pub, out = map(Path, sys.argv[1:])
+ct = runpy.run_path(str(pub / 'tools/check-transactions'))
+for n, name in enumerate(('kernel','test-kernel'), 1):
+    version = f'{n}-1'
+    data = (out / name / 'kmain_console.elf').read_bytes()
+    package = ct['Package']('pax-kernel', version, {f'usr/lib/pax/kernel/{version}/pax': ('file', 0o644, data)})
+    package.build(pub / 'packages')
+PY
+# No checkout, token, cache or real signing inputs are mounted. Only the
+# public files copied by publish-rollback leave the private memory volume.
+echo 'This run uses throwaway test keys generated in an isolated container.'
+image=docker.io/library/ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user "$(id -u):$(id -g)" --tmpfs /work:rw,nosuid,nodev,noexec,mode=1777,size=128m \
+    -v "$pub:/input:ro" -v "$out/fixtures:/public:rw" "$image" bash /input/publish-rollback \
+    >/dev/null 2>&1 || die 'disposable fixture publication failed'
+root=$out/fixtures/1/metadata/1.root.json
+cmp "$root" "$out/fixtures/2/metadata/1.root.json"
+printf 'PASS K-CI-fixtures public-root-sha256=%s\n' "$(sha256_of "$root")"
