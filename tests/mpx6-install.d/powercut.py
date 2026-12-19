@@ -365,7 +365,7 @@ controls = []
 def pax_replay(disk, tag, recovery):
     """PAX's next boot mounts the cut root (recovering the log when it must), then halts; e2fsck -fn clean, log empty."""
     second = boot(tag, file_drive(disk), [(1, 'cat /proc/self/mounts'), (2, 'exit')], rb'\r?\nhalt\r?\n', None)
-    m = replay_line(second, PROFILE)
+    m = replay_line(second, 'ext3')
     if recovery and (not m or int(m[1]) < 1):
         fail('the second boot did not recover the journal:\n' + second[-3000:])
     if recovery and args.ext4:
