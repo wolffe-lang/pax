@@ -4135,12 +4135,7 @@ pub fn give_up_gone() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
-        var f = hw(s, H_FLAGS)
-        if f & B_DIRTY != 0 && f & B_WQ != 0 && f & (B_IO | B_JRUN | B_JCOM | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
-            gone(key_dev(hw(s, H_KEY)) - 1) {
-            dequeue(s)
-            f = hw(s, H_FLAGS)
-        }
+        let f = hw(s, H_FLAGS)
         if f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
             gone(key_dev(hw(s, H_KEY)) - 1) {
             give_up(s)
