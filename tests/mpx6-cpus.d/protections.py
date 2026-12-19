@@ -28,6 +28,7 @@ xhci = {
  'raw_flush':'raw-report ring snapshot before logging outside the masked section',
  'command':'command enqueue or completion observation around scheduler waits',
  'control':'control transfer enqueue or completion observation around scheduler waits',
+ 'control_k':'control transfer enqueue or completion observation around scheduler waits (control, and a hub\'s own requests)',
  'pointer':'mouse registration shared with the interrupt path',
  'configure':'device endpoint publication shared with event handling',
  'drive_storage':'publish a probed unit and its partition map under the kernel lock using private CPU scratch',
@@ -38,6 +39,7 @@ xhci = {
  'control_now':'polled control transfer and completion state',
  'discard_allocations':'controller-owned frames and slot allocation rollback',
  'detach':'unlink/stop device records before freeing their DMA buffers',
+ 'ask_recover':'revision 14: a waiter\'s hub request read and the hub pipe\'s owner word cleared around the commands that recover ep0',
 }
 locks = {
  'console':'whole kernel log lines, NOT every console or screen access',

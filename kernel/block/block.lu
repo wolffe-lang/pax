@@ -324,6 +324,20 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 const S_BEHIND: u64 = 49
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
+// The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
+// s's file inode (`own`, from kernel/ext2's write path), 0 none; cleared when the slot's key goes or changes. A
+// buffer given up adds its owner to its device's lost inodes (`lose_owner`), which the unmount line names.
+// Revision 17: a directory block's owner is its directory (`own`, from kernel/ext2's directory marks); an inode-table
+// block's is OWN_MASK, its first inode at bit 32 and a bit for each of its inodes written since the buffer was read
+// (`own_inode`, from kernel/ext2's `imark`).
+const S_OWNERS: u64 = 112
+const OWN_MASK: u64 = 0x8000000000000000
+const OWN_FIRST_MAX: u64 = 0x7fffffff
+// The pull fix (part 5): the devices' lost-inode frames, a frame of LOSTS_MAX pairs (device + 1, its frame), 0 an
+// empty pair, made at the first lost inode (`lost_frame`, `set_lost_frame`); a device's pair let go with its frame
+// (`lost_reset`), and when its record is made again (`add_part_on`).
+const S_LOSTS: u64 = 113
+const LOSTS_MAX: u64 = 256
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -395,6 +409,19 @@ const D_GIVEN_SAID: u64 = 43
 const D_GMETA: u64 = 44
 const D_GMETA_BLK: u64 = 45
 const D_GMETA_KIND: u64 = 46
+// The pull fix (part 5): of D_GMETA, a journal's logged blocks (B_JMETA: committed, or in a transaction), only raised
+// (the unmount line's L). A device's lost inodes (those whose file data was given up, `lose_owner`) are in a frame of
+// their own, found through S_LOSTS: a device record has no free word (word 47 was the last; 55 and 56 are D_STEM's).
+const D_GLOG: u64 = 47
+// A device's lost-inode frame: word LOST_N the distinct inodes counted, LOST_FIRST.. the first LOST_NAMED of them in
+// the order given up, LOST_FULL 1 once the set had no room (each further inode counted, as if new), the set from
+// LOST_SET (LOST_SLOTS words, open addressing).
+const LOST_N: u64 = 0
+const LOST_FIRST: u64 = 1
+const LOST_NAMED: u64 = 8
+const LOST_FULL: u64 = 9
+const LOST_SET: u64 = 12
+const LOST_SLOTS: u64 = 500
 const D_OPENS: u64 = 48 // px79: open files on its node
 const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
 const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
@@ -812,6 +839,7 @@ fn release_pages(first: u64, n: u64) {
 fn abandon_state(sf: u64) {
     release_pages(S_HDRS, NB / HPF)
     release_pages(S_SCRS, DISKS)
+    if st(S_PTF) != 0 { frames.free(st(S_PTF)) }
     frames.free(st(S_HASH))
     // # Safety: state_up is still exclusive, with IF clear, no published disks.
     unsafe { state = 0 }
@@ -867,6 +895,14 @@ fn state_up() -> bool {
         return false
     }
     put_st(S_PTF, pf)
+    let of = zeroed()
+    if of == 0 {
+        abandon_state(sf)
+        log.put("block: no frame for the buffers' owner table")
+        log.end()
+        return false
+    }
+    put_st(S_OWNERS, of) // the pull fix (part 5)
     true
 }
 
@@ -3273,6 +3309,7 @@ fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
         put_dw(d, w, 0)
         w += 1
     }
+    lost_drop(d) // the pull fix (part 5): a record made again has no lost inodes
     put_dw(d, D_PRESENT, 1)
     put_dw(d, D_SECTORS, n)
     put_dw(d, D_FLAGS, dw(disk, D_FLAGS))
@@ -3874,10 +3911,12 @@ fn unhash(s: u64) {
     }
     put_hw(s, H_KEY, 0)
     put_hw(s, H_NEXT, 0)
+    set_owner(s, 0) // the pull fix (part 5)
 }
 
 fn rehash(s: u64, k: u64) {
     let b = bucket(k)
+    set_owner(s, 0) // the pull fix (part 5): a new block, no owner yet
     put_hw(s, H_KEY, k)
     put_hw(s, H_NEXT, rd(b))
     wr(b, s + 1)
@@ -3980,7 +4019,9 @@ fn givable(s: u64) -> bool {
 /// pax#923: givable slot `s` given up, unless it was refused only in company: then written alone first (under the
 /// lock, as the hand writes), and kept, clean, when that lands. Whether it was given up.
 fn give_or_land(s: u64) -> bool {
-    if hw(s, H_FLAGS) & B_SPLIT != 0 && write_slot(s) == 0 {
+    // the pull fix (4b): never written alone for a disk that is gone (its unit down: refused at once, or, before the
+    // unit was down, one transfer's wait each)
+    if hw(s, H_FLAGS) & B_SPLIT != 0 && !gone(key_dev(hw(s, H_KEY)) - 1) && write_slot(s) == 0 {
         return false
     }
     give_up(s)
@@ -3997,6 +4038,10 @@ fn give_up(s: u64) {
     let d = key_dev(hw(s, H_KEY)) - 1
     if f & B_JMETA != 0 {
         fault(d)
+        bump_dw(d, D_GLOG, 1) // the pull fix (part 5): the unmount line's L
+    }
+    if f & B_JMETA == 0 {
+        lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it; a logged block's log keeps it
     }
     if f & (B_META | B_JMETA) != 0 {
         let (_d, blk, _b) = parts(s)
@@ -4051,12 +4096,161 @@ fn say_given() {
     }
 }
 
+/// The pull fix (part 4): whether device `d`'s disk is gone for this boot: a USB disk whose unit is down. Its unit is
+/// never brought back (kernel/usb_storage's `recover`), and a plug-in again is a new unit and a new disk, so no write of
+/// it can land again.
+pub fn gone(d: u64) -> bool {
+    if base() == 0 || d >= count() || !present(d) {
+        return false
+    }
+    let disk = disk_of(d)
+    dw(disk, D_DRV) == DRV_USB && !usb_storage.up(dw(disk, D_UNIT))
+}
+
+/// The pull fix (part 4): whether any device's disk is gone (`gone`), so `give_up_gone`, on the cache's every miss
+/// once it is full (`victim`), passes no buffer when none is.
+fn any_gone() -> bool {
+    var d: u64 = 0
+    while d < count() {
+        if gone(d) {
+            return true
+        }
+        d += 1
+    }
+    false
+}
+
+/// The pull fix (part 4): every dirty buffer of a disk that is gone given up at once, as #923 gives up a refused write
+/// (counted in D_GIVEN and K_GIVEN, so its volume's fsync and sync answer -EIO), with no turns to wait and no write
+/// alone. Not one a request in flight holds (it ends at once, refused, and the next call takes it), nor a running or
+/// committing transaction's (kernel/ext2 gives those up after its journal has failed: `give_up_tx`), a chain's copy or
+/// a reservation's. One line for each such device that gave up any (`say_gone`). The number given up.
+/// A write queued and not yet with the driver (B_WQ, B_IO clear) is taken off the queue first and given up with the
+/// rest: nothing pumps a USB disk's queue after a pull (`tick` leaves USB disks to a call), so such a write would
+/// otherwise stay dirty and uncounted, its buffer held, to the halt.
+pub fn give_up_gone() -> u64 {
+    if base() == 0 || !any_gone() {
+        return 0
+    }
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        var f = hw(s, H_FLAGS)
+        if f & B_DIRTY != 0 && f & B_WQ != 0 && f & (B_IO | B_JRUN | B_JCOM | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
+            gone(key_dev(hw(s, H_KEY)) - 1) {
+            dequeue(s)
+            f = hw(s, H_FLAGS)
+        }
+        if f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 &&
+            gone(key_dev(hw(s, H_KEY)) - 1) {
+            give_up(s)
+            n += 1
+        }
+        s += 1
+    }
+    if n == 0 {
+        return 0
+    }
+    put_st(S_GIVES, st(S_GIVES) + 1)
+    var d: u64 = 0
+    while d < count() {
+        let g = dw(d, D_GIVEN)
+        let was = dw(d, D_GIVEN_SAID)
+        if gone(d) && g != was {
+            say_gone(d, g - was, 0)
+            put_dw(d, D_GIVEN_SAID, g)
+        }
+        d += 1
+    }
+    n
+}
+
+/// The pull fix (part 4): the give-up line of device `d`, whose disk is gone: "block: sda1: N buffers given up, their
+/// writes lost (the disk is gone); K clean ones left to the cache", with ", T of them a transaction's" after "given up"
+/// when `t` of the `n` were a journal transaction's (K3, `give_up_tx`).
+fn say_gone(d: u64, n: u64, t: u64) {
+    var clean: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let k = hw(s, H_KEY)
+        if k != 0 && key_dev(k) == d + 1 && hw(s, H_FLAGS) & (B_VALID | B_DIRTY) == B_VALID {
+            clean += 1
+        }
+        s += 1
+    }
+    log.put("block: ")
+    put_name(d)
+    log.put(": ")
+    log.dec(n as int)
+    log.put(" buffers given up")
+    if t != 0 {
+        log.put(", ")
+        log.dec(t as int)
+        log.put(" of them a transaction's")
+    }
+    log.put(", their writes lost (the disk is gone); ")
+    log.dec(clean as int)
+    log.put(" clean ones left to the cache")
+    log.end()
+}
+
+/// The pull fix (part 4, K3): whether slot `s` is a dirty buffer of device `d` that a journal transaction holds (B_JRUN,
+/// the running one; B_JCOM, the committing one) and that no request or chain copy holds (BUSY, B_SN, B_RESV).
+fn tx_takes(s: u64, d: u64) -> bool {
+    let f = hw(s, H_FLAGS)
+    let k = hw(s, H_KEY)
+    f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM) != 0 && f & (BUSY | B_SN | B_RESV) == 0 && k != 0 && key_dev(k) == d + 1
+}
+
+/// The pull fix (part 4, K3): when device `d`'s disk is gone and a journal transaction holds dirty buffers of it that
+/// can be taken (`tx_takes`), one fault counted on it first (pax#901's D_JFAULTS), so its journal, asked next
+/// (kernel/journal's `failed`), says it failed before they go (`give_up_tx`). Whether it holds any.
+pub fn tx_fault(d: u64) -> bool {
+    if base() == 0 || d >= count() || !gone(d) {
+        return false
+    }
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if tx_takes(s, d) {
+            fault(d)
+            return true
+        }
+        s += 1
+    }
+    false
+}
+
+/// The pull fix (part 4, K3): device `d`'s journal transactions' dirty buffers given up, its disk gone (kernel/ext2
+/// asks after `tx_fault` and the journal's `failed`): none can land, since a gone disk takes no commit. Counted as any
+/// given up (#923's `give_up`), and said in one line naming them (`say_gone`). The number given up.
+pub fn give_up_tx(d: u64) -> u64 {
+    if base() == 0 || d >= count() || !gone(d) {
+        return 0
+    }
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        if tx_takes(s, d) {
+            give_up(s)
+            n += 1
+        }
+        s += 1
+    }
+    if n != 0 {
+        put_st(S_GIVES, st(S_GIVES) + 1)
+        say_gone(d, n, n)
+        put_dw(d, D_GIVEN_SAID, dw(d, D_GIVEN_SAID) + n)
+    }
+    n
+}
+
 /// pax#923: a turn's give-up (kernel/fstab's flusher, each turn, under the lock): every write refused GIVE_TURNS or
-/// more turns ago given up, and named. The number given up.
+/// more turns ago given up, and named. The number given up. The pull fix (part 4): a disk that is gone first, at once.
 pub fn give_up_aged() -> u64 {
     if base() == 0 {
         return 0
     }
+    let _g = give_up_gone()
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
@@ -4087,6 +4281,215 @@ pub fn given_meta(d: u64) -> u64 {
 /// logged block); (0, CLASSES + 1) when none was.
 pub fn given_meta_last(d: u64) -> (u64, u64) {
     if base() == 0 || d >= count() || dw(d, D_GMETA) == 0 { (0, CLASSES + 1) } else { (dw(d, D_GMETA_BLK), dw(d, D_GMETA_KIND)) }
+}
+
+/// The pull fix (part 5): slot `s`'s owner (the owner table, S_OWNERS), 0 none.
+fn owner(s: u64) -> u64 {
+    let f = st(S_OWNERS)
+    if f == 0 || s >= NB { 0 } else { rd(f + hh() + s * 8) }
+}
+
+fn set_owner(s: u64, ino: u64) {
+    let f = st(S_OWNERS)
+    if f != 0 && s < NB {
+        wr(f + hh() + s * 8, ino)
+    }
+}
+
+/// The pull fix (part 5): block `blk` of device `d` (size `bsize`) holds file inode `ino`'s data (kernel/ext2's
+/// `wspan`, as a write is given the block), or (revision 17) directory `ino`'s entries (its directory marks): if the
+/// cache holds it, its owner, so a give-up can name the inode.
+pub fn own(d: u64, blk: u64, bsize: u64, ino: u64) {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return
+    }
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        set_owner(s, ino)
+    }
+}
+
+/// Revision 17: inode `ino` changed in its inode-table block `blk` of device `d` (size `bsize`), the block's first
+/// inode `first` (kernel/ext2's `imark`, after the block's mark): if the cache holds the block, `ino` joins the inodes
+/// its owner word names (OWN_MASK), so a give-up of it names every inode written there since it was read. Only the
+/// buffer is found: no block is asked for. A block holds at most 32 inodes (a block is at most a page, an inode at
+/// least 128 bytes: kernel/ext2's mount refuses others), so one beyond is not named. A known over-report: the mask is
+/// not cleared when the block lands, so an inode whose own change had landed is named too when the block is given up
+/// later for another inode's change (tests/mpx6-usb.d/pull.py's uover-ext2-1, a tracked defect, red until it is).
+pub fn own_inode(d: u64, blk: u64, bsize: u64, first: u64, ino: u64) {
+    if base() == 0 || shift_of(bsize) == 0 || ino < first || ino - first >= 32 || first > OWN_FIRST_MAX {
+        return
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB {
+        return
+    }
+    let o = owner(s)
+    let m = if o & OWN_MASK != 0 && (o >> 32) & OWN_FIRST_MAX == first { o } else { OWN_MASK | (first << 32) }
+    set_owner(s, m | (1 << (ino - first)))
+}
+
+/// The pull fix (part 5): owner word `o` of a buffer of device `d` given up: its inode counted lost (`lose_inode`),
+/// or (revision 17) each inode an inode-table block's mask names.
+fn lose_owner(d: u64, o: u64) {
+    if o & OWN_MASK == 0 {
+        lose_inode(d, o)
+        return
+    }
+    let first = (o >> 32) & OWN_FIRST_MAX
+    var i: u64 = 0
+    while i < 32 {
+        if (o >> i) & 1 != 0 {
+            lose_inode(d, first + i)
+        }
+        i += 1
+    }
+}
+
+/// The pull fix (part 5): inode `ino` (0: none) had a write of device `d` given up: counted once in the device's
+/// lost inodes, the first LOST_NAMED kept in order. Past LOST_SLOTS distinct inodes the set has no room, and each
+/// further one is counted as new (LOST_FULL). With no frame to be had, nothing is counted.
+fn lose_inode(d: u64, ino: u64) {
+    if ino == 0 || d >= count() {
+        return
+    }
+    var f = lost_frame(d)
+    if f == 0 {
+        f = zeroed()
+        if f == 0 {
+            return
+        }
+        if !set_lost_frame(d, f) {
+            frames.free(f) // no pair free: nothing is counted, as with no frame
+            return
+        }
+    }
+    let a = f + hh()
+    let n = rd(a + LOST_N * 8)
+    if rd(a + LOST_FULL * 8) == 0 {
+        var i = (ino * 2654435761) % LOST_SLOTS
+        var probes: u64 = 0
+        while probes < LOST_SLOTS {
+            let w = rd(a + (LOST_SET + i) * 8)
+            if w == ino {
+                return
+            }
+            if w == 0 {
+                wr(a + (LOST_SET + i) * 8, ino)
+                break
+            }
+            i = (i + 1) % LOST_SLOTS
+            probes += 1
+        }
+        if probes == LOST_SLOTS {
+            wr(a + LOST_FULL * 8, 1)
+        }
+    }
+    if n < LOST_NAMED {
+        wr(a + (LOST_FIRST + n) * 8, ino)
+    }
+    wr(a + LOST_N * 8, n + 1)
+}
+
+/// The pull fix (part 5): how many lost inodes a device keeps in order to name (LOST_NAMED): kernel/ext2's unmount
+/// line names at most that many.
+pub fn lost_named() -> u64 {
+    LOST_NAMED
+}
+
+/// The pull fix (part 5): how many distinct inodes of device `d` had file data given up since its claim.
+pub fn lost_count(d: u64) -> u64 {
+    if base() == 0 || d >= count() { return 0 }
+    let f = lost_frame(d)
+    if f == 0 { 0 } else { rd(f + hh() + LOST_N * 8) }
+}
+
+/// The pull fix (part 5): the `k`th of them (k < LOST_NAMED, in the order given up), 0 past the last.
+pub fn lost_inode(d: u64, k: u64) -> u64 {
+    if k >= LOST_NAMED || k >= lost_count(d) { 0 } else { rd(lost_frame(d) + hh() + (LOST_FIRST + k) * 8) }
+}
+
+/// The pull fix (part 5): device `d`'s lost inodes forgotten and their frame let go (its volume's mount, and its
+/// unmount once the line is said).
+pub fn lost_reset(d: u64) {
+    if base() == 0 || d >= count() {
+        return
+    }
+    lost_drop(d)
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame let go and its pair emptied, if it has one.
+fn lost_drop(d: u64) {
+    let f = lost_frame(d)
+    if f == 0 {
+        return
+    }
+    frames.free(f)
+    let _e = set_lost_frame(d, 0)
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame (physical), 0 none.
+fn lost_frame(d: u64) -> u64 {
+    let t = st(S_LOSTS)
+    if t == 0 {
+        return 0
+    }
+    let a = t + hh()
+    var i: u64 = 0
+    while i < LOSTS_MAX {
+        if rd(a + i * 16) == d + 1 {
+            return rd(a + i * 16 + 8)
+        }
+        i += 1
+    }
+    0
+}
+
+/// The pull fix (part 5): device `d`'s lost-inode frame set to `f` (0: its pair emptied), the table made at the first.
+/// Whether there was room (a pair of its, or an empty one; LOSTS_MAX devices at once).
+fn set_lost_frame(d: u64, f: u64) -> bool {
+    var t = st(S_LOSTS)
+    if t == 0 {
+        if f == 0 {
+            return true
+        }
+        t = zeroed()
+        if t == 0 {
+            return false
+        }
+        put_st(S_LOSTS, t)
+    }
+    let a = t + hh()
+    var empty = LOSTS_MAX
+    var i: u64 = 0
+    while i < LOSTS_MAX {
+        let k = rd(a + i * 16)
+        if k == d + 1 {
+            wr(a + i * 16 + 8, f)
+            if f == 0 {
+                wr(a + i * 16, 0)
+            }
+            return true
+        }
+        if k == 0 && empty == LOSTS_MAX {
+            empty = i
+        }
+        i += 1
+    }
+    if f == 0 {
+        return true
+    }
+    if empty == LOSTS_MAX {
+        return false
+    }
+    wr(a + empty * 16, d + 1)
+    wr(a + empty * 16 + 8, f)
+    true
+}
+
+/// The pull fix (part 5): of device `d`'s metadata given up (`given_meta`), the journal's logged blocks: only raised.
+pub fn given_logged(d: u64) -> u64 {
+    if base() == 0 || d >= count() { 0 } else { dw(d, D_GLOG) }
 }
 
 /// pax#923: whether device `d` has a refused write still waiting (a B_FAILED buffer of its key): kernel/tree then
@@ -4125,6 +4528,10 @@ fn victim() -> u64 {
     if made == 0 {
         return NB
     }
+    // the pull fix (part 4): a disk that is gone gives up every dirty buffer it may first, before the hand can queue
+    // any for writing: a queued one holds its buffer until the queue is through with it or `give_up_gone` takes it
+    // off, and a reader of another disk waits for room meanwhile (1.27 s in a pull during an ext3 fsync, without this)
+    let _g = give_up_gone()
     let s = hand_pick(made)
     if s != NB {
         return s
@@ -4159,6 +4566,13 @@ fn victim() -> u64 {
         let s2 = hand_pick(made)
         if s2 != NB {
             return s2
+        }
+    }
+    // the pull fix (part 4): a disk gone since the hand first looked gives up every dirty buffer it may; it looks again
+    if give_up_gone() != 0 {
+        let s3 = hand_pick(made)
+        if s3 != NB {
+            return s3
         }
     }
     // pax#923: every buffer is held, and some hold writes their disk refused: the one refused longest given up for

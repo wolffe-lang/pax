@@ -370,6 +370,15 @@ const V_GIVEN0: u64 = 62
 // would corrupt what the disk still holds. Linux's nearest is the errors=remount-ro mount option.
 const V_GIVENM0: u64 = 61
 const V_ROSAID: u64 = 60
+// The pull fix (part 4): 1 once `read_only`'s 7 has been said for this mount (`gone_said`).
+const V_GONESAID: u64 = 59
+// The pull fix (part 5): its device's logged blocks given up (kernel/block's `given_logged`) when it was mounted, and
+// the pages of its files' shared mappings dropped unwritten since (`lost_pages`): the unmount line's L and P.
+const V_GLOG0: u64 = 58
+const V_LOSTP: u64 = 57
+/// The pull fix (part 4): `read_only`'s reason when the volume's disk is gone (kernel/block's `gone`: a USB disk whose
+/// unit is down). Every change answers -EIO, not -EROFS (kernel/tree's `ro_errno`), and fsync and sync -EIO.
+pub const RO_GONE: u64 = 7
 const V_BALLOC: u64 = 21 // books: blocks allocated, freed, inodes made, freed
 const V_BFREE: u64 = 22
 const V_IALLOC: u64 = 23
@@ -762,8 +771,13 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
 /// block between the change and its mark; under write-back the clock hand
 /// could take the inode's clean buffer back for it, and the change was lost
 /// (`ext2: sda2: an I/O error writing block N` on an installed root).
-fn imark(v: u64, b: u64, a: u64) {
+/// Revision 17 of the pull fix: inode `ino`, whose bytes they are, is then
+/// named in the buffer's owner word (kernel/block's `own_inode`, which only
+/// finds the buffer), so a give-up of the block names it on the unmount line.
+fn imark(v: u64, b: u64, a: u64, ino: u64) {
     dirty(v, b, C_INODE, a)
+    let per = bs(v) / vw(v, V_ISIZE)
+    block.own_inode(vw(v, V_DEV), b, bs(v), ino - ((ino - 1) % vw(v, V_IPG)) % per, ino)
 }
 
 // --- mounting ------------------------------------------------------------------
@@ -949,6 +963,10 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_GIVEN0, block.given(dev)) // pax#923
     put_vw(v, V_GIVENM0, block.given_meta(dev))
     put_vw(v, V_ROSAID, 0)
+    put_vw(v, V_GONESAID, 0) // the pull fix (part 4)
+    put_vw(v, V_GLOG0, block.given_logged(dev)) // the pull fix (part 5)
+    put_vw(v, V_LOSTP, 0)
+    block.lost_reset(dev)
     put_vw(v, V_BS, bsz)
     put_vw(v, V_FIRST, first)
     put_vw(v, V_BPG, bpg)
@@ -1941,6 +1959,9 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     if vw(v, V_EXT) != 0 && journal.x_open(v) {
         return neg(EBUSY) // W1: no operation outlives its volume's mount
     }
+    if gone(v) {
+        return unmount_gone(v) // the pull fix (part 5)
+    }
     if vw(v, V_EXT) != 0 && vw(v, V_RO) != 0 && journal.active(v) {
         // W1: a journal the test entry opened on a read-only mount is closed
         // (its last commit, the checkpoint, the log emptied) before the volume
@@ -1980,6 +2001,88 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     block.release(dev)
     put_vw(v, V_USED, 0)
     r
+}
+
+/// The pull fix (part 5; pax#921): volume `v`'s unmount once its disk is gone (kernel/tree has found nothing holding
+/// it). Nothing is written: no journal closed, no superblock, no sync, since none could land. The device's chain is
+/// drained and its clean buffers forgotten (kernel/block's `forget`). Whatever of the disk is still dirty is given up,
+/// its journal's transactions after the journal (`gone_journal`). One line says what was lost since the mount
+/// (`say_gone_unmount`). Then the volume and its device are let go. 0.
+fn unmount_gone(v: u64) -> u64 {
+    let dev = vw(v, V_DEV)
+    block.forget(dev)
+    let _g = block.give_up_gone()
+    gone_journal(v)
+    say_gone_unmount(v)
+    if vw(v, V_JNL) != 0 {
+        journal.reset(v)
+    }
+    block.forget(dev)
+    block.release(dev)
+    block.lost_reset(dev)
+    put_vw(v, V_USED, 0)
+    0
+}
+
+/// The pull fix (part 5): the line of `unmount_gone`, one however large the loss: "ext2: sda1: unmounted with its disk
+/// gone; nothing was lost", or "... lost since the mount: B blocks (D file data, M metadata, L logged), P pages of
+/// shared mappings; inodes whose writes were lost: I... [and N more]". B is the device's blocks given up since the
+/// mount, M and L its metadata (L the journal's logged blocks, M the rest), D the file data; P the volume's shared
+/// pages dropped unwritten (`lost_pages`); the inodes those whose file data was given up, at most LOST_NAMED by
+/// number ("none" when no write naming one was lost). Revision 17: also those written since the mount in an inode-table
+/// block given up, and a directory whose block was given up (its lost entries' files are gone with it); a journal's
+/// logged block names none (its log keeps it). A known over-report: an inode can be named although its own change
+/// had landed, when its inode-table block is given up later for another inode's change (kernel/block's `own_inode`
+/// keeps the mask past a landing; tests/mpx6-usb.d/pull.py's uover-ext2-1 is its tracked red row). A false "lost" is
+/// named so that no loss goes unnamed, but it is still wrong.
+fn say_gone_unmount(v: u64) {
+    let dev = vw(v, V_DEV)
+    let b = block.given(dev) - vw(v, V_GIVEN0)
+    let meta = block.given_meta(dev) - vw(v, V_GIVENM0)
+    let l = block.given_logged(dev) - vw(v, V_GLOG0)
+    let pages = vw(v, V_LOSTP)
+    log.put("ext2: ")
+    block.put_name(dev)
+    if b == 0 && pages == 0 {
+        log.put(": unmounted with its disk gone; nothing was lost")
+        log.end()
+        return
+    }
+    log.put(": unmounted with its disk gone; lost since the mount: ")
+    log.dec(b as int)
+    log.put(" blocks (")
+    log.dec((b - meta) as int)
+    log.put(" file data, ")
+    log.dec((meta - l) as int)
+    log.put(" metadata, ")
+    log.dec(l as int)
+    log.put(" logged), ")
+    log.dec(pages as int)
+    log.put(" pages of shared mappings; inodes whose writes were lost:")
+    let n = block.lost_count(dev)
+    if n == 0 {
+        log.put(" none")
+    }
+    var k: u64 = 0
+    while k < n && k < block.lost_named() {
+        log.put(" ")
+        log.dec(block.lost_inode(dev, k) as int)
+        k += 1
+    }
+    if n > block.lost_named() {
+        log.put(" and ")
+        log.dec((n - block.lost_named()) as int)
+        log.put(" more")
+    }
+    log.end()
+}
+
+/// The pull fix (part 5): `n` pages of a shared mapping of volume `v`'s files dropped unwritten (kernel/tree: their
+/// record went while the volume could take no write), for the unmount line's P.
+pub fn lost_pages(v: u64, n: u64) {
+    if v < VOLS && vw(v, V_USED) != 0 {
+        put_vw(v, V_LOSTP, vw(v, V_LOSTP) + n)
+    }
 }
 
 /// px68: what the unmount and a remount read-only do first: a journalled
@@ -2095,9 +2198,28 @@ pub fn sync(v: u64, now: u64) -> u64 {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return 0
     }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4): nothing of a gone disk's can land; what was dirty is lost
+        gone_journal(v)
+        return neg(EIO)
+    }
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     let r = if journal.active(v) { journal.commit(v, now) } else { plain_sync(v) }
     if r == 0 && lost(v) { neg(EIO) } else { r } // pax#923: what was given up is never reported written
+}
+
+/// The pull fix (part 4, K3): a gone volume's journal says it failed before its transactions' buffers are given up: a
+/// fault counted on its device when a transaction holds any (kernel/block's `tx_fault`), the journal asked (`failed`:
+/// it aborts, said once), then the buffers given up (`give_up_tx`). A gone disk takes no commit, so none could land.
+fn gone_journal(v: u64) {
+    if vw(v, V_JNL) == 0 {
+        return
+    }
+    let dev = vw(v, V_DEV)
+    if block.tx_fault(dev) {
+        let _f = journal.failed(v)
+        let _t = block.give_up_tx(dev)
+    }
 }
 
 /// pax#923: whether volume `v` has lost writes since its mount: blocks of its device given up (kernel/block's
@@ -2121,6 +2243,11 @@ pub fn refusing(v: u64) -> bool {
 pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return (0, 0, 0)
+    }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4), as `sync`
+        gone_journal(v)
+        return (neg(EIO), 0, 0)
     }
     let _m = meta_lost(v) // pax#923: said at the flusher's turn after the give-up, whether or not a change is asked
     if vw(v, V_JNL) != 0 && journal.failed(v) { return (neg(EIO), 0, 0) }
@@ -2290,9 +2417,26 @@ pub fn mounted(v: u64) -> bool {
 
 /// Why volume `v` is read-only: 0 it is not; 1 the mount asked; 2 a
 /// feature; 3 the disk is; 4 its journal failed and needs a fresh boot;
-/// 6 a block of its metadata was given up (pax#923), until it is unmounted.
+/// 6 a block of its metadata was given up (pax#923), until it is unmounted;
+/// 7 (RO_GONE) its disk is gone, ahead of every other reason (the pull fix).
 pub fn read_only(v: u64) -> u64 {
-    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+    if gone(v) { RO_GONE }
+    else if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+}
+
+/// The pull fix (part 4): whether volume `v`'s disk is gone; the first time it is seen, one line says so.
+fn gone(v: u64) -> bool {
+    if v >= VOLS || vw(v, V_USED) == 0 || !block.gone(vw(v, V_DEV)) {
+        return false
+    }
+    if vw(v, V_GONESAID) == 0 {
+        put_vw(v, V_GONESAID, 1)
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": its disk is gone: the volume is read-only, and every change answers EIO")
+        log.end()
+    }
+    true
 }
 
 /// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
@@ -2300,6 +2444,9 @@ pub fn read_only(v: u64) -> u64 {
 fn meta_lost(v: u64) -> bool {
     if v >= VOLS || vw(v, V_USED) == 0 || block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
         return false
+    }
+    if block.gone(vw(v, V_DEV)) {
+        return false // the pull fix (part 4): `gone`'s line says it, not this one ("the disk refuses writes")
     }
     if vw(v, V_ROSAID) == 0 {
         put_vw(v, V_ROSAID, 1)
@@ -2641,7 +2788,7 @@ pub fn touch(v: u64, ino: u64, which: u64, t: u64) {
     if which & T_CRTIME != 0 {
         put_time(v, a, I_CRTIME, I_CRTIME_EXTRA, t)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s access time to `at` and its modification time to
@@ -2661,7 +2808,7 @@ pub fn set_times(v: u64, ino: u64, at: u64, mt: u64, ct: u64, which: u64) {
     if which != 0 {
         put_time(v, a, I_CTIME, I_CTIME_EXTRA, ct)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s mode word (its type kept by the caller).
@@ -2669,7 +2816,7 @@ pub fn set_mode(v: u64, ino: u64, m: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_MODE, m)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2678,7 +2825,7 @@ pub fn set_nlink(v: u64, ino: u64, n: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_LINKS, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2691,7 +2838,7 @@ pub fn set_owner(v: u64, ino: u64, uid: u64, gid: u64) {
         w16(a + I_UID_HIGH, (uid >> 16) & 0xffff)
         w16(a + I_GID, gid & 0xffff)
         w16(a + I_GID_HIGH, (gid >> 16) & 0xffff)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2707,7 +2854,7 @@ pub fn set_size(v: u64, ino: u64, n: u64) {
     if reg {
         w32(a + I_SIZE_HIGH, n >> 32)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
     if reg && n >= 0x80000000 && vw(v, V_FR) & RO_LARGE_FILE == 0 {
         let s = sb(v)
         if s != 0 {
@@ -2724,7 +2871,7 @@ fn add_blocks(v: u64, ino: u64, up: bool) {
         let n = r32(a + I_BLOCKS)
         let per = bs(v) / 512
         w32(a + I_BLOCKS, if up { n + per } else { if n >= per { n - per } else { 0 } })
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2734,7 +2881,7 @@ fn unindex(v: u64, ino: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 && r32(a + I_FLAGS) & INDEX_FL != 0 {
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !INDEX_FL)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2936,7 +3083,7 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
                     w16(p + I_BLOCK + 4, 4)
                     w32(p + I_FLAGS, EXTENTS_FL)
                 }
-                imark(v, ib, p)
+                imark(v, ib, p, ino)
                 bump(v, V_IALLOC)
                 return ino
             }
@@ -2980,7 +3127,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     if a != 0 {
         w16(a + I_LINKS, 0)
         w32(a + I_DTIME, t)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
@@ -3313,7 +3460,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
             return (BAD, false)
         }
         w32(a2 + I_BLOCK + top * 4, b)
-        imark(v, ib, a2)
+        imark(v, ib, a2, ino)
         if levels == 0 {
             return (b, true)
         }
@@ -3488,6 +3635,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     if a == 0 {
         return (0, 0, 0)
     }
+    block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
     (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
 }
 
@@ -3597,7 +3745,7 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
         let e = r32(a + I_BLOCK + k * 4)
         if e != 0 {
             w32(a + I_BLOCK + k * 4, 0)
-            imark(v, ib, a)
+            imark(v, ib, a, ino)
             bfree(v, e)
             // A journal that aborted here (its bitmap snapshot could not be
             // kept, so the block stayed allocated) never commits this
@@ -3627,7 +3775,7 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
                 let (a2, ib) = inode_w(v, ino)
                 if a2 != 0 {
                     w32(a2 + I_BLOCK + (11 + lvl) * 4, 0)
-                    imark(v, ib, a2)
+                    imark(v, ib, a2, ino)
                 }
             }
             cut_tree(v, ino, top, lvl, first, span, keep)
@@ -3741,7 +3889,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
         copy_bytes(a + I_BLOCK, src, n)
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !EXTENTS_FL) // X2b: a short target is no extent root
         w32(a + I_SIZE, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
         return 0
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
@@ -3944,6 +4092,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
                     w8(a + at + 7, ft)
                     copy_bytes(a + at + 8, name, len)
                     dirty(v, blk, C_DIR, a) // px151: after the inode it names
+                    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
                     return 0
                 }
                 o += rl
@@ -3969,6 +4118,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     w8(dst + 7, ft)
     copy_bytes(dst + 8, name, len)
     dirty(v, blk, C_DIR, dst) // px68: a directory's block is metadata (journalled)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, (nb + 1) * b)
     0
@@ -4007,6 +4157,7 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
         w16(a + prev + 4, r16(a + prev + 4) + r16(a + o + 4))
     }
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     // px151 (pax#442): the name's removal on the disk before the caller
     // lowers the inode's links or gives it back: written in order now.
     let _s = settle(v)
@@ -4031,6 +4182,7 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     // px151: the caller (a rename) removes the old name next, and `remove`
     // writes both in order before any inode loses a link.
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     true
 }
 
@@ -4048,6 +4200,7 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) {
     if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 {
         w32(a + rl, parent)
         dirty(v, blk, C_DIR, a)
+        block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     }
 }
 
@@ -4072,6 +4225,7 @@ pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     w8(dst + 20, 46)
     w8(dst + 21, 46)
     dirty(v, blk, C_DIR, dst) // px68: metadata
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, b)
     0

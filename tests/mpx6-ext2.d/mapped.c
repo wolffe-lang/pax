@@ -5,7 +5,14 @@
    failure (`MAP pull`, the harness pulls the disk; or `MAP armed`); then /other read at once, after one flusher turn
    (6 s) and after three (16 s); /other/hello and /bin/mapped run; the mapping unmapped and /other read again after a
    turn. `mapped after` (the next command) reads /other once more after the first program's exit. `mapped hello`
-   says so and exits 0. Every line `MAP <what> ...` at column 0. Linux ABI calls only. */
+   says so and exits 0. Every line `MAP <what> ...` at column 0. Linux ABI calls only.
+   MODE usbw (the pull fix's usb-3mw rows): as usb, but `m` runs 1 MiB past the mapping, and just before the pull
+   the first 64 KiB of that tail are read (`MAP warm`): their reads go through the file's inode and indirect block,
+   so those metadata are in the cache at the pull. /other's r0 is read first (`MAP read pre0`), so the read at once
+   after the pull finds it cached and takes no buffer back (read cold, that 1 MiB read once took the warm blocks
+   back). After the read at once, the file's last page is asked for (`MAP touch`), past any read-ahead of the warm
+   read (a page 64 KiB on once came from read-ahead): its lookup finds the metadata in the cache, and its
+   data read fails, -1 EIO; 0 bytes means the lookup itself failed. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -117,7 +124,14 @@ int main(int argc, char **argv) {
     for (long off = 0; off < size; off += 4096) memset(map + off, (int)(off / 4096) & 255, 4096);
     say("written pages=%ld", size / 4096);
     long t0;
-    if (!strcmp(mode, "usb")) {
+    int warm = !strcmp(mode, "usbw");
+    if (warm) {
+        read_back("pre0", "/other/r0", '0', now_ms());
+        errno = 0;
+        ssize_t w = pread(fd, buf, 65536, size);
+        say("warm bytes=%ld errno=%d right=%d", (long)w, w < 0 ? errno : 0, w == 65536 && right_at(buf, w, size, 'm'));
+    }
+    if (!strncmp(mode, "usb", 3)) {
         say("pull");
         long s = now_ms();
         while (!gone("/dev/sda1") && now_ms() - s < 60000) usleep(20000);
@@ -128,6 +142,13 @@ int main(int argc, char **argv) {
         say("armed");
     }
     read_back("at0", "/other/r0", '0', t0);
+    if (warm) {
+        struct stat st;
+        long last = fstat(fd, &st) == 0 ? (long)st.st_size - 4096 : size;
+        errno = 0;
+        ssize_t t = pread(fd, buf, 4096, last);
+        say("touch rc=%ld errno=%d", (long)t, t < 0 ? errno : 0);
+    }
     until(t0, 6000);
     read_back("after1", "/other/r1", '1', t0);
     until(t0, 16000);

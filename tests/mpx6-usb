@@ -16,6 +16,11 @@
 # built by tools/mkauth (login and sudo) and tools/mkdmesg; these references
 # also let ci-plan follow their source dependencies through the builders.
 # Storage runs on its own controller, not on the firmware suite's IRQ fixtures.
+# pax#921: and on the native BIOS leg, once a job, the pull fix's hosted groups
+# (tests/mpx6-usb.d/pull-hosted.py): nine rows of pull.py judged by what a slow
+# guest cannot move, each beside the same row on a kernel with that part of the
+# fix taken out (tests/mpx6-usb.d/pull-plants.py, built here on a copy of
+# kernel/), so a group is PASS only when its plant is seen red in this step.
 # It uses the same console kernel and command pair for both firmware legs.
 # `--accel` is the sessions' accelerator (auto: KVM where usable).
 set -euo pipefail
@@ -119,6 +124,10 @@ for topology in $topologies; do
         python3 -I "$d/probe-keyboard.py" "$kernel" "$rows/typing" "${opts[@]}" || failed=1
         python3 -I "$d/storage-commands.py" "$kernel" "$rows/commands" "$images/commands" "${opts[@]}" \
             --only M10-usb M13-pull || failed=1
+        if [ "$tier" = native ] && [ "$firmware" = bios ]; then
+            python3 -I -B "$d/pull-hosted.py" --selftest || failed=1
+            python3 -I -B "$d/pull-hosted.py" --kernel "$kernel" --out "$work/pull-hosted" "${opts[@]}" || failed=1
+        fi
         [ "$failed" = 0 ] || die 'USB storage rows failed'
         continue
     fi
