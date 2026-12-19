@@ -934,6 +934,76 @@ fn same_disk(base: str, uuid: str) -> bool {
     found
 }
 
+/// Only the ordinary hook on the running root can finish an interrupted
+/// confirmation. The command line selects an entry, not an identity: use
+/// the kernel's measurement of the loaded file, not a digest from the ESP.
+fn measured_candidate(b: Boot, st: State) -> bool {
+    if b.rows || b.cmdline.len != 0 || b.disk.len != 0 || b.tools != "/bin" { return false }
+    let cmd = fs_read_text("/proc/cmdline") else |_| { return false }
+    if cmd.trim() != "{st.base} {kernel_word(st.default_k.sha)}" { return false }
+    let facts = fs_read_text("/proc/pax-boot") else |_| { return false }
+    var found = false
+    for line in facts.lines() {
+        if line.starts_with("kernel-sha256 ") {
+            if found || line != "kernel-sha256 {st.default_k.sha}" { return false }
+            found = true
+        }
+    }
+    found
+}
+
+fn clear_attempts(b: Boot) -> str {
+    let path = "{b.root}{ATTEMPTS}"
+    if !fs_exists(path) { return "" }
+    fs_remove(path) else |_| { return "{path} cannot be removed" }
+    fs_sync_dir("{b.root}{STATE_DIR}") else |_| { return "{b.root}{STATE_DIR} cannot be synced" }
+    ""
+}
+
+/// Some boots lost power after the receipt but before clearing the count.
+/// The old trial menu without its trial word still names A for rescue. A
+/// later ordinary sync may refresh rescue, but replay never rewrites FAT.
+fn finish_confirmation(b: Boot, st: State, root: Root, e: Esp, hook: bool, cleanup: bool) -> int {
+    let pending = "confirmation-pending: boot the verified candidate to finish confirmation"
+    let d = copy st.default_k
+    let back = copy st.previous
+    if st.generation == "-" || st.generation != root.generation {
+        return refuse("sync", "confirmation-pending: package generation mismatch", 1)
+    }
+    if !hook || d.sha.len != 64 || d.sha != root.kernel.sha || d.version != root.kernel.version ||
+        d.sha == st.failed || back.sha.len != 64 || back.sha == d.sha || !same_disk(st.base, e.uuid) ||
+        st.efi != e.efi || st.bios != e.bios || e.trial != "-" || e.named.len != 2 ||
+        e.named[0].sha != d.sha || e.named[0].path != d.path || e.named[1].sha != back.sha ||
+        e.named[1].path != back.path || st.rescue.version != e.rescue.version ||
+        st.rescue.path != e.rescue.path || st.rescue.sha != e.rescue.sha || !measured_candidate(b, st) {
+        return refuse("sync", pending, 1)
+    }
+    let prior = conf_text([copy d, copy back], st.base, st.rescue, d.sha)
+    let published = text_sha(without_trial(prior))
+    let counter = fs_read_text("{b.root}{ATTEMPTS}") else |_| { return refuse("sync", pending, 1) }
+    if e.conf_sha != published || (counter != "10000000" && counter != "11000000") {
+        return refuse("sync", pending, 1)
+    }
+    if cleanup {
+        if st.conf != published { return refuse("sync", pending, 1) }
+        let why = clear_attempts(b)
+        if why.len != 0 { return refuse("sync", why, 1) }
+        return 0
+    }
+    if st.confirmed != back.sha || st.trial != d.sha || st.conf != text_sha(prior) || st.pending != published {
+        return refuse("sync", pending, 1)
+    }
+    var next = copy st
+    next.confirmed = d.sha
+    next.trial = "-"
+    next.conf = published
+    next.pending = "-"
+    if !write_state(b, next) { return refuse("sync", "cannot save the confirmation receipt", 1) }
+    let why = clear_attempts(b)
+    if why.len != 0 { return refuse("sync", why, 1) }
+    0
+}
+
 /// Decide a pending trial switch before planning any ESP writes. A published rollback
 /// has one exact possible menu, not just the absence of a trial word. The original
 /// receipt still names both kernels until its replacement reaches the root journal.
@@ -968,9 +1038,6 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
             st.default_k.version != root.kernel.version { return uncertain }
         let prior = conf_text([copy st.default_k, copy back], st.base, st.rescue, st.trial)
         if text_sha(prior) != st.conf { return uncertain }
-        if st.pending == text_sha(without_trial(prior)) {
-            return "confirmation-pending: finish confirmation from the candidate; leaving menu and receipt unchanged"
-        }
         if st.pending != restored { return uncertain }
         if e.conf_sha == st.conf {
             return "rollback-not-published: the trial menu is still in place; leaving menu and receipt unchanged"
@@ -990,7 +1057,7 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
     failed_reason(root.kernel)
 }
 
-fn sync(b: Boot, quiet: bool) -> int {
+fn sync(b: Boot, hook: bool) -> int {
     if !b.rows && !is_root() { return refuse("sync", "not root: run it as sudo pax-boot sync", 1) }
     let held = take_lock(b)
     if held.why.len != 0 { return refuse("sync", held.why, 7) }
@@ -1004,6 +1071,18 @@ fn sync(b: Boot, quiet: bool) -> int {
     if swhy.len != 0 { return refuse("sync", swhy, 1) }
     let e = read_esp(b, st, root)
     if e.why.len != 0 { return refuse("sync", e.why, 1) }
+    // No writer may promote B merely because a menu lacks the trial word.
+    // Only boot_hook calls sync with hook=true, after startup recovery.
+    if st.found && st.trial != "-" && st.pending != "-" && st.previous.sha != "-" {
+        let prior = conf_text([copy st.default_k, copy st.previous], st.base, st.rescue, st.trial)
+        if st.pending == text_sha(without_trial(prior)) {
+            return finish_confirmation(b, st, root, e, hook, false)
+        }
+    }
+    if st.found && st.trial == "-" && st.pending == "-" && st.confirmed == st.default_k.sha &&
+        st.default_k.sha == root.kernel.sha && st.previous.sha != "-" && fs_exists("{b.root}{ATTEMPTS}") {
+        return finish_confirmation(b, st, root, e, hook, true)
+    }
     let recovery = replay_trial(b, st, root, e)
     if recovery.len != 0 { return refuse("sync", recovery, 1) }
     let (p, pwhy) = plan(b, st, root, e)
@@ -1024,7 +1103,7 @@ fn sync(b: Boot, quiet: bool) -> int {
         if !st.found || state_text(next) != state_text(st) {
             if !write_state(b, next) { return refuse("sync", "{b.root}{STATE_DIR}/state cannot be written", 1) }
         }
-        if !quiet { print("pax-boot: in step: the partition at generation {root.generation}, {summary(p)}") }
+        if !hook { print("pax-boot: in step: the partition at generation {root.generation}, {summary(p)}") }
         return 0
     }
     let space = space_why(b, e, p)
@@ -1091,6 +1170,7 @@ fn confirm(b: Boot) -> int {
     let (st, swhy) = read_state(b)
     if swhy.len != 0 { return refuse("confirm", swhy, 1) }
     if !st.found { return refuse("confirm", "no state: run sudo pax-boot sync first", 1) }
+    if st.pending != "-" { return refuse("confirm", "pending boot switch: run the normal boot hook first", 1) }
     let word = running_word(b)
     var k = none_kernel()
     for c in [copy st.default_k, copy st.previous] {
@@ -1156,8 +1236,7 @@ fn end_trial(b: Boot, st: State, k: Kernel) -> str {
     next.trial = "-"
     let why = put_conf(b, st, e, without_trial(text), next)
     if why.len != 0 { return why }
-    if fs_exists("{b.root}{ATTEMPTS}") { fs_remove("{b.root}{ATTEMPTS}") else |_| {} }
-    ""
+    clear_attempts(b)
 }
 
 /// The trial's end when it failed (B4): run by the kernel as the first program once the trial kernel's attempts are
