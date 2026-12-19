@@ -5,7 +5,7 @@
 # reaches it too (pax#647): the copy rows exercise kernel/files/files.lu's
 # copies out of a volume's buffers.
 #
-#   tests/mpx6-ext2-cache [--kernel ELF] [--rows scene,pressure,modes,copy,copy3,tar]
+#   tests/mpx6-ext2-cache [--kernel ELF] [--hold-kernel ELF] [--rows scene,pressure,modes,copy,copy3,tar,...]
 #                         [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The rows, the disks and the probe (user/elf/churn.c) are
@@ -19,11 +19,12 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
-usage="usage: tests/mpx6-ext2-cache [--kernel ELF] [--rows LIST] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2-cache [--kernel ELF] [--hold-kernel ELF] [--rows LIST] [--firmware bios|uefi|both] [--tier native|release|both]"
 args=()
 while [ $# -gt 0 ]; do
     case $1 in
         --kernel)   args+=(--kernel "$2"); shift 2 ;;
+        --hold-kernel) args+=(--hold-kernel "$2"); shift 2 ;;  # pax#957: the witness's kernel, built elsewhere
         --rows)     args+=(--rows "$2"); shift 2 ;;
         --firmware) args+=(--firmware "$2"); shift 2 ;;
         --tier)     args+=(--tier "$2"); shift 2 ;;
@@ -35,4 +36,6 @@ need python3 cc readelf
 # the rule's numbers frozen) and the hold build's anchors (flush-hold.py, each refused when missing)
 python3 -I -B "$here/mpx6-ext2-cache.d/rows-selftest.py" || { echo "mpx6-ext2-cache: FAIL rows-selftest.py"; exit 1; }
 python3 -I -B "$here/mpx6-ext2-cache.d/flush-hold.py" --selftest || { echo "mpx6-ext2-cache: FAIL flush-hold.py --selftest"; exit 1; }
+# pax#957: expected-red rows, each tied to an open issue (FLUSH-HOLD-klockhold among them): the table well formed
+python3 -I -B "$here/expected-red.py" --check || { echo "mpx6-ext2-cache: FAIL tests/expected-red.py --check"; exit 1; }
 exec python3 -B "$here/mpx6-ext2-cache.d/rows.py" ${args[@]+"${args[@]}"}

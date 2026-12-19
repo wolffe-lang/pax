@@ -89,6 +89,15 @@
                         one pread of 4 MiB + 37 bytes from disjoint cold
                         ranges of BIG; counts, offsets and checksums).
                         Prints `klock: end`.
+     churn hold DIR SECS
+                        pax#957's witness writer: DIR made, the io lines
+                        (as klock's) at `hold0`; then files DIR/fNNNNNN of
+                        4 MiB written one after another in 64 KiB writes,
+                        each unlinked once the next is closed, until SECS
+                        seconds have passed (the cache's 2 MiB turn over all
+                        the while, across at least two of the flusher's
+                        turns); `hold: wrote M MiB in F files in MS ms`, the
+                        io lines at `hold`, and `hold: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -685,6 +694,35 @@ static int phase_large(const char *path) {
     return close(fd) == 0 ? 0 : fail("close");
 }
 
+/* pax#957: the witness's writer: a buffer needed every few microseconds for
+   SECS seconds, so whenever the flusher's ordered run is in the disk's chain
+   (each FLUSH held by the test build) the writer meets it. */
+static int hold(const char *dir, long secs) {
+    if (mkdir(dir, 0755) != 0) return fail(dir);
+    for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
+    if (io_line("hold0") != 0) return 1;
+    char prev[4200] = "";
+    long files = 0;
+    long long t0 = now_ms();
+    while (now_ms() - t0 < secs * 1000) {
+        char fp[4200];
+        snprintf(fp, sizeof fp, "%s/f%06ld", dir, files);
+        int fd = open(fp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return fail(fp);
+        for (int k = 0; k < 64; k++) {
+            if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) { close(fd); return fail("write"); }
+        }
+        if (close(fd) != 0) return fail("close");
+        if (prev[0] && unlink(prev) != 0) return fail(prev);
+        snprintf(prev, sizeof prev, "%s", fp);
+        files++;
+    }
+    printf("hold: wrote %ld MiB in %ld files in %lld ms\n", files * 4, files, now_ms() - t0);
+    if (io_line("hold") != 0) return 1;
+    printf("hold: end\n");
+    return 0;
+}
+
 static int klock(const char *file, long mib, long rounds, const char *small, const char *big, long execs, const char *phases,
                  const char *dev) {
     if (io_line("start") != 0) return 1;
@@ -720,6 +758,9 @@ int main(int argc, char **argv) {
         return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], argv[6], atol(argv[7]), argc >= 9 ? argv[8] : "",
                      argc >= 10 ? argv[9] : "");
     }
+    if (argc == 4 && strcmp(argv[1], "hold") == 0) {
+        return hold(argv[2], atol(argv[3]));
+    }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
     }
@@ -741,6 +782,6 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
-                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]]\n");
+                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS\n");
     return 2;
 }
