@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""tests/expected-red.py — expected-red rows, each tied to an open issue: the one table for every suite of PAX's tests,
+and the judge each suite's rows go through.
+
+A row listed here is red by design while its issue is open. The suite passes while the row fails exactly as
+predicted, and fails loudly when the row turns green, when the row's stated precondition is missing, or when it is
+red in a way its entry does not predict. Nothing else is excused: a row not listed is judged as written.
+
+An entry (`Entry`) names:
+  suite         the suite that runs the row (its name under tests/)
+  row           the row, exactly as the suite names it (without its leg: every leg of it is listed)
+  issue         the open issue it waits on (a number of this repository)
+  prediction    what its red shows, in words, and `red`, the same as a test of the row's facts
+  precondition  what must hold for the row to say anything, in words, and `pre`, the same as a test
+A suite gives the judge its own row's facts (a dict of named numbers) and prints the verdict as its row line:
+XRED (red as predicted: not a failure of the suite), PASS or FAIL.
+
+When the issue closes, the entry must go and the row be made to want green: the plan job's `--check-issues` fails
+while any entry names a closed issue, and the row's own green fails its suite. An entry naming a pull request fails
+too, open or merged: the issue API answers for one as an issue. An issue the service does not answer
+(5 tries over 30 s, 60 s in all) fails the plan with a line of its own that says so and that the job may be rerun.
+
+  tests/expected-red.py --check           the table well formed: each entry whole, no row listed twice
+  tests/expected-red.py --check-issues    the same, and each entry's issue open (gh api, GH_TOKEN, GITHUB_REPOSITORY)
+  tests/expected-red.py --list            one line an entry
+
+A suite's driver loads it by path (importlib; the name has a hyphen) and calls judge(suite, row, ok, facts).
+"""
+import collections
+import json
+import os
+import subprocess
+import sys
+import time
+
+Entry = collections.namedtuple("Entry", "suite row issue prediction red precondition pre")
+
+TABLE = (
+)
+
+
+def check(table=None):
+    """The table's faults: [] when every entry is whole and no row is listed twice."""
+    table = TABLE if table is None else table
+    why, seen = [], set()
+    for e in table:
+        name = f"{e.suite or '?'} {e.row or '?'}"
+        if not e.suite or not e.row:
+            why.append(f"{name}: no suite or no row")
+        if not isinstance(e.issue, int) or isinstance(e.issue, bool) or e.issue <= 0:
+            why.append(f"{name}: no issue it waits on")
+        if not e.prediction or not callable(e.red):
+            why.append(f"{name}: no prediction, in words and as a test")
+        if not e.precondition or not callable(e.pre):
+            why.append(f"{name}: no precondition, in words and as a test")
+        if (e.suite, e.row) in seen:
+            why.append(f"{name}: listed twice")
+        seen.add((e.suite, e.row))
+    return why
+
+
+def entry(suite, row, table=None):
+    table = TABLE if table is None else table
+    found = [e for e in table if e.suite == suite and e.row == row]
+    return found[0] if found else None
+
+
+def judge(suite, row, ok, facts, states=None, table=None):
+    """A row's verdict: (word, why). `ok` is the row's own want; `facts` its named numbers; `states` ({issue: "open" |
+    "closed"}) when known. A row not listed: PASS or FAIL as written. A listed row: FAIL when its issue is closed, its
+    facts lack what the entry tests, its precondition is missing, it is green, or it is red but not as predicted;
+    XRED when red exactly as predicted."""
+    e = entry(suite, row, table)
+    if e is None:
+        return ("PASS" if ok else "FAIL", "")
+    issue = f"#{e.issue}"
+    if states and states.get(e.issue) == "closed":
+        return ("FAIL", f"expected red while {issue} is open, but {issue} is closed: take the row out of "
+                        "tests/expected-red.py and make it want green")
+    try:
+        pre, red = bool(e.pre(facts)), bool(e.red(facts))
+    except KeyError as k:
+        return ("FAIL", f"the suite gave no fact {k} for the entry's tests (waits on {issue})")
+    if not pre:
+        return ("FAIL", f"the precondition is missing ({e.precondition}): the row says nothing (waits on {issue})")
+    if ok:
+        return ("FAIL", f"green, though expected red while {issue} is open: {issue} may be fixed; take the row out of "
+                        "tests/expected-red.py and make it want green")
+    if not red:
+        return ("FAIL", f"red, but not as predicted ({e.prediction}; waits on {issue})")
+    return ("XRED", f"red as predicted ({e.prediction}): an expected-red row, waiting on {issue}")
+
+
+# --check-issues reads each entry's issue from GitHub (gh api) at most TRIES times, each try cut at TRY_S seconds,
+# waiting DELAYS seconds between tries (30 s an issue); waits and tries together spend at most BUDGET_S seconds, every
+# issue together (a try already begun may finish: 70 s at most; an issue reached after that is not tried, and is
+# unread). An answer of 404 is final at once. An issue the
+# service never answered fails the plan with a line of its own (EXPECTED-RED-SERVICE: the service could not be read
+# and the job may be rerun), never the line of a closed issue, and never a pass.
+TRIES = 5
+TRY_S = 10
+DELAYS = (2, 4, 8, 16)
+BUDGET_S = 60
+
+
+def gh_run(n):
+    """`gh api` for issue n of $GITHUB_REPOSITORY: (exit, stdout, stderr)."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not repo:
+        return (1, "", "no GITHUB_REPOSITORY to read the issue from")
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{repo}/issues/{n}"], capture_output=True, text=True, timeout=TRY_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return (1, "", f"gh: {e}")
+    return (r.returncode, r.stdout, r.stderr)
+
+
+def reader(run=gh_run, sleep=time.sleep, clock=time.monotonic):
+    """read(n) -> (state, why): ("open" | "closed", ""), ("pull", "") when n is a pull request (the issue API
+    answers for one as an issue, with a `pull_request` part), (None, "missing") on a 404, or (None, "unread: <the
+    last error>") once TRIES tries or the BUDGET_S seconds (waits and tries) shared by every read of this reader are
+    spent."""
+    left = [BUDGET_S]
+
+    def read(n):
+        last = f"the {BUDGET_S} s for reading issues were spent before this one"
+        for k in range(TRIES):
+            if left[0] <= 0:
+                break
+            t0 = clock()
+            code, out, err = run(n)
+            left[0] -= max(0.0, clock() - t0)
+            if code == 0:
+                try:
+                    answer = json.loads(out)
+                    state = answer.get("state")
+                except (ValueError, AttributeError):
+                    answer, state = {}, None
+                if state in ("open", "closed") and answer.get("pull_request") is not None:
+                    return ("pull", "")
+                if state in ("open", "closed"):
+                    return (state, "")
+                last = f"an answer without a state: {out.strip()[:120]!r}"
+            elif "404" in err:
+                return (None, "missing")
+            else:
+                last = (err.strip().splitlines() or ["no message"])[-1][:160]
+            if k == TRIES - 1 or left[0] < DELAYS[k]:
+                break
+            left[0] -= DELAYS[k]
+            sleep(DELAYS[k])
+        return (None, "unread: " + last)
+    return read
+
+
+def issue_lines(table, read):
+    """--check-issues' findings, one (kind, line) a fault: kind "closed", "pull", "missing" or "service"."""
+    out = []
+    for e in table:
+        state, why = read(e.issue)
+        name = f"{e.suite} {e.row}"
+        if state == "open":
+            continue
+        if state == "closed":
+            out.append(("closed", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which is closed: take the row out of "
+                                  "tests/expected-red.py and make it want green"))
+        elif state == "pull":
+            out.append(("pull", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which is a pull request, not an "
+                                "issue: name the open issue the row waits on"))
+        elif why == "missing":
+            out.append(("missing", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which does not exist"))
+        else:
+            out.append(("service", f"FAIL EXPECTED-RED-SERVICE {name}: the issue service could not be read for "
+                                   f"#{e.issue} ({why[len('unread: '):]}; {TRIES} tries at most, {BUDGET_S} s of "
+                                   "tries and waits in all): not a verdict on the table; the job may be rerun"))
+    return out
+
+
+def check_issues(table, read, say=print):
+    """The plan job's check: the table whole and every issue open. 0, or 1 with each fault said (none passes)."""
+    faults = [f"FAIL EXPECTED-RED {w}" for w in check(table)] + [line for _, line in issue_lines(table, read)]
+    for line in faults:
+        say(line)
+    say(f"PASS EXPECTED-RED {len(table)} entries, each whole and its issue open" if not faults else
+        f"FAIL EXPECTED-RED {len(faults)} faults in {len(table)} entries")
+    return 1 if faults else 0
+
+
+def main(argv):
+    if argv[1:] == ["--list"]:
+        for e in TABLE:
+            print(f"{e.suite} {e.row} waits on #{e.issue}: {e.prediction}; precondition: {e.precondition}")
+        return 0
+    if argv[1:] not in (["--check"], ["--check-issues"]):
+        print(__doc__.strip().splitlines()[0], file=sys.stderr)
+        return 2
+    if argv[1:] == ["--check-issues"]:
+        return check_issues(TABLE, reader())
+    why = check()
+    for w in why:
+        print("FAIL EXPECTED-RED " + w)
+    if why:
+        print(f"FAIL EXPECTED-RED {len(why)} faults in {len(TABLE)} entries")
+        return 1
+    print(f"PASS EXPECTED-RED {len(TABLE)} entries, each whole")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

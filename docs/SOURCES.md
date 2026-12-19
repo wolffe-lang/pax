@@ -1,5 +1,60 @@
 # SOURCES — what each change was written from
 
+## Hosted kernel rollback checks
+
+- PAX at `9d4221c4`: the installer and staged-boot jobs, `tools/ci-plan`, `tools/mkpxg`, `tools/mkrescue`
+  and the signed test inputs for the host gate and the all-tier sweep.
+- paxage `v0.3.0` (`ed35fd52`): `tools/check-transactions` for the disposable package builder, repository
+  layout and test-only commands. No other package manager or kernel implementation was consulted.
+
+## Interrupted kernel rollback (#958, #959)
+
+- PAX at `887214d2`: read `user/pax-boot`, `user/disktools/paxfat`, `kernel/fstab`, `kernel/bootmark`,
+  `kernel/kmain_console.lu` and the installer tests for the trial record, FAT menu switch and fourth-count
+  halt. Reused the project's `flushdisk.py` recorder and `tools/qemu-halt` register checks.
+- QEMU 8.2 with KVM, BIOS and OVMF, `debugfs`, `dumpe2fs` and `e2fsck` 1.47.0: used only as programs
+  on disposable images. The package and test archive inputs are the same as in the rescue trial below.
+
+## Rescue during a kernel package trial
+
+- PAX at `bc50d4bc`: read `user/pax-boot`, `user/pax-rescue`, `docs/BOOT.md`, the installer tests and disk
+  builders for the menu, confirmed state, archive and the serial witness. Reused the project's own FAT reader
+  and QEMU menu driver. No external kernel, firmware, loader or filesystem implementation was read.
+- paxage `v0.3.0` (`ed35fd52`): read `docs/CLI.md`, `docs/TRANSACTIONS.md`, `src/database`, `src/txn` and
+  `tools/check-transactions` for the synthetic target, signed tests and generation receipts. Its real static
+  executable ran in the guest. QEMU's monitor, Limine 12.9.1 and e2fsprogs were used only as programs.
+
+## Staged root selection and refusal reporting
+
+- PAX's own `kernel/fstab`, `kernel/ext2`, `kernel/tree`, `kernel/volume`,
+  `kernel/procfs`, boot entry, installer and upgrade hook at `95786159`,
+  the installer profiles described below and PAX serial logs from two
+  disposable boots with the same proposed kernel and different archive
+  bytes. The ext4 test uses the `mke2fs` options already exercised by
+  PAX's journal tests. No external kernel or disk tool source was read.
+
+## Installing, rescuing and booting an ext4 root
+
+- Read the existing PAX installer, `paxgpt` dump output format, mount
+  command's feature probe, `fsck.ext2`, `pax-rescue`, `pax-boot`,
+  `pax-upgrade`, boot configuration templates and their tests at
+  `95786159`. Used the published ext4 superblock fields as in the mount
+  command: signature, feature words, block size, group size and journal
+  inode. The PAX executable names are not file system type requests.
+- Black-box checks: PAX on disposable QEMU disks, Linux 6.8.0-31-generic,
+  e2fsprogs 1.47.0 and the PAX checker. Used the documented QEMU monitor
+  and NBD interfaces through PAX's existing disk tests. No kernel, shell,
+  emulator or external file system implementation source was consulted.
+
+## Root file system labels and preview plan
+
+- Read PAX's installer and its plan, UI, disk, upgrade and power-cut
+  witnesses, including the flush-disk fixture. The existing profiles'
+  tokens, GPT boundaries and confirmation rules come from those tests.
+  The ext4 geometry follows `paxext2 --ext4-root`. The recovery tests
+  reuse the existing `sfdisk --json`, `dumpe2fs`, `e2fsck` and PAX
+  checker interfaces; no other implementation source was read.
+
 ## pax#652 — a file block that cannot be read ends the copy (2026-12-17)
 
 No kernel, loader or file system implementation source was read. The stops in `sendfile`, `file_put` and
@@ -3095,3 +3150,17 @@ black boxes.
 | Linux's documentation of write-back errors and fsync, and of `/sys/class/bdi/<device>/max_ratio` and `vm.dirty_ratio` | current | the behaviour PAX chose to differ from, and why |
 | Linux's ext2 and ext4 documentation of the `errors=` mount option, and tune2fs's manual page (`-e`) | current | the nearest Linux behaviour to the read-only volume after a metadata give-up, and how PAX differs |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -d`, `debugfs`: `bmap`, `blocks`, `dump`, `e2fsck -fn`), QEMU's blkdebug injected write errors (`sector`, `once`) | run | the rows' images, faults and checks |
+
+## pax#926 — a metadata block that cannot be read answers EIO, never absence
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The answers are this
+kernel's own: extent volumes' `LOOKUP_BAD` and EIO, carried to plain volumes, and the reads before a cut written from
+kernel/ext2's own truncate. Linux's behaviour is taken from its manual pages alone (which calls may answer EIO). The
+rows hold the kernel to QEMU's blkdebug and its request trace, and to pinned e2fsprogs run as black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/ext2` (`iloc`, `inode`, `inode_w`, `find`, `lookup`, `entry_at`, `name_of`, `empty`, `add`, `remove`, `relink`, `set_dotdot`, `make_dir`, `set_target`, `target`, `truncate`, `free_tree`, `cut_tree`, `zero_range`, `ifree`, `size`, `bmap`, `get`, `corrupt`, `full`), `kernel/volume`, `kernel/tree` (`read`, `lookup`, `dirent`, `name_of`, `target`, `vmake`, `vmkdir`, `vsymlink`, `vunlink`, `vrmdir`, `vrename`), `kernel/files` (`getcwd`, `readlinkat`, `link_target`, `follow_link`, `file_read`, `sendfile`, `copy_file_range`), `kernel/process` (`exec_span`, the `#!` check, `run_file`), `kernel/fstab` (`staged_walk`) | this tree | read and changed: every reader of a directory, an inode's size, a link's target and a file's map |
+| PAX's own `tests/mpx6-ext2` and `tests/mpx6-ext2.d` (`spin.py`, `giveup.py`, `seam.py`, `span-zero.py`), `tests/mpx6-smp.d` (`mm-census.py`, `mm-contexts.py`, `fs-census.py`, `fault-purpose.py`), `tests/mpx6-cpus.d`, `tools/e2fs`, `tools/qemu-run` | this tree | E16, its probe and runner, every census kept whole |
+| man-pages `open(2)`, `stat(2)`, `getdents64(2)`, `getcwd(3)`, `rmdir(2)`, `rename(2)`, `link(2)`, `readlink(2)`, `read(2)`, `pread(2)`, `execve(2)`, `truncate(2)`, `fallocate(2)` | 6.x, knowledge | which calls answer EIO for an I/O error |
+| e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -b 4096 -I 256 -N 1024 -O ^dir_index`; `debugfs`: `write`, `mkdir`, `symlink`, `rm`, `imap`, `bmap`, `stat`, `dirsearch`, `ls -p`; `dumpe2fs`; `e2fsck -fn`, `-fy`), QEMU's blkdebug injected read errors (`sector`, `once`, `state`, `set-state` on a write), its HMP `qemu-io` and virtio-blk trace events | run, never read | the rows' fixture and its layout, the failing blocks, the image checks after each boot |

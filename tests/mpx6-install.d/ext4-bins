@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Prepare the two historical programs against exactly the same verified std
+# as the current ones. This works in a shallow checkout without git history.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=$1; std=$2; disk=$3; rescue=$4; shell=$5; boot=$6
+mkdir -p "$out/old" "$out/current" "$out/cc"
+python3 -I "$here/ext4-controls.py" "$out/src"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" >"$out/cc/cc"
+chmod +x "$out/cc/cc"
+for program in pax-rescue pax-boot; do
+    PATH="$out/cc:$PATH" WOLF_STD="$std" "$PAX_WOLF" build --release --no-cache --deny-warnings \
+        "$out/src/$program/main.lu" -o "$out/old/$program"
+    readelf -hW "$out/old/$program" | grep -E 'Type: +EXEC'
+    readelf -lW "$out/old/$program" >"$out/$program.headers"
+    if grep -q INTERP "$out/$program.headers"; then exit 1; fi
+done
+for dest in "$out/old" "$out/current"; do
+    cp "$rescue/fsck.ext2" "$disk/paxgpt" "$dest/"
+    cp "$shell" "$dest/sh"
+done
+cp "$disk/paxext2" "$disk/paxfat" "$rescue/pax-rescue" "$boot" "$out/current/"
+sha256sum "$out"/{current,old}/pax-{boot,rescue}

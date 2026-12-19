@@ -354,6 +354,36 @@ class Rows:
                               ("inside", lambda x: x is not None and x < 0), ("failed_inside", one)],
                    "a read-write extent mount's shared profile: a change outside an operation joins the running "
                    "transaction; one inside an open operation, outside its plan, aborts the journal")
+        # pax#913 (candidate A): ch_data lends a data buffer's own frame to the disk's chain; a lent buffer asked for
+        # before its write is done gets a copy (cow), or, with no frame for one, the chain finished first (lent-wait).
+        # Every row but lend-early requires lent-changed 0; lend-early keeps an address across a lend on purpose and
+        # requires the counter to see it.
+        page = eq(4096)
+        self.judge("lend", [("data", zero), ("frames_taken", zero), ("lent", eq(8)), ("own_frames", eq(8)),
+                            ("wait", zero), ("on_disk", eq(8)), ("cow", zero), ("lent_wait", zero), ("changed", zero)],
+                   "8 dirty data blocks chained by ch_data without a frame or a copy: each write is the buffer's own "
+                   "frame, all 8 on the disk after the chain")
+        self.judge("lend-cow", [("data", zero), ("address", one), ("mark", zero), ("cow", one),
+                                ("entry_lend_bytes", page), ("buffer_new_bytes", page), ("apart", one), ("wait", zero),
+                                ("disk_after_chain", page), ("commit", zero), ("disk_after_commit", page),
+                                ("changed", zero)],
+                   "a lent block asked for and changed before its write: one copy; the write keeps the lend-time "
+                   "bytes, the buffer the new ones; the disk gets each in turn")
+        lf = self.facts.get("lend-frames", {})
+        self.judge("lend-frames", [("frames_after", eq(lf.get("frames_before"))),
+                                   ("frames_after_second_drain", eq(lf.get("frames_before"))), ("cow", eq(2)),
+                                   ("changed_on_disk", eq(2)), ("unchanged_on_disk", eq(2)), ("changed", zero)],
+                   "4 blocks lent, 2 changed (2 copies), the chain and a commit done: frames free as before, an "
+                   "empty drain after moves none (no frame kept, none freed twice)")
+        self.judge("lend-wait", [("data", zero), ("exhausted", one), ("address", one), ("mark", zero),
+                                 ("lent_wait", one), ("cow", zero), ("disk_after_wait", page), ("commit", zero),
+                                 ("disk_after_commit", page), ("changed", zero)],
+                   "a lent block asked for with no free frame: the chain finished first (counted), the lend-time "
+                   "bytes on the disk before the change, the change by the next commit")
+        self.judge("lend-early", [("data", zero), ("address", one), ("lent", one), ("mark", zero), ("changed", one),
+                                  ("wait", zero), ("commit", zero)],
+                   "an address taken before a lend and written through after it, in this test kernel alone: "
+                   "lent-changed counts it (the counter the other rows require at 0 can fire)")
         self.collision_cut()
         return 1 if self.failed else 0
 

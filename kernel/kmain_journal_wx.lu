@@ -1091,6 +1091,331 @@ fn unplanned(cx: u64) {
     log.end()
 }
 
+// --- pax#913: ch_data's lends (candidate A, planning's ch-data-a contract) ---------------------------
+//
+// Five rows on A's device, each over its own few blocks among the last 64 of the volume (free data
+// blocks of its last group: what they hold is nobody's file, so e2fsck never looks at it). Each row
+// first writes its blocks once and commits, so the buffers exist and nothing else of the disk is dirty
+// when it counts. They drive kernel/block directly (`fresh_data`, `dirty_data`, `ch_data`, `ch_mark`),
+// as gc_run's ordered data does, and read the disk back raw (`block.rw`: a raw read finishes the
+// disk's chain first). lend_counts' four numbers are differences taken around each row's own step:
+// lend, lend-cow, lend-frames and lend-wait require `changed` 0; lend-early writes through an
+// address taken before the lend on purpose and requires it 1.
+
+const LEND_N: u64 = 8
+
+/// The first of the rows' blocks: the volume's last 64.
+fn lend_base(cx: u64) -> u64 {
+    geo(cx, DA, G_BLOCKS) - 64
+}
+
+/// Block blk of device d given BS bytes of b as a file's data and marked dirty: its buffer's address
+/// (the one the write went through), 0 when the cache gave none.
+fn lend_fill(d: u64, blk: u64, b: u64) -> u64 {
+    let a = block.fresh_data(d, blk, BS)
+    if a == 0 {
+        return 0
+    }
+    var y: u64 = 0
+    while y < BS {
+        w8(a + y, b)
+        y += 1
+    }
+    let _m = block.dirty_data(d, blk, BS)
+    a
+}
+
+/// How many of the BS bytes at kernel address a are b.
+fn lend_count(a: u64, b: u64) -> u64 {
+    var n: u64 = 0
+    var y: u64 = 0
+    while y < BS {
+        if r8(a + y) == b {
+            n += 1
+        }
+        y += 1
+    }
+    n
+}
+
+/// How many bytes of block blk on device d's medium are b (a raw read, after the chain), NA when it
+/// could not be read.
+fn lend_disk(d: u64, blk: u64, b: u64) -> u64 {
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return NA
+    }
+    let r = block.rw(d, block.T_IN, blk * (BS / 512), BS / 512, pa)
+    let n = lend_count(pa + frames.hhdm(), b)
+    frames.free(pa)
+    if r != 0 { NA } else { n }
+}
+
+/// The chain's run so far ended by a MARK, the disk pumped, and the MARK waited for: its status.
+fn lend_drain(d: u64) -> u64 {
+    let tk = block.ch_mark(d)
+    block.kick(d)
+    block.ch_wait(d, tk)
+}
+
+/// Blocks first..first+n written once with b0 and committed: their buffers made, nothing left dirty.
+fn lend_warm(cx: u64, d: u64, first: u64, n: u64) {
+    var i: u64 = 0
+    while i < n {
+        let _a = lend_fill(d, first + i, 0x2e)
+        i += 1
+    }
+    let _c = commit(cx, DA)
+}
+
+/// WX-lend: ch_data over LEND_N dirty data blocks takes no frame: each block's chain write is its
+/// buffer's own frame. Red before the change: one frame and one copy a block.
+fn lend_row(cx: u64) {
+    let d = dev(cx, DA)
+    let b0 = lend_base(cx)
+    lend_warm(cx, d, b0, LEND_N)
+    var i: u64 = 0
+    while i < LEND_N {
+        let _a = lend_fill(d, b0 + i, 0x4c)
+        i += 1
+    }
+    let (l0, c0, w0, x0) = block.lend_counts()
+    let f0 = frames.free_count()
+    let e = block.ch_data(d)
+    let f1 = frames.free_count()
+    let (l1, c1, w1, x1) = block.lend_counts()
+    var own: u64 = 0
+    i = 0
+    while i < LEND_N {
+        let cf = block.chain_frame(d, b0 + i, BS)
+        if cf != 0 && cf == block.buffer_pa(d, b0 + i, BS) {
+            own += 1
+        }
+        i += 1
+    }
+    let wt = lend_drain(d)
+    var disk: u64 = 0
+    i = 0
+    while i < LEND_N {
+        if lend_disk(d, b0 + i, 0x4c) == BS {
+            disk += 1
+        }
+        i += 1
+    }
+    row("lend")
+    kv("n", LEND_N)
+    kv("data", e)
+    kv("frames_taken", if f0 >= f1 { f0 - f1 } else { NA })
+    kv("lent", l1 - l0)
+    kv("own_frames", own)
+    kv("wait", wt)
+    kv("on_disk", disk)
+    kv("cow", c1 - c0)
+    kv("lent_wait", w1 - w0)
+    kv("changed", x1 - x0)
+    log.end()
+}
+
+/// WX-lend-cow: a lent block asked for (data_block) and changed before its write is done. The write
+/// keeps the lend-time bytes, the buffer holds the new ones in another frame (one copy, counted), the
+/// disk gets the lend-time bytes from the chain and the new ones from the next commit.
+fn lend_cow_row(cx: u64) {
+    let d = dev(cx, DA)
+    let x = lend_base(cx) + 16
+    lend_warm(cx, d, x, 1)
+    let _p = lend_fill(d, x, 0x50)
+    let e = block.ch_data(d)
+    let (_l0, c0, _w0, x0) = block.lend_counts()
+    let a = block.data_block(d, x, BS)
+    var y: u64 = 0
+    while a != 0 && y < BS {
+        w8(a + y, 0x51)
+        y += 1
+    }
+    let m = block.dirty_data(d, x, BS)
+    let (_l1, c1, _w1, x1) = block.lend_counts()
+    let ef = block.chain_frame(d, x, BS)
+    let bf = block.buffer_pa(d, x, BS)
+    let entry_p = if ef != 0 { lend_count(ef + frames.hhdm(), 0x50) } else { NA }
+    let buffer_q = if bf != 0 { lend_count(bf + frames.hhdm(), 0x51) } else { NA }
+    let wt = lend_drain(d)
+    let disk_p = lend_disk(d, x, 0x50)
+    let cm = commit(cx, DA)
+    let disk_q = lend_disk(d, x, 0x51)
+    row("lend-cow")
+    kv("data", e)
+    kb("address", a != 0)
+    kv("mark", m)
+    kv("cow", c1 - c0)
+    kv("entry_lend_bytes", entry_p)
+    kv("buffer_new_bytes", buffer_q)
+    kb("apart", ef != 0 && bf != 0 && ef != bf)
+    kv("wait", wt)
+    kv("disk_after_chain", disk_p)
+    kv("commit", cm)
+    kv("disk_after_commit", disk_q)
+    kv("changed", x1 - x0)
+    log.end()
+}
+
+/// WX-lend-frames: four blocks lent, two of them changed (two copies), the chain and the next commit
+/// done: the frames free come back to their count before, and an empty drain after moves nothing (no
+/// frame kept, none freed twice). Done twice, the first time warming whatever a commit takes once.
+fn lend_frames_row(cx: u64) {
+    let d = dev(cx, DA)
+    let b0 = lend_base(cx) + 24
+    lend_warm(cx, d, b0, 4)
+    var f0: u64 = 0
+    var f1: u64 = 0
+    var f2: u64 = 0
+    var c: u64 = 0
+    var x: u64 = 0
+    var r_ok: u64 = 0
+    var s_ok: u64 = 0
+    var round: u64 = 0
+    while round < 2 {
+        f0 = frames.free_count()
+        let (_l0, c0, _w0, x0) = block.lend_counts()
+        var i: u64 = 0
+        while i < 4 {
+            let _a = lend_fill(d, b0 + i, 0x52)
+            i += 1
+        }
+        let _e = block.ch_data(d)
+        i = 0
+        while i < 2 {
+            let a = block.data_block(d, b0 + i, BS)
+            var y: u64 = 0
+            while a != 0 && y < BS {
+                w8(a + y, 0x53)
+                y += 1
+            }
+            let _m = block.dirty_data(d, b0 + i, BS)
+            i += 1
+        }
+        let _w = lend_drain(d)
+        let _c = commit(cx, DA)
+        f1 = frames.free_count()
+        let _w2 = lend_drain(d)
+        f2 = frames.free_count()
+        let (_l1, c1, _w1, x1) = block.lend_counts()
+        c = c1 - c0
+        x = x1 - x0
+        round += 1
+    }
+    var i: u64 = 0
+    while i < 4 {
+        if lend_disk(d, b0 + i, if i < 2 { 0x53 } else { 0x52 }) == BS {
+            if i < 2 { s_ok += 1 } else { r_ok += 1 }
+        }
+        i += 1
+    }
+    row("lend-frames")
+    kv("frames_before", f0)
+    kv("frames_after", f1)
+    kv("frames_after_second_drain", f2)
+    kv("cow", c)
+    kv("changed_on_disk", s_ok)
+    kv("unchanged_on_disk", r_ok)
+    kv("changed", x)
+    log.end()
+}
+
+/// WX-lend-wait: a lent block asked for with every free frame taken: no frame for its copy, so the
+/// disk's chain is finished first, under the lock (counted), and the change that follows lands after
+/// the lend-time bytes reached the disk.
+fn lend_wait_row(cx: u64) {
+    let d = dev(cx, DA)
+    let z = lend_base(cx) + 32
+    lend_warm(cx, d, z, 1)
+    let _a = lend_fill(d, z, 0x57)
+    let e = block.ch_data(d)
+    let (_l0, c0, w0, x0) = block.lend_counts()
+    // Every free frame taken, each holding the address of the one before (a chain to give back).
+    var last: u64 = 0
+    var held: u64 = 0
+    while true {
+        let pa = frames.alloc() else 0
+        if pa == 0 { break }
+        w64(pa + frames.hhdm(), last)
+        last = pa
+        held += 1
+    }
+    let none = frames.free_count() == 0
+    let a = block.data_block(d, z, BS)
+    var y: u64 = 0
+    while a != 0 && y < BS {
+        w8(a + y, 0x56)
+        y += 1
+    }
+    let m = block.dirty_data(d, z, BS)
+    let (_l1, c1, w1, x1) = block.lend_counts()
+    while last != 0 {
+        let next = r64(last + frames.hhdm())
+        frames.free(last)
+        last = next
+    }
+    let disk_w = lend_disk(d, z, 0x57)
+    let cm = commit(cx, DA)
+    let disk_v = lend_disk(d, z, 0x56)
+    row("lend-wait")
+    kv("data", e)
+    kb("exhausted", none && held > 0)
+    kb("address", a != 0)
+    kv("mark", m)
+    kv("lent_wait", w1 - w0)
+    kv("cow", c1 - c0)
+    kv("disk_after_wait", disk_w)
+    kv("commit", cm)
+    kv("disk_after_commit", disk_v)
+    kv("changed", x1 - x0)
+    log.end()
+}
+
+/// WX-lend-early: the hazard on purpose, in this test kernel alone. An address taken before the lend
+/// (lend_fill's) is written through after it with no `settle` between, then marked: lent-changed must
+/// count it, 1. No call outside this kernel keeps an address across a lend (the contract's reading of
+/// commit_start's callers); this row proves the counter that watches for one can fire.
+fn lend_early_row(cx: u64) {
+    let d = dev(cx, DA)
+    let z = lend_base(cx) + 40
+    lend_warm(cx, d, z, 1)
+    let a = lend_fill(d, z, 0x45)
+    let (l0, _c0, _w0, x0) = block.lend_counts()
+    let e = block.ch_data(d)
+    var y: u64 = 0
+    while a != 0 && y < BS {
+        w8(a + y, 0x46)
+        y += 1
+    }
+    let m = block.dirty_data(d, z, BS)
+    let (l1, _c1, _w1, x1) = block.lend_counts()
+    let wt = lend_drain(d)
+    let cm = commit(cx, DA)
+    row("lend-early")
+    kv("data", e)
+    kb("address", a != 0)
+    kv("lent", l1 - l0)
+    kv("mark", m)
+    kv("changed", x1 - x0)
+    kv("wait", wt)
+    kv("commit", cm)
+    log.end()
+}
+
+/// The five rows under write-back, as a mounted volume's fstab sets it: write-through would append each
+/// `dirty_data`'s own copy to the chain at once (kernel/block's `mark`), leaving ch_data nothing to lend.
+/// The policy the rows found is put back after them (to write-through: what is dirty written first).
+fn lend_rows(cx: u64) {
+    let old = block.set_policy(block.WRITE_BACK)
+    lend_row(cx)
+    lend_cow_row(cx)
+    lend_frames_row(cx)
+    lend_wait_row(cx)
+    lend_early_row(cx)
+    let _p = block.set_policy(old)
+}
+
 // --- the replay and cut modes (notes/w1-replay.md) --------------------------------------------------
 //
 // A disk labelled wxR? is a volume whose journal holds transactions: the kernel recovers it through
@@ -1636,6 +1961,7 @@ export fn kmain() {
     let _vc = token_row(cx)
     incomplete(cx)
     unplanned(cx)
+    lend_rows(cx) // pax#913: before A is closed
     // A and B closed and let go, for wx.py's e2fsck; C and D stay as their rows left them.
     let ca = journal.close(vol(cx, DA), NOWNS)
     let ua = ext2.unmount(vol(cx, DA), NOW)

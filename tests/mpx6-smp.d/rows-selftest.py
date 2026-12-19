@@ -1048,13 +1048,14 @@ SLOW_WORD = ('testwords: pax.slowleave=200 (a test kernel): a thread ended in pl
 
 
 def settle_lines(n, rounds=20, held=(0, 2, 3, 5, 8), short=(), left=(), st='0x900', late=480000, keys=True,
-                 mcpu=lambda r: 1, mkey=True):
+                 mcpu=lambda r: 1, mkey=True, looks=lambda r: (40, 30), lkey=True):
     """The leave mode's exec-settle rounds (the exec'ing sibling waits to see the main thread current on an application
     processor, each round's MemFree read at its wait4, settled, and 500 ms on): `held` the rounds whose wait4 came back
     with the space the exec left still parked (1392 kB out), `short` those whose settled reading is still out (the
     settle read too soon), `left` those with a thread still current when the settle gave up; keys=False: a line with no
     MemFree readings; `mcpu(r)` the processor the main thread was seen on at round r's exec (-1: not seen on an
-    application processor in 2 s); mkey=False: a line without it."""
+    application processor in 2 s); mkey=False: a line without it; `looks(r)` the main thread's looks before go and those
+    that found it on CPU 0 (pax#911); lkey=False: a line without them."""
     run = min(4, n)
     out = ''
     for r in range(rounds):
@@ -1064,6 +1065,7 @@ def settle_lines(n, rounds=20, held=(0, 2, 3, 5, 8), short=(), left=(), st='0x90
         mem = (f' waited-kb {waited} settled-kb {settled} late-kb {late} settle-ms {ms} left {1 if r in left else 0}'
                if keys else '')
         mem += f' main-cpu {mcpu(r)}' if mkey else ''
+        mem += f' looks {looks(r)[0]} main0 {looks(r)[1]}' if lkey else ''
         out += f'SMP-EXIT exec-child pid {300 + 4 * r}\nSMP-LEAVE exec-settle {r} status {st} running {run} of 4{mem}\n'
     return out
 
@@ -1178,6 +1180,18 @@ case('leave at 2: more than sixty exec-settle rounds', leave_text(2, lines=leave
      ['--kind', 'leave', '--smp', '2'], set(), {'SMP-EXEC-LEAVE'}, why=r'61 of 20 to 60 exec-settle')
 case('leave at 4: the exec-settle rounds stay twenty', leave_text(4, lines=leave_lines(4, settles=settle_lines(4, rounds=21))),
      ['--kind', 'leave', '--smp', '4'], set(), {'SMP-EXEC-LEAVE'}, why=r'21 of 20 exec-settle')
+# pax#911: each exec-settle round says where the main thread's looks before go found it (`looks N main0 Z`), so a
+# NOT-FORCED says why the rounds did not place it.
+case('leave: an exec-settle round that does not say where its looks found the main thread (a probe from before pax#911)',
+     leave_text(2, lines=leave_lines(2, settles=settle_lines(2, lkey=False))), ['--kind', 'leave', '--smp', '2'], set(),
+     {'SMP-EXEC-LEAVE'}, why=r'exec-settle round 0: no `looks` and `main0` \(the main thread\'s looks before go, and those '
+                             r'that found it on CPU 0\), nor in rounds')
+case('leave at 2: NOT-FORCED says where the looks found the main thread',
+     leave_text(2, lines=leave_lines(2, settles=settle_lines(2, rounds=60, held=(1, 2, 3, 4), looks=lambda r: (70, 69)))),
+     ['--kind', 'leave', '--smp', '2'], set(), {'SMP-EXEC-LEAVE'},
+     why=r'NOT-FORCED: 4 of 60 .*\(its looks found it on CPU 0 in 4140 of 4200\)')
+case('leave green at 2 says where the looks found the main thread', leave_text(2), ['--kind', 'leave', '--smp', '2'],
+     {'SMP-EXEC-LEAVE'}, set(), says=r'its looks found it on CPU 0 in 600 of 800; no panic')
 case('leave: an exec-settle round that does not say where the main thread was (a probe from before the look)',
      leave_text(4, lines=leave_lines(4, settles=settle_lines(4, mkey=False))), ['--kind', 'leave', '--smp', '4'], set(),
      {'SMP-EXEC-LEAVE'}, why=r'exec-settle round 0: no `main-cpu` \(where the main thread ran at the exec\), nor in rounds')

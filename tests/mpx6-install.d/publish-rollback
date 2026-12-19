@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Run inside the pinned network-disabled test container, never on a host.
+set -euo pipefail
+[ "$(id -u)" != 0 ] && [ "$(stat -f -c %T /work)" = tmpfs ]
+ulimit -c 0
+work=$(mktemp -d /work/fixture.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+export HOME=$work TMPDIR=$work SHELL=/bin/sh
+cd "$work"
+now=2026-11-09T00:00:00Z
+pxg=/input/target/bin/paxage
+for n in 1 2; do
+    if command -v python3 >/dev/null; then
+        python3 -I -B - "$n" "$now" <<'PY'
+import runpy, sys
+from pathlib import Path
+ct = runpy.run_path('/input/tools/check-transactions')
+n = int(sys.argv[1])
+assert ct['NOW'] == sys.argv[2]
+repo = ct['Repo'](Path.cwd())
+if n == 1:
+    repo.setup()
+repo.version = n - 1
+pkg = ct['Package']('pax-kernel', f'{n}-1', {})
+base = Path('/input/packages')
+name = f'pax-kernel-{n}-1'
+repo.built[(pkg.name,pkg.version)] = (base / f'pack-{name}' / f'{name}.manifest', base / f'{name}.buildinfo')
+repo.publish([pkg])
+PY
+    else
+        # Minimal Ubuntu has no Python. These are Repo.setup and Repo.publish's
+        # test-only CLI operations, on the same pre-packed manifest and buildinfo.
+        common=(--repo "file://$work/repo" --keys "$work/test-only-keys" --now "$now")
+        if [ "$n" = 1 ]; then
+            "$pxg" repo keygen --keys "$work/test-only-keys" --now "$now"
+            "$pxg" repo init "${common[@]}"
+        fi
+        pkg=pax-kernel-$n-1
+        "$pxg" repo publish "${common[@]}" --version "$n" --manifest "/input/packages/pack-$pkg/$pkg.manifest" \
+            --buildinfo "/input/packages/$pkg.buildinfo"
+    fi
+    mkdir -p "/public/$n/metadata" "/public/$n/targets"
+    for name in 1.root.json "$n.targets.json" "$n.snapshot.json" timestamp.json; do
+        src=repo/metadata/$name
+        [ -f "$src" ] && [ ! -L "$src" ] || exit 1
+        cp "$src" "/public/$n/metadata/"
+    done
+    for suffix in manifest buildinfo payload.tar; do
+        files=(repo/targets/*.pax-kernel-"$n"-1."$suffix")
+        [ "${#files[@]}" = 1 ] && [ -f "${files[0]}" ] && [ ! -L "${files[0]}" ] || exit 1
+        file=${files[0]##*/}
+        [ "$(sha256sum <"${files[0]}" | cut -d' ' -f1)" = "${file%%.*}" ] || exit 1
+        cp "${files[0]}" "/public/$n/targets/"
+    done
+done

@@ -169,12 +169,13 @@ pax-install
 
    ```text
    Erase Samsung SSD 870, serial PX78-TARGET-0001 (500.1 GB, /dev/sdc), and install PAX?
-   The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.
+   The root file system is ext3 (default), journalled (data=ordered).
    Type yes to install; anything else cancels: pax-install>
    ```
 
-   The root is ext3 unless you run `pax-install --ext2-preview`, which installs the ext2 developer preview without
-   a journal (the summary then says `The root file system is ext2 without a journal.`). Upgrading an installed
+   There is no file system question. The default is ext3 (`--ext3`). Only
+   `--ext2-preview` or `--ext4-preview` selects a preview, labelled as such
+   in this summary. The ext2 preview has no journal. Upgrading an installed
    system never changes its file system.
 
    **Photo 2: the plan and the summary, before typing anything else.** Check that the model and serial are the
@@ -184,6 +185,10 @@ pax-install
 6. `Set a password for root now?` and then the same for your user: `y` runs `passwd` for that account (type the
    password twice; it is never echoed and never written to the log), `n` leaves the account locked. Either answer is
    fine: with no password for root or your user, root logs in at the console with no password until one is set.
+
+**If power fails during installation, start again from the install medium.** None of these formats can
+resume a partial install. On an ext4 preview install, PAX can grow the directories it creates. It may return
+`ENOSPC` for a directory Linux created with extents when a new entry needs another directory block.
 
 The installer stages the live system, then writes the partition table, zeroes the old disk's bytes where PAX's
 partitions go (`zero-bios`, `zero-esp`, `zero-root`, `zero-gap`: about 6 MiB in all), then writes the EFI

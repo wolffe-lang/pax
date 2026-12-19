@@ -111,8 +111,13 @@ got2,got3=root_args('ext2'),root_args('ext3')
 if got2!=ext2_args or got3!=ext2_args[:11]+['--journal','4096']+ext2_args[11:]:
     print(f'FAIL I-root-args: ext2 {got2}, ext3 {got3}',flush=True);sys.exit(1)
 print('PASS I-root-args: ext2 formats as before; ext3 the same with --journal 4096',flush=True)
-def check(profile,compat,inode):
+got4=root_args('ext4')
+if got4!=ext2_args[:10]+['538968064','--ext4-root','534753280','/dev/vdb']:
+    print(f'FAIL I-ext4-args: {got4}',flush=True);sys.exit(1)
+print('PASS I-ext4-args: the root follows the 512 MiB ESP and uses the writable profile')
+def check(profile,compat,inode,incompat=2):
     sb=bytearray(1024);struct.pack_into('<H',sb,56,0xEF53);struct.pack_into('<I',sb,92,compat);struct.pack_into('<I',sb,224,inode)
+    struct.pack_into('<II',sb,96,incompat,3);struct.pack_into('<I',sb,24,2);struct.pack_into('<I',sb,32,32768)
     f=work/'super.img';f.write_bytes(bytes(1024)+bytes(sb))
     r=subprocess.run([program,'--root-check',profile,str(f)],capture_output=True,text=True)
     assert r.returncode==0,(r.stdout,r.stderr)
@@ -122,3 +127,8 @@ bad=[(c,check(*c[:3])) for c in cases if c[3] not in check(*c[:3])]
 if bad:
     print(f'FAIL I-root-profile-check: {bad}',flush=True);sys.exit(1)
 print('PASS I-root-profile-check: an ext3 plan needs has_journal and inode 8; an ext2 plan no journal; anything else refused by name',flush=True)
+for profile,compat,inode,incompat,want in [('ext4',4,8,66,True),('ext4',4,8,2,False),('ext4',0,0,66,False),
+                                              ('ext4',4,9,66,False),('ext4',4,8,194,False),('ext3',4,8,66,False),('ext2',0,0,66,False)]:
+    got=check(profile,compat,inode,incompat)
+    assert (got=='as planned')==want,('FAIL I-ext4-profile-check',profile,compat,inode,incompat,got)
+print('PASS I-ext4-profile-check: no cross-profile readback or unexpected feature accepted')

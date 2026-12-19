@@ -18,3 +18,50 @@ pub fn tt_route(speed: u64, parent_speed: u64, parent_slot: u64, port: u64, inhe
     if parent_speed == 3 { parent_slot | (port << 8) } else { inherited }
 }
 
+
+/// px109: an interrupt endpoint's Interval field (xHCI 1.2 §6.2.3.6):
+/// high speed's bInterval is 2^(n-1) microframes (n 1 to 16); full and
+/// low speed's are frames, the largest power of two in 125 µs units.
+/// The pull fix (part 2): here, not in kernel/xhci, so a hub's polling
+/// period is checked from its descriptor's bInterval (kmain_usbcheck).
+pub fn interval_exponent(speed: u64, interval: u64) -> (bool, u64) {
+    if speed == 3 {
+        if interval == 0 || interval > 16 { return (false, 0) }
+        return (true, interval - 1)
+    }
+    var exponent: u64 = 3
+    var n: u64 = 1
+    while n * 2 <= interval { n *= 2; exponent += 1 }
+    (true, exponent)
+}
+
+/// The pull fix (part 2): the controller's polling period, in ns, of an
+/// interrupt endpoint whose Interval field is `exponent`: 2^exponent
+/// times 125 µs (xHCI 1.2 §6.2.3.6).
+pub fn period_ns(exponent: u64) -> u64 {
+    (1 << exponent) * 125000
+}
+
+/// The pull fix (revision 12): whether a hub port's status, as GET_STATUS
+/// answers it (USB 2.0 §11.24.2.7: wPortStatus in bits 0-15, wPortChange
+/// in 16-31), says the device that was on the port is gone: nothing
+/// connected (PORT_CONNECTION, bit 0, clear), or the connection changed
+/// since it was attached (C_PORT_CONNECTION, bit 16). Any other change
+/// alone (C_PORT_ENABLE, C_PORT_SUSPEND, C_PORT_OVER_CURRENT,
+/// C_PORT_RESET) is not. A hub's status-change report only asks the
+/// question; it is never the answer.
+pub fn port_status_gone(status: u64) -> bool {
+    status & 1 == 0 || status & 0x10000 != 0
+}
+
+/// The pull fix (revision 13): the failed reads of a hub, in a row, that
+/// make it gone with everything behind it. One failed control transfer
+/// (a marginal cable) is retried after the hub's control pipe is
+/// recovered; two in a row are not.
+pub const HUB_TRIES: u64 = 2
+
+/// The pull fix (revision 13): whether a hub whose control transfers
+/// failed `fails` times in a row is gone.
+pub fn hub_unreadable_gone(fails: u64) -> bool {
+    fails >= HUB_TRIES
+}

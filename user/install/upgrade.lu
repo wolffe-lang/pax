@@ -16,7 +16,9 @@
 //! running stick's tree, walked as a fresh install walks it):
 //! - a path the new image ships, absent on the target: written; equal to
 //!   the new image's already: left; equal to the old manifest's (the
-//!   user left it as shipped): replaced; anything else is the user's:
+//!   user left it as shipped): replaced, whatever kind the new image ships
+//!   there (pax#929: a file that becomes a link, or a link a file), except
+//!   that a directory is never replaced; anything else is the user's:
 //!   kept, and the new version written beside it as `PATH.pax-new`;
 //! - a path the old manifest has and the new image does not: deleted
 //!   when it is as shipped, kept when the user changed it;
@@ -117,6 +119,31 @@ fn same_as(t: Row, m: Row) -> bool {
     t.digest == m.digest && (mk == "l" || t.mode == m.mode && t.uid == m.uid && t.gid == m.gid)
 }
 
+/// One path's decision, from what the target holds there (`t`, kind "" when
+/// nothing), the old manifest's row for it (`o`, kind "" when the old image
+/// did not list it) and the new image's row (`n`): `mkdir`, `link` or `write`
+/// when the target has nothing there; `same` when it is the new image's
+/// already; `keep-dir` when the new image ships a directory where the target
+/// has something else; `relink` or `replace` (by the new row's kind) when the
+/// target is as the old image shipped it, whatever kind that was (pax#929),
+/// unless it is a directory (a rename cannot replace one, and its entries may
+/// be the user's) or the old row is an installer's text (`g`, never an
+/// image's); otherwise `keep`, the user's (the new version beside it).
+fn plan_path(t: Row, o: Row, n: Row) -> str {
+    if t.kind == "" {
+        if n.kind == "d" { return "mkdir" }
+        if n.kind == "l" { return "link" }
+        return "write"
+    }
+    if same_as(t, n) { return "same" }
+    if n.kind == "d" { return "keep-dir" }
+    if o.kind != "" && o.kind != "g" && t.kind != "d" && same_as(t, o) {
+        if n.kind == "l" { return "relink" }
+        return "replace"
+    }
+    "keep"
+}
+
 fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     var p = UpPlan {
         acts: List[Act](),
@@ -133,27 +160,21 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     for n in new.rows {
         if n.kind == "g" { continue }
         let t = target_row(n.path)?
-        if t.kind == "" {
-            var op = "write"
-            if n.kind == "d" { op = "mkdir" }
-            if n.kind == "l" { op = "link" }
-            (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
-            continue
-        }
-        if same_as(t, n) { continue }
-        if n.kind == "d" {
+        let oi = old.at[n.path] else -1
+        let o = if oi >= 0 then copy old.rows[oi] else absent_row(n.path)
+        let op = plan_path(t, o, n)
+        if op == "same" { continue }
+        if op == "keep-dir" {
             (mut p.kept).push("{n.path} (the image ships a directory there)")
             continue
         }
-        let oi = old.at[n.path] else -1
-        if oi >= 0 && old.rows[oi].kind == n.kind && same_as(t, old.rows[oi]) {
-            let op = if n.kind == "l" then "relink" else "replace"
-            (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
+        if op == "keep" {
+            (mut p.kept).push(n.path)
+            let b = target_row("{n.path}.pax-new")?
+            if !same_as(b, n) { (mut p.acts).push(Act { op: "beside", path: n.path, row: copy n }) }
             continue
         }
-        (mut p.kept).push(n.path)
-        let b = target_row("{n.path}.pax-new")?
-        if !same_as(b, n) { (mut p.acts).push(Act { op: "beside", path: n.path, row: copy n }) }
+        (mut p.acts).push(Act { op: op, path: n.path, row: copy n })
     }
     var dirs = List[Row]()
     for o in old.rows {
@@ -266,46 +287,67 @@ fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
     hash_file("{work}/esp-{n}.out") else |_| "absent"
 }
 
-/// The target disk's partition 2 GPT GUID, lowercase, from paxgpt --dump.
-fn root_partuuid(dev: str, tools: str, work: str) -> str {
+/// Get the root UUID and byte offset together from paxgpt's verified
+/// primary and backup tables. Never guess at a superblock on a disk
+/// whose old root may still have left valid bytes inside the larger ESP.
+fn root_partition(dev: str, tools: str, work: str) -> (str, int) {
     let (status, text) = tool("{tools}/paxgpt", ["--dump", dev], work, "upgrade-gpt")
-    if status != 0 { return "" }
+    if status != 0 { return ("", 0) }
     let last = dev.bytes()[dev.len - 1] as int
     let sep = if last >= 48 && last <= 57 then "p" else ""
+    var esp_end = 0, root = 0
+    var uuid = ""
     for line in text.lines() {
-        if !line.starts_with("{dev}{sep}2 :") { continue }
-        for f in line.split(", ") {
-            let w = f.trim()
-            if w.starts_with("uuid=") { return w[5..].lower() }
+        let esp = line.starts_with("{dev}{sep}1 : start=")
+        if !esp && !line.starts_with("{dev}{sep}2 : start=") { continue }
+        let fields = line.split(", ")
+        if fields.len < 4 || !fields[1].starts_with("size=") || !fields[3].starts_with("uuid=") { return ("", 0) }
+        let where = fields[0].split(" : start=")
+        if where.len != 2 { return ("", 0) }
+        let start = where[1].trim().to_int() else |_| { return ("", 0) }
+        if esp {
+            let size = fields[1][5..].trim().to_int() else |_| { return ("", 0) }
+            if start != ESP_START / 512 || (size != ESP_BYTES / 512 && size != ESP_EXT4_BYTES / 512) { return ("", 0) }
+            esp_end = start + size
+        } else {
+            root = start
+            uuid = fields[3][5..].lower()
         }
     }
-    ""
+    if root == 0 || root != esp_end || uuid.len == 0 { return ("", 0) }
+    (uuid, root * 512)
 }
 
 fn le32(b: List[byte], o: int) -> int {
     (b[o] as int) | (b[o + 1] as int) << 8 | (b[o + 2] as int) << 16 | (b[o + 3] as int) << 24
 }
 
-/// px162: the root's profile, read from its superblock (has_journal: ext3),
-/// or "" when no ext2-family superblock is there. An upgrade never changes it.
-fn root_profile(fd: int) -> str {
-    let sb = fs_read_at(fd, ROOT_START + 1024, 1024) else |_| { return "" }
+/// Read the feature words at the verified partition start. A mounted
+/// ext4 root may also have needs_recovery set. Refuse a mixed layout.
+fn root_profile(fd: int, start: int) -> str {
+    let sb = fs_read_at(fd, start + 1024, 1024) else |_| { return "" }
     if sb.len != 1024 || sb[56] != 83 as byte || sb[57] != 239 as byte { return "" }
+    if start == root_start(PROFILE_EXT4) {
+        if le32(sb, 92) == 4 && (le32(sb, 96) & 0xfffffffb) == 66 && le32(sb, 100) == 3 &&
+            le32(sb, 224) == 8 && le32(sb, 24) == 2 && le32(sb, 32) == 32768 { return PROFILE_EXT4 }
+        return ""
+    }
+    if start != ROOT_START || le32(sb, 96) & 64 != 0 { return "" }
     if le32(sb, 92) & 4 != 0 then PROFILE_EXT3 else PROFILE_EXT2
 }
 
 /// px162: the root's own limine.conf text: its profile's (ext2's as before).
-fn root_config_text(dev: str, uuid: str) -> str {
-    let fd = fs_open(dev) else |_| { return config_text(uuid) }
-    let profile = root_profile(fd)
+fn root_config_text(dev: str, uuid: str, start: int) -> str {
+    let fd = fs_open(dev) else |_| { return "" }
+    let profile = root_profile(fd, start)
     fs_close(fd) else |_| {}
-    profile_config_text(uuid, profile)
+    if profile.len == 0 then "" else profile_config_text(uuid, profile)
 }
 
 /// The target root's free bytes and inodes, from its superblock on the
 /// disk (read once, before any write: the mount wrote it at boot).
-fn root_free(fd: int) -> (int, int) {
-    let sb = fs_read_at(fd, ROOT_START + 1024, 1024) else |_| { return (-1, -1) }
+fn root_free(fd: int, start: int) -> (int, int) {
+    let sb = fs_read_at(fd, start + 1024, 1024) else |_| { return (-1, -1) }
     if sb.len != 1024 || sb[56] != 83 as byte || sb[57] != 239 as byte { return (-1, -1) }
     let bs = 1024 << le32(sb, 24)
     let free = le32(sb, 12) - le32(sb, 8)
@@ -507,7 +549,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     flush_log(mut lg)
     if why.len != 0 { return stop(mut lg, why) }
     let dev = "/dev/{d.target.name}"
-    let uuid = root_partuuid(dev, o.tools, work)
+    let (uuid, root_at) = root_partition(dev, o.tools, work)
     let fstab = fs_read_text("{TARGET_ROOT}/etc/fstab") else |_| ""
     if uuid.len == 0 || !fstab.lower().contains("partuuid={uuid}") {
         return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 (PARTUUID={uuid}) is not the root its own /etc/fstab names")
@@ -587,9 +629,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     (mut known).push("{sha2.to_hex(sha2.sum256(config_text_quiet(uuid).bytes()))} /boot/limine/limine.conf")
     // px162: the root's own profile's texts (an ext2 root's as before, byte for byte); never converted.
     let pfd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
-    let profile = root_profile(pfd)
+    let profile = root_profile(pfd, root_at)
     fs_close(pfd) else |_| {}
-    if profile.len == 0 { return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 holds no ext2 or ext3 superblock") }
+    if profile.len == 0 { return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 does not match an installed root profile") }
     text_step(mut p, "/etc/fstab", profile_fstab_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/boot/limine/limine.conf", profile_config_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/etc/pax-run", INSTALLED_RUN, "the installed login", known)
@@ -615,7 +657,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     // The space: every byte written, and the largest file's temporary twin.
     let fd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
-    let (free, inodes) = root_free(fd)
+    let (free, inodes) = root_free(fd, root_at)
     fs_close(fd) else |_| {}
     let need = p.bytes + p.largest + 8388608
     // The plan, on the screen and in the logs.

@@ -370,6 +370,15 @@ const V_GIVEN0: u64 = 62
 // would corrupt what the disk still holds. Linux's nearest is the errors=remount-ro mount option.
 const V_GIVENM0: u64 = 61
 const V_ROSAID: u64 = 60
+// The pull fix (part 4): 1 once `read_only`'s 7 has been said for this mount (`gone_said`).
+const V_GONESAID: u64 = 59
+// The pull fix (part 5): its device's logged blocks given up (kernel/block's `given_logged`) when it was mounted, and
+// the pages of its files' shared mappings dropped unwritten since (`lost_pages`): the unmount line's L and P.
+const V_GLOG0: u64 = 58
+const V_LOSTP: u64 = 57
+/// The pull fix (part 4): `read_only`'s reason when the volume's disk is gone (kernel/block's `gone`: a USB disk whose
+/// unit is down). Every change answers -EIO, not -EROFS (kernel/tree's `ro_errno`), and fsync and sync -EIO.
+pub const RO_GONE: u64 = 7
 const V_BALLOC: u64 = 21 // books: blocks allocated, freed, inodes made, freed
 const V_BFREE: u64 = 22
 const V_IALLOC: u64 = 23
@@ -728,10 +737,15 @@ fn counts(v: u64, g: u64, off: u64, sboff: u64, up: bool) {
     }
 }
 
+/// Inode `ino`'s inode table block and its offset there. pax#926: (0, 0) when its group's descriptor cannot be
+/// read (`gd_word`'s 0: no inode table starts at block 0), never block 0's bytes taken for the table's.
 fn iloc(v: u64, ino: u64) -> (u64, u64) {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
     let t = gd_word(v, g, GD_ITABLE)
+    if t == 0 {
+        return (0, 0)
+    }
     let byte = k * vw(v, V_ISIZE)
     (t + byte / bs(v), byte % bs(v))
 }
@@ -752,6 +766,9 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
         return (0, 0)
     }
     let (b, o) = iloc(v, ino)
+    if b == 0 {
+        return (0, 0) // pax#926: the group's descriptor could not be read (said by `get`)
+    }
     let a = get(v, b)
     if a == 0 { (0, 0) } else { (a + o, b) }
 }
@@ -762,8 +779,13 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
 /// block between the change and its mark; under write-back the clock hand
 /// could take the inode's clean buffer back for it, and the change was lost
 /// (`ext2: sda2: an I/O error writing block N` on an installed root).
-fn imark(v: u64, b: u64, a: u64) {
+/// Revision 17 of the pull fix: inode `ino`, whose bytes they are, is then
+/// named in the buffer's owner word (kernel/block's `own_inode`, which only
+/// finds the buffer), so a give-up of the block names it on the unmount line.
+fn imark(v: u64, b: u64, a: u64, ino: u64) {
     dirty(v, b, C_INODE, a)
+    let per = bs(v) / vw(v, V_ISIZE)
+    block.own_inode(vw(v, V_DEV), b, bs(v), ino - ((ino - 1) % vw(v, V_IPG)) % per, ino)
 }
 
 // --- mounting ------------------------------------------------------------------
@@ -949,6 +971,10 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_GIVEN0, block.given(dev)) // pax#923
     put_vw(v, V_GIVENM0, block.given_meta(dev))
     put_vw(v, V_ROSAID, 0)
+    put_vw(v, V_GONESAID, 0) // the pull fix (part 4)
+    put_vw(v, V_GLOG0, block.given_logged(dev)) // the pull fix (part 5)
+    put_vw(v, V_LOSTP, 0)
+    block.lost_reset(dev)
     put_vw(v, V_BS, bsz)
     put_vw(v, V_FIRST, first)
     put_vw(v, V_BPG, bpg)
@@ -1941,6 +1967,9 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     if vw(v, V_EXT) != 0 && journal.x_open(v) {
         return neg(EBUSY) // W1: no operation outlives its volume's mount
     }
+    if gone(v) {
+        return unmount_gone(v) // the pull fix (part 5)
+    }
     if vw(v, V_EXT) != 0 && vw(v, V_RO) != 0 && journal.active(v) {
         // W1: a journal the test entry opened on a read-only mount is closed
         // (its last commit, the checkpoint, the log emptied) before the volume
@@ -1980,6 +2009,88 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     block.release(dev)
     put_vw(v, V_USED, 0)
     r
+}
+
+/// The pull fix (part 5; pax#921): volume `v`'s unmount once its disk is gone (kernel/tree has found nothing holding
+/// it). Nothing is written: no journal closed, no superblock, no sync, since none could land. The device's chain is
+/// drained and its clean buffers forgotten (kernel/block's `forget`). Whatever of the disk is still dirty is given up,
+/// its journal's transactions after the journal (`gone_journal`). One line says what was lost since the mount
+/// (`say_gone_unmount`). Then the volume and its device are let go. 0.
+fn unmount_gone(v: u64) -> u64 {
+    let dev = vw(v, V_DEV)
+    block.forget(dev)
+    let _g = block.give_up_gone()
+    gone_journal(v)
+    say_gone_unmount(v)
+    if vw(v, V_JNL) != 0 {
+        journal.reset(v)
+    }
+    block.forget(dev)
+    block.release(dev)
+    block.lost_reset(dev)
+    put_vw(v, V_USED, 0)
+    0
+}
+
+/// The pull fix (part 5): the line of `unmount_gone`, one however large the loss: "ext2: sda1: unmounted with its disk
+/// gone; nothing was lost", or "... lost since the mount: B blocks (D file data, M metadata, L logged), P pages of
+/// shared mappings; inodes whose writes were lost: I... [and N more]". B is the device's blocks given up since the
+/// mount, M and L its metadata (L the journal's logged blocks, M the rest), D the file data; P the volume's shared
+/// pages dropped unwritten (`lost_pages`); the inodes those whose file data was given up, at most LOST_NAMED by
+/// number ("none" when no write naming one was lost). Revision 17: also those written since the mount in an inode-table
+/// block given up, and a directory whose block was given up (its lost entries' files are gone with it); a journal's
+/// logged block names none (its log keeps it). A known over-report: an inode can be named although its own change
+/// had landed, when its inode-table block is given up later for another inode's change (kernel/block's `own_inode`
+/// keeps the mask past a landing; tests/mpx6-usb.d/pull.py's uover-ext2-1 is its tracked red row). A false "lost" is
+/// named so that no loss goes unnamed, but it is still wrong.
+fn say_gone_unmount(v: u64) {
+    let dev = vw(v, V_DEV)
+    let b = block.given(dev) - vw(v, V_GIVEN0)
+    let meta = block.given_meta(dev) - vw(v, V_GIVENM0)
+    let l = block.given_logged(dev) - vw(v, V_GLOG0)
+    let pages = vw(v, V_LOSTP)
+    log.put("ext2: ")
+    block.put_name(dev)
+    if b == 0 && pages == 0 {
+        log.put(": unmounted with its disk gone; nothing was lost")
+        log.end()
+        return
+    }
+    log.put(": unmounted with its disk gone; lost since the mount: ")
+    log.dec(b as int)
+    log.put(" blocks (")
+    log.dec((b - meta) as int)
+    log.put(" file data, ")
+    log.dec((meta - l) as int)
+    log.put(" metadata, ")
+    log.dec(l as int)
+    log.put(" logged), ")
+    log.dec(pages as int)
+    log.put(" pages of shared mappings; inodes whose writes were lost:")
+    let n = block.lost_count(dev)
+    if n == 0 {
+        log.put(" none")
+    }
+    var k: u64 = 0
+    while k < n && k < block.lost_named() {
+        log.put(" ")
+        log.dec(block.lost_inode(dev, k) as int)
+        k += 1
+    }
+    if n > block.lost_named() {
+        log.put(" and ")
+        log.dec((n - block.lost_named()) as int)
+        log.put(" more")
+    }
+    log.end()
+}
+
+/// The pull fix (part 5): `n` pages of a shared mapping of volume `v`'s files dropped unwritten (kernel/tree: their
+/// record went while the volume could take no write), for the unmount line's P.
+pub fn lost_pages(v: u64, n: u64) {
+    if v < VOLS && vw(v, V_USED) != 0 {
+        put_vw(v, V_LOSTP, vw(v, V_LOSTP) + n)
+    }
 }
 
 /// px68: what the unmount and a remount read-only do first: a journalled
@@ -2095,9 +2206,28 @@ pub fn sync(v: u64, now: u64) -> u64 {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return 0
     }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4): nothing of a gone disk's can land; what was dirty is lost
+        gone_journal(v)
+        return neg(EIO)
+    }
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     let r = if journal.active(v) { journal.commit(v, now) } else { plain_sync(v) }
     if r == 0 && lost(v) { neg(EIO) } else { r } // pax#923: what was given up is never reported written
+}
+
+/// The pull fix (part 4, K3): a gone volume's journal says it failed before its transactions' buffers are given up: a
+/// fault counted on its device when a transaction holds any (kernel/block's `tx_fault`), the journal asked (`failed`:
+/// it aborts, said once), then the buffers given up (`give_up_tx`). A gone disk takes no commit, so none could land.
+fn gone_journal(v: u64) {
+    if vw(v, V_JNL) == 0 {
+        return
+    }
+    let dev = vw(v, V_DEV)
+    if block.tx_fault(dev) {
+        let _f = journal.failed(v)
+        let _t = block.give_up_tx(dev)
+    }
 }
 
 /// pax#923: whether volume `v` has lost writes since its mount: blocks of its device given up (kernel/block's
@@ -2121,6 +2251,11 @@ pub fn refusing(v: u64) -> bool {
 pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return (0, 0, 0)
+    }
+    if gone(v) {
+        let _g = block.give_up_gone() // the pull fix (part 4), as `sync`
+        gone_journal(v)
+        return (neg(EIO), 0, 0)
     }
     let _m = meta_lost(v) // pax#923: said at the flusher's turn after the give-up, whether or not a change is asked
     if vw(v, V_JNL) != 0 && journal.failed(v) { return (neg(EIO), 0, 0) }
@@ -2290,9 +2425,26 @@ pub fn mounted(v: u64) -> bool {
 
 /// Why volume `v` is read-only: 0 it is not; 1 the mount asked; 2 a
 /// feature; 3 the disk is; 4 its journal failed and needs a fresh boot;
-/// 6 a block of its metadata was given up (pax#923), until it is unmounted.
+/// 6 a block of its metadata was given up (pax#923), until it is unmounted;
+/// 7 (RO_GONE) its disk is gone, ahead of every other reason (the pull fix).
 pub fn read_only(v: u64) -> u64 {
-    if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+    if gone(v) { RO_GONE }
+    else if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
+}
+
+/// The pull fix (part 4): whether volume `v`'s disk is gone; the first time it is seen, one line says so.
+fn gone(v: u64) -> bool {
+    if v >= VOLS || vw(v, V_USED) == 0 || !block.gone(vw(v, V_DEV)) {
+        return false
+    }
+    if vw(v, V_GONESAID) == 0 {
+        put_vw(v, V_GONESAID, 1)
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": its disk is gone: the volume is read-only, and every change answers EIO")
+        log.end()
+    }
+    true
 }
 
 /// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
@@ -2300,6 +2452,9 @@ pub fn read_only(v: u64) -> u64 {
 fn meta_lost(v: u64) -> bool {
     if v >= VOLS || vw(v, V_USED) == 0 || block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
         return false
+    }
+    if block.gone(vw(v, V_DEV)) {
+        return false // the pull fix (part 4): `gone`'s line says it, not this one ("the disk refuses writes")
     }
     if vw(v, V_ROSAID) == 0 {
         put_vw(v, V_ROSAID, 1)
@@ -2516,6 +2671,16 @@ pub fn size(v: u64, ino: u64) -> u64 {
     lo
 }
 
+/// pax#926: its size for a reader, or -EIO when its inode cannot be read
+/// (`size` answers 0 then, and a read must never take that for the end of
+/// the file).
+pub fn size_checked(v: u64, ino: u64) -> u64 {
+    if inode(v, ino) == 0 {
+        return neg(EIO)
+    }
+    size(v, ino)
+}
+
 /// Its owner's user id and group id (low 16 bits and the Linux high 16).
 pub fn owner(v: u64, ino: u64) -> (u64, u64) {
     let a = inode(v, ino)
@@ -2641,7 +2806,7 @@ pub fn touch(v: u64, ino: u64, which: u64, t: u64) {
     if which & T_CRTIME != 0 {
         put_time(v, a, I_CRTIME, I_CRTIME_EXTRA, t)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s access time to `at` and its modification time to
@@ -2661,7 +2826,7 @@ pub fn set_times(v: u64, ino: u64, at: u64, mt: u64, ct: u64, which: u64) {
     if which != 0 {
         put_time(v, a, I_CTIME, I_CTIME_EXTRA, ct)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
 }
 
 /// Set inode `ino`'s mode word (its type kept by the caller).
@@ -2669,7 +2834,7 @@ pub fn set_mode(v: u64, ino: u64, m: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_MODE, m)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2678,7 +2843,7 @@ pub fn set_nlink(v: u64, ino: u64, n: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
         w16(a + I_LINKS, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2691,7 +2856,7 @@ pub fn set_owner(v: u64, ino: u64, uid: u64, gid: u64) {
         w16(a + I_UID_HIGH, (uid >> 16) & 0xffff)
         w16(a + I_GID, gid & 0xffff)
         w16(a + I_GID_HIGH, (gid >> 16) & 0xffff)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2707,7 +2872,7 @@ pub fn set_size(v: u64, ino: u64, n: u64) {
     if reg {
         w32(a + I_SIZE_HIGH, n >> 32)
     }
-    imark(v, ib, a)
+    imark(v, ib, a, ino)
     if reg && n >= 0x80000000 && vw(v, V_FR) & RO_LARGE_FILE == 0 {
         let s = sb(v)
         if s != 0 {
@@ -2724,7 +2889,7 @@ fn add_blocks(v: u64, ino: u64, up: bool) {
         let n = r32(a + I_BLOCKS)
         let per = bs(v) / 512
         w32(a + I_BLOCKS, if up { n + per } else { if n >= per { n - per } else { 0 } })
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2734,7 +2899,7 @@ fn unindex(v: u64, ino: u64) {
     let (a, ib) = inode_w(v, ino)
     if a != 0 && r32(a + I_FLAGS) & INDEX_FL != 0 {
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !INDEX_FL)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
 }
 
@@ -2936,7 +3101,7 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
                     w16(p + I_BLOCK + 4, 4)
                     w32(p + I_FLAGS, EXTENTS_FL)
                 }
-                imark(v, ib, p)
+                imark(v, ib, p, ino)
                 bump(v, V_IALLOC)
                 return ino
             }
@@ -2960,7 +3125,9 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     }
     let m = mode(v, ino)
     if !fast_link(v, ino) {
-        let c = truncate(v, ino, 0, t * NS)
+        // pax#926: on a plain volume the inode is freed whatever the cut answers, so the cut frees all it
+        // can; on an extent volume a refused cut keeps it whole
+        let c = cut_to(v, ino, 0, t * NS, vw(v, V_EXT) == 0)
         if failed(c) && vw(v, V_EXT) != 0 {
             // X2b: a cut refused on an extent volume keeps the inode as it is (its bit set, the blocks it
             // still maps still its): never blocks allocated under a freed inode. Unattached, a check
@@ -2980,7 +3147,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     if a != 0 {
         w16(a + I_LINKS, 0)
         w32(a + I_DTIME, t)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
     }
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
@@ -3313,7 +3480,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
             return (BAD, false)
         }
         w32(a2 + I_BLOCK + top * 4, b)
-        imark(v, ib, a2)
+        imark(v, ib, a2, ino)
         if levels == 0 {
             return (b, true)
         }
@@ -3458,7 +3625,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
 /// address in the block's buffer, how many, the block), the block and
 /// its indirect blocks made when missing; a whole block or a new one is
 /// not read first. The caller copies the bytes in and calls `wrote`.
-/// (0, 0, 0) when no block could be had (-ENOSPC or -EIO: `full` says).
+/// (0, 0, 0) when no block could be had (-ENOSPC or -EIO: `no_block` says).
 /// X2b: an extent file's block is the extent writer's (`xw_span`: one
 /// admitted step when it is missing or uninitialized, the size raised in
 /// it to the bytes' end; `now` the time of a commit the admission makes
@@ -3488,6 +3655,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     if a == 0 {
         return (0, 0, 0)
     }
+    block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
     (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
 }
 
@@ -3506,21 +3674,42 @@ pub fn full(v: u64) -> bool {
     statfs(v, 2) == 0 || vw(v, V_NOSPACE) != 0
 }
 
+/// Why `wspan` gave inode `ino` no new block: -ENOSPC when the volume is
+/// `full`, or when `ino` is an extent-mapped directory, which `wspan` does
+/// not grow (said there by name, X2c); -EIO otherwise (pax#926: a block of
+/// its map or the block itself could not be read).
+fn no_block(v: u64, ino: u64) -> u64 {
+    if full(v) {
+        return neg(ENOSPC)
+    }
+    let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
+    if x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0 && r16(x + I_MODE) & S_IFMT == S_IFDIR {
+        return neg(ENOSPC)
+    }
+    neg(EIO)
+}
+
 /// Free the pointers from slot `from` on of the indirect block `blk` at
 /// level `lvl` (1: its pointers are data blocks), each with what it
-/// points to; the indirect block itself goes when `from` is 0.
-fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
+/// points to; the indirect block itself goes when `from` is 0. pax#926:
+/// false when a block of the tree cannot be read (said by `get`, counted in
+/// the books): it and what it points to stay allocated, the frees before it
+/// made. Then `on` (the last unlink's free, `ifree`'s) carries on with the
+/// next pointer, freeing all it can; otherwise the cut stops there, the
+/// pointers after it left as they are.
+fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64, on: bool) -> bool {
     let p = vw(v, V_PTRS)
     // px68: an indirect block freed whole keeps its pointers on a
     // journalled volume (it is free: nothing reads them), so freeing a
     // large file does not hold each of its indirect blocks in the running
     // transaction.
     let whole = from == 0 && journal.active(v)
+    var ok = true
     var k = from
     while k < p {
         let t = get(v, blk)
         if t == 0 {
-            return
+            return false
         }
         let e = r32(t + k * 4)
         if e != 0 {
@@ -3529,7 +3718,12 @@ fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
                 dirty(v, blk, lvl, t)
             }
             if lvl > 1 {
-                free_tree(v, ino, e, lvl - 1, 0)
+                if !free_tree(v, ino, e, lvl - 1, 0, on) {
+                    if !on {
+                        return false
+                    }
+                    ok = false
+                }
             } else {
                 bfree(v, e)
                 add_blocks(v, ino, false)
@@ -3541,41 +3735,60 @@ fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
         bfree(v, blk)
         add_blocks(v, ino, false)
     }
+    ok
 }
 
 /// Free the blocks of the indirect tree under `blk` (at level `lvl`)
 /// that hold file blocks `keep` and on, where the tree's first file
 /// block is `first` and each of its slots covers `span` file blocks.
-fn cut_tree(v: u64, ino: u64, blk: u64, lvl: u64, first: u64, span: u64, keep: u64) {
+/// pax#926: false when a block of the tree cannot be read (`free_tree`,
+/// `on` as there).
+fn cut_tree(v: u64, ino: u64, blk: u64, lvl: u64, first: u64, span: u64, keep: u64, on: bool) -> bool {
     if keep <= first {
-        free_tree(v, ino, blk, lvl, 0)
-        return
+        return free_tree(v, ino, blk, lvl, 0, on)
     }
     let p = vw(v, V_PTRS)
     let slot = (keep - first) / span
     if slot >= p {
-        return
+        return true
     }
     if lvl > 1 && (keep - first) % span != 0 {
         // The slot `keep` falls inside keeps its first blocks.
         let t = get(v, blk)
         if t == 0 {
-            return
+            return false
         }
         let e = r32(t + slot * 4)
-        if e != 0 {
-            cut_tree(v, ino, e, lvl - 1, first + slot * span, span / p, keep)
+        var ok = true
+        if e != 0 && !cut_tree(v, ino, e, lvl - 1, first + slot * span, span / p, keep, on) {
+            if !on {
+                return false
+            }
+            ok = false
         }
-        free_tree(v, ino, blk, lvl, slot + 1)
-        return
+        let rest = free_tree(v, ino, blk, lvl, slot + 1, on)
+        return rest && ok
     }
-    free_tree(v, ino, blk, lvl, slot)
+    free_tree(v, ino, blk, lvl, slot, on)
 }
 
 /// Inode `ino` keeps only its first `n` bytes: every block past them
 /// given back, an indirect block with its last pointer, the tail of the
-/// block that stays zeroed; its size set. 0, or -EIO.
+/// block that stays zeroed; its size set. 0, or -EIO. pax#926: each
+/// indirect tree's top block the cut frees from is read before anything is
+/// let go, so one that cannot be read answers -EIO with nothing changed; a
+/// block deeper in a tree found unreadable after the frees began answers
+/// -EIO too, its size kept, the frees before it made (holes now) and the
+/// blocks under it left allocated (a check finds them: e2fsck -f).
 pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
+    cut_to(v, ino, n, now, false)
+}
+
+/// `truncate`'s work. pax#926: `on` is the last unlink's cut of a plain
+/// volume's file (`ifree`'s, which frees the inode whatever the cut
+/// answers): nothing read first, a tree that cannot be read left allocated
+/// and the rest freed, the size set, and -EIO answered at the end.
+fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
     if read_only(v) != 0 {
         return neg(EROFS)
     }
@@ -3587,6 +3800,34 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     let b = bs(v)
     let p = vw(v, V_PTRS)
     let keep = (n + b - 1) / b
+    // pax#926: the trees' top blocks the cut reaches, and the map of the
+    // block whose tail it zeroes, read first: one that cannot be read
+    // answers -EIO with nothing changed
+    if !on {
+        let a0 = inode(v, ino)
+        if a0 == 0 {
+            return neg(EIO)
+        }
+        let top1 = r32(a0 + I_BLOCK + 12 * 4)
+        let top2 = r32(a0 + I_BLOCK + 13 * 4)
+        let top3 = r32(a0 + I_BLOCK + 14 * 4)
+        if top1 != 0 && keep < 12 + p && get(v, top1) == 0 {
+            return neg(EIO)
+        }
+        if top2 != 0 && keep < 12 + p + p * p && get(v, top2) == 0 {
+            return neg(EIO)
+        }
+        if top3 != 0 && keep < 12 + p + p * p + p * p * p && get(v, top3) == 0 {
+            return neg(EIO)
+        }
+        if n % b != 0 {
+            let (tb, _m) = bmap(v, ino, n / b, false)
+            if tb == BAD || (tb != 0 && get(v, tb) == 0) {
+                return neg(EIO)
+            }
+        }
+    }
+    var late: u64 = 0
     // the direct blocks
     var k = keep
     while k < 12 {
@@ -3597,7 +3838,7 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
         let e = r32(a + I_BLOCK + k * 4)
         if e != 0 {
             w32(a + I_BLOCK + k * 4, 0)
-            imark(v, ib, a)
+            imark(v, ib, a, ino)
             bfree(v, e)
             // A journal that aborted here (its bitmap snapshot could not be
             // kept, so the block stayed allocated) never commits this
@@ -3627,10 +3868,15 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
                 let (a2, ib) = inode_w(v, ino)
                 if a2 != 0 {
                     w32(a2 + I_BLOCK + (11 + lvl) * 4, 0)
-                    imark(v, ib, a2)
+                    imark(v, ib, a2, ino)
                 }
             }
-            cut_tree(v, ino, top, lvl, first, span, keep)
+            if !cut_tree(v, ino, top, lvl, first, span, keep, on) {
+                if !on {
+                    return neg(EIO) // pax#926: a block of the tree could not be read: the size kept
+                }
+                late = neg(EIO)
+            }
             if read_only(v) != 0 { return neg(EIO) } // as above
         }
         first = first + covers
@@ -3639,24 +3885,29 @@ pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     }
     if n % b != 0 {
         let (blk, _m) = bmap(v, ino, n / b, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return neg(EIO) // pax#926: the last block's map could not be read: its tail not zeroed, the size kept
+        }
+        if blk != 0 {
             let a = get(v, blk)
-            if a != 0 {
-                zero_bytes(a + n % b, b - n % b)
-                let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
+            if a == 0 {
+                return neg(EIO) // pax#926: as above: never old bytes left to read back after the size
             }
+            zero_bytes(a + n % b, b - n % b)
+            let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
         }
     }
     if read_only(v) != 0 { return neg(EIO) } // a write above failed the journal
     set_size(v, ino, n)
-    0
+    late
 }
 
 /// The `n` bytes of inode `ino` from `off` read as zeros: zeroed in the
 /// blocks that hold them, holes left holes (fallocate's
 /// FALLOC_FL_PUNCH_HOLE: the blocks are kept, as kernel/tree keeps a
 /// frame). (0, n); (-EROFS, 0) on a volume that takes no writes; (-EIO,
-/// k) when a device error during it failed the volume: the first `k`
+/// k) when a device error during it failed the volume, or (pax#926) a
+/// block of its map or a block to zero cannot be read: the first `k`
 /// bytes were zeroed in their buffers (a page cache over them follows),
 /// no block after them.
 pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
@@ -3675,12 +3926,16 @@ pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
         let o = p % b
         let c = if end - p < b - o { end - p } else { b - o }
         let (blk, _m) = bmap(v, ino, p / b, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return (neg(EIO), p - off) // pax#926: a block of its map could not be read: never skipped as zeroed
+        }
+        if blk != 0 {
             let a = get(v, blk)
-            if a != 0 {
-                zero_bytes(a + o, c)
-                let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
+            if a == 0 {
+                return (neg(EIO), p - off) // pax#926: as above
             }
+            zero_bytes(a + o, c)
+            let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
         }
         p += c
     }
@@ -3701,14 +3956,19 @@ pub fn fast_link(v: u64, ino: u64) -> bool {
 }
 
 /// Copy at most `n` bytes of link `ino`'s target to kernel `dst`: how
-/// many.
+/// many. pax#926: -EIO when its inode or its block cannot be read, never a
+/// short count (its caller hands the whole length on, so the rest would be
+/// whatever `dst` held).
 pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
+    if inode(v, ino) == 0 {
+        return neg(EIO)
+    }
     let sz = size(v, ino)
     let k = if n < sz { n } else { sz }
     if fast_link(v, ino) {
         let a = inode(v, ino)
         if a == 0 {
-            return 0
+            return neg(EIO)
         }
         copy_bytes(dst, a + I_BLOCK, k)
         return k
@@ -3717,7 +3977,7 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
     while done < k {
         let (src, c) = rspan(v, ino, done, k - done)
         if c == 0 {
-            return done
+            return neg(EIO) // pax#926: its block could not be read
         }
         copy_bytes(dst + done, src, c)
         done += c
@@ -3727,7 +3987,8 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
 
 /// Make link `ino`'s target the `n` kernel bytes at `src` (1 to the block
 /// size less one): in `i_block` when shorter than 60 bytes, else in a
-/// block (`now` as `wspan`'s). 0, -ENAMETOOLONG, -ENOSPC.
+/// block (`now` as `wspan`'s). 0, -ENAMETOOLONG, -ENOSPC; pax#926: -EIO when
+/// no block could be had for another reason (`no_block` says which).
 pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     if n + 1 > bs(v) {
         return neg(ENAMETOOLONG)
@@ -3741,12 +4002,12 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
         copy_bytes(a + I_BLOCK, src, n)
         w32(a + I_FLAGS, r32(a + I_FLAGS) & !EXTENTS_FL) // X2b: a short target is no extent root
         w32(a + I_SIZE, n)
-        imark(v, ib, a)
+        imark(v, ib, a, ino)
         return 0
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
     if c == 0 {
-        return neg(ENOSPC)
+        return no_block(v, ino) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     copy_bytes(dst, src, c)
     dirty(v, blk, C_LINK, dst) // px68: a link's block is metadata (journalled)
@@ -3785,21 +4046,28 @@ pub fn ftype(m: u64) -> u64 {
 /// Find the name [name, name + len) in directory `d`: (the block of the
 /// directory it is in, its offset there, the offset of the entry before
 /// it in that block or the block size when it is first, its inode), or
-/// a block of BAD when it is not there.
+/// a block of BAD when it is not there. pax#926: (BAD, 0, 0, BAD) when the
+/// directory cannot be read, on every volume (its inode, a block of its map
+/// or one of its blocks: an I/O error, or a pointer out of range), as for an
+/// extent volume's damage: never "not there" for what could not be read. A
+/// hole in a plain directory is skipped, as is a damaged record there.
 fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
     let b = bs(v)
+    if inode(v, d) == 0 {
+        return (BAD, 0, 0, BAD) // pax#926: its size unknown, never taken as 0
+    }
     let nb = size(v, d) / b
     var fb: u64 = 0
     let x = vw(v, V_EXT) != 0
     while fb < nb {
         let (blk, _m) = bmap(v, d, fb, false)
-        if x && (blk == 0 || blk == BAD) {
-            return (BAD, 0, 0, BAD) // a hole, an unwritten range or damage inside a directory
+        if blk == BAD || (x && blk == 0) {
+            return (BAD, 0, 0, BAD) // a block of its map unread (pax#926), an extent volume's hole or damage
         }
-        if blk != 0 && blk != BAD {
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
-                return (BAD, 0, 0, if x { BAD } else { 0 })
+                return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
             }
             var o: u64 = 0
             var prev = b
@@ -3826,30 +4094,35 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
 }
 
 /// The inode the name [name, name + len) leads to in directory `d`, or 0;
-/// LOOKUP_BAD when an extent volume's directory is damaged.
+/// LOOKUP_BAD when the directory cannot be read (pax#926: on every volume),
+/// or an extent volume's directory is damaged.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
     let (blk, _o, _p, ino) = find(v, d, name, len)
     if blk == BAD { if ino == BAD { LOOKUP_BAD } else { 0 } } else { ino }
 }
 
 /// The first entry of directory `d` at or after byte `pos` that is not
-/// `.` or `..` (LOOKUP_BAD for an extent volume's damage): (its inode, 0 at the end; its type byte; its name, copied
-/// to this processor's scratch; the name's length; the position after it).
+/// `.` or `..` (LOOKUP_BAD for an extent volume's damage, and pax#926 for a directory that cannot be read, on every
+/// volume, as `find` says it): (its inode, 0 at the end; its type byte; its name, copied to this processor's
+/// scratch; the name's length; the position after it).
 pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     let b = bs(v)
+    if inode(v, d) == 0 {
+        return (LOOKUP_BAD, 0, 0, 0, pos) // pax#926: its size unknown, never an empty listing
+    }
     let sz = size(v, d)
     var fb = pos / b
     var want = pos % b
     let x = vw(v, V_EXT) != 0
     while fb * b < sz {
         let (blk, _m) = bmap(v, d, fb, false)
-        if x && (blk == 0 || blk == BAD) {
+        if blk == BAD || (x && blk == 0) {
             return (LOOKUP_BAD, 0, 0, 0, sz) // never a short listing
         }
-        if blk != 0 && blk != BAD {
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
-                return (if x { LOOKUP_BAD } else { 0 }, 0, 0, 0, sz)
+                return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
             }
             var o: u64 = 0
             while o + 8 <= b {
@@ -3877,13 +4150,18 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
 }
 
 /// The name directory `d` gives inode `c`, copied to this processor's
-/// scratch: (its address, its length), or (0, 0).
+/// scratch: (its address, its length), or (0, 0). pax#926: (-EIO, 0) when
+/// the directory cannot be read, never "no name" (a length of 0: nothing to
+/// copy from the address).
 pub fn name_of(v: u64, d: u64, c: u64) -> (u64, u64) {
     var pos: u64 = 0
     var guard: u64 = 0
     while guard < 1000000 {
         let (i, _t, a, l, nx) = entry_at(v, d, pos)
-        if i == 0 || i == LOOKUP_BAD {
+        if i == LOOKUP_BAD {
+            return (neg(EIO), 0)
+        }
+        if i == 0 {
             return (0, 0)
         }
         if i == c {
@@ -3895,10 +4173,12 @@ pub fn name_of(v: u64, d: u64, c: u64) -> (u64, u64) {
     (0, 0)
 }
 
-/// Whether directory `d` has no entry but `.` and `..`.
-pub fn empty(v: u64, d: u64) -> bool {
+/// Whether directory `d` has no entry but `.` and `..`: 1 it has none, 0 it
+/// has one. pax#926: -EIO when it cannot be read, never taken for empty (an
+/// rmdir would remove it, and every name in it with it).
+pub fn empty(v: u64, d: u64) -> u64 {
     let (i, _t, _a, _l, _n) = entry_at(v, d, 0)
-    i == 0
+    if i == LOOKUP_BAD { neg(EIO) } else if i == 0 { 1 } else { 0 }
 }
 
 /// Add the name [name, name + len) to directory `d`, leading to inode
@@ -3907,9 +4187,12 @@ pub fn empty(v: u64, d: u64) -> bool {
 pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     // Check directory records, not inode validity: a dangling name is
     // still occupied. In particular, never insert behind a zero inode.
-    let (held, _o, _p, _i) = find(v, d, name, len)
+    let (held, _o, _p, hi) = find(v, d, name, len)
     if held != BAD {
         return neg(EEXIST)
+    }
+    if hi == BAD {
+        return neg(EIO) // pax#926: the directory could not be read whole, so the name may be there
     }
     let b = bs(v)
     let nd = need(len)
@@ -3918,7 +4201,10 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     var fb: u64 = 0
     while fb < nb {
         let (blk, _m) = bmap(v, d, fb, false)
-        if blk != 0 && blk != BAD {
+        if blk == BAD {
+            return neg(EIO) // pax#926: never a block skipped for room, so never a name twice
+        }
+        if blk != 0 {
             let a = get(v, blk)
             if a == 0 {
                 return neg(EIO)
@@ -3944,6 +4230,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
                     w8(a + at + 7, ft)
                     copy_bytes(a + at + 8, name, len)
                     dirty(v, blk, C_DIR, a) // px151: after the inode it names
+                    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
                     return 0
                 }
                 o += rl
@@ -3960,7 +4247,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, d, nb * b, b, 0) // a directory's block: never an admitted step (X2b)
     if c == 0 {
-        return neg(ENOSPC)
+        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, ino)
@@ -3969,6 +4256,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     w8(dst + 7, ft)
     copy_bytes(dst + 8, name, len)
     dirty(v, blk, C_DIR, dst) // px68: a directory's block is metadata (journalled)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, (nb + 1) * b)
     0
@@ -3990,16 +4278,17 @@ fn made_dir_block(v: u64, blk: u64) {
 
 /// Remove the name [name, name + len) from directory `d`: its record
 /// merged into the one before it, or unused when first in its block. The
-/// inode it led to, or 0 when it is not there.
+/// inode it led to, or 0 when it is not there; pax#926: LOOKUP_BAD, nothing
+/// removed, when the directory cannot be read.
 pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
     let (blk, o, prev, ino) = find(v, d, name, len)
     if blk == BAD {
-        return 0
+        return if ino == BAD { LOOKUP_BAD } else { 0 }
     }
     unindex(v, d)
     let a = get(v, blk)
     if a == 0 {
-        return 0
+        return LOOKUP_BAD
     }
     if prev == bs(v) {
         w32(a + o, 0)
@@ -4007,6 +4296,7 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
         w16(a + prev + 4, r16(a + prev + 4) + r16(a + o + 4))
     }
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     // px151 (pax#442): the name's removal on the disk before the caller
     // lowers the inode's links or gives it back: written in order now.
     let _s = settle(v)
@@ -4031,33 +4321,55 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     // px151: the caller (a rename) removes the old name next, and `remove`
     // writes both in order before any inode loses a link.
     dirty(v, blk, C_DIR, a)
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     true
 }
 
-/// Directory `d`'s `..` leads to `parent` from now on (a directory moved).
-pub fn set_dotdot(v: u64, d: u64, parent: u64) {
+/// The inode directory `d`'s `..` names (0 when its first block holds no
+/// `..` where it belongs). pax#926: LOOKUP_BAD when that block cannot be read,
+/// so a rename that would move the directory asks first and moves nothing.
+pub fn dotdot(v: u64, d: u64) -> u64 {
     let (blk, _m) = bmap(v, d, 0, false)
     if blk == 0 || blk == BAD {
-        return
+        return LOOKUP_BAD
     }
     let a = get(v, blk)
     if a == 0 {
-        return
+        return LOOKUP_BAD
+    }
+    let rl = r16(a + 4)
+    if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 { r32(a + rl) } else { 0 }
+}
+
+/// Directory `d`'s `..` leads to `parent` from now on (a directory moved).
+/// 0, or pax#926: -EIO when its first block cannot be read (never a `..`
+/// left behind in silence).
+pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
+    let (blk, _m) = bmap(v, d, 0, false)
+    if blk == 0 || blk == BAD {
+        return neg(EIO)
+    }
+    let a = get(v, blk)
+    if a == 0 {
+        return neg(EIO)
     }
     let rl = r16(a + 4)
     if rl + 12 <= bs(v) && r8(a + rl + 6) == 2 {
         w32(a + rl, parent)
         dirty(v, blk, C_DIR, a)
+        block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     }
+    0
 }
 
 /// A new directory's first block: `.` (itself) and `..` (`parent`), the
-/// rest of the block the second record's. 0, or -ENOSPC.
+/// rest of the block the second record's. 0, or -ENOSPC; pax#926: -EIO when
+/// no block could be had for another reason (`no_block` says which).
 pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     let b = bs(v)
     let (dst, c, blk) = wspan(v, d, 0, b, 0) // as `add`'s
     if c == 0 {
-        return neg(ENOSPC)
+        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, d)
@@ -4072,6 +4384,7 @@ pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     w8(dst + 20, 46)
     w8(dst + 21, 46)
     dirty(v, blk, C_DIR, dst) // px68: metadata
+    block.own(vw(v, V_DEV), blk, bs(v), d) // revision 17: a give-up names the directory
     made_dir_block(v, blk)
     set_size(v, d, b)
     0
@@ -4858,10 +5171,20 @@ fn xw_tree_blocks(v: u64, ino: u64, need: u64, q: u64, p: u64) -> u64 {
     0
 }
 
+/// The step's key for inode `ino`'s table block: refused with -EIO when its group's descriptor cannot be read
+/// (pax#926: `iloc`'s 0).
+fn xw_key_inode(v: u64, ino: u64) -> u64 {
+    let (itb, _o) = iloc(v, ino)
+    if itb == 0 {
+        journal.x_plan_refuse(v, EIO)
+        return neg(EIO)
+    }
+    wx_key(v, itb, 5, false)
+}
+
 /// The step's keys for the file: its inode's table block and every tree block on the walk's path.
 fn xw_key_path(v: u64, ino: u64, p: u64) -> u64 {
-    let (itb, _o) = iloc(v, ino)
-    var r = wx_key(v, itb, 5, false)
+    var r = xw_key_inode(v, ino)
     let d = r32(p + XW_F + 8)
     var l: u64 = 1
     while l <= d {
@@ -4895,6 +5218,9 @@ fn xw_key_new(v: u64, p: u64) -> u64 {
 /// aborted.
 fn xw_inode(v: u64, tok: u64, ino: u64) -> u64 {
     let (itb, o) = iloc(v, ino)
+    if itb == 0 {
+        return 0 // pax#926: the descriptor could not be read (its key refused the step already)
+    }
     let a = journal.x_modify(v, tok, itb)
     if a == 0 { 0 } else { a + o }
 }
@@ -5274,8 +5600,7 @@ fn xw_size(v: u64, ino: u64, n: u64, now: u64) -> u64 {
         return neg(EFBIG)
     }
     journal.x_plan_reset(v)
-    let (itb, _o) = iloc(v, ino)
-    let tok = xw_admit(v, wx_key(v, itb, 5, false), now)
+    let tok = xw_admit(v, xw_key_inode(v, ino), now)
     if failed(tok) {
         return tok
     }

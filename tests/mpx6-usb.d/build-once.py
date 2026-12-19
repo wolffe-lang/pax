@@ -2,6 +2,7 @@
 """The USB matrix builds each kernel/tier once, but still boots every leg."""
 import collections
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,10 @@ import sys
 import tempfile
 
 root=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parents[2]
+# The invariant boot's fixture prints as many PASS USB lines as tests/mpx6-usbcheck counts (its rows and the closing
+# `PASS USB invariants`), read from that script, so a new invariant there cannot leave this check behind.
+count=re.search(r'= (\d+) \] \|\| die "USB invariant row missing"',(root/'tests/mpx6-usbcheck').read_text())
+assert count, 'tests/mpx6-usbcheck no longer counts its PASS USB lines as this check reads them'
 with tempfile.TemporaryDirectory(prefix='pax-usb-build-once-',dir=os.environ.get('TMPDIR')) as tmp:
     tree=Path(tmp)
     for d in ('tests','tests/mpx6-usb.d','tools','notes/px74'):
@@ -34,7 +39,7 @@ elif name=='mkinitramfs':
     Path(args[0]).write_text('CPIO fixture')
 elif name=='qemu-run':
     out=Path(args[args.index('--serial')+1]); out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text(''.join('PASS USB row%d\\n'%i for i in range(57))+'PASS USB invariants\\n')
+    out.write_text(''.join('PASS USB row%d\\n'%i for i in range(int(os.environ['USB_ROWS'])-1))+'PASS USB invariants\\n')
     sys.exit(33)
 '''
     for name in ('build-kernel','mkimage','mkinitramfs','fetch-limine','qemu-run','usb-session','mouse-session',
@@ -43,14 +48,14 @@ elif name=='qemu-run':
     # px109: the mouse judge's selftest runs before each mouse session;
     # px120: the hot-plug judge's before each hot-plug session.
     for name in ('mouse-judge-selftest','hotplug-judge-selftest','typematic-judge-selftest','typematic-session',
-                 'arrival.py','probe-keyboard.py','storage-commands.py'):
+                 'arrival.py','probe-keyboard.py','storage-commands.py','pull-hosted.py'):
         p=tree/'tests/mpx6-usb.d'/name; p.write_text(helper); p.chmod(0o755)
     (tree/'tests/mpx6-usb.d/quiet-refusal').write_text(
         '#!/bin/sh\nexec "$(dirname "$0")/../../tools/refusal-session" "$@"\n')
     # The C compiler is a fixture too: no executable under test is produced.
     (tree/'tools/cc').write_text('#!/bin/sh\nexit 0\n'); (tree/'tools/cc').chmod(0o755)
     calls=tree/'calls.jsonl'
-    env=dict(os.environ,PAX_BUILD=str(tree/'build'),CALLS=str(calls),
+    env=dict(os.environ,PAX_BUILD=str(tree/'build'),CALLS=str(calls),USB_ROWS=count[1],
              PATH=str(tree/'tools')+':'+os.environ['PATH'])
     result=subprocess.run([str(tree/'tests/mpx6-usb')],env=env,capture_output=True,text=True,timeout=30)
     assert result.returncode==0,(result.stdout,result.stderr)
@@ -99,9 +104,15 @@ elif name=='qemu-run':
         if script=='storage-commands.py':
             assert all(a[a.index('--only')+1:]==['M10-usb','M13-pull'] for a in runs), script
     assert sum(n=='probe-keyboard.py' and a==['--selftest'] for n,a in records)==4
+    # pax#921: the pull fix's hosted groups once a job, on the native BIOS leg's own kernel
+    pulls=[a for n,a in records if n=='pull-hosted.py' and a!=['--selftest']]
+    assert [(Path(a[a.index('--kernel')+1]).parent.name,Path(a[a.index('--kernel')+1]).name,
+             a[a.index('--firmware')+1]) for a in pulls]==[('native','kmain_console.elf','bios')], pulls
+    assert sum(n=='pull-hosted.py' and a==['--selftest'] for n,a in records)==1, 'the pull groups selftest'
     assert sum(n=='mkmount' for n,a in records)==2, 'one command pair per tier'
     print('PASS USB build-once: arrival, typing during probe and live mount commands on all four legs')
     print('PASS USB build-once: four builds, four invariant boots, twelve keyboard, four mouse, four hot-plug, four refusal and eight typematic sessions')
+    print('PASS USB build-once: the pull fix\'s hosted groups once, on the native BIOS leg')
     bundle=tree/'build/mpx6-usb/native'
     (bundle/'invariants/tier.txt').write_text('release\n')
     result=subprocess.run([str(tree/'tests/mpx6-usb'),'--tier','native','--firmware','uefi','--images',str(bundle)],

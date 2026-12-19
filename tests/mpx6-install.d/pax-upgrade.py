@@ -49,6 +49,7 @@ Rows, each PASS or FAIL by name:
                      its installed entry the ext3 one, exactly
   P30 disarm-ext3    the ext3 root's configuration byte for byte its installer's again
   P31 arm-ext3-text  an ext3 root whose ESP holds the ext2 text: refused as not the installer's text
+  P32 boot-mount-error  the staged mount's errno before the attempts file: logged, disarmed and rebooted
 The ext2 rows (P6, P14, P18-P20, P25) hold the ext2 root's texts byte for byte as before.
 """
 from pathlib import Path
@@ -131,20 +132,22 @@ def newc(rows):
 
 
 def config_text(uuid, profile='ext2'):
-    if profile == 'ext3':  # px162: the ext3 install's entry
-        return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
-                f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+    if profile in ('ext3', 'ext4'):
+        return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n'
+                f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
     return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n'
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext2 rw\n')
 
 
 def make_disk(img, root_mib, seed, profile='ext2', text=None):
-    last = (ROOT_START + root_mib * MIB) // 512 - 1
+    start = 514 * MIB if profile == 'ext4' else ROOT_START
+    first = start // 512
+    last = (start + root_mib * MIB) // 512 - 1
     with open(img, 'wb') as f:
-        f.truncate(ROOT_START + root_mib * MIB + MIB)
-    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, '1:esp:4096:135167:esp', f'2:linux:135168:{last}:root',
+        f.truncate(start + root_mib * MIB + MIB)
+    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, f'1:esp:4096:{first - 1}:esp', f'2:linux:{first}:{last}:root',
           '3:bios:2048:4095:bios'])
-    must([DISKTOOLS / 'paxfat', '--offset', ESP_START, '--seed', seed, 'mkfs', img, ESP_BYTES])
+    must([DISKTOOLS / 'paxfat', '--offset', ESP_START, '--seed', seed, 'mkfs', img, start - ESP_START])
     for d in ('/boot', '/boot/limine'):
         must([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'mkdir', img, d])
     dump = must([DISKTOOLS / 'paxgpt', '--dump', img]).stdout
@@ -153,8 +156,11 @@ def make_disk(img, root_mib, seed, profile='ext2', text=None):
     conf = T / f'{img.stem}.conf'
     conf.write_text(config_text(uuid, text or profile))
     must([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'copy', img, conf, '/boot/limine/limine.conf'])
-    must(['mke2fs', '-q', '-F', '-t', profile, '-b', '4096', '-L', 'pax-root', '-E', f'offset={ROOT_START}', img,
-          str(root_mib * 256)])
+    if profile == 'ext4':
+        must([DISKTOOLS / 'paxext2', '--ext4-root', '--offset', start, root_mib * MIB, img])
+    else:
+        must(['mke2fs', '-q', '-F', '-t', profile, '-b', '4096', '-L', 'pax-root', '-E', f'offset={start}', img,
+              str(root_mib * 256)])
     return uuid
 
 
@@ -174,12 +180,71 @@ def esp_bytes(img, path):
 T = Path('/nonexistent')
 
 
+def profile_rows():
+    """Fixed archive and disk seed: the complete generated entries have stable hashes."""
+    global T
+    previous = T
+    WORK.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='profiles-', dir=WORK) as temp:
+        T = Path(temp)
+        try:
+            profile_cases()
+        finally:
+            T = previous
+
+
+def profile_cases():
+    template = (REPO / 'user/install/pax-upgrade/entry').read_text()
+    archive = newc({'boot': None, 'boot/pax': b'kernel payload', 'etc': None,
+                    'etc/pax-release': b'kernel new test\nsource-date-epoch 2 -\n',
+                    'usr/share/pax-upgrade/entry': template.encode()})
+    digest = sha(archive)
+    for profile, declared in [('ext2', 'ext2'), ('ext3', 'ext3'), ('ext4', 'ext4'), ('ext4', 'ext3')]:
+        name = 'PU-profile-' + (profile if declared == profile else 'disagree')
+        root = T / name
+        for d in ('etc', 'var/lib', 'var/log', 'home'):
+            (root / d).mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, HOME=str(root / 'home'), SUDO_USER='', SHELL='/bin/sh')
+        disk = root / 'disk.img'
+        uuid = make_disk(disk, 64, 'boot-profile', profile)
+        (root / 'etc/pax-release').write_text('kernel old test\nsource-date-epoch 1 -\n')
+        (root / 'etc/fstab').write_text(f'PARTUUID={uuid} / {declared} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n')
+        args = [PROG, '--root', root, '--disk', disk, '--tool-dir', DISKTOOLS, '--model', MODEL, '--serial', SERIAL]
+        received = subprocess.run([*args, 'receive', '--sha256', digest], input=archive, capture_output=True, env=env)
+        if received.returncode:
+            raise ValueError(received.stderr)
+        def snapshot():
+            files = {}
+            for file in root.rglob('*'):
+                if file.is_file():
+                    with file.open('rb') as f:
+                        files[file.relative_to(root)] = hashlib.file_digest(f, 'sha256').hexdigest()
+            return files
+        before = snapshot() if declared != profile else None
+        r = run([*args, 'arm'], env=env)
+        if declared != profile:
+            row(name, r.returncode == 1 and 'fstab root type disagrees with the superblock' in r.stderr
+                and before == snapshot(), f'exit {r.returncode} {r.stderr.strip()}')
+            continue
+        # The legacy staged boot asks for ext2 on both ext2 and ext3.
+        first = template.replace('@PARTUUID@', uuid).replace('@SHA256@', digest)
+        if profile == 'ext4':
+            first = first.replace('rootfstype=ext2', 'rootfstype=ext4')
+        want = ('timeout: 5\ndefault_entry: 1\n\n' + first + '\n' + config_text(uuid, profile).split('\n\n', 1)[1]).encode()
+        got = esp(disk, '/boot/limine/limine.conf') or b''
+        say(f'DIGEST {name} {sha(got)}')
+        row(name, r.returncode == 0 and got == want,
+            f'configuration sha256 {sha(got)}; exit {r.returncode} {r.stderr.strip()}')
+
+
 def main():
     global T
     T = Path(tempfile.mkdtemp(prefix='pax-upgrade-rows-', dir='/var/tmp'))
     T.chmod(0o755)
     try:
-        return rows()
+        status = rows()
+        profile_rows()
+        return int(bool(status or bad))
     finally:
         WORK.mkdir(parents=True, exist_ok=True)
         (T / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
@@ -373,6 +438,18 @@ def rows():
     r = up(['boot'])
     row('P21 boot-chosen', r.returncode == 0 and esp(disk, '/boot/limine/limine.conf') == installer_conf and
         reboots() == n and 'chosen at the menu' in (log().splitlines() or [''])[-1], f'exit {r.returncode}: {r.stdout}{r.stderr}')
+    # An early mount failure precedes the attempts-file lookup. Only
+    # this boot's report can distinguish it from choosing the old entry.
+    (R / 'proc').mkdir(exist_ok=True)
+    (R / 'proc/pax-boot').write_text('boot 9\nstaged-mount-error 22\n')
+    up(['arm'])
+    n = reboots()
+    r = up(['boot'])
+    diagnosis = 'the staged root did not mount (errno 22)'
+    row('P32 boot-mount-error', r.returncode == 0 and diagnosis in r.stdout and diagnosis in (log().splitlines() or [''])[-1]
+        and 'chosen at the menu' not in r.stdout and reboots() == n + 1 and not (st / 'armed').exists()
+        and esp(disk, '/boot/limine/limine.conf') == installer_conf, f'exit {r.returncode}: {r.stdout}{r.stderr}')
+    (R / 'proc/pax-boot').unlink()
     # P22-P27: apply (its root at --root A, A/mnt/target the installed root) and the hook after it.
     A = T / 'applyroot'
     (A / 'mnt').mkdir(parents=True)
@@ -450,11 +527,15 @@ def rows():
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {31 - len(bad)} of 31 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {32 - len(bad)} of 32 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 
 if __name__ == '__main__':
+    if sys.argv[6:] == ['--profiles']:
+        if os.geteuid() != 0: sys.exit('profiles require the isolated root test environment')
+        profile_rows()
+        sys.exit(int(bool(bad)))
     if os.geteuid() != 0:
         os.execvp('sudo', ['sudo', '-n', sys.executable, '-I', *sys.argv])
     sys.exit(main())

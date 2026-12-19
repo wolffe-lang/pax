@@ -696,15 +696,19 @@ under QEMU, both firmwares.
 ### The guided installer
 
 `pax-install` inventories the real block nodes, shows a read-only plan, names the target by model, serial, size and node,
-and writes only after the word `yes` (anything else cancels). The root it formats is ext3, journalled (`data=ordered`, a
-16 MiB journal that PAX replays after a power cut), unless `--ext2-preview` names the ext2 developer preview without a
-journal ([Guided installation](docs/BOOT.md#guided-installation)):
+and writes only after the word `yes` (anything else cancels). After choosing the disk, enter the user name
+([Guided installation](docs/BOOT.md#guided-installation)). There is no file system question.
+
+- To select a preview, start with `pax-install --ext2-preview` (no journal) or `pax-install --ext4-preview`
+  (512 MiB EFI partition and a 16 MiB journal). The summary names the chosen profile;
 
 - ext3 is the default in the guided flow, `--dry-run` and `--install`; each profile's plan has its own confirmation
   token, an ext2 plan's byte for byte the earlier installers', so no ext2 token installs ext3; an ext3 root under
   64 MiB is refused by name before any write; an existing ext2 install is never converted, and its upgrade keeps
   `limine.conf` and `/etc/fstab` as they were;
 
+- an interrupted installation cannot resume. If power fails while the installer is writing, boot from the install
+  medium and start again. A journal protects a mounted file system, not a format in progress;
 - whole-disk fresh installs only, 512-byte sectors, root volumes up to 16 TiB less one 4 KiB block;
   larger targets keep that root size and name the remaining space as unused in the plan;
 - the running root's disk, mounted disks, read-only targets and disks of 4096-byte logical sectors are refused by name;
@@ -789,7 +793,7 @@ stops instead, go to the console:
 - Limine shows `PANIC` and `Press a key to return to menu.`, or the staged kernel stops on a panic. **A kernel panic
   in the staged boot halts the machine: nothing restarts it, and a person must choose the installed entry at the
   console or boot the stick.** Press a key, or power the machine off and on, and in Limine's menu choose the installed
-  entry, `PAX ext3` (`PAX ext2 developer preview` on an ext2 install), with the arrow keys and Enter. The installed system sees that it booted while armed, disarms and says so
+  entry, `PAX ext3`, `PAX ext4` or `PAX ext2 developer preview`, with the arrow keys and Enter. The installed system sees that it booted while armed, disarms and says so
   (or log in and run `sudo pax-upgrade disarm`). Each power cycle into the staged entry counts as a try, so after two
   the installed system boots by itself.
 - The installed system does not boot either (an upgrade cut after it began writing): boot the stick. Its entry `PAX:
@@ -1011,13 +1015,13 @@ The dev variant adds to the base image, which it leaves unchanged:
 
 | Addition | Where | Notes |
 |---|---|---|
-| a musl-static `wolf` | `/usr/bin/wolf` | the v0.2.39 tag built unpatched, so it says the release's own line (static musl programs read their arguments since v0.2.36, wolf-lang#962) |
-| the compiler's paired standard library | `/usr/share/wolf/compiler-std` | the tag's own, `2411d868`; lupin's stays at `/usr/share/wolf/std`; the shell selects it through `WOLF_STD` |
+| a musl-static `wolf` | `/usr/lib/wolf/wolf`, with `/usr/bin/wolf` a link to it | the v0.2.39 tag built unpatched, so it says the release's own line (static musl programs read their arguments since v0.2.36, wolf-lang#962) |
+| the compiler's paired standard library | `/usr/share/wolf/compiler-std`, and `/usr/lib/wolf/std` a link to it | the tag's own, `2411d868`; lupin's stays at `/usr/share/wolf/std`. wolf finds it beside its own file, so `wolf build` needs no `WOLF_STD` in any shell; the shell's `WOLF_STD` names the same tree |
 | a static `ld.lld` 18.1.8 and a link-only `cc` | `/usr/bin` | lld is built from LLVM's release tarball with zlib and zstd (`notes/px80/build-lld.sh`); `tools/mkcc` builds cc from `notes/px60/cc.rs`; cc is not a C or assembly compiler |
 | musl's binary CRT and libc inputs | | recorded in `user/wolf-link.sums` |
 | scent as `grep`, with its fixture | `/usr/share/scent` | `cd /usr/share/scent; grep -n -C1 cat words.txt` |
 | clef, the assembler in wolf (opt-in, `tools/mkdev --clef DIR`) | `/usr/bin/clef` | `clef --64 -o x.o x.S`, `clef --expand x.S` |
-| ligature, the linker in wolf (an opt-in beside lld) | `/usr/bin/ligature` | `export WOLF_LD=/usr/bin/ligature`, then `wolf build` as below |
+| ligature, the linker in wolf (an opt-in beside lld) | `/usr/lib/wolf/ligature`, with `/usr/bin/ligature` a link to it | `export WOLF_LD=/usr/bin/ligature`, then `wolf build` as below; beside wolf, it is wolf's own default linker from wolf 0.2.46 |
 
 At the dev console, write a program in your home directory and use:
 
@@ -1249,9 +1253,13 @@ host to replay what the console drew. A row that prints nothing fails. The suite
 
 - **CI**: `ubuntu-24.04` with QEMU 8.2.2, OVMF and xorriso from apt (TCG, and KVM for sixteen suites: see Continuous
   integration); the `macos-run` job boots the same ISO,
-  checked by digest, with Homebrew's QEMU 11.1.1 (TCG). Every Linux job names `ubuntu-24.04`, never `ubuntu-latest`,
-  which moved to Ubuntu 26.04 (glibc 2.43, gcc 15, QEMU 10.2) under the workflow (#474); `tests/ci-runners.py` holds
-  each job to that label, and the plan job's runner to Ubuntu 24.04.
+  checked by digest, with Homebrew's QEMU 11.1.1 (TCG). Linux jobs use Ubuntu 24.04, never `ubuntu-latest`, which moved
+  to Ubuntu 26.04 (glibc 2.43, gcc 15, QEMU 10.2) under the workflow (#474). The planner and all pull requests use
+  standard runners. On trunk pushes, schedules and trunk dispatches, `PAX_LARGE_RUNNER=pax-runner` opts the
+  `mpx5-yew`, `mpx5-screen` and `mpx6-install` jobs into the larger runner. An unset or empty variable keeps them on
+  standard; an unrecognized value warns and also uses standard. The larger runner group must be restricted to the
+  trunk workflow. Both runner labels are checked against the Ubuntu 24.04 image. Set `PAX_LARGE_RUNNER=ubuntu-24.04`
+  to switch new runs back to standard; GitHub does not move jobs that are already queued for the larger runner.
   Every step that runs apt-get has a limit of its own, 25 minutes, and updates through `tools/apt-update`: an
   `apt-get update` that prints nothing for two minutes is stopped and tried once more, since a stalled one would
   otherwise hold its job until the job's own limit (#540; `tests/apt-update-selftest`, and `tests/ci-plan` P16 holds

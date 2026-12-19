@@ -9,6 +9,8 @@ B1	block	state	S_DEVF	klock	block: the module's frames
 B1	block	state	S_HASH	klock	block: the module's frames
 B1	block	state	S_HDRS	klock	block: the module's frames
 B1	block	state	S_PTF	klock	block: the module's frames
+B1	block	state	S_OWNERS	klock	block: the module's frames
+B1	block	state	S_LOSTS	klock	block: the module's frames
 B1	block	var	state	klock	block: the module's frames
 B2	block	buffer	H_FLAGS	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	buffer	H_KEY	klock	block: the buffer cache (headers, hash, clock hand)
@@ -17,11 +19,13 @@ B2	block	buffer	H_PA	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	hash	*	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	state	S_HAND	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	state	S_MADE	klock	block: the buffer cache (headers, hash, clock hand)
+B3	block	state	K_COW	klock	block: the cache's counters
 B3	block	state	K_DIRTY	klock	block: the cache's counters
 B3	block	state	K_EVICTS	klock	block: the cache's counters
 B3	block	state	K_FLUSHES	klock	block: the cache's counters
 B3	block	state	K_FRESH	klock	block: the cache's counters
 B3	block	state	K_HITS	klock	block: the cache's counters
+B3	block	state	K_LENT	klock	block: the cache's counters
 B3	block	state	K_MISSES	klock	block: the cache's counters
 B3	block	state	K_OFF	klock	block: the cache's counters
 B3	block	state	K_REDIRTY	klock	block: the cache's counters
@@ -31,6 +35,8 @@ B3	block	state	K_WRITES	klock	block: the cache's counters
 B3	block	state	S_BEHIND	klock	block: the cache's counters
 B3	block	state	S_COUNT	klock	block: the cache's counters
 B3	block	state	S_EARLY	klock	block: the cache's counters
+B3	block	state	S_LENTCHG	klock	block: the cache's counters
+B3	block	state	S_LENTWAIT	klock	block: the cache's counters
 B3	block	state	S_ORIGIN	klock	block: the cache's counters
 B3	block	state	S_PINNED	klock	block: the cache's counters
 B3	block	state	S_UNDER	klock	block: the cache's counters
@@ -79,6 +85,7 @@ B8	block	device	D_GIVEN_SAID	klock	block: a device's books
 B8	block	device	D_GMETA	klock	block: a device's books
 B8	block	device	D_GMETA_BLK	klock	block: a device's books
 B8	block	device	D_GMETA_KIND	klock	block: a device's books
+B8	block	device	D_GLOG	klock	block: a device's books
 B9	block	device	D_CLAIM	klock	block: a device's mount claim and opens
 B9	block	device	D_EXCL	klock	block: a device's mount claim and opens
 B9	block	device	D_OPENS	klock	block: a device's mount claim and opens
@@ -225,6 +232,7 @@ D5	usb_storage	extern	pax_xhci_put_path	klock	usb_storage: the table and xHCI's 
 D5	usb_storage	extern	pax_xhci_storage_count	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_storage_dev	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_storage_live	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_storage_gone	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	var	probed	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	var	table	klock	usb_storage: the table and xHCI's hooks
 E1	ext2	var	held_frame	klock	ext2: the module's frames
@@ -261,6 +269,7 @@ E2	ext2	volume	V_STATE	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_USED	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_GIVEN0	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_GIVENM0	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_GLOG0	klock	ext2: a volume's geometry, features and mount facts
 E3	ext2	volume	V_CURSOR	klock	ext2: a volume's allocation state and held frees
 E3	ext2	volume	V_GEN	klock	ext2: a volume's allocation state and held frees
 E3	ext2	volume	V_HCOUNT	klock	ext2: a volume's allocation state and held frees
@@ -279,6 +288,8 @@ E4	ext2	volume	V_SAID	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_SETTLES	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_XSAID	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_ROSAID	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_GONESAID	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_LOSTP	klock	ext2: a volume's books and said lines
 E6	ext2	var	mounting	klock	ext2: the mount in progress (one call's lines, left under the kernel lock for now)
 E6	ext2	var	recover_asked	klock	ext2: the mount in progress (one call's lines, left under the kernel lock for now)
 E7	scratch	cpu	LABEL	cpu	ext2: the name scratch and the probed label, each processor's

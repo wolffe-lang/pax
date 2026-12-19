@@ -2,9 +2,8 @@
 //! the guided install asks the word yes after a summary naming the disk
 //! (px78b); the scripted `--install` takes `--confirm` with the plan's
 //! exact token (--dry-run prints it).
-//! px162: the root is ext3 (journalled) unless `--ext2-preview` names ext2,
-//! in the guided install, --dry-run and --install alike; each profile's plan
-//! has its own token (plan.lu), so an ext2 token never installs ext3.
+//! The root defaults to ext3 in both flows. Each preview needs its own
+//! flag; each profile has its own token (plan.lu).
 //! px78: only a disk on the install allow-list is ever a target (allow.lu);
 //! `--check` prints every disk's verdict and writes nothing; the stick's
 //! install log records the run.
@@ -23,7 +22,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
         user: "",
         games: "",
         confirm: "",
-        preview: false,
+        profile: "",
         source: "/",
         payload: "/usr/share/pax-install",
         tools: "/bin",
@@ -42,7 +41,11 @@ fn options(args: List[str]) -> Options ! {invalid} {
             o.mode = key
             continue
         }
-        if key == "--ext2-preview" { o.preview = true; continue }
+        if key == "--ext2-preview" || key == "--ext3" || key == "--ext4-preview" {
+            if o.profile.len != 0 { return invalid }
+            o.profile = if key == "--ext2-preview" then PROFILE_EXT2 else if key == "--ext3" then PROFILE_EXT3 else PROFILE_EXT4
+            continue
+        }
         if i == args.len { return invalid }
         let value = args[i]
         i += 1
@@ -64,7 +67,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
     if o.mode == "--install" && (o.confirm.len == 0 || o.seed.len == 0) {
         return invalid
     }
-    if (o.mode == "--inventory" || o.mode == "--check") && o.preview { return invalid }
+    if (o.mode == "--inventory" || o.mode == "--check") && o.profile.len != 0 { return invalid }
     if (o.mode == "guided" || o.mode == "--check") &&
         (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.confirm.len != 0) {
         return invalid
@@ -72,7 +75,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
     // px93: the upgrade names its target by the allow-list alone; a
     // scripted run gives the seed and the confirmation line together.
     if o.mode == "--upgrade" &&
-        (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.preview || (o.confirm.len == 0) != (o.seed.len == 0)) {
+        (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.profile.len != 0 || (o.confirm.len == 0) != (o.seed.len == 0)) {
         return invalid
     }
     // px115: the arm record is the confirmation and names the target itself: no typed line, no
@@ -92,7 +95,7 @@ fn fresh_seed() -> str {
 fn main() -> int {
     let o = options(env_args()) else |_| {
         eprint(
-            "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
+            "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
         )
         return 2
     }
@@ -122,8 +125,7 @@ fn main() -> int {
     flush_log(mut lg)
     if o.mode == "--check" { return if eligible(disks).len == 0 then 1 else 0 }
     let seed = if o.seed.len == 0 then fresh_seed() else o.seed
-    let profile = if o.preview then PROFILE_EXT2 else PROFILE_EXT3
-    note(mut lg, "root {profile}")
+    let profile = if o.profile.len == 0 then PROFILE_EXT3 else o.profile
     var p = Plan {
         target: Target { name: "", identity: "", bytes: 0, sector: 0, readonly: false, mounted: false, running_root: false },
         seed: "",
@@ -139,11 +141,12 @@ fn main() -> int {
         if eligible(disks).len == 0 {
             return stop(mut lg, "pax-install: refused before writes: no disk is on the install allow-list")
         }
-        p = guided_plan(mut lg, disks, seed, profile) else |e| {
+        p = guided_plan(mut lg, disks, seed, o.profile) else |e| {
             let why = "{e}"
             return stop(mut lg, "pax-install: cancelled/refused before writes: {why}{small_ext3_hint(why)}")
         }
     } else {
+        note(mut lg, "root {profile}")
         var why = "no such disk"
         var t = p.target
         for d in disks {
@@ -154,6 +157,10 @@ fn main() -> int {
             let why = "{e}"
             return stop(mut lg, "pax-install: refused: {why}{small_ext3_hint(why)}")
         }
+    }
+    if o.mode != "guided" {
+        say(mut lg, "The root file system is {root_label(p.profile)}.")
+        install_limits(mut lg, p.profile)
     }
     if o.mode == "--dry-run" { print_raw(plan_text(p)); return 0 }
     if o.mode != "guided" {

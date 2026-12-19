@@ -180,7 +180,8 @@ def plan(paths=None, **kw):
     for k, v in kw.items():
         args += ["--" + k.replace("_", "-"), v]
     env = {k: v for k, v in os.environ.items()
-           if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL")}
+           if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL",
+                        "PAX_CI_REF", "PAX_LARGE_RUNNER")}
     if paths is not None:
         args += ["--paths-from", "-"]
     r = subprocess.run(args, input="\n".join(paths or []) + "\n", capture_output=True, text=True, env=env)
@@ -1008,6 +1009,14 @@ expect("P3 an unknown path beside a core change", plan(["kernel/sched/sched.lu",
 expect("P3 no changed paths to read", plan(**pr), "all", SUITES)
 expect("P3 a diff git cannot take", plan(base="0" * 40, head="1" * 40, **pr), "all", SUITES)
 
+# A change to either implementation or the signed fixture must reach the
+# installer model as well as the job that owns the all-tier boot sweep.
+for path in ('user/pax-boot/main.lu', 'user/pax-rescue/main.lu', 'user/pxg.pin', 'tools/mkpxg',
+             'tests/mpx6-install.d/rollback-gate.py', 'tests/mpx6-install.d/prepare-rollback',
+             'tests/mpx6-install.d/publish-rollback', 'tests/mpx6-install.d/rollback-replay.py',
+             'tests/mpx6-install.d/flushdisk.py', 'tests/mpx6-install.d/kernel-rescue.py'):
+    expect('P2 rollback checks for ' + path, plan([path], **pr), 'pr', has=['mpx6-install', 'mpx6-staged'])
+
 # --- P10 the KVM split -----------------------------------------------------------------------
 # Two hosted samples at one head (runs 44881637188 and 44893124934 against the TCG run 44871753222): these
 # sixteen were more than 10 % faster under KVM in both and never red there; together they save about 18 % of a
@@ -1148,6 +1157,28 @@ say("      kvm: ${{ steps.plan.outputs.kvm }}\n" in blocks["plan"] and "        
     "P10 the plan reads the dispatch's accel input and hands kvm to the jobs")
 say(re.search(r"^      accel:\n        description: .*\n        type: choice\n        options: \[kvm, tcg\]\n        default: kvm\n", wf, re.M) is not None,
     "P10 the dispatch's accel input: kvm by default, tcg to run every suite on TCG")
+# The host model must run before the large installer builds, even on the
+# smoke tier. The two signed steps require KVM and both firmware images.
+installer = open(os.path.join(ROOT, 'tests/mpx6-install')).read()
+model = installer.split('pax_boot_unit() {', 1)[-1].split('\n}', 1)[0]
+host_call = '    python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/rollback-gate.py" host '
+say(host_call in model and '[ "$only" = inputs ] || pax_boot_unit' in installer,
+    'P4 rollback host gate in the default installer on every selected tier')
+signed = blocks['mpx6-staged']
+condition = "        if: needs.plan.outputs.tier == 'all' && needs.plan.outputs.kvm == 'yes'\n"
+prepare = condition + '        run: bash tests/mpx6-install.d/prepare-rollback "$RUNNER_TEMP/rollback-inputs"\n'
+verify = condition + '        run: python3 -I -B tests/mpx6-install.d/rollback-gate.py signed "$RUNNER_TEMP/rollback-inputs" "$RUNNER_TEMP/rollback-proof"\n'
+say(signed.count(prepare) == signed.count(verify) == 1 and signed.index(prepare) < signed.index(verify)
+    and 'continue-on-error' not in signed and KVM_STEP in signed,
+    'P10 signed kernel rescue and rollback sweep on the KVM all tier only')
+producer = open(os.path.join(ROOT, 'tests/mpx6-install.d/prepare-rollback')).read()
+say(all(token in producer for token in ['--network none', '--read-only', '--user "$(id -u):$(id -g)"',
+                                        '--tmpfs /work:', 'throwaway test keys', 'unset PAX_FETCH_TOKEN'])
+    and 'rollback-inputs' not in signed.split('actions/upload-artifact@v4')[-1],
+    'P10 throwaway publisher is unprivileged, offline and outside artifact paths')
+r = subprocess.run([sys.executable, '-I', '-B', os.path.join(ROOT, 'tests/mpx6-install.d/rollback-gate.py'), '--selftest'],
+                   capture_output=True, text=True)
+say(r.returncode == 0 and 'PASS K-CI-judge' in r.stdout, 'P10 rollback judge refuses missing, repeated and failed rows')
 fwrel = re.search(r"^      - name: .*\n        if: contains\(fromJSON\(needs\.plan\.outputs\.also_release\), 'mpx6-firmware'\)\n        run: tests/mpx6-firmware --tier release\n", blocks["mpx6-firmware"], re.M)
 say(fwrel is not None and "      also_release: ${{ steps.plan.outputs.also_release }}\n" in blocks["plan"],
     "P4 the plan's also_release reaches the firmware job, which runs its release legs when asked")
@@ -1845,10 +1876,13 @@ expect("P2 std tree staging", plan(["user/std.pin", "tools/fetch-std"], **pr), "
 
 expect("P2 fsck sources and static builder select the checker gate (px72) and the install suite",
        plan(["user/fsck/main.lu", "user/fsck/journal.lu", "tools/mkfsck"], **pr), "pr", ["mpx6-fsck", "mpx6-install"])  # mpx6-install: tools/mkrescue builds the rescue archive's /bin/fsck.ext2 from this checkout
-# The rescue archive's builder, sources and rows are the install suite's; the
-# builder names the distribution's layout in words, so its builders stay their own suites'.
-expect("P2 the rescue archive's builder and sources are the install suite's alone",
-       plan(["tools/mkrescue", "user/pax-rescue/main.lu", "user/pax-rescue/rescue.S"], **pr), "pr", ["mpx6-install"])
+# Only the installer builds the full archive. The signed staged-boot
+# fixture separately builds the same rescue program and its mount calls.
+expect("P2 the full rescue archive builder is installer-only",
+       plan(["tools/mkrescue"], **pr), "pr", ["mpx6-install"])
+for rescue_source in ("user/pax-rescue/main.lu", "user/pax-rescue/rescue.S"):
+    expect("P2 both rescue fixtures build " + rescue_source,
+           plan([rescue_source], **pr), "pr", ["mpx6-install", "mpx6-staged"])
 
 # The root SSH step uses a scratch HOME, so checkout's user-global Git trust
 # does not follow it. Trust only this checked-out workspace, per process.
@@ -1918,6 +1952,61 @@ for fam in sorted(set(SHARDS) | {"mpx6-journal"}):
         say(not got["tier"].startswith("ERROR") and not bad, "P17 tests/%s, plan %s (tier %s): %s" % (
             fam, name, got["tier"], "; ".join(bad) if bad else
             ", ".join("%s by %s" % (leg, js[0]) for leg, js in count.items())))
+
+# The runner decision must leave the suite runnable and survive both output forms.
+# An unknown label is refused, not the run: warn, then stay on standard Ubuntu.
+runner_std, runner_paid = "ubuntu-24.04", "pax-runner"
+runner_trunk = "refs/heads/trunk"
+
+
+def runner_case(name, value, trials, want, reason):
+    problems = []
+    with tempfile.TemporaryDirectory() as d:
+        event_file = os.path.join(d, "event.json")
+        for event, ref, fork in trials:
+            out = os.path.join(d, "github-output")
+            with open(event_file, "w") as f:
+                json.dump({"pull_request": {"head": {"repo": {
+                    "fork": fork, "full_name": "fork/pax" if fork else "example/pax"}}}}, f)
+            env = {"PATH": os.environ["PATH"], "EVENT": event, "PAX_CI_REF": ref,
+                   "GITHUB_EVENT_PATH": event_file, "GITHUB_REPOSITORY": "example/pax"}
+            if value is not None:
+                env["PAX_LARGE_RUNNER"] = value
+            args = [PLAN, "--paths-from", "-"]
+            if os.path.exists(out):
+                os.unlink(out)
+            payload = "tests/mpx5-yew\n"
+            plain = subprocess.run(args + ["--github-output", out], input=payload, env=env,
+                                   capture_output=True, text=True)
+            as_json = subprocess.run(args + ["--json"], input=payload, env=env,
+                                     capture_output=True, text=True)
+            fields = dict(line.split("=", 1) for line in plain.stdout.splitlines() if "=" in line)
+            data = json.loads(as_json.stdout) if as_json.returncode == 0 else {}
+            emitted = open(out).read() if os.path.exists(out) else ""
+            if not (plain.returncode == as_json.returncode == 0
+                    and fields.get("heavy_runner") == data.get("heavy_runner") == want
+                    and emitted == plain.stdout and emitted.splitlines().count("heavy_runner=" + want) == 1
+                    and "mpx5-yew" in data.get("suites", [])
+                    and all(want in r.stderr and reason in r.stderr for r in (plain, as_json))):
+                problems.append("%s at %s got %r (exit %d/%d)" %
+                                (event, ref, fields.get("heavy_runner"), plain.returncode, as_json.returncode))
+    row(not problems, "runner/" + name, "; ".join(problems) or "%s: %s" % (want, reason))
+
+
+runner_events = [(ev, runner_trunk, False) for ev in ("push", "schedule", "workflow_dispatch")]
+runner_case("unset", None, runner_events[:1], runner_std, "not configured")
+runner_case("empty", "", runner_events[:1], runner_std, "not configured")
+runner_case("paid", runner_paid, runner_events, runner_paid, "trusted trunk")
+runner_case("standard-fallback", runner_std, runner_events[:1], runner_std, "configured standard")
+runner_case("unknown", "ubuntu-latest", runner_events[:1], runner_std, "WARNING: refusing unknown PAX_LARGE_RUNNER")
+runner_case("fork", runner_paid, [("pull_request", "refs/pull/42/merge", True),
+                                 ("pull_request", runner_trunk, True)], runner_std, "untrusted event or ref")
+runner_case("pull-request", runner_paid, [("pull_request", "refs/pull/42/merge", False),
+                                         ("pull_request_target", runner_trunk, True)],
+            runner_std, "untrusted event or ref")
+runner_case("untrusted-ref", runner_paid, [(ev, "refs/heads/topic", False) for ev, _, _ in runner_events]
+            + [("workflow_dispatch", "refs/tags/trunk", False), ("workflow_dispatch", "", False)],
+            runner_std, "untrusted event or ref")
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)

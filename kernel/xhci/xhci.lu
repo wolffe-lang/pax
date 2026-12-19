@@ -184,6 +184,66 @@ const BN: u64 = 400
 const BPIECES: u64 = 401
 const BDL: u64 = 402
 const BINW: u64 = 403
+// The pull fix (a USB disk pulled with work in flight), part 1: BLOOK, when the TD in flight next asks its root port
+// whether the device is still there (kernel/clock's deadline, every LOOK_US once the TD has run that long); GONE, 1
+// once a TD ended because the device was gone (its line said once, by `bulk_poll`). Detach's KIND 6 stays detach's.
+const BLOOK: u64 = 404
+const GONE: u64 = 405
+// The pull fix, revision 12: a hub's status-change report is a hint that a port changed, never a removal: the hub names
+// a port at every poll until a GET_STATUS and CLEAR_FEATURE answer it. PENDING, the ports a hub's reports named since
+// `hub_scan` last answered them (USB 2.0 §11.12.4's bitmap, bit p for port p; bit 0, the hub's own, dropped): `drain`
+// sets them, `hub_scan` clears each as it answers it (every pass answers every port, so a bit lost to a race costs
+// nothing). HFAILS, a hub's control transfers failed in a row (revision 13: kernel/usb_topology's
+// `hub_unreadable_gone`). CAUSEK, CAUSEP, CAUSES and CAUSEH, on a device taken as gone, what decided it, said in its
+// removal line (`say_cause`): the kind (CAUSE_HUB, a hub port's GET_STATUS; CAUSE_ROOT, a root port's PORTSC;
+// CAUSE_DEAF, a hub that did not answer twice), the port, the status word, and the hub's DEPTH (its name is the
+// device's path to that depth: a hub's record is freed when it is detached, so it is never read then).
+const PENDING: u64 = 406
+const HFAILS: u64 = 407
+const CAUSEK: u64 = 408
+const CAUSEP: u64 = 409
+const CAUSES: u64 = 410
+const CAUSEH: u64 = 411
+// The pull fix, revision 14: the waiter asks the hub (`hub_ask`). HOWNER, a hub's control pipe's owner word: OWN_USBD
+// while a request of `hub_request`'s is on ep0 or its answer not yet read, OWN_ASK while the waiter's is. At most one
+// TD is on a hub's ep0 at a time: the waiter sends only when ep0 is idle, and `hub_request` recovers ep0 from a
+// waiter's request first. `drain` gives an ep0 completion to the waiter's words (ASKDONE, ASKCODE, ASKRES) while
+// OWN_ASK is set, else to TDONE, COMPLETION and RESIDUE, so neither requester reads the other's answer. ASKAT, the
+// waiter's TD's status stage; ASKPORT, the port it asked; ASKDL and ASKDL2, ASK_DL and twice that past its sending (its
+// first and second failed read when no answer came); ASKFAILS, the failed reads counted for it. Its data stage lands
+// at BUFFER + ASKDATA, never at BUFFER + 0, where `hub_scan` reads its own answer.
+const HOWNER: u64 = 412
+const ASKDONE: u64 = 413
+const ASKCODE: u64 = 414
+const ASKRES: u64 = 415
+const ASKAT: u64 = 416
+const ASKPORT: u64 = 417
+const ASKDL: u64 = 418
+const ASKDL2: u64 = 419
+const ASKFAILS: u64 = 420
+// Revision 17: `pax_usbd`'s request on ep0 as the waiter meets it. USBDDL and USBDDL2, ASK_DL and twice that past the
+// waiter's first look that found it outstanding (0: not met yet), USBDFAILS the failed reads counted for it; all three
+// cleared as `hub_request` sends its next.
+const USBDDL: u64 = 421
+const USBDDL2: u64 = 422
+const USBDFAILS: u64 = 423
+const OWN_USBD: u64 = 1
+const OWN_ASK: u64 = 2
+const ASKDATA: u64 = 2560
+// The waiter's wait in one look for one GET_STATUS (and as long again for `pax_usbd`'s request on ep0 to end), and a
+// request's deadline before it counts as a failed read (`control_k`'s 2 s).
+const ASK_US: u64 = 20000
+const ASK_DL_US: u64 = 2000000
+const ASK_NONE: u64 = 0
+const ASK_HERE: u64 = 1
+const ASK_GONE: u64 = 2
+const ASK_DEAF: u64 = 3
+const CAUSE_HUB: u64 = 1
+const CAUSE_ROOT: u64 = 2
+const CAUSE_DEAF: u64 = 3
+const LOOK_US: u64 = 50000
+/// A TD's result when its device was gone before its event came: not a completion code (those are eight bits).
+pub const GONE_CODE: u64 = 256
 // px78: the storage devices found (at most four), a page: count at 0,
 // device records from 1.
 var storage: u64 = 0
@@ -437,7 +497,14 @@ fn drain(c: u64) {
             let d = device(c, control >> 24)
             if d != 0 && get(d, ACTIVE) != 0 {
                 let ep = (control >> 16) & 31
-                if ep == 1 {
+                if ep == 1 && get(d, HOWNER) & OWN_ASK != 0 {
+                    // revision 14: the waiter's request is the one on ep0 (`hub_ask`)
+                    if code == 13 { put(d, ASKRES, status & 0xffffff) }
+                    else if code != 1 || param & !15 == get(d, ASKAT) {
+                        put(d, ASKCODE, code)
+                        put(d, ASKDONE, 1)
+                    }
+                } else if ep == 1 {
                     if code == 13 { put(d, RESIDUE, status & 0xffffff) }
                     else if code != 1 || param & !15 == get(d, COMPLETION) {
                         put(d, COMPLETION, code)
@@ -466,6 +533,17 @@ fn drain(c: u64) {
                     else if get(d, KIND) == 1 {
                         report(d, 0)
                         put(d, KIND, 4) // no repeat or stuck modifier after a halted endpoint
+                    }
+                    // The pull fix (revision 12): a hub's status-change report, the ports it names added to PENDING for
+                    // `hub_scan` to answer (a hint, never a removal), and the endpoint armed again, never sleeping (as a
+                    // keyboard's); a halted endpoint is left halted.
+                    if get(d, KIND) == 2 && (code == 1 || code == 13) {
+                        let left = status & 0xffffff
+                        let n = if left <= 8 { 8 - left } else { 0 }
+                        let raw = r64(get(d, BUFFER) + 2048)
+                        let bits = if n >= 8 { raw } else { raw & ((1 << (n * 8)) - 1) }
+                        put(d, PENDING, get(d, PENDING) | (bits & 0xfffffffe))
+                        arm(d)
                     }
                 }
             }
@@ -554,6 +632,12 @@ fn command(c: u64, parameter: u64, control: u64) -> u64 {
 }
 
 fn control(d: u64, request_type: u64, request: u64, value: u64, index: u64, length: u64) -> bool {
+    control_k(d, request_type, request, value, index, length, true)
+}
+
+/// `control`; `mark`: a timeout makes the device unusable (KIND 4), as every device's but a hub's own requests
+/// (revision 13: `hub_request`, which counts the failure and recovers the pipe instead).
+fn control_k(d: u64, request_type: u64, request: u64, value: u64, index: u64, length: u64, mark: bool) -> bool {
     let c = get(d, HOST)
     if length > 1024 || get(c, LIVE) == 0 || get(d, ACTIVE) == 0 { return false }
     let buffer = get(d, BUFFER)
@@ -592,7 +676,7 @@ fn control(d: u64, request_type: u64, request: u64, value: u64, index: u64, leng
         let remaining = get(d, RESIDUE)
         put(d, ACTUAL, if remaining <= length { length - remaining } else { 0 })
         if completion == 1 { return true }
-    } else {
+    } else if mark {
         put(d, KIND, 4)
     }
     // One formatter site for both failure paths; no change to timeout or
@@ -619,12 +703,15 @@ fn endpoint(at: u64, ring: u64, size: u64, kind: u64, interval: u64) {
     w64(at + 8, pa(ring) | 1)
     w32(at + 16, if kind == 4 { 8 } else { (size << 16) | size })
 }
-fn path(d: u64) {
+fn path(d: u64) { path_to(d, get(d, DEPTH)) }
+
+/// Device `d`'s path to `depth` (0 its root port's): the name of its hub at that depth, from `d`'s own words.
+fn path_to(d: u64, depth: u64) {
     let c = get(d, HOST)
     log.put("usb"); log.dec(get(c, NUMBER) as int); log.put("-")
     log.dec(get(d, ROOT) as int)
     var i: u64 = 0
-    while i < get(d, DEPTH) {
+    while i < depth && i < get(d, DEPTH) {
         log.put("."); log.dec(((get(d, ROUTE) >> (i * 4)) & 15) as int)
         i += 1
     }
@@ -684,20 +771,6 @@ fn refuse_pointer(d: u64, why: str, routine: bool) {
     log.at(if routine && has_pointer() { log.INFO } else { log.ERR })
     log.put("xhci: mouse "); path(d); log.put(" refused: "); log.line(why)
     sync.release(sync.console(), saved)
-}
-
-/// px109: an interrupt endpoint's Interval field (xHCI 1.2 §6.2.3.6):
-/// high speed's bInterval is 2^(n-1) microframes (n 1 to 16); full and
-/// low speed's are frames, the largest power of two in 125 µs units.
-fn interval_exponent(speed: u64, interval: u64) -> (bool, u64) {
-    if speed == 3 {
-        if interval == 0 || interval > 16 { return (false, 0) }
-        return (true, interval - 1)
-    }
-    var exponent: u64 = 3
-    var n: u64 = 1
-    while n * 2 <= interval { n *= 2; exponent += 1 }
-    (true, exponent)
 }
 
 /// px109: the default control pipe after a STALL (xHCI 1.2 §4.10.2.1:
@@ -930,13 +1003,13 @@ fn configure(d: u64) -> bool {
         w32(slot + 4, r32(slot + 4) | (ports << 24))
         if get(d, SPEED) == 3 { w32(slot + 8, r32(slot + 8) | (think << 16)) }
     }
-    let (ok, exponent) = interval_exponent(get(d, SPEED), interval)
+    let (ok, exponent) = usb_topology.interval_exponent(get(d, SPEED), interval)
     if kind != 0 {
         if !ok { return false }
         endpoint(input + (ep + 1) * get(c, CSZ), get(d, INTR), packet, 7, exponent)
     }
     if pointing {
-        let (pok, pexp) = interval_exponent(get(d, SPEED), pinterval)
+        let (pok, pexp) = usb_topology.interval_exponent(get(d, SPEED), pinterval)
         let ring = page()
         if !pok || ring == 0 { return false }
         put(d, PRING, ring); put(d, PI, 0); put(d, PC, 1)
@@ -972,8 +1045,19 @@ fn configure(d: u64) -> bool {
             p += 1
         }
         let _n = sched.sleep((power * 2 + 9) / 10 + 1)
+        // The pull fix (part 2): its status-change endpoint armed (configured above, as a keyboard's report one), so
+        // a change on any of its ports reaches `drain` with no request of pax_usbd's.
+        let s = sync.irq_save()
+        put(d, PENDING, 0)
+        put(d, HFAILS, 0)
+        arm(d)
+        sync.irq_restore(s)
+        // The pull fix (part 2): the period its reports are polled at
+        let period = usb_topology.period_ns(get(d, INTERVAL))
         let saved = sync.acquire(sync.console())
-        log.put("xhci: hub "); path(d); log.put(" ports "); log.dec(ports as int); log.end()
+        log.put("xhci: hub "); path(d); log.put(" ports "); log.dec(ports as int); log.put(", polled every ")
+        if period % 1000000 == 0 { log.dec((period / 1000000) as int); log.line(" ms") }
+        else { log.dec((period / 1000) as int); log.line(" us") }
         sync.release(sync.console(), saved)
     }
     true
@@ -1101,22 +1185,227 @@ fn bulk_start(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool
     }
     put(d, BEXPECT, last)
     put(d, BN, n); put(d, BPIECES, pieces); put(d, BDL, clock.deadline_us(us)); put(d, BINW, if inward { 1 } else { 0 })
+    put(d, BLOOK, clock.deadline_us(LOOK_US))
     w32(get(c, DB) + get(d, SLOT) * 4, dci)
     sync.irq_restore(saved)
     true
+}
+
+/// The pull fix (part 1): whether storage device `d`'s root port says it is gone. PORTSC (xHCI §5.4.8) read only: CCS
+/// 0, nothing connected there; or CSC 1, the connection changed since pax_usbd last cleared it (`root_scan`, which
+/// alone writes PORTSC, under the same kernel lock as this read). A hub child's root port is its path's (ROOT).
+/// Revision 12: the PORTSC read that says so is kept as the device's cause (`set_cause`).
+fn root_gone(d: u64) -> bool {
+    let c = get(d, HOST)
+    let port = get(d, ROOT)
+    if port == 0 || port > get(c, PORTS) { return false }
+    let status = r32(get(c, OP) + 0x400 + (port - 1) * 16)
+    let gone = status & 1 == 0 || status & 0x20000 != 0
+    if gone { set_cause(d, CAUSE_ROOT, 0, port, status) }
+    gone
+}
+
+/// Revision 12: what decided that device `d` is gone, kept once (the first cause stands): `kind` (CAUSE_HUB,
+/// CAUSE_ROOT or CAUSE_DEAF), the hub's DEPTH (`depth`, for a hub's), the port and the status word read.
+fn set_cause(d: u64, kind: u64, depth: u64, port: u64, status: u64) {
+    if get(d, CAUSEK) != 0 { return }
+    put(d, CAUSEH, depth); put(d, CAUSEP, port); put(d, CAUSES, status)
+    put(d, CAUSEK, kind)
+}
+
+/// Revision 12: `set_cause` on device `d` and every active device behind it, before `detach` takes them.
+fn cause_tree(d: u64, kind: u64, depth: u64, port: u64, status: u64) {
+    let c = get(d, HOST)
+    set_cause(d, kind, depth, port, status)
+    var slot: u64 = 1
+    while slot <= get(c, NSLOT) {
+        let other = device(c, slot)
+        if other != 0 && get(other, ACTIVE) != 0 && get(other, PARENT) == d { cause_tree(other, kind, depth, port, status) }
+        slot += 1
+    }
+}
+
+/// Revision 12: storage device `d`'s removal line (`how` after its path), with its cause, said once. GONE is set only
+/// once the line is said, both under the console lock, so whoever reads GONE (kernel/usb_storage, through
+/// `pax_xhci_storage_gone`) says its own line after this one, and two that see the removal at once say it once.
+fn say_removed(d: u64, how: str) {
+    let s = sync.acquire(sync.console())
+    if get(d, GONE) == 0 {
+        log.put("xhci: storage "); path(d); log.put(how); say_cause(d); log.end()
+        put(d, GONE, 1)
+    }
+    sync.release(sync.console(), s)
+}
+
+/// Revision 12: a removal line's cause, " (...)", from device `d`'s own words (never a hub's record): "hub usb1-9 port 1:
+/// not connected, status 0x00030100", "root port 1: not connected, PORTSC 0x000202a0" ("connection changed" when the
+/// port is connected again), or "hub usb1-9 did not answer twice". Nothing when none was kept.
+fn say_cause(d: u64) {
+    let k = get(d, CAUSEK)
+    if k == 0 { return }
+    log.put(" (")
+    if k == CAUSE_DEAF {
+        log.put("hub "); path_to(d, get(d, CAUSEH)); log.put(" did not answer twice")
+    } else {
+        let st = get(d, CAUSES)
+        if k == CAUSE_HUB { log.put("hub "); path_to(d, get(d, CAUSEH)); log.put(" port ") } else { log.put("root port ") }
+        log.dec(get(d, CAUSEP) as int)
+        log.put(if st & 1 == 0 { ": not connected, " } else { ": connection changed, " })
+        log.put(if k == CAUSE_HUB { "status 0x" } else { "PORTSC 0x" })
+        log.hex_n(st, 8)
+    }
+    log.put(")")
+}
+
+/// The pull fix (parts 1 and 2, revision 12): whether storage device `d` is gone: detached already (its record is
+/// kept, KIND 6; its hubs' records may be freed, so they are not read then), its root port says so (`root_gone`), or
+/// a hub on its path is no longer a working hub. A hub's report is never read here: only `pax_usbd` asks a hub
+/// (`hub_scan`, the hub's control pipe's one user), and a port whose status shows its device gone detaches it.
+fn path_gone(d: u64) -> bool {
+    if get(d, KIND) != 5 || get(d, ACTIVE) == 0 { return true }
+    if root_gone(d) { return true }
+    var hub = get(d, PARENT)
+    while hub != 0 {
+        if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return true }
+        hub = get(hub, PARENT)
+    }
+    false
+}
+
+/// The pull fix, revision 14: whether storage device `d` is gone by a hub's answer to the waiter. For each hub on its
+/// path whose PENDING names the port toward `d`, the waiter asks the hub itself (`hub_ask`): `pax_usbd`, which asks
+/// every port at every pass, cannot run while the waiter holds the kernel lock, or CPU 0 at one processor. A port
+/// answered gone (`usb_topology.port_status_gone`, the function and status word `hub_scan` uses), or a hub that failed
+/// two reads in a row, makes `d` gone, its cause set on the child's subtree as `hub_scan` sets it. A port answered
+/// there has its PENDING bit cleared: a hub names a changed port at every poll until `pax_usbd` answers it, so the
+/// waiter asks again at most once a report. The waiter clears no change bit, detaches nothing and runs no command:
+/// those stay `pax_usbd`'s. Under the caller's kernel lock, interrupts off (`bulk_poll`).
+fn path_asked(d: u64) -> bool {
+    var child = d
+    var hub = get(d, PARENT)
+    while hub != 0 {
+        if get(hub, ACTIVE) == 0 || get(hub, KIND) != 2 { return false }
+        let port = get(child, PORT)
+        if port < 64 && (get(hub, PENDING) >> port) & 1 != 0 {
+            let (what, status) = hub_ask(hub, port, get(d, BDL))
+            if what == ASK_GONE {
+                cause_tree(child, CAUSE_HUB, get(hub, DEPTH), port, status)
+                return true
+            }
+            if what == ASK_DEAF {
+                cause_tree(hub, CAUSE_DEAF, get(hub, DEPTH), 0, 0)
+                return true
+            }
+            if what == ASK_HERE { put(hub, PENDING, get(hub, PENDING) & !(1 << port)) }
+        }
+        child = hub
+        hub = get(hub, PARENT)
+    }
+    false
+}
+
+/// The pull fix, revision 14: the waiter asks hub `h` for `port`'s status (GET_STATUS, 4 bytes) on the hub's own
+/// control pipe; `until`, the waiting stage's deadline, which no wait here passes. (what, status): ASK_NONE, nothing
+/// decided this look; ASK_HERE, the port answered with its device there; ASK_GONE, answered gone; ASK_DEAF, the hub
+/// failed two reads in a row (HFAILS, the count `hub_request` keeps). It waits at most ASK_US for `pax_usbd`'s request
+/// on ep0 to end (`pax_usbd` sleeps a tick between its looks, and reads its own answer when it next runs), and ASK_US
+/// for its own; a request not answered by then stays on ep0 (OWN_ASK) and is looked at again, with no wait, at each
+/// later look until it is answered or fails. Revision 17: `pax_usbd`'s request still outstanding is a failed read
+/// past ASK_DL, and a second past twice that (`usbd_late`), so a hub that never ends one is gone (ASK_DEAF) in about
+/// 4 s, never left to the waiting stage's deadline. Under the caller's kernel lock, interrupts off.
+fn hub_ask(h: u64, port: u64, until: u64) -> (u64, u64) {
+    let c = get(h, HOST)
+    if get(h, HOWNER) & OWN_ASK != 0 {
+        drain(c)
+        if get(h, ASKPORT) != port { return (ASK_NONE, 0) }
+        return ask_answer(h)
+    }
+    if get(h, HOWNER) & OWN_USBD != 0 && get(h, TDONE) == 0 {
+        let wait = clock.deadline_us(ASK_US)
+        while get(h, TDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
+        if get(h, TDONE) == 0 { return usbd_late(h) }
+    }
+    let data = get(h, BUFFER) + ASKDATA
+    w32(data, 0)
+    put(h, ASKDONE, 0); put(h, ASKCODE, 0); put(h, ASKRES, 0); put(h, ASKPORT, port); put(h, ASKFAILS, 0)
+    put(h, ASKDL, clock.deadline_us(ASK_DL_US)); put(h, ASKDL2, clock.deadline_us(2 * ASK_DL_US))
+    put(h, HOWNER, get(h, HOWNER) | OWN_ASK)
+    let setup = 0xa3 | (port << 32) | (4 << 48)
+    let _setup = enqueue(h, CTRL, TI, TC, setup, 8, (2 << 10) | 64 | (3 << 16))
+    let _data = enqueue(h, CTRL, TI, TC, pa(data), 4, (3 << 10) | 4 | (1 << 16))
+    let end = enqueue(h, CTRL, TI, TC, 0, 0, (4 << 10) | 32)
+    put(h, ASKAT, end)
+    w32(get(c, DB) + get(h, SLOT) * 4, 1)
+    let wait = clock.deadline_us(ASK_US)
+    while get(h, ASKDONE) == 0 && !clock.expired(wait) && !clock.expired(until) { drain(c); sync.relax() }
+    ask_answer(h)
+}
+
+/// Revision 14: the waiter's request on hub `h`, as `hub_ask` says it. Answered whole (4 bytes, success): ep0 is
+/// idle again, the failures reset, the port's status decides. Answered with an error (ep0 halted, `pax_usbd`'s to
+/// recover) or not by ASK_DL: one failed read; still not answered and not recovered by twice ASK_DL: the second.
+fn ask_answer(h: u64) -> (u64, u64) {
+    let done = get(h, ASKDONE) != 0
+    if done && get(h, ASKCODE) == 1 && get(h, ASKRES) == 0 {
+        let status = r32(get(h, BUFFER) + ASKDATA)
+        put(h, HOWNER, get(h, HOWNER) & !OWN_ASK)
+        put(h, HFAILS, 0)
+        return (if usb_topology.port_status_gone(status) { ASK_GONE } else { ASK_HERE }, status)
+    }
+    if get(h, ASKFAILS) == 0 && (done || clock.expired(get(h, ASKDL))) { return ask_fail(h) }
+    if get(h, ASKFAILS) == 1 && clock.expired(get(h, ASKDL2)) { return ask_fail(h) }
+    (ASK_NONE, 0)
+}
+
+/// Revision 17: `pax_usbd`'s request on hub `h`, met by the waiter still outstanding. Its clock starts at the first
+/// such look (USBDDL, USBDDL2); past ASK_DL it is one failed read, past twice that a second (USBDFAILS, each once a
+/// request), counted with every other (HFAILS): ASK_DEAF when the count says the hub is gone. `pax_usbd` cannot read
+/// its own request's end while the waiter holds the kernel lock, or CPU 0 at one processor, so the waiter bounds it.
+fn usbd_late(h: u64) -> (u64, u64) {
+    if get(h, USBDDL) == 0 {
+        put(h, USBDDL, clock.deadline_us(ASK_DL_US)); put(h, USBDDL2, clock.deadline_us(2 * ASK_DL_US))
+        put(h, USBDFAILS, 0)
+        return (ASK_NONE, 0)
+    }
+    let n = get(h, USBDFAILS)
+    if (n == 0 && clock.expired(get(h, USBDDL))) || (n == 1 && clock.expired(get(h, USBDDL2))) {
+        put(h, USBDFAILS, n + 1)
+        let fails = get(h, HFAILS) + 1
+        put(h, HFAILS, fails)
+        if usb_topology.hub_unreadable_gone(fails) { return (ASK_DEAF, 0) }
+    }
+    (ASK_NONE, 0)
+}
+
+/// Revision 14: one failed read of hub `h` by the waiter, counted with `hub_request`'s (HFAILS); ASK_DEAF when the
+/// count says the hub is gone (`usb_topology.hub_unreadable_gone`).
+fn ask_fail(h: u64) -> (u64, u64) {
+    put(h, ASKFAILS, get(h, ASKFAILS) + 1)
+    let fails = get(h, HFAILS) + 1
+    put(h, HFAILS, fails)
+    if usb_topology.hub_unreadable_gone(fails) { (ASK_DEAF, 0) } else { (ASK_NONE, 0) }
 }
 
 /// pax#849: `bulk`'s second step: the events drained once; (completion
 /// code, bytes moved, whether the TD is over): over when its event came, or
 /// at its deadline or a dead controller (code 0, said as `bulk` says it).
 /// (code, moved): 1 success, 13 short packet, 6 stall, any other code the
-/// controller's.
+/// controller's. The pull fix (part 1): once the TD has run LOOK_US, and
+/// every LOOK_US after, its root port is asked (`root_gone`); a device gone
+/// ends it at once, GONE_CODE, its line said once (a TD whose device has
+/// disconnected may never see its event: software learns of the change from
+/// the port).
 fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let c = get(d, HOST)
     let saved = sync.irq_save()
     if get(d, BDONE) == 0 && get(c, LIVE) != 0 { drain(c) }
     let done = get(d, BDONE) != 0
-    if !done && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
+    var gone = false
+    if !done && get(c, LIVE) != 0 && clock.expired(get(d, BLOOK)) {
+        gone = path_gone(d) || path_asked(d)
+        put(d, BLOOK, clock.deadline_us(LOOK_US))
+    }
+    if !done && !gone && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
         sync.irq_restore(saved)
         return (0, 0, false)
     }
@@ -1125,6 +1414,11 @@ fn bulk_poll(d: u64) -> (u64, u64, bool) {
     let residue = get(d, BREST)
     // A late event for this TD must never complete the next one.
     put(d, BEP, 0)
+    if gone {
+        say_removed(d, ": removed during a transfer")
+        sync.irq_restore(saved)
+        return (GONE_CODE, 0, true)
+    }
     if !done {
         // The endpoint's output context names its state and dequeue
         // pointer (xHCI §6.2.3): what a timeout's line reports.
@@ -1339,7 +1633,8 @@ fn storage_interface(buf: u64, total: u64) -> (bool, u64, u64, u64, u64, u64, u6
 // pax_call5: kernel/block, which kernel/usb_storage serves, sits below
 // kernel/console, which this module uses, so kernel/usb_storage cannot
 // import this one (wolf refuses the cycle). Each takes and gives words:
-// booleans are 0 or 1; `bulk`'s pair is code | moved << 8.
+// booleans are 0 or 1; `bulk`'s pair is code | moved << 9 (the code nine bits: a completion code, or the
+// pull fix's GONE, 256).
 
 /// How many storage devices enumeration found.
 export fn pax_xhci_storage_count() -> u64 { storage_count() }
@@ -1358,10 +1653,10 @@ export fn pax_xhci_put_path(d: u64) -> u64 { path(d); 0 }
 export fn pax_xhci_dma_page() -> u64 { page() }
 
 /// `bulk` with `mode` the deadline in microseconds << 1 | 1 inward:
-/// code | moved << 8.
+/// code | moved << 9.
 export fn pax_xhci_bulk(d: u64, mode: u64, list: u64, at: u64, n: u64) -> u64 {
     let (code, moved) = bulk(d, mode & 1 != 0, list, at, n, mode >> 1)
-    code | (moved << 8)
+    (code & 511) | (moved << 9)
 }
 
 /// pax#849: `bulk_start` with `mode` as `pax_xhci_bulk`'s: 1 when the TD is
@@ -1371,10 +1666,10 @@ export fn pax_xhci_bulk_start(d: u64, mode: u64, list: u64, at: u64, n: u64) -> 
 }
 
 /// pax#849: `bulk_poll`: 0 while the TD is not over, else 1 | code << 1 |
-/// moved << 9.
+/// moved << 10 (the code nine bits, as `pax_xhci_bulk`'s).
 export fn pax_xhci_bulk_poll(d: u64) -> u64 {
     let (code, moved, over) = bulk_poll(d)
-    if !over { 0 } else { 1 | ((code & 255) << 1) | (moved << 9) }
+    if !over { 0 } else { 1 | ((code & 511) << 1) | (moved << 10) }
 }
 
 /// pax#849: where to look, off the kernel lock, for an event that may end
@@ -1393,6 +1688,21 @@ export fn pax_xhci_clear_halt(d: u64, inward: u64) -> u64 { if clear_halt(d, inw
 
 /// `bot_reset`: 1 when the reset recovery completed.
 export fn pax_xhci_bot_reset(d: u64) -> u64 { if bot_reset(d) { 1 } else { 0 } }
+
+/// The pull fix (part 3): 1 when storage device `d` is gone: a TD of it
+/// ended GONE_CODE, detach marked it (KIND 6), or its root port says so now
+/// (`root_gone`, read only). kernel/usb_storage sends no reset then. Under
+/// the caller's kernel lock. Revision 12: when this is the first to see it
+/// (no line said, GONE 0), its removal line is said here, with its cause,
+/// before kernel/usb_storage's, and GONE set.
+export fn pax_xhci_storage_gone(d: u64) -> u64 {
+    if d == 0 { return 0 }
+    let c = get(d, HOST)
+    let g = get(d, GONE) != 0 || get(d, KIND) == 6 ||
+        (get(d, ACTIVE) != 0 && c != 0 && get(c, LIVE) != 0 && path_gone(d))
+    if g { say_removed(d, ": removed") }
+    if g { 1 } else { 0 }
+}
 
 fn discard_allocations(d: u64) {
     // Only before Address Device, or after successful Disable Slot.
@@ -1525,6 +1835,9 @@ fn detach(d: u64) {
     }
     let saved = sync.irq_save()
     let was_storage = get(d, KIND) == 5
+    // revision 12: its removal line, with its cause, said before anything can read it as gone (KIND 6), so no other
+    // line of its removal comes first
+    if was_storage { say_removed(d, " removed; its disk refuses I/O") }
     report(d, 0)
     // px109: a pointer's departure (its held buttons released).
     let pointed = get(d, POINTER)
@@ -1540,12 +1853,7 @@ fn detach(d: u64) {
         log.put("xhci: mouse "); path(d); log.put(" removed; pointer "); log.dec(get(d, PDEV) as int); log.line(" gone")
         sync.release(sync.console(), s)
     }
-    if was_storage {
-        // px78: kernel/usb_storage keeps this record; it refuses I/O now.
-        let s = sync.acquire(sync.console())
-        log.put("xhci: storage "); path(d); log.line(" removed; its disk refuses I/O")
-        sync.release(sync.console(), s)
-    }
+    // px78: kernel/usb_storage keeps a storage device's record; it refuses I/O now (its line said above).
     let result = command(c, 0, (10 << 10) | (get(d, SLOT) << 24))
     if result & 255 != 1 { say_error(c, "disable slot failed; DMA quarantined", result); return }
     let s = sync.irq_save()
@@ -1566,7 +1874,7 @@ fn root_scan(c: u64) {
         var status = r32(address)
         let existing = child(c, 0, port)
         let changed = status & 1 == 0 || status & 0x20000 != 0
-        if existing != 0 && changed { detach(existing) }
+        if existing != 0 && changed { cause_tree(existing, CAUSE_ROOT, 0, port, status); detach(existing) }
         if changed { mark(c, 0, port, false) } // px120: CCS clear or CSC set
         // PORTSC has mixed RW/RW1C semantics. Preserve PP only; never
         // echo PED=1 (write-one-disable) or a link-state strobe.
@@ -1592,35 +1900,101 @@ fn root_scan(c: u64) {
     }
 }
 
+/// Revision 13: a request of hub `d`'s own (`length` bytes in, 4 at most, for GET_STATUS; 0 for a feature). A
+/// failure (an error completion, a short answer or a timeout) is counted (HFAILS) and the hub's control pipe
+/// recovered for the next one: a timed-out TD stopped first (Stop Endpoint, xHCI §4.6.9), then `ep0_reset` (Reset
+/// Endpoint and Set TR Dequeue Pointer, §4.6.8, §4.6.10). After HUB_TRIES in a row (kernel/usb_topology's
+/// `hub_unreadable_gone`) the hub is gone with everything behind it: each device's cause kept, the hub unusable
+/// (KIND 4) and detached. A request that succeeds clears the count. Whether it succeeded. Revision 17: a request the
+/// waiter already counted as failed (`usbd_late`) is not counted again here.
+fn hub_request(d: u64, request_type: u64, request: u64, value: u64, port: u64, length: u64) -> bool {
+    // revision 14: a waiter's request left on ep0 (OWN_ASK) is stopped and ep0 recovered before this one is sent
+    if get(d, HOWNER) & OWN_ASK != 0 { ask_recover(d) }
+    put(d, USBDDL, 0); put(d, USBDDL2, 0); put(d, USBDFAILS, 0)
+    put(d, HOWNER, get(d, HOWNER) | OWN_USBD)
+    if control_k(d, request_type, request, value, port, length, false) && get(d, ACTUAL) >= length {
+        put(d, HOWNER, get(d, HOWNER) & !OWN_USBD)
+        put(d, HFAILS, 0)
+        return true
+    }
+    let fails = get(d, HFAILS) + (if get(d, USBDFAILS) == 0 { 1 } else { 0 })
+    put(d, HFAILS, fails)
+    if usb_topology.hub_unreadable_gone(fails) {
+        cause_tree(d, CAUSE_DEAF, get(d, DEPTH), 0, 0)
+        put(d, KIND, 4)
+        detach(d)
+        return false
+    }
+    let c = get(d, HOST)
+    if get(d, TDONE) == 0 {
+        let _stop = command(c, 0, (15 << 10) | (1 << 16) | (get(d, SLOT) << 24))
+    }
+    let _reset = ep0_reset(d)
+    put(d, HOWNER, get(d, HOWNER) & !OWN_USBD)
+    false
+}
+
+/// Revision 14: the waiter's request on hub `d`'s ep0, unanswered or answered with an error, ended: Stop Endpoint if
+/// it may still run, then `ep0_reset`; the pipe is `pax_usbd`'s again. Nothing is counted here: the waiter counted
+/// what it saw. `pax_usbd` alone, before its own request.
+fn ask_recover(d: u64) {
+    let c = get(d, HOST)
+    let saved = sync.irq_save()
+    let done = get(d, ASKDONE) != 0
+    sync.irq_restore(saved)
+    if !done {
+        let _stop = command(c, 0, (15 << 10) | (1 << 16) | (get(d, SLOT) << 24))
+    }
+    let _reset = ep0_reset(d)
+    let s = sync.irq_save()
+    put(d, HOWNER, get(d, HOWNER) & !OWN_ASK)
+    put(d, ASKFAILS, 0)
+    sync.irq_restore(s)
+}
+
+/// Revision 12 and 13: every change bit of `status` (wPortChange, bits 16-20) cleared on hub `d`'s `port`
+/// (CLEAR_FEATURE C_PORT_CONNECTION to C_PORT_RESET, USB 2.0 §11.24.2), so the hub stops naming the port.
+fn hub_clear(d: u64, port: u64, status: u64) -> bool {
+    var bit: u64 = 0
+    while bit < 5 {
+        if status & (1 << (bit + 16)) != 0 {
+            if !hub_request(d, 0x23, 1, 16 + bit, port, 0) { return false }
+        }
+        bit += 1
+    }
+    true
+}
+
 fn hub_scan(d: u64) {
     let c = get(d, HOST)
     var port: u64 = 1
-    while port <= get(d, HUBPORTS) && get(c, LIVE) != 0 {
-        if !control(d, 0xa3, 0, 0, port, 4) || get(d, ACTUAL) < 4 { return }
+    while port <= get(d, HUBPORTS) && get(c, LIVE) != 0 && get(d, KIND) == 2 {
+        // revision 12: the port answered, whether or not a report named it (PENDING's hint taken)
+        put(d, PENDING, get(d, PENDING) & !(1 << port))
+        if !hub_request(d, 0xa3, 0, 0, port, 4) { return }
         var status = r32(get(d, BUFFER))
         let existing = child(c, d, port)
-        let changed = status & 1 == 0 || status & 0x10000 != 0
-        if existing != 0 && changed { detach(existing) }
+        // revision 12: the port's status decides, never a report: no connection, or C_PORT_CONNECTION
+        let changed = usb_topology.port_status_gone(status)
+        if existing != 0 && changed { cause_tree(existing, CAUSE_HUB, get(d, DEPTH), port, status); detach(existing) }
         if changed { mark(c, d, port, false) } // px120: no connection, or C_PORT_CONNECTION
-        var bit: u64 = 0
-        while bit < 5 {
-            if status & (1 << (bit + 16)) != 0 {
-                if !control(d, 0x23, 1, 16 + bit, port, 0) { return }
-            }
-            bit += 1
-        }
+        if !hub_clear(d, port, status) { return }
         if status & 1 != 0 && child(c, d, port) == 0 && !refused(c, d, port) {
             let _debounce = sched.sleep(11)
-            if !control(d, 0x23, 3, 4, port, 0) { return }
+            if !hub_request(d, 0x23, 3, 4, port, 0) { return }
             let until = timer.ticks() + 100
             while timer.ticks() < until {
                 let _n = sched.sleep(1)
-                if !control(d, 0xa3, 0, 0, port, 4) { return }
+                if !hub_request(d, 0xa3, 0, 0, port, 4) { return }
                 status = r32(get(d, BUFFER))
                 if status & 16 == 0 && status & 2 != 0 { break }
             }
             if status & 3 == 3 && status & 16 == 0 {
-                if !control(d, 0x23, 1, 20, port, 0) { return }
+                if !hub_request(d, 0x23, 1, 20, port, 0) { return }
+                // revision 13: the reset's other changes (C_PORT_ENABLE) answered now, before the device is
+                // published and probed in this thread, so the hub stops naming the port while it is
+                if !hub_request(d, 0xa3, 0, 0, port, 4) { return }
+                if !hub_clear(d, port, r32(get(d, BUFFER))) { return }
                 let _recovery = sched.sleep(2)
                 let speed: u64 = if status & 0x200 != 0 { 2 } else { if status & 0x400 != 0 { 3 } else { 1 } }
                 attach(c, d, port, speed)

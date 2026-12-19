@@ -9,13 +9,23 @@
   P5  off Linux it runs the command with no progress line and its status passes through
   P6  the long silent builds run under it: build-kernel's object and release-IR builds, mkyew's build of yew and
       mkburrow's build of burrow
+  P7  mpx2-frames exposes progress before a release build returns its ELF path, and retains the build log
+  P8  mpx2-frames records a release build failure and makes no image for the failed build
+  P9  each sibling kernel build delivers the progress line before returning its ELF path
+  P10 each sibling keeps the builder's failure and log without returning an ELF path
+  P11 discover a previously unseen wrapper and ELF variable without accepting unrelated commands
 Exit 0 when every row passes, 1 otherwise. Off Linux P1 and P2 print SKIP with the reason.
 """
 import os
+from pathlib import Path
 import platform
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, 'tools', 'progress')
@@ -69,5 +79,217 @@ WIRED = {
 missing = ['%s: %s' % (f, s) for f, needles in WIRED.items() for s in needles
            if s not in open(os.path.join(ROOT, f)).read()]
 say(not missing, 'P6 the long silent builds run under tools/progress%s' % (' (missing: %s)' % '; '.join(missing) if missing else ''))
+
+FRAMES_KERNELS = ('kmain', 'kmain_frames', 'kmain_double_free', 'kmain_free_unusable')
+FRAME_NOTE = 'progress: fixture release build: used CPU'
+FRAME_ERROR = 'fixture release build returned status 17'
+FRAME_BUILD = f'''import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+assert args[0] == '--release'
+name = Path(args[args.index('--src') + 1]).stem
+if os.environ.get('FIXTURE_PROGRESS_KERNEL', 'kmain') in (name, '*'):
+    print({FRAME_NOTE!r}, file=sys.stderr, flush=True)
+    if os.environ['FIXTURE_FAIL'] == '1':
+        print({FRAME_ERROR!r}, file=sys.stderr, flush=True)
+        sys.exit(17)
+    ack = Path(os.environ['FIXTURE_ACK'])
+    end = time.monotonic() + 5
+    while not ack.exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    if not ack.exists():
+        sys.exit('fixture did not see live progress')
+elf = Path(args[-1]) / (name + '.elf')
+elf.write_text(name)
+print(elf)
+'''
+
+
+def wait_for_fixture(child, trace, ack):
+    end = time.monotonic() + 8
+    while ack is not None and child.poll() is None and time.monotonic() < end:
+        if FRAME_NOTE in trace.read_text():
+            ack.touch()
+            break
+        time.sleep(0.02)
+    try:
+        return child.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        return -1
+
+
+def frames_fixture(failure):
+    with tempfile.TemporaryDirectory(prefix='frames-progress-') as d:
+        root = Path(d)
+        for sub in ('tests', 'tools', 'kernel', 'home'):
+            (root / sub).mkdir()
+        for name in ('tests/mpx2-frames', 'tools/lib.sh'):
+            shutil.copyfile(Path(ROOT) / name, root / name)
+        for kernel in FRAMES_KERNELS:
+            (root / 'kernel' / (kernel + '.lu')).touch()
+        stubs = {'fetch-limine': '#!/bin/sh\nexit 0\n',
+                 'wolf': '#!/bin/sh\necho fixture-wolf\n',
+                 'mkimage': '#!/bin/sh\ncp "$1" "$2"\n',
+                 'build-kernel': f'#!{sys.executable}\n' + FRAME_BUILD}
+        for name, text in stubs.items():
+            script = root / 'tools' / name
+            script.write_text(text)
+            script.chmod(0o755)
+        trace, ack, build = root / 'step.log', root / 'ack', root / 'build'
+        env = dict(os.environ, HOME=str(root / 'home'), SHELL='/bin/sh', PAX_BUILD=str(build),
+                   PAX_WOLF=str(root / 'tools/wolf'), FIXTURE_ACK=str(ack), FIXTURE_FAIL=str(int(failure)))
+        with trace.open('w') as log:
+            with subprocess.Popen(['bash', str(root / 'tests/mpx2-frames'), '--tier', 'release', '--no-boot'],
+                                  stdout=log, stderr=subprocess.STDOUT, env=env) as child:
+                rc = wait_for_fixture(child, trace, None if failure else ack)
+        text = trace.read_text()
+        work = build / 'mpx2/release'
+        images = {p.stem for p in work.glob('*.iso')}
+        build_log = work / 'kmain.build-kernel.log'
+        logged = build_log.read_text() if build_log.is_file() else ''
+        if failure:
+            return (rc == 1 and images == set(FRAMES_KERNELS[1:]) and FRAME_ERROR in logged and
+                    'FAIL F1 release kmain: tools/build-kernel' in text and 'build: FAIL' in text)
+        return (rc == 0 and ack.exists() and images == set(FRAMES_KERNELS) and
+                FRAME_NOTE in logged and text.count(FRAME_NOTE) == 1 and
+                'PASS F1 release kmain:' in text and
+                text.index(FRAME_NOTE) < text.index('PASS F1 release kmain:') and
+                'build (F1): PASS' in text)
+
+
+say(frames_fixture(False), 'P7 release progress reaches the step before the ELF path, and remains in the build log')
+say(frames_fixture(True), 'P8 a failed release build is logged and cannot make its image')
+
+# Exercise the actual build assignments in each suite without its prep, builds or boots.
+# Counts detect coverage drift; names of captures and local wrappers are not filters.
+SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 1, 'mpx6-journal': 12, 'mpx6-games': 2}
+BUILD_ASSIGNMENT = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)=\$\(([^()\n]+)\)')
+SHELL_FUNCTION = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{[^\n]*\n.*?^}', re.M | re.S)
+
+
+def commands(line):
+    """Recognize command heads and simple shell lists in the suites' build wrappers."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=';&|')
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return set()
+    names, words = set(), []
+    for token in [*tokens, ';']:
+        if token not in ('&&', '||', ';', '|', '&'):
+            words.append(token)
+            continue
+        while words and words[0] in ('if', 'then', 'else', 'do', 'exec', 'command', '!', '('):
+            words = words[1:]
+        if words[:1] == ['log_stderr']:
+            words = words[2:]
+        if words:
+            names.add(words[0])
+        words = []
+    return names
+
+
+def discover_builds(source):
+    functions = {m[1]: m[0] for m in SHELL_FUNCTION.finditer(source)}
+    calls = {name: set().union(*(commands(line) for line in body.splitlines()[1:-1]))
+             for name, body in functions.items()}
+    def direct(names):
+        return any(name.endswith('/tools/build-kernel') for name in names)
+
+    wrappers = {name for name, names in calls.items() if direct(names)}
+    while True:
+        extra = {name for name, names in calls.items() if names & wrappers} - wrappers
+        if not extra:
+            break
+        wrappers |= extra
+    builds, needed = [], set()
+    for match in BUILD_ASSIGNMENT.finditer(source):
+        names = commands(match[2])
+        if direct(names) or (names & wrappers):
+            builds.append(match)
+            needed |= names & wrappers
+    while True:
+        extra = set().union(*(calls[name] & wrappers for name in needed)) - needed
+        if not extra:
+            break
+        needed |= extra
+    return builds, '\n'.join(body for name, body in functions.items() if name in needed)
+
+
+BUILD_ENV = r'''set -uo pipefail
+. "$1"
+PAX_ROOT=$2
+work=$PAX_ROOT/build
+base_src=$PAX_ROOT/base
+wt=$PAX_ROOT/withheld
+D=$PAX_ROOT/overlay
+k=kmain
+tier=release
+flag=(--release)
+log=$work/build.log
+# Only the optional journal overlay uses Git, not the build under test.
+git() { [ "$#" = 2 ] && [ "$1" = apply ] && [ "$2" = "$D/jq-words.patch" ]; }
+'''
+
+
+def sibling_fixture(build, journal_helper, failure):
+    with tempfile.TemporaryDirectory(prefix='kernel-progress-') as d:
+        root = Path(d)
+        for sub in ('tools', 'base/tools', 'kernel', 'overlay', 'build/release/base', 'build/release/withheld', 'home'):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        builder = root / 'tools/build-kernel'
+        builder.write_text(f'#!{sys.executable}\n' + FRAME_BUILD)
+        builder.chmod(0o755)
+        (root / 'base/tools/build-kernel').symlink_to(builder)
+        for name in ('kmain_journal_ring.lu', 'jq-words.patch'):
+            (root / 'overlay' / name).touch()
+        # The J901 wrapper still makes its overlay, but its patch need not touch real sources.
+        (root / 'overlay/j901-witness.py').write_text('from pathlib import Path\nimport sys\nassert Path(sys.argv[1]).is_dir()\n')
+        trace, stdout, ack = root / 'stderr', root / 'stdout', root / 'ack'
+        script = BUILD_ENV + journal_helper + '\n' + build[0] + ' || exit $?\n' + f'printf "%s\\n" "${build[1]}"\n'
+        env = dict(os.environ, HOME=str(root / 'home'), SHELL='/bin/sh', FIXTURE_ACK=str(ack),
+                   FIXTURE_FAIL=str(int(failure)), FIXTURE_PROGRESS_KERNEL='*')
+        with trace.open('w') as err, stdout.open('w') as out:
+            with subprocess.Popen(['bash', '-c', script, 'kernel-progress', os.path.join(ROOT, 'tools', 'lib.sh'), str(root)],
+                                  stdout=out, stderr=err, env=env) as child:
+                rc = wait_for_fixture(child, trace, None if failure else ack)
+        work = root / 'build'
+        log = work / ('build.log.withheld' if '$log.withheld' in build[2] else 'build.log')
+        logged = log.read_text() if log.is_file() else ''
+        paths = list(work.rglob('*.elf'))
+        if failure:
+            return rc == 17 and not paths and not stdout.read_text() and logged.count(FRAME_ERROR) == 1
+        return (rc == 0 and ack.exists() and len(paths) == 1 and stdout.read_text() == str(paths[0]) + '\n' and
+                logged.count(FRAME_NOTE) == 1 and trace.read_text().count(FRAME_NOTE) == 1)
+
+
+failure_ok = 0
+for suite, count in SIBLING_COUNTS.items():
+    source = (Path(ROOT) / 'tests' / suite).read_text()
+    builds, definitions = discover_builds(source)
+    chain = suite != 'mpx6-games' or (len(builds) == 2 and re.fullmatch(r'\s*\\\n\s*&&\s*', source[builds[0].end():builds[1].start()]))
+    ready = len(builds) == count and chain
+    live_ok = 0
+    if ready:
+        for build in builds:
+            live_ok += sibling_fixture(build, definitions, False)
+            failure_ok += sibling_fixture(build, definitions, True)
+    say(ready and live_ok == count, f'P9 {suite}: live progress without changing the ELF path ({live_ok}/{count} build sites)')
+count = sum(SIBLING_COUNTS.values())
+say(failure_ok == count, f'P10 builder exit and log retained without an ELF path ({failure_ok}/{count} build sites)')
+extra_builds, extra_helpers = discover_builds(r'''new_inner() {
+    "$PAX_ROOT/tools/build-kernel" "$@"
+}
+new_outer() {
+    mkdir -p "$work" && new_inner "$@"
+}
+new_result=$(new_outer "$tier" "$work" 2>"$log")
+not_a_build=$(printf '%s' 'tools/build-kernel')
+''')
+say([m[1] for m in extra_builds] == ['new_result'] and 'new_inner()' in extra_helpers and 'new_outer()' in extra_helpers,
+    'P11 discovery follows a new wrapper and return variable')
 print('progress-selftest: %s' % ('PASS' if fails == 0 else 'FAIL (%d)' % fails))
 sys.exit(1 if fails else 0)

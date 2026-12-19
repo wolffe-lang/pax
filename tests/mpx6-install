@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -38,7 +38,7 @@ mkdir -p "$work"; work=$(cd "$work" && pwd)
 unit() {
     local mode=$1
     "$PAX_ROOT/tools/mkinstall" "$work/bin" "$mode"
-    if [ "$mode" = planner ] || [ "$mode" = allow ]; then "$work/bin/pax-$mode"
+    if [ "$mode" = planner ] || [ "$mode" = allow ] || [ "$mode" = upgrade-kinds ]; then "$work/bin/pax-$mode"
     else python3 -I "$PAX_ROOT/tests/mpx6-install.d/$mode.py" "$work/bin/pax-$mode" "$work/$mode"; fi
 }
 # px115: pax-upgrade's commands and refusals on Linux, an image for the installed disk
@@ -46,7 +46,7 @@ unit() {
 pax_upgrade_unit() {
     "$PAX_ROOT/tools/mkinstall" "$work/bin" upgrade
     "$PAX_ROOT/tools/mkinstall" "$work/bin"
-    "$PAX_ROOT/tools/mkdisktools" "$work/upgrade-disktools" paxgpt paxfat
+    "$PAX_ROOT/tools/mkdisktools" "$work/upgrade-disktools" paxgpt paxfat paxext2
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-upgrade.py" "$work/bin/pax-upgrade" "$work/pax-upgrade" \
         "$work/upgrade-disktools" "$work/bin/pax-install" "$PAX_ROOT"
 }
@@ -56,6 +56,12 @@ pax_upgrade_unit() {
 pax_boot_unit() {
     "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
     "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+    # A real host-side replay and every wrong-input refusal, even on the smoke tier.
+    local scratch
+    scratch=$(mktemp -d "$work/rollback.XXXXXX")
+    python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/rollback-gate.py" host \
+        "$work/bin/pax-boot" "$scratch/model" "$work/boot-disktools"
+    rm -rf "$scratch"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
 }
@@ -105,7 +111,7 @@ pax_rescue_rows() {
         "$1/build/pxg/sums.txt"
 }
 case $only in
-    planner|allow|snapshot|ui|executor|prepare) unit "$only"; exit ;;
+    planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     pax-boot) pax_boot_unit; exit ;;
     pax-boot-boot)
@@ -123,6 +129,17 @@ case $only in
         [ -z "$v1kernel" ] || [ -f "$v1kernel" ] || die "--v1-kernel $v1kernel is not a file"
         pax_boot_unit
         pax_boot_trial "$kernel" "$v1kernel"
+        exit ;;
+    kernel-rescue|rollback-replay)
+        # The signed snapshots are fixture inputs, never made from production keys.
+        [ "$firmware" = both ] || die "$only requires --firmware both"
+        [ -n "$inputs" ] && [ -d "$inputs/fixtures/2" ] || die "$only needs --inputs DIR with two signed snapshots"
+        inputs=$(cd "$inputs" && pwd)
+        extra=()
+        [ "$only" != rollback-replay ] || extra=(--sweep)
+        python3 -I "$PAX_ROOT/tests/mpx6-install.d/$only.py" "$work/$only" \
+            "$inputs/limine" "$inputs/bin" "$inputs/kernel/kmain_console.elf" \
+            "$inputs/test-kernel/kmain_console.elf" "$inputs/fixtures" ${extra[@]+"${extra[@]}"}
         exit ;;
     pax-rescue)
         [ -n "$inputs" ] && [ -d "$inputs/build/pxg" ] || die 'pax-rescue needs --inputs DIR with build/disktools/pelt and build/pxg'
@@ -172,7 +189,7 @@ case $only in
     ci|inputs) ;; # px78: inputs builds the --inputs directory (to --inputs DIR, else WORK/inputs) and stops
     *) die 'unknown suite selection' ;;
 esac
-[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare; do unit "$mode"; done
+[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare upgrade-kinds; do unit "$mode"; done
 [ "$only" = inputs ] || pax_upgrade_unit
 [ "$only" = inputs ] || pax_boot_unit
 export PAX_WOLF
@@ -267,6 +284,25 @@ for game in no yes; do
     fi
     [ "$profile" != ext3 ] || python3 -I "$D/powercut.py" "$casework" bios "$casework/log-last.img" --flushcut
 done
+# Explicit journalled ext4 preview: the normal installer, including boot files and exact profile.
+casework=$work/ext4
+PAX_INSTALL_PROFILE=ext4 python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" no vdb
+python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" no vdb
+# Reuse the real installed root and built clients. No alternate profile
+# or KVM fallback; the two negative controls are compiled from this tree.
+x4=$work/x4
+rm -rf "$x4"
+mkdir -p "$x4"
+PAX_BUILD="$x4/std-source" "$PAX_ROOT/tools/fetch-std" "$x4/lib"
+"$D/ext4-bins" "$x4" "$x4/lib/std" "$work/boot-disktools" "$work/rescue/inputs/here" \
+    "$inputs/build/full/pelt/pelt" "$work/bin/pax-boot"
+for family in rescue trials; do
+    python3 -I "$D/ext4-hosted.py" "$family" "$x4" "$casework/target.img" \
+        "$(cat "$inputs/build/disktools/$first.elf.path")" "$work/trial-kernel/kmain_console.elf" \
+        "$LIMINE_DIR" "$x4/current" "$x4/old"
+done
+# Run the complete 3,000-file FLUSH walk, with no reduction for CI.
+python3 -I "$D/powercut.py" "$x4/cut" bios "$casework/target.img" --ext4 "$x4/current/fsck.ext2"
 # pax#707: an install from a medium with no /etc/fstab, as the image's own media are (the distribution's root
 # carries none): verify.py holds the manifest to name every listed path of the installed root, /etc/fstab too.
 casework=$work/no-fstab
@@ -275,7 +311,7 @@ python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" no vdb
 # px78: the running root refused when the allow-list names it, on NVMe.
 python3 -I "$D/root-nvme.py" "$work/no" "$work/no/log-last.img"
 for fault in cancel cancel-words wrong-token readonly 4kn missing-boot corrupt-boot missing-tool gpt fat root limine invalid-manifest enospc \
-        ext3-small-dryrun ext3-small-install ext3-small-guided; do
+        ext3-small-dryrun ext3-small-install ext3-small-guided ext4-preview; do
     PAX_INSTALL_FAULT=$fault python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$work/fault-$fault" no vdb
 done
 # px86: a used target, as the 860 came to it (tools/used-disk): an old GPT

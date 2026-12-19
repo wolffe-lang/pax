@@ -1,7 +1,7 @@
 //! pax-rescue: the session of the boot partition's rescue entry (B3).
 //!
 //! user/pax-boot writes a last entry, `PAX rescue VERSION`, that boots the
-//! default kernel with the pax-rescue archive (tools/mkrescue) as its module
+//! confirmed kernel during a trial, with the rescue archive as its module
 //! and no root= on its command line: `/` is the archive, in memory, and
 //! nothing of the installed disk is mounted. The archive's /etc/pax-run
 //! starts pelt with /etc/shrc, which runs `pax-rescue banner`; `exit` ends
@@ -20,8 +20,9 @@
 //! The installed disk is the one whole disk of /proc/partitions in PAX's
 //! install layout: `paxgpt --dump` names its first partition at sector 4096
 //! and a second one (user/pax-boot's test of the same layout). With none or
-//! with two, `mount` needs DEVICE. The mount is ext2's type, which PAX's
-//! kernel mounts for an ext3 root too, its journal used (kernel/fstab);
+//! with two, `mount` needs DEVICE. Extents require an explicit ext4 mount.
+//! For ext2 and ext3, keep the original ext2 request (the journal is used
+//! on ext3 even though the mount table reports the requested type).
 //! `fsck.ext2` refuses a mounted volume, so the banner names it first.
 //!
 //! The release file, /etc/pax-rescue-release (tools/mkrescue's), names the
@@ -232,6 +233,24 @@ fn put(slot: int, s: str) -> bool {
     true
 }
 
+/// Like the mount command, identify the family from the device itself,
+/// before mounting. Never guess from a layout or try several mount types
+/// on a dirty volume. The kernel checks the full feature set and journal.
+fn rescue_type(path: str) -> str ! {invalid, io} {
+    let before = fs_lstat(path) else |_| { return io }
+    if before[0] != 7 { return invalid }
+    let fd = fs_open(path) else |_| { return io }
+    defer { fs_close(fd) else |_| {} }
+    let seen = fs_fstat_record(fd) else |_| { return io }
+    if seen[0] != 7 || seen[11] != before[11] { return invalid }
+    let sb = fs_read_at(fd, 1024, 1024) else |_| { return io }
+    if sb.len != 1024 { return io }
+    if sb[56] as int != 83 || sb[57] as int != 239 { return invalid }
+    if sb[96] as int & 64 == 0 { return "ext2" }
+    if sb[92] as int & 4 == 0 { return invalid }
+    "ext4"
+}
+
 fn mount(r: Rescue, given: str) -> int {
     var dev = given
     if dev.len == 0 {
@@ -249,10 +268,29 @@ fn mount(r: Rescue, given: str) -> int {
     let busy = target_source(r)
     if busy.len != 0 { return refuse("mount", "target-busy: {busy} is mounted at {TARGET}; pax-rescue umount first") }
     if !fs_is_dir(TARGET) { return refuse("mount", "{TARGET} is not a directory") }
-    if !put(0, dev_path(r, dev)) || !put(1, TARGET) || !put(2, "ext2") { return refuse("mount", "{dev}: a path too long") }
+    let path = dev_path(r, dev)
+    let kind = rescue_type(path) else |e| {
+        return refuse("mount", "{dev}: {e} reading the root superblock; check the unmounted device with fsck.ext2 -fn")
+    }
+    if !put(0, path) || !put(1, TARGET) || !put(2, kind) { return refuse("mount", "{dev}: a path too long") }
     // # Safety: the three buffers each hold a NUL-ended string put just above; no data argument.
     let rc = unsafe { rescue_mount(0) }
     if rc != 0 { return refuse("mount", "mount(2) of {dev} at {TARGET}: {errno_name(0 - rc)}") }
+    if kind == "ext4" {
+        var writable = false
+        for line in mounts(r) {
+            let fields = line.words()
+            if fields.len >= 4 && fields[0] == dev && fields[1] == TARGET && fields[2] == kind {
+                for opt in fields[3].split(",") { if opt == "rw" { writable = true } }
+            }
+        }
+        if !writable {
+            // # Safety: target buffer 1 still names the mount we just made.
+            let gone = unsafe { rescue_umount(0) }
+            if gone != 0 { return refuse("mount", "{dev}: cannot verify read-write; unmount {TARGET}: {errno_name(0 - gone)}") }
+            return refuse("mount", "{dev}: ext4 not mounted read-write; unmounted")
+        }
+    }
     print("pax-rescue: {dev} mounted read-write at {TARGET}; pxg rescue --root {TARGET} next, then pax-rescue umount")
     0
 }

@@ -673,6 +673,8 @@ def install_from(stick, sym, name, row, passwords=None):
         if not num:
             fail(row, 'the target is not on the page:\n' + page)
         m.type(num.group(1) + '\n')
+        m.wait(r'Root file system \(Enter takes ext3\)', row, 120, bad=STOPPED)
+        m.type('\n')
         m.wait(r'New user name', row, 120, bad=STOPPED)
         m.type('wolf\n')
         m.wait(r'Install the lair', row, 120, bad=STOPPED)

@@ -25,7 +25,7 @@
 //! /proc/cmdline says which kernel runs. When the root has the pax-rescue
 //! package (usr/lib/pax-rescue/VERSION/pax-rescue.cpio), its archive is
 //! copied to /boot/pax-rescue-VERSION.cpio and a last entry, `PAX rescue
-//! VERSION`, boots the default kernel with the archive as its module and
+//! VERSION`, keeps the confirmed kernel and archive during a trial. It has
 //! `pax.rescue` and no root= on its command line: the kernel keeps the
 //! archive as `/` and mounts no disk, so the installed root is never mounted
 //! read-write by that boot. Two kernels and the archive must leave 8 MiB of
@@ -143,6 +143,7 @@ struct Esp {
     dev: str,
     uuid: str,
     conf_sha: str,
+    trial: str,
     named: List[Kernel],
     rescue: Kernel,
     base: str,
@@ -541,7 +542,7 @@ fn layout(b: Boot, dev: str) -> (str, str) {
 
 /// The installer's own texts (user/install/prepare.lu's profile_config_text), by profile.
 fn installer_text(uuid: str, fs: str) -> str {
-    let title = if fs == "ext3" then "PAX ext3" else "PAX ext2 developer preview"
+    let title = if fs == "ext2" then "PAX ext2 developer preview" else "PAX {fs}"
     "timeout: 5\nverbose: yes\nserial: yes\n\n/{title}\n    protocol: limine\n" +
         "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={fs} rw\n"
 }
@@ -549,7 +550,7 @@ fn installer_text(uuid: str, fs: str) -> str {
 fn kernel_word(sha: str) -> str { "{WORD}{short(sha)}" }
 
 /// This program's limine.conf for `entries` (the default first) on the command line `base`, then the rescue
-/// entry when there is a rescue archive: the default kernel with the archive as its module and no root=, so the
+/// entry when there is a rescue archive: the previous kernel during a trial, with no root=, so the
 /// kernel keeps the archive as `/` and mounts no disk.
 fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> str {
     var t = "timeout: 5\nverbose: yes\nserial: yes\n"
@@ -561,7 +562,7 @@ fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> st
         first = false
     }
     if rescue.path != "-" && entries.len > 0 {
-        let d = entries[0]
+        let d = if trial != "-" && entries.len > 1 then entries[1] else entries[0]
         t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
             "    module_path: boot():{rescue.path}\n    cmdline: pax.rescue {kernel_word(d.sha)}\n"
     }
@@ -576,6 +577,7 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         dev: "",
         uuid: "",
         conf_sha: "",
+        trial: "-",
         named: List[Kernel](),
         rescue: none_kernel(),
         base: "",
@@ -606,9 +608,13 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         return e
     }
     e.conf_sha = text_sha(text)
-    let ext3 = installer_text(uuid, "ext3")
-    if text == ext3 || text == installer_text(uuid, "ext2") {
-        let fs = if text == ext3 then "ext3" else "ext2"
+    // Only an exact installer entry may be adopted. A rootfstype word
+    // by itself does not establish that the configuration is unedited.
+    var fs = ""
+    for profile in ["ext2", "ext3", "ext4"] {
+        if text == installer_text(uuid, profile) { fs = profile }
+    }
+    if fs.len != 0 {
         e.base = "quiet root=PARTUUID={uuid} rootfstype={fs} rw"
         let s = esp_sha(b, e.dev, "/boot/pax")
         let v = if s == root.kernel.sha then root.kernel.version else "installed"
@@ -648,6 +654,8 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
             if v.ends_with(PREVIOUS) { v = v[0..v.len - PREVIOUS.len] }
             let s = esp_sha(b, e.dev, paths[i])
             (mut e.named).push(Kernel { version: v, sha: s, path: paths[i] })
+            // A cut can leave the new menu on disk before its final receipt.
+            if i == 0 && text.contains(TRIAL_WORD + "\n") { e.trial = s }
         }
     } else {
         e.why = "boot-config-modified: the partition's {CONF} is neither the installer's text nor the one pax-boot last wrote (sha256 {short(e.conf_sha)}); an edited configuration is never merged: put the last one back, or reinstall the boot files from the stick"
@@ -701,6 +709,10 @@ fn find_sha(xs: List[Kernel], sha: str) -> Kernel {
     none_kernel()
 }
 
+fn failed_reason(failed: Kernel) -> str {
+    "trial-failed: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in its trial and was rolled back ({LOG}); commit another kernel package"
+}
+
 /// What sync writes: the new default and previous, what to copy and replace, what to remove.
 fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     let running = running_path(b, e)
@@ -720,7 +732,7 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     let old_path = copy old_default.path
     let old_sha = copy old_default.sha
     if st.failed == root.kernel.sha && old_default.sha != root.kernel.sha {
-        return (p, "trial-failed: PAX {root.kernel.version} (sha256 {short(root.kernel.sha)}) did not reach the boot hooks in its trial and was rolled back ({LOG}); commit another kernel package")
+        return (p, failed_reason(root.kernel))
     }
     // The default: the root's kernel, under the name a file of its bytes already has, or a new one.
     let have = find_sha(e.named, root.kernel.sha)
@@ -751,8 +763,23 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
         }
     }
     if p.previous.sha == "absent" { p.previous = none_kernel() }
-    // The rescue archive: under the name it has when its bytes are there, else a new one.
-    if root.rescue.path != "-" {
+    // The counted trial (B4): a new default kernel boots under `pax.trial=3` until the boot hook confirms it; a trial
+    // already open for this kernel stays open; a kernel already confirmed, or the first one, is not on trial.
+    if old_path != "-" && old_sha != root.kernel.sha && st.confirmed != root.kernel.sha {
+        p.trial = root.kernel.sha
+    } else if (st.trial == root.kernel.sha || e.trial == root.kernel.sha) && st.confirmed != root.kernel.sha {
+        p.trial = root.kernel.sha
+    }
+    // The old pair must remain usable even if this generation also changes the archive.
+    // Only a sync after confirmation may replace it. Compare both complete ESP digests
+    // with the receipt before planning any copy, menu switch or removal.
+    if p.trial != "-" && (st.rescue.path != "-" || root.rescue.path != "-") {
+        if st.confirmed == "-" || p.previous.sha != st.confirmed || st.rescue.path == "-" ||
+            e.rescue.path != st.rescue.path || e.rescue.sha != st.rescue.sha {
+            return (p, "rescue-unconfirmed: a trial needs the confirmed kernel and its intact rescue archive")
+        }
+        p.rescue = copy st.rescue
+    } else if root.rescue.path != "-" {
         if e.rescue.path != "-" && e.rescue.sha == root.rescue.sha {
             p.rescue = Kernel { version: root.rescue.version, sha: root.rescue.sha, path: e.rescue.path }
         } else {
@@ -765,13 +792,6 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
             for f in e.kernels { if f.lower() == rname.lower() { there = true } }
             if !there || esp_sha(b, e.dev, rname) != root.rescue.sha { p.rescue_from = root.rescue.path }
         }
-    }
-    // The counted trial (B4): a new default kernel boots under `pax.trial=3` until the boot hook confirms it; a trial
-    // already open for this kernel stays open; a kernel already confirmed, or the first one, is not on trial.
-    if old_path != "-" && old_sha != root.kernel.sha && st.confirmed != root.kernel.sha {
-        p.trial = root.kernel.sha
-    } else if st.trial == root.kernel.sha && st.confirmed != root.kernel.sha {
-        p.trial = st.trial
     }
     var entries = [copy p.default_k]
     if p.previous.path != "-" { (mut entries).push(copy p.previous) }
@@ -871,6 +891,105 @@ fn clean_work(b: Boot) {
     fs_remove_dir(b.work) else |_| {}
 }
 
+/// The state after an ordinary rollback and after replay must be identical.
+fn rolled_back(st: State) -> State {
+    var next = copy st
+    next.default_k = copy st.previous
+    next.previous = none_kernel()
+    next.trial = "-"
+    next.failed = st.default_k.sha
+    next
+}
+
+/// Finish the log before removing the spent counter. If either write is interrupted,
+/// the failed digest is already durable. Retrying cannot append the same line twice.
+fn rollback_cleanup(b: Boot, failed: Kernel, back: Kernel) -> str {
+    let path = "{b.root}{ATTEMPTS}"
+    if !fs_exists(path) { return "" }
+    let att = fs_read_text(path) else |_| { return "{path} cannot be read" }
+    var n = 0
+    for c in att.bytes() { if (c as int) == 49 { n += 1 } }
+    let line = "pax-boot: rollback: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in {n} attempts; PAX {back.version} (sha256 {short(back.sha)}) is the default again"
+    if fs_is_dir("{b.root}/var/log") {
+        let log = "{b.root}{LOG}"
+        var old = ""
+        if fs_exists(log) { old = fs_read_text(log) else |_| { return "{log} cannot be read" } }
+        if !old.ends_with(line + "\n") && !durable(log, old + line + "\n") { return "{log} cannot be written" }
+    }
+    fs_remove(path) else |_| { return "{path} cannot be removed" }
+    fs_sync_dir("{b.root}{STATE_DIR}") else |_| { return "{b.root}{STATE_DIR} cannot be synced" }
+    print(line)
+    ""
+}
+
+/// A recognized trial menu does not authorize a switch on another disk.
+fn same_disk(base: str, uuid: str) -> bool {
+    var found = false
+    for word in base.words() {
+        if word.starts_with("root=") {
+            if found || word != "root=PARTUUID={uuid}" { return false }
+            found = true
+        }
+    }
+    found
+}
+
+/// Decide a pending trial switch before planning any ESP writes. A published rollback
+/// has one exact possible menu, not just the absence of a trial word. The original
+/// receipt still names both kernels until its replacement reaches the root journal.
+fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
+    if !st.found { return "" }
+    let uncertain = "rollback-unverified: cannot verify the trial switch; leaving menu and receipt unchanged"
+    let cleanup = st.trial == "-" && st.pending == "-" && st.failed == root.kernel.sha &&
+        st.default_k.sha != root.kernel.sha && fs_exists("{b.root}{ATTEMPTS}")
+    if !cleanup {
+        // An interrupted first arm has no active trial in the old receipt.
+        if st.trial == "-" {
+            if st.pending != "-" && st.previous.sha != "-" && e.named.len == 1 &&
+                e.named[0].sha == st.previous.sha && e.conf_sha == st.pending { return uncertain }
+            return ""
+        }
+        if (st.pending == "-" || st.pending == st.conf) && e.trial == st.trial { return "" }
+        if st.pending == "-" || st.pending == st.conf { return uncertain }
+    }
+    if st.generation == "-" || st.generation != root.generation {
+        return "rollback-unverified: package generation mismatch; leaving menu and receipt unchanged"
+    }
+    if !same_disk(st.base, e.uuid) {
+        return "rollback-unverified: root PARTUUID mismatch; leaving menu and receipt unchanged"
+    }
+    if st.efi != e.efi || st.bios != e.bios || st.rescue.path != e.rescue.path ||
+        st.rescue.sha != e.rescue.sha || st.rescue.version != e.rescue.version { return uncertain }
+    let back = if cleanup then copy st.default_k else copy st.previous
+    if st.confirmed == "-" || st.confirmed != back.sha || back.sha == root.kernel.sha { return uncertain }
+    let restored = text_sha(conf_text([copy back], st.base, st.rescue, "-"))
+    if !cleanup {
+        if st.trial != st.default_k.sha || st.trial != root.kernel.sha ||
+            st.default_k.version != root.kernel.version { return uncertain }
+        let prior = conf_text([copy st.default_k, copy back], st.base, st.rescue, st.trial)
+        if text_sha(prior) != st.conf { return uncertain }
+        if st.pending == text_sha(without_trial(prior)) {
+            return "confirmation-pending: finish confirmation from the candidate; leaving menu and receipt unchanged"
+        }
+        if st.pending != restored { return uncertain }
+        if e.conf_sha == st.conf {
+            return "rollback-not-published: the trial menu is still in place; leaving menu and receipt unchanged"
+        }
+    }
+    if e.conf_sha != restored || e.named.len != 1 || e.named[0].sha != back.sha ||
+        e.named[0].path != back.path || e.trial != "-" { return uncertain }
+    if cleanup && (st.conf != restored || st.previous.sha != "-") { return uncertain }
+    if cleanup { return rollback_cleanup(b, root.kernel, back) }
+    // The menu switch is already durable. Never write it a second time.
+    var next = rolled_back(st)
+    next.conf = restored
+    next.pending = "-"
+    if !write_state(b, next) { return "{b.root}{STATE_DIR}/state cannot be written" }
+    let why = rollback_cleanup(b, root.kernel, back)
+    if why.len != 0 { return why }
+    failed_reason(root.kernel)
+}
+
 fn sync(b: Boot, quiet: bool) -> int {
     if !b.rows && !is_root() { return refuse("sync", "not root: run it as sudo pax-boot sync", 1) }
     let held = take_lock(b)
@@ -885,6 +1004,8 @@ fn sync(b: Boot, quiet: bool) -> int {
     if swhy.len != 0 { return refuse("sync", swhy, 1) }
     let e = read_esp(b, st, root)
     if e.why.len != 0 { return refuse("sync", e.why, 1) }
+    let recovery = replay_trial(b, st, root, e)
+    if recovery.len != 0 { return refuse("sync", recovery, 1) }
     let (p, pwhy) = plan(b, st, root, e)
     if pwhy.len != 0 { return refuse("sync", pwhy, 1) }
     var next = copy st
@@ -936,7 +1057,7 @@ fn sync(b: Boot, quiet: bool) -> int {
         if why.len != 0 { return refuse("sync", why, 1) }
     }
     // 2b. A new trial's attempts, eight `0` bytes the kernel turns to `1` one a boot (px115's shape).
-    if p.trial != "-" && p.trial != st.trial {
+    if p.trial != "-" && p.trial != st.trial && p.trial != e.trial {
         if !durable("{b.root}{ATTEMPTS}", "00000000") { return refuse("sync", "{b.root}{ATTEMPTS} cannot be written", 1) }
     }
     // 3. The state, the new configuration pending.
@@ -1056,24 +1177,12 @@ fn rollback(b: Boot) -> int {
     if e.why.len != 0 { return refuse("rollback", e.why, 1) }
     let back = copy st.previous
     let failed = copy st.default_k
-    var next = copy st
-    next.default_k = copy back
-    next.previous = none_kernel()
-    next.trial = "-"
-    next.failed = failed.sha
+    let next = rolled_back(st)
     let conf = conf_text([copy back], e.base, st.rescue, "-")
     let why = put_conf(b, st, e, conf, next)
     if why.len != 0 { return refuse("rollback", why, 1) }
-    var n = 0
-    let att = fs_read_text("{b.root}{ATTEMPTS}") else |_| ""
-    for c in att.bytes() { if (c as int) == 49 { n += 1 } }
-    let line = "pax-boot: rollback: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in {n} attempts; PAX {back.version} (sha256 {short(back.sha)}) is the default again"
-    let old = fs_read_text("{b.root}{LOG}") else |_| ""
-    if fs_is_dir("{b.root}/var/log") {
-        if !durable("{b.root}{LOG}", old + line + "\n") { eprint("pax-boot: rollback: {b.root}{LOG} cannot be written") }
-    }
-    if fs_exists("{b.root}{ATTEMPTS}") { fs_remove("{b.root}{ATTEMPTS}") else |_| {} }
-    print(line)
+    let cleanup = rollback_cleanup(b, failed, back)
+    if cleanup.len != 0 { eprint("pax-boot: rollback: {cleanup}; cleanup deferred to sync") }
     0
 }
 

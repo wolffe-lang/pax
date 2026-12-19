@@ -5,13 +5,14 @@
 # Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
-#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only spin | --only giveup | --only linux --images DIR [--record]]
+#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only spin | --only giveup | --only meta | --only linux --images DIR [--record]]
 #                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # `--only xr` builds what `--only build` builds, then runs the XR rows alone
 # (with XR-PASSES): no disk, no E row. `--only xw` builds the same, then runs
 # the XW rows alone. `--only spin` builds the same, then runs E14 alone;
-# `--only giveup` the same, then E15 alone.
+# `--only giveup` the same, then E15 alone; `--only meta` the same, then E16
+# alone.
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
 # ls cat stat readlink wc head tail mkdir rm rmdir mv cp ln touch chmod
@@ -156,6 +157,24 @@
 #      volume answer EIO every time after; a refusal that heals loses no byte; an ext3 volume's journal
 #      keeps its log, so a second boot replays it, e2fsck clean. Both scripts
 #      run whichever fails. Both self-tests (the judges, no boot) first.
+#   E16 (pax#926, every tier of rows) a block of a volume's metadata that
+#      cannot be read answers EIO, never absence: tests/mpx6-ext2.d/
+#      metaread.py's rows (its header has each), on the first tier's kernel,
+#      BIOS, ext2 and ext3, one processor in the pr tier (--rows read) and
+#      one and four in the full and all tiers (the set said as `E16 set:`,
+#      its count held to it), one boot a group of
+#      calls (QEMU's blkdebug failing a directory block, a directory's and a
+#      file's indirect block, a slow link's block, a double indirect block's
+#      child, and, switched on after the files are open and the cache has
+#      given them back, the group descriptors, an inode table block and a
+#      parent directory's block): lookups, listings, getcwd, rmdir, rename,
+#      link, creates, readlink and a link followed answer EIO, never ENOENT,
+#      a short listing, a stale target or a removed directory; read, pread
+#      and an exec of an open file answer EIO, never 0 or ENOEXEC; truncate
+#      and a hole punch answer EIO, never a silent skip; a hole still reads
+#      as zeros and an absent name still answers ENOENT (two control boots);
+#      e2fsck and debugfs on each image after. Its self-test (the judges and
+#      parsers, no boot) first.
 #   XR (every tier of rows) extent-mapped files and directories, read-only,
 #      on every tier's kernel, each leg, each at one processor and at four
 #      (pax#582; tests/mpx6-ext2.d/extents-row, a work directory a tier):
@@ -236,7 +255,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_EXT2_ROWS:-all} record=0
-usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only spin | --only giveup | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only spin | --only giveup | --only meta | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -251,7 +270,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|seam|build|xr|xw|spin|giveup|linux) ;; *) die "--only takes seam, build, xr, xw, spin, giveup or linux" ;; esac
+case $only in ''|seam|build|xr|xw|spin|giveup|meta|linux) ;; *) die "--only takes seam, build, xr, xw, spin, giveup, meta or linux" ;; esac
 case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need python3
@@ -541,6 +560,41 @@ else
 fi
 }
 
+# E16 (pax#926): a block of metadata that cannot be read answers EIO, never absence: tests/mpx6-ext2.d/metaread.py's
+# rows on the first tier's kernel, BIOS, ext2 and ext3, one and four processors; its selftest first.
+meta_rows() {
+local tier mk mw
+tier=$(echo $tiers | cut -d' ' -f1)
+mk=$images/$tier/kmain_console.elf mw=$PAX_BUILD/mpx6-ext2-meta
+rm -rf "$mw" && mkdir -p "$mw"
+if ! python3 -I "$D/metaread.py" --selftest > "$mw/selftest.log" 2>&1; then
+    bad "E16 selftest: $(tail -n 6 "$mw/selftest.log" | tr '\n' '|')"
+    return
+elif [ ! -f "$mk" ]; then
+    bad "E16: no $tier kernel at $mk"
+    return
+fi
+# The pr tier (--rows read) runs both file systems at one processor, the full and all tiers every boot at
+# one and four; the set metaread.py chose is said, and its count line must be that set's (a full run of pr's boots
+# fails here by name).
+local want mset got mrc=0
+case $rows in read) want="pr: 16 boots, 287 rows expected, 7 noted" ;; *) want="all: 32 boots, 574 rows expected, 14 noted" ;; esac
+python3 -I "$D/metaread.py" --kernel "$mk" --firmware bios --rows "$rows" --out "$mw/rows" > "$mw/metaread.txt" 2>&1 || mrc=$?
+cat "$mw/metaread.txt"
+mset=$(sed -n 's/^metaread: set //p' "$mw/metaread.txt" | head -n 1)
+say "E16 set: ${mset:-none} (--rows $rows)"
+got=$(sed -nE 's/^metaread: ([0-9]+) rows, [0-9]+ failed, ([0-9]+) noted$/\1 \2/p' "$mw/metaread.txt" | tail -n 1)
+if [ "$mset" != "$want" ]; then
+    bad "E16 $tier bios: metaread.py chose '${mset:-none}', the tier's set is '$want'"
+elif [ "$got" != "$(sed -E 's/^[a-z]+: [0-9]+ boots, ([0-9]+) rows expected, ([0-9]+) noted$/\1 \2/' <<< "$want")" ]; then
+    bad "E16 $tier bios: metaread.py's rows '${got:-none}' are not its set's ($want)"
+elif [ "$mrc" = 0 ]; then
+    say "PASS E16 $tier bios: a block of a volume's metadata that cannot be read answers EIO, never absence, a short count, a stale target or a silent skip, on ext2 and ext3 ($mset); an absent name still answers ENOENT and a hole still reads as zeros"
+else
+    bad "E16 $tier bios: metaread.py exit $mrc (its named rows above)"
+fi
+}
+
 if [ "$only" = linux ]; then
     why=$(disks_ready "$images")
     why+=$(linux_side "$images")
@@ -599,19 +653,19 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
-    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ]; then
+    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || [ "$only" = meta ]; then
         [ -z "$why" ] && say "PASS E0 (build): the programs static, kmain_console built ($tiers), three images a tier (the disks are made where the boots run)" || bad "E0 (build):$why"
-        [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || exit "$fail"
+        [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || [ "$only" = meta ] || exit "$fail"
     fi
-    [ "$only" != xr ] && [ "$only" != xw ] && [ "$only" != spin ] && [ "$only" != giveup ] && why+=$(disks_ready "$work")
-    if [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ]; then
+    [ "$only" != xr ] && [ "$only" != xw ] && [ "$only" != spin ] && [ "$only" != giveup ] && [ "$only" != meta ] && why+=$(disks_ready "$work")
+    if [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || [ "$only" = meta ]; then
         :
     elif [ "$(uname -s)" != Linux ]; then
         why+=" the Linux side needs Linux (this is $(uname -s));"
     else
         why+=$(linux_side "$work")
     fi
-    [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
+    [ "$only" = xr ] || [ "$only" = xw ] || [ "$only" = spin ] || [ "$only" = giveup ] || [ "$only" = meta ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx6-ext2 build (E0): PASS (no boot: --no-boot)" || say "mpx6-ext2 build: FAIL"
@@ -640,6 +694,12 @@ if [ "$only" = giveup ]; then
     mkdir -p "$PAX_BUILD"
     giveup_rows
     [ "$fail" = 0 ] && say "mpx6-ext2 (only giveup): PASS" || say "mpx6-ext2 (only giveup): FAIL"
+    exit "$fail"
+fi
+if [ "$only" = meta ]; then
+    mkdir -p "$PAX_BUILD"
+    meta_rows
+    [ "$fail" = 0 ] && say "mpx6-ext2 (only meta): PASS" || say "mpx6-ext2 (only meta): FAIL"
     exit "$fail"
 fi
 lx=$images/linux
@@ -910,6 +970,8 @@ fi
 spin_rows
 # --- pax#923: a disk that refuses writes (E15) ----------------------------------
 giveup_rows
+# --- pax#926: a block of metadata that cannot be read answers EIO (E16) ----------
+meta_rows
 
 [ "$rows" = all ] && xw_rows
 

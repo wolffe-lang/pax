@@ -980,6 +980,16 @@ pub fn bytes(i: u64) -> u64 {
     ig(i, I_SIZE)
 }
 
+/// pax#926: file `i`'s size for a reader (a read, a copy, an exec): `bytes`,
+/// or -EIO when a volume's inode cannot be read, never 0 taken for the end
+/// of the file.
+pub fn size_checked(i: u64) -> u64 {
+    if on_volume(i) {
+        return volume.size_checked(vol(i), vino(i))
+    }
+    ig(i, I_SIZE)
+}
+
 /// px62: the frame holding page `pg` of file `i` (a mapping's fault,
 /// kernel/vm: the tree's own frames are the page cache, the only copy
 /// of the file's bytes), made when there is none: the archive's bytes
@@ -1257,7 +1267,10 @@ fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
 /// blocks queued for the disk when the cache lacks them, and answers
 /// kernel/block's AGAIN: the call waits off the kernel lock and runs again.
 pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
-    let size = bytes(i)
+    let size = size_checked(i)
+    if failed(size) && n != 0 {
+        return size // pax#926: its inode could not be read: never the end of the file
+    }
     if off >= size || n == 0 {
         return 0
     }
@@ -1583,7 +1596,7 @@ pub fn entry_at(d: u64, pos: u64) -> (u64, u64, u64, u64) {
 
 /// The name directory `d` gives its child `c`: (its kernel address,
 /// its length), or (0, 0) when `c` has no name there (a removed
-/// directory).
+/// directory); pax#926: (-EIO, 0) when a volume's directory cannot be read.
 pub fn name_of(d: u64, c: u64) -> (u64, u64) {
     let m = root_of(c)
     if m != MOUNTS {
@@ -1774,7 +1787,7 @@ pub fn symlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gi
 }
 
 /// px36: copy at most `n` bytes of link `i`'s target to kernel `dst`:
-/// how many.
+/// how many; pax#926: a volume's -EIO when it cannot be read.
 pub fn target(i: u64, dst: u64, n: u64) -> u64 {
     if on_volume(i) {
         return volume.target(vol(i), vino(i), dst, n)
@@ -2294,6 +2307,17 @@ pub fn read_only(i: u64) -> bool {
     on_volume(i) && volume.read_only(vol(i)) != 0
 }
 
+/// The pull fix (part 4): the error a change to read-only volume `v` answers: EIO when its disk is gone (nothing of
+/// it can be written, and its programs hear of the loss as an I/O error), else EROFS.
+fn ro_errno(v: u64) -> u64 {
+    if volume.read_only(v) == volume.RO_GONE { EIO } else { EROFS }
+}
+
+/// The pull fix (part 4): `ro_errno` for inode `i` (kernel/files' changes refused because `read_only`).
+pub fn change_errno(i: u64) -> u64 {
+    if on_volume(i) { ro_errno(vol(i)) } else { EROFS }
+}
+
 /// px63: the block size `stat` gives inode `i` (st_blksize).
 pub fn io_size(i: u64) -> u64 {
     if on_volume(i) { volume.block_size(vol(i)) } else { PAGE }
@@ -2450,9 +2474,13 @@ fn unhash(i: u64) {
 
 /// Record `i` (a volume's) given back, its inode left on the disk: a
 /// shared mapping's pages written first, its frames freed, a
-/// directory's parent let go.
+/// directory's parent let go. The pull fix (part 5): pages a shared
+/// mapping wrote that its volume could not take (`writeback` skips a
+/// read-only or refusing one) are dropped with the frames, and counted on
+/// the volume (`shared_lost`).
 fn vdrop(i: u64) {
     writeback(i)
+    shared_lost(i)
     cut(i, 0)
     unhash(i)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR && !is_vroot(i)
@@ -2464,6 +2492,33 @@ fn vdrop(i: u64) {
     put_st(S_VLIVE, st(S_VLIVE) - 1)
     if dir {
         release(p)
+    }
+}
+
+/// The pull fix (part 5): volume file `i`'s pages a shared mapping may have changed since they were last written
+/// (SHARED_DIRTY: while a writer survived, every page it touched), which no writeback took (its volume read-only or
+/// refusing writes): counted on the volume as lost (kernel/ext2's `lost_pages`, the unmount line's P) as its record
+/// goes. A page written before the volume stopped taking writes, and touched since, is counted too.
+fn shared_lost(i: u64) {
+    if side(i) & SD_SHARED == 0 || !on_volume(i) {
+        return
+    }
+    let v = vol(i)
+    if volume.read_only(v) == 0 && !volume.refusing(v) {
+        return
+    }
+    let sz = bytes(i)
+    var n: u64 = 0
+    var pg: u64 = 0
+    while pg * PAGE < sz && pg < PTRS * PTRS {
+        let at = leaf_at(i, pg)
+        if at != 0 && rd(at) & SHARED_DIRTY != 0 {
+            n += 1
+        }
+        pg += 1
+    }
+    if n != 0 {
+        volume.lost_pages(v, n)
     }
 }
 
@@ -2631,7 +2686,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     let v = vol(i)
     let ino = vino(i)
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let max = volume.max_size(v)
     if off >= max {
@@ -2705,7 +2760,7 @@ const P1_BATCH: u64 = 128
 fn vtruncate(i: u64, size: u64) -> u64 {
     let v = vol(i)
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if size > volume.max_size(v) {
         return neg(EFBIG)
@@ -2754,11 +2809,15 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2787,11 +2846,15 @@ fn vmkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2829,11 +2892,15 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
     let v = vol(d)
     // Check before allocating: a dangling name can point at a clear
     // allocation bit, which must not be reused while refusing this name.
-    if volume.lookup(v, vino(d), name, len) != 0 {
+    let held = volume.lookup(v, vino(d), name, len)
+    if held == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the directory could not be read, so the name may be there
+    }
+    if held != 0 {
         return neg(EEXIST)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2869,7 +2936,7 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
         return neg(EXDEV)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     if ig(d, I_NLINK) == 0 || ig(i, I_NLINK) == 0 {
         return neg(ENOENT)
@@ -2891,11 +2958,14 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
 fn vunlink(d: u64, name: u64, len: u64) -> u64 {
     let v = vol(d)
     let n = volume.lookup(v, vino(d), name, len)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, d)
     if i == NONE {
@@ -2904,7 +2974,9 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
     if is_dir(i) {
         return neg(EISDIR)
     }
-    let _gone = volume.remove(v, vino(d), name, len)
+    if volume.remove(v, vino(d), name, len) != n {
+        return neg(EIO) // pax#926: the name was not taken out (its block could not be read again): no link dropped
+    }
     touch_change(d)
     vdrop_name(i)
     put_st(S_UNLINKS, st(S_UNLINKS) + 1)
@@ -2914,11 +2986,14 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
 fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     let v = vol(d)
     let n = volume.lookup(v, vino(d), name, len)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, d)
     if i == NONE {
@@ -2930,10 +3005,16 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     if held_point(i) {
         return neg(EBUSY) // px67: a mount covers it; pax#599: or one failed to
     }
-    if !volume.empty(v, n) {
+    let e = volume.empty(v, n)
+    if failed(e) {
+        return e // pax#926: it could not be read: never removed as empty
+    }
+    if e == 0 {
         return neg(ENOTEMPTY)
     }
-    let _gone = volume.remove(v, vino(d), name, len)
+    if volume.remove(v, vino(d), name, len) != n {
+        return neg(EIO) // pax#926: the name was not taken out: no link dropped
+    }
     vset_nlink(d, if ig(d, I_NLINK) > 0 { ig(d, I_NLINK) - 1 } else { 0 })
     touch_change(d)
     vset_nlink(i, 0)
@@ -2950,11 +3031,14 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         return neg(ENOENT)
     }
     let n = volume.lookup(v, vino(od), on, ol)
+    if n == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926
+    }
     if n == 0 {
         return neg(ENOENT)
     }
     if volume.read_only(v) != 0 {
-        return neg(EROFS)
+        return neg(ro_errno(v))
     }
     let i = vrec(v, n, od)
     if i == NONE {
@@ -2967,8 +3051,17 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     if dir && below(nd, i) {
         return neg(EINVAL)
     }
+    if dir && od != nd && volume.dotdot(v, n) == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: its `..` could not be read, so it could not follow the move: nothing moved
+    }
     let ft = volume.ftype(ig(i, I_MODE))
+    // pax#926: a name not taken out, or a `..` not written, after the move began (its block could not be read
+    // again): the move is finished as far as it can be, and answered -EIO, never 0
+    var late: u64 = 0
     let tn = volume.lookup(v, vino(nd), nn, nl)
+    if tn == volume.LOOKUP_BAD {
+        return neg(EIO) // pax#926: the new name's directory could not be read
+    }
     if tn != 0 {
         let j = vrec(v, tn, nd)
         if j == NONE {
@@ -2986,11 +3079,21 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if !dir && is_dir(j) {
             return neg(EISDIR)
         }
-        if dir && !volume.empty(v, tn) {
-            return neg(ENOTEMPTY)
+        if dir {
+            let e = volume.empty(v, tn)
+            if failed(e) {
+                return e // pax#926: never replaced as empty when it could not be read
+            }
+            if e == 0 {
+                return neg(ENOTEMPTY)
+            }
         }
-        let _ok = volume.relink(v, vino(nd), nn, nl, n, ft)
-        let _gone = volume.remove(v, vino(od), on, ol)
+        if !volume.relink(v, vino(nd), nn, nl, n, ft) {
+            return neg(EIO) // pax#926: the new name's block could not be read again: nothing changed
+        }
+        if volume.remove(v, vino(od), on, ol) != n {
+            late = neg(EIO)
+        }
         if is_dir(j) {
             vset_nlink(nd, if ig(nd, I_NLINK) > 0 { ig(nd, I_NLINK) - 1 } else { 0 })
             vset_nlink(j, 0)
@@ -3009,10 +3112,14 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if failed(r) {
             return r
         }
-        let _gone = volume.remove(v, vino(od), on, ol)
+        if volume.remove(v, vino(od), on, ol) != n {
+            late = neg(EIO)
+        }
     }
     if dir && od != nd {
-        volume.set_dotdot(v, n, vino(nd))
+        if failed(volume.set_dotdot(v, n, vino(nd))) {
+            late = neg(EIO)
+        }
         vset_nlink(od, if ig(od, I_NLINK) > 0 { ig(od, I_NLINK) - 1 } else { 0 })
         vset_nlink(nd, ig(nd, I_NLINK) + 1)
         hold(nd)
@@ -3023,7 +3130,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     touch_change(od)
     touch_change(nd)
     volume.touch(v, n, volume.T_CTIME, now())
-    0
+    late
 }
 
 /// px63: the entry of directory `d` at or after position `pos`, for

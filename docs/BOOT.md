@@ -1055,10 +1055,10 @@ formatters are bytes.
 
 **This is a whole-disk, fresh install. It destroys the selected target. It
 is not a resize tool, a migration service, a repair tool or an automatic
-recovery/resume mechanism.** The root is ext3, journalled (`data=ordered`,
-a 16 MiB journal: `paxext2 --journal 4096`), unless `--ext2-preview` names
-the ext2 developer preview without a journal, in the guided flow,
-`--dry-run` and `--install` alike. An ext3 root needs at least 64 MiB;
+recovery/resume mechanism.** The default is ext3, journalled (`data=ordered`,
+a 16 MiB journal: `paxext2 --journal 4096`). In the guided flow, `--dry-run`
+and `--install`, `--ext3` names it explicitly and `--ext2-preview` selects
+the ext2 preview without a journal. An ext3 root needs at least 64 MiB;
 smaller is refused by name (`too_small_for_ext3`, naming `--ext2-preview`)
 before any write. An existing ext2 install is never converted: an upgrade
 keeps its profile and its texts. The targets are QEMU disks (virtio, NVMe
@@ -1128,13 +1128,17 @@ before writing, with an exclusive block-device claim against mounts.
 Run `pax-install` for the guided flow. Numbered choices and `n`/`p` followed
 by Enter work without cursor-control sequences; redirected input uses the
 plain-text flow. EOF or `q` before writing cancels. Terminal dimensions
-are sampled on each target page. The flow asks for a user name (uid/gid
+are sampled on each target page. The default is ext3. The ext2 and ext4
+previews require `--ext2-preview` and `--ext4-preview` respectively; the
+installer never asks for a file system or substitutes one if the target is
+too small. A power cut while installing can leave the disk unusable; for
+every profile, start again from the install medium. After the target, the
+flow asks for a user name (uid/gid
 1000, no password yet) and an explicit `y` or `n` for games, prints the
 plan, then one summary naming the target by model, serial, size (decimal GB,
-or TB from 1000.0 GB) and node with the root's notice (`The root file system
-is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2
-without a journal.`, or ext2's `without a journal` line under
-`--ext2-preview`), and asks for the word `yes`; anything else, `y`, `YES`, `q` or an empty line
+or TB from 1000.0 GB) and node with the root's notice (for example,
+`The root file system is ext3 (default), journalled (data=ordered).`),
+and asks for the word `yes`; anything else, `y`, `YES`, `q` or an empty line
 included, cancels with nothing written. The guided flow never asks for the
 plan's confirmation token; the install log keeps the plan's `confirmation`
 line as its record of what was erased. Root's account
@@ -1149,7 +1153,19 @@ pax-install --dry-run --target vdb --user pax --games no
 pax-install --install --target vdb --user pax --games no   --seed SEED_FROM_PLAN --confirm 'EXACT_CONFIRMATION_FROM_PLAN'
 ```
 
-For ext2, both commands take `--ext2-preview`. The two profiles' plans and
+`--dry-run --ext4-preview` prints a v3 plan. The 512 MiB EFI partition
+starts at 2 MiB; the root starts at byte 538968064 and needs at least
+64 MiB. A final group too short for its metadata and a data block is
+reported as unused. The token ends in ` ext4`. To install this profile,
+pass `--ext4-preview` on both commands. `paxext2 --ext4-root` writes the
+root with growable indirect directories and extent-mapped files. A separate
+qualification run on an installed ext4 test disk must pass both BIOS and
+UEFI: `python3 -I tests/mpx6-install.d/powercut.py WORK FIRMWARE IMAGE
+--ext4 CHECKER`, with separate work directories, `bios` and `uefi` in turn
+and the offline PAX `fsck.ext2` executable. It checks Linux and PAX
+replay after a monitor cut and after dropping unflushed writes.
+
+For ext2, both commands take `--ext2-preview`. The two older profiles' plans and
 tokens differ: an ext3 plan is `PAX install plan v2`, names its journal on
 its `format` line, and its token ends in ` ext3`; an ext2 plan, its text and
 its token (`ERASE /dev/NAME IDENTITY BYTES SEED`) are byte for byte the ones
@@ -1158,7 +1174,8 @@ meaning with `--ext2-preview` on both lines. No token of one profile
 confirms the other: an old two-line script that ran `--dry-run` without the
 flag and `--install --ext2-preview` now stops `unconfirmed`, before writes.
 After the root is written, its superblock is held to the plan (has_journal
-and the journal in inode 8 for ext3, no journal for ext2); a mismatch stops
+and the journal in inode 8 for ext3, the exact extent feature set and journal
+for ext4, no journal for ext2); a mismatch stops
 the install at its `verify` phase.
 
 The first command generates a fresh seed unless `--seed` is supplied.
@@ -1170,10 +1187,13 @@ metadata uses epoch 1700000000; copied ext2 metadata comes from the source
 manifest. New root PARTUUIDs derive from the recorded seed and that epoch.
 
 The layout is a 1 MiB BIOS boot partition at byte 1048576, a 64 MiB FAT32
-ESP at byte 2097152, and the root (ext3, or ext2) from byte 69206016. The
-plan accounts for GPT and alignment reservations. Unsupported sector sizes,
-a root smaller than 8 MiB (64 MiB for ext3), and boot assets that do not fit
-the fixed ESP are refused. An ext3 install's limine.conf entry is `PAX ext3`
+ESP at byte 2097152, and the root (ext3, or ext2) from byte 69206016.
+For ext4 the ESP instead spans 512 MiB and the root begins at byte
+538968064. Upgrades read the root offset from the checked GPT and
+preserve the installed type. The plan accounts for GPT and alignment reservations. Unsupported sector sizes,
+a root smaller than 8 MiB (64 MiB for ext3 and ext4), and boot assets that do not fit
+the planned ESP are refused. An ext4 install names `PAX ext4`,
+`rootfstype=ext4` and `/` as ext4. An ext3 install's limine.conf entry is `PAX ext3`
 with `rootfstype=ext3` and its `/etc/fstab` names `/` ext3; an ext2
 install's texts are the earlier installers', byte for byte. The root is capped at 17,592,186,040,320 bytes; any remaining
 capacity is listed separately as `unused_bytes`, not hidden in GPT's
@@ -1317,14 +1337,20 @@ their allocated extents before and after: identical, or the row fails.
 EFI partition: the archive's kernel at `/pax-upgrade/pax`, the disk's own allow-list line at `/pax/install-targets`
 as a module, and on the command line the installed `root=`, `pax.upgrade`, `pax.staged=<the archive's sha256>` and
 `init=/bin/pax-upgrade`. The archive itself stays on the root partition (Limine reads FAT and ISO 9660 only, and
-the EFI partition is 64 MiB), so under `pax.staged=` the kernel, once the disks are up and before `/` is chosen:
+the EFI partition is reserved for boot files). Arming checks that the unique
+root in `/etc/fstab` agrees with the partition and superblock before
+moving the received archive. For this staged entry alone, older kernels
+expect `rootfstype=ext2` for ext2 and ext3; the latter still opens its
+journal. An extent root needs the explicit `rootfstype=ext4`. Under `pax.staged=` the kernel, once the disks are up and before `/` is chosen:
 
-1. mounts the volume `root=` names by itself and counts the attempt in `/var/lib/pax-upgrade/attempts`, a file of
+1. uses the same device and `rootfstype=` selection as an ordinary boot, mounts that volume and counts the attempt in `/var/lib/pax-upgrade/attempts`, a file of
    eight bytes the arm makes as `00000000`: the first `0` becomes `1`, in place, written through. Two `1`s already
    there: refused (`T`), and the third boot is the installed system's;
 2. reads `/var/lib/pax-upgrade/staged/archive` into frames mapped as one range, holds its SHA-256 to the word's,
    and has the archive served as `/` (kernel/initramfs), the volume unmounted again;
-3. then, as from the stick's upgrade entry, mounts the listed disk's root at `/mnt/target`, and runs the one
+3. then, as from the stick's upgrade entry, mounts the listed disk's root at `/mnt/target`. It must be the same
+   device as the staged root, partition 2 labelled `pax-root` after the matching 64 MiB EFI partition for ext2 and
+   ext3, or 512 MiB for ext4. It then runs the one
    command `init=` names: `pax-upgrade apply`, which runs `pax-install --upgrade --armed` with the arm record. Its
    end, under the staged word, is a reboot, never a halt.
 
@@ -1334,7 +1360,10 @@ its letter in the file's last byte: `T` two attempts began, `M` no archive, `E` 
 `P` its range could not be mapped, `R` a read failed, `D` its sha256 is not the word's, `A` no archive PAX reads.
 The installed system's boot hook (`/etc/pax-boot.d/pax-upgrade`) sees its EFI partition still armed, puts the
 configuration back, writes the reason to `/var/log/pax-upgrade.log`, and reboots into its own kernel when the letter
-says the staged kernel is the one running. `tests/mpx6-staged` holds the kernel's half (T1-T6), and
+says the staged kernel is the one running. If the initial mount failed before the attempts file could be read, the
+kernel prints the errno and adds `staged-mount-error NUMBER` to this boot's `/proc/pax-boot`. The installed hook
+reports that errno instead of a manual menu choice. This requires the updated hook on the installed root as well as
+an updated proposed kernel. `tests/mpx6-staged` holds the kernel's half (T1-T7), and
 `tests/mpx6-install.d/ssh-upgrade.py` the whole path on an 860-shaped disk.
 
 ### The boot partition kept by pax-boot
@@ -1382,15 +1411,22 @@ entry:
 ```text
 /PAX rescue VERSION
     protocol: limine
-    path: boot():<the default kernel's file>
+    path: boot():<the rescue kernel's file>
     module_path: boot():/boot/pax-rescue-VERSION.cpio
-    cmdline: pax.rescue pax.kernel=<the default kernel's 16 hex digits>
+    cmdline: pax.rescue pax.kernel=<the rescue kernel's 16 hex digits>
 ```
 
-It has no `root=`, so the kernel keeps the archive as `/`, in memory, and mounts nothing of the disk: the installed
-root is never mounted read-write by that boot. A new kernel moves the entry to the new default; a new archive comes
-under its new name and the old one is removed after the configuration, as an old kernel is. Two kernels and the
-archive must leave 8 MiB of the partition free, or `sync` refuses with `esp-space` naming the reserve.
+Rescue has neither `root=` nor `pax.trial`. It runs from the archive in memory without mounting the installed
+disk or consuming a trial attempt. On first installation it uses the installed kernel. Confirm that boot before
+trying another kernel. During a trial, rescue uses the **last confirmed kernel and its existing archive**, even
+if the new generation also contains a different archive. Before arming a trial with rescue, `sync` checks the
+full digests of the previous kernel and archive on the EFI partition against its records. With no confirmed
+pair or with damaged files, it refuses `rescue-unconfirmed` instead of pointing rescue at an untried kernel.
+
+Rollback keeps the old pair. After a successful `confirm`, the next `sync` moves rescue to the confirmed
+default and refreshes a changed archive. It writes a new archive under a new name before publishing the menu,
+then removes the old archive. Two kernels and the archive must leave 8 MiB free or `sync` refuses `esp-space`.
+This checks what the machine kept, not whether a different package set is compatible with both kernels.
 
 `tools/mkrescue OUTDIR VERSION [INPUTS]` builds the archive: pelt as `/bin/sh`, the boreutils commands a repair
 needs (`cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync tail wc`), `fsck.ext2`, `pxg`
@@ -1407,10 +1443,25 @@ exit                             # halts the machine
 ```
 
 `pax-rescue mount DEVICE` names the root when no disk, or more than one, is in the install layout. The rows:
-PBR1-PBR4 among pax-boot's (the entry, its upgrades, the reserve, a cut before each paxfat call with the archive in
-the set), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
+PBR1-PBR6 among pax-boot's (the entry, its upgrades, the reserve, cuts before the paxfat calls, rollback and
+refusal without a confirmed pair), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
 the banner and the refusals), and PBRK1-PBRK2 in the boot rows (the entry booted on each firmware, then `pax-rescue
 mount`, a file of the root read back, `umount` and `pxg version` typed on the serial port).
+
+`tests/mpx6-install --only kernel-rescue --firmware both --inputs DIR --work DIR2` checks a package trial
+on a disposable ordered ext3 target. Give it a new work directory. The input directory holds:
+
+- `kernel/kmain_console.elf` and `test-kernel/kmain_console.elf` (the normal and test-word builds), `limine/`
+  from `tools/fetch-limine`, and `bin/` with static `pxg` at the image pin, `pax-boot`, `pax-rescue`, `paxfat`,
+  `paxgpt` and `paxext2`;
+- `fixtures/1/` and `fixtures/2/`, signed test repositories with the same test root, valid at
+  `2026-11-09T00:00:00Z`. Each offers `pax-kernel` for x86_64 in slot `default`: respectively `1-1` and `2-1`,
+  each owning its corresponding ELF under `usr/lib/pax/kernel/VERSION/pax`. Supply only public fixture data.
+
+The guest runs the real `pxg` on a **non-running target**. `K-COMMIT` checks both generations and the trial,
+`K-ARCHIVE` checks the scripted test archive's `pax-rescue` banner, mounts and `pxg version`, and `K-RESCUE-A`
+checks the selected kernel against the full digest printed at boot. This is not the production rescue shell,
+a live-root upgrade or recovery of a composed system after a crash.
 
 #### The counted trial
 
@@ -1440,7 +1491,7 @@ overflow) restarts the machine instead, through the reset control register at po
 the next attempt comes without a person. The kernel's own end, and a halt or power-off a program asks for, still
 halt. The third attempt does not run `/etc/pax-run`: its one program is
 `/usr/lib/pax-boot/pax-boot rollback`, which makes the previous kernel the default again (the only kernel entry,
-without the word), appends why to `/var/log/pax-boot.log`, removes the attempts file and records the failed kernel;
+without the word), records the failed kernel, appends why to `/var/log/pax-boot.log` and removes the attempts file;
 when it ends with status 0 the kernel restarts into the previous kernel. The next `sync` refuses the failed kernel by
 name (`trial-failed`) until the root's kernel package changes. A kernel that fails before its root is readable never
 reaches that program; the CMOS count bounds it instead: past three boots the kernel stops at its first screen line
@@ -1459,6 +1510,36 @@ back on the previous kernel within three attempts), BT2 (a good kernel is counte
 kernel that panics before its disk halts on the line above at its fourth boot, and the previous entry then boots),
 BT4 (a boot without the word keeps the marks' layout) and BT6 (a kernel from before the trial leaves the two bytes as
 they were).
+
+#### If rollback loses power
+
+The boot menu and the root filesystem have separate writes. Before replacing the menu, `pax-boot` records
+its intended digest as pending. If power fails **after** the previous kernel becomes the default, the next
+`pax-boot boot` or `pax-boot sync` can finish that rollback without replacing the menu again. It checks the
+recorded package generation, root PARTUUID, original trial, complete proposed menu and retained boot files.
+The failed kernel stays installed but cannot become the default again on sync. If only cleanup was interrupted,
+sync finishes the log and removes the spent counter without repeating the log entry.
+
+An incomplete or inconsistent record is not permission to start a new trial. `rollback-not-published` means
+the old trial menu still stands. `rollback-unverified` names a mismatch or missing evidence. An edited menu
+can also give `boot-config-modified`. In those cases leave the files in place, choose the previous or rescue
+entry at the console and check the disk and package generation before proceeding. `confirmation-pending`
+means confirmation was interrupted, not that the candidate failed. Sync does not complete confirmation
+automatically. Only finish confirmation from a verified, working boot of the candidate.
+
+`tests/mpx6-install --only rollback-replay --firmware both --inputs DIR --work DIR2` uses the signed
+`kernel-rescue` inputs above. It deliberately faults the test kernel as it starts its first program and
+boots a copy after each nonempty group of writes made durable by a flush or forced write. An independent
+journal replay checks another copy. The test distinguishes returning to the confirmed kernel from the
+fourth-count halt **before** the menu switch. It does not simulate torn sectors or prove that physical
+hardware honors flushes.
+
+The default installer job runs the host replay, refusal and transition checks on every selected tier.
+On `tier all` with KVM, the staged-boot job also runs the signed kernel and rollback tests on BIOS and
+UEFI, including the entire durable-prefix sweep. It makes throwaway test keys in a network-disabled,
+unprivileged container, keeping signing material on a private memory filesystem. The TCG-only run does
+not exercise the signed firmware gate. A missing firmware, missing row, skipped row or failed command in
+a selected gate is an error.
 
 ## What a boot leaves behind (px118)
 

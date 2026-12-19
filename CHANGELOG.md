@@ -7,6 +7,30 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An interrupted rollback no longer reopens the failed kernel trial** (#958, #959). When the previous
+  kernel is already the default, sync finishes the verified rollback record before considering another
+  trial. It also finishes the log and counter cleanup after a cut. A different root partition or package
+  generation refuses the pending change without rewriting the menu or receipt. An interrupted confirmation
+  needs a separate check; sync reports `confirmation-pending`.
+
+- **A metadata block that cannot be read answers EIO, never "not there"** (pax#926). On a plain ext2 or ext3
+  volume, a directory block, a block of a directory's or a file's map, an inode table block or a group descriptor
+  block that failed to read was taken for an answer: a lookup answered ENOENT, a create added a second entry of a
+  name already there, a listing ended early, rmdir removed a directory with its files still in it, a rename left a
+  moved directory's `..` naming its old parent, getcwd answered ENOENT, read and pread answered 0 bytes with no
+  error, an exec answered ENOEXEC, readlink handed back stale bytes, and truncate and a hole punch answered 0 having
+  skipped what they could not read. Each now answers EIO, as extent volumes already did. A hole still reads as
+  zeros, the end of a file still answers 0, and a name that is not there still answers ENOENT. A truncate whose
+  map cannot be read changes nothing when the block is a tree's top, and keeps the size when it is deeper (the
+  blocks freed before it read as holes; the rest stay allocated until `e2fsck -f`). Rows: tests/mpx6-ext2 E16
+  (tests/mpx6-ext2.d/metaread.py).
+
+- The installer labels ext3 as the default and ext2 and ext4 as previews.
+  The questions are unchanged. The explicit
+  `--ext4-preview` uses a 512 MiB EFI partition. Rescue selects the
+  extent mount type; boot configuration and upgrade staging preserve
+  the installed profile and refuse an inconsistent root.
+
 - **A disk that refuses writes no longer takes the other disks down** (pax#923). A write that failed stayed in the
   block cache until a write of it succeeded, so a disk that never accepted writes kept them for good; once they were
   the whole cache (2 MiB of plain writes, or a 3 MiB shared mapping copied in each flush), every read on every disk
@@ -21,6 +45,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   metadata is given up, the volume becomes read-only until it is unmounted, and the log names the block and its kind
   (Linux's nearest is the errors=remount-ro mount option). Rows: tests/mpx6-ext2 E15
   (tests/mpx6-ext2.d/giveup.py, mapped.py).
+
+- **Rescue stays on the last confirmed kernel and archive during a trial.** A new default no longer makes the
+  rescue entry depend on a kernel that has not completed a boot. A missing or changed pair refuses the trial.
+  After confirmation the next sync refreshes rescue. The installer tests check the kernel booted from rescue
+  on both firmwares, including a separate signed package test on a non-running ext3 target.
 
 - **A file block that cannot be read no longer stops the machine** (pax#652). `sendfile` (onto /dev/null, a pipe,
   the console, a file, a block device's node or a pty), `copy_file_range` and `splice` from a file asked again for
@@ -255,7 +284,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `tests/mpx6-disktools`' FAT rows hold `remove` and `free` against mtools and fsck.fat. docs/BOOT.md, "The boot
   partition kept by pax-boot".
 - **A rescue entry on the boot partition.** With the `pax-rescue` package on the root, `pax-boot sync` adds `PAX rescue
-  VERSION` after the kernels: the default kernel with the rescue archive as its module and no `root=`, so nothing of
+  VERSION` after the kernels: the rescue kernel with the rescue archive as its module and no `root=`, so nothing of
   the installed disk is mounted. `tools/mkrescue` builds the archive (pelt, a boreutils subset, `fsck.ext2`, `pxg` at
   `user/pxg.pin`, `paxfat`, `paxgpt` and the new `pax-rescue`, whose banner names the disk and the repair's steps and
   whose `mount` and `umount` put the root at `/mnt/target` for `pxg rescue`). Two kernels and the archive must leave 8

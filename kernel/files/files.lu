@@ -1930,7 +1930,10 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         off = uaccess.get64(pml4, offp)
     }
     let i = rf(node_of(a, inf))
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && count != 0 {
+        return size // pax#926: the source's inode could not be read: never a copy of 0 bytes
+    }
     if off >= size || count == 0 {
         return 0
     }
@@ -2318,7 +2321,10 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
     }
     let i = rf(node_of(a, inf))
     let j = rf(node_of(a, out))
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && len != 0 {
+        return size // pax#926: as sendfile's
+    }
     if off >= size || len == 0 {
         return 0
     }
@@ -4141,8 +4147,9 @@ fn link_bytes(c: u64) -> u64 {
 
 /// px52: link `c`'s target's first `k` bytes to kernel address `dst`
 /// (px55: `/dev/fd`'s `k` is at most its 13, so neither the last `/` nor
-/// a digit is written).
-fn link_target(c: u64, dst: u64, k: u64) {
+/// a digit is written): 0, or pax#926: a volume's -EIO when the target
+/// cannot be read (nothing then stands for it in `dst`).
+fn link_target(c: u64, dst: u64, k: u64) -> u64 {
     if is_dev_link(c) {
         // px162: `../../class/block/<name>`, kernel/procfs's
         var i: u64 = 0
@@ -4151,7 +4158,7 @@ fn link_target(c: u64, dst: u64, k: u64) {
             unsafe { ((dst + i) as *u8).write_volatile(procfs.link_byte(rf(c), i) as u8) }
             i += 1
         }
-        return
+        return 0
     }
     if is_mounts_link(c) {
         var i: u64 = 0
@@ -4162,11 +4169,11 @@ fn link_target(c: u64, dst: u64, k: u64) {
             }
             i += 1
         }
-        return
+        return 0
     }
     if ty(c) != T_STD {
-        let _n = tree.target(rf(c), dst, k)
-        return
+        let r = tree.target(rf(c), dst, k)
+        return if tree.failed(r) { r } else { 0 }
     }
     let t = "/proc/self/fd/"
     var i: u64 = 0
@@ -4181,6 +4188,7 @@ fn link_target(c: u64, dst: u64, k: u64) {
         // # Safety: as above.
         unsafe { ((dst + i) as *u8).write_volatile((48 + rf(c)) as u8) }
     }
+    0
 }
 
 /// px36: the link at node `c` replaces pax_kbuf[0..at) (the components
@@ -4207,7 +4215,9 @@ fn follow_link(c: u64, at: u64, len: u64) -> u64 {
             k += 1
         }
     }
-    link_target(c, raw(), tl)
+    if tree.failed(link_target(c, raw(), tl)) {
+        return err(EIO) // pax#926: the target could not be read: never walked on with what the buffer held
+    }
     put_kb(tl + rest, 0)
     if ty(c) == T_INO {
         tree.touch_read(i)
@@ -4951,7 +4961,7 @@ pub fn open_finish(
         (acc != O_RDONLY || flags & O_TRUNC != 0) &&
         ty(n) == T_INO &&
         tree.read_only(rf(n)) {
-        return neg(EROFS) // px63: a file of a volume mounted read-only (open(2))
+        return neg(tree.change_errno(rf(n))) // px63: a file of a volume mounted read-only (open(2)); EIO if its disk is gone
     }
     if k == K_CONSOLE && ty(n) == T_CONSOLE && rf(n) == TTY && !sched.self_tty() {
         let c = sched.self_ctty()
@@ -5443,7 +5453,10 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
 /// `buf`: the count, or -EFAULT.
 fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
     let i = rf(node)
-    let size = tree.bytes(i)
+    let size = tree.size_checked(i)
+    if tree.failed(size) && n != 0 {
+        return size // pax#926: its inode could not be read: never the end of the file
+    }
     if off >= size || n == 0 {
         if !uaccess.in_user(buf, 0) {
             return neg(EFAULT)
@@ -5812,8 +5825,9 @@ pub fn fallocate(a: u64, fd: u64, mode: u64, off: u64, len: u64) -> u64 {
     if tree.read_only(i) {
         // Only a failed journal makes a file open for writing read-only:
         // every mode is refused, a punch past the end or of an empty file
-        // included, as further mutation is.
-        return neg(EROFS)
+        // included, as further mutation is. The pull fix (part 4): or its
+        // disk gone, EIO.
+        return neg(tree.change_errno(i))
     }
     if m == FALLOC_KEEP | FALLOC_PUNCH {
         let r = tree.punch(i, off, len)
@@ -6293,6 +6307,9 @@ pub fn getcwd(a: u64, pml4: u64, buf: u64, size: u64) -> u64 {
         while d != top {
             let p = tree.parent(d)
             let (na, nl) = tree.name_of(p, d)
+            if tree.failed(na) {
+                return na // pax#926: a directory on the way could not be read: EIO, never ENOENT
+            }
             if na == 0 || p == d || at < NORM + nl + 1 {
                 return neg(ENOENT)
             }
@@ -6725,7 +6742,10 @@ pub fn readlinkat(a: u64, pml4: u64, dirfd: u64, va: u64, buf: u64, size: u64) -
     if !uaccess.writable(pml4, buf, k) {
         return neg(EFAULT)
     }
-    link_target(n, raw() + NORM, k)
+    let lr = link_target(n, raw() + NORM, k)
+    if tree.failed(lr) {
+        return lr // pax#926: never what the buffer held handed back as the target
+    }
     if !uaccess.copy_out(pml4, buf, raw() + NORM, k) {
         return neg(EFAULT)
     }
@@ -7277,7 +7297,7 @@ fn changeable(a: u64, n: u64) -> u64 {
         if tree.guarded(rf(n)) {
             return neg(EIO)
         }
-        return if tree.read_only(rf(n)) { neg(EROFS) } else { 0 } // px63
+        return if tree.read_only(rf(n)) { neg(tree.change_errno(rf(n))) } else { 0 } // px63; the pull fix (part 4): EIO if its disk is gone
     }
     if is_term(n) {
         return 0

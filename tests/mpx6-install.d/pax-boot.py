@@ -3,6 +3,10 @@
 
     pax-boot.py PAX_BOOT WORK DISKTOOLS
     pax-boot.py PAX_BOOT WORK DISKTOOLS --boot KERNEL.elf LIMINE_DIR FIRMWARE...
+    pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext4 KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
+    pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext3-confirm KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
+
+PAX_TRIAL_TCG4=1 forces TCG with four virtual CPUs even where KVM is available.
 
 PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
 boot action cannot run). DISKTOOLS holds paxgpt and paxfat (tools/mkdisktools'). The installed disk is an image
@@ -51,13 +55,12 @@ Rows, each PASS or FAIL by name:
                    limine.conf's last entry is PAX rescue 1-1, the default kernel's file with the archive copied to
                    /boot/pax-rescue-1-1.cpio as its module, command line `pax.rescue pax.kernel=…` and no `root=`
                    (the kernel keeps the archive as `/` and mounts no disk); `boot PAX 1-1 default, PAX rescue 1-1`
-  PBR2 rescue-follows  a kernel upgrade: the rescue entry boots the new default, its archive kept (no copy); a
-                   rescue upgrade: the new archive under a new name, the old one removed after the configuration
+  PBR2 rescue-follows  keep the confirmed pair until confirmation, then refresh the archive under a new name
   PBR3 budget      an archive that would leave under 8 MiB of the ESP free: esp-space, nothing written; a smaller
                    one fits
-  PBR4 rescue-cut  the 1-1 to 2-1 sync that also brings rescue 2-1, cut before each of its paxfat calls: every file
-                   limine.conf names, kernels and the rescue module, is whole after each cut; the next sync ends
-                   at the full set
+  PBR4 rescue-cut  cut before every paxfat call, both arming the trial and refreshing after confirmation
+  PBR5 rescue-rollback  a simultaneous archive change never displaces the working rescue pair on rollback
+  PBR6 rescue-refusal  no trial without an intact confirmed pair when the menu offers rescue
 
 With --boot, the boot rows instead, on each FIRMWARE (bios, uefi) under QEMU (KVM when /dev/kvm is there). The
 disk is made as above with Limine's own files (LIMINE_DIR: tools/fetch-limine's stage, `limine bios-install` run
@@ -70,7 +73,7 @@ The root partition is left empty: each boot is read up to the kernel's identity 
 
 With --boot … --rescue CPIO (tools/mkrescue's archive, version 1-1), the root has the pax-rescue package too, the
 root partition is an ext2 volume (paxext2 from DISKTOOLS) holding /etc/pm28-mark, and:
-  PBRK1 rescue-FW  Down, Down and Enter: the kernel line is the default's (2-1), the archive's banner says
+  PBRK1 rescue-FW  Down, Down and Enter: the kernel line is the confirmed kernel's (1-1), the archive's banner says
                    nothing of a disk is mounted, and no mount it prints is an ext2, ext3 or ext4 volume
   PBRK2 rescue-mount-FW  then typed on the serial port: `pax-rescue mount` mounts /dev/vda2 read-write at
                    /mnt/target, the mark reads back, `pax-rescue umount` unmounts it, `pxg version` runs
@@ -165,31 +168,34 @@ def blob(label, n):
 # --- the installed disk, as pax-install writes it ------------------------------------------------------------
 
 
-def config_text(uuid):
-    """The installer's ext3 entry (user/install/prepare.lu's profile_config_text)."""
-    return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
-            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+def config_text(uuid, profile='ext3'):
+    """The installer's own entry (including the original ext2 title)."""
+    title = 'ext2 developer preview' if profile == 'ext2' else profile
+    return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {title}\n    protocol: limine\n'
+            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
 
 
 def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, profile='ext3'):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
-    last = (ROOT_START + root_mib * MIB) // 512 - 1
+    start = 514 * MIB if profile == 'ext4' else ROOT_START
+    first = start // 512
+    last = (start + root_mib * MIB) // 512 - 1
     with open(img, 'wb') as f:
-        f.truncate(ROOT_START + root_mib * MIB + MIB)
-    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, '1:esp:4096:135167:esp', f'2:linux:135168:{last}:root',
+        f.truncate(start + root_mib * MIB + MIB)
+    must([DISKTOOLS / 'paxgpt', '--seed', seed, img, f'1:esp:4096:{first - 1}:esp', f'2:linux:{first}:{last}:root',
           '3:bios:2048:4095:bios'])
-    fat('--seed', seed, 'mkfs', img, ESP_BYTES)
+    fat('--seed', seed, 'mkfs', img, start - ESP_START)
     for p in ('/EFI', '/EFI/BOOT', '/boot', '/boot/limine'):
         fat('mkdir', img, p)
     dump = must([DISKTOOLS / 'paxgpt', '--dump', img]).stdout
     uuid = next(w.split('=', 1)[1].lower() for line in dump.splitlines() if line.startswith(f'{img}2 :')
                 for w in (x.strip() for x in line.split(',')) if w.startswith('uuid='))
-    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid).encode()),
+    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid, profile).encode()),
                        ('BOOTX64.EFI', efi)):
         (d / f'in-{name}').write_bytes(data)
     for src, dst in (('pax', '/boot/pax'), ('limine-bios.sys', '/boot/limine/limine-bios.sys'),
@@ -431,7 +437,7 @@ def esp_path(p):
 class Case:
     """One installed disk and its root, generation 1 holding kernel 1-1."""
 
-    def __init__(self, name, k1=None):
+    def __init__(self, name, k1=None, profile='ext3'):
         self.d = WORK / name
         if self.d.exists():
             shutil.rmtree(self.d)
@@ -455,12 +461,13 @@ class Case:
                   '3-1': blob('kernel 3-1', (1 << 20) + 8192)}
         self.efi = blob('BOOTX64.EFI 1', 98304)
         self.bios = blob('limine-bios.sys 1', 65536)
-        self.uuid = make_disk(self.d, self.img, f'pm28-{name}', self.k['1-1'], self.efi, self.bios)
+        self.uuid = make_disk(self.d, self.img, f'pm28-{name}', self.k['1-1'], self.efi, self.bios,
+                              root_mib=64 if profile == 'ext4' else ROOT_MIB, profile=profile)
         self.root = Root(self.d / 'root')
         self.root.commit('1-1', self.k['1-1'], self.efi, self.bios)
         self.root.install_pax_boot()
         self.cmdline = self.d / 'cmdline'
-        self.cmdline.write_text(f'quiet root=PARTUUID={self.uuid} rootfstype=ext3 rw\n')
+        self.cmdline.write_text(f'quiet root=PARTUUID={self.uuid} rootfstype={profile} rw\n')
 
     def action(self, verb='sync'):
         return boot_action(self.root, self.img, self.tools, self.cmdline, verb)
@@ -612,6 +619,23 @@ def ok_action(c, name, verb='sync'):
         row(name, False, why_action(r) + f' ({verb})')
         return None
     return r
+
+
+def profile_rows():
+    for profile in ('ext2', 'ext3', 'ext4'):
+        name = 'PB-profile-' + profile
+        c = Case(name, profile=profile)
+        r = c.action()
+        text = c.conf()
+        want = f'quiet root=PARTUUID={c.uuid} rootfstype={profile} rw pax.kernel={sha(c.k["1-1"])[:16]}'
+        ok = r is not None and not r[0] and kernel_entries(text) == [('PAX 1-1', 'boot():/boot/pax', want)]
+        row(name, ok, f'configuration sha256 {sha(text.encode())}' if ok else why_action(r) + ': ' + text)
+    c = Case('PB-profile-edited', profile='ext4')
+    edited = c.d / 'unknown.conf'
+    edited.write_text(c.conf().replace('rootfstype=ext4', 'rootfstype=other'))
+    fat('replace', c.img, edited, '/boot/limine/limine.conf')
+    ok, why = refused('PB-profile-edited', c, 'boot-config-modified')
+    row('PB-profile-edited', ok, why)
 
 
 def pb1():
@@ -1063,46 +1087,58 @@ def rescue_complete(c, archives):
     return ''
 
 
+def rescue_pair(c, kernel, archive, data):
+    entry = entry_fields(c.conf(), 'PAX rescue')
+    path = '/boot/pax' if kernel == '1-1' else '/boot/pax-' + kernel
+    module = '/boot/pax-rescue-' + archive + '.cpio'
+    if not entry or entry.get('title') != 'PAX rescue ' + archive or entry.get('path') != 'boot():' + path or \
+            entry.get('cmdline') != 'pax.rescue pax.kernel=' + sha(c.k[kernel])[:16] or \
+            entry.get('module_path') != 'boot():' + module:
+        return f'want rescue kernel {kernel}, archive {archive}, got {entry}'
+    esp = Esp(c.img)
+    if esp.read(path) != c.k[kernel] or esp.read(module) != data:
+        return 'rescue kernel or archive bytes changed'
+    return ''
+
+
 def pbr2():
     name = 'PBR2 rescue-follows'
     c = Case('PBR2')
     a1, a2 = blob('pax-rescue 1-1', 3 << 20), blob('pax-rescue 2-1', (3 << 20) + 4096)
     c.root.rescue('1-1', a1)
-    if ok_action(c, name) is None:
+    if ok_action(c, name) is None or ok_action(c, name, 'confirm') is None:
         return
     c.commit('2-1')
     r = ok_action(c, name)
     if r is None:
         return
-    e = entry_fields(c.conf(), 'PAX rescue')
-    why = ''
-    if e is None or e.get('path') != 'boot():/boot/pax-2-1' or e.get('module_path') != 'boot():/boot/pax-rescue-1-1.cpio':
-        why = f'after the kernel upgrade the rescue entry is {e!r}, want 2-1\'s kernel with /boot/pax-rescue-1-1.cpio'
-    elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
+    why = rescue_pair(c, '1-1', '1-1', a1)
+    if not why and 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
         why = f'the kernel upgrade said {r[1].strip()!r}'
-    if not why:
-        c.root.rescue('2-1', a2)
-        c.commit('2-1')
-        r = ok_action(c, name)
-        if r is None:
-            return
-        e = entry_fields(c.conf(), 'PAX rescue')
-        esp = Esp(c.img)
-        if e is None or e.get('module_path') != 'boot():/boot/pax-rescue-2-1.cpio' or e['title'] != 'PAX rescue 2-1':
-            why = f'after the rescue upgrade the rescue entry is {e!r}'
-        elif esp.read('/boot/pax-rescue-2-1.cpio') != a2:
-            why = '/boot/pax-rescue-2-1.cpio is not the new archive'
-        elif esp.find('/boot/pax-rescue-1-1.cpio') is not None:
-            why = 'the old archive /boot/pax-rescue-1-1.cpio is still on the ESP'
-        elif esp.problems():
-            why = 'the ESP: ' + '; '.join(esp.problems())
-        elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
-            why = f'the rescue upgrade said {r[1].strip()!r}'
-        else:
-            why = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
-                                    ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
-    row(name, not why, why or 'the rescue entry boots the new default after a kernel upgrade (its archive kept); '
-        'a new archive under a new name, the old one removed')
+    if why:
+        return row(name, False, why)
+    c.root.rescue('2-1', a2)
+    c.commit('2-1')
+    attempts = c.root.path / 'var/lib/pax-boot/attempts'
+    attempts.write_bytes(b'10000000')
+    if ok_action(c, name) is None:
+        return
+    why = rescue_pair(c, '1-1', '1-1', a1)
+    if why or attempts.read_bytes() != b'10000000' or not c.boot_into('2-1'):
+        return row(name, False, why or 'lost trial attempt or entry')
+    if ok_action(c, name, 'confirm') is None:
+        return
+    r = ok_action(c, name)
+    if r is None:
+        return
+    why = rescue_pair(c, '2-1', '2-1', a2)
+    if not why and Esp(c.img).find('/boot/pax-rescue-1-1.cpio') is not None:
+        why = 'old archive still present after refresh'
+    if not why and 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
+        why = f'the rescue upgrade said {r[1].strip()!r}'
+    why = why or check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
+                                  ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+    row(name, not why, why or 'kept the confirmed pair through a repeat sync, then refreshed after confirmation')
 
 
 def pbr3():
@@ -1123,42 +1159,88 @@ def pbr3():
     row(name, ok, why + '; an archive leaving 12 MiB fits' if ok else why)
 
 
-def pbr4():
-    name = 'PBR4 rescue-cut'
+def rescue_cuts(refresh):
     a1, a2 = blob('pax-rescue 1-1', 3 << 20), blob('pax-rescue 2-1', (3 << 20) + 4096)
-    reds, k, done = [], 0, False
-    while k < 64 and not done:
-        c = Case(f'PBR4-{k}')
+    for k in range(64):
+        c = Case(f'PBR4-{refresh}-{k}')
         c.root.rescue('1-1', a1)
-        if c.action() is None:
-            return row(name, False, 'no pax-boot to run (see PB2)')
+        for cmd in ('sync', 'confirm'):
+            result = c.action(cmd)
+            if result is None or result[0]:
+                return why_action(result)
         c.root.rescue('2-1', a2)
         c.commit('2-1')
+        if refresh:
+            if c.action()[0] or not c.boot_into('2-1') or c.action('confirm')[0]:
+                return 'could not confirm the trial'
         c.cut_after(k)
         r = c.action()
         c.cut_after(None)
-        done = r is not None and r[0] == 0
         why = named_complete(c) or rescue_complete(c, [a1, a2])
-        if why:
-            reds.append(f'cut {k}: {why}')
-        elif Esp(c.img).problems():
-            reds.append(f'cut {k}: the ESP: ' + '; '.join(Esp(c.img).problems()))
+        if not refresh:
+            why = why or rescue_pair(c, '1-1', '1-1', a1)
+        elif not entry_fields(c.conf(), 'PAX rescue'):
+            why = 'rescue entry missing during refresh'
+        if why or Esp(c.img).problems():
+            return f'cut {k}: {why or Esp(c.img).problems()}'
+        r2 = c.action()
+        want = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
+                                 ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+        if refresh:
+            why = rescue_pair(c, '2-1', '2-1', a2)
+            if Esp(c.img).find('/boot/pax-rescue-1-1.cpio') is not None:
+                why = 'old archive still on disk after refresh'
         else:
-            r2 = c.action()
-            e = entry_fields(c.conf(), 'PAX rescue')
-            want = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
-                                     ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
-            if r2 is None or r2[0] != 0 or want or e is None or e.get('module_path') != 'boot():/boot/pax-rescue-2-1.cpio' \
-                    or Esp(c.img).find('/boot/pax-rescue-1-1.cpio') is not None:
-                reds.append(f'cut {k}: the next sync did not finish the set: '
-                            f'{why_action(r2) if r2 is None or r2[0] else want or e}')
-        k += 1
-    if not done:
-        reds.append('no sync ran whole within 64 paxfat calls')
-    if reds:
-        return row(name, False, reds[0] + (f' (and {len(reds) - 1} more)' if len(reds) > 1 else ''))
-    row(name, True, f'the sync with a new kernel and a new rescue archive cut before each of its {k - 1} paxfat '
-        'calls: every named file whole each time, and the next sync ended at the full set')
+            why = rescue_pair(c, '1-1', '1-1', a1)
+            if c.conf().count('pax.trial=3') != 1:
+                why = 'trial lost on replay'
+        if r2 is None or r2[0] or want or why:
+            return f'cut {k}: {want or why or why_action(r2)}'
+        if r is not None and r[0] == 0:
+            return ''
+    return 'no complete sync within 64 calls'
+
+
+def pbr4():
+    for refresh in (False, True):
+        why = rescue_cuts(refresh)
+        if why:
+            return row('PBR4 rescue-cut', False, f'refresh={refresh}: {why}')
+    row('PBR4 rescue-cut', True, 'all calls while arming and while refreshing the rescue archive after confirmation')
+
+
+def pbr5():
+    name = 'PBR5 rescue-rollback'
+    c = Case('PBR5')
+    first = blob('rescue A', 1 << 20)
+    c.root.rescue('1-1', first)
+    if ok_action(c, name) is None or ok_action(c, name, 'confirm') is None:
+        return
+    c.root.rescue('2-1', blob('rescue B', 1 << 20))
+    c.commit('2-1')
+    if ok_action(c, name) is None or ok_action(c, name, 'rollback') is None:
+        return
+    why = rescue_pair(c, '1-1', '1-1', first) or check_entries(c, [('PAX 1-1', '/boot/pax', c.k['1-1'])])
+    row(name, not why, why or 'rollback still offers the confirmed kernel and its archive')
+
+
+def pbr6():
+    name = 'PBR6 rescue-refusal'
+    c = Case('PBR6')
+    c.root.rescue('1-1', blob('rescue A', 1 << 20))
+    if ok_action(c, name) is None:
+        return
+    c.commit('2-1')
+    ok, why = refused(name, c, 'rescue-unconfirmed')
+    if not ok:
+        return row(name, False, why)
+    if ok_action(c, name, 'confirm') is None:
+        return
+    altered = c.d / 'altered'
+    altered.write_bytes(b'wrong bytes')
+    fat('replace', c.img, altered, '/boot/pax-rescue-1-1.cpio')
+    ok, why = refused(name, c, 'rescue-unconfirmed')
+    row(name, ok, why)
 
 
 # --- the counted trial on Linux (B4): pax-boot's side ---------------------------------------------------------------
@@ -1337,7 +1419,7 @@ BOOT_LINE = re.compile(r'PAX: the console$', re.M)
 class Machine:
     """One QEMU process booting one disk: its serial log, its monitor (tests/mpx6-bootlog.d's shape)."""
 
-    def __init__(self, d, fw, img, typed=False):
+    def __init__(self, d, fw, img, typed=False, *, nbd=None):
         self.d = d
         self.serial, self.sock = d / 'serial.log', d / 'monitor.sock'
         self.wfd = None
@@ -1352,9 +1434,17 @@ class Machine:
             port = f'pipe:{d / "com1"}'
             threading.Thread(target=self.pump, daemon=True).start()
         a = ['qemu-system-x86_64', '-machine', 'q35', '-m', '768', '-display', 'none', '-nic', 'none',
-             '-serial', port, '-monitor', f'unix:{self.sock},server,nowait',
-             '-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
-        if os.access('/dev/kvm', os.R_OK | os.W_OK):
+             '-serial', port, '-monitor', f'unix:{self.sock},server,nowait']
+        if nbd is None:
+            a += ['-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
+        else:
+            # The same volatile write cache and durable epochs as powercut.py.
+            a += ['-blockdev', f'driver=nbd,node-name=n0,server.type=unix,server.path={nbd}',
+                  '-blockdev', 'driver=raw,node-name=d0,file=n0',
+                  '-device', 'virtio-blk-pci,drive=d0,write-cache=on,bootindex=0,serial=PX71-ROOT']
+        if os.environ.get('PAX_TRIAL_TCG4') == '1':
+            a += ['-accel', 'tcg', '-cpu', 'max', '-smp', '4']
+        elif os.access('/dev/kvm', os.R_OK | os.W_OK):
             a += ['-enable-kvm', '-cpu', 'host']
         if fw == 'uefi':
             shutil.copy(OVMF_VARS, d / 'vars.fd')
@@ -1425,7 +1515,7 @@ class Machine:
         (self.d / 'serial.txt').write_text(self.text())
 
 
-def rescue_rows(d, fw, img, k2):
+def rescue_rows(d, fw, img, k1):
     """PBRK1 and PBRK2: the rescue entry booted, then its session driven on the serial port."""
     bd = d / 'PBRK'
     bd.mkdir()
@@ -1442,8 +1532,8 @@ def rescue_rows(d, fw, img, k2):
             hit = m.wait(KERNEL_LINE.pattern, 240)
             if hit is None:
                 one = 'no kernel identity line; the last lines: ' + ' | '.join(m.text().strip().splitlines()[-4:])
-            elif hit.group(1) != sha(k2):
-                one = f'the rescue entry booted sha256 {hit.group(1)[:16]}, the default 2-1 is {sha(k2)[:16]}'
+            elif hit.group(1) != sha(k1):
+                one = f'the rescue entry booted sha256 {hit.group(1)[:16]}, the confirmed 1-1 is {sha(k1)[:16]}'
             elif m.wait(r'^exit halts the machine\.$', 120) is None:
                 one = 'no banner: the last lines: ' + ' | '.join(m.text().strip().splitlines()[-4:])
             else:
@@ -1472,7 +1562,7 @@ def rescue_rows(d, fw, img, k2):
     finally:
         m.quit()
         boot.unlink()
-    row(f'PBRK1 rescue-{fw}', not one, one or f'the rescue entry booted the default 2-1 (sha256 {sha(k2)[:16]}) '
+    row(f'PBRK1 rescue-{fw}', not one, one or f'the rescue entry booted the confirmed 1-1 (sha256 {sha(k1)[:16]}) '
         f'with the archive as /: nothing of a disk mounted, no ext2/ext3/ext4 among the mounts, on {fw.upper()}')
     row(f'PBRK2 rescue-mount-{fw}', not two, two or f'pax-rescue mount put /dev/vda2 read-write at /mnt/target, '
         f'its mark read back, umount took it off, pxg ran: on {fw.upper()}')
@@ -1508,6 +1598,8 @@ def boot_rows(elf, limine, legs, cpio=None):
         cmdline = d / 'cmdline'
         cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
         r1 = boot_action(root, img, tools, cmdline)
+        if r1 is not None and not r1[0]:
+            r1 = boot_action(root, img, tools, cmdline, 'confirm')
         root.commit('2-1', k2, efi, bios)
         r2 = boot_action(root, img, tools, cmdline)
         if r1 is None or r2 is None or r1[0] or r2[0]:
@@ -1547,26 +1639,31 @@ def boot_rows(elf, limine, legs, cpio=None):
             row(name, not why, why or f'PAX {label} booted (kernel sha256 {sha(want)[:16]}) from pax-boot\'s '
                 f'{"default" if not keys else "previous-kernel"} entry on {fw.upper()}')
         if cpio is not None:
-            rescue_rows(d, fw, img, k2)
+            rescue_rows(d, fw, img, k1)
 
 
 # --- the counted trial (B4) ---------------------------------------------------------------------------------------
 
 TRIAL_ROOT_MIB = 64
+# The older ext3 trial uses a 4 MiB journal. The ext4 profile always
+# takes 16 MiB, leaving fewer than 44 MiB for the unstripped programs,
+# kernel and state in a 64 MiB root. Keep the original fixture unchanged.
+EXT4_TRIAL_ROOT_MIB = 128
 STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
 
 
-def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
+def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list, profile='ext3'):
     """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line (the installer's entry must
     stay the installer's text, or the adoption refuses it as edited), then 2-1 (k2) synced, so both entries carry the
-    word and 2-1 alone `pax.trial=3`; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt,
+    word and 2-1 alone `pax.trial=3`; the root an ext3 or ext4 volume of the fixture with /bin/paxfat, /bin/paxgpt,
     /etc/pax-run `run_list` and /tmp. (directory, image) or the reason it could not be made."""
     d = WORK / f'{tag}-{fw}'
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
     img = d / 'disk.img'
-    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB)
+    root_mib = EXT4_TRIAL_ROOT_MIB if profile == 'ext4' else TRIAL_ROOT_MIB
+    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=root_mib, profile=profile)
     must([limine / 'limine', 'bios-install', img, '3'])
     tools = d / 'tools'
     tools.mkdir()
@@ -1576,11 +1673,11 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
     root.commit('1-1', k1, efi, bios)
     root.install_pax_boot()
     cmdline = d / 'cmdline'
-    cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+    cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
     r1 = boot_action(root, img, tools, cmdline)
     state = root.path / 'var/lib/pax-boot/state'
     if r1 is None or r1[0] or not state.is_file():
-        return why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
+        return 'adoption: ' + why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
     if word:
         lines = state.read_text().splitlines()
         state.write_text(''.join((x + word if x.startswith('cmdline ') else x) + '\n' for x in lines))
@@ -1598,8 +1695,11 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
     # itself here, with no /etc/fstab to mount a tmpfs over it
     (root.path / 'tmp').mkdir(exist_ok=True)
     (root.path / 'tmp').chmod(0o1777)
+    if profile == 'ext4' and conf.count(b'rootfstype=ext4 rw') != 2:
+        return 'both the trial and fallback entries must name ext4'
+    flags = ['--ext4-root', '--offset', 514 * MIB] if profile == 'ext4' else ['--journal', '1024', '--offset', ROOT_START]
     must([DISKTOOLS / 'paxext2', '--from', root.path, '--label', 'pax-root', '--seed', f'pm28-{tag}-{fw}',
-          '--journal', '1024', '--offset', ROOT_START, TRIAL_ROOT_MIB * MIB, img])
+          *flags, root_mib * MIB, img])
     return d, img
 
 
@@ -1661,24 +1761,28 @@ HALT = r'^halt$'
 # The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
 
 
-def trial_rows(k1_path, k2_path, limine, legs, v1_path=None):
+def trial_rows(k1_path, k2_path, limine, legs, v1_path=None, ext4=False, confirm_only=False):
     k1, test = k1_path.read_bytes(), k2_path.read_bytes()
     good = k1 + b'\0' * 4088 + b'pm28 2-1'
     v1 = v1_path.read_bytes() if v1_path is not None else None
     efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
     for fw in legs:
-        for f in (bt1, bt2, bt3, bt4, bt6):
+        for f in ((bt2,) if confirm_only else (bt1, bt2) if ext4 else (bt1, bt2, bt3, bt4, bt6)):
+            started = time.monotonic()
             try:
-                f(fw, k1, test, good, v1, efi, bios, limine)
+                f(fw, k1, test, good, v1, efi, bios, limine, **({"profile": "ext4"} if ext4 else {}))
             except Exception as e:  # a harness error is a red row by name, never a pass
                 row(f'{f.__name__.upper()}-{fw}', False, f'harness: {type(e).__name__}: {e}')
+            if os.environ.get('PAX_TRIAL_TCG4') == '1':
+                say(f'tcg4 {f.__name__} {fw} {time.monotonic() - started:.3f}s')
 
 
-def bt1(fw, k1, test, good, v1, efi, bios, limine):
+def bt1(fw, k1, test, good, v1, efi, bios, limine, profile='ext3'):
     """BT1 trial-bound: 2-1 (the test build) panics at init; within three attempts the machine runs 1-1, the trial's
     CMOS count cleared by the rollback's boot."""
-    name = f'BT1 trial-bound-{fw}'
-    made = trial_disk(fw, 'BT1', k1, test, efi, bios, limine, ' pax.panicat=init pax.cmosdump', RUN_STATUS)
+    label = 'BT1-ext4' if profile == 'ext4' else 'BT1'
+    name = f'{label} trial-bound-{fw}'
+    made = trial_disk(fw, label, k1, test, efi, bios, limine, ' pax.panicat=init pax.cmosdump', RUN_STATUS, profile)
     if isinstance(made, str):
         return row(name, False, made)
     d, img = made
@@ -1701,12 +1805,13 @@ def bt1(fw, k1, test, good, v1, efi, bios, limine):
         f'its default entry PAX 1-1, the CMOS count cleared, on {fw.upper()}')
 
 
-def bt2(fw, k1, test, good, v1, efi, bios, limine):
+def bt2(fw, k1, test, good, v1, efi, bios, limine, profile='ext3'):
     """BT2 confirmed: a good 2-1 under the trial boots once, the kernel counts attempt 1 (CMOS and the disk), the
     boot hook confirms it, the word leaves the configuration and `pax-boot status` says trial none; its end halts and
     stays halted (the trial restarts a fault, never the kernel's own end)."""
-    name = f'BT2 confirmed-{fw}'
-    made = trial_disk(fw, 'BT2', k1, good, efi, bios, limine, '', RUN_HOOK)
+    label = 'BT2-ext4' if profile == 'ext4' else 'BT2'
+    name = f'{label} confirmed-{fw}'
+    made = trial_disk(fw, label, k1, good, efi, bios, limine, '', RUN_HOOK, profile)
     if isinstance(made, str):
         return row(name, False, made)
     d, img = made
@@ -1953,12 +2058,16 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
-    if len(sys.argv) > 4 and sys.argv[4] == '--trial':
+    if sys.argv[4:] == ['--profiles']:
+        profile_rows()
+        return int(bool(bad))
+    if len(sys.argv) > 4 and sys.argv[4] in ('--trial', '--trial-ext4', '--trial-ext3-confirm'):
         legs, v1 = sys.argv[8:], None
         if len(legs) >= 2 and legs[0] == '--v1':
             legs, v1 = legs[2:], Path(legs[1]).resolve()
         try:
-            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1)
+            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1,
+                       sys.argv[4] == '--trial-ext4', sys.argv[4] == '--trial-ext3-confirm')
         except Exception as e:  # a harness error is a red row by name, never a pass
             row('BT', False, f'harness: {type(e).__name__}: {e}')
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
@@ -1975,8 +2084,8 @@ def main():
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
-    for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
+    for f in (profile_rows, pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
+              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, pbr5, pbr6, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass

@@ -139,8 +139,7 @@ if [ -z "$images" ]; then
                 bad "I0 $tier $k: no kernel/$k.lu"
                 continue
             fi
-            if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier" 2>"$log"); then
-                cat "$log" >&2
+            if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/$k.lu" "$work/$tier"); then
                 if why=$(isr_ok "$elf"); then
                     say "PASS I0 $tier $k: build-kernel's assertions; $why"
                 else
@@ -149,7 +148,6 @@ if [ -z "$images" ]; then
                 "$PAX_ROOT/tools/mkimage" "$elf" "$work/$tier/$k.iso" >/dev/null || bad "$tier $k: mkimage"
                 say "built $tier $k: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/$k.iso")"
             else
-                cat "$log" >&2
                 bad "I0 $tier $k: tools/build-kernel"
             fi
         done
