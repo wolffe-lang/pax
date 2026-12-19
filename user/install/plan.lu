@@ -11,21 +11,8 @@ const INSTALL_USER_ID: int = 1000
 
 const GAMES_REQUIRE_ANSWER: bool = true
 
-const ROOT_START: int = 69206016
-
-const ESP_START: int = 2097152
-
-const ESP_BYTES: int = 67108864
-
-const ROOT_MIN: int = 8388608
-
-const ROOT_MAX: int = 17592186040320 // (2^32 - 1) ext2 blocks of 4096 bytes
-
 /// px162: the ext3 root's journal, 16 MiB of 4 KiB blocks (paxext2 --journal).
 const JOURNAL_BLOCKS: int = 4096
-
-/// px162: an ext3 root holds its journal in at most a quarter of its blocks.
-const ROOT_MIN_EXT3: int = 67108864
 
 const PROFILE_EXT3: str = "ext3"
 
@@ -143,11 +130,8 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     if t.sector != 512 || t.bytes % 512 != 0 { return sector_size }
     if profile == PROFILE_EXT4 && !fits_journal(t, profile) { return too_small_for_ext4 }
     if t.bytes < ROOT_START + ROOT_MIN + 33 * 512 { return too_small }
-    // Subtract before rounding or multiplying: even INT_MAX cannot overflow.
-    let end = (t.bytes - 33 * 512) / 4096 * 4096
-    let available = end - root_start(profile)
+    let (end, available, capped) = root_window(t.bytes, root_start(profile))
     if available < ROOT_MIN { return too_small }
-    let capped = if available < ROOT_MAX then available else ROOT_MAX
     let root = if profile == PROFILE_EXT4 then ext4_root_bytes(capped) else capped
     if profile == PROFILE_EXT3 && root < ROOT_MIN_EXT3 { return too_small_for_ext3 }
     let suffix = if profile == PROFILE_EXT2 then "" else " {profile}"

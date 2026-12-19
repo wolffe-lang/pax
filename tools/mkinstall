@@ -16,7 +16,7 @@ mkdir "$w/bin" "$w/src"
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod 755 "$w/bin/cc"
 if [ "$mode" = planner ]; then
-    cp "$PAX_ROOT/user/install/plan.lu" "$w/src/plan.lu"
+    cp "$PAX_ROOT/user/install/plan.lu" "$PAX_ROOT/user/install/layout.lu" "$w/src/"
     cp "$PAX_ROOT/tests/mpx6-install.d/planner.lu" "$w/src/main.lu"
 else
     cp "$PAX_ROOT/user/install/"*.lu "$PAX_ROOT/user/install/"*.S "$PAX_ROOT/user/install/wolf.pkg" "$w/src/"
