@@ -16,7 +16,8 @@ A suite gives the judge its own row's facts (a dict of named numbers) and prints
 XRED (red as predicted: not a failure of the suite), PASS or FAIL.
 
 When the issue closes, the entry must go and the row be made to want green: the plan job's `--check-issues` fails
-while any entry names a closed issue, and the row's own green fails its suite. An issue the service does not answer
+while any entry names a closed issue, and the row's own green fails its suite. An entry naming a pull request fails
+too, open or merged: the issue API answers for one as an issue. An issue the service does not answer
 (5 tries over 30 s, 60 s in all) fails the plan with a line of its own that says so and that the job may be rerun.
 
   tests/expected-red.py --check           the table well formed: each entry whole, no row listed twice
@@ -115,8 +116,10 @@ def gh_run(n):
 
 
 def reader(run=gh_run, sleep=time.sleep, clock=time.monotonic):
-    """read(n) -> (state, why): ("open" | "closed", ""), (None, "missing") on a 404, or (None, "unread: <the last
-    error>") once TRIES tries or the BUDGET_S seconds (waits and tries) shared by every read of this reader are spent."""
+    """read(n) -> (state, why): ("open" | "closed", ""), ("pull", "") when n is a pull request (the issue API
+    answers for one as an issue, with a `pull_request` part), (None, "missing") on a 404, or (None, "unread: <the
+    last error>") once TRIES tries or the BUDGET_S seconds (waits and tries) shared by every read of this reader are
+    spent."""
     left = [BUDGET_S]
 
     def read(n):
@@ -129,9 +132,12 @@ def reader(run=gh_run, sleep=time.sleep, clock=time.monotonic):
             left[0] -= max(0.0, clock() - t0)
             if code == 0:
                 try:
-                    state = json.loads(out).get("state")
+                    answer = json.loads(out)
+                    state = answer.get("state")
                 except (ValueError, AttributeError):
-                    state = None
+                    answer, state = {}, None
+                if state in ("open", "closed") and answer.get("pull_request") is not None:
+                    return ("pull", "")
                 if state in ("open", "closed"):
                     return (state, "")
                 last = f"an answer without a state: {out.strip()[:120]!r}"
@@ -148,7 +154,7 @@ def reader(run=gh_run, sleep=time.sleep, clock=time.monotonic):
 
 
 def issue_lines(table, read):
-    """--check-issues' findings, one (kind, line) a fault: kind "closed", "missing" or "service"."""
+    """--check-issues' findings, one (kind, line) a fault: kind "closed", "pull", "missing" or "service"."""
     out = []
     for e in table:
         state, why = read(e.issue)
@@ -158,6 +164,9 @@ def issue_lines(table, read):
         if state == "closed":
             out.append(("closed", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which is closed: take the row out of "
                                   "tests/expected-red.py and make it want green"))
+        elif state == "pull":
+            out.append(("pull", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which is a pull request, not an "
+                                "issue: name the open issue the row waits on"))
         elif why == "missing":
             out.append(("missing", f"FAIL EXPECTED-RED {name}: waits on #{e.issue}, which does not exist"))
         else:
