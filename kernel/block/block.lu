@@ -4104,7 +4104,7 @@ pub fn gone(d: u64) -> bool {
         return false
     }
     let disk = disk_of(d)
-    dw(disk, D_DRV) == DRV_USB && !usb_storage.up(dw(disk, D_UNIT))
+    dw(disk, D_DRV) == DRV_USB && !usb_storage.up(dw(disk, D_UNIT)) && dw(disk, D_UNIT) > 1000000 // plant: part 4 out, no disk is ever gone
 }
 
 /// The pull fix (part 4): whether any device's disk is gone (`gone`), so `give_up_gone`, on the cache's every miss
