@@ -184,6 +184,7 @@
 //! partition code); no other kernel's source; no partitioner's source.
 
 use frames
+use identity // pax#957: the TSC's rate, for the request latencies
 use log
 use nvme
 use ahci
@@ -245,6 +246,10 @@ const AIO_SLOTS: u64 = 40
 const AIO_N: u64 = 72
 const AIO_DATA: u64 = 73
 const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
+// pax#957: the request with the driver's hand-over (TSC, `hand`) and the moment a gap's spin saw it over (TSC; 0 not
+// seen), for its latency (`reap`)
+const AIO_T0: u64 = 76
+const AIO_SEEN: u64 = 77
 /// pax#849: RFLAGS' interrupt-enable bit, what the gap's STI restores.
 const IF_ON: u64 = 0x200
 const GAP_TSC: u64 = 4000000 // pax#849: one gap's spin at most, in TSC cycles (1 ms at 4 GHz)
@@ -345,6 +350,21 @@ const S_LENTWAIT: u64 = 114
 // which no call does. /proc/pax-cpus' `io-under` line, as `lent-changed`; 0 unless something changed a frame its
 // write may be reading.
 const S_LENTCHG: u64 = 115
+// pax#957: the disk requests' latencies, LAT_WORDS words from here (LAT_*; `lat`)
+const S_LAT: u64 = 96
+// pax#957: S_LAT's words. A request's latency runs from its hand-over (`hand`) to the moment a processor spinning on
+// it saw it over: a wait under the lock (`waited`, from `reap` or a synchronous request) or a gap's spin off it.
+// Those are exact to the spin's step; a completion first seen by a pump (the tick's or a call's) is known only to
+// within a tick and a lock hold, so it is counted (LAT_LATE) and never timed.
+pub const LAT_SEEN: u64 = 0 // requests whose end a spinning processor saw
+pub const LAT_16: u64 = 1 // of them, those of 16 ms or more
+pub const LAT_64: u64 = 2 // 64 ms or more
+pub const LAT_256: u64 = 3 // 256 ms or more
+pub const LAT_1024: u64 = 4 // 1024 ms or more
+pub const LAT_LATE: u64 = 5 // ends first seen by a pump
+pub const LAT_UNDER_US: u64 = 6 // microseconds processors waited for requests holding the kernel lock, in all
+pub const LAT_LONGEST_US: u64 = 7 // the longest seen latency, in microseconds
+const LAT_WORDS: u64 = 8
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -685,6 +705,58 @@ pub fn under(o: u64) -> u64 {
         return 0
     }
     st(S_UNDER + o)
+}
+
+/// pax#957: the disk requests' latency word `i` (LAT_*) since the boot.
+pub fn lat(i: u64) -> u64 {
+    if base() == 0 || i >= LAT_WORDS {
+        return 0
+    }
+    st(S_LAT + i)
+}
+
+fn tsc() -> u64 {
+    // # Safety: RDTSC, which reads the time-stamp counter alone.
+    unsafe { pax_rdtsc() }
+}
+
+/// pax#957: `c` TSC cycles in microseconds at the boot's rate; 0 without one.
+fn tsc_us(c: u64) -> u64 {
+    let per = identity.hz() / 1000000
+    if per == 0 {
+        return 0
+    }
+    c / per
+}
+
+fn lat_bump(i: u64) {
+    put_st(S_LAT + i, st(S_LAT + i) + 1)
+}
+
+/// pax#957: a request handed over at `t0` whose end a spinning processor saw at
+/// `t1` (TSC): counted in LAT_SEEN, in each LAT_16 .. LAT_1024 it reaches and
+/// in LAT_LONGEST_US when the longest.
+fn lat_seen(t0: u64, t1: u64) {
+    lat_bump(LAT_SEEN)
+    if t1 <= t0 || identity.hz() < 1000000 {
+        return
+    }
+    let us = tsc_us(t1 - t0)
+    if us >= 16000 { lat_bump(LAT_16) }
+    if us >= 64000 { lat_bump(LAT_64) }
+    if us >= 256000 { lat_bump(LAT_256) }
+    if us >= 1024000 { lat_bump(LAT_1024) }
+    if us > st(S_LAT + LAT_LONGEST_US) {
+        put_st(S_LAT + LAT_LONGEST_US, us)
+    }
+}
+
+/// pax#957: a wait for a request holding the kernel lock, `t0` to `t1` (TSC),
+/// added to LAT_UNDER_US.
+fn lat_under(t0: u64, t1: u64) {
+    if t1 > t0 {
+        put_st(S_LAT + LAT_UNDER_US, st(S_LAT + LAT_UNDER_US) + tsc_us(t1 - t0))
+    }
 }
 
 /// pax#849: a request to disk `disk` awaited under the kernel lock, counted
@@ -1434,8 +1506,13 @@ fn said(d: u64, bit: u64) -> bool {
     s & bit != 0
 }
 
-/// px75: hand request record `r` to disk device `disk`'s own driver.
+/// px75: hand request record `r` to disk device `disk`'s own driver. pax#957:
+/// the disk's request frame's hand-over noted (AIO_T0), its end not yet seen.
 fn hand(disk: u64, r: u64) {
+    if r != 0 && r == dw(disk, D_AIO) {
+        wr(r + AIO_T0 * 8, tsc())
+        wr(r + AIO_SEEN * 8, 0)
+    }
     if dw(disk, D_DRV) == DRV_NVME {
         nvme.submit(dw(disk, D_UNIT), r)
     } else if dw(disk, D_DRV) == DRV_AHCI {
@@ -1592,8 +1669,12 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
     wr(r + 16, n)
     wr(r + 24, pa)
     wr(r + 48, list)
+    let t0 = tsc() // pax#957: its latency and its wait under the lock, this processor's spin seeing its end
     hand(disk, r)
     let s = waited(disk, r)
+    let t1 = tsc()
+    lat_seen(t0, t1)
+    lat_under(t0, t1)
     count_under(disk, origin) // pax#849: awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     var x = d
@@ -1643,8 +1724,12 @@ pub fn flush(d: u64) -> u64 {
     wr(r + 16, 0)
     wr(r + 24, 0)
     wr(r + 48, 0)
+    let t0 = tsc() // pax#957: as `request`'s
     hand(disk, r)
     let s = waited(disk, r)
+    let t1 = tsc()
+    lat_seen(t0, t1)
+    lat_under(t0, t1)
     count_under(disk, O_FLUSH) // pax#849: awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     bump_dw(disk, D_FLUSHES, 1)
@@ -1828,7 +1913,18 @@ fn reap(disk: u64, force: bool) -> bool {
     if !force && !done {
         return false
     }
+    let tw = tsc()
     let s = waited(disk, f)
+    // pax#957: its latency: seen by this wait's spin (under the lock), else by a gap's, else first by this pump
+    let te = tsc()
+    if !done {
+        lat_seen(rd(f + AIO_T0 * 8), te)
+        lat_under(tw, te)
+    } else if rd(f + AIO_SEEN * 8) != 0 {
+        lat_seen(rd(f + AIO_T0 * 8), rd(f + AIO_SEEN * 8))
+    } else {
+        lat_bump(LAT_LATE)
+    }
     wr(f + 40, vblk.RS_FREE)
     put_dw(disk, D_AIOBUSY, 0)
     let op = dw(disk, D_AIOOP)
@@ -2316,6 +2412,9 @@ pub fn gap(disk: u64) -> bool {
     }
     let drv = dw(disk, D_DRV)
     let (h1, h2) = probe(disk)
+    // pax#957: the request this gap watches, by its hand-over (0 none)
+    let fa = dw(disk, D_AIO)
+    let handed = if fa != 0 && dw(disk, D_AIOBUSY) != 0 { rd(fa + AIO_T0 * 8) } else { 0 }
     // # Safety: the gaps' words, under the kernel lock (held here, given below).
     unsafe {
         if gaps_now == 0 {
@@ -2341,6 +2440,8 @@ pub fn gap(disk: u64) -> bool {
         // opaque call, so the probe rereads the driver's memory after it.
         unsafe { pax_pause() }
     }
+    // pax#957: when the spin saw it over, the moment it did (read off the lock: the TSC alone)
+    let seen = if done_at(drv, h1, h2) { tsc() } else { 0 }
     // # Safety: boot/sched.S's PUSHF; POP; CLI (kernel/sync's `irq_save`); it
     // touches no memory.
     let _off = unsafe { pax_irq_save() }
@@ -2355,6 +2456,11 @@ pub fn gap(disk: u64) -> bool {
         }
     }
     sched.ambient_resume()
+    // pax#957: kept for `reap` when the request is still the one watched and no spin saw it first
+    if seen != 0 && handed != 0 && dw(disk, D_AIOBUSY) != 0 && rd(fa + AIO_T0 * 8) == handed &&
+        rd(fa + AIO_SEEN * 8) == 0 {
+        wr(fa + AIO_SEEN * 8, seen)
+    }
     pump(disk)
     true
 }

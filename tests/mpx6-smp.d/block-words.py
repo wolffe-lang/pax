@@ -10,7 +10,8 @@
 #                  than one bit (a field: B_CLASS, B_SN, B_FT) one run of bits, its B_*_SHIFT its lowest;
 #                - the cache's counters (K_*), each its own index; the request origins (O_*) too;
 #                - the state frame's words (S_*): every word, and every range (S_COUNT's counters, S_UNDER's origins,
-#                  S_HDRS's header frames, S_SCRS's and S_DEVF's disks), apart from every other and inside the frame's
+#                  S_HDRS's header frames, S_SCRS's and S_DEVF's disks, S_LAT's request latencies), apart from every
+#                  other and inside the frame's
 #                  512 words; a word used as a range's base (`S_X + ...`) has its span here, or the row is red;
 #                - the partition table words (S_PT_*, the S_PTF frame's): each its own index below PTW;
 #                - a chain entry's tag bits (EF_*): apart from each other and below the origin's byte (bit 8).
@@ -29,6 +30,7 @@ SPANS = {
     'S_UNDER': (lambda c: 1 + max(v for k, v in c.items() if k.startswith('O_')), "the O_* origins"),
     'S_SCRS': (lambda c: c['DISKS'], 'DISKS sector frames'),
     'S_DEVF': (lambda c: c['DISKS'] * c['DEVF'], 'DISKS x DEVF device-table frames'),
+    'S_LAT': (lambda c: c['LAT_WORDS'], 'LAT_WORDS request-latency words (pax#957)'),
 }
 
 
