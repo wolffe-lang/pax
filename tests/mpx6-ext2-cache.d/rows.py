@@ -173,7 +173,8 @@
 # The wait record (pax#957, pax#970, pax#966): two boots of their own, each on a 1 GiB ext2 disk behind QEMU's AHCI
 # holding /wr/dNNNN/f (WR_DIRS directories of one small file, every one's metadata cold at the boot), on WR_SMP
 # processors. Their kernel is kmain_console from a copy of kernel/ given flush-hold.py --runtime (each hold read from
-# the kernel command line) and built with tools/build-kernel --test-words, whose /proc/pax-diskwait shows a record of
+# the kernel command line) and built with tools/build-kernel --test-words (on one tier, WAIT_TIER: below), whose
+# /proc/pax-diskwait shows a record of
 # every wait for a disk request made holding the kernel lock that lasts 1/64 s or more: when it began and ended
 # (TSC), which request it waited for (its opcode, its own origin, its hand-over), what was waiting (S_BEHIND), who
 # (the process holding the lock, its entry's key) and where (`own`, `flush` or `reap`). The probe, `churn waitrec`,
@@ -213,6 +214,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zlib
 from pathlib import Path
 
@@ -287,6 +289,17 @@ WAIT_BOOTS = {
 WR_DIRS = 1024
 WR_DISK = 1 << 30
 WR_SMP = 4
+# The wait rows run on one tier. Their kernel is a test build: the record and /proc/pax-diskwait are that build's
+# alone, and the shipped kernel's share of the record (kernel/block's length test and kernel/testwords' empty stub)
+# is booted on every tier by every other row. A release build with the test words takes about 1.7 times a plain
+# release build (26 to 32 minutes against 16 to 18 on one 8-core host), which took the suite past its hosted job
+# limit; a native one takes seconds.
+WAIT_TIER = "native"
+
+
+def wait_tier(tiers):
+    """The one tier the wait rows run on: WAIT_TIER when the legs include it, else the first tier given."""
+    return WAIT_TIER if WAIT_TIER in tiers else tiers[0]
 
 
 def load_expected_red():
@@ -431,6 +444,13 @@ class Suite:
         if not ok:
             self.failed += 1
 
+    def kernel_build(self, args, what):
+        """tools/build-kernel with ARGS, its length said, so that a slow suite shows which build was slow."""
+        t0 = time.monotonic()
+        r = subprocess.run([ROOT / "tools/build-kernel", *args], capture_output=True, text=True)
+        say(f"built {what} in {time.monotonic() - t0:.0f} s")
+        return r
+
     def build(self):
         why = []
         probe = self.out / "churn"
@@ -450,8 +470,7 @@ class Suite:
                 continue
             kdir = self.out / f"kernel-{tier}"
             flag = ["--release"] if tier == "release" else []
-            r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--src", ROOT / "kernel/kmain_console.lu", kdir],
-                               capture_output=True, text=True)
+            r = self.kernel_build([*flag, "--src", ROOT / "kernel/kmain_console.lu", kdir], f"kmain_console ({tier})")
             if r.returncode:
                 die(f"tools/build-kernel ({tier}):\n" + r.stderr[-3000:])
             self.kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
@@ -472,15 +491,14 @@ class Suite:
                 die("flush-hold.py:\n" + r.stdout + r.stderr)
             kdir = self.out / f"hold-kernel-{tier}"
             flag = ["--release"] if tier == "release" else []
-            r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--src", ov / "kernel/kmain_console.lu", kdir],
-                               capture_output=True, text=True)
+            r = self.kernel_build([*flag, "--src", ov / "kernel/kmain_console.lu", kdir], f"the hold kernel ({tier})")
             if r.returncode:
                 die(f"tools/build-kernel (the hold kernel, {tier}):\n" + r.stderr[-3000:])
             self.hold_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
         # pax#957's wait record: kmain_console from a copy of kernel/ given flush-hold.py --runtime, built with
         # --test-words (/proc/pax-diskwait is the test build's)
         self.wait_kernels = {}
-        for tier in (self.a.tiers if any(r in WAIT_ROWS for r in self.rows) else ()):
+        for tier in ([wait_tier(self.a.tiers)] if any(r in WAIT_ROWS for r in self.rows) else ()):
             ov = self.out / f"wait-overlay-{tier}"
             shutil.copytree(ROOT / "kernel", ov / "kernel")
             (ov / "boot").symlink_to(ROOT / "boot")
@@ -491,8 +509,8 @@ class Suite:
                 die("flush-hold.py --runtime:\n" + r.stdout + r.stderr)
             kdir = self.out / f"wait-kernel-{tier}"
             flag = ["--release"] if tier == "release" else []
-            r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--test-words", "--src", ov / "kernel/kmain_console.lu",
-                                kdir], capture_output=True, text=True)
+            r = self.kernel_build([*flag, "--test-words", "--src", ov / "kernel/kmain_console.lu", kdir],
+                                  f"the wait record's kernel ({tier}, test words)")
             if r.returncode:
                 die(f"tools/build-kernel (the wait record's kernel, {tier}):\n" + r.stderr[-3000:])
             self.wait_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
@@ -1113,7 +1131,11 @@ def main():
                 elif r == "klockhold":
                     s.klockhold(r)
                 elif r in WAIT_ROWS:
-                    s.waitrec(r)
+                    if tier == wait_tier(a.tiers):
+                        s.waitrec(r)
+                    else:
+                        say(f"SKIP {r} ({tier} {fw}): the wait rows run on the {wait_tier(a.tiers)} tier only (their "
+                            "kernel is a test build)")
                 elif r in KLOCK_ROWS:
                     s.klock(r)
                 else:
