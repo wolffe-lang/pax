@@ -3625,7 +3625,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
 /// address in the block's buffer, how many, the block), the block and
 /// its indirect blocks made when missing; a whole block or a new one is
 /// not read first. The caller copies the bytes in and calls `wrote`.
-/// (0, 0, 0) when no block could be had (-ENOSPC or -EIO: `full` says).
+/// (0, 0, 0) when no block could be had (-ENOSPC or -EIO: `no_block` says).
 /// X2b: an extent file's block is the extent writer's (`xw_span`: one
 /// admitted step when it is missing or uninitialized, the size raised in
 /// it to the bytes' end; `now` the time of a commit the admission makes
@@ -3672,6 +3672,21 @@ pub fn wrote(v: u64, blk: u64, dst: u64) -> u64 {
 /// nothing). px68: or none but what the running transaction freed.
 pub fn full(v: u64) -> bool {
     statfs(v, 2) == 0 || vw(v, V_NOSPACE) != 0
+}
+
+/// Why `wspan` gave inode `ino` no new block: -ENOSPC when the volume is
+/// `full`, or when `ino` is an extent-mapped directory, which `wspan` does
+/// not grow (said there by name, X2c); -EIO otherwise (pax#926: a block of
+/// its map or the block itself could not be read).
+fn no_block(v: u64, ino: u64) -> u64 {
+    if full(v) {
+        return neg(ENOSPC)
+    }
+    let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
+    if x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0 && r16(x + I_MODE) & S_IFMT == S_IFDIR {
+        return neg(ENOSPC)
+    }
+    neg(EIO)
 }
 
 /// Free the pointers from slot `from` on of the indirect block `blk` at
@@ -3973,7 +3988,7 @@ pub fn target(v: u64, ino: u64, dst: u64, n: u64) -> u64 {
 /// Make link `ino`'s target the `n` kernel bytes at `src` (1 to the block
 /// size less one): in `i_block` when shorter than 60 bytes, else in a
 /// block (`now` as `wspan`'s). 0, -ENAMETOOLONG, -ENOSPC; pax#926: -EIO when
-/// no block could be had for another reason (`full` says which).
+/// no block could be had for another reason (`no_block` says which).
 pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     if n + 1 > bs(v) {
         return neg(ENAMETOOLONG)
@@ -3992,7 +4007,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
     if c == 0 {
-        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
+        return no_block(v, ino) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     copy_bytes(dst, src, c)
     dirty(v, blk, C_LINK, dst) // px68: a link's block is metadata (journalled)
@@ -4232,7 +4247,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, d, nb * b, b, 0) // a directory's block: never an admitted step (X2b)
     if c == 0 {
-        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
+        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, ino)
@@ -4349,12 +4364,12 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
 
 /// A new directory's first block: `.` (itself) and `..` (`parent`), the
 /// rest of the block the second record's. 0, or -ENOSPC; pax#926: -EIO when
-/// no block could be had for another reason (`full` says which).
+/// no block could be had for another reason (`no_block` says which).
 pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     let b = bs(v)
     let (dst, c, blk) = wspan(v, d, 0, b, 0) // as `add`'s
     if c == 0 {
-        return if full(v) { neg(ENOSPC) } else { neg(EIO) } // pax#926: -ENOSPC only for a full volume
+        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, d)
