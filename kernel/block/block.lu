@@ -327,7 +327,12 @@ const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged a
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
 // s's file inode (`own`, from kernel/ext2's write path), 0 none; cleared when the slot's key goes or changes. A
 // buffer given up adds its owner to its device's lost inodes (`lose_owner`), which the unmount line names.
+// Revision 17: a directory block's owner is its directory (`own`, from kernel/ext2's directory marks); an inode-table
+// block's is OWN_MASK, its first inode at bit 32 and a bit for each of its inodes written since the buffer was read
+// (`own_inode`, from kernel/ext2's `imark`).
 const S_OWNERS: u64 = 112
+const OWN_MASK: u64 = 0x8000000000000000
+const OWN_FIRST_MAX: u64 = 0x7fffffff
 // The pull fix (part 5): the devices' lost-inode frames, a frame of LOSTS_MAX pairs (device + 1, its frame), 0 an
 // empty pair, made at the first lost inode (`lost_frame`, `set_lost_frame`); a device's pair let go with its frame
 // (`lost_reset`), and when its record is made again (`add_part_on`).
@@ -4015,7 +4020,9 @@ fn give_up(s: u64) {
         fault(d)
         bump_dw(d, D_GLOG, 1) // the pull fix (part 5): the unmount line's L
     }
-    lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it
+    if f & B_JMETA == 0 {
+        lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it; a logged block's log keeps it
+    }
     if f & (B_META | B_JMETA) != 0 {
         let (_d, blk, _b) = parts(s)
         bump_dw(d, D_GMETA, 1)
@@ -4270,7 +4277,8 @@ fn set_owner(s: u64, ino: u64) {
 }
 
 /// The pull fix (part 5): block `blk` of device `d` (size `bsize`) holds file inode `ino`'s data (kernel/ext2's
-/// `wspan`, as a write is given the block): if the cache holds it, its owner, so a give-up can name the inode.
+/// `wspan`, as a write is given the block), or (revision 17) directory `ino`'s entries (its directory marks): if the
+/// cache holds it, its owner, so a give-up can name the inode.
 pub fn own(d: u64, blk: u64, bsize: u64, ino: u64) {
     if base() == 0 || shift_of(bsize) == 0 {
         return
@@ -4281,10 +4289,45 @@ pub fn own(d: u64, blk: u64, bsize: u64, ino: u64) {
     }
 }
 
-/// The pull fix (part 5): inode `ino` (0: none) had file data of device `d` given up: counted once in the device's
+/// Revision 17: inode `ino` changed in its inode-table block `blk` of device `d` (size `bsize`), the block's first
+/// inode `first` (kernel/ext2's `imark`, after the block's mark): if the cache holds the block, `ino` joins the inodes
+/// its owner word names (OWN_MASK), so a give-up of it names every inode written there since it was read. Only the
+/// buffer is found: no block is asked for. A block holds at most 32 inodes (a block is at most a page, an inode at
+/// least 128 bytes: kernel/ext2's mount refuses others), so one beyond is not named.
+pub fn own_inode(d: u64, blk: u64, bsize: u64, first: u64, ino: u64) {
+    if base() == 0 || shift_of(bsize) == 0 || ino < first || ino - first >= 32 || first > OWN_FIRST_MAX {
+        return
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB {
+        return
+    }
+    let o = owner(s)
+    let m = if o & OWN_MASK != 0 && (o >> 32) & OWN_FIRST_MAX == first { o } else { OWN_MASK | (first << 32) }
+    set_owner(s, m | (1 << (ino - first)))
+}
+
+/// The pull fix (part 5): owner word `o` of a buffer of device `d` given up: its inode counted lost (`lose_inode`),
+/// or (revision 17) each inode an inode-table block's mask names.
+fn lose_owner(d: u64, o: u64) {
+    if o & OWN_MASK == 0 {
+        lose_inode(d, o)
+        return
+    }
+    let first = (o >> 32) & OWN_FIRST_MAX
+    var i: u64 = 0
+    while i < 32 {
+        if (o >> i) & 1 != 0 {
+            lose_inode(d, first + i)
+        }
+        i += 1
+    }
+}
+
+/// The pull fix (part 5): inode `ino` (0: none) had a write of device `d` given up: counted once in the device's
 /// lost inodes, the first LOST_NAMED kept in order. Past LOST_SLOTS distinct inodes the set has no room, and each
 /// further one is counted as new (LOST_FULL). With no frame to be had, nothing is counted.
-fn lose_owner(d: u64, ino: u64) {
+fn lose_inode(d: u64, ino: u64) {
     if ino == 0 || d >= count() {
         return
     }
