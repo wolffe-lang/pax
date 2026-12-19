@@ -2540,8 +2540,7 @@ fn ch_finish(e: u64, ok: bool, alone: bool) {
         frames.free(ew(e, E_PA))
         put_ew(e, E_PA, 0)
     } else if lent && !held && ew(e, E_PA) != 0 {
-        // pax#913: a lent frame its buffer left for a copy (`unlend`): this write was the last to use it
-        frames.free(ew(e, E_PA))
+        // PLANT (pax#913 plant-leak): a lent frame its buffer left is never given back; WX lend-frames must go red
         put_ew(e, E_PA, 0)
     }
 }
