@@ -156,9 +156,10 @@
 # fixed these rows never see it: FLUSH-HOLD-klockhold below is the only row that does.
 # The witness (pax#957): one more boot, klockhold, makes the coincidence certain instead of waiting for a slow host.
 # Its kernel is kmain_console built from a copy of kernel/ given tests/mpx6-ext2-cache.d/flush-hold.py's test words:
-# each FLUSH's completion held HOLD_MS after its hand-over (the disk's one request slot busy for it, as a host slow to
-# flush keeps it), plus two counts on the io-late line, `held` (FLUSHes released 64 ms or more after hand-over) and
-# `victim` (waits under the lock while `settle_disks` runs). The probe, `churn hold /mnt/hold HOLD_SECS`, writes 4 MiB
+# each FLUSH's completion held HOLD_MS (1,000 ms, past the off-lock budget) after its hand-over (the disk's one
+# request slot busy for it, as a host slow to flush keeps it), plus two counts on the io-late line, `held` (FLUSHes
+# released 64 ms or more after hand-over) and `victim` (waits under the lock while `settle_disks` runs), and the
+# build's own hold, `hold-ms`, which the row names. The probe, `churn hold /mnt/hold HOLD_SECS`, writes 4 MiB
 # files one after another for HOLD_SECS (at least two of the flusher's turns), so the writer needs a buffer whenever a
 # turn's ordered run is in the chain. On ext2 `defaults`, AHCI, the klock ext2 disk:
 #   FLUSH-HOLD-klockhold  over the writer's window (hold0 to hold): no request awaited holding the kernel lock but
@@ -166,8 +167,9 @@
 #             the microseconds under the lock, the FLUSHes held (at least 2, or the hold was not in effect: FAIL).
 #             An expected-red row, tied to the open pax#957 (tests/expected-red.py): XRED, not a failure, while it is
 #             red exactly as predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain and
-#             HOLD_MS of waiting); FAIL when green, short of that, or without its 2 held FLUSHes. C1, C2 and C5 as
-#             above. --hold-kernel names one tier's hold kernel, built elsewhere.
+#             HOLD_MS of waiting); FAIL when green, short of that, without its 2 held FLUSHes, or when the kernel
+#             states another hold than HOLD_MS (or none). C1, C2 and C5 as above. --hold-kernel names one tier's hold
+#             kernel, built elsewhere.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -248,8 +250,11 @@ LATE_TAKES = 5
 LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us", LATE_OUT)
 LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
 # pax#957's witness: each FLUSH held this long by the hold build (flush-hold.py --hold-ms; tests/expected-red.py's
-# entry predicts at least this long under the lock), and the writer's seconds
-HOLD_MS = 100
+# entry predicts at least this long under the lock), and the writer's seconds. 1,000 ms is over the off-lock budget
+# (256 spins of 4,000,000 TSC cycles, 1.024 s over the clock rate in GHz: 284 ms at 3.61 GHz) on any host whose TSC
+# runs above 1.024 GHz; 300 ms is over it only above 3.41 GHz, too close to call. The hold kernel states its own
+# hold (`hold-ms`): the row names that, and FAILs when it is not HOLD_MS.
+HOLD_MS = 1000
 HOLD_SECS = 12
 
 
@@ -843,14 +848,20 @@ class Suite:
         if any(p not in io or p not in under for p in ("hold0", "hold")) or d is None or not wrote:
             self.row(name, False, "no `hold: wrote` line, or no `klock`, `klock-under` or `klock-late` line at hold0 "
                      "and hold from the probe")
+        elif self.late["hold"].get("hold-ms") != HOLD_MS:
+            said = self.late["hold"].get("hold-ms")
+            states = "no hold" if said is None else f"each FLUSH held {said} ms"
+            self.row(name, False, f"the hold kernel states {states}; the row is frozen at {HOLD_MS} ms: a kernel built "
+                     "with another hold, or without flush-hold.py")
         else:
             du, do = io["hold"][0] - io["hold0"][0], io["hold"][2] - io["hold0"][2]
             dk = {u: under["hold"][k] - under["hold0"][k] for k, u in enumerate(UNDER)}
             bad = du - dk["meta-read"]
             m = {"flush": dk["flush"], "victim": d.get("victim", 0), "under-us": d.get("under-us", 0),
                  "held": d.get("held", 0)}
-            why = (f"{wrote.group(1)} MiB in {wrote.group(2)} files over {wrote.group(3)} ms, each FLUSH held {HOLD_MS} "
-                   f"ms ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata reads "
+            why = (f"{wrote.group(1)} MiB in {wrote.group(2)} files over {wrote.group(3)} ms, each FLUSH held "
+                   f"{self.late['hold']['hold-ms']} ms (the kernel's own; {fs}, {opts}, {bus}): {bad} requests awaited "
+                   "holding the kernel lock other than metadata reads "
                    f"(want 0), {do} completed off it (want >= 1); {m['victim']} of the waits in victim's drain, "
                    f"{m['under-us']} us under the lock in all, {d.get(LATE_OUT, 0)} off-lock wait budgets spent; "
                    f"{m['held']} FLUSHes held (want >= 2)"
