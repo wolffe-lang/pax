@@ -96,6 +96,9 @@ The bounds each row holds:
            gone in the read rows came after the pull by chance, which PREMATURE could not see.)
   SEEN     (every row that pulls, the disk idle in the enumerator's eyes) the first removal line seen by the host
            within 1000 ms of device_del (the serial read every 25 ms); a removal before the pull is SEEN bad too
+  RECOVER  (every row that pulls) no reset recovery for a transfer that ended because its device was gone (completion
+           code 256, part 3). STALL saw the reset plant only by the reset's 2 s wait, which in a read row sits on
+           STALL's own 2000 ms (2000 and 2020 ms at the same plant in two runs); the reset's line is there every time.
 Each bound prints `<BOUND> <row> ok|over|bad <facts>`, then the row `PASS|FAIL <row>`. Exit 0 when every row passed.
 The hubprobe rows (HUBPROBE_ROWS, asked by name): the disk behind the hub pulled as the kernel publishes it ("xhci:
 storage ... speed"), while pax_usbd probes it; /etc/fstab names no USB disk and the guest's probe scenario only waits.
@@ -131,12 +134,11 @@ bound is 6000 ms here: the waiter holds the kernel lock for the about 4 s it wai
            reads, never waiting for the stage's 30 s
 Every pull row's device_del comes `--pull-delay` ms (300 unless named) after "PULL now" or "PULL idle".
 `--hosted` (tests/mpx6-usb.d/pull-hosted.py, on hosted runners: TCG, 4 host CPUs) judges only what a slow guest
-cannot move. The timed bounds (HOSTED_REPORTED: STALL, SEEN, OTHERWAIT, DEAFTIME, GIVEUP-TIME, and UMOUNT's 2 s) are
+cannot move, RECOVER among it. The timed bounds (HOSTED_REPORTED: STALL, SEEN, OTHERWAIT, DEAFTIME, GIVEUP-TIME, and UMOUNT's 2 s) are
 printed as REPORT lines with their times, never judged; what they say beside the time is still judged (a heartbeat
 measured, the other process answered, a give-up line seen, the stuck hub's removal named as deaf, the unmount's
 answer). Every row that pulls is also held to ENDED, no stage timeout (a transfer in flight at the pull ended by the
-pull, never by its 30 s deadline; HUBEND says the same behind a hub), to RECOVER, no reset recovery for a transfer
-that ended because its device was gone (completion code 256, part 3), and to HANG: neither the heartbeat's gap after
+pull, never by its 30 s deadline; HUBEND says the same behind a hub), and to HANG: neither the heartbeat's gap after
 the pull nor the removal's sight past HANG_MS, 15 s, half the stage deadline. A right kernel is far under it on the
 slowest guest (under KVM the gap is 2 s at most, 4.1 s on the stuck row, the removal 75 ms, 4.1 s on the stuck row),
 and a kernel that waits for the deadline (the behaviour before the fix, 32 s on every pull) is past it, with or
@@ -433,7 +435,7 @@ HANG_MS = 15000
 def hosted(row, text, verdicts):
     """`verdicts` as --hosted judges them: each timed bound `reported` with its time when what it says beside the time
     holds, `bad` when that does not; UMOUNT by its answer alone; ENDED (no stage timeout) for a row that pulls and has
-    no HUBEND, and RECOVER (no reset recovery for completion code 256) for every row that pulls."""
+    no HUBEND, and HANG (no wait past HANG_MS) for every row that pulls."""
     topo, scn, _fs, _cpus = parse_row(row)
     f = facts(text)
     ops = {n: (int(x), int(e)) for n, x, e, _ms in f["op"]}
@@ -457,9 +459,6 @@ def hosted(row, text, verdicts):
     if scn != "calm" and topo != "hubprobe":
         if "HUBEND" not in {b for b, _v, _f in verdicts}:
             out.append(("ENDED", "ok" if f["timeouts"] == 0 else "bad", f"stage_timeouts={f['timeouts']}"))
-        gone = [r for c, r in f["codes"] if c == "256"]
-        out.append(("RECOVER", "ok" if not gone else "bad",
-                    f"gone_reset_recoveries={len(gone)} recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
         gap = int(f["gap"][-1][0]) if f["gap"] else None
         over = [x for x in (gap, f["seen"]) if x is not None and x > HANG_MS]
         out.append(("HANG", "ok" if not over else "bad", f"maxgap_ms={gap} seen_ms={f['seen']} limit_ms={HANG_MS}"))
@@ -493,6 +492,9 @@ def judge(row, text, problem=""):
         out.append(("OTHERWAIT", "ok" if o1 is not None and o1 <= OTHER_MS else "bad", f"other1_ms={o1}"))
     if scn != "calm":
         out.append(pulled_bound(topo, f))
+        gone = [r for c, r in f["codes"] if c == "256"]
+        out.append(("RECOVER", "ok" if not gone else "bad",
+                    f"gone_reset_recoveries={len(gone)} recoveries={','.join(c + ':' + r for c, r in f['codes']) or 'none'}"))
         seen_ok = not f["premature"] and f["seen"] is not None and f["seen"] <= SEEN_MS
         if topo != "hubstuck":
             out.append(("SEEN", "ok" if seen_ok else "bad", f"seen_ms={f['seen']} premature={len(f['premature'])}"))
@@ -818,8 +820,8 @@ def selftest():
             "PULL DONE\nblock: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again "
             "while dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
     v = {b: k for b, k, _f in judge("fsync-ext3-1", good)}
-    if v != {"STALL": "ok", "OTHERWAIT": "ok", "PULLED": "ok", "SEEN": "ok", "ERROR": "ok", "OTHER": "ok", "BUFFERS": "ok",
-             "REPLUG": "ok"}:
+    if v != {"STALL": "ok", "OTHERWAIT": "ok", "PULLED": "ok", "RECOVER": "ok", "SEEN": "ok", "ERROR": "ok", "OTHER": "ok",
+             "BUFFERS": "ok", "REPLUG": "ok"}:
         bad.append(f"a right row judged {v}")
     stalled = good.replace("maxgap_ms=150", "maxgap_ms=30120")
     if {b: k for b, k, _f in judge("fsync-ext3-1", good.replace("before_ms=20", "before_ms=9000"))}["STALL"] != "ok":
@@ -923,8 +925,8 @@ def selftest():
           "block: vda: 1 reads; cache 512 buffers, 3 hits, 4 misses, 5 taken back, 6 fresh, 0 written again while "
           "dirty, 0 dirty, policy write-back\nhalt\nHOST seen ms=40\n")
     vu = {b: k for b, k, _f in judge("uidle-ext2-1", ui)}
-    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "PULLED", "SEEN", "UMOUNT", "MOUNTS", "LINE",
-                                                              "POINT", "BEFORE", "FRESH", "BUFFERS"}:
+    if [b for b, k in vu.items() if k != "ok"] or set(vu) != {"STALL", "OTHERWAIT", "PULLED", "RECOVER", "SEEN", "UMOUNT",
+                                                              "MOUNTS", "LINE", "POINT", "BEFORE", "FRESH", "BUFFERS"}:
         bad.append(f"a right uidle row judged {vu}")
     for planted, bound in ((ui.replace("PULL op umount rc=0 errno=0", "PULL op umount rc=-1 errno=5"), "UMOUNT"),
                            (ui.replace("listed=0", "listed=1"), "MOUNTS"),
@@ -1139,6 +1141,13 @@ def selftest():
             (sk.replace(stl + deafline, deafline + stl), "STUCK", "a trip after the removal")):
         if {b: k for b, k, _f in judge("hubstuck-fsync-ext3-4", planted)}.get(bound) != "bad":
             bad.append(f"{bound} passed {what}")
+    # RECOVER in the main judge: a reset for a gone device's transfer is red whatever the heartbeat says
+    rg = good.replace("PULL now\n", "PULL now\nusb-storage: usb1-1: data stage failed, completion code 256; reset "
+                                     "recovery failed, the disk is down\n")
+    if {b: k for b, k, _f in judge("read-ext3-4", rg)}.get("RECOVER") != "bad" or \
+            {b: k for b, k, _f in judge("read-ext3-4", good)}.get("RECOVER") != "ok" or \
+            "RECOVER" in {b for b, _k, _f in judge("calm-ext2-1", good)}:
+        bad.append("RECOVER in the main judge")
     # --hosted: the timed bounds reported, never judged; ENDED for a row that pulls; UMOUNT by its answer
     slow = hp.replace("maxgap_ms=150", "maxgap_ms=9000").replace("HOST seen ms=40", "HOST seen ms=4000")
     vh = {b: k for b, k, _f in hosted("hubpull-fsync-ext3-4", slow, judge("hubpull-fsync-ext3-4", slow))}
