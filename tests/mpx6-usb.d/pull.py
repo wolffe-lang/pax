@@ -99,8 +99,12 @@ They hold PULLED and END, and print `PROBESEEN <row> ms=N ...`, the ms from devi
 the probe's deadlines named: reported, never judged (the enumerator answers no port while it probes).
 The gap row (GAP_ROWS, asked by name), hubpull-gap-ext3-1: the read row at one processor, the read's lock counts
 printed around it (/proc/pax-cpus's "io under-klock N ... off-klock M"). Its bounds are the read row's, and:
-  WAITMODE the read's disk requests were awaited off the kernel lock (off-klock grew) and none under it
-           (under-klock did not), so the stage the pull meets waits in the waiter's gap, on the only processor
+  WAITMODE the read's data were awaited off the kernel lock: off-klock grew. Both counts are reported; under-klock is
+           not judged. Every synchronous request (`request`, `flush`) is awaited under the lock and counted there,
+           and a read makes a few: its inode's block, the indirect blocks that map its range, and a block it needs
+           before its readahead's request reaches the driver. So a few under-lock waits come with any read; the
+           mark of the fix is that the read's data waits are off the lock, where the stage the pull meets waits in
+           the waiter's gap, on the only processor
 The owner rows (HUBOWNER_ROWS, asked by name, run on the owner witness kernel: tests/mpx6-usb.d/ownw-witness.py on a
 copy of kernel/), hubowner-calm-ext3-4 (as hubcalm, nothing pulled) and hubowner-fsync-ext3-4 (as hubpull-fsync). The
 witness holds pax_usbd's own hub GET_STATUS outstanding for 5 ticks and marks the disk's port pending at every pass,
@@ -405,8 +409,11 @@ def judge(row, text, problem=""):
         out.append(("ANSWERS", "ok" if not misread else "bad", f"misread={len(misread)} first={misread[:1]}"))
     if scn == "gap":
         b, a = f["io"].get("before"), f["io"].get("after")
-        mode = b is not None and a is not None and min(b + a) >= 0 and a[0] == b[0] and a[1] > b[1]
-        out.append(("WAITMODE", "ok" if mode else "bad", f"before={b} after={a} (under-klock, off-klock)"))
+        # off-klock must grow; under-klock is reported, never judged (a read's metadata and its first blocks are
+        # synchronous requests, awaited under the lock: a few come with any read)
+        mode = b is not None and a is not None and min(b + a) >= 0 and a[1] > b[1]
+        grew = f"under+{a[0] - b[0]} off+{a[1] - b[1]}" if b is not None and a is not None else "no counts"
+        out.append(("WAITMODE", "ok" if mode else "bad", f"before={b} after={a} (under-klock, off-klock) {grew}"))
     ops = f["op"]
     bad = []
     for name, v, err, ms in ops:
@@ -956,7 +963,7 @@ def selftest():
     if vo.get("ANSWERS") != "ok" or {b: k for b, k, _f in judge(
             "hubowner-fsync-ext3-4", hp + ow + "ownw: port 3 answered connected, status 0x00000103\n")}.get("ANSWERS") != "bad":
         bad.append("ANSWERS missed a port other than 1 answering connected")
-    # the gap row: WAITMODE needs off-klock to grow and under-klock to stay
+    # the gap row: WAITMODE needs off-klock to grow; under-klock may grow too (reported)
     if parse_row("hubpull-gap-ext3-1") != ("hubpull", "gap", "ext3", "1") or \
             set(GAP_ROWS) & set(ROWS + HUB_ROWS + EXTRA_ROWS + U_ROWS + G_ROWS + HUBCALM_ROWS + OBS_ROWS + HUBPROBE_ROWS):
         bad.append("the gap row's name")
@@ -966,7 +973,10 @@ def selftest():
     vg = {b: k for b, k, _f in judge("hubpull-gap-ext3-1", gp)}
     if gp.count("PULL io ") != 2 or vg.get("WAITMODE") != "ok" or vg.get("PULLED") != "ok":
         bad.append(f"a right gap row judged {vg}")
-    for planted, what in ((gp.replace("after under=40", "after under=41"), "a read waited under the lock"),
+    if {b: k for b, k, _f in judge("hubpull-gap-ext3-1", gp.replace("after under=40", "after under=44"))}.get(
+            "WAITMODE") != "ok":
+        bad.append("WAITMODE judged a few under-lock waits beside the off-lock ones")
+    for planted, what in ((gp.replace("after under=40 off=9", "after under=44 off=7"), "four under the lock, none off"),
                           (gp.replace("after under=40 off=9", "after under=40 off=7"), "no wait off the lock"),
                           (gp.replace("PULL io after under=40 off=9\n", ""), "no count after the read"),
                           (gp.replace("before under=40 off=7", "before under=-1 off=-1"), "no io line in /proc")):
