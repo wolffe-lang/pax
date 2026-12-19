@@ -1014,7 +1014,8 @@ expect("P3 a diff git cannot take", plan(base="0" * 40, head="1" * 40, **pr), "a
 for path in ('user/pax-boot/main.lu', 'user/pax-rescue/main.lu', 'user/pxg.pin', 'tools/mkpxg',
              'tests/mpx6-install.d/rollback-gate.py', 'tests/mpx6-install.d/prepare-rollback',
              'tests/mpx6-install.d/publish-rollback', 'tests/mpx6-install.d/rollback-replay.py',
-             'tests/mpx6-install.d/flushdisk.py', 'tests/mpx6-install.d/kernel-rescue.py'):
+             'tests/mpx6-install.d/rollback-confirm.py', 'tests/mpx6-install.d/flushdisk.py',
+             'tests/mpx6-install.d/kernel-rescue.py'):
     expect('P2 rollback checks for ' + path, plan([path], **pr), 'pr', has=['mpx6-install', 'mpx6-staged'])
 
 # --- P10 the KVM split -----------------------------------------------------------------------
