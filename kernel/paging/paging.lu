@@ -630,6 +630,12 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
 /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
 /// `not_canonical` for an address outside the user half.
 pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
+    map_exact(pml4, va, pa, flags | US)
+}
+
+/// As map_user, but use the requested U/S bit on the first store. A
+/// remap can prepare a destination that user code must not yet access.
+pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if va % PAGE != 0 || pa % PAGE != 0 {
         return misaligned
     }
@@ -670,7 +676,7 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if old == PROMISED {
         frames.uncharge(1) // px203: another frame backs it; its promise is not needed
     }
-    set_entry(pt, i, pa | flags | US | P)
+    set_entry(pt, i, pa | flags | P)
     n4 + n3 + n2
 }
 

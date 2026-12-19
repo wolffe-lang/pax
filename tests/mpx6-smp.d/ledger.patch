@@ -284,8 +284,8 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 {
          return misaligned
 @@ -630,4 +662,5 @@
- /// `not_canonical` for an address outside the user half.
- pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
+ /// remap can prepare a destination that user code must not yet access.
+ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4)) // test kind 5
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned

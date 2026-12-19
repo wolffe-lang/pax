@@ -561,6 +561,10 @@ fn mapped(pml4: u64, va: u64) -> u64 {
 /// Map a zeroed frame at user page `va` with `flags` (RW, NX; U/S and P
 /// added). False when no frame or table is left (nothing mapped).
 fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
+    map_zero_exact(pml4, va, flags | paging.US)
+}
+
+fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
     // px166 (stage 3a, unit 2): a shootdown answered at every page, so a long
     // call (a multi-GiB eager map) never outlasts a requester's 1 s bound,
     // off the kernel lock or under it (kernel/tlb)
@@ -576,7 +580,7 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
         unsafe { ((v + i * 8) as *u64).write_volatile(0) }
         i += 1
     }
-    let r = paging.map_user(pml4, va, pa, flags) else 99
+    let r = paging.map_exact(pml4, va, pa, flags) else 99
     if r == 99 {
         frames.free(pa)
         return false
@@ -1649,13 +1653,7 @@ fn classify(a: u64, pml4: u64, old: u64, n: u64) -> (u64, u64, u64) {
 /// A zeroed frame at user page `pg` with the leaf flags `lf` (U/S taken
 /// away when `lf` has none: a PROT_NONE page made the old way).
 fn map_like(pml4: u64, pg: u64, lf: u64) -> bool {
-    if !map_zero(pml4, pg, lf & (paging.RW | paging.NX)) {
-        return false
-    }
-    if lf & paging.US == 0 {
-        let _ok = paging.protect_user(pml4, pg, lf)
-    }
-    true
+    map_zero_exact(pml4, pg, lf & (paging.US | paging.RW | paging.NX))
 }
 
 /// Zeroed frames for [lo, hi) with the flags `lf`, all or none.
@@ -1671,35 +1669,79 @@ fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64) -> bool {
     true
 }
 
-/// Move every present page of [from, from + n) to [to, to + n): its leaf
-/// moves, no byte is copied. False when a table could not be made (what
-/// moved is put back).
-fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {
-    var k: u64 = 0
-    while k < n {
-        let e = paging.leaf(pml4, from + k)
-        if e != 0 {
-            let pa = paging.unmap(pml4, from + k) else 0
-            let lf = e & (paging.RW | paging.US | paging.NX | paging.BORROWED | paging.COW)
-            if !put_leaf(pml4, to + k, pa, lf & !paging.US) {
-                let _back = put_leaf(pml4, from + k, pa, lf & !paging.US)
-                let _p = paging.protect_user(pml4, from + k, lf)
-                var j: u64 = 0
-                while j < k {
-                    let ej = paging.leaf(pml4, to + j)
-                    if ej != 0 {
-                        let pj = paging.unmap(pml4, to + j) else 0
-                        let fj = ej & (paging.RW | paging.US | paging.NX | paging.BORROWED | paging.COW)
-                        let _b = put_leaf(pml4, from + j, pj, fj & !paging.US)
-                        let _q = paging.protect_user(pml4, from + j, fj)
-                    }
-                    j += PAGE
-                }
-                return false
-            }
-            let _p = paging.protect_user(pml4, to + k, lf)
+// The source still owns the frame until its translations have been
+// removed on every CPU. Never make the alias accessible in the meantime.
+fn move_flags(e: u64) -> u64 {
+    e & (paging.RW | paging.NX | paging.BORROWED | paging.COW)
+}
+
+fn stage_leaf(pml4: u64, pg: u64, e: u64) -> bool {
+    let r = paging.map_exact(pml4, pg, e & ADDR, move_flags(e)) else 99
+    r != 99
+}
+
+// Drop aliases without freeing their frames, also on a partial attempt.
+fn unstage(pml4: u64, lo: u64, hi: u64) {
+    tlb.batch_begin(pml4)
+    var pg = paging.next_leaf(pml4, lo, hi)
+    while pg < hi {
+        tlb.answer()
+        let _pa = paging.unmap_batch(pml4, pg) else 0
+        pg = paging.next_leaf(pml4, pg + PAGE, hi)
+    }
+    tlb.batch_end(pml4)
+}
+
+fn stage_move(pml4: u64, from: u64, to: u64, n: u64) -> bool {
+    let hi = from + n
+    var pg = paging.next_leaf(pml4, from, hi)
+    while pg < hi {
+        tlb.answer()
+        let dst = to + (pg - from)
+        if !stage_leaf(pml4, dst, paging.leaf(pml4, pg)) {
+            unstage(pml4, to, dst)
+            return false
         }
-        k += PAGE
+        pg = paging.next_leaf(pml4, pg + PAGE, hi)
+    }
+    true
+}
+
+/// Move present leaves, not bytes. All allocation precedes the first
+/// removal. The two ranges are disjoint and the mm word excludes any
+/// fault or other map change, but not an ordinary user load or store.
+/// Retire at most one batch of consecutive pages with the same U/S bit
+/// before making that run accessible at its new address. The frame and
+/// its other flags are already in the destination PTE, even for a guard.
+fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {
+    if !stage_move(pml4, from, to, n) { return false }
+    let hi = from + n
+    var pg = paging.next_leaf(pml4, from, hi)
+    while pg < hi {
+        let lo = pg
+        let user = paging.leaf(pml4, pg) & paging.US
+        tlb.batch_begin(pml4)
+        while pg < hi && pg - lo < 256 * PAGE {
+            tlb.answer()
+            let e = paging.leaf(pml4, pg)
+            if e == 0 || e & paging.US != user { break }
+            let _pa = paging.unmap_batch(pml4, pg) else 0
+            pg += PAGE
+        }
+        tlb.batch_end(pml4)
+        if user != 0 {
+            tlb.batch_begin(pml4)
+            var at = lo
+            while at < pg {
+                tlb.answer()
+                let dst = to + (at - from)
+                let flags = move_flags(paging.leaf(pml4, dst)) | paging.US
+                let _ok = paging.protect_user_batch(pml4, dst, flags)
+                at += PAGE
+            }
+            tlb.batch_end(pml4)
+        }
+        pg = paging.next_leaf(pml4, pg, hi)
     }
     true
 }
