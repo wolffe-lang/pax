@@ -141,6 +141,27 @@ static void rm_reader(void *arg) {
     while (!rm_stop) { (void)*ptr; rm_warm = 1; }
     (void)*ptr; rm_stale = 1;
 }
+static void rm_write_protected(void *p) {
+    *(volatile U *)p = 999;
+    rm_stale = 1;
+}
+static void rm_protection(void) {
+    U a = rm_layout(3, MAP_PRIVATE_ANON);
+    *rm_ptr(a, 1) = 111;
+    if (sc(NR_MPROTECT, a, 3 * RM_PAGE, PROT_R)) exit_group(102);
+    L p = rm_change(a, 3, 4, 1);
+    if (p <= 0 || p == (L)a) exit_group(103);
+    for (U i = 1; i <= 3; i += 2) {
+        struct thr t;
+        rm_stale = rm_fault = 0;
+        if (spawn(&t, rm_write_protected, (void *)rm_ptr(p, i)) < 0) exit_group(104);
+        join(&t);
+        if (rm_stale || !rm_fault) exit_group(105);
+    }
+    if (*rm_ptr(p, 1) != 111 || *rm_ptr(p, 3)) exit_group(106);
+    rm_unmap(p, 4); rm_unmap(a, 4);
+    say("SMP-REMAP protection kept");
+}
 static void rm_move(void) {
     U sizes[] = {1, 32, 33, 256, 257, 1024, 8192};
     on(SIGSEGV, rm_segv);
@@ -189,6 +210,7 @@ static void rm_move(void) {
         if (again <= 0 || *rm_ptr(again, 299) != 1199) exit_group(85);
         rm_unmap(again, n + 300); rm_unmap(a, n + 1);
     }
+    rm_protection();
     audit_dump();
 }
 static volatile U rm_start_peer;
@@ -260,9 +282,24 @@ static void rm_races(void) {
         }
         int st = -1;
         int ok = child > 0 && wait4(child, &st, 0, 0) == child && st == ((mode == 23 || mode == 24) ? 7 << 8 : 0);
+        if (mode == 24 && ok) ok = rm_until(22) == 1;
         rm_report("race", mode, ok, 19);
     }
 }
 static void row_remap(U largest) {
-    rm_cases(); rm_work(largest); rm_move(); rm_races();
+    rm_cases(); rm_work(largest);
+    /* Reap the whole address space before comparing free frames. Empty
+       page tables are retained until then, including on a map failure. */
+    M = shared_page(); M->ntids = 0;
+    U ms, left;
+    U before = mem_free_settled(&ms, &left);
+    L p = fork();
+    if (p == 0) { mem_tid(); rm_move(); exit_group(0); }
+    int st = -1;
+    if (p < 0 || wait4(p, &st, 0, 0) != p || st) exit_group(107);
+    U after = mem_free_settled(&ms, &left);
+    struct ln l = {0};
+    ls(&l, "SMP-REMAP frames "); ld(&l, before); lc(&l, ' '); ld(&l, after); lc(&l, ' '); ld(&l, left); le(&l);
+    on(SIGSEGV, rm_segv);
+    rm_races();
 }
