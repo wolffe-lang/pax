@@ -12,9 +12,9 @@ the plant on the group's bound. pull.py judges with --hosted: only the bounds a 
 The groups (PULL-<name>, one PASS or FAIL line each; the plant, then the bound it turns red):
   ASK      hubpull-fsync-ext3-1   behind a hub the waiting call asks the hub, and the transfer ends by the pull
                                   (noask: HUBEND, the 30 s stage deadline instead)
-  ROOT     read-ext3-4            the waiting call asks the disk's root port, and the transfer ends by the pull
+  ROOT     fsync-ext2-1           the waiting call asks the disk's root port, and the transfer ends by the pull
                                   (ccs: ENDED)
-  RESET    read-ext3-4            a gone device is never reset (reset: RECOVER)
+  RESET    fsync-ext2-1           a gone device is never reset (reset: RECOVER)
   QUEUED   fill-ext2-1            a gone disk's dirty buffers, its queued writes too, given up and counted, none left
                                   (keepqueued: BUFFERS)
   NAMES    umeta-ext2-1           the unmount line names files lost only through their metadata (nometanames: LINE)
@@ -25,6 +25,8 @@ The groups (PULL-<name>, one PASS or FAIL line each; the plant, then the bound i
                                   (reportdecides: ERROR, a disk never pulled taken as gone)
   BOUND    hubstuck-fsync-ext3-4  on the stuck-hub witness, a hub that never ends a request is gone without the stage
                                   deadline (nobound: HUBEND)
+ROOT and RESET need a transfer in flight at the pull: a fsync's writes keep one there; a read row's pull can land
+between its transfers on an emulated CPU (under TCG, read-ext3-4 at the ccs plant was green once and red once).
 Proven only on Linux with KVM, never here: every timed bound (STALL, SEEN, OTHERWAIT, DEAFTIME, GIVEUP-TIME, UMOUNT's
 2 s; reported here with their times), the plants that only slow a row (giveup, k2), and the pull-moment sweep.
 """
@@ -45,9 +47,9 @@ GROUPS = [
     # name, row, plant, witness mode (None: none), the plant's bound, what the group shows
     ("ASK", "hubpull-fsync-ext3-1", "noask", None, "HUBEND",
      "behind a hub the waiting call asks the hub, and the transfer ends by the pull"),
-    ("ROOT", "read-ext3-4", "ccs", None, "ENDED",
+    ("ROOT", "fsync-ext2-1", "ccs", None, "ENDED",
      "the waiting call asks the disk's root port, and the transfer ends by the pull"),
-    ("RESET", "read-ext3-4", "reset", None, "RECOVER",
+    ("RESET", "fsync-ext2-1", "reset", None, "RECOVER",
      "a gone device is never reset"),
     ("QUEUED", "fill-ext2-1", "keepqueued", None, "BUFFERS",
      "a gone disk's dirty buffers, its queued writes too, given up and counted, none left"),
