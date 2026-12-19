@@ -552,7 +552,8 @@ class Suite:
         (self.out / "disk.dumpe2fs").write_text(dump)
         self.row("C0", not why, "; ".join(why) if why else
                  f"churn static, kmain_console ({', '.join(self.kernels)})"
-                 + (f" and its hold build ({', '.join(self.hold_kernels)})" if self.hold_kernels else "") + ", disk of {len(self.paths)} files in {DIRS} directories, "
+                 + (f" and its hold build ({', '.join(self.hold_kernels)})" if self.hold_kernels else "")
+                 + f", disk of {len(self.paths)} files in {DIRS} directories, "
                  f"{groups.group(1) if groups else '?'} blocks, clean")
         if why:
             sys.exit(1)
