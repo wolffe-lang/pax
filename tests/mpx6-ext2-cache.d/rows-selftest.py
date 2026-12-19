@@ -4,9 +4,11 @@ serial texts, no QEMU, no disk) judged by the real `Suite.klock` and `Suite.kloc
 must print and the number of takes it must ask for.
 
 A row that counts waits under the kernel lock (IO-, SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK, LARGE-READ, LARGE-PREAD)
-is judged only on a take whose window saw no request take 64 ms or more (churn's `klock-late` lines). Otherwise it
-is HOST-FAULT, neither PASS nor FAIL, and the boot is taken again; after 5 takes it is HOST-UNSOUND, a failure. The
-numbers are the rule's own, frozen here apart from rows.py's constants.
+is judged only on a take whose window had no off-lock budget run out (churn's `klock-late` lines, their `budget-out`
+count: a call that waited off the lock for a disk as long as it may, then went on to wait under it). Otherwise it is
+HOST-FAULT, neither PASS nor FAIL, and the boot is taken again; after 5 takes it is HOST-UNSOUND, a failure. A
+request's length alone never voids a window: it is reported. The numbers are the rule's own, frozen here apart from
+rows.py's constants.
 
 The witness, FLUSH-HOLD-klockhold, is an expected-red row tied to pax#957 (tests/expected-red.py's table). Red as
 predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain, 100,000 us under the lock):
@@ -20,7 +22,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BOUND_MS, TAKES = 64, 5
+OUT_KEY, TAKES = "budget-out", 5
 COVERED = ("IO-UNDER-KLOCK-klock2", "SYNC-UNDER-KLOCK-klock2", "META-UNDER-KLOCK-klock2", "FLUSHER-UNDER-KLOCK-klock2",
            "RAW-UNDER-KLOCK-klock2", "LARGE-READ-klock2", "LARGE-PREAD-klock2")
 # each covered row's window: the phase before it and its own
@@ -29,7 +31,8 @@ WINDOW = {"IO-UNDER-KLOCK-klock2": "write", "SYNC-UNDER-KLOCK-klock2": "sync", "
           "LARGE-PREAD-klock2": "pread"}
 PHASES = ("start", "write", "small1", "exec1", "small2", "exec2", "sync0", "fsync", "fdatasync", "syncfs", "sync",
           "meta0", "made", "meta", "flusher0", "flusher", "raw0", "raw", "read0", "read", "pread0", "pread")
-LATE_KEYS = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us")
+LATE_KEYS = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us",
+             "budget-out")
 
 
 def load_expected_red():
@@ -49,11 +52,12 @@ def load_rows():
     return mod
 
 
-def take(rows, over=(), late_only=(), data_wait=(), no_late=False):
+def take(rows, over=(), late_only=(), data_wait=(), no_late=False, out=(), no_out=False):
     """One klock2 take's serial text. `over`: the windows (by their closing phase) where one request took 100 ms (the
     64 ms bucket and below reached); `late_only`: windows with 500 ends first seen by a pump, none timed; `data_wait`:
-    windows where a file's data was awaited under the lock; `no_late`: no klock-late lines at all."""
-    out = []
+    windows where a file's data was awaited under the lock; `out`: windows where a call's off-lock budget ran out;
+    `no_late`: no klock-late lines at all; `no_out`: klock-late lines without the budget-out pair (an older kernel)."""
+    lines = []
     under = off = 0
     data = 0
     ur = 0
@@ -77,27 +81,30 @@ def take(rows, over=(), late_only=(), data_wait=(), no_late=False):
             lat["longest-us"] = max(lat["longest-us"], 100000)
         if ph in late_only:
             lat["late"] += 500
+        if ph in out:
+            lat["budget-out"] += 1
         disk0 = reads.get(ph, 20 if ph not in ("start", "write", "small1", "small2") else 10)
-        out.append(f"klock: {ph} under-klock {under} under-klock-data {data} off-klock {off} exec-hold-max 1 "
-                   f"exec-hold-last {hold_last.get(ph, 1)} exec-copy-last 1 disk0-reads {disk0}")
-        out.append(f"klock-under: {ph} data {data} meta-read {ur} meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0")
+        lines.append(f"klock: {ph} under-klock {under} under-klock-data {data} off-klock {off} exec-hold-max 1 "
+                     f"exec-hold-last {hold_last.get(ph, 1)} exec-copy-last 1 disk0-reads {disk0}")
+        lines.append(f"klock-under: {ph} data {data} meta-read {ur} meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0")
         if not no_late:
-            out.append(f"klock-late: {ph} " + " ".join(f"{k} {lat[k]}" for k in LATE_KEYS))
+            keys = [k for k in LATE_KEYS if not (no_out and k == "budget-out")]
+            lines.append(f"klock-late: {ph} " + " ".join(f"{k} {lat[k]}" for k in keys))
         if ph == "write":
-            out.append("klock: wrote 2 x 32 MiB in 130 ms")
+            lines.append("klock: wrote 2 x 32 MiB in 130 ms")
         if ph in ("small1", "small2", "exec1", "exec2"):
             k = ph[-1]
-            out.append(f"klock: {'small' if ph.startswith('small') else 'exec'} {k} status 0 in 10 ms")
+            lines.append(f"klock: {'small' if ph.startswith('small') else 'exec'} {k} status 0 in 10 ms")
         if ph == "raw":
-            out.append("klock: raw wrote 4195304 bytes, read them back, 0 pieces differ")
+            lines.append("klock: raw wrote 4195304 bytes, read them back, 0 pieces differ")
         if ph in ("read", "pread"):
             at = rows.LARGE_AT[ph]
             end = 19 if ph == "pread" else at + rows.LARGE_SIZE
-            out.append(f"klock: large {ph} count {rows.LARGE_SIZE} offset {end} adler {CHECKS[ph]}")
-    out.append("klock: coherent fork cow truncate busy=1")
-    out.append("klock: end")
-    out.append("PAX: init /bin/churn ended with status 0; nothing left to run")
-    return "\n".join(out) + "\n"
+            lines.append(f"klock: large {ph} count {rows.LARGE_SIZE} offset {end} adler {CHECKS[ph]}")
+    lines.append("klock: coherent fork cow truncate busy=1")
+    lines.append("klock: end")
+    lines.append("PAX: init /bin/churn ended with status 0; nothing left to run")
+    return "\n".join(lines) + "\n"
 
 
 CHECKS = {"read": "0badc0de", "pread": "0ddba11c"}
@@ -111,13 +118,13 @@ def hold_take(flush=5, victim=5, under_us=520000, held=10, meta_write=11, data=0
         "disk0-reads 30",
         "klock-under: hold0 data 0 meta-read 5 meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0",
         "klock-late: hold0 seen 50 over-16ms 0 over-64ms 0 over-256ms 0 over-1024ms 0 late 3 under-us 200 "
-        "longest-us 900 held 0 victim 0",
+        "longest-us 900 held 0 victim 0 budget-out 0",
         "hold: wrote 400 MiB in 100 files in 12010 ms",
         f"klock: hold under-klock {10 + du} under-klock-data {data} off-klock 3100 exec-hold-max 0 exec-hold-last 0 "
         "exec-copy-last 0 disk0-reads 30",
         f"klock-under: hold data {data} meta-read 10 meta-write {meta_write} journal 0 flush {flush} raw 0 other 0 usb 0",
         f"klock-late: hold seen 3000 over-16ms {flush} over-64ms {flush} over-256ms 0 over-1024ms 0 late 40 "
-        f"under-us {200 + under_us} longest-us 100500 held {held} victim {victim}",
+        f"under-us {200 + under_us} longest-us 100500 held {held} victim {victim} budget-out 4",
         "hold: end",
         "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
 
@@ -190,25 +197,35 @@ def check(rows, title, takes, want_boots, want_failed, expect, method="klock", r
 def main():
     rows = load_rows()
     covered_pass = {n: ["PASS"] for n in COVERED}
+    every = ("write", "sync", "meta", "flusher", "raw", "read", "pread")
     cases = [
-        ("every window inside the bound: one take, each covered row judged", [take(rows)], 1, 0, covered_pass),
-        ("ends seen late, none timed over the bound: judged", [take(rows, late_only=("write", "flusher"))], 1, 0,
-         covered_pass),
-        ("a data wait under the lock inside the bound: a kernel FAIL, no second take",
+        ("no budget run out in any window: one take, each covered row judged", [take(rows)], 1, 0, covered_pass),
+        ("ends seen late, no budget run out: judged", [take(rows, late_only=("write", "flusher"))], 1, 0, covered_pass),
+        ("a request of 100 ms in every window, no budget run out: judged on the one take, never voided",
+         [take(rows, over=every)], 1, 0, covered_pass),
+        ("a data wait under the lock, no budget run out: a kernel FAIL, no second take",
          [take(rows, data_wait=("write",))], 1, 1, dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["FAIL"]})),
-        ("the write window over the bound once: HOST-FAULT, taken again, then judged",
-         [take(rows, over=("write",)), take(rows)], 2, 0,
+        ("a data wait beside a request of 100 ms, no budget run out: the kernel's FAIL, not the host's",
+         [take(rows, over=("write",), data_wait=("write",))], 1, 1,
+         dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["FAIL"]})),
+        ("a budget run out in the write window, no request of 64 ms: HOST-FAULT, taken again, then judged",
+         [take(rows, out=("write",)), take(rows)], 2, 0,
          dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]})),
-        ("a data wait in a window over the bound: HOST-FAULT, never FAIL; judged on the sound take",
-         [take(rows, over=("write",), data_wait=("write",)), take(rows)], 2, 0,
+        ("a data wait in a window where a budget ran out: HOST-FAULT, never FAIL; judged on the sound take",
+         [take(rows, out=("write",), data_wait=("write",)), take(rows)], 2, 0,
          dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]})),
-        ("the flusher window over the bound in all 5 takes: HOST-UNSOUND, a failure, never PASS or FAIL",
-         [take(rows, over=("flusher",)) for _ in range(TAKES)], TAKES, 1,
+        ("a budget run out in the flusher window in all 5 takes: HOST-UNSOUND, a failure, never PASS or FAIL",
+         [take(rows, out=("flusher",)) for _ in range(TAKES)], TAKES, 1,
          dict(covered_pass, **{"FLUSHER-UNDER-KLOCK-klock2": ["HOST-FAULT"] * TAKES + ["HOST-UNSOUND"]})),
+        ("a budget run out in every window in all 5 takes: every covered row HOST-UNSOUND, none PASS or FAIL",
+         [take(rows, out=every, data_wait=("write",)) for _ in range(TAKES)], TAKES, len(COVERED),
+         {n: ["HOST-FAULT"] * TAKES + ["HOST-UNSOUND"] for n in COVERED}),
         ("no klock-late lines: every covered row FAILs, none sound by default",
          [take(rows, no_late=True)], 1, len(COVERED), {n: ["FAIL"] for n in COVERED}),
-        ("two windows over the bound in turn: each judged on its own first sound take",
-         [take(rows, over=("write", "raw")), take(rows, over=("raw",)), take(rows)], 3, 0,
+        ("klock-late lines without budget-out (an older kernel): every covered row FAILs, none sound by default",
+         [take(rows, no_out=True)], 1, len(COVERED), {n: ["FAIL"] for n in COVERED}),
+        ("two windows with budgets run out in turn: each judged on its own first sound take",
+         [take(rows, out=("write", "raw")), take(rows, out=("raw",)), take(rows)], 3, 0,
          dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"],
                                "RAW-UNDER-KLOCK-klock2": ["HOST-FAULT", "HOST-FAULT", "PASS"]})),
     ]
@@ -231,10 +248,11 @@ def main():
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
     good += listed
-    rule = getattr(rows, "LATE_BOUND_MS", None), getattr(rows, "LATE_TAKES", None)
-    frozen = rule == (BOUND_MS, TAKES)
-    print(("PASS" if frozen else "FAIL") + f" ROWS-SELFTEST the rule's numbers in rows.py: bound and takes {rule}, "
-          f"want ({BOUND_MS}, {TAKES})")
+    rule = getattr(rows, "LATE_OUT", None), getattr(rows, "LATE_TAKES", None)
+    frozen = rule == (OUT_KEY, TAKES) and not hasattr(rows, "LATE_BOUND_MS")
+    print(("PASS" if frozen else "FAIL") + f" ROWS-SELFTEST the rule's numbers in rows.py: trigger and takes {rule}, "
+          f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
+          f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'})")
     total = len(cases) + 1 + len(witness) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
