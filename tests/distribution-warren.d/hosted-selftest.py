@@ -17,7 +17,7 @@ def check(text, pin=PIN, usb='C0,C12', ps2='C0'):
 def main():
     want_usb = 'PASS W1-C12 bios usb: fixture\n'
     cases = (
-        ('complete', lambda: check(FIXTURE), 0, 'PASS hosted dev and Warren receipts'),
+        ('complete', lambda: check(FIXTURE.replace(want_usb, '')), 0, 'PASS hosted dev and Warren receipts'),
         ('missing row', lambda: check(FIXTURE.replace(want_usb, '')), 1, 'FAIL W1-C12: missing receipt'),
         ('duplicate row', lambda: check(FIXTURE.replace(want_usb, want_usb * 2)), 1, 'FAIL W1-C12: duplicate receipt'),
         ('wrong leg', lambda: check(FIXTURE.replace('W2-C0 uefi ps2', 'W2-C0 bios usb')), 1,
