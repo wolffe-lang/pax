@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A space's resident pages are counted as they change, not walked before each unmap.** `munmap`, a shrinking
+  `brk`, `MAP_FIXED` over mapped pages, `madvise`, `mremap` smaller and a truncate's cut each read the process's
+  resident set before they lower it (getrusage's peak), as do getrusage, `/proc/<pid>/status` and `stat`, exec and a
+  reap. That read walked every entry of every page table in the space, so a small `munmap` cost more the more the
+  process held. The kernel now keeps the count in the space's own top-level table, in an entry that is never
+  present, and changes it where a user page is mapped or unmapped; the read is one word. A test build given
+  `pax.rsscheck` walks the tables at every read and every free and stops on any difference (MEM-RSS-CHECK, over
+  every path that maps or unmaps a user page), and VM-UNMAP-FLAT holds a 64 KiB `munmap` with 128 MiB resident to at
+  most 1.5 times one with 8 MiB under KVM.
+
 - **The kernel is built by wolf 0.2.48, and a release build takes about a sixth of the time** (wolf-lang#983).
   `kernel/wolf.pin` moves from wolf 0.2.35 to 0.2.48 by archive digest, and lupin, `tests/mkw`'s second machine,
   from 0.1.56 to 0.1.64, 0.2.48's pairing. No kernel source changes. A release build of kmain_console took 1,311 s
