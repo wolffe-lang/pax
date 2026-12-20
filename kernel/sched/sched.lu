@@ -5914,6 +5914,7 @@ fn calibrate() {
     let n0 = sv(S_NS0)
     if now > t0 && ns > n0 {
         put_sv(S_MULT, rate(ns - n0, now - t0))
+        timer.set_tsc_rate(sv(S_MULT)) // kernel/timer's relative waits may count from the TSC now
     }
 }
 
