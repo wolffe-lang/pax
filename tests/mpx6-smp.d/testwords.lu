@@ -78,6 +78,16 @@
 //! `pax.picksame`: the old page walks run first as a pure oracle (kernel/vm's `same_expect`); `same_check` compares its
 //! answer with `place`'s and says `testwords: picksame MISMATCH ...` on a difference, and a running
 //! `testwords: picksame calls C mismatches M` every 64 calls.
+//!
+//! `pax.turnstall=CYCLES` (tests/mpx6-smp's KLOCK-FREE-COUNT and KLOCK-PASSOVER-BOUND): what a host that does not run a
+//! waiting processor does at its turn, made to happen. The probe's getppid(0x5105ca16) holds the kernel lock
+//! STALL_HOLD_US under the lock, deaf, so the other processors' entries queue behind it; it then sends test op 0x53 to the
+//! processor whose ticket is the next turn (each processor's latest ticket kept on `ts_page` by kernel/klock's `enter`,
+//! the test build's hooks `ledger_look` and `ledger_drew`) and waits, 1 ms at most, for that processor's mark. That
+//! processor, spinning in `enter` with interrupts off, answers op 0x53 by marking itself and staying CYCLES cycles in its
+//! answer, so when the call gives the lock back the turn stands free and unclaimed that long, unless another waiter
+//! passes it over first. The rounds sent, those with no waiter on the next turn and those whose mark did not come are
+//! counted, and /proc/pax-klock prints them (`turnstall cycles C sent S none N late L`).
 
 use boot_info
 use frames
@@ -208,6 +218,18 @@ var ov_max: u64 = 0
 var ov_passed: u64 = 0
 var ov_pmax: u64 = 0
 const NO_LOOK: u64 = 0xffffffffffffffff
+// `pax.turnstall` (the header's last paragraph): op 0x53, the probe's mark, the call's hold, the stall in cycles (0: no
+// word), the page of tickets (word c: processor c's latest ticket + 1) and marks (word TS_MARKS + c), and the rounds'
+// counts, each written by the kernel lock's holder
+const STALL_OP: u64 = 0x53 // an op of its own: kernel/tlb's are 1, 2 (ipi's STOP) and 5, the test build's 3 and 4
+const STALL_MARK: u64 = 0x5105ca16
+const STALL_HOLD_US: u64 = 2000
+const TS_MARKS: u64 = 64
+var turnstall: u64 = 0
+var ts_page: u64 = 0
+var ts_sent: u64 = 0
+var ts_none: u64 = 0
+var ts_late: u64 = 0
 
 pub fn start() {
     if boot_info.cmdline_has("pax.nopoweroff") {
@@ -296,6 +318,25 @@ pub fn start() {
         log.put("testwords: pax.slowcall=")
         log.dec(sc as int)
         log.line(" (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel lock, interrupts off")
+    }
+    // KLOCK-FREE-COUNT and KLOCK-PASSOVER-BOUND: a waiter held at its turn (the header's last paragraph)
+    let st = word_ms("pax.turnstall")
+    if st != 0 {
+        let tp = frames.alloc() else 0
+        if tp == 0 {
+            log.line("testwords: pax.turnstall: its page refused (kernel/frames): no turn stalled")
+        } else {
+            zero_page(tp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any program runs; `ts_page` last, so a processor that
+            // reads it set finds the page zeroed and the stall's cycles set.
+            unsafe {
+                turnstall = st
+                ts_page = tp + frames.hhdm()
+            }
+            log.put("testwords: pax.turnstall=")
+            log.dec(st as int)
+            log.line(" (a test kernel): getppid(0x5105ca16) holds the kernel lock 2 ms, then the waiter on the next turn stays that many cycles in its spin")
+        }
     }
     // amendment 15 (MEM-PANIC-STOP, the panicbusy kind): op 3 to another processor MS ms before the slow call's end
     let pb = word_ms("pax.panicbusy")
@@ -731,6 +772,9 @@ pub fn op(r: u64) -> bool {
     if r & 0xff == SLOW_OP {
         slow_busy()
     }
+    if r & 0xff == STALL_OP {
+        stall_here()
+    }
     if r & 0xff == TEST_OP {
         if how_many() == 2 && !meet_other() {
             panic.fail("testwords: a test panic alone (the other target was not in within 1000 ms), cpu ", percpu.index())
@@ -837,9 +881,75 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
         lockled.arm_restart(a == RESTART_ARM)
         return 0
     }
+    if a == STALL_MARK {
+        return turn_stall()
+    }
     // # Safety: written once at the boot (`start`).
     let ms = unsafe { slowcall }
     if a != SLOW_MARK || ms == 0 { 0 } else { panic_busy(ms) }
+}
+
+/// `pax.turnstall` (the header's last paragraph), in kernel/user's getppid under the kernel lock with interrupts off:
+/// STALL_HOLD_US held here, deaf, then op 0x53 to the processor whose latest ticket is the turn after this processor's
+/// own (kernel/klock's TICKET, the third word of `pax_klock`), and its mark waited for, 1 ms at most. Always 0: kernel/user
+/// waits nothing more. Nothing without the word or before the TSC's rate is measured.
+fn turn_stall() -> u64 {
+    // # Safety: written once at the boot (`start`), and `tsc_hz` once by CPU 0's tick in the first second.
+    let (cycles, p, hz) = unsafe { (turnstall, ts_page, tsc_hz) }
+    if cycles == 0 || p == 0 || hz == 0 {
+        return 0
+    }
+    let until = tsc() + hz / 1000000 * STALL_HOLD_US
+    while tsc() < until {}
+    // # Safety: kernel/klock's TICKET word, 8-aligned inside `pax_klock`'s first line, written by the holder alone:
+    // this processor, which holds the lock.
+    let mine = unsafe { ((pax_klock as u64 + 16) as *u64).read_volatile() }
+    let me = percpu.index()
+    var c: u64 = 0
+    var found = false
+    while !found && c < ipi.count() && c < MAXCPU {
+        if c != me && rd(p + c * 8) == mine + 2 {
+            found = true
+        } else {
+            c += 1
+        }
+    }
+    if !found {
+        // # Safety: written by the kernel lock's holder alone, which this processor is.
+        unsafe { ts_none += 1 }
+        return 0
+    }
+    wr(p + (TS_MARKS + c) * 8, 0)
+    let g = ipi.next_gen()
+    let q = ipi.record(c)
+    percpu.put(q, percpu.TLB_REQ, (g << 8) | STALL_OP)
+    ipi.send(percpu.get(q, percpu.APIC), ipi.VECTOR)
+    let bound = tsc() + hz / 1000
+    while rd(p + (TS_MARKS + c) * 8) == 0 && tsc() < bound {
+        sync.relax()
+    }
+    if rd(p + (TS_MARKS + c) * 8) != 0 {
+        // # Safety: as above.
+        unsafe { ts_sent += 1 }
+    } else {
+        // # Safety: as above.
+        unsafe { ts_late += 1 }
+    }
+    0
+}
+
+/// `pax.turnstall`, on the waiter given op 0x53 in its answer (kernel/klock's spin, interrupts off): its mark, then the
+/// word's cycles here.
+fn stall_here() {
+    // # Safety: written once at the boot (`start`).
+    let (cycles, p) = unsafe { (turnstall, ts_page) }
+    let c = percpu.index()
+    if p == 0 || c >= MAXCPU {
+        return
+    }
+    wr(p + (TS_MARKS + c) * 8, 1)
+    let until = tsc() + cycles
+    while tsc() < until {}
 }
 
 /// Amendment 15 (`pax.panicbusy=PB`, MEM-PANIC-STOP's forcing word): the slow call of `ms` ms, under the kernel lock
@@ -936,14 +1046,16 @@ fn tsc() -> u64 {
 }
 
 fn rd(a: u64) -> u64 {
-    // # Safety: a word of the ledger's pages (taken at `start`, through the HHDM), of the trampoline's frame, or of
-    // pax#594's targets' page (`meet`, taken at `start`).
+    // # Safety: a word of the ledger's pages (taken at `start`, through the HHDM), of the trampoline's frame, of
+    // pax#594's targets' page (`meet`, taken at `start`) or of `pax.turnstall`'s page (`ts_page`, taken at `start`).
     unsafe { (a as *u64).read_volatile() }
 }
 
 fn wr(a: u64, v: u64) {
-    // # Safety: a word of the ledger's pages, which the kernel lock's holder alone writes; or of pax#594's targets'
-    // page (`meet`), whose each word one processor alone writes (word 3 CPU 1; word i target i).
+    // # Safety: a word of the ledger's pages, which the kernel lock's holder alone writes; of pax#594's targets'
+    // page (`meet`), whose each word one processor alone writes (word 3 CPU 1; word i target i); or of
+    // `pax.turnstall`'s page (`ts_page`): a ticket word by its own processor alone, a mark cleared by the lock's
+    // holder before it sends op 0x53 and set by its target.
     unsafe { (a as *u64).write_volatile(v) }
 }
 
@@ -1053,13 +1165,26 @@ pub fn ledger_now() -> u64 {
 }
 
 /// pax#851: kernel/klock's `enter`, at an entry's first look (before the spin; with tickets, after the first draw):
-/// the fresh acquisitions counted so far (NO_LOOK until the ledger has its pages).
-pub fn ledger_look() -> u64 {
+/// the fresh acquisitions counted so far (NO_LOOK until the ledger has its pages). The ticket `t` drawn is kept for
+/// `pax.turnstall` (`ledger_drew`).
+pub fn ledger_look(t: u64) -> u64 {
+    ledger_drew(t)
     if dir() == 0 {
         return NO_LOOK
     }
     // # Safety: a count only the lock's holder writes and that only grows, read without the lock.
     unsafe { ov_acq }
+}
+
+/// kernel/klock's `enter`, after each ticket it draws (the first through `ledger_look`, a new one after a pass-over
+/// here): this processor's latest ticket `t`, kept on `pax.turnstall`'s page for `turn_stall`. Nothing without the word.
+pub fn ledger_drew(t: u64) {
+    // # Safety: written once at the boot (`start`).
+    let p = unsafe { ts_page }
+    let c = percpu.index()
+    if p != 0 && c < MAXCPU {
+        wr(p + c * 8, t + 1)
+    }
 }
 
 /// pax#851: kernel/klock's `enter`, holding the lock it has just taken fresh: the acquisitions others made since this
@@ -1725,6 +1850,16 @@ pub fn ledger_text(base: u64) -> u64 {
     let overs = unsafe { ((pax_klock as u64 + 80) as *u64).read_volatile() }
     n = put_dec(base, put_s(base, n, " overs "), overs)
     n = put_b(base, n, 10)
+    // `pax.turnstall`'s rounds (KLOCK-FREE-COUNT, KLOCK-PASSOVER-BOUND), where the word was given
+    // # Safety: written once at the boot (`start`), the counts under the kernel lock alone, which the reader holds.
+    let (tsc_c, tss, tsn, tsl) = unsafe { (turnstall, ts_sent, ts_none, ts_late) }
+    if tsc_c != 0 {
+        n = put_dec(base, put_s(base, n, "turnstall cycles "), tsc_c)
+        n = put_dec(base, put_s(base, n, " sent "), tss)
+        n = put_dec(base, put_s(base, n, " none "), tsn)
+        n = put_dec(base, put_s(base, n, " late "), tsl)
+        n = put_b(base, n, 10)
+    }
     let detail = detail_cpu()
     var c: u64 = 0
     while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
