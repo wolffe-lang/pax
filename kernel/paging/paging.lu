@@ -65,6 +65,21 @@
 //! live structures needs INVLPG for its page (SDM vol. 3A §4.10.4.1,
 //! APM vol. 2 §5.5), which `unmap` issues.
 //!
+//! **The resident count.** Each user space's present user leaves are counted as they are made and taken away, so
+//! `user_pages` (a process's resident set: the peak before every call that lowers it, getrusage, /proc status and
+//! stat, exec and a reap) reads one word, not every entry of every table the space has. The count lives in its space's
+//! own PML4, in entry RSS_SLOT of the kernel half, a slot no kernel mapping uses: that entry is never present (bit 0,
+//! P, stays clear), and the processor ignores every other bit of a not-present entry (SDM vol. 3A §4.5, the paging
+//! structures' entry formats; APM vol. 2 §5.3.3), so it holds the count shifted left one bit. Every write of a user
+//! leaf is this module's (`set_entry` is private), and the user half has no large page, so a present user leaf appears
+//! in `map_exact` (`map_user`'s) and `back_promised` alone, and goes in `unmap_at` alone (`unmap`, `unmap_batch`,
+//! `drop_promise`); `protect_at` keeps a present leaf present, and a promise is not present. `new_space` starts the
+//! count at nothing (and refuses a kernel whose PML4 maps the slot), and `free_user` takes the space away with its
+//! PML4. Each space's leaves are changed under its mm word (kernel/sched) or while it is private (a fork's copy being
+//! built, an exec's root before it is published, a space no thread runs), so one space's adds never race; they are
+//! atomic regardless. A test kernel given `pax.rsscheck` (kernel/testwords) also walks the space, the count's old way,
+//! at every read and at every free, and stops by name at a difference.
+//!
 //! Page tables come from px02's frame allocator (each zeroed here:
 //! frames come back unzeroed) and are reached through its HHDM offset;
 //! the allocator finds its own state (a module `var`, px05), so no
@@ -96,6 +111,7 @@ use log
 use screen
 use tlb
 use panic
+use testwords
 
 extern "c" fn pax_cr0() -> u64
 extern "c" fn pax_cr3() -> u64
@@ -158,6 +174,8 @@ const USER_TABLE: u64 = P | RW | US // an upper-level entry in the user half
 pub const USER_TOP: u64 = 0x0000800000000000
 const KERNEL_FIRST: u64 = 256 // the kernel half's first PML4 slot
 const KERNEL_HALF: u64 = 0xffff800000000000 // px14: the kernel half's first address
+const RSS_SLOT: u64 = 510 // the kernel-half PML4 entry a user space keeps its resident count in (the header)
+const RSS_ONE: u64 = 2 // one page in that entry: the count shifted left one bit, P (bit 0) clear
 
 const PAGE: u64 = 4096
 const LARGE: u64 = 2097152 // 2 MiB
@@ -266,6 +284,30 @@ fn entry(t: u64, i: u64) -> u64 {
 fn set_entry(t: u64, i: u64, v: u64) {
     // # Safety: as `entry`.
     unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).write_volatile(v) }
+}
+
+/// The word of the PML4 at physical `pml4` that holds its space's resident count (`RSS_SLOT`'s entry).
+fn rss_word(pml4: u64) -> u64 {
+    frames.hhdm() + pml4 + RSS_SLOT * ENTRY_BYTES
+}
+
+/// One more present user leaf in the space at `pml4`.
+fn rss_up(pml4: u64) {
+    // # Safety: RSS_SLOT's entry of a PML4 this module made (`new_space`), through the HHDM; never present, so no
+    // processor's walk reads it; written only by these atomic adds and `new_space`.
+    let _o = unsafe { (rss_word(pml4) as *u64).atomic_add(RSS_ONE, Order.relaxed) }
+}
+
+/// One fewer.
+fn rss_down(pml4: u64) {
+    // # Safety: as `rss_up`.
+    let _o = unsafe { (rss_word(pml4) as *u64).atomic_sub(RSS_ONE, Order.relaxed) }
+}
+
+/// The present user leaves the space at `pml4` holds, as counted.
+fn resident(pml4: u64) -> u64 {
+    // # Safety: as `rss_up`.
+    unsafe { (rss_word(pml4) as *u64).atomic_load(Order.relaxed) } >> 1
 }
 
 /// A fresh frame, zeroed, for a table; 0 when the allocator is empty
@@ -565,6 +607,9 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
         return not_mapped
     }
     set_entry(pt, i, 0)
+    if va < USER_TOP {
+        rss_down(pml4) // a user leaf gone: its space's resident count (the header)
+    }
     // px14: a kernel-half page's tables are shared by every address
     // space (`new_space` copies the PML4's entries 256-511), so its
     // translation may be cached whichever PML4 is live: a thread's stack
@@ -598,6 +643,13 @@ pub fn new_space(kernel: u64) -> u64 {
         set_entry(t, i, entry(kernel, i))
         i += 1
     }
+    if entry(kernel, RSS_SLOT) & P != 0 {
+        panic.fail(
+            "paging: the kernel maps the PML4 slot a space keeps its resident count in; PML4",
+            kernel,
+        )
+    }
+    set_entry(t, RSS_SLOT, 0) // the resident count starts at nothing
     t
 }
 
@@ -677,6 +729,7 @@ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         frames.uncharge(1) // px203: another frame backs it; its promise is not needed
     }
     set_entry(pt, i, pa | flags | P)
+    rss_up(pml4) // a user leaf made present (the header)
     n4 + n3 + n2
 }
 
@@ -901,6 +954,7 @@ pub fn back_promised(pml4: u64, va: u64, flags: u64) -> bool {
     // # Safety: the whole frame just taken, through the HHDM.
     unsafe { pax_tree_zero(frames.hhdm() + pa, PAGE) }
     set_entry(pt, i, pa | flags | US | P | PROMISED)
+    rss_up(pml4) // a user leaf made present (the header)
     true
 }
 
@@ -960,6 +1014,7 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
     }
     tlb.space(pml4) // px166: no other processor's CR3 holds it either
     var n: u64 = 0
+    var leaves: u64 = 0 // its present user leaves, what its resident count must say (a test kernel's check)
     var owed: u64 = 0 // px203: its promised leaves
     var i4: u64 = 0
     while i4 < KERNEL_FIRST {
@@ -980,6 +1035,9 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
                             while i1 < ENTRIES {
                                 if service { tlb.answer() }
                                 let e1 = entry(pt, i1)
+                                if e1 & P != 0 {
+                                    leaves += 1
+                                }
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
                                     frames.free(e1 & ADDR) // px62: a borrowed frame is its file's
                                     n += 1
@@ -1003,6 +1061,9 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
         }
         i4 += 1
     }
+    if testwords.rss_on() {
+        testwords.rss_freed(resident(pml4), leaves, pml4) // the count against the leaves found (`pax.rsscheck`)
+    }
     frames.free(pml4)
     if owed > 0 {
         frames.uncharge(owed)
@@ -1012,8 +1073,21 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
 
 /// px34: how many user pages the structures at `pml4` map (every present
 /// leaf of the user half: a process's resident set, as
-/// `/proc/self/status` counts it). Only read, through the HHDM.
+/// `/proc/self/status` counts it): the count the space keeps (the header),
+/// one read. A test kernel given `pax.rsscheck` walks the space too, and
+/// stops by name when the two differ (kernel/testwords).
 pub fn user_pages(pml4: u64) -> u64 {
+    let n = resident(pml4)
+    if testwords.rss_on() {
+        testwords.rss_compare(n, user_pages_walked(pml4), pml4)
+    }
+    n
+}
+
+/// The resident set walked: every present leaf of the user half, each entry
+/// of each table read (what `user_pages` did before the count, kept for the
+/// test kernel's check). Only read, through the HHDM.
+fn user_pages_walked(pml4: u64) -> u64 {
     var n: u64 = 0
     var i4: u64 = 0
     while i4 < KERNEL_FIRST {
