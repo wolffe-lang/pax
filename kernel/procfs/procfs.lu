@@ -1523,6 +1523,8 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, klock.passovers())
     n = put_s(base, n, " pass-cycles ")
     n = put_dec(base, n, klock.pass_cycles())
+    n = put_s(base, n, "\nklock wait-every ")
+    n = put_dec(base, n, klock.wait_every())
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
@@ -1588,6 +1590,8 @@ fn paxcpus(base: u64) -> u64 {
             n = put_dec(base, n, percpu.get(r, percpu.KLOCK_FREE))
             n = put_s(base, n, " klock-waits ")
             n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAITS))
+            n = put_s(base, n, " klock-timed ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WTIMED))
         }
         n = put_b(base, n, 10)
         i += 1
