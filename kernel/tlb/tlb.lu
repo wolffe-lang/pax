@@ -256,6 +256,7 @@ pub fn lock(w: u64) -> u64 {
     // # Safety: the cast only; every access below states its own.
     let p = unsafe { w as *u64 }
     var held = false
+    var s0: u64 = 0 // kernel/klock's held counter: the TSC at the first look that did not take the word
     while !held {
         // # Safety: `w` is a lock word the kernel owns, 8-aligned (a process
         // area's A_MM, or kernel/sync's word 8); every access is atomic.
@@ -266,9 +267,20 @@ pub fn lock(w: u64) -> u64 {
             held = ok && old == 0
         }
         if !held {
+            if s0 == 0 {
+                // # Safety: fpu.S's RDTSC.
+                s0 = unsafe { pax_rdtsc() }
+            }
             answer()
             sync.relax()
         }
+    }
+    // kernel/klock's held counter: a spin made holding the kernel lock, in this processor's HELD_MMSPIN
+    if s0 != 0 && klock_holder(percpu.index()) {
+        // # Safety: fpu.S's RDTSC.
+        let s1 = unsafe { pax_rdtsc() }
+        let r = percpu.mine()
+        percpu.put(r, percpu.HELD_MMSPIN, percpu.get(r, percpu.HELD_MMSPIN) + (if s1 > s0 { s1 - s0 } else { 0 }))
     }
     if w != sync.shoot() {
         percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
@@ -445,6 +457,12 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
             }
         }
         i += 1
+    }
+    // kernel/klock's held counter: the answers waited for holding the kernel lock, in this processor's HELD_SHOOT
+    if klocked {
+        // # Safety: as above.
+        let t1 = unsafe { pax_rdtsc() }
+        percpu.put(me, percpu.HELD_SHOOT, percpu.get(me, percpu.HELD_SHOOT) + (if t1 > t0 { t1 - t0 } else { 0 }))
     }
     if long_cyc != 0 {
         // # Safety: module state, written under the shoot word (held here).
