@@ -1287,6 +1287,10 @@ fn wake_sleepers() {
                 if st != PIPE {
                     put_field(s, offset_of(Thread, rst), W_NONE) // the wait is over: no signal ends it now
                 }
+                if st == FUTEX {
+                    let r = percpu.mine() // kernel/futex's outcome counter: a parked wait its deadline ended
+                    percpu.put(r, percpu.FX_TIMEDOUT, percpu.get(r, percpu.FX_TIMEDOUT) + 1)
+                }
                 wake_timed(s) // pax#852: urgent for an interactive thread (`interactive`), else the tail
             } else if at < next {
                 next = at
@@ -4571,12 +4575,14 @@ pub fn futex_wait(f: u64, key: u64, bits: u64, wake: u64) -> u64 {
 /// ready with 0 as its call's result. Returns how many. IF clear.
 pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
     var woke: u64 = 0
+    var walked: u64 = 0 // kernel/futex's outcome counter: the waiter links walked
     var link = slot_word(futex_bucket(key), W_FBUCKET) & FMASK
     var left = SLOTS
     while link != 0 && woke < n {
         if left == 0 { panic.fail("sched: cycle in futex waiters", key) }
         left -= 1
         let best = futex_slot(link)
+        walked += 1
         if field(best, offset_of(Thread, state)) != FUTEX { panic.fail("sched: stale futex waiter", best) }
         // wake_timed detaches the match. Keep its successor before that.
         link = field(best, offset_of(Thread, flinks)) >> FSHIFT
@@ -4591,6 +4597,8 @@ pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
         put_field(best, offset_of(Thread, fkey), 0)
         woke += 1
     }
+    let r = percpu.mine()
+    percpu.put(r, percpu.FX_SCANNED, percpu.get(r, percpu.FX_SCANNED) + walked)
     woke
 }
 

@@ -1610,7 +1610,9 @@ fn held_name(c: u64) -> str {
 /// `/proc/pax-held`'s text at `base`: its length. `klock-held every E hz H cpus N` (one take in E timed, the TSC's
 /// rate, the processors counted); the processors' takes summed by class (`klock-held takes file F ... retake R`), and
 /// the timed takes' cycles the same way (`klock-held cycles ...`); `klock-held timed T inner disk D shoot S mmspin W
-/// kthread Q` (the waits made holding the lock, cycles); then a line a processor, `cpu I takes T timed M cycles C
+/// kthread Q` (the waits made holding the lock, cycles); `klock-held futex wake0 A wake B woken C eagain D passed E
+/// parked F timedout G error H scanned I` (the futex call's outcomes, kernel/futex's header, summed over the
+/// processors); then a line a processor, `cpu I takes T timed M cycles C
 /// inner D S W Q`, and `more K` for processors the page could not hold. Every counter since the boot. The reader holds
 /// the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed take's
 /// cycles are added after its release store and may trail them.
@@ -1652,6 +1654,24 @@ fn paxheld(base: u64) -> u64 {
     n = put_dec(base, n, held_sum(percpu.HELD_MMSPIN))
     n = put_s(base, n, " kthread ")
     n = put_dec(base, n, held_sum(percpu.HELD_KTHREAD))
+    n = put_s(base, n, "\nklock-held futex wake0 ")
+    n = put_dec(base, n, held_sum(percpu.FX_WAKE0))
+    n = put_s(base, n, " wake ")
+    n = put_dec(base, n, held_sum(percpu.FX_WAKE))
+    n = put_s(base, n, " woken ")
+    n = put_dec(base, n, held_sum(percpu.FX_WOKEN))
+    n = put_s(base, n, " eagain ")
+    n = put_dec(base, n, held_sum(percpu.FX_EAGAIN))
+    n = put_s(base, n, " passed ")
+    n = put_dec(base, n, held_sum(percpu.FX_PASSED))
+    n = put_s(base, n, " parked ")
+    n = put_dec(base, n, held_sum(percpu.FX_PARKED))
+    n = put_s(base, n, " timedout ")
+    n = put_dec(base, n, held_sum(percpu.FX_TIMEDOUT))
+    n = put_s(base, n, " error ")
+    n = put_dec(base, n, held_sum(percpu.FX_ERROR))
+    n = put_s(base, n, " scanned ")
+    n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
     n = put_b(base, n, 10)
     var shown: u64 = 0
     i = 0
