@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -100,6 +100,11 @@
 #     mprotect, a file's private and shared pages, a truncate under a mapping, vfork and exec, fork, threads), the test
 #     build comparing each space's resident count with its page walk at every read of the count and when the space is
 #     freed, and stopping by name at a difference;
+#   - the tscwait kind (`tscwait`, the test build at 4, two boots): 2,000 relative waits (FUTEX_WAIT, nanosleep, poll)
+#     from four processes at every phase of the tick, each wait's tick reckoned by the clock and by the TSC
+#     (`pax.tscafter`): TSC-AFTER with the TSC taken as invariant (`pax.tscinvariant`): no answer before the clock's,
+#     none more than a tick after it, few after it at all, most from the TSC; TSC-AFTER-FALLBACK with every call
+#     answered by the clock (`pax.tscfallback`): every answer the clock's;
 #   - pax#852: the wake kind (`wake`, the test build at 4 and 16): SLEEP-TICKS (a 1 ms sleep from just after a tick
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts
@@ -121,7 +126,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -133,8 +138,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -269,12 +274,14 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "picksame: pax.cpus=4 pax.smpdebug pax.picksame:/bin/smpprobe picksame 2400 1 2 3"
         "remap: pax.smpdebug:/bin/smpprobe remap kvm" "remaptcg: pax.smpdebug:/bin/smpprobe remap tcg"
         "rsscheck: pax.smpdebug pax.rsscheck:/bin/smpprobe rsscheck"
+        "tscwait: pax.smpdebug pax.tscafter pax.tscinvariant:/bin/smpprobe tscwait"
+        "tscfallback: pax.smpdebug pax.tscafter pax.tscfallback:/bin/smpprobe tscwait"
         "futexoff: pax.smpdebug:/bin/smpprobe futexoff"
         "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck|tscwait|tscfallback) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -592,6 +599,13 @@ for tier in $tiers; do
         # count and when it is freed, and stops by name at a difference (MEM-RSS-CHECK)
         if asked rsscheck; then
             BOOT_ROW=MEM-RSS-CHECK BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-rsscheck.log" "$fw" "$img/rsscheck.iso" 300 0 --kind rsscheck --smp 4 --lockled -- -smp 4 -m 512
+        fi
+        # A relative wait's tick from the TSC: the test build reckons each by the clock and by the TSC (`pax.tscafter`),
+        # the TSC taken as invariant whatever CPUID says (`pax.tscinvariant`: TSC-AFTER), and in a second boot every
+        # call answered by the clock (`pax.tscfallback`: TSC-AFTER-FALLBACK, the forced fallback)
+        if asked tscwait; then
+            BOOT_ROW=TSC-AFTER BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-tscwait.log" "$fw" "$img/tscwait.iso" 300 0 --kind tscwait --smp 4 --lockled -- -smp 4 -m 512
+            BOOT_ROW=TSC-AFTER-FALLBACK BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-tscfallback.log" "$fw" "$img/tscfallback.iso" 300 0 --kind tscfallback --smp 4 --lockled -- -smp 4 -m 512
         fi
         # pax#898: force both wait and wake through a fifth attempt.
         if asked futexoff; then
