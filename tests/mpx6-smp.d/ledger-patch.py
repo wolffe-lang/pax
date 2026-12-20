@@ -21,7 +21,8 @@
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
 #                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`; pax#850's gate:
 #                     `lockled.gate_waited()`; pax#851's overtakes in kernel/klock's `enter`: `let a0 =
-#                     testwords.ledger_look()`, `testwords.ledger_overtaken(a0, 0|passes)`; pax#767's
+#                     testwords.ledger_look(t)`, `testwords.ledger_overtaken(a0, 0|passes)`, and the turn stall's
+#                     `testwords.ledger_drew(t)`; pax#767's
 #                     `let pva = testwords.pick_force()`, `if pva != 0 { tlb.page(0, pva); testwords.pick_line() }`; pax#767 part 2's
 #                     one block of the old placement walks, exact: ORACLE_TEXT (the work counter has a separate overlay), and every
 #                     line it removes comes back with
@@ -106,7 +107,10 @@ FORMS = [
     r'lockled\.gate_waited\(\)',
     # pax#851: kernel/klock's `enter`, the acquisitions counted at an entry's first look and, holding the lock, the ones
     # others made meanwhile (with the times the entry was passed over: 0 before the fair lock)
-    r'let a0 = testwords\.ledger_look\(\)',
+    r'let a0 = testwords\.ledger_look\(t\)',
+    # KLOCK-FREE-COUNT's turn stall (`pax.turnstall`): each ticket `enter` draws kept for the test kernel, the first
+    # through ledger_look and a new one after a pass-over here
+    r'testwords\.ledger_drew\(t\)',
     r'testwords\.ledger_overtaken\(a0, (0|passes)\)( //.*)?',
     # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
     r'lockled\.mm_(deferred|healed)\(\)( //.*)?',

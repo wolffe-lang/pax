@@ -4,10 +4,12 @@
 //! `pax.slowleave=MS` (an application processor that holds a thread ended in
 //! place MS ms before it switches it off: a host that has not run that
 //! processor, made to happen), `pax.slowcall=MS` (stage 3a, unit 2: a
-//! getppid with the probe's mark busy for MS ms under the kernel lock) and
+//! getppid with the probe's mark busy for MS ms under the kernel lock),
 //! `pax.panicat=STAGE` (B4: a panic once kernel/bootmark's stage of that name
 //! is recorded, `devices`, `root` or `init`: the planted bad kernel of the
-//! counted trial's rows) act
+//! counted trial's rows) and `pax.turnstall=CYCLES` (a waiter for the kernel
+//! lock held that long at its turn, after a marked getppid: a host that does
+//! not run a waiting processor, made to happen) act
 //! only in a kernel built with
 //! `tools/build-kernel --test-words`, which puts tests/mpx6-smp.d/testwords.lu
 //! in this file's place. Here none acts: a shipped kernel given one says so by
@@ -33,6 +35,10 @@ pub fn start() {
     let (_b, m) = boot_info.cmdline_value("pax.slowcall")
     if m != 0 {
         log.line("testwords: pax.slowcall ignored (not a test kernel)")
+    }
+    let (_t, s) = boot_info.cmdline_value("pax.turnstall")
+    if s != 0 {
+        log.line("testwords: pax.turnstall ignored (not a test kernel)")
     }
     // stage 3a, unit 2: the plants' forcing words
     let (_c, f) = boot_info.cmdline_value("pax.framesgap")
