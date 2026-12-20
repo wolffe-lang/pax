@@ -7,8 +7,10 @@
 //! getppid with the probe's mark busy for MS ms under the kernel lock) and
 //! `pax.panicat=STAGE` (B4: a panic once kernel/bootmark's stage of that name
 //! is recorded, `devices`, `root` or `init`: the planted bad kernel of the
-//! counted trial's rows) and `pax.rsscheck` (kernel/paging's resident count
-//! walked and compared at every read and free: the rsscheck kind's) act
+//! counted trial's rows), `pax.rsscheck` (kernel/paging's resident count
+//! walked and compared at every read and free: the rsscheck kind's) and
+//! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
+//! relative waits reckoned by the clock and the TSC: the tscwait kind's) act
 //! only in a kernel built with
 //! `tools/build-kernel --test-words`, which puts tests/mpx6-smp.d/testwords.lu
 //! in this file's place. Here none acts: a shipped kernel given one says so by
@@ -62,6 +64,14 @@ pub fn start() {
     if boot_info.cmdline_has("pax.rsscheck") {
         log.line("testwords: pax.rsscheck ignored (not a test kernel)")
     }
+    // the TSC's answer to a relative wait
+    if boot_info.cmdline_has("pax.tscafter") ||
+        boot_info.cmdline_has("pax.tscinvariant") ||
+        boot_info.cmdline_has("pax.tscfallback") {
+        log.line(
+            "testwords: pax.tscafter, pax.tscinvariant and pax.tscfallback ignored (not a test kernel)",
+        )
+    }
 }
 
 /// kernel/paging: whether each resident count read is walked and compared (`pax.rsscheck`): never as shipped.
@@ -74,6 +84,21 @@ pub fn rss_compare(_count: u64, _walk: u64, _space: u64) {}
 
 /// kernel/paging's `free_user`, given the count and the leaves found: nothing as shipped (never called: `rss_on`).
 pub fn rss_freed(_count: u64, _found: u64, _space: u64) {}
+
+/// `tsc_words`' bit: reckon each relative wait both ways and compare (`pax.tscafter`).
+pub const TSC_COMPARE: u64 = 1
+/// `tsc_words`' bit: take the TSC as invariant whatever CPUID says (`pax.tscinvariant`).
+pub const TSC_STEADY: u64 = 2
+/// `tsc_words`' bit: answer every relative wait from the clock (`pax.tscfallback`).
+pub const TSC_FALLBACK: u64 = 4
+
+/// kernel/timer's `after_ns`: the TSC words given: none as shipped.
+pub fn tsc_words() -> u64 {
+    0
+}
+
+/// kernel/timer's `after_ns` under `pax.tscafter`: nothing as shipped (never called: `tsc_words`).
+pub fn tsc_compared(_clock: u64, _ans: u64, _fast: bool) {}
 
 /// kmain_console, just after kernel/bootmark records stage `s` (devices, root, init): nothing as shipped.
 pub fn at_stage(_s: u64) {}
