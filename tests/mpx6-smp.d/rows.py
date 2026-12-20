@@ -107,6 +107,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            its page is present at routing and allows the access): a write to a read-only page, a
                            fetch from a page without PROT_EXEC and a read of the kernel's half each end the child in
                            its SIGSEGV handler (`refused yes status 0xb00`).
+              KLOCK-HELD-FUTEX  (judged when the probe printed `SMP-FUTEX done` or a `futex-0` read) the futex
+                           outcomes on /proc/pax-held's `klock-held futex` line between the probe's reads `futex-0`
+                           and `futex-1`, over 100 wakes with no waiter, 50 waits whose word differs, 10 waits whose
+                           absolute deadline has passed and 3 waits of 20 ms that time out: exactly wake0 100, wake 0,
+                           woken 0, eagain 50, passed 10, parked 3, timedout 3, error 0, scanned 0.
   cap2        SMP-DEAD     three exit_groups from a group's main thread with its siblings spinning, one on the
                            other processor that runs threads: status 0x700 each within 2 s, and none of the
                            group's threads current on any processor in ten looks after (kernel/sched's
@@ -454,7 +459,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
-        'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER',
+        'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -595,6 +600,9 @@ def klock_words(p):
 # inner D S W Q`. Every counter since the boot, so a window is the difference of two reads.
 HELD_CLASSES = ('file', 'memory', 'futex', 'process', 'other', 'fault', 'tick', 'interrupt', 'retake')
 HELD_INNER = ('disk', 'shoot', 'mmspin', 'kthread')
+# `klock-held futex ...`: the futex system call's outcomes (kernel/futex), summed over the processors; absent before
+# that counter (None).
+FUTEX_OUTCOMES = ('wake0', 'wake', 'woken', 'eagain', 'passed', 'parked', 'timedout', 'error', 'scanned')
 
 
 def held_parse(body):
@@ -613,6 +621,8 @@ def held_parse(body):
         return 'no `klock-held timed` line'
     out['timed'] = int(mm[1])
     out['inner'] = dict(zip(HELD_INNER, map(int, mm.groups()[1:])))
+    mm = re.search(r'^klock-held futex ' + ' '.join(rf'{k} (\d+)' for k in FUTEX_OUTCOMES) + '$', body, re.M)
+    out['futex'] = dict(zip(FUTEX_OUTCOMES, map(int, mm.groups()))) if mm else None
     out['cpus'] = {int(c[1]): dict(takes=int(c[2]), timed=int(c[3]), cycles=int(c[4]),
                                    inner=dict(zip(HELD_INNER, map(int, c.groups()[4:]))))
                    for c in re.finditer(r'^cpu (\d+) takes (\d+) timed (\d+) cycles (\d+) inner (\d+) (\d+) (\d+) (\d+)$',
@@ -2637,7 +2647,33 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
         fail('SMP-REFUSE', rwhy[0], rwhy[1:])
     else:
         ok('SMP-REFUSE', 'a write to a read-only page, a fetch without PROT_EXEC and a read of the kernel half: SIGSEGV each')
-    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE')
+    # KLOCK-HELD-FUTEX: the probe's futex calls of known outcome between its reads `futex-0` and `futex-1` (nothing
+    # else on the processor calls futex meanwhile), each outcome's count over the window exact. Silent for a probe
+    # before them.
+    fxr = dict(held_reads())
+    if 'SMP-FUTEX done' in text or 'futex-0' in fxr:
+        fwhy = [] if 'SMP-FUTEX done' in text else ['no `SMP-FUTEX done`']
+        for k in ('futex-0', 'futex-1'):
+            h = fxr.get(k)
+            if h is None:
+                fwhy.append(f'no `{k}` read')
+            elif isinstance(h, str):
+                fwhy.append(f'`{k}`: {h}')
+            elif h['futex'] is None:
+                fwhy.append(f'`{k}`: no `klock-held futex` line')
+        if not fwhy:
+            want = dict(wake0=100, wake=0, woken=0, eagain=50, passed=10, parked=3, timedout=3, error=0, scanned=0)
+            d = {k: fxr['futex-1']['futex'][k] - fxr['futex-0']['futex'][k] for k in FUTEX_OUTCOMES}
+            off = [f'{k} {d[k]} (want {want[k]})' for k in FUTEX_OUTCOMES if d[k] != want[k]]
+            if off:
+                fwhy.append('over the window ' + ', '.join(off))
+        if fwhy:
+            fail('KLOCK-HELD-FUTEX', fwhy[0], fwhy[1:])
+        else:
+            ok('KLOCK-HELD-FUTEX', 'over the window: 100 wakes with no waiter, 50 waits whose word differed, 10 whose '
+                                   'deadline had passed, 3 parked and timed out; nothing else')
+    not_asked([r for r in ROWS
+               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
 elif a.kind == 'cap2':

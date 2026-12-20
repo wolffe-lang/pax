@@ -97,6 +97,9 @@
 #     one in `klock wait-every` of its waited entries (`klock-waits`), exactly;
 #   - KLOCK-HELD-SAMPLE (every kind whose probe reads /proc/pax-held, at its start and end and beside the ledger
 #     kind's reads): each processor's timed takes one in `every` of its fresh takes of the kernel lock, exactly;
+#   - KLOCK-HELD-FUTEX (the one, nosmp and cap1 kinds, the probe's `one` mode): /proc/pax-held's futex outcomes over
+#     100 wakes with no waiter, 50 waits whose word differs, 10 waits whose deadline has passed and 3 waits that time
+#     out, exactly those counts;
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);
