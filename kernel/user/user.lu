@@ -760,7 +760,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
                 if block.gap(disk) {
                     waits += 1
                     if waits == 64 {
-                        block.budget_out() // pax#957: the waits spent: the fault reads under the lock
+                        block.budget_out_at(block.BO_FAULT, 0) // pax#957: the waits spent: the fault reads under the lock
                     }
                 } else {
                     waits = 64
@@ -2058,7 +2058,7 @@ fn serve(f: u64) -> u64 {
     while bw != 0 {
         let spent = brounds >= IO_ROUNDS
         if spent {
-            block.budget_out() // pax#957: the rounds spent: the commit is waited for under the lock
+            block.budget_out_at(block.BO_BOUNDARY, nr + 1) // pax#957: the rounds spent: the commit is waited for under the lock
         }
         if spent || !block.gap(block.disk_of(bw - 1)) {
             let _n = tree.boundary_again(true)
@@ -2248,7 +2248,7 @@ fn serve(f: u64) -> u64 {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
         }
         if waited && rounds == IO_ROUNDS {
-            block.budget_out() // pax#957: the call's rounds spent: what it still waits for, it waits for under the lock
+            block.budget_out_at(block.BO_CALL, nr + 1) // pax#957: the call's rounds spent: what it still waits for, it waits for under the lock
         }
         if !waited || rounds >= IO_ROUNDS {
             // A refused gap is not a completed read budget. Leave the
