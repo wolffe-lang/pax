@@ -66,6 +66,16 @@
 //!   fault reaches its turn and panics by name, PASS_CYCLES later.
 //! - A give for a call (`give_for_call`) is a release; the retake draws a
 //!   fresh ticket, at the tail.
+//! - **The wait counters.** An entry whose first look does not take the
+//!   lock reads the TSC once there and once at its take, and adds the
+//!   difference to its processor's KLOCK_WAIT and one to KLOCK_WAITS
+//!   (kernel/percpu: the processor's own words, so no atomic). Of that wait,
+//!   the spans between two looks that each found the lock free on the same
+//!   other turn (the TSC the pass-over watch already reads) go to KLOCK_FREE:
+//!   the time a turn stood free and unclaimed while this processor waited.
+//!   An entry that takes the lock at its first look reads no TSC and writes
+//!   nothing. /proc/pax-cpus prints the three words a processor and the
+//!   pass-overs (`passovers`, `pass_cycles`).
 //!
 //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
 //! processor comes in from ring 3 already holding the lock (a hold
@@ -242,6 +252,23 @@ pub fn passovers() -> u64 {
     unsafe { at(OVERS).atomic_load(Order.relaxed) }
 }
 
+/// How long a turn may stand free and unclaimed before a waiter passes it over, in TSC cycles (PASS_CYCLES; a report
+/// for /proc/pax-cpus).
+pub fn pass_cycles() -> u64 {
+    PASS_CYCLES
+}
+
+/// The wait counters (the header's "the wait counters"): an entry that waited from TSC `w0` to now, `free` cycles of it
+/// on a turn that stood free and unclaimed, added to this processor's own words.
+fn counted(w0: u64, free: u64) {
+    // # Safety: boot/fpu.S's RDTSC.
+    let now = unsafe { pax_rdtsc() }
+    let r = percpu.mine()
+    percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if now > w0 { now - w0 } else { 0 }))
+    percpu.put(r, percpu.KLOCK_FREE, percpu.get(r, percpu.KLOCK_FREE) + free)
+    percpu.put(r, percpu.KLOCK_WAITS, percpu.get(r, percpu.KLOCK_WAITS) + 1)
+}
+
 /// Whether this processor holds the lock.
 pub fn held_here() -> bool {
     owner() == me()
@@ -279,6 +306,12 @@ pub fn enter() -> bool {
     var passes: u64 = 0
     var turn: u64 = 0 // a turn this entry has watched stand free and unclaimed, plus one (0: none)
     var since: u64 = 0
+    // the wait counters: the TSC at the first look that did not take the lock (`waited`), the free cycles seen, and
+    // the TSC of the last look that found the lock free on another's turn (`turn` still that turn plus one)
+    var waited = false
+    var w0: u64 = 0
+    var free: u64 = 0
+    var prev: u64 = 0
     var held = false
     while !held {
         // # Safety: SERVING, as `release`.
@@ -301,6 +334,9 @@ pub fn enter() -> bool {
                     if after != t {
                         passes += 1
                     }
+                    if waited {
+                        counted(w0, free)
+                    }
                 }
             }
         } else if s > t {
@@ -314,6 +350,11 @@ pub fn enter() -> bool {
             // and passed over once it has stood so PASS_CYCLES
             // # Safety: boot/fpu.S's RDTSC.
             let now = unsafe { pax_rdtsc() }
+            if turn == s + 1 && now >= prev {
+                // the look before found it so on this turn too (any other look in between set `turn` to 0)
+                free += now - prev
+            }
+            prev = now
             if turn != s + 1 || now < since {
                 turn = s + 1
                 since = now
@@ -331,6 +372,11 @@ pub fn enter() -> bool {
             turn = 0
         }
         if !held {
+            if !waited {
+                waited = true
+                // # Safety: boot/fpu.S's RDTSC.
+                w0 = unsafe { pax_rdtsc() }
+            }
             // px166: the holder may be waiting for this processor's
             // answer to a shootdown (kernel/tlb), interrupts off here.
             tlb.answer()
