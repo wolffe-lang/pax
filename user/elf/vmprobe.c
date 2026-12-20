@@ -17,6 +17,8 @@
  *   vmprobe churn KIB N          N rounds of a KIB mapping, a touch of each page, munmap
  *   vmprobe unmapcost KIB N R1 R2  one KIB munmap's cycles with R1 and with R2 MiB resident beside it: N rounds a
  *                                size, three passes in turn, the median of each and their ratio
+ *   vmprobe waitcost N           N FUTEX_WAITs answered -EAGAIN with a 1 ms relative timeout and N with none: the
+ *                                median cycles of each, their difference (the timeout's reckoning), CPUID's invariant TSC
  *   vmprobe stacks KIB N         N rounds of a task stack: MAP_NORESERVE KIB, a 64 KiB PROT_NONE guard at its foot,
  *                                its top page touched, munmap
  *   vmprobe deepstack PATH       a fresh image's stack used to the end: one child recursing until it dies, one with
@@ -75,7 +77,7 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MPROTECT = 10, S_MUNMAP = 11,
        S_RT_SIGACTION = 13, S_PIPE = 22, S_GETPID = 39, S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61,
        S_UNAME = 63, S_GETRUSAGE = 98, S_SIGALTSTACK = 131, S_PRCTL = 157, S_EXIT_GROUP = 231, S_PRLIMIT64 = 302,
-       S_NANOSLEEP = 35, S_KILL = 62, S_GETPPID = 110, S_PIPE2 = 293, S_MREMAP = 25 };
+       S_NANOSLEEP = 35, S_KILL = 62, S_GETPPID = 110, S_PIPE2 = 293, S_MREMAP = 25, S_FUTEX = 202 };
 enum { PROT_NONE = 0, PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 #define CLONE_VM 0x100UL
 #define CLONE_VFORK 0x4000UL
@@ -397,6 +399,45 @@ static void row_unmapcost(u64 kib, u64 n, u64 r1, u64 r2) {
     kv("kib", (i64)kib); kv("n", (i64)n); kv("r1_mib", (i64)r1); kv("r2_mib", (i64)r2);
     kv("refused", (i64)refused); kv("errno", err);
     kv("r1_cycles", (i64)c1); kv("r2_cycles", (i64)c2); kv("ratio_x100", c1 ? (i64)(c2 * 100 / c1) : -1);
+    end();
+}
+
+/* waitcost N: what reckoning a relative timeout adds to a system call: N FUTEX_WAITs on a word that does not hold the
+   value asked (-EAGAIN, answered after the kernel has reckoned the timeout's end), each with a 1 ms relative timeout,
+   and N with none, in turn; the median cycles of each, their difference, and whether CPUID says the TSC is invariant
+   (leaf 0x80000007, EDX bit 8: a kernel may reckon from the TSC only then). */
+#define FUTEX_WAIT_PRIVATE 128
+static u64 tsc_invariant(void) {
+    unsigned a = 0x80000000u, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if (a < 0x80000007u) return 0;
+    a = 0x80000007u; c = 0;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (d >> 8) & 1;
+}
+static void row_waitcost(u64 n) {
+    if (n > UC_MAX) n = UC_MAX;
+    void *buf = 0;
+    i64 e0 = map(2 * n * sizeof(u64), 0, &buf);
+    if (e0) { begin("waitcost"); kv("refused", 1); kv("errno", e0); end(); return; }
+    u64 *timed = (u64 *)buf, *plain = timed + n, refused = 0;
+    static volatile int word = 1;
+    i64 ts[2] = {0, 1000000};
+    for (u64 i = 0; i < n; i++) {
+        u64 t0 = rdtsc();
+        i64 r = sys6(S_FUTEX, (i64)&word, FUTEX_WAIT_PRIVATE, 0, (i64)ts, 0, 0);
+        u64 t1 = rdtsc();
+        i64 q = sys6(S_FUTEX, (i64)&word, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0);
+        u64 t2 = rdtsc();
+        if (r != -11 || q != -11) refused++;
+        timed[i] = t1 - t0;
+        plain[i] = t2 - t1;
+    }
+    u64 ct = uc_median(timed, n), cp = uc_median(plain, n);
+    SYS(S_MUNMAP, buf, 2 * n * sizeof(u64), 0);
+    begin("waitcost");
+    kv("n", (i64)n); kv("invariant", (i64)tsc_invariant()); kv("refused", (i64)refused);
+    kv("timed_cycles", (i64)ct); kv("untimed_cycles", (i64)cp); kv("delta_cycles", (i64)ct - (i64)cp);
     end();
 }
 
@@ -982,6 +1023,7 @@ static int run(int argc, char **argv) {
     if (same(w, "faults") && argc > 4) { row_faults(argv[2], atou(argv[3]), atou(argv[4])); return 0; }
     if (same(w, "churn") && argc > 3) { row_churn(atou(argv[2]), atou(argv[3])); return 0; }
     if (same(w, "stacks") && argc > 3) { row_stacks(atou(argv[2]), atou(argv[3])); return 0; }
+    if (same(w, "waitcost") && argc > 2) { row_waitcost(atou(argv[2])); return 0; }
     if (same(w, "unmapcost") && argc > 5) { row_unmapcost(atou(argv[2]), atou(argv[3]), atou(argv[4]), atou(argv[5])); return 0; }
     if (same(w, "deepstack") && argc > 2) { row_deepstack(argv[2]); return 0; }
     if (same(w, "farstack") && argc > 2) { row_farstack(argv[2]); return 0; }
@@ -990,7 +1032,7 @@ static int run(int argc, char **argv) {
     if (same(w, "remapstack") && argc == 3) { row_remapstack(argv[2]); return 0; }
     if (same(w, "commit") && argc > 2) { row_commit(argv[2]); return 0; }
     say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | "
-        "unmapcost KIB N R1 R2 | stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | remapstack PATH | zero | "
+        "unmapcost KIB N R1 R2 | waitcost N | stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | remapstack PATH | zero | "
         "commit PATH | nop\n");
     return 2;
 }
