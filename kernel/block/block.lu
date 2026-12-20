@@ -792,10 +792,14 @@ fn long_wait(t0: u64, t1: u64) -> bool {
 }
 
 /// pax#957: a wait for a request holding the kernel lock, `t0` to `t1` (TSC),
-/// added to LAT_UNDER_US.
+/// added to LAT_UNDER_US, and in cycles to this processor's HELD_DISK (kernel/klock's held counter: the same span, when
+/// this processor holds the lock; /proc/pax-held).
 fn lat_under(t0: u64, t1: u64) {
     if t1 > t0 {
         put_st(S_LAT + LAT_UNDER_US, st(S_LAT + LAT_UNDER_US) + tsc_us(t1 - t0))
+        if klock.held_here() {
+            percpu.put(percpu.mine(), percpu.HELD_DISK, percpu.get(percpu.mine(), percpu.HELD_DISK) + (t1 - t0))
+        }
     }
 }
 
