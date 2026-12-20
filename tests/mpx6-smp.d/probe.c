@@ -24,6 +24,10 @@
      /bin/smpprobe wake            SMP-ACTIVE, then the wake kind (pax#852): SLEEP-TICKS idle, then beside 2N spinners
                                    WAKE-DISPATCHES (a sleeper, a futex waiter) and URGENT-RESCHED (a pty's reader), each
                                    watched thread's counts said by a test kernel
+     /bin/smpprobe rsscheck        MEM-RSS-CHECK (a test kernel's `pax.rsscheck`): every path that makes a user page present
+                                   or takes one away (rss-probe.h), each step followed by the kernel's counts of resident
+                                   counts compared with the page walk
+     /bin/smpprobe rsscheck-child  MEM-RSS-CHECK's exec'd image: a page mapped, touched and unmapped, exit status 5
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
@@ -3482,6 +3486,7 @@ static void row_wake(void) {
 #include "exitoff-probe.h"
 #include "futexoff-probe.h"
 #include "remap-probe.h"
+#include "rss-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3500,6 +3505,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         exit_group(9);
     }
     if (same(mode, "remap-image")) exit_group(7);
+    if (same(mode, "rsscheck-child")) rss_child(); /* MEM-RSS-CHECK's exec'd image: exit 5 */
     if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
     if (same(mode, "exitoff-image")) exit_group(7); /* pax#734: MEM-EXIT-RACE's exec'd program */
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
@@ -3660,6 +3666,8 @@ __attribute__((used)) static void smp_main(U *sp) {
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
         end(argc > 2 ? argv[2] : "halt");
+    } else if (same(mode, "rsscheck")) {
+        row_rsscheck(); /* MEM-RSS-CHECK: every path that changes a space's present pages, under a test kernel's check */
     } else {
         row_active();
         if (same(mode, "cap")) {
