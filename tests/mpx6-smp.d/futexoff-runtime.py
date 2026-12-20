@@ -7,11 +7,11 @@ an already released word. Missing observations never count as zero.
 """
 import re
 
-ROWS = ('MM-FUTEX-OFFLOCK', 'MM-FUTEX-RESERVE', 'MM-FUTEX-PARK', 'MM-FUTEX-LATE')
+ROWS = ('MM-FUTEX-OFFLOCK', 'MM-FUTEX-RESERVE', 'MM-FUTEX-PARK', 'MM-FUTEX-LATE', 'MM-FUTEX-ATOMIC')
 
 
 def evaluate(text, n):
-    lock, reserve, park, late = ROWS
+    lock, reserve, park, late, atomic = ROWS
     out = {r: [] for r in ROWS}
     samples = re.findall(r'^SMP-FUTEXOFF sample(.*)$', text, re.M)
     if len(samples) != 4 or any(not re.fullmatch(r'( \d+){25}', s) for s in samples):
@@ -38,6 +38,12 @@ def evaluate(text, n):
     if re.findall(r'^SMP-FUTEXOFF control.*$', text, re.M) != [f'SMP-FUTEXOFF control {i} wake 0 stream 8' for i in (3, 4)]:
         out[reserve].append('missing or failed stream/control return')
         out[late].append('missing or failed stream/control return')
+    lines = re.findall(r'^SMP-FUTEXOFF atomic.*$', text, re.M)
+    m = re.fullmatch(r'SMP-FUTEXOFF atomic edges 1 progress 1 again (\d+) match (\d+)', lines[0]) if len(lines) == 1 else None
+    if not m or int(m[1]) + int(m[2]) != 8192:
+        out[atomic].append('missing, duplicate or incomplete race, no writer progress or failed edge')
+    elif int(m[2]):
+        out[atomic].append('observed a value never stored')
     return out
 
 
@@ -51,4 +57,5 @@ def fixture(before=False):
                   5 if m == 3 else 0, int(m == 3 and before), 0, 1, 1, 0, 4, 0, 1)
         lines.append('SMP-FUTEXOFF sample ' + ' '.join(map(str, sample)))
     return '\n'.join(lines) + ('\nSMP-FUTEXOFF fifo 1 wakes 1 1 0 waits 0 0 changed -11\n'
+                               'SMP-FUTEXOFF atomic edges 1 progress 1 again 8192 match 0\n'
                                'SMP-FUTEXOFF control 3 wake 0 stream 8\nSMP-FUTEXOFF control 4 wake 0 stream 8\n')

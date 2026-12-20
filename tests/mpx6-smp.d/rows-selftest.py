@@ -3941,6 +3941,10 @@ for label, body, failrows in (
         ('missing samples', '', set(FX['ROWS'])),
         ('duplicate samples', fxgood * 2, set(FX['ROWS'])),
         ('hold at the limit', fxgood.replace(' 300 30000 ', ' 300 60000000 ', 1), {'MM-FUTEX-OFFLOCK'}),
+        ('torn match', fxgood.replace('again 8192 match 0', 'again 8191 match 1'), {'MM-FUTEX-ATOMIC'}),
+        ('no race', fxgood.replace('progress 1', 'progress 0'), {'MM-FUTEX-ATOMIC'}),
+        ('bad edge', fxgood.replace('edges 1', 'edges 0'), {'MM-FUTEX-ATOMIC'}),
+        ('short race', fxgood.replace('again 8192', 'again 8191'), {'MM-FUTEX-ATOMIC'}),
         ('no FIFO', fxgood.replace('fifo 1', 'fifo 0'), {'MM-FUTEX-PARK'}),
         ('watchdog not crossed', fxgood.replace('33000000000', '30000000000'), {'MM-FUTEX-LATE'}),
         ('no contenders', fxgood.replace(' 5 0 0 1 1 0 ', ' 0 0 0 1 1 0 '), {'MM-FUTEX-RESERVE'})):
