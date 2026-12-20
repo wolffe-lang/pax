@@ -41,6 +41,13 @@
 //!                496 LOADED_CR3 (the PML4 its CR3 holds), 504 TLB (the
 //!                shootdowns it answered), written by the processor itself
 //!   256 its GDT (7 descriptors), 320 its GDTR, 384 its TSS (104 bytes)
+//!   512 MM_HELD, 520 MM_GIVES (kernel/tlb's mm words), 528 ACCT_FROM
+//!   (kernel/sched's charge)
+//!   the kernel lock's wait counters (kernel/klock's `enter`, /proc/pax-cpus):
+//!   536 KLOCK_WAIT the TSC cycles this processor waited for the lock, from
+//!   its first look that did not take it to the take; 544 KLOCK_FREE the part
+//!   of them it found the lock free on another's turn; 552 KLOCK_WAITS the
+//!   entries that waited at all
 //!
 //! Each word is written by its own processor alone after it is released
 //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
@@ -118,6 +125,15 @@ pub const MM_GIVES: u64 = 520
 /// wait. Written by this processor under the kernel lock. Unlike IN_TSC,
 /// this advances on a continuing run, without resetting its quantum.
 pub const ACCT_FROM: u64 = 528
+/// The TSC cycles this processor has waited for the kernel lock since the boot, each wait from its first look that did
+/// not take the lock to the take (kernel/klock's `enter`, after the take; this processor alone writes it).
+pub const KLOCK_WAIT: u64 = 536
+/// The part of KLOCK_WAIT this processor found the lock free on another processor's turn, from one look to the next
+/// that found it so on the same turn (kernel/klock's `enter`; this processor alone writes it).
+pub const KLOCK_FREE: u64 = 544
+/// The entries to the kernel lock that waited at all, since the boot (kernel/klock's `enter`; this processor alone
+/// writes it).
+pub const KLOCK_WAITS: u64 = 552
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
