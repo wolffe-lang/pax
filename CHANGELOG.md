@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A relative wait's deadline is placed from the TSC, not the HPET.** Every relative timeout (FUTEX_WAIT's, a
+  relative sleep, poll, epoll and select, a socket's receive timeout) placed its deadline inside the current tick from
+  a clock reading, which under a hypervisor is three HPET reads, each a trip out of the guest. The tick now also reads
+  the TSC just before its clock reading, and a wait counts the cycles since then at the rate the scheduler measures
+  against the clock over its first second, made a little long (into/4096 and 2 us), so a wait can end one tick later
+  than before, when its deadline falls within those microseconds after a boundary, and never earlier. The clock still
+  answers when CPUID does not say the TSC is invariant, before the rate is measured, and when the count since the tick
+  is negative or longer than two ticks. A test build reckons every wait both ways (`pax.tscafter`): TSC-AFTER holds
+  2,000 waits at every phase of the tick to no early answer and none more than a tick late, and TSC-AFTER-FALLBACK
+  holds the forced fallback (`pax.tscfallback`) to the clock's answers. ~VM-WAIT-COST prints what reckoning a timeout
+  adds to a call.
+
 - **A space's resident pages are counted as they change, not walked before each unmap.** `munmap`, a shrinking
   `brk`, `MAP_FIXED` over mapped pages, `madvise`, `mremap` smaller and a truncate's cut each read the process's
   resident set before they lower it (getrusage's peak), as do getrusage, `/proc/<pid>/status` and `stat`, exec and a
