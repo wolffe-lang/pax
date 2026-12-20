@@ -192,7 +192,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
-@@ -333,6 +333,9 @@
+@@ -412,6 +412,9 @@
      // "fairness")
      let sv = at(SERVING)
      var t = draw()
@@ -202,7 +202,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
      var passes: u64 = 0
      var turn: u64 = 0 // a turn this entry has watched stand free and unclaimed, plus one (0: none)
      var since: u64 = 0
-@@ -377,6 +380,8 @@
+@@ -455,6 +458,8 @@
              // passed over (this processor left its turn unclaimed past
              // PASS_CYCLES): a new ticket, at the queue's tail
              t = draw()
@@ -211,15 +211,15 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
              passes += 1
              turn = 0
          } else if o == 0 {
-@@ -420,6 +425,7 @@
-     }
+@@ -498,6 +503,7 @@
      put_ticket(t)
      put_depth(1)
+     took(c) // the held counter (the header's)
 +    testwords.ledger_overtaken(a0, passes) // pax#851 (the test build alone): the acquisitions others made meanwhile
      true
  }
 
-@@ -466,6 +472,7 @@
+@@ -544,6 +550,7 @@
          return
      }
      if held_here() && depth() == 0 {
@@ -227,7 +227,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
          release() // pax#851: the turn moved on, then OWNER's release store
      }
  }
-@@ -477,6 +484,7 @@
+@@ -555,6 +562,7 @@
          panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
      }
      put_depth(0)

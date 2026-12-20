@@ -81,6 +81,16 @@
 //!   reads none and writes nothing. /proc/pax-cpus prints the four words a
 //!   processor, the pass-overs (`passovers`, `pass_cycles`) and the sample
 //!   (`wait_every`).
+//! - **The held counter.** Every fresh take is counted in its processor's
+//!   record by class (`enter_as`: kernel/interrupts classes an entry from its
+//!   frame, `class_of`; `take_after_call` is a retake; anything else other),
+//!   and one in HELD_EVERY of each processor's takes (a countdown; a test
+//!   kernel's `pax.heldevery=N`, kernel/testwords' `held_every`) is timed:
+//!   the TSC at the take, and `release` adds the cycles to the take's class
+//!   after OWNER's release store (`closed`, off the lock). Waits made holding
+//!   the lock are added whole, each where it is made: kernel/block's disk
+//!   waits, kernel/tlb's shootdown answers and word spins, kernel/sched's
+//!   kernel-thread runs. /proc/pax-held prints them (kernel/procfs).
 //!
 //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
 //! processor comes in from ring 3 already holding the lock (a hold
@@ -191,6 +201,24 @@ const OVERS: u64 = 80 // pax#851: the turns passed over since the boot (a count 
 const PASS_CYCLES: u64 = 200000
 /// One waited entry in WAIT_EVERY a processor makes is timed by the wait counters (the header's).
 const WAIT_EVERY: u64 = 8
+/// The held counter's classes (the header's "the held counter"): what a fresh take entered the kernel for.
+pub const C_FILE: u64 = 0
+pub const C_MEMORY: u64 = 1
+pub const C_FUTEX: u64 = 2
+pub const C_PROCESS: u64 = 3
+pub const C_OTHER: u64 = 4
+pub const C_FAULT: u64 = 5
+pub const C_TICK: u64 = 6
+pub const C_INTERRUPT: u64 = 7
+pub const C_RETAKE: u64 = 8
+pub const CLASSES: u64 = 9
+/// One fresh take in HELD_EVERY a processor makes is timed (its record's countdown, HELD_LEFT).
+const HELD_EVERY: u64 = 8
+// `class_of`'s file, memory and process calls below 64 (bit n: call n), and its file calls from 64 to 127 (bit n - 64)
+const FILE_LO: u64 = 0x100003e017f
+const FILE_HI: u64 = 0x3fc7c00
+const MEM_LO: u64 = 0x16001e00
+const PROC_LO: u64 = 0x7f00000000000000
 
 fn at(off: u64) -> *u64 {
     // # Safety: the address of boot/sched.S's two words; nothing is read.
@@ -244,6 +272,81 @@ fn release() {
     }
     // # Safety: the holder's release store; as `owner`.
     unsafe { at(OWNER).atomic_store(0, Order.release) }
+    closed() // the held counter: a timed take's cycles, added off the lock
+}
+
+/// The held counter (the header's "the held counter"): the class of an entry by its vector `v` and, for a system call
+/// (vector 0x100), its number `nr` (Linux's x86-64 numbers, as kernel/user's): file (read, write, open, close, the stat
+/// family, lseek, pread64, pwrite64, readv, writev, access, sendfile, fsync, fdatasync, truncate, ftruncate, getdents,
+/// rename, mkdir, rmdir, creat, link, unlink, symlink, readlink, getdents64, the *at calls of those, preadv, pwritev,
+/// renameat2, copy_file_range, statx, faccessat2); memory (mmap, mprotect, munmap, brk, mremap, msync, madvise); futex;
+/// process (clone, fork, vfork, execve, exit, wait4, kill, tkill, exit_group, tgkill, waitid, execveat, clone3); any
+/// other call; a trap (vectors 0 to 31) fault; the tick (vector 32, kernel/timer's MASTER_BASE, on every processor);
+/// any other vector (RESCHED, the devices) interrupt.
+pub fn class_of(v: u64, nr: u64) -> u64 {
+    if v == 0x100 {
+        if nr < 64 {
+            let b: u64 = 1 << nr
+            if FILE_LO & b != 0 { return C_FILE }
+            if MEM_LO & b != 0 { return C_MEMORY }
+            if PROC_LO & b != 0 { return C_PROCESS }
+            return C_OTHER
+        }
+        if nr < 128 {
+            return if FILE_HI & (1 << (nr - 64)) != 0 { C_FILE } else { C_OTHER }
+        }
+        if nr == 202 { return C_FUTEX }
+        if nr == 217 || (nr >= 257 && nr <= 269 && nr != 259 && nr != 260 && nr != 261 && nr != 268) || nr == 295 ||
+            nr == 296 || nr == 316 || nr == 326 || nr == 332 || nr == 439 {
+            return C_FILE
+        }
+        if nr == 200 || nr == 231 || nr == 234 || nr == 247 || nr == 322 || nr == 435 { return C_PROCESS }
+        return C_OTHER
+    }
+    if v < 32 { return C_FAULT }
+    if v == 32 { return C_TICK }
+    C_INTERRUPT
+}
+
+/// The held counter's sample: one fresh take in how many each processor times (HELD_EVERY, or a test kernel's
+/// `pax.heldevery=N`; a report for /proc/pax-held too).
+pub fn held_every() -> u64 {
+    let n = testwords.held_every()
+    if n != 0 { n } else { HELD_EVERY }
+}
+
+/// The held counter: a fresh take of class `c` counted, and timed when this processor's countdown has come round (the
+/// TSC now, the class kept for `closed`). Under the lock; this processor's own record words.
+fn took(c: u64) {
+    let r = percpu.mine()
+    let k = percpu.HELD_TAKES + c * 8
+    percpu.put(r, k, percpu.get(r, k) + 1)
+    let left = percpu.get(r, percpu.HELD_LEFT)
+    if left != 0 {
+        percpu.put(r, percpu.HELD_LEFT, left - 1)
+        return
+    }
+    percpu.put(r, percpu.HELD_LEFT, held_every() - 1)
+    percpu.put(r, percpu.HELD_TIMED, percpu.get(r, percpu.HELD_TIMED) + 1)
+    percpu.put(r, percpu.HELD_ON, c + 1)
+    // # Safety: boot/fpu.S's RDTSC.
+    percpu.put(r, percpu.HELD_T0, unsafe { pax_rdtsc() })
+}
+
+/// The held counter: the timed take open on this processor, if any, closed by `release` after OWNER's release store
+/// (this processor's own words, so off the lock): its cycles added to its class.
+fn closed() {
+    let r = percpu.mine()
+    let on = percpu.get(r, percpu.HELD_ON)
+    if on == 0 {
+        return
+    }
+    // # Safety: boot/fpu.S's RDTSC.
+    let now = unsafe { pax_rdtsc() }
+    let t0 = percpu.get(r, percpu.HELD_T0)
+    let k = percpu.HELD_CYCLES + (on - 1) * 8
+    percpu.put(r, k, percpu.get(r, k) + (if now > t0 { now - t0 } else { 0 }))
+    percpu.put(r, percpu.HELD_ON, 0)
 }
 
 /// The processor that holds the lock, plus one; 0 when it is free (a
@@ -310,11 +413,17 @@ pub fn level() -> u64 {
     if held_here() { depth() } else { 0 }
 }
 
-/// An entry to the kernel (`pax_interrupt`, interrupts off): one deeper
-/// when this processor holds the lock already, else the lock taken.
-/// Returns true for a fresh acquisition (the caller restores the
-/// ambient slot of the thread this processor runs).
+/// An entry to the kernel of class other (`enter_as`): kmain's first hold, a test kernel's retake.
 pub fn enter() -> bool {
+    enter_as(C_OTHER)
+}
+
+/// An entry to the kernel (`pax_interrupt`, interrupts off): one deeper
+/// when this processor holds the lock already, else the lock taken, and
+/// counted by the held counter in class `c` (C_*). Returns true for a
+/// fresh acquisition (the caller restores the ambient slot of the thread
+/// this processor runs).
+pub fn enter_as(c: u64) -> bool {
     let m = me()
     let p = at(OWNER)
     // # Safety: as `owner`.
@@ -420,6 +529,7 @@ pub fn enter() -> bool {
     }
     put_ticket(t)
     put_depth(1)
+    took(c) // the held counter (the header's)
     true
 }
 
@@ -512,7 +622,7 @@ pub fn take_after_call() {
     if held_here() {
         panic.fail("klock: taken after a call by a processor that holds it, cpu ", percpu.index())
     }
-    let _fresh = enter()
+    let _fresh = enter_as(C_RETAKE)
 }
 
 /// The end's last act on CPU 0 (kmain_console's `halt` after the last
