@@ -48,6 +48,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -409,8 +410,116 @@ def check_images(d):
     return bad
 
 
-def selftest():
+GREET = ('{"QMP": {"version": {"qemu": {"micro": 0, "minor": 2, "major": 8}, "package": ""}, '
+         '"capabilities": ["oob"]}}')
+NOT_GREET = '{"timestamp": {"seconds": 1, "microseconds": 2}, "event": "RESUME"}'
+
+
+class FakeQemu:
+    """A QEMU process as Session sees one: poll() None while it runs, else its status."""
+
+    def __init__(self, status=None):
+        self.status = status
+
+    def poll(self):
+        return self.status
+
+    def wait(self, timeout=None):
+        return self.status
+
+
+def fake_qmp(path, conns):
+    """A stand-in QMP server on the unix socket `path`: connection k sends conns[k]["send"] (one line each), then
+    closes when conns[k] says "close", or answers every command with an empty return until the client goes."""
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen(4)
+    srv.settimeout(20)
+
+    def serve():
+        try:
+            for conn in conns:
+                c, _ = srv.accept()
+                with c:
+                    for line in conn["send"]:
+                        c.sendall((line + "\n").encode())
+                    if conn.get("close"):
+                        continue
+                    for raw in c.makefile("rb"):
+                        cmd = json.loads(raw)
+                        c.sendall((json.dumps({"return": {}, "id": cmd.get("id")}) + "\n").encode())
+        except OSError:
+            pass
+        finally:
+            srv.close()
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return thread
+
+
+def qmp_selftest():
+    """Session.connect against stand-in servers: a line before the greeting, no greeting at all, a connection that
+    closes and one that greets, a QEMU that has ended; and a failed row's logs kept."""
     bad = []
+
+    def attempt(conns, qemu):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            s = Session.__new__(Session)
+            s.prepare(d)
+            s.q = qemu
+            server = fake_qmp(s.sock, conns) if conns is not None else None
+            err = None
+            try:
+                s.connect()
+            except Exception as exc:
+                err = str(exc)
+            ready = s.ready
+            s.close()
+            if server is not None:
+                server.join(5)
+            return err, ready, s.retries, s.skipped, (d / "qmp.log").read_text()
+
+    try:
+        err, ready, retries, skipped, log = attempt([{"send": [NOT_GREET, GREET]}], FakeQemu())
+        if err or not ready or retries or skipped != 1 or log.count("RX ") < 2 or "RESUME" not in log:
+            bad.append(f"a line before the greeting: err={err} ready={ready} retries={retries} skipped={skipped}")
+        err, ready, retries, skipped, log = attempt([{"send": [NOT_GREET] * (GREET_LINES + 1)}] * QMP_TRIES,
+                                                    FakeQemu())
+        if ready or not err or "no QMP greeting" not in err or "RESUME" not in err or retries != QMP_TRIES - 1 \
+                or log.count("RX ") != GREET_LINES * QMP_TRIES:
+            bad.append(f"no greeting at all: err={err} ready={ready} retries={retries} lines={log.count('RX ')}")
+        err, ready, retries, skipped, log = attempt([{"send": [NOT_GREET], "close": True}, {"send": [GREET]}],
+                                                    FakeQemu())
+        if err or not ready or retries != 1:
+            bad.append(f"a connection that closes, then one that greets: err={err} ready={ready} retries={retries}")
+        err, ready, retries, skipped, log = attempt(None, FakeQemu(1))
+        if ready or not err or "QEMU ended" not in err or "status 1" not in err or retries:
+            bad.append(f"a QEMU that has ended: err={err} ready={ready} retries={retries}")
+        err, ready, retries, skipped, log = attempt([{"send": [NOT_GREET], "close": True}], FakeQemu())
+        if ready or not err or "no QMP greeting" not in err or "RESUME" not in err:
+            bad.append(f"a closed connection and none after it: err={err} ready={ready}")
+    except Exception as exc:
+        bad.append(f"the QMP stand-in: {exc!r}")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        try:
+            (d / "work" / "blk-3m-1" / "boot1").mkdir(parents=True)
+            for name in ("qmp.log", "runner.log", "serial.log", "close.txt"):
+                (d / "work" / "blk-3m-1" / "boot1" / name).write_text(name)
+            (d / "work" / "blk-3m-1" / "fail.img").write_bytes(b"x")
+            kept = keep_failed(d / "work", "mapped", "blk-3m-1")
+            names = sorted(str(k.relative_to(d)) for k in kept)
+            want = [f"failed/mapped-blk-3m-1/boot1/{n}" for n in ("close.txt", "qmp.log", "runner.log", "serial.log")]
+            if names != want:
+                bad.append(f"a failed row's logs kept as {names}, want {want}")
+        except Exception as exc:
+            bad.append(f"a failed row's logs: {exc!r}")
+    return bad
+
+
+def selftest():
+    bad = qmp_selftest()
     good = ("MAP layout ok\nMAP written pages=768\nMAP armed\n"
             + "".join(f"MAP read {w} bytes=1048576 errno=0 right=1 ms=40 at={i * 6000}\n"
                       for i, (w, _n, _t) in enumerate(READS))
