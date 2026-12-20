@@ -64,6 +64,7 @@ PAX_GREEN = [
     'cut_qback_kib=4',
 ] + REMAP_NAMED + [
     'VM remapstack low_grow=-12 low_shrink=-12 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
+    'VM unmapcost kib=64 n=1000 r1_mib=8 r2_mib=128 refused=0 errno=0 r1_cycles=21000 r2_cycles=21900 ratio_x100=104',
     'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
 ]
 # The Linux shape: the same rows, Linux's counts (a guest on the same emulator).
@@ -93,6 +94,7 @@ LINUX_GREEN = [
     'c_qdrop_kib=0 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
     'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 cut_qback_kib=0',
     'VM remapstack low_grow=-14 low_shrink=-14 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
+    'VM unmapcost kib=64 n=1000 r1_mib=8 r2_mib=128 refused=0 errno=0 r1_cycles=9000 r2_cycles=9100 ratio_x100=101',
     'VM base memfree_kib=1293052 memavail_kib=2380120 rss_kib=36 minflt=8',
 ]
 # The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
@@ -420,6 +422,23 @@ VERSUS_CASES = [
     ('versus: no Linux run to compare', PAX_GREEN, [], {r: False for r in STACK_ROWS}),
 ]
 
+# VM-UNMAP-FLAT (rows.check_unmap): (name, PAX lines, Linux lines, accelerator, PASS wanted). The red is the walk of
+# the whole space at each munmap: the cost grows with the resident set (a ratio of 5 at 128 MiB against 8).
+WALKED = 'r1_cycles=22000 r2_cycles=110000 ratio_x100=500'
+FLAT = 'r1_cycles=21000 r2_cycles=21900 ratio_x100=104'
+UNMAP_CASES = [
+    ('unmap flat under KVM', PAX_GREEN, LINUX_GREEN, 'kvm', True),
+    ('unmap: the walk at each munmap under KVM is red', swap(PAX_GREEN, FLAT, WALKED), LINUX_GREEN, 'kvm', False),
+    ('unmap: at the bound, 1.50, is green', swap(PAX_GREEN, FLAT, 'r1_cycles=20000 r2_cycles=30000 ratio_x100=150'),
+     LINUX_GREEN, 'kvm', True),
+    ('unmap: past the bound, 1.51, is red', swap(PAX_GREEN, FLAT, 'r1_cycles=20000 r2_cycles=30200 ratio_x100=151'),
+     LINUX_GREEN, 'kvm', False),
+    ('unmap: the walk under TCG is printed, not gated', swap(PAX_GREEN, FLAT, WALKED), LINUX_GREEN, 'tcg', True),
+    ('unmap: no unmapcost line is red', drop(PAX_GREEN, 'VM unmapcost'), LINUX_GREEN, 'kvm', False),
+    ('unmap: no ratio (no 8 MiB samples) is red', swap(PAX_GREEN, FLAT, 'r1_cycles=0 r2_cycles=21900 ratio_x100=-1'),
+     LINUX_GREEN, 'kvm', False),
+]
+
 # rows.image_cost on the probe's own shapes: (name, ELF bytes, (pages, page tables) or None).
 COST_CASES = [
     ('image cost: the probe as linked (three segments, seven pages)', elf(LOADS['vmprobe']), (7, 1)),
@@ -432,7 +451,7 @@ COST_CASES = [
 def main():
     rows = load_rows()
     total = (len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1 + len(COMMIT_CASES)
-             + len(COMMIT_NAMED))
+             + len(COMMIT_NAMED) + len(UNMAP_CASES))
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -536,6 +555,15 @@ def main():
             good += 1
         else:
             print(f'FAIL {name}: {row} FAIL lines {lines}, each of {words} wanted in one')
+    for name, pl, ll, accel, want in UNMAP_CASES:
+        unmap = getattr(rows, 'check_unmap', None)
+        got = unmap(rows.parse(pax(pl)), rows.parse('\n'.join(ll)), 'case', accel) if unmap else []
+        status = [st_ for st_, r, _m in got if r == 'VM-UNMAP-FLAT']
+        if status == (['PASS'] if want else ['FAIL']):
+            print(f'ok {name}')
+            good += 1
+        else:
+            print(f'FAIL {name}: VM-UNMAP-FLAT {status}, wanted {"PASS" if want else "FAIL"}: {got}')
     prom = [l for l in tl if l.startswith('~VM-PROMISED')]
     if any('image=vmprobe' in l and 'pax=2040' in l for l in prom) and any('deepstack' in l and 'pax=1020' in l for l in prom):
         print('ok the promise at an exec\'s start and in the handler')
