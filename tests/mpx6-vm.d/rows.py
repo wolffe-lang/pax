@@ -87,6 +87,8 @@ that changes it, as the VM contract's PR plan says):
                     first instruction, and in STACK-DEEP's handler
   ~STACK-FAULT-COST the cycles STACK-DEEP's handler child took to touch its whole stack (faults on PAX's charged
                     stack, a page each)
+  ~VM-WAIT-COST     what reckoning a relative timeout adds to a call: the median cycles of a FUTEX_WAIT answered
+                    -EAGAIN with a 1 ms timeout less one with none, and whether CPUID says the TSC is invariant
 
 Exit 0 when every gated row held, 1 otherwise.
 """
@@ -125,6 +127,7 @@ ROWS = [
     ('remapstack vmprobe', 'remapstack', ['low_grow', 'low_shrink', 'touched_grow', 'mdrop_kib', 'qdrop_kib', 'p_wait']),
     ('unmapcost 64 1000 8 128', 'unmapcost', ['kib', 'n', 'r1_mib', 'r2_mib', 'refused', 'errno', 'r1_cycles',
                                             'r2_cycles', 'ratio_x100']),
+    ('waitcost 20000', 'waitcost', ['n', 'invariant', 'refused', 'timed_cycles', 'untimed_cycles', 'delta_cycles']),
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # The commit boot's run list (tests/mpx6-vm writes it into the commit image's /etc/pax-run).
@@ -525,6 +528,9 @@ def tilde_lines(pax, linux, tag):
     out.append(f'~VM-PROMISED {tag} deepstack: promised_kib {both("p", "deepstack", "promised_kib")}')
     out.append(f'~STACK-FAULT-COST {tag}: touch_cycles {both("d", "deepstack", "touch_cycles")}; touch_kib '
                f'{both("d", "deepstack", "touch_kib")}')
+    out.append(f'~VM-WAIT-COST {tag}: delta_cycles {both("w", "waitcost", "delta_cycles")}; timed_cycles '
+               f'{both("w", "waitcost", "timed_cycles")}; untimed_cycles {both("w", "waitcost", "untimed_cycles")}; '
+               f'invariant {both("w", "waitcost", "invariant")}')
     cyc = []
     for k in ('fork 0', 'fork 256', 'exec vmprobe', 'exec vp16'):
         cyc.append(f'{k} {both("y", k, "cycles_min")}')
