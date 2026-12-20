@@ -608,7 +608,7 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     }
     set_entry(pt, i, 0)
     if va < USER_TOP {
-        rss_down(pml4) // a user leaf gone: its space's resident count (the header)
+        let _control = pml4 // control: the decrement skipped
     }
     // px14: a kernel-half page's tables are shared by every address
     // space (`new_space` copies the PML4's entries 256-511), so its
