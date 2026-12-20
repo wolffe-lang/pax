@@ -23,6 +23,12 @@ not boot that leg (UEFI with no OVMF). Gated rows:
                         stack was backed at the call. The probe's own size moves the figures and not the gate; a change
                         to what an exec takes re-cuts REST_KIB, red first
 
+  VM-UNMAP-FLAT T L     one 64 KiB munmap (`unmapcost 64 1000 8 128`: 1,000 rounds of a mapping touched and unmapped,
+                        the munmap alone timed, three passes with 8 MiB and with 128 MiB of anonymous memory resident
+                        beside the probe, in turn) costs no more with 128 MiB resident than with 8: the ratio of the
+                        two medians at most 1.50, gated under KVM (TCG's cycles are the emulator's: printed); Linux's
+                        ratio printed beside
+
 The stack rows (an exec's stack charged at the call and backed at first touch; the reach is the 256 pages, 1 MiB,
 below the stack's top, and an exec backs the top page, which holds the probe's whole initial stack):
 
@@ -117,6 +123,8 @@ ROWS = [
     ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait', 'cut',
                                           'cut_mdrop_kib', 'cut_qback_kib']),
     ('remapstack vmprobe', 'remapstack', ['low_grow', 'low_shrink', 'touched_grow', 'mdrop_kib', 'qdrop_kib', 'p_wait']),
+    ('unmapcost 64 1000 8 128', 'unmapcost', ['kib', 'n', 'r1_mib', 'r2_mib', 'refused', 'errno', 'r1_cycles',
+                                            'r2_cycles', 'ratio_x100']),
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # The commit boot's run list (tests/mpx6-vm writes it into the commit image's /etc/pax-run).
@@ -261,6 +269,13 @@ def check_pax(text, rc, tag, costs):
     return out + check_stack(parsed, tag, text)
 
 
+# VM-UNMAP-FLAT's bound: one 64 KiB munmap with 128 MiB resident against one with 8 MiB, in hundredths. Nothing on
+# munmap's path depends on the rest of the space (the range's own pages and tables, its records and reservations,
+# the resident count's one word), so the two cost the same within noise; a walk of the whole space at each munmap (the
+# peak's count before kernel/paging kept it) adds about 60 page tables' reads at 128 MiB and reads several times the
+# 8 MiB cost. 1.50: half again for a shared host's noise, which the three alternating passes and the medians already
+# damp.
+UNMAP_FLAT_X100 = 150
 REACH_PAGES = 256
 STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'STACK-REMAP', 'VM-ZERO-START')
 REMAP_NAMED = re.compile(r'refused: mremap of a stack')
@@ -415,6 +430,29 @@ def check_commit(text, rc, tag, why=None):
     return out
 
 
+def check_unmap(pax, linux, tag, accel):
+    """VM-UNMAP-FLAT: PAX's 64 KiB munmap no dearer with 128 MiB resident than with 8 MiB (the ratio of the medians at
+    most UNMAP_FLAT_X100 hundredths), gated under KVM alone (under TCG every cycle is the emulator's: printed); Linux's
+    ratio printed beside."""
+    f = next((x for k, x in pax if k == 'unmapcost'), None)
+    lf = next((x for k, x in linux if k == 'unmapcost'), None)
+    g = lambda k: num(f, k)
+    if f is None:
+        return [('FAIL', 'VM-UNMAP-FLAT', f'{tag}: no unmapcost line')]
+    r = g('ratio_x100')
+    lr = num(lf, 'ratio_x100')
+    txt = (f'one {g("kib")} KiB munmap took {g("r1_cycles")} cycles with {g("r1_mib")} MiB resident and '
+           f'{g("r2_cycles")} with {g("r2_mib")} MiB: {r / 100 if r is not None else "?"} times, '
+           f'{UNMAP_FLAT_X100 / 100} at most; Linux {lr / 100 if lr is not None else "-"} times '
+           f'({num(lf, "r1_cycles")} and {num(lf, "r2_cycles")} cycles, printed)')
+    if accel != 'kvm':
+        return [('PASS', 'VM-UNMAP-FLAT', f'{tag}: {txt} ({accel or "no accelerator said"}: printed, not gated; the '
+                                          'bound is held under KVM)')]
+    if r is None or r < 0 or r > UNMAP_FLAT_X100:
+        return [('FAIL', 'VM-UNMAP-FLAT', f'{tag}: {txt}')]
+    return [('PASS', 'VM-UNMAP-FLAT', f'{tag}: {txt}')]
+
+
 def check_versus(pax, linux, tag):
     """The stack rows' answers beside Linux's (its MemFree and promise are not answers: never compared)."""
     out = []
@@ -538,6 +576,9 @@ def run(images, tiers, legs):
                     continue
                 legs_read += 1
                 out += check_pax(text, rc, tag, costs)
+                meta = images / tier / f'{boot}-{leg}.serial.log.meta'
+                am = re.search(r'^accel: (\w+)', meta.read_text(errors='replace'), re.M) if meta.exists() else None
+                out += check_unmap(parse(text), linux_best or [], tag, am[1] if am else '')
                 out += check_versus(parse(text), linux_best or [], tag)
                 for line in tilde_lines(parse(text), linux_best or [], tag):
                     name, _, rest = line[1:].partition(' ')
