@@ -66,17 +66,21 @@
 //!   fault reaches its turn and panics by name, PASS_CYCLES later.
 //! - A give for a call (`give_for_call`) is a release; the retake draws a
 //!   fresh ticket, at the tail.
-//! - **The wait counters.** An entry whose first look does not take the
-//!   lock reads the TSC once there and once just before its claim (so
-//!   none is read holding the lock), and adds the difference to its
-//!   processor's KLOCK_WAIT and one to KLOCK_WAITS
-//!   (kernel/percpu: the processor's own words, so no atomic). Of that wait,
-//!   the spans between two looks that each found the lock free on the same
-//!   other turn (the TSC the pass-over watch already reads) go to KLOCK_FREE:
-//!   the time a turn stood free and unclaimed while this processor waited.
-//!   An entry that takes the lock at its first look reads no TSC and writes
-//!   nothing. /proc/pax-cpus prints the three words a processor and the
-//!   pass-overs (`passovers`, `pass_cycles`).
+//! - **The wait counters.** Every entry whose first look does not take the
+//!   lock adds one to its processor's KLOCK_WAITS once it claims (kernel/
+//!   percpu: the processor's own words, so no atomic). One such entry in
+//!   WAIT_EVERY a processor is timed (KLOCK_WLEFT's countdown, decided at
+//!   that first look, off the lock; a test kernel's `pax.waitevery=N`): it
+//!   reads the TSC there and once just before its claim (so none is read
+//!   holding the lock), and adds the difference to KLOCK_WAIT and one to
+//!   KLOCK_WTIMED. Of a timed wait, the spans between two looks that each
+//!   found the lock free on the same other turn (the TSC the pass-over watch
+//!   already reads) go to KLOCK_FREE: the time a turn stood free and
+//!   unclaimed while this processor waited. An untimed wait reads only the
+//!   pass-over watch's TSC; an entry that takes the lock at its first look
+//!   reads none and writes nothing. /proc/pax-cpus prints the four words a
+//!   processor, the pass-overs (`passovers`, `pass_cycles`) and the sample
+//!   (`wait_every`).
 //!
 //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
 //! processor comes in from ring 3 already holding the lock (a hold
@@ -168,6 +172,7 @@ use panic
 use percpu
 use sync
 use ipi
+use testwords
 use tlb
 
 extern "c" let pax_klock: *u64
@@ -184,6 +189,8 @@ const OVERS: u64 = 80 // pax#851: the turns passed over since the boot (a count 
 /// nanoseconds; one that has not in this long is not running (an SMI or an NMI on bare metal, a host that has not run
 /// its virtual processor in a guest).
 const PASS_CYCLES: u64 = 200000
+/// One waited entry in WAIT_EVERY a processor makes is timed by the wait counters (the header's).
+const WAIT_EVERY: u64 = 8
 
 fn at(off: u64) -> *u64 {
     // # Safety: the address of boot/sched.S's two words; nothing is read.
@@ -259,13 +266,37 @@ pub fn pass_cycles() -> u64 {
     PASS_CYCLES
 }
 
-/// The wait counters (the header's "the wait counters"): an entry that waited from TSC `w0` to `w1` (read just before
-/// its claim, off the lock), `free` cycles of it on a turn that stood free and unclaimed, added to its own words.
-fn counted(w0: u64, w1: u64, free: u64) {
+/// The wait counters' sample: one waited entry in how many each processor times (WAIT_EVERY, or a test kernel's
+/// `pax.waitevery=N`; a report for /proc/pax-cpus too).
+pub fn wait_every() -> u64 {
+    let n = testwords.wait_every()
+    if n != 0 { n } else { WAIT_EVERY }
+}
+
+/// The wait counters: whether this processor times the entry that has just found the lock taken (its countdown,
+/// KLOCK_WLEFT, comes round once in `wait_every`; the first waited entry is timed). Off the lock, its own word.
+fn wait_timed() -> bool {
     let r = percpu.mine()
-    percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if w1 > w0 { w1 - w0 } else { 0 }))
-    percpu.put(r, percpu.KLOCK_FREE, percpu.get(r, percpu.KLOCK_FREE) + free)
+    let left = percpu.get(r, percpu.KLOCK_WLEFT)
+    if left != 0 {
+        percpu.put(r, percpu.KLOCK_WLEFT, left - 1)
+        return false
+    }
+    percpu.put(r, percpu.KLOCK_WLEFT, wait_every() - 1)
+    true
+}
+
+/// The wait counters (the header's "the wait counters"): an entry that waited, counted; when `timed`, its wait from
+/// TSC `w0` to `w1` (read just before its claim, off the lock) and the `free` cycles of it on a turn that stood free
+/// and unclaimed, added to its own words.
+fn counted(timed: bool, w0: u64, w1: u64, free: u64) {
+    let r = percpu.mine()
     percpu.put(r, percpu.KLOCK_WAITS, percpu.get(r, percpu.KLOCK_WAITS) + 1)
+    if timed {
+        percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if w1 > w0 { w1 - w0 } else { 0 }))
+        percpu.put(r, percpu.KLOCK_FREE, percpu.get(r, percpu.KLOCK_FREE) + free)
+        percpu.put(r, percpu.KLOCK_WTIMED, percpu.get(r, percpu.KLOCK_WTIMED) + 1)
+    }
 }
 
 /// Whether this processor holds the lock.
@@ -308,6 +339,7 @@ pub fn enter() -> bool {
     // the wait counters: the TSC at the first look that did not take the lock (`waited`), the free cycles seen, and
     // the TSC of the last look that found the lock free on another's turn (`turn` still that turn plus one)
     var waited = false
+    var timed = false
     var w0: u64 = 0
     var free: u64 = 0
     var prev: u64 = 0
@@ -321,7 +353,7 @@ pub fn enter() -> bool {
             if o == 0 {
                 // the wait counters: the wait ends before the exchange, so no clock is read holding the lock
                 // # Safety: boot/fpu.S's RDTSC.
-                let w1 = if waited { unsafe { pax_rdtsc() } } else { 0 }
+                let w1 = if timed { unsafe { pax_rdtsc() } } else { 0 }
                 // # Safety: as `owner`.
                 let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
                 held = ok && old == 0
@@ -337,7 +369,7 @@ pub fn enter() -> bool {
                         passes += 1
                     }
                     if waited {
-                        counted(w0, w1, free)
+                        counted(timed, w0, w1, free)
                     }
                 }
             }
@@ -376,8 +408,9 @@ pub fn enter() -> bool {
         if !held {
             if !waited {
                 waited = true
+                timed = wait_timed()
                 // # Safety: boot/fpu.S's RDTSC.
-                w0 = unsafe { pax_rdtsc() }
+                w0 = if timed { unsafe { pax_rdtsc() } } else { 0 }
             }
             // px166: the holder may be waiting for this processor's
             // answer to a shootdown (kernel/tlb), interrupts off here.

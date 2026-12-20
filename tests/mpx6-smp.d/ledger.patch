@@ -192,15 +192,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
-@@ -156,6 +156,7 @@
- use percpu
- use sync
- use ipi
-+use testwords
- use tlb
-
- extern "c" let pax_klock: *u64
-@@ -275,6 +276,9 @@
+@@ -333,6 +333,9 @@
      // "fairness")
      let sv = at(SERVING)
      var t = draw()
@@ -210,7 +202,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
      var passes: u64 = 0
      var turn: u64 = 0 // a turn this entry has watched stand free and unclaimed, plus one (0: none)
      var since: u64 = 0
-@@ -309,6 +313,8 @@
+@@ -377,6 +380,8 @@
              // passed over (this processor left its turn unclaimed past
              // PASS_CYCLES): a new ticket, at the queue's tail
              t = draw()
@@ -219,7 +211,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
              passes += 1
              turn = 0
          } else if o == 0 {
-@@ -338,6 +344,7 @@
+@@ -420,6 +425,7 @@
      }
      put_ticket(t)
      put_depth(1)
@@ -227,7 +219,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
      true
  }
 
-@@ -384,6 +388,7 @@
+@@ -466,6 +472,7 @@
          return
      }
      if held_here() && depth() == 0 {
@@ -235,7 +227,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
          release() // pax#851: the turn moved on, then OWNER's release store
      }
  }
-@@ -395,6 +400,7 @@
+@@ -477,6 +484,7 @@
          panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
      }
      put_depth(0)
@@ -367,7 +359,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  use frames
  use fstab
  use heap
-@@ -141,6 +142,7 @@
+@@ -143,6 +144,7 @@
  use sched
  use smp
  use tcp
@@ -375,9 +367,9 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  use uaccess
  use udp
  use unix
-@@ -160,9 +162,9 @@
+@@ -162,9 +164,9 @@
  const PAGE: u64 = 4096
- 
+
  /// How many entries there are; also `NONE`'s value.
 -pub const ENTRIES: u64 = 70
 +pub const ENTRIES: u64 = 73
@@ -387,7 +379,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
  /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
  const PROTECTED: u64 = 22
-@@ -273,6 +275,16 @@
+@@ -275,6 +277,16 @@
  /// pax#599: `/proc/pax-fstab`: how the boot left each line of /etc/fstab (kernel/fstab's table), one line each in
  /// the table's order, `POINT SPEC STATE[ DEVICE][ -ERRNO]`, in `/proc`, read-only, every account's to read.
  pub const PAXFSTAB: u64 = 69
@@ -404,26 +396,26 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  const BDEV: u64 = 0x1800
  const CBDEV: u64 = 0x1801
  const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-@@ -350,6 +362,9 @@
+@@ -359,6 +371,9 @@
  const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
  const G_KCMDLINE: u64 = 38
  const G_PAXFSTAB: u64 = 39 // pax#599
 +const G_PAXKLOCK: u64 = 40 // px166 (stage 3)
 +const G_PAXFRAMES: u64 = 41 // px166 (stage 3a, unit 2)
 +const G_PAXDISKWAIT: u64 = 42 // pax#957
- 
+
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
-@@ -473,7 +488,7 @@
+@@ -482,7 +497,7 @@
  /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
  /// and its `core_pattern`.
  pub fn fixed(e: u64) -> bool {
 -    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 +    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXKLOCK || e == PAXFRAMES || e == PAXDISKWAIT || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
  }
- 
+
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
-@@ -768,6 +783,9 @@
+@@ -777,6 +792,9 @@
      if e == PAXSEC { return "pax-security" } // px146
      if e == CMDLINE { return "cmdline" }
      if e == PAXFSTAB { return "pax-fstab" } // pax#599
@@ -433,7 +425,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
      if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
      if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
-@@ -920,7 +938,7 @@
+@@ -929,7 +947,7 @@
      }
      if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
      if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
@@ -442,7 +434,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
      if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
      if e == KERNEL { return 4 } // px55
      if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-@@ -975,6 +993,9 @@
+@@ -984,6 +1002,9 @@
      if e == PAXSEC { return G_PAXSEC } // px146
      if e == CMDLINE { return G_KCMDLINE }
      if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
@@ -452,7 +444,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -2815,6 +2836,12 @@
+@@ -2924,6 +2945,12 @@
          n = cmdline(base)
      } else if g == G_PAXFSTAB {
          n = paxfstab(base) // pax#599

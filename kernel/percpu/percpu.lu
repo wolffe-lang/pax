@@ -47,7 +47,9 @@
 //!   536 KLOCK_WAIT the TSC cycles this processor waited for the lock, from
 //!   its first look that did not take it to the take; 544 KLOCK_FREE the part
 //!   of them it found the lock free on another's turn; 552 KLOCK_WAITS the
-//!   entries that waited at all
+//!   entries that waited at all; 560 KLOCK_WLEFT the waited entries before
+//!   the next timed one, 568 KLOCK_WTIMED the timed ones (KLOCK_WAIT and
+//!   KLOCK_FREE are theirs)
 //!
 //! Each word is written by its own processor alone after it is released
 //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
@@ -134,6 +136,10 @@ pub const KLOCK_FREE: u64 = 544
 /// The entries to the kernel lock that waited at all, since the boot (kernel/klock's `enter`; this processor alone
 /// writes it).
 pub const KLOCK_WAITS: u64 = 552
+/// The waited entries this processor makes before the next one it times (kernel/klock's `wait_timed`, off the lock;
+/// this processor alone writes it), and those it has timed since the boot (KLOCK_WAIT and KLOCK_FREE are theirs).
+pub const KLOCK_WLEFT: u64 = 560
+pub const KLOCK_WTIMED: u64 = 568
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
