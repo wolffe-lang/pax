@@ -88,6 +88,10 @@
 //! answer, so when the call gives the lock back the turn stands free and unclaimed that long, unless another waiter
 //! passes it over first. The rounds sent, those with no waiter on the next turn and those whose mark did not come are
 //! counted, and /proc/pax-klock prints them (`turnstall cycles C sent S none N late L`).
+//!
+//! `pax.waitevery=N` (tests/mpx6-smp's memory kinds): kernel/klock's wait counters time one waited entry in N on each
+//! processor instead of one in 8 (`wait_every`, which kernel/klock reads at each timed wait's countdown; 0, its own
+//! default, without the word), so KLOCK-WAIT-COUNT and KLOCK-FREE-COUNT time every wait they hold to.
 
 use boot_info
 use frames
@@ -227,6 +231,7 @@ const STALL_HOLD_US: u64 = 2000
 const TS_MARKS: u64 = 64
 var turnstall: u64 = 0
 var ts_page: u64 = 0
+var waitevery: u64 = 0 // `pax.waitevery=N`'s N (0: none), written once at the boot
 var ts_sent: u64 = 0
 var ts_none: u64 = 0
 var ts_late: u64 = 0
@@ -337,6 +342,15 @@ pub fn start() {
             log.dec(st as int)
             log.line(" (a test kernel): getppid(0x5105ca16) holds the kernel lock 2 ms, then the waiter on the next turn stays that many cycles in its spin")
         }
+    }
+    // KLOCK-WAIT-COUNT, KLOCK-FREE-COUNT: kernel/klock's wait counters time one waited entry in N (the header's word)
+    let we = word_ms("pax.waitevery")
+    if we != 0 {
+        // # Safety: written once here, at the boot, before kernel/klock's first take (kmain_console's `klock.boot`).
+        unsafe { waitevery = we }
+        log.put("testwords: pax.waitevery=")
+        log.dec(we as int)
+        log.line(" (a test kernel): the kernel lock's wait counters time one waited entry in that many on each processor")
     }
     // amendment 15 (MEM-PANIC-STOP, the panicbusy kind): op 3 to another processor MS ms before the slow call's end
     let pb = word_ms("pax.panicbusy")
@@ -681,6 +695,13 @@ pub fn pick_line() {
 /// `pax.slowleave=MS`'s MS (decimal, at most six digits); 0 when the word is absent or not a number.
 fn slowleave_ms() -> u64 {
     word_ms("pax.slowleave")
+}
+
+/// kernel/klock's wait counters, at each timed wait's countdown: one waited entry in how many they time on each
+/// processor (`pax.waitevery=N`'s N), 0 for their own default.
+pub fn wait_every() -> u64 {
+    // # Safety: written once at the boot (`start`), before the first take; read only after.
+    unsafe { waitevery }
 }
 
 /// A test word's `=MS` (decimal, at most six digits); 0 when the word is absent or not a number.
