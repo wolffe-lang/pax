@@ -17,7 +17,8 @@
                                    a brk race (MEM-BRK-ONE), a thread a processor over untouched stack pages
                                    (STACK-SMP-ONCE, px203), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
                                    copy convoy (pax#850, MM-SPIN-UNDER-KLOCK), a getppid thread a processor
-                                   (pax#851, KLOCK-OVERTAKES), the guards and (stage 3a.3) the
+                                   (pax#851, KLOCK-OVERTAKES), the lock's wait counters around a slow call
+                                   and stalled turns (KLOCK-WAIT-COUNT, KLOCK-FREE-COUNT), the guards and (stage 3a.3) the
                                    shared retry's rounds (MEM-RESTART), and the end asked while another process unmaps
                                    (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
@@ -3298,6 +3299,93 @@ static void mem_overtakes(void) {
     if (p > 0) wait4(p, &st, 0, 0);
     klock_dump("SMP-MEM klock 14 begin", "SMP-MEM klock 14 end");
 }
+/* --- The kernel lock's wait counters (KLOCK-WAIT-COUNT, KLOCK-FREE-COUNT) --------------------------------------------
+   Two threads of one process, A (this one) and B, each spinning on its own processor. KLOCK-WAIT-COUNT: B calls getpid
+   back to back while A makes one slow call (getppid with SLOW_MARK, which a test kernel holds `pax.slowcall` ms under
+   the kernel lock): B's processor waits for the lock about as long as the call, held, never free. /proc/pax-cpus is
+   copied before and after (`klockwait-1`, `klockwait-2`); the line says the call's cycles as A read them, the TSC's
+   rate, each thread's processor before and after, and B's calls. KLOCK-FREE-COUNT: 20 rounds, each a getppid with
+   STALL_MARK, which a test kernel given `pax.turnstall=CYCLES` holds 2 ms and ends by stalling the processor whose
+   ticket is the next turn (B's, waiting in its getpid) CYCLES cycles inside its spin, then at once a getpid of A's own:
+   A's processor finds the lock free on B's turn and watches it until B comes back or A passes the turn over. A spins in
+   ring 3 between rounds, never sleeps, so it stays on its processor. /proc/pax-cpus is copied around the rounds
+   (`klockfree-1`, `klockfree-2`) and /proc/pax-klock too (klock 15 and 16: the test kernel's round counts). */
+#define STALL_MARK 0x5105ca16ul
+#define KF_ROUNDS 20
+static volatile U kw_stop, kw_ready, kw_calls;
+static volatile L kw_btid;
+static void kw_b(void *arg) {
+    (void)arg;
+    U n = 0;
+    kw_btid = gettid();
+    kw_ready = 1;
+    while (!kw_stop) { getpid(); n++; }
+    kw_calls = n;
+}
+static void spin_us(U us) { U end = rdtsc() + tsc_hz / 1000000 * us; while (rdtsc() < end) {} }
+static void kw_where(L *a, L *b) {
+    struct snap z;
+    *a = *b = -1;
+    if (take(&z)) { *a = cpu_of(&z, gettid()); *b = cpu_of(&z, kw_btid); }
+}
+static void kw_line(const char *what, U v, U rounds, L a0, L a1, L b0, L b1) {
+    struct ln l;
+    l.n = 0; ls(&l, "SMP-MEM "); ls(&l, what); ls(&l, rounds ? " rounds " : " slow-cycles "); ld(&l, v);
+    ls(&l, " hz "); ld(&l, tsc_hz); ls(&l, " a-cpu "); lcpu(&l, a0); lc(&l, ' '); lcpu(&l, a1);
+    ls(&l, " b-cpu "); lcpu(&l, b0); lc(&l, ' '); lcpu(&l, b1); ls(&l, " calls "); ld(&l, kw_calls); le(&l);
+}
+static void mem_klockwait(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        L a0, a1, b0, b1;
+        kw_stop = 0; kw_ready = 0; kw_calls = 0; kw_btid = 0;
+        spawn(&t, kw_b, 0);
+        await(&kw_ready, 1000);
+        spin_us(20000);
+        kw_where(&a0, &b0);
+        census("klockwait-1");
+        U s0 = rdtsc();
+        sc(NR_GETPPID, SLOW_MARK, 0, 0);
+        U d = rdtsc() - s0;
+        census("klockwait-2");
+        kw_where(&a1, &b1);
+        kw_stop = 1;
+        join(&t);
+        kw_line("klockwait", d, 0, a0, a1, b0, b1);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
+static void mem_klockfree(void) {
+    klock_dump("SMP-MEM klock 15 begin", "SMP-MEM klock 15 end");
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        L a0, a1, b0, b1;
+        kw_stop = 0; kw_ready = 0; kw_calls = 0; kw_btid = 0;
+        spawn(&t, kw_b, 0);
+        await(&kw_ready, 1000);
+        spin_us(20000);
+        kw_where(&a0, &b0);
+        census("klockfree-1");
+        for (int r = 0; r < KF_ROUNDS; r++) {
+            sc(NR_GETPPID, STALL_MARK, 0, 0);
+            getpid();
+            spin_us(500);
+        }
+        census("klockfree-2");
+        kw_where(&a1, &b1);
+        kw_stop = 1;
+        join(&t);
+        kw_line("klockfree", KF_ROUNDS, 1, a0, a1, b0, b1);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+    klock_dump("SMP-MEM klock 16 begin", "SMP-MEM klock 16 end");
+}
 static void row_memory(void) {
     M = shared_page();
     on(SIGSEGV, h_mseg);
@@ -3312,6 +3400,8 @@ static void row_memory(void) {
     mem_batch();
     mem_copyconvoy(); /* pax#850 */
     mem_overtakes(); /* pax#851 */
+    mem_klockwait(); /* the lock's wait counters: KLOCK-WAIT-COUNT */
+    mem_klockfree(); /* KLOCK-FREE-COUNT, KLOCK-PASSOVER-BOUND */
     mem_vforkwait();
     mem_execwait();
     mem_restart();
