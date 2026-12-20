@@ -13,8 +13,9 @@
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
 //! `pax.turnstall=CYCLES` (a waiter for the kernel lock held that long at its
 //! turn, after a marked getppid: a host that does not run a waiting
-//! processor, made to happen) and `pax.waitevery=N` (the kernel lock's wait
-//! counters timing one waited entry in N) act
+//! processor, made to happen), `pax.waitevery=N` (the kernel lock's wait
+//! counters timing one waited entry in N) and `pax.heldevery=N` (the kernel
+//! lock's held counter timing one take in N) act
 //! only in a kernel built with
 //! `tools/build-kernel --test-words`, which puts tests/mpx6-smp.d/testwords.lu
 //! in this file's place. Here none acts: a shipped kernel given one says so by
@@ -48,6 +49,10 @@ pub fn start() {
     let (_w, e) = boot_info.cmdline_value("pax.waitevery")
     if e != 0 {
         log.line("testwords: pax.waitevery ignored (not a test kernel)")
+    }
+    let (_h, he) = boot_info.cmdline_value("pax.heldevery")
+    if he != 0 {
+        log.line("testwords: pax.heldevery ignored (not a test kernel)")
     }
     // stage 3a, unit 2: the plants' forcing words
     let (_c, f) = boot_info.cmdline_value("pax.framesgap")
@@ -122,6 +127,11 @@ pub fn nopoweroff() -> bool {
 
 /// kernel/klock's wait counters: one waited entry in how many they time, 0 for their own default (as shipped, always).
 pub fn wait_every() -> u64 {
+    0
+}
+
+/// kernel/klock's held counter: one take in how many it times, 0 for its own default (as shipped, always).
+pub fn held_every() -> u64 {
     0
 }
 
