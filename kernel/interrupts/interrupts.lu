@@ -440,7 +440,11 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
     if user.from_user(unsafe { f as u64 }) && klock.held_here() {
         panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
     }
-    let fresh = klock.enter()
+    // the held counter (kernel/klock's header): a fresh take counted in this entry's class, by the frame's vector and,
+    // for a system call, its number (%rax).
+    // # Safety: the frame's address; its vector and %rax words, read before the take.
+    let (hv, hn) = unsafe { (f[0].vector, f[0].rax) }
+    let fresh = klock.enter_as(klock.class_of(hv, hn))
     if fresh {
         sched.ambient_resume()
     }
