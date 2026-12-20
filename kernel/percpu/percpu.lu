@@ -50,6 +50,14 @@
 //!   entries that waited at all; 560 KLOCK_WLEFT the waited entries before
 //!   the next timed one, 568 KLOCK_WTIMED the timed ones (KLOCK_WAIT and
 //!   KLOCK_FREE are theirs)
+//!   the kernel lock's held counter (kernel/klock's `enter_as` and `release`,
+//!   /proc/pax-held): 576 HELD_LEFT fresh takes before the next timed one,
+//!   584 HELD_ON the class + 1 of the timed take open, 592 HELD_T0 its TSC,
+//!   600 HELD_TIMED the takes timed; 608 HELD_KTH the TSC of the switch to
+//!   the kernel thread running (kernel/sched); the waits made holding the
+//!   lock, cycles: 616 HELD_DISK (kernel/block), 624 HELD_SHOOT and 632
+//!   HELD_MMSPIN (kernel/tlb), 640 HELD_KTHREAD (kernel/sched); 648
+//!   HELD_TAKES and 720 HELD_CYCLES, nine words each, by class
 //!
 //! Each word is written by its own processor alone after it is released
 //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
@@ -77,7 +85,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 576 // px166 (stage 3a, unit 2): 512 before MM_HELD
+pub const SIZE: u64 = 792 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -140,6 +148,28 @@ pub const KLOCK_WAITS: u64 = 552
 /// this processor alone writes it), and those it has timed since the boot (KLOCK_WAIT and KLOCK_FREE are theirs).
 pub const KLOCK_WLEFT: u64 = 560
 pub const KLOCK_WTIMED: u64 = 568
+/// The held counter (kernel/klock's header, "the held counter"): this processor's fresh takes of the kernel lock left
+/// before the next one it times (kernel/klock's `took`, under the lock; this processor alone writes it).
+pub const HELD_LEFT: u64 = 576
+/// The class + 1 of the timed take this processor has open (0: none), and its TSC (kernel/klock's `took` and
+/// `closed`).
+pub const HELD_ON: u64 = 584
+pub const HELD_T0: u64 = 592
+/// The takes this processor has timed since the boot.
+pub const HELD_TIMED: u64 = 600
+/// The TSC of this processor's switch to the kernel thread it runs (kernel/sched's `run_next`; 0: none).
+pub const HELD_KTH: u64 = 608
+/// The TSC cycles this processor has waited holding the kernel lock since the boot: for a disk (kernel/block's
+/// `lat_under`), for its shootdown's answers (kernel/tlb's `request`), for an mm or shoot word (kernel/tlb's `lock`),
+/// and its kernel threads' runs (kernel/sched's `run_next`).
+pub const HELD_DISK: u64 = 616
+pub const HELD_SHOOT: u64 = 624
+pub const HELD_MMSPIN: u64 = 632
+pub const HELD_KTHREAD: u64 = 640
+/// Nine words each, by kernel/klock's class (C_FILE 0 to C_RETAKE 8): the fresh takes of the kernel lock and the
+/// cycles of the timed ones, from the take to the release store.
+pub const HELD_TAKES: u64 = 648
+pub const HELD_CYCLES: u64 = 720
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
