@@ -1573,6 +1573,24 @@ static void row_refuse(void) {
     say("SMP-REFUSE done");
 }
 
+/* KLOCK-HELD-FUTEX (`one`, one processor): futex calls of every outcome but a wake that wakes, a known number of each,
+   between two reads of /proc/pax-held (`SMP-HELD futex-0`, `futex-1`): 100 wakes with no waiter, 50 waits whose word
+   differs, 10 waits whose absolute deadline (1 ns on CLOCK_MONOTONIC) has passed, and 3 waits of 20 ms that park and
+   time out. Nothing else on the processor makes a futex call meanwhile (the probe has no thread here). */
+static volatile int futex_word;
+static void row_futex(void) {
+    held_dump("futex-0");
+    futex_word = 7;
+    for (int i = 0; i < 100; i++) futex(&futex_word, FUTEX_WAKE_PRIVATE, 1);
+    for (int i = 0; i < 50; i++) futex(&futex_word, FUTEX_WAIT_PRIVATE, 6);
+    U past[2] = {0, 1};
+    for (int i = 0; i < 10; i++) sc6(NR_FUTEX, (L)&futex_word, 9 | 128, 7, (L)past, 0, 0xffffffff);
+    U rel[2] = {0, 20000000};
+    for (int i = 0; i < 3; i++) sc6(NR_FUTEX, (L)&futex_word, FUTEX_WAIT_PRIVATE, 7, (L)rel, 0, 0);
+    held_dump("futex-1");
+    say("SMP-FUTEX done wake0 100 eagain 50 passed 10 parked 3 timedout 3");
+}
+
 /* --- SMP-TRACE-EXIT and SMP-TRACE-INT (`trace`) ---------------------------------------------- */
 #define NR_PTRACE 101
 #define PTRACE_TRACEME 0
@@ -3791,6 +3809,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_dead();
         } else if (same(mode, "one")) {
             row_refuse();
+            row_futex();
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);

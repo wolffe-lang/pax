@@ -3884,6 +3884,55 @@ case('one: no inner line: red',
      O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r'no `klock-held timed` line')
 
 
+# KLOCK-HELD-FUTEX (the probe's `one` mode): the futex outcomes over the window between the reads `futex-0` and
+# `futex-1`, exactly 100 wakes with no waiter, 50 waits whose word differed, 10 deadlines passed, 3 parked and timed
+# out. FX: the outcomes as the kernel prints them.
+FX = ('wake0', 'wake', 'woken', 'eagain', 'passed', 'parked', 'timedout', 'error', 'scanned')
+FXW = dict(wake0=100, eagain=50, passed=10, parked=3, timedout=3)
+
+
+def fx_file(takes, fx):
+    # a held read with the futex line (`fx` a dict of outcome counts, the rest 0; None: no futex line)
+    t = held_file(sample([takes]), {'other': takes})
+    return t if fx is None else t + 'klock-held futex ' + ' '.join(f'{k} {fx.get(k, 0)}' for k in FX) + '\n'
+
+
+def fx_text(d=FXW, base=None, done=True, reads=('futex-0', 'futex-1'), n=1, nosmp=False, missing=()):
+    # one_text with the probe's futex step after SMP-REFUSE: the two reads, `d` the window's counts on top of `base`
+    b = base or dict(wake0=7, woken=2, wake=2, eagain=1)
+    e = {k: b.get(k, 0) + d.get(k, 0) for k in FX}
+    blocks = {'futex-0': hblock('futex-0', fx_file(4100, b)), 'futex-1': hblock('futex-1', fx_file(4400, e))}
+    step = ''.join(hblock(r, None) if r in missing else blocks[r] for r in reads)
+    step += 'SMP-FUTEX done wake0 100 eagain 50 passed 10 parked 3 timedout 3\n' if done else ''
+    t = one_text(n, nosmp, boot_line=nosmp_line if nosmp else None, refuse=refuse_lines() + step)
+    return with_held(t, ONE_HELD)
+
+
+FXR = {'KLOCK-HELD-FUTEX'}
+ONE_OK = HS | KWZ | {'SMP-ONE', 'SMP-REFUSE'}
+case('one: the futex outcomes over the window exact: KLOCK-HELD-FUTEX green', fx_text(), O1, ONE_OK | FXR, set(),
+     says=r'^PASS KLOCK-HELD-FUTEX smp=1 one: over the window: 100 wakes with no waiter, 50 waits whose word differed')
+case('nosmp: the futex outcomes exact: green', fx_text(n=4, nosmp=True), NS4, HS | KWZ | {'SMP-NOSMP'} | FXR, set(),
+     dumps=[parked] * 3)
+case('one: a kernel before the futex counter (no futex line): red',
+     with_held(one_text(1, refuse=refuse_lines() + hblock('futex-0', fx_file(4100, None)) +
+                        hblock('futex-1', fx_file(4400, None)) + 'SMP-FUTEX done\n'), ONE_HELD), O1, ONE_OK, FXR,
+     why=r'`futex-0`: no `klock-held futex` line')
+case('one: a wait whose word differed counted as a wake with no waiter (the control): red',
+     fx_text(dict(FXW, wake0=150, eagain=0)), O1, ONE_OK, FXR,
+     why=r'over the window wake0 150 \(want 100\), eagain 0 \(want 50\)$')
+case('one: a passed deadline parked and timed out: red', fx_text(dict(FXW, passed=0, parked=13, timedout=13)), O1,
+     ONE_OK, FXR, why=r'passed 0 \(want 10\), parked 13 \(want 3\), timedout 13 \(want 3\)')
+case('one: a wake walked a link with no waiter: red', fx_text(dict(FXW, scanned=1)), O1, ONE_OK, FXR,
+     why=r'scanned 1 \(want 0\)')
+case('one: the second read missing: red', fx_text(reads=('futex-0',)), O1, ONE_OK, FXR, why=r'no `futex-1` read')
+case('one: the second read refused (the file missing): red, KLOCK-HELD-SAMPLE too', fx_text(missing=('futex-1',)), O1,
+     ONE_OK - HS, FXR | HS, why=r'`futex-1`: the file is missing \(missing errno 2\)')
+case('one: the futex step did not finish: red', fx_text(done=False), O1, ONE_OK, FXR, why=r'no `SMP-FUTEX done`')
+case('one: a probe before the futex step: KLOCK-HELD-FUTEX silent (in neither set)', with_held(one_text(1), ONE_HELD), O1,
+     ONE_OK, set())
+
+
 def hl_snaps(n):
     # ledger_snaps' reads with vec:32's entries counted (10,000 a processor over the window), so the keys' takes sum to
     # the processors' fresh acquisitions over it: sys:1 25,000, trap:14 15,000, vec:32 10,000 a processor
