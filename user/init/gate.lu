@@ -80,7 +80,7 @@ fn package_prompt() {
         let words = line.split(" ")
         if words.len == 0 { continue }
         let verb = words[0]
-        if verb != "init" && verb != "install" && verb != "upgrade" && verb != "remove" &&
+        if verb != "init" && verb != "install" && verb != "remove" &&
             verb != "status" && verb != "verify" && verb != "rescue" {
             print("Unknown maintenance command")
             continue
