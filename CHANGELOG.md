@@ -12,7 +12,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   did not take the lock to the take, the part of them it found the lock free on another processor's turn, and the
   entries that waited. A line before the processors says the turns passed over since the boot and the pass-over
   bound (`klock passovers P pass-cycles B`). An entry that takes the lock at its first look reads no clock and writes
-  nothing. tests/mpx6-smp holds the counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held
+  nothing; one that waits reads its wait's end just before its claim, so no clock is read holding the lock. tests/mpx6-smp holds the counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held
   60,000 cycles at its turn by the test build's `pax.turnstall` (KLOCK-FREE-COUNT), and to zero with one processor
   (KLOCK-WAIT-ZERO).
 
