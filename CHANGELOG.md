@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Each processor counts how long it holds the kernel lock, and why.** `/proc/pax-held` (new) says, summed over the
+  processors and then for each, the fresh takes of the kernel lock by what the entry came for (file, memory, futex and
+  process calls, any other call, a fault, the tick, any other interrupt, a retake after a call made off the lock), the
+  TSC cycles held from the take to the release store for one take in 8 on each processor, and the cycles waited while
+  holding it: for a disk, for a shootdown's answers, for an mm or shootdown word, and in kernel threads' runs.
+  tests/mpx6-smp holds the sample to one take in 8 exactly (KLOCK-HELD-SAMPLE) and, with every take timed by the test
+  build's `pax.heldevery=1`, the counter to the lock ledger's takes, holds and keys (KLOCK-HELD-LEDGER).
+
 - **Each processor counts its waits for the kernel lock.** `/proc/pax-cpus` ends each processor's line with
   `klock-wait C klock-free F klock-waits K klock-timed T`: the entries that waited (K), the TSC cycles the timed ones
   among them (T, one in 8) waited in the lock's entry from their first look that did not take the lock to just before
