@@ -168,12 +168,12 @@
 #             An expected-red row, tied to the open pax#957 (tests/expected-red.py): XRED, not a failure, while it is
 #             red exactly as predicted (at least 2 FLUSHes awaited under the lock, 2 of the waits in victim's drain and
 #             HOLD_MS of waiting); FAIL when green, short of that, without its 2 held FLUSHes, or when the kernel
-#             states another hold than HOLD_MS (or none). C1, C2 and C5 as above. --hold-kernel names one tier's hold
-#             kernel, built elsewhere.
+#             states another hold than HOLD_MS (or none). C1, C2 and C5 as above. It runs on one tier (TEST_TIER,
+#             below). --hold-kernel names one tier's hold kernel, built elsewhere.
 # The wait record (pax#957, pax#970, pax#966): two boots of their own, each on a 1 GiB ext2 disk behind QEMU's AHCI
 # holding /wr/dNNNN/f (WR_DIRS directories of one small file, every one's metadata cold at the boot), on WR_SMP
 # processors. Their kernel is kmain_console from a copy of kernel/ given flush-hold.py --runtime (each hold read from
-# the kernel command line) and built with tools/build-kernel --test-words (on one tier, WAIT_TIER: below), whose
+# the kernel command line) and built with tools/build-kernel --test-words (on one tier, TEST_TIER: below), whose
 # /proc/pax-diskwait shows a record of
 # every wait for a disk request made holding the kernel lock that lasts 1/64 s or more: when it began and ended
 # (TSC), which request it waited for (its opcode, its own origin, its hand-over), what was waiting (S_BEHIND), who
@@ -289,17 +289,19 @@ WAIT_BOOTS = {
 WR_DIRS = 1024
 WR_DISK = 1 << 30
 WR_SMP = 4
-# The wait rows run on one tier. Their kernel is a test build: the record and /proc/pax-diskwait are that build's
-# alone, and the shipped kernel's share of the record (kernel/block's length test and kernel/testwords' empty stub)
-# is booted on every tier by every other row. A release build with the test words takes about 1.7 times a plain
-# release build (26 to 32 minutes against 16 to 18 on one 8-core host), which took the suite past its hosted job
-# limit; a native one takes seconds.
-WAIT_TIER = "native"
+# The rows of a test build run on one tier: the wait rows (their kernel built with the test words) and the witness,
+# FLUSH-HOLD-klockhold (its kernel given flush-hold.py's hold). Neither kernel ships. The shipped kernel's share of
+# the record (kernel/block's length test and kernel/testwords' empty stub) and every wait under the lock the klock
+# rows judge are booted on both tiers by the other rows, and the witness turns green, which its expected-red entry
+# catches, on any tier where #957 is fixed. Each release build of a kernel costs a hosted runner about 18 to 24
+# minutes (kmain_console 1095 s, the hold kernel 1457 s; a test-words one about 1.7 times a plain one), a native
+# one about 8 s, and the job's limit is 90 minutes.
+TEST_TIER = "native"
 
 
-def wait_tier(tiers):
-    """The one tier the wait rows run on: WAIT_TIER when the legs include it, else the first tier given."""
-    return WAIT_TIER if WAIT_TIER in tiers else tiers[0]
+def test_tier(tiers):
+    """The one tier a test build's rows run on: TEST_TIER when the legs include it, else the first tier given."""
+    return TEST_TIER if TEST_TIER in tiers else tiers[0]
 
 
 def load_expected_red():
@@ -477,7 +479,7 @@ class Suite:
         # pax#957: the witness's hold kernel, kmain_console from a copy of kernel/ given flush-hold.py's test words
         # (boot/ and user/ linked, as tests/mpx6-journal builds its JQ kernel); the checkout's kernel/ is never changed
         self.hold_kernels = {}
-        for tier in (self.a.tiers if "klockhold" in self.rows else ()):
+        for tier in ([test_tier(self.a.tiers)] if "klockhold" in self.rows else ()):
             if self.a.hold_kernel:
                 self.hold_kernels[tier] = Path(self.a.hold_kernel)
                 continue
@@ -498,7 +500,7 @@ class Suite:
         # pax#957's wait record: kmain_console from a copy of kernel/ given flush-hold.py --runtime, built with
         # --test-words (/proc/pax-diskwait is the test build's)
         self.wait_kernels = {}
-        for tier in ([wait_tier(self.a.tiers)] if any(r in WAIT_ROWS for r in self.rows) else ()):
+        for tier in ([test_tier(self.a.tiers)] if any(r in WAIT_ROWS for r in self.rows) else ()):
             ov = self.out / f"wait-overlay-{tier}"
             shutil.copytree(ROOT / "kernel", ov / "kernel")
             (ov / "boot").symlink_to(ROOT / "boot")
@@ -1130,12 +1132,16 @@ def main():
                 elif r == "tar":
                     s.tar(r)
                 elif r == "klockhold":
-                    s.klockhold(r)
+                    if tier == test_tier(a.tiers):
+                        s.klockhold(r)
+                    else:
+                        say(f"SKIP {r} ({tier} {fw}): the witness runs on the {test_tier(a.tiers)} tier only (its "
+                            "kernel is a test build)")
                 elif r in WAIT_ROWS:
-                    if tier == wait_tier(a.tiers):
+                    if tier == test_tier(a.tiers):
                         s.waitrec(r)
                     else:
-                        say(f"SKIP {r} ({tier} {fw}): the wait rows run on the {wait_tier(a.tiers)} tier only (their "
+                        say(f"SKIP {r} ({tier} {fw}): the wait rows run on the {test_tier(a.tiers)} tier only (their "
                             "kernel is a test build)")
                 elif r in KLOCK_ROWS:
                     s.klock(r)
