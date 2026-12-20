@@ -423,7 +423,15 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
-        'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES']
+        'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK']
+
+# MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
+# least comparisons (the threads step alone makes 1,000 munmaps) and frees (five children's spaces) a green boot shows
+RSS_STEPS = ['eager', 'lazy', 'brk', 'fixed', 'madvise', 'stack', 'mremap', 'prot', 'file', 'truncate', 'vfork-exec',
+             'exec', 'shared', 'fork', 'threads', 'procfs']
+RSS_WORD = 'testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk'
+RSS_MIN_CMP = 1000
+RSS_MIN_FREES = 5
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -431,7 +439,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1775,6 +1783,69 @@ elif a.kind == 'remap':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, ['all marked calls and controls observed'])
+elif a.kind == 'rsscheck':
+    # The resident count's check. The test kernel given `pax.rsscheck` walks a space's tables at every read of the
+    # resident count kernel/paging keeps (each place the walk was the count before: a lowering call's peak, getrusage,
+    # /proc status and stat, exec, a reap) and at every free of a space (the present leaves it finds), and stops by
+    # name at a difference (`PANIC testwords: rsscheck MISMATCH ...`, both figures in its value). The probe (rss-probe.h) takes every
+    # path that makes a user page present or takes one away, a step at a time, each step's `SMP-RSS step NAME ok`
+    # followed by the kernel's running counts. Green: every step ok and in order, each step's comparisons above the
+    # step before's (each reached a read of the count), at least RSS_MIN_CMP comparisons and RSS_MIN_FREES frees in
+    # all, no difference, no panic, the probe's end. A boot without the word's line is not a reading.
+    row = 'MEM-RSS-CHECK'
+    why, info = [], []
+    if RSS_WORD not in text:
+        no_reading(row, f'no `{RSS_WORD}` line: not a test kernel given pax.rsscheck')
+    else:
+        events = []
+        for m in re.finditer(r'^(?:SMP-RSS step (\S+) (ok|bad.*)|testwords: rsscheck comparisons (\d+) frees (\d+) '
+                             r'mismatches (\d+))$', text, re.M):
+            events.append(('step', m[1], m[2]) if m[1] else ('report', int(m[3]), int(m[4]), int(m[5])))
+        named = [ln.strip() for ln in re.findall(r'^PANIC (?:cpu \d+ .*: )?testwords: rsscheck MISMATCH .*$', text, re.M)]
+        if named:
+            why.append(f'the kernel found a difference: {named[0]}')
+        pan = bad_lines()
+        if pan and not named:
+            why.append(f'the kernel said: {pan[0][:300]}')
+        seen, last, after = [], None, {}
+        for i, e in enumerate(events):
+            if e[0] == 'step':
+                seen.append(e[1])
+                nxt = events[i + 1] if i + 1 < len(events) else None
+                after[e[1]] = (e[2], nxt[1:] if nxt and nxt[0] == 'report' else None)
+        reports = [e[1:] for e in events if e[0] == 'report']
+        if not named and seen != RSS_STEPS:
+            done = [st for st in RSS_STEPS if st in seen]
+            why.append(f'steps said {len(seen)} of {len(RSS_STEPS)}' + (f', the last {seen[-1]}' if seen else '') +
+                       ('' if seen == done else ', out of order'))
+        prev = reports[0][0] if reports and events and events[0][0] == 'report' else 0
+        for st in RSS_STEPS:
+            if st not in after:
+                continue
+            status, rep = after[st]
+            if status != 'ok':
+                why.append(f'step {st}: {status}')
+            if rep is None:
+                why.append(f'step {st}: no count line after it')
+                continue
+            if rep[0] <= prev:
+                why.append(f'step {st}: {rep[0]} comparisons, not above the {prev} before it (no read of the count compared)')
+            prev = rep[0]
+        if reports:
+            cmp_n, frees, miss = reports[-1]
+            info.append(f'{cmp_n} reads of the count compared with the walk and {frees} frees, {miss} differences')
+            if miss:
+                why.append(f'{miss} differences counted')
+            if cmp_n < RSS_MIN_CMP:
+                why.append(f'{cmp_n} comparisons, at least {RSS_MIN_CMP} wanted')
+            if frees < RSS_MIN_FREES:
+                why.append(f'{frees} frees compared, at least {RSS_MIN_FREES} wanted')
+        else:
+            why.append('no `testwords: rsscheck comparisons` line')
+        if 'SMP-RSS done' not in text and not named:
+            why.append('no `SMP-RSS done` line')
+        info.append(f'steps {" ".join(RSS_STEPS)}')
+        say(row, why, info)
 elif a.kind == 'futexoff':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     fx = runpy.run_path(str(pathlib.Path(__file__).with_name('futexoff-runtime.py')))
@@ -3703,7 +3774,8 @@ elif heap_reads:
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap'):
+                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap',
+                                'rsscheck'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')

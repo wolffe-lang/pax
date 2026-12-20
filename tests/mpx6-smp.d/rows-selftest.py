@@ -768,6 +768,49 @@ case('picksame: missing lazy witness is red', ps_text(lazy=False), PSA, {'LOCK-R
 case('picksame: under 1,000 calls a seed is red', ps_text(per=640), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 1: 660 calls compared, want at least 1000')
 case('picksame: a seed missing is red', ps_text(seeds=(1, 2)), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 3: no begin and end lines')
 case('picksame misfire: no oracle line is no reading', head('picksame') + PDS + block('start', proc(4)) + active_line(4) + PWW + 'SMP-PICKFUZZ seed 1 begin steps 2000\nSMP-PICKFUZZ seed 1 end\nSMP-END asking reboot(2) halt\nhalt\n', PSA, {'LOCK-RANK-CLEAN'}, set(), noread={'MEM-PICK-SAME'})
+# The resident count's check (MEM-RSS-CHECK, the rsscheck kind): the test kernel compares each read of a space's count
+# with its page walk, and each free with the leaves it found; each probe step followed by the running counts
+RSSW = 'testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk\n'
+RSS_STEPS = ['eager', 'lazy', 'brk', 'fixed', 'madvise', 'stack', 'mremap', 'prot', 'file', 'truncate', 'vfork-exec',
+             'exec', 'shared', 'fork', 'threads', 'procfs']
+
+
+def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop=None, word=True, done=True):
+    out, n = 'SMP-RSS start pid 1\ntestwords: rsscheck comparisons 0 frees 0 mismatches 0\n', 0
+    for i, st in enumerate(steps):
+        if stop == st:
+            out += ('PANIC testwords: rsscheck MISMATCH at a read: the count kept against the page walk, '
+                    'count<<32|walk 0x0000004d0000004c\n')
+            return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out
+        out += f'SMP-RSS step {st} ' + ('bad munmap' if st == bad else 'ok') + '\n'
+        n += 0 if st == flat else per
+        out += f'testwords: rsscheck comparisons {n} frees {frees if i == len(steps) - 1 else min(i, frees)} mismatches {miss}\n'
+    end = 'SMP-RSS done\n' + tail() if done else ''
+    return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out + end
+RSA = ['--kind', 'rsscheck', '--smp', '4', '--lockled']
+RSP = {'MEM-RSS-CHECK', 'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
+case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1120 reads of the count compared with the walk and 6 frees')
+case('rsscheck green under TCG', rss_text(), RSA, RSP, set(), meta=TCG)
+case('rsscheck before the count: no comparison is red', rss_text(per=0, frees=0), RSA, RSP - {'MEM-RSS-CHECK'},
+     {'MEM-RSS-CHECK'}, why=r'step eager: 0 comparisons, not above the 0 before it')
+case('rsscheck: a difference stops the kernel, red by name', rss_text(stop='eager'), RSA, RSP - {'MEM-RSS-CHECK'},
+     {'MEM-RSS-CHECK'}, why=r'the kernel found a difference: PANIC testwords: rsscheck MISMATCH at a read: .* 0x0000004d0000004c')
+case('rsscheck: a step that made no comparison is red', rss_text(flat='prot'), RSA, RSP - {'MEM-RSS-CHECK'},
+     {'MEM-RSS-CHECK'}, why=r'step prot: 490 comparisons, not above the 490 before it')
+case('rsscheck: a bad step is red', rss_text(bad='mremap'), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'step mremap: bad munmap')
+case('rsscheck: a step missing is red', rss_text(steps=[x for x in RSS_STEPS if x != 'file']), RSA,
+     RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'}, why=r'steps said 15 of 16')
+case('rsscheck: a counted difference is red', rss_text(miss=1), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'1 differences counted')
+case('rsscheck: too few comparisons is red', rss_text(per=60), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'960 comparisons, at least 1000 wanted')
+case('rsscheck: too few frees is red', rss_text(frees=4), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'4 frees compared, at least 5 wanted')
+case('rsscheck: no end is red', rss_text(done=False), RSA, {'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'},
+     {'MEM-RSS-CHECK'}, why=r'no `SMP-RSS done` line')
+case('rsscheck misfire: no word line is no reading', rss_text(word=False), RSA, {'LOCK-RANK-CLEAN'}, set(),
+     noread={'MEM-RSS-CHECK'})
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
