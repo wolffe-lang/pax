@@ -3732,6 +3732,147 @@ case('one: no klock-timed word: KLOCK-WAIT-SAMPLE red',
      one_text(1, klock={0: (0, 0, 0)}).replace(' klock-timed 0', ''), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, KWS,
      why=r'cpu 0 has no klock-timed word')
 
+# --- the kernel lock's held counter, /proc/pax-held (kernel/klock, shipped) ----------------------------------------
+# KLOCK-HELD-SAMPLE (every read): each processor's timed takes ceil(takes / every); KLOCK-HELD-LEDGER (the ledger kind,
+# every take timed): the counter against the ledger over the window. HCLS: the classes as the kernel prints them.
+HCLS = ('file', 'memory', 'futex', 'process', 'other', 'fault', 'tick', 'interrupt', 'retake')
+
+
+def held_file(cpus, classes, every=8, timed=None, cycles=None, inner=(0, 0, 0, 0), hz=HZ, ncpus=None, cut=()):
+    # cpus: [(takes, timed, cycles, (disk, shoot, mmspin, kthread))]; classes: {class: takes} (the rest 0); the timed
+    # total the processors' unless given; `cut` drops the lines whose start it names
+    t = f'klock-held every {every} hz {hz} cpus {len(cpus) if ncpus is None else ncpus}\n'
+    t += 'klock-held takes ' + ' '.join(f'{c} {classes.get(c, 0)}' for c in HCLS) + '\n'
+    cyc = cycles or {'file': sum(c[2] for c in cpus)}
+    t += 'klock-held cycles ' + ' '.join(f'{c} {cyc.get(c, 0)}' for c in HCLS) + '\n'
+    t += (f'klock-held timed {sum(c[1] for c in cpus) if timed is None else timed} inner disk {inner[0]} shoot '
+          f'{inner[1]} mmspin {inner[2]} kthread {inner[3]}\n')
+    t += ''.join(f'cpu {i} takes {c[0]} timed {c[1]} cycles {c[2]} inner {c[3][0]} {c[3][1]} {c[3][2]} {c[3][3]}\n'
+                 for i, c in enumerate(cpus))
+    return ''.join(x + '\n' for x in t.splitlines() if not any(x.startswith(k) for k in cut))
+
+
+def hblock(tag, body):
+    return f'SMP-HELD {tag} missing errno 2\n' if body is None else f'SMP-HELD {tag} begin\n{body}SMP-HELD {tag} end\n'
+
+
+def sample(takes, every=8):
+    return [(k, -(-k // every), 1000 * k, (0, 0, 0, 0)) for k in takes]
+
+
+def with_held(text, blocks):
+    # the probe's reads at its start (after the start census) and at its end (before `SMP-PROBE done`)
+    i = text.index('SMP-PROC start end\n') + len('SMP-PROC start end\n')
+    text = text[:i] + blocks[0] + text[i:]
+    return text.replace('SMP-PROBE done\n', blocks[-1] + 'SMP-PROBE done\n', 1) if len(blocks) > 1 else text
+
+
+HS = {'KLOCK-HELD-SAMPLE'}
+ONE_HELD = [hblock('start', held_file(sample([4003]), {'other': 4003})),
+            hblock('end', held_file(sample([9177]), {'other': 4003, 'file': 5174}))]
+case('one: the held counter times one take in 8: KLOCK-HELD-SAMPLE green', with_held(one_text(1), ONE_HELD), O1,
+     HS | KWZ | {'SMP-ONE', 'SMP-REFUSE'}, set(),
+     says=r"^PASS KLOCK-HELD-SAMPLE smp=1 one: 2 reads, every 8: each processor's timed takes ceil\(takes / every\) "
+          r"\(9177 takes and 1148 timed at `end`\)")
+case('nosmp: one processor counted: green', with_held(one_text(4, True, boot_line=nosmp_line), ONE_HELD), NS4,
+     HS | KWZ | {'SMP-NOSMP'}, set(), dumps=[parked] * 3)
+case('one: no /proc/pax-held (a kernel before the counter): KLOCK-HELD-SAMPLE red',
+     with_held(one_text(1), [hblock('start', None), hblock('end', None)]), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS,
+     why=r'`start`: the file is missing \(missing errno 2\)')
+case('one: every take timed under every 8 (the every-take control): red',
+     with_held(one_text(1), [hblock('start', held_file([(4003, 4003, 9, (0,) * 4)], {'other': 4003}))]), O1,
+     KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r'`start` \(every 8\): cpu 0 timed 4003 of 4003 takes \(want 501\)')
+case('one: the first take not timed (the countdown starts at 1): red',
+     with_held(one_text(1), [hblock('start', held_file([(4001, 500, 9, (0,) * 4)], {'other': 4001}))]), O1,
+     KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r'cpu 0 timed 500 of 4001 takes \(want 501\)')
+case('one: the classes\' takes short of the processors\': red',
+     with_held(one_text(1), [hblock('start', held_file(sample([4003]), {'other': 4000}))]), O1,
+     KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r"the processors' takes 4003 and timed against the totals' 4000")
+case('one: a processor line missing: red',
+     with_held(one_text(1), [hblock('start', held_file(sample([4003]), {'other': 4003}, cut=('cpu 0',)))]), O1,
+     KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r'0 processor lines for `cpus 1`')
+case('one: no inner line: red',
+     with_held(one_text(1), [hblock('start', held_file(sample([4003]), {'other': 4003}, cut=('klock-held timed',)))]),
+     O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, HS, why=r'no `klock-held timed` line')
+
+
+def hl_snaps(n):
+    # ledger_snaps' reads with vec:32's entries counted (10,000 a processor over the window), so the keys' takes sum to
+    # the processors' fresh acquisitions over it: sys:1 25,000, trap:14 15,000, vec:32 10,000 a processor
+    s0, s1 = ledger_snaps(n)
+    s1 = re.sub(r'^(key vec:32 hold \d+ \d+ spin) 0 0', rf'\1 0 {10000 * n}', s1, flags=re.M)
+    return [s0, s1]
+
+
+def hl_reads(n, every=1, takes=lambda i, r: 1000 + r * 50000, cyc=None, classes=None, inner=None, retake=0):
+    # the counter beside each ledger read: each processor's takes its fresh acquisitions (every one timed), its held
+    # cycles the ledger's hold plus 600 a take (the claim to the release store), the classes by key; `retake` of the
+    # window's memory takes counted as retakes (and the ledger's sys:9 has them)
+    w = int(3.0 * HZ)
+    out = []
+    for r in (0, 1):
+        cpus = []
+        for i in range(n):
+            k = takes(i, r)
+            hold = int(r * 0.15 * w)
+            c = cyc(i, r, hold, k) if cyc else hold + 600 * k
+            cpus.append((k, -(-k // every), c, inner(i, r) if inner else (0, 0, 0, 0)))
+        cl = (classes(r) if classes else
+              {'other': 1000 * n, 'file': r * 25000 * n, 'fault': r * 15000 * n, 'tick': r * 10000 * n - r * retake,
+               'retake': r * retake})
+        out.append(held_file(cpus, cl, every=every))
+    return out
+
+
+def hl_text(n, held=None, snaps=None):
+    snaps = snaps or hl_snaps(n)
+    held = hl_reads(n) if held is None else held
+    t = ledger_text(n, snaps=snaps)
+    for r in (0, 1):
+        t = t.replace(f'SMP-LEDGER read {r} end\n', f'SMP-LEDGER read {r} end\n' + hblock(f'ledger-{r}', held[r]), 1)
+    return t
+
+
+HL = {'KLOCK-HELD-LEDGER'}
+case('ledger at 4: the held counter meets the ledger hold for hold: green', hl_text(4), LG4, LEDGER3 | HL | HS, set(),
+     says=r"^PASS KLOCK-HELD-LEDGER smp=4 ledger: 200000 takes over 4 processors, held 5520000000 cycles against the "
+          r"ledger's 5400000000 \(\+2\.2%\); classes file 100000, fault 60000, tick 40000; the ledger's excess 0 against "
+          r"0 retakes")
+case('ledger at 2: green', hl_text(2), LG2, LEDGER3 | HL | HS, set())
+case('ledger: retakes the ledger keys by their call, the excess the counter\'s retakes: green',
+     hl_text(4, held=hl_reads(4, retake=4000)),
+     LG4, LEDGER3 | HL | HS, set(), says=r'classes file 100000, fault 60000, tick 36000, retake 4000; the ledger.s excess '
+     r'4000 against 4000 retakes')
+case('ledger: no held read beside the ledger\'s (the file missing): red', hl_text(4, held=[None, None]), LG4,
+     LEDGER3, HL | HS, why=r'^FAIL KLOCK-HELD-LEDGER smp=4 ledger: the held reads beside the ledger.s: ledger-0 the file '
+     r'is missing')
+case('ledger: every 8, not every take timed: red', hl_text(4, held=hl_reads(4, every=8)), LG4, LEDGER3 | HS, HL,
+     why=r'`every 8`: the ledger kind.s `pax.heldevery=1` did not reach kernel/klock')
+case('ledger: a processor\'s takes 100 off the ledger\'s: red by (a)',
+     hl_text(4, held=hl_reads(4, takes=lambda i, r: 1000 + r * 50000 + (100 if (i, r) == (2, 1) else 0),
+                             classes=lambda r: {'other': 4000 + 100 * r, 'file': r * 100000, 'fault': r * 60000,
+                                                'tick': r * 40000})),
+     LG4, LEDGER3 | HS, HL, why=r'\(a\) cpu 2: 50100 takes counted, the ledger 50000')
+case('ledger: no held cycles added (the not-closed control): red by (b)',
+     hl_text(4, held=hl_reads(4, cyc=lambda i, r, h, k: 0)), LG4, LEDGER3 | HS, HL,
+     why=r'\(b\) cpu 0: 0 cycles held, the ledger 1350000000')
+case('ledger: the held cycles a wait long (the spin counted too): red by (b)',
+     hl_text(4, held=hl_reads(4, cyc=lambda i, r, h, k: h + 600 * k + r * int(0.33 * 3.0 * HZ))), LG4, LEDGER3 | HS, HL,
+     why=r'\(b\) cpu 0: 4350000000 cycles held, the ledger 1350000000 \(50000 takes\)')
+case('ledger: every take classed other (the one-class control): red by (c)',
+     hl_text(4, held=hl_reads(4, classes=lambda r: {'other': 4000 + r * 200000})), LG4, LEDGER3 | HS, HL,
+     why=r'\(c\) other: the counter 200000 takes, the ledger.s keys 0')
+case('ledger: a fault classed tick: red by (c)',
+     hl_text(4, held=hl_reads(4, classes=lambda r: {'other': 4000, 'file': r * 100000, 'tick': r * 100000})), LG4,
+     LEDGER3 | HS, HL, why=r'\(c\) tick: the counter 100000 takes, the ledger.s keys 40000')
+case('ledger: a disk wait over the processor\'s held cycles: red by (d)',
+     hl_text(4, held=hl_reads(4, inner=lambda i, r: (r * 3 * 10 ** 9 if i == 1 else 0, 0, 0, 0))), LG4, LEDGER3 | HS, HL,
+     why=r'\(d\) cpu 1: disk 3000000000 cycles waited holding, over its 1380000000 held')
+case('ledger: inner waits inside the held cycles: green',
+     hl_text(4, held=hl_reads(4, inner=lambda i, r: (0, r * 10 ** 6, r * 10 ** 7, r * 10 ** 8))), LG4,
+     LEDGER3 | HL | HS, set())
+case('ledger: a probe from before the counter (no held read at all): not judged', ledger_text(4), LG4, LEDGER3, set())
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
