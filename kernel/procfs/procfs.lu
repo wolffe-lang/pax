@@ -132,6 +132,7 @@ use frames
 use fstab
 use heap
 use identity
+use klock
 use kmsg
 use latency
 use paging
@@ -1325,9 +1326,9 @@ fn cmdline(base: u64) -> u64 {
 /// idle (`idle`); px166: whether the heap was started (`heap-started 0|1`,
 /// kernel/heap's `is_up`), the signal counts (`signals set S merged M taken
 /// T slept-with-one-pending P`); and a line a processor, by kernel/smp's index:
-///   cpu 0 apic A boot current pid P|kernel|idle ticks T user U resched R kthreads K tlb S nmis N
-///   cpu I apic A runs current pid P|kernel|idle ticks T user U resched R kthreads K tlb S wakes W nmis N
-///   cpu I apic A idle current idle ticks T wakes W nmis N
+///   cpu 0 apic A boot current pid P|kernel|idle ticks T user U resched R kthreads K tlb S nmis N LOCK
+///   cpu I apic A runs current pid P|kernel|idle ticks T user U resched R kthreads K tlb S wakes W nmis N LOCK
+///   cpu I apic A idle current idle ticks T wakes W nmis N LOCK
 ///   cpu I apic A stopped cause C rip 0x<R>   (kernel/percpu's `stop`)
 ///   cpu I apic A never entered               (released, never idle)
 ///   cpu I apic A parked                      (`nosmp`, past 64, no memory)
@@ -1339,8 +1340,14 @@ fn cmdline(base: u64) -> u64 {
 /// 3 (`user`), the RESCHEDs it took and its switches to a kernel thread
 /// (`kthreads`: CPU 0 alone runs them, kernel/sched), the shootdowns it
 /// answered (`tlb`, kernel/tlb); one past the cap keeps stage 1's
-/// `idle` line. The lines stop short of the frame's end (`more N` says how
-/// many were left out).
+/// `idle` line. LOCK is the kernel lock's wait counters, `klock-wait C
+/// klock-free F klock-waits K` (kernel/percpu's KLOCK_WAIT, KLOCK_FREE and
+/// KLOCK_WAITS: the TSC cycles the processor waited for the lock, those it
+/// found the lock free on another's turn, and the entries that waited, since
+/// the boot), after one line before the processors' `klock passovers P
+/// pass-cycles B` (kernel/klock's turns passed over since the boot and its
+/// bound in cycles). The lines stop short of the frame's end (`more N` says
+/// how many were left out).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1511,9 +1518,15 @@ fn paxcpus(base: u64) -> u64 {
         }
         gd += 1
     }
+    // the kernel lock's pass-overs and its bound (kernel/klock), before the processors' lines
+    n = put_s(base, n, "klock passovers ")
+    n = put_dec(base, n, klock.passovers())
+    n = put_s(base, n, " pass-cycles ")
+    n = put_dec(base, n, klock.pass_cycles())
+    n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
-    while i < total && n < PAGE - 160 {
+    while i < total && n < PAGE - 240 {
         n = put_s(base, n, "cpu ")
         n = put_dec(base, n, i)
         n = put_s(base, n, " apic ")
@@ -1566,6 +1579,15 @@ fn paxcpus(base: u64) -> u64 {
         if i == 0 || (r != 0 && percpu.get(r, percpu.STATE) == percpu.IDLE) {
             n = put_s(base, n, " nmis ")
             n = put_dec(base, n, percpu.get(r, percpu.NMIS))
+        }
+        // the kernel lock's wait counters, on the boot, runs and idle lines
+        if i == 0 || (r != 0 && (smp.runs(i) || percpu.get(r, percpu.STATE) == percpu.IDLE)) {
+            n = put_s(base, n, " klock-wait ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAIT))
+            n = put_s(base, n, " klock-free ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_FREE))
+            n = put_s(base, n, " klock-waits ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAITS))
         }
         n = put_b(base, n, 10)
         i += 1
