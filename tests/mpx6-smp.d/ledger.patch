@@ -1,7 +1,7 @@
 diff --git a/kernel/block/block.lu b/kernel/block/block.lu
 --- a/kernel/block/block.lu
 +++ b/kernel/block/block.lu
-@@ -1996,6 +1996,7 @@
+@@ -2481,6 +2481,7 @@
          gaps_now = gaps_now + 1
      }
      sched.pause_charge()
@@ -9,7 +9,7 @@ diff --git a/kernel/block/block.lu b/kernel/block/block.lu
      klock.give_for_call()
      scratch.put_word(scratch.OFFLOCK, 1)
      // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
-@@ -2017,7 +2018,9 @@
+@@ -2504,7 +2505,9 @@
      // touches no memory.
      let _off = unsafe { pax_irq_save() }
      scratch.put_word(scratch.OFFLOCK, 0)
@@ -19,7 +19,7 @@ diff --git a/kernel/block/block.lu b/kernel/block/block.lu
      sched.resume_charge()
      // # Safety: the gaps' words, under the kernel lock (taken back above).
      unsafe {
-@@ -2053,8 +2056,11 @@
+@@ -2545,8 +2548,11 @@
      if !klock.held_here() || klock.level() != 1 || percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
          return false
      }
