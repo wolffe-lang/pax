@@ -23,11 +23,12 @@ SYMS = {'pax_ap_halt': (0xffffffff80001000, 0x10), 'pax_ap_park': (0xffffffff800
 
 # --- /proc/pax-cpus ------------------------------------------------------------------------------
 def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=None, kthreads=None, heap=0,
-         klock=(), overs=0, pc=200000):
+         klock=(), overs=0, pc=200000, wevery=8, wtimed=None):
     """n processors. Stage 2: `runs` lines (cap: those past it on stage 1's idle line), `kthreads` 0 unless
     the dict says otherwise for a processor; stage 1: idle lines. `klock`: the kernel lock's wait counters, a dict of
     processor: (wait, free, waits), 0 0 0 for the others, after `klock passovers OVERS pass-cycles PC`; None: a kernel
-    before the counters (no words, no line)."""
+    before the counters (no words, no line). `wevery`: the `klock wait-every` line (None: none); each processor's
+    `klock-timed` ceil(waits / wevery) unless `wtimed` (a dict) says otherwise, and none at all with wtimed False."""
     active = n if active is None else active
     started = n if started is None else started
     head = f'available {n}\nactive {active}\nsource ACPI MADT\nonline-capable 0\ndisabled 0\n'
@@ -38,12 +39,15 @@ def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=N
     cur = cur or {}
     if klock is not None:
         body += f'klock passovers {overs} pass-cycles {pc}\n'
+        if wevery is not None:
+            body += f'klock wait-every {wevery}\n'
 
     def kw(i):
         if klock is None:
             return ''
         w = dict(klock).get(i, (0, 0, 0))
-        return f' klock-wait {w[0]} klock-free {w[1]} klock-waits {w[2]}'
+        t = '' if wtimed is False else f' klock-timed {(wtimed or {}).get(i, -(-w[2] // (wevery or 1)))}'
+        return f' klock-wait {w[0]} klock-free {w[1]} klock-waits {w[2]}{t}'
     for i in range(n):
         c = cur.get(i, 'pid 1' if i == 0 else ('idle' if stage == 1 or (cap and i >= cap) else f'pid {100 + i}'))
         if i >= started:
@@ -3796,6 +3800,25 @@ case('exitoff race: a kill line in an unmap round', head('exitoff') + SMPDEBUG +
      X4.replace('SMP-EXITRACE round unmap 3 ', 'user: smpprobe pid 77 killed: SIGSEGV at 0x7000\nSMP-EXITRACE round unmap 3 ', 1) +
      block('end', proc(4)) + tail(), ['--kind', 'exitoff', '--smp', '4', '--lockled'], {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'},
      {'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE'}, why=r'^FAIL MEM-EXIT-RACE .*the kernel said: .*killed: SIGSEGV')
+
+# KLOCK-WAIT-SAMPLE: the wait counters time one waited entry in `klock wait-every`, exactly; silent before the counters
+KWS = {'KLOCK-WAIT-SAMPLE'}
+case('one: the wait sample line and words: KLOCK-WAIT-SAMPLE green', one_text(1, klock={0: (0, 0, 0)}), O1,
+     KWS | KWZ | {'SMP-ONE', 'SMP-REFUSE'}, set(), says=r'^PASS KLOCK-WAIT-SAMPLE smp=1 one: 2 reads, every 8')
+case('one: a kernel before the wait counters: KLOCK-WAIT-SAMPLE silent', one_text(1, klock=None), O1,
+     {'SMP-ONE', 'SMP-REFUSE'}, KWZ)
+case('one: 17 waits, 3 timed at every 8: KLOCK-WAIT-SAMPLE green (KLOCK-WAIT-ZERO red)',
+     one_text(1, klock={0: (5200, 0, 17)}), O1, KWS | {'SMP-ONE', 'SMP-REFUSE'}, KWZ,
+     says=r'^PASS KLOCK-WAIT-SAMPLE smp=1 one: 2 reads, every 8: .*\(17 waits at `end`\)')
+case('one: every wait timed under every 8 (the every-wait control): KLOCK-WAIT-SAMPLE red',
+     one_text(1, klock={0: (5200, 0, 17)}).replace(' klock-timed 3', ' klock-timed 17'), O1, {'SMP-ONE', 'SMP-REFUSE'},
+     KWZ | KWS, why=r'`start` \(every 8\): cpu 0 timed 17 of 17 waits \(want 3\)')
+case('one: no `klock wait-every` line (a kernel before the sample): KLOCK-WAIT-SAMPLE red',
+     one_text(1, klock={0: (0, 0, 0)}).replace('klock wait-every 8\n', ''), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, KWS,
+     why=r'`start`: no `klock wait-every` line')
+case('one: no klock-timed word: KLOCK-WAIT-SAMPLE red',
+     one_text(1, klock={0: (0, 0, 0)}).replace(' klock-timed 0', ''), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, KWS,
+     why=r'cpu 0 has no klock-timed word')
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:

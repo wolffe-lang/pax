@@ -93,6 +93,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   one         SMP-ONE      at -smp 1: no `cpus:` line, `started 1`, `active 1`; the rest not asked.
   one, nosmp  KLOCK-WAIT-ZERO  one processor runs: every read's klock-wait, klock-free and klock-waits 0 on each
                            processor's line, and `klock passovers 0`.
+  every kind whose /proc/pax-cpus reads carry the wait counters
+              KLOCK-WAIT-SAMPLE  each read's `klock wait-every E` line and each processor's `klock-timed T`, and T
+                           exactly ceil(klock-waits / E) (kernel/klock's countdown times a processor's first waited
+                           entry, then one in E); silent on a kernel before the wait counters.
   one, nosmp, cap1
               SMP-REFUSE   the faults the page tables refuse are refused still (kernel/vm runs a fault again only when
                            its page is present at routing and allows the access): a write to a read-only page, a
@@ -434,6 +438,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
+        'KLOCK-WAIT-SAMPLE',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -553,13 +558,17 @@ def proc(tagname):
         rest = mm[4]
         cur = re.search(r'\bcurrent (pid (\d+)|idle|kernel)\b', rest)
         words = {k: int(v) for k, v in
-                 re.findall(r'\b(ticks|user|resched|kthreads|tlb|wakes|nmis|klock-waits|klock-wait|klock-free) (\d+)\b', rest)}
+                 re.findall(r'\b(ticks|user|resched|kthreads|tlb|wakes|nmis|klock-waits|klock-wait|klock-free|klock-timed) (\d+)\b',
+                            rest)}
         cpus[int(mm[1])] = dict(state=mm[3], cur=(int(cur[2]) if cur and cur[2] else (cur[1] if cur else None)),
                                 words=words)
     head['cpus'] = cpus
     # the kernel lock's pass-overs since the boot and its pass-over bound in cycles (None: no such line)
     mm = re.search(r'^klock passovers (\d+) pass-cycles (\d+)$', body, re.M)
     head['passovers'], head['passcycles'] = (int(mm[1]), int(mm[2])) if mm else (None, None)
+    # the wait counters' sample: one waited entry in E timed (None: no such line)
+    mm = re.search(r'^klock wait-every (\d+)$', body, re.M)
+    head['wevery'] = int(mm[1]) if mm else None
     return head
 
 
@@ -2614,7 +2623,8 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
         fail('SMP-REFUSE', rwhy[0], rwhy[1:])
     else:
         ok('SMP-REFUSE', 'a write to a read-only page, a fetch without PROT_EXEC and a read of the kernel half: SIGSEGV each')
-    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE') and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
+    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE')
+               and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
 elif a.kind == 'cap2':
     c = a.cap or 2
@@ -3971,6 +3981,37 @@ if a.kind in ('one', 'nosmp'):
         fail(row, '; '.join(why))
     else:
         ok(row, f'every wait counter 0 and no turn passed over in each of {len(reads)} reads of /proc/pax-cpus')
+
+# KLOCK-WAIT-SAMPLE (every kind whose /proc/pax-cpus reads carry the wait counters): each read says `klock wait-every
+# E`, each processor's line `klock-timed T`, and T is exactly ceil(klock-waits / E): kernel/klock times a processor's
+# first waited entry and then one in E, counting every waited entry, both under the lock the reader holds. Silent on a
+# kernel before the wait counters (no klock-wait word anywhere).
+wreads = [(m[1], proc(m[1])) for m in re.finditer(r'^SMP-PROC (\S+) begin$', text, re.M)]
+wreads = [(k, p) for k, p in wreads if p is not None and any('klock-wait' in c['words'] for c in p['cpus'].values())]
+if wreads:
+    row = 'KLOCK-WAIT-SAMPLE'
+    why = []
+    for k, p in wreads:
+        e = p['wevery']
+        if e is None or e < 1:
+            why.append(f'`{k}`: no `klock wait-every` line')
+            continue
+        for i, c in sorted(p['cpus'].items()):
+            w = c['words']
+            if 'klock-wait' not in w:
+                continue
+            if 'klock-timed' not in w:
+                why.append(f'`{k}`: cpu {i} has no klock-timed word')
+            elif w['klock-timed'] != -(-w['klock-waits'] // e):
+                why.append(f"`{k}` (every {e}): cpu {i} timed {w['klock-timed']} of {w['klock-waits']} waits "
+                           f"(want {-(-w['klock-waits'] // e)})")
+    if why:
+        fail(row, '; '.join(why[:3]), why[3:])
+    else:
+        last = wreads[-1][1]
+        ok(row, f"{len(wreads)} read{'s' if len(wreads) != 1 else ''}, every {last['wevery']}: each processor's timed "
+                f"waits ceil(waits / every) ({sum(c['words'].get('klock-waits', 0) for c in last['cpus'].values())} "
+                f"waits at `{wreads[-1][0]}`)")
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
