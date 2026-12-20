@@ -65,6 +65,7 @@ PAX_GREEN = [
 ] + REMAP_NAMED + [
     'VM remapstack low_grow=-12 low_shrink=-12 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
     'VM unmapcost kib=64 n=1000 r1_mib=8 r2_mib=128 refused=0 errno=0 r1_cycles=21000 r2_cycles=21900 ratio_x100=104',
+    'VM waitcost n=20000 invariant=1 refused=0 timed_cycles=2500 untimed_cycles=2100 delta_cycles=400',
     'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
 ]
 # The Linux shape: the same rows, Linux's counts (a guest on the same emulator).
@@ -95,6 +96,7 @@ LINUX_GREEN = [
     'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 cut_qback_kib=0',
     'VM remapstack low_grow=-14 low_shrink=-14 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
     'VM unmapcost kib=64 n=1000 r1_mib=8 r2_mib=128 refused=0 errno=0 r1_cycles=9000 r2_cycles=9100 ratio_x100=101',
+    'VM waitcost n=20000 invariant=1 refused=0 timed_cycles=900 untimed_cycles=700 delta_cycles=200',
     'VM base memfree_kib=1293052 memavail_kib=2380120 rss_kib=36 minflt=8',
 ]
 # The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
@@ -288,6 +290,9 @@ CASES = [
     ('pax: the zero scan short of the reach', 'pax', pax(swap(PAX_GREEN, 'stack_kib=1019', 'stack_kib=12')), '0',
      {'VM-ZERO-START': False}),
     ('pax: the deep row missing', 'pax', pax(drop(PAX_GREEN, 'VM deepstack')), '0', {'V2': False, 'STACK-DEEP': False}),
+    ('pax: the wait cost row missing', 'pax', pax(drop(PAX_GREEN, 'VM waitcost')), '0', {'V2': False}),
+    ('pax: a wait cost call not answered -EAGAIN', 'pax', pax(swap(PAX_GREEN, 'invariant=1 refused=0', 'invariant=1 refused=3')),
+     '0', {'V2': False}),
     ('linux green', 'linux', '\n'.join(LINUX_GREEN) + '\n', None, {'V1': True}),
     ('linux: a row missing', 'linux', '\n'.join(drop(LINUX_GREEN, 'VM exec image=vp4')) + '\n', None, {'V1': False}),
 ]
@@ -480,7 +485,7 @@ def main():
     tl = rows.tilde_lines(rows.parse(pax(PAX_GREEN)), rows.parse('\n'.join(LINUX_GREEN)), 'native bios')
     names = {l.split()[0].lstrip('~') for l in tl}
     wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-EXEC-FAULTS', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS',
-              'VM-PROMISED', 'STACK-FAULT-COST'}
+              'VM-PROMISED', 'STACK-FAULT-COST', 'VM-WAIT-COST'}
     if names >= wanted and all(l.startswith('~') for l in tl):
         print('ok the printed families')
         good += 1
