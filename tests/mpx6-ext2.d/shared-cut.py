@@ -29,6 +29,13 @@ The power is cut by the host, never by a timer:
 - window n is the time between counted stops n and n+1;
 - at the row's cut stop the driver kills QEMU (SIGKILL) while the guest is stopped.
 
+At each stop gdb also reads kernel/tree's count of records marked as written through a shared writable mapping
+(S_SHARED, the count `shared_pending` starts from). A mode whose mapping stays open with its pages touched (MARKED)
+must find exactly one marked record, /f, at every counted stop: the mark is what makes each flusher turn copy the
+pages again, so a window with no turn is told apart from a mark never made or one cleared. Window 0, from the last
+stop before READY to the first counted one, is reported beside the others (the first turn after the writes falls
+in it); it decides nothing.
+
 The host then reads /f from the image (debugfs), compares its inode and block list with the image before the
 boot, and runs e2fsck on a copy: -fn (recorded), -fy, then -fn (must be clean).
 
@@ -106,6 +113,10 @@ KINDS = {
     'qm-read': ['BEGIN', 'SYNCED', 'WRITING', 'READ', 'READY'],
 }
 MOUNT = {'ext2': r'ext2, read-write, write-back', 'ext3': r'ext3, read-write, data=ordered(?!, write-through)'}
+# The modes whose writable shared mapping of /f is still open at the cut, its pages touched (written, or read through
+# a mapping that may write): kernel/tree marks the record (`shared_write`) and keeps the mark while such a mapping
+# lives (`writeback`), so exactly one record is marked at every counted stop.
+MARKED = ('mapped', 'again', 'qm-clean', 'qm-read')
 
 
 def run(args, **kw):
@@ -152,6 +163,19 @@ def windows(hits):
                         wr_operations=b['stats']['wr_operations'] - a['stats']['wr_operations'],
                         flush_operations=b['stats']['flush_operations'] - a['stats']['flush_operations']))
     return counted, out
+
+
+def window0(hits):
+    """Window 0: from the last stop before the first counted one (WRITING written, READY not yet) to that counted
+    stop: its turns, bytes written, writes and flushes; None when no stop fell after WRITING and before READY."""
+    first = next((i for i, h in enumerate(hits) if h['ready']), None)
+    if not first or not hits[first - 1].get('writing'):
+        return None
+    a, b = hits[first - 1], hits[first]
+    return dict(turns=b['flushed'] - a['flushed'],
+                wr_bytes=b['stats']['wr_bytes'] - a['stats']['wr_bytes'],
+                wr_operations=b['stats']['wr_operations'] - a['stats']['wr_operations'],
+                flush_operations=b['stats']['flush_operations'] - a['stats']['flush_operations'])
 
 
 def pre_window(hits):
@@ -209,6 +233,13 @@ def judge(name, spec, obs):
             reasons.append('window %d not quiet: %r' % (n, w))
         if rule.get('cost') and w['wr_bytes'] < PAGES * PAGE:
             reasons.append('window %d: %d bytes written, want the recopy (>= %d)' % (n, w['wr_bytes'], PAGES * PAGE))
+    marks = [h.get('shared') for h in counted]
+    for i, m in enumerate(marks, 1):
+        if m is None:
+            reasons.append('counted stop %d: no count of marked records read' % i)
+        elif spec['mode'] in MARKED and m != 1:
+            reasons.append('counted stop %d: %d records marked as written through a shared mapping, want 1 (/f, its '
+                           'mapping open and its pages touched)' % (i, m))
     pre = pre_window(obs['hits'])
     if pre is None:
         reasons.append('no whole flusher wake-up between the sync and the writes')
@@ -219,6 +250,7 @@ def judge(name, spec, obs):
     if obs['fsck_after'] != 0:
         reasons.append('e2fsck -fn after -fy: exit %r' % obs['fsck_after'])
     data = dict(row=name, mode=spec['mode'], fs=spec['fs'], cpus=spec['cpus'], pages=tally, windows=wins, pre=pre,
+                w0=window0(obs['hits']), marks=marks, marks_all=[h.get('shared') for h in obs['hits']],
                 logged=obs.get('logged'), imap=obs.get('imap'),
                 cut=obs['cut'], counted=len(counted), stops=len(obs['hits']), fsck_first=obs['fsck_first'],
                 fsck_after=obs['fsck_after'], lines=kinds)
@@ -562,9 +594,12 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None):
-        return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    stats=stats(b, w, fl))
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, shared=0):
+        h = dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
+                 stats=stats(b, w, fl))
+        if shared is not None:  # None: a driver that read no count
+            h['shared'] = shared
+        return h
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -577,8 +612,9 @@ def selftest():
     def obs(mode, hits, img, cut, extra=(), pre=None):
         return dict(serial=serial(mode, extra), mounted=True, cut=cut, hits=(PRE if pre is None else pre) + hits,
                     image=img, inode_same=True, blocks_same=True, fsck_first=1, fsck_after=0)
-    good = obs('mapped', [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)],
-               image('B'), 2)
+    good = obs('mapped', [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1, shared=1),
+                          hit(3, True, 4, 10 + PAGES * PAGE, 9, 3, shared=1)], image('B'), 2)
+    SUM = sum(pat_a(k) * PAGE for k in range(PAGES))
     cases = [
         ('mapped fixed', 'E13-MAPPED-ext3', good, True),
         ('mapped today: A on disk, no turn', 'E13-MAPPED-ext3',
@@ -610,19 +646,36 @@ def selftest():
         ('quiet: a flush in the window', 'E13-QUIET-ext2',
          obs('quiet', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 1)], image('A'), 2), False),
         ('qm-clean: the recopy measured', 'E13-QM-CLEAN-ext3',
-         obs('qm-clean', [hit(1, True, 1, 0, 0, 0), hit(2, True, 2, PAGES * PAGE + 8192, 12, 3)], image('B'), 2,
-             ['SHARED-CUT-MSYNC']), True),
+         obs('qm-clean', [hit(1, True, 1, 0, 0, 0, shared=1), hit(2, True, 2, PAGES * PAGE + 8192, 12, 3, shared=1)],
+             image('B'), 2, ['SHARED-CUT-MSYNC']), True),
         ('qm-clean today: no turn', 'E13-QM-CLEAN-ext3',
          obs('qm-clean', [hit(1, True, 1, 0, 0, 0), hit(2, True, 1, 0, 0, 0)], image('B'), 2, ['SHARED-CUT-MSYNC']), False),
         ('again: C', 'E13-AGAIN-4cpu',
-         obs('again', [hit(1, True, 1, 0, 0, 0), hit(2, True, 2, 1, 1, 1)], image('C'), 2,
+         obs('again', [hit(1, True, 1, 0, 0, 0, shared=1), hit(2, True, 2, 1, 1, 1, shared=1)], image('C'), 2,
              ['SHARED-CUT-MSYNC', 'SHARED-CUT-WRITER tid=2 pages=%d' % PAGES]), True),
         ('again today: B', 'E13-AGAIN-4cpu',
          obs('again', [hit(1, True, 1, 0, 0, 0), hit(2, True, 1, 0, 0, 0)], image('B'), 2,
              ['SHARED-CUT-MSYNC', 'SHARED-CUT-WRITER tid=2 pages=%d' % PAGES]), False),
         ('qm-read: the sum', 'E13-QM-READ-ext3',
-         obs('qm-read', [hit(1, True, 1, 0, 0, 0), hit(2, True, 2, PAGES * PAGE, 9, 2)], image('A'), 2,
-             ['SHARED-CUT-READ pages=%d sum=%d' % (PAGES, sum(pat_a(k) * PAGE for k in range(PAGES)))]), True),
+         obs('qm-read', [hit(1, True, 1, 0, 0, 0, shared=1), hit(2, True, 2, PAGES * PAGE, 9, 2, shared=1)], image('A'),
+             2, ['SHARED-CUT-READ pages=%d sum=%d' % (PAGES, SUM)]), True),
+        ('qm-read: no record marked, no turn, nothing written (the shape of a failed take)', 'E13-QM-READ-ext3',
+         obs('qm-read', [hit(1, True, 1, 0, 0, 0), hit(2, True, 1, 0, 0, 0)], image('A'), 2,
+             ['SHARED-CUT-READ pages=%d sum=%d' % (PAGES, SUM)]), False),
+        ('qm-read: the recopy made, the mark gone at counted stop 2', 'E13-QM-READ-ext3',
+         obs('qm-read', [hit(1, True, 1, 0, 0, 0, shared=1), hit(2, True, 2, PAGES * PAGE, 9, 2, shared=0)],
+             image('A'), 2, ['SHARED-CUT-READ pages=%d sum=%d' % (PAGES, SUM)]), False),
+        ('qm-read: no count read (a driver before it)', 'E13-QM-READ-ext3',
+         obs('qm-read', [hit(1, True, 1, 0, 0, 0, shared=None), hit(2, True, 2, PAGES * PAGE, 9, 2, shared=None)],
+             image('A'), 2, ['SHARED-CUT-READ pages=%d sum=%d' % (PAGES, SUM)]), False),
+        ('mapped: two records marked', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1, shared=2),
+                                hit(3, True, 4, 10 + PAGES * PAGE, 9, 3, shared=2)]), False),
+        ('qm-untouched: no record marked, none wanted', 'E13-QM-UNTOUCHED-ext3',
+         obs('qm-untouched', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 0)], image('A'), 2), True),
+        ('quiet: no count read (a driver before it)', 'E13-QUIET-ext2',
+         obs('quiet', [hit(1, True, 0, 0, 0, 0, shared=None), hit(2, True, 0, 0, 0, 0, shared=None)], image('A'), 2),
+         False),
         ('qm-read: a wrong sum', 'E13-QM-READ-ext3',
          obs('qm-read', [hit(1, True, 1, 0, 0, 0), hit(2, True, 2, PAGES * PAGE, 9, 2)], image('A'), 2,
              ['SHARED-CUT-READ pages=%d sum=1' % PAGES]), False),
@@ -639,6 +692,11 @@ def selftest():
         bad.append(('patterns overlap or hold zero', None, None))
     if pre_window(PRE + [hit(1, True, 9, 9, 9, 9)]) != dict(turns=0, wr_bytes=0, wr_operations=0, flush_operations=0):
         bad.append(('pre_window', pre_window(PRE), None))
+    w0 = window0(PRE + [hit(1, False, 2, 5, 1, 1, writing=True), hit(2, True, 3, 5 + PAGES * PAGE, 9, 2)])
+    if w0 != dict(turns=1, wr_bytes=PAGES * PAGE, wr_operations=8, flush_operations=1):
+        bad.append(('window0', w0, None))
+    if window0(PRE + [hit(1, True, 9, 9, 9, 9)]) is not None or window0(PRE) is not None:
+        bad.append(('window0 with no stop between WRITING and READY not None', None, None))
     st = ' atime: 0x65920080:00000000 -- Mon Jan  1 00:00:00 2024\n ctime: 0x6553f100:00000000 -- x\n mtime: 0x6553f100 -- x\n'
     G = 1000000000
     if inode_times(st) != dict(atime=0x65920080 * G, ctime=0x6553f100 * G, mtime=0x6553f100 * G) or inode_times(' atime: 0x1\n'):
@@ -682,6 +740,9 @@ def selftest():
         bad.append(('no map not refused', None, None))
     if stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n') != ([60, 61, 70], [50]):
         bad.append(('stat map, extents', stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n'), None))
+    # Each stop's record must carry the count of marked records, or every row FAILs (counted stop N: no count).
+    if 'shared=' not in GDB:
+        bad.append(('the gdb script reads no count of marked records', None, None))
     # The gdb script's Python, rendered as a boot renders it, must compile.
     script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4)
     body = script.split('\npython\n', 1)[1].rsplit('\nend\n', 1)[0]
