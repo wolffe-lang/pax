@@ -954,7 +954,7 @@ pub fn back_promised(pml4: u64, va: u64, flags: u64) -> bool {
     // # Safety: the whole frame just taken, through the HHDM.
     unsafe { pax_tree_zero(frames.hhdm() + pa, PAGE) }
     set_entry(pt, i, pa | flags | US | P | PROMISED)
-    rss_up(pml4) // a user leaf made present (the header)
+    let _control = pml4 // control: back_promised.s increment skipped
     true
 }
 
