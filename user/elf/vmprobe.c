@@ -15,6 +15,8 @@
  *   vmprobe deep FD KIB          (the exec'd image) touch KIB of stack below its frame, a page at a time; write the
  *                                MemFree it took, its minor faults and the touch's cycles to FD
  *   vmprobe churn KIB N          N rounds of a KIB mapping, a touch of each page, munmap
+ *   vmprobe unmapcost KIB N R1 R2  one KIB munmap's cycles with R1 and with R2 MiB resident beside it: N rounds a
+ *                                size, three passes in turn, the median of each and their ratio
  *   vmprobe stacks KIB N         N rounds of a task stack: MAP_NORESERVE KIB, a 64 KiB PROT_NONE guard at its foot,
  *                                its top page touched, munmap
  *   vmprobe deepstack PATH       a fresh image's stack used to the end: one child recursing until it dies, one with
@@ -347,6 +349,54 @@ static void row_churn(u64 kib, u64 n) {
     begin("churn");
     kv("kib", (i64)kib); kv("n", (i64)n); kv("refused", (i64)refused); kv("errno", err);
     kv("memfree_drift_kib", m0 - memfree()); kv("rss_kib", rss());
+    end();
+}
+
+/* unmapcost KIB N R1 R2: what one munmap of KIB costs with R1 MiB and with R2 MiB of anonymous memory resident beside
+   the probe. Each pass maps and touches R MiB, then N rounds of a KIB mapping, a touch of each of its pages and its
+   munmap, the munmap alone timed; three passes, R1 and R2 in turn, so a drift of the host falls on both; the median of
+   each size's 3N in cycles, and R2's over R1's in hundredths. A munmap whose cost grows with the resident set (a walk
+   of the whole space) shows as a ratio above 100. */
+#define UC_MAX 4096
+static u64 uc_median(u64 *a, u64 n) {
+    for (u64 gap = n / 2; gap > 0; gap /= 2) /* Shell's sort, in place */
+        for (u64 i = gap; i < n; i++)
+            for (u64 j = i; j >= gap && a[j - gap] > a[j]; j -= gap) { u64 t = a[j]; a[j] = a[j - gap]; a[j - gap] = t; }
+    return n ? a[n / 2] : 0;
+}
+static void row_unmapcost(u64 kib, u64 n, u64 r1, u64 r2) {
+    u64 rs[2] = {r1, r2}, got[2] = {0, 0}, *cyc[2];
+    i64 err = 0;
+    u64 refused = 0;
+    if (n > UC_MAX) n = UC_MAX;
+    void *buf = 0; /* the samples, mapped here: the image keeps its size */
+    i64 e0 = map(2 * 3 * n * sizeof(u64), 0, &buf);
+    if (e0) { begin("unmapcost"); kv("refused", 1); kv("errno", e0); end(); return; }
+    cyc[0] = (u64 *)buf;
+    cyc[1] = cyc[0] + 3 * n;
+    for (u64 pass = 0; pass < 3; pass++) {
+        for (int k = 0; k < 2; k++) {
+            void *bg = 0;
+            i64 e = map(rs[k] << 20, 0, &bg);
+            if (e) { if (!refused) err = e; refused++; continue; }
+            touch(bg, rs[k] << 20);
+            for (u64 i = 0; i < n; i++) {
+                void *v = 0;
+                if ((e = map(kib << 10, 0, &v))) { if (!refused) err = e; refused++; break; }
+                touch(v, kib << 10);
+                u64 t0 = rdtsc();
+                SYS(S_MUNMAP, v, kib << 10, 0);
+                cyc[k][got[k]++] = rdtsc() - t0;
+            }
+            SYS(S_MUNMAP, bg, rs[k] << 20, 0);
+        }
+    }
+    u64 c1 = uc_median(cyc[0], got[0]), c2 = uc_median(cyc[1], got[1]);
+    SYS(S_MUNMAP, buf, 2 * 3 * n * sizeof(u64), 0);
+    begin("unmapcost");
+    kv("kib", (i64)kib); kv("n", (i64)n); kv("r1_mib", (i64)r1); kv("r2_mib", (i64)r2);
+    kv("refused", (i64)refused); kv("errno", err);
+    kv("r1_cycles", (i64)c1); kv("r2_cycles", (i64)c2); kv("ratio_x100", c1 ? (i64)(c2 * 100 / c1) : -1);
     end();
 }
 
@@ -932,6 +982,7 @@ static int run(int argc, char **argv) {
     if (same(w, "faults") && argc > 4) { row_faults(argv[2], atou(argv[3]), atou(argv[4])); return 0; }
     if (same(w, "churn") && argc > 3) { row_churn(atou(argv[2]), atou(argv[3])); return 0; }
     if (same(w, "stacks") && argc > 3) { row_stacks(atou(argv[2]), atou(argv[3])); return 0; }
+    if (same(w, "unmapcost") && argc > 5) { row_unmapcost(atou(argv[2]), atou(argv[3]), atou(argv[4]), atou(argv[5])); return 0; }
     if (same(w, "deepstack") && argc > 2) { row_deepstack(argv[2]); return 0; }
     if (same(w, "farstack") && argc > 2) { row_farstack(argv[2]); return 0; }
     if (same(w, "forkstack") && argc == 3) { row_forkstack(argv[2]); return 0; }
@@ -939,7 +990,7 @@ static int run(int argc, char **argv) {
     if (same(w, "remapstack") && argc == 3) { row_remapstack(argv[2]); return 0; }
     if (same(w, "commit") && argc > 2) { row_commit(argv[2]); return 0; }
     say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | "
-        "stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | remapstack PATH | zero | "
+        "unmapcost KIB N R1 R2 | stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | remapstack PATH | zero | "
         "commit PATH | nop\n");
     return 2;
 }
