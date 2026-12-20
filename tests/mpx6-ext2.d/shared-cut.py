@@ -472,7 +472,7 @@ def boot(repo, work, name, spec, leg):
             ino0, None if blocks0 is None else len(blocks0[0])))
     assert run(['e2fsck', '-fn', image]).returncode == 0, 'the seed disk is not clean'
     sym = symbols(work / 'kernel.elf')
-    shared = sym['tree_state'] + 8 * shared_word((repo / 'kernel/tree/tree.lu').read_text())
+    shared = sym['tree_state'] + 8 * (shared_word((repo / 'kernel/tree/tree.lu').read_text()) - 1)  # plant: S_GUARDS
     with socket.socket() as s:  # an ephemeral loopback port, not a fixed or shared one
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
