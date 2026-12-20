@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Kernel lock held counter
+
+- PAX at `b91e829` (the wait counters): `kernel/klock`, `kernel/percpu`, `kernel/interrupts`' entry and its frame,
+  `kernel/block`'s waits under the lock (`lat_under`, LAT_UNDER_US), `kernel/tlb`'s `request` and `lock`,
+  `kernel/sched`'s `run_next` and `kernel_thread`, `kernel/procfs`, `kernel/user`'s system call numbers, and the test
+  build's ledger (`tests/mpx6-smp.d/testwords.lu`, `ledger.patch`) the counter is held to. The Linux x86-64 system
+  call numbers PAX already uses. The Intel SDM vol. 2 for RDTSC. No other kernel's source was consulted.
+
 ## Kernel lock wait counters
 
 - PAX at `2056525`: `kernel/klock` (the ticket order, the pass-over and its watch), `kernel/percpu`,
