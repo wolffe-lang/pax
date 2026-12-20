@@ -63,6 +63,11 @@
 //! free of the space (`rss_freed`, the present leaves the free found), a difference said in one line and the kernel
 //! stopped by name; the probe's getppid(0x5105cd01) says the counts so far.
 //!
+//! `pax.tscafter`, `pax.tscinvariant`, `pax.tscfallback` (tests/mpx6-smp's tscwait kind, TSC-AFTER and
+//! TSC-AFTER-FALLBACK): kernel/timer's `after_ns` reckons each relative wait's tick by the clock and by the TSC and
+//! the two are counted (`tsc_compared`), the TSC taken as invariant whatever CPUID says, or every call answered by the
+//! clock; the probe's getppid(0x5105cd02) says the counts so far.
+//!
 //! `pax.pickshoot=MS` (pax#767): once a boot an application processor's tick shoots one kernel-half page under the kernel
 //! lock when another processor has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's placement
 //! search, which must answer shootdowns), and says how long the answer took (`pick_force`, `pick_line`).
@@ -383,6 +388,39 @@ pub fn start() {
             )
         }
     }
+    // the TSC's answer to a relative wait (tests/mpx6-smp's tscwait kind): compared with the clock's, forced either way
+    var tw: u64 = 0
+    if boot_info.cmdline_has("pax.tscafter") {
+        tw = tw | TSC_COMPARE
+    }
+    if boot_info.cmdline_has("pax.tscinvariant") {
+        tw = tw | TSC_STEADY
+    }
+    if boot_info.cmdline_has("pax.tscfallback") {
+        tw = tw | TSC_FALLBACK
+    }
+    if tw & TSC_COMPARE != 0 {
+        let tp = frames.alloc() else 0
+        if tp == 0 {
+            log.line("testwords: pax.tscafter: its page refused (kernel/frames): not compared")
+            tw = tw & !TSC_COMPARE
+        } else {
+            zero_page(tp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any program runs.
+            unsafe { tsc_page = tp + frames.hhdm() }
+            log.line(
+                "testwords: pax.tscafter (a test kernel): each relative wait's tick reckoned by the clock and by the TSC, compared",
+            )
+        }
+    }
+    if tw & TSC_STEADY != 0 {
+        log.line("testwords: pax.tscinvariant (a test kernel): the TSC taken as invariant whatever CPUID says")
+    }
+    if tw & TSC_FALLBACK != 0 {
+        log.line("testwords: pax.tscfallback (a test kernel): every relative wait reckoned by the clock")
+    }
+    // # Safety: written once here, at the boot, before any program runs.
+    unsafe { tsc_flags = tw }
 }
 
 /// pax#767, part 2: processor c's counter word i.
@@ -781,6 +819,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
     }
     if a == RSS_REPORT {
         rss_report()
+        return 0
+    }
+    if a == TSC_REPORT {
+        tsc_report()
         return 0
     }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
@@ -2047,6 +2089,91 @@ fn rss_report() {
     log.dec(rss_get(RSS_FREES) as int)
     log.put(" mismatches ")
     log.dec(rss_get(RSS_MISS) as int)
+    log.line("")
+}
+
+// --- the TSC's answer to a relative wait (tests/mpx6-smp's tscwait kind, TSC-AFTER and TSC-AFTER-FALLBACK) ---------------
+// kernel/timer's `after_ns` reckons where a relative wait's deadline falls inside the current tick from the TSC when it
+// may (an invariant TSC, the rate fixed, a delta it trusts), else from the clock. `pax.tscafter`: every call reckons it
+// both ways, the clock's first, and counts here: calls, those the TSC answered, those whose answer came before the
+// clock's (early) or after it (late), and the most ticks later. `pax.tscinvariant` takes the TSC as invariant whatever
+// CPUID says (an emulator's processor may not say it); `pax.tscfallback` answers every call from the clock. The probe's
+// getppid(TSC_REPORT) says the counts so far. `after_ns` runs under the kernel lock; the counters are atomic anyway.
+/// `tsc_words`' bit: reckon each call both ways and compare (`pax.tscafter`).
+pub const TSC_COMPARE: u64 = 1
+/// `tsc_words`' bit: take the TSC as invariant whatever CPUID says (`pax.tscinvariant`).
+pub const TSC_STEADY: u64 = 2
+/// `tsc_words`' bit: answer every call from the clock (`pax.tscfallback`).
+pub const TSC_FALLBACK: u64 = 4
+const TSC_REPORT: u64 = 0x5105cd02
+const TSC_CALLS: u64 = 0 // the counter page's words
+const TSC_FAST: u64 = 1
+const TSC_EARLY: u64 = 2
+const TSC_LATE: u64 = 3
+const TSC_LATEMAX: u64 = 4
+var tsc_page: u64 = 0 // the counters' page (HHDM), 0 without `pax.tscafter`
+var tsc_flags: u64 = 0 // the words given, as `tsc_words` answers them
+
+fn tsc_word(i: u64) -> *u64 {
+    // # Safety: written once at the boot (`start`); the word's address in the page taken there.
+    unsafe { (tsc_page + i * 8) as *u64 }
+}
+
+/// kernel/timer's `after_ns`: the TSC words given (TSC_COMPARE, TSC_STEADY, TSC_FALLBACK).
+pub fn tsc_words() -> u64 {
+    // # Safety: written once at the boot (`start`).
+    unsafe { tsc_flags }
+}
+
+/// kernel/timer's `after_ns` under `pax.tscafter`: the tick the clock's reckoning gives, `clock`, beside the one the
+/// call answers, `ans` (the TSC's when `fast`).
+pub fn tsc_compared(clock: u64, ans: u64, fast: bool) {
+    // # Safety: written once at the boot (`start`).
+    if unsafe { tsc_page } == 0 {
+        return
+    }
+    // # Safety: words of the page taken at `start`, through the HHDM; written only by these atomic operations.
+    unsafe {
+        let _c = tsc_word(TSC_CALLS).atomic_add(1, Order.relaxed)
+        if fast {
+            let _f = tsc_word(TSC_FAST).atomic_add(1, Order.relaxed)
+        }
+        if ans < clock {
+            let _e = tsc_word(TSC_EARLY).atomic_add(1, Order.relaxed)
+        } else if ans > clock {
+            let _l = tsc_word(TSC_LATE).atomic_add(1, Order.relaxed)
+            var seen = tsc_word(TSC_LATEMAX).atomic_load(Order.relaxed)
+            while ans - clock > seen {
+                let (old, ok) = tsc_word(TSC_LATEMAX).atomic_cas(seen, ans - clock, Order.relaxed, Order.relaxed)
+                if ok {
+                    break
+                }
+                seen = old
+            }
+        }
+    }
+}
+
+/// The probe's getppid(TSC_REPORT): the counts so far in one line.
+fn tsc_report() {
+    // # Safety: written once at the boot (`start`).
+    if unsafe { tsc_page } == 0 {
+        log.line("testwords: tscafter off")
+        return
+    }
+    log.put("testwords: tscafter calls ")
+    // # Safety: as `tsc_compared`.
+    unsafe {
+        log.dec(tsc_word(TSC_CALLS).atomic_load(Order.relaxed) as int)
+        log.put(" fast ")
+        log.dec(tsc_word(TSC_FAST).atomic_load(Order.relaxed) as int)
+        log.put(" early ")
+        log.dec(tsc_word(TSC_EARLY).atomic_load(Order.relaxed) as int)
+        log.put(" late ")
+        log.dec(tsc_word(TSC_LATE).atomic_load(Order.relaxed) as int)
+        log.put(" latemax ")
+        log.dec(tsc_word(TSC_LATEMAX).atomic_load(Order.relaxed) as int)
+    }
     log.line("")
 }
 
