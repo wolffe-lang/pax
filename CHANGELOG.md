@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Each processor counts its waits for the kernel lock.** `/proc/pax-cpus` ends each processor's line with
+  `klock-wait C klock-free F klock-waits K`: the TSC cycles it waited in the lock's entry from its first look that
+  did not take the lock to the take, the part of them it found the lock free on another processor's turn, and the
+  entries that waited. A line before the processors says the turns passed over since the boot and the pass-over
+  bound (`klock passovers P pass-cycles B`). An entry that takes the lock at its first look reads no clock and writes
+  nothing. tests/mpx6-smp holds the counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held
+  60,000 cycles at its turn by the test build's `pax.turnstall` (KLOCK-FREE-COUNT), and to zero with one processor
+  (KLOCK-WAIT-ZERO).
+
 - **A relative wait's deadline is placed from the TSC, not the HPET.** Every relative timeout (FUTEX_WAIT's, a
   relative sleep, poll, epoll and select, a socket's receive timeout) placed its deadline inside the current tick from
   a clock reading, which under a hypervisor is three HPET reads, each a trip out of the guest. The tick now also reads

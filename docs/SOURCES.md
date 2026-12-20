@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Kernel lock wait counters
+
+- PAX at `2056525`: `kernel/klock` (the ticket order, the pass-over and its watch), `kernel/percpu`,
+  `kernel/procfs`'s `/proc/pax-cpus`, the test build's `tests/mpx6-smp.d/testwords.lu` and `ledger.patch`, and
+  every reader of `/proc/pax-cpus` under `tests/` and `user/`. The Intel SDM vol. 2 for RDTSC. No other kernel's
+  source was consulted.
+
 ## A relative wait's deadline from the TSC
 
 - Intel 64 and IA-32 Architectures SDM vol. 2A (CPUID: leaf 80000000H's highest extended leaf, leaf 80000007H EDX bit 8,
