@@ -378,7 +378,9 @@ pub fn start() {
             zero_page(rp + frames.hhdm())
             // # Safety: written once here, at the boot, before any program runs.
             unsafe { rss_page = rp + frames.hhdm() }
-            log.line("testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk")
+            log.line(
+                "testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk",
+            )
         }
     }
 }
