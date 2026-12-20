@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Kernel lock wait counters
+
+- PAX at `2056525`: `kernel/klock` (the ticket order, the pass-over and its watch), `kernel/percpu`,
+  `kernel/procfs`'s `/proc/pax-cpus`, the test build's `tests/mpx6-smp.d/testwords.lu` and `ledger.patch`, and
+  every reader of `/proc/pax-cpus` under `tests/` and `user/`. The Intel SDM vol. 2 for RDTSC. No other kernel's
+  source was consulted.
+
 ## Private remap and range invalidation
 
 - PAX at `0a6fae90`: the syscall entry, VM, paging and TLB code, the SMP probes and their test-only

@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Each processor counts its waits for the kernel lock.** `/proc/pax-cpus` ends each processor's line with
+  `klock-wait C klock-free F klock-waits K`: the TSC cycles it waited in the lock's entry from its first look that
+  did not take the lock to the take, the part of them it found the lock free on another processor's turn, and the
+  entries that waited. A line before the processors says the turns passed over since the boot and the pass-over
+  bound (`klock passovers P pass-cycles B`). An entry that takes the lock at its first look reads no clock and writes
+  nothing. tests/mpx6-smp holds the counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held
+  60,000 cycles at its turn by the test build's `pax.turnstall` (KLOCK-FREE-COUNT), and to zero with one processor
+  (KLOCK-WAIT-ZERO).
+
 - **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
   The address space's own lock protects the operation. The kernel checks reservations and file mappings
   by their bounds, skips empty page tables, and invalidates old translations in batches before granting
