@@ -8,6 +8,17 @@
 # every process's /proc/<pid>/status); then a reload under a load,
 # which must lose no request.
 #
+# The session ends lobo with `quit`, not `stop`. Under `stop` the master
+# reaps each hand as soon as its control endpoint stops answering, and it
+# kills before it waits (lobo's src/main.lu, `reap_worker`). A hand closes
+# that endpoint last, just before it returns, so a hand caught between the
+# close and its exit is sent SIGKILL by design. That kill is a race on the
+# guest's one processor, and L2 wants no kill in this session: one CI run
+# in seven at one head saw `user: lobo killed: SIGKILL` there, with worker
+# 4 reaped `reason=signal`. Under `quit` the master reaps a hand only after
+# three silent probes, at least 200 ms apart, so a hand has 400 ms or more
+# after its last close to exit before any kill reaches it.
+#
 # file-nr is read by the shell itself (`read … < file`), not by `cat`
 # (px41, pax#47). A shell that starts a program keeps one end of a
 # close-on-exec socket pair open until it has seen the program's
@@ -68,8 +79,8 @@ mark
 type echo census 4; read fn < /proc/sys/fs/file-nr; echo "$fn"; cat /proc/meminfo /proc/net/sockstat /proc/[0-9]*/status; echo census end
 wait ^census end 60
 mark
-type lobo -s stop -c conf/four.conf
-wait ^stop: shutting down 60
+type lobo -s quit -c conf/four.conf
+wait ^quit: draining then exiting 60
 type wait
 type echo load ended $?
 wait ^load ended 0 60
