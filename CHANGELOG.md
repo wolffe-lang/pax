@@ -8,13 +8,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 ## Unreleased
 
 - **Each processor counts its waits for the kernel lock.** `/proc/pax-cpus` ends each processor's line with
-  `klock-wait C klock-free F klock-waits K`: the TSC cycles it waited in the lock's entry from its first look that
-  did not take the lock to the take, the part of them it found the lock free on another processor's turn, and the
-  entries that waited. A line before the processors says the turns passed over since the boot and the pass-over
-  bound (`klock passovers P pass-cycles B`). An entry that takes the lock at its first look reads no clock and writes
-  nothing; one that waits reads its wait's end just before its claim, so no clock is read holding the lock. tests/mpx6-smp holds the counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held
-  60,000 cycles at its turn by the test build's `pax.turnstall` (KLOCK-FREE-COUNT), and to zero with one processor
-  (KLOCK-WAIT-ZERO).
+  `klock-wait C klock-free F klock-waits K klock-timed T`: the entries that waited (K), the TSC cycles the timed ones
+  among them (T, one in 8) waited in the lock's entry from their first look that did not take the lock to just before
+  their claim, and the part of those cycles they found the lock free on another processor's turn. Scale C and F by
+  K / T. Lines before the processors say the turns passed over since the boot and the pass-over bound (`klock
+  passovers P pass-cycles B`) and the sample (`klock wait-every 8`). An entry that takes the lock at its first look
+  reads no clock and writes nothing, an untimed wait one count, and no clock is read holding the lock. On a 16-job
+  build at 16 virtual processors the unsampled counters cost 0.51 +/- 0.31 s of a 31 s build. tests/mpx6-smp holds the
+  counters to a slow call of known length (KLOCK-WAIT-COUNT), to a waiter held 60,000 cycles at its turn by the test
+  build's `pax.turnstall` (KLOCK-FREE-COUNT), to zero with one processor (KLOCK-WAIT-ZERO) and to one waited entry in
+  8 exactly (KLOCK-WAIT-SAMPLE); the test build's `pax.waitevery=1` times every wait the first two hold to.
 
 - **A relative wait's deadline is placed from the TSC, not the HPET.** Every relative timeout (FUTEX_WAIT's, a
   relative sleep, poll, epoll and select, a socket's receive timeout) placed its deadline inside the current tick from
