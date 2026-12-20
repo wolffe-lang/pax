@@ -34,6 +34,26 @@
 //! - one line names the clock and the rate: `timer: LAPIC calibrated by
 //!   HPET|PM|PIT divide16 <rate> Hz, tick 100 Hz vector 32; PIT IRQ
 //!   masked`.
+//! **A relative wait's tick from the TSC.** `after_ns` puts a relative
+//! deadline inside the current tick (pax#852) from the nanoseconds since
+//! CPU 0's last tick. Read from the clock that is an HPET read, three
+//! accesses to a device each a trip to the hypervisor under one, on every
+//! timed wait (FUTEX_WAIT's relative timeout, a relative sleep, poll's,
+//! epoll's and select's, a socket's receive timeout). So `tick` also reads
+//! the TSC, just before its clock reading, and `after_ns` counts the
+//! cycles since then at the rate kernel/sched fixes against the clock over
+//! its first second (`set_tsc_rate`), and adds into/4096 and MARGIN_NS: a
+//! wait may end a tick later than the clock's reckoning would end it (when
+//! its deadline falls within those microseconds after a boundary), never
+//! earlier. The TSC base is taken before the clock's sample and the rate
+//! is measured between reads that bracket the clock's, so both errors make
+//! the count long. The clock answers as before when CPUID says the TSC is
+//! not invariant (leaf 0x80000007, EDX bit 8, read at `start`), before the
+//! rate is fixed, before CPU 0's first tick, and when the cycles since the
+//! tick are negative (a processor whose TSC is behind CPU 0's) or more
+//! than two ticks' worth (a tick missed). A test kernel reckons each call
+//! both ways and counts how they compare (kernel/testwords' `pax.tscafter`,
+//! tests/mpx6-smp's TSC-AFTER).
 //! `drift` (px107, pax#308) prints the tick clock against the clock
 //! since `mark` (else since the tick was armed): what every timeout counted
 //! in ticks is off by.
@@ -67,10 +87,13 @@ use apic
 use clock
 use log
 use panic
+use testwords
 
 extern "c" fn pax_outb(port: u16, v: u8)
 extern "c" fn pax_inb(port: u16) -> u8
 extern "c" fn pax_wait()
+extern "c" fn pax_rdtsc() -> u64
+extern "c" fn pax_cpuid(leaf: u64, sub: u64, reg: u64) -> u64
 
 extern "c" let pax_tick_count: *u64
 extern "c" let pax_tick_delivered: *u64 // px131: the interrupts taken, a word a host can read by name
@@ -133,6 +156,12 @@ var follow: bool = false // px131: the count follows kernel/clock (`follow_clock
 const PERIOD_NS: u64 = 10000000 // px131: the tick's period, as `start` arms it (100 Hz)
 var last_ns: u64 = 0 // pax#852: the clock at CPU 0's last tick (`tick`), 0 before the first (`after_ns`)
 const WAIT_CAP_NS: u64 = 0x4000000000000000 // pax#852: a wait past this (146 years) is counted as this, never wrapped
+var last_tsc: u64 = 0 // the TSC just before `last_ns`'s reading (`tick`), 0 before the first
+var tsc_mult: u64 = 0 // kernel/sched's fixed TSC rate, nanoseconds a cycle times 2^24 (`set_tsc_rate`), 0 until then
+var tsc_steady: bool = false // CPUID 0x80000007 EDX bit 8: the TSC counts at one rate in every state (`start`)
+const MARGIN_NS: u64 = 2000 // added to a TSC reckoning: a wait ends late by a tick, if at all, never early
+const TSC_SPAN_NS: u64 = 20000000 // two ticks: a longer count since the tick is a tick missed, and the clock answers
+const TSC_DELTA_CAP: u64 = 0x10000000000 // 2^40 cycles: past this the conversion would not fit 64 bits (minutes)
 
 fn out(port: u16, v: u64) {
     // # Safety: io.S's OUT to an 8259 or 8254 port; v < 256.
@@ -166,6 +195,8 @@ pub fn start() {
     out(SLAVE_DATA, 0xff)
     clock.start()
     if !clock.started() { panic.fail("timer: no clock advances, so the LAPIC tick cannot be calibrated", 0) }
+    // # Safety: written here, at the boot, before any timed wait reads it.
+    unsafe { tsc_steady = invariant_tsc() }
     // Intel SDM vol.3A §11.5.4: masked one-shot, divide by 16 (DCR=3).
     apic.write(0x320, (0x10000 | MASTER_BASE) as u32)
     apic.write(0x3e0, 3)
@@ -414,6 +445,8 @@ pub fn stop() {
 /// (`delivered`).
 pub fn tick() {
     set_delivered(delivered_word() + 1)
+    // # Safety: boot/fpu.S's RDTSC; read before the clock, so `after_ns`'s count from it errs long, never short.
+    let tsc = unsafe { pax_rdtsc() }
     let now = clock.now_ns() // sample wrapping counters at every tick
     var next = count() + 1 // #598
     let armed = unsafe { armed_ns }
@@ -425,8 +458,58 @@ pub fn tick() {
     }
     set_count(next)
     // # Safety: CPU 0's tick, under the kernel lock, its one writer; `after_ns` reads it under the lock.
-    unsafe { last_ns = now } // pax#852: where the next deadline falls inside this tick (`after_ns`)
+    unsafe {
+        last_ns = now // pax#852: where the next deadline falls inside this tick (`after_ns`)
+        last_tsc = tsc // and the TSC there
+    }
     apic.write(0xb0, 0)
+}
+
+/// kernel/sched's TSC rate, once fixed against the clock (nanoseconds a
+/// cycle times 2^24, its `cycles_ns`'s form): from here `after_ns` may
+/// count from the TSC (the module header). Called by CPU 0's tick.
+pub fn set_tsc_rate(m: u64) {
+    // # Safety: written by CPU 0's tick under the kernel lock; `after_ns` reads it under the lock.
+    unsafe { tsc_mult = m }
+}
+
+/// Whether CPUID says the TSC is invariant: the highest extended leaf at
+/// least 0x80000007, and that leaf's EDX bit 8 (Intel SDM vol. 2A, CPUID,
+/// and vol. 3B §17.17.1; AMD APM vol. 3, CPUID Fn8000_0007_EDX).
+fn invariant_tsc() -> bool {
+    // # Safety: boot/fpu.S's CPUID; leaf 0x80000000 exists on every x86-64 processor.
+    let top = unsafe { pax_cpuid(0x80000000, 0, 0) } & 0xffffffff
+    if top < 0x80000007 {
+        return false
+    }
+    // # Safety: as above; the leaf exists, as `top` says.
+    unsafe { pax_cpuid(0x80000007, 0, 3) } & 0x100 != 0
+}
+
+/// The nanoseconds since CPU 0's last tick (`base`, its TSC there) from the
+/// TSC, made long by into/4096 and MARGIN_NS: (true, that) when the TSC may
+/// answer (`words`: kernel/testwords' TSC words, none as shipped), else
+/// (false, 0) and the clock answers.
+fn tsc_into(base: u64, words: u64) -> (bool, u64) {
+    // # Safety: `tsc_mult` and `tsc_steady` are written once (`set_tsc_rate`, `start`), read under the kernel lock.
+    let (m, steady) = unsafe { (tsc_mult, tsc_steady) }
+    if m == 0 ||
+        base == 0 ||
+        words & testwords.TSC_FALLBACK != 0 ||
+        !(steady || words & testwords.TSC_STEADY != 0) {
+        return (false, 0)
+    }
+    // # Safety: boot/fpu.S's RDTSC.
+    let now = unsafe { pax_rdtsc() }
+    if now < base || now - base >= TSC_DELTA_CAP {
+        return (false, 0)
+    }
+    let c = now - base
+    let into = (c >> 24) * m + ((c & 0xffffff) * m >> 24) // kernel/sched's `cycles_ns`, at the fixed rate
+    if into > TSC_SPAN_NS {
+        return (false, 0)
+    }
+    (true, into + into / 4096 + MARGIN_NS)
 }
 
 /// px131: the count follows kernel/clock from now on (`tick`). The shipped
@@ -447,18 +530,41 @@ pub fn follow_clock() {
 /// is never short against CLOCK_MONOTONIC either, whose step (kernel/user's
 /// NS_PER_TICK, the PIT's 10000151 ns) is longer. Before CPU 0's first tick
 /// nothing is known of the phase: one tick more, as before. Called under the
-/// kernel lock, which CPU 0's `tick` holds when it writes the reading.
+/// kernel lock, which CPU 0's `tick` holds when it writes the reading. The
+/// nanoseconds into the tick come from the TSC where it may answer, else
+/// from the clock (the module header).
 pub fn after_ns(ns: u64) -> u64 {
     let t = ticks()
     let n = if ns > WAIT_CAP_NS { WAIT_CAP_NS } else { ns }
     // # Safety: written by CPU 0's `tick` under the kernel lock, read under it.
-    let at = unsafe { last_ns }
+    let (at, base) = unsafe { (last_ns, last_tsc) }
     if at == 0 {
         return t + (n + PERIOD_NS - 1) / PERIOD_NS + 1
+    }
+    let words = testwords.tsc_words()
+    if words & testwords.TSC_COMPARE != 0 {
+        return after_compared(t, n, at, base, words)
+    }
+    let (fast, into_tsc) = tsc_into(base, words)
+    if fast {
+        return t + (into_tsc + n + PERIOD_NS - 1) / PERIOD_NS
     }
     let now = clock.now_ns()
     let into = if now > at { now - at } else { 0 }
     t + (into + n + PERIOD_NS - 1) / PERIOD_NS
+}
+
+/// A test kernel's `after_ns` (`pax.tscafter`): the tick reckoned from the
+/// clock and then from the TSC, the two counted (kernel/testwords), the
+/// TSC's answered where it may answer.
+fn after_compared(t: u64, n: u64, at: u64, base: u64, words: u64) -> u64 {
+    let now = clock.now_ns()
+    let into = if now > at { now - at } else { 0 }
+    let by_clock = t + (into + n + PERIOD_NS - 1) / PERIOD_NS
+    let (fast, into_tsc) = tsc_into(base, words)
+    let answer = if fast { t + (into_tsc + n + PERIOD_NS - 1) / PERIOD_NS } else { by_clock }
+    testwords.tsc_compared(by_clock, answer, fast)
+    answer
 }
 
 /// Timer interrupts handled since `start` (px131: with `follow_clock`,
