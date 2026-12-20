@@ -803,6 +803,14 @@ pub fn budget_out_at(site: u64, nr: u64) {
     put_st(S_BO_DIRTY, st(S_BO_DIRTY) + st(S_COUNT + K_DIRTY))
 }
 
+/// plant (not for merge): a call's start counted at its site with no
+/// budget spent, so every window's sites outnumber its budgets.
+pub fn plant_site_only() {
+    if base() != 0 {
+        put_st(S_BO_CALL, st(S_BO_CALL) + 1)
+    }
+}
+
 /// pax#957: the budgets spent at each site since the boot (`budget_out_at`):
 /// a call's start, the journal boundary, a call's end, the flusher's turn, a
 /// fault, an exec copy.
