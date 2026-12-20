@@ -20,6 +20,11 @@ Each boot has the failing disk (plain ext2, mounted at /m) and a healthy virtio 
 is in place, reads /other: at once, after one flusher turn (6 s) and after three (16 s). It runs /other/hello and
 /bin/mapped, unmaps and reads again after a turn. A second command reads /other after the first has exited.
 The self-contained session (QMP over a unix socket, tools/qemu-run) runs the same at every head that has those tools.
+The session reads the monitor's greeting from at most GREET_LINES lines on at most QMP_TRIES connections, a new
+one only while QEMU runs; every line is recorded in the row's qmp.log, and the row's PASS or FAIL line says how many
+lines came before the greeting and how many connections were made again. A QEMU that has ended fails the row by
+name, and a greeting never seen fails it with the first line read. A failed row's qmp.log, runner.log, serial.log
+and close.txt are copied to failed/<script>-<row>/ beside the work directory (giveup.py's rows too).
 
 Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
   OTHER-at0, OTHER-after1, OTHER-after3, UNMAP, EXIT   that read of /other whole and right
@@ -62,6 +67,13 @@ W_ROWS = ["usb-3mw-1", "usb-3mw-4"]
 SIZES["3mw"] = 3072
 TAIL_KIB = 1024 # past the warm read's read-ahead (kernel/tree's READ_AHEAD, 128 KiB), so the touch's page is not cached
 COPY_MAX = 8
+# The monitor's greeting: at most GREET_LINES lines read for it on one connection (each recorded in qmp.log; a line
+# that is not the greeting is counted as skipped), on at most QMP_TRIES connections, each new one only while QEMU
+# still runs. A QEMU that has ended fails the row by name; a greeting never seen fails it with the first line seen.
+GREET_LINES = 8
+QMP_TRIES = 3
+# What a failed row keeps beside the job's other logs (failed/<script>-<row>/, the CI artifact's path)
+KEEP = ("qmp.log", "runner.log", "serial.log", "close.txt")
 READS = (("at0", "r0", "0"), ("after1", "r1", "1"), ("after3", "r3", "3"), ("unmapped", "rmap", "u"),
          ("exited", "rexit", "e"))
 BOUND_OF = {"at0": "OTHER-at0", "after1": "OTHER-after1", "after3": "OTHER-after3", "unmapped": "UNMAP",
@@ -154,33 +166,81 @@ class Session:
     """One QEMU under tools/qemu-run, its serial in a file and QMP on a unix socket."""
 
     def __init__(self, d, args, iso, devices):
-        self.log = d / "serial.log"
-        self.log.touch()
-        self.temp = tempfile.TemporaryDirectory()
-        self.sock = Path(self.temp.name) / "qmp"
-        self.qmp = socket.socket(socket.AF_UNIX)
-        self.qmp.settimeout(10)
-        self.reader = None
-        self.sent = 0
-        self.offset = 0
-        self.record = (d / "qmp.log").open("w")
-        self.runner = (d / "runner.log").open("wb")
+        self.prepare(d)
         argv = [TOOLS / "qemu-run", "--firmware", args.firmware, "--accel", args.accel, "--timeout", str(BOOT_S),
                 "--serial", self.log, iso, "--", "-m", "512M", "-qmp", f"unix:{self.sock},server=on,wait=off",
                 *devices]
         self.q = subprocess.Popen(argv, stdout=self.runner, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
+    def prepare(self, d):
+        """The session's files and counts, before any QEMU: its serial, qmp.log, runner.log and the socket's path."""
+        self.log = d / "serial.log"
+        self.log.touch()
+        self.temp = tempfile.TemporaryDirectory()
+        self.sock = Path(self.temp.name) / "qmp"
+        self.qmp = None
+        self.reader = None
+        self.ready = False
+        self.retries = 0
+        self.skipped = 0
+        self.first = None  # the first line read that was not the greeting, quoted
+        self.sent = 0
+        self.offset = 0
+        self.record = (d / "qmp.log").open("w")
+        self.runner = (d / "runner.log").open("wb")
+
+    def ended(self):
+        """The error for a QEMU that has ended: its status, named, and the first line seen that was not the greeting."""
+        return RuntimeError(f"QEMU ended (status {self.q.poll()}) before a QMP greeting"
+                            + (f"; the first line {self.first}" if self.first else ""))
+
     def connect(self):
         deadline = time.monotonic() + 15
         while not self.sock.exists():
-            if self.q.poll() is not None or time.monotonic() > deadline:
+            if self.q.poll() is not None:
+                raise self.ended()
+            if time.monotonic() > deadline:
                 raise RuntimeError("no QMP socket")
             time.sleep(0.025)
+        last = ""
+        for n in range(QMP_TRIES):
+            if self.q.poll() is not None:
+                raise self.ended()
+            if n:
+                self.retries += 1
+                self.hang_up()
+            try:
+                if self.greet():
+                    self.execute("qmp_capabilities")
+                    self.ready = True
+                    return
+                last = f"none in {GREET_LINES} lines"
+            except (OSError, ValueError, RuntimeError) as exc:
+                last = repr(exc)[:200]
+        raise RuntimeError(f"no QMP greeting on {QMP_TRIES} connections; the first line "
+                           f"{self.first or 'none'}; the last connection: {last}")
+
+    def greet(self):
+        """One connection: True once the greeting is read; False after GREET_LINES lines without it. Each line is
+        recorded (`receive`); one that is not the greeting is counted, and the first of them kept."""
+        self.qmp = socket.socket(socket.AF_UNIX)
+        self.qmp.settimeout(10)
         self.qmp.connect(str(self.sock))
         self.reader = self.qmp.makefile("rb")
-        if "QMP" not in self.receive():
-            raise RuntimeError("no QMP greeting")
-        self.execute("qmp_capabilities")
+        for _ in range(GREET_LINES):
+            got = self.receive()
+            if isinstance(got, dict) and "QMP" in got:
+                return True
+            self.skipped += 1
+            self.first = self.first or json.dumps(got)[:200]
+        return False
+
+    def hang_up(self):
+        if self.reader:
+            self.reader.close()
+        if self.qmp:
+            self.qmp.close()
+        self.reader = self.qmp = None
 
     def receive(self):
         data = self.reader.readline(65537)
@@ -223,18 +283,37 @@ class Session:
 
     def close(self):
         try:
-            if self.reader and self.q.poll() is None:
+            if self.ready and self.q.poll() is None:
                 self.execute("quit")
         finally:
-            if self.reader:
-                self.reader.close()
-            self.qmp.close()
+            self.hang_up()
             self.runner.close()
             self.record.close()
             try:
                 self.q.wait(timeout=BOOT_S + 30)
             finally:
                 self.temp.cleanup()
+
+
+def keep_failed(work, script, row):
+    """A failed row's session logs (KEEP, at any depth under work/row) copied to work's parent's
+    failed/<script>-<row>/, where the CI artifact takes them: the paths kept."""
+    out = []
+    to = work.parent / "failed" / f"{script}-{row}"
+    for f in sorted((work / row).rglob("*")):
+        if f.is_file() and f.name in KEEP:
+            dest = to / f.relative_to(work / row)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, dest)
+            out.append(dest)
+    return out
+
+
+def session_note(retries, skipped):
+    """The row line's note of a greeting that came late: empty when it came first, on the first connection."""
+    if not retries and not skipped:
+        return ""
+    return f" (QMP: {skipped} lines before the greeting, {retries} connections again)"
 
 
 def facts(text, mode):
@@ -349,7 +428,7 @@ def boot(args, row):
     text = guest.text()
     failing.unlink()
     other.unlink()
-    return text, problem
+    return text, problem, session_note(guest.retries, guest.skipped)
 
 
 def check_images(d):
@@ -628,8 +707,9 @@ def main(argv):
     run(["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", "-Werror", HERE / "mapped.c", "-o", args.work / "mapped"])
     failed = 0
     for row in rows:
+        note = ""
         try:
-            text, problem = boot(args, row)
+            text, problem, note = boot(args, row)
             verdicts, fact = judge(row, text, problem)
         except Exception as exc:
             verdicts, fact = [("END", "bad", "infrastructure: " + repr(exc)[:300])], ""
@@ -637,7 +717,9 @@ def main(argv):
             print(f"{bound} {args.label} {row} {verdict} {x}", flush=True)
         print(f"FACTS {args.label} {row} {fact}", flush=True)
         ok = all(v == "ok" for _b, v, _x in verdicts)
-        print(("PASS " if ok else "FAIL ") + row, flush=True)
+        print(("PASS " if ok else "FAIL ") + row + note, flush=True)
+        if not ok:
+            keep_failed(args.work, "mapped", row)
         failed += not ok
     print(f"mapped {args.label}: {len(rows)} rows, {failed} failed", flush=True)
     return 1 if failed else 0

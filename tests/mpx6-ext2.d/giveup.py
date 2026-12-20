@@ -353,7 +353,7 @@ def boot_once(args, d, kernel, commands, devices, table, name):
             guest.close()
         except Exception as exc:
             (sub / "close.txt").write_text(repr(exc))
-    return guest.text(), problem
+    return guest.text(), problem, (guest.retries, guest.skipped)
 
 
 def boot(args, row):
@@ -375,7 +375,8 @@ def boot(args, row):
     probe = "count" if scn in ("one", "merged") else scn
     before = age_mtime(img) if scn in ("count", "one", "merged", "meta") else None
     meta_block = inode_block(img, "/f") if scn == "meta" else None
-    text, problem = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table, "boot1")
+    text, problem, (retries, skipped) = boot_once(args, d, args.kernel, [f"/bin/giveup {probe}"], devices, table,
+                                                  "boot1")
     extra = {}
     if scn in ("count", "one", "merged", "writes", "meta"):
         extra = image_reads(d, img, scn)
@@ -389,7 +390,8 @@ def boot(args, row):
     if scn == "jnl":
         plain = ["-smp", cpus, "-drive", f"file={img},format=raw,if=none,id=fail", "-device", "virtio-blk-pci,drive=fail",
                  *tail]
-        text2, problem2 = boot_once(args, d, args.kernel, ["/bin/giveup check"], plain, table, "boot2")
+        text2, problem2, (r2, s2) = boot_once(args, d, args.kernel, ["/bin/giveup check"], plain, table, "boot2")
+        retries, skipped = retries + r2, skipped + s2
         extra["check"] = re.findall(r"^GIVE check open=(-?\d+) right=(\d)$", text2, re.M)
         extra["fsck"], extra["fsck_tail"] = e2fsck(img)
         if problem2:
@@ -397,7 +399,7 @@ def boot(args, row):
     (d / "image.txt").write_text(repr(extra) + "\n")
     img.unlink()
     other.unlink()
-    return text, extra, problem
+    return text, extra, problem, M["session_note"](retries, skipped)
 
 
 def check_images(d):
@@ -606,8 +608,9 @@ def main(argv):
               args.work / "giveup"])
     failed = 0
     for row in rows:
+        note = ""
         try:
-            text, extra, problem = boot(args, row)
+            text, extra, problem, note = boot(args, row)
             verdicts, fact = judge(row, text, extra, problem)
         except Exception as exc:
             verdicts, fact = [("END", "bad", "infrastructure: " + repr(exc)[:300])], ""
@@ -615,7 +618,9 @@ def main(argv):
             print(f"{b} {args.label} {row} {k} {x}", flush=True)
         print(f"FACTS {args.label} {row} {fact}", flush=True)
         ok = all(k == "ok" for _b, k, _x in verdicts)
-        print(("PASS " if ok else "FAIL ") + row, flush=True)
+        print(("PASS " if ok else "FAIL ") + row + note, flush=True)
+        if not ok:
+            M["keep_failed"](args.work, "giveup", row)
         failed += not ok
     print(f"giveup {args.label}: {len(rows)} rows, {failed} failed", flush=True)
     return 1 if failed else 0
