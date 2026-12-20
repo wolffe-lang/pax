@@ -260,8 +260,17 @@ def judge(name, spec, obs):
 # --- one boot -------------------------------------------------------------------------------------------------------
 
 def symbols(kernel):
-    """The flusher's bounds, sched.sleep's entry and fstab's `flushed`, each exactly once, from nm."""
+    """The flusher's bounds, sched.sleep's entry, fstab's `flushed` and kernel/tree's state words, each exactly once,
+    from nm."""
     return parse_symbols(run(['nm', '-n', kernel], check=True).stdout)
+
+
+def shared_word(tree_source):
+    """kernel/tree's S_SHARED, the state word that counts the records marked as written through a shared writable
+    mapping, read from the source the kernel was built from (one declaration, a literal)."""
+    hit = re.findall(r'^const S_SHARED: u64 = (\d+)\b', tree_source, re.M)
+    assert len(hit) == 1, 'S_SHARED declared %d times in kernel/tree/tree.lu' % len(hit)
+    return int(hit[0])
 
 
 def parse_symbols(text):
@@ -273,10 +282,11 @@ def parse_symbols(text):
     sleep = one(r'_Wsched\.sleep\$[0-9a-f]+', 'Tt')
     flushd = one(r'pax_flushd', 'Tt')
     flushed = one(r'_Wfstab\.flushed(?:[.$][0-9a-z]+)?', 'bBdD')
+    state = one(r'pax_tree_state', 'bBdD')
     lo = int(flushd[0], 16)
     after = [int(r[0], 16) for r in rows if r[1] in 'Tt' and int(r[0], 16) > lo]
     assert after, 'nothing follows pax_flushd'
-    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16))
+    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16), tree_state=int(state[0], 16))
 
 
 def make_disk(leg, spec):
@@ -424,7 +434,7 @@ python
 import gdb, json, time
 from pathlib import Path
 SERIAL, HITS, GO = Path(%(serial)r), Path(%(hits)r), Path(%(go)r)
-LO, HI, FLUSHED = %(lo)d, %(hi)d, %(flushed)d
+LO, HI, FLUSHED, SHARED = %(lo)d, %(hi)d, %(flushed)d, %(shared)d
 def reg(n): return int(gdb.parse_and_eval('$' + n)) & ((1 << 64) - 1)
 def u64(a): return int.from_bytes(bytes(gdb.selected_inferior().read_memory(a, 8)), 'little')
 class Sleep(gdb.Breakpoint):
@@ -441,7 +451,7 @@ while True:
     marks = dict(synced=b'SHARED-CUT-SYNCED' in text, writing=b'SHARED-CUT-WRITING' in text,
                  ready=b'SHARED-CUT-READY' in text)
     with HITS.open('a') as f:
-        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), **marks)) + '\n')
+        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), shared=u64(SHARED), t=time.time(), **marks)) + '\n')
     go = GO / str(n)
     while not go.exists():
         time.sleep(.05)
@@ -462,6 +472,7 @@ def boot(repo, work, name, spec, leg):
             ino0, None if blocks0 is None else len(blocks0[0])))
     assert run(['e2fsck', '-fn', image]).returncode == 0, 'the seed disk is not clean'
     sym = symbols(work / 'kernel.elf')
+    shared = sym['tree_state'] + 8 * shared_word((repo / 'kernel/tree/tree.lu').read_text())
     with socket.socket() as s:  # an ephemeral loopback port, not a fixed or shared one
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
@@ -476,7 +487,8 @@ def boot(repo, work, name, spec, leg):
     (leg / 'command.json').write_text(json.dumps([str(x) for x in args], indent=2))
     script = leg / 'cut.gdb'
     script.write_text(GDB % dict(kernel=work / 'kernel.elf', port=port, serial=str(serial), hits=str(hits_file),
-                                 go=str(go), lo=sym['lo'], hi=sym['hi'], flushed=sym['flushed'], sleep=sym['sleep']))
+                                 go=str(go), lo=sym['lo'], hi=sym['hi'], flushed=sym['flushed'], sleep=sym['sleep'],
+                                 shared=shared))
     qlog, glog = (leg / 'runner.log').open('wb'), (leg / 'gdb.log').open('wb')
     q = subprocess.Popen([str(x) for x in args], stdout=qlog, stderr=subprocess.STDOUT)
     g = None
@@ -720,9 +732,11 @@ def selftest():
     # nm -n's lines as a kernel has them, and the same with the flusher's symbol twice (planted).
     nm = '\n'.join(['ffffffff80124720 T _Wsched.sleep$6549953948ec31ef', 'ffffffff80124900 T _Wsched.sleep_current$0fdb',
                     'ffffffff80176720 T pax_flushd', 'ffffffff80176b70 T _Wfstab.tmpfs_line$5b73',
-                    'ffffffff807aa638 B _Wfstab.flushed.s0c119b23b7863c0', 'ffffffff807aa640 b _Wfstab.flushed_not'])
+                    'ffffffff807aa638 B _Wfstab.flushed.s0c119b23b7863c0', 'ffffffff807aa640 b _Wfstab.flushed_not',
+                    'ffffffff807b1000 B pax_tree_state'])
     sym = parse_symbols(nm)
-    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70, flushed=0xffffffff807aa638):
+    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70, flushed=0xffffffff807aa638,
+                   tree_state=0xffffffff807b1000):
         bad.append(('symbols', sym, None))
     try:
         parse_symbols(nm + '\nffffffff80176f00 T pax_flushd')
@@ -744,7 +758,16 @@ def selftest():
     if 'shared=' not in GDB:
         bad.append(('the gdb script reads no count of marked records', None, None))
     # The gdb script's Python, rendered as a boot renders it, must compile.
-    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4)
+    if shared_word('const S_GUARDS: u64 = 23 // x\nconst S_SHARED: u64 = 24 // pax#912\n') != 24:
+        bad.append(('shared_word', None, None))
+    for text in ('const S_GUARDS: u64 = 23\n', 'const S_SHARED: u64 = 24\nconst S_SHARED: u64 = 25\n'):
+        try:
+            shared_word(text)
+            bad.append(('S_SHARED missing or twice, not refused', text, None))
+        except AssertionError:
+            pass
+    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4,
+                        shared=5)
     body = script.split('\npython\n', 1)[1].rsplit('\nend\n', 1)[0]
     try:
         compile(body, 'cut.gdb', 'exec')
