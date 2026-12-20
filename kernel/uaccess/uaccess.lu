@@ -215,8 +215,19 @@ fn get64_held(pml4: u64, va: u64) -> u64 {
 
 /// The `width` bytes (1-8) at user address `va`, little-endian (checked
 /// by the caller with `readable`; the bytes may cross a page). px13's
-/// TCSETS reads `struct termios` this way.
+/// TCSETS reads `struct termios` this way. An aligned 4-byte word
+/// (a futex's) is one aligned 32-bit load, which never crosses its page:
+/// neither lock stops a sibling's ring-3 store on another processor, and
+/// four byte loads straddling an aligned store of 1 over 256 read 0, a
+/// value never stored (Intel SDM vol. 3A, "Guaranteed Atomic
+/// Operations": an aligned doubleword access is atomic).
 fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
+    if width == 4 && va % 4 == 0 {
+        if !page_ok(pml4, va & !(PAGE - 1), false) { return 0 } // as the loop below: read as 0 when gone
+        // # Safety: the four aligned bytes lie in the one page just checked readable, through the HHDM; one volatile
+        // access of its width (wolf spec 02 [mem.unsafe.volatile.2]), zero-extended.
+        return unsafe { (kaddr(pml4, va) as *u32).read_volatile() as u64 }
+    }
     var v: u64 = 0
     var i: u64 = width
     while i > 0 {
