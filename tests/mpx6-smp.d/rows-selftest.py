@@ -811,6 +811,51 @@ case('rsscheck: no end is red', rss_text(done=False), RSA, {'LOCK-RANK-CLEAN', '
      {'MEM-RSS-CHECK'}, why=r'no `SMP-RSS done` line')
 case('rsscheck misfire: no word line is no reading', rss_text(word=False), RSA, {'LOCK-RANK-CLEAN'}, set(),
      noread={'MEM-RSS-CHECK'})
+# A relative wait's tick from the TSC (TSC-AFTER, TSC-AFTER-FALLBACK, the tscwait kind's two boots)
+TSCW = "testwords: pax.tscafter (a test kernel): each relative wait's tick reckoned by the clock and by the TSC, compared\n"
+
+
+def tsc_text(kind='tscwait', calls=2003, fast=1990, early=0, late=3, latemax=1, workers=4, monoearly=0, refused=0,
+             word=True, start=True, bad=0, panic=''):
+    out = (head(kind) + PDS + (TSCW if word else '') + block('start', proc(4)) +
+           ('SMP-TSC start invariant 0 tsc-hz 2200000000\n' if start else '') +
+           'testwords: tscafter calls 3 fast 0 early 0 late 0 latemax 0\n')
+    for w in range(workers):
+        out += f'SMP-TSC worker {w} waits 500 mono-early {monoearly if w == 1 else 0} refused {refused if w == 2 else 0} late-max-us 9800\n'
+    out += panic
+    out += f'testwords: tscafter calls {calls + 3} fast {fast} early {early} late {late} latemax {latemax}\n'
+    return out + f'SMP-TSC done workers 4 bad {bad}\n' + tail()
+TWA = ['--kind', 'tscwait', '--smp', '4', '--lockled']
+TFA = ['--kind', 'tscfallback', '--smp', '4', '--lockled']
+TWP = {'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
+FB = dict(kind='tscfallback', fast=0, late=0, latemax=0)
+case('tscafter green', tsc_text(), TWA, TWP | {'TSC-AFTER'}, set(), says=r'2003 relative waits reckoned both ways, 1990 answered by the TSC')
+case('tscafter green under TCG', tsc_text(), TWA, TWP | {'TSC-AFTER'}, set(), meta=TCG)
+case('tscafter before the TSC path: no call compared is red', tsc_text(calls=0, fast=0, late=0, latemax=0), TWA, TWP,
+     {'TSC-AFTER'}, why=r'0 calls compared, at least 2000 wanted')
+case('tscafter: an early answer is red (the negative margin)', tsc_text(early=37), TWA, TWP, {'TSC-AFTER'},
+     why=r"37 answers before the clock's")
+case('tscafter: two ticks late is red', tsc_text(latemax=2), TWA, TWP, {'TSC-AFTER'}, why=r'an answer 2 ticks after')
+case('tscafter: too many late is red', tsc_text(late=41), TWA, TWP, {'TSC-AFTER'}, why=r'41 of 2006 answers after')
+case('tscafter: at the late bound is green', tsc_text(late=40), TWA, TWP | {'TSC-AFTER'}, set())
+case('tscafter: the fast path not taken is red', tsc_text(fast=900, late=0, latemax=0), TWA, TWP, {'TSC-AFTER'},
+     why=r'900 of 2003 calls answered by the TSC')
+case('tscafter: a worker short by CLOCK_MONOTONIC is red', tsc_text(monoearly=1), TWA, TWP, {'TSC-AFTER'},
+     why=r'worker 1: 500 waits, 1 short')
+case('tscafter: a refused wait is red', tsc_text(refused=2), TWA, TWP, {'TSC-AFTER'}, why=r'worker 2: 500 waits, 0 short by CLOCK_MONOTONIC, 2 refused')
+case('tscafter: a worker missing is red', tsc_text(workers=3), TWA, TWP, {'TSC-AFTER'}, why=r'3 worker lines, 4 wanted')
+case('tscafter: a worker that ended badly is red', tsc_text(bad=1), TWA, TWP, {'TSC-AFTER'}, why=r'no `SMP-TSC done` line')
+case('tscafter: a panic is red', tsc_text(panic='PANIC testwords: something\n'), TWA, TWP, {'TSC-AFTER'},
+     why=r'the kernel said: PANIC testwords: something')
+case('tscafter misfire: no word line is no reading', tsc_text(word=False), TWA, {'LOCK-RANK-CLEAN'}, set(),
+     noread={'TSC-AFTER'})
+case('tscafter fallback green', tsc_text(**FB), TFA, TWP | {'TSC-AFTER-FALLBACK'}, set(), says=r'0 answered by the TSC')
+case('tscafter fallback: a TSC answer is red', tsc_text(kind='tscfallback', fast=5, late=0, latemax=0), TFA, TWP,
+     {'TSC-AFTER-FALLBACK'}, why=r"5 answered by the TSC, 0 late: every answer the clock's wanted")
+case('tscafter fallback: an early answer is red', tsc_text(kind='tscfallback', fast=0, early=1, late=0, latemax=0),
+     TFA, TWP, {'TSC-AFTER-FALLBACK'}, why=r"1 answers before the clock's")
+case('tscafter fallback before the TSC path: no call compared is red', tsc_text(calls=0, **FB), TFA, TWP,
+     {'TSC-AFTER-FALLBACK'}, why=r'0 calls compared')
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT

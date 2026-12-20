@@ -423,7 +423,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
-        'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK']
+        'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
+        'TSC-AFTER', 'TSC-AFTER-FALLBACK']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (five children's spaces) a green boot shows
@@ -432,6 +433,14 @@ RSS_STEPS = ['eager', 'lazy', 'brk', 'fixed', 'madvise', 'stack', 'mremap', 'pro
 RSS_WORD = 'testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk'
 RSS_MIN_CMP = 1000
 RSS_MIN_FREES = 5
+# TSC-AFTER and TSC-AFTER-FALLBACK (the tscwait kind's two boots): the test kernel's word line, the probe's waits
+# (four workers of 500), and the bound on answers a tick after the clock's: 2% of the calls (the margin, the rate's
+# error and the clock read inside the call make a TSC answer later only when a deadline falls within some
+# microseconds after a boundary: about 0.1% of a 10 ms tick, more under an emulator)
+TSC_WORD = "testwords: pax.tscafter (a test kernel): each relative wait's tick reckoned by the clock and by the TSC, compared"
+TSC_WORKERS = 4
+TSC_WAITS = 500
+TSC_LATE_PER_MILLE = 20
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -439,7 +448,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1845,6 +1854,65 @@ elif a.kind == 'rsscheck':
         if 'SMP-RSS done' not in text and not named:
             why.append('no `SMP-RSS done` line')
         info.append(f'steps {" ".join(RSS_STEPS)}')
+        say(row, why, info)
+elif a.kind in ('tscwait', 'tscfallback'):
+    # A relative wait's tick from the TSC. kernel/timer's `after_ns` puts a relative deadline inside the current tick
+    # from the TSC when it may, else from the clock (pax#852's reckoning). The test kernel given `pax.tscafter` reckons
+    # every call both ways, the clock's first, and counts: calls, those the TSC answered (fast), answers before the
+    # clock's (early), after it (late), and the most ticks after. The probe's four workers make 500 relative waits each
+    # at every phase of the tick (tsc-probe.h). TSC-AFTER (`pax.tscinvariant`: the TSC taken as invariant): at least
+    # the probe's calls, no early answer, none more than one tick late, at most TSC_LATE_PER_MILLE in a thousand late,
+    # at least half answered by the TSC. TSC-AFTER-FALLBACK (`pax.tscfallback`): every answer the clock's (no fast,
+    # early or late). Both: every worker's waits ended by their timeouts, none refused, CLOCK_MONOTONIC never short
+    # of a timeout. A boot without the word's line is not a reading.
+    row = 'TSC-AFTER' if a.kind == 'tscwait' else 'TSC-AFTER-FALLBACK'
+    why, info = [], []
+    if TSC_WORD not in text:
+        no_reading(row, f'no `{TSC_WORD}` line: not a test kernel given pax.tscafter')
+    else:
+        reps = [tuple(int(x) for x in m.groups()) for m in re.finditer(
+            r'^testwords: tscafter calls (\d+) fast (\d+) early (\d+) late (\d+) latemax (\d+)$', text, re.M)]
+        st = re.search(r'^SMP-TSC start invariant (\d) tsc-hz (\d+)$', text, re.M)
+        workers = re.findall(r'^SMP-TSC worker (\d+) waits (\d+) mono-early (\d+) refused (\d+) late-max-us (\d+)$',
+                             text, re.M)
+        done = re.search(r'^SMP-TSC done workers (\d+) bad (\d+)$', text, re.M)
+        pan = bad_lines()
+        if pan:
+            why.append(f'the kernel said: {pan[0][:300]}')
+        if len(reps) < 2:
+            why.append(f'{len(reps)} `testwords: tscafter` count lines, 2 wanted (before and after the waits)')
+        else:
+            (c0, f0, _e0, _l0, _m0), (c1, f1, e1, l1, m1) = reps[0], reps[-1]
+            calls, fast = c1 - c0, f1 - f0
+            info.append(f'{calls} relative waits reckoned both ways, {fast} answered by the TSC; {e1} answers before the '
+                        f'clock\'s, {l1} after it, at most {m1} tick(s) after')
+            if calls < TSC_WORKERS * TSC_WAITS:
+                why.append(f'{calls} calls compared, at least {TSC_WORKERS * TSC_WAITS} wanted')
+            if e1:
+                why.append(f'{e1} answers before the clock\'s (a wait ended early)')
+            if a.kind == 'tscwait':
+                if m1 > 1:
+                    why.append(f'an answer {m1} ticks after the clock\'s, one at most')
+                if l1 * 1000 > TSC_LATE_PER_MILLE * max(c1, 1):
+                    why.append(f'{l1} of {c1} answers after the clock\'s, at most {TSC_LATE_PER_MILLE} in a thousand')
+                if fast * 2 < max(calls, 1):
+                    why.append(f'{fast} of {calls} calls answered by the TSC, at least half wanted (the fast path not taken)')
+            elif fast or l1 or m1:
+                why.append(f'{fast} answered by the TSC, {l1} late: every answer the clock\'s wanted')
+        if st:
+            info.append(f'CPUID says the TSC is {"" if st[1] == "1" else "not "}invariant; the probe\'s TSC {st[2]} Hz')
+        else:
+            why.append('no `SMP-TSC start` line')
+        if len(workers) != TSC_WORKERS:
+            why.append(f'{len(workers)} worker lines, {TSC_WORKERS} wanted')
+        for w, n, early, refused, late in workers:
+            if int(n) != TSC_WAITS or int(early) or int(refused):
+                why.append(f'worker {w}: {n} waits, {early} short by CLOCK_MONOTONIC, {refused} refused')
+        if workers:
+            info.append('the most a wait ran past its timeout, by the probe\'s TSC: ' +
+                        ', '.join(f'{x[4]} us' for x in workers) + ' (printed)')
+        if not done or done[2] != '0':
+            why.append('no `SMP-TSC done` line with every worker ended 0')
         say(row, why, info)
 elif a.kind == 'futexoff':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
@@ -3775,7 +3843,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
                                 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap',
-                                'rsscheck'):
+                                'rsscheck', 'tscwait', 'tscfallback'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
