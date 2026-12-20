@@ -509,7 +509,7 @@ fn tsc_into(base: u64, words: u64) -> (bool, u64) {
     if into > TSC_SPAN_NS {
         return (false, 0)
     }
-    (true, into + into / 4096 + MARGIN_NS)
+    (true, if into > 200000 { into - 200000 } else { 0 }) // control: a negative margin, 200 us short
 }
 
 /// px131: the count follows kernel/clock from now on (`tick`). The shipped
