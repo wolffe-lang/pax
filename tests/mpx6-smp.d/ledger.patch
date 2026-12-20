@@ -460,7 +460,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
 --- a/kernel/sched/sched.lu
 +++ b/kernel/sched/sched.lu
-@@ -275,6 +275,7 @@
+@@ -284,6 +284,7 @@
  use heap
  use kmsg
  use latency
@@ -468,7 +468,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
  use log
  use paging
  use panic
-@@ -1237,6 +1238,8 @@
+@@ -1454,6 +1455,8 @@
  /// any processor that runs threads, under the kernel lock; the outgoing
  /// slot's W_CPU cleared first, the incoming one's set.
  fn run_next() -> u64 {
@@ -477,7 +477,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      let from = cur()
      let real_from = from != percpu.IDLE_SLOT
      point(0, from) // px131: the scheduler chooses
-@@ -1962,21 +1965,28 @@
+@@ -1998,6 +2001,8 @@
      var start: u64 = 0
      while valid {
          let (w, saved, h, g, t) = mm_try(s)
@@ -486,11 +486,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          if h == 0 {
              return (w, saved)
          }
-         // A busy word or another live thread's reservation: never spin
-         // here or steal its turn. Even after a long delay, check identity
-         // and try first. Only a live caller still blocked can time out.
-         if round == 1 {
-             start = tsc()
+@@ -2009,10 +2014,15 @@
          } else if mm_exit_late(start) {
              panic.fail("sched: a restart waited 10 s for its space's mm word, cpu ", percpu.index())
          }
@@ -506,7 +502,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          valid = mm_same(s, tid, lead, owner, otid, cr3, epoch)
          round += 1
      }
-@@ -1801,9 +1811,14 @@
+@@ -2045,9 +2055,14 @@
          if h == 0 {
              return waited
          }
@@ -521,7 +517,15 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          ambient_resume()
          waited = true
      }
-@@ -1886,6 +1901,8 @@
+@@ -2083,6 +2098,7 @@
+     // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
+     var r = unsafe { na.read_volatile() }
+     if r != 0 && r != me && !mm_next_live(r, s) {
++        lockled.mm_healed() // amendment 13 (the test build alone): a stale reservation healed, counted
+         // # Safety: as above.
+         unsafe { na.write_volatile(0) }
+         r = 0
+@@ -2130,6 +2146,8 @@
      if tlb.holds(w) {
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
@@ -530,15 +534,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w))
  }
 
-@@ -1946,6 +1963,7 @@
-     // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
-     var r = unsafe { na.read_volatile() }
-     if r != 0 && r != me && !mm_next_live(r, s) {
-+        lockled.mm_healed() // amendment 13 (the test build alone): a stale reservation healed, counted
-         // # Safety: as above.
-         unsafe { na.write_volatile(0) }
-         r = 0
-@@ -1963,6 +1981,7 @@
+@@ -2207,6 +2225,7 @@
              }
          }
          if r != 0 && r != me {
@@ -546,7 +542,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              let t = (r & MMNEXT_SLOT) - 1
              let x = slot_word(t, W_CPU)
              return (w, 0, x, tlb.gives(x - 1), t + 1)
-@@ -1972,6 +1991,8 @@
+@@ -2216,6 +2235,8 @@
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
      }
@@ -555,7 +551,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w), 0, 0, 0)
  }
 
-@@ -2020,6 +2041,8 @@
+@@ -2264,6 +2285,8 @@
          if !done {
              tlb.answer()
              sync.relax()
@@ -564,7 +560,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              // # Safety: as above.
              done = unsafe { pax_rdtsc() } > until || (t != 0 && slot_word(t - 1, W_CPU) != h)
          }
-@@ -2046,6 +2069,7 @@
+@@ -2290,6 +2313,7 @@
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
@@ -572,7 +568,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w))
  }
 
-@@ -2324,9 +2348,13 @@
+@@ -2360,9 +2384,13 @@
          if h == 0 {
              return (MM_EXIT_TAKEN, w, saved)
          }
