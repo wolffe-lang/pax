@@ -88,8 +88,8 @@ for spec in "${images[@]}"; do
         *) [ "$got" = "$spec" ] && changed=$((changed + 1)) ;;
     esac
 done
-row KNOB-ROWS-UNSET $(( want != 41 || same != 41 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 41 of 41)"
-row KNOB-ROWS-SET $(( want != 41 || changed != 41 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
+row KNOB-ROWS-UNSET $(( want != 43 || same != 43 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 43 of 43)"
+row KNOB-ROWS-SET $(( want != 43 || changed != 43 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
 codes=
 for v in 0 four 65; do
     # SMP_KINDS names no kind: a knob let through dies at that check (exit 1), never runs a boot
