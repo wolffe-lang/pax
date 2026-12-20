@@ -58,6 +58,11 @@
 //! dispatches anywhere between each and its own next dispatch (WAKE-DISPATCHES), its urgent wakes and the RESCHEDs
 //! sent for it to busy and to idle processors (URGENT-RESCHED).
 //!
+//! `pax.rsscheck` (tests/mpx6-smp's rsscheck kind, MEM-RSS-CHECK): kernel/paging keeps each space's resident pages as a
+//! count; given this word it also walks the space's tables at every read of that count (`rss_compare`) and at every
+//! free of the space (`rss_freed`, the present leaves the free found), a difference said in one line and the kernel
+//! stopped by name; the probe's getppid(0x5105cd01) says the counts so far.
+//!
 //! `pax.pickshoot=MS` (pax#767): once a boot an application processor's tick shoots one kernel-half page under the kernel
 //! lock when another processor has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's placement
 //! search, which must answer shootdowns), and says how long the answer took (`pick_force`, `pick_line`).
@@ -364,6 +369,18 @@ pub fn start() {
         }
     }
     dw_alloc() // pax#957: the wait record's pages (/proc/pax-diskwait), taken silently
+    // the resident count's check (tests/mpx6-smp's rsscheck kind): every count read also walked, and compared
+    if boot_info.cmdline_has("pax.rsscheck") {
+        let rp = frames.alloc() else 0
+        if rp == 0 {
+            log.line("testwords: pax.rsscheck: its page refused (kernel/frames): not checked")
+        } else {
+            zero_page(rp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any program runs.
+            unsafe { rss_page = rp + frames.hhdm() }
+            log.line("testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk")
+        }
+    }
 }
 
 /// pax#767, part 2: processor c's counter word i.
@@ -758,6 +775,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
     }
     if a == WAKE_REPORT {
         wake_report()
+        return 0
+    }
+    if a == RSS_REPORT {
+        rss_report()
         return 0
     }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
@@ -1947,6 +1968,84 @@ fn exec_text(base: u64, start: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " failed "), exec_load(EX_FIRED))
     n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
     put_b(base, n, 10)
+}
+
+// --- the resident count's check (tests/mpx6-smp's rsscheck kind, MEM-RSS-CHECK) -------------------------------------
+// `pax.rsscheck`: kernel/paging reads a space's resident pages from the count it keeps, and in a test kernel given this
+// word it also walks the space's tables, the count's old way, at every read (`rss_compare`) and when the space is freed
+// (`rss_freed`, the present leaves the free found). A difference stops the kernel by name, its one line carrying both
+// figures (the count in the value's high 32 bits, the walk's in the low): no log call of its own, since a free runs
+// inside exec's memory work off the kernel lock, where only a fatal path may print (tests/mpx6-smp's EXEC-CONTROL).
+// The probe's getppid(RSS_REPORT) says the counts so far. Reads and frees run on any processor, each under its own
+// space's word, so the counters are atomic words of a page taken at the boot.
+const RSS_REPORT: u64 = 0x5105cd01
+const RSS_CMP: u64 = 0 // the counter page's words: reads compared, frees compared, differences
+const RSS_FREES: u64 = 1
+const RSS_MISS: u64 = 2
+var rss_page: u64 = 0 // the counters' page (HHDM), 0 without `pax.rsscheck`
+
+fn rss_add(i: u64) {
+    // # Safety: a word of the page taken at `start`, through the HHDM; written only by these atomic adds.
+    let _o = unsafe { ((rss_page + i * 8) as *u64).atomic_add(1, Order.relaxed) }
+}
+
+fn rss_get(i: u64) -> u64 {
+    // # Safety: as `rss_add`.
+    unsafe { ((rss_page + i * 8) as *u64).atomic_load(Order.relaxed) }
+}
+
+/// kernel/paging: whether each resident count read is to be walked and compared (`pax.rsscheck`).
+pub fn rss_on() -> bool {
+    // # Safety: written once at the boot (`start`).
+    unsafe { rss_page } != 0
+}
+
+/// kernel/paging's `user_pages`: the count `count` the space at `space` keeps beside the walk's `walk`. A difference
+/// is said and stops the kernel.
+pub fn rss_compare(count: u64, walk: u64, space: u64) {
+    if !rss_on() {
+        return
+    }
+    rss_add(RSS_CMP)
+    if count != walk {
+        rss_add(RSS_MISS)
+        rss_differs("read", count, walk, space)
+    }
+}
+
+/// kernel/paging's `free_user`: the count the space at `space` kept, against the present leaves the free found.
+pub fn rss_freed(count: u64, found: u64, space: u64) {
+    if !rss_on() {
+        return
+    }
+    rss_add(RSS_FREES)
+    if count != found {
+        rss_add(RSS_MISS)
+        rss_differs("free", count, found, space)
+    }
+}
+
+fn rss_differs(at: str, count: u64, walk: u64, _space: u64) -> never {
+    let both = (count & 0xffffffff) << 32 | walk & 0xffffffff
+    if at == "free" {
+        panic.fail("testwords: rsscheck MISMATCH at a free: the count kept against the leaves found, count<<32|walk", both)
+    }
+    panic.fail("testwords: rsscheck MISMATCH at a read: the count kept against the page walk, count<<32|walk", both)
+}
+
+/// The probe's getppid(RSS_REPORT): the counts so far in one line.
+fn rss_report() {
+    if !rss_on() {
+        log.line("testwords: rsscheck off")
+        return
+    }
+    log.put("testwords: rsscheck comparisons ")
+    log.dec(rss_get(RSS_CMP) as int)
+    log.put(" frees ")
+    log.dec(rss_get(RSS_FREES) as int)
+    log.put(" mismatches ")
+    log.dec(rss_get(RSS_MISS) as int)
+    log.line("")
 }
 
 // --- pax#852: the wake kind's counters (tests/mpx6-smp's WAKE-DISPATCHES and URGENT-RESCHED) -------------------------
