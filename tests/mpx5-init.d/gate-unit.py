@@ -65,14 +65,19 @@ class Gate(unittest.TestCase):
 
     def test_authenticated_only(self):
         ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
-              'Package rescue> retry\nMaintenance root password: \nPackage maintenance> upgrade\n'
-              'Unknown maintenance command\nPackage maintenance> status --root /elsewhere\n'
+              'Package rescue> retry\nMaintenance root password: \n'
+              'Maintenance: init, install, upgrade, remove, status, verify, rescue, exit. Root is /.\n'
+              'Package maintenance> autoremove\n'
+              'Unknown maintenance command\nPackage maintenance> upgrade molt\nPROBE upgrade molt\npxg exit 0\n'
+              'Package maintenance> status --root /elsewhere\n'
               'Maintenance always uses --root /\nPackage maintenance> status\n'
               'PROBE maintenance\npxg exit 0\nPackage maintenance> exit\ninit: maintenance closed\nPackage rescue> ')
         self.check('auth', ok)
         for bad in ('Package maintenance> ' + ok, ok.replace('PROBE maintenance', ''),
                     ok.replace('> status\n', '> \n'), ok.replace('> retry', '> '),
-                    ok + 'pax login: ', ok + 'PROBE service clean\n'):
+                    ok + 'pax login: ', ok + 'PROBE service clean\n',
+                    ok.replace('PROBE upgrade molt\npxg exit 0\n', 'Unknown maintenance command\n'),
+                    ok.replace('install, upgrade, remove', 'install, remove')):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.check('auth', bad)
 

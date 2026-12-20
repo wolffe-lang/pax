@@ -31,6 +31,11 @@ int main(int argc, char **argv) {
         puts(clean ? "PROBE service clean" : "PROBE service dirty");
         return !clean;
     }
+    if (argc == 5 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--root") && !strcmp(argv[3], "/") &&
+        valid("maintenance-v1")) {
+        printf("PROBE upgrade %s\n", argv[4]);
+        return 0;
+    }
     if (argc != 4 || strcmp(argv[2], "--root") || strcmp(argv[3], "/")) return 31;
     if (!strcmp(argv[1], "status") && valid("maintenance-v1")) {
         puts("PROBE maintenance");
