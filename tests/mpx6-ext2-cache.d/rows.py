@@ -272,6 +272,15 @@ LATE_OUT = "budget-out"
 LATE_TAKES = 5
 LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us", LATE_OUT)
 LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
+# pax#957: where each budget was spent, one count a site (kernel/block's BO_*): a call's start, the journal boundary's
+# commit at a call's start, a call's end, the flusher's turn, a fault, an exec copy. Their window differences must add
+# up to LATE_OUT's, or the window FAILs: a budget no site counted says nothing about where it went. Beside them, summed
+# over the spends, what the disks still owed at each: buffers queued for the cache's requests, chain entries not
+# finished, dirty buffers; and the last spend's call (its number + 1; 0 when the last was not a call's). A window
+# without these pairs FAILs as one without LATE_OUT does. They decide nothing else: every HOST-FAULT line names them.
+LATE_SITES = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-exec")
+LATE_OWED = ("bo-aioq", "bo-chain", "bo-dirty")
+LATE_LAST = "bo-nr"
 # pax#957's witness: each FLUSH held this long by the hold build (flush-hold.py --hold-ms; tests/expected-red.py's
 # entry predicts at least this long under the lock), and the writer's seconds. 1,000 ms is over the off-lock budget
 # (256 spins of 4,000,000 TSC cycles, 1.024 s over the clock rate in GHz: 284 ms at 3.61 GHz) on any host whose TSC
@@ -857,11 +866,28 @@ class Suite:
             self.row(name, False, why + f"; `klock-late: {a}` or `klock-late: {b}` has no {LATE_OUT} count: nothing to "
                      "judge it by")
             return
+        missing = [k for k in LATE_SITES + LATE_OWED + (LATE_LAST,) if any(k not in self.late[p] for p in (a, b))]
+        if missing:
+            self.judged.add(name)
+            self.row(name, False, why + f"; `klock-late: {a}` or `klock-late: {b}` has no {', '.join(missing)}: "
+                     "nothing says where its budgets were spent")
+            return
         top = max((ms for ms, k in LATE_BUCKETS.items() if d.get(k, 0) > 0), default=0)
         out = d[LATE_OUT]
+        sites = {k: d[k] for k in LATE_SITES}
+        if sum(sites.values()) != out:
+            self.judged.add(name)
+            self.row(name, False, why + f"; {out} off-lock budgets spent, but the sites count {sum(sites.values())} "
+                     f"({', '.join(f'{k} {v}' for k, v in sites.items())}): a budget no site counted")
+            return
         note = (f"; latency: {d.get('seen', 0)} requests timed, {d.get('late', 0)} seen late, the longest "
                 + (f">= {top} ms" if top else "< 16 ms") + f", {d.get('under-us', 0)} us waited under the lock, "
                 f"{out} off-lock budgets spent")
+        if out:
+            last = self.late[b][LATE_LAST]
+            note += (" (" + ", ".join(f"{k[3:]} {v}" for k, v in sites.items() if v) + "; owed at the spends, in all: "
+                     + ", ".join(f"{k[3:]} {d[k]}" for k in LATE_OWED)
+                     + (f"; the last by call {last - 1}" if last else "; the last not by a call") + ")")
         if out == 0:
             self.judged.add(name)
             self.row(name, ok, why + note)
