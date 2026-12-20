@@ -1808,9 +1808,11 @@ Init passes the console to the authentication process as standard input. Both
 login and maintenance switch terminal echo off before asking for a password
 and restore the saved mode before processing the answer, including on EOF,
 interrupt or timeout. Without a terminal they do not issue the password prompt.
-The prompt accepts `init`, `install`, `remove`, `status`, `verify`, `rescue` and
-`exit`. Arguments are separated by spaces, without shell expansion. The program
-is always `/bin/pxg`; `--root /` is supplied by init and cannot be overridden.
+The prompt accepts `init`, `install`, `upgrade`, `remove`, `status`, `verify`,
+`rescue` and `exit`. Arguments are separated by spaces, without shell expansion.
+The program is always `/bin/pxg`; `--root /` is supplied by init and cannot be
+overridden. The prompt passes each accepted command on; the client decides
+whether it may run on the running system and refuses it otherwise.
 `exit` returns to the rescue prompt. `retry` checks the root and authenticates
 again. No ordinary boot hook, login session or login script runs in this mode.
 
