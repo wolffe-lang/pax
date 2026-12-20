@@ -67,8 +67,9 @@
 //! - A give for a call (`give_for_call`) is a release; the retake draws a
 //!   fresh ticket, at the tail.
 //! - **The wait counters.** An entry whose first look does not take the
-//!   lock reads the TSC once there and once at its take, and adds the
-//!   difference to its processor's KLOCK_WAIT and one to KLOCK_WAITS
+//!   lock reads the TSC once there and once just before its claim (so
+//!   none is read holding the lock), and adds the difference to its
+//!   processor's KLOCK_WAIT and one to KLOCK_WAITS
 //!   (kernel/percpu: the processor's own words, so no atomic). Of that wait,
 //!   the spans between two looks that each found the lock free on the same
 //!   other turn (the TSC the pass-over watch already reads) go to KLOCK_FREE:
@@ -258,13 +259,11 @@ pub fn pass_cycles() -> u64 {
     PASS_CYCLES
 }
 
-/// The wait counters (the header's "the wait counters"): an entry that waited from TSC `w0` to now, `free` cycles of it
-/// on a turn that stood free and unclaimed, added to this processor's own words.
-fn counted(w0: u64, free: u64) {
-    // # Safety: boot/fpu.S's RDTSC.
-    let now = unsafe { pax_rdtsc() }
+/// The wait counters (the header's "the wait counters"): an entry that waited from TSC `w0` to `w1` (read just before
+/// its claim, off the lock), `free` cycles of it on a turn that stood free and unclaimed, added to its own words.
+fn counted(w0: u64, w1: u64, free: u64) {
     let r = percpu.mine()
-    percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if now > w0 { now - w0 } else { 0 }))
+    percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if w1 > w0 { w1 - w0 } else { 0 }))
     percpu.put(r, percpu.KLOCK_FREE, percpu.get(r, percpu.KLOCK_FREE) + free)
     percpu.put(r, percpu.KLOCK_WAITS, percpu.get(r, percpu.KLOCK_WAITS) + 1)
 }
@@ -320,6 +319,9 @@ pub fn enter() -> bool {
         let o = unsafe { p.atomic_load(Order.relaxed) }
         if s == t {
             if o == 0 {
+                // the wait counters: the wait ends before the exchange, so no clock is read holding the lock
+                // # Safety: boot/fpu.S's RDTSC.
+                let w1 = if waited { unsafe { pax_rdtsc() } } else { 0 }
                 // # Safety: as `owner`.
                 let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
                 held = ok && old == 0
@@ -335,7 +337,7 @@ pub fn enter() -> bool {
                         passes += 1
                     }
                     if waited {
-                        counted(w0, free)
+                        counted(w0, w1, free)
                     }
                 }
             }
