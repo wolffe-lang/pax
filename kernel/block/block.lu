@@ -330,6 +330,20 @@ const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER ag
 const S_BEHIND: u64 = 49
 // pax#957: the off-lock wait budgets spent with a disk still owed (`budget_out`), since the boot
 const S_OUT: u64 = 50
+// pax#957: the same budgets, each counted where it was spent (`budget_out_at`'s BO_* sites), since the boot
+const S_BO_CALL: u64 = 51
+const S_BO_BOUNDARY: u64 = 52
+const S_BO_END: u64 = 53
+const S_BO_FLUSHER: u64 = 54
+const S_BO_FAULT: u64 = 55
+const S_BO_EXEC: u64 = 56
+// pax#957: the last spend's call, its number + 1 (0: the last was not a call's), and, summed over the spends, what
+// the disks still owed at each: buffers queued for the cache's requests (S_AIOQ), chain entries not finished, dirty
+// buffers
+const S_BO_NR: u64 = 57
+const S_BO_AIOQ: u64 = 58
+const S_BO_CHAIN: u64 = 59
+const S_BO_DIRTY: u64 = 60
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
@@ -745,6 +759,68 @@ pub fn budget_outs() -> u64 {
         return 0
     }
     st(S_OUT)
+}
+
+/// pax#957: a budget spent at a call's start (kernel/user's `serve`,
+/// IO_ROUNDS): `budget_out_at`'s site.
+pub const BO_CALL: u64 = 0
+/// pax#957: at the journal boundary's commit, at a call's start (`serve`).
+pub const BO_BOUNDARY: u64 = 1
+/// pax#957: at a call's end (`p2_end`, P2_ROUNDS).
+pub const BO_END: u64 = 2
+/// pax#957: in the flusher's turn (kernel/fstab, DRAIN_ROUNDS).
+pub const BO_FLUSHER: u64 = 3
+/// pax#957: in a fault's waits (kernel/user's `fault_in`).
+pub const BO_FAULT: u64 = 4
+/// pax#957: in an exec copy's span (kernel/elf).
+pub const BO_EXEC: u64 = 5
+
+/// pax#957: a budget spent (`budget_out`) at site `site` (BO_*), by call
+/// `nr` + 1 (0 when no call's): counted at its site, the call kept as the
+/// last, and what the disks still owed added to the sums. Under the kernel
+/// lock.
+pub fn budget_out_at(site: u64, nr: u64) {
+    if base() == 0 {
+        return
+    }
+    budget_out()
+    var w = S_BO_EXEC
+    if site == BO_CALL {
+        w = S_BO_CALL
+    } else if site == BO_BOUNDARY {
+        w = S_BO_BOUNDARY
+    } else if site == BO_END {
+        w = S_BO_END
+    } else if site == BO_FLUSHER {
+        w = S_BO_FLUSHER
+    } else if site == BO_FAULT {
+        w = S_BO_FAULT
+    }
+    put_st(w, st(w) + 1)
+    put_st(S_BO_NR, nr)
+    put_st(S_BO_AIOQ, st(S_BO_AIOQ) + st(S_AIOQ))
+    put_st(S_BO_CHAIN, st(S_BO_CHAIN) + chains_owed())
+    put_st(S_BO_DIRTY, st(S_BO_DIRTY) + st(S_COUNT + K_DIRTY))
+}
+
+/// pax#957: the budgets spent at each site since the boot (`budget_out_at`):
+/// a call's start, the journal boundary, a call's end, the flusher's turn, a
+/// fault, an exec copy.
+pub fn budget_sites() -> (u64, u64, u64, u64, u64, u64) {
+    if base() == 0 {
+        return (0, 0, 0, 0, 0, 0)
+    }
+    (st(S_BO_CALL), st(S_BO_BOUNDARY), st(S_BO_END), st(S_BO_FLUSHER), st(S_BO_FAULT), st(S_BO_EXEC))
+}
+
+/// pax#957: the last spend's call (its number + 1, 0 none), and what the
+/// disks owed at the spends, summed since the boot: queued buffers, chain
+/// entries not finished, dirty buffers.
+pub fn budget_owed() -> (u64, u64, u64, u64) {
+    if base() == 0 {
+        return (0, 0, 0, 0)
+    }
+    (st(S_BO_NR), st(S_BO_AIOQ), st(S_BO_CHAIN), st(S_BO_DIRTY))
 }
 
 fn tsc() -> u64 {
@@ -2631,6 +2707,20 @@ fn chains_waiting() -> bool {
         k += 1
     }
     false
+}
+
+/// pax#957: the chain entries not finished, every disk's (`budget_out_at`).
+fn chains_owed() -> u64 {
+    var n: u64 = 0
+    var k: u64 = 0
+    while k < disks() {
+        let f = dw(k * DPD, D_AIO)
+        if f != 0 && rd(f + CH_HEAD * 8) < rd(f + CH_TAIL * 8) {
+            n += rd(f + CH_TAIL * 8) - rd(f + CH_HEAD * 8)
+        }
+        k += 1
+    }
+    n
 }
 
 /// pax#849: one entry appended to disk `disk`'s chain (`d` the device its
@@ -5199,7 +5289,7 @@ pub fn p2_end(r: u64) -> u64 {
                 }
             }
             if rounds >= P2_ROUNDS && !reached(disk, t) {
-                budget_out() // pax#957: the rounds spent: the rest of the run is waited for under the lock
+                budget_out_at(BO_END, 0) // pax#957: the rounds spent: the rest of the run is waited for under the lock
             }
             if ch_wait(disk, t) != 0 && res < 0x8000000000000000 {
                 res = neg(EIO)
