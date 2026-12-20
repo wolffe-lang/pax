@@ -649,7 +649,7 @@ pub fn new_space(kernel: u64) -> u64 {
             kernel,
         )
     }
-    set_entry(t, RSS_SLOT, 0) // the resident count starts at nothing
+    set_entry(t, RSS_SLOT, entry(live(), RSS_SLOT)) // control: the running space.s count carried, not reset
     t
 }
 
