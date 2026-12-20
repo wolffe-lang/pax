@@ -8,7 +8,10 @@ is judged only on a take whose window had no off-lock budget run out (churn's `k
 count: a call that waited off the lock for a disk as long as it may, then went on to wait under it). Otherwise it is
 HOST-FAULT, neither PASS nor FAIL, and the boot is taken again; after 5 takes it is HOST-UNSOUND, a failure. A
 request's length alone never voids a window: it is reported. The numbers are the rule's own, frozen here apart from
-rows.py's constants.
+rows.py's constants. Each budget is also counted where it was spent (a call's start, the journal boundary, a call's
+end, the flusher's turn, a fault, an exec copy), beside what the disks owed at the spends and the last spend's call:
+a window whose sites do not add up to its budgets FAILs, one without them FAILs, and every HOST-FAULT line names
+them. The last case checks that kernel/procfs prints each pair the judge reads.
 
 The witness, FLUSH-HOLD-klockhold, is an expected-red row tied to pax#957 (tests/expected-red.py's table), each
 FLUSH held 1,000 ms (over the off-lock budget on any host whose TSC runs above 1.024 GHz). Red as predicted (at least
@@ -36,6 +39,11 @@ PHASES = ("start", "write", "small1", "exec1", "small2", "exec2", "sync0", "fsyn
           "meta0", "made", "meta", "flusher0", "flusher", "raw0", "raw", "read0", "read", "pread0", "pread")
 LATE_KEYS = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us",
              "budget-out")
+# pax#957: where each budget was spent (one count a site), what the disks owed at the spends (summed), and the last
+# spend's call (its number + 1), as kernel/procfs prints them after budget-out
+SITE_KEYS = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-exec")
+OWED_KEYS = ("bo-aioq", "bo-chain", "bo-dirty")
+LAST_KEY = "bo-nr"
 
 
 def load_expected_red():
@@ -55,16 +63,20 @@ def load_rows():
     return mod
 
 
-def take(rows, over=(), late_only=(), data_wait=(), no_late=False, out=(), no_out=False):
+def take(rows, over=(), late_only=(), data_wait=(), no_late=False, out=(), no_out=False, site=None, no_sites=False,
+         uncounted=()):
     """One klock2 take's serial text. `over`: the windows (by their closing phase) where one request took 100 ms (the
     64 ms bucket and below reached); `late_only`: windows with 500 ends first seen by a pump, none timed; `data_wait`:
-    windows where a file's data was awaited under the lock; `out`: windows where a call's off-lock budget ran out;
-    `no_late`: no klock-late lines at all; `no_out`: klock-late lines without the budget-out pair (an older kernel)."""
+    windows where a file's data was awaited under the lock; `out`: windows where a call's off-lock budget ran out
+    (counted at its site: `site` {window: key}, bo-call by default, a write's); `uncounted`: windows where a budget
+    ran out that no site counted; `no_late`: no klock-late lines at all; `no_out`: klock-late lines without the
+    budget-out pair (an older kernel); `no_sites`: klock-late lines without the sites, what was owed and the last call
+    (a kernel before them)."""
     lines = []
     under = off = 0
     data = 0
     ur = 0
-    lat = dict.fromkeys(LATE_KEYS, 0)
+    lat = dict.fromkeys(LATE_KEYS + SITE_KEYS + OWED_KEYS + (LAST_KEY,), 0)
     reads = {"start": 5, "write": 8, "small1": 9, "exec1": 20, "small2": 10, "exec2": 20}
     hold_last = {"small1": 1, "exec1": 1, "small2": 1, "exec2": 1}
     for ph in PHASES:
@@ -86,12 +98,21 @@ def take(rows, over=(), late_only=(), data_wait=(), no_late=False, out=(), no_ou
             lat["late"] += 500
         if ph in out:
             lat["budget-out"] += 1
+            k = (site or {}).get(ph, "bo-call")
+            lat[k] += 1
+            lat["bo-aioq"] += 3
+            lat["bo-chain"] += 700
+            lat["bo-dirty"] += 40
+            lat[LAST_KEY] = 2 if k == "bo-call" else 0  # write(2), number 1
+        if ph in uncounted:
+            lat["budget-out"] += 1
         disk0 = reads.get(ph, 20 if ph not in ("start", "write", "small1", "small2") else 10)
         lines.append(f"klock: {ph} under-klock {under} under-klock-data {data} off-klock {off} exec-hold-max 1 "
                      f"exec-hold-last {hold_last.get(ph, 1)} exec-copy-last 1 disk0-reads {disk0}")
         lines.append(f"klock-under: {ph} data {data} meta-read {ur} meta-write 0 journal 0 flush 0 raw 0 other 0 usb 0")
         if not no_late:
             keys = [k for k in LATE_KEYS if not (no_out and k == "budget-out")]
+            keys += [] if no_sites else list(SITE_KEYS + OWED_KEYS + (LAST_KEY,))
             lines.append(f"klock-late: {ph} " + " ".join(f"{k} {lat[k]}" for k in keys))
         if ph == "write":
             lines.append("klock: wrote 2 x 32 MiB in 130 ms")
@@ -177,8 +198,9 @@ def verdicts(said, name):
     return out
 
 
-def check(rows, title, takes, want_boots, want_failed, expect, method="klock", row="klock2"):
-    """`expect`: {row: [words in order]} for the lines naming it (PASS, FAIL, HOST-FAULT, HOST-UNSOUND, XRED)."""
+def check(rows, title, takes, want_boots, want_failed, expect, method="klock", row="klock2", text=None):
+    """`expect`: {row: [words in order]} for the lines naming it (PASS, FAIL, HOST-FAULT, HOST-UNSOUND, XRED);
+    `text`: {row: [strings]} each of which one of its lines must hold."""
     try:
         said, boots, failed = run_case(rows, takes, method, row)
     except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
@@ -192,6 +214,11 @@ def check(rows, title, takes, want_boots, want_failed, expect, method="klock", r
         got = [w for w, _ in verdicts(said, name)]
         if got != words:
             why.append(f"{name}: {got}, want {words}")
+    for name, wants in (text or {}).items():
+        lines = [line for _, line in verdicts(said, name)]
+        for w in wants:
+            if not any(w in line for line in lines):
+                why.append(f"{name}: no line holds {w!r}")
     print(("PASS" if not why else "FAIL") + f" ROWS-SELFTEST {title}" + ("" if not why else ": " + "; ".join(why)))
     if why:
         for line in said:
@@ -233,8 +260,21 @@ def main():
          [take(rows, out=("write", "raw")), take(rows, out=("raw",)), take(rows)], 3, 0,
          dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"],
                                "RAW-UNDER-KLOCK-klock2": ["HOST-FAULT", "HOST-FAULT", "PASS"]})),
+        ("klock-late lines without the budget sites (a kernel before them): every covered row FAILs, none sound by "
+         "default", [take(rows, no_sites=True)], 1, len(COVERED), {n: ["FAIL"] for n in COVERED}),
+        ("a budget no site counted in the write window: that row FAILs, never HOST-FAULT; the others judged",
+         [take(rows, uncounted=("write",))], 1, 1, dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["FAIL"]})),
+        ("a budget a write call spent in the write window: HOST-FAULT names the site, what was owed and the call",
+         [take(rows, out=("write",)), take(rows)], 2, 0,
+         dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]}),
+         {"IO-UNDER-KLOCK-klock2": ["(call 1; owed at the spends, in all: aioq 3, chain 700, dirty 40; the last by "
+                                    "call 1)"]}),
+        ("a budget the flusher's turn spent in the write window: HOST-FAULT names the flusher, no call",
+         [take(rows, out=("write",), site={"write": "bo-flusher"}), take(rows)], 2, 0,
+         dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]}),
+         {"IO-UNDER-KLOCK-klock2": ["(flusher 1; owed at the spends", "the last not by a call)"]}),
     ]
-    good = sum(check(rows, *c) for c in cases)
+    good = sum(check(rows, *c[:5], text=c[5] if len(c) > 5 else None) for c in cases)
     hold = "FLUSH-HOLD-klockhold"
     witness = [
         ("the witness red as predicted: XRED, the suite not failed", [hold_take()], 1, 0, {hold: ["XRED"]}),
@@ -262,7 +302,18 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + 1
+    # pax#957: the kernel prints every pair the judge reads (kernel/procfs's io-line, after budget-out)
+    procfs = (HERE.parents[1] / "kernel/procfs/procfs.lu").read_text()
+    pairs = SITE_KEYS + OWED_KEYS + (LAST_KEY,)
+    unprinted = [k for k in pairs if procfs.count(f'" {k} "') != 1]
+    same = (getattr(rows, "LATE_SITES", None), getattr(rows, "LATE_OWED", None), getattr(rows, "LATE_LAST", None)) == (
+        SITE_KEYS, OWED_KEYS, LAST_KEY)
+    printed = not unprinted and same
+    print(("PASS" if printed else "FAIL") + f" ROWS-SELFTEST the budget sites: rows.py reads {len(pairs)} pairs"
+          + ("" if same else " (not the ones frozen here)") + "; kernel/procfs "
+          + ("prints each once" if not unprinted else f"does not print {', '.join(unprinted)} (each once)"))
+    good += printed
+    total = len(cases) + 1 + len(witness) + 1 + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
