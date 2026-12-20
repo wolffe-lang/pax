@@ -414,10 +414,14 @@ pub fn start() {
         }
     }
     if tw & TSC_STEADY != 0 {
-        log.line("testwords: pax.tscinvariant (a test kernel): the TSC taken as invariant whatever CPUID says")
+        log.line(
+            "testwords: pax.tscinvariant (a test kernel): the TSC taken as invariant whatever CPUID says",
+        )
     }
     if tw & TSC_FALLBACK != 0 {
-        log.line("testwords: pax.tscfallback (a test kernel): every relative wait reckoned by the clock")
+        log.line(
+            "testwords: pax.tscfallback (a test kernel): every relative wait reckoned by the clock",
+        )
     }
     // # Safety: written once here, at the boot, before any program runs.
     unsafe { tsc_flags = tw }
@@ -2144,7 +2148,9 @@ pub fn tsc_compared(clock: u64, ans: u64, fast: bool) {
             let _l = tsc_word(TSC_LATE).atomic_add(1, Order.relaxed)
             var seen = tsc_word(TSC_LATEMAX).atomic_load(Order.relaxed)
             while ans - clock > seen {
-                let (old, ok) = tsc_word(TSC_LATEMAX).atomic_cas(seen, ans - clock, Order.relaxed, Order.relaxed)
+                let (old, ok) = tsc_word(
+                    TSC_LATEMAX,
+                ).atomic_cas(seen, ans - clock, Order.relaxed, Order.relaxed)
                 if ok {
                     break
                 }
