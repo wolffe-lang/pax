@@ -1444,6 +1444,22 @@ static L klock_dump(const char *begin, const char *endtag) {
     say(endtag);
     return n;
 }
+/* The kernel lock's held counter, /proc/pax-held (shipped): the file between `SMP-HELD <tag> begin` and `end`,
+   or `SMP-HELD <tag> missing errno E` (tests/mpx6-smp.d/rows.py's KLOCK-HELD-SAMPLE, every read; KLOCK-HELD-LEDGER, the
+   reads beside the ledger kind's). */
+static void held_dump(const char *tag) {
+    L n = readfile("/proc/pax-held", klock_buf, sizeof klock_buf);
+    struct ln l; l.n = 0; ls(&l, "SMP-HELD "); ls(&l, tag);
+    if (n < 0) {
+        L fd = sc(NR_OPEN, "/proc/pax-held", 0, 0);
+        if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
+        ls(&l, " missing errno "); ld(&l, (U)(fd < 0 ? -fd : 0)); le(&l);
+        return;
+    }
+    ls(&l, " begin"); le(&l);
+    if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    l.n = 0; ls(&l, "SMP-HELD "); ls(&l, tag); ls(&l, " end"); le(&l);
+}
 /* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
    kernel/frames), between `SMP-MEM audit begin` and `end`. */
 static void audit_dump(void) {
@@ -1478,6 +1494,7 @@ static void row_ledger(void) {
     U ms = 3000;
     L pids[MAXC];
     klock_dump("SMP-LEDGER read 0 begin", "SMP-LEDGER read 0 end");
+    held_dump("ledger-0");
     int k = 0;
     for (; k < n; k++) {
         pids[k] = fork();
@@ -1487,6 +1504,7 @@ static void row_ledger(void) {
     l.n = 0; ls(&l, "SMP-LEDGER load workers "); ld(&l, (U)k); ls(&l, " ms "); ld(&l, ms); le(&l);
     for (int i = 0; i < k; i++) { int st; wait4(pids[i], &st, 0, 0); }
     klock_dump("SMP-LEDGER read 1 begin", "SMP-LEDGER read 1 end");
+    held_dump("ledger-1");
     say("SMP-LEDGER done");
 }
 static void end(const char *how) {
@@ -3613,6 +3631,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     calibrate_work();
     l.n = 0; ls(&l, "SMP-PROBE tsc-hz "); ld(&l, tsc_hz); ls(&l, " loops-per-ms "); ld(&l, loops_per_ms); le(&l);
     census("start");
+    held_dump("start");
     struct snap z;
     take(&z);
     started_cpus = z.started > 0 ? z.started : 1;
@@ -3821,6 +3840,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         }
         census("end");
     }
+    held_dump("end");
     say("SMP-PROBE done");
     exit_group(0);
 }
