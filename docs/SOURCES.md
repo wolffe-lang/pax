@@ -1,5 +1,16 @@
 # SOURCES — what each change was written from
 
+## A relative wait's deadline from the TSC
+
+- Intel 64 and IA-32 Architectures SDM vol. 2A (CPUID: leaf 80000000H's highest extended leaf, leaf 80000007H EDX bit 8,
+  invariant TSC) and vol. 3B §17.17 (the time-stamp counter, §17.17.1 the invariant TSC, RDTSC's ordering), and AMD64
+  APM vol. 3 (CPUID Fn8000_0007_EDX TscInvariant), from the author's knowledge, no text copied: when the TSC may
+  stand in for the clock, and why its base is read before the clock's sample.
+- PAX at `fda05fd5`: kernel/timer (pax#852's `after_ns`), kernel/sched's TSC rate (`calibrate`, `rate`, `cycles_ns`),
+  kernel/clock, kernel/futex, kernel/user, kernel/ready, kernel/socket and kernel/console's callers, the wake kind's
+  rows. The reference for the TSC's answer is PAX's own clock reckoning, kept beside it in the test build. No other
+  kernel implementation was consulted.
+
 ## Resident pages counted as they change
 
 - Intel 64 and IA-32 Architectures SDM vol. 3A §4.5 (the 4-level paging entry formats: an entry whose P bit is 0 is
