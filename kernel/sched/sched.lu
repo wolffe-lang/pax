@@ -1355,6 +1355,27 @@ fn who(s: u64) -> u64 {
     if p != 0 { p } else { s | 0x100000000 }
 }
 
+/// kernel/klock's held counter: a kernel thread holds the kernel lock while it runs, so this processor's runs of one,
+/// from its switch to it (`run_next`, slot `s`) to its switch away (slot `from`), are time waited holding the lock:
+/// added to its HELD_KTHREAD (HELD_KTH the switch's TSC; kmain's first run, never switched to, is not counted).
+fn kth_runs(from: u64, s: u64) {
+    if s == from {
+        return
+    }
+    let off = from != percpu.IDLE_SLOT && !idle(from) && kernel_thread(from)
+    let on = s != percpu.IDLE_SLOT && !idle(s) && kernel_thread(s)
+    if !off && !on {
+        return
+    }
+    let r = percpu.mine()
+    let now = tsc()
+    let at = percpu.get(r, percpu.HELD_KTH)
+    if off && at != 0 && now > at {
+        percpu.put(r, percpu.HELD_KTHREAD, percpu.get(r, percpu.HELD_KTHREAD) + (now - at))
+    }
+    percpu.put(r, percpu.HELD_KTH, if on { now } else { 0 })
+}
+
 /// px166: whether slot `s` is a kernel thread (no program: `prog` 0;
 /// kmain's slot 0, the network's, the flusher's, xHCI's).
 fn kernel_thread(s: u64) -> bool {
@@ -1478,6 +1499,7 @@ fn run_next() -> u64 {
         put_sv(S_URGENT_RAN, sv(S_URGENT_RAN) + 1)
     }
     account(from, s) // px88
+    kth_runs(from, s) // kernel/klock's held counter: a kernel thread's run, switch to switch
     // pax#852: a thread of a process beginning a wait: its tick and its run before it (`interactive`)
     if real_from && !idle(from) && !kernel_thread(from) {
         let st = field(from, offset_of(Thread, state))
