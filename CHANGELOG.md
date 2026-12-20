@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A space's resident pages are counted as they change, not walked before each unmap.** `munmap`, a shrinking
+  `brk`, `MAP_FIXED` over mapped pages, `madvise`, `mremap` smaller and a truncate's cut each read the process's
+  resident set before they lower it (getrusage's peak), as do getrusage, `/proc/<pid>/status` and `stat`, exec and a
+  reap. That read walked every entry of every page table in the space, so a small `munmap` cost more the more the
+  process held. The kernel now keeps the count in the space's own top-level table, in an entry that is never
+  present, and changes it where a user page is mapped or unmapped; the read is one word. A test build given
+  `pax.rsscheck` walks the tables at every read and every free and stops on any difference (MEM-RSS-CHECK, over
+  every path that maps or unmaps a user page), and VM-UNMAP-FLAT holds a 64 KiB `munmap` with 128 MiB resident to at
+  most 1.5 times one with 8 MiB under KVM.
+
 - **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
   The address space's own lock protects the operation. The kernel checks reservations and file mappings
   by their bounds, skips empty page tables, and invalidates old translations in batches before granting
