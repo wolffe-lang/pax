@@ -147,21 +147,21 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
  use gdt
  use idt
  use klock
-@@ -439,8 +440,13 @@
-     if user.from_user(unsafe { f as u64 }) && klock.held_here() {
-         panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
-     }
+@@ -444,8 +445,13 @@
+     // for a system call, its number (%rax).
+     // # Safety: the frame's address; its vector and %rax words, read before the take.
+     let (hv, hn) = unsafe { (f[0].vector, f[0].rax) }
 +    // px166 (stage 3, the test build alone: tests/mpx6-smp.d/ledger.patch): the lock's ledger reads the TSC before
 +    // the lock and opens a hold after a fresh take, keyed by this entry (tests/mpx6-smp.d/testwords.lu).
 +    let t0 = testwords.ledger_now()
-     let fresh = klock.enter()
+     let fresh = klock.enter_as(klock.class_of(hv, hn))
      if fresh {
 +        // # Safety: the frame's address; the ledger reads its vector, number and CS words.
 +        testwords.ledger_took(unsafe { f as u64 }, t0)
          sched.ambient_resume()
      }
      // px166: a test kernel's `pax.slowleave=MS` (kernel/testwords; no hold as
-@@ -461,7 +467,10 @@
+@@ -466,7 +472,10 @@
              tlb.answer()
              sync.relax()
          }
@@ -172,7 +172,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
              sched.ambient_resume()
          }
          testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
-@@ -531,10 +540,16 @@
+@@ -535,10 +544,16 @@
              // # Safety: the frame's address; nothing is read here.
              smp.ap_tick(user.from_user(unsafe { f as u64 }))
              block.tick() // pax#849: each disk's request off the lock finished, the next handed over
