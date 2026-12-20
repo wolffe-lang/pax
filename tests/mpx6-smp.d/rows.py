@@ -97,6 +97,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               KLOCK-WAIT-SAMPLE  each read's `klock wait-every E` line and each processor's `klock-timed T`, and T
                            exactly ceil(klock-waits / E) (kernel/klock's countdown times a processor's first waited
                            entry, then one in E); silent on a kernel before the wait counters.
+  every kind whose probe read /proc/pax-held (`SMP-HELD <tag> begin`, `missing`)
+              KLOCK-HELD-SAMPLE  the kernel lock's held counter: each read present and whole (its `every`, `hz` and
+                           `cpus` line, the totals and a line for each processor it counts), and on each processor
+                           its timed takes exactly ceil(takes / every) (kernel/klock's countdown starts at 0, so a
+                           processor's first take is timed). Silent in a boot with no such read.
   one, nosmp, cap1
               SMP-REFUSE   the faults the page tables refuse are refused still (kernel/vm runs a fault again only when
                            its page is present at routing and allows the access): a write to a read-only page, a
@@ -259,6 +264,16 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   end-nooff, panic, panic2, leave, ledger, panicbusy (--lockled)
               LOCK-RANK-CLEAN  `testwords: pax.smpdebug (a test kernel): lock-ranks checked` at the start, and no
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
+  ledger      KLOCK-HELD-LEDGER  (`pax.heldevery=1`: every take timed) the held counter read beside each ledger read
+                           (`SMP-HELD ledger-0`, `ledger-1`) against the ledger over the window: (a) each processor's
+                           takes within 8 of its fresh acquisitions; (b) its held cycles at least the ledger's hold
+                           cycles less 2 ms and at most them plus 20,000 cycles a take plus 2 ms (the counter's hold
+                           runs from the claim to after the release store, the ledger's inside both); (c) by class
+                           over the processors, the ledger's takes of each class's keys (a call by its number, a trap
+                           and `ktrap` fault, vector 32 and `test` tick, any other vector interrupt, `other` other)
+                           at least the counter's, less 8 + 2 a processor, and the excess summed over the classes the
+                           counter's retakes within 8 + 2 a processor (the ledger keys a retake by its call); (d) each
+                           processor's inner waits each at most its held cycles plus 2 ms.
   ledger (--lockled)
               KLOCK-LEDGER (d) at each read, `lock-ranks checked` and every word given back as often as taken on every
                            processor (the reader holds the kernel lock, and every word is taken inside it; since stage
@@ -439,6 +454,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
+        'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -587,6 +603,143 @@ def klock_words(p):
         else:
             miss.append(i)
     return got, miss
+
+
+# --- the kernel lock's held counter, /proc/pax-held (kernel/klock, shipped) -------------------------------------
+# `klock-held every E hz H cpus N`, the totals over the processors `klock-held takes file F memory M futex X process P
+# other O fault T tick K interrupt I retake R`, `klock-held cycles ...` (the timed takes' cycles, the same classes),
+# `klock-held timed T inner disk D shoot S mmspin W kthread Q`, then a line a processor `cpu I takes T timed M cycles C
+# inner D S W Q`. Every counter since the boot, so a window is the difference of two reads.
+HELD_CLASSES = ('file', 'memory', 'futex', 'process', 'other', 'fault', 'tick', 'interrupt', 'retake')
+HELD_INNER = ('disk', 'shoot', 'mmspin', 'kthread')
+
+
+def held_parse(body):
+    """A read of /proc/pax-held: a dict, or a string saying what is missing."""
+    m = re.search(r'^klock-held every (\d+) hz (\d+) cpus (\d+)$', body, re.M)
+    if not m:
+        return 'no `klock-held every` line'
+    out = dict(every=int(m[1]), hz=int(m[2]), ncpus=int(m[3]))
+    for what in ('takes', 'cycles'):
+        mm = re.search(rf'^klock-held {what} ' + ' '.join(rf'{c} (\d+)' for c in HELD_CLASSES) + '$', body, re.M)
+        if not mm:
+            return f'no `klock-held {what}` line'
+        out[what] = dict(zip(HELD_CLASSES, map(int, mm.groups())))
+    mm = re.search(r'^klock-held timed (\d+) inner ' + ' '.join(rf'{k} (\d+)' for k in HELD_INNER) + '$', body, re.M)
+    if not mm:
+        return 'no `klock-held timed` line'
+    out['timed'] = int(mm[1])
+    out['inner'] = dict(zip(HELD_INNER, map(int, mm.groups()[1:])))
+    out['cpus'] = {int(c[1]): dict(takes=int(c[2]), timed=int(c[3]), cycles=int(c[4]),
+                                   inner=dict(zip(HELD_INNER, map(int, c.groups()[4:]))))
+                   for c in re.finditer(r'^cpu (\d+) takes (\d+) timed (\d+) cycles (\d+) inner (\d+) (\d+) (\d+) (\d+)$',
+                                        body, re.M)}
+    if len(out['cpus']) != out['ncpus']:
+        return f"{len(out['cpus'])} processor lines for `cpus {out['ncpus']}`"
+    return out
+
+
+def held_reads():
+    """Every read of /proc/pax-held the probe printed, in order: [(tag, a held_parse result or `missing ...`)]."""
+    got = []
+    for mm in re.finditer(r'^SMP-HELD (\S+) (?:begin\n(.*?)^SMP-HELD \1 end|(missing errno \d+))$', text, re.M | re.S):
+        got.append((mm[1], held_parse(mm[2]) if mm[3] is None else f'the file is missing ({mm[3]})'))
+    return got
+
+
+# The ledger's keys by the held counter's class: a system call by its number (kernel/klock's `class_of`, the same
+# numbers), a trap from ring 3 or 0 fault, vector 32 and the known hold tick, any other vector interrupt, `other` other.
+HELD_FILE = {0, 1, 2, 3, 4, 5, 6, 8, 17, 18, 19, 20, 21, 40, 74, 75, 76, 77, 78, 82, 83, 84, 85, 86, 87, 88, 89, 217, 257,
+             258, 262, 263, 264, 265, 266, 267, 269, 295, 296, 316, 326, 332, 439}
+HELD_MEMORY = {9, 10, 11, 12, 25, 26, 28}
+HELD_PROCESS = {56, 57, 58, 59, 60, 61, 62, 200, 231, 234, 247, 322, 435}
+
+
+def held_class(key):
+    """The held counter's class of ledger key `key` (None: `boot`, kmain's first hold, no entry's)."""
+    if key.startswith('sys:'):
+        n = int(key[4:])
+        return ('file' if n in HELD_FILE else 'memory' if n in HELD_MEMORY else 'futex' if n == 202 else
+                'process' if n in HELD_PROCESS else 'other')
+    if key.startswith('trap:') or key == 'ktrap':
+        return 'fault'
+    if key in ('vec:32', 'test'):
+        return 'tick'
+    if key.startswith('vec:'):
+        return 'interrupt'
+    return None if key == 'boot' else 'other'
+
+
+def held_sub(e, b):
+    """The window between two parsed reads (a processor first seen at `e` counts from 0)."""
+    z = dict(takes=0, timed=0, cycles=0, inner=dict.fromkeys(HELD_INNER, 0))
+    cpus = {i: dict(takes=c['takes'] - b['cpus'].get(i, z)['takes'], timed=c['timed'] - b['cpus'].get(i, z)['timed'],
+                    cycles=c['cycles'] - b['cpus'].get(i, z)['cycles'],
+                    inner={k: c['inner'][k] - b['cpus'].get(i, z)['inner'][k] for k in HELD_INNER})
+            for i, c in e['cpus'].items()}
+    return dict(cpus=cpus, takes={k: e['takes'][k] - b['takes'][k] for k in HELD_CLASSES},
+                cycles={k: e['cycles'][k] - b['cycles'][k] for k in HELD_CLASSES}, hz=e['hz'], every=e['every'])
+
+
+def held_ledger(ledger, held, hz):
+    """KLOCK-HELD-LEDGER: the held counter (every take timed) against the ledger over the ledger kind's window (the
+    held reads `ledger-0` and `ledger-1`, each made right after the ledger's own; `ledger` the two ledger reads parsed)."""
+    row = 'KLOCK-HELD-LEDGER'
+    h0, h1 = held.get('ledger-0'), held.get('ledger-1')
+    if h0 is None and h1 is None and not held:
+        return  # a probe from before the counter reads no held file at all: not judged
+    if not ledger.get(0) or not ledger.get(1):
+        return fail(row, 'no two ledger reads to hold the counter to (KLOCK-LEDGER says why)')
+    if not isinstance(h0, dict) or not isinstance(h1, dict):
+        return fail(row, f"the held reads beside the ledger's: ledger-0 {h0 if isinstance(h0, str) else 'read'}, "
+                         f"ledger-1 {h1 if isinstance(h1, str) else 'read'}" if h0 or h1 else
+                    'no read of /proc/pax-held beside the ledger reads')
+    if h1['every'] != 1:
+        return fail(row, f"`every {h1['every']}`: the ledger kind's `pax.heldevery=1` did not reach kernel/klock")
+    d = klock_delta(ledger[0], ledger[1])
+    w = held_sub(h1, h0)
+    rate = h1['hz'] or hz
+    slack = 2 * rate // 1000  # 2 ms of cycles
+    why, said = [], []
+    for i in sorted(set(d['cpus']) | set(w['cpus'])):
+        lc, hc = d['cpus'].get(i), w['cpus'].get(i)
+        if lc is None or hc is None:
+            why.append(f"cpu {i} in {'the ledger' if lc else 'the counter'} alone")
+            continue
+        if abs(hc['takes'] - lc['fresh']) > 8:
+            why.append(f"(a) cpu {i}: {hc['takes']} takes counted, the ledger {lc['fresh']}")
+        if hc['cycles'] < lc['hold'] - slack or hc['cycles'] > lc['hold'] + 20000 * hc['takes'] + slack:
+            why.append(f"(b) cpu {i}: {hc['cycles']} cycles held, the ledger {lc['hold']} ({hc['takes']} takes)")
+        for k in HELD_INNER:
+            if hc['inner'][k] > hc['cycles'] + slack:
+                why.append(f"(d) cpu {i}: {k} {hc['inner'][k]} cycles waited holding, over its {hc['cycles']} held")
+    lt = dict.fromkeys(HELD_CLASSES, 0)
+    for name, k in d['keys'].items():
+        c = held_class(name)
+        if c is not None:
+            lt[c] += k['spin'][1]
+    tol = 8 + 2 * len(w['cpus'])
+    excess = 0
+    for c in HELD_CLASSES[:-1]:
+        x = lt[c] - w['takes'][c]
+        excess += x
+        if x < -tol:
+            why.append(f"(c) {c}: the counter {w['takes'][c]} takes, the ledger's keys {lt[c]}")
+    if d['more']:
+        why.append(f"(c) the ledger's page left {d['more']} keys out")
+    if abs(excess - w['takes']['retake']) > tol:
+        why.append(f"(c) the ledger's takes over the counter's {excess}, its retakes {w['takes']['retake']}")
+    tk = sum(c['takes'] for c in w['cpus'].values())
+    hcyc = sum(c['cycles'] for c in w['cpus'].values())
+    lcyc = sum(c['hold'] for c in d['cpus'].values())
+    said.append(f"{tk} takes over {len(w['cpus'])} processors, held {hcyc} cycles against the ledger's {lcyc} "
+                f"({(hcyc / lcyc - 1) * 100 if lcyc else 0:+.1f}%); classes " +
+                ', '.join(f'{c} {w["takes"][c]}' for c in HELD_CLASSES if w['takes'][c]) +
+                f"; the ledger's excess {excess} against {w['takes']['retake']} retakes")
+    if why:
+        fail(row, '; '.join(why[:4]), why[4:])
+    else:
+        ok(row, said[0])
 
 
 def kv(s, key):
@@ -2623,7 +2776,7 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
         fail('SMP-REFUSE', rwhy[0], rwhy[1:])
     else:
         ok('SMP-REFUSE', 'a write to a read-only page, a fetch without PROT_EXEC and a read of the kernel half: SIGSEGV each')
-    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE')
+    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
 elif a.kind == 'cap2':
@@ -3051,6 +3204,7 @@ elif a.kind == 'ledger':
         fail('KLOCK-LEDGER', '; '.join(why[:4]), why[4:])
     else:
         ok('KLOCK-LEDGER', said[0])
+    held_ledger(parsed if len(reads) == 2 and done else {}, dict(held_reads()), hz)
 elif a.kind == 'rank':
     # px166 (stage 3a, unit 1): LOCK-RANK, the rank check's own truth. The test build given `pax.smpdebug pax.rankflip`:
     # a second after CPU 0's ticks begin its tick takes console and then net, out of order, once (both free under the
@@ -4012,6 +4166,33 @@ if wreads:
         ok(row, f"{len(wreads)} read{'s' if len(wreads) != 1 else ''}, every {last['wevery']}: each processor's timed "
                 f"waits ceil(waits / every) ({sum(c['words'].get('klock-waits', 0) for c in last['cpus'].values())} "
                 f"waits at `{wreads[-1][0]}`)")
+
+# KLOCK-HELD-SAMPLE (every kind whose probe read /proc/pax-held): each read present and whole, and on each
+# processor its timed takes exactly ceil(takes / every): kernel/klock's countdown times a processor's first take and
+# then one in `every`, both counted under the lock the reader holds. Silent where the probe read none.
+hreads = held_reads()
+if hreads:
+    row = 'KLOCK-HELD-SAMPLE'
+    why = []
+    for k, h in hreads:
+        if isinstance(h, str):
+            why.append(f'`{k}`: {h}')
+            continue
+        off = [f"cpu {i} timed {c['timed']} of {c['takes']} takes (want {-(-c['takes'] // h['every'])})"
+               for i, c in sorted(h['cpus'].items()) if h['every'] < 1 or c['timed'] != -(-c['takes'] // h['every'])]
+        if off:
+            why.append(f"`{k}` (every {h['every']}): " + ', '.join(off))
+        tt = sum(c['takes'] for c in h['cpus'].values())
+        if tt != sum(h['takes'].values()) or sum(c['timed'] for c in h['cpus'].values()) != h['timed']:
+            why.append(f"`{k}`: the processors' takes {tt} and timed against the totals' "
+                       f"{sum(h['takes'].values())} and {h['timed']}")
+    if why:
+        fail(row, '; '.join(why[:3]), why[3:])
+    else:
+        last = [h for _, h in hreads][-1]
+        ok(row, f"{len(hreads)} read{'s' if len(hreads) != 1 else ''}, every {last['every']}: each processor's timed "
+                f"takes ceil(takes / every) ({sum(c['takes'] for c in last['cpus'].values())} takes and "
+                f"{last['timed']} timed at `{hreads[-1][0]}`)")
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
