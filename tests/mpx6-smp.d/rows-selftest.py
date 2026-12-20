@@ -22,9 +22,12 @@ SYMS = {'pax_ap_halt': (0xffffffff80001000, 0x10), 'pax_ap_park': (0xffffffff800
 
 
 # --- /proc/pax-cpus ------------------------------------------------------------------------------
-def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=None, kthreads=None, heap=0):
+def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=None, kthreads=None, heap=0,
+         klock=(), overs=0, pc=200000):
     """n processors. Stage 2: `runs` lines (cap: those past it on stage 1's idle line), `kthreads` 0 unless
-    the dict says otherwise for a processor; stage 1: idle lines."""
+    the dict says otherwise for a processor; stage 1: idle lines. `klock`: the kernel lock's wait counters, a dict of
+    processor: (wait, free, waits), 0 0 0 for the others, after `klock passovers OVERS pass-cycles PC`; None: a kernel
+    before the counters (no words, no line)."""
     active = n if active is None else active
     started = n if started is None else started
     head = f'available {n}\nactive {active}\nsource ACPI MADT\nonline-capable 0\ndisabled 0\n'
@@ -33,17 +36,25 @@ def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=N
     if heap is not None:  # the kernel's word: whether its heap was started (0: the runtime can allocate nothing)
         body += f'heap-started {heap}\n'
     cur = cur or {}
+    if klock is not None:
+        body += f'klock passovers {overs} pass-cycles {pc}\n'
+
+    def kw(i):
+        if klock is None:
+            return ''
+        w = dict(klock).get(i, (0, 0, 0))
+        return f' klock-wait {w[0]} klock-free {w[1]} klock-waits {w[2]}'
     for i in range(n):
         c = cur.get(i, 'pid 1' if i == 0 else ('idle' if stage == 1 or (cap and i >= cap) else f'pid {100 + i}'))
         if i >= started:
             body += f'cpu {i} apic {i} parked\n'
         elif stage == 1 or (cap and i >= cap):
-            body += (f'cpu {i} apic {i} boot current {c} ticks 300 nmis 0\n' if i == 0 else
-                     f'cpu {i} apic {i} idle current idle ticks 300 wakes 301 nmis 0\n')
+            body += (f'cpu {i} apic {i} boot current {c} ticks 300 nmis 0{kw(i)}\n' if i == 0 else
+                     f'cpu {i} apic {i} idle current idle ticks 300 wakes 301 nmis 0{kw(i)}\n')
         else:
             k = (kthreads or {}).get(i, 0)
             body += (f'cpu {i} apic {i} {"boot" if i == 0 else "runs"} current {c} ticks 300 user {user} resched 4 '
-                     f'kthreads {k} tlb {tlb}{"" if i == 0 else " wakes 302"} nmis 0\n')
+                     f'kthreads {k} tlb {tlb}{"" if i == 0 else " wakes 302"} nmis 0{kw(i)}\n')
     return head + body
 
 
@@ -456,7 +467,7 @@ case('a slot on two processors in a rows boot', head('rows') + DUP, ['--kind', '
 case('a slot on two processors in a cap2 boot', head('cap') + DUP, ['--kind', 'cap2', '--smp', '4', '--cap', '2'], set(),
      {'SMP-CAP', 'SMP-DUP', 'SMP-DEAD'})
 case('a slot on two processors at one processor', head('one') + DUP, ['--kind', 'one', '--smp', '1'], set(),
-     {'SMP-ONE', 'SMP-DUP', 'SMP-REFUSE'})  # the boot dies before the probe's refusals
+     {'SMP-ONE', 'SMP-DUP', 'SMP-REFUSE', 'KLOCK-WAIT-ZERO'})  # the boot dies before the probe's refusals and reads
 case('a lost signal in the storm', stress_text(lost=1), sa, set(), {'SMP-LOCK'})
 # the kernel lock's door (kernel/interrupts): a processor carrying the lock into ring 3 panics by name, and
 # SMP-KLOCK carries that line; another panic (the slot on two processors, above) is not the lock's door
@@ -466,7 +477,7 @@ case('the lock plant in a stress boot: red by the door\'s line', stress_text(ext
 case('the lock plant in a rows boot: the probe stops at its first entry', head('rows') + KLOCK,
      ['--kind', 'rows', '--smp', '4'], set(), ALL6 | {'SMP-KLOCK'})
 case('the lock plant at one processor', head('one') + KLOCK, ['--kind', 'one', '--smp', '1'], set(),
-     {'SMP-ONE', 'SMP-KLOCK', 'SMP-REFUSE'})  # the boot dies before the probe's refusals
+     {'SMP-ONE', 'SMP-KLOCK', 'SMP-REFUSE', 'KLOCK-WAIT-ZERO'})  # the boot dies before the probe's refusals and reads
 # contract §3.7 (c) as amended: the console kernel starts no heap, so the runtime can allocate nothing on any
 # processor, locked or not; every /proc/pax-cpus says `heap-started 0` and an allocation panics by name
 HEAP = 'PANIC heap: alloc before heap.start, asked 0x0000000000000010\n'
@@ -815,8 +826,8 @@ def refuse_lines(write_ro='yes', fetch_nx='yes', kernel_read='yes'):
                    (('write-ro', write_ro), ('fetch-nx', fetch_nx), ('kernel-read', kernel_read))) + 'SMP-REFUSE done\n'
 
 
-def one_text(n, cmdline_parked=False, stage=1, boot_line=None, mode='one', refuse=None):
-    p = proc(n, active=1, started=1 if cmdline_parked or n == 1 else n, stage=1)
+def one_text(n, cmdline_parked=False, stage=1, boot_line=None, mode='one', refuse=None, klock=(), overs=0):
+    p = proc(n, active=1, started=1 if cmdline_parked or n == 1 else n, stage=1, klock=klock, overs=overs)
     t = 'PAX: the console\n' + (boot_line + '\n' if boot_line else '') + head(mode)[len('PAX: the console\n'):]
     return t + block('start', p) + active_line(1, 1) + (refuse_lines() if refuse is None else refuse) + block('end', p) + tail()
 
@@ -2398,10 +2409,44 @@ def overtake_lines(n, o):
     return t
 
 
+# The kernel lock's wait counters (KLOCK-WAIT-COUNT, KLOCK-FREE-COUNT), after the overtakes: the reads around A's slow
+# call (B's processor's counters before and after), the step's line, then /proc/pax-klock 15, the reads around the
+# stall rounds (A's processor's), the rounds' line and /proc/pax-klock 16 with the test kernel's `turnstall` counts. By
+# default green: a 2.5 s call, B's processor waiting 5 ms less; 20 rounds sent of a 60,000-cycle stall under a
+# 200,000-cycle bound, A's processor free 0.9 of 20 x 60,000. `cut`: 'ts' (no turnstall line), 'old' (a kernel
+# before the counters: no words).
+def klock_lines(n, o):
+    d = dict(d=int(2.5 * HZ), dw=None, df=1000, dk=3, a=(0, 0), b=(1, 1), calls=90000, cut=(), stall=60000, sent=20,
+             none=0, late=0, pc=200000, ff=None, fw=None, overs=0, rounds=20)
+    d.update(o or {})
+    ms = HZ // 1000
+    dw = d['d'] - 5 * ms if d['dw'] is None else d['dw']
+    (a0, a1), (b0, b1) = d['a'], d['b']
+    old = 'old' in d['cut']
+    base = (1000000, 2000, 50)
+    ka = None if old else {b0: base}
+    kb = None if old else {b0: (base[0] + dw, base[1] + d['df'], base[2] + d['dk'])}
+    t = block('klockwait-1', proc(n, klock=ka, pc=d['pc'])) + block('klockwait-2', proc(n, klock=kb, pc=d['pc']))
+    t += f'SMP-MEM klockwait slow-cycles {d["d"]} hz {HZ} a-cpu {a0} {a1} b-cpu {b0} {b1} calls {d["calls"]}\n'
+    each = min(d['stall'], d['pc'])
+    ff = d['sent'] * each * 9 // 10 if d['ff'] is None else d['ff']
+    fw = ff + 100000 if d['fw'] is None else d['fw']
+
+    def ts(sent, none, late):
+        return '' if 'ts' in d['cut'] else f'turnstall cycles {d["stall"]} sent {sent} none {none} late {late}\n'
+    t += f'SMP-MEM klock 15 begin\nklock-ledger tsc 1000\n{ts(0, 0, 0)}SMP-MEM klock 15 end\n'
+    fa = None if old else {a0: (3000000, 4000, 70)}
+    fb = None if old else {a0: (3000000 + fw, 4000 + ff, 70 + d['sent'])}
+    t += block('klockfree-1', proc(n, klock=fa, pc=d['pc'])) + block('klockfree-2', proc(n, klock=fb, overs=d['overs'], pc=d['pc']))
+    t += f'SMP-MEM klockfree rounds {d["rounds"]} hz {HZ} a-cpu {a0} {a1} b-cpu {b0} {b1} calls {d["calls"]}\n'
+    t += f'SMP-MEM klock 16 begin\nklock-ledger tsc 2000\n{ts(d["sent"], d["none"], d["late"])}SMP-MEM klock 16 end\n'
+    return t
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None, overtakes=None,
+             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None, overtakes=None, klk=None,
              ready=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
@@ -2477,6 +2522,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
             return t
     if overtakes is not False:  # pax#851: a getppid thread a processor, after the copy convoy
         t += overtake_lines(n, overtakes)
+    if klk is not False:  # the kernel lock's wait counters, after the overtakes
+        t += klock_lines(n, klk)
     if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
         t += guard_lines(guards, forced)
     # stage 3a.3: the shared retry's step, after the guards (a fault in their step ends the boot before it)
@@ -3028,8 +3075,64 @@ for name, change, why in (
 case('memory at 16: one look apart is enough: green', mem_text(16, copy=dict(a=('3', '-'), b=('0', '0'))), M16,
      MEM | SPIN, set())
 case('memory at 16: a fault in the copy convoy: MM-SPIN-UNDER-KLOCK red by it (and every step after it)',
-     mem_text(16, copy=dict(fault=PF)), M16, MEM - {'MEM-END'}, SPIN | {'KLOCK-OVERTAKES'} | GUARDS | RESTART | {'MEM-END'},
+     mem_text(16, copy=dict(fault=PF)), M16, MEM - {'MEM-END'},
+     SPIN | {'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT'} | GUARDS | RESTART | {'MEM-END'},
      why=r'^FAIL MM-SPIN-UNDER-KLOCK smp=16 memory: the kernel panicked: PANIC page fault: ')
+# The kernel lock's wait counters. KLOCK-WAIT-COUNT: B's processor waits about as long as A's slow call (D - 20 ms to
+# D + 20 ms + D / 50 under KVM), one entry more at least, D / 100 free at most; KLOCK-FREE-COUNT: A's processor free
+# min(stall, bound) a round sent (half to that plus 5 us), judged at 2 under KVM; KLOCK-WAIT-ZERO: one processor, every
+# counter 0.
+KWC, KFC, KWZ = {'KLOCK-WAIT-COUNT'}, {'KLOCK-FREE-COUNT'}, {'KLOCK-WAIT-ZERO'}
+ms3 = HZ // 1000
+for n, args in ((2, MM2), (16, M16)):
+    case(f'memory at {n}: the counters green', mem_text(n), args, MEM | KWC | KFC, set(),
+         says=rf'^PASS KLOCK-WAIT-COUNT smp={n} memory: B\'s processor 1 waited {int(2.5 * HZ) - 5 * ms3} cycles')
+case('memory at 2: a kernel before the counters: both red', mem_text(2, klk=dict(cut=('old',))), MM2, MEM, KWC | KFC,
+     why=r'^FAIL KLOCK-WAIT-COUNT smp=2 memory: no klock-wait words on the lines of processors \[0, 1\]')
+case('memory at 2: the wait never added (the skip-wait-add control): both red', mem_text(2, klk=dict(dw=0, df=0, fw=0)),
+     MM2, MEM, KWC | KFC, why=r'^FAIL KLOCK-FREE-COUNT smp=2 memory: more cycles free than waited')
+case('memory at 2: the wait never added, its own row named', mem_text(2, klk=dict(dw=0, df=0, fw=0)), MM2, MEM,
+     KWC | KFC, why=r'^FAIL KLOCK-WAIT-COUNT smp=2 memory: waited 0 cycles, outside ')
+case('memory at 2: waited 30 ms short of the call: red', mem_text(2, klk=dict(dw=int(2.5 * HZ) - 30 * ms3)), MM2,
+     MEM | KFC, KWC, why=r'^FAIL KLOCK-WAIT-COUNT smp=2 memory: waited \d+ cycles, outside ')
+case('memory at 2: waited 30 ms short under TCG: printed', mem_text(2, klk=dict(dw=int(2.5 * HZ) - 30 * ms3)), MM2,
+     MEM - {'MEM-CONVOY', 'MEM-TLB'} | KWC | KFC, set(), meta=TCG, says=r'^PASS KLOCK-WAIT-COUNT smp=2 memory: .*outside .*tcg')
+case('memory at 2: held time counted free: red', mem_text(2, klk=dict(df=int(0.5 * HZ))), MM2, MEM | KFC, KWC,
+     why=r'free while the lock was held')
+case('memory at 2: no entry counted as waiting: red', mem_text(2, klk=dict(dk=0)), MM2, MEM | KFC, KWC,
+     why=r'counted no entry that waited')
+case('memory at 2: A and B on one processor: not forced, red', mem_text(2, klk=dict(b=(0, 0))), MM2, MEM, KWC | KFC,
+     why=r'not forced: A on 0/0 and B on 0/0')
+case('memory at 2: no slow call held (no pax.slowcall): red', mem_text(2, klk=dict(d=5 * ms3, dw=5 * ms3)), MM2,
+     MEM | KFC, KWC, why=r'no `pax.slowcall` held it 1 s')
+case('memory at 2: no turnstall line (no pax.turnstall): KLOCK-FREE-COUNT red', mem_text(2, klk=dict(cut=('ts',))),
+     MM2, MEM | KWC, KFC, why=r'no `turnstall` line')
+case('memory at 2: half the rounds found no waiter on the next turn: red', mem_text(2, klk=dict(sent=8, none=12)),
+     MM2, MEM | KWC, KFC, why=r'not forced: 8 of 20 rounds stalled a waiter \(12 with none')
+case('memory at 2: free a quarter of the stall: red', mem_text(2, klk=dict(ff=20 * 15000)), MM2, MEM | KWC, KFC,
+     why=r'^FAIL KLOCK-FREE-COUNT smp=2 memory: free 300000 cycles, outside 600000 to ')
+case('memory at 2: free past the bound under a 20,000-cycle bound: red', mem_text(2, klk=dict(pc=20000, ff=20 * 60000)),
+     MM2, MEM | KWC, KFC, why=r'free 1200000 cycles, outside 200000 to ')
+case('memory at 2: free at the 20,000-cycle bound: green', mem_text(2, klk=dict(pc=20000, overs=20)), MM2,
+     MEM | KWC | KFC, set(), says=r'the bound 20000: 20000 a round expected')
+case('memory at 16: free a quarter of the stall: printed, judged at 2', mem_text(16, klk=dict(ff=20 * 15000)), M16,
+     MEM | KWC | KFC, set(), says=r'^PASS KLOCK-FREE-COUNT smp=16 memory: .*\(printed: judged at 2; free 300000')
+case('memory at 2: free a quarter under TCG: printed', mem_text(2, klk=dict(ff=20 * 15000)), MM2,
+     MEM - {'MEM-CONVOY', 'MEM-TLB'} | KWC | KFC, set(), meta=TCG)
+O1 = ['--kind', 'one', '--smp', '1']
+NS4 = ['--kind', 'nosmp', '--smp', '4']
+case('one processor: every counter 0: KLOCK-WAIT-ZERO green', one_text(1), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, set(),
+     says=r'^PASS KLOCK-WAIT-ZERO smp=1 one: every wait counter 0 and no turn passed over in each of 2 reads')
+case('nosmp: every counter 0: KLOCK-WAIT-ZERO green', one_text(4, True, boot_line=nosmp_line), NS4,
+     KWZ | {'SMP-NOSMP'}, set(), dumps=[parked] * 3)
+case('one processor: a kernel before the counters: KLOCK-WAIT-ZERO red', one_text(1, klock=None), O1,
+     {'SMP-ONE', 'SMP-REFUSE'}, KWZ, why=r'no klock-wait words on processors \[0\]')
+case('one processor: uncontended entries counted (the count-uncontended control): red', one_text(1, klock={0: (5200, 0, 17)}),
+     O1, {'SMP-ONE', 'SMP-REFUSE'}, KWZ, why=r'cpu 0 klock-wait 5200 klock-free 0 klock-waits 17')
+case('nosmp: uncontended entries counted: red', one_text(4, True, boot_line=nosmp_line, klock={0: (0, 0, 3)}), NS4,
+     {'SMP-NOSMP'}, KWZ, dumps=[parked] * 3, why=r'cpu 0 klock-wait 0 klock-free 0 klock-waits 3')
+case('one processor: a turn passed over: red', one_text(1, overs=1), O1, {'SMP-ONE', 'SMP-REFUSE'}, KWZ,
+     why=r'1 turns passed over')
 # pax#851, KLOCK-OVERTAKES: a getppid thread a processor; the test build's largest count of acquisitions others made
 # while one entry waited for the kernel lock (since the boot) against a fair lock's bound, N - 1; entries a fair lock
 # passed over (their processor gone past the hand-off's bound) counted apart and printed. Judged at 16, printed at 2

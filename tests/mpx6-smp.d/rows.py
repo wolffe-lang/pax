@@ -20,6 +20,10 @@ What stage 2 prints, and these rows read (the kernel's text is defined here):
     cpu I apic A runs current pid P|kernel|idle ticks T user U resched R kthreads K tlb S wakes W nmis N
     cpu I apic A idle current idle ticks T wakes W nmis N        (stage 1's: left out by pax.cpus=N)
     cpu I apic A stopped cause C rip 0x<R> | never entered | parked   (stage 1's)
+  each boot, runs and idle line ending ` klock-wait C klock-free F klock-waits K` (the kernel lock's wait counters:
+  TSC cycles this processor waited in kernel/klock's `enter` from its first look that did not take the lock, the part
+  of them it found the lock free on another's turn, and the entries that waited, since the boot), after the line
+  `klock passovers P pass-cycles B` (the turns passed over since the boot and the bound in cycles).
   `user` this processor's ticks that interrupted ring 3; `resched` the RESCHED IPIs it took; `kthreads`
   its switches to a kernel thread (0 on every processor but CPU 0, which alone runs them); `tlb` the
   shootdown requests it answered; `pid` the running thread's id (gettid). /sys/devices/system/cpu/
@@ -87,6 +91,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            outside the kernel (TCG: halted in pax_ap_park), and every other row
                            `NOT-ASKED … one processor: not asked`. A regression guard: green at stage 1.
   one         SMP-ONE      at -smp 1: no `cpus:` line, `started 1`, `active 1`; the rest not asked.
+  one, nosmp  KLOCK-WAIT-ZERO  one processor runs: every read's klock-wait, klock-free and klock-waits 0 on each
+                           processor's line, and `klock passovers 0`.
   one, nosmp, cap1
               SMP-REFUSE   the faults the page tables refuse are refused still (kernel/vm runs a fault again only when
                            its page is present at routing and allows the access): a write to a read-only page, a
@@ -385,6 +391,14 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            at most (entries a fair lock passed over, their processor gone past its hand-off bound, printed
                            apart, and never more of them than turns passed over); judged at 16, printed at 2 and 4; red
                            when not forced (no call, under N / 2 threads seen running halfway).
+              KLOCK-WAIT-COUNT  A's slow call (`pax.slowcall`) holds the kernel lock while B calls getpid back to back
+                           on another processor: B's processor's klock-wait rises by the call's length (D - 20 ms
+                           to D + 20 ms + D / 50; KVM), its klock-waits by one at least, its klock-free by D / 100 at
+                           most; red when not forced (A and B not seen apart, a call under 1 s).
+              KLOCK-FREE-COUNT  20 rounds in which the test kernel (`pax.turnstall=S`) holds the next turn's waiter S
+                           cycles in its spin as A's slow call ends: A's processor finds the lock free min(S, P) cycles a
+                           round (P the kernel's pass-over bound), half to that plus 5 us (judged at 2 under KVM,
+                           printed at 4 and 16), never more free than waited.
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -419,7 +433,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
-        'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES',
+        'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -521,11 +535,32 @@ def proc(tagname):
     for mm in re.finditer(r'^cpu (\d+) apic (\d+) (boot|runs|idle|stopped|never entered|parked)(.*)$', body, re.M):
         rest = mm[4]
         cur = re.search(r'\bcurrent (pid (\d+)|idle|kernel)\b', rest)
-        words = {k: int(v) for k, v in re.findall(r'\b(ticks|user|resched|kthreads|tlb|wakes|nmis) (\d+)\b', rest)}
+        words = {k: int(v) for k, v in
+                 re.findall(r'\b(ticks|user|resched|kthreads|tlb|wakes|nmis|klock-waits|klock-wait|klock-free) (\d+)\b', rest)}
         cpus[int(mm[1])] = dict(state=mm[3], cur=(int(cur[2]) if cur and cur[2] else (cur[1] if cur else None)),
                                 words=words)
     head['cpus'] = cpus
+    # the kernel lock's pass-overs since the boot and its pass-over bound in cycles (None: no such line)
+    mm = re.search(r'^klock passovers (\d+) pass-cycles (\d+)$', body, re.M)
+    head['passovers'], head['passcycles'] = (int(mm[1]), int(mm[2])) if mm else (None, None)
     return head
+
+
+KLOCK_WORDS = ('klock-wait', 'klock-free', 'klock-waits')
+
+
+def klock_words(p):
+    """The kernel lock's wait counters of each processor on a boot, runs or idle line of the read `p`: ({cpu: (wait
+    cycles, free cycles, entries that waited)}, [the processors on such a line missing a word])."""
+    got, miss = {}, []
+    for i, c in sorted(p['cpus'].items()):
+        if c['state'] not in ('boot', 'runs', 'idle'):
+            continue
+        if all(k in c['words'] for k in KLOCK_WORDS):
+            got[i] = tuple(c['words'][k] for k in KLOCK_WORDS)
+        else:
+            miss.append(i)
+    return got, miss
 
 
 def kv(s, key):
@@ -2440,7 +2475,8 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
         fail('SMP-REFUSE', rwhy[0], rwhy[1:])
     else:
         ok('SMP-REFUSE', 'a write to a read-only page, a fetch without PROT_EXEC and a read of the kernel half: SIGSEGV each')
-    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE')], 'one processor: not asked')
+    not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE') and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
+              'one processor: not asked')
 elif a.kind == 'cap2':
     c = a.cap or 2
     why = active_facts(p0, c, N, True)
@@ -3643,6 +3679,159 @@ elif a.kind == 'memory':
                 fail(row, '; '.join(why) + f' ({txt})')
             else:
                 ok(row, txt)
+
+    # The kernel lock's wait counters (/proc/pax-cpus' ` klock-wait C klock-free F klock-waits K` on each processor's
+    # line, TSC cycles and entries since the boot). KLOCK-WAIT-COUNT: A's slow call holds the lock `pax.slowcall` ms (D
+    # cycles, A's own reading) while B calls getpid back to back on another processor, so B's processor waits about as
+    # long: between D - 20 ms (its first look after A took the lock) and D + 20 ms + D / 50 (the window's other waits),
+    # one more entry that waited at least, and D / 100 cycles at most of it free (the lock was held, never free). The
+    # words and the count are judged in every boot; the cycles where the timed bounds are (KVM, the processors fitting
+    # the host). Red: a word missing, a bound passed; not forced (A and B not seen apart throughout, a call under 1 s,
+    # no getpid made).
+    def apart(m):
+        return tuple(int(x) if x.isdigit() else None for x in (m[3], m[4], m[5], m[6]))
+
+    def seen_apart(a0, a1, b0, b1):
+        return a0 is not None and a0 == a1 and b0 is not None and b0 == b1 and a0 != b0
+
+    row = 'KLOCK-WAIT-COUNT'
+    kwre = r'^SMP-MEM klockwait slow-cycles (\d+) hz (\d+) a-cpu (\S+) (\S+) b-cpu (\S+) (\S+) calls (\d+)$'
+    kw = re.search(kwre, text, re.M)
+    pan = panic_before(kwre)
+    if N == 1:
+        not_asked([row], 'one processor: no entry waits beside another')
+    elif pan:
+        fail(row, f'the kernel panicked: {pan[0]}')
+    elif not kw:
+        fail(row, 'no `SMP-MEM klockwait` line')
+    elif not proc('klockwait-1') or not proc('klockwait-2'):
+        fail(row, 'no /proc/pax-cpus read around the slow call (`klockwait-1`, `klockwait-2`)')
+    else:
+        (w1, m1), (w2, m2) = klock_words(proc('klockwait-1')), klock_words(proc('klockwait-2'))
+        d, hz, calls = int(kw[1]), int(kw[2]), int(kw[7])
+        a0, a1, b0, b1 = apart(kw)
+        ms = max(hz // 1000, 1)
+        why = []
+        if m1 or m2:
+            why.append(f'no klock-wait words on the lines of processors {sorted(set(m1) | set(m2))}')
+        if not seen_apart(a0, a1, b0, b1):
+            why.append(f'not forced: A on {a0}/{a1} and B on {b0}/{b1}, not seen on two processors throughout')
+        if d < 1000 * ms:
+            why.append(f'not forced: the slow call took {d // ms} ms, no `pax.slowcall` held it 1 s')
+        if not calls:
+            why.append('not forced: B made no getpid call')
+        if not why and (b0 not in w1 or b0 not in w2):
+            why.append(f'processor {b0} has no counters')
+        if why:
+            fail(row, '; '.join(why))
+        else:
+            dw, df, dk = (w2[b0][k] - w1[b0][k] for k in range(3))
+            lo, hi = d - 20 * ms, d + 20 * ms + d // 50
+            txt = (f'B\'s processor {b0} waited {dw} cycles ({dw // ms} ms) over A\'s {d}-cycle ({d // ms} ms) slow call on '
+                   f'processor {a0}, {dk} entries that waited, {df} cycles of it free; the window {lo} to {hi}')
+            hard = [x for x, bad in (('B\'s processor counted no entry that waited', dk < 1),
+                                    ('more cycles free than waited', df > dw)) if bad]
+            timed = [x for x, bad in ((f'waited {dw} cycles, outside {lo} to {hi}', not lo <= dw <= hi),
+                                     (f'{df} cycles free while the lock was held, {d // 100} at most', df > d // 100)) if bad]
+            if hard or (TIMED and timed):
+                fail(row, '; '.join(hard + timed) + f' ({txt})')
+            else:
+                ok(row, txt + (f' ({"; ".join(timed)}; {UNTIMED})' if timed else f' ({UNTIMED})' if not TIMED else ''))
+
+    # KLOCK-FREE-COUNT: 20 rounds in which the test kernel (`pax.turnstall=S`) stalls the waiter holding the next turn
+    # S cycles inside its spin as A's slow call gives the lock back, and A's own getpid at once finds the lock free on
+    # that turn: A's processor counts it free until the waiter comes back or A passes the turn over at the kernel's
+    # bound P (`klock passovers … pass-cycles P`), so about min(S, P) a round. Over the rounds sent: between half that
+    # and that plus 5 us a round; never more free than waited. Judged at 2 (the only waiters are B and A) where the
+    # timed bounds are; printed at 4 and 16 (other processors' ticks queue too); the words always.
+    def stall_rounds():
+        """The rounds' readings, or (None, why)."""
+        kfre = r'^SMP-MEM klockfree rounds (\d+) hz (\d+) a-cpu (\S+) (\S+) b-cpu (\S+) (\S+) calls (\d+)$'
+        tsre = r'^turnstall cycles (\d+) sent (\d+) none (\d+) late (\d+)$'
+        kf = re.search(kfre, text, re.M)
+        pan = panic_before(kfre)
+        if pan:
+            return None, f'the kernel panicked: {pan[0]}'
+        if not kf:
+            return None, 'no `SMP-MEM klockfree` line'
+        p1, p2 = proc('klockfree-1'), proc('klockfree-2')
+        if not p1 or not p2:
+            return None, 'no /proc/pax-cpus read around the rounds (`klockfree-1`, `klockfree-2`)'
+        t1, t2 = (re.search(tsre, kreads.get(k, ''), re.M) for k in (15, 16))
+        if not t2:
+            return None, 'no `turnstall` line in the read after the rounds (`SMP-MEM klock 16`): no `pax.turnstall` acted'
+        (w1, m1), (w2, m2) = klock_words(p1), klock_words(p2)
+        a0, a1, b0, b1 = apart(kf)
+        r = dict(rounds=int(kf[1]), hz=int(kf[2]), a=a0, b=b0, calls=int(kf[7]), stall=int(t2[1]),
+                 sent=int(t2[2]) - (int(t1[2]) if t1 else 0), none=int(t2[3]) - (int(t1[3]) if t1 else 0),
+                 late=int(t2[4]) - (int(t1[4]) if t1 else 0), pc=p2['passcycles'],
+                 overs=None if p1['passovers'] is None or p2['passovers'] is None else p2['passovers'] - p1['passovers'])
+        why = []
+        if m1 or m2:
+            why.append(f'no klock-wait words on the lines of processors {sorted(set(m1) | set(m2))}')
+        if r['pc'] is None:
+            why.append('no `klock passovers N pass-cycles P` line')
+        if not seen_apart(a0, a1, b0, b1):
+            why.append(f'not forced: A on {a0}/{a1} and B on {b0}/{b1}, not seen on two processors throughout')
+        if r['sent'] < r['rounds'] // 2:
+            why.append(f'not forced: {r["sent"]} of {r["rounds"]} rounds stalled a waiter ({r["none"]} with none on the '
+                       f'next turn, {r["late"]} late)')
+        if not why and (a0 not in w1 or a0 not in w2):
+            why.append(f'processor {a0} has no counters')
+        if why:
+            return None, '; '.join(why)
+        r['dw'], r['df'] = w2[a0][0] - w1[a0][0], w2[a0][1] - w1[a0][1]
+        r['us5'] = 5 * r['hz'] // 1000000
+        r['each'] = min(r['stall'], r['pc'])
+        return r, ''
+
+    row = 'KLOCK-FREE-COUNT'
+    if N == 1:
+        not_asked([row], 'one processor: no turn stands free for another')
+    else:
+        sr, why = stall_rounds()
+        if not sr:
+            fail(row, why)
+        else:
+            lo, hi = sr['sent'] * sr['each'] // 2, sr['sent'] * (sr['each'] + sr['us5'])
+            txt = (f'{sr["sent"]} rounds held the next turn\'s waiter {sr["stall"]} cycles ({sr["none"]} with none on it, '
+                   f'{sr["late"]} late); A\'s processor {sr["a"]} found the lock free {sr["df"]} cycles over them '
+                   f'({sr["df"] // max(sr["sent"], 1)} a round; the bound {sr["pc"]}: {sr["each"]} a round expected, the '
+                   f'window {lo} to {hi}), waited {sr["dw"]}; {sr["overs"]} turns passed over')
+            hard = ['more cycles free than waited'] if sr['df'] > sr['dw'] else []
+            timed = [] if lo <= sr['df'] <= hi else [f'free {sr["df"]} cycles, outside {lo} to {hi}']
+            if hard or (N == 2 and TIMED and timed):
+                fail(row, '; '.join(hard + timed) + f' ({txt})')
+            elif N != 2:
+                ok(row, txt + f' (printed: judged at 2{"; " + "; ".join(timed) if timed else ""})')
+            else:
+                ok(row, txt + (f' ({"; ".join(timed)}; {UNTIMED})' if timed else f' ({UNTIMED})' if not TIMED else ''))
+
+# KLOCK-WAIT-ZERO (`one`: -smp 1; `nosmp`: one processor started): with one processor no entry finds the kernel lock
+# held or its turn not come, so every read of /proc/pax-cpus says 0 for each wait counter of each processor's line and
+# no turn passed over. Red: a word or the `klock passovers` line missing, any of them above 0.
+if a.kind in ('one', 'nosmp'):
+    row = 'KLOCK-WAIT-ZERO'
+    reads = [(m[1], proc(m[1])) for m in re.finditer(r'^SMP-PROC (\S+) begin$', text, re.M)]
+    reads = [(k, p) for k, p in reads if p is not None]
+    why = []
+    for k, p in reads:
+        got, miss = klock_words(p)
+        if miss:
+            why.append(f'`{k}`: no klock-wait words on processors {miss}')
+        nz = [f'cpu {i} klock-wait {v[0]} klock-free {v[1]} klock-waits {v[2]}' for i, v in sorted(got.items()) if any(v)]
+        if nz:
+            why.append(f'`{k}`: ' + ', '.join(nz))
+        if p['passovers'] is None:
+            why.append(f'`{k}`: no `klock passovers` line')
+        elif p['passovers']:
+            why.append(f'`{k}`: {p["passovers"]} turns passed over')
+    if not reads:
+        fail(row, 'no /proc/pax-cpus read')
+    elif why:
+        fail(row, '; '.join(why))
+    else:
+        ok(row, f'every wait counter 0 and no turn passed over in each of {len(reads)} reads of /proc/pax-cpus')
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.

@@ -85,6 +85,11 @@
 #     lock held (the ledger's mm contended count over the step), at 2, 4 and 16 and in memplain;
 #     pax#851's KLOCK-OVERTAKES, a getppid thread a processor for 2 s: the most acquisitions of the kernel lock that
 #     passed one waiting entry (the test build's count at each fresh take), N - 1 at most, judged at 16;
+#     the kernel lock's wait counters (/proc/pax-cpus' klock-wait, klock-free, klock-waits): KLOCK-WAIT-COUNT, a getpid
+#     thread's processor waiting as long as a sibling's slow call holds the lock; KLOCK-FREE-COUNT, 20 rounds in which
+#     the test build given `pax.turnstall=60000` holds the next turn's waiter 60,000 cycles in its spin as the slow call
+#     ends, the other processor counting the lock free that long or to the pass-over bound (judged at 2); and, in the
+#     one and nosmp kinds, KLOCK-WAIT-ZERO, every counter 0 with one processor;
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);
