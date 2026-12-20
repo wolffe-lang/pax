@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Resident pages counted as they change
+
+- Intel 64 and IA-32 Architectures SDM vol. 3A §4.5 (the 4-level paging entry formats: an entry whose P bit is 0 is
+  not used, and the processor ignores its other bits) and AMD64 APM vol. 2 §5.3.3, from the author's knowledge, no text
+  copied: the count kept in a never-present entry of the space's own PML4.
+- PAX at `20565251`: kernel/paging, kernel/vm, kernel/sched, kernel/process, kernel/procfs and kernel/testwords, the
+  SMP probe and its test-only words, the VM probe. The reference for the count is PAX's own previous page walk, kept
+  for the test build's check. No other kernel implementation was consulted.
+
 ## Boot state record and package recovery order
 
 - PAX at `20565251`: `user/pax-boot`, the installed login and init handoff,

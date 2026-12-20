@@ -21,7 +21,7 @@
 //! out of a space — `munmap`, `brk` down, MADV_DONTNEED and MADV_FREE
 //! where they unmap, `mremap` smaller, a MAP_FIXED mapping over mapped
 //! pages, a truncate's cut of a process's mapping (`cut_maps`) — the
-//! space's mapped pages are counted (kernel/paging's `user_pages`) and
+//! space's mapped pages, a count kernel/paging keeps (`user_pages`), and
 //! the process's peak raised to them (kernel/sched's `note_rss`; exec
 //! and a process's end are kernel/sched's own). Nothing else lowers the
 //! count, so the peak is exact.
