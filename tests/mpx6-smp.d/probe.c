@@ -28,6 +28,9 @@
                                    or takes one away (rss-probe.h), each step followed by the kernel's counts of resident
                                    counts compared with the page walk
      /bin/smpprobe rsscheck-child  MEM-RSS-CHECK's exec'd image: a page mapped, touched and unmapped, exit status 5
+     /bin/smpprobe tscwait         TSC-AFTER and TSC-AFTER-FALLBACK (a test kernel's `pax.tscafter`): 2,000 relative
+                                   waits at every phase of the tick from four processes (tsc-probe.h), the kernel's
+                                   counts of each wait's tick reckoned by the clock and by the TSC
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
@@ -3487,6 +3490,7 @@ static void row_wake(void) {
 #include "futexoff-probe.h"
 #include "remap-probe.h"
 #include "rss-probe.h"
+#include "tsc-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3668,6 +3672,8 @@ __attribute__((used)) static void smp_main(U *sp) {
         end(argc > 2 ? argv[2] : "halt");
     } else if (same(mode, "rsscheck")) {
         row_rsscheck(); /* MEM-RSS-CHECK: every path that changes a space's present pages, under a test kernel's check */
+    } else if (same(mode, "tscwait")) {
+        row_tscwait(); /* TSC-AFTER, TSC-AFTER-FALLBACK: relative waits at every phase of the tick, reckoned both ways */
     } else {
         row_active();
         if (same(mode, "cap")) {
