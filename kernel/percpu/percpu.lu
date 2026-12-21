@@ -122,6 +122,9 @@ pub const ACCT_FROM: u64 = 528
 /// futex's `prepare`, /proc/pax-cpus' `futex wakes` line). Written by this processor alone, under the kernel lock.
 pub const FW_PRIVATE: u64 = 536
 pub const FW_SHARED: u64 = 544
+/// px259 (R-px259-9): the waiter count slot kernel/futex's `prepare` took for the wait it is about to park (0 none),
+/// handed to kernel/sched's `futex_wait` on this processor and cleared there. Written by this processor alone.
+pub const FW_SLOT: u64 = 552
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
