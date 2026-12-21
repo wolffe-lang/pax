@@ -121,7 +121,7 @@ fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
             let label = if v.label.len == 0 then "" else " label {v.label}"
             // Every extent comes from the bounded table reader, not sysfs.
             (mut show.parts).push(
-                "  {p.slot}. {preview_size((p.last - p.first + 1) * reader.SECTOR)}{kind}, {v.kind}{label}",
+                copy "  {p.slot}. {preview_size((p.last - p.first + 1) * reader.SECTOR)}{kind}, {v.kind}{label}",
             )
             if p.slot == 1 && v.kind == "FAT32" {
                 let at = p.first * reader.SECTOR
@@ -248,7 +248,7 @@ fn disk_choice() -> int {
     var i = 0
     var first = 0
     loop {
-        let d = disks[i]
+        let d = copy disks[i]
         let why = allowed_preview(d, allow)
         print("PAX installer / Choose a disk (read-only)")
         print("Disk {i + 1} of {disks.len}: /dev/{d.node}")
