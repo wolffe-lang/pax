@@ -92,21 +92,21 @@ fn preview_medium(dev: str, at: int) -> bool ! {io} {
 
 fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
     let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| {
-        (mut show).reason = "cannot read partition table"
+        show.reason = "cannot read partition table"
         return
     }
     let table = reader.recognize(fd, t.bytes / reader.SECTOR, mbr, false) else |e| {
         match e {
-            no_table => { (mut show).table = "none detected" },
+            no_table => { show.table = "none detected" },
             invalid => {
-                (mut show).table = "damaged or unsupported"
-                (mut show).reason = "partition table could not be verified"
+                show.table = "damaged or unsupported"
+                show.reason = "partition table could not be verified"
             },
-            _ => { (mut show).reason = "cannot read partition table" },
+            _ => { show.reason = "cannot read partition table" },
         }
         return
     }
-    (mut show).table = if table.kind == "gpt" then "GPT" else "MBR"
+    show.table = if table.kind == "gpt" then "GPT" else "MBR"
     for p in table.parts {
         region part {
             let kind = if table.kind == "gpt" {
@@ -115,7 +115,7 @@ fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
                 ", type 0x{p.kind}"
             }
             let v = reader.volume(fd, p) else |_| {
-                (mut show).reason = "could not read a partition"
+                show.reason = "could not read a partition"
                 reader.Volume { kind: "filesystem unreadable", label: "" }
             }
             let label = if v.label.len == 0 then "" else " label {v.label}"
@@ -126,10 +126,10 @@ fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
             if p.slot == 1 && v.kind == "FAT32" {
                 let at = p.first * reader.SECTOR
                 let live = preview_medium("/dev/{t.name}", at) else |_| {
-                    (mut show).reason = "could not rule out install medium"
+                    show.reason = "could not rule out install medium"
                     false
                 }
-                if live { (mut show).medium_at = at }
+                if live { show.medium_at = at }
             }
         }
     }
@@ -150,28 +150,28 @@ fn preview_one(name: str) -> DiskPreview {
         reason: "",
     }
     let t = inventory_one(name) else |_| {
-        (mut show).reason = "disk or its use could not be checked"
+        show.reason = "disk or its use could not be checked"
         return show
     }
-    (mut show).identity = t.identity
-    (mut show).bytes = t.bytes
-    (mut show).sector = t.sector
+    show.identity = t.identity
+    show.bytes = t.bytes
+    show.sector = t.sector
     if t.sector != reader.SECTOR || t.bytes < reader.SECTOR || t.bytes % reader.SECTOR != 0 {
-        (mut show).reason = "unsupported disk geometry"
+        show.reason = "unsupported disk geometry"
     } else {
         let raw = raw_open("/dev/{name}", 657408) else |_| -1
         if raw < 0 {
-            (mut show).reason = "disk could not be opened read-only"
+            show.reason = "disk could not be opened read-only"
         } else {
             let fd = fs_adopt(raw) else |_| -1
             if fd < 0 {
                 raw_close(raw)
-                (mut show).reason = "disk handle could not be retained"
+                show.reason = "disk handle could not be retained"
             } else {
                 defer fs_close(fd) else |_| {}
                 let st = fs_fstat_record(fd) else |_| []
                 if st.len <= 11 || st[0] != 7 || !t.identity.starts_with("{device_text(st[11])}-") {
-                    (mut show).reason = "disk changed during inspection"
+                    show.reason = "disk changed during inspection"
                 } else {
                     inspect_preview(t, fd, mut show)
                 }
@@ -179,15 +179,15 @@ fn preview_one(name: str) -> DiskPreview {
         }
     }
     if show.medium_at > 0 {
-        (mut show).reason = "install medium"
+        show.reason = "install medium"
     } else if t.running_root {
-        (mut show).reason = "contains the running root filesystem"
+        show.reason = "contains the running root filesystem"
     } else if t.mounted {
-        (mut show).reason = "contains a mounted filesystem"
+        show.reason = "contains a mounted filesystem"
     } else if t.readonly {
-        (mut show).reason = "disk is read-only"
+        show.reason = "disk is read-only"
     } else if show.reason.len == 0 {
-        (mut show).reason = preview_claim(name)
+        show.reason = preview_claim(name)
     }
     show
 }
@@ -248,90 +248,94 @@ fn disk_choice() -> int {
     var i = 0
     var first = 0
     loop {
-        let d = copy disks[i]
-        let why = allowed_preview(d, allow)
-        print("PAX installer / Choose a disk (read-only)")
-        print("Disk {i + 1} of {disks.len}: /dev/{d.node}")
-        let size = if d.bytes < 0 {
-            "Not available"
-        } else if d.bytes % 1024 == 0 {
-            "{preview_size(d.bytes)} ({d.bytes} bytes)"
-        } else {
-            preview_size(d.bytes)
-        }
-        print("Size: {size}")
-        print("Model: {safe_identity(d.model)}")
-        print("Serial: {safe_identity(d.serial)}")
-        print("Partition table: {d.table}")
-        if why.len == 0 {
-            print("Selectable for preview. Selecting does not write.")
-        } else {
-            let quoted = reader.quoted(why)
-            print("Not selectable: {quoted[1..quoted.len - 1]}.")
-        }
-        let end = if first + PARTS_PER_PAGE < d.parts.len {
-            first + PARTS_PER_PAGE
-        } else {
-            d.parts.len
-        }
-        if d.parts.len == 0 { print("  No partitions listed.") }
-        if d.parts.len > PARTS_PER_PAGE { print("  Partitions {first + 1}-{end} of {d.parts.len}") }
-        for j in first..end { print(d.parts[j]) }
-        print("Keys: n/p next/previous, disk number selects, q quits.")
-        print_raw("Disk choice: ")
-        let key = read_line() else |e| match e {
-            eof => { print("No disk selected. No changes made."); return 0 },
-            _ => { eprint("pax-install: disk choice input failed"); return 1 },
-        }
-        if key == "q" { print("No disk selected. No changes made."); return 0 }
-        if key == "n" {
-            if end < d.parts.len {
-                first = end
-            } else if i + 1 < disks.len {
-                i += 1
-                first = 0
+        region page {
+            let d = copy disks[i]
+            let why = allowed_preview(d, allow)
+            print("PAX installer / Choose a disk (read-only)")
+            print("Disk {i + 1} of {disks.len}: /dev/{d.node}")
+            let size = if d.bytes < 0 {
+                "Not available"
+            } else if d.bytes % 1024 == 0 {
+                "{preview_size(d.bytes)} ({d.bytes} bytes)"
             } else {
-                print("Already at the last page.")
+                preview_size(d.bytes)
             }
-            continue
-        }
-        if key == "p" {
-            if first > 0 {
-                first -= PARTS_PER_PAGE
-            } else if i > 0 {
-                i -= 1
-                let n = disks[i].parts.len
-                first = if n == 0 then 0 else (n - 1) / PARTS_PER_PAGE * PARTS_PER_PAGE
+            print("Size: {size}")
+            print("Model: {safe_identity(d.model)}")
+            print("Serial: {safe_identity(d.serial)}")
+            print("Partition table: {d.table}")
+            if why.len == 0 {
+                print("Selectable for preview. Selecting does not write.")
             } else {
-                print("Already at the first page.")
+                let quoted = reader.quoted(why)
+                print("Not selectable: {quoted[1..quoted.len - 1]}.")
             }
-            continue
+            let end = if first + PARTS_PER_PAGE < d.parts.len {
+                first + PARTS_PER_PAGE
+            } else {
+                d.parts.len
+            }
+            if d.parts.len == 0 { print("  No partitions listed.") }
+            if d.parts.len > PARTS_PER_PAGE {
+                print("  Partitions {first + 1}-{end} of {d.parts.len}")
+            }
+            for j in first..end { print(d.parts[j]) }
+            print("Keys: n/p next/previous, disk number selects, q quits.")
+            print_raw("Disk choice: ")
+            let key = read_line() else |e| match e {
+                eof => { print("No disk selected. No changes made."); return 0 },
+                _ => { eprint("pax-install: disk choice input failed"); return 1 },
+            }
+            if key == "q" { print("No disk selected. No changes made."); return 0 }
+            if key == "n" {
+                if end < d.parts.len {
+                    first = end
+                } else if i + 1 < disks.len {
+                    i += 1
+                    first = 0
+                } else {
+                    print("Already at the last page.")
+                }
+                continue
+            }
+            if key == "p" {
+                if first > 0 {
+                    first -= PARTS_PER_PAGE
+                } else if i > 0 {
+                    i -= 1
+                    let n = disks[i].parts.len
+                    first = if n == 0 then 0 else (n - 1) / PARTS_PER_PAGE * PARTS_PER_PAGE
+                } else {
+                    print("Already at the first page.")
+                }
+                continue
+            }
+            if key.len == 0 { print("No disk selected. Type the displayed disk number."); continue }
+            let n = key.to_int() else |_| {
+                print("Use n, p, q or the displayed disk number.")
+                continue
+            }
+            if "{n}" != key || n != i + 1 {
+                print("That disk is not shown. Use n or p to find it.")
+                continue
+            }
+            if why.len > 0 {
+                let quoted = reader.quoted(why)
+                print("Disk {n} is not selectable: {quoted[1..quoted.len - 1]}.")
+                continue
+            }
+            let current = preview_one(d.node)
+            if current.identity != d.identity ||
+                current.bytes != d.bytes ||
+                current.sector != d.sector ||
+                current.model != d.model ||
+                current.serial != d.serial ||
+                allowed_preview(current, allow) != "" {
+                eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
+                return 1
+            }
+            print("Selected /dev/{current.node} for preview. No changes made.")
+            return 0
         }
-        if key.len == 0 { print("No disk selected. Type the displayed disk number."); continue }
-        let n = key.to_int() else |_| {
-            print("Use n, p, q or the displayed disk number.")
-            continue
-        }
-        if "{n}" != key || n != i + 1 {
-            print("That disk is not shown. Use n or p to find it.")
-            continue
-        }
-        if why.len > 0 {
-            let quoted = reader.quoted(why)
-            print("Disk {n} is not selectable: {quoted[1..quoted.len - 1]}.")
-            continue
-        }
-        let current = preview_one(d.node)
-        if current.identity != d.identity ||
-            current.bytes != d.bytes ||
-            current.sector != d.sector ||
-            current.model != d.model ||
-            current.serial != d.serial ||
-            allowed_preview(current, allow) != "" {
-            eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
-            return 1
-        }
-        print("Selected /dev/{current.node} for preview. No changes made.")
-        return 0
     }
 }
