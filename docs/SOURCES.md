@@ -3199,3 +3199,17 @@ rows hold the kernel to QEMU's blkdebug and its request trace, and to pinned e2f
 | PAX's own `tests/mpx6-ext2` and `tests/mpx6-ext2.d` (`spin.py`, `giveup.py`, `seam.py`, `span-zero.py`), `tests/mpx6-smp.d` (`mm-census.py`, `mm-contexts.py`, `fs-census.py`, `fault-purpose.py`), `tests/mpx6-cpus.d`, `tools/e2fs`, `tools/qemu-run` | this tree | E16, its probe and runner, every census kept whole |
 | man-pages `open(2)`, `stat(2)`, `getdents64(2)`, `getcwd(3)`, `rmdir(2)`, `rename(2)`, `link(2)`, `readlink(2)`, `read(2)`, `pread(2)`, `execve(2)`, `truncate(2)`, `fallocate(2)` | 6.x, knowledge | which calls answer EIO for an I/O error |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -b 4096 -I 256 -N 1024 -O ^dir_index`; `debugfs`: `write`, `mkdir`, `symlink`, `rm`, `imap`, `bmap`, `stat`, `dirsearch`, `ls -p`; `dumpe2fs`; `e2fsck -fn`, `-fy`), QEMU's blkdebug injected read errors (`sector`, `once`, `state`, `set-state` on a write), its HMP `qemu-io` and virtio-blk trace events | run, never read | the rows' fixture and its layout, the failing blocks, the image checks after each boot |
+
+## px261 — the block layer's and the cache's counters
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The counters, their
+buckets and the map of each disk's units are written from this kernel's own block layer and cache. The rows hold them
+to raw reads of known sizes and offsets and to files of known bytes, made and checked with pinned e2fsprogs run as
+black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/block` (`request`, `reap`, `launch`, `launch_chain`, `prefetch`, `cached`, `fresh_as`, `take_clean`, `hand_pick`, `victim`, `settle`, `unhash`, `rehash`, `give_up`, `forget`, `raw_wrote`, `stray`), `kernel/ext2` (`rprefetch`), `kernel/tree` (`prefetch`, `read`, `span`, `fill_run`, `vwrite`), `kernel/vm` (`fault_read`), `kernel/files` (`blk_in`), `kernel/procfs` (`paxcpus`) | this tree | where each request is made and finished, and where each key enters and leaves the cache |
+| PAX's own `tests/mpx6-ext2-cache.d` (`rows.py`, `rows-selftest.py`, `flush-hold.py`), `tests/mpx6-smp.d` (`block-words.py`, `fs-census.py`, `fault-purpose.py`, `clock-hand.py`, `mm-contexts.py`), `user/elf/churn.c` | this tree | the rows' boots and the static rows the change keeps |
+| man-pages `pread(2)`, `read(2)`, `write(2)`, `fsync(2)`, `sync(2)`, `proc(5)` | 6.x, knowledge | the probe's calls |
+| e2fsprogs 1.47.0 (`mke2fs -t ext2 -b 4096 -I 256 -d`, `debugfs`: `dump`; `e2fsck -fn`) | run | the rows' disk and its check |
