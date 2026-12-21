@@ -699,6 +699,12 @@ under QEMU, both firmwares.
 and writes only after the word `yes` (anything else cancels). After choosing the disk, enter the user name
 ([Guided installation](docs/BOOT.md#guided-installation)). There is no file system question.
 
+Run `pax-install --disks` from the live system to browse the disks without starting an install. The preview shows
+model, serial, capacity, the verified GPT or MBR table, and recognized ext and FAT32 filesystem labels. It marks
+blocked disks with their reason, including the install medium and disks in use. Type `n` or `p` to move between
+pages, the displayed disk number to select a permitted disk for this preview, or `q` to exit. Press Enter after
+each reply. A selection ends the preview without saving a choice or writing to any disk.
+
 - To select a preview, start with `pax-install --ext2-preview` (no journal) or `pax-install --ext4-preview`
   (512 MiB EFI partition and a 16 MiB journal). The summary names the chosen profile;
 
