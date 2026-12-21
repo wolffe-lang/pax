@@ -93,7 +93,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 864 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
+pub const SIZE: u64 = 896 // px259: 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -191,6 +191,15 @@ pub const FX_PARKED: u64 = 832
 pub const FX_TIMEDOUT: u64 = 840
 pub const FX_ERROR: u64 = 848
 pub const FX_SCANNED: u64 = 856
+/// px259 (Car 3a): a fast return's deferred charge (kernel/sched's `fast_charge`, `fold_charge`, `remote_charge`).
+/// AC_SEQ is odd while this processor's fast return moves the three below (their only writer outside the lock,
+/// interrupts off), even otherwise; AC_SLOT the slot + 1 they belong to (0 none); AC_CPU and AC_SYS the cycles run and
+/// the part in system calls not yet in the thread and its group. Folded by this processor under the kernel lock; read
+/// by others under the lock, by AC_SEQ.
+pub const AC_SEQ: u64 = 864
+pub const AC_SLOT: u64 = 872
+pub const AC_CPU: u64 = 880
+pub const AC_SYS: u64 = 888
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
