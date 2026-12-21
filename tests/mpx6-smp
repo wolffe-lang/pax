@@ -136,7 +136,8 @@
 #     return permit through the dispatch's one test answer: RPERMIT-RACE (revocations under SIGUSR1 and RESCHED, no
 #     commit after a duty write in its window, SYSRET's return seen without a shadow, a traced thread's tries refused
 #     through exit_group's exit stop) and RPERMIT-END (no commit past a sibling's exit_group); a tree without the
-#     dispatch answers -ENOSYS, red in both rows by name; RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py);
+#     dispatch answers -ENOSYS, red in both rows by name; RPERMIT-VETO (Car 3c: the journal veto set by a test mark,
+#     no commit while set); RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py, with 3c's V1 and V2);
 #   - pax#852: the wake kind (`wake`, the test build at 4 and 16): SLEEP-TICKS (a 1 ms sleep from just after a tick
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts
