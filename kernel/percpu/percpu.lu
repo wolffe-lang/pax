@@ -93,7 +93,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 896 // px259: 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
+pub const SIZE: u64 = 904 // px259: 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -200,6 +200,10 @@ pub const AC_SEQ: u64 = 864
 pub const AC_SLOT: u64 = 872
 pub const AC_CPU: u64 = 880
 pub const AC_SYS: u64 = 888
+/// px259 (Car 3b): the return permit (kernel/fastcall's dispatch, CONTRACT item 3): 0 closed; (slot + 1) << 2 | 1 open
+/// for that slot; | 2 revoked. Opened, committed and closed by this processor alone, interrupts off; revoked by a
+/// producer of a return duty under the kernel lock (`revoke`).
+pub const RP_WORD: u64 = 896
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
@@ -239,6 +243,22 @@ pub fn get(rec: u64, off: u64) -> u64 {
 pub fn put(rec: u64, off: u64, v: u64) {
     // # Safety: as `get`; each word has one writer (the header says which).
     unsafe { ((rec + off) as *u64).write_volatile(v) }
+}
+
+/// px259 (Car 3b): revoke record `rec`'s open permit, the one open for slot `s1 - 1` (or, with `s1` 0, whichever is
+/// open): a CAS, so a permit its processor committed first is left closed, and the producer's own IPI does the rest.
+pub fn revoke(rec: u64, s1: u64) {
+    if rec == 0 {
+        return
+    }
+    // # Safety: as `get`; one aligned word, compared and swapped.
+    let p = unsafe { (rec + RP_WORD) as *u64 }
+    // # Safety: as above.
+    let w = unsafe { p.atomic_load(Order.seq_cst) }
+    if (w & 3) == 1 && (s1 == 0 || w >> 2 == s1) {
+        // # Safety: as above.
+        let (_old, _ok) = unsafe { p.atomic_cas(w, w | 2, Order.seq_cst, Order.seq_cst) }
+    }
 }
 
 /// This processor's record: %gs:0.
