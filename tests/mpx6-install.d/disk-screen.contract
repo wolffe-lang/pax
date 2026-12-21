@@ -1,0 +1,21 @@
+Disk choice preview rows and expected controls
+
+I-disk-screen-GOLDEN: both the serial-only and no-UART framebuffer
+transcripts have the exact plain-text panels. On the unimplemented base the
+first panel is missing; the guest driver prints the paired leg's
+FAIL I-disk-screen-GOLDEN: first disk panel not reached
+
+I-disk-screen-KEYS: no default, paging including the final disk, wrong
+number, invalid text, select an eligible disk, quit, EOF. A selection only
+reports identity and exits; it cannot dispatch into installation.
+
+I-disk-screen-LIVE: attempt to select the actual live boot disk while its
+serial is explicitly allowed. With the live guard deliberately bypassed the
+exact predicted red is:
+FAIL I-disk-screen-LIVE: install medium was not refused
+
+I-disk-screen-DIGEST: before and after SHA-256 of every attached disk are
+identical, including the live medium and the disk mounted read-only.
+
+I-guided-stream: existing question order, exact answers, flags and ext3
+default unchanged. I-part-draft: existing GPT drafts and refusals unchanged.
