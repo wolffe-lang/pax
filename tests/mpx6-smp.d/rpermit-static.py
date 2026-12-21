@@ -21,7 +21,8 @@ RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches
   Two stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) is allowed, and panic.*
   is not followed (a panic never returns: the kernel stops).
 RPERMIT-KEYS  W_KEYS (the key buckets a thread's last locked call looked at, cleared only when its next one begins) is
-  read only where it cannot be stale: every read of it is in a function the dispatch does not reach (under the lock),
+  read only where it cannot be stale: every read of it is in a function that nothing kernel/interrupts' pax_interrupt
+  calls before klock.enter reaches (the NMI, the shootdown's answer, ap_early, the dispatch: so under the lock),
   and either under a test that its slot is in state PIPE (its wait began in its current locked call) or of the running
   thread itself (`let s = cur()`, or a parameter every caller passes so bound). W_KEYS, slot_word and put_slot_word
   stay private to kernel/sched, pax_slot_words is named by no other kernel/ source, every slot word index is a named
@@ -251,6 +252,31 @@ def own(fns, mod, name, s):
     return callers > 0
 
 
+def lockless(fns):
+    """{function: the root it is reached from} for every call pax_interrupt makes before klock.enter (or, in a tree
+    without kernel/interrupts, fastcall.answer alone), followed through every function it reaches in kernel/."""
+    pi = fns.get(('interrupts', 'pax_interrupt'))
+    if pi and 'klock.enter(' in pi:
+        head = pi[pi.index('{') + 1:pi.index('klock.enter(')]
+        roots = [(m[1], m[2]) if m[2] else ('interrupts', m[1])
+                 for m in re.finditer(r'(?<![\w.])([a-z_]\w*)(?:\.([a-z_]\w*))?\s*\(', head)]
+    else:
+        roots = [('fastcall', 'answer')]
+    seen = {}
+    for root in roots:
+        todo = [root]
+        while todo:
+            mod, name = todo.pop()
+            if (mod, name) in seen or (mod, name) not in fns or mod == 'panic':
+                continue
+            seen[(mod, name)] = f'{root[0]}.{root[1]}'
+            body = fns[(mod, name)]
+            inner = body[body.index('{') + 1:] if '{' in body else ''
+            for m in re.finditer(r'(?<![\w.])([a-z_]\w*)(?:\.([a-z_]\w*))?\s*\(', inner):
+                todo.append((m[1], m[2]) if m[2] else (mod, m[1]))
+    return {f'{m}.{n}': r for (m, n), r in seen.items()}
+
+
 def keys(fns, files):
     why, ok = [], []
     sched = files.get('kernel/sched/sched.lu', '')
@@ -263,7 +289,7 @@ def keys(fns, files):
             why.append(f'(K) {path} names pax_slot_words')
     consts = dict(re.findall(r'^(?:pub )?const (W_[A-Z]+): u64 = (\d+)', sched, re.M))
     used = {}
-    reach_set = set(reach(fns)[1]) if ('fastcall', 'answer') in fns else set()
+    unlocked = lockless(fns)
     for (mod, name), body in sorted(fns.items()):
         if mod == 'sched' and name in ('slot_word', 'put_slot_word'):
             continue
@@ -277,8 +303,8 @@ def keys(fns, files):
             if idx != 'W_KEYS' or m[1]:
                 continue
             s, at = a[0], f'{mod}.{name}'
-            if at in reach_set:
-                why.append(f'(K) {at} reads W_KEYS of {s} before the lock (reached from fastcall.answer)')
+            if at in unlocked:
+                why.append(f'(K) {at} reads W_KEYS of {s} before the lock (reached from {unlocked[at]})')
             elif guarded(body, m.start(), s):
                 ok.append(f'{at} (PIPE)')
             elif own(fns, mod, name, s):
@@ -445,6 +471,11 @@ def selftest():
         ('two indexes of one value', {**kgood, 'kernel/sched/sched.lu': ks + 'const W_ALIAS: u64 = 2\n'
                                       'fn odd(s: u64) -> u64 {\n    let c = cur()\n    slot_word(c, W_ALIAS)\n}\n'},
          ['(K) slot word indexes W_ALIAS, W_KEYS share the value 2']),
+        ('a reader the NMI reaches', {**kgood, 'kernel/interrupts/interrupts.lu':
+                                      'export fn pax_interrupt(f: u64) -> u64 {\n    if v == 2 {\n        nmi(f)\n'
+                                      '        return f\n    }\n    let a = fastcall.answer(f)\n    let fresh = klock.enter()\n'
+                                      '    sched.wake_input()\n    f\n}\nfn nmi(f: u64) {\n    sched.wake_obj(1)\n}\n'},
+         ['(K) sched.wake_obj reads W_KEYS of s before the lock (reached from interrupts.nmi)']),
         ('the words named elsewhere', {**kgood, 'kernel/files/files.lu': 'extern "c" let pax_slot_words: *u64\n'},
          ['(K) kernel/files/files.lu names pax_slot_words']),
     ]
