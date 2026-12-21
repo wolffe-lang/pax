@@ -552,7 +552,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2164,6 +2164,14 @@ elif a.kind == 'acct':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, [ac['info'](text)])
+elif a.kind == 'rp3b':
+    # px259 (Car 3b): the return permit through the dispatch's test answer (tests/mpx6-smp.d/rp3b-runtime.py)
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    rp = runpy.run_path(str(pathlib.Path(__file__).with_name('rp3b-runtime.py')))
+    for row, why in rp['evaluate'](text).items():
+        if not a.halted or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [rp['info'](text)])
 elif a.kind == 'remap':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     rm = runpy.run_path(str(pathlib.Path(__file__).with_name('remap-runtime.py')))
@@ -4672,7 +4680,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 LOCKLED_KINDS = ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'wake',
                  'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck',
-                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct')
+                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b')
 if a.lockled and a.kind in LOCKLED_KINDS:
     why = []
     if SMPDEBUG_LINE not in text:
