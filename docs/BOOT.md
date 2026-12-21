@@ -1566,7 +1566,7 @@ an absolute path within the EFI system partition, not within the root filesystem
 | `cmdline WORDS` | The base kernel command line, without `pax.kernel=` or `pax.trial=3`. |
 
 An interrupted first publication can leave `default - - -` and unset digests
-(`-` in `efi`, `bios` or `conf`). For a completed rollback, `trial` and
+(`-` in `bios` or `conf`). For a completed rollback, `trial` and
 `pending` are `-`, `failed` names the rejected kernel, `default` names the
 restored kernel, and `/var/lib/pax-boot/attempts` has been removed. Normal
 rollback does not change `confirmed`. Its digest equals the restored default
@@ -1581,8 +1581,11 @@ The boot menu and the root filesystem have separate writes. Before replacing the
 its intended digest as pending. If power fails **after** the previous kernel becomes the default, the next
 `pax-boot boot` or `pax-boot sync` can finish that rollback without replacing the menu again. It checks the
 recorded package generation, root PARTUUID, original trial, complete proposed menu and retained boot files.
-The failed kernel stays installed but cannot become the default again on sync. If only cleanup was interrupted,
-sync finishes the log and removes the spent counter without repeating the log entry.
+The failed package remains on the root until a package transaction changes it, and `sync` refuses to make
+its kernel the default again. If only rollback cleanup was interrupted, sync finishes the log and removes the
+spent counter without repeating the log entry. The failed kernel file is no longer named in the menu, but can
+still be on the EFI partition. A later sync can write to the partition to remove that file, even after the root's
+package generation returns to the running kernel.
 
 An incomplete or inconsistent record is not permission to start a new trial. `rollback-not-published` means
 the old trial menu still stands. `rollback-unverified` names a mismatch or missing evidence. An edited menu
