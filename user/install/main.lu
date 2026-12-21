@@ -94,7 +94,11 @@ fn fresh_seed() -> str {
 
 fn main() -> int {
     let args = env_args()
-    if args.len == 1 && args[0] == "--disks" { return disk_choice() }
+    // The screen flow is opt-in until every stage is gated. Do not
+    // change options() or the original guided stream to add a screen.
+    if args.len == 1 && (args[0] == "--disks" || args[0] == "--layout") {
+        return disk_choice(args[0] == "--layout")
+    }
     let o = options(args) else |_| {
         eprint(
             "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",

@@ -4,6 +4,14 @@
 use diskio
 use reader
 
+struct PreviewPartition {
+    slot: int,
+    first: int,
+    last: int,
+    screen: str,
+    filesystem: str,
+}
+
 struct DiskPreview {
     node: str,
     identity: str,
@@ -12,7 +20,7 @@ struct DiskPreview {
     model: str,
     serial: str,
     table: str,
-    parts: List[str],
+    parts: List[PreviewPartition],
     medium_at: int,
     reason: str,
 }
@@ -39,16 +47,12 @@ fn preview_claim(name: str) -> str {
     ""
 }
 
-fn fat_text(dev: str, at: int, verb: str, path: str) -> str ! {io} {
+fn preview_capture(exe: str, args: List[str], limit: int) -> (int, str) ! {io} {
     // Capture to a bounded buffer over a pipe, not to an on-disk scratch
     // file. Drain before waiting; even an oversized reply gets reaped.
     let (r, w) = os_pipe()?
     defer fs_close(r) else |_| {}
-    let child = os_spawn_fds(
-        "/bin/paxfat",
-        ["--offset", "{at}", verb, dev, path],
-        [1, w, 2, w],
-    ) else |_| {
+    let child = os_spawn_fds(exe, args, [1, w, 2, w]) else |_| {
         fs_close(w) else |_| {}
         return io
     }
@@ -65,13 +69,24 @@ fn fat_text(dev: str, at: int, verb: str, path: str) -> str ! {io} {
                 []
             }
             if b.len == 0 { break }
-            if bytes.len > 65536 - b.len { failed = true }
+            if bytes.len > limit - b.len { failed = true }
             if !failed { for value in b { (mut bytes).push(value) } }
         }
     }
     let status = os_wait(child) else |_| -1
-    if failed || status != 0 { return io }
-    str_from_utf8(bytes) else |_| { return io }
+    if failed || status < 0 { return io }
+    let text = str_from_utf8(bytes) else |_| { return io }
+    (status, text)
+}
+
+fn fat_text(dev: str, at: int, verb: str, path: str) -> str ! {io} {
+    let (status, text) = preview_capture(
+        "/bin/paxfat",
+        ["--offset", "{at}", verb, dev, path],
+        65536,
+    )?
+    if status != 0 { return io }
+    text
 }
 
 fn fat_entry(text: str, kind: str, name: str) -> bool {
@@ -121,7 +136,13 @@ fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
             let label = if v.label.len == 0 then "" else " label {v.label}"
             // Every extent comes from the bounded table reader, not sysfs.
             (mut show.parts).push(
-                copy "  {p.slot}. {preview_size((p.last - p.first + 1) * reader.SECTOR)}{kind}, {v.kind}{label}",
+                copy PreviewPartition {
+                    slot: p.slot,
+                    first: p.first,
+                    last: p.last,
+                    screen: "  {p.slot}. {preview_size((p.last - p.first + 1) * reader.SECTOR)}{kind}, {v.kind}{label}",
+                    filesystem: "{v.kind}{label}",
+                },
             )
             if p.slot == 1 && v.kind == "FAT32" {
                 let at = p.first * reader.SECTOR
@@ -145,7 +166,7 @@ fn preview_one(name: str) -> DiskPreview {
         model: model,
         serial: serial,
         table: "not available",
-        parts: List[str](),
+        parts: List[PreviewPartition](),
         medium_at: 0,
         reason: "",
     }
@@ -234,7 +255,7 @@ fn allowed_preview(d: DiskPreview, allow: AllowList) -> str {
 
 const PARTS_PER_PAGE: int = 6
 
-fn disk_choice() -> int {
+fn disk_choice(layout: bool) -> int {
     let names = sorted_names("/sys/block") else |_| {
         eprint("pax-install: cannot read disk inventory")
         return 1
@@ -279,13 +300,8 @@ fn disk_choice() -> int {
             if d.parts.len > PARTS_PER_PAGE {
                 print("  Partitions {first + 1}-{end} of {d.parts.len}")
             }
-            for j in first..end { print(d.parts[j]) }
-            print("Keys: n/p next/previous, disk number selects, q quits.")
-            print_raw("Disk choice: ")
-            let key = read_line() else |e| match e {
-                eof => { print("No disk selected. No changes made."); return 0 },
-                _ => { eprint("pax-install: disk choice input failed"); return 1 },
-            }
+            for j in first..end { print(d.parts[j].screen) }
+            let (key, n) = preview_key("disk", "Disk choice: ") else |_| { return 1 }
             if key == "q" { print("No disk selected. No changes made."); return 0 }
             if key == "n" {
                 if end < d.parts.len {
@@ -310,12 +326,8 @@ fn disk_choice() -> int {
                 }
                 continue
             }
-            if key.len == 0 { print("No disk selected. Type the displayed disk number."); continue }
-            let n = key.to_int() else |_| {
-                print("Use n, p, q or the displayed disk number.")
-                continue
-            }
-            if "{n}" != key || n != i + 1 {
+            if key == "retry" { continue }
+            if n != i + 1 {
                 print("That disk is not shown. Use n or p to find it.")
                 continue
             }
@@ -334,6 +346,7 @@ fn disk_choice() -> int {
                 eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
                 return 1
             }
+            if layout { return layout_choice(current, allow) }
             print("Selected /dev/{current.node} for preview. No changes made.")
             return 0
         }
