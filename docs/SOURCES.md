@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## One aligned load for a futex's word
+
+- PAX at `5795a983b`: `kernel/uaccess` (`get_held`, `word_held`'s aligned read), `kernel/futex`'s `prepare`, the test
+  image's hooks (`tests/mpx6-smp.d/futexoff-stage.py`) and the census rows. man-pages `futex(2)` (EAGAIN, ETIMEDOUT).
+  The Intel SDM vol. 3A, "Guaranteed Atomic Operations" (an aligned doubleword access is atomic). The wolf
+  specification 02, `[mem.unsafe.volatile.2]` (one access of the width, never split). No other kernel's source was
+  consulted.
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
