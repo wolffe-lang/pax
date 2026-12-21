@@ -4347,6 +4347,7 @@ pub fn set_self_done(v: u64) {
 /// call was in is over. px88: its bracket opens (`syscall_ends` closes
 /// it; a switch inside it stops and restarts it, `account`).
 pub fn syscall_begins() {
+    fold_charge() // px259 (Car 3a): no locked call reads a pending charge of its own processor
     let c = cur()
     put_field(c, offset_of(Thread, rst), W_NONE)
     put_slot_word(c, W_KEYS, 0) // px159: what this call looks at, from nothing
@@ -5827,7 +5828,89 @@ pub fn born(a: u64) -> u64 {
 /// checkpoint, never a difference between two processors' TSCs. Advance
 /// both together: charging just system time at syscall return could make
 /// a remote reader see the user part (total minus system) fall.
+/// px259 (Car 3a): a fast return's charge: a system call answered before the kernel lock, interrupts off, on the
+/// running thread's processor (CONTRACT item 3). The run since ACCT_FROM (or since `entry`, when that is earlier: a
+/// test hook's stamp) and the call's own cycles since `entry` are kept in this processor's AC_* words until a locked
+/// reader folds them (`fold_charge`) or adds them (`remote_charge`); AC_SEQ is odd while they move. Nothing else is
+/// written but ACCT_FROM: no thread field, slot word or group sum.
+pub fn fast_charge(entry: u64) {
+    let r = percpu.mine()
+    let now = tsc()
+    let seq = percpu.get(r, percpu.AC_SEQ)
+    percpu.put(r, percpu.AC_SEQ, seq + 1)
+    let was = percpu.get(r, percpu.ACCT_FROM)
+    let from = if was != 0 && was != NEVER && was < entry { was } else { entry }
+    if now > from {
+        percpu.put(r, percpu.AC_CPU, percpu.get(r, percpu.AC_CPU) + (now - from))
+    }
+    if now > entry {
+        percpu.put(r, percpu.AC_SYS, percpu.get(r, percpu.AC_SYS) + (now - entry))
+    }
+    if was != NEVER {
+        percpu.put(r, percpu.ACCT_FROM, now)
+    }
+    percpu.put(r, percpu.AC_SLOT, cur() + 1)
+    percpu.put(r, percpu.AC_SEQ, seq + 2)
+}
+
+/// px259 (Car 3a): this processor's deferred charge moved into its thread and that thread's group, under the kernel
+/// lock (checkpoint, account and syscall_begins call it before they read a time word). The slot is the running thread
+/// or the one a switch is charging, never a reused slot: a switch folds before the slot can leave this processor.
+fn fold_charge() {
+    let r = percpu.mine()
+    let s = percpu.get(r, percpu.AC_SLOT)
+    if s == 0 {
+        return
+    }
+    let c = s - 1
+    let cpu = percpu.get(r, percpu.AC_CPU)
+    let sys = percpu.get(r, percpu.AC_SYS)
+    let seq = percpu.get(r, percpu.AC_SEQ)
+    percpu.put(r, percpu.AC_SEQ, seq + 1)
+    percpu.put(r, percpu.AC_CPU, 0)
+    percpu.put(r, percpu.AC_SYS, 0)
+    percpu.put(r, percpu.AC_SLOT, 0)
+    percpu.put(r, percpu.AC_SEQ, seq + 2)
+    put_field(c, offset_of(Thread, cpu), field(c, offset_of(Thread, cpu)) + cpu)
+    put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + sys)
+    let a = proc_area(c)
+    ru_add(a, RU_CPU, cpu)
+    ru_add(a, RU_SYS, sys)
+}
+
+/// px259 (Car 3a): the deferred charge (cycles run, the part in system calls) still kept on any processor for slot
+/// `s`, or with `group` for every thread whose lead is `s`. Under the kernel lock, so no fold moves it meanwhile; each
+/// record read by its AC_SEQ, again while its fast return writes it (a few stores, interrupts off).
+fn remote_charge(s: u64, group: bool) -> (u64, u64) {
+    var cpu: u64 = 0
+    var sys: u64 = 0
+    let bound = smp.bound()
+    var i: u64 = 0
+    while i < bound {
+        let r = smp.record(i)
+        var done = r == 0
+        while !done {
+            let q = percpu.get(r, percpu.AC_SEQ)
+            let slot = percpu.get(r, percpu.AC_SLOT)
+            let c = percpu.get(r, percpu.AC_CPU)
+            let y = percpu.get(r, percpu.AC_SYS)
+            if q % 2 == 0 && percpu.get(r, percpu.AC_SEQ) == q {
+                done = true
+                if slot != 0 && (slot - 1 == s || group && field(slot - 1, offset_of(Thread, lead)) == s) {
+                    cpu += c
+                    sys += y
+                }
+            } else {
+                sync.relax()
+            }
+        }
+        i += 1
+    }
+    (cpu, sys)
+}
+
 fn checkpoint(c: u64, a: u64, now: u64) {
+    fold_charge()
     let r = percpu.mine()
     let was = percpu.get(r, percpu.ACCT_FROM)
     percpu.put(r, percpu.ACCT_FROM, now)
@@ -5896,12 +5979,14 @@ pub fn task_state(s: u64) -> u64 {
 /// /proc uses the same split as getrusage. Read the group accumulator,
 /// not the live threads' sum: exited tasks stay counted, waited children
 /// live in RU_KIDS alone. Remote tasks are current through their last
-/// delivered tick, switch or syscall return. Include our own open slice
-/// only for a read of our task or its group.
+/// delivered tick, switch or syscall return, a fast return's included
+/// (px259: its charge still on its processor, `remote_charge`). Include our
+/// own open slice only for a read of our task or its group.
 pub fn stat_ticks(s: u64, group: bool) -> (u64, u64) {
     let a = proc_area(s)
-    var cpu = if group { ru_get(a, RU_CPU) } else { field(s, offset_of(Thread, cpu)) }
-    var sys = if group { ru_get(a, RU_SYS) } else { field(s, offset_of(Thread, sys)) }
+    let (fc, fs) = remote_charge(s, group) // px259 (Car 3a): fast returns not yet folded, on any processor
+    var cpu = fc + if group { ru_get(a, RU_CPU) } else { field(s, offset_of(Thread, cpu)) }
+    var sys = fs + if group { ru_get(a, RU_SYS) } else { field(s, offset_of(Thread, sys)) }
     let c = cur()
     if c == s || (group && field(c, offset_of(Thread, lead)) == s) {
         let (run, open) = pending_charge(c)
@@ -5930,6 +6015,7 @@ fn pending_charge(c: u64) -> (u64, u64) {
 /// is still ready (preempted, or it yielded), voluntary when it waits,
 /// neither when it has ended. Kernel threads (no process) count nothing.
 fn account(from: u64, to: u64) {
+    fold_charge() // px259 (Car 3a): `from`'s fast returns, before its run is charged
     let now = tsc()
     put_in_tsc(now)
     // px166: an application processor's idle loop is no slot: nothing is
@@ -6096,7 +6182,8 @@ pub fn usage(which: u64) -> (u64, u64, u64, u64, u64) {
     if which == 2 {
         return (field(c, offset_of(Thread, cpu)) + run, field(c, offset_of(Thread, sys)) + open, peak, field(c, offset_of(Thread, vcs)), field(c, offset_of(Thread, ics)))
     }
-    (ru_get(a, RU_CPU) + run, ru_get(a, RU_SYS) + open, peak, ru_get(a, RU_VCS), ru_get(a, RU_ICS))
+    let (fc, fs) = remote_charge(field(c, offset_of(Thread, lead)), true) // px259 (Car 3a): its siblings' fast returns
+    (ru_get(a, RU_CPU) + run + fc, ru_get(a, RU_SYS) + open + fs, peak, ru_get(a, RU_VCS), ru_get(a, RU_ICS))
 }
 
 /// The scheduler's line:
