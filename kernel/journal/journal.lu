@@ -114,6 +114,7 @@
 //! a volume and keeps.
 
 use block
+use jdue
 use frames
 use log
 use vblk
@@ -1008,6 +1009,21 @@ pub fn begin(v: u64) {
     set_clear(v)
     unguard(v)
     put_jw(v, J_ACTIVE, 1)
+    refresh() // px259 (Car 3c): the journal veto follows
+}
+
+/// px259 (Car 3c): the journal veto (kernel/jdue) set while any active volume's running transaction has reached HIGH
+/// (a boundary due at the next call's entry), cleared otherwise; called after every write of J_RUN or J_ACTIVE.
+fn refresh() {
+    var due: u64 = 0
+    var v: u64 = 0
+    while v < JVOLS {
+        if active(v) && jw(v, J_RUN) >= HIGH {
+            due = 1
+        }
+        v += 1
+    }
+    jdue.set(due)
 }
 
 /// Whether volume `v` writes through its journal.
@@ -1104,6 +1120,7 @@ fn join(v: u64, b: u64) -> u64 {
     wr(list_slot(v, jw(v, J_NLIST)), b + 1)
     bump(v, J_NLIST, 1)
     bump(v, J_RUN, 1)
+    refresh() // px259 (Car 3c): the journal veto follows
     if jw(v, J_NREV) != 0 {
         unrevoke(v, b) // journal.rst: a block added to a transaction loses its revocation records
     }
@@ -1129,6 +1146,7 @@ pub fn freed(v: u64, b: u64) {
             i += 1
         }
         put_jw(v, J_RUN, jw(v, J_RUN) - 1)
+        refresh() // px259 (Car 3c): the journal veto follows
     }
     if logged(v, b) {
         let n = jw(v, J_NREV)
@@ -1587,6 +1605,7 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     put_jw(v, J_CSTATE, 1)
     put_jw(v, J_SEQ, seq + 1)
     put_jw(v, J_RUN, 0)
+    refresh() // px259 (Car 3c): the journal veto follows
     put_jw(v, J_NLIST, 0)
     put_jw(v, J_NREV, 0)
     guards_close(v)
@@ -1813,6 +1832,7 @@ fn commit_now(v: u64, now: u64) -> u64 {
     put_jw(v, J_HEAD, pos)
     put_jw(v, J_SEQ, seq + 1)
     put_jw(v, J_RUN, 0)
+    refresh() // px259 (Car 3c): the journal veto follows
     put_jw(v, J_NLIST, 0)
     put_jw(v, J_NREV, 0)
     unguard(v)
@@ -1880,6 +1900,7 @@ pub fn close(v: u64, now: u64) -> u64 {
     let e = checkpoint(v)
     if e != 0 { return e }
     put_jw(v, J_ACTIVE, 0)
+    refresh() // px259 (Car 3c): the journal veto follows
     0
 }
 
@@ -2506,6 +2527,7 @@ pub fn x_free(v: u64, tok: u64, b: u64, g: u64, bit: u64) -> u64 {
             k += 1
         }
         put_jw(v, J_RUN, jw(v, J_RUN) - 1)
+        refresh() // px259 (Car 3c): the journal veto follows
     }
     if logged(v, b) {
         if jw(v, J_XRUSED) >= jw(v, J_XR) || jw(v, J_NREV) >= REVN {
