@@ -3626,6 +3626,7 @@ static void row_wake(void) {
 
 /* --- the entry ------------------------------------------------------------------------------ */
 #include "acct-probe.h"
+#include "rp3b-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
@@ -3833,6 +3834,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_wake(); /* pax#852 */
         } else if (same(mode, "acct")) {
             row_acct(); /* px259 (Car 3a): the deferred charge */
+        } else if (same(mode, "rp3b")) {
+            row_rp3b(); /* px259 (Car 3b): the return permit */
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();

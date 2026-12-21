@@ -1,0 +1,126 @@
+/* px259 (Car 3b): the return permit, through the dispatch's one test answer (tests/mpx6-smp.d/rp3b-stage.py: getppid
+   with 0x5105fd24 is answered 0 before the kernel lock, its permit held open a1 cycles between compute and commit).
+   The test words count the watched thread's tries by outcome and stamp its duty writes (tests/mpx6-smp.d/testwords.lu's
+   RP_*); tests/mpx6-smp.d/rp3b-runtime.py decides RPERMIT-RACE and RPERMIT-END from these lines:
+   - race:   a holder on processor 1 loops on the test answer (200,000 cycles a try) for 2 s while this thread, on
+             processor 2, sends it SIGUSR1 and wakes a third thread parked on processor 1 (a RESCHED there). The
+             holder's SA_SIGINFO handler reads the interrupted RIP: at the return of its SYSCALL (R), after the one
+             instruction that follows it (N), or elsewhere;
+   - traced: a child process's thread on processor 1 loops on the test answer; this process seizes it with
+             PTRACE_O_TRACEEXIT; a sibling calls exit_group(7); the traced thread's tries after the seize, its
+             PTRACE_EVENT_EXIT stop, the child's status;
+   - end:    a child process's thread holds 2,000,000-cycle tries; a sibling calls exit_group(9); the counts, the
+             status. */
+#define RP_ANSWER 0x5105fd24L
+#define RP_GET 0x5105fd25L
+#define RP_WATCH 0x5105fd26L
+enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF_TRACER, RP_REF_PENDING, RP_REF_OTHER };
+static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
+extern char rp_ret_r[], rp_ret_n[];
+static __attribute__((noinline)) L rp_call(U spin) {
+    L r;
+    __asm__ volatile("mov $110, %%eax\n\tsyscall\n.globl rp_ret_r\nrp_ret_r:\n\tnop\n.globl rp_ret_n\nrp_ret_n:\n"
+                     : "=a"(r) : "D"(RP_ANSWER), "S"(spin) : "rcx", "r11", "memory");
+    return r;
+}
+static L rp_get(U i) { return sc(NR_GETPPID, RP_GET, i, 0); }
+static void rp_pin(U cpu) { U m = 1UL << cpu; sc(NR_SETAFFINITY, 0, 8, &m); }
+static void rp_usr1(int sig, void *info, void *uc) {
+    (void)sig; (void)info;
+    U rip = *(U *)((char *)uc + 168); /* uc_mcontext.gregs[REG_RIP] */
+    if (rip == (U)rp_ret_r) rp_r++; else if (rip == (U)rp_ret_n) rp_n++; else rp_other++;
+    rp_sigs++;
+}
+static void rp_holder(void *unused) {
+    (void)unused;
+    rp_pin(1);
+    struct ksa a = { (void (*)(int))rp_usr1, 0x14000004ul, smp_restorer, 0 }; /* SA_RESTORER | SA_RESTART | SA_SIGINFO */
+    sc6(NR_SIGACTION, SIGUSR1, (L)&a, 0, 8, 0, 0);
+    sc(NR_GETPPID, RP_WATCH, 0, 0);
+    while (!rp_stop) { rp_call(200000); rp_iters++; }
+}
+static void rp_parker(void *unused) {
+    (void)unused;
+    rp_pin(1);
+    while (!rp_stop) sc6(NR_FUTEX, (L)&rp_wword, 0x80, 0, 0, 0, 0); /* FUTEX_WAIT_PRIVATE on 0 */
+}
+static void rp_looper(void *unused) {
+    (void)unused;
+    rp_pin(1);
+    sc(NR_GETPPID, RP_WATCH, 0, 0);
+    rp_shared[0] = (U)gettid();
+    for (;;) { rp_call(rp_shared[2]); rp_shared[1]++; }
+}
+/* a child process: one looper thread on processor 1; the main thread waits for the word at [3], then exit_group */
+static L rp_child(U spin, int code) {
+    rp_shared[0] = rp_shared[1] = rp_shared[3] = 0;
+    rp_shared[2] = spin;
+    L pid = fork();
+    if (pid == 0) {
+        struct thr t;
+        if (spawn(&t, rp_looper, 0) < 0) exit_group(170);
+        while (!rp_shared[3]) yield();
+        exit_group(code);
+    }
+    return pid;
+}
+static void row_rp3b(void) {
+    struct ln l;
+    l.n = 0;
+    if (sc(NR_GETPPID, RP_ANSWER, 0, 0) == -38) {
+        say("SMP-RP3B absent: the kernel answered ENOSYS");
+        return;
+    }
+    rp_shared = map(4096, PROT_RW, MAP_SHARED_ANON);
+    if ((L)rp_shared < 0) exit_group(171);
+    rp_pin(2);
+    struct thr h, w;
+    rp_stop = 0;
+    if (spawn(&h, rp_holder, 0) < 0 || spawn(&w, rp_parker, 0) < 0) exit_group(172);
+    while (!h.tid || !w.tid) yield();
+    U until = rdtsc() + 6000000000UL, sent = 0; /* about 2 s at 3 GHz */
+    while (rdtsc() < until) {
+        sc(NR_TGKILL, getpid(), h.tid, SIGUSR1);
+        sc6(NR_FUTEX, (L)&rp_wword, 0x81, 1, 0, 0, 0); /* FUTEX_WAKE_PRIVATE: a RESCHED to processor 1 */
+        sent++;
+        U t = rdtsc() + 150000;
+        while (rdtsc() < t) {}
+    }
+    rp_stop = 1;
+    sc6(NR_FUTEX, (L)&rp_wword, 0x81, 1, 0, 0, 0);
+    join(&h);
+    join(&w);
+    ls(&l, "SMP-RP3B race tries "); ld(&l, rp_get(RP_TRIES)); ls(&l, " committed "); ld(&l, rp_get(RP_COMMITTED));
+    ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED)); ls(&l, " refused "); ld(&l, rp_get(RP_REFUSED));
+    ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES));
+    ls(&l, " pending "); ld(&l, rp_get(RP_REF_PENDING)); ls(&l, " rip-r "); ld(&l, rp_r); ls(&l, " rip-n ");
+    ld(&l, rp_n); ls(&l, " rip-other "); ld(&l, rp_other); ls(&l, " signals "); ld(&l, rp_sigs); ls(&l, " sent ");
+    ld(&l, sent); ls(&l, " iters "); ld(&l, rp_iters); le(&l);
+    /* traced: seize the child's looper with PTRACE_O_TRACEEXIT, then the child's exit_group(7) */
+    L pid = rp_child(200000, 7);
+    while (!rp_shared[0] || rp_shared[1] < 10) yield();
+    L tid = (L)rp_shared[0];
+    L sz = ptrace(PTRACE_SEIZE, tid, 0, 0x40);
+    U at = rp_get(RP_COMMITTED), mark = rp_shared[1];
+    while (rp_shared[1] < mark + 10) yield();
+    rp_shared[3] = 1;
+    int st = 0, event = 0;
+    L got = wait4(tid, &st, 0x40000000, 0); /* __WALL: the looper's PTRACE_EVENT_EXIT stop */
+    if (got == tid && (st >> 8) == (5 | (6 << 8))) event = 1;
+    U after = rp_get(RP_COMMITTED), tracer = rp_get(RP_REF_TRACER);
+    ptrace(17, tid, 0, 0); /* PTRACE_DETACH */
+    int cs = -1;
+    wait4(pid, &cs, 0, 0);
+    ls(&l, "SMP-RP3B traced seize "); lsd(&l, sz); ls(&l, " committed-at-seize "); ld(&l, at);
+    ls(&l, " committed-after "); ld(&l, after); ls(&l, " refused-tracer "); ld(&l, tracer); ls(&l, " event ");
+    ld(&l, (U)event); ls(&l, " status "); lsd(&l, cs); le(&l);
+    /* end: a sibling's exit_group(9) while the looper holds 2,000,000-cycle tries */
+    pid = rp_child(2000000, 9);
+    while (!rp_shared[0] || rp_shared[1] < 3) yield();
+    rp_shared[3] = 1;
+    cs = -1;
+    wait4(pid, &cs, 0, 0);
+    ls(&l, "SMP-RP3B end committed "); ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED));
+    ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
+    lsd(&l, cs); le(&l);
+}
