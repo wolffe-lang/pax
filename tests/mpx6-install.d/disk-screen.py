@@ -116,9 +116,10 @@ def fixture(repo, work, installer, dt, mount, kernel, limine):
     return stick, empty, data, mbr, damaged, mounted
 
 
-def check(repo, work, installer, dt, mount, kernel, limine, accel, control):
+def check(repo, work, installer, dt, mount, kernel, limine, accel, mode):
     work.mkdir(parents=True, exist_ok=False)
     failures = []
+    control = mode == 'plant'
 
     def row(name, ok, text):
         print(f'{"PASS" if ok else "FAIL"} {name}: {text}', flush=True)
@@ -133,7 +134,7 @@ def check(repo, work, installer, dt, mount, kernel, limine, accel, control):
         keys = legdir/'keys'
         # Try the live disk first. Essential for the control: if the unsafe
         # action succeeds, we still get a complete log with a named failure.
-        keys.write_text('1\nq\nq\nq\n' if control else '1\n\n2\nn\nx\nn\nn\nn\nn\n6\nn\np\np\np\n3\n^D\nq\n')
+        keys.write_text('1\nq\nq\n' if control else '1\n\n2\nn\nx\nn\nn\nn\nn\n6\nn\np\np\np\n3\n^D\nq\n')
         log = legdir/'session.log'
         args = ['--no-screen'] if leg == 'serial' else ['--no-serial', '--keyboard', 'ps2']
         for disk in disks[1:]:
@@ -149,18 +150,20 @@ def check(repo, work, installer, dt, mount, kernel, limine, accel, control):
         after = {p.name: sha(p) for p in disks}
         (legdir/'after.sha256').write_text(''.join(f'{v}  {k}\n' for k, v in after.items()))
         if not panels(text):
-            row('I-disk-screen-GOLDEN', False, 'first disk panel not reached')
+            if mode == 'before' and 'usage: pax-install' not in text:
+                row('I-disk-screen-SETUP', False, 'old installer usage did not run')
+            else:
+                row('I-disk-screen-GOLDEN', False, 'first disk panel not reached')
             break  # qemu-halt itself declines another typed boot after a missing first prompt
         refused = 'Disk 1 is not selectable: install medium.\n' in text
         row('I-disk-screen-LIVE', refused, f'{leg} refuses its own boot disk' if refused else 'install medium was not refused')
         if control:
             row('I-disk-screen-DIGEST', after == before, 'control leaves all six images byte-identical')
-            if not refused and 'Selected /dev/sda for preview. No changes made.' not in text:
+            if not refused and (boot.returncode != 0 or 'Selected /dev/sda for preview. No changes made.' not in text):
                 row('I-disk-screen-CONTROL', False, 'missing positive witness that the live disk was selected')
             break
         wanted = [goldens()[i-1] for i in (1, 1, 1, 2, 2, 3, 4, 5, 6, 6, 6, 5, 4, 3, 1, 1)]
-        # Stop at 3 without advancing beyond the visible page; the second
-        # invocation receives EOF, just as a serial program with no input.
+        # The second invocation gets EOF and the third explicitly quits.
         keys_ok = all(s in text for s in ('No disk selected. Type the displayed disk number.',
             'That disk is not shown. Use n or p to find it.', 'Use n, p, q or the displayed disk number.',
             'Disk 6 is not selectable: contains a mounted filesystem.',
@@ -183,7 +186,7 @@ if __name__ == '__main__':
         print('PASS I-disk-screen-selftest: golden framing and live status mutation')
     else:
         try:
-            sys.exit(check(*map(Path, sys.argv[1:8]), sys.argv[8], sys.argv[9] == 'plant'))
+            sys.exit(check(*map(Path, sys.argv[1:8]), sys.argv[8], sys.argv[9]))
         except Exception as error:
             print('FAIL I-disk-screen-SETUP:', error, flush=True)
             raise
