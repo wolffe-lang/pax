@@ -365,7 +365,7 @@ fn state_text(s: State) -> str {
     let r = s.rescue
     "{HEAD}\ngeneration {s.generation}\ndefault {d.version} {d.sha} {d.path}\n" +
         "previous {p.version} {p.sha} {p.path}\nrescue {r.version} {r.sha} {r.path}\n" +
-        "confirmed {s.confirmed}\ntrial {s.trial}\nfailed {s.failed}\nefi {s.efi}\nbios {s.bios}\n" +
+        "confirmed {s.confirmed}\nfailed {s.failed}\ntrial {s.trial}\nefi {s.efi}\nbios {s.bios}\n" +
         "conf {s.conf}\npending {s.pending}\ncmdline {s.base}\n"
 }
 
