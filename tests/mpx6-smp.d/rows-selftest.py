@@ -833,6 +833,22 @@ case('nosmp under TCG: halted in the park', one_text(4, True, boot_line=nosmp_li
 case('nosmp under KVM: halted in the park is in the kernel', one_text(4, True, boot_line=nosmp_line),
      ['--kind', 'nosmp', '--smp', '4'], set(), {'SMP-NOSMP'}, dumps=[held] * 3)
 case('one green (stage 1)', one_text(1), ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, set())
+# px259 (R-px259-9): FUTEX-COUNT and FUTEX-WAKE-FLAGS through the parser (tests/mpx6-smp.d/fcount-runtime.py), the
+# probe's dumps after its refusal rows: green, red before /proc/pax-futex exists, red by the control's dropped decrement
+FC = runpy.run_path(str(HERE / 'fcount-runtime.py'))
+FCR = {'FUTEX-COUNT', 'FUTEX-WAKE-FLAGS'}
+case('one: the waiter count and the wake counter exact', one_text(1, refuse=refuse_lines() + FC['fixture']()),
+     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'} | FCR, set())
+case('one: no /proc/pax-futex (the rows commit)', one_text(1, refuse=refuse_lines() + FC['fixture'](missing=True)),
+     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, FCR, why=r'^FAIL FUTEX-COUNT smp=1 one: no /proc/pax-futex$')
+fcc = FC['fixture']()
+for tag in ('eagain', 'shared', 'groupexit'):
+    fcc = fcc.replace(f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 0 ',
+                      f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 20 ')
+case('one: the EAGAIN decrement dropped (the control)', one_text(1, refuse=refuse_lines() + fcc),
+     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE', 'FUTEX-WAKE-FLAGS'}, {'FUTEX-COUNT'},
+     why=r"^FAIL FUTEX-COUNT smp=1 one: a read found the table's sum above the counted waiters \(sum 20 counted 0 after "
+         r"the EAGAIN waits\)")
 # SMP-REFUSE: the refusals kernel/vm keeps beside its retry of a fault on a page present at routing
 case('a write to a read-only page not refused', one_text(1, refuse=refuse_lines(write_ro='no')),
      ['--kind', 'one', '--smp', '1'], {'SMP-ONE'}, {'SMP-REFUSE'}, why=r'write-ro not refused')
@@ -1343,6 +1359,9 @@ for n in (4, 16):
     case(f'wake at {n}: trunk (the extra tick, the tail, no RESCHED for a busy processor): all three red',
          wake_text(n, **wake_trunk(n)), wk(n), {'LOCK-RANK-CLEAN'}, WAKE3)
 case('wake at 16 under TCG: green (the rows count, they do not time)', wake_text(16), wk(16), WAKE3, set(), meta=TCG)
+for n in (4, 16):
+    case(f'wake at {n}: the waiter count exact after the wake rows', wake_text(n, done=False) + 'SMP-WAKE done\n' +
+         FC['fixture']() + block('end', proc(n)) + tail(), wk(n), WAKE3 | {'LOCK-RANK-CLEAN'} | FCR, set())
 case('wake at 16, trunk: the tail named by its dispatches', wake_text(16, **wake_trunk(16)), wk(16), set(), WAKE3,
      why=r'timeout: up to 20 dispatches between a timed wake and the woken thread\'s run \(mean 20.0\), want at most 1')
 case('wake, trunk: the extra tick named', wake_text(4, **wake_trunk(4)), wk(4), set(), WAKE3,
