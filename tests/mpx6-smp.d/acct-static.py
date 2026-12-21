@@ -53,7 +53,8 @@ def functions(files):
             m = FN.match(lines[i])
             if m:
                 j = i
-                while j < len(lines) and lines[j] != '}':
+                one = lines[i].count('{') > 0 and lines[i].count('{') == lines[i].count('}')  # `fn f() -> T { x }`
+                while not one and j < len(lines) and lines[j] != '}':
                     j += 1
                 out[(path, m[1])] = (i + 1, '\n'.join(lines[i:j + 1]))
                 i = j
