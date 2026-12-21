@@ -380,6 +380,61 @@ const LAT_WORDS: u64 = 8
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
 const S_SCRS: u64 = 128
+// px261: the block layer's and the cache's counters, IO_WORDS words from here (IO_*; `io_w`, /proc/pax-cpus' io-*
+// lines). Every read request a driver finished is counted once, where its books are kept (`request`, `reap`): by its
+// path, its sectors, its size and its latency; with the map (`pax.iomap`, `iomap_on`) its 4 KiB units each by what the
+// disk last did to them. The cache's own: keys admitted, take-backs by their reason, read-ahead issued and used.
+const S_IO: u64 = 400
+const IO_WORDS: u64 = 82
+// IO_* are offsets from S_IO. A read's path (IO_READS + P_*, its sectors IO_RSECT + P_*): a metadata block read and
+// waited for, a file's data block read and waited for, a large read's run into the tree's pages (`read_data_run`),
+// the queue's request (`prefetch`'s blocks), the journal's own blocks, anything else (raw I/O, the partition table).
+const IO_READS: u64 = 0
+const IO_RSECT: u64 = 6
+const P_META: u64 = 0
+const P_DATA: u64 = 1
+const P_RUN: u64 = 2
+const P_QUEUE: u64 = 3
+const P_JNL: u64 = 4
+const P_OTHER: u64 = 5
+const IO_SIZE: u64 = 12 // 10 buckets: at most 1, 2, 4, 8, 16, 32, 64, 128, 256 sectors, more
+const IO_LAT: u64 = 22 // 10 buckets: under 64, 128, 256, 512 us, 1, 2, 4, 8, 16 ms, more
+const IO_LATSUM: u64 = 32 // the latencies' sum, us
+const IO_LATE: u64 = 33 // of them, ends a pump saw first (their latency an upper bound)
+const IO_READY: u64 = 34 // `prefetch` found the block valid
+const IO_INFLIGHT: u64 = 35 // `prefetch` found the block queued or with the driver
+const IO_ADMIT: u64 = 36 // keys admitted to the cache (`rehash`): the turnover clock the map's stamps read
+const IO_EV: u64 = 37 // 11 reasons a key left the cache (EV_*)
+const IO_RA_ISSUED: u64 = 48 // read-ahead blocks queued (past the range a call needs)
+const IO_RA_USED: u64 = 49 // of them, asked for while held
+const IO_RA_UNUSED: u64 = 50 // of them, gone unused (B_RA at `unhash`)
+const IO_MAP_ON: u64 = 51 // 1 with `pax.iomap`
+const IO_MAP_FRAMES: u64 = 52 // the map's frames
+const IO_UNTRACKED: u64 = 53 // read units the map could not hold (past a disk's 512 GiB, or past IO_MAP_MAX frames)
+const IO_KIND: u64 = 54 // 9: read units by group (meta, data, other) x (cold, re-read, after a write)
+const IO_KREQ: u64 = 63 // 4: read requests: every unit cold; a re-read and no write; after a write; untracked
+const IO_REUSE: u64 = 67 // 7: repeat units by keys admitted since the unit left the cache (under 512, 2048, ... more)
+const IO_MAPTOP: u64 = 74 // DISKS words: each disk's map, its top frame (physical), 0 none
+// Why a key left the cache (IO_EV + EV_*): clean (the hand), the hand wrote it first, a refused write that landed
+// (the hand's take-backs, K_EVICTS: these five sum to it); a queued read given up before its issue, a read that
+// failed, a write given up, a device forgotten, a raw write over it, a stray address made clean.
+const EV_CLEAN_DATA: u64 = 0
+const EV_CLEAN_META: u64 = 1
+const EV_WRITTEN_DATA: u64 = 2
+const EV_WRITTEN_META: u64 = 3
+const EV_REFUSED: u64 = 4
+const EV_DROPPED: u64 = 5
+const EV_FAILED: u64 = 6
+const EV_GIVEN: u64 = 7
+const EV_FORGET: u64 = 8
+const EV_RAW: u64 = 9
+const EV_STRAY: u64 = 10
+// The map: a disk's 4 KiB units (its sector / 8), a word each, in leaf frames of 512 under mid frames of 512 under its
+// top frame: 512 GiB a disk. A unit's word: what the disk last did to it (bits 0-1: 0 nothing seen, 1 a read, 2 a
+// write) and the admissions (IO_ADMIT) at that moment or when its buffer left the cache since (bits 2 up).
+const IO_MAP_MAX: u64 = 4096 // the map's frames at most (16 MiB)
+const U_READ: u64 = 1
+const U_WRITTEN: u64 = 2
 
 // What the table read found.
 const PT_NONE: u64 = 0 // no 0x55aa: no table (silent)
@@ -568,6 +623,9 @@ const TURN_TICKS: u64 = 500
 // a copy. Whoever asks for the buffer before that write is done gets a copy of its own first (`settle`); the write's
 // end gives the frame back to the buffer, or frees it when the buffer left it (`ch_finish`).
 const B_LENT: u64 = 268435456
+// px261: queued as read-ahead (past the range the asking call needs) and not yet asked for: `io_ra_use` counts its
+// first use, `unhash` its leaving unused.
+const B_RA: u64 = 536870912
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
@@ -707,6 +765,259 @@ pub fn counter(i: u64) -> u64 {
         return 0
     }
     st(S_COUNT + i)
+}
+
+// --- px261: the block layer's and the cache's counters -------------------------------------------------------------
+
+/// px261: /proc/pax-cpus' io-* lines (kernel/procfs prints each word's name): `io_count(line, k)`.
+pub const L_READS: u64 = 0
+pub const L_RSECT: u64 = 1
+pub const L_SIZE: u64 = 2
+pub const L_LAT: u64 = 3
+pub const L_CACHE: u64 = 4
+pub const L_EVICT: u64 = 5
+pub const L_AHEAD: u64 = 6
+pub const L_MAP: u64 = 7
+pub const L_KIND: u64 = 8
+pub const L_KREQ: u64 = 9
+pub const L_REUSE: u64 = 10
+
+fn io_w(i: u64) -> u64 {
+    st(S_IO + i)
+}
+
+fn io_bump(i: u64, by: u64) {
+    put_st(S_IO + i, st(S_IO + i) + by)
+}
+
+/// px261: word `k` of io line `line` (L_*), since the boot; 0 before the first disk or past the line. L_READS and
+/// L_RSECT by path (meta, data, run, queue, journal, other); L_SIZE by bucket (at most 1, 2, 4, 8, 16, 32, 64, 128,
+/// 256 sectors, more); L_LAT by bucket (under 64, 128, 256, 512 us, 1, 2, 4, 8, 16 ms, more), then the sum in us and
+/// the late; L_CACHE hits, misses, ready, inflight, taken (K_EVICTS), admitted; L_EVICT by reason (EV_*); L_AHEAD
+/// issued, used, unused; L_MAP on, frames, untracked; L_KIND by group (meta, data, other) x (cold, re-read, after a
+/// write); L_KREQ cold, re-read, after a write, untracked; L_REUSE by admissions since the unit left the cache (under
+/// 512, 2,048, 8,192, 32,768, 131,072, 524,288, more).
+pub fn io_count(line: u64, k: u64) -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    if line == L_READS && k < 6 { return io_w(IO_READS + k) }
+    if line == L_RSECT && k < 6 { return io_w(IO_RSECT + k) }
+    if line == L_SIZE && k < 10 { return io_w(IO_SIZE + k) }
+    if line == L_LAT && k < 10 { return io_w(IO_LAT + k) }
+    if line == L_LAT && k == 10 { return io_w(IO_LATSUM) }
+    if line == L_LAT && k == 11 { return io_w(IO_LATE) }
+    if line == L_CACHE && k == 0 { return st(S_COUNT + K_HITS) }
+    if line == L_CACHE && k == 1 { return st(S_COUNT + K_MISSES) }
+    if line == L_CACHE && k == 2 { return io_w(IO_READY) }
+    if line == L_CACHE && k == 3 { return io_w(IO_INFLIGHT) }
+    if line == L_CACHE && k == 4 { return st(S_COUNT + K_EVICTS) }
+    if line == L_CACHE && k == 5 { return io_w(IO_ADMIT) }
+    if line == L_EVICT && k < 11 { return io_w(IO_EV + k) }
+    if line == L_AHEAD && k < 3 { return io_w(IO_RA_ISSUED + k) }
+    if line == L_MAP && k < 3 { return io_w(IO_MAP_ON + k) }
+    if line == L_KIND && k < 9 { return io_w(IO_KIND + k) }
+    if line == L_KREQ && k < 4 { return io_w(IO_KREQ + k) }
+    if line == L_REUSE && k < 7 { return io_w(IO_REUSE + k) }
+    0
+}
+
+/// px261: the map on (`pax.iomap` on the command line: kmain_console, after `start`). Its frames are taken as units
+/// are first seen and kept, at most IO_MAP_MAX.
+pub fn iomap_on() {
+    if base() != 0 {
+        put_st(S_IO + IO_MAP_ON, 1)
+    }
+}
+
+/// px261: a frame for the map, zeroed (physical; 0 when the map has its IO_MAP_MAX or none can be had).
+fn io_frame() -> u64 {
+    if io_w(IO_MAP_FRAMES) >= IO_MAP_MAX {
+        return 0
+    }
+    let f = zeroed()
+    if f != 0 {
+        io_bump(IO_MAP_FRAMES, 1)
+    }
+    f
+}
+
+/// px261: frame word `i` of physical frame `f` (one of the map's), made a zeroed frame of the map's when it is 0 and
+/// `make`: its value, 0 when none.
+fn io_level(f: u64, i: u64, make: bool) -> u64 {
+    let a = f + hh() + i * 8
+    var g = rd(a)
+    if g == 0 && make {
+        g = io_frame()
+        if g != 0 {
+            wr(a, g)
+        }
+    }
+    g
+}
+
+/// px261: unit `u` of disk `k` (k * DPD its device): its word's kernel address in the map, 0 when it has none (made
+/// when `make`, as far as the frames go).
+fn io_cell(k: u64, u: u64, make: bool) -> u64 {
+    if u >> 18 >= 512 || k >= DISKS {
+        return 0
+    }
+    var top = io_w(IO_MAPTOP + k)
+    if top == 0 && make {
+        top = io_frame()
+        put_st(S_IO + IO_MAPTOP + k, top)
+    }
+    if top == 0 {
+        return 0
+    }
+    let mid = io_level(top, u >> 18, make)
+    if mid == 0 {
+        return 0
+    }
+    let leaf = io_level(mid, (u >> 9) & 511, make)
+    if leaf == 0 {
+        return 0
+    }
+    leaf + hh() + (u & 511) * 8
+}
+
+/// px261: the admissions now, as a unit's word keeps them (bits 2 up).
+fn io_stamp() -> u64 {
+    (io_w(IO_ADMIT) & 0x3fffffffffffffff) << 2
+}
+
+/// px261: a read request disk `disk` finished: `n` sectors from disk sector `sector`, by path `path` (P_*), seen over
+/// `us` microseconds after its hand-over (`late`: first seen by a pump, so at most that). Counted once, with its books;
+/// with the map its units' words say "read, now" only when it read well (`ok`).
+fn io_read(disk: u64, sector: u64, n: u64, path: u64, us: u64, late: bool, ok: bool) {
+    if base() == 0 || path > P_OTHER {
+        return
+    }
+    io_bump(IO_READS + path, 1)
+    io_bump(IO_RSECT + path, n)
+    var b: u64 = 0
+    while b < 9 && n > (1 << b) {
+        b += 1
+    }
+    io_bump(IO_SIZE + b, 1)
+    var lb: u64 = 0
+    while lb < 9 && us >= (64 << lb) {
+        lb += 1
+    }
+    io_bump(IO_LAT + lb, 1)
+    io_bump(IO_LATSUM, us)
+    if late {
+        io_bump(IO_LATE, 1)
+    }
+    if io_w(IO_MAP_ON) == 0 || n == 0 {
+        return
+    }
+    let group = if path == P_META { 0 } else if path == P_JNL || path == P_OTHER { 2 } else { 1 }
+    let k = disk / DPD
+    let now = io_w(IO_ADMIT)
+    var any_read = false
+    var any_written = false
+    var any_lost = false
+    var u = sector / 8
+    while u <= (sector + n - 1) / 8 {
+        let c = io_cell(k, u, true)
+        if c == 0 {
+            io_bump(IO_UNTRACKED, 1)
+            any_lost = true
+        } else {
+            let w = rd(c)
+            let kind = w & 3
+            io_bump(IO_KIND + group * 3 + (if kind == U_READ { 1 } else if kind == U_WRITTEN { 2 } else { 0 }), 1)
+            if kind != 0 {
+                if kind == U_READ { any_read = true } else { any_written = true }
+                let then = w >> 2
+                let dist = if now >= then { now - then } else { 0 }
+                var rb: u64 = 0
+                while rb < 6 && dist >= (512 << (rb * 2)) {
+                    rb += 1
+                }
+                io_bump(IO_REUSE + rb, 1)
+            }
+            if ok {
+                wr(c, U_READ | io_stamp())
+            }
+        }
+        u += 1
+    }
+    io_bump(IO_KREQ + (if any_lost { 3 } else if any_written { 2 } else if any_read { 1 } else { 0 }), 1)
+}
+
+/// px261: a synchronous read's path (P_*), by its origin (O_*) and whether it read into a page list (`read_data_run`'s
+/// run into the tree's pages; raw I/O's is its origin's).
+fn read_path(o: u64, list: u64) -> u64 {
+    if o == O_MREAD {
+        P_META
+    } else if o == O_DATA {
+        if list != 0 { P_RUN } else { P_DATA }
+    } else if o == O_JNL {
+        P_JNL
+    } else {
+        P_OTHER
+    }
+}
+
+/// px261: a write request disk `disk` finished well: `n` sectors from disk sector `sector`, each unit's word "written,
+/// now" (with the map).
+fn io_wrote(disk: u64, sector: u64, n: u64) {
+    if base() == 0 || io_w(IO_MAP_ON) == 0 || n == 0 {
+        return
+    }
+    let k = disk / DPD
+    var u = sector / 8
+    while u <= (sector + n - 1) / 8 {
+        let c = io_cell(k, u, true)
+        if c != 0 {
+            wr(c, U_WRITTEN | io_stamp())
+        }
+        u += 1
+    }
+}
+
+/// px261: slot `s`'s key leaves the cache for reason `why` (EV_*): counted, and (with the map) its units' words keep
+/// what the disk last did to them, stamped now: the turnover a later read of them comes back after.
+fn io_evict(s: u64, why: u64) {
+    io_bump(IO_EV + why, 1)
+    let k = hw(s, H_KEY)
+    if io_w(IO_MAP_ON) == 0 || k == 0 {
+        return
+    }
+    let (d, blk, bsize) = parts(s)
+    if !present(d) {
+        return
+    }
+    let disk = dw(d, D_DISK)
+    let per = bsize / 512
+    let first = dw(d, D_START) + blk * per
+    var u = first / 8
+    while u <= (first + per - 1) / 8 {
+        let c = io_cell(disk / DPD, u, false)
+        if c != 0 && rd(c) & 3 != 0 {
+            wr(c, (rd(c) & 3) | io_stamp())
+        }
+        u += 1
+    }
+}
+
+/// px261: slot `s` (flags `f`) left by the hand clean (`written`: the hand wrote it first): its reason, data or
+/// metadata.
+fn io_handed(s: u64, f: u64, written: bool) {
+    let data = f & B_DATA != 0
+    let clean = if data { EV_CLEAN_DATA } else { EV_CLEAN_META }
+    io_evict(s, if written { if data { EV_WRITTEN_DATA } else { EV_WRITTEN_META } } else { clean })
+}
+
+/// px261: slot `s`, a read-ahead block, asked for by a call that needs it (its first use counted, B_RA off).
+fn io_ra_use(s: u64) {
+    let f = hw(s, H_FLAGS)
+    if f & B_RA != 0 {
+        put_hw(s, H_FLAGS, f & !B_RA)
+        io_bump(IO_RA_USED, 1)
+    }
 }
 
 /// pax#849: the requests awaited under the kernel lock for origin `o`
@@ -1741,6 +2052,14 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, 
         }
         x = disk
     }
+    // px261: the counters, once a request: a read by its path and its latency (seen by this wait's spin), a write's
+    // units written
+    if op == vblk.T_IN {
+        io_read(disk, dw(d, D_START) + sector, n, read_path(origin, list), if t1 > t0 { tsc_us(t1 - t0) } else { 0 },
+                false, s == vblk.S_OK)
+    } else if s == vblk.S_OK {
+        io_wrote(disk, dw(d, D_START) + sector, n)
+    }
     if s != vblk.S_OK {
         failed_command(d, op, dw(d, D_START) + sector, n, purpose) // pax#901: R, once, outside the books' loop
         return neg(EIO)
@@ -2014,6 +2333,17 @@ fn reap(disk: u64, force: bool) -> bool {
         }
         x = disk
     }
+    // px261: the counters, once a request: a chain's read is raw I/O's, the cache's queue's its own path; its latency
+    // to the end a spin saw (this wait's or a gap's), else to this pump (late: at most that)
+    if op == vblk.T_IN {
+        let t0 = rd(f + AIO_T0 * 8)
+        let t1 = if !done || rd(f + AIO_SEEN * 8) == 0 { te } else { rd(f + AIO_SEEN * 8) }
+        let path = if chain { P_OTHER } else { P_QUEUE }
+        let us = if t1 > t0 { tsc_us(t1 - t0) } else { 0 }
+        io_read(disk, rd(f + 8), rd(f + 16), path, us, done && rd(f + AIO_SEEN * 8) == 0, s == vblk.S_OK)
+    } else if op == vblk.T_OUT && s == vblk.S_OK {
+        io_wrote(disk, rd(f + 8), rd(f + 16))
+    }
     if s != vblk.S_OK {
         // pax#901: Q, once a command, before its entries or buffers are settled; its extent as it was handed over
         // (words 1 and 2, which no driver writes). Only two reads are no journal's: the cache's own queue reads
@@ -2041,6 +2371,7 @@ fn reap(disk: u64, force: bool) -> bool {
         } else if s == vblk.S_OK {
             put_hw(b, H_FLAGS, fl | B_VALID | B_REF)
         } else {
+            io_evict(b, EV_FAILED) // px261
             unhash(b)
             put_hw(b, H_FLAGS, 0)
         }
@@ -2199,6 +2530,7 @@ fn settle(s: u64) -> u64 {
     while t != NB && hw(t, H_FLAGS) & (B_RQ | B_IO) != 0 && guard < 4 {
         if hw(t, H_FLAGS) & B_RQ != 0 {
             dequeue(t)
+            io_evict(t, EV_DROPPED) // px261
             unhash(t)
             put_hw(t, H_FLAGS, 0)
             return NB
@@ -2277,6 +2609,7 @@ fn take_clean() -> (u64, bool) {
             }
         } else {
             put_st(S_HAND, s + 1)
+            io_handed(s, f, false) // px261: clean
             unhash(s)
             put_hw(s, H_FLAGS, 0)
             kbump(K_EVICTS, 1)
@@ -2313,14 +2646,20 @@ pub const PREFETCH_BUSY: u64 = 3
 /// 1 when a read of it is queued or with the driver (queued here when it was
 /// not), 2 when no buffer can be had without a write or a wait (the caller
 /// reads as before), or PREFETCH_BUSY for transient pressure in P1.
-/// The caller pumps the disk once after walking the range.
-pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
+/// The caller pumps the disk once after walking the range. px261: `ahead`
+/// when the block is past the range the caller needs (read-ahead: counted as
+/// issued when queued, as used when a caller that needs it asks).
+pub fn prefetch(d: u64, blk: u64, bsize: u64, ahead: bool) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
     let k = key(d, bsize, blk)
     let s = find(k)
     if s != NB {
+        if !ahead {
+            io_bump(if hw(s, H_FLAGS) & B_VALID != 0 { IO_READY } else { IO_INFLIGHT }, 1) // px261
+            io_ra_use(s)
+        }
         if hw(s, H_FLAGS) & B_VALID != 0 {
             put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_REF)
             return 0
@@ -2338,6 +2677,10 @@ pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
     rehash(v, k)
     put_hw(v, H_FLAGS, B_DATA)
     enqueue(v, B_RQ)
+    if ahead {
+        put_hw(v, H_FLAGS, hw(v, H_FLAGS) | B_RA) // px261: read-ahead, not yet asked for
+        io_bump(IO_RA_ISSUED, 1)
+    }
     kbump(K_MISSES, 1)
     1
 }
@@ -4133,6 +4476,9 @@ fn unhash(s: u64) {
     if k == 0 {
         return
     }
+    if hw(s, H_FLAGS) & B_RA != 0 {
+        io_bump(IO_RA_UNUSED, 1) // px261: read ahead and never asked for
+    }
     let b = bucket(k)
     var p = rd(b)
     if p == s + 1 {
@@ -4157,6 +4503,7 @@ fn unhash(s: u64) {
 
 fn rehash(s: u64, k: u64) {
     let b = bucket(k)
+    io_bump(IO_ADMIT, 1) // px261: a key admitted, the map's turnover clock
     set_owner(s, 0) // the pull fix (part 5): a new block, no owner yet
     put_hw(s, H_KEY, k)
     put_hw(s, H_NEXT, rd(b))
@@ -4291,6 +4638,7 @@ fn give_up(s: u64) {
         put_dw(d, D_GMETA_KIND, if f & B_JMETA != 0 { CLASSES } else { (f & B_CLASS) >> B_CLASS_SHIFT })
     }
     put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
+    io_evict(s, EV_GIVEN) // px261
     unhash(s)
     put_hw(s, H_FLAGS, 0)
     bump_dw(d, D_GIVEN, 1)
@@ -4825,6 +5173,7 @@ fn victim() -> u64 {
             put_st(S_GIVES, st(S_GIVES) + 1)
             say_given()
         } else {
+            io_evict(g, EV_REFUSED) // px261
             unhash(g) // written alone, it landed: clean, taken as the hand takes one
             put_hw(g, H_FLAGS, 0)
             kbump(K_EVICTS, 1)
@@ -4878,6 +5227,7 @@ fn hand_pick(made: u64) -> u64 {
             // from then on, kept for its give-up (the flusher's turn, or `victim` for room)
             if f & B_TRIED == 0 {
                 if write_slot(s) == 0 {
+                    io_evict(s, EV_REFUSED) // px261
                     unhash(s)
                     put_hw(s, H_FLAGS, 0)
                     kbump(K_EVICTS, 1)
@@ -4915,6 +5265,7 @@ fn hand_pick(made: u64) -> u64 {
                     continue
                 }
             }
+            io_handed(s, f, f & B_DIRTY != 0) // px261: clean, or the hand wrote it first
             unhash(s)
             put_hw(s, H_FLAGS, 0)
             kbump(K_EVICTS, 1)
@@ -4964,6 +5315,7 @@ fn cached(d: u64, blk: u64, bsize: u64, data: bool, purpose: u64) -> u64 {
     let k = key(d, bsize, blk)
     var s = find(k)
     if s != NB {
+        io_ra_use(s) // px261: a read-ahead block asked for (ready or not)
         s = settle(s) // pax#849: a read the queue has, given up or waited for; a write with the device, waited for
     }
     if s != NB {
@@ -5093,6 +5445,7 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
             let (d, blk, _bsize) = parts(s)
             let f = hw(s, H_FLAGS)
             if f & (B_DIRTY | B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) == 0 {
+                io_evict(s, EV_STRAY) // px261
                 unhash(s)
                 put_hw(s, H_FLAGS, 0)
                 return (d, blk, false)
@@ -5777,6 +6130,7 @@ pub fn forget(d: u64) {
             dequeue(s) // pax#849: a read queued for a device going away: given up
         }
         if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & (B_DIRTY | BUSY | B_SN) == 0 {
+            io_evict(s, EV_FORGET) // px261
             unhash(s)
             put_hw(s, H_FLAGS, 0)
         }
@@ -6421,6 +6775,7 @@ pub fn raw_wrote(d: u64, sector: u64, n: u64) {
                 let per = bsize / 512
                 let bs = start_of(dev) + blk * per
                 if bs < e && a < bs + per {
+                    io_evict(s, EV_RAW) // px261
                     unhash(s)
                     put_hw(s, H_FLAGS, 0)
                 }
