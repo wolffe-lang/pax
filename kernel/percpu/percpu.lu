@@ -134,7 +134,7 @@ pub const AC_SEQ: u64 = 560
 pub const AC_SLOT: u64 = 568
 pub const AC_CPU: u64 = 576
 pub const AC_SYS: u64 = 584
-/// px259 (Car 3b): the return permit (kernel/fastcall's dispatch, CONTRACT item 3): 0 closed; (slot + 1) << 2 | 1 open
+/// px259 (Car 3b): the return permit (kernel/fastcall's dispatch): 0 closed; (slot + 1) << 2 | 1 open
 /// for that slot; | 2 revoked. Opened, committed and closed by this processor alone, interrupts off; revoked by a
 /// producer of a return duty under the kernel lock (`revoke`).
 pub const RP_WORD: u64 = 592

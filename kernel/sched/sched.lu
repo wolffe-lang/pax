@@ -600,7 +600,7 @@ fn put_field(s: u64, off: int, v: u64) {
     revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
 }
 
-/// px259 (Car 3b): after put_field's store of a return duty (CONTRACT item 3) to another thread than the running one -
+/// px259 (Car 3b): after put_field's store of a return duty (a duty the locked return does) to another thread than the running one -
 /// its state, pend or tracer - the permit open for it on its processor is revoked; a gpend, the group's word on its
 /// lead `s`, revokes every permit open for a thread of that group, the writer's own siblings included. A test kernel
 /// stamps the write first (kernel/testwords' rp_duty; nothing as shipped).
@@ -5931,7 +5931,7 @@ pub fn born(a: u64) -> u64 {
 /// both together: charging just system time at syscall return could make
 /// a remote reader see the user part (total minus system) fall.
 /// px259 (Car 3a): a fast return's charge: a system call answered before the kernel lock, interrupts off, on the
-/// running thread's processor (CONTRACT item 3). The run since ACCT_FROM (or since `entry`, when that is earlier: a
+/// running thread's processor. The run since ACCT_FROM (or since `entry`, when that is earlier: a
 /// test hook's stamp) and the call's own cycles since `entry` are kept in this processor's AC_* words until a locked
 /// reader folds them (`fold_charge`) or adds them (`remote_charge`); AC_SEQ is odd while they move. Nothing else is
 /// written but ACCT_FROM: no thread field, slot word or group sum.
