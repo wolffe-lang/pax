@@ -120,7 +120,13 @@ fn protective_mbr(mbr: List[byte], disk_last: int, verbose: bool) -> () ! {inval
     }
 }
 
-pub fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool, verbose: bool) -> Table ! {invalid, io} {
+/// A damaged or unsupported GPT (`invalid`) or a descriptor read failure (`io`).
+pub error GptRead = {invalid, io}
+
+/// Validate both GPT copies against the provided protective sector and
+/// capacity (512-byte logical sectors). Draft requires the standard bounds.
+/// `verbose` emits the command-line diagnostics.
+pub fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool, verbose: bool) -> Table ! GptRead {
     let last = sectors - 1
     protective_mbr(mbr, last, verbose)?
     if sectors < 68 { diagnose(verbose, "gpt-size", "lba=0; disk too small for both copies"); return invalid }

@@ -4,6 +4,7 @@
 
 use diskio
 
+/// A signature hint and its optional quoted ASCII-safe label (not an fsck result).
 pub struct Volume { kind: str, label: str }
 
 // Render byte labels as text, not as a terminal command. A foreign label's
@@ -33,6 +34,9 @@ fn label_text(b: List[byte], at: int, width: int, fat: bool) -> str {
     text + "\""
 }
 
+/// Inspect ext-family and FAT32 identifiers in a validated partition extent.
+/// `io` indicates a read failure inside that extent. An unknown signature
+/// is not evidence that the partition is unused.
 pub fn volume(fd: int, p: Entry) -> Volume ! {io} {
     if p.role == "extended" { return Volume { kind: "extended container", label: "" } }
     let at = p.first * SECTOR
