@@ -6037,7 +6037,7 @@ pub fn task_state(s: u64) -> u64 {
 /// own open slice only for a read of our task or its group.
 pub fn stat_ticks(s: u64, group: bool) -> (u64, u64) {
     let a = proc_area(s)
-    let (fc, fs) = remote_charge(s, group) // px259 (Car 3a): fast returns not yet folded, on any processor
+    let (fc, fs) = (0, 0) // plant: remote readers skip the pending charge
     var cpu = fc + if group { ru_get(a, RU_CPU) } else { field(s, offset_of(Thread, cpu)) }
     var sys = fs + if group { ru_get(a, RU_SYS) } else { field(s, offset_of(Thread, sys)) }
     let c = cur()
@@ -6236,7 +6236,7 @@ pub fn usage(which: u64) -> (u64, u64, u64, u64, u64) {
     if which == 2 {
         return (field(c, offset_of(Thread, cpu)) + run, field(c, offset_of(Thread, sys)) + open, peak, field(c, offset_of(Thread, vcs)), field(c, offset_of(Thread, ics)))
     }
-    let (fc, fs) = remote_charge(field(c, offset_of(Thread, lead)), true) // px259 (Car 3a): its siblings' fast returns
+    let (fc, fs) = (0, 0) // plant: remote readers skip the pending charge
     (ru_get(a, RU_CPU) + run + fc, ru_get(a, RU_SYS) + open + fs, peak, ru_get(a, RU_VCS), ru_get(a, RU_ICS))
 }
 
