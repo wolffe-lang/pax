@@ -163,6 +163,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and its status, as Linux does, and exactly one signal. Children with one thread are the control. A
   round whose parent stopped waiting before the child had ended is not read, and too few rounds left is no reading. A
   child that is there to collect though no signal came is a failure.
+- **A futex wait reads its word whole.** The final compare of `FUTEX_WAIT` and `FUTEX_WAIT_BITSET` (and every other
+  aligned 4-byte read of a process's memory) is one aligned 32-bit load, where it was four byte loads: a sibling's
+  store on another processor could fall between them and the wait compare a value the word never held (stores of 1
+  and 256 read as 0 or 257), then park with no wake owed or answer -ETIMEDOUT for -EAGAIN. tests/mpx6-smp holds the
+  read to one load (MM-FUTEX-LOAD) and races 8,192 zero-timeout waits against such a sibling at 4 and 16 processors
+  (MM-FUTEX-ATOMIC).
 
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
