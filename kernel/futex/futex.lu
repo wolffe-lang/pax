@@ -44,6 +44,7 @@
 //! No region, no heap: a wait gives up its kernel stack.
 
 use paging
+use percpu
 use sched
 use timer
 use uaccess
@@ -162,6 +163,10 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
     let pml4 = paging.live()
     let bits = if cmd == FUTEX_WAIT || cmd == FUTEX_WAKE { MATCH_ANY } else { val3 & 0xffffffff }
     if !wait {
+        // px259 (R-px259-9): each wake counted by its flag (kernel/percpu's FW_ words, /proc/pax-cpus' futex lines)
+        let r = percpu.mine()
+        let fw = if private { percpu.FW_PRIVATE } else { percpu.FW_SHARED }
+        percpu.put(r, fw, percpu.get(r, fw) + 1)
         if bits == 0 {
             return (answer(f, NEG_EINVAL), 0, 0, 0)
         }
@@ -212,11 +217,18 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
     if !uaccess.readable(pml4, uaddr, 4) {
         return (answer(f, NEG_EFAULT), 0, 0, 0)
     }
+    // px259 (R-px259-9): a private waiter counted before its final check (kernel/sched's `fcount_*`): a wake that reads
+    // the count after its caller's store sees this waiter, or this check sees the store. Dropped once if the call
+    // ends here; a park keeps it until the waiter leaves the FUTEX state.
+    let slot = if private { sched.fcount_slot(pml4, uaddr) } else { 0 }
+    sched.fcount_take(slot)
     if uaccess.get(pml4, uaddr, 4) != val & 0xffffffff {
+        sched.fcount_drop(slot)
         return (answer(f, NEG_EAGAIN), 0, 0, 0)
     }
     if passed {
+        sched.fcount_drop(slot)
         return (answer(f, NEG_ETIMEDOUT), 0, 0, 0)
     }
-    (0, key(pml4, uaddr, private), bits, until)
+    (0, key(pml4, uaddr, private), bits | slot << 32, until)
 }
