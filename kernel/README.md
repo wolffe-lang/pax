@@ -2014,3 +2014,51 @@ back, the group descriptors, an inode table block and a parent directory's block
 calls where every block reads. Each row is the call's answer, the image after the halt (debugfs, e2fsck), the
 kernel's one I/O error line and QEMU's request trace. The pr tier runs every boot at one processor; the full and all
 tiers at one and four, and the run says which set it chose and holds its count to it.
+
+## The block layer's counters (px261)
+
+`/proc/pax-cpus` prints eleven lines after `io-late`, each `NAME key count ...`, every count since the boot, so a
+reader takes two readings and subtracts. Counting changes no request: no read, write, wait or order is added or
+moved, and every count is kept where the request's books already are (`request` for a request waited for, `reap` for
+the queue's and the chain's).
+
+- `io-reads` and `io-rsect`: the read requests a driver finished, and their 512-byte sectors, by why they were made:
+  `meta` (a metadata block read and waited for), `data` (a file's data block read and waited for), `run` (a large
+  read's run straight into the tree's pages), `queue` (the off-lock queue's request of `prefetch`'s blocks, merged),
+  `journal` (the journal's own blocks), `other` (raw I/O through a device node, the partition table).
+- `io-size`: the same requests by size, each in the first bucket that holds it: `512`, `1k`, `2k`, `4k`, `8k`, `16k`,
+  `32k`, `64k`, `128k` and `more`.
+- `io-lat`: the same requests by the time from their hand-over to the driver to the end a processor saw: under `64us`,
+  `128us`, `256us`, `512us`, `1ms`, `2ms`, `4ms`, `8ms`, `16ms`, and `more`; `sum-us` their sum; `late` how many
+  ended unseen and were found by a later pump (their time an upper bound).
+- `io-cache`: `hits` and `misses` (the halt line's), `ready` and `inflight` (a block a call needs that `prefetch` found
+  valid, or queued or with the driver), `taken` (buffers the clock hand took back, the halt line's), `admitted` (keys
+  given a buffer: the cache's turnover).
+- `io-evict`: why a key left the cache: `clean-data` and `clean-meta` (the hand took a clean buffer), `written-data`
+  and `written-meta` (the hand wrote it first), `refused` (a refused write that landed when tried again); these five
+  sum to `taken`. Then `dropped` (a queued read given up before its issue), `failed` (a read that failed), `given`
+  (a refused write given up), `forget` (a device's buffers forgotten), `raw` (a raw write over a cached block),
+  `stray` (a stray address made clean).
+- `io-ahead`: read-ahead blocks `issued` (queued past the range the asking call needs), `used` (asked for later by a
+  call that needed them, ready or not) and `unused` (gone from the cache without that).
+- `io-map`, `io-kind`, `io-kreq`, `io-reuse`: the map. With `pax.iomap` on the command line (kmain_console turns it on
+  after the disks come up), each disk's 4 KiB units (its sector / 8) keep a word: what the disk last did to the unit
+  (read it or wrote it) and the cache's admissions at that moment, or when the unit's buffer left the cache since.
+  `io-map` says whether it is kept (`on`), its frames (at most 4,096; a word a unit, 512 GiB a disk) and the read
+  units it could not hold (`untracked`). `io-kind` counts each read unit by its request's group (`meta`, `data` for
+  data, run and queue, `other` for journal and raw) and by what it was: `cold` (never seen), `reread` (last read),
+  `written` (last written). `io-kreq` counts each read request: every unit `cold`; a `reread` and no unit written; a
+  unit `written`; or `untracked`. `io-reuse` counts each repeat unit (re-read or read after a write) by the keys
+  admitted since it last left the cache, under `2m` (512), `8m` (2,048), `32m`, `128m`, `512m`, `2g` and `more` (in
+  MiB of 4 KiB buffers: what a cache that much larger would have kept). Without `pax.iomap` the map takes no frame and
+  its lines stay 0.
+
+| module | change |
+|---|---|
+| `block/` | S_IO's 82 words, B_RA; `io_count`, `iomap_on`, `io_read`, `io_wrote`, `io_evict`, `io_handed`, `io_ra_use`, `io_cell`; `prefetch` takes `ahead`; `request` and `reap` count each request with its books; each key's removal names its reason; `rehash` counts an admission, `unhash` an unused read-ahead block |
+| `ext2/` | `rprefetch` says which blocks are read-ahead |
+| `procfs/` | /proc/pax-cpus' eleven io lines (`io_line`) |
+| `kmain_console.lu` | `pax.iomap` |
+
+tests/mpx6-ext2-cache's two boots `iocount` and `iocountoff` (with and without the map) hold the counters to raw reads
+of known sizes and offsets, a cold file read once, and a file written past the cache and read back.
