@@ -95,6 +95,11 @@
 #   - pax#631: the vforkexec kind (the shipped kernel at 1, 2 and 16): MEM-VFORK-EXEC, 50 vfork children's execs beside
 #     a sibling of the parent that maps and unmaps in a loop; the boot's bound (180 s) is the row's own deadline, so a
 #     boot that goes quiet inside a round is that row's red by name, not a lost boot;
+#   - px259 (R-px259-9): after the one, nosmp and cap1 kinds' refusal rows and the wake kind's rows, FUTEX-COUNT (the
+#     futex waiter count table, /proc/pax-futex, read under the kernel lock at 14 chosen points: with 8 parked, after
+#     each is woken, after timed waits, EAGAIN waits, with shared waiters parked and after a child's exit_group ends its
+#     parked waiters: the table's sum equals the counted parked waiters, none uncounted, the count as known) and
+#     FUTEX-WAKE-FLAGS (100 private and 30 shared wakes counted by flag, exactly); tests/mpx6-smp.d/fcount-runtime.py;
 #   - pax#852: the wake kind (`wake`, the test build at 4 and 16): SLEEP-TICKS (a 1 ms sleep from just after a tick
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts
@@ -163,6 +168,7 @@ python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest # px259: the futex waiter count's judge
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
