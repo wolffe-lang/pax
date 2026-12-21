@@ -2,7 +2,8 @@
 """px259 (Car 3b): the return permit's static rows, from kernel/ source alone (no build).
 RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by construction:
   (P1) Thread.state, pend, gpend and tracer appear only as the offset of a sched `field(` read or `put_field(` write
-       (or in put_field's own test of `off`), and put_field calls revoke_written( after its store;
+       (or in put_field's and revoke_written's own tests of `off`), and put_field calls revoke_written( after its
+       store;
   (P2) kernel/smp's RESCHED sender (the function that sets another record's POKED) calls percpu.revoke( before ipi;
   (P3) every function that calls a trace_state setter is in TRACE_CALLERS with its reason (a traced slot: refused at
        the open, and attach is a put_field of tracer; or the thread itself, in its own locked call);
@@ -11,8 +12,11 @@ RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by cons
   (P5) in sched.end_others, the one from-afar rst write to a possibly running thread, the put_field of the sibling's
        state to DEAD (which revokes) precedes the rst write.
 RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches in kernel/, no call answers the
-  shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch/idle), enables interrupts
+  shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
+  run_next or with interrupts on), enables interrupts
   (sync.enable, sync.irq_restore), frees or allocates (frames, heap), logs (log) or waits (sync.relax in a loop).
+  Two stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) is allowed, and panic.*
+  is not followed (a panic never returns: the kernel stops).
 Usage: rpermit-static.py ROOT | --selftest"""
 import pathlib
 import re
@@ -22,8 +26,9 @@ DUTY = re.compile(r'offset_of\(Thread, (state|pend|gpend|tracer)\)')
 FN = re.compile(r'^(?:pub )?(?:export )?fn (\w+)\(', re.M)
 SETTER = re.compile(r'\btrace_state\.set_\w+\(')
 OWN = re.compile(r'put_slot_word\([^,]+, W_KEYS|put_field\([^,]+, offset_of\(Thread, rst\)')
-FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*|idle\w*)$|'
+FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*)$|'
                     r'^sync\.(?:enable|irq_restore|relax)$')
+ALLOW = {'klock.held_here'}
 # P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
 SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
 TRACED = 'a traced slot only: refused at the open, and attach is a put_field of tracer, which revokes'
@@ -109,7 +114,8 @@ def producers(fns, tc=None, ow=None):
     for (mod, name), body in sorted(fns.items()):
         for d in DUTY.finditer(body):
             c = callee(body, d.start())
-            inside_put = name == 'put_field' and mod == 'sched' and re.search(r'\boff == $', body[:d.start()])
+            inside_put = name in ('put_field', 'revoke_written') and mod == 'sched' and \
+                re.search(r'\boff == $', body[:d.start()])
             if c not in ('field', 'put_field') and not inside_put:
                 why.append(f'(P1) {mod}.{name} uses Thread.{d[1]} outside field and put_field')
         poke = re.search(r'percpu\.put\(record\(\w+\), percpu\.POKED, 1\)', body) if mod == 'smp' else None
@@ -144,9 +150,12 @@ def reach(fns):
             continue
         seen.add((mod, name))
         body = fns[(mod, name)]
-        for m in re.finditer(r'(?<![\w.])([a-z_]\w*)(?:\.([a-z_]\w*))?\s*\(', body.split('\n', 1)[1] if '\n' in body else ''):
+        inner = body[body.index('{') + 1:] if '{' in body else ''  # past the signature: a one-line body's calls count
+        for m in re.finditer(r'(?<![\w.])([a-z_]\w*)(?:\.([a-z_]\w*))?\s*\(', inner):
             tgt = (m[1], m[2]) if m[2] else (mod, m[1])
             full = f'{tgt[0]}.{tgt[1]}'
+            if full in ALLOW or tgt[0] == 'panic':
+                continue
             if FORBID.search(full):
                 why.append(f'{mod}.{name} -> {full}')
             elif tgt in fns:
@@ -221,6 +230,8 @@ def selftest():
                                          'fn end_others(l: u64) {\n    put_field(t, offset_of(Thread, rst), W_NONE)\n'
                                          '    put_field(t, offset_of(Thread, state), DEAD)\n}\n'},
          ['(P5) sched.end_others', '(P4) sched.end_others'], []),
+        ('a forbidden call inside a one-line function', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    one()\n    0\n}\n'
+                                                         'fn one() { tlb.answer() }'), [], ['fastcall.one -> tlb.answer']),
         ('a stale reason', {**GOOD, 'kernel/signal/signal.lu': 'fn enter(f: u64) {\n    x()\n}\n'}, ['(P3) stale entry signal.enter'], [],
          {'signal.enter': 'self'}),
         ('RESCHED without the revoke', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n', ''), ['(P2) smp.reach'], []),
