@@ -254,6 +254,10 @@ pax_slot_words:
 pax_old_spaces:
         .zero 64 * 8
         .p2align 6
+        .globl pax_futex_counts
+pax_futex_counts:
+        .zero 1024 * 8          /* px259: kernel/sched's private futex waiter counts (`fcount_*`) */
+        .p2align 6
         .globl pax_pid_hint
 pax_pid_hint:
         .zero 4096 * 8
