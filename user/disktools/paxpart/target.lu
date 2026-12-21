@@ -1,5 +1,7 @@
 //! Geometry belongs to the opened descriptor, not the spelling of the path.
 
+use reader
+
 extern "c" fn paxpart_path_byte(at: int, value: int)
 extern "c" fn paxpart_open(image_draft: int) -> int
 extern "c" fn paxpart_close(fd: int)
@@ -35,7 +37,7 @@ fn known_whole(rdev: int) -> () ! {partition, topology} {
 fn inspect_target(path: str, args: List[str]) -> int {
     // Fail even before opening a known special file. The descriptor's kind
     // is checked again after open; a race to a FIFO must not block the read.
-    let before = fs_stat(path) else |_| { eprint("paxpart: target-stat {quoted(path)}"); return 4 }
+    let before = fs_stat(path) else |_| { eprint("paxpart: target-stat {reader.quoted(path)}"); return 4 }
     if before[0] != 0 && before[0] != 7 { return bad_target(path) }
     for i in 0..path.len {
         // # Safety: main bounded and checked the bytes of this pathname.
@@ -47,7 +49,7 @@ fn inspect_target(path: str, args: List[str]) -> int {
     let image = draft && before[0] == 0
     // # Safety: the buffer holds a terminated pathname; no other thread uses it.
     let raw = unsafe { paxpart_open(if image then 1 else 0) }
-    if raw < 0 { eprint("paxpart: target-open {quoted(path)} errno={0 - raw}"); return 4 }
+    if raw < 0 { eprint("paxpart: target-open {reader.quoted(path)} errno={0 - raw}"); return 4 }
     let adopted = fs_adopt(raw) else |_| -1
     // Some hosted runtimes cannot adopt a descriptor. Their /dev/fd alias
     // still pins the existing open file; never fall back to the input path.
@@ -56,13 +58,13 @@ fn inspect_target(path: str, args: List[str]) -> int {
     if fd < 0 {
         fd = fs_open_mode("/dev/fd/{raw}", 5) else |_| {
             close_raw(raw)
-            eprint("paxpart: target-adopt {quoted(path)}")
+            eprint("paxpart: target-adopt {reader.quoted(path)}")
             return 4
         }
     }
     defer { if adopted < 0 { close_raw(raw) } }
     defer fs_close(fd) else |_| {}
-    let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {quoted(path)}"); return 4 }
+    let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {reader.quoted(path)}"); return 4 }
     if draft && (st[0] != before[0] || st[9] != before[9] || st[10] != before[10] || st[11] != before[11]) {
         problem("draft-open", "target changed")
         return 4
@@ -71,19 +73,19 @@ fn inspect_target(path: str, args: List[str]) -> int {
     var sector = 512
     if st[0] == 7 {
         known_whole(st[11]) else |why| {
-            eprint("paxpart: target-{why} {quoted(path)} device={device_number(st[11])}")
+            eprint("paxpart: target-{why} {reader.quoted(path)} device={device_number(st[11])}")
             return 4
         }
         // # Safety: raw is still open under fd's ownership; both queries are read-only.
         bytes = unsafe { paxpart_capacity(raw) }
         // # Safety: raw is still open under fd's ownership; the probe supplies its own result buffer.
         sector = unsafe { paxpart_sector(raw) }
-        if bytes < 0 || sector <= 0 { eprint("paxpart: target-geometry {quoted(path)} ioctl failed"); return 4 }
+        if bytes < 0 || sector <= 0 { eprint("paxpart: target-geometry {reader.quoted(path)} ioctl failed"); return 4 }
     } else if st[0] == 0 {
-        bytes = fs_seek(fd, 0, 2) else |_| { eprint("paxpart: target-size {quoted(path)}"); return 4 }
+        bytes = fs_seek(fd, 0, 2) else |_| { eprint("paxpart: target-size {reader.quoted(path)}"); return 4 }
     } else { return bad_target(path) }
     if sector != 512 || bytes < 512 || bytes % 512 != 0 {
-        eprint("paxpart: geometry {quoted(path)} capacity_bytes={bytes} logical_sector_bytes={sector}; expected 512-byte logical sectors")
+        eprint("paxpart: geometry {reader.quoted(path)} capacity_bytes={bytes} logical_sector_bytes={sector}; expected 512-byte logical sectors")
         return 3
     }
     if draft { return draft_plan(fd, bytes, path, args) }
@@ -96,6 +98,6 @@ fn close_raw(fd: int) {
 }
 
 fn bad_target(path: str) -> int {
-    eprint("paxpart: target-kind {quoted(path)}; expected a raw image or whole block device")
+    eprint("paxpart: target-kind {reader.quoted(path)}; expected a raw image or whole block device")
     4
 }

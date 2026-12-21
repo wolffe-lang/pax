@@ -2,9 +2,10 @@
 //! handle or installer state is needed. Sector ranges are inclusive.
 
 use diskio
+use reader
 
 struct Change { action: str, slot: int, first: int, last: int, kind: str, name: str }
-struct Draft { original: Table, whole: bool, changes: List[Change] }
+struct Draft { original: reader.Table, whole: bool, changes: List[Change] }
 
 fn draft_usage() -> int {
     problem("usage", "plan TARGET --dry-run (--whole | [--keep SLOT | --delete SLOT | --create SLOT:FIRST:LAST:linux:NAME | --undo]...)")
@@ -39,7 +40,7 @@ fn parse_change(key: str, value: str) -> Change ! {invalid} {
 
 /// Only originally free slots and space are available for creation. A
 /// proposed deletion cannot make another change valid in this draft.
-fn conflict(t: Table, changes: List[Change], x: Change) -> str {
+fn conflict(t: reader.Table, changes: List[Change], x: Change) -> str {
     if x.slot < 1 || x.slot > 128 { return "slot out of range" }
     let add = x.action == "create"
     if add && (x.first < t.first || x.last > t.last || x.last < x.first || x.first % 2048 != 0) {
@@ -65,20 +66,20 @@ fn conflict(t: Table, changes: List[Change], x: Change) -> str {
     ""
 }
 
-fn build_draft(t: Table, bytes: int, args: List[str]) -> Draft ! {invalid, refused} {
+fn build_draft(t: reader.Table, bytes: int, args: List[str]) -> Draft ! {invalid, refused} {
     if args[3] == "--whole" {
         if args.len != 4 { return invalid }
-        if bytes < ROOT_START + ROOT_MIN_EXT3 + 33 * SECTOR {
+        if bytes < ROOT_START + ROOT_MIN_EXT3 + 33 * reader.SECTOR {
             problem("draft-size", "too small for the default layout")
             return refused
         }
         let (_end, _available, root) = root_window(bytes, ROOT_START)
-        let first = ROOT_START / SECTOR
-        let esp = ESP_START / SECTOR
+        let first = ROOT_START / reader.SECTOR
+        let esp = ESP_START / reader.SECTOR
         let layout = [
             create_change(3, 2048, esp - 1, "bios", "bios"),
             create_change(1, esp, first - 1, "esp", "esp"),
-            create_change(2, first, first + root / SECTOR - 1, "linux", "root"),
+            create_change(2, first, first + root / reader.SECTOR - 1, "linux", "root"),
         ]
         return Draft { original: copy t, whole: true, changes: layout }
     }
@@ -106,22 +107,22 @@ fn build_draft(t: Table, bytes: int, args: List[str]) -> Draft ! {invalid, refus
 
 fn render_draft(d: Draft, path: str, bytes: int) {
     print("paxpart draft v1 (read-only)")
-    print("target {quoted(path)} bytes={bytes} sector=512 gpt={d.original.id}")
+    print("target {reader.quoted(path)} bytes={bytes} sector=512 gpt={d.original.id}")
     for p in d.original.parts {
         var action = if d.whole then "delete" else "keep"
         for x in d.changes {
             if x.slot == p.slot && x.action == "delete" { action = "delete" }
         }
-        print("{action} {p.slot} {p.first} {p.last} {p.kind} {p.id} {p.attrs} {quoted(p.name)}")
+        print("{action} {p.slot} {p.first} {p.last} {p.kind} {p.id} {p.attrs} {reader.quoted(p.name)}")
     }
     for x in d.changes {
-        if x.action == "create" { print("create {x.slot} {x.first} {x.last} {x.kind} {quoted(x.name)}") }
+        if x.action == "create" { print("create {x.slot} {x.first} {x.last} {x.kind} {reader.quoted(x.name)}") }
     }
 }
 
 fn draft_plan(fd: int, bytes: int, path: str, args: List[str]) -> int {
-    let mbr = diskio.exact(fd, 0, SECTOR) else |_| { problem("read", "lba=0"); return 4 }
-    let t = read_gpt(fd, bytes / SECTOR, mbr, true) else |e| {
+    let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { problem("read", "lba=0"); return 4 }
+    let t = reader.read_gpt(fd, bytes / reader.SECTOR, mbr, true, true) else |e| {
         return match e { io => 4, _ => 3 }
     }
     let draft = build_draft(t, bytes, args) else |e| {
