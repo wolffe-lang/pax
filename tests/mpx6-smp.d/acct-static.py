@@ -150,6 +150,9 @@ def selftest():
         ('the fast path writes another word', edit('percpu.ACCT_FROM, now', 'percpu.CURRENT, now'), ['(a) fast_charge writes']),
         ('an unclassified reader', {**GOOD, 'kernel/procfs/procfs.lu': 'fn peek(s: u64) {\n    sched.field(s, offset_of(Thread, cpu))\n}\n'},
          ['(d) peek']),
+        ('a one-line function before a reader', {**GOOD, 'kernel/procfs/procfs.lu': 'fn one(s: u64) -> u64 { s }\n'
+                                                 'fn peek(s: u64) {\n    sched.field(s, offset_of(Thread, cpu))\n}\n'},
+         ['(d) peek']),
         ('another function touches the charge', edit('fn account(from: u64) {', 'fn account(from: u64) {\n    percpu.put(r, percpu.AC_SYS, 0)'),
          ['(e) account']),
     ]
