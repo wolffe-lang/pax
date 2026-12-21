@@ -3290,3 +3290,17 @@ paired by index, byte for byte.
 | wolf 0.2.35's x86_64 Linux release archive (`4cc4045b…`) | 0.2.35 | the org's own | run | the baseline of each measurement; `tests/kernel-as` K3's compiler without the seam |
 | lupin 0.1.64's x86_64 Linux release archive (`4a88f2af…`, release 482260134) | 0.1.64 | GPL-3.0-or-later with the wolf Training Data Permission | run | `tests/mkw` step 6's second machine |
 | GNU binutils (`readelf -SW`, `objdump -d`, `nm -S`) | the host's | GPL-3.0-or-later | run | section sizes, the largest stack frame of each kernel, symbol lookups |
+
+## px261 — the block layer's and the cache's counters
+
+No Linux source and no other kernel's or file system's source was read; nothing was copied. The counters, their
+buckets and the map of each disk's units are written from this kernel's own block layer and cache. The rows hold them
+to raw reads of known sizes and offsets and to files of known bytes, made and checked with pinned e2fsprogs run as
+black boxes.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/block` (`request`, `reap`, `launch`, `launch_chain`, `prefetch`, `cached`, `fresh_as`, `take_clean`, `hand_pick`, `victim`, `settle`, `unhash`, `rehash`, `give_up`, `forget`, `raw_wrote`, `stray`), `kernel/ext2` (`rprefetch`), `kernel/tree` (`prefetch`, `read`, `span`, `fill_run`, `vwrite`), `kernel/vm` (`fault_read`), `kernel/files` (`blk_in`), `kernel/procfs` (`paxcpus`) | this tree | where each request is made and finished, and where each key enters and leaves the cache |
+| PAX's own `tests/mpx6-ext2-cache.d` (`rows.py`, `rows-selftest.py`, `flush-hold.py`), `tests/mpx6-smp.d` (`block-words.py`, `fs-census.py`, `fault-purpose.py`, `clock-hand.py`, `mm-contexts.py`), `user/elf/churn.c` | this tree | the rows' boots and the static rows the change keeps |
+| man-pages `pread(2)`, `read(2)`, `write(2)`, `fsync(2)`, `sync(2)`, `proc(5)` | 6.x, knowledge | the probe's calls |
+| e2fsprogs 1.47.0 (`mke2fs -t ext2 -b 4096 -I 256 -d`, `debugfs`: `dump`; `e2fsck -fn`) | run | the rows' disk and its check |
