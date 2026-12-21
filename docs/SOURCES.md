@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Kernel lock: futex outcomes and the detail build
+
+- PAX at `bec2714` (the held counter): `kernel/futex`, `kernel/sched`'s futex waits, wakes and deadlines,
+  `kernel/klock`, `kernel/percpu`, `kernel/interrupts`' system call dispatch and return path, `kernel/files`' path
+  walk and file reads, `kernel/tree`'s read, `kernel/uaccess`' copies, `kernel/procfs`, `tools/build-kernel`'s
+  `--test-words` (the pattern the detail build follows). man-pages `futex(2)` for the operations' outcomes. The Linux
+  x86-64 system call numbers PAX already uses. The Intel SDM vol. 2 for RDTSC. No other kernel's source was consulted.
+
 ## Kernel lock held counter
 
 - PAX at `b91e829` (the wait counters): `kernel/klock`, `kernel/percpu`, `kernel/interrupts`' entry and its frame,
