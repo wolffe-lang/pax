@@ -257,3 +257,14 @@ pub fn timed_tail(_slot: u64, _tid: u64, _why: u64, _burst: u64, _bound: u64) {}
 /// `pid` and the TSC's rate `hz`. The test build keeps a record of each.
 /// Nothing as shipped.
 pub fn disk_wait(_kind: u64, _t0: u64, _t1: u64, _hand: u64, _r: u64, _pid: u64, _hz: u64) {}
+
+/// px259 (Car 3b): a duty write to slot `s` (kernel/sched's revoke_written, before its revoke). Nothing as shipped; a
+/// test kernel stamps the watched slot's writes (tests/mpx6-smp.d/testwords.lu).
+pub fn rp_duty(_s: u64) {}
+
+/// px259 (Car 3b): one try of kernel/fastcall's dispatch for slot `s`: opened at `open`, committed (outcome 0) at
+/// `commit`, revoked (100) or refused (kernel/sched's RP_* cause). Nothing as shipped.
+pub fn rp_try(_s: u64, _open: u64, _commit: u64, _outcome: u64) {}
+
+/// px259 (Car 3b): a test answer's compute held open `n` TSC cycles (tests/mpx6-smp.d/rp3b-stage.py). Nothing as shipped.
+pub fn rp_spin(_n: u64) {}
