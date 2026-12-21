@@ -3484,6 +3484,7 @@ static void row_wake(void) {
 #include "remap-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
+#include "fcount-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
@@ -3668,6 +3669,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_dead();
         } else if (same(mode, "one")) {
             row_refuse();
+            row_fcount();
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
@@ -3682,6 +3684,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_share();
         } else if (same(mode, "wake")) {
             row_wake(); /* pax#852 */
+            row_fcount();
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
