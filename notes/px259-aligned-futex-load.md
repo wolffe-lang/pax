@@ -36,8 +36,8 @@ Every other aligned 4-byte `uaccess.get` (ioctl and socket option integers, amon
   different one -EAGAIN; the protected page -EFAULT; a misaligned word -EINVAL). Red: `observed a value never
   stored` when any wait matched. A tear needs the store to land between two byte loads, so the row shows the old
   read only when the race is met; a green on the old read is no witness.
-- Both rows were committed before the change. MM-FUTEX-LOAD reads red there by construction; MM-FUTEX-ATOMIC's red
-  there is the guest bundle's to show.
+- Both rows were committed before the change, and both read red there on a KVM host: MM-FUTEX-LOAD by construction,
+  MM-FUTEX-ATOMIC because the race was met (section 4).
 
 ## 3. Control
 
@@ -52,10 +52,19 @@ loop`, and, when the race is met, `FAIL MM-FUTEX-ATOMIC smp=4 futexoff: observed
   `uaccess.get_held`); class and boundary unchanged, MM-CENSUS green.
 - The compiled object (native tier, wolf 0.2.35) has the branch as one `movl (%rax), %eax` after the translation;
   the byte loop's loads stay `movzbq`.
-- Guest rows: a sealed bundle (base, rows, change and control, each its own `tests/mpx6-smp`), run on a KVM host.
+- Guest rows, one sealed take on a KVM host (16 processors), each commit its own `tests/mpx6-smp` with the futexoff,
+  one, nosmp, memory, wake and exitoff kinds, native tier, BIOS. The commits were the same changes on a later base
+  (the kernel lock's wait, held and futex outcome counters); this branch moves them to trunk unchanged but for the
+  re-declared fingerprints.
+  - before the change (rows): `FAIL MM-FUTEX-LOAD expected one aligned 32-bit read before the byte loop`, and
+    MM-FUTEX-ATOMIC red at both widths. The race was met: 1,850 of the 8,192 zero-timeout waits at 4 processors and
+    1,725 at 16 matched a value the word never held (`again 6342 match 1850`, `again 6467 match 1725`).
+  - the change: every row green, no red beyond the base's; `again 8192 match 0` at 4 and at 16.
+  - the control: the same two reds; 1,828 and 1,610 matches.
+  - the compiled get_held in each kernel: one 32-bit load in the change's and the control's, none before.
 
 ## 5. Not verified here
 
-The release tier's object was not disassembled. No guest boot ran on the build host; the guest rows' verdicts are
-the bundle's. No timing claim: the aligned read does one page check and translation instead of four, which is not
-measured.
+The release tier's object was not disassembled. The guest take ran on the later base, not on this branch's commits;
+this branch's own guest evidence is CI's. No timing claim: the aligned read does one page check and translation
+instead of four, which is not measured.
