@@ -3255,8 +3255,8 @@ fn end_others(l: u64, keep: u64, status: u64) {
             // the space it borrowed: nothing is done to it here, and
             // `own_borrowed` (below) leaves the space to it.
             thread_gone()
+            put_field(t, offset_of(Thread, rst), W_NONE) // plant: the rst clear before the put_field to DEAD
             put_field(t, offset_of(Thread, state), DEAD)
-            put_field(t, offset_of(Thread, rst), W_NONE)
             reach(t) // px166 (step 5a): running on another processor, it is switched off now (`kick`)
             // px102: a traced non-leader reports its own death (ptrace(2):
             // "every tracee in its thread group reports its death"; at an
