@@ -288,7 +288,6 @@ use log
 use paging
 use panic
 use percpu
-use jdue
 use smp
 use speaker
 use sync
@@ -688,10 +687,7 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     if percpu.get(percpu.mine(), percpu.POKED) != 0 {
         return RP_RESCHED
     }
-    if jdue.get() != 0 {
-        return RP_VETO
-    }
-    0
+    0 // plant: the journal veto not read
 }
 
 /// px259 (Car 3b): commit the permit opened for slot `s1 - 1`: true when no producer revoked it.
