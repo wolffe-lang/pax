@@ -595,6 +595,103 @@ fn put_field(s: u64, off: int, v: u64) {
         futex_detach(s)
     }
     store_field(s, off, v)
+    revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
+}
+
+/// px259 (Car 3b): after put_field's store of a return duty (CONTRACT item 3) to another thread than the running one -
+/// its state, pend or tracer - the permit open for it on its processor is revoked; a gpend, the group's word on its
+/// lead `s`, revokes every permit open for a thread of that group, the writer's own siblings included. A test kernel
+/// stamps the write first (kernel/testwords' rp_duty; nothing as shipped).
+fn revoke_written(s: u64, off: int) {
+    let gp = off == offset_of(Thread, gpend)
+    let duty = gp || off == offset_of(Thread, state) || off == offset_of(Thread, pend) || off == offset_of(Thread, tracer)
+    if !duty {
+        return
+    }
+    testwords.rp_duty(s)
+    if !gp {
+        let x = if s == cur() { 0 } else { slot_word(s, W_CPU) }
+        if x != 0 {
+            percpu.revoke(smp.record(x - 1), s + 1)
+        }
+        return
+    }
+    let bound = smp.bound()
+    var i: u64 = 0
+    while i < bound {
+        let r = smp.record(i)
+        let w = if r == 0 { 0 } else { percpu.get(r, percpu.RP_WORD) }
+        if (w & 3) == 1 && field((w >> 2) - 1, offset_of(Thread, lead)) == s {
+            percpu.revoke(r, w >> 2)
+        }
+        i += 1
+    }
+}
+
+/// px259 (Car 3b): the return permit's refusals, by cause (kernel/fastcall counts them; 0 none).
+pub const RP_PENDING: u64 = 1 // a pending signal bit, own or group, masked ones included
+pub const RP_TRACER: u64 = 2
+pub const RP_STEP: u64 = 3 // TF in the caller's RFLAGS
+pub const RP_ENDED: u64 = 4 // ended in place, or an owed exit stop
+pub const RP_CALL: u64 = 5 // rst or W_KEYS left by a call (syscall_begins would clear them)
+pub const RP_TRACE: u64 = 6 // a trace_state word
+pub const RP_RESCHED: u64 = 7 // a reschedule pending on this processor
+
+/// px259 (Car 3b): open this processor's return permit for the running thread (kernel/fastcall, interrupts off, the
+/// kernel lock not held): its slot + 1, or 0 for the idle loop.
+pub fn permit_open() -> u64 {
+    let c = cur()
+    if idle(c) || c >= SLOTS {
+        return 0
+    }
+    // # Safety: this processor's record; one aligned word.
+    unsafe { ((percpu.mine() + percpu.RP_WORD) as *u64).atomic_store(((c + 1) << 2) | 1, Order.seq_cst) }
+    c + 1
+}
+
+/// px259 (Car 3b): the first return duty the locked return would do for the running thread, read after the open (each
+/// producer revokes after its write, so a write after this read fails the commit): 0 none, else its RP_* cause.
+/// `rflags` is the caller's saved RFLAGS.
+pub fn permit_refusal(rflags: u64) -> u64 {
+    let c = cur()
+    let l = field(c, offset_of(Thread, lead))
+    if (field(c, offset_of(Thread, pend)) | field(l, offset_of(Thread, gpend))) != 0 {
+        return RP_PENDING
+    }
+    if field(c, offset_of(Thread, tracer)) != 0 {
+        return RP_TRACER
+    }
+    if (rflags & 0x100) != 0 {
+        return RP_STEP
+    }
+    if ended_here() || owes_exit_stop() {
+        return RP_ENDED
+    }
+    if field(c, offset_of(Thread, rst)) != W_NONE || slot_word(c, W_KEYS) != 0 {
+        return RP_CALL
+    }
+    if trace_state.any(c) {
+        return RP_TRACE
+    }
+    if percpu.get(percpu.mine(), percpu.POKED) != 0 {
+        return RP_RESCHED
+    }
+    0
+}
+
+/// px259 (Car 3b): commit the permit opened for slot `s1 - 1`: true when no producer revoked it.
+pub fn permit_commit(s1: u64) -> bool {
+    // # Safety: as `permit_open`.
+    let (_old, ok) = unsafe {
+        ((percpu.mine() + percpu.RP_WORD) as *u64).atomic_cas((s1 << 2) | 1, 0, Order.seq_cst, Order.seq_cst)
+    }
+    ok
+}
+
+/// px259 (Car 3b): close this processor's permit after a refusal or a failed commit.
+pub fn permit_close() {
+    // # Safety: as `permit_open`.
+    unsafe { ((percpu.mine() + percpu.RP_WORD) as *u64).atomic_store(0, Order.seq_cst) }
 }
 
 // Only put_field and the link writer below use this primitive. Updating
