@@ -31,6 +31,7 @@ SPANS = {
     'S_SCRS': (lambda c: c['DISKS'], 'DISKS sector frames'),
     'S_DEVF': (lambda c: c['DISKS'] * c['DEVF'], 'DISKS x DEVF device-table frames'),
     'S_LAT': (lambda c: c['LAT_WORDS'], 'LAT_WORDS request-latency words (pax#957)'),
+    'S_IO': (lambda c: c['IO_WORDS'], 'IO_WORDS block-layer counters and the map\'s top frames (px261)'),
 }
 
 
