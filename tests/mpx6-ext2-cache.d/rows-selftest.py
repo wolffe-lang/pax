@@ -134,6 +134,98 @@ def hold_take(flush=14, victim=20, under_us=11900000, held=15, meta_write=14, da
         "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
 
 
+IO_LINES = {  # px261: /proc/pax-cpus' io-* lines and their keys, as kernel/procfs prints them
+    "io-reads": ("meta", "data", "run", "queue", "journal", "other"),
+    "io-rsect": ("meta", "data", "run", "queue", "journal", "other"),
+    "io-size": ("512", "1k", "2k", "4k", "8k", "16k", "32k", "64k", "128k", "more"),
+    "io-lat": ("64us", "128us", "256us", "512us", "1ms", "2ms", "4ms", "8ms", "16ms", "more", "sum-us", "late"),
+    "io-cache": ("hits", "misses", "ready", "inflight", "taken", "admitted"),
+    "io-evict": ("clean-data", "clean-meta", "written-data", "written-meta", "refused", "dropped", "failed", "given",
+                 "forget", "raw", "stray"),
+    "io-ahead": ("issued", "used", "unused"),
+    "io-map": ("on", "frames", "untracked"),
+    "io-kind": tuple(f"{g}-{k}" for g in ("meta", "data", "other") for k in ("cold", "reread", "written")),
+    "io-kreq": ("cold", "reread", "written", "untracked"),
+    "io-reuse": ("2m", "8m", "32m", "128m", "512m", "2g", "more"),
+}
+
+
+def io_reads(c, path, sizes, kinds, kreq, map_on, reuse=None):
+    """px261: requests of `sizes` sectors (one each) on `path` added to counters `c`: their size buckets, sectors and
+    latency (512us each); with the map, their units' kinds ({kind: units}), request kinds and reuse buckets."""
+    for n in sizes:
+        b = next(name for name, most in (("512", 1), ("1k", 2), ("2k", 4), ("4k", 8), ("8k", 16), ("16k", 32),
+                                         ("32k", 64), ("64k", 128), ("128k", 256), ("more", 1 << 62)) if n <= most)
+        c["io-size"][b] += 1
+        c["io-reads"][path] += 1
+        c["io-rsect"][path] += n
+        c["io-lat"]["512us"] += 1
+        c["io-lat"]["sum-us"] += 400
+    if map_on:
+        for k, u in kinds.items():
+            c["io-kind"][k] += u
+        for k, r in kreq.items():
+            c["io-kreq"][k] += r
+        for k, u in (reuse or {}).items():
+            c["io-reuse"][k] += u
+
+
+def iocount_take(on=True, plant=None):
+    """px261: one iocount (or, `on` False, iocountoff) boot's serial text from a counting model of a kernel that is
+    right, `plant` one fault in it: `reread` (the map records no read), `hist` (a 12 KiB request counted in 8k),
+    `evict` (one take-back with no reason), `offkinds` (kinds counted with the map off), `ahead` (a read-ahead block
+    used twice), `none` (no io-* lines)."""
+    c = {line: dict.fromkeys(keys, 0) for line, keys in IO_LINES.items()}
+    c["io-map"]["on"] = 1 if on else 0
+    lines = []
+
+    def at(point):
+        if plant == "none":
+            return
+        if on:
+            c["io-map"]["frames"] = 9
+        for line, keys in IO_LINES.items():
+            lines.append(f"iocount: {point} {line} " + " ".join(f"{k} {c[line][k]}" for k in keys))
+
+    at("start")
+    at("hist0")
+    io_reads(c, "other", (8, 16, 16 if plant == "hist" else 24, 128, 256), {"other-cold": 54}, {"cold": 5}, on)
+    if plant == "hist":
+        c["io-rsect"]["other"] += 8  # the 12 KiB request in 8k: its 24 sectors still counted on its path
+    at("hist")
+    at("rr0")
+    io_reads(c, "other", (64,), {"other-cold": 8}, {"cold": 1}, on)
+    at("rr1")
+    if plant == "reread":
+        io_reads(c, "other", (64,), {"other-cold": 8}, {"cold": 1}, on)
+    else:
+        io_reads(c, "other", (64,), {"other-reread": 8}, {"reread": 1}, on, {"2m": 8})
+    at("rr2")
+    at("cold0")
+    io_reads(c, "meta", (8,), {"meta-cold": 1}, {"cold": 1}, on)
+    io_reads(c, "queue", (256,) * 8, {"data-cold": 256}, {"cold": 8}, on)
+    c["io-ahead"]["issued"] += 255
+    c["io-ahead"]["used"] += 255 + (1 if plant == "ahead" else 0)
+    c["io-cache"]["misses"] += 257
+    lines.append("iocount: cold 1048576 bytes, 0 differ")
+    at("cold")
+    c["io-cache"]["taken"] += 600
+    c["io-evict"]["clean-data"] += 590 - (1 if plant == "evict" else 0)
+    c["io-evict"]["clean-meta"] += 10
+    at("aw0")
+    io_reads(c, "queue", (256,) * 28 + (128,) * 2, {"data-written": 928}, {"written": 30}, on, {"2m": 400, "8m": 528})
+    c["io-cache"]["taken"] += 928
+    c["io-evict"]["clean-data"] += 928
+    lines.append("iocount: aw 4194304 bytes, 0 differ")
+    at("aw")
+    at("end")
+    if plant == "offkinds" and not on:
+        lines = [l.replace("io-kind meta-cold 0", "io-kind meta-cold 1") if " end io-kind " in l else l for l in lines]
+    lines.append("iocount: end")
+    lines.append("PAX: init /bin/churn ended with status 0; nothing left to run")
+    return "\n".join(lines) + "\n"
+
+
 def run_case(rows, takes, method="klock", row="klock2"):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
@@ -146,6 +238,7 @@ def run_case(rows, takes, method="klock", row="klock2"):
             self.klock_disks = {"ext2": Path("/nonexistent/klock-ext2.img")}
             self.hold_kernels = {"native": Path("/nonexistent/hold.elf")}
             self.large_checks = dict(CHECKS)
+            self.iocount_disk = Path("/nonexistent/iocount.img")  # px261
             self.left = list(takes)
             self.boots = 0
 
@@ -252,6 +345,32 @@ def main():
     ]
     for title, takes, boots, failed, expect in witness:
         good += check(rows, title, takes, boots, failed, expect, "klockhold", "klockhold")
+    # px261: the counters' rows on canned iocount and iocountoff boots, right and with one fault each
+    io_on = ("HIST", "BOOKS", "REREAD", "COLD", "AFTERWRITE", "EVICT", "MAP")
+    io_off = ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP")
+
+    def io_expect(row, names, red=()):
+        return {f"IOCOUNT-{n}-{row}": ["FAIL" if n in red else "PASS"] for n in names}
+
+    iocases = [
+        ("iocount, the counters right: every IOCOUNT row passes", "iocount", iocount_take(), 0, io_expect("iocount", io_on)),
+        ("iocountoff, the counters right, no map: every IOCOUNT row passes", "iocountoff", iocount_take(on=False), 0,
+         io_expect("iocountoff", io_off)),
+        ("the plant: the map records no read: IOCOUNT-REREAD alone fails", "iocount", iocount_take(plant="reread"), 1,
+         io_expect("iocount", io_on, ("REREAD",))),
+        ("a 12 KiB request counted in 8k: HIST and BOOKS fail", "iocount", iocount_take(plant="hist"), 2,
+         io_expect("iocount", io_on, ("HIST", "BOOKS"))),
+        ("a take-back with no reason: EVICT fails", "iocount", iocount_take(plant="evict"), 1,
+         io_expect("iocount", io_on, ("EVICT",))),
+        ("a read-ahead block used twice: COLD fails", "iocount", iocount_take(plant="ahead"), 1,
+         io_expect("iocount", io_on, ("COLD",))),
+        ("kinds counted with the map off: MAP fails", "iocountoff", iocount_take(on=False, plant="offkinds"), 1,
+         io_expect("iocountoff", io_off, ("MAP",))),
+        ("no io-* lines (a kernel without the counters): every IOCOUNT row fails", "iocount",
+         iocount_take(plant="none"), len(io_on), io_expect("iocount", io_on, io_on)),
+    ]
+    for title, row, text, failed, expect in iocases:
+        good += check(rows, title, [text], 1, failed, expect, "iocount", row)
     er = load_expected_red()
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
@@ -262,7 +381,7 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + 1
+    total = len(cases) + 1 + len(witness) + 1 + len(iocases)
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
