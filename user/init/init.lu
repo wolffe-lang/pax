@@ -190,12 +190,12 @@ fn main() -> int {
     let saved = tc_save(0) == 0
     let line = console_line()
     mount_runtime()
+    boot_hooks()
     package_gate()
     run_dirs()
     boot_clean()
     boot_record()
     boot_utmp()
-    boot_hooks()
     let _dropped = ioctl(0, TIOCNOTTY, 0)
     var pause = 0
     loop {
