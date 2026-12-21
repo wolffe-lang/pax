@@ -234,6 +234,35 @@
 #             halt: inode, mode, links, owner, group, size, blocks and the access, modification and change times to
 #             the nanosecond, and statx's birth time against the creation time; the two set times as set.
 #   C1, C2 and C5 as above, for each of the three boots.
+# The block layer's and the cache's counters (px261): /proc/pax-cpus' io-* lines after io-late (kernel/block's
+# `io_*`; the names and words in kernel/procfs's `paxcpus`). Two boots on a 1 GiB ext2 disk behind QEMU's AHCI,
+# /dev/sda, holding /cold (IOCOUNT_COLD bytes, byte i = (i * 131 + (i >> 12) * 7) mod 256), and a blank second AHCI
+# disk, /dev/sdb; `churn iocount /mnt /dev/sdb` (churn.c says the points it prints every io line at):
+#   iocount     with `pax.iomap` on the command line: the map of each disk's 4 KiB units is kept;
+#   iocountoff  without it: the map is not kept, every other counter is.
+#   C0-iocount   the disk clean (e2fsck -fn), /cold on it as made (debugfs dump).
+#   C1, C2, C5 as above, for each boot (sda's lines).
+#   IOCOUNT-HIST-<boot>   over hist0..hist (five raw reads of new ranges of /dev/sdb, 4, 8, 12, 64 and 128 KiB): the
+#             read requests by size, exactly one more in each of the 4k, 8k, 16k, 64k and 128k buckets and none in
+#             another; `other` (raw I/O) 5 more requests and 432 more sectors, every other path none.
+#   IOCOUNT-BOOKS-<boot>  from start to end: the size buckets, the paths and the latency buckets each sum to the same
+#             number of read requests, the paths' sectors to the size buckets' share of them (no request in two
+#             buckets, none left out), `late` at most them all; with the map, the request kinds sum to them too and
+#             the unit kinds (with `untracked`) to the 4 KiB units the read sectors cover.
+#   IOCOUNT-REREAD-iocount  rr0..rr1, 32 KiB of /dev/sdb at 16 MiB read the first time: other-cold +8 units and one
+#             more all-cold request; rr1..rr2, the same 32 KiB again: other-reread +8, one more re-read request, and
+#             the 8 units in the reuse bucket 2m (nothing admitted to the cache between the two reads).
+#   IOCOUNT-COLD-<boot>   cold0..cold, /cold read to its end in 4 KiB reads: its bytes right; read-ahead issued and
+#             used equal and more than none, none evicted unused; with the map, data-cold +IOCOUNT_COLD / 4096 units
+#             and no data unit re-read or read after a write.
+#   IOCOUNT-AFTERWRITE-<boot>  aw0..aw, /aw (written, fsynced and closed: 4 MiB, more than the cache's 512 buffers)
+#             read back: its bytes right; with the map, data-written at least 512 and at most 1024 units, no data unit
+#             cold or re-read, and every one of them in the reuse buckets 2m and 8m (each came back within 2,048
+#             buffers admitted).
+#   IOCOUNT-EVICT-<boot>  over the writes and the read-back (cold..aw): buffers taken back by the hand equal clean
+#             data + clean metadata + written data + written metadata + refused writes landed, and more than none.
+#   IOCOUNT-MAP-<boot>    at end: iocount, the map on, at least one frame and at most IOCOUNT_MAP_FRAMES, none
+#             untracked; iocountoff, off, no frame, and every kind, request kind and reuse bucket 0.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -267,10 +296,10 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "fetchfault", "fetchstat")
+        "waitrec", "waitread", "fetch", "fetchfault", "fetchstat", "iocount", "iocountoff")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch", "fetchfault", "fetchstat")
+                "waitrec", "waitread", "fetch", "fetchfault", "fetchstat", "iocount", "iocountoff")
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 100000
 FETCH_FILE = "/mnt/tree/d000/f000"
@@ -281,6 +310,23 @@ FETCHSTAT_N = 100000
 FETCHSTAT_FILE = "/mnt/tree/d000/f001"
 FETCHSTAT_BAND = (1.5, 2.5)
 FETCHSTAT_TIMES = ((1600000000, 111111111), (1650000000, 222222222))
+# px261: the counters' two boots (with and without the map), their disk and /cold, the map's frames at most, and the
+# read-back file's 4 KiB units
+IOCOUNT_ROWS = ("iocount", "iocountoff")
+IOCOUNT_DISK = 1 << 30
+IOCOUNT_COLD = 1 << 20
+IOCOUNT_AW_UNITS = 1024
+IOCOUNT_MAP_FRAMES = 64
+# /proc/pax-cpus' io-* lines (px261): each `name key value ...`; the size buckets and their largest request in
+# sectors, the read paths, the latency buckets, and the map's kinds by path group
+IO_SIZE = (("512", 1), ("1k", 2), ("2k", 4), ("4k", 8), ("8k", 16), ("16k", 32), ("32k", 64), ("64k", 128),
+           ("128k", 256), ("more", None))
+IO_PATHS = ("meta", "data", "run", "queue", "journal", "other")
+IO_LAT = ("64us", "128us", "256us", "512us", "1ms", "2ms", "4ms", "8ms", "16ms", "more")
+IO_KINDS = tuple(f"{g}-{k}" for g in ("meta", "data", "other") for k in ("cold", "reread", "written"))
+IO_KREQ = ("cold", "reread", "written", "untracked")
+IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
+IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -731,6 +777,180 @@ class Suite:
                  f"{KLOCK_DISK >> 30} GiB, clean")
         if why:
             sys.exit(1)
+
+    def build_iocount(self):
+        """C0-iocount (px261): /cold, the ext2 disk holding it, clean, /cold on it as made."""
+        why = []
+        seed = self.out / "iocount-seed"
+        seed.mkdir()
+        cold = bytes((i * 131 + (i >> 12) * 7) & 0xff for i in range(IOCOUNT_COLD))
+        (seed / "cold").write_bytes(cold)
+        env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
+        disk = self.out / "iocount.img"
+        with disk.open("wb") as f:
+            f.truncate(IOCOUNT_DISK)
+        r = process(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-I", "256", "-E", "root_owner=0:0",
+                     "-L", "pax-iocount", "-U", "5ca1ab1e-0000-4000-8000-000000000261", "-d", seed, disk],
+                    capture_output=True, text=True, env=env)
+        if r.returncode:
+            die("mke2fs (iocount):\n" + r.stdout + r.stderr)
+        r = process(["e2fsck", "-fn", disk], capture_output=True, text=True)
+        if r.returncode:
+            why.append("the new disk is not clean: " + r.stdout[-400:])
+        got = self.out / "iocount-cold"
+        process(["debugfs", "-R", f"dump /cold {got}", disk], capture_output=True)
+        if not got.exists() or got.read_bytes() != cold:
+            why.append("/cold on the disk is not as made")
+        got.unlink(missing_ok=True)
+        shutil.rmtree(seed)
+        self.iocount_disk = disk
+        self.row("C0-iocount", not why, "; ".join(why) if why else
+                 f"/cold ({IOCOUNT_COLD} bytes) verified on an ext2 disk of {IOCOUNT_DISK >> 30} GiB, clean")
+        if why:
+            sys.exit(1)
+
+    @staticmethod
+    def io_points(text):
+        """px261: the probe's io lines, {point: {line name: {key: value}}} (`iocount: POINT NAME k v ...`)."""
+        pts = {}
+        for m in re.finditer(r"^iocount: (\S+) (io(?:-[a-z]+)?) ((?:\S+ \d+)(?: \S+ \d+)*)$", text, re.M):
+            pairs = m.group(3).split()
+            pts.setdefault(m.group(1), {})[m.group(2)] = {pairs[i]: int(pairs[i + 1]) for i in range(0, len(pairs), 2)}
+        return pts
+
+    @staticmethod
+    def io_diff(pts, a, b, line):
+        """px261: line `line`'s differences from point a to b ({key: n}), or None when either is missing."""
+        la, lb = pts.get(a, {}).get(line), pts.get(b, {}).get(line)
+        if la is None or lb is None:
+            return None
+        return {k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)}
+
+    def iocount(self, row):
+        """px261: the counters' boot (`iocount` with the map, `iocountoff` without) and its rows."""
+        on = row == "iocount"
+        line = "/bin/churn iocount /mnt /dev/sdb"
+        disk, text, rc = self.boot(row, line, self.iocount_disk, "ext2", ahci=True, raw=True,
+                                   cmdline="pax.iomap" if on else None)
+        self.common(row, text, rc, "iocount: end", "sda")
+        pts = self.io_points(text)
+        need = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
+                "io-kreq", "io-reuse")
+        missing = [f"{p} {n}" for p in ("start", "hist0", "hist", "rr0", "rr1", "rr2", "cold0", "cold", "aw0", "aw",
+                                        "end") for n in need if n not in pts.get(p, {})]
+        if missing:
+            for name in ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP") + (("REREAD",) if on else ()):
+                self.row(f"IOCOUNT-{name}-{row}", False, f"no {missing[0].split()[1]} line at `{missing[0].split()[0]}` "
+                         f"({len(missing)} lines missing): the kernel prints none")
+            self.fsck(row, disk)
+            return
+        d = lambda a, b, n: self.io_diff(pts, a, b, n)
+        # IOCOUNT-HIST: one more request in each of five buckets, none elsewhere; raw I/O's 5 requests, 432 sectors
+        size, reads, rsect = d("hist0", "hist", "io-size"), d("hist0", "hist", "io-reads"), d("hist0", "hist", "io-rsect")
+        want = {"4k": 1, "8k": 1, "16k": 1, "64k": 1, "128k": 1}
+        bad = [f"{b} +{size.get(b, 0)}, want +{want.get(b, 0)}" for b, _m in IO_SIZE if size.get(b, 0) != want.get(b, 0)]
+        bad += [f"{p} +{reads.get(p, 0)} requests, want +{5 if p == 'other' else 0}" for p in IO_PATHS
+                if reads.get(p, 0) != (5 if p == "other" else 0)]
+        if rsect.get("other", 0) != 432:
+            bad.append(f"other +{rsect.get('other', 0)} sectors, want +432")
+        self.row(f"IOCOUNT-HIST-{row}", not bad, "; ".join(bad) if bad else
+                 "five raw reads: one more request in each of 4k, 8k, 16k, 64k and 128k, none elsewhere; other +5 "
+                 "requests, +432 sectors")
+        # IOCOUNT-BOOKS: every read request in one size bucket, one path and one latency bucket (start to end)
+        size, reads, rsect = d("start", "end", "io-size"), d("start", "end", "io-reads"), d("start", "end", "io-rsect")
+        lat, kreq, kind = d("start", "end", "io-lat"), d("start", "end", "io-kreq"), d("start", "end", "io-kind")
+        mp = d("start", "end", "io-map")
+        n = sum(reads.get(p, 0) for p in IO_PATHS)
+        bad = []
+        if sum(size.get(b, 0) for b, _m in IO_SIZE) != n:
+            bad.append(f"size buckets {sum(size.get(b, 0) for b, _m in IO_SIZE)}, paths {n}")
+        if sum(lat.get(b, 0) for b in IO_LAT) != n:
+            bad.append(f"latency buckets {sum(lat.get(b, 0) for b in IO_LAT)}, paths {n}")
+        if lat.get("late", 0) > n:
+            bad.append(f"late {lat.get('late', 0)} of {n}")
+        sectors = sum(rsect.get(p, 0) for p in IO_PATHS)
+        lo = hi = prev = 0
+        for b, most in IO_SIZE:
+            lo += size.get(b, 0) * (prev + 1)
+            hi = None if hi is None or (most is None and size.get(b, 0)) else hi + size.get(b, 0) * (most or 0)
+            prev = most or prev
+        if sectors < lo or (hi is not None and sectors > hi):
+            bad.append(f"{sectors} sectors in {n} requests do not fit their buckets ({lo} to {hi})")
+        if on:
+            if sum(kreq.get(k, 0) for k in IO_KREQ) != n:
+                bad.append(f"request kinds {sum(kreq.get(k, 0) for k in IO_KREQ)}, paths {n}")
+            units = sum(kind.get(k, 0) for k in IO_KINDS) + mp.get("untracked", 0)
+            if not (sectors // 8 <= units <= sectors // 8 + 2 * n):
+                bad.append(f"unit kinds {units} for {sectors} sectors in {n} requests")
+        self.row(f"IOCOUNT-BOOKS-{row}", not bad and n > 0, "; ".join(bad) if bad else
+                 f"{n} read requests ({sectors} sectors) each in one size bucket, one path and one latency bucket"
+                 + (", one request kind; every unit one kind" if on else ""))
+        # IOCOUNT-REREAD: the same 32 KiB read twice, cold then re-read
+        if on:
+            k1, k2 = d("rr0", "rr1", "io-kind"), d("rr1", "rr2", "io-kind")
+            q1, q2 = d("rr0", "rr1", "io-kreq"), d("rr1", "rr2", "io-kreq")
+            u2 = d("rr1", "rr2", "io-reuse")
+            bad = []
+            if k1.get("other-cold", 0) != 8 or q1.get("cold", 0) != 1:
+                bad.append(f"first read: other-cold +{k1.get('other-cold', 0)}, want +8; cold requests "
+                           f"+{q1.get('cold', 0)}, want +1")
+            if k2.get("other-reread", 0) != 8 or q2.get("reread", 0) != 1:
+                bad.append(f"second read: other-reread +{k2.get('other-reread', 0)}, want +8; re-read requests "
+                           f"+{q2.get('reread', 0)}, want +1")
+            if u2.get("2m", 0) != 8:
+                bad.append(f"second read: reuse 2m +{u2.get('2m', 0)}, want +8")
+            self.row(f"IOCOUNT-REREAD-{row}", not bad, "; ".join(bad) if bad else
+                     "first read: 8 units cold, one cold request; second: 8 units re-read, one re-read request, all in "
+                     "reuse 2m")
+        # IOCOUNT-COLD: /cold read once: its bytes; read-ahead issued = used; with the map, its units cold
+        got = re.search(r"^iocount: cold (\d+) bytes, (\d+) differ$", text, re.M)
+        ah, kind = d("cold0", "cold", "io-ahead"), d("cold0", "cold", "io-kind")
+        bad = []
+        if not got or int(got.group(1)) != IOCOUNT_COLD or int(got.group(2)) != 0:
+            bad.append("/cold: " + (f"{got.group(1)} bytes, {got.group(2)} differ" if got else "no `iocount: cold` line"))
+        if not (ah.get("issued", 0) > 0 and ah.get("used", 0) == ah.get("issued", 0) and ah.get("unused", 0) == 0):
+            bad.append(f"read-ahead issued +{ah.get('issued', 0)}, used +{ah.get('used', 0)}, evicted unused "
+                       f"+{ah.get('unused', 0)}")
+        if on and (kind.get("data-cold", 0) != IOCOUNT_COLD // 4096 or kind.get("data-reread", 0) or
+                   kind.get("data-written", 0)):
+            bad.append(f"data-cold +{kind.get('data-cold', 0)}, want +{IOCOUNT_COLD // 4096}; data-reread "
+                       f"+{kind.get('data-reread', 0)}, data-written +{kind.get('data-written', 0)}, want +0")
+        self.row(f"IOCOUNT-COLD-{row}", not bad, "; ".join(bad) if bad else
+                 f"/cold's {IOCOUNT_COLD} bytes right; read-ahead {ah['issued']} issued, all used"
+                 + (f"; {IOCOUNT_COLD // 4096} data units cold" if on else ""))
+        # IOCOUNT-AFTERWRITE: /aw read back after it left the cache
+        got = re.search(r"^iocount: aw (\d+) bytes, (\d+) differ$", text, re.M)
+        kind, ru = d("aw0", "aw", "io-kind"), d("aw0", "aw", "io-reuse")
+        bad = []
+        if not got or int(got.group(1)) != IOCOUNT_AW_UNITS * 4096 or int(got.group(2)) != 0:
+            bad.append("/aw: " + (f"{got.group(1)} bytes, {got.group(2)} differ" if got else "no `iocount: aw` line"))
+        if on:
+            w = kind.get("data-written", 0)
+            if not (512 <= w <= IOCOUNT_AW_UNITS) or kind.get("data-cold", 0) or kind.get("data-reread", 0):
+                bad.append(f"data-written +{w}, want 512 to {IOCOUNT_AW_UNITS}; data-cold +{kind.get('data-cold', 0)}, "
+                           f"data-reread +{kind.get('data-reread', 0)}, want +0")
+            near = ru.get("2m", 0) + ru.get("8m", 0)
+            if near != sum(ru.get(b, 0) for b in IO_REUSE) or near < w:
+                bad.append(f"reuse: 2m and 8m +{near} of +{sum(ru.get(b, 0) for b in IO_REUSE)}, data-written +{w}")
+        self.row(f"IOCOUNT-AFTERWRITE-{row}", not bad, "; ".join(bad) if bad else
+                 f"/aw's {IOCOUNT_AW_UNITS * 4096} bytes right" +
+                 (f"; {kind.get('data-written', 0)} data units read after their write, none cold or re-read, all "
+                  "within 2,048 buffers admitted" if on else ""))
+        # IOCOUNT-EVICT: the hand's take-backs, each by its reason
+        ev, ca = d("cold", "aw", "io-evict"), d("cold", "aw", "io-cache")
+        hand = sum(ev.get(k, 0) for k in IO_EVICT_HAND)
+        self.row(f"IOCOUNT-EVICT-{row}", hand == ca.get("taken", -1) and hand > 0,
+                 f"taken +{ca.get('taken', 0)}; " + ", ".join(f"{k} +{ev.get(k, 0)}" for k in IO_EVICT_HAND))
+        # IOCOUNT-MAP: the map's frames and kinds at end
+        m, k, q, u = pts["end"]["io-map"], pts["end"]["io-kind"], pts["end"]["io-kreq"], pts["end"]["io-reuse"]
+        if on:
+            ok = m.get("on") == 1 and 1 <= m.get("frames", 0) <= IOCOUNT_MAP_FRAMES and m.get("untracked", 1) == 0
+        else:
+            ok = m == {"on": 0, "frames": 0, "untracked": 0} and not any(k.values()) and not any(q.values()) and \
+                not any(u.values())
+        self.row(f"IOCOUNT-MAP-{row}", ok, f"on {m.get('on')} frames {m.get('frames')} untracked {m.get('untracked')}"
+                 + ("" if on else f"; kinds {sum(k.values())}, request kinds {sum(q.values())}, reuse {sum(u.values())}"))
+        self.fsck(row, disk)
 
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
              raw=False, kernel=None, cmdline=None, smp=None):
@@ -1491,6 +1711,8 @@ def main():
         s.build_klock()
     if any(r in WAIT_ROWS for r in rows):
         s.build_wait()
+    if any(r in IOCOUNT_ROWS for r in rows):
+        s.build_iocount()
     skipped = []  # firmwares skipped on purpose: their write-through legs are counted as skipped, not unjudged
     for fw in legs:
         if fw == "uefi" and not ovmf():
@@ -1533,6 +1755,8 @@ def main():
                     else:
                         say(f"SKIP {r} ({tier} {fw}): FETCH-EIO runs on the {test_tier(a.tiers)} tier only (its "
                             "kernel is a test build)")
+                elif r in IOCOUNT_ROWS:
+                    s.iocount(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     coverage = s.klockwt_summary(a.tiers, legs, skipped) if "klockwt" in rows else ""
