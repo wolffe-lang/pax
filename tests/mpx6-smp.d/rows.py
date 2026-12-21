@@ -294,7 +294,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            (`SMP-HELD ledger-0`, `ledger-1`) against the ledger over the window: (a) each processor's
                            takes within 8 of its fresh acquisitions; (b) its held cycles at least the ledger's hold
                            cycles less 2 ms and at most them plus 20,000 cycles a take plus 2 ms (the counter's hold
-                           runs from the claim to after the release store, the ledger's inside both); (c) by class
+                           runs from the claim to after the release store, the ledger's inside both; that allowance a
+                           timed bound, printed where the run is not timed: TCG took 22,600-30,400 a take), and the
+                           processors' held cycles together within the window and 1% beside (one holder at a time,
+                           on every accelerator); (c) by class
                            over the processors, the ledger's takes of each class's keys (a call by its number, a trap
                            and `ktrap` fault, vector 32 and `test` tick, any other vector interrupt, `other` other)
                            at least the counter's, less 8 + 2 a processor, and the excess summed over the classes the
@@ -782,7 +785,7 @@ def held_ledger(ledger, held, hz):
     w = held_sub(h1, h0)
     rate = h1['hz'] or hz
     slack = 2 * rate // 1000  # 2 ms of cycles
-    why, said = [], []
+    why, said, untimed = [], [], []
     for i in sorted(set(d['cpus']) | set(w['cpus'])):
         lc, hc = d['cpus'].get(i), w['cpus'].get(i)
         if lc is None or hc is None:
@@ -790,8 +793,14 @@ def held_ledger(ledger, held, hz):
             continue
         if abs(hc['takes'] - lc['fresh']) > 8:
             why.append(f"(a) cpu {i}: {hc['takes']} takes counted, the ledger {lc['fresh']}")
-        if hc['cycles'] < lc['hold'] - slack or hc['cycles'] > lc['hold'] + 20000 * hc['takes'] + slack:
+        # (b) below the ledger's holds never; above them by the way from the ledger's close to the release store, at
+        # most 20,000 cycles a take: a timed bound (pax#1001's hosted TCG boots took 22,600 to 30,400 a take at 4
+        # processors, KVM 1,200), gated where the run is timed and printed elsewhere
+        over = hc['cycles'] > lc['hold'] + 20000 * hc['takes'] + slack
+        if hc['cycles'] < lc['hold'] - slack or (over and TIMED):
             why.append(f"(b) cpu {i}: {hc['cycles']} cycles held, the ledger {lc['hold']} ({hc['takes']} takes)")
+        elif over:
+            untimed.append(f"cpu {i} {(hc['cycles'] - lc['hold']) // max(hc['takes'], 1)}")
         for k in HELD_INNER:
             if hc['inner'][k] > hc['cycles'] + slack:
                 why.append(f"(d) cpu {i}: {k} {hc['inner'][k]} cycles waited holding, over its {hc['cycles']} held")
@@ -814,10 +823,18 @@ def held_ledger(ledger, held, hz):
     tk = sum(c['takes'] for c in w['cpus'].values())
     hcyc = sum(c['cycles'] for c in w['cpus'].values())
     lcyc = sum(c['hold'] for c in d['cpus'].values())
+    # (b) exclusion, on every accelerator: one processor holds the lock at a time, so the counter's holds fit the
+    # window (the held reads follow the ledger's, so 1% of it and 2 ms beside)
+    use = hcyc / d['wall'] if d['wall'] else 0
+    if hcyc > d['wall'] + d['wall'] // 100 + slack:
+        why.append(f"(b) exclusion: the counter's holds {use:.2f} of the {d['wall'] / rate * 1000:.0f} ms window")
     said.append(f"{tk} takes over {len(w['cpus'])} processors, held {hcyc} cycles against the ledger's {lcyc} "
                 f"({(hcyc / lcyc - 1) * 100 if lcyc else 0:+.1f}%); classes " +
                 ', '.join(f'{c} {w["takes"][c]}' for c in HELD_CLASSES if w['takes'][c]) +
-                f"; the ledger's excess {excess} against {w['takes']['retake']} retakes")
+                f"; the ledger's excess {excess} against {w['takes']['retake']} retakes; the counter's holds "
+                f"{use:.2f} of the window" +
+                (f"; over 20000 cycles a take beyond the ledger's at {', '.join(untimed)} ({UNTIMED})"
+                 if untimed else ''))
     if why:
         fail(row, '; '.join(why[:4]), why[4:])
     else:
