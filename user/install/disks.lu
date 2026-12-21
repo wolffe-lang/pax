@@ -32,7 +32,7 @@ fn preview_size(n: int) -> str {
 // equivalent to permission to select a disk. Inventory already checked
 // mountinfo by device number, including the running root and partitions.
 fn preview_claim(name: str) -> str {
-    let fd = raw_open_errno("/dev/{name}", 526464) else |_| -1 // O_RDONLY|O_EXCL|O_NONBLOCK|O_CLOEXEC
+    let fd = raw_open_errno("/dev/{name}", 657536) else |_| -1 // O_RDONLY|O_EXCL|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
     if fd == -16 { return "disk is in use" }
     if fd < 0 { return "could not check whether the disk is in use" }
     raw_close(fd)

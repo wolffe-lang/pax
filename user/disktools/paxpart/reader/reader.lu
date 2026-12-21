@@ -2,8 +2,10 @@
 
 use diskio
 
+/// Logical sector size supported by this reader.
 pub const SECTOR: int = 512
 
+/// One validated entry (inclusive LBA bounds). `role` separates DOS containers from filesystems.
 pub struct Entry {
     slot: int,
     first: int,
@@ -16,8 +18,10 @@ pub struct Entry {
     role: str,
 }
 
+/// One validated extended-boot-record link; a zero next LBA terminates the chain.
 pub struct Link { lba: int, next: int }
 
+/// The verified GPT or DOS partition map and any extended-boot-record links.
 pub struct Table {
     kind: str,
     id: str,
@@ -44,6 +48,7 @@ fn hex16(c: int) -> str {
 
 // JSON and the human listing share ASCII-safe text; even Unicode bidi and
 // control characters in foreign disk names cannot act on the terminal.
+/// Quote text as portable ASCII, without active terminal control bytes.
 pub fn quoted(value: str) -> str {
     var s = "\""
     for ch in value.chars() {
@@ -85,11 +90,15 @@ fn diagnose(verbose: bool, code: str, where: str) {
     if verbose { eprint("paxpart: {code} {where}") }
 }
 
-pub fn recognize(fd: int, sectors: int, mbr: List[byte], verbose: bool) -> Table ! {
-    invalid,
-    io,
-    no_table,
-} {
+/// A damaged, unrecognized or unsupported table (`invalid`), a read failure
+/// (`io`), or no table signature and zeroed table-header sectors (`no_table`).
+pub error TableRead = {invalid, io, no_table}
+
+/// Read a table from a read-only descriptor of `sectors` 512-byte blocks.
+/// `mbr` must be the descriptor's complete first sector. Zeroes at the
+/// headers do not attest that other sectors are empty. `verbose` emits the
+/// CLI's existing diagnostics; a UI renders its own messages instead.
+pub fn recognize(fd: int, sectors: int, mbr: List[byte], verbose: bool) -> Table ! TableRead {
     // An orphan GPT must never masquerade as a valid DOS table.
     var has_protective = false
     for i in 0..4 { if mbr[450 + 16 * i] == 238 as byte { has_protective = true } }
