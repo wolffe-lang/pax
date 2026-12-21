@@ -118,6 +118,16 @@ def one(text, old, new):
     return text.replace(old, new)
 
 
+def one_in(text, head, old, new):
+    """`one`, inside the function whose first line starts with `head` (one such line, its body to the first line that
+    is `}` alone): the marker is that function's, whatever other functions hold the same line."""
+    if text.count('\n' + head) != 1:
+        raise ValueError(f'expected one function {head!r}, found {text.count(chr(10) + head)}')
+    start = text.index('\n' + head) + 1
+    end = text.index('\n}\n', start) + 3
+    return text[:start] + one(text[start:end], old, new) + text[end:]
+
+
 def instrument(s):
     start = s.index('pub fn futex_wake(')
     end = s.index('\n}', start)
@@ -150,7 +160,7 @@ def stage(root, out):
     fut.write_text(one(fut.read_text(), child, '        sched.fx_child(1)\n' + child + '\n        sched.fx_child(0)'))
     proc = tree / 'procfs/procfs.lu'
     marker = '    let total = smp.total()'
-    proc.write_text(one(proc.read_text(), marker, REPORT + marker))
+    proc.write_text(one_in(proc.read_text(), 'fn paxcpus(', marker, REPORT + marker))
 
 
 if __name__ == '__main__':
