@@ -163,9 +163,17 @@ fn preview_one(name: str) -> DiskPreview {
         if raw < 0 {
             show.reason = "disk could not be opened read-only"
         } else {
-            let fd = fs_adopt(raw) else |_| -1
+            // PAX cannot always adopt the native fd into the hosted runtime.
+            // Like paxpart, use its /dev/fd alias while the original fd is
+            // held open; never re-open the device by its potentially reused name.
+            let adopted = fs_adopt(raw) else |_| -1
+            defer { if adopted < 0 { raw_close(raw) } }
+            let fd = if adopted >= 0 {
+                adopted
+            } else {
+                (fs_open_mode("/dev/fd/{raw}", 5) else |_| -1)
+            }
             if fd < 0 {
-                raw_close(raw)
                 show.reason = "disk handle could not be retained"
             } else {
                 defer fs_close(fd) else |_| {}
