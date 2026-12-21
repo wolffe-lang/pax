@@ -230,5 +230,6 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         sched.fcount_drop(slot)
         return (answer(f, NEG_ETIMEDOUT), 0, 0, 0)
     }
-    (0, key(pml4, uaddr, private), bits | slot << 32, until)
+    sched.fcount_hand(slot) // to `futex_wait`, which parks this caller next (the call neither switches nor unlocks)
+    (0, key(pml4, uaddr, private), bits, until)
 }
