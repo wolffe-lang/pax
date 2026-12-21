@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait acct' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -127,6 +127,11 @@
 #     (`pax.tscafter`): TSC-AFTER with the TSC taken as invariant (`pax.tscinvariant`): no answer before the clock's,
 #     none more than a tick after it, few after it at all, most from the TSC; TSC-AFTER-FALLBACK with every call
 #     answered by the clock (`pax.tscfallback`): every answer the clock's;
+#   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
+#     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
+#     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
+#     stat show it while still pending on the holder's processor), ACCT-DEFER-REAP (wait4's rusage); a tree without the
+#     charge stages a hook that answers -ENOSYS, red in every row by name; ACCT-DEFER-STATIC (acct-static.py) its census;
 #   - pax#852: the wake kind (`wake`, the test build at 4 and 16): SLEEP-TICKS (a 1 ms sleep from just after a tick
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts
@@ -148,7 +153,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait acct}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -160,8 +165,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|acct) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait acct, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -196,6 +201,8 @@ python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/acct-runtime.py --selftest # px259 (Car 3a): the deferred charge's judge
+python3 -I -B tests/mpx6-smp.d/acct-static.py --selftest # px259 (Car 3a): the deferred charge's census
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -235,6 +242,7 @@ python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots st
 python3 -I -B tests/mpx6-smp.d/detail-patch.py . || rc=1 # the kernel lock's detail: its own build, off by default
 python3 -I -B tests/mpx6-smp.d/pickwork-hotpath.py . || rc=1 # the ordinary test build has no work-counter hooks
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-DEFER-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
@@ -301,6 +309,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "tscwait: pax.smpdebug pax.tscafter pax.tscinvariant:/bin/smpprobe tscwait"
         "tscfallback: pax.smpdebug pax.tscafter pax.tscfallback:/bin/smpprobe tscwait"
         "futexoff: pax.smpdebug:/bin/smpprobe futexoff"
+        "acct: pax.smpdebug:/bin/smpprobe acct"
         "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
@@ -336,6 +345,12 @@ for tier in $tiers; do
             fxdir=$(mktemp -d "$work/futexoff.XXXXXX")
             python3 -I -B tests/mpx6-smp.d/futexoff-stage.py "$work/test/test-words" "$fxdir/src"
             tools/build-kernel ${flags[@]+"${flags[@]}"} --src "$fxdir/src/kernel/kmain_console.lu" "$work/futexoff"
+        fi
+        if wants acct; then
+            # px259 (Car 3a): only this image has the deferred charge's getppid hook.
+            acdir=$(mktemp -d "$work/acct.XXXXXX")
+            python3 -I -B tests/mpx6-smp.d/acct-stage.py "$work/test/test-words" "$acdir/src"
+            tools/build-kernel ${flags[@]+"${flags[@]}"} --src "$acdir/src/kernel/kmain_console.lu" "$work/acct"
         fi
         counted=
         if wants placework || wants pickwork || wants pickclash; then
@@ -450,6 +465,10 @@ for tier in $tiers; do
             if [ "$name" = detail ]; then
                 wants detail || continue
                 kern=$work/detail/kmain_console.elf
+            fi
+            if [ "$name" = acct ]; then
+                wants acct || continue
+                kern=$work/acct/kmain_console.elf
             fi
             extras=()
             if [ "$name" = execspace ]; then
@@ -644,6 +663,12 @@ for tier in $tiers; do
         if asked futexoff; then
             for n in 4 16; do
                 BOOT_ROW=MM-FUTEX-OFFLOCK BOOT_MARKER='halt|PANIC .*' elf=$img/futexoff/kmain_console.elf boot "$work/smp-$fw-futexoff-$n.log" "$fw" "$img/futexoff.iso" 120 0 --kind futexoff --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
+        # px259 (Car 3a): the deferred charge, at 4 and 16
+        if asked acct; then
+            for n in 4 16; do
+                BOOT_ROW=ACCT-DEFER-SELF BOOT_MARKER='halt|PANIC .*' elf=$img/acct/kmain_console.elf boot "$work/smp-$fw-acct-$n.log" "$fw" "$img/acct.iso" 180 0 --kind acct --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
         # pax#734: a thread's exit inside a sibling's 100 ms brk hold of the space's mm word, at 4 and 16: MM-EXIT-OFFLOCK
