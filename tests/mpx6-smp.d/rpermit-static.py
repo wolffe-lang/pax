@@ -20,6 +20,12 @@ RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches
   (sync.enable, sync.irq_restore), frees or allocates (frames, heap), logs (log) or waits (sync.relax in a loop).
   Two stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) is allowed, and panic.*
   is not followed (a panic never returns: the kernel stops).
+RPERMIT-KEYS  W_KEYS (the key buckets a thread's last locked call looked at, cleared only when its next one begins) is
+  read only where it cannot be stale: every read of it is in a function the dispatch does not reach (under the lock),
+  and either under a test that its slot is in state PIPE (its wait began in its current locked call) or of the running
+  thread itself (`let s = cur()`, or a parameter every caller passes so bound). W_KEYS, slot_word and put_slot_word
+  stay private to kernel/sched, pax_slot_words is named by no other kernel/ source, every slot word index is a named
+  W_ constant, and no two of those share a value.
 Usage: rpermit-static.py ROOT | --selftest"""
 import pathlib
 import re
@@ -175,6 +181,117 @@ def reach(fns):
     return sorted(set(why)), sorted(f'{m}.{n}' for m, n in seen)
 
 
+SLOTCALL = re.compile(r'(?<![\w.])(put_)?slot_word\(')
+PIPETEST = r'(?:field\({s}, offset_of\(Thread, state\)\)|{v}) == PIPE'
+
+
+def args(text, start):
+    """The top-level arguments of the call whose `(` is at text[start - 1]."""
+    out, depth, cur = [], 0, ''
+    for ch in text[start:]:
+        if ch == ')' and depth == 0:
+            return out + [cur.strip()]
+        if ch == ',' and depth == 0:
+            out.append(cur.strip())
+            cur = ''
+            continue
+        depth += (ch == '(') - (ch == ')')
+        cur += ch
+    return out + [cur.strip()]
+
+
+def pipe_test(body, s):
+    """The pattern of a test that slot `s` is in state PIPE (its state read inline or through a `let`)."""
+    v = re.search(rf'let (\w+) = field\({re.escape(s)}, offset_of\(Thread, state\)\)', body)
+    return re.compile(PIPETEST.format(s=re.escape(s), v=re.escape(v[1]) if v else '(?!x)x'))
+
+
+def guarded(body, pos, s):
+    """A read at `pos` of slot `s`'s W_KEYS lies inside `if <a PIPE test of s, no ||> {`, on its line or enclosing it."""
+    test = pipe_test(body, s)
+    line_start = body.rfind('\n', 0, pos) + 1
+    m = re.search(r'\bif ([^{}]*)\{\s*$', body[line_start:pos])
+    if m and test.search(m[1]) and '||' not in m[1]:
+        return True
+    lines = body[:line_start].splitlines()
+    ind = len(body[line_start:]) - len(body[line_start:].lstrip(' '))
+    for ln in reversed(lines):
+        if not ln.strip():
+            continue
+        li = len(ln) - len(ln.lstrip(' '))
+        if li >= ind:
+            continue
+        ind = li
+        m = re.match(r'\s*if (.*)\{\s*$', ln)
+        if m and test.search(m[1]) and '||' not in m[1]:
+            return True
+    return False
+
+
+def own(fns, mod, name, s):
+    """Slot `s` in mod.name is the running thread: `let s = cur()`, or a parameter every caller passes so bound."""
+    body = fns[(mod, name)]
+    if re.search(rf'let {re.escape(s)} = cur\(\)', body):
+        return True
+    sig = re.match(r'[^(]*\(([^)]*)\)', body)
+    params = [a.split(':')[0].strip() for a in sig[1].split(',')] if sig and sig[1].strip() else []
+    if s not in params:
+        return False
+    k, callers = params.index(s), 0
+    for (m2, n2), b in fns.items():
+        pat = rf'(?<![\w.]){name}\(' if m2 == mod else rf'(?<![\w.]){mod}\.{name}\('
+        for c in re.finditer(pat, b):
+            if (m2, n2) == (mod, name) and c.start() == b.find(name + '('):
+                continue  # the signature
+            a = args(b, c.end())
+            v = a[k] if k < len(a) else ''
+            if v != 'cur()' and not re.search(rf'let {re.escape(v)} = cur\(\)', b):
+                return False
+            callers += 1
+    return callers > 0
+
+
+def keys(fns, files):
+    why, ok = [], []
+    sched = files.get('kernel/sched/sched.lu', '')
+    for pat, what in ((r'^pub const W_KEYS\b', 'W_KEYS is pub'), (r'^pub fn slot_word\(', 'slot_word is pub'),
+                      (r'^pub fn put_slot_word\(', 'put_slot_word is pub')):
+        if re.search(pat, sched, re.M):
+            why.append(f'(K) {what}: a reader outside kernel/sched would escape this census')
+    for path, text in sorted(files.items()):
+        if path != 'kernel/sched/sched.lu' and 'pax_slot_words' in text:
+            why.append(f'(K) {path} names pax_slot_words')
+    consts = dict(re.findall(r'^(?:pub )?const (W_[A-Z]+): u64 = (\d+)', sched, re.M))
+    used = {}
+    reach_set = set(reach(fns)[1]) if ('fastcall', 'answer') in fns else set()
+    for (mod, name), body in sorted(fns.items()):
+        if mod == 'sched' and name in ('slot_word', 'put_slot_word'):
+            continue
+        for m in SLOTCALL.finditer(body):
+            a = args(body, m.end())
+            idx = a[1] if len(a) > 1 else ''
+            if idx not in consts:
+                why.append(f'(K) {mod}.{name} indexes a slot word by {idx!r}, not a named W_ constant of kernel/sched')
+                continue
+            used[idx] = consts[idx]
+            if idx != 'W_KEYS' or m[1]:
+                continue
+            s, at = a[0], f'{mod}.{name}'
+            if at in reach_set:
+                why.append(f'(K) {at} reads W_KEYS of {s} before the lock (reached from fastcall.answer)')
+            elif guarded(body, m.start(), s):
+                ok.append(f'{at} (PIPE)')
+            elif own(fns, mod, name, s):
+                ok.append(f'{at} (own)')
+            else:
+                why.append(f'(K) {at} reads W_KEYS of {s}: not under a PIPE test, not the running thread\'s own')
+    vals = {}
+    for k, v in sorted(used.items()):
+        vals.setdefault(v, []).append(k)
+    why += [f'(K) slot word indexes {", ".join(ks)} share the value {v}' for v, ks in sorted(vals.items()) if len(ks) > 1]
+    return why, ok
+
+
 def judge(files, tc=None, ow=None):
     fns = functions(files)
     return producers(fns, {} if tc is None else tc, {} if ow is None else ow), reach(fns)[0]
@@ -222,6 +339,45 @@ pub fn raise(t: u64) {
 }
 
 
+KEYS_GOOD = '''const W_KEYS: u64 = 2
+const W_CPU: u64 = 3
+fn slot_word(s: u64, i: u64) -> u64 {
+    r(s, i)
+}
+fn put_slot_word(s: u64, i: u64, v: u64) {
+    w(s, i, v)
+}
+pub fn wake_obj(k: u64) {
+    var s: u64 = 1
+    while s < 9 {
+        if field(s, offset_of(Thread, state)) == PIPE {
+            let w = slot_word(s, W_KEYS)
+            x(w)
+        }
+        s += 1
+    }
+}
+pub fn wake_input() {
+    let st = field(s, offset_of(Thread, state))
+    let w = if st == PIPE { slot_word(s, W_KEYS) } else { 0 }
+}
+fn settle_keys(c: u64) {
+    let w = slot_word(c, W_KEYS)
+}
+pub fn block_pipe_until(f: u64) {
+    let c = cur()
+    settle_keys(c)
+}
+pub fn wait_key(i: u64) {
+    let c = cur()
+    put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | i)
+}
+pub fn where(s: u64) -> u64 {
+    slot_word(s, W_CPU)
+}
+'''
+
+
 def selftest():
     def edit(path, old, new):
         f = dict(GOOD)
@@ -258,7 +414,45 @@ def selftest():
         ('the revoke after the POKED store', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n    percpu.put(record(i), percpu.POKED, 1)\n',
                                                   '    percpu.put(record(i), percpu.POKED, 1)\n    percpu.revoke(record(i), 0)\n'), ['(P2) smp.reach'], []),
     ]
+    ks = GOOD['kernel/sched/sched.lu'] + KEYS_GOOD
+    kgood = {**GOOD, 'kernel/sched/sched.lu': ks}
+
+    def kedit(old, new, path='kernel/sched/sched.lu'):
+        f = dict(kgood)
+        assert f[path].count(old) == 1, old
+        f[path] = f[path].replace(old, new)
+        return f
+    kcases = [
+        ('keys green', kgood, []),
+        ('an unguarded reader', {**kgood, 'kernel/sched/sched.lu': ks + 'pub fn peek(s: u64) -> u64 {\n    slot_word(s, W_KEYS)\n}\n'},
+         ['(K) sched.peek reads W_KEYS of s: not under']),
+        ('a read in the else branch', kedit('            let w = slot_word(s, W_KEYS)\n            x(w)\n        }\n',
+                                            '            x(0)\n        } else {\n            let w = slot_word(s, W_KEYS)\n        }\n'),
+         ['(K) sched.wake_obj reads W_KEYS of s: not under']),
+        ('a guard with ||', kedit('== PIPE {\n', '== PIPE || s == 1 {\n'), ['(K) sched.wake_obj reads W_KEYS of s: not under']),
+        ('a guard on another slot', kedit('if field(s, offset_of(Thread, state)) == PIPE {', 'if field(t, offset_of(Thread, state)) == PIPE {'),
+         ['(K) sched.wake_obj reads W_KEYS of s: not under']),
+        ('a reader the dispatch reaches', {**kedit('    jdue.get()\n', '    let c = cur()\n    jdue.get() + slot_word(c, W_KEYS)\n',
+                                                   'kernel/sched/refusal.lu'),
+                                           'kernel/fastcall/fastcall.lu': GOOD['kernel/fastcall/fastcall.lu'].replace(
+                                               '    let ok = sched.permit_open()\n', '    let ok = sched.permit_refusal(0)\n')},
+         ['(K) sched.permit_refusal reads W_KEYS of c before the lock']),
+        ('a caller passing another slot', kedit('    settle_keys(c)\n', '    settle_keys(f)\n'),
+         ['(K) sched.settle_keys reads W_KEYS of c: not under']),
+        ('W_KEYS made pub', kedit('\nconst W_KEYS', '\npub const W_KEYS'), ['(K) W_KEYS is pub']),
+        ('a literal index', {**kgood, 'kernel/sched/sched.lu': ks + 'fn odd(s: u64) -> u64 {\n    slot_word(s, 2)\n}\n'},
+         ["(K) sched.odd indexes a slot word by '2'"]),
+        ('two indexes of one value', {**kgood, 'kernel/sched/sched.lu': ks + 'const W_ALIAS: u64 = 2\n'
+                                      'fn odd(s: u64) -> u64 {\n    let c = cur()\n    slot_word(c, W_ALIAS)\n}\n'},
+         ['(K) slot word indexes W_ALIAS, W_KEYS share the value 2']),
+        ('the words named elsewhere', {**kgood, 'kernel/files/files.lu': 'extern "c" let pax_slot_words: *u64\n'},
+         ['(K) kernel/files/files.lu names pax_slot_words']),
+    ]
     bad = []
+    for name, files, wk in kcases:
+        k, ok = keys(functions(files), files)
+        if len(k) != len(wk) or not all(any(x.startswith(w) for x in k) for w in wk) or (not wk and len(ok) != 4):
+            bad.append(f'{name}: {k} {ok}')
     for name, files, wp, wr, *tc in cases:
         p, r = judge(files, tc[0] if tc else None)
         okp = len(p) == len(wp) and all(any(x.startswith(w) for x in p) for w in wp)
@@ -268,7 +462,7 @@ def selftest():
     if bad:
         print('FAIL RPERMIT-STATIC-SELFTEST: ' + '; '.join(bad))
         return 1
-    print(f'PASS RPERMIT-STATIC-SELFTEST: {len(cases)} of {len(cases)} cases as expected')
+    print(f'PASS RPERMIT-STATIC-SELFTEST: {len(cases) + len(kcases)} of {len(cases) + len(kcases)} cases as expected')
     return 0
 
 
@@ -286,4 +480,7 @@ if __name__ == '__main__':
     print(f'FAIL RPERMIT-REACH: ' + '; '.join(rwhy) if rwhy else
           f'PASS RPERMIT-REACH: {len(seen)} functions reached from fastcall.answer, none answers the mailbox, enables '
           'interrupts, frees, allocates, logs or waits')
-    sys.exit(1 if p or rwhy else 0)
+    kwhy, kok = keys(fns, tree(sys.argv[1]))
+    print(f'FAIL RPERMIT-KEYS: ' + '; '.join(kwhy) if kwhy else
+          f'PASS RPERMIT-KEYS: {len(kok)} reads of W_KEYS, each under the lock and never stale: ' + ', '.join(kok))
+    sys.exit(1 if p or rwhy or kwhy else 0)
