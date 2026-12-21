@@ -14,7 +14,9 @@
 #define RP_ANSWER 0x5105fd24L
 #define RP_GET 0x5105fd25L
 #define RP_WATCH 0x5105fd26L
-enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF_TRACER, RP_REF_PENDING, RP_REF_OTHER };
+enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF_TRACER, RP_REF_PENDING, RP_REF_OTHER,
+       RP_WATCHED, RP_LAST, RP_REF_VETO };
+#define RP_VETO 0x5105fd27L
 static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
 extern char rp_ret_r[], rp_ret_n[];
 static __attribute__((noinline)) L rp_call(U spin) {
@@ -123,4 +125,16 @@ static void row_rp3b(void) {
     ls(&l, "SMP-RP3B end committed "); ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED));
     ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
     lsd(&l, cs); le(&l);
+    /* veto (Car 3c): the journal veto set, 200 tries; cleared, 200 more */
+    if (sc(NR_GETPPID, RP_VETO, 1, 0) == -38) {
+        say("SMP-RP3B veto absent: the kernel answered ENOSYS");
+        return;
+    }
+    sc(NR_GETPPID, RP_WATCH, 0, 0);
+    for (int i = 0; i < 200; i++) rp_call(20000);
+    U c1 = rp_get(RP_COMMITTED), v1 = rp_get(RP_REF_VETO);
+    sc(NR_GETPPID, RP_VETO, 0, 0);
+    for (int i = 0; i < 200; i++) rp_call(20000);
+    ls(&l, "SMP-RP3B veto set-tries 200 refused-veto "); ld(&l, v1); ls(&l, " committed-while-set "); ld(&l, c1);
+    ls(&l, " committed-after-clear "); ld(&l, rp_get(RP_COMMITTED) - c1); le(&l);
 }
