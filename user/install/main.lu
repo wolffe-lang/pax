@@ -93,7 +93,9 @@ fn fresh_seed() -> str {
 }
 
 fn main() -> int {
-    let o = options(env_args()) else |_| {
+    let args = env_args()
+    if args.len == 1 && args[0] == "--disks" { return disk_choice() }
+    let o = options(args) else |_| {
         eprint(
             "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
         )
