@@ -116,6 +116,7 @@ use triage
 use user
 use xhci
 use block
+use fastcall // px259 (Car 3b): the dispatch before the kernel lock
 
 extern "c" fn pax_cr2() -> u64
 extern "c" fn pax_cr4() -> u64
@@ -428,6 +429,17 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
         if e != 0 {
             // # Safety: `e` is `f`.
             return unsafe { e as *Frame }
+        }
+    }
+    // px259 (Car 3b): a system call answered before the kernel lock (kernel/fastcall): its frame back to boot/isr.S as
+    // answered, or 0 and the locked way below, unchanged.
+    // # Safety: the frame's vector, then its address; kernel/fastcall reads and answers this frame alone.
+    if unsafe { f[0].vector } == user.SYSCALL {
+        // # Safety: as above.
+        let a = fastcall.answer(unsafe { f as u64 })
+        if a != 0 {
+            // # Safety: `a` is `f`.
+            return unsafe { a as *Frame }
         }
     }
     // px166: the kernel lock (kernel/klock), taken by every entry the two
