@@ -111,7 +111,7 @@ def fixture(repo, work, installer, dt, mount, kernel, limine):
     sector[510:] = b'\x55\xaa'
     with mbr.open('r+b') as f:
         f.write(sector)
-    run(dt/'paxext2', '--offset', MIB, '--label', 'Work', '--journal', 64, 16*MIB, mbr)
+    run(dt/'paxext2', '--offset', MIB, '--label', 'Work', '--journal', 1024, 16*MIB, mbr)
     runpy.run_path(str(Path(__file__).with_name('part-draft.py')))['image'](damaged, split=True)
     return stick, empty, data, mbr, damaged, mounted
 
