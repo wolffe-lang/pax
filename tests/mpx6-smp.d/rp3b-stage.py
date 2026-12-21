@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """px259 (Car 3b): one disposable image from the normal test-words sources, never the shipping kernel: the return
-permit's test answer. kernel/fastcall's `select` (NONE for every call as shipped) is given one answer here:
+permit's test answer. kernel/fastcall's `pick` (NONE for every call as shipped) is given one answer here:
   getppid with a0 = 0x5105fd24  answered 0 before the kernel lock, through the dispatch's real open, refusals, commit
                                 and SYSRETQ, holding the permit open a1 TSC cycles between its compute and its commit
 and getppid marks (the locked path) read and steer the test words' order counters:
@@ -13,10 +13,10 @@ import pathlib
 import shutil
 import sys
 
-SELECT_OLD = '''fn select(nr: u64, a0: u64) -> u64 {
+SELECT_OLD = '''fn pick(nr: u64, a0: u64) -> u64 {
     NONE
 }'''
-SELECT_NEW = '''fn select(nr: u64, a0: u64) -> u64 {
+SELECT_NEW = '''fn pick(nr: u64, a0: u64) -> u64 {
     if nr == 110 && a0 == 0x5105fd24 { TEST } else { NONE } // px259 (Car 3b), tests/mpx6-smp.d/rp3b-stage.py
 }'''
 COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> u64 {
