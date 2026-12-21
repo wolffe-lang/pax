@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only installer layout witness, using the same live-disk fixture and QEMU harness."""
+import os
 from pathlib import Path
 import re
 import runpy
@@ -63,7 +64,8 @@ def check(repo, work, installer, dt, mount, kernel, limine, accel, mode):
     for leg in (('serial', 'framebuffer') if mode == 'normal' else ('serial',)):
         here = work/leg
         disks = D['fixture'](repo, here, installer, dt, mount, kernel, limine,
-                             screen='layout', visits=1 if mode == 'plant' else 3, paxpart=dt/'paxpart')
+                             screen='layout', visits=1 if mode == 'plant' else 3,
+                             paxpart=Path(os.environ.get('PAX_LAYOUT_PART', dt/'paxpart')))
         before = {p.name: D['sha'](p) for p in disks}
         keys, log = here/'keys', here/'session.log'
         write_keys(keys, mode)
