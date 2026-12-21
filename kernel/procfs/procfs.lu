@@ -1340,7 +1340,9 @@ fn cmdline(base: u64) -> u64 {
 /// (`kthreads`: CPU 0 alone runs them, kernel/sched), the shootdowns it
 /// answered (`tlb`, kernel/tlb); one past the cap keeps stage 1's
 /// `idle` line. The lines stop short of the frame's end (`more N` says how
-/// many were left out).
+/// many were left out). px259: then `futex wakes private P shared S` (the
+/// futex wakes by flag, summed) and `futex counts sum N counted C
+/// uncounted U` (kernel/sched's `fcount_snapshot`).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1536,6 +1538,32 @@ fn paxcpus(base: u64) -> u64 {
         n = put_dec(base, n, total - i)
         n = put_b(base, n, 10)
     }
+    // px259 (R-px259-9): the futex wakes by flag, summed over the processors, and the waiter count table against
+    // the parked waiters (kernel/sched's `fcount_snapshot`; read here, under the kernel lock); the loop above leaves
+    // 150 bytes or more, and these lines take at most 130
+    var priv: u64 = 0
+    var shared: u64 = 0
+    var k: u64 = 0
+    while k < total {
+        let r = smp.record(k)
+        if r != 0 {
+            priv += percpu.get(r, percpu.FW_PRIVATE)
+            shared += percpu.get(r, percpu.FW_SHARED)
+        }
+        k += 1
+    }
+    let (sum, counted, uncounted) = sched.fcount_snapshot()
+    n = put_s(base, n, "futex wakes private ")
+    n = put_dec(base, n, priv)
+    n = put_s(base, n, " shared ")
+    n = put_dec(base, n, shared)
+    n = put_s(base, n, "\nfutex counts sum ")
+    n = put_dec(base, n, sum)
+    n = put_s(base, n, " counted ")
+    n = put_dec(base, n, counted)
+    n = put_s(base, n, " uncounted ")
+    n = put_dec(base, n, uncounted)
+    n = put_b(base, n, 10)
     n
 }
 
