@@ -3789,6 +3789,22 @@ for name, meta, edit, failure in (
     case('remap: ' + name, serial, ['--kind', 'remap', '--smp', '4', '--lockled'],
          (set(RM['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails, meta=meta)
 
+# px259 (Car 3a): the deferred charge's rows through the parser (tests/mpx6-smp.d/acct-runtime.py): green, red in every
+# row by name before the charge exists, and red by the control's remote read that skips the pending charge
+AC = runpy.run_path(str(HERE / 'acct-runtime.py'))
+for name, body, fails, why in (
+        ('the charge folded once', AC['fixture'](), set(), None),
+        ('no deferred charge (the rows commit)', 'SMP-ACCT absent: the kernel answered ENOSYS\n', set(AC['ROWS']),
+         r'^FAIL ACCT-DEFER-SELF smp=N acct: the kernel answered ENOSYS \(no deferred charge\)$'),
+        ('a remote read missed it (the control)', AC['fixture'](remote=('task 0 30', 'task 0 0')), {'ACCT-DEFER-REMOTE'},
+         r'^FAIL ACCT-DEFER-REMOTE smp=N acct: a remote read missed the deferred charge \(task \+0 ticks, want at least '
+         r'29\)$')):
+    for n in (4, 16):
+        serial = head('acct') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+        case(f'acct at {n}: ' + name, serial, ['--kind', 'acct', '--smp', str(n), '--lockled'],
+             (set(AC['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             why=why.replace('smp=N', f'smp={n}') if why else None)
+
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
 fxgood = FX['fixture']()
