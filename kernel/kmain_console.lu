@@ -684,6 +684,9 @@ export fn kmain() {
     triage.step(19)
     // px63: the disk, when the machine has one, and what /etc/fstab mounts.
     if !triage.off("noblock") && block.start(pml4) != 0 {
+        if boot_info.cmdline_has("pax.iomap") {
+            block.iomap_on() // px261: the map of each disk's units, for /proc/pax-cpus' io-kind lines
+        }
         block.report()
     }
     bootmark.stage(bootmark.DEVICES) // px118
