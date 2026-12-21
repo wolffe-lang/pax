@@ -5,7 +5,8 @@ conversion), at least 0.1 s.
 ACCT-DEFER-SELF    the thread's getrusage(RUSAGE_THREAD) system time rises by at least ns (less a microsecond) and by
                    at most ns + 5% + 2 ms (the marks' own calls): folded once, never twice
 ACCT-DEFER-REMOTE  while the holder waits off the lock with its charge pending (it said so: state 1, and it answered
-                   ns, not -ETIMEDOUT), a sibling's read of its task/<tid>/stat and of the group's stat each show the
+                   ns within 0.1%, not -ETIMEDOUT: the kernel converts cycles at a rate it measures afresh at each
+                   call, so the self call's ns and the hold's may differ by parts per million), a sibling's read of its task/<tid>/stat and of the group's stat each show the
                    system time risen by at least ns's 10 ms ticks less one
 ACCT-DEFER-REAP    a child that charged and exited: its parent's wait4 rusage shows at least ns of system time
 A kernel without the deferred charge (the hook answers -ENOSYS) is red in every row by name. Missing never counts as
@@ -52,7 +53,7 @@ def evaluate(text):
     else:
         ns, rc, state, t0, t1, g0, g1 = r
         want = ns // TICK_NS - 1
-        if rc != ns or state != 1:
+        if not close(rc, ns) or state != 1:
             out['ACCT-DEFER-REMOTE'].append(f'no remote read while pending (the holder answered {rc}, state {state})')
         elif min(t0, t1, g0, g1) < 0:
             out['ACCT-DEFER-REMOTE'].append(f'an unreadable stat (task {t0} {t1}, group {g0} {g1})')
@@ -83,6 +84,12 @@ def info(text):
             f'reap {p and (p[1], p[2], p[3])}')
 
 
+def close(rc, ns):
+    """The hold's answer is the charge: within 0.1% of the self call's (the same n and k converted by a rate measured
+    at each call), never -ETIMEDOUT or another error."""
+    return rc > 0 and ns > 0 and abs(rc - ns) * 1000 <= ns
+
+
 def fixture(**edit):
     lines = {'self': 'ns 300000000 before 1200 after 301400',
              'remote': 'ns 300000000 rc 300000000 state 1 task 0 30 group 1 31',
@@ -102,6 +109,8 @@ def selftest():
         ('remote missed', fixture(remote=('task 0 30', 'task 0 0')), {'ACCT-DEFER-REMOTE'}),
         ('group missed', fixture(remote=('group 1 31', 'group 1 2')), {'ACCT-DEFER-REMOTE'}),
         ('no hold', fixture(remote=('rc 300000000', 'rc -110')), {'ACCT-DEFER-REMOTE'}),
+        ('a hold converted 12 ppm apart', fixture(remote=('rc 300000000', 'rc 300003600')), set()),
+        ('a hold 1% apart', fixture(remote=('rc 300000000', 'rc 297000000')), {'ACCT-DEFER-REMOTE'}),
         ('never pending', fixture(remote=('state 1', 'state 0')), {'ACCT-DEFER-REMOTE'}),
         ('unreadable', fixture(remote=('task 0 30', 'task -1 30')), {'ACCT-DEFER-REMOTE'}),
         ('reap missed', fixture(reap=('stime-us 300900', 'stime-us 900')), {'ACCT-DEFER-REAP'}),
