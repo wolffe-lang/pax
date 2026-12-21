@@ -6,17 +6,20 @@ RPERMIT-RACE  (race) revoked tries > 0 (exposure), no bad commit (a committed tr
               (traced) the seize succeeded, no try of the traced thread committed after it, at least one refused for its
               tracer, its PTRACE_EVENT_EXIT stop seen, the child's status exit_group(7)
 RPERMIT-END   revoked tries > 0 (a try held at the end), no bad commit, duty writes stamped, status exit_group(9)
+RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits and some refuse for it; cleared, tries
+              commit again
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
 zero."""
 import re
 import sys
 
-ROWS = ('RPERMIT-RACE', 'RPERMIT-END')
+ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO')
 LINES = {
     'race': r'tries (\d+) committed (\d+) revoked (\d+) refused (\d+) bad (\d+) duties (\d+) pending (\d+) rip-r (\d+) '
             r'rip-n (\d+) rip-other (\d+) signals (\d+) sent (\d+) iters (\d+)',
     'traced': r'seize (-?\d+) committed-at-seize (\d+) committed-after (\d+) refused-tracer (\d+) event (\d+) status (-?\d+)',
     'end': r'committed (\d+) revoked (\d+) bad (\d+) duties (\d+) status (-?\d+)',
+    'veto': r'set-tries (\d+) refused-veto (\d+) committed-while-set (\d+) committed-after-clear (\d+)',
 }
 
 
@@ -33,6 +36,18 @@ def evaluate(text):
             out[r].append('no fast answer (ENOSYS)')
         return out
     race, traced, end = parse(text, 'race'), parse(text, 'traced'), parse(text, 'end')
+    if re.search(r'^SMP-RP3B veto absent', text, re.M):
+        out['RPERMIT-VETO'].append('no journal veto (ENOSYS)')
+    elif (veto := parse(text, 'veto')) is None:
+        out['RPERMIT-VETO'].append('missing, duplicate or malformed veto line')
+    else:
+        tries, refused, during, after = veto
+        if during:
+            out['RPERMIT-VETO'].append(f'{during} tries committed while the veto was set')
+        elif refused == 0:
+            out['RPERMIT-VETO'].append(f'none of {tries} tries refused for the veto (no exposure)')
+        if after == 0:
+            out['RPERMIT-VETO'].append('no try committed after the veto cleared')
     if race is None:
         out['RPERMIT-RACE'].append('missing, duplicate or malformed race line')
     else:
@@ -82,7 +97,8 @@ def fixture(**edit):
     lines = {'race': 'tries 9000 committed 8000 revoked 900 refused 100 bad 0 duties 1200 pending 100 rip-r 800 '
                      'rip-n 0 rip-other 200 signals 1000 sent 1000 iters 9000',
              'traced': 'seize 0 committed-at-seize 40 committed-after 40 refused-tracer 12 event 1 status 1792',
-             'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304'}
+             'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304',
+             'veto': 'set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198'}
     for k, (old, new) in edit.items():
         lines[k] = lines[k].replace(old, new, 1)
     return ''.join(f'SMP-RP3B {k} {v}\n' for k, v in lines.items())
@@ -102,6 +118,14 @@ def selftest():
         ('past a known end', fixture(end=('bad 0', 'bad 1')), {'RPERMIT-END'}),
         ('nothing held at the end', fixture(end=('revoked 1', 'revoked 0')), {'RPERMIT-END'}),
         ('a wrong status', fixture(end=('status 2304', 'status 0')), {'RPERMIT-END'}),
+        ('the veto ignored (the control)', fixture(veto=('committed-while-set 0', 'committed-while-set 200')),
+         {'RPERMIT-VETO'}),
+        ('no veto refusal', fixture(veto=('refused-veto 200', 'refused-veto 0')), {'RPERMIT-VETO'}),
+        ('nothing after the clear', fixture(veto=('committed-after-clear 198', 'committed-after-clear 0')),
+         {'RPERMIT-VETO'}),
+        ('no veto (the 3c rows commit)', fixture().replace(
+            'SMP-RP3B veto set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
+            'SMP-RP3B veto absent: the kernel answered ENOSYS'), {'RPERMIT-VETO'}),
         ('missing', fixture().replace('SMP-RP3B end', 'SMP-RP3B ended'), {'RPERMIT-END'}),
         ('duplicate', fixture() + 'SMP-RP3B traced seize 0 committed-at-seize 1 committed-after 1 refused-tracer 1 '
                                   'event 1 status 1792\n', {'RPERMIT-RACE'}),
