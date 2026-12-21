@@ -118,6 +118,10 @@ pub const MM_GIVES: u64 = 520
 /// wait. Written by this processor under the kernel lock. Unlike IN_TSC,
 /// this advances on a continuing run, without resetting its quantum.
 pub const ACCT_FROM: u64 = 528
+/// px259 (R-px259-9): the futex wakes this processor made since the boot, by their flag: private and shared (kernel/
+/// futex's `prepare`, /proc/pax-cpus' `futex wakes` line). Written by this processor alone, under the kernel lock.
+pub const FW_PRIVATE: u64 = 536
+pub const FW_SHARED: u64 = 544
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
