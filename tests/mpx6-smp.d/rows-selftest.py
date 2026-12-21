@@ -834,17 +834,19 @@ case('nosmp under KVM: halted in the park is in the kernel', one_text(4, True, b
      ['--kind', 'nosmp', '--smp', '4'], set(), {'SMP-NOSMP'}, dumps=[held] * 3)
 case('one green (stage 1)', one_text(1), ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, set())
 # px259 (R-px259-9): FUTEX-COUNT and FUTEX-WAKE-FLAGS through the parser (tests/mpx6-smp.d/fcount-runtime.py), the
-# probe's dumps after its refusal rows: green, red before /proc/pax-futex exists, red by the control's dropped decrement
+# probe's dumps after its refusal rows: green, red before /proc/pax-cpus has the futex lines, red by the control's
+# dropped decrement
 FC = runpy.run_path(str(HERE / 'fcount-runtime.py'))
 FCR = {'FUTEX-COUNT', 'FUTEX-WAKE-FLAGS'}
 case('one: the waiter count and the wake counter exact', one_text(1, refuse=refuse_lines() + FC['fixture']()),
      ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'} | FCR, set())
-case('one: no /proc/pax-futex (the rows commit)', one_text(1, refuse=refuse_lines() + FC['fixture'](missing=True)),
-     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, FCR, why=r'^FAIL FUTEX-COUNT smp=1 one: no /proc/pax-futex$')
+case('one: no futex lines (the rows commit)', one_text(1, refuse=refuse_lines() + FC['fixture'](missing=True)),
+     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, FCR,
+     why=r'^FAIL FUTEX-COUNT smp=1 one: no futex lines in /proc/pax-cpus$')
 fcc = FC['fixture']()
 for tag in ('eagain', 'shared', 'groupexit'):
-    fcc = fcc.replace(f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 0 ',
-                      f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 20 ')
+    fcc = fcc.replace(f'SMP-FCOUNT {tag} begin\navailable 4\nfutex wakes private 105 shared 32\nfutex counts sum 0 ',
+                      f'SMP-FCOUNT {tag} begin\navailable 4\nfutex wakes private 105 shared 32\nfutex counts sum 20 ')
 case('one: the EAGAIN decrement dropped (the control)', one_text(1, refuse=refuse_lines() + fcc),
      ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE', 'FUTEX-WAKE-FLAGS'}, {'FUTEX-COUNT'},
      why=r"^FAIL FUTEX-COUNT smp=1 one: a read found the table's sum above the counted waiters \(sum 20 counted 0 after "
