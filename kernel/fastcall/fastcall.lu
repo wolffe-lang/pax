@@ -1,0 +1,81 @@
+//! px259 (Car 3b): system calls answered before the kernel lock (CONTRACT item 3). kernel/interrupts calls `answer`
+//! for a SYSCALL frame before klock.enter. One try, interrupts off from the SYSCALL instruction to SYSRETQ: open this
+//! processor's return permit (kernel/sched's permit_open); read every refusal (permit_refusal: a return duty the locked
+//! return would do); the answer's compute, which writes nothing; the call number to the slot's trace_orig (the locked
+//! path's own first store, made again by a retry); commit (a CAS that any producer's revoke fails); then the answer's
+//! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
+//! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
+//! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
+//! As shipped no call is answered here yet (`pick`); the wake answer and the clock answer come next.
+
+use klock
+use sched
+use testwords
+
+extern "c" fn pax_rdtsc() -> u64
+
+const NONE: u64 = 0
+const TEST: u64 = 0xff // a test kernel's answer alone (tests/mpx6-smp.d/rp3b-stage.py)
+const REVOKED: u64 = 100 // kernel/testwords' rp_try outcome; refusals pass kernel/sched's RP_* cause, a commit 0
+const W_RDI: u64 = 9 // boot/isr.S's frame, as word indices (kernel/user's)
+const W_RSI: u64 = 10
+const W_RAX: u64 = 14
+const W_RFLAGS: u64 = 19
+
+fn word(f: u64, i: u64) -> u64 {
+    // # Safety: `f` is the trampoline's frame (22 words), live for this call; i < 22.
+    unsafe { ((f + i * 8) as *u64).read_volatile() }
+}
+
+fn tsc() -> u64 {
+    // # Safety: boot/fpu.S's RDTSC, which every x86-64 processor has.
+    unsafe { pax_rdtsc() }
+}
+
+/// The answer call `nr` (first argument `a0`) takes here, or NONE: the locked way.
+fn pick(nr: u64, a0: u64) -> u64 {
+    NONE
+}
+
+/// The answer's value, computed before the commit: nothing written.
+fn compute(which: u64, f: u64) -> u64 {
+    0
+}
+
+/// The answer's own writes, after its commit (the clock's 16 bytes go here): none yet.
+fn after_commit(_which: u64, _f: u64, _v: u64) {}
+
+/// The frame `f` answered (back to boot/isr.S as it is, its RAX the answer), or 0: the locked way, unchanged.
+pub fn answer(f: u64) -> u64 {
+    let entry = tsc()
+    let nr = word(f, W_RAX)
+    let which = pick(nr, word(f, W_RDI))
+    if which == NONE || klock.held_here() {
+        return 0
+    }
+    let s1 = sched.permit_open()
+    if s1 == 0 {
+        return 0
+    }
+    let cause = sched.permit_refusal(word(f, W_RFLAGS))
+    if cause != 0 {
+        sched.permit_close()
+        testwords.rp_try(s1 - 1, entry, 0, cause)
+        return 0
+    }
+    let v = compute(which, f)
+    sched.trace_set_orig(s1 - 1, nr)
+    let ok = sched.permit_commit(s1)
+    let t1 = tsc()
+    if !ok {
+        sched.permit_close()
+        testwords.rp_try(s1 - 1, entry, t1, REVOKED)
+        return 0
+    }
+    after_commit(which, f, v)
+    // # Safety: as `word`; RAX, the answer.
+    unsafe { ((f + W_RAX * 8) as *u64).write_volatile(v) }
+    sched.fast_charge(entry)
+    testwords.rp_try(s1 - 1, entry, t1, 0)
+    f
+}
