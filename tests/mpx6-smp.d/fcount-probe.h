@@ -1,6 +1,7 @@
 /* px259 (R-px259-9): FUTEX-COUNT and FUTEX-WAKE-FLAGS (tests/mpx6-smp.d/fcount-runtime.py), the futex waiter count
-   table and the wake counter, read from /proc/pax-futex between `SMP-FCOUNT tag begin` and `end` (not `SMP-HELD`,
-   whose reads the held counter's rows judge). Each read is a quiescent point: the kernel lock's holder reads it.
+   table and the wake counter: /proc/pax-cpus' `futex wakes` and `futex counts` lines, the file dumped between
+   `SMP-FCOUNT tag begin` and `end` (not `SMP-PROC`, whose reads other rows judge). Each read is a quiescent point:
+   the kernel lock's holder reads it.
    - flags-0 to flags-1, single-threaded: 100 private and 30 shared wakes with no waiter.
    - parked: 8 threads parked on private words (the probe waits until the file counts 8); woke-0 .. woke-7: one
      woken and joined before each read; timed: after 4 private 10 ms waits that time out; eagain: after 20 private
@@ -8,7 +9,7 @@
      child's exit_group ends its 3 parked private waiters. */
 static volatile int fc_x, fc_sh, fc_words[8];
 static void fc_dump(const char *tag) {
-    L n = readfile("/proc/pax-futex", klock_buf, sizeof klock_buf);
+    L n = readfile("/proc/pax-cpus", klock_buf, sizeof klock_buf);
     struct ln l; l.n = 0; ls(&l, "SMP-FCOUNT "); ls(&l, tag);
     if (n < 0) {
         ls(&l, " missing errno "); ld(&l, (U)-n); le(&l);
@@ -18,16 +19,17 @@ static void fc_dump(const char *tag) {
     if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
     l.n = 0; ls(&l, "SMP-FCOUNT "); ls(&l, tag); ls(&l, " end"); le(&l);
 }
-/* the file's `counted` number, or -1 without the file or the word */
+/* the `futex counts` line's counted number, or -1 without the file or the line */
 static L fc_counted(void) {
-    L n = readfile("/proc/pax-futex", klock_buf, sizeof klock_buf - 1);
+    L n = readfile("/proc/pax-cpus", klock_buf, sizeof klock_buf - 1);
     if (n <= 0) return -1;
     klock_buf[n] = 0;
-    for (L i = 0; i + 8 < n; i++) {
-        if (klock_buf[i] == 'c' && klock_buf[i + 1] == 'o' && klock_buf[i + 2] == 'u' && klock_buf[i + 3] == 'n' &&
-            klock_buf[i + 4] == 't' && klock_buf[i + 5] == 'e' && klock_buf[i + 6] == 'd' && klock_buf[i + 7] == ' ') {
+    for (L i = 0; i + 9 < n; i++) { /* ` counted ` (with its space before: not `uncounted`) */
+        if (klock_buf[i] == ' ' && klock_buf[i + 1] == 'c' && klock_buf[i + 2] == 'o' && klock_buf[i + 3] == 'u' &&
+            klock_buf[i + 4] == 'n' && klock_buf[i + 5] == 't' && klock_buf[i + 6] == 'e' && klock_buf[i + 7] == 'd' &&
+            klock_buf[i + 8] == ' ') {
             L v = 0;
-            for (L j = i + 8; j < n && klock_buf[j] >= '0' && klock_buf[j] <= '9'; j++) v = v * 10 + (klock_buf[j] - '0');
+            for (L j = i + 9; j < n && klock_buf[j] >= '0' && klock_buf[j] <= '9'; j++) v = v * 10 + (klock_buf[j] - '0');
             return v;
         }
     }
