@@ -1510,6 +1510,24 @@ fn paxcpus(base: u64) -> u64 {
     n = put_s(base, n, " behind-data ")
     n = put_dec(base, n, block.behind_data())
     n = put_b(base, n, 10)
+    // px261: kernel/block's counters (`block.io_count`), all since the boot: the read requests and their sectors by
+    // path, by size and by latency (its sum in us, and those a pump saw end first); the cache's hits, misses, a
+    // prefetch's finds (valid, in flight), the hand's take-backs and the keys admitted; why keys left the cache;
+    // read-ahead issued, used and gone unused; and the map (`pax.iomap`): whether it is kept, its frames and the units
+    // it could not hold, the units read by group and kind, the requests by kind, the repeats by reuse
+    n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other")
+    n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other")
+    n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more")
+    n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
+    n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
+    n = io_line(base, n, "io-evict", block.L_EVICT,
+                "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
+    n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused")
+    n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked")
+    let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
+    n = io_line(base, n, "io-kind", block.L_KIND, kinds)
+    n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked")
+    n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more")
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
     var gd: u64 = 0
@@ -2584,6 +2602,32 @@ fn put_dec(base: u64, at: u64, v: u64) -> u64 {
         d /= 10
     }
     k
+}
+
+/// px261: io line `line` of kernel/block's counters (block.L_*) at `at`: `name`, then each word of `keys` (one space
+/// between two) and its count (`block.io_count(line, k)` for the k-th word), then a newline.
+fn io_line(base: u64, at: u64, name: str, line: u64, keys: str) -> u64 {
+    var n = put_s(base, at, name)
+    var k: u64 = 0
+    var word = false
+    for b in keys.bytes() {
+        let c = b as int as u64
+        if c == 32 {
+            n = put_b(base, n, 32)
+            n = put_dec(base, n, block.io_count(line, k))
+            k += 1
+            word = false
+        } else {
+            if !word {
+                n = put_b(base, n, 32)
+                word = true
+            }
+            n = put_b(base, n, c)
+        }
+    }
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, block.io_count(line, k))
+    put_b(base, n, 10)
 }
 
 /// `v` right-aligned in `width` columns.
