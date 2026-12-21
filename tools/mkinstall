@@ -20,6 +20,9 @@ if [ "$mode" = planner ]; then
     cp "$PAX_ROOT/tests/mpx6-install.d/planner.lu" "$w/src/main.lu"
 else
     cp "$PAX_ROOT/user/install/"*.lu "$PAX_ROOT/user/install/"*.S "$PAX_ROOT/user/install/wolf.pkg" "$w/src/"
+    cp -R "$PAX_ROOT/user/disktools/paxpart/reader" "$w/src/"
+    mkdir "$w/src/diskio"
+    cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/src/diskio/"
     if [ "$mode" = upgrade ]; then
         cp "$PAX_ROOT/user/install/pax-upgrade/"*.lu "$w/src/"
     elif [ "$mode" != install ]; then
