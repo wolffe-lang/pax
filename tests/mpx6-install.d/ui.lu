@@ -1,5 +1,15 @@
 fn main() -> int {
     let a = env_args()
+    if a.len == 2 && a[0] == "--layout-diagnostic" {
+        let d = DiskPreview {
+            node: "vdb", identity: "", bytes: 268435456, sector: 512,
+            model: "", serial: "", table: "GPT", parts: List[PreviewPartition](),
+            medium_at: 0, reason: "",
+        }
+        let refusal = layout_unavailable(d, a[1])
+        for line in refusal.rows { print(line) }
+        return if refusal.selectable then 1 else 0
+    }
     let opt = if a.len == 1 then a[0] else ""
     let capacity = if opt == "--large" || opt == "--ext4-preview" then 1073741824 else if opt == "--small" then 77611520 else 536870912
     let targets = [
