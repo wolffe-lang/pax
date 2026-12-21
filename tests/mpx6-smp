@@ -96,7 +96,7 @@
 #     a sibling of the parent that maps and unmaps in a loop; the boot's bound (180 s) is the row's own deadline, so a
 #     boot that goes quiet inside a round is that row's red by name, not a lost boot;
 #   - px259 (R-px259-9): after the one, nosmp and cap1 kinds' refusal rows and the wake kind's rows, FUTEX-COUNT (the
-#     futex waiter count table, /proc/pax-futex, read under the kernel lock at 14 chosen points: with 8 parked, after
+#     futex waiter count table, /proc/pax-cpus' futex lines, read under the kernel lock at 14 chosen points: with 8 parked, after
 #     each is woken, after timed waits, EAGAIN waits, with shared waiters parked and after a child's exit_group ends its
 #     parked waiters: the table's sum equals the counted parked waiters, none uncounted, the count as known) and
 #     FUTEX-WAKE-FLAGS (100 private and 30 shared wakes counted by flag, exactly); tests/mpx6-smp.d/fcount-runtime.py;

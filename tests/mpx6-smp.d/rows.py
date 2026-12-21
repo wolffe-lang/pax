@@ -1281,7 +1281,7 @@ def stop_pid(stop):
 
 def fcount_rows():
     # px259 (R-px259-9): the futex waiter count table and the wake counter (tests/mpx6-smp.d/fcount-runtime.py),
-    # judged when the probe dumped /proc/pax-futex
+    # judged when the probe dumped /proc/pax-cpus
     fc = runpy.run_path(str(pathlib.Path(__file__).with_name('fcount-runtime.py')))
     for row, why in fc['evaluate'](text).items():
         if a.halted == 0 or bad_lines():
