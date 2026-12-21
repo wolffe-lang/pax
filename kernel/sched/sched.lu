@@ -312,6 +312,7 @@ extern "c" let pax_sched_state: *u64
 extern "c" let pax_sched_bits: *u64
 extern "c" let pax_thread_entry: *u8
 extern "c" let pax_idle: *u8
+extern "c" let pax_futex_counts: *u64 // px259 (R-px259-9): the private futex waiter counts, 1,024 (`fcount_*`)
 extern "c" let pax_slot_words: *u64 // px126: two words a slot (W_AREA, W_MARK); px159: three (W_KEYS); pax#852: eight
 extern "c" let pax_old_spaces: *u64 // px166 (step 5b): the parked spaces, OLD_MAX words
 extern "c" let pax_pid_hint: *u64 // px126: pid mod HINTS to slot + 1
@@ -4499,6 +4500,9 @@ fn futex_append(s: u64, key: u64) {
 }
 
 fn futex_detach(s: u64) {
+    // px259: the waiter's count, taken at its final check; its slot cleared, so no later removal drops it again
+    fcount_drop(field(s, offset_of(Thread, fbits)) >> 32)
+    put_field(s, offset_of(Thread, fbits), field(s, offset_of(Thread, fbits)) & 0xffffffff)
     let b = futex_bucket(field(s, offset_of(Thread, fkey)))
     let ends = slot_word(b, W_FBUCKET)
     var head = ends & FMASK
@@ -4520,6 +4524,83 @@ fn futex_detach(s: u64) {
     }
     put_slot_word(b, W_FBUCKET, head | (tail << FSHIFT))
     put_links(s, 0, 0)
+}
+
+/// px259 (R-px259-9): the private futex waiter counts, kernel memory that never moves (boot/sched.S's
+/// pax_futex_counts), so a wake can read them before the kernel lock (the wake answer, not yet built). A private wait
+/// is counted at its slot, `fcount_slot(cr3, uaddr)`, before its final check of the word (kernel/futex's `prepare`),
+/// and the count is dropped once: when that check or a passed deadline ends the call, or when the waiter leaves the
+/// FUTEX state (`futex_detach`, every removal: a wake, a deadline, a signal, a trace stop, the end of its group). The
+/// slot is kept in the waiter's fbits, upper half (slot + 1; 0 uncounted: a shared wait, a test's synthetic waiter).
+/// Changed only under the kernel lock, by locked operations.
+const FCOUNTS: u64 = 1024
+
+/// The count slot of a private wait at `uaddr` in the space whose PML4 is `cr3`, plus one (never 0).
+pub fn fcount_slot(cr3: u64, uaddr: u64) -> u64 {
+    let a = uaddr >> 2
+    let s = cr3 >> 12
+    let mix = a ^ a >> 10 ^ a >> 20 ^ a >> 30 ^ s ^ s >> 10 ^ s >> 20 ^ s >> 30
+    (mix & FCOUNTS - 1) + 1
+}
+
+fn fcount_at(i: u64) -> *u64 {
+    // # Safety: the cast only; i - 1 < FCOUNTS, inside boot/sched.S's pax_futex_counts.
+    unsafe { (pax_futex_counts as u64 + (i - 1) * 8) as *u64 }
+}
+
+/// One more waiter at slot `i` (plus one; 0 nothing): a locked add, so the count is published before the caller's
+/// next load (the final check of the word).
+pub fn fcount_take(i: u64) {
+    if i != 0 {
+        // # Safety: an aligned word of pax_futex_counts; every access to it is atomic.
+        let _old = unsafe { fcount_at(i).atomic_add(1, Order.seq_cst) }
+    }
+}
+
+/// One fewer waiter at slot `i` (plus one; 0 nothing). A count below zero is a kernel bug, named.
+pub fn fcount_drop(i: u64) {
+    if i == 0 {
+        return
+    }
+    let p = fcount_at(i)
+    while true {
+        // # Safety: as `fcount_take`.
+        let v = unsafe { p.atomic_load(Order.seq_cst) }
+        if v == 0 {
+            panic.fail("sched: a futex waiter count below zero, slot ", i - 1)
+        }
+        // # Safety: as above.
+        let (_old, ok) = unsafe { p.atomic_cas(v, v - 1, Order.seq_cst, Order.seq_cst) }
+        if ok {
+            return
+        }
+    }
+}
+
+/// /proc/pax-cpus' `futex counts` line, under the kernel lock (no private wait is then between its count and its
+/// park): the counts' sum, the FUTEX waiters holding a slot, and the private FUTEX waiters holding none.
+pub fn fcount_snapshot() -> (u64, u64, u64) {
+    var sum: u64 = 0
+    var i: u64 = 1
+    while i <= FCOUNTS {
+        // # Safety: as `fcount_take`.
+        sum += unsafe { fcount_at(i).atomic_load(Order.seq_cst) }
+        i += 1
+    }
+    var counted: u64 = 0
+    var uncounted: u64 = 0
+    var s: u64 = FIRST
+    while s < top() {
+        if field(s, offset_of(Thread, state)) == FUTEX {
+            if field(s, offset_of(Thread, fbits)) >> 32 != 0 {
+                counted += 1
+            } else if field(s, offset_of(Thread, fkey)) & 1 == 1 {
+                uncounted += 1
+            }
+        }
+        s += 1
+    }
+    (sum, counted, uncounted)
 }
 
 /// Put the running thread to wait on the futex `key` with bitset `bits`
