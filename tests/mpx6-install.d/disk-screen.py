@@ -73,20 +73,21 @@ def panels(text):
     return re.findall(re.escape(TITLE) + r'\n.*?\n' + re.escape(PROMPT), text, re.S)
 
 
-def fixture(repo, work, installer, dt, mount, kernel, limine, *, visits=3):
+def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None):
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
         f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
-    command = '/bin/pax-install --disks'
+    command = f'/bin/pax-install --{screen}'
     # Keep the scratch directory out of this initramfs on purpose. The
     # read-only preview must not need one to inspect the actual live ESP.
     (work/'run').write_text('/bin/mount -o ro /dev/sdb1 /mnt\n' + (command + '\n') * visits)
     (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
+    extra = [f'/bin/paxpart={paxpart}:755'] if paxpart else []
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio',
         '/bin/pax-install='+str(installer/'pax-install')+':755',
         '/bin/paxfat='+str(dt/'paxfat')+':755',
         '/bin/mount='+str(mount/'mount')+':755',
-        '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755')
+        '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra)
     stick = work/'live.img'
     size_image(stick, 67)
     run(dt/'paxgpt', '--seed', 'screen-live', stick, '1:esp:4096:135167:esp', '3:bios:2048:4095:bios')
@@ -109,7 +110,10 @@ def fixture(repo, work, installer, dt, mount, kernel, limine, *, visits=3):
     for p in (empty, data, mbr, mounted):
         size_image(p, 256)
     for p, label in ((data, 'Archive'), (mounted, 'Mounted')):
-        run(dt/'paxgpt', '--seed', 'screen-'+p.stem, p, '1:linux:2048:34815:data')
+        additional = ['2:linux:34816:67583:work'] if paxpart and p == data else []
+        run(dt/'paxgpt', '--seed', 'screen-'+p.stem, p, '1:linux:2048:34815:data', *additional)
+        if additional:
+            run(dt/'paxext2', '--offset', 17*MIB, '--label', 'Projects', '--journal', 1024, 16*MIB, p)
         run(dt/'paxext2', '--offset', MIB, '--label', label, 16*MIB, p)
     sector = bytearray(512)
     sector[450] = 0x83
