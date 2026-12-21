@@ -27,6 +27,7 @@ for name in "$@"; do
     object=''
     if [ "$name" = paxpart ]; then
         src=$PAX_ROOT/user/disktools/paxpart
+        cp -R "$src/reader" "$w/$name/"
         cp "$src/wolf.pkg" "$PAX_ROOT/user/install/layout.lu" "$w/$name/"
         object=$w/paxpart-probe.o
         "$cc" -std=c11 -O2 -Wall -Wextra -Werror -c "$src/probe.c" -o "$object"

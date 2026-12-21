@@ -1,0 +1,76 @@
+//! Read bounded volume identifiers, not mountability or filesystem health.
+//! ext: superblock fields s_magic, s_feature_compat, s_feature_incompat,
+//! s_volume_name. FAT: the BPB, extended signature and its volume label.
+
+use diskio
+
+pub struct Volume { kind: str, label: str }
+
+// Render byte labels as text, not as a terminal command. A foreign label's
+// bytes outside printable ASCII are escaped, including NUL inside FAT labels.
+fn label_text(b: List[byte], at: int, width: int, fat: bool) -> str {
+    var end = at + width
+    if fat {
+        while end > at && b[end - 1] == 32 as byte { end -= 1 }
+    } else {
+        end = at
+        while end < at + width && b[end] != 0 as byte { end += 1 }
+    }
+    if end == at { return "" }
+    var text = "\""
+    for i in at..end {
+        let n = b[i] as int
+        if n == 34 {
+            text += "\\\""
+        } else if n == 92 {
+            text += "\\\\"
+        } else if n >= 32 && n <= 126 {
+            text += n as char
+        } else {
+            text += "\\x{diskio.hex_byte(b[i])}"
+        }
+    }
+    text + "\""
+}
+
+pub fn volume(fd: int, p: Entry) -> Volume ! {io} {
+    if p.role == "extended" { return Volume { kind: "extended container", label: "" } }
+    let at = p.first * SECTOR
+    let sectors = p.last - p.first + 1
+    // All reads stay inside the verified entry. The ext superblock starts
+    // 1024 bytes in even when its blocks are larger than 1024 bytes.
+    if sectors >= 4 {
+        let sb = diskio.exact(fd, at + 1024, 1024)?
+        if le(sb, 56, 2) == 61267 && le(sb, 4, 4) > 0 && le(sb, 24, 4) <= 6 {
+            let compatible = le(sb, 92, 4)
+            let incompatible = le(sb, 96, 4)
+            let kind = if incompatible & 64 != 0 {
+                "ext4"
+            } else if compatible & 4 != 0 {
+                "ext3"
+            } else {
+                "ext2"
+            }
+            return Volume { kind: kind, label: label_text(sb, 120, 16, false) }
+        }
+    }
+    let b = diskio.exact(fd, at, SECTOR)?
+    let blocks_per_cluster = b[13] as int
+    let length = le(b, 32, 4)
+    if has_signature(b) &&
+        le(b, 11, 2) == SECTOR &&
+        blocks_per_cluster > 0 &&
+        blocks_per_cluster & blocks_per_cluster - 1 == 0 &&
+        le(b, 14, 2) > 0 &&
+        (b[16] == 1 as byte || b[16] == 2 as byte) &&
+        le(b, 17, 2) == 0 &&
+        le(b, 22, 2) == 0 &&
+        le(b, 36, 4) > 0 &&
+        le(b, 44, 4) >= 2 &&
+        length > 0 &&
+        length <= sectors {
+        let label = if b[66] == 41 as byte then label_text(b, 71, 11, true) else ""
+        return Volume { kind: "FAT32", label: if label == "\"NO NAME\"" then "" else label }
+    }
+    Volume { kind: "filesystem not recognized", label: "" }
+}
