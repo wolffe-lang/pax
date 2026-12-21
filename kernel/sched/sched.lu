@@ -634,7 +634,7 @@ pub const RP_PENDING: u64 = 1 // a pending signal bit, own or group, masked ones
 pub const RP_TRACER: u64 = 2
 pub const RP_STEP: u64 = 3 // TF in the caller's RFLAGS
 pub const RP_ENDED: u64 = 4 // ended in place, or an owed exit stop
-pub const RP_CALL: u64 = 5 // rst or W_KEYS left by a call (syscall_begins would clear them)
+pub const RP_CALL: u64 = 5 // rst left by a call (syscall_begins would clear it)
 pub const RP_TRACE: u64 = 6 // a trace_state word
 pub const RP_RESCHED: u64 = 7 // a reschedule pending on this processor
 pub const RP_VETO: u64 = 8 // (Car 3c) a journal boundary due: the locked entry serves it
@@ -669,7 +669,9 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     if ended_here() || owes_exit_stop() {
         return RP_ENDED
     }
-    if field(c, offset_of(Thread, rst)) != W_NONE || slot_word(c, W_KEYS) != 0 {
+    // W_KEYS is not read here: left by the last locked call, it is read only for a PIPE waiter or the running
+    // thread inside its own locked call (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-KEYS), never stale
+    if field(c, offset_of(Thread, rst)) != W_NONE {
         return RP_CALL
     }
     if trace_state.any(c) {
