@@ -962,8 +962,8 @@ fn io_read(disk: u64, sector: u64, n: u64, path: u64, us: u64, late: bool, ok: b
                 }
                 io_bump(IO_REUSE + rb, 1)
             }
-            if ok {
-                wr(c, U_READ | io_stamp())
+            if ok && false {
+                wr(c, U_READ | io_stamp()) // px261's plant: the map never records a read
             }
         }
         u += 1
