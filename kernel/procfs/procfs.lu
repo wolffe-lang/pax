@@ -1541,22 +1541,22 @@ fn paxcpus(base: u64) -> u64 {
     // px259 (R-px259-9): the futex wakes by flag, summed over the processors, and the waiter count table against
     // the parked waiters (kernel/sched's `fcount_snapshot`; read here, under the kernel lock); the loop above leaves
     // 150 bytes or more, and these lines take at most 130
-    var priv: u64 = 0
-    var shared: u64 = 0
+    var wp: u64 = 0
+    var ws: u64 = 0
     var k: u64 = 0
     while k < total {
         let r = smp.record(k)
         if r != 0 {
-            priv += percpu.get(r, percpu.FW_PRIVATE)
-            shared += percpu.get(r, percpu.FW_SHARED)
+            wp += percpu.get(r, percpu.FW_PRIVATE)
+            ws += percpu.get(r, percpu.FW_SHARED)
         }
         k += 1
     }
     let (sum, counted, uncounted) = sched.fcount_snapshot()
     n = put_s(base, n, "futex wakes private ")
-    n = put_dec(base, n, priv)
+    n = put_dec(base, n, wp)
     n = put_s(base, n, " shared ")
-    n = put_dec(base, n, shared)
+    n = put_dec(base, n, ws)
     n = put_s(base, n, "\nfutex counts sum ")
     n = put_dec(base, n, sum)
     n = put_s(base, n, " counted ")
