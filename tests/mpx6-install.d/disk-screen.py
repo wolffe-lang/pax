@@ -73,14 +73,14 @@ def panels(text):
     return re.findall(re.escape(TITLE) + r'\n.*?\n' + re.escape(PROMPT), text, re.S)
 
 
-def fixture(repo, work, installer, dt, mount, kernel, limine):
+def fixture(repo, work, installer, dt, mount, kernel, limine, *, visits=3):
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
         f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
     command = '/bin/pax-install --disks'
     # Keep the scratch directory out of this initramfs on purpose. The
     # read-only preview must not need one to inspect the actual live ESP.
-    (work/'run').write_text('/bin/mount -o ro /dev/sdb1 /mnt\n' + (command + '\n') * 3)
+    (work/'run').write_text('/bin/mount -o ro /dev/sdb1 /mnt\n' + (command + '\n') * visits)
     (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio',
         '/bin/pax-install='+str(installer/'pax-install')+':755',
