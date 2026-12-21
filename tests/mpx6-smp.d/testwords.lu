@@ -3016,7 +3016,7 @@ pub fn disk_text(base: u64) -> u64 {
 // --- px259 (Car 3b): the return permit's order counters (tests/mpx6-smp.d/rp3b-stage.py) -----------------------------
 // Directory words 336..346, beyond the deferred charge's (320..327): 0 tries, 1 committed, 2 revoked, 3 refused, 4 bad
 // commits, 5 duty writes, 6 refused for a tracer, 7 refused for a pending signal, 8 refused otherwise, 9 the watched
-// slot + 1, 10 the TSC of its last duty write. A bad commit: committed with a duty write stamped inside its window at
+// slot + 1, 10 the TSC of its last duty write, 11 (Car 3c) refused for the journal veto. A bad commit: committed with a duty write stamped inside its window at
 // least 2,000 cycles before the commit (correct code revokes within tens of cycles of the write, failing the commit).
 fn rp_addr(i: u64) -> u64 {
     dir() + (336 + i) * 8
@@ -3029,7 +3029,7 @@ fn rp_add(i: u64) {
 
 /// Counter `i` (below 11); 0 before the ledger's page.
 pub fn rp_get(i: u64) -> u64 {
-    if dir() == 0 || i >= 11 {
+    if dir() == 0 || i >= 12 {
         return 0
     }
     // # Safety: as `rp_add`.
@@ -3042,7 +3042,7 @@ pub fn rp_watch(s: u64) -> u64 {
         return 0
     }
     var i: u64 = 0
-    while i < 11 {
+    while i < 12 {
         // # Safety: as `rp_add`.
         unsafe { (rp_addr(i) as *u64).atomic_store(if i == 9 { s + 1 } else { 0 }, Order.seq_cst) }
         i += 1
@@ -3074,7 +3074,7 @@ pub fn rp_try(s: u64, open: u64, commit: u64, outcome: u64) {
         rp_add(2)
     } else {
         rp_add(3)
-        rp_add(if outcome == 2 { 6 } else if outcome == 1 { 7 } else { 8 })
+        rp_add(if outcome == 2 { 6 } else if outcome == 1 { 7 } else if outcome == 8 { 11 } else { 8 })
     }
 }
 
