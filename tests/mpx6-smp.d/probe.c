@@ -3731,6 +3731,7 @@ static void row_wake(void) {
 #include "zero-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
+#include "acct-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -3944,6 +3945,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_share();
         } else if (same(mode, "wake")) {
             row_wake(); /* pax#852 */
+        } else if (same(mode, "acct")) {
+            row_acct(); /* px259 (Car 3a): the deferred charge */
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
