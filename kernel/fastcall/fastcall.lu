@@ -6,7 +6,7 @@
 //! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
-//! As shipped no call is answered here yet (`select`); the wake answer and the clock answer come next.
+//! As shipped no call is answered here yet (`pick`); the wake answer and the clock answer come next.
 
 use klock
 use sched
@@ -33,7 +33,7 @@ fn tsc() -> u64 {
 }
 
 /// The answer call `nr` (first argument `a0`) takes here, or NONE: the locked way.
-fn select(nr: u64, a0: u64) -> u64 {
+fn pick(nr: u64, a0: u64) -> u64 {
     NONE
 }
 
@@ -49,7 +49,7 @@ fn after_commit(_which: u64, _f: u64, _v: u64) {}
 pub fn answer(f: u64) -> u64 {
     let entry = tsc()
     let nr = word(f, W_RAX)
-    let which = select(nr, word(f, W_RDI))
+    let which = pick(nr, word(f, W_RDI))
     if which == NONE || klock.held_here() {
         return 0
     }
