@@ -1,0 +1,20 @@
+//! px259 (Car 3c): the journal veto. 1 while any journalled volume has a boundary due (its running transaction at
+//! kernel/journal's HIGH: tree.tick commits it at the next call's entry), else 0. Written by kernel/journal's refresh
+//! under the kernel lock after every change of what makes a boundary due; read without the lock by kernel/sched's
+//! permit_refusal, so a call answered before the lock never skips a due boundary: while the veto is set every such
+//! call goes the locked way, whose entry serves it. A leaf module: kernel/block imports kernel/sched, so the journal and
+//! the scheduler meet here.
+
+var due: u64 = 0
+
+/// The veto: 1 while a boundary is due, else 0.
+pub fn get() -> u64 {
+    // # Safety: one aligned word; written under the kernel lock, read by any processor.
+    unsafe { due }
+}
+
+/// Set the veto to `v` (kernel/journal's refresh, under the kernel lock).
+pub fn set(v: u64) {
+    // # Safety: as `get`.
+    unsafe { due = v }
+}
