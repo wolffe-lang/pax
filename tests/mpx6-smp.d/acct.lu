@@ -1,0 +1,31 @@
+
+// --- px259 (Car 3a): the deferred charge's test words (tests/mpx6-smp.d/acct-stage.py) ---------------------------------
+// A dedicated test image only. Directory words 320..327, beyond the remap probe's (224..) and the futexoff probe's
+// (192..223). Word 0: 1 while a 0x5105fd11 caller waits off the kernel lock, 2 once a sibling said its read is done.
+
+fn ac_addr(i: u64) -> u64 {
+    dir() + (320 + i) * 8
+}
+
+/// Word `i` (below 8) of the deferred charge's probe; 0 before the ledger's page.
+pub fn ac_get(i: u64) -> u64 {
+    if dir() == 0 || i >= 8 {
+        return 0
+    }
+    // # Safety: an aligned word in the test ledger's permanent page.
+    unsafe { (ac_addr(i) as *u64).atomic_load(Order.acquire) }
+}
+
+/// Set word `i` (below 8); nothing before the ledger's page.
+pub fn ac_set(i: u64, v: u64) {
+    if dir() == 0 || i >= 8 {
+        return
+    }
+    // # Safety: as `ac_get`.
+    unsafe { (ac_addr(i) as *u64).atomic_store(v, Order.release) }
+}
+
+/// This processor's TSC.
+pub fn ac_now() -> u64 {
+    tsc()
+}
