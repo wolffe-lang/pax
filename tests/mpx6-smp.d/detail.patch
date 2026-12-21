@@ -1,0 +1,12 @@
+diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
+index 0f0343938..ff55723d4 100644
+--- a/kernel/klock/klock.lu
++++ b/kernel/klock/klock.lu
+@@ -81,6 +81,7 @@
+ //!   reads none and writes nothing. /proc/pax-cpus prints the four words a
+ //!   processor, the pass-overs (`passovers`, `pass_cycles`) and the sample
+ //!   (`wait_every`).
++//! - **The detail** (tools/build-kernel --klock-detail alone): none yet.
+ //! - **The held counter.** Every fresh take is counted in its processor's
+ //!   record by class (`enter_as`: kernel/interrupts classes an entry from its
+ //!   frame, `class_of`; `take_after_call` is a retake; anything else other),

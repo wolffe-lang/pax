@@ -2,7 +2,7 @@
 # build-kernel — build a wolf kernel into a bootable ELF (M-KW, kw00 §3e
 # steps 2 and 3).
 #
-#   tools/build-kernel [--release] [--hosted] [--src FILE.lu] [--test-words [--test-pickwork]] OUTDIR
+#   tools/build-kernel [--release] [--hosted] [--src FILE.lu] [--test-words [--test-pickwork] | --klock-detail] OUTDIR
 #
 # Step 2: `wolf build FILE.lu --target x86_64-unknown-none --emit=obj`
 # (FILE defaults to kernel/kmain.lu; `--release` for the LLVM tier),
@@ -80,7 +80,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-tier=native hosted=0 src=$PAX_ROOT/kernel/kmain.lu out= testwords=0 testpickwork=0
+tier=native hosted=0 src=$PAX_ROOT/kernel/kmain.lu out= testwords=0 testpickwork=0 detail=0
 while [ $# -gt 0 ]; do
     case $1 in
         --release) tier=release; shift ;;
@@ -88,6 +88,7 @@ while [ $# -gt 0 ]; do
         --src)     src=$2; shift 2 ;;
         --test-words) testwords=1; shift ;;
         --test-pickwork) testpickwork=1; shift ;;
+        --klock-detail) detail=1; shift ;;
         -h|--help) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         -*)        die "unknown option: $1" ;;
         *)         [ -z "$out" ] || die "one OUTDIR only"; out=$1; shift ;;
@@ -95,6 +96,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || die "usage: build-kernel [--release] [--hosted] [--src FILE.lu] OUTDIR"
 [ "$testpickwork" = 0 ] || [ "$testwords" = 1 ] || die "--test-pickwork requires --test-words"
+[ "$detail" = 0 ] || [ "$testwords" = 0 ] || die "--klock-detail is a build of its own, never with --test-words"
 [ -f "$src" ] || die "no source: $src"
 wolf=${PAX_WOLF:-wolf}
 need "$wolf" nm objdump
@@ -131,6 +133,20 @@ if [ "$testwords" = 1 ]; then
             || die "--test-pickwork: the counter overlay does not apply after ledger.patch"
     fi
     srcdir=$tw/kernel
+fi
+# The kernel lock's detail (--klock-detail, off by default): the kernel's tree and boot/ copied under OUTDIR with
+# tests/mpx6-smp.d/detail.patch applied (the held counter's per-call table, segments, inner timers and histograms,
+# /proc/pax-calls). The shipped kernel is built from kernel/ and boot/ as they are, so none of it is in it, not even a
+# disabled branch (tests/mpx6-smp's DETAIL-PATCH and KLOCK-DETAIL-OFF). boot/ is copied, not linked: the patch
+# grows CPU 0's record there.
+if [ "$detail" = 1 ]; then
+    [ "$(basename "$srcdir")" = kernel ] || die "--klock-detail builds a kernel/ source"
+    kd=$out/klock-detail
+    rm -rf "$kd" && mkdir -p "$kd" && cp -R "$srcdir" "$kd/kernel" && cp -R "$(dirname "$srcdir")/boot" "$kd/boot"
+    ln -s "$(dirname "$srcdir")/user" "$kd/user"
+    (cd "$kd" && GIT_CEILING_DIRECTORIES=$(cd "$out" && pwd -P) git apply "$PAX_ROOT/tests/mpx6-smp.d/detail.patch") \
+        || die "--klock-detail: tests/mpx6-smp.d/detail.patch does not apply to kernel/ and boot/ (tests/mpx6-smp's DETAIL-PATCH says where)"
+    srcdir=$kd/kernel
 fi
 name=$(basename "$src" .lu)
 obj=$out/$name.o
