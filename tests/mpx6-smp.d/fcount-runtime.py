@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """px259 (R-px259-9): FUTEX-COUNT and FUTEX-WAKE-FLAGS, the futex waiter count table and the wake counter, judged
-from a serial log (tests/mpx6-smp.d/fcount-probe.h's dumps of /proc/pax-futex, between `SMP-FCOUNT tag begin` and
-`end`). The file, read under the kernel lock (no futex call is then between its count and its park):
+from a serial log (tests/mpx6-smp.d/fcount-probe.h's dumps of /proc/pax-cpus, between `SMP-FCOUNT tag begin` and
+`end`). Its two futex lines, read under the kernel lock (no futex call is then between its count and its park):
   futex wakes private P shared S
   futex counts sum N counted C uncounted U
 N the table's sum, C the parked waiters holding a count, U the private parked waiters without one.
@@ -35,11 +35,12 @@ def reads(text):
         if tag in out:
             out[tag] = f'`{tag}` read twice'
         elif m[3] is not None:
-            out[tag] = 'no /proc/pax-futex'
+            out[tag] = 'no /proc/pax-cpus'
         else:
             w, c = WAKES.findall(m[2]), COUNTS.findall(m[2])
             out[tag] = (dict(private=int(w[0][0]), shared=int(w[0][1]), sum=int(c[0][0]), counted=int(c[0][1]),
-                             uncounted=int(c[0][2])) if len(w) == 1 and len(c) == 1 else f'`{tag}`: malformed')
+                             uncounted=int(c[0][2])) if len(w) == 1 and len(c) == 1 else
+                        'no futex lines in /proc/pax-cpus' if not w and not c else f'`{tag}`: malformed')
     return out
 
 
@@ -89,7 +90,8 @@ def info(text):
 
 
 def fixture(edit=None, missing=False):
-    """A probe's dumps: every read, its done line. edit=(tag, key, delta)."""
+    """A probe's dumps: every read, its done line. edit=(tag, key, delta); missing: the file without its futex
+    lines (a kernel before the count)."""
     vals = {'flags-0': dict(private=5, shared=2, sum=0, counted=0, uncounted=0),
             'flags-1': dict(private=105, shared=32, sum=0, counted=0, uncounted=0)}
     for tag, n in EXPECT.items():
@@ -100,9 +102,9 @@ def fixture(edit=None, missing=False):
     out = ''
     for tag, v in vals.items():
         if missing:
-            out += f'SMP-FCOUNT {tag} missing errno 2\n'
+            out += f'SMP-FCOUNT {tag} begin\navailable 4\nactive 4\nSMP-FCOUNT {tag} end\n'
             continue
-        out += (f'SMP-FCOUNT {tag} begin\nfutex wakes private {v["private"]} shared {v["shared"]}\n'
+        out += (f'SMP-FCOUNT {tag} begin\navailable 4\nfutex wakes private {v["private"]} shared {v["shared"]}\n'
                 f'futex counts sum {v["sum"]} counted {v["counted"]} uncounted {v["uncounted"]}\nSMP-FCOUNT {tag} end\n')
     return out + 'SMP-FCOUNT done\n'
 
@@ -111,14 +113,16 @@ def selftest():
     def control():
         t = fixture()
         for tag in ('eagain', 'shared', 'groupexit'):
-            t = t.replace(f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 0 ',
-                          f'SMP-FCOUNT {tag} begin\nfutex wakes private 105 shared 32\nfutex counts sum 20 ')
+            t = t.replace(f'SMP-FCOUNT {tag} begin\navailable 4\nfutex wakes private 105 shared 32\nfutex counts sum 0 ',
+                          f'SMP-FCOUNT {tag} begin\navailable 4\nfutex wakes private 105 shared 32\nfutex counts sum 20 ')
         return t
     cases = [
         ('valid', fixture(), {COUNT: [], FLAGS: []}),
         ('not asked', 'SMP-WAKE done\n', {}),
-        ('no file (the rows commit)', fixture(missing=True), {COUNT: ['no /proc/pax-futex'],
-                                                              FLAGS: ['no /proc/pax-futex']}),
+        ('no futex lines (the rows commit)', fixture(missing=True), {COUNT: ['no futex lines in /proc/pax-cpus'],
+                                                                     FLAGS: ['no futex lines in /proc/pax-cpus']}),
+        ('no file', 'SMP-FCOUNT flags-0 missing errno 2\nSMP-FCOUNT done\n', {COUNT: ['no /proc/pax-cpus'],
+                                                                              FLAGS: ['no /proc/pax-cpus']}),
         ('the EAGAIN decrement dropped (the control)', control(),
          {COUNT: ["a read found the table's sum above the counted waiters (sum 20 counted 0 after the EAGAIN waits)",
                   "a read found the table's sum above the counted waiters (sum 20 counted 0 with 2 shared waiters "
