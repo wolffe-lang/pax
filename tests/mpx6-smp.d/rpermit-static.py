@@ -10,7 +10,10 @@ RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by cons
   (P4) every function that writes rst or W_KEYS is in OWN_WRITERS with its reason (the thread itself, or a slot that
        is not running);
   (P5) in sched.end_others, the one from-afar rst write to a possibly running thread, the put_field of the sibling's
-       state to DEAD (which revokes) precedes the rst write.
+       state to DEAD (which revokes) precedes the rst write;
+  (V1) (Car 3c) sched.permit_refusal reads the journal veto (jdue.get();
+  (V2) every kernel/journal function that writes J_RUN or J_ACTIVE (a boundary's due count, the volume's journal on)
+       calls refresh( after its last such write, so the veto follows every change of what makes a boundary due.
 RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches in kernel/, no call answers the
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
   run_next or with interrupts on), enables interrupts
@@ -29,6 +32,7 @@ OWN = re.compile(r'put_slot_word\([^,]+, W_KEYS|put_field\([^,]+, offset_of\(Thr
 FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*)$|'
                     r'^sync\.(?:enable|irq_restore|relax)$')
 ALLOW = {'klock.held_here'}
+JRUN = re.compile(r'(?:put_jw|bump)\(v, J_(?:RUN|ACTIVE),')
 # P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
 SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
 TRACED = 'a traced slot only: refused at the open, and attach is a put_field of tracer, which revokes'
@@ -130,6 +134,14 @@ def producers(fns, tc=None, ow=None):
     rst = re.search(r'put_field\((\w+), offset_of\(Thread, rst\)', eo)
     if rst and (not dead or dead.start() > rst.start() or dead[1] != rst[1]):
         why.append('(P5) sched.end_others writes rst before its put_field to DEAD')
+    if 'jdue.get(' not in fns.get(('sched', 'permit_refusal'), ''):
+        why.append('(V1) sched.permit_refusal reads no journal veto (no jdue.get call)')
+    for (mod, name), body in sorted(fns.items()):
+        if mod != 'journal' or name == 'refresh':
+            continue
+        last = max((m.end() for m in JRUN.finditer(body)), default=-1)
+        if last >= 0 and body.find('refresh(', last) < 0:
+            why.append(f'(V2) journal.{name} writes J_RUN or J_ACTIVE with no refresh after it')
     calls = {f'{m}.{n}' for (m, n), b in fns.items() if SETTER.search(b)}
     writes = {f'{m}.{n}' for (m, n), b in fns.items() if OWN.search(b)}
     why += [f'(P3) stale entry {k}: it calls no trace_state setter' for k in sorted(set(tc) - calls)]
@@ -193,6 +205,10 @@ pub fn raise(t: u64) {
     ipi.send(i)
 }
 ''',
+    'kernel/sched/refusal.lu': '''pub fn permit_refusal(r: u64) -> u64 {
+    jdue.get()
+}
+''',
     'kernel/fastcall/fastcall.lu': '''pub fn answer(f: u64) -> u64 {
     let ok = sched.permit_open()
     percpu.put(r, 1, 2)
@@ -232,6 +248,10 @@ def selftest():
          ['(P5) sched.end_others', '(P4) sched.end_others'], []),
         ('a forbidden call inside a one-line function', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    one()\n    0\n}\n'
                                                          'fn one() { tlb.answer() }'), [], ['fastcall.one -> tlb.answer']),
+        ('a journal write with no refresh', {**GOOD, 'kernel/journal/journal.lu': 'fn join(v: u64) {\n    bump(v, J_RUN, 1)\n}\n'},
+         ['(V2) journal.join'], []),
+        ('a refresh before the write', {**GOOD, 'kernel/journal/journal.lu': 'fn join(v: u64) {\n    refresh()\n    bump(v, J_RUN, 1)\n}\n'},
+         ['(V2) journal.join'], []),
         ('a stale reason', {**GOOD, 'kernel/signal/signal.lu': 'fn enter(f: u64) {\n    x()\n}\n'}, ['(P3) stale entry signal.enter'], [],
          {'signal.enter': 'self'}),
         ('RESCHED without the revoke', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n', ''), ['(P2) smp.reach'], []),
