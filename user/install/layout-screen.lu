@@ -1,0 +1,178 @@
+//! Render only the existing whole-disk draft. paxpart opens it read-only,
+//! validates GPT, and supplies every LBA; the installer supplies labels.
+
+use reader
+
+struct LayoutPreview { rows: List[str], selectable: bool }
+
+fn layout_span(slot: int, first: int, last: int, what: str) -> str {
+    "  {slot}. LBA {first}-{last}; {preview_size((last - first + 1) * reader.SECTOR)}; {what}"
+}
+
+fn layout_unavailable(d: DiskPreview, output: str) -> LayoutPreview {
+    var why = "paxpart could not verify the draft."
+    if d.table == "none detected" {
+        why = "No GPT partition table was found."
+    } else if d.table == "MBR" {
+        why = "The disk uses MBR, not GPT."
+    } else if output.contains("paxpart: draft-size ") {
+        why = "The disk is too small for the default ext3 layout."
+    } else if output.contains("paxpart: draft-layout ") {
+        why = "The existing GPT does not use the supported draft layout."
+    }
+    var rows = ["Preview unavailable: {why}"]
+    // Pass along every actual diagnostic (including the GPT copy(s) and
+    // location) without allowing bytes from another tool to control the TTY.
+    for line in output.lines() {
+        if !line.starts_with("paxpart: ") { continue }
+        let pieces = line[9..].split(" ")
+        if pieces.len < 2 || !valid_disk(pieces[0]) { continue }
+        let message = reader.quoted(line[10 + pieces[0].len..])
+        (mut rows).push("  {pieces[0]}: {message[1..message.len - 1]}")
+    }
+    (mut rows).push("No layout is selectable.")
+    LayoutPreview { rows: rows, selectable: false }
+}
+
+fn decode_whole(d: DiskPreview, text: str) -> LayoutPreview ! {invalid} {
+    let lines = text.lines()
+    let device = reader.quoted("/dev/{d.node}")
+    if lines.len < 5 ||
+        lines[0] != "paxpart draft v1 (read-only)" ||
+        !lines[1].starts_with("target {device} bytes={d.bytes} sector=512 gpt=") {
+        return invalid
+    }
+    var found = Map[int, bool]()
+    var added = Map[int, bool]()
+    var before = List[str]()
+    var after = List[str]()
+    var loss = List[str]()
+    for i in 2..lines.len {
+        let w = lines[i].words()
+        if w.len < 6 { return invalid }
+        let slot = w[1].to_int() else |_| { return invalid }
+        let first = w[2].to_int() else |_| { return invalid }
+        let last = w[3].to_int() else |_| { return invalid }
+        if slot < 1 || slot > 128 || first < 1 || last < first || last >= d.bytes / reader.SECTOR {
+            return invalid
+        }
+        if w[0] == "delete" {
+            if after.len > 0 || (found[slot] else false) { return invalid }
+            var matched = false
+            for p in d.parts {
+                if p.slot != slot || p.first != first || p.last != last { continue }
+                (mut before).push(layout_span(slot, first, last, p.filesystem))
+                (mut loss).push("  Partition {slot}: {p.filesystem}.")
+                matched = true
+                break
+            }
+            if !matched { return invalid }
+            found[slot] = true
+        } else if w[0] == "create" {
+            if (added[slot] else false) || w.len != 6 { return invalid }
+            let what = if slot == 3 && w[4] == "bios" {
+                "BIOS boot"
+            } else if slot == 1 && w[4] == "esp" {
+                "EFI system (FAT32)"
+            } else if slot == 2 && w[4] == "linux" {
+                "root (ext3)"
+            } else {
+                ""
+            }
+            if what.len == 0 { return invalid }
+            added[slot] = true
+            (mut after).push(layout_span(slot, first, last, what))
+        } else {
+            return invalid
+        }
+    }
+    if before.len != d.parts.len || after.len != 3 { return invalid }
+    var rows = ["Before (would remove):"]
+    if before.len == 0 { (mut rows).push("  No partitions listed.") }
+    for line in before { (mut rows).push(line) }
+    (mut rows).push("After (would create):")
+    for line in after { (mut rows).push(line) }
+    (mut rows).push("Contents that would be lost:")
+    if loss.len == 0 { (mut rows).push("  No existing partition filesystems listed.") }
+    for line in loss { (mut rows).push(line) }
+    LayoutPreview { rows: rows, selectable: true }
+}
+
+fn read_layout(d: DiskPreview) -> (LayoutPreview, str) {
+    let (code, output) = preview_capture(
+        "/bin/paxpart",
+        ["plan", "/dev/{d.node}", "--dry-run", "--whole"],
+        131072,
+    ) else |_| { return (layout_unavailable(d, ""), "") }
+    if code != 0 { return (layout_unavailable(d, output), "") }
+    let view = decode_whole(d, output) else |_| { return (layout_unavailable(d, ""), "") }
+    (view, output)
+}
+
+fn same_preview(d: DiskPreview, current: DiskPreview) -> bool {
+    if current.identity != d.identity ||
+        current.bytes != d.bytes ||
+        current.sector != d.sector ||
+        current.table != d.table ||
+        current.model != d.model ||
+        current.serial != d.serial ||
+        current.parts.len != d.parts.len {
+        return false
+    }
+    for i in 0..d.parts.len {
+        if current.parts[i].screen != d.parts[i].screen { return false }
+    }
+    true
+}
+
+const LAYOUT_LINES: int = 12
+
+fn layout_choice(d: DiskPreview, allow: AllowList) -> int {
+    let (view, original) = read_layout(d)
+    var first = 0
+    loop {
+        region page {
+            print("PAX installer / Choose a layout (read-only)")
+            print("Disk: /dev/{d.node}")
+            print("1. Whole disk (ext3, default)")
+            let end = if first + LAYOUT_LINES < view.rows.len {
+                first + LAYOUT_LINES
+            } else {
+                view.rows.len
+            }
+            if view.rows.len > LAYOUT_LINES {
+                print("Preview lines {first + 1}-{end} of {view.rows.len}:")
+            }
+            for i in first..end { print(view.rows[i]) }
+            let (key, n) = preview_key("layout", "Layout choice: ") else |_| { return 1 }
+            if key == "q" { print("No layout selected. No changes made."); return 0 }
+            if key == "retry" { continue }
+            if key == "n" {
+                if end < view.rows.len { first = end } else { print("Already at the last page.") }
+                continue
+            }
+            if key == "p" {
+                if first > 0 { first -= LAYOUT_LINES } else { print("Already at the first page.") }
+                continue
+            }
+            if n != 1 { print("That layout is not shown."); continue }
+            if !view.selectable { print("No layout is selectable for this disk."); continue }
+            if end < view.rows.len {
+                print("Read the whole preview before selecting. Use n for the next page.")
+                continue
+            }
+            let current = preview_one(d.node)
+            if !same_preview(d, current) || allowed_preview(current, allow) != "" {
+                eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
+                return 1
+            }
+            let (again, latest) = read_layout(current)
+            if !again.selectable || latest != original {
+                eprint("The draft changed. Rerun the preview. No changes made.")
+                return 1
+            }
+            print("Selected whole-disk layout (ext3) for /dev/{d.node}. No changes made.")
+            return 0
+        }
+    }
+}
