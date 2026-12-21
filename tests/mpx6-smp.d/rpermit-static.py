@@ -22,9 +22,47 @@ SETTER = re.compile(r'\btrace_state\.set_\w+\(')
 OWN = re.compile(r'put_slot_word\([^,]+, W_KEYS|put_field\([^,]+, offset_of\(Thread, rst\)')
 FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*|idle\w*)$|'
                     r'^sync\.(?:enable|irq_restore|relax)$')
-# P3 and P4: filled site by site, each after reading it; empty at the rows commit, so every site is red until read
-TRACE_CALLERS = {}
-OWN_WRITERS = {}
+# P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
+SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
+TRACED = 'a traced slot only: refused at the open, and attach is a put_field of tracer, which revokes'
+NEW = 'a slot being made, not yet running'
+TRACE_CALLERS = {
+    **{k: SELF for k in ('sched.end_thread', 'sched.take_exit_stop', 'sched.trace_exec_tid', 'sched.trace_vfork_link',
+                         'signal.enter', 'signal.on_return', 'signal.restart_fixup', 'signal.restart_handler',
+                         'trace.async_snapshot', 'trace.before_exit', 'trace.blocked_view', 'trace.event_stop',
+                         'trace.exception', 'trace.exec_stop', 'trace.fault_stop', 'trace.initial_stop',
+                         'trace.pending_stop', 'trace.signal_stop', 'trace.signal_stop_now', 'trace.syscall_enter',
+                         'trace.syscall_return', 'trace.syscall_stop', 'user.pax_trace_finish_syscall',
+                         'user.pax_trace_resume_syscall', 'user.serve')},
+    'sched.clone_current': NEW + ' (free_slot: the child)',
+    'sched.trace_inherit': NEW + ' (the clone\'s child)',
+    'sched.end_others': 'traced siblings only (tracer_of(t) != 0), each already put DEAD through put_field, which revokes',
+    'sched.process_ends': 'the leader after end_others put every sibling DEAD through put_field (which revokes), or the '
+                          'caller itself (finish: the only thread)',
+    'sched.release_vfork': 'the vfork parent, waiting in VFORK (not running) until this release',
+    'sched.trace_bind': 'attach: the put_field of tracer comes first, which revokes',
+    'sched.trace_detach': 'detach: the put_field of tracer comes first, which revokes; the words it writes are cleared',
+    'sched.trace_exit_thread': 'a stopped tracee (from trace_resume, state TRACED)',
+    'sched.trace_finish_frame': 'only in a syscall-entry stop phase (traced): the thread itself, a VFORK-waiting parent '
+                                'or a stopped tracee',
+    'sched.trace_group_exit': 'traced siblings with the exit option only; a running one is sent RESCHED by reach, which '
+                              'revokes (P2)',
+    'sched.trace_interrupt': TRACED,
+    'sched.trace_resume': 'a stopped tracee (state TRACED)',
+    'trace.call': 'the tracer on its own tracee (tracer_of(target) is the caller): ' + TRACED,
+    'trace.request_signal': 'the tracer injecting into its stopped tracee: ' + TRACED,
+}
+OWN_WRITERS = {
+    **{k: SELF for k in ('sched.block_input', 'sched.block_pipe_eintr', 'sched.block_pipe_until', 'sched.end_thread',
+                         'sched.end_with', 'sched.futex_wait', 'sched.self_rewound', 'sched.self_wait',
+                         'sched.settle_keys', 'sched.sleep_current', 'sched.suspend_current', 'sched.syscall_begins',
+                         'sched.wait_child', 'sched.wait_key', 'sched.wait_other')},
+    'sched.clear': 'a slot being reset: not running',
+    'sched.end_others': 'each sibling after its put_field to DEAD, which revokes',
+    'sched.futex_wake': 'a parked futex waiter: not running',
+    'sched.trace_exit_thread': 'a stopped tracee (state TRACED): not running',
+    'sched.wake_sleepers': 'a sleeping, futex or pipe waiter past its deadline: not running',
+}
 
 
 def functions(files):
@@ -38,7 +76,8 @@ def functions(files):
             m = FN.match(lines[i])
             if m:
                 j = i
-                while j < len(lines) and lines[j] != '}':
+                one = lines[i].count('{') > 0 and lines[i].count('{') == lines[i].count('}')  # `fn f() -> T { x }`
+                while not one and j < len(lines) and lines[j] != '}':
                     j += 1
                 out[(mod, m[1])] = '\n'.join(lines[i:j + 1])
                 i = j
@@ -61,7 +100,9 @@ def callee(text, pos):
     return ''
 
 
-def producers(fns):
+def producers(fns, tc=None, ow=None):
+    tc = TRACE_CALLERS if tc is None else tc
+    ow = OWN_WRITERS if ow is None else ow
     why = []
     for (mod, name), body in sorted(fns.items()):
         for d in DUTY.finditer(body):
@@ -72,10 +113,14 @@ def producers(fns):
         poke = re.search(r'percpu\.put\(record\(\w+\), percpu\.POKED, 1\)', body) if mod == 'smp' else None
         if poke and not 0 <= body.find('percpu.revoke(') < poke.start():
             why.append(f'(P2) smp.{name} sends RESCHED without percpu.revoke before it')
-        if SETTER.search(body) and f'{mod}.{name}' not in TRACE_CALLERS:
+        if SETTER.search(body) and f'{mod}.{name}' not in tc:
             why.append(f'(P3) {mod}.{name} calls a trace_state setter with no reason')
-        if OWN.search(body) and f'{mod}.{name}' not in OWN_WRITERS:
+        if OWN.search(body) and f'{mod}.{name}' not in ow:
             why.append(f'(P4) {mod}.{name} writes rst or W_KEYS with no reason')
+    calls = {f'{m}.{n}' for (m, n), b in fns.items() if SETTER.search(b)}
+    writes = {f'{m}.{n}' for (m, n), b in fns.items() if OWN.search(b)}
+    why += [f'(P3) stale entry {k}: it calls no trace_state setter' for k in sorted(set(tc) - calls)]
+    why += [f'(P4) stale entry {k}: it writes neither rst nor W_KEYS' for k in sorted(set(ow) - writes)]
     put = fns.get(('sched', 'put_field'), '')
     if 'revoke_written(' not in put:
         why.append('(P1) sched.put_field revokes no open permit (no revoke_written call)')
@@ -102,9 +147,9 @@ def reach(fns):
     return sorted(set(why)), sorted(f'{m}.{n}' for m, n in seen)
 
 
-def judge(files):
+def judge(files, tc=None, ow=None):
     fns = functions(files)
-    return producers(fns), reach(fns)[0]
+    return producers(fns, {} if tc is None else tc, {} if ow is None else ow), reach(fns)[0]
 
 
 def tree(root):
@@ -162,13 +207,15 @@ def selftest():
         ('a mailbox answer reached', edit('kernel/percpu/percpu.lu', '    w(r)', '    tlb.answer()'), [], ['percpu.put -> tlb.answer']),
         ('interrupts enabled', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    sync.enable()\n    0\n}'), [], ['fastcall.answer -> sync.enable']),
         ('no dispatch', {k: v for k, v in GOOD.items() if 'fastcall' not in k}, [], ['no kernel/fastcall']),
+        ('a stale reason', {**GOOD, 'kernel/signal/signal.lu': 'fn enter(f: u64) {\n    x()\n}\n'}, ['(P3) stale entry signal.enter'], [],
+         {'signal.enter': 'self'}),
         ('RESCHED without the revoke', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n', ''), ['(P2) smp.reach'], []),
         ('the revoke after the POKED store', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n    percpu.put(record(i), percpu.POKED, 1)\n',
                                                   '    percpu.put(record(i), percpu.POKED, 1)\n    percpu.revoke(record(i), 0)\n'), ['(P2) smp.reach'], []),
     ]
     bad = []
-    for name, files, wp, wr in cases:
-        p, r = judge(files)
+    for name, files, wp, wr, *tc in cases:
+        p, r = judge(files, tc[0] if tc else None)
         okp = len(p) == len(wp) and all(any(x.startswith(w) for x in p) for w in wp)
         okr = len(r) == len(wr) and all(any(x.startswith(w) for x in r) for w in wr)
         if not (okp and okr):
