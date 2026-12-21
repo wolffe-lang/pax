@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The futex call's outcomes are counted, and the kernel lock's detail is a build of its own.** `/proc/pax-held`
+  adds a line of the futex call's outcomes: wakes that woke no one or some (and how many), waits whose word differed,
+  whose deadline had passed, that slept, that timed out, refused calls, and the waiter links wakes walked.
+  tests/mpx6-smp holds them to a known window exactly (KLOCK-HELD-FUTEX). `tools/build-kernel --klock-detail` builds
+  a kernel with the lock's detail, off by default and absent from the shipped and test builds: `/proc/pax-calls` (each
+  system call's takes of the lock and the held cycles of the timed ones, each class's log2 histogram of hold times
+  and its longest), and in `/proc/pax-held` the timed holds' path-walk, user-copy and file-read cycles and the return
+  path's steps. tests/mpx6-smp judges them in a `detail` kind and their absence in every other (KLOCK-DETAIL-OFF).
+
 - **Each processor counts how long it holds the kernel lock, and why.** `/proc/pax-held` (new) says, summed over the
   processors and then for each, the fresh takes of the kernel lock by what the entry came for (file, memory, futex and
   process calls, any other call, a fault, the tick, any other interrupt, a retake after a call made off the lock), the
