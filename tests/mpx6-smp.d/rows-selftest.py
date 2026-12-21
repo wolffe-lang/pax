@@ -4048,6 +4048,20 @@ case('ledger: no held cycles added (the not-closed control): red by (b)',
 case('ledger: the held cycles a wait long (the spin counted too): red by (b)',
      hl_text(4, held=hl_reads(4, cyc=lambda i, r, h, k: h + 600 * k + r * int(0.33 * 3.0 * HZ))), LG4, LEDGER3 | HS, HL,
      why=r'\(b\) cpu 0: 4350000000 cycles held, the ledger 1350000000 \(50000 takes\)')
+# The hosted runners' TCG boots (pax#1001's first hosted run): 22,600 to 30,400 cycles a take between the ledger's close and
+# the release store at 4 processors, against 1,200 under KVM. The per-take allowance is a timed bound (printed, not gated,
+# where the run is not timed); the lock's exclusion (no two processors hold it at once, so the counter's holds fit the
+# window) is gated everywhere.
+case('ledger: 30,000 cycles a take over the ledger under KVM: red by (b)',
+     hl_text(2, held=hl_reads(2, cyc=lambda i, r, h, k: h + 30000 * k)), LG2, LEDGER3 | HS, HL,
+     why=r'\(b\) cpu 0: 2850000000 cycles held, the ledger 1350000000 \(50000 takes\)')
+case('ledger: 30,000 cycles a take over the ledger under TCG: printed, green',
+     hl_text(2, held=hl_reads(2, cyc=lambda i, r, h, k: h + 30000 * k)), LG2, LEDGER3 | HL | HS, set(), meta=TCG,
+     says=r'^PASS KLOCK-HELD-LEDGER smp=2 ledger: .*the counter.s holds 0\.63 of the window; over 20000 cycles a take '
+          r'beyond the ledger.s at cpu 0 30000, cpu 1 30000 \(timed bounds printed, not gated: tcg\)')
+case('ledger: the held cycles a wait long under TCG: red by (b) exclusion',
+     hl_text(4, held=hl_reads(4, cyc=lambda i, r, h, k: h + 600 * k + r * int(0.33 * 3.0 * HZ))), LG4, LEDGER3 | HS, HL,
+     meta=TCG, why=r'\(b\) exclusion: the counter.s holds 1\.93 of the 3000 ms window')
 case('ledger: every take classed other (the one-class control): red by (c)',
      hl_text(4, held=hl_reads(4, classes=lambda r: {'other': 4000 + r * 200000})), LG4, LEDGER3 | HS, HL,
      why=r'\(c\) other: the counter 200000 takes, the ledger.s keys 0')
