@@ -2578,7 +2578,7 @@ pub fn wake_input() -> u64 {
         // whose call looked at the console's input (`wait_key`, KEY_CON),
         // or that waits on every change; the rest are not the console's.
         let st = field(s, offset_of(Thread, state))
-        let w = if st == PIPE { slot_word(s, W_KEYS) } else { 0 }
+        let w = slot_word(s, W_KEYS) // plant: read whatever the slot's state
         if st == INPUT || (st == PIPE && (w == KEYS_ALL || w & key_bit(KEY_CON, 0) != 0)) {
             wake_urgent(s) // px131: a key's reader runs at once
             n += 1
