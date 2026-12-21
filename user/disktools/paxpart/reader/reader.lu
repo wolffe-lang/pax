@@ -1,0 +1,124 @@
+//! Shared bounded read-only GPT/MBR inspector.
+
+use diskio
+
+pub const SECTOR: int = 512
+
+pub struct Entry {
+    slot: int,
+    first: int,
+    last: int,
+    kind: str,
+    id: str,
+    attrs: str,
+    name: str,
+    active: bool,
+    role: str,
+}
+
+pub struct Link { lba: int, next: int }
+
+pub struct Table {
+    kind: str,
+    id: str,
+    first: int,
+    last: int,
+    parts: List[Entry],
+    links: List[Link],
+}
+
+fn zero(b: List[byte], begin: int, end: int) -> bool {
+    for i in begin..end { if b[i] != 0 as byte { return false } }
+    true
+}
+
+// All fields have a checked enclosing sector/entry. Even a uint64 that
+// cannot fit in a signed byte offset returns a sentinel, never traps.
+fn le(b: List[byte], start: int, width: int) -> int {
+    diskio.le(b, start, width) else |_| -1
+}
+
+fn hex16(c: int) -> str {
+    "{diskio.hex_byte((c >> 8) as byte)}{diskio.hex_byte((c & 255) as byte)}"
+}
+
+// JSON and the human listing share ASCII-safe text; even Unicode bidi and
+// control characters in foreign disk names cannot act on the terminal.
+pub fn quoted(value: str) -> str {
+    var s = "\""
+    for ch in value.chars() {
+        let c = ch as int
+        if c == 34 {
+            s += "\\\""
+        } else if c == 92 {
+            s += "\\\\"
+        } else if c >= 32 && c <= 126 {
+            s += ch
+        } else if c <= 65535 {
+            s += "\\u{hex16(c)}"
+        } else {
+            let pair = c - 65536
+            s += "\\u{hex16(55296 + (pair >> 10))}\\u{hex16(56320 + (pair & 1023))}"
+        }
+    }
+    s + "\""
+}
+
+fn hex_le(b: List[byte], at: int, width: int) -> str {
+    var s = "0x"
+    var i = width
+    while i > 0 { i -= 1; s += diskio.hex_byte(b[at + i]).lower() }
+    s
+}
+
+fn guid(b: List[byte], at: int) -> str {
+    let order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    var s = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { s += "-" }
+        s += diskio.hex_byte(b[at + order[i]])
+    }
+    s.lower()
+}
+
+fn diagnose(verbose: bool, code: str, where: str) {
+    if verbose { eprint("paxpart: {code} {where}") }
+}
+
+pub fn recognize(fd: int, sectors: int, mbr: List[byte], verbose: bool) -> Table ! {
+    invalid,
+    io,
+    no_table,
+} {
+    // An orphan GPT must never masquerade as a valid DOS table.
+    var has_protective = false
+    for i in 0..4 { if mbr[450 + 16 * i] == 238 as byte { has_protective = true } }
+    if has_protective { return read_gpt(fd, sectors, mbr, false, verbose)? }
+    var blank_edges = true
+    if sectors >= 2 {
+        let first = diskio.exact(fd, SECTOR, SECTOR) else |_| {
+            diagnose(verbose, "read", "lba=1")
+            return io
+        }
+        let last = diskio.exact(fd, (sectors - 1) * SECTOR, SECTOR) else |_| {
+            diagnose(verbose, "read", "lba={sectors - 1}")
+            return io
+        }
+        blank_edges = zero(first, 0, SECTOR) && zero(last, 0, SECTOR)
+        if diskio.equal(first[0..8], "EFI PART".bytes()) ||
+            diskio.equal(last[0..8], "EFI PART".bytes()) {
+            diagnose(
+                verbose,
+                "gpt-protective-mbr",
+                "lba=0; GPT signature without a protective entry",
+            )
+            return invalid
+        }
+    }
+    if !has_signature(mbr) {
+        diagnose(verbose, "no-table", "lba=0; missing MBR signature")
+        if blank_edges && zero(mbr, 0, SECTOR) { return no_table }
+        return invalid
+    }
+    read_mbr(fd, sectors, mbr, verbose)?
+}

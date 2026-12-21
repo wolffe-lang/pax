@@ -15,7 +15,7 @@ struct GptCopy {
     parts: List[Entry],
 }
 
-fn gpt_entries(b: List[byte], count: int, first: int, last: int, where: str) -> List[Entry] ! {invalid} {
+fn gpt_entries(b: List[byte], count: int, first: int, last: int, where: str, verbose: bool) -> List[Entry] ! {invalid} {
     var parts = List[Entry]()
     var ids = Map[str, bool]()
     for i in 0..count {
@@ -25,22 +25,22 @@ fn gpt_entries(b: List[byte], count: int, first: int, last: int, where: str) -> 
         let a = le(b, at + 32, 8)
         let z = le(b, at + 40, 8)
         if a < first || z < a || z > last {
-            problem("gpt-partition-range", loc)
+            diagnose(verbose, "gpt-partition-range", loc)
             return invalid
         }
         let id = guid(b, at + 16)
         if zero(b, at + 16, at + 32) || (ids[id] else false) {
-            problem("gpt-partition-guid", loc)
+            diagnose(verbose, "gpt-partition-guid", loc)
             return invalid
         }
         ids[id] = true
         let name = diskio.from16(b[at + 56..at + GPT_ENTRY]) else |_| {
-            problem("gpt-name", loc)
+            diagnose(verbose, "gpt-name", loc)
             return invalid
         }
         for p in parts {
             if a <= p.last && z >= p.first {
-                problem("gpt-overlap", "{loc} other_slot={p.slot}")
+                diagnose(verbose, "gpt-overlap", "{loc} other_slot={p.slot}")
                 return invalid
             }
         }
@@ -52,31 +52,31 @@ fn gpt_entries(b: List[byte], count: int, first: int, last: int, where: str) -> 
     parts
 }
 
-fn gpt_copy(fd: int, disk_last: int, primary: bool) -> GptCopy ! {invalid, io} {
+fn gpt_copy(fd: int, disk_last: int, primary: bool, verbose: bool) -> GptCopy ! {invalid, io} {
     let at = if primary then 1 else disk_last
     let label = if primary then "primary" else "backup"
     let loc = "{label} lba={at}"
-    var h = diskio.exact(fd, at * SECTOR, SECTOR) else |_| { problem("gpt-read", loc); return io }
-    if !diskio.equal(h[0..8], "EFI PART".bytes()) { problem("gpt-signature", loc); return invalid }
+    var h = diskio.exact(fd, at * SECTOR, SECTOR) else |_| { diagnose(verbose, "gpt-read", loc); return io }
+    if !diskio.equal(h[0..8], "EFI PART".bytes()) { diagnose(verbose, "gpt-signature", loc); return invalid }
     if le(h, 8, 4) != 65536 || le(h, 12, 4) != 92 {
-        problem("gpt-header-layout", loc); return invalid
+        diagnose(verbose, "gpt-header-layout", loc); return invalid
     }
     let stored = le(h, 16, 4)
     diskio.put(mut h, 16, 0, 4)
-    if diskio.crc32(h[0..92]) != stored { problem("gpt-header-crc", loc); return invalid }
-    if le(h, 20, 4) != 0 || !zero(h, 92, SECTOR) { problem("gpt-header-reserved", loc); return invalid }
+    if diskio.crc32(h[0..92]) != stored { diagnose(verbose, "gpt-header-crc", loc); return invalid }
+    if le(h, 20, 4) != 0 || !zero(h, 92, SECTOR) { diagnose(verbose, "gpt-header-reserved", loc); return invalid }
     let alt = if primary then disk_last else 1
-    if le(h, 24, 8) != at || le(h, 32, 8) != alt { problem("gpt-header-location", loc); return invalid }
+    if le(h, 24, 8) != at || le(h, 32, 8) != alt { diagnose(verbose, "gpt-header-location", loc); return invalid }
     let first = le(h, 40, 8)
     let last = le(h, 48, 8)
     let array_lba = le(h, 72, 8)
     let n = le(h, 80, 4)
     if first < 34 || last < first || last > disk_last - 33 {
-        problem("gpt-usable-range", loc); return invalid
+        diagnose(verbose, "gpt-usable-range", loc); return invalid
     }
-    if zero(h, 56, 72) { problem("gpt-disk-guid", loc); return invalid }
+    if zero(h, 56, 72) { diagnose(verbose, "gpt-disk-guid", loc); return invalid }
     if n < 1 || n > GPT_MAX_ENTRIES || le(h, 84, 4) != GPT_ENTRY {
-        problem("gpt-entry-layout", loc); return invalid
+        diagnose(verbose, "gpt-entry-layout", loc); return invalid
     }
     let length = n * GPT_ENTRY
     let blocks = (length + SECTOR - 1) / SECTOR
@@ -85,16 +85,16 @@ fn gpt_copy(fd: int, disk_last: int, primary: bool) -> GptCopy ! {invalid, io} {
     let reserve = if blocks < 32 then 32 else blocks
     if (primary && (array_lba < 2 || array_lba > first - reserve)) ||
         (!primary && (array_lba <= last || array_lba > disk_last - reserve)) {
-        problem("gpt-array-range", "{loc} array_lba={array_lba}"); return invalid
+        diagnose(verbose, "gpt-array-range", "{loc} array_lba={array_lba}"); return invalid
     }
     let where_array = "{label} lba={array_lba}"
     let data = diskio.exact(fd, array_lba * SECTOR, blocks * SECTOR) else |_| {
-        problem("gpt-read", where_array); return io
+        diagnose(verbose, "gpt-read", where_array); return io
     }
     let array = data[0..length]
     let crc = le(h, 88, 4)
-    if diskio.crc32(array) != crc { problem("gpt-array-crc", where_array); return invalid }
-    let parts = gpt_entries(array, n, first, last, where_array)?
+    if diskio.crc32(array) != crc { diagnose(verbose, "gpt-array-crc", where_array); return invalid }
+    let parts = gpt_entries(array, n, first, last, where_array, verbose)?
     GptCopy { first: first, last: last, id: guid(h, 56), crc: crc, array: array, parts: parts }
 }
 
@@ -102,56 +102,56 @@ fn failed_gpt() -> GptCopy {
     GptCopy { first: -1, last: -1, id: "", crc: 0, array: List[byte](), parts: List[Entry]() }
 }
 
-fn protective_mbr(mbr: List[byte], disk_last: int) -> () ! {invalid} {
+fn protective_mbr(mbr: List[byte], disk_last: int, verbose: bool) -> () ! {invalid} {
     var protective = -1
     for i in 0..4 {
         let offset = 446 + i * 16
         if zero(mbr, offset, offset + 16) { continue }
         if protective != -1 || mbr[offset + 4] != 238 as byte {
-            problem("gpt-hybrid-mbr", "lba=0 slot={i + 1}"); return invalid
+            diagnose(verbose, "gpt-hybrid-mbr", "lba=0 slot={i + 1}"); return invalid
         }
         protective = offset
     }
     let length = if disk_last > 4294967295 then 4294967295 else disk_last
     if protective < 0 || !has_signature(mbr) || mbr[protective] != 0 as byte ||
         le(mbr, protective + 8, 4) != 1 || le(mbr, protective + 12, 4) != length {
-        problem("gpt-protective-mbr", "lba=0; expected a protective entry covering the disk")
+        diagnose(verbose, "gpt-protective-mbr", "lba=0; expected a protective entry covering the disk")
         return invalid
     }
 }
 
-fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool) -> Table ! {invalid, io} {
+pub fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool, verbose: bool) -> Table ! {invalid, io} {
     let last = sectors - 1
-    protective_mbr(mbr, last)?
-    if sectors < 68 { problem("gpt-size", "lba=0; disk too small for both copies"); return invalid }
+    protective_mbr(mbr, last, verbose)?
+    if sectors < 68 { diagnose(verbose, "gpt-size", "lba=0; disk too small for both copies"); return invalid }
     var read_failed = false
-    let primary = gpt_copy(fd, last, true) else |e| {
+    let primary = gpt_copy(fd, last, true, verbose) else |e| {
         match e { io => { read_failed = true }, _ => {} }
         failed_gpt()
     }
-    let backup = gpt_copy(fd, last, false) else |e| {
+    let backup = gpt_copy(fd, last, false, verbose) else |e| {
         match e { io => { read_failed = true }, _ => {} }
         failed_gpt()
     }
     if primary.first < 0 || backup.first < 0 {
-        if primary.first >= 0 { problem("gpt-copy-ok", "primary lba=1") }
-        if backup.first >= 0 { problem("gpt-copy-ok", "backup lba={last}") }
+        if primary.first >= 0 { diagnose(verbose, "gpt-copy-ok", "primary lba=1") }
+        if backup.first >= 0 { diagnose(verbose, "gpt-copy-ok", "backup lba={last}") }
         if read_failed { return io }
         return invalid
     }
     if primary.first != backup.first || primary.last != backup.last || primary.id != backup.id ||
         primary.array.len != backup.array.len {
-        problem("gpt-copy-mismatch", "primary lba=1 backup lba={last}; header metadata differs")
+        diagnose(verbose, "gpt-copy-mismatch", "primary lba=1 backup lba={last}; header metadata differs")
         return invalid
     }
     if primary.crc != backup.crc || !diskio.equal(primary.array, backup.array) {
-        problem("gpt-copy-mismatch", "primary lba=1 backup lba={last}; entry arrays differ")
+        diagnose(verbose, "gpt-copy-mismatch", "primary lba=1 backup lba={last}; entry arrays differ")
         return invalid
     }
     // The regular reader accepts other array sizes and usable ranges.
     // With exactly these bounds the checked arrays can only be at 2 and N-33.
     if draft && (primary.array.len != 128 * GPT_ENTRY || primary.first != 34 || primary.last != last - 33) {
-        problem("draft-layout", "expected 128 entries and standard usable bounds")
+        diagnose(verbose, "draft-layout", "expected 128 entries and standard usable bounds")
         return invalid
     }
     Table {
