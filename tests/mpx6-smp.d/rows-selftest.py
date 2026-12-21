@@ -3451,7 +3451,11 @@ for name, body, fails, why in (
         ('no dispatch (the rows commit)', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(RP['ROWS']),
          r'^FAIL RPERMIT-RACE smp=N rp3b: no fast answer \(ENOSYS\)$'),
         ('a commit after a raise (the control)', RP['fixture'](race=('bad 0', 'bad 4')), {'RPERMIT-RACE'},
-         r'^FAIL RPERMIT-RACE smp=N rp3b: 4 commits after a duty write inside their window')):
+         r'^FAIL RPERMIT-RACE smp=N rp3b: 4 commits after a duty write inside their window'),
+        ('no journal veto (the 3c rows commit)', RP['fixture']().replace(
+            'SMP-RP3B veto set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
+            'SMP-RP3B veto absent: the kernel answered ENOSYS'), {'RPERMIT-VETO'},
+         r'^FAIL RPERMIT-VETO smp=N rp3b: no journal veto \(ENOSYS\)$')):
     for n in (4, 16):
         serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
         case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
