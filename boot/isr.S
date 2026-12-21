@@ -730,7 +730,7 @@ pax_tick_delivered:
         .p2align 6
         .globl pax_cpu0
 pax_cpu0:
-        .zero 592       /* kernel/percpu's SIZE: px259 (Car 3a) 576 before AC_SEQ; px166 512 before MM_HELD */
+        .zero 600       /* kernel/percpu's SIZE: px259 (Car 3b) 592 before RP_WORD; px166 512 before MM_HELD */
         .globl pax_ap_boot
 pax_ap_boot:
         .zero 128
