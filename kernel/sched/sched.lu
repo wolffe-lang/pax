@@ -4577,6 +4577,12 @@ pub fn fcount_drop(i: u64) {
     }
 }
 
+/// Hand slot `i` (plus one; 0 none) from kernel/futex's `prepare` to `futex_wait`, which parks the same caller next on
+/// this processor (kernel/futex's `call`: no switch and no kernel-lock gap between them).
+pub fn fcount_hand(i: u64) {
+    percpu.put(percpu.mine(), percpu.FW_SLOT, i)
+}
+
 /// /proc/pax-cpus' `futex counts` line, under the kernel lock (no private wait is then between its count and its
 /// park): the counts' sum, the FUTEX waiters holding a slot, and the private FUTEX waiters holding none.
 pub fn fcount_snapshot() -> (u64, u64, u64) {
@@ -4614,7 +4620,9 @@ pub fn futex_wait(f: u64, key: u64, bits: u64, wake: u64) -> u64 {
     unsafe { ((f + W_RAX_OFF) as *u64).write_volatile(NEG_ETIMEDOUT) }
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, fkey), key)
-    put_field(c, offset_of(Thread, fbits), bits)
+    let slot = percpu.get(percpu.mine(), percpu.FW_SLOT) // px259: `prepare`'s count, kept with the waiter
+    percpu.put(percpu.mine(), percpu.FW_SLOT, 0)
+    put_field(c, offset_of(Thread, fbits), bits | slot << 32)
     set_wake(c, wake, false)
     futex_append(c, key)
     put_field(c, offset_of(Thread, state), FUTEX)
