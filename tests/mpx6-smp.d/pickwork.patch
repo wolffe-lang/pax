@@ -1,13 +1,7 @@
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
-@@ -96,4 +96,5 @@
- use log
- use screen
-+use testwords
- use tlb
- use panic
-@@ -259,4 +260,5 @@
+@@ -276,4 +276,5 @@
  /// Entry `i` of the table at physical `t`, through the HHDM.
  fn entry(t: u64, i: u64) -> u64 {
 +    testwords.turn() // each table read while the counted search runs
