@@ -3212,6 +3212,7 @@ case('memory at 16: free a quarter of the stall: printed, judged at 2', mem_text
 case('memory at 2: free a quarter under TCG: printed', mem_text(2, klk=dict(ff=20 * 15000)), MM2,
      MEM - {'MEM-CONVOY', 'MEM-TLB'} | KWC | KFC, set(), meta=TCG)
 O1 = ['--kind', 'one', '--smp', '1']
+OD = ['--kind', 'detail', '--smp', '1']
 NS4 = ['--kind', 'nosmp', '--smp', '4']
 case('one processor: every counter 0: KLOCK-WAIT-ZERO green', one_text(1), O1, KWZ | {'SMP-ONE', 'SMP-REFUSE'}, set(),
      says=r'^PASS KLOCK-WAIT-ZERO smp=1 one: every wait counter 0 and no turn passed over in each of 2 reads')
@@ -3931,6 +3932,145 @@ case('one: the second read refused (the file missing): red, KLOCK-HELD-SAMPLE to
 case('one: the futex step did not finish: red', fx_text(done=False), O1, ONE_OK, FXR, why=r'no `SMP-FUTEX done`')
 case('one: a probe before the futex step: KLOCK-HELD-FUTEX silent (in neither set)', with_held(one_text(1), ONE_HELD), O1,
      ONE_OK, set())
+
+
+# KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER: /proc/pax-calls read right after each /proc/pax-held read
+# (`SMP-CALLS <tag>`), and the held reads' walks and segments lines. CC: the call classes as the kernel prints them;
+# CCLS: the class of each call number used here (held_class's sets).
+CC = ('file', 'memory', 'futex', 'process', 'other')
+CCLS = {0: 'file', 2: 'file', 9: 'memory', 39: 'other', 57: 'process', 202: 'futex'}
+
+
+def calls_file(calls, timed, hist, ncpus=1, fix=None, more=''):
+    # calls: {nr: (takes, path, copy, cycles)}; the header's takes by class the calls' (other 100 more: takes outside
+    # a call), then `fix` over them; hist: {class: (longest, {bucket: count})}
+    takes = dict.fromkeys(CC, 0)
+    for nr, e in calls.items():
+        takes[CCLS[nr]] += e[0]
+    takes['other'] += 100
+    takes.update(fix or {})
+    t = f'klock-calls every 8 hz {HZ} cpus {ncpus} timed {timed} takes ' + ' '.join(f'{c} {takes[c]}' for c in CC)
+    t += '\n' + ''.join(f'call {nr} {a} {pa} {u} {c}\n' for nr, (a, pa, u, c) in sorted(calls.items()))
+    t += ''.join(f'hist {cl} longest {lg}' + ''.join(f' {b}:{n}' for b, n in sorted(bk.items())) + '\n'
+                 for cl, (lg, bk) in hist.items())
+    return t + more
+
+
+def cblock(tag, body):
+    return f'SMP-CALLS {tag} missing errno 2\n' if body is None else f'SMP-CALLS {tag} begin\n{body}SMP-CALLS {tag} end\n'
+
+
+def with_calls(text, blocks):
+    # each `SMP-CALLS <tag>` block right after the `SMP-HELD <tag>` read
+    for tag, body in blocks.items():
+        m = re.search(rf'^SMP-HELD {re.escape(tag)} (?:end|missing errno \d+)\n', text, re.M)
+        text = text[:m.end()] + cblock(tag, body) + text[m.end():]
+    return text
+
+
+def with_inner(text, path=1000, copy=500, n=100, claim=800, release=1200, tags=None, reads=(3, 300, 10, 10, 10),
+               rhist='6:3', ret=(50, 100, 200, 300)):
+    # the walks and segments lines in every held read (`tags`: only those), after its `klock-held timed` line
+    def one(m):
+        if tags is not None and m[1] not in tags:
+            return m[0]
+        return m[0].replace('\nklock-held timed', '\nklock-held walks path %d copy %d\nklock-held segments n %d '
+                            'claim-dispatch %d end-release %d\nklock-held reads n %d bytes %d writable %d lookup %d '
+                            'copy %d\nklock-held read-hist %s\nklock-held return n %d signal %d handback %d release %d'
+                            '\nklock-held timed' % ((path, copy, n, claim, release) + reads + (rhist,) +
+                                                   (ret or (0, 0, 0, 0))), 1).replace(
+            '' if ret else '\nklock-held return n 0 signal 0 handback 0 release 0', '')
+    return re.sub(r'^SMP-HELD (\S+) begin\n.*?^SMP-HELD \1 end\n', one, text, flags=re.M | re.S)
+
+
+C_START = {39: (3903, 0, 400, 3000), 2: (0, 0, 0, 0)}
+C_END = {39: (3903, 0, 400, 3000), 0: (5000, 0, 9000, 90000), 2: (174, 2000, 300, 7000)}
+H_START = {'other': (3000, {11: 500})}
+H_END = {'other': (3000, {11: 500}), 'file': (5000, {12: 600, 9: 47})}
+CALLS_OK = {'start': calls_file(C_START, 501, H_START), 'end': calls_file(C_END, 1148, H_END)}
+CS = {'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST', 'KLOCK-HELD-INNER'}
+
+
+def calls_text(blocks=None, inner=True, **kw):
+    t = with_held(one_text(1), ONE_HELD)
+    return with_calls(with_inner(t, **kw) if inner else t, dict(CALLS_OK, **(blocks or {})))
+
+
+case('one: the per-call table, the histograms and the inner timers whole: green', calls_text(), OD, ONE_OK | CS, set(),
+     says=r"^PASS KLOCK-HELD-CALLS smp=1 detail: 2 reads: the calls' takes by class the header's.*\(3 call numbers at `end`\)")
+case('nosmp: a kernel with the detail (the switch left on): KLOCK-DETAIL-OFF red',
+     with_calls(with_inner(with_held(one_text(4, True, boot_line=nosmp_line), ONE_HELD)), CALLS_OK), NS4,
+     HS | KWZ | {'SMP-NOSMP'}, {'KLOCK-DETAIL-OFF'}, dumps=[parked] * 3, why=r'`start`: /proc/pax-calls read')
+case('nosmp: no /proc/pax-calls and no detail line: KLOCK-DETAIL-OFF green',
+     with_calls(with_held(one_text(4, True, boot_line=nosmp_line), ONE_HELD), {'start': None, 'end': None}), NS4,
+     HS | KWZ | {'SMP-NOSMP', 'KLOCK-DETAIL-OFF'}, set(), dumps=[parked] * 3)
+case('one: no /proc/pax-calls but a walks line in /proc/pax-held: KLOCK-DETAIL-OFF red',
+     with_calls(with_inner(with_held(one_text(1), ONE_HELD)), {'start': None, 'end': None}), O1,
+     ONE_OK, {'KLOCK-DETAIL-OFF'}, why=r'`start`: a `walks` line in /proc/pax-held')
+case('detail: a file read count off its histogram: INNER red', calls_text(rhist='6:2'), OD,
+     ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'}, why=r'2 reads binned for 3 counted')
+case('detail: the return path split over its end-release cycles: INNER red', calls_text(ret=(50, 1000, 200, 300)), OD,
+     ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'}, why=r"the return path's 50 splits")
+case('detail: no return line: INNER red', calls_text(ret=None), OD,
+     ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'}, why=r'no `klock-held return` line')
+case('one: a kernel before the per-call table (no /proc/pax-calls, no walks): the three red',
+     calls_text({'start': None, 'end': None}, inner=False), OD, ONE_OK, CS,
+     why=r'`start`: the file is missing \(missing errno 2\)')
+case('one: the file calls\' takes not counted (the control): KLOCK-HELD-CALLS red',
+     calls_text({'end': calls_file({39: C_END[39]}, 1148, H_END, fix={'file': 5174})}), OD,
+     ONE_OK | CS - {'KLOCK-HELD-CALLS'}, {'KLOCK-HELD-CALLS'}, why=r"the calls' takes by class file 0 \(the header's 5174\)")
+case('one: a call\'s path and copy over its held cycles: red',
+     calls_text({'end': calls_file({**C_END, 2: (174, 6000, 1500, 7000)}, 1148, H_END)}), OD,
+     ONE_OK | CS - {'KLOCK-HELD-CALLS'}, {'KLOCK-HELD-CALLS'}, why=r'call 2 path 6000 \+ copy 1500 over its cycles 7000')
+case('one: the page ran out of call lines: CALLS and HIST red',
+     calls_text({'end': calls_file(C_END, 1148, H_END, more='calls-more 4\n')}), OD, ONE_OK | {'KLOCK-HELD-INNER'},
+     CS - {'KLOCK-HELD-INNER'}, why=r'`end`: the page ran out \(calls-more 4\)')
+case('one: fewer holds binned than timed takes less one a processor: HIST red',
+     calls_text({'end': calls_file(C_END, 1148, {'file': (5000, {12: 600})})}), OD,
+     ONE_OK | CS - {'KLOCK-HELD-HIST'}, {'KLOCK-HELD-HIST'}, why=r'`end`: 600 holds binned for 1148 timed takes')
+case('one: every hold binned 8 (the control): HIST red',
+     calls_text({'end': calls_file(C_END, 1148, {'other': (3000, {8: 500}), 'file': (5000, {8: 647})})}), OD,
+     ONE_OK | CS - {'KLOCK-HELD-HIST'}, {'KLOCK-HELD-HIST'}, why=r"`end`: file's longest hold 5000 above its highest bucket 8")
+case('one: a longest hold in the open top bucket: green',
+     calls_text({'end': calls_file(C_END, 1148, {'other': (3000, {11: 500}), 'file': (2 ** 45, {39: 647})})}), OD,
+     ONE_OK | CS, set())
+case('one: no walks line in a held read: INNER red', calls_text(tags=('start',)), OD, ONE_OK | CS - {'KLOCK-HELD-INNER'},
+     {'KLOCK-HELD-INNER'}, why=r'`end`: no `klock-held walks` line')
+case('one: the walk timer never closed (the control: path over the held cycles): INNER red', calls_text(path=10 ** 12),
+     OD, ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'},
+     why=r'`start`: path 1000000000000 \+ copy 500 over the held cycles 4003000')
+case('one: no walk, copy or segment timed by the last read, one take in 8 timed: green (a sample may miss them)',
+     calls_text(n=0, path=0, copy=0, ret=(0, 0, 0, 0)), OD, ONE_OK | CS, set())
+ONE_HELD1 = [hblock('start', held_file(sample([4003], 1), {'other': 4003}, every=1)),
+             hblock('end', held_file(sample([9177], 1), {'other': 4003, 'file': 5174}, every=1))]
+
+
+def calls_text1(**kw):
+    return with_calls(with_inner(with_held(one_text(1), ONE_HELD1), **kw), CALLS_OK)
+
+
+case('every take timed: walks, copies and segments above 0 at the last read: green', calls_text1(), OD, ONE_OK | CS,
+     set())
+case('every take timed: no segment at the last read: INNER red', calls_text1(n=0, ret=(0, 0, 0, 0)), OD,
+     ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'}, why=r'`end` \(the last read\): segments 0')
+case('every take timed: no path walk timed by the last read: INNER red', calls_text1(path=0), OD,
+     ONE_OK | CS - {'KLOCK-HELD-INNER'}, {'KLOCK-HELD-INNER'}, why=r'`end` \(the last read\): path 0')
+case('one: more segments than timed takes: INNER red', calls_text(n=600), OD, ONE_OK | CS - {'KLOCK-HELD-INNER'},
+     {'KLOCK-HELD-INNER'}, why=r'`start`: 600 segments for 501 timed takes')
+
+
+def fxc_text(futex_takes=163):
+    t = with_inner(fx_text())
+    c0 = {**C_START, 202: (40, 0, 0, 900)}
+    c1 = {**C_START, 202: (40 + futex_takes, 0, 0, 900 + 20 * futex_takes)}
+    return with_calls(t, dict(CALLS_OK, **{'futex-0': calls_file(c0, 520, {'other': (3000, {11: 520})}, fix={'other': 4003}),
+                                           'futex-1': calls_file(c1, 540, {'other': (3000, {11: 540})},
+                                                                 fix={'other': 4003})}))
+
+
+case('one: call 202 took the lock 163 times over the futex window: green', fxc_text(), OD, ONE_OK | CS | FXR, set())
+case('one: 162 futex takes over the window: CALLS red', fxc_text(162), OD, ONE_OK | FXR | CS - {'KLOCK-HELD-CALLS'},
+     {'KLOCK-HELD-CALLS'}, why=r'call 202 took the lock 162 times over the futex window \(want 163\)')
 
 
 def hl_snaps(n):

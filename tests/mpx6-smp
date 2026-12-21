@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -100,6 +100,12 @@
 #   - KLOCK-HELD-FUTEX (the one, nosmp and cap1 kinds, the probe's `one` mode): /proc/pax-held's futex outcomes over
 #     100 wakes with no waiter, 50 waits whose word differs, 10 waits whose deadline has passed and 3 waits that time
 #     out, exactly those counts;
+#   - KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER (`detail`, at 1: the one kind's probe on a kernel built
+#     with tools/build-kernel --klock-detail, beside each /proc/pax-held read): the per-call table's takes by class
+#     equal the held counter's and the futex window's 163 calls exactly, each call's path-walk and user-copy cycles
+#     within its held cycles; the holds' log2 histograms within the timed takes and each class's longest hold within
+#     its highest bucket; the walks, segments, a file read's laps and the return path's steps within the held cycles;
+#     KLOCK-DETAIL-OFF (every other kind whose probe reads /proc/pax-calls): none of it in the shipped and test builds;
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);
@@ -142,7 +148,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -154,8 +160,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -268,7 +274,7 @@ conf() { # FILE CMDLINE-WORDS
 }
 # NAME:CMDLINE-WORDS:the run list's line (the probe's mode)
 images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-halt::/bin/smpprobe end halt"
-        "end-poweroff::/bin/smpprobe end poweroff" "end-reboot::/bin/smpprobe end restart" "one::/bin/smpprobe one"
+        "end-poweroff::/bin/smpprobe end poweroff" "end-reboot::/bin/smpprobe end restart" "one::/bin/smpprobe one" "detail::/bin/smpprobe one"
         "nosmp: nosmp:/bin/smpprobe one" "cap2: pax.cpus=2:/bin/smpprobe cap" "cap1: pax.cpus=1:/bin/smpprobe one" "trace::/bin/smpprobe trace"
         "end-nooff: pax.cpus=4 pax.nopoweroff pax.smpdebug:/bin/smpprobe end poweroff"
         "panic: pax.cpus=4 pax.panictest=1 pax.smpdebug:/bin/smpprobe spin"
@@ -316,6 +322,10 @@ for tier in $tiers; do
         tools/fetch-limine
         tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work"
         tools/build-kernel ${flags[@]+"${flags[@]}"} --test-words --src kernel/kmain_console.lu "$work/test"
+        if wants detail; then
+            # the kernel lock's detail, a build of its own (tests/mpx6-smp.d/detail.patch): the detail kind alone boots it
+            tools/build-kernel ${flags[@]+"${flags[@]}"} --klock-detail --src kernel/kmain_console.lu "$work/detail"
+        fi
         if wants remap; then
             rmdir=$(mktemp -d "$work/remap.XXXXXX")
             python3 -I -B tests/mpx6-smp.d/remap-stage.py "$work/test/test-words" "$rmdir/src"
@@ -437,6 +447,10 @@ for tier in $tiers; do
                 wants futexoff || continue
                 kern=$work/futexoff/kmain_console.elf
             fi
+            if [ "$name" = detail ]; then
+                wants detail || continue
+                kern=$work/detail/kmain_console.elf
+            fi
             extras=()
             if [ "$name" = execspace ]; then
                 wants execspace || continue
@@ -495,6 +509,7 @@ for tier in $tiers; do
         fi
         ! asked nosmp || boot "$work/smp-$fw-nosmp.log" "$fw" "$img/nosmp.iso" 180 1 --kind nosmp --smp 4 -- -smp 4 -m 512
         ! asked one || boot "$work/smp-$fw-one.log" "$fw" "$img/one.iso" 180 0 --kind one --smp 1 -- -smp 1 -m 512
+        ! asked detail || boot "$work/smp-$fw-detail.log" "$fw" "$img/detail.iso" 180 0 --kind detail --smp 1 -- -smp 1 -m 512
         ! asked cap2 || boot "$work/smp-$fw-cap2.log" "$fw" "$img/cap2.iso" 300 0 --kind cap2 --smp 4 --cap 2 -- -smp 4 -m 512
         ! asked cap1 || boot "$work/smp-$fw-cap1.log" "$fw" "$img/cap1.iso" 180 0 --kind cap1 --smp 4 --cap 1 -- -smp 4 -m 512
         if asked trace; then
