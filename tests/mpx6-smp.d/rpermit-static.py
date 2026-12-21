@@ -7,7 +7,9 @@ RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by cons
   (P3) every function that calls a trace_state setter is in TRACE_CALLERS with its reason (a traced slot: refused at
        the open, and attach is a put_field of tracer; or the thread itself, in its own locked call);
   (P4) every function that writes rst or W_KEYS is in OWN_WRITERS with its reason (the thread itself, or a slot that
-       is not running).
+       is not running);
+  (P5) in sched.end_others, the one from-afar rst write to a possibly running thread, the put_field of the sibling's
+       state to DEAD (which revokes) precedes the rst write.
 RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches in kernel/, no call answers the
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch/idle), enables interrupts
   (sync.enable, sync.irq_restore), frees or allocates (frames, heap), logs (log) or waits (sync.relax in a loop).
@@ -117,6 +119,11 @@ def producers(fns, tc=None, ow=None):
             why.append(f'(P3) {mod}.{name} calls a trace_state setter with no reason')
         if OWN.search(body) and f'{mod}.{name}' not in ow:
             why.append(f'(P4) {mod}.{name} writes rst or W_KEYS with no reason')
+    eo = fns.get(('sched', 'end_others'), '')
+    dead = re.search(r'put_field\((\w+), offset_of\(Thread, state\), DEAD\)', eo)
+    rst = re.search(r'put_field\((\w+), offset_of\(Thread, rst\)', eo)
+    if rst and (not dead or dead.start() > rst.start() or dead[1] != rst[1]):
+        why.append('(P5) sched.end_others writes rst before its put_field to DEAD')
     calls = {f'{m}.{n}' for (m, n), b in fns.items() if SETTER.search(b)}
     writes = {f'{m}.{n}' for (m, n), b in fns.items() if OWN.search(b)}
     why += [f'(P3) stale entry {k}: it calls no trace_state setter' for k in sorted(set(tc) - calls)]
@@ -207,6 +214,13 @@ def selftest():
         ('a mailbox answer reached', edit('kernel/percpu/percpu.lu', '    w(r)', '    tlb.answer()'), [], ['percpu.put -> tlb.answer']),
         ('interrupts enabled', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    sync.enable()\n    0\n}'), [], ['fastcall.answer -> sync.enable']),
         ('no dispatch', {k: v for k, v in GOOD.items() if 'fastcall' not in k}, [], ['no kernel/fastcall']),
+        ('a one-line function before a writer', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {',
+                                                     'pub fn one(s: u64) -> u64 { field(s, 0) }\npub fn raise(t: u64) {\n    trace_state.set_phase(t, 0)'),
+         ['(P3) sched.raise'], []),
+        ('end_others clears rst first', {**GOOD, 'kernel/sched/sched.lu': GOOD['kernel/sched/sched.lu'] +
+                                         'fn end_others(l: u64) {\n    put_field(t, offset_of(Thread, rst), W_NONE)\n'
+                                         '    put_field(t, offset_of(Thread, state), DEAD)\n}\n'},
+         ['(P5) sched.end_others', '(P4) sched.end_others'], []),
         ('a stale reason', {**GOOD, 'kernel/signal/signal.lu': 'fn enter(f: u64) {\n    x()\n}\n'}, ['(P3) stale entry signal.enter'], [],
          {'signal.enter': 'self'}),
         ('RESCHED without the revoke', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n', ''), ['(P2) smp.reach'], []),
