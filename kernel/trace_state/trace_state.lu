@@ -94,6 +94,20 @@ pub fn clear(s: u64) {
     }
 }
 
+/// px259 (Car 3b): any word of slot `s`'s record nonzero (padding included: `clear` zeroes it all), for the return
+/// permit's refusal: a recorded restart code, a phase, a pending finish or exit is a duty of the locked return.
+pub fn any(s: u64) -> bool {
+    let a = address(s)
+    var i: u64 = 0
+    var seen = false
+    while i < STRIDE && !seen {
+        // # Safety: this slot's complete reserved storage, as `clear`.
+        seen = unsafe { ((a + i) as *u64).read_volatile() } != 0
+        i += 8
+    }
+    seen
+}
+
 pub fn options(s: u64) -> u64 { get(s, offset_of(TraceState, options)) }
 pub fn set_options(s: u64, v: u64) { put(s, offset_of(TraceState, options), v) }
 pub fn event(s: u64) -> u64 { get(s, offset_of(TraceState, event)) }
