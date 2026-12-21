@@ -1279,6 +1279,16 @@ def stop_pid(stop):
     return next(iter(pids)) if len(pids) == 1 else sorted(map(str, pids))
 
 
+def fcount_rows():
+    # px259 (R-px259-9): the futex waiter count table and the wake counter (tests/mpx6-smp.d/fcount-runtime.py),
+    # judged when the probe dumped /proc/pax-futex
+    fc = runpy.run_path(str(pathlib.Path(__file__).with_name('fcount-runtime.py')))
+    for row, why in fc['evaluate'](text).items():
+        if a.halted == 0 or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [fc['info'](text)])
+
+
 def say(row, why, info):
     if why:
         fail(row, '; '.join(why[:6]), info)
@@ -2396,6 +2406,7 @@ elif a.kind == 'wake':
     else:
         ok('URGENT-RESCHED', 'with every processor busy, each urgent wake of the pty\'s reader interrupted exactly one: '
                              + '; '.join(info))
+    fcount_rows()
 elif a.kind in ('nosmp', 'one', 'cap1'):
     row = {'nosmp': 'SMP-NOSMP', 'one': 'SMP-ONE', 'cap1': 'SMP-CAP'}[a.kind]
     started = N if a.kind == 'cap1' else 1
@@ -2441,6 +2452,7 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
     else:
         ok('SMP-REFUSE', 'a write to a read-only page, a fetch without PROT_EXEC and a read of the kernel half: SIGSEGV each')
     not_asked([r for r in ROWS if r not in (row, 'SMP-REFUSE')], 'one processor: not asked')
+    fcount_rows()
 elif a.kind == 'cap2':
     c = a.cap or 2
     why = active_facts(p0, c, N, True)
