@@ -1,0 +1,27 @@
+//! The opt-in screens share one line-key grammar. Enter alone never
+//! chooses. Reserve "Erase" for a future typed, device-specific write
+//! confirmation; neither preview offers a confirmation or saves a choice.
+
+fn preview_key(noun: str, prompt: str) -> (str, int) ! {io} {
+    print("Keys: n/p next/previous, {noun} number selects, q quits.")
+    print_raw(prompt)
+    let key = read_line() else |e| match e {
+        eof => { return ("q", 0) },
+        _ => { eprint("pax-install: {noun} choice input failed"); return io },
+    }
+    if key == "n" || key == "p" || key == "q" { return (key, 0) }
+    if key.len == 0 {
+        print("No {noun} selected. Type the displayed {noun} number.")
+        return ("retry", 0)
+    }
+    let n = key.to_int() else |_| {
+        print("Use n, p, q or the displayed {noun} number.")
+        return ("retry", 0)
+    }
+    // A non-canonical spelling is never a selection. For a disk use the
+    // same 'not shown' result its page already prints for a wrong number.
+    (
+        "number",
+        if "{n}" == key then n else 0,
+    )
+}
