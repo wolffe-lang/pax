@@ -3,7 +3,6 @@
  tools as in pax-boot.py. Boot and type via the ordinary installer harness.
 """
 import hashlib
-import os
 from pathlib import Path
 import re
 import runpy
@@ -75,7 +74,8 @@ def fixture(repo, work, installer, dt, mount, kernel, limine):
     command = '/bin/pax-install --disks'
     # Keep the scratch directory out of this initramfs on purpose. The
     # read-only preview must not need one to inspect the actual live ESP.
-    (work/'run').write_text('/bin/mount -o ro /dev/vde1 /mnt\n' + command + '\n' + command + '\n')
+    (work/'run').write_text('/bin/mount -o ro /dev/vde1 /mnt\n' + (command + '\n') * 3)
+    (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio',
         '/bin/pax-install='+str(installer/'pax-install')+':755',
         '/bin/paxfat='+str(dt/'paxfat')+':755',
@@ -93,7 +93,7 @@ def fixture(repo, work, installer, dt, mount, kernel, limine):
         fat('mkdir', stick, d)
     for source, dest in ((limine/'BOOTX64.EFI', '/EFI/BOOT/BOOTX64.EFI'),
                          (limine/'limine-bios.sys', '/boot/limine/limine-bios.sys'),
-                         (repo/'boot/limine-initramfs.conf', '/boot/limine/limine.conf'),
+                         (work/'limine.conf', '/boot/limine/limine.conf'),
                          (kernel, '/boot/pax'), (work/'initramfs.cpio', '/boot/initramfs.cpio'),
                          (work/'allow', '/pax/install-targets')):
         fat('copy', stick, source, dest)
@@ -133,7 +133,7 @@ def check(repo, work, installer, dt, mount, kernel, limine, accel, control):
         keys = legdir/'keys'
         # Try the live disk first. Essential for the control: if the unsafe
         # action succeeds, we still get a complete log with a named failure.
-        keys.write_text('1\nq\n' if control else '1\n\n2\nn\nx\nn\nn\nn\nn\n6\nn\np\np\np\n3\n^D\n')
+        keys.write_text('1\nq\nq\nq\n' if control else '1\n\n2\nn\nx\nn\nn\nn\nn\n6\nn\np\np\np\n3\n^D\nq\n')
         log = legdir/'session.log'
         args = ['--no-screen'] if leg == 'serial' else ['--no-serial', '--keyboard', 'ps2']
         for disk in disks[1:]:
@@ -154,20 +154,21 @@ def check(repo, work, installer, dt, mount, kernel, limine, accel, control):
         refused = 'Disk 1 is not selectable: install medium.\n' in text
         row('I-disk-screen-LIVE', refused, f'{leg} refuses its own boot disk' if refused else 'install medium was not refused')
         if control:
+            row('I-disk-screen-DIGEST', after == before, 'control leaves all six images byte-identical')
             if not refused and 'Selected /dev/sda for preview. No changes made.' not in text:
                 row('I-disk-screen-CONTROL', False, 'missing positive witness that the live disk was selected')
             break
-        wanted = [goldens()[i-1] for i in (1, 1, 1, 1, 2, 2, 3, 4, 5, 6, 6, 6, 5, 4, 3, 1)]
+        wanted = [goldens()[i-1] for i in (1, 1, 1, 2, 2, 3, 4, 5, 6, 6, 6, 5, 4, 3, 1, 1)]
         # Stop at 3 without advancing beyond the visible page; the second
         # invocation receives EOF, just as a serial program with no input.
         keys_ok = all(s in text for s in ('No disk selected. Type the displayed disk number.',
             'That disk is not shown. Use n or p to find it.', 'Use n, p, q or the displayed disk number.',
             'Disk 6 is not selectable: contains a mounted filesystem.',
             'Already at the last page.', 'Selected /dev/vdb for preview. No changes made.',
-            'No disk selected. No changes made.'))
+            'No disk selected. No changes made.')) and text.count('No disk selected. No changes made.') == 2
         row('I-disk-screen-GOLDEN', panels(text) == wanted,
             f'{leg} exact panels' if panels(text) == wanted else f'{leg} panel text or order changed')
-        row('I-disk-screen-KEYS', boot.returncode == 0 and keys_ok,
+        row('I-disk-screen-KEYS', boot.returncode == 0 and keys_ok and (leg != 'framebuffer' or (legdir/'framebuffer.ppm').is_file()),
             f'{leg} no default; bounded paging, refusals, selection and EOF')
         row('I-disk-screen-DIGEST', after == before, f'{leg} all six images byte-identical')
     return bool(failures)
