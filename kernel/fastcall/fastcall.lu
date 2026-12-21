@@ -47,12 +47,13 @@ fn after_commit(_which: u64, _f: u64, _v: u64) {}
 
 /// The frame `f` answered (back to boot/isr.S as it is, its RAX the answer), or 0: the locked way, unchanged.
 pub fn answer(f: u64) -> u64 {
-    let entry = tsc()
     let nr = word(f, W_RAX)
     let which = pick(nr, word(f, W_RDI))
     if which == NONE || klock.held_here() {
         return 0
     }
+    // The clock only for a call taken here: every other call passes this function, and pays only the lines above.
+    let entry = tsc()
     let s1 = sched.permit_open()
     if s1 == 0 {
         return 0
