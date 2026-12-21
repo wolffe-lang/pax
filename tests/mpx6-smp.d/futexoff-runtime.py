@@ -35,7 +35,8 @@ def evaluate(text, n):
             out[late].append('late retake did not exceed ten seconds')
     if re.findall(r'^SMP-FUTEXOFF fifo.*$', text, re.M) != ['SMP-FUTEXOFF fifo 1 wakes 1 1 0 waits 0 0 changed -11']:
         out[park].append('FIFO, wake count, wait or changed value')
-    if re.findall(r'^SMP-FUTEXOFF control.*$', text, re.M) != [f'SMP-FUTEXOFF control {i} wake 0 stream 8' for i in (3, 4)]:
+    if re.findall(r'^SMP-FUTEXOFF control.*$', text, re.M) != [f'SMP-FUTEXOFF control {i} wake 0 stream 8 pstream 8'
+                                                             for i in (3, 4)]:
         out[reserve].append('missing or failed stream/control return')
         out[late].append('missing or failed stream/control return')
     return out
@@ -51,4 +52,5 @@ def fixture(before=False):
                   5 if m == 3 else 0, int(m == 3 and before), 0, 1, 1, 0, 4, 0, 1)
         lines.append('SMP-FUTEXOFF sample ' + ' '.join(map(str, sample)))
     return '\n'.join(lines) + ('\nSMP-FUTEXOFF fifo 1 wakes 1 1 0 waits 0 0 changed -11\n'
-                               'SMP-FUTEXOFF control 3 wake 0 stream 8\nSMP-FUTEXOFF control 4 wake 0 stream 8\n')
+                               'SMP-FUTEXOFF control 3 wake 0 stream 8 pstream 8\n'
+                               'SMP-FUTEXOFF control 4 wake 0 stream 8 pstream 8\n')

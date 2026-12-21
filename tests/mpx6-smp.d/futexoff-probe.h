@@ -27,11 +27,20 @@ static void fx_map_sibling(void *unused) {
     fx_map_done = 1;
     while (!fx_read(20)) yield();
 }
-static volatile U fx_stream_ok;
+/* Mode 3: the reservation must hold against every futex caller that takes the space's mm word. Its reserver and
+   this stream are shared wakes (FUTEX_WAKE), which always take the locked path and the word; a private wake with no
+   waiter may be answered before the lock without the word (the wake answer, px259), so it could not show the
+   deferral. The private stream (fx_pstream) runs during the same reservation: each returns 0, and no overtake. */
+static volatile U fx_stream_ok, fx_pstream_ok;
 static void fx_stream(void *unused) {
     (void)unused;
     if (!await(&fx_map_done, 5000)) exit_group(122);
-    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE_PRIVATE, 1, 0) == 0) fx_stream_ok++;
+    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE, 1, 0) == 0) fx_stream_ok++;
+}
+static void fx_pstream(void *unused) {
+    (void)unused;
+    if (!await(&fx_map_done, 5000)) exit_group(128);
+    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE_PRIVATE, 1, 0) == 0) fx_pstream_ok++;
 }
 static void fx_begin(U mode, struct thr *holder) {
     fx_map_done = 0;
@@ -52,7 +61,7 @@ static void fx_sample(struct thr *holder) {
     le(&l);
 }
 static void row_futexoff(void) {
-    struct thr holder, first, second, stream;
+    struct thr holder, first, second, stream, pstream;
     struct ln l = {0};
     if (spawn(&first, fx_sleeper, 0) < 0) exit_group(125);
     fx_begin(1, &holder);
@@ -76,13 +85,13 @@ static void row_futexoff(void) {
     ls(&l, " changed "); lsd(&l, changed); le(&l);
     for (U mode = 3; mode <= 4; mode++) {
         fx_map_done = 0;
-        if (mode == 3 && spawn(&stream, fx_stream, 0) < 0) exit_group(127);
+        if (mode == 3 && (spawn(&stream, fx_stream, 0) < 0 || spawn(&pstream, fx_pstream, 0) < 0)) exit_group(127);
         fx_begin(mode, &holder);
         fx_until(19, 1);
-        L r = fx_call(FUTEX_WAKE_PRIVATE, 1, 1);
-        if (mode == 3) join(&stream);
+        L r = fx_call(mode == 3 ? FUTEX_WAKE : FUTEX_WAKE_PRIVATE, 1, 1);
+        if (mode == 3) { join(&stream); join(&pstream); }
         fx_sample(&holder);
         ls(&l, "SMP-FUTEXOFF control "); ld(&l, mode); ls(&l, " wake "); lsd(&l, r);
-        ls(&l, " stream "); ld(&l, fx_stream_ok); le(&l);
+        ls(&l, " stream "); ld(&l, fx_stream_ok); ls(&l, " pstream "); ld(&l, fx_pstream_ok); le(&l);
     }
 }
