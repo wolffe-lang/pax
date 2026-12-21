@@ -102,6 +102,27 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            `cpus` line, the totals and a line for each processor it counts), and on each processor
                            its timed takes exactly ceil(takes / every) (kernel/klock's countdown starts at 0, so a
                            processor's first take is timed). Silent in a boot with no such read.
+  every kind whose probe read /proc/pax-calls beside /proc/pax-held (`SMP-CALLS <tag> begin`, `missing`)
+              KLOCK-HELD-CALLS  (the detail kind alone: its kernel built with --klock-detail) the per-call table: each read present and whole (its `klock-calls` line, a line a call
+                           number, no line cut by the page); the calls' fresh takes summed by the held counter's class
+                           equal the header's for file, memory, futex and process (other: at most, the class also
+                           holding takes outside a call); each call's path-walk and user-copy cycles within its held
+                           cycles; in the one-processor kinds, call 202's takes over the futex window exactly 163.
+              KLOCK-HELD-HIST  the timed holds' log2 histograms in the same reads: their counts summed within
+                           [timed - cpus, timed] (a timed take is counted at its take and binned at its release; one
+                           open a processor at most), and each class's longest hold below 2^(B + 1) for its highest
+                           bucket B (39 the open top).
+              KLOCK-HELD-INNER  /proc/pax-held's `klock-held walks path P copy U` and `klock-held segments n S
+                           claim-dispatch C1 end-release C2` in every read: P + U and C1 + C2 each within the read's
+                           held cycles, S within its timed takes; and, where every take is timed (`every 1`: the
+                           ledger kind), S, P and U each above 0 at the probe's last read (with one take in 8 timed
+                           the probe's few walks may all fall in untimed takes); `klock-held reads n N bytes B
+                           writable W lookup L copy C`, `klock-held read-hist` and `klock-held return n R signal S
+                           handback H release E` in every read: the histogram's counts N, W + L + C within the held
+                           cycles, R within the segments and S + H + E within their end-release cycles.
+              KLOCK-DETAIL-OFF  (every other kind whose probe reads /proc/pax-calls) a kernel without the detail: each
+                           read of /proc/pax-calls missing and no walks, segments, reads or return line in
+                           /proc/pax-held (the shipped and test builds are built without it).
   one, nosmp, cap1
               SMP-REFUSE   the faults the page tables refuse are refused still (kernel/vm runs a fault again only when
                            its page is present at routing and allows the access): a write to a read-only page, a
@@ -459,7 +480,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
-        'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX',
+        'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX', 'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST',
+        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -468,7 +490,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
-                                                  'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
+                                                  'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
                                                   'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap'))
@@ -623,6 +645,16 @@ def held_parse(body):
     out['inner'] = dict(zip(HELD_INNER, map(int, mm.groups()[1:])))
     mm = re.search(r'^klock-held futex ' + ' '.join(rf'{k} (\d+)' for k in FUTEX_OUTCOMES) + '$', body, re.M)
     out['futex'] = dict(zip(FUTEX_OUTCOMES, map(int, mm.groups()))) if mm else None
+    mm = re.search(r'^klock-held walks path (\d+) copy (\d+)$', body, re.M)
+    out['walks'] = dict(path=int(mm[1]), copy=int(mm[2])) if mm else None
+    mm = re.search(r'^klock-held segments n (\d+) claim-dispatch (\d+) end-release (\d+)$', body, re.M)
+    out['segments'] = dict(n=int(mm[1]), claim=int(mm[2]), release=int(mm[3])) if mm else None
+    mm = re.search(r'^klock-held reads n (\d+) bytes (\d+) writable (\d+) lookup (\d+) copy (\d+)$', body, re.M)
+    out['reads'] = dict(zip(('n', 'bytes', 'writable', 'lookup', 'copy'), map(int, mm.groups()))) if mm else None
+    mm = re.search(r'^klock-held read-hist((?: \d+:\d+)*)$', body, re.M)
+    out['read_hist'] = {int(b): int(k) for b, k in re.findall(r'(\d+):(\d+)', mm[1])} if mm else None
+    mm = re.search(r'^klock-held return n (\d+) signal (\d+) handback (\d+) release (\d+)$', body, re.M)
+    out['ret'] = dict(zip(('n', 'signal', 'handback', 'release'), map(int, mm.groups()))) if mm else None
     out['cpus'] = {int(c[1]): dict(takes=int(c[2]), timed=int(c[3]), cycles=int(c[4]),
                                    inner=dict(zip(HELD_INNER, map(int, c.groups()[4:]))))
                    for c in re.finditer(r'^cpu (\d+) takes (\d+) timed (\d+) cycles (\d+) inner (\d+) (\d+) (\d+) (\d+)$',
@@ -630,6 +662,46 @@ def held_parse(body):
     if len(out['cpus']) != out['ncpus']:
         return f"{len(out['cpus'])} processor lines for `cpus {out['ncpus']}`"
     return out
+
+
+# /proc/pax-calls (kernel/procfs): `klock-calls every E hz H cpus N timed T takes file F memory M futex X process P
+# other O` (the held counter's sample, the processors counted, their timed takes and their fresh takes by class), a
+# line a call number whose takes were counted (`call NR T P U C`, short for the page: fresh takes, and of the timed
+# ones the path-walk, user-copy and held cycles), each class's timed holds' log2 histogram (`hist CLASS longest L B:C
+# ...`, bucket B holding [2^B, 2^(B + 1)) cycles, 8 also those below, 39 those above), and `calls-more K` or
+# `hist-more K` for lines the page could not hold. Every counter since the boot.
+CALL_CLASSES = ('file', 'memory', 'futex', 'process', 'other')
+
+
+def calls_parse(body):
+    """A read of /proc/pax-calls: a dict, or a string saying what is wrong with it."""
+    m = re.search(r'^klock-calls every (\d+) hz (\d+) cpus (\d+) timed (\d+) takes ' +
+                  ' '.join(rf'{c} (\d+)' for c in CALL_CLASSES) + '$', body, re.M)
+    if not m:
+        return 'no `klock-calls` line'
+    out = dict(every=int(m[1]), hz=int(m[2]), ncpus=int(m[3]), timed=int(m[4]),
+               takes=dict(zip(CALL_CLASSES, map(int, m.groups()[4:]))))
+    out['calls'] = {int(c[1]): dict(takes=int(c[2]), path=int(c[3]), copy=int(c[4]), cycles=int(c[5]))
+                    for c in re.finditer(r'^call (\d+) (\d+) (\d+) (\d+) (\d+)$', body, re.M)}
+    out['hist'] = {h[1]: dict(longest=int(h[2]), buckets={int(b): int(n) for b, n in re.findall(r'(\d+):(\d+)', h[3])})
+                   for h in re.finditer(r'^hist (\w+) longest (\d+)((?: \d+:\d+)*)$', body, re.M)}
+    more = re.findall(r'^((?:calls|hist)-more \d+)$', body, re.M)
+    if more:
+        return f'the page ran out ({", ".join(more)})'
+    bad = [x for x in body.splitlines() if x and not re.match(r'(klock-calls|call|hist) ', x)]
+    if bad:
+        return f'a line not read: {bad[0]!r}'
+    if not out['calls']:
+        return 'no call lines'
+    return out
+
+
+def calls_reads():
+    """Every read of /proc/pax-calls the probe printed, in order: [(tag, a calls_parse result or `missing ...`)]."""
+    got = []
+    for mm in re.finditer(r'^SMP-CALLS (\S+) (?:begin\n(.*?)^SMP-CALLS \1 end|(missing errno \d+))$', text, re.M | re.S):
+        got.append((mm[1], calls_parse(mm[2]) if mm[3] is None else f'the file is missing ({mm[3]})'))
+    return got
 
 
 def held_reads():
@@ -2603,8 +2675,8 @@ elif a.kind == 'wake':
     else:
         ok('URGENT-RESCHED', 'with every processor busy, each urgent wake of the pty\'s reader interrupted exactly one: '
                              + '; '.join(info))
-elif a.kind in ('nosmp', 'one', 'cap1'):
-    row = {'nosmp': 'SMP-NOSMP', 'one': 'SMP-ONE', 'cap1': 'SMP-CAP'}[a.kind]
+elif a.kind in ('nosmp', 'one', 'cap1', 'detail'):
+    row = {'nosmp': 'SMP-NOSMP', 'one': 'SMP-ONE', 'cap1': 'SMP-CAP', 'detail': 'SMP-ONE'}[a.kind]
     started = N if a.kind == 'cap1' else 1
     why = active_facts(p0, 1, started, False)
     boot = re.findall(r'^cpus: .*$', text, re.M)
@@ -2622,7 +2694,7 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
                                and not c['rfl'] & 0x200)]
             if inside:
                 why.append(f'application processors in the kernel: {inside}')
-    elif a.kind == 'one':
+    elif a.kind in ('one', 'detail'):
         if boot:
             why.append(f'boot lines {boot}, want none')
     else:
@@ -2636,6 +2708,7 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
         fail(row, why[0], why[1:])
     else:
         ok(row, {'nosmp': f'{N - 1} left parked, started 1, active 1', 'one': 'no cpus: line, started 1, active 1',
+                 'detail': 'no cpus: line, started 1, active 1',
                  'cap1': f'active 1, {N - 1} processors idle in PAX'}[a.kind])
     # SMP-REFUSE: the probe's `one` mode, in each of these boots (one processor runs threads)
     refuse = {x.split()[0]: x for x in lines('SMP-REFUSE') if x.split()[0] != 'done'}
@@ -2673,7 +2746,8 @@ elif a.kind in ('nosmp', 'one', 'cap1'):
             ok('KLOCK-HELD-FUTEX', 'over the window: 100 wakes with no waiter, 50 waits whose word differed, 10 whose '
                                    'deadline had passed, 3 parked and timed out; nothing else')
     not_asked([r for r in ROWS
-               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX')
+               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX',
+                            'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST', 'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
 elif a.kind == 'cap2':
@@ -4010,7 +4084,7 @@ elif a.kind == 'memory':
 # KLOCK-WAIT-ZERO (`one`: -smp 1; `nosmp`: one processor started): with one processor no entry finds the kernel lock
 # held or its turn not come, so every read of /proc/pax-cpus says 0 for each wait counter of each processor's line and
 # no turn passed over. Red: a word or the `klock passovers` line missing, any of them above 0.
-if a.kind in ('one', 'nosmp'):
+if a.kind in ('one', 'nosmp', 'detail'):
     row = 'KLOCK-WAIT-ZERO'
     reads = [(m[1], proc(m[1])) for m in re.finditer(r'^SMP-PROC (\S+) begin$', text, re.M)]
     reads = [(k, p) for k, p in reads if p is not None]
@@ -4090,6 +4164,103 @@ if hreads:
         ok(row, f"{len(hreads)} read{'s' if len(hreads) != 1 else ''}, every {last['every']}: each processor's timed "
                 f"takes ceil(takes / every) ({sum(c['takes'] for c in last['cpus'].values())} takes and "
                 f"{last['timed']} timed at `{hreads[-1][0]}`)")
+
+# KLOCK-HELD-CALLS and KLOCK-HELD-HIST (every kind whose probe read /proc/pax-calls) and KLOCK-HELD-INNER (the held
+# reads beside them): the header's docs. Silent where the probe read no /proc/pax-calls.
+creads = calls_reads()
+if creads and a.kind != 'detail':
+    # KLOCK-DETAIL-OFF: every other kind boots a kernel built without the detail (tools/build-kernel --klock-detail
+    # alone builds it): no /proc/pax-calls and none of its lines in /proc/pax-held.
+    leak = [f'`{k}`: /proc/pax-calls read' for k, c in creads if not (isinstance(c, str) and 'missing' in c)]
+    leak += [f'`{k}`: a `{w}` line in /proc/pax-held' for k, h in held_reads() if isinstance(h, dict)
+             for w in ('walks', 'segments', 'reads', 'ret') if h.get(w) is not None]
+    if leak:
+        fail('KLOCK-DETAIL-OFF', '; '.join(leak[:3]), leak[3:])
+    else:
+        ok('KLOCK-DETAIL-OFF', f'{len(creads)} reads: no /proc/pax-calls and no detail line (a kernel built without it)')
+if creads and a.kind == 'detail':
+    why, hwhy = [], []
+    for k, c in creads:
+        if isinstance(c, str):
+            why.append(f'`{k}`: {c}')
+            hwhy.append(f'`{k}`: {c}')
+            continue
+        sums = dict.fromkeys(CALL_CLASSES, 0)
+        for nr, e in c['calls'].items():
+            sums[held_class(f'sys:{nr}')] += e['takes']
+        off = [f"{cl} {sums[cl]} (the header's {c['takes'][cl]})" for cl in CALL_CLASSES
+               if (sums[cl] > c['takes'][cl] if cl == 'other' else sums[cl] != c['takes'][cl])]
+        if off:
+            why.append(f"`{k}`: the calls' takes by class " + ', '.join(off))
+        over = [f"call {nr} path {e['path']} + copy {e['copy']} over its cycles {e['cycles']}"
+                for nr, e in sorted(c['calls'].items()) if e['path'] + e['copy'] > e['cycles']]
+        if over:
+            why.append(f'`{k}`: ' + ', '.join(over[:3]))
+        tot = sum(sum(h['buckets'].values()) for h in c['hist'].values())
+        if not c['timed'] - c['ncpus'] <= tot <= c['timed']:
+            hwhy.append(f"`{k}`: {tot} holds binned for {c['timed']} timed takes on {c['ncpus']} processors")
+        for cl, h in sorted(c['hist'].items()):
+            top = max([b for b, n in h['buckets'].items() if n], default=None)
+            if cl not in HELD_CLASSES or any(b < 8 or b > 39 for b in h['buckets']):
+                hwhy.append(f'`{k}`: a histogram line for {cl} with buckets {sorted(h["buckets"])}')
+            elif top is not None and top < 39 and h['longest'] >= 2 ** (top + 1):
+                hwhy.append(f"`{k}`: {cl}'s longest hold {h['longest']} above its highest bucket {top}")
+    cr = dict(creads)
+    if isinstance(cr.get('futex-0'), dict) and isinstance(cr.get('futex-1'), dict):
+        d = (cr['futex-1']['calls'].get(202, {}).get('takes', 0) - cr['futex-0']['calls'].get(202, {}).get('takes', 0))
+        if d != 163:
+            why.append(f'call 202 took the lock {d} times over the futex window (want 163)')
+    last = [c for _, c in creads if isinstance(c, dict)]
+    if why:
+        fail('KLOCK-HELD-CALLS', '; '.join(why[:3]), why[3:])
+    else:
+        ok('KLOCK-HELD-CALLS', f"{len(creads)} reads: the calls' takes by class the header's, each call's inner cycles "
+                               f"within its held cycles ({len(last[-1]['calls'])} call numbers at `{creads[-1][0]}`)")
+    if hwhy:
+        fail('KLOCK-HELD-HIST', '; '.join(hwhy[:3]), hwhy[3:])
+    else:
+        ok('KLOCK-HELD-HIST', f"{len(creads)} reads: holds binned within [timed - cpus, timed], each longest within its "
+                              f"highest bucket ({len(last[-1]['hist'])} classes at `{creads[-1][0]}`)")
+    iwhy = []
+    hr = [(k, h) for k, h in held_reads() if isinstance(h, dict)]
+    for k, h in hr:
+        w, s = h['walks'], h['segments']
+        if w is None or s is None:
+            iwhy.append(f"`{k}`: no `klock-held {'walks' if w is None else 'segments'}` line")
+            continue
+        cyc = sum(h['cycles'].values())
+        if w['path'] + w['copy'] > cyc:
+            iwhy.append(f"`{k}`: path {w['path']} + copy {w['copy']} over the held cycles {cyc}")
+        if s['claim'] + s['release'] > cyc:
+            iwhy.append(f"`{k}`: claim-dispatch {s['claim']} + end-release {s['release']} over the held cycles {cyc}")
+        if s['n'] > h['timed']:
+            iwhy.append(f"`{k}`: {s['n']} segments for {h['timed']} timed takes")
+        rd, rh, rt = h['reads'], h['read_hist'], h['ret']
+        if rd is None or rh is None or rt is None:
+            iwhy.append(f"`{k}`: no `klock-held {'reads' if rd is None else 'read-hist' if rh is None else 'return'}` line")
+            continue
+        if sum(rh.values()) != rd['n']:
+            iwhy.append(f"`{k}`: {sum(rh.values())} reads binned for {rd['n']} counted")
+        if rd['writable'] + rd['lookup'] + rd['copy'] > cyc:
+            iwhy.append(f"`{k}`: the reads' writable {rd['writable']} + lookup {rd['lookup']} + copy {rd['copy']} over "
+                        f"the held cycles {cyc}")
+        if rt['n'] > s['n'] or rt['signal'] + rt['handback'] + rt['release'] > s['release']:
+            iwhy.append(f"`{k}`: the return path's {rt['n']} splits ({rt['signal']} + {rt['handback']} + "
+                        f"{rt['release']} cycles) against the segments' {s['n']} and end-release {s['release']}")
+    if not hr:
+        iwhy.append('no read of /proc/pax-held beside the calls reads')
+    elif not iwhy and hr[-1][1]['every'] == 1:
+        k, h = hr[-1]
+        zero = [x for x, v in (('segments', h['segments']['n']), ('path', h['walks']['path']),
+                               ('copy', h['walks']['copy'])) if v == 0]
+        if zero:
+            iwhy.append(f"`{k}` (the last read): {', '.join(zero)} 0")
+    if iwhy:
+        fail('KLOCK-HELD-INNER', '; '.join(iwhy[:3]), iwhy[3:])
+    else:
+        k, h = hr[-1]
+        ok('KLOCK-HELD-INNER', f"{len(hr)} reads: walks, copies and segments within the held cycles; at `{k}` "
+                               f"{h['segments']['n']} segments, path {h['walks']['path']}, copy {h['walks']['copy']}")
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.

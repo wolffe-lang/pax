@@ -1440,18 +1440,24 @@ static L klock_dump(const char *begin, const char *endtag) {
 /* The kernel lock's held counter, /proc/pax-held (shipped): the file between `SMP-HELD <tag> begin` and `end`,
    or `SMP-HELD <tag> missing errno E` (tests/mpx6-smp.d/rows.py's KLOCK-HELD-SAMPLE, every read; KLOCK-HELD-LEDGER, the
    reads beside the ledger kind's). */
-static void held_dump(const char *tag) {
-    L n = readfile("/proc/pax-held", klock_buf, sizeof klock_buf);
-    struct ln l; l.n = 0; ls(&l, "SMP-HELD "); ls(&l, tag);
+static void file_dump(const char *path, const char *what, const char *tag) {
+    L n = readfile(path, klock_buf, sizeof klock_buf);
+    struct ln l; l.n = 0; ls(&l, what); ls(&l, tag);
     if (n < 0) {
-        L fd = sc(NR_OPEN, "/proc/pax-held", 0, 0);
+        L fd = sc(NR_OPEN, path, 0, 0);
         if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
         ls(&l, " missing errno "); ld(&l, (U)(fd < 0 ? -fd : 0)); le(&l);
         return;
     }
     ls(&l, " begin"); le(&l);
     if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
-    l.n = 0; ls(&l, "SMP-HELD "); ls(&l, tag); ls(&l, " end"); le(&l);
+    l.n = 0; ls(&l, what); ls(&l, tag); ls(&l, " end"); le(&l);
+}
+/* ... and right after it /proc/pax-calls, the per-call table and the holds' histograms (`SMP-CALLS <tag>`, the same
+   way: KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER). */
+static void held_dump(const char *tag) {
+    file_dump("/proc/pax-held", "SMP-HELD ", tag);
+    file_dump("/proc/pax-calls", "SMP-CALLS ", tag);
 }
 /* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
    kernel/frames), between `SMP-MEM audit begin` and `end`. */
