@@ -3779,6 +3779,21 @@ for name, body, fails, why in (
              (set(AC['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
+# px259 (Car 3b): the return permit's rows through the parser (tests/mpx6-smp.d/rp3b-runtime.py): green, red in both by
+# name before the dispatch exists, red by the norevoke control's bad commits
+RP = runpy.run_path(str(HERE / 'rp3b-runtime.py'))
+for name, body, fails, why in (
+        ('the permit arbitrated', RP['fixture'](), set(), None),
+        ('no dispatch (the rows commit)', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(RP['ROWS']),
+         r'^FAIL RPERMIT-RACE smp=N rp3b: no fast answer \(ENOSYS\)$'),
+        ('a commit after a raise (the control)', RP['fixture'](race=('bad 0', 'bad 4')), {'RPERMIT-RACE'},
+         r'^FAIL RPERMIT-RACE smp=N rp3b: 4 commits after a duty write inside their window')):
+    for n in (4, 16):
+        serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+        case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
+             (set(RP['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             why=why.replace('smp=N', f'smp={n}') if why else None)
+
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
 fxgood = FX['fixture']()
