@@ -288,6 +288,7 @@ use log
 use paging
 use panic
 use percpu
+use jdue
 use smp
 use speaker
 use sync
@@ -636,6 +637,7 @@ pub const RP_ENDED: u64 = 4 // ended in place, or an owed exit stop
 pub const RP_CALL: u64 = 5 // rst or W_KEYS left by a call (syscall_begins would clear them)
 pub const RP_TRACE: u64 = 6 // a trace_state word
 pub const RP_RESCHED: u64 = 7 // a reschedule pending on this processor
+pub const RP_VETO: u64 = 8 // (Car 3c) a journal boundary due: the locked entry serves it
 
 /// px259 (Car 3b): open this processor's return permit for the running thread (kernel/fastcall, interrupts off, the
 /// kernel lock not held): its slot + 1, or 0 for the idle loop.
@@ -675,6 +677,9 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     }
     if percpu.get(percpu.mine(), percpu.POKED) != 0 {
         return RP_RESCHED
+    }
+    if jdue.get() != 0 {
+        return RP_VETO
     }
     0
 }
