@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -151,15 +151,17 @@ case $only in
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
-    disk-screen)
-        [ -f "$kernel" ] || die 'disk-screen needs --kernel ELF'
+    disk-screen|layout-screen)
+        [ -f "$kernel" ] || die "$only needs --kernel ELF"
         export SOURCE_DATE_EPOCH=1700000000
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
-        "$PAX_ROOT/tools/mkdisktools" "$work/screen-disktools" paxgpt paxfat paxext2
+        extra_tools=()
+        if [ "$only" = layout-screen ]; then extra_tools=(paxpart); fi
+        "$PAX_ROOT/tools/mkdisktools" "$work/screen-disktools" paxgpt paxfat paxext2 ${extra_tools[@]+"${extra_tools[@]}"}
         "$PAX_ROOT/tools/mkmount" "$work/screen-mount"
         "$PAX_ROOT/tools/fetch-limine"
         load_limine_pin
-        python3 -I "$PAX_ROOT/tests/mpx6-install.d/disk-screen.py" "$PAX_ROOT" "$work/disk-screen" \
+        python3 -I "$PAX_ROOT/tests/mpx6-install.d/$only.py" "$PAX_ROOT" "$work/$only" \
             "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
             "${PAX_INSTALL_SCREEN_ACCEL:-auto}" "${PAX_INSTALL_SCREEN_CONTROL:-normal}"
         exit ;;
@@ -263,7 +265,7 @@ part_source=$work/part-payload/paxpart
 mkdir -p "${part_source%/*}"
 rm -f "$part_source"
 python3 -I "$PAX_ROOT/tests/distribution-part" stage "$inputs/build/disktools/bin/paxpart" "$part_source"
-python3 -I "$D/part-draft.py" "$part_source" "$work/part-draft"
+python3 -I "$D/part-draft.py" "$part_source" "$work/part-draft" "$work/bin/pax-ui"
 # Take exactly the files the production recipe put in the image, never a fallback build.
 "$PAX_ROOT/tools/mkmount" "$work/mount-built"
 mount_stage=$work/mount-stage
@@ -275,6 +277,9 @@ load_limine_pin
 python3 -I "$D/disk-screen.py" "$PAX_ROOT" "$work/disk-screen" "$inputs/build/install-gate/bin" \
     "$inputs/build/disktools/bin" "$mount_stage" "$(cat "$inputs/build/disktools/$first.elf.path")" \
     "$LIMINE_DIR" "${PAX_INSTALL_SCREEN_ACCEL:-auto}" normal
+PAX_LAYOUT_PART="$part_source" python3 -I "$D/layout-screen.py" "$PAX_ROOT" "$work/layout-screen" \
+    "$inputs/build/install-gate/bin" "$inputs/build/disktools/bin" "$mount_stage" \
+    "$(cat "$inputs/build/disktools/$first.elf.path")" "$LIMINE_DIR" "${PAX_INSTALL_SCREEN_ACCEL:-auto}" normal
 part_failed=0
 part_row() {
     python3 -I "$PAX_ROOT/tests/distribution-part" "$@" || part_failed=1
