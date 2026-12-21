@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A futex wait reads its word whole.** The final compare of `FUTEX_WAIT` and `FUTEX_WAIT_BITSET` (and every other
+  aligned 4-byte read of a process's memory) is one aligned 32-bit load, where it was four byte loads: a sibling's
+  store on another processor could fall between them and the wait compare a value the word never held (stores of 1
+  and 256 read as 0 or 257), then park with no wake owed or answer -ETIMEDOUT for -EAGAIN. tests/mpx6-smp holds the
+  read to one load (MM-FUTEX-LOAD) and races 8,192 zero-timeout waits against such a sibling at 4 and 16 processors
+  (MM-FUTEX-ATOMIC).
+
 - **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
   The address space's own lock protects the operation. The kernel checks reservations and file mappings
   by their bounds, skips empty page tables, and invalidates old translations in batches before granting
