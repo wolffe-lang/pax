@@ -1,4 +1,4 @@
-//! px259 (Car 3b): system calls answered before the kernel lock (CONTRACT item 3). kernel/interrupts calls `answer`
+//! px259 (Car 3b): system calls answered before the kernel lock. kernel/interrupts calls `answer`
 //! for a SYSCALL frame before klock.enter. One try, interrupts off from the SYSCALL instruction to SYSRETQ: open this
 //! processor's return permit (kernel/sched's permit_open); read every refusal (permit_refusal: a return duty the locked
 //! return would do); the answer's compute, which writes nothing; the call number to the slot's trace_orig (the locked
