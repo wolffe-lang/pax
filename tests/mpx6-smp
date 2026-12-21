@@ -185,6 +185,7 @@ python3 -I -B tests/mpx6-smp.d/frame-layout.py .
 python3 -I -B tests/mpx6-smp.d/wait-census.py --selftest
 # px166 (stage 3): the lock's ledger lives in the test build alone: the patch's rows and the ELF comparison, proved first
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py --selftest
+python3 -I -B tests/mpx6-smp.d/detail-patch.py --selftest
 python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
@@ -225,6 +226,7 @@ python3 -I -B tests/mpx6-smp.d/midcall-driver.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
+python3 -I -B tests/mpx6-smp.d/detail-patch.py . || rc=1 # the kernel lock's detail: its own build, off by default
 python3 -I -B tests/mpx6-smp.d/pickwork-hotpath.py . || rc=1 # the ordinary test build has no work-counter hooks
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
