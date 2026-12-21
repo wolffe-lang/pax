@@ -705,6 +705,11 @@ blocked disks with their reason, including the install medium and disks in use. 
 pages, the displayed disk number to select a permitted disk for this preview, or `q` to exit. Press Enter after
 each reply. A selection ends the preview without saving a choice or writing to any disk.
 
+Use `pax-install --layout` to continue from disk choice to a read-only layout preview. It shows the existing whole-disk
+ext3 layout, the partitions it would remove and create, and which existing filesystems and labels would be lost.
+The preview requires the standard GPT that `paxpart plan` supports. An unpartitioned or MBR disk can be inspected,
+but does not have a selectable draft. Choosing a layout ends the preview without starting installation.
+
 - To select a preview, start with `pax-install --ext2-preview` (no journal) or `pax-install --ext4-preview`
   (512 MiB EFI partition and a 16 MiB journal). The summary names the chosen profile;
 
