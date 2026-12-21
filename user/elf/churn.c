@@ -159,6 +159,23 @@
                         exit status is 1 when D is not 0. Boots that differ
                         only in NF and NX give, from the books' `hits`, the
                         buffer cache's lookups one fstat or statx makes.
+     churn iocount MNT DEV
+                        px261: the block layer's and the cache's counters
+                        (/proc/pax-cpus' io-* lines). At each point below
+                        every line of /proc/pax-cpus that begins `io` is
+                        printed as `iocount: POINT <the line>`. `start`;
+                        `hist0`, five reads of block device DEV, each of a
+                        new range (4, 8, 12, 64 and 128 KiB at 8, 9, 10, 11
+                        and 12 MiB), `hist`; `rr0`, 32 KiB of DEV at 16 MiB,
+                        `rr1`, the same 32 KiB again, `rr2`; `cold0`, MNT/cold
+                        read to its end in 4 KiB reads and its bytes checked
+                        (`iocount: cold N bytes, D differ`), `cold`; MNT/aw
+                        made, 4 MiB written in 64 KiB writes, fsync, closed,
+                        `aw0`; MNT/aw read back in 64 KiB reads and checked
+                        (`iocount: aw N bytes, D differ`), `aw`; sync(2),
+                        `end`; `iocount: end`. The bytes: MNT/cold's byte i is
+                        (i * 131 + (i >> 12) * 7) mod 256, as the suite made
+                        it; MNT/aw's (i * 29 + (i >> 16)) mod 256 xor 0x5a.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -1065,6 +1082,106 @@ static int fetchstat(const char *path, long nf, long nx) {
     return df != 0 || dx != 0;
 }
 
+/* px261: every line of /proc/pax-cpus that begins `io`, printed after `iocount: POINT`. */
+static int io_all(const char *point) {
+    static char text[65536];
+    int fd = open("/proc/pax-cpus", O_RDONLY);
+    if (fd < 0) return fail("/proc/pax-cpus");
+    size_t n = 0;
+    for (;;) {
+        ssize_t k = read(fd, text + n, sizeof text - 1 - n);
+        if (k < 0) { close(fd); return fail("read /proc/pax-cpus"); }
+        if (k == 0) break;
+        n += (size_t)k;
+        if (n == sizeof text - 1) break;
+    }
+    close(fd);
+    text[n] = 0;
+    char *at = text;
+    while (*at) {
+        char *end = strchr(at, '\n');
+        if (end) *end = 0;
+        if (at[0] == 'i' && at[1] == 'o' && (at[2] == ' ' || at[2] == '-')) printf("iocount: %s %s\n", point, at);
+        if (!end) break;
+        at = end + 1;
+    }
+    return 0;
+}
+
+static unsigned char cold_byte(unsigned long long i) { return (unsigned char)((i * 131 + (i >> 12) * 7) & 0xff); }
+static unsigned char aw_byte(unsigned long long i) { return (unsigned char)(((i * 29 + (i >> 16)) & 0xff) ^ 0x5a); }
+
+/* px261: `n` bytes of block device `fd` at `at`, one pread. */
+static int raw_read(int fd, size_t n, off_t at) {
+    static char back[1 << 17];
+    if (n > sizeof back) { fprintf(stderr, "churn: a raw read of %zu bytes\n", n); return 1; }
+    if (pread(fd, back, n, at) != (ssize_t)n) return fail("pread the device");
+    return 0;
+}
+
+/* px261: file `path` read to its end in reads of `step` bytes, each byte held to `want`: how many differ, or -1. */
+static long long read_check(const char *path, size_t step, unsigned char (*want)(unsigned long long),
+                            unsigned long long *total) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { fail(path); return -1; }
+    unsigned long long at = 0;
+    long long differ = 0;
+    for (;;) {
+        ssize_t k = read(fd, buf, step);
+        if (k < 0) { close(fd); fail("read"); return -1; }
+        if (k == 0) break;
+        for (ssize_t i = 0; i < k; i++)
+            if ((unsigned char)buf[i] != want(at + (unsigned long long)i)) differ++;
+        at += (unsigned long long)k;
+    }
+    close(fd);
+    *total = at;
+    return differ;
+}
+
+static int iocount(const char *mnt, const char *dev) {
+    char cold[256], aw[256];
+    if (snprintf(cold, sizeof cold, "%s/cold", mnt) >= (int)sizeof cold ||
+        snprintf(aw, sizeof aw, "%s/aw", mnt) >= (int)sizeof aw) { fprintf(stderr, "churn: MNT too long\n"); return 2; }
+    if (io_all("start") != 0) return 1;
+    int fd = open(dev, O_RDONLY);
+    if (fd < 0) return fail(dev);
+    static const size_t sizes[5] = { 4096, 8192, 12288, 65536, 131072 };
+    if (io_all("hist0") != 0) return 1;
+    for (int i = 0; i < 5; i++)
+        if (raw_read(fd, sizes[i], (off_t)(8 + i) << 20) != 0) return 1;
+    if (io_all("hist") != 0) return 1;
+    if (io_all("rr0") != 0) return 1;
+    if (raw_read(fd, 32768, (off_t)16 << 20) != 0) return 1;
+    if (io_all("rr1") != 0) return 1;
+    if (raw_read(fd, 32768, (off_t)16 << 20) != 0) return 1;
+    if (io_all("rr2") != 0) return 1;
+    if (close(fd) != 0) return fail("close the device");
+    if (io_all("cold0") != 0) return 1;
+    unsigned long long total = 0;
+    long long differ = read_check(cold, 4096, cold_byte, &total);
+    if (differ < 0) return 1;
+    printf("iocount: cold %llu bytes, %lld differ\n", total, differ);
+    if (io_all("cold") != 0) return 1;
+    fd = open(aw, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return fail(aw);
+    for (unsigned long long at = 0; at < (4ULL << 20); at += sizeof buf) {
+        for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)aw_byte(at + i);
+        if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) { close(fd); return fail("write"); }
+    }
+    if (fsync(fd) != 0) { close(fd); return fail("fsync"); }
+    if (close(fd) != 0) return fail("close");
+    if (io_all("aw0") != 0) return 1;
+    differ = read_check(aw, sizeof buf, aw_byte, &total);
+    if (differ < 0) return 1;
+    printf("iocount: aw %llu bytes, %lld differ\n", total, differ);
+    if (io_all("aw") != 0) return 1;
+    sync();
+    if (io_all("end") != 0) return 1;
+    printf("iocount: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -1085,6 +1202,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
+    }
+    if (argc == 4 && strcmp(argv[1], "iocount") == 0) {
+        return iocount(argv[2], argv[3]);
     }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
@@ -1109,6 +1229,6 @@ int main(int argc, char **argv) {
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
                     "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE | "
-                    "churn fetchstat FILE NF NX\n");
+                    "churn fetchstat FILE NF NX | churn iocount MNT DEV\n");
     return 2;
 }
