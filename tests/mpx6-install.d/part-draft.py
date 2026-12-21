@@ -48,21 +48,34 @@ def digest(path):
         return hashlib.file_digest(f, 'sha256').digest()
 
 
-def check(program, work):
+def check(program, work, diagnostic_ui=None):
     work.mkdir(parents=True, exist_ok=True)
     target = work / 'draft.img'
     keep = f'keep 1 2048 4095 {LINUX} {GUID} 0x8000000000000000 "data"'
     add = '2:4096:8191:linux:more'
     count = 0
+    rendered = 0
 
     def plan(*args, code=0):
-        nonlocal count
+        nonlocal count, rendered
         p = subprocess.run([program, 'plan', target, *args], capture_output=True, timeout=20)
         assert p.returncode == code, (args, p.returncode, p.stderr, p.stdout)
         assert b'wolf-trap' not in p.stderr
         count += 1
         if code:
             assert not p.stdout and b'paxpart:' in p.stderr, (args, p.stdout, p.stderr)
+            if diagnostic_ui:
+                issue = p.stderr.decode('ascii')
+                ui = subprocess.run([diagnostic_ui, '--layout-diagnostic', issue],
+                                    capture_output=True, text=True, timeout=10, check=True)
+                expected = []
+                for line in issue.splitlines():
+                    code, reason = line.removeprefix('paxpart: ').split(' ', 1)
+                    expected.append('  ' + code + ': ' + reason.replace('\\', '\\\\').replace(chr(34), chr(92)+chr(34)))
+                lines = ui.stdout.splitlines()
+                assert not ui.stderr and lines[0].startswith('Preview unavailable: '), (args, ui)
+                assert lines[1:-1] == expected and lines[-1] == 'No layout is selectable.', (args, ui, expected)
+                rendered += 1
             return
         lines = p.stdout.decode('ascii').splitlines()
         assert lines[:2] == ['paxpart draft v1 (read-only)',
@@ -102,6 +115,9 @@ def check(program, work):
         plan(dry, '--whole', code=3)
         assert digest(target) == before
     assert count == 20, count
+    if diagnostic_ui:
+        assert rendered == 16, rendered
+        print('PASS I-layout-refusals: 16 real draft refusals rendered and never selectable')
 
 
 if __name__ == '__main__':
