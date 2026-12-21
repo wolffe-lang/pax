@@ -3650,7 +3650,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
             return 0
         }
         if blk != 0 {
-            let r = block.prefetch(vw(v, V_DEV), blk, b)
+            let r = block.prefetch(vw(v, V_DEV), blk, b, fb > last_need) // px261: past the need: read-ahead
             if r == 2 || r == block.PREFETCH_BUSY {
                 // Do not start filling this window synchronously merely
                 // because its first missing block could not be queued.
