@@ -1,12 +1,872 @@
+diff --git a/boot/isr.S b/boot/isr.S
+index 0c3820a97..955c11d9b 100644
+--- a/boot/isr.S
++++ b/boot/isr.S
+@@ -730,7 +730,7 @@ pax_tick_delivered:
+         .p2align 6
+         .globl pax_cpu0
+ pax_cpu0:
+-        .zero 864       /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
++        .zero 3640      /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
+         .globl pax_ap_boot
+ pax_ap_boot:
+         .zero 128
+diff --git a/boot/sched.S b/boot/sched.S
+index 8cf3bd2dc..b553c0666 100644
+--- a/boot/sched.S
++++ b/boot/sched.S
+@@ -269,6 +269,12 @@ pax_sched_locks:
+         .globl pax_klock
+ pax_klock:
+         .zero 128
++        /* The held counter's per-call table (kernel/klock's CALLS entries, four words each: the fresh takes, then of
++           the timed ones the path-walk, user-copy and held cycles). */
++        .p2align 6
++        .globl pax_klock_calls
++pax_klock_calls:
++        .zero 512 * 32
+         .p2align 6
+         .globl pax_sched_state
+ pax_sched_state:
+diff --git a/kernel/files/files.lu b/kernel/files/files.lu
+index 5c354232e..b68f1f593 100644
+--- a/kernel/files/files.lu
++++ b/kernel/files/files.lu
+@@ -4234,6 +4234,14 @@ fn walk_k(a: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u6
+ /// px43: `walk_k`, asking with the ids `who` (cred.FS; cred.REAL for the
+ /// access family).
+ fn walk_as(a: u64, who: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u64, u64, u64, bool) {
++    let t = percpu.walk_began() // the held counter's path-walk timer (kernel/klock's header)
++    let (n, p, s, l, f) = walk_as_at(a, who, dirfd, rl0, empty_ok, follow)
++    percpu.walk_ended(t)
++    (n, p, s, l, f)
++}
++
++/// `walk_as`'s walk.
++fn walk_as_at(a: u64, who: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u64, u64, u64, bool) {
+     fdl_note(0, 0, false) // px50
+     var rl = rl0
+     if rl == 0 {
+@@ -5470,11 +5478,16 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
+     // a copy after a wait, even if the descriptor or range looks the same.
+     let disk = tree.on_volume(i) && block.p1()
+     let warming = disk && block.p1_word(3) != 0
++    percpu.lap_start() // the kernel lock's detail: this read's inside, in laps (kernel/percpu)
+     if !warming && !uaccess.writable(pml4, buf, k) {
+         return neg(EFAULT)
+     }
++    percpu.lap(percpu.PR_WO)
+     if disk && tree.prime_read(i, off, k) == block.AGAIN { return block.AGAIN }
++    percpu.lap(percpu.PR_LO)
+     if warming && !uaccess.writable(pml4, buf, k) { return neg(EFAULT) }
++    percpu.lap(percpu.PR_WO)
++    percpu.read_bytes(k)
+     tree.read(pml4, i, off, buf, k)
+ }
+ 
+diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
+index d840a1577..231f39cf3 100644
+--- a/kernel/interrupts/interrupts.lu
++++ b/kernel/interrupts/interrupts.lu
+@@ -444,7 +444,7 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+     // for a system call, its number (%rax).
+     // # Safety: the frame's address; its vector and %rax words, read before the take.
+     let (hv, hn) = unsafe { (f[0].vector, f[0].rax) }
+-    let fresh = klock.enter_as(klock.class_of(hv, hn))
++    let fresh = klock.enter_from(hv, hn)
+     if fresh {
+         sched.ambient_resume()
+     }
+@@ -475,9 +475,11 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+     // # Safety: the frame `route` returned is this one or a saved frame
+     // on a live thread's stack; what kernel/signal returns is one too.
+     let h = unsafe { signal.on_return(g as u64) }
++    klock.ret_stamp(percpu.RT_SIG) // the held counter's detail: the return path's steps (kernel/klock)
+     // px166: the lock given back whole when `h` resumes ring 3 or the idle
+     // loop, kept one level up otherwise (kernel/user's `hand_back`).
+     let r = user.hand_back(h)
++    klock.ret_stamp(percpu.RT_HB)
+     // # Safety: `r` is `h`, the frame kernel/signal returned.
+     unsafe { r as *Frame }
+ }
+@@ -568,9 +570,12 @@ fn route(f: *Frame) -> *Frame {
+         return unsafe { sched.switched(f as u64) as *Frame }
+     }
+     if v == user.SYSCALL {
++        klock.call_began() // the held counter's segments (kernel/klock's header): the dispatch
+         // # Safety: as above; the frame user.syscall returns is this one
+         // or a saved frame on a live thread's stack.
+-        return unsafe { user.syscall(f as u64) as *Frame }
++        let g = unsafe { user.syscall(f as u64) as *Frame }
++        klock.call_ended() // and the call's end
++        return g
+     }
+     if v == console.com1_vector() || v == console.kbd_vector() {
+         console.irq(v)
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
-index 0f0343938..ff55723d4 100644
+index 0f0343938..04b3997cb 100644
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
-@@ -81,6 +81,7 @@
- //!   reads none and writes nothing. /proc/pax-cpus prints the four words a
- //!   processor, the pass-overs (`passovers`, `pass_cycles`) and the sample
- //!   (`wait_every`).
-+//! - **The detail** (tools/build-kernel --klock-detail alone): none yet.
- //! - **The held counter.** Every fresh take is counted in its processor's
- //!   record by class (`enter_as`: kernel/interrupts classes an entry from its
- //!   frame, `class_of`; `take_after_call` is a retake; anything else other),
+@@ -91,6 +91,17 @@
+ //!   the lock are added whole, each where it is made: kernel/block's disk
+ //!   waits, kernel/tlb's shootdown answers and word spins, kernel/sched's
+ //!   kernel-thread runs. /proc/pax-held prints them (kernel/procfs).
++//!   The detail: a system call's take is also counted by its number in
++//!   the per-call table (`pax_klock_calls`, under the lock; `enter_from`),
++//!   and a timed one's held cycles, and the path-walk and user-copy cycles
++//!   inside them (kernel/percpu's timers, from kernel/files and kernel/
++//!   uaccess), are added there by `closed` (atomically: off the lock). A
++//!   timed call's take also keeps its two ends (`call_began` and
++//!   `call_ended`, kernel/interrupts around the dispatch): the cycles from
++//!   the take to the dispatch and from the call's end to the release store.
++//!   Each class's timed holds go to a log2 histogram and its longest. Each
++//!   is written held cycles first, what lies inside them after, and read in
++//!   the other order (kernel/procfs; /proc/pax-calls prints the table).
+ //!
+ //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
+ //! processor comes in from ring 3 already holding the lock (a hold
+@@ -186,6 +197,7 @@ use testwords
+ use tlb
+ 
+ extern "c" let pax_klock: *u64
++extern "c" let pax_klock_calls: *u64 // boot/sched.S: CALLS entries of four words
+ extern "c" fn pax_rdtsc() -> u64 // boot/fpu.S's RDTSC
+ 
+ const OWNER: u64 = 0
+@@ -315,12 +327,18 @@ pub fn held_every() -> u64 {
+     if n != 0 { n } else { HELD_EVERY }
+ }
+ 
+-/// The held counter: a fresh take of class `c` counted, and timed when this processor's countdown has come round (the
+-/// TSC now, the class kept for `closed`). Under the lock; this processor's own record words.
+-fn took(c: u64) {
++/// The held counter: a fresh take of class `c` (and call number + 1 `call`, 0 none) counted, and timed when this
++/// processor's countdown has come round (the TSC now, the class and call kept for `closed`). Under the lock; this
++/// processor's own record words and the per-call table's takes.
++fn took(c: u64, call: u64) {
+     let r = percpu.mine()
+     let k = percpu.HELD_TAKES + c * 8
+     percpu.put(r, k, percpu.get(r, k) + 1)
++    if call != 0 {
++        let p = slot(call - 1, 0)
++        // # Safety: the table's takes word (`slot`), written under the lock alone.
++        unsafe { p.write_volatile(p.read_volatile() + 1) }
++    }
+     let left = percpu.get(r, percpu.HELD_LEFT)
+     if left != 0 {
+         percpu.put(r, percpu.HELD_LEFT, left - 1)
+@@ -329,6 +347,7 @@ fn took(c: u64) {
+     percpu.put(r, percpu.HELD_LEFT, held_every() - 1)
+     percpu.put(r, percpu.HELD_TIMED, percpu.get(r, percpu.HELD_TIMED) + 1)
+     percpu.put(r, percpu.HELD_ON, c + 1)
++    percpu.put(r, percpu.HELD_NR, call)
+     // # Safety: boot/fpu.S's RDTSC.
+     percpu.put(r, percpu.HELD_T0, unsafe { pax_rdtsc() })
+ }
+@@ -344,11 +363,130 @@ fn closed() {
+     // # Safety: boot/fpu.S's RDTSC.
+     let now = unsafe { pax_rdtsc() }
+     let t0 = percpu.get(r, percpu.HELD_T0)
+-    let k = percpu.HELD_CYCLES + (on - 1) * 8
+-    percpu.put(r, k, percpu.get(r, k) + (if now > t0 { now - t0 } else { 0 }))
++    let d = if now > t0 { now - t0 } else { 0 }
++    let c = on - 1
++    let k = percpu.HELD_CYCLES + c * 8
++    percpu.put(r, k, percpu.get(r, k) + d)
++    // the detail (the header's): the held cycles first, then what lies inside them
++    let po = percpu.get(r, percpu.HELD_PO)
++    let co = percpu.get(r, percpu.HELD_CO)
++    let nr = percpu.get(r, percpu.HELD_NR)
++    if nr != 0 {
++        // # Safety: the table's words (`slot`); every access to the three cycle words is atomic.
++        let _d = unsafe { slot(nr - 1, 3).atomic_add(d, Order.relaxed) }
++        // # Safety: as above.
++        let _p = unsafe { slot(nr - 1, 1).atomic_add(po, Order.relaxed) }
++        // # Safety: as above.
++        let _c = unsafe { slot(nr - 1, 2).atomic_add(co, Order.relaxed) }
++    }
++    percpu.put(r, percpu.HELD_PATH, percpu.get(r, percpu.HELD_PATH) + po)
++    percpu.put(r, percpu.HELD_COPY, percpu.get(r, percpu.HELD_COPY) + co)
++    let td = percpu.get(r, percpu.HELD_TD)
++    let te = percpu.get(r, percpu.HELD_TE)
++    if td != 0 && te != 0 && td >= t0 && te >= td && now >= te {
++        percpu.put(r, percpu.HELD_SEGN, percpu.get(r, percpu.HELD_SEGN) + 1)
++        percpu.put(r, percpu.HELD_SEG1, percpu.get(r, percpu.HELD_SEG1) + (td - t0))
++        percpu.put(r, percpu.HELD_SEG2, percpu.get(r, percpu.HELD_SEG2) + (now - te))
++        let ts = percpu.get(r, percpu.RT_SIG)
++        let th = percpu.get(r, percpu.RT_HB)
++        if ts >= te && th >= ts && now >= th {
++            percpu.put(r, percpu.RS_N, percpu.get(r, percpu.RS_N) + 1)
++            percpu.put(r, percpu.RS_SIG, percpu.get(r, percpu.RS_SIG) + (ts - te))
++            percpu.put(r, percpu.RS_HB, percpu.get(r, percpu.RS_HB) + (th - ts))
++            percpu.put(r, percpu.RS_REL, percpu.get(r, percpu.RS_REL) + (now - th))
++        }
++    }
++    // a file read's inside, after the held cycles (read the other way round)
++    percpu.put(r, percpu.PR_W, percpu.get(r, percpu.PR_W) + percpu.get(r, percpu.PR_WO))
++    percpu.put(r, percpu.PR_L, percpu.get(r, percpu.PR_L) + percpu.get(r, percpu.PR_LO))
++    percpu.put(r, percpu.PR_C, percpu.get(r, percpu.PR_C) + percpu.get(r, percpu.PR_CO))
++    // the histogram, then the longest (read the other way round)
++    let h = percpu.HELD_HIST + (c * percpu.HIST + bucket(d)) * 8
++    percpu.put(r, h, percpu.get(r, h) + 1)
++    let l = percpu.HELD_LONG + c * 8
++    if d > percpu.get(r, l) {
++        percpu.put(r, l, d)
++    }
++    percpu.put(r, percpu.HELD_NR, 0)
++    percpu.put(r, percpu.HELD_TD, 0)
++    percpu.put(r, percpu.HELD_TE, 0)
++    percpu.put(r, percpu.HELD_PO, 0)
++    percpu.put(r, percpu.HELD_CO, 0)
++    percpu.put(r, percpu.HELD_WALKING, 0)
++    percpu.put(r, percpu.PR_WO, 0)
++    percpu.put(r, percpu.PR_LO, 0)
++    percpu.put(r, percpu.PR_CO, 0)
++    percpu.put(r, percpu.PR_LAP, 0)
++    percpu.put(r, percpu.RT_SIG, 0)
++    percpu.put(r, percpu.RT_HB, 0)
+     percpu.put(r, percpu.HELD_ON, 0)
+ }
+ 
++/// The held counter's histogram bucket for a hold of `d` cycles: floor(log2 d) - 8, within 0 and percpu.HIST - 1.
++fn bucket(d: u64) -> u64 {
++    var b: u64 = 0
++    var x = d >> 9
++    while x != 0 && b < percpu.HIST - 1 {
++        x = x >> 1
++        b += 1
++    }
++    b
++}
++
++/// The per-call table's entries (boot/sched.S's `pax_klock_calls`): call numbers 0 to CALLS - 2, and the last for
++/// every number from CALLS - 1 up.
++pub const CALLS: u64 = 512
++
++/// Word `w` of the per-call table's entry `e` (0 its fresh takes; of its timed takes 1 the path-walk, 2 the user-copy
++/// and 3 the held cycles).
++fn slot(e: u64, w: u64) -> *u64 {
++    // # Safety: `pax_klock_calls` holds CALLS entries of four words; e < CALLS and w < 4 at every caller.
++    unsafe { (pax_klock_calls as u64 + e * 32 + w * 8) as *u64 }
++}
++
++/// The per-call table's entry `e`'s fresh takes (the caller holds the lock: exact) and its path-walk, user-copy and
++/// held cycles (relaxed reads, in that order: a timed take adds its held cycles first).
++pub fn call_counts(e: u64) -> (u64, u64, u64, u64) {
++    // # Safety: the takes word, written under the lock the caller holds.
++    let t = unsafe { slot(e, 0).read_volatile() }
++    // # Safety: the cycle words; every access to them is atomic.
++    let p = unsafe { slot(e, 1).atomic_load(Order.relaxed) }
++    // # Safety: as above.
++    let u = unsafe { slot(e, 2).atomic_load(Order.relaxed) }
++    // # Safety: as above.
++    let c = unsafe { slot(e, 3).atomic_load(Order.relaxed) }
++    (t, p, u, c)
++}
++
++/// The held counter's segments (kernel/interrupts, around a system call's dispatch): the TSC at the dispatch, when this
++/// processor's timed take is open.
++pub fn call_began() {
++    let r = percpu.mine()
++    if percpu.get(r, percpu.HELD_ON) != 0 {
++        // # Safety: boot/fpu.S's RDTSC.
++        percpu.put(r, percpu.HELD_TD, unsafe { pax_rdtsc() })
++    }
++}
++
++/// The return path's steps (kernel/interrupts, after kernel/signal's `on_return` and kernel/user's `hand_back`): the
++/// TSC in word `off` (RT_SIG, RT_HB), when this processor's timed take is open and its call's end was stamped.
++pub fn ret_stamp(off: u64) {
++    let r = percpu.mine()
++    if percpu.get(r, percpu.HELD_ON) != 0 && percpu.get(r, percpu.HELD_TE) != 0 {
++        // # Safety: boot/fpu.S's RDTSC.
++        percpu.put(r, off, unsafe { pax_rdtsc() })
++    }
++}
++
++/// ... and at the call's end (its handler returned), when that take is still open.
++pub fn call_ended() {
++    let r = percpu.mine()
++    if percpu.get(r, percpu.HELD_ON) != 0 && percpu.get(r, percpu.HELD_TD) != 0 {
++        // # Safety: boot/fpu.S's RDTSC.
++        percpu.put(r, percpu.HELD_TE, unsafe { pax_rdtsc() })
++    }
++}
++
+ /// The processor that holds the lock, plus one; 0 when it is free (a
+ /// relaxed read: a report, not a decision).
+ pub fn owner() -> u64 {
+@@ -418,12 +556,24 @@ pub fn enter() -> bool {
+     enter_as(C_OTHER)
+ }
+ 
++/// `pax_interrupt`'s entry by its frame's vector `v` and %rax `nr`: `enter_call` in its class (`class_of`), with the
++/// call number for a system call (one past the table's last counted in its last entry).
++pub fn enter_from(v: u64, nr: u64) -> bool {
++    enter_call(class_of(v, nr), if v == 0x100 { (if nr < CALLS { nr } else { CALLS - 1 }) + 1 } else { 0 })
++}
++
++/// An entry to the kernel counted in class `c` and no call (`enter_call`).
++pub fn enter_as(c: u64) -> bool {
++    enter_call(c, 0)
++}
++
+ /// An entry to the kernel (`pax_interrupt`, interrupts off): one deeper
+ /// when this processor holds the lock already, else the lock taken, and
+-/// counted by the held counter in class `c` (C_*). Returns true for a
++/// counted by the held counter in class `c` (C_*) and, for a system call,
++/// its number + 1 `call` (0: none). Returns true for a
+ /// fresh acquisition (the caller restores the ambient slot of the thread
+ /// this processor runs).
+-pub fn enter_as(c: u64) -> bool {
++pub fn enter_call(c: u64, call: u64) -> bool {
+     let m = me()
+     let p = at(OWNER)
+     // # Safety: as `owner`.
+@@ -529,7 +679,7 @@ pub fn enter_as(c: u64) -> bool {
+     }
+     put_ticket(t)
+     put_depth(1)
+-    took(c) // the held counter (the header's)
++    took(c, call) // the held counter (the header's)
+     true
+ }
+ 
+diff --git a/kernel/percpu/percpu.lu b/kernel/percpu/percpu.lu
+index 12ffcc90d..90e655866 100644
+--- a/kernel/percpu/percpu.lu
++++ b/kernel/percpu/percpu.lu
+@@ -66,6 +66,26 @@
+ //!   FX_PARKED waits that parked, 840 FX_TIMEDOUT parked waits their
+ //!   deadline ended, 848 FX_ERROR calls refused, 856 FX_SCANNED the waiter
+ //!   links a wake walked
++//!   the held counter's detail (kernel/klock's `took` and `closed`, kernel/
++//!   interrupts, kernel/files' and kernel/uaccess' timers below; /proc/
++//!   pax-held and /proc/pax-calls): 864 HELD_NR the open timed take's call
++//!   number + 1, 872 HELD_TD and 880 HELD_TE its call's dispatch and end
++//!   TSCs, 888 HELD_SEGN the timed calls whose segments were taken, 896
++//!   HELD_SEG1 their cycles from the take to the dispatch and 904 HELD_SEG2
++//!   from the call's end to the release store; 912 HELD_WALKING a path walk
++//!   timed, 920 HELD_PO and 928 HELD_CO the open take's path-walk and
++//!   user-copy cycles, 936 HELD_PATH and 944 HELD_COPY their sums over the
++//!   closed ones; 952 HELD_LONG the longest timed hold, nine words by class;
++//!   1024 HELD_HIST the timed holds' log2 histogram, HIST words a class;
++//!   a file read's inside (kernel/files' `file_read`, kernel/tree's
++//!   `read`, timed takes alone): 3328 PR_WO, 3336 PR_LO and 3344 PR_CO the
++//!   open take's writable-check, cache-lookup and copy cycles, 3352 PR_W,
++//!   3360 PR_L and 3368 PR_C their sums, 3376 PR_LAP the last lap's TSC;
++//!   every file read: 3384 PR_N, 3392 PR_BYTES, 3400 PR_HIST (PR_BUCKETS
++//!   words, log2 of the bytes); the return path's steps (kernel/
++//!   interrupts): 3592 RT_SIG and 3600 RT_HB the TSCs after kernel/signal's
++//!   `on_return` and kernel/user's `hand_back`, 3608 RS_N the timed calls
++//!   split, 3616 RS_SIG, 3624 RS_HB and 3632 RS_REL their three steps
+ //!
+ //! Each word is written by its own processor alone after it is released
+ //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
+@@ -85,6 +105,7 @@
+ //! kernel's source.
+ 
+ extern "c" fn pax_cpu_self() -> u64
++extern "c" fn pax_rdtsc() -> u64
+ extern "c" fn pax_wrmsr(msr: u64, v: u64)
+ extern "c" fn pax_halt() -> never
+ 
+@@ -93,7 +114,8 @@ extern "c" let pax_ap_boot: *u64
+ extern "c" let pax_gdt: *u64
+ extern "c" let pax_tss: *u64
+ 
+-pub const SIZE: u64 = 864 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++pub const SIZE: u64 = 3640 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before
++// FX_; 864 before the held counter's detail; 3328 before the file reads' and the return path's
+ pub const ME: u64 = 0
+ pub const INDEX: u64 = 8
+ pub const KSTACK: u64 = 16
+@@ -191,6 +213,46 @@ pub const FX_PARKED: u64 = 832
+ pub const FX_TIMEDOUT: u64 = 840
+ pub const FX_ERROR: u64 = 848
+ pub const FX_SCANNED: u64 = 856
++/// The held counter's detail (the header's list), each word written by this processor alone: the open timed take's
++/// call number + 1 (0: not a system call's take) and the TSCs at its call's dispatch and end (0: none), set under the
++/// lock; the rest in `closed`, after the release store, and by the timers below.
++pub const HELD_NR: u64 = 864
++pub const HELD_TD: u64 = 872
++pub const HELD_TE: u64 = 880
++pub const HELD_SEGN: u64 = 888
++pub const HELD_SEG1: u64 = 896
++pub const HELD_SEG2: u64 = 904
++pub const HELD_WALKING: u64 = 912
++pub const HELD_PO: u64 = 920
++pub const HELD_CO: u64 = 928
++pub const HELD_PATH: u64 = 936
++pub const HELD_COPY: u64 = 944
++pub const HELD_LONG: u64 = 952
++/// HIST words a class (C_FILE 0 to C_RETAKE 8): word b counts the timed holds of 2^(b + 8) to 2^(b + 9) cycles, word 0
++/// also those shorter, word HIST - 1 also those longer.
++pub const HELD_HIST: u64 = 1024
++pub const HIST: u64 = 32
++/// A file read's inside (the header's list): the open take's laps, their sums, the lap mark; every read's count,
++/// bytes and log2 histogram (PR_BUCKETS words: word b counts reads of 2^b to 2^(b + 1) - 1 bytes, word 0 also 0, the
++/// last also more).
++pub const PR_WO: u64 = 3328
++pub const PR_LO: u64 = 3336
++pub const PR_CO: u64 = 3344
++pub const PR_W: u64 = 3352
++pub const PR_L: u64 = 3360
++pub const PR_C: u64 = 3368
++pub const PR_LAP: u64 = 3376
++pub const PR_N: u64 = 3384
++pub const PR_BYTES: u64 = 3392
++pub const PR_HIST: u64 = 3400
++pub const PR_BUCKETS: u64 = 24
++/// The return path's steps (the header's list).
++pub const RT_SIG: u64 = 3592
++pub const RT_HB: u64 = 3600
++pub const RS_N: u64 = 3608
++pub const RS_SIG: u64 = 3616
++pub const RS_HB: u64 = 3624
++pub const RS_REL: u64 = 3632
+ 
+ /// STATE's values (0: a record never made).
+ pub const BOOT: u64 = 1
+@@ -240,6 +302,94 @@ pub fn mine() -> u64 {
+     unsafe { pax_cpu_self() }
+ }
+ 
++/// The held counter's path-walk timer (kernel/files' `walk_as`): the TSC now when this processor has a timed take of
++/// the kernel lock open and times no walk already, else 0 (nothing timed).
++pub fn walk_began() -> u64 {
++    let r = mine()
++    if get(r, HELD_ON) == 0 || get(r, HELD_WALKING) != 0 {
++        return 0
++    }
++    put(r, HELD_WALKING, 1)
++    // # Safety: boot/fpu.S's RDTSC.
++    unsafe { pax_rdtsc() }
++}
++
++/// The walk `walk_began` timed from `t0` (0: none) ended: its cycles the open take's (`inner_add`).
++pub fn walk_ended(t0: u64) {
++    if t0 == 0 {
++        return
++    }
++    let r = mine()
++    put(r, HELD_WALKING, 0)
++    inner_add(r, HELD_PO, t0)
++}
++
++/// The held counter's user-copy timer (kernel/uaccess' copies): the TSC now when this processor has a timed take open
++/// and is not in a timed walk (a walk's copies are its own), else 0.
++pub fn copy_began() -> u64 {
++    let r = mine()
++    if get(r, HELD_ON) == 0 || get(r, HELD_WALKING) != 0 {
++        return 0
++    }
++    // # Safety: boot/fpu.S's RDTSC.
++    unsafe { pax_rdtsc() }
++}
++
++/// The copy `copy_began` timed from `t0` (0: none) ended: its cycles the open take's.
++pub fn copy_ended(t0: u64) {
++    if t0 != 0 {
++        inner_add(mine(), HELD_CO, t0)
++    }
++}
++
++/// A file read's lap mark (kernel/files' `file_read`): the TSC now, when this processor's timed take is open.
++pub fn lap_start() {
++    let r = mine()
++    if get(r, HELD_ON) != 0 {
++        // # Safety: boot/fpu.S's RDTSC.
++        put(r, PR_LAP, unsafe { pax_rdtsc() })
++    }
++}
++
++/// A file read's lap: the cycles since the last mark added to word `off` (PR_WO, PR_LO or PR_CO), the mark moved to
++/// now; nothing when no timed take is open or none was marked in it.
++pub fn lap(off: u64) {
++    let r = mine()
++    let t0 = get(r, PR_LAP)
++    if t0 == 0 || get(r, HELD_ON) == 0 || get(r, HELD_T0) > t0 {
++        return
++    }
++    // # Safety: boot/fpu.S's RDTSC.
++    let now = unsafe { pax_rdtsc() }
++    put(r, off, get(r, off) + (if now > t0 { now - t0 } else { 0 }))
++    put(r, PR_LAP, now)
++}
++
++/// A file read of `k` bytes counted (every one, its log2 bucket too).
++pub fn read_bytes(k: u64) {
++    let r = mine()
++    put(r, PR_N, get(r, PR_N) + 1)
++    put(r, PR_BYTES, get(r, PR_BYTES) + k)
++    var b: u64 = 0
++    var x = k >> 1
++    while x != 0 && b < PR_BUCKETS - 1 {
++        x = x >> 1
++        b += 1
++    }
++    put(r, PR_HIST + b * 8, get(r, PR_HIST + b * 8) + 1)
++}
++
++/// Add the cycles since `t0` to word `off` of record `r`, when the timed take open began no later than `t0` (one that
++/// closed and another opened since has none of them).
++fn inner_add(r: u64, off: u64, t0: u64) {
++    if get(r, HELD_ON) == 0 || get(r, HELD_T0) > t0 {
++        return
++    }
++    // # Safety: boot/fpu.S's RDTSC.
++    let now = unsafe { pax_rdtsc() }
++    put(r, off, get(r, off) + (if now > t0 { now - t0 } else { 0 }))
++}
++
+ /// This processor's index: 0 the boot processor.
+ pub fn index() -> u64 {
+     get(mine(), INDEX)
+diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
+index c37ff3352..97ceb858f 100644
+--- a/kernel/procfs/procfs.lu
++++ b/kernel/procfs/procfs.lu
+@@ -162,9 +162,9 @@ extern "c" let pax_ist4_stack: *u8
+ const PAGE: u64 = 4096
+ 
+ /// How many entries there are; also `NONE`'s value.
+-pub const ENTRIES: u64 = 71
++pub const ENTRIES: u64 = 72
+ /// No entry.
+-pub const NONE: u64 = 71
++pub const NONE: u64 = 72
+ /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
+ /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
+ const PROTECTED: u64 = 22
+@@ -278,6 +278,9 @@ pub const PAXFSTAB: u64 = 69
+ /// `/proc/pax-held`: the kernel lock's held counter (kernel/klock's header): each processor's fresh takes of the lock
+ /// by class, the timed ones' cycles, and the waits made holding it, in `/proc`, read-only, every account's to read.
+ pub const PAXHELD: u64 = 70
++/// `/proc/pax-calls`: the held counter's per-call table and its holds' log2 histograms (kernel/klock's header), in
++/// `/proc`, read-only, every account's to read.
++pub const PAXCALLS: u64 = 71
+ const BDEV: u64 = 0x1800
+ const CBDEV: u64 = 0x1801
+ const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
+@@ -363,6 +366,7 @@ const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
+ const G_KCMDLINE: u64 = 38
+ const G_PAXFSTAB: u64 = 39 // pax#599
+ const G_PAXHELD: u64 = 40 // the kernel lock's held counter
++const G_PAXCALLS: u64 = 41 // its per-call table and histograms
+ 
+ // px55: the resource limits (uapi asm-generic/resource.h).
+ const RLIMIT_STACK: u64 = 3
+@@ -486,7 +490,7 @@ pub fn set(r: u64, v: u64) -> bool {
+ /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
+ /// and its `core_pattern`.
+ pub fn fixed(e: u64) -> bool {
+-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
++    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXCALLS || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+ }
+ 
+ /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
+@@ -782,6 +786,7 @@ pub fn name(e: u64) -> str {
+     if e == CMDLINE { return "cmdline" }
+     if e == PAXFSTAB { return "pax-fstab" } // pax#599
+     if e == PAXHELD { return "pax-held" }
++    if e == PAXCALLS { return "pax-calls" }
+     if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
+     if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
+     if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
+@@ -934,7 +939,7 @@ pub fn parent(r: u64) -> u64 {
+     }
+     if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
+     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
+-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD { return 0 }
++    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXCALLS { return 0 }
+     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
+     if e == KERNEL { return 4 } // px55
+     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
+@@ -990,6 +995,7 @@ fn gen(r: u64) -> u64 {
+     if e == CMDLINE { return G_KCMDLINE }
+     if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
+     if e == PAXHELD { return G_PAXHELD }
++    if e == PAXCALLS { return G_PAXCALLS }
+     if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
+     if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
+     if e == MOUNTSLINK { return G_LINK }
+@@ -1607,12 +1613,129 @@ fn held_name(c: u64) -> str {
+     " retake "
+ }
+ 
++/// `/proc/pax-calls`' text at `base`: its length. `klock-calls every E hz H cpus N timed T takes file F memory M futex
++/// X process P other O` (as /proc/pax-held's: the sample, the TSC's rate, the processors counted, their timed takes and
++/// their fresh takes by the classes a system call has, other also holding takes outside any call); a line a call number
++/// with takes counted, `call NR T P U C` (kernel/klock's per-call table: the fresh takes, and of the timed ones the
++/// path-walk, user-copy and held cycles; NR CALLS - 1 holds every number from it up); a line a class with timed holds,
++/// `hist CLASS longest L B:C ...` (the longest timed hold over the processors, and each log2 bucket B, 8 to 39, with
++/// timed holds and their count: kernel/percpu's HELD_HIST); and `calls-more K` or `hist-more K` for lines the page
++/// could not hold. Every counter since the boot. The reader holds the lock, so the takes and the timed counts are exact;
++/// what a timed take adds after its release store may trail them, read so that the inside of a hold never exceeds it
++/// (path and copy before cycles, each longest before its buckets, the timed count before the buckets).
++fn paxcalls(base: u64) -> u64 {
++    let total = smp.total()
++    var cpus: u64 = 0
++    var i: u64 = 0
++    while i < total {
++        if held_cpu(i) { cpus += 1 }
++        i += 1
++    }
++    var n = put_s(base, 0, "klock-calls every ")
++    n = put_dec(base, n, klock.held_every())
++    n = put_s(base, n, " hz ")
++    n = put_dec(base, n, identity.hz())
++    n = put_s(base, n, " cpus ")
++    n = put_dec(base, n, cpus)
++    n = put_s(base, n, " timed ")
++    n = put_dec(base, n, held_sum(percpu.HELD_TIMED))
++    n = put_s(base, n, " takes")
++    var c: u64 = 0
++    while c <= klock.C_OTHER {
++        n = put_s(base, n, held_name(c))
++        n = put_dec(base, n, held_sum(percpu.HELD_TAKES + c * 8))
++        c += 1
++    }
++    n = put_b(base, n, 10)
++    var more: u64 = 0
++    var e: u64 = 0
++    while e < klock.CALLS {
++        let (t, p, u, y) = klock.call_counts(e)
++        if t != 0 || y != 0 {
++            if n < PAGE - 1700 {
++                n = put_s(base, n, "call ")
++                n = put_dec(base, n, e)
++                n = put_b(base, n, 32)
++                n = put_dec(base, n, t)
++                n = put_b(base, n, 32)
++                n = put_dec(base, n, p)
++                n = put_b(base, n, 32)
++                n = put_dec(base, n, u)
++                n = put_b(base, n, 32)
++                n = put_dec(base, n, y)
++                n = put_b(base, n, 10)
++            } else {
++                more += 1
++            }
++        }
++        e += 1
++    }
++    if more != 0 {
++        n = put_s(base, n, "calls-more ")
++        n = put_dec(base, n, more)
++        n = put_b(base, n, 10)
++    }
++    more = 0
++    c = 0
++    while c < klock.CLASSES {
++        var longest: u64 = 0
++        i = 0
++        while i < total {
++            if held_cpu(i) {
++                let l = percpu.get(smp.record(i), percpu.HELD_LONG + c * 8)
++                if l > longest { longest = l }
++            }
++            i += 1
++        }
++        var any = false
++        var b: u64 = 0
++        while b < percpu.HIST {
++            if held_sum(percpu.HELD_HIST + (c * percpu.HIST + b) * 8) != 0 { any = true }
++            b += 1
++        }
++        if any && n < PAGE - 800 {
++            n = put_s(base, n, "hist")
++            n = put_s(base, n, held_name(c))
++            n = put_s(base, n, "longest ")
++            n = put_dec(base, n, longest)
++            b = 0
++            while b < percpu.HIST {
++                let k = held_sum(percpu.HELD_HIST + (c * percpu.HIST + b) * 8)
++                if k != 0 {
++                    n = put_b(base, n, 32)
++                    n = put_dec(base, n, b + 8)
++                    n = put_b(base, n, 58)
++                    n = put_dec(base, n, k)
++                }
++                b += 1
++            }
++            n = put_b(base, n, 10)
++        } else if any {
++            more += 1
++        }
++        c += 1
++    }
++    if more != 0 {
++        n = put_s(base, n, "hist-more ")
++        n = put_dec(base, n, more)
++        n = put_b(base, n, 10)
++    }
++    n
++}
++
+ /// `/proc/pax-held`'s text at `base`: its length. `klock-held every E hz H cpus N` (one take in E timed, the TSC's
+ /// rate, the processors counted); the processors' takes summed by class (`klock-held takes file F ... retake R`), and
+ /// the timed takes' cycles the same way (`klock-held cycles ...`); `klock-held timed T inner disk D shoot S mmspin W
+ /// kthread Q` (the waits made holding the lock, cycles); `klock-held futex wake0 A wake B woken C eagain D passed E
+ /// parked F timedout G error H scanned I` (the futex call's outcomes, kernel/futex's header, summed over the
+-/// processors); then a line a processor, `cpu I takes T timed M cycles C
++/// processors); `klock-held walks path P copy U` (the timed takes' path-walk and user-copy cycles) and `klock-held
++/// segments n S claim-dispatch C1 end-release C2` (the timed system calls' cycles from the take to the dispatch and
++/// from the call's end to the release store), both read before the held cycles (kernel/klock's `closed` adds those
++/// first); `klock-held reads n N bytes B writable W lookup L copy C` (every file read's count and bytes, and the timed
++/// takes' cycles in its writable check, cache lookup and copy, kernel/percpu's laps), `klock-held read-hist B:N ...`
++/// (the reads by log2 of their bytes) and `klock-held return n N signal S handback H release R` (the timed system
++/// calls' return path in three steps, from the call's end), read before the held cycles too; then a line a processor,
++/// `cpu I takes T timed M cycles C
+ /// inner D S W Q`, and `more K` for processors the page could not hold. Every counter since the boot. The reader holds
+ /// the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed take's
+ /// cycles are added after its release store and may trail them.
+@@ -1624,6 +1747,18 @@ fn paxheld(base: u64) -> u64 {
+         if held_cpu(i) { cpus += 1 }
+         i += 1
+     }
++    let walk = held_sum(percpu.HELD_PATH) // the detail first (above)
++    let ucopy = held_sum(percpu.HELD_COPY)
++    let segn = held_sum(percpu.HELD_SEGN)
++    let seg1 = held_sum(percpu.HELD_SEG1)
++    let seg2 = held_sum(percpu.HELD_SEG2)
++    let rsn = held_sum(percpu.RS_N)
++    let rss = held_sum(percpu.RS_SIG)
++    let rsh = held_sum(percpu.RS_HB)
++    let rsr = held_sum(percpu.RS_REL)
++    let prw = held_sum(percpu.PR_W)
++    let prl = held_sum(percpu.PR_L)
++    let prc = held_sum(percpu.PR_C)
+     var n = put_s(base, 0, "klock-held every ")
+     n = put_dec(base, n, klock.held_every())
+     n = put_s(base, n, " hz ")
+@@ -1672,6 +1807,46 @@ fn paxheld(base: u64) -> u64 {
+     n = put_dec(base, n, held_sum(percpu.FX_ERROR))
+     n = put_s(base, n, " scanned ")
+     n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
++    n = put_s(base, n, "\nklock-held walks path ")
++    n = put_dec(base, n, walk)
++    n = put_s(base, n, " copy ")
++    n = put_dec(base, n, ucopy)
++    n = put_s(base, n, "\nklock-held segments n ")
++    n = put_dec(base, n, segn)
++    n = put_s(base, n, " claim-dispatch ")
++    n = put_dec(base, n, seg1)
++    n = put_s(base, n, " end-release ")
++    n = put_dec(base, n, seg2)
++    n = put_s(base, n, "\nklock-held reads n ")
++    n = put_dec(base, n, held_sum(percpu.PR_N))
++    n = put_s(base, n, " bytes ")
++    n = put_dec(base, n, held_sum(percpu.PR_BYTES))
++    n = put_s(base, n, " writable ")
++    n = put_dec(base, n, prw)
++    n = put_s(base, n, " lookup ")
++    n = put_dec(base, n, prl)
++    n = put_s(base, n, " copy ")
++    n = put_dec(base, n, prc)
++    n = put_s(base, n, "\nklock-held read-hist")
++    var rb: u64 = 0
++    while rb < percpu.PR_BUCKETS {
++        let rk = held_sum(percpu.PR_HIST + rb * 8)
++        if rk != 0 {
++            n = put_b(base, n, 32)
++            n = put_dec(base, n, rb)
++            n = put_b(base, n, 58)
++            n = put_dec(base, n, rk)
++        }
++        rb += 1
++    }
++    n = put_s(base, n, "\nklock-held return n ")
++    n = put_dec(base, n, rsn)
++    n = put_s(base, n, " signal ")
++    n = put_dec(base, n, rss)
++    n = put_s(base, n, " handback ")
++    n = put_dec(base, n, rsh)
++    n = put_s(base, n, " release ")
++    n = put_dec(base, n, rsr)
+     n = put_b(base, n, 10)
+     var shown: u64 = 0
+     i = 0
+@@ -3076,6 +3251,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
+         n = paxfstab(base) // pax#599
+     } else if g == G_PAXHELD {
+         n = paxheld(base)
++    } else if g == G_PAXCALLS {
++        n = paxcalls(base)
+     } else if g == G_CORE_PATTERN {
+         n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
+     } else if g == G_PTYNR {
+diff --git a/kernel/tree/tree.lu b/kernel/tree/tree.lu
+index 4dca22945..2b250ce08 100644
+--- a/kernel/tree/tree.lu
++++ b/kernel/tree/tree.lu
+@@ -139,6 +139,7 @@ use frames
+ use initramfs
+ use paging
+ use panic
++use percpu
+ use sched
+ use timer
+ use volume
+@@ -1291,11 +1292,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
+             let pg = (off + done) / PAGE
+             if frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
+         }
++        percpu.lap(percpu.PR_LO) // the kernel lock's detail (kernel/percpu): what came before the lookup
+         let (src, c) = span(i, off + done, k - done)
++        percpu.lap(percpu.PR_LO)
+         if c == 0 {
+             break // px63: a volume's I/O error
+         }
+         to_user(pml4, buf + done, src, c)
++        percpu.lap(percpu.PR_CO)
+         done += c
+     }
+     if done == 0 {
+diff --git a/kernel/uaccess/uaccess.lu b/kernel/uaccess/uaccess.lu
+index 8ffe47bc8..2ebe4c406 100644
+--- a/kernel/uaccess/uaccess.lu
++++ b/kernel/uaccess/uaccess.lu
+@@ -49,6 +49,7 @@
+ 
+ use frames
+ use paging
++use percpu
+ use sched
+ use vm
+ 
+@@ -315,18 +316,22 @@ pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
+ /// Copy `n` bytes from kernel address `src` to user address `dst`.
+ /// False (nothing copied) unless the whole range is writable.
+ pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
++    let t = percpu.copy_began() // the held counter's user-copy timer (kernel/klock's header)
+     let (w, saved, go) = mm_take(pml4)
+     let r = go && copy_out_held(pml4, dst, src, n)
+     sched.mm_give(w, saved)
++    percpu.copy_ended(t)
+     r
+ }
+ 
+ /// Copy `n` bytes from user address `src` to kernel address `dst`.
+ /// False (nothing copied) unless the whole range is readable.
+ pub fn copy_in(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
++    let t = percpu.copy_began() // the held counter's user-copy timer
+     let (w, saved, go) = mm_take(pml4)
+     let r = go && copy_in_held(pml4, dst, src, n)
+     sched.mm_give(w, saved)
++    percpu.copy_ended(t)
+     r
+ }
+ 
+@@ -380,8 +385,10 @@ pub fn word(pml4: u64, va: u64) -> (u64, bool) {
+ /// Copy the NUL-terminated string at user address `va` to kernel address
+ /// `dst` (`string_in_held`'s returns; `max + 2`, -EFAULT's, when refused).
+ pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
++    let t = percpu.copy_began() // the held counter's user-copy timer
+     let (w, saved, go) = mm_take(pml4)
+     let r = if go { string_in_held(pml4, va, dst, max) } else { max + 2 }
+     sched.mm_give(w, saved)
++    percpu.copy_ended(t)
+     r
+ }
