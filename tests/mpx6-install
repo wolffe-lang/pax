@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -151,6 +151,18 @@ case $only in
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
+    disk-screen)
+        [ -f "$kernel" ] || die 'disk-screen needs --kernel ELF'
+        export SOURCE_DATE_EPOCH=1700000000
+        "$PAX_ROOT/tools/mkinstall" "$work/bin"
+        "$PAX_ROOT/tools/mkdisktools" "$work/screen-disktools" paxgpt paxfat paxext2
+        "$PAX_ROOT/tools/mkmount" "$work/screen-mount"
+        "$PAX_ROOT/tools/fetch-limine"
+        load_limine_pin
+        python3 -I "$PAX_ROOT/tests/mpx6-install.d/disk-screen.py" "$PAX_ROOT" "$work/disk-screen" \
+            "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
+            "${PAX_INSTALL_SCREEN_ACCEL:-auto}" "${PAX_INSTALL_SCREEN_CONTROL:-normal}"
+        exit ;;
     noserial)
         # px76: the installer's flow with no serial port, as on kasumi: the
         # unattended install (the `no` games case onto vdb) on UEFI with
@@ -258,6 +270,11 @@ mount_stage=$work/mount-stage
 mkdir -p "$mount_stage"
 rm -f "$mount_stage/mount" "$mount_stage/umount"
 python3 -I "$PAX_ROOT/tests/distribution-mount" stage "$work/mount-built" "$mount_stage"
+load_limine_pin
+# An isolated preview of the boot medium and separate disposable disks.
+python3 -I "$D/disk-screen.py" "$PAX_ROOT" "$work/disk-screen" "$inputs/build/install-gate/bin" \
+    "$inputs/build/disktools/bin" "$mount_stage" "$(cat "$inputs/build/disktools/$first.elf.path")" \
+    "$LIMINE_DIR" "${PAX_INSTALL_SCREEN_ACCEL:-auto}" normal
 part_failed=0
 part_row() {
     python3 -I "$PAX_ROOT/tests/distribution-part" "$@" || part_failed=1
