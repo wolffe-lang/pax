@@ -176,6 +176,7 @@ python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest # px259: the futex waiter count's judge
 python3 -I -B tests/mpx6-smp.d/acct-runtime.py --selftest # px259 (Car 3a): the deferred charge's judge
 python3 -I -B tests/mpx6-smp.d/acct-static.py --selftest # px259 (Car 3a): the deferred charge's census
+python3 -I -B tests/mpx6-smp.d/rpermit-static.py --selftest # px259 (Car 3b): the return permit's census
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -215,6 +216,7 @@ python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots st
 python3 -I -B tests/mpx6-smp.d/pickwork-hotpath.py . || rc=1 # the ordinary test build has no work-counter hooks
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-DEFER-STATIC
+python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPERMIT-PRODUCERS, RPERMIT-REACH
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
