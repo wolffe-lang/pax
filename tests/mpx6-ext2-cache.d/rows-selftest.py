@@ -301,7 +301,8 @@ def check_coverage(rows):
 def check_ovmf(rows):
     """The real `main` on a host without OVMF, every leg's write-through boot judged (canned): optional UEFI skips its
     two legs, each said and counted as skipped, never NOT-JUDGED, and the suite passes; required UEFI
-    (PAX_REQUIRE_UEFI=1) fails C0-uefi and leaves its two legs not judged."""
+    (PAX_REQUIRE_UEFI=1) fails C0-uefi and leaves its two legs not judged; UEFI alone selected and skipped judges no
+    leg, and a suite that judged none is never green (KLOCKWT-LEGS)."""
     import os
     from unittest import mock
 
@@ -319,30 +320,34 @@ def check_ovmf(rows):
             self.klockwt_leg(self.tier, self.fw, True)
 
     good = 0
-    for title, require, want_rc, words, summary in (
-            ("optional UEFI without OVMF: two legs skipped, counted, the suite passes", "0", 0,
+    for title, require, firmware, want_rc, words, summary in (
+            ("optional UEFI without OVMF: two legs skipped, counted, the suite passes", "0", "both", 0,
              {"SKIP": 2, "JUDGED": 2, "NOT-JUDGED": 0}, "PASS: klockwt on native, release x bios, uefi; KLOCKWT judged "
              "2/2 legs, 2 skipped"),
-            ("required UEFI without OVMF: C0-uefi fails, its two legs not judged", "1", 1,
+            ("required UEFI without OVMF: C0-uefi fails, its two legs not judged", "1", "both", 1,
              {"SKIP": 0, "JUDGED": 2, "NOT-JUDGED": 2}, "FAIL (1 rows): klockwt on native, release x bios, uefi; "
-             "KLOCKWT judged 2/4 legs")):
+             "KLOCKWT judged 2/4 legs"),
+            ("UEFI alone selected, optional, without OVMF: no leg judged, the suite fails", "0", "uefi", 1,
+             {"SKIP": 2, "JUDGED": 0, "NOT-JUDGED": 0}, "FAIL (1 rows): klockwt on native, release x uefi; KLOCKWT "
+             "judged 0/0 legs, 2 skipped")):
         said = []
         with mock.patch.object(rows, "Suite", Canned), mock.patch.object(rows, "ovmf", lambda: False), \
                 mock.patch.object(rows, "say", said.append), \
-                mock.patch.object(sys, "argv", ["rows.py", "--rows", "klockwt"]), \
+                mock.patch.object(sys, "argv", ["rows.py", "--rows", "klockwt", "--firmware", firmware]), \
                 mock.patch.dict(os.environ, {"PAX_REQUIRE_UEFI": require}):
             try:
                 rc = rows.main()
             except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
                 rc, said = -1, said + [f"EXCEPTION {type(e).__name__}: {e}"]
         got = {w: sum(line.startswith(f"{w} KLOCKWT ") for line in said) for w in words}
-        ok = rc == want_rc and got == words and said[-1:] == [summary]
+        none = [line for line in said if line.startswith("FAIL KLOCKWT-LEGS ")]
+        ok = rc == want_rc and got == words and said[-1:] == [summary] and len(none) == (firmware == "uefi")
         print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST {title}" + ("" if ok else f": exit {rc}, {got}"))
         if not ok:
             for line in said:
                 print("    | " + line[:220])
         good += ok
-    return good, 2
+    return good, 3
 
 
 def klockwt_bad_receipts(rows):
