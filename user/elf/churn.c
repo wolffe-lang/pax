@@ -131,6 +131,18 @@
                         exit status is 1 when D is not 0. Two boots that
                         differ only in N give, from the books' `hits`, the
                         buffer cache's lookups one such read makes.
+     churn fetchfault FILE
+                        FILE opened read-only and read once (128 bytes at
+                        offset 0: its page made resident, its access time
+                        moved if relatime's rule says so), sync(2) (that
+                        change on the disk), then read twice more. Prints
+                        `fetchfault: first B, second R errno E same S,
+                        third R errno E` (S 1 when the second read's bytes
+                        are the first's) and `fetchfault: end`; the exit
+                        status is 0 once the first read has bytes. Under a
+                        test build that fails the file's inode block after
+                        the second read's size check, the row reads what
+                        that read and the third answered.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -976,6 +988,27 @@ static int fetch(const char *path, long n) {
     return diff != 0;
 }
 
+/* `churn fetchfault`: a warming read, sync(2), then two more reads of the same 128 bytes, each answer printed. */
+static int fetchfault(const char *path) {
+    char first[128], again[128];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return fail("fetchfault: open");
+    ssize_t b = pread(fd, first, sizeof first, 0);
+    if (b <= 0) return fail("fetchfault: the first read");
+    sync();
+    errno = 0;
+    ssize_t r2 = pread(fd, again, sizeof again, 0);
+    int e2 = r2 < 0 ? errno : 0;
+    int same = r2 == b && memcmp(again, first, (size_t)b) == 0;
+    errno = 0;
+    ssize_t r3 = pread(fd, again, sizeof again, 0);
+    int e3 = r3 < 0 ? errno : 0;
+    close(fd);
+    printf("fetchfault: first %zd, second %zd errno %d same %d, third %zd errno %d\n", b, r2, e2, same, r3, e3);
+    printf("fetchfault: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -987,6 +1020,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 4 && strcmp(argv[1], "fetch") == 0) {
         return fetch(argv[2], atol(argv[3]));
+    }
+    if (argc == 3 && strcmp(argv[1], "fetchfault") == 0) {
+        return fetchfault(argv[2]);
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
@@ -1013,6 +1049,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
-                    "churn waitrec flush|read DIR | churn fetch FILE N\n");
+                    "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE\n");
     return 2;
 }
