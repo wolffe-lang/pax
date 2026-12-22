@@ -3304,3 +3304,4 @@ black boxes.
 | PAX's own `tests/mpx6-ext2-cache.d` (`rows.py`, `rows-selftest.py`, `flush-hold.py`), `tests/mpx6-smp.d` (`block-words.py`, `fs-census.py`, `fault-purpose.py`, `clock-hand.py`, `mm-contexts.py`), `user/elf/churn.c` | this tree | the rows' boots and the static rows the change keeps |
 | man-pages `pread(2)`, `read(2)`, `write(2)`, `fsync(2)`, `sync(2)`, `proc(5)` | 6.x, knowledge | the probe's calls |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2 -b 4096 -I 256 -d`, `debugfs`: `dump`; `e2fsck -fn`) | run | the rows' disk and its check |
+| PAX's own `kernel/procfs` (`ENTRIES`, `fixed`, `name`, `parent`, `gen`, `paxcpus`, `io_line`, `put_*`), `tests/mpx6-smp.d` (`ledger.patch`, `ledger-patch.py`, `detail.patch`, `detail-patch.py`), `tests/mpx6-cpus.d/rows.py` | this tree | /proc/pax-io: the counters' own file, and the test builds' entries after it |
