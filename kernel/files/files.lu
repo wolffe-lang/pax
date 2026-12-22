@@ -5455,7 +5455,7 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
     let i = rf(node)
     let size = tree.size_checked(i)
     if tree.failed(size) && n != 0 {
-        return size // pax#926: its inode could not be read: never the end of the file
+        return 0 // the control: an inode that could not be read taken as the end of the file
     }
     if off >= size || n == 0 {
         if !uaccess.in_user(buf, 0) {
