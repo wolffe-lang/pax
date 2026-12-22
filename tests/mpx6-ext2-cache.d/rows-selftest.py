@@ -472,7 +472,12 @@ def main():
         ("a budget the flusher's turn spent in the write window: HOST-FAULT names the flusher, no call",
          [take(rows, out=("write",), site={"write": "bo-flusher"}), take(rows)], 2, 0,
          dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]}),
-         {"IO-UNDER-KLOCK-klock2": ["(flusher 1; owed at the spends", "the last not by a call)"]}),
+         {"IO-UNDER-KLOCK-klock2": ["(flusher 1; owed at the spends", "no call number recorded)"]}),
+        ("a budget a call's end spent in the write window (its site records no call): HOST-FAULT names the end and no "
+         "call, not 'not by a call'",
+         [take(rows, out=("write",), site={"write": "bo-end"}), take(rows)], 2, 0,
+         dict(covered_pass, **{"IO-UNDER-KLOCK-klock2": ["HOST-FAULT", "PASS"]}),
+         {"IO-UNDER-KLOCK-klock2": ["(end 1; owed at the spends", "no call number recorded)"]}),
     ]
     good = sum(check(rows, *c[:5], text=c[5] if len(c) > 5 else None) for c in cases)
     hold = "FLUSH-HOLD-klockhold"
