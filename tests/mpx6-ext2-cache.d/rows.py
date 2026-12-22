@@ -280,7 +280,8 @@ LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over
 # commit at a call's start, a call's end, the flusher's turn, a fault, an exec copy. Their window differences must add
 # up to LATE_OUT's, or the window FAILs: a budget no site counted says nothing about where it went. Beside them, summed
 # over the spends, what the disks still owed at each: buffers queued for the cache's requests, chain entries not
-# finished, dirty buffers; and the last spend's call (its number + 1; 0 when the last was not a call's). A window
+# finished, dirty buffers; and the last spend's call (its number + 1; 0 when its site recorded none: a call's start
+# and the journal boundary record theirs, a call's end, the flusher, a fault and an exec copy do not). A window
 # without these pairs FAILs as one without LATE_OUT does. They decide nothing else: every HOST-FAULT line names them.
 LATE_SITES = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-exec")
 LATE_OWED = ("bo-aioq", "bo-chain", "bo-dirty")
@@ -949,7 +950,7 @@ class Suite:
             last = self.late[b][LATE_LAST]
             note += (" (" + ", ".join(f"{k[3:]} {v}" for k, v in sites.items() if v) + "; owed at the spends, in all: "
                      + ", ".join(f"{k[3:]} {d[k]}" for k in LATE_OWED)
-                     + (f"; the last by call {last - 1}" if last else "; the last not by a call") + ")")
+                     + (f"; the last by call {last - 1}" if last else "; no call number recorded") + ")")
         wt = name == KLOCKWT_IO
         if wt:
             say(self.mixed_line(a, b, d))
