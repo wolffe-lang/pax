@@ -29,7 +29,7 @@ index 8cf3bd2dc..b553c0666 100644
          .globl pax_sched_state
  pax_sched_state:
 diff --git a/kernel/files/files.lu b/kernel/files/files.lu
-index 5c354232e..b68f1f593 100644
+index 0a81fd0da..d43c06bd2 100644
 --- a/kernel/files/files.lu
 +++ b/kernel/files/files.lu
 @@ -4234,6 +4234,14 @@ fn walk_k(a: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u6
@@ -61,7 +61,7 @@ index 5c354232e..b68f1f593 100644
      if warming && !uaccess.writable(pml4, buf, k) { return neg(EFAULT) }
 +    percpu.lap(percpu.PR_WO)
 +    percpu.read_bytes(k)
-     tree.read(pml4, i, off, buf, k)
+     tree.read(pml4, i, off, buf, k, size) // the size checked above, in this same hold of the kernel lock
  }
  
 diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
@@ -798,7 +798,7 @@ index c37ff3352..97ceb858f 100644
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {
 diff --git a/kernel/tree/tree.lu b/kernel/tree/tree.lu
-index 4dca22945..2b250ce08 100644
+index 35e3daca4..fc0a2d767 100644
 --- a/kernel/tree/tree.lu
 +++ b/kernel/tree/tree.lu
 @@ -139,6 +139,7 @@ use frames
@@ -809,7 +809,7 @@ index 4dca22945..2b250ce08 100644
  use sched
  use timer
  use volume
-@@ -1291,11 +1292,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
+@@ -1294,11 +1295,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
              let pg = (off + done) / PAGE
              if frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
          }
