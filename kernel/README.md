@@ -2017,8 +2017,10 @@ tiers at one and four, and the run says which set it chose and holds its count t
 
 ## The block layer's counters (px261)
 
-`/proc/pax-cpus` prints eleven lines after `io-late`, each `NAME key count ...`, every count since the boot, so a
-reader takes two readings and subtracts. Counting changes no request: no read, write, wait or order is added or
+`/proc/pax-io` prints eleven lines, each `NAME key count ...`, every count since the boot, so a reader takes two
+readings and subtracts. They have a file of their own, beside /proc/pax-cpus: that file is one page, and with sixteen
+processors and the kernel lock's counters on each `cpu` line it needs the room for them. /proc/pax-io is one page too;
+its eleven lines take at most 2,217 bytes, every count at its twenty digits. Counting changes no request: no read, write, wait or order is added or
 moved, and every count is kept where the request's books already are (`request` for a request waited for, `reap` for
 the queue's and the chain's).
 
@@ -2057,8 +2059,10 @@ the queue's and the chain's).
 |---|---|
 | `block/` | S_IO's 82 words, B_RA; `io_count`, `iomap_on`, `io_read`, `io_wrote`, `io_evict`, `io_handed`, `io_ra_use`, `io_cell`; `prefetch` takes `ahead`; `request` and `reap` count each request with its books; each key's removal names its reason; `rehash` counts an admission, `unhash` an unused read-ahead block |
 | `ext2/` | `rprefetch` says which blocks are read-ahead |
-| `procfs/` | /proc/pax-cpus' eleven io lines (`io_line`) |
+| `procfs/` | /proc/pax-io (`PAXIO`, entry 71; `paxio`): its eleven io lines (`io_line`) |
 | `kmain_console.lu` | `pax.iomap` |
 
 tests/mpx6-ext2-cache's two boots `iocount` and `iocountoff` (with and without the map) hold the counters to raw reads
-of known sizes and offsets, a cold file read once, and a file written past the cache and read back.
+of known sizes and offsets, a cold file read once, and a file written past the cache and read back. In each, the
+probe names the lines it read from each file: /proc/pax-io holds the eleven and /proc/pax-cpus none of them
+(IOCOUNT-SPLIT).
