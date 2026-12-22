@@ -1493,6 +1493,9 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, msent)
     n = put_s(base, n, " mixed-under ")
     n = put_dec(base, n, munder)
+    // pax#957: file data awaited under the kernel lock behind a synchronous request of another origin (#966), apart
+    n = put_s(base, n, " behind-data ")
+    n = put_dec(base, n, block.behind_data())
     n = put_b(base, n, 10)
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
