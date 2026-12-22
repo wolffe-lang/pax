@@ -73,14 +73,15 @@ fn package_rescue() -> str {
 /// These are arguments to a fixed program, not shell input. There is no
 /// default root or user-supplied replacement for --root /.
 fn package_prompt() {
-    print("Maintenance: init, install, remove, status, verify, rescue, exit. Root is /.")
+    print("Maintenance: init, install, upgrade, remove, status, verify, rescue, exit. Root is /.")
     loop {
         let line = package_line("Package maintenance> ")
         if line == "exit" { return }
         let words = line.split(" ")
         if words.len == 0 { continue }
         let verb = words[0]
-        if verb != "init" && verb != "install" && verb != "remove" && verb != "status" && verb != "verify" && verb != "rescue" {
+        if verb != "init" && verb != "install" && verb != "upgrade" && verb != "remove" &&
+            verb != "status" && verb != "verify" && verb != "rescue" {
             print("Unknown maintenance command")
             continue
         }
