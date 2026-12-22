@@ -134,6 +134,17 @@ def hold_take(flush=14, victim=20, under_us=11900000, held=15, meta_write=14, da
         "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
 
 
+def fetch_take(n, hits, different=0, books=True):
+    """A canned boot of `churn fetch FILE n`: its probe lines, init's end, the halt, and the books with `hits`."""
+    text = f"fetch: {n} reads of 128 bytes, {different} different in 40 ms\nfetch: end\n"
+    text += "PAX: init /bin/churn ended with status 0; nothing left to run\n"
+    if books:
+        text += (f"block: vda: 120 reads (960 sectors), 3 writes (24 sectors), 0 flushes, 0 errors, 0 refused; cache 512 "
+                 f"buffers, {hits} hits, 120 misses, 0 taken back, 0 fresh, 0 written again while dirty, 0 dirty, "
+                 f"policy write-back\n")
+    return text + "halt\n"
+
+
 def run_case(rows, takes, method="klock", row="klock2"):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
@@ -252,6 +263,20 @@ def main():
     ]
     for title, takes, boots, failed, expect in witness:
         good += check(rows, title, takes, boots, failed, expect, "klockhold", "klockhold")
+    n = getattr(rows, "FETCH_N", 100000)
+    fetch = [
+        ("a read's lookups at 4: FETCH-PREAD passes", [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n)], 2, 0,
+         {"FETCH-PREAD": ["PASS"]}),
+        ("a read's lookups at 16 (eight inode fetches, the kernel before the change): FAIL",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + 16 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+        ("6 a read (the size fetched again in kernel/tree's read): FAIL",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + 6 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+        ("a read that answered other bytes: FAIL, whatever the lookups",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n, different=1)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+        ("no books line: FAIL", [fetch_take(0, 9000), fetch_take(n, 0, books=False)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+    ]
+    for title, takes, boots, failed, expect in fetch:
+        good += check(rows, title, takes, boots, failed, expect, "fetch", "fetch")
     er = load_expected_red()
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
@@ -262,7 +287,7 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + 1
+    total = len(cases) + 1 + len(witness) + len(fetch) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
