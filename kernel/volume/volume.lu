@@ -51,6 +51,11 @@ pub fn ask_type(v: u64, t: u64) {
     ext2.ask_type(v, t)
 }
 
+/// kernel/ext2's `atime_due`, as it is there.
+pub fn atime_due(v: u64, ino: u64) -> bool {
+    ext2.atime_due(v, ino)
+}
+
 /// kernel/ext2's `block_size`, as it is there.
 pub fn block_size(v: u64) -> u64 {
     ext2.block_size(v)
