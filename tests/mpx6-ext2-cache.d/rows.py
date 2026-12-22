@@ -153,7 +153,9 @@
 # LATE_TAKES takes at most, then HOST-UNSOUND, a failure that names the host. A slow request alone is reported and
 # never voids a window. Every other row is judged on each take. rows-selftest.py proves the rule on canned takes, and
 # tests/mpx6-ext2-cache runs it first. A window voided this way is exactly one where pax#957 can fire, so until it is
-# fixed these rows never see it: FLUSH-HOLD-klockhold below is the only row that does.
+# fixed these rows never see it: FLUSH-HOLD-klockhold below is the only row that does. The write-through data row
+# also accepts a take whose exhaustions were all P2 ticket waits that awaited no file data; it checks both snapshots
+# against the site totals and still requires zero data waits and the original off-lock count.
 # The witness (pax#957): one more boot, klockhold, makes the coincidence certain instead of waiting for a slow host.
 # Its kernel is kmain_console built from a copy of kernel/ given tests/mpx6-ext2-cache.d/flush-hold.py's test words:
 # each FLUSH's completion held HOLD_MS (1,000 ms, past the off-lock budget) after its hand-over (the disk's one
@@ -269,6 +271,8 @@ KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the loc
 # judged row and HOST-FAULT line; they decide nothing. A refused off-lock wait (a nested entry, an mm word held) is
 # not a spent budget: that fallback is the kernel's on any host, and its waits are judged.
 LATE_OUT = "budget-out"
+P2_ROLES = ("bo-p2-data", "bo-p2-nondata")
+KLOCKWT_IO = "IO-UNDER-KLOCK-klockwt"
 LATE_TAKES = 5
 LATE = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "late", "under-us", "longest-us", LATE_OUT)
 LATE_BUCKETS = {16: "over-16ms", 64: "over-64ms", 256: "over-256ms", 1024: "over-1024ms"}
@@ -695,6 +699,13 @@ class Suite:
                             "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
                            capture_output=True, text=True)
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
+        if row == "klockwt" or row.startswith("klockwt-take"):
+            meta = log.with_name(log.name + ".meta")
+            accel = re.search(r"^accel: (kvm|tcg)$", meta.read_text(), re.M) if meta.is_file() else None
+            cpuinfo = Path("/proc/cpuinfo")
+            cpu = re.search(r"^model name\s*:\s*(.+)$", cpuinfo.read_text(), re.M) if cpuinfo.is_file() else None
+            say(f"RUNNER KLOCKWT ({self.tier} {self.fw}) {row}: kernel={os.uname().release}; "
+                f"cpu={cpu[1] if cpu else 'unknown'}; accel={accel[1] if accel else 'unknown'}")
         text = log.read_text(errors="replace") if log.exists() else ""
         # tools/lib.sh's serial_norm: the terminal's escapes and CRs out
         text = re.sub(r"\x1b\[[0-9;?=<>]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[c78DEHM=>]|\r", "", text)
@@ -825,6 +836,7 @@ class Suite:
         raw = "raw" in phases
         line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
         self.judged, self.faulted = set(), set()
+        self.klockwt_valid = False
         for take in range(1, LATE_TAKES + 1):
             self.take = take
             self.faulted = set()
@@ -840,6 +852,25 @@ class Suite:
                 f"spent in its window ({LATE_OUT}): the host decided every one, so the kernel is not judged")
             self.failed += 1
             self.unsound = getattr(self, "unsound", 0) + 1
+        if row == "klockwt":
+            self.klockwt_leg(self.tier, self.fw, self.klockwt_valid)
+
+    def klockwt_leg(self, tier, fw, judged):
+        if not hasattr(self, "klockwt_legs"):
+            self.klockwt_legs = {}
+        self.klockwt_legs[tier, fw] = judged
+        say(f"{'JUDGED' if judged else 'NOT-JUDGED'} KLOCKWT ({tier} {fw}) {KLOCKWT_IO}")
+
+    def klockwt_summary(self, tiers, firmwares):
+        planned = {(tier, fw) for tier in tiers for fw in firmwares}
+        got = getattr(self, "klockwt_legs", {})
+        for tier, fw in sorted(planned - got.keys()):
+            self.klockwt_leg(tier, fw, False)
+        judged = sum(got.get(leg, False) for leg in planned)
+        # Do not double-count failed/host-unsound rows that already made the suite red.
+        if judged != len(planned) and not self.failed:
+            self.failed += 1
+        return f"; KLOCKWT judged {judged}/{len(planned)} legs"
 
     def late_window(self, a, b):
         """pax#957: the klock-late differences from phase a to b ({name: n}), or None when either line is missing."""
@@ -848,7 +879,26 @@ class Suite:
             return None
         return {k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)}
 
-    def covered(self, name, ok, why, a, b):
+    def p2_attribution(self, a, b, delta, data_waits):
+        """Validate both P2 site/role snapshots and their relation to measured waits."""
+        keys = (LATE_OUT,) + LATE_SITES + P2_ROLES
+        for phase in (a, b):
+            sample = self.late[phase]
+            if any(k not in sample for k in keys):
+                return f"missing P2 attribution in {phase}"
+            if sum(sample[k] for k in LATE_SITES) != sample[LATE_OUT]:
+                return f"budget sites do not add up to budget-out in {phase}"
+            if sum(sample[k] for k in P2_ROLES) != sample["bo-end"]:
+                return f"P2 roles do not add up to bo-end in {phase}"
+        if any(delta[k] < 0 for k in keys):
+            return "P2 attribution went backwards"
+        if data_waits is None:
+            return "no write-window data waits to compare with P2 attribution"
+        if delta["bo-p2-data"] > data_waits:
+            return "P2 data attribution exceeds observed data waits"
+        return None
+
+    def covered(self, name, ok, why, a, b, data_waits=None):
         """pax#957: a row that counts waits under the kernel lock, over the window from phase a to b. Judged when the
         window spent no off-lock wait budget (LATE_OUT); FAIL when its klock-late lines, or their LATE_OUT, are
         missing; else HOST-FAULT, said and left for the next take. A row judged on an earlier take is not judged
@@ -888,7 +938,17 @@ class Suite:
             note += (" (" + ", ".join(f"{k[3:]} {v}" for k, v in sites.items() if v) + "; owed at the spends, in all: "
                      + ", ".join(f"{k[3:]} {d[k]}" for k in LATE_OWED)
                      + (f"; the last by call {last - 1}" if last else "; the last not by a call") + ")")
-        if out == 0:
+        wt = name == KLOCKWT_IO
+        if wt:
+            bad = self.p2_attribution(a, b, d, data_waits)
+            if bad:
+                self.judged.add(name)
+                self.row(name, False, why + "; " + bad + note)
+                return
+            note += f"; P2 exhausted waits: {d['bo-p2-data']} with file data, {d['bo-p2-nondata']} without"
+        if out == 0 or (wt and out == d["bo-p2-nondata"]):
+            if wt:
+                self.klockwt_valid = True
             self.judged.add(name)
             self.row(name, ok, why + note)
             return
@@ -930,7 +990,7 @@ class Suite:
                          f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {bus}, "
                          f"{wrote.group(3)} ms): {dd} requests carrying a file's data awaited holding the kernel lock "
                          f"(want 0), {do} completed off it (want >= {off_min}); {du} awaited under it in all"
-                         + self.origins(under, "start", "write"), "start", "write")
+                         + self.origins(under, "start", "write"), "start", "write", data_waits=dd)
         for name, a, b, what in KLOCK_WINDOWS:
             if name not in phases:
                 continue
@@ -1173,10 +1233,11 @@ def main():
                     s.klock(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
+    coverage = s.klockwt_summary(a.tiers, legs) if "klockwt" in rows else ""
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
     say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows" + (f"; {unsound} HOST-UNSOUND" if unsound else "") + ")")
         + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}"
-        + (f"; {xred} expected-red rows red as predicted (tests/expected-red.py)" if xred else ""))
+        + coverage + (f"; {xred} expected-red rows red as predicted (tests/expected-red.py)" if xred else ""))
     return 1 if s.failed else 0
 
 
