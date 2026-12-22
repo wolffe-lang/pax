@@ -8,6 +8,11 @@
   `tests/mpx6-ext2-cache` with `user/elf/churn.c`. The per-call held times of the kernel lock's detail build measured
   on the 32-file build. The man pages for `pread(2)` and `mount(8)`'s relatime. No other kernel's or file system's
   source was consulted.
+- FETCH-EIO's test build (`tests/mpx6-ext2-cache.d/fetch-fault.py`): `kernel/block`'s `cached`, `find`, `unhash`
+  and `stray`, `kernel/ext2`'s `get`, `corrupt` and `inode_w`, `kernel/tree`'s `frame_of` and `prime_read`,
+  `kernel/boot_info`'s `cmdline_value`, the hold build in `tests/mpx6-ext2-cache.d/flush-hold.py` for its shape,
+  and `tests/mpx6-ext2.d/metaread.py` for the rows that already pin EIO at a call's first fetch. The man pages for
+  `sync(2)` and `pread(2)`.
 
 ## Kernel lock: futex outcomes and the detail build
 
