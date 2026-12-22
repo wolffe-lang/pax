@@ -121,6 +121,16 @@
                         `more 0`, every line printed as read; without it,
                         `waitrec: no /proc/pax-diskwait (ERRNO)`. Then the
                         io lines at `wr-end` and `waitrec: end`.
+     churn fetch FILE N
+                        FILE opened read-only and read once (128 bytes at
+                        offset 0: its first page made resident, and its
+                        access time moved once if relatime's rule says so),
+                        then N more pread(2)s of the same 128 bytes, each
+                        answer held to the first. Prints `fetch: N reads of
+                        B bytes, D different in MS ms` and `fetch: end`; the
+                        exit status is 1 when D is not 0. Two boots that
+                        differ only in N give, from the books' `hits`, the
+                        buffer cache's lookups one such read makes.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -946,6 +956,26 @@ static int waitrec(const char *mode, const char *dir) {
     return 0;
 }
 
+/* `churn fetch`: one warming read, then N reads of the same 128 bytes, each held to the first. */
+static int fetch(const char *path, long n) {
+    char first[128], again[128];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return fail("fetch: open");
+    ssize_t b = pread(fd, first, sizeof first, 0);
+    if (b <= 0) return fail("fetch: the first read");
+    long diff = 0;
+    long long t0 = now_ms();
+    for (long i = 0; i < n; i++) {
+        ssize_t r = pread(fd, again, sizeof again, 0);
+        if (r != b || memcmp(again, first, (size_t)b) != 0) diff++;
+    }
+    long long ms = now_ms() - t0;
+    close(fd);
+    printf("fetch: %ld reads of %zd bytes, %ld different in %lld ms\n", n, b, diff, ms);
+    printf("fetch: end\n");
+    return diff != 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -954,6 +984,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 4 && strcmp(argv[1], "hold") == 0) {
         return hold(argv[2], atol(argv[3]));
+    }
+    if (argc == 4 && strcmp(argv[1], "fetch") == 0) {
+        return fetch(argv[2], atol(argv[3]));
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
@@ -980,6 +1013,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
-                    "churn waitrec flush|read DIR\n");
+                    "churn waitrec flush|read DIR | churn fetch FILE N\n");
     return 2;
 }
