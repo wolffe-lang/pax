@@ -287,9 +287,11 @@ LATE_SITES = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-
 LATE_OWED = ("bo-aioq", "bo-chain", "bo-dirty")
 LATE_LAST = "bo-nr"
 # pax#957: the chain requests whose entries were of more than one origin (a metadata block's write and the file data
-# block's after it, sent as one request): sent to a disk, and awaited holding the kernel lock. The write-through row
-# reports their window differences on a KLOCKWT MIXED line each take; they decide nothing.
-LATE_MIXED = ("mixed-sent", "mixed-under")
+# block's after it, sent as one request): sent to a disk, and awaited holding the kernel lock; and the requests that
+# carried a file's data awaited holding the lock behind a synchronous request of another origin, filed under that
+# origin (#966) and so in no data count. The write-through row reports their window differences on a KLOCKWT MIXED
+# line each take; they decide nothing.
+LATE_MIXED = ("mixed-sent", "mixed-under", "behind-data")
 # pax#957's witness: each FLUSH held this long by the hold build (flush-hold.py --hold-ms; tests/expected-red.py's
 # entry predicts at least this long under the lock), and the writer's seconds. 1,000 ms is over the off-lock budget
 # (256 spins of 4,000,000 TSC cycles, 1.024 s over the clock rate in GHz: 284 ms at 3.61 GHz) on any host whose TSC
@@ -974,9 +976,10 @@ class Suite:
         """pax#957: the write-through window's chain requests of mixed origins (LATE_MIXED), for the take's log."""
         head = f"KLOCKWT MIXED ({self.tier} {self.fw}) take {self.take}: "
         if any(k not in self.late[p] for k in LATE_MIXED for p in (a, b)):
-            return head + f"no {' or '.join(LATE_MIXED)} count in the write window"
+            return head + f"no {', '.join(LATE_MIXED[:-1])} or {LATE_MIXED[-1]} count in the write window"
         return head + (f"{d['mixed-sent']} chain requests of mixed origins sent to the disk and {d['mixed-under']} "
-                       "awaited holding the kernel lock in the write window")
+                       f"awaited holding the kernel lock; {d['behind-data']} requests carrying a file's data awaited "
+                       "behind a synchronous request of another origin and counted for it; in the write window")
 
     def klock_lines(self, text):
         """The probe's lines after each phase: io ({phase: the io line's 7 numbers}), under ({phase: the 8 origins});
