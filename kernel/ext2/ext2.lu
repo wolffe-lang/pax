@@ -563,6 +563,20 @@ fn get(v: u64, blk: u64) -> u64 {
     a
 }
 
+/// px261 (1b): `get`, the lookup counted in kernel/block's class `c` (HC_*: the superblock, group descriptors, inode
+/// table, directories, indirect blocks, extent nodes, bitmaps, journal); `get`'s own lookups count as other.
+fn getc(v: u64, blk: u64, c: u64) -> u64 {
+    if blk >= vw(v, V_BLOCKS) && blk != 0 {
+        corrupt(v, "a block past the volume's end:", blk)
+        return 0
+    }
+    let a = block.get_c(vw(v, V_DEV), blk, bs(v), c)
+    if a == 0 {
+        corrupt(v, "an I/O error reading block", blk)
+    }
+    a
+}
+
 /// pax#849: `get` of a file's data block (kernel/block's
 /// `data_block`: its read counted as data). pax#901: read to be changed
 /// (`wspan`'s partial block, an extent file's cut tail) or for the kernel
@@ -695,7 +709,7 @@ fn corrupt(v: u64, what: str, n: u64) {
 
 /// The superblock's bytes (valid until the next block is asked for).
 fn sb(v: u64) -> u64 {
-    let a = get(v, vw(v, V_SBBLK))
+    let a = getc(v, vw(v, V_SBBLK), block.HC_SB)
     if a == 0 { 0 } else { a + vw(v, V_SBOFF) }
 }
 
@@ -709,7 +723,7 @@ fn gd_block(v: u64, g: u64) -> u64 {
 }
 
 fn gd(v: u64, g: u64) -> u64 {
-    let a = get(v, gd_block(v, g))
+    let a = getc(v, gd_block(v, g), block.HC_GD)
     if a == 0 { 0 } else { a + (g * GD_SIZE) % bs(v) }
 }
 
@@ -761,6 +775,14 @@ fn inode(v: u64, ino: u64) -> u64 {
 /// the next block is asked for; the inode table's block that holds them,
 /// for `imark`), (0, 0) on an I/O error or a number out of range.
 fn inode_w(v: u64, ino: u64) -> (u64, u64) {
+    let t = block.site_in(block.SITE_INODE) // px261 (1b): every call counted, every 256th timed
+    let (a, b) = inode_w_of(v, ino)
+    block.site_out(block.SITE_INODE, t)
+    (a, b)
+}
+
+/// px261 (1b): `inode_w`'s body.
+fn inode_w_of(v: u64, ino: u64) -> (u64, u64) {
     if ino == 0 || ino > vw(v, V_INODES) {
         corrupt(v, "an inode number out of range:", ino)
         return (0, 0)
@@ -769,7 +791,7 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
     if b == 0 {
         return (0, 0) // pax#926: the group's descriptor could not be read (said by `get`)
     }
-    let a = get(v, b)
+    let a = getc(v, b, block.HC_INODE)
     if a == 0 { (0, 0) } else { (a + o, b) }
 }
 
@@ -1558,7 +1580,7 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
         if level == 1 { p1 = child } else if level == 2 { p2 = child } else if level == 3 { p3 = child } else if level == 4 { p4 = child } else { p5 = child }
         want = depth - 1
         cap = (vw(v, V_BS) - 12) / 12
-        node = get(v, child)
+        node = getc(v, child, block.HC_EXT)
         if node == 0 {
             return BAD
         }
@@ -1671,7 +1693,7 @@ fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
     if levels == 1 || t1 == 0 {
         return (t1, 0, 0)
     }
-    let b1 = get(v, t1)
+    let b1 = getc(v, t1, block.HC_JNL)
     if b1 == 0 {
         return (t1, 0, 0)
     }
@@ -1679,7 +1701,7 @@ fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
     if levels == 2 || t2 == 0 {
         return (t1, t2, 0)
     }
-    let b2 = get(v, t2)
+    let b2 = getc(v, t2, block.HC_JNL)
     if b2 == 0 {
         return (t1, t2, 0)
     }
@@ -1750,7 +1772,7 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
                     t2 = u2
                     t3 = u3
                     lb = if j - 12 < ptrs { t1 } else if j - 12 - ptrs < ptrs * ptrs { t2 } else { t3 }
-                    la = if lb == 0 { 0 } else { get(v, lb) }
+                    la = if lb == 0 { 0 } else { getc(v, lb, block.HC_JNL) }
                     if la == 0 {
                         return refuse("a journal block with no place on the volume: journal block", j)
                     }
@@ -2633,7 +2655,7 @@ pub fn named_inode(v: u64, ino: u64) -> bool {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
     let bm = gd_word(v, g, GD_IBITMAP)
-    let b = get(v, bm)
+    let b = getc(v, bm, block.HC_BMAP)
     if b == 0 {
         return false
     }
@@ -2917,7 +2939,7 @@ fn group_blocks(v: u64, g: u64) -> u64 {
 /// free there; a bit set in it is not taken either (a block freed by the
 /// transaction is not reused before it commits).
 fn take_bit(v: u64, bm: u64, from: u64, n: u64, guard: u64) -> u64 {
-    let a = get(v, bm)
+    let a = getc(v, bm, block.HC_BMAP)
     if a == 0 {
         return n
     }
@@ -2997,7 +3019,7 @@ fn bfree(v: u64, b: u64) {
     let g = (b - vw(v, V_FIRST)) / vw(v, V_BPG)
     let k = (b - vw(v, V_FIRST)) % vw(v, V_BPG)
     let bm = gd_word(v, g, GD_BBITMAP)
-    let a = get(v, bm)
+    let a = getc(v, bm, block.HC_BMAP)
     if a == 0 {
         return
     }
@@ -3034,7 +3056,7 @@ fn release_block(v: u64, b: u64) {
     let g = (b - vw(v, V_FIRST)) / vw(v, V_BPG)
     let k = (b - vw(v, V_FIRST)) % vw(v, V_BPG)
     let bm = gd_word(v, g, GD_BBITMAP)
-    let a = get(v, bm)
+    let a = getc(v, bm, block.HC_BMAP)
     if a == 0 {
         return
     }
@@ -3152,7 +3174,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
     let bm = gd_word(v, g, GD_IBITMAP)
-    let b = get(v, bm)
+    let b = getc(v, bm, block.HC_BMAP)
     if b == 0 {
         return
     }
@@ -3176,7 +3198,7 @@ fn release_inode(v: u64, ino: u64, dir: bool) {
     let g = (ino - 1) / vw(v, V_IPG)
     let k = (ino - 1) % vw(v, V_IPG)
     let bm = gd_word(v, g, GD_IBITMAP)
-    let b = get(v, bm)
+    let b = getc(v, bm, block.HC_BMAP)
     if b == 0 {
         return
     }
@@ -3417,6 +3439,14 @@ fn new_block(v: u64, ino: u64, lvl: u64) -> u64 {
 /// not be had: the volume full, an I/O error, or past what three levels
 /// hold.
 fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
+    let t = block.site_in(block.SITE_BMAP) // px261 (1b): every call counted, every 256th timed
+    let (b, made) = bmap_of(v, ino, fb, alloc)
+    block.site_out(block.SITE_BMAP, t)
+    (b, made)
+}
+
+/// px261 (1b): `bmap`'s body.
+fn bmap_of(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
     if vw(v, V_EXT) != 0 {
         let x = inode(v, ino)
         if x == 0 {
@@ -3488,7 +3518,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
     var k: u64 = 1
     while k <= levels {
         let idx = if k == 1 { i1 } else if k == 2 { i2 } else { i3 }
-        let t = get(v, b)
+        let t = getc(v, b, block.HC_IND)
         if t == 0 {
             return (BAD, false)
         }
@@ -3505,7 +3535,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
             if e == 0 {
                 return (BAD, false)
             }
-            let t2 = get(v, b)
+            let t2 = getc(v, b, block.HC_IND)
             if t2 == 0 {
                 return (BAD, false)
             }
@@ -3707,7 +3737,7 @@ fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64, on: bool) -> bool 
     var ok = true
     var k = from
     while k < p {
-        let t = get(v, blk)
+        let t = getc(v, blk, block.HC_IND)
         if t == 0 {
             return false
         }
@@ -3754,7 +3784,7 @@ fn cut_tree(v: u64, ino: u64, blk: u64, lvl: u64, first: u64, span: u64, keep: u
     }
     if lvl > 1 && (keep - first) % span != 0 {
         // The slot `keep` falls inside keeps its first blocks.
-        let t = get(v, blk)
+        let t = getc(v, blk, block.HC_IND)
         if t == 0 {
             return false
         }
@@ -3811,18 +3841,18 @@ fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
         let top1 = r32(a0 + I_BLOCK + 12 * 4)
         let top2 = r32(a0 + I_BLOCK + 13 * 4)
         let top3 = r32(a0 + I_BLOCK + 14 * 4)
-        if top1 != 0 && keep < 12 + p && get(v, top1) == 0 {
+        if top1 != 0 && keep < 12 + p && getc(v, top1, block.HC_IND) == 0 {
             return neg(EIO)
         }
-        if top2 != 0 && keep < 12 + p + p * p && get(v, top2) == 0 {
+        if top2 != 0 && keep < 12 + p + p * p && getc(v, top2, block.HC_IND) == 0 {
             return neg(EIO)
         }
-        if top3 != 0 && keep < 12 + p + p * p + p * p * p && get(v, top3) == 0 {
+        if top3 != 0 && keep < 12 + p + p * p + p * p * p && getc(v, top3, block.HC_IND) == 0 {
             return neg(EIO)
         }
         if n % b != 0 {
             let (tb, _m) = bmap(v, ino, n / b, false)
-            if tb == BAD || (tb != 0 && get(v, tb) == 0) {
+            if tb == BAD || (tb != 0 && getc(v, tb, block.HC_IND) == 0) {
                 return neg(EIO)
             }
         }
@@ -4052,6 +4082,14 @@ pub fn ftype(m: u64) -> u64 {
 /// extent volume's damage: never "not there" for what could not be read. A
 /// hole in a plain directory is skipped, as is a damaged record there.
 fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
+    let t = block.site_in(block.SITE_FIND) // px261 (1b): every call counted, every 256th timed
+    let (i, x, y, z) = find_of(v, d, name, len)
+    block.site_out(block.SITE_FIND, t)
+    (i, x, y, z)
+}
+
+/// px261 (1b): `find`'s body.
+fn find_of(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
     let b = bs(v)
     if inode(v, d) == 0 {
         return (BAD, 0, 0, BAD) // pax#926: its size unknown, never taken as 0
@@ -4065,7 +4103,7 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
             return (BAD, 0, 0, BAD) // a block of its map unread (pax#926), an extent volume's hole or damage
         }
         if blk != 0 {
-            let a = get(v, blk)
+            let a = getc(v, blk, block.HC_DIR)
             if a == 0 {
                 return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
             }
@@ -4120,7 +4158,7 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
             return (LOOKUP_BAD, 0, 0, 0, sz) // never a short listing
         }
         if blk != 0 {
-            let a = get(v, blk)
+            let a = getc(v, blk, block.HC_DIR)
             if a == 0 {
                 return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
             }
@@ -4205,7 +4243,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
             return neg(EIO) // pax#926: never a block skipped for room, so never a name twice
         }
         if blk != 0 {
-            let a = get(v, blk)
+            let a = getc(v, blk, block.HC_DIR)
             if a == 0 {
                 return neg(EIO)
             }
@@ -4286,7 +4324,7 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
         return if ino == BAD { LOOKUP_BAD } else { 0 }
     }
     unindex(v, d)
-    let a = get(v, blk)
+    let a = getc(v, blk, block.HC_DIR)
     if a == 0 {
         return LOOKUP_BAD
     }
@@ -4312,7 +4350,7 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
         return false
     }
     unindex(v, d)
-    let a = get(v, blk)
+    let a = getc(v, blk, block.HC_DIR)
     if a == 0 {
         return false
     }
@@ -4333,7 +4371,7 @@ pub fn dotdot(v: u64, d: u64) -> u64 {
     if blk == 0 || blk == BAD {
         return LOOKUP_BAD
     }
-    let a = get(v, blk)
+    let a = getc(v, blk, block.HC_DIR)
     if a == 0 {
         return LOOKUP_BAD
     }
@@ -4349,7 +4387,7 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
     if blk == 0 || blk == BAD {
         return neg(EIO)
     }
-    let a = get(v, blk)
+    let a = getc(v, blk, block.HC_DIR)
     if a == 0 {
         return neg(EIO)
     }
@@ -4488,7 +4526,7 @@ fn wx_refuse(dev: u64, what: str, x: u64) -> u64 {
 /// block): every index and leaf block below it handed to kernel/journal, so no replay target lands
 /// on one; false past depth 5 or the list's room.
 fn wx_node(v: u64, blk: u64, off: u64, left: u64) -> bool {
-    let h = get(v, blk)
+    let h = getc(v, blk, block.HC_EXT)
     if h == 0 || r16(h + off) != 0xf30a {
         return false
     }
@@ -4502,7 +4540,7 @@ fn wx_node(v: u64, blk: u64, off: u64, left: u64) -> bool {
     var e: u64 = 0
     while e < entries {
         // again each entry: a child's reads may have moved this block's buffer
-        let a = get(v, blk)
+        let a = getc(v, blk, block.HC_EXT)
         if a == 0 {
             return false
         }
@@ -5051,7 +5089,7 @@ fn xw_free_at(v: u64, b: u64, p: u64) -> bool {
     }
     let g = (b - first) / vw(v, V_BPG)
     let k = (b - first) % vw(v, V_BPG)
-    let a = get(v, gd_word(v, g, GD_BBITMAP))
+    let a = getc(v, gd_word(v, g, GD_BBITMAP), block.HC_BMAP)
     if a == 0 {
         return false
     }
@@ -5068,7 +5106,7 @@ fn xw_scan(v: u64, g: u64, from: u64, n: u64, want: u64, p: u64) -> u64 {
     let gu = journal.guard(v, g)
     var k = from
     while k < n {
-        let a = get(v, bm)
+        let a = getc(v, bm, block.HC_BMAP)
         if a == 0 {
             return n
         }
