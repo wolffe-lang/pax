@@ -1516,6 +1516,20 @@ fn paxcpus(base: u64) -> u64 {
     n = put_s(base, n, " behind-data ")
     n = put_dec(base, n, block.behind_data())
     n = put_b(base, n, 10)
+    // px261's plant: the counters printed on /proc/pax-cpus as well
+    n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other")
+    n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other")
+    n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more")
+    n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
+    n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
+    n = io_line(base, n, "io-evict", block.L_EVICT,
+                "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
+    n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused")
+    n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked")
+    n = io_line(base, n, "io-kind", block.L_KIND,
+                "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written")
+    n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked")
+    n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more")
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
     var gd: u64 = 0
