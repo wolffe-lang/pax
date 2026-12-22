@@ -351,6 +351,9 @@ const S_BO_P2_NONDATA: u64 = 62
 // (`launch_chain`), and those of them a processor awaited holding the kernel lock (`reap`)
 const S_MIXED_SENT: u64 = 63
 const S_MIXED_UNDER: u64 = 64
+// pax#957: requests awaited under the kernel lock behind a synchronous request of another origin that carried a file's
+// data, which K_UNDER_DATA does not count (#966): counted here, apart, since the boot
+const S_BEHIND_DATA: u64 = 65
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
@@ -846,6 +849,13 @@ pub fn mixed_counts() -> (u64, u64) {
         return (0, 0)
     }
     (st(S_MIXED_SENT), st(S_MIXED_UNDER))
+}
+
+/// pax#957: the requests a processor awaited holding the kernel lock behind a synchronous request of another origin
+/// that carried a file's data, since the boot: filed under the waiter's origin (#966), so K_UNDER_DATA does not count
+/// them. Counted for the record; no row judges it.
+pub fn behind_data() -> u64 {
+    if base() == 0 { 0 } else { st(S_BEHIND_DATA) }
 }
 
 fn tsc() -> u64 {
@@ -2091,15 +2101,19 @@ fn reap(disk: u64, force: bool) -> bool {
     if done {
         kbump(K_OFF, 1) // over before anyone waited for it under the lock
     } else {
-        // pax#957: one wait, counted once; a chain request's file data by every entry it carried (`waited_data`)
+        // pax#957: one wait, counted once; a chain request's file data by every entry it carried (`waited_data`), the
+        // cache's own requests as one entry (their data is `own`'s)
         let seq = rd(f + AIO_CSEQ * 8)
-        let (data, mixed) = if chain { waited_data(f, seq, n, own, o, st(S_BEHIND)) } else { (o == O_DATA, false) }
+        let (data, mixed, hidden) = waited_data(f, seq, if chain { n } else { 1 }, own, o, st(S_BEHIND))
         count_under(disk, if data { O_DATA } else { o })
         if data {
             kbump(K_UNDER_DATA, 1)
         }
         if mixed {
             put_st(S_MIXED_UNDER, st(S_MIXED_UNDER) + 1)
+        }
+        if hidden {
+            put_st(S_BEHIND_DATA, st(S_BEHIND_DATA) + 1)
         }
     }
     var x = d
@@ -2716,23 +2730,28 @@ fn ch_origin(f: u64) -> u64 {
     if e == 0 { O_OTHER } else { (ew(e, E_TAG) >> 8) & 255 }
 }
 
-/// pax#957: whether a request awaited under the kernel lock was a wait for a file's data (K_UNDER_DATA), and whether
-/// its entries were of more than one origin. `o` is the origin the wait is counted for: the synchronous request's
-/// that waited behind it (`behind`, S_BEHIND's, when nonzero), else the request's own (`own`, its first entry's). A
-/// chain request of `n` entries from entry `seq` of disk frame `f`, waited for itself, is a file-data wait when any
-/// entry carried a file's data, not only its first: consecutive entries go to the disk as one request
+/// pax#957: about a request awaited under the kernel lock: whether it was a wait for a file's data (K_UNDER_DATA);
+/// whether its entries were of more than one origin; and whether it carried a file's data the wait is not counted
+/// for (S_BEHIND_DATA). `o` is the origin the wait is counted for: the synchronous request's that waited behind it
+/// (`behind`, S_BEHIND's, when nonzero), else the request's own (`own`, its first entry's). A request of `n` entries
+/// (1 for the cache's own) from entry `seq` of disk frame `f`, waited for itself, is a file-data wait when any entry
+/// carried a file's data, not only its first: consecutive chain entries go to the disk as one request
 /// (`launch_chain`), and an indirect block's write may be followed by its data block's. Behind a synchronous request
-/// the wait stays the waiter's.
-fn waited_data(f: u64, seq: u64, n: u64, own: u64, o: u64, behind: u64) -> (bool, bool) {
+/// the wait stays the waiter's (#966): a file's data it carried is then told apart, not counted as a data wait.
+fn waited_data(f: u64, seq: u64, n: u64, own: u64, o: u64, behind: u64) -> (bool, bool, bool) {
     var data = o == O_DATA
+    var carried = own == O_DATA
     var mixed = false
     var i: u64 = 1
     while i < n {
         let e = ch_entry(f, seq + i)
         if e != 0 {
             let x = (ew(e, E_TAG) >> 8) & 255
-            if x == O_DATA && behind == 0 {
-                data = true
+            if x == O_DATA {
+                carried = true
+                if behind == 0 {
+                    data = true
+                }
             }
             if x != own {
                 mixed = true
@@ -2740,7 +2759,7 @@ fn waited_data(f: u64, seq: u64, n: u64, own: u64, o: u64, behind: u64) -> (bool
         }
         i += 1
     }
-    (data, mixed)
+    (data, mixed, behind != 0 && carried && !data)
 }
 
 /// pax#849: whether disk `disk`'s chain has a run open: entries appended
@@ -2936,7 +2955,7 @@ fn launch_chain(disk: u64) -> bool {
         }
     }
     let first = (ew(e0, E_TAG) >> 8) & 255
-    let (_data, mixed) = waited_data(f, head, n, first, first, 0)
+    let (_data, mixed, _hidden) = waited_data(f, head, n, first, first, 0)
     if mixed {
         put_st(S_MIXED_SENT, st(S_MIXED_SENT) + 1) // pax#957: entries of more than one origin, one request
     }
