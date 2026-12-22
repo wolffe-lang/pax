@@ -5475,7 +5475,7 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
     }
     if disk && tree.prime_read(i, off, k) == block.AGAIN { return block.AGAIN }
     if warming && !uaccess.writable(pml4, buf, k) { return neg(EFAULT) }
-    tree.read(pml4, i, off, buf, k)
+    tree.read(pml4, i, off, buf, k, size) // the size checked above, in this same hold of the kernel lock
 }
 
 /// px45: a read of a memory device (`null(4)`): /dev/null is at its

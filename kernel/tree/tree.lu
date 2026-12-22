@@ -1265,15 +1265,15 @@ fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
 
 /// Read up to `n` bytes of file `i` from `off` into the user buffer
 /// `buf`, which the caller has checked writable for the bytes there
-/// are: the count (0 at or past the end). pax#849: a volume's file
+/// are: the count (0 at or past the end). `size` is the file's size as the
+/// caller read it with `size_checked` (not failed) in the same hold of the
+/// kernel lock: nothing between that read and this one changes an inode, so
+/// it is the size a second read would find, and a volume's inode is not
+/// fetched again for it. pax#849: a volume's file
 /// read at a call's start (P1, kernel/block's `p1`) first has its bytes'
 /// blocks queued for the disk when the cache lacks them, and answers
 /// kernel/block's AGAIN: the call waits off the kernel lock and runs again.
-pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
-    let size = size_checked(i)
-    if failed(size) && n != 0 {
-        return size // pax#926: its inode could not be read: never the end of the file
-    }
+pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
     if off >= size || n == 0 {
         return 0
     }
