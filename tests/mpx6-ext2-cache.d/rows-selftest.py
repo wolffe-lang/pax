@@ -233,12 +233,16 @@ def klockwt_cases(rows):
     def receipt(data_wait=False, role="nondata", omit=None):
         text = take(rows, out=("write",), site={"write": "bo-end"}, data_wait=("write",) if data_wait else ())
         text = text.replace("klock: wrote 2 x 32 MiB in 130 ms", "klock: wrote 1 x 8 MiB in 900 ms")
-        return "\n".join(
-            line + "".join(f" bo-p2-{k} {int(role == k and ph != 'start')}"
-                           for k in ("data", "nondata") if k != omit)
-            if line.startswith("klock-late: ") and (ph := line.split()[1]) else line
-            for line in text.splitlines()) + "\n"
+        lines = []
+        for line in text.splitlines():
+            if line.startswith("klock-late: "):
+                ph = line.split()[1]
+                line += "".join(f" bo-p2-{k} {int(role == k and ph != 'start')}"
+                                for k in ("data", "nondata") if k != omit)
+            lines.append(line)
+        return "\n".join(lines) + "\n"
 
+    duplicate = receipt().replace(" bo-p2-data 0", " bo-p2-data 1 bo-p2-data 0", 2)
     cases = (
         ("write-through metadata-only P2 exhaustion still judges the data invariant",
          [receipt()], 1, 0, {name: ["PASS"], "KLOCKWT": ["JUDGED"]}),
@@ -251,10 +255,40 @@ def klockwt_cases(rows):
          [receipt(role=None)], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
         ("write-through P2 data attribution cannot exceed observed data waits",
          [receipt(role="data")], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
+        ("write-through duplicate provenance fails closed instead of taking the last value",
+         [duplicate], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
         ("write-through unrelated P2 exhaustion does not hide one data wait",
          [receipt(data_wait=True)], 1, 1, {name: ["FAIL"], "KLOCKWT": ["JUDGED"]}),
     )
     return sum(check(rows, *c, row=row) for c in cases), len(cases)
+
+
+def check_coverage(rows):
+    tiers = ("native", "release")
+    firmwares = ("bios", "uefi")
+    real = rows.say
+    passed = 0
+    try:
+        for missing in (False, True):
+            said = []
+            rows.say = said.append
+            suite = rows.Suite.__new__(rows.Suite)
+            suite.failed = 0
+            for tier in tiers:
+                for fw in firmwares:
+                    if not missing or (tier, fw) != ("release", "uefi"):
+                        suite.klockwt_leg(tier, fw, True)
+            count = 3 if missing else 4
+            summary = suite.klockwt_summary(tiers, firmwares)
+            ok = (suite.failed == int(missing) and summary == f"; KLOCKWT judged {count}/4 legs"
+                  and len(said) == 4 and sum(line.startswith("JUDGED KLOCKWT ") for line in said) == count
+                  and (not missing or "NOT-JUDGED KLOCKWT (release uefi)" in said[-1]))
+            print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST write-through coverage: judged {count}/4 expected, "
+                  f"missing leg makes suite fail={missing}")
+            passed += ok
+    finally:
+        rows.say = real
+    return passed
 
 
 def main():
@@ -345,8 +379,8 @@ def main():
           + ("prints each once" if not unprinted else f"does not print {', '.join(unprinted)} (each once)"))
     good += printed
     wt_good, wt_total = klockwt_cases(rows)
-    good += wt_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total
+    good += wt_good + check_coverage(rows)
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
