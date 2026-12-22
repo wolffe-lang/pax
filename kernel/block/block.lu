@@ -183,6 +183,7 @@
 //! tests/mpx6-part.d/linux/). No Linux source (none of its block layer or
 //! partition code); no other kernel's source; no partitioner's source.
 
+use boot_info
 use frames
 use identity // pax#957: the TSC's rate, for the request latencies
 use log
@@ -354,6 +355,7 @@ const S_MIXED_UNDER: u64 = 64
 // pax#957: requests awaited under the kernel lock behind a synchronous request of another origin that carried a file's
 // data, which K_UNDER_DATA does not count (#966): counted here, apart, since the boot
 const S_BEHIND_DATA: u64 = 65
+const S_PLANT_MIXED: u64 = 66 // control: its call's end made
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
@@ -5319,7 +5321,9 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         let disk = dw(d, D_DISK)
         if snap(s, if data { O_DATA } else { O_MWRITE }) {
             scratch.put_word(scratch.IO_P2, scratch.word(scratch.IO_P2) | (1 << (disk / DPD)))
-            pump(disk)
+            if st(S_PLANT_MIXED) != 0 || !boot_info.cmdline_has("pax.p2mixed") {
+                pump(disk) // control (`plant_mixed`): until it is made, a call's writes are sent at its end
+            }
             return 0
         }
         return write_slot(s)
@@ -5359,8 +5363,9 @@ pub fn p2_end(r: u64) -> u64 {
         if m & (1 << k) != 0 {
             let disk = k * DPD
             let t = ch_mark(disk)
+            let planted = plant_mixed(disk, t)
             pump(disk)
-            var rounds: u64 = 0
+            var rounds: u64 = if planted { P2_ROUNDS } else { 0 }
             while !reached(disk, t) && rounds < P2_ROUNDS {
                 if !gap(disk) {
                     break
@@ -5391,6 +5396,45 @@ pub fn p2_end(r: u64) -> u64 {
         res = neg(EIO)
     }
     res
+}
+
+/// Control (test only, `pax.p2mixed` on the command line), once: whether call end ticket `t` on disk `disk` follows
+/// exactly one file data write not yet sent, right after a contiguous whole-page write of another origin on the same
+/// device (an indirect block's and the data block after it). Then said, and `p2_end` waits for the call's writes
+/// under the lock as when its rounds are spent, sending those two as one request (`launch_chain`). Until then `mark`
+/// sends no write itself, so a call's writes are all unsent at its end.
+fn plant_mixed(disk: u64, t: u64) -> bool {
+    let f = dw(disk, D_AIO)
+    if st(S_PLANT_MIXED) != 0 || f == 0 || !boot_info.cmdline_has("pax.p2mixed") {
+        return false
+    }
+    var i = rd(f + CH_HEAD * 8)
+    if dw(disk, D_AIOBUSY) != 0 && rd(f + AIO_KIND * 8) == 1 {
+        i = rd(f + AIO_CSEQ * 8) + rd(f + AIO_N * 8)
+    }
+    var datas: u64 = 0
+    var pairs: u64 = 0
+    var prev: u64 = 0
+    while i < t {
+        let e = ch_entry(f, i)
+        if e != 0 && ew(e, E_OP) == vblk.T_OUT && (ew(e, E_TAG) >> 8) & 255 == O_DATA {
+            datas += 1
+            if prev != 0 && ew(prev, E_OP) == vblk.T_OUT && (ew(prev, E_TAG) >> 8) & 255 != O_DATA &&
+                ew(prev, E_DEV) == ew(e, E_DEV) && ew(prev, E_N) == 8 && ew(e, E_N) == 8 &&
+                ew(e, E_SECTOR) == ew(prev, E_SECTOR) + 8 {
+                pairs += 1
+            }
+        }
+        prev = e
+        i += 1
+    }
+    if datas != 1 || pairs != 1 {
+        return false
+    }
+    put_st(S_PLANT_MIXED, 1)
+    log.put("plant: one call's metadata and data writes sent as one request at its end, under the lock")
+    log.end()
+    true
 }
 
 /// pax#849: this call's write-through writes to device `d`'s disk (`mark`'s,

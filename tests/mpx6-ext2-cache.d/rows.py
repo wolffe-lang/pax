@@ -841,7 +841,11 @@ class Suite:
         row is judged each take."""
         fs, opts, bus, mib, rounds, execs, phases = KLOCK_BOOTS[row]
         raw = "raw" in phases
-        line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
+        # control: the native BIOS write-through boot writes one block under a new indirect block in its window, its
+        # call's two writes sent as one request and waited for under the lock at the call's end (`pax.p2mixed`)
+        control = (row, self.tier, self.fw) == ("klockwt", "native", "bios")
+        line = (f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}"
+                + (",mixed" if control else "") + (" /dev/sdb" if raw else ""))
         if (row, self.tier, self.fw) == ("klockwt", "native", "bios") and getattr(self, "probe", None):
             self.budget_call_control()  # a built suite's (rows-selftest's canned suite has no probe)
         self.judged, self.faulted = set(), set()
@@ -851,7 +855,7 @@ class Suite:
             self.faulted = set()
             name = row if take == 1 else f"{row}-take{take}"
             disk, text, rc = self.boot(name, line, self.klock_disks[fs], fs, ahci=bus == "ahci", opts=opts,
-                                       usb=bus == "usb", raw=raw)
+                                       usb=bus == "usb", raw=raw, cmdline="pax.p2mixed" if control else None)
             self.klock_take(row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs)
             if not self.faulted:
                 break
