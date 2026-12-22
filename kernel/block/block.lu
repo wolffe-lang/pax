@@ -435,6 +435,44 @@ const EV_STRAY: u64 = 10
 const IO_MAP_MAX: u64 = 4096 // the map's frames at most (16 MiB)
 const U_READ: u64 = 1
 const U_WRITTEN: u64 = 2
+// px261 (1b): a second frame of counters (physical, taken by `state_up`; 0 when none could be had, and then nothing is
+// counted there): the cache's lookups by class with every HIT_EVERY-th timed, three ext2 sites' calls with every
+// SITE_EVERY-th timed. IO2_* are its words.
+const S_IO2: u64 = 482
+const IO2_HITS: u64 = 0 // HCLASSES: the lookups that hit, by class (HC_*)
+const IO2_HCYC: u64 = 12 // HCLASSES: the sampled hits' TSC cycles, by class
+const IO2_HSAMP: u64 = 24 // HCLASSES: the sampled hits, by class
+const IO2_HSMISS: u64 = 36 // the sampled lookups that missed (their time is a read's: not summed)
+const IO2_HMISSES: u64 = 37 // the lookups that missed, every class
+const IO2_HCALLS: u64 = 38 // the lookups: hits and misses (the sampling's count)
+const IO2_HHIST: u64 = 39 // 10: the sampled hits by cycles: under 64, 128, 256, ... 16,384, more
+const IO2_HOVH: u64 = 49 // an empty pair of TSC reads timed with each sampled hit: their cycles, summed
+const IO2_SITE: u64 = 50 // SITES x 3: each site's calls, sampled calls and their cycles
+const IO2_HCNEXT: u64 = 60 // the class `get_c` left for the next lookup, plus one (0 none)
+/// px261 (1b): the class a lookup is counted in: `get` other, `get_for_plan` plan, `data_block` data, `payload_block`
+/// payload; `get_c` the caller's (kernel/ext2: its superblock, group descriptors, inode table, directories, indirect
+/// blocks, extent nodes, bitmaps and journal blocks).
+pub const HC_OTHER: u64 = 0
+pub const HC_SB: u64 = 1
+pub const HC_GD: u64 = 2
+pub const HC_INODE: u64 = 3
+pub const HC_DIR: u64 = 4
+pub const HC_IND: u64 = 5
+pub const HC_EXT: u64 = 6
+pub const HC_BMAP: u64 = 7
+const HC_PAY: u64 = 8
+const HC_DATA: u64 = 9
+const HC_PLAN: u64 = 10
+pub const HC_JNL: u64 = 11
+const HCLASSES: u64 = 12
+const HIT_EVERY: u64 = 1024
+/// px261 (1b): kernel/ext2's timed sites (`site_in`, `site_out`): one inode's bytes (`inode_w`), one name looked up
+/// in one directory (`find`), one file block mapped (`bmap`).
+pub const SITE_INODE: u64 = 0
+pub const SITE_FIND: u64 = 1
+pub const SITE_BMAP: u64 = 2
+const SITES: u64 = 3
+const SITE_EVERY: u64 = 256
 
 // What the table read found.
 const PT_NONE: u64 = 0 // no 0x55aa: no table (silent)
@@ -781,6 +819,11 @@ pub const L_MAP: u64 = 7
 pub const L_KIND: u64 = 8
 pub const L_KREQ: u64 = 9
 pub const L_REUSE: u64 = 10
+pub const L_HITS: u64 = 11 // px261 (1b)
+pub const L_HCYC: u64 = 12
+pub const L_HSAMP: u64 = 13
+pub const L_HHIST: u64 = 14
+pub const L_HSITE: u64 = 15
 
 fn io_w(i: u64) -> u64 {
     st(S_IO + i)
@@ -790,13 +833,109 @@ fn io_bump(i: u64, by: u64) {
     put_st(S_IO + i, st(S_IO + i) + by)
 }
 
+/// px261 (1b): word `i` of the counters' second frame (S_IO2), 0 without one.
+fn io2(i: u64) -> u64 {
+    let f = st(S_IO2)
+    if f == 0 { 0 } else { rd(f + hh() + i * 8) }
+}
+
+fn io2_put(i: u64, v: u64) {
+    let f = st(S_IO2)
+    if f != 0 {
+        wr(f + hh() + i * 8, v)
+    }
+}
+
+fn io2_bump(i: u64, by: u64) {
+    io2_put(i, io2(i) + by)
+}
+
+/// px261 (1b): a lookup begins (`cached`, past its device checks): counted; its TSC when it is the HIT_EVERY-th,
+/// else 0.
+fn io_look() -> u64 {
+    let n = io2(IO2_HCALLS) + 1
+    io2_put(IO2_HCALLS, n)
+    if n % HIT_EVERY == 0 && st(S_IO2) != 0 { tsc() } else { 0 }
+}
+
+/// px261 (1b): the lookup begun at `t0` (sampled when not 0) hit, in class `c`: counted; sampled, its cycles to here
+/// summed and bucketed, with an empty pair of TSC reads' beside them.
+fn io_hit(c: u64, t0: u64) {
+    io2_bump(IO2_HITS + c, 1)
+    if t0 != 0 {
+        let t1 = tsc()
+        let e0 = tsc()
+        let e1 = tsc()
+        let cyc = if t1 > t0 { t1 - t0 } else { 0 }
+        io2_bump(IO2_HCYC + c, cyc)
+        io2_bump(IO2_HSAMP + c, 1)
+        io2_bump(IO2_HOVH, if e1 > e0 { e1 - e0 } else { 0 })
+        var b: u64 = 0
+        while b < 9 && cyc >= (64 << b) {
+            b += 1
+        }
+        io2_bump(IO2_HHIST + b, 1)
+    }
+}
+
+/// px261 (1b): the class of a lookup (`cached`'s first step, before any return): the one `get_c` left, taken; else
+/// by its caller, one of `cached`'s four: `data_block` (data, RP_REQUIRED), `payload_block` (data, its own purpose),
+/// `get` (metadata, RP_REQUIRED), `get_for_plan` (metadata, its own).
+fn io_class(data: bool, purpose: u64) -> u64 {
+    if base() == 0 {
+        return HC_OTHER
+    }
+    let left = io2(IO2_HCNEXT)
+    if left != 0 {
+        io2_put(IO2_HCNEXT, 0)
+        return left - 1
+    }
+    if data {
+        if purpose == RP_REQUIRED { HC_DATA } else { HC_PAY }
+    } else {
+        if purpose == RP_REQUIRED { HC_OTHER } else { HC_PLAN }
+    }
+}
+
+/// px261 (1b): the lookup begun at `t0` missed: counted (sampled, counted as such: its time is a read's).
+fn io_missed(t0: u64) {
+    io2_bump(IO2_HMISSES, 1)
+    if t0 != 0 {
+        io2_bump(IO2_HSMISS, 1)
+    }
+}
+
+/// px261 (1b): a call of kernel/ext2's site `k` (SITE_*) begins: counted; its TSC when it is the SITE_EVERY-th, else
+/// 0, for `site_out`.
+pub fn site_in(k: u64) -> u64 {
+    if base() == 0 || k >= SITES {
+        return 0
+    }
+    let n = io2(IO2_SITE + k * 3) + 1
+    io2_put(IO2_SITE + k * 3, n)
+    if n % SITE_EVERY == 0 && st(S_IO2) != 0 { tsc() } else { 0 }
+}
+
+/// px261 (1b): the call of site `k` that `site_in` began at `t0` ends: sampled (`t0` not 0), its cycles summed.
+pub fn site_out(k: u64, t0: u64) {
+    if t0 == 0 || base() == 0 || k >= SITES {
+        return
+    }
+    let t1 = tsc()
+    io2_bump(IO2_SITE + k * 3 + 1, 1)
+    io2_bump(IO2_SITE + k * 3 + 2, if t1 > t0 { t1 - t0 } else { 0 })
+}
+
 /// px261: word `k` of io line `line` (L_*), since the boot; 0 before the first disk or past the line. L_READS and
 /// L_RSECT by path (meta, data, run, queue, journal, other); L_SIZE by bucket (at most 1, 2, 4, 8, 16, 32, 64, 128,
 /// 256 sectors, more); L_LAT by bucket (under 64, 128, 256, 512 us, 1, 2, 4, 8, 16 ms, more), then the sum in us and
 /// the late; L_CACHE hits, misses, ready, inflight, taken (K_EVICTS), admitted; L_EVICT by reason (EV_*); L_AHEAD
 /// issued, used, unused; L_MAP on, frames, untracked; L_KIND by group (meta, data, other) x (cold, re-read, after a
 /// write); L_KREQ cold, re-read, after a write, untracked; L_REUSE by admissions since the unit left the cache (under
-/// 512, 2,048, 8,192, 32,768, 131,072, 524,288, more).
+/// 512, 2,048, 8,192, 32,768, 131,072, 524,288, more). px261 (1b): L_HITS the lookups that hit by class (HC_*);
+/// L_HCYC the sampled hits' cycles by class, then the empty TSC pairs'; L_HSAMP the sampled hits by class, the sampled
+/// misses, all misses, all lookups; L_HHIST the sampled hits by cycles (under 64, 128, ... 16,384, more), HIT_EVERY,
+/// the TSC's kHz; L_HSITE each site's calls, sampled calls and cycles (inode_w, find, bmap), SITE_EVERY.
 pub fn io_count(line: u64, k: u64) -> u64 {
     if base() == 0 {
         return 0
@@ -819,6 +958,18 @@ pub fn io_count(line: u64, k: u64) -> u64 {
     if line == L_KIND && k < 9 { return io_w(IO_KIND + k) }
     if line == L_KREQ && k < 4 { return io_w(IO_KREQ + k) }
     if line == L_REUSE && k < 7 { return io_w(IO_REUSE + k) }
+    if line == L_HITS && k < HCLASSES { return io2(IO2_HITS + k) }
+    if line == L_HCYC && k < HCLASSES { return io2(IO2_HCYC + k) }
+    if line == L_HCYC && k == HCLASSES { return io2(IO2_HOVH) }
+    if line == L_HSAMP && k < HCLASSES { return io2(IO2_HSAMP + k) }
+    if line == L_HSAMP && k == HCLASSES { return io2(IO2_HSMISS) }
+    if line == L_HSAMP && k == HCLASSES + 1 { return io2(IO2_HMISSES) }
+    if line == L_HSAMP && k == HCLASSES + 2 { return io2(IO2_HCALLS) }
+    if line == L_HHIST && k < 10 { return io2(IO2_HHIST + k) }
+    if line == L_HHIST && k == 10 { return HIT_EVERY }
+    if line == L_HHIST && k == 11 { return identity.hz() / 1000 }
+    if line == L_HSITE && k < SITES * 3 { return io2(IO2_SITE + k) }
+    if line == L_HSITE && k == SITES * 3 { return SITE_EVERY }
     0
 }
 
@@ -1343,6 +1494,7 @@ fn state_up() -> bool {
         return false
     }
     put_st(S_OWNERS, of) // the pull fix (part 5)
+    put_st(S_IO2, zeroed()) // px261 (1b): the counters' second frame; 0 when there is none: nothing counted there
     true
 }
 
@@ -5284,6 +5436,15 @@ pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
     cached(d, blk, bsize, false, RP_REQUIRED)
 }
 
+/// px261 (1b): `get`, its lookup counted in class `c` (HC_*; another number counts as HC_OTHER): the class is left
+/// for the next lookup, which `get` makes at once (`cached` takes it first, before any return).
+pub fn get_c(d: u64, blk: u64, bsize: u64, c: u64) -> u64 {
+    if base() != 0 {
+        io2_put(IO2_HCNEXT, (if c < HCLASSES { c } else { HC_OTHER }) + 1)
+    }
+    get(d, blk, bsize)
+}
+
 /// As `get`, but only for a checked metadata read before an extent step
 /// is admitted. A failed read refuses that step; it is not a lost write
 /// and does not abort the journal. Never for a read whose error is ignored.
@@ -5309,9 +5470,11 @@ pub fn payload_block(d: u64, blk: u64, bsize: u64) -> u64 {
 
 /// `data` marks file data; `purpose` (RP_*) says why it is read.
 fn cached(d: u64, blk: u64, bsize: u64, data: bool, purpose: u64) -> u64 {
+    let c = io_class(data, purpose) // px261 (1b): the class this lookup is counted in
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
+    let t0 = io_look() // px261 (1b): every lookup a hit or a miss of class `c`; every HIT_EVERY-th timed
     let k = key(d, bsize, blk)
     var s = find(k)
     if s != NB {
@@ -5321,8 +5484,10 @@ fn cached(d: u64, blk: u64, bsize: u64, data: bool, purpose: u64) -> u64 {
     if s != NB {
         kbump(K_HITS, 1)
         put_hw(s, H_FLAGS, as_data(hw(s, H_FLAGS) | B_REF, data))
+        io_hit(c, t0)
         return hw(s, H_PA) + hh()
     }
+    io_missed(t0)
     let v = victim()
     if v == NB {
         return 0
