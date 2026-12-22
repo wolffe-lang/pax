@@ -263,6 +263,9 @@
 #             data + clean metadata + written data + written metadata + refused writes landed, and more than none.
 #   IOCOUNT-MAP-<boot>    at end: iocount, the map on, at least one frame and at most IOCOUNT_MAP_FRAMES, none
 #             untracked; iocountoff, off, no frame, and every kind, request kind and reuse bucket 0.
+#   IOCOUNT-SPLIT-<boot>  at every point: /proc/pax-io's lines are PAXIO_LINES, in order, and /proc/pax-cpus' `io`
+#             lines are among PAXCPUS_IO (the probe's `iosrc: POINT FILE NAMES` lines), so the counters take no room
+#             from the processors' lines.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -327,6 +330,12 @@ IO_KINDS = tuple(f"{g}-{k}" for g in ("meta", "data", "other") for k in ("cold",
 IO_KREQ = ("cold", "reread", "written", "untracked")
 IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
 IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
+# The counters' own file: /proc/pax-io holds the eleven io-* lines, in this order, and /proc/pax-cpus none of them (its
+# `io`, `io-under`, `io-late` and `io-given-up` lines stay), so the counters never take a cpu line's room
+IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
+                 "io-kreq", "io-reuse")
+PAXIO_LINES = IOCOUNT_LINES
+PAXCPUS_IO = ("io", "io-under", "io-late", "io-given-up")
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -826,6 +835,35 @@ class Suite:
             return None
         return {k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)}
 
+    @staticmethod
+    def io_sources(text):
+        """px261: the probe's `iosrc: POINT FILE NAMES|absent` lines, {point: {file: [names] or None when absent}}."""
+        src = {}
+        for m in re.finditer(r"^iosrc: (\S+) (pax-cpus|pax-io) (\S+)$", text, re.M):
+            names = None if m.group(3) == "absent" else [] if m.group(3) == "-" else m.group(3).split(",")
+            src.setdefault(m.group(1), {})[m.group(2)] = names
+        return src
+
+    def io_split(self, name, text, points):
+        """px261: row `name`: at each of `points`, /proc/pax-io's lines are PAXIO_LINES in order and /proc/pax-cpus'
+        io lines are among PAXCPUS_IO."""
+        src, bad = self.io_sources(text), []
+        for p in points:
+            s = src.get(p, {})
+            if "pax-cpus" not in s or "pax-io" not in s:
+                bad.append(f"`{p}`: no iosrc line for " + " or ".join(f for f in ("pax-cpus", "pax-io") if f not in s))
+                continue
+            if s["pax-io"] is None:
+                bad.append(f"`{p}`: /proc/pax-io absent")
+            elif tuple(s["pax-io"]) != PAXIO_LINES:
+                bad.append(f"`{p}`: /proc/pax-io's lines {','.join(s['pax-io']) or '-'}, want {','.join(PAXIO_LINES)}")
+            extra = [n for n in s["pax-cpus"] if n not in PAXCPUS_IO]
+            if extra:
+                bad.append(f"`{p}`: /proc/pax-cpus still prints {','.join(extra)}")
+        self.row(name, not bad, "; ".join(bad[:3]) + (f" (and {len(bad) - 3} more)" if len(bad) > 3 else "") if bad else
+                 f"at {len(points)} points /proc/pax-io holds the {len(PAXIO_LINES)} counter lines and /proc/pax-cpus "
+                 f"none of them")
+
     def iocount(self, row):
         """px261: the counters' boot (`iocount` with the map, `iocountoff` without) and its rows."""
         on = row == "iocount"
@@ -834,10 +872,10 @@ class Suite:
                                    cmdline="pax.iomap" if on else None)
         self.common(row, text, rc, "iocount: end", "sda")
         pts = self.io_points(text)
-        need = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
-                "io-kreq", "io-reuse")
-        missing = [f"{p} {n}" for p in ("start", "hist0", "hist", "rr0", "rr1", "rr2", "cold0", "cold", "aw0", "aw",
-                                        "end") for n in need if n not in pts.get(p, {})]
+        need = IOCOUNT_LINES
+        points = ("start", "hist0", "hist", "rr0", "rr1", "rr2", "cold0", "cold", "aw0", "aw", "end")
+        self.io_split(f"IOCOUNT-SPLIT-{row}", text, points)
+        missing = [f"{p} {n}" for p in points for n in need if n not in pts.get(p, {})]
         if missing:
             for name in ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP") + (("REREAD",) if on else ()):
                 self.row(f"IOCOUNT-{name}-{row}", False, f"no {missing[0].split()[1]} line at `{missing[0].split()[0]}` "
