@@ -44,6 +44,9 @@ LATE_KEYS = ("seen", "over-16ms", "over-64ms", "over-256ms", "over-1024ms", "lat
 SITE_KEYS = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-exec")
 OWED_KEYS = ("bo-aioq", "bo-chain", "bo-dirty")
 LAST_KEY = "bo-nr"
+# the chain requests whose entries were of more than one origin: sent to a disk, and awaited holding the kernel lock
+# (kernel/block's `mixed_counts`); the write-through row reports them for its window and decides nothing by them
+MIXED_KEYS = ("mixed-sent", "mixed-under")
 
 
 def load_expected_red():
@@ -291,6 +294,48 @@ def check_coverage(rows):
     return passed
 
 
+def klockwt_mixed(rows):
+    """The write-through window's chain requests of mixed origins: one KLOCKWT MIXED line a take, the row's verdict
+    the same with and without them."""
+    name = "IO-UNDER-KLOCK-klockwt"
+    text = take(rows, out=("write",), site={"write": "bo-end"}).replace("klock: wrote 2 x 32 MiB in 130 ms",
+                                                                        "klock: wrote 1 x 8 MiB in 900 ms")
+    counts = {"start": (5, 0), "write": (7, 1)}
+
+    def receipt(mixed):
+        lines = []
+        for line in text.splitlines():
+            if line.startswith("klock-late: "):
+                ph = line.split()[1]
+                line += f" bo-p2-data 0 bo-p2-nondata {int(ph != 'start')}"
+                if mixed:
+                    sent, under = counts.get(ph, (9, 1))
+                    line += f" mixed-sent {sent} mixed-under {under}"
+            lines.append(line)
+        return "\n".join(lines) + "\n"
+
+    good = 0
+    for title, mixed, want in (
+            ("counted", True, "KLOCKWT MIXED (native bios) take 1: 2 chain requests of mixed origins sent to the disk "
+             "and 1 awaited holding the kernel lock in the write window"),
+            ("not counted", False, "KLOCKWT MIXED (native bios) take 1: no mixed-sent or mixed-under count in the write "
+             "window")):
+        try:
+            said, boots, failed = run_case(rows, [receipt(mixed)], row="klockwt")
+        except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
+            said, boots, failed = [f"EXCEPTION {type(e).__name__}: {e}"], -1, -1
+        lines = [line for line in said if line.startswith("KLOCKWT MIXED ")]
+        ok = (boots, failed) == (1, 0) and lines == [want] and [w for w, _ in verdicts(said, name)] == ["PASS"] and \
+            [w for w, _ in verdicts(said, "KLOCKWT")] == ["JUDGED"]
+        print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST write-through mixed-origin requests {title}: one KLOCKWT "
+              "MIXED line, the verdict unchanged" + ("" if ok else f"; got {lines}, {boots} boots, failed {failed}"))
+        if not ok:
+            for line in said:
+                print("    | " + line[:220])
+        good += ok
+    return good, 2
+
+
 def main():
     rows = load_rows()
     covered_pass = {n: ["PASS"] for n in COVERED}
@@ -369,7 +414,7 @@ def main():
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
     # pax#957: the kernel prints every pair the judge reads (kernel/procfs's io-line, after budget-out)
     procfs = (HERE.parents[1] / "kernel/procfs/procfs.lu").read_text()
-    pairs = SITE_KEYS + OWED_KEYS + (LAST_KEY,)
+    pairs = SITE_KEYS + OWED_KEYS + (LAST_KEY,) + MIXED_KEYS
     unprinted = [k for k in pairs if procfs.count(f'" {k} "') != 1]
     same = (getattr(rows, "LATE_SITES", None), getattr(rows, "LATE_OWED", None), getattr(rows, "LATE_LAST", None)) == (
         SITE_KEYS, OWED_KEYS, LAST_KEY)
@@ -379,8 +424,9 @@ def main():
           + ("prints each once" if not unprinted else f"does not print {', '.join(unprinted)} (each once)"))
     good += printed
     wt_good, wt_total = klockwt_cases(rows)
-    good += wt_good + check_coverage(rows)
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2
+    mixed_good, mixed_total = klockwt_mixed(rows)
+    good += wt_good + check_coverage(rows) + mixed_good
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
