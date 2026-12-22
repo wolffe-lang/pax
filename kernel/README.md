@@ -2059,6 +2059,36 @@ the queue's and the chain's).
 | `ext2/` | `rprefetch` says which blocks are read-ahead |
 | `procfs/` | /proc/pax-cpus' eleven io lines (`io_line`) |
 | `kmain_console.lu` | `pax.iomap` |
+| `block/` (1b) | S_IO2's frame (IO2_*): `io_look`, `io_hit`, `io_missed`, `io_class`, `get_c`, `site_in`, `site_out`; `iomap_on` takes the map's pool, `io_frame` draws on it |
+| `ext2/` (1b) | `getc` names each lookup's class; `inode_w`, `find` and `bmap` timed (`inode_w_of`, `find_of`, `bmap_of` their bodies) |
+| `procfs/` (1b) | the five io-h* lines after the cpu lines |
 
 tests/mpx6-ext2-cache's two boots `iocount` and `iocountoff` (with and without the map) hold the counters to raw reads
 of known sizes and offsets, a cold file read once, and a file written past the cache and read back.
+
+### The cache's lookups (px261, step 1b)
+
+Five more lines come after the `cpu` lines, each written only when it fits whole in the page, so none takes a `cpu`
+line's room. Every lookup in the cache (`cached`: `get`, `get_for_plan`, `data_block`, `payload_block`, and `get_c`,
+which names a class) is counted once as a hit or a miss of one class: `ot` (other: `get` untagged), `sb`
+(superblock), `gd` (group descriptors), `in` (the inode table), `dr` (directories), `ix` (indirect blocks), `ex`
+(extent nodes), `bm` (bitmaps), `py` (a file's bytes for a reader: `payload_block`), `dt` (`data_block`), `pl`
+(`get_for_plan`), `jn` (the journal's blocks read by ext2). kernel/ext2 names the class at each lookup.
+
+- `io-hits`: the lookups that hit, by class; they sum to `io-cache`'s `hits`.
+- `io-hsamp`: every 1,024th lookup (by its number) is timed with the TSC from its start to a hit's return: the timed
+  hits by class, the timed lookups that missed (`miss`: a miss's time is a read's, not summed), every miss (`misses`)
+  and every lookup (`calls`, the hits and the misses).
+- `io-hcyc`: the timed hits' cycles by class; `ovh` an empty pair of TSC reads timed beside each, summed, so that a
+  reader can take the timer's own cost off.
+- `io-hhist`: the timed hits by cycles, under `64`, `128`, `256`, `512`, `1k`, `2k`, `4k`, `8k`, `16k` and `more`;
+  `every` (1,024) and `khz` (the TSC's rate).
+- `io-hsite`: three kernel/ext2 sites, each call counted and every 256th timed: `ic`, `is`, `iy` for `inode_w` (one
+  inode's bytes: its group descriptor's and inode table's lookups), `fc`, `fs`, `fy` for `find` (one name looked up in
+  one directory, every block scanned), `mc`, `ms`, `my` for `bmap` (one file block mapped); `every` (256). `find` and
+  `bmap` read inodes, so the sites' times overlap.
+
+The map (`pax.iomap`) takes a pool of 1,024 zeroed frames when it is turned on and draws only on it: no frame is taken
+or zeroed where a request ends (`reap` runs in the timer's interrupt) or a buffer leaves the cache. A unit the pool
+cannot hold is counted `untracked`. tests/mpx6-ext2-cache's boot `hits` holds the lines to a directory scanned 2,048
+times and a file stat'ed 2,048 times.
