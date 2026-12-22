@@ -219,6 +219,23 @@
 #             data + clean metadata + written data + written metadata + refused writes landed, and more than none.
 #   IOCOUNT-MAP-<boot>    at end: iocount, the map on, at least one frame and at most IOCOUNT_MAP_FRAMES, none
 #             untracked; iocountoff, off, no frame, and every kind, request kind and reuse bucket 0.
+# The cache's lookups by class and their sampled cost (px261, step 1b): /proc/pax-cpus' io-h* lines after the cpu
+# lines (kernel/block's `cached`: each lookup a hit or a miss of one class, HITS_CLASSES; every HITS_EVERY-th lookup
+# timed with the TSC; three ext2 sites, inode_w, find and bmap, counted and every 256th timed). One boot on the
+# iocount disk (C0-iocount's), `churn hits /mnt`: /mnt/hd made with 200 files (three 4 KiB blocks of names), `h0`; a
+# missing name in it stat'ed HITS_N times, `h1`; one of its files stat'ed HITS_N times, `h2`.
+#   hits      C1, C2 and C5 as above, and:
+#   HITS-BOOKS-hits   at h0, h1 and h2: the classes' hits sum to io-cache's hits; the lookups (`calls`) are the hits
+#             and the misses.
+#   HITS-SAMPLE-hits  at h0, h1 and h2: the sampled hits and the sampled misses are calls / HITS_EVERY; the cycle
+#             buckets sum to the sampled hits; `every` HITS_EVERY and the TSC's rate above 0; each site's samples its
+#             calls / 256.
+#   HITS-DIR-hits     h0..h1: dir hits at least HITS_N times /mnt/hd's blocks; find's calls at least HITS_N; at most
+#             8 misses.
+#   HITS-INODE-hits   h1..h2: inode hits and group-descriptor hits each at least HITS_N; inode_w's calls at least
+#             HITS_N.
+#   HITS-COST-hits    h0..h2: some lookups sampled; a sampled hit's mean, less the empty TSC pair's, 1 to 100,000
+#             cycles; the empty pair's mean 1 to 10,000.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -252,10 +269,10 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "iocount", "iocountoff")
+        "waitrec", "waitread", "iocount", "iocountoff", "hits")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "iocount", "iocountoff")
+                "waitrec", "waitread", "iocount", "iocountoff", "hits")
 # px261: the counters' two boots (with and without the map), their disk and /cold, the map's frames at most, and the
 # read-back file's 4 KiB units
 IOCOUNT_ROWS = ("iocount", "iocountoff")
@@ -273,6 +290,15 @@ IO_KINDS = tuple(f"{g}-{k}" for g in ("meta", "data", "other") for k in ("cold",
 IO_KREQ = ("cold", "reread", "written", "untracked")
 IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
 IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
+# px261 (1b): the hits' boot, its stats, the classes (other, superblock, group descriptors, inode table, directories,
+# indirect blocks, extent nodes, bitmaps, payload, data, plan, journal), the sampling periods, and the io-h* lines
+HITS_ROWS = ("hits",)
+HITS_N = 2048
+HITS_CLASSES = ("ot", "sb", "gd", "in", "dr", "ix", "ex", "bm", "py", "dt", "pl", "jn")
+HITS_EVERY = 1024
+HITS_SITE_EVERY = 256
+HITS_LINES = ("io-hits", "io-hcyc", "io-hsamp", "io-hhist", "io-hsite")
+HITS_HIST = ("64", "128", "256", "512", "1k", "2k", "4k", "8k", "16k", "more")
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -861,6 +887,88 @@ class Suite:
                  + ("" if on else f"; kinds {sum(k.values())}, request kinds {sum(q.values())}, reuse {sum(u.values())}"))
         self.fsck(row, disk)
 
+    def hits(self, row):
+        """px261 (1b): the cache's lookups by class and their sampled cost (`churn hits /mnt`) and its rows."""
+        disk, text, rc = self.boot(row, "/bin/churn hits /mnt", self.iocount_disk, "ext2", ahci=True)
+        self.common(row, text, rc, "hits: end", "sda")
+        pts = self.io_points(text)
+        names = ("BOOKS", "SAMPLE", "DIR", "INODE", "COST")
+        missing = [f"{p} {n}" for p in ("h0", "h1", "h2") for n in ("io-cache",) + HITS_LINES if n not in pts.get(p, {})]
+        if missing:
+            for name in names:
+                self.row(f"HITS-{name}-{row}", False, f"no {missing[0].split()[1]} line at `{missing[0].split()[0]}` "
+                         f"({len(missing)} lines missing): the kernel prints none")
+            self.fsck(row, disk)
+            return
+        cls = lambda line: sum(line.get(c, 0) for c in HITS_CLASSES)
+        # HITS-BOOKS: every hit in one class; every lookup a hit or a miss
+        bad = []
+        for p in ("h0", "h1", "h2"):
+            h, s = pts[p]["io-hits"], pts[p]["io-hsamp"]
+            if cls(h) != pts[p]["io-cache"].get("hits", -1):
+                bad.append(f"{p}: classes {cls(h)}, io-cache hits {pts[p]['io-cache'].get('hits')}")
+            if s.get("calls", -1) != cls(h) + s.get("misses", 0):
+                bad.append(f"{p}: calls {s.get('calls')}, hits {cls(h)} + misses {s.get('misses')}")
+        h2 = pts["h2"]["io-hits"]
+        self.row(f"HITS-BOOKS-{row}", not bad, "; ".join(bad) if bad else
+                 f"at h0, h1 and h2 the classes' hits are io-cache's ({cls(h2)} at h2) and the lookups the hits and "
+                 f"misses ({pts['h2']['io-hsamp']['calls']})")
+        # HITS-SAMPLE: every HITS_EVERY-th lookup sampled, the buckets whole, each site's every 256th
+        bad = []
+        for p in ("h0", "h1", "h2"):
+            s, hh, st = pts[p]["io-hsamp"], pts[p]["io-hhist"], pts[p]["io-hsite"]
+            if cls(s) + s.get("miss", 0) != s.get("calls", 0) // HITS_EVERY:
+                bad.append(f"{p}: sampled {cls(s)} + {s.get('miss', 0)}, calls {s.get('calls', 0)} / {HITS_EVERY}")
+            if sum(hh.get(b, 0) for b in HITS_HIST) != cls(s):
+                bad.append(f"{p}: buckets {sum(hh.get(b, 0) for b in HITS_HIST)}, sampled hits {cls(s)}")
+            if hh.get("every") != HITS_EVERY or not hh.get("khz", 0) > 0:
+                bad.append(f"{p}: every {hh.get('every')}, khz {hh.get('khz')}")
+            for site in "ifm":
+                if st.get(site + "s", -1) != st.get(site + "c", 0) // HITS_SITE_EVERY:
+                    bad.append(f"{p}: site {site} samples {st.get(site + 's')}, calls {st.get(site + 'c')} / "
+                               f"{HITS_SITE_EVERY}")
+            if st.get("every") != HITS_SITE_EVERY:
+                bad.append(f"{p}: sites every {st.get('every')}")
+        self.row(f"HITS-SAMPLE-{row}", not bad, "; ".join(bad) if bad else
+                 f"every {HITS_EVERY}th lookup sampled at h0, h1 and h2 ({cls(pts['h2']['io-hsamp'])} hits, "
+                 f"{pts['h2']['io-hsamp'].get('miss', 0)} misses at h2); the buckets whole; each site's every "
+                 f"{HITS_SITE_EVERY}th call")
+        d = lambda a, b, n: self.io_diff(pts, a, b, n)
+        # HITS-DIR: the missing name looked up HITS_N times, every block of /mnt/hd scanned each time
+        got = re.search(r"^hits: hd (\d+) bytes$", text, re.M)
+        blocks = int(got.group(1)) // 4096 if got else 0
+        dh, ds, dm = d("h0", "h1", "io-hits"), d("h0", "h1", "io-hsite"), d("h0", "h1", "io-hsamp")
+        bad = []
+        if blocks < 2:
+            bad.append("/mnt/hd: " + (f"{got.group(1)} bytes" if got else "no `hits: hd` line"))
+        if dh.get("dr", 0) < HITS_N * blocks:
+            bad.append(f"missing-name stats: dir +{dh.get('dr', 0)}, want >= {HITS_N * blocks}")
+        if ds.get("fc", 0) < HITS_N:
+            bad.append(f"find calls +{ds.get('fc', 0)}, want >= {HITS_N}")
+        if dm.get("misses", 0) > 8:
+            bad.append(f"misses +{dm.get('misses', 0)}, want <= 8")
+        self.row(f"HITS-DIR-{row}", not bad, "; ".join(bad) if bad else
+                 f"{HITS_N} missing-name stats in a directory of {blocks} blocks: dir +{dh.get('dr', 0)}, find calls "
+                 f"+{ds.get('fc', 0)}, misses +{dm.get('misses', 0)}")
+        # HITS-INODE: one file stat'ed HITS_N times, each stat reading its inode's fields
+        dh, ds = d("h1", "h2", "io-hits"), d("h1", "h2", "io-hsite")
+        bad = [f"file stats: {k} +{dh.get(c, 0)}, want >= {HITS_N}" for k, c in (("inode", "in"), ("gd", "gd"))
+               if dh.get(c, 0) < HITS_N]
+        if ds.get("ic", 0) < HITS_N:
+            bad.append(f"inode_w calls +{ds.get('ic', 0)}, want >= {HITS_N}")
+        self.row(f"HITS-INODE-{row}", not bad, "; ".join(bad) if bad else
+                 f"{HITS_N} file stats: inode +{dh.get('in', 0)}, gd +{dh.get('gd', 0)}, inode_w calls "
+                 f"+{ds.get('ic', 0)}")
+        # HITS-COST: the sampled hits' cycles, less the empty TSC pair's
+        dc, ds = d("h0", "h2", "io-hcyc"), d("h0", "h2", "io-hsamp")
+        n = cls(ds)
+        mean = (cls(dc) - dc.get("ovh", 0)) / n if n else 0
+        ovh = dc.get("ovh", 0) / n if n else 0
+        ok = n > 0 and 1 <= mean <= 100000 and 1 <= ovh <= 10000
+        self.row(f"HITS-COST-{row}", ok, f"{n} sampled hits h0..h2: mean {mean:.0f} cycles less the empty pair's "
+                 f"{ovh:.0f}" + ("" if ok else ", want 1 to 100,000 and 1 to 10,000"))
+        self.fsck(row, disk)
+
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
              raw=False, kernel=None, cmdline=None, smp=None):
         kernel = kernel or self.kernels[self.tier]  # pax#957: the witness boots its hold kernel
@@ -1335,7 +1443,7 @@ def main():
         s.build_klock()
     if any(r in WAIT_ROWS for r in rows):
         s.build_wait()
-    if any(r in IOCOUNT_ROWS for r in rows):
+    if any(r in IOCOUNT_ROWS or r in HITS_ROWS for r in rows):
         s.build_iocount()
     for fw in legs:
         if fw == "uefi" and not ovmf():
@@ -1369,6 +1477,8 @@ def main():
                     s.klock(r)
                 elif r in IOCOUNT_ROWS:
                     s.iocount(r)
+                elif r in HITS_ROWS:
+                    s.hits(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
