@@ -435,9 +435,10 @@ const EV_STRAY: u64 = 10
 const IO_MAP_MAX: u64 = 4096 // the map's frames at most (16 MiB)
 const U_READ: u64 = 1
 const U_WRITTEN: u64 = 2
+const IO_POOL_FRAMES: u64 = 1024 // px261 (1b): the map's pool (4 MiB), taken by `iomap_on`: its only frames
 // px261 (1b): a second frame of counters (physical, taken by `state_up`; 0 when none could be had, and then nothing is
 // counted there): the cache's lookups by class with every HIT_EVERY-th timed, three ext2 sites' calls with every
-// SITE_EVERY-th timed. IO2_* are its words.
+// SITE_EVERY-th timed, and the map's pool. IO2_* are its words.
 const S_IO2: u64 = 482
 const IO2_HITS: u64 = 0 // HCLASSES: the lookups that hit, by class (HC_*)
 const IO2_HCYC: u64 = 12 // HCLASSES: the sampled hits' TSC cycles, by class
@@ -448,6 +449,7 @@ const IO2_HCALLS: u64 = 38 // the lookups: hits and misses (the sampling's count
 const IO2_HHIST: u64 = 39 // 10: the sampled hits by cycles: under 64, 128, 256, ... 16,384, more
 const IO2_HOVH: u64 = 49 // an empty pair of TSC reads timed with each sampled hit: their cycles, summed
 const IO2_SITE: u64 = 50 // SITES x 3: each site's calls, sampled calls and their cycles
+const IO2_POOL: u64 = 59 // the map's pool: its first free frame (physical; each free frame's word 0 the next), 0 none
 const IO2_HCNEXT: u64 = 60 // the class `get_c` left for the next lookup, plus one (0 none)
 /// px261 (1b): the class a lookup is counted in: `get` other, `get_for_plan` plan, `data_block` data, `payload_block`
 /// payload; `get_c` the caller's (kernel/ext2: its superblock, group descriptors, inode table, directories, indirect
@@ -973,23 +975,39 @@ pub fn io_count(line: u64, k: u64) -> u64 {
     0
 }
 
-/// px261: the map on (`pax.iomap` on the command line: kmain_console, after `start`). Its frames are taken as units
-/// are first seen and kept, at most IO_MAP_MAX.
+/// px261: the map on (`pax.iomap` on the command line: kmain_console, after `start`). px261 (1b): its pool is taken
+/// here, IO_POOL_FRAMES zeroed frames (as many as there are): the map draws on it alone, so no frame is taken or zeroed
+/// where a request ends (`reap` runs in the timer's interrupt) or a buffer leaves the cache.
 pub fn iomap_on() {
-    if base() != 0 {
-        put_st(S_IO + IO_MAP_ON, 1)
+    if base() == 0 {
+        return
+    }
+    put_st(S_IO + IO_MAP_ON, 1)
+    var k: u64 = 0
+    while k < IO_POOL_FRAMES && st(S_IO2) != 0 {
+        let f = zeroed()
+        if f == 0 {
+            return
+        }
+        wr(f + hh(), io2(IO2_POOL))
+        io2_put(IO2_POOL, f)
+        k += 1
     }
 }
 
-/// px261: a frame for the map, zeroed (physical; 0 when the map has its IO_MAP_MAX or none can be had).
+/// px261: a frame for the map, zeroed (physical; 0 when the map has its IO_MAP_MAX or its pool is spent). px261 (1b):
+/// from the pool `iomap_on` took, its link word cleared.
 fn io_frame() -> u64 {
     if io_w(IO_MAP_FRAMES) >= IO_MAP_MAX {
         return 0
     }
-    let f = zeroed()
-    if f != 0 {
-        io_bump(IO_MAP_FRAMES, 1)
+    let f = io2(IO2_POOL)
+    if f == 0 {
+        return 0
     }
+    io2_put(IO2_POOL, rd(f + hh()))
+    wr(f + hh(), 0)
+    io_bump(IO_MAP_FRAMES, 1)
     f
 }
 
