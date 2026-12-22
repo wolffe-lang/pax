@@ -2041,6 +2041,13 @@ fn exit_thread(f: u64, a0: u64) -> u64 {
     sched.end_thread(f, (a0 & 0xff) << 8)
 }
 
+// pax#957: the call a spent budget's receipt names (kernel/block's `budget_out_at`): the system call number + 1, or 0
+// (none) when the number is above 2^32 - 1. The number is the caller's register, read before any range check: all
+// ones + 1 would overflow, which traps.
+fn budget_call_number(nr: u64) -> u64 {
+    if nr <= 0xffffffff { nr + 1 } else { 0 }
+}
+
 /// The system call in `f`, served: `syscall`'s frame.
 fn serve(f: u64) -> u64 {
     let nr = word(f, W_RAX)
@@ -2058,7 +2065,7 @@ fn serve(f: u64) -> u64 {
     while bw != 0 {
         let spent = brounds >= IO_ROUNDS
         if spent {
-            block.budget_out_at(block.BO_BOUNDARY, nr + 1) // pax#957: the rounds spent: the commit is waited for under the lock
+            block.budget_out_at(block.BO_BOUNDARY, budget_call_number(nr)) // pax#957: the rounds spent: the commit is waited for under the lock
         }
         if spent || !block.gap(block.disk_of(bw - 1)) {
             let _n = tree.boundary_again(true)

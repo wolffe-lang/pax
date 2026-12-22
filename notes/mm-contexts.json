@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "f7754e386c97779987e67ee2848c46e38212dc153a51bb59ebc2d50018fa3467"
+    "sha256": "197cd61ae87af1013b20669c3c577ec6de9c1a8927a5b3affb51ac8010acb164"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1215,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "456cd1ebee2f1a9e871496ac779eb22b9f27d5d1878dba2c658c83148ddaf970"
+    "sha256": "fc51ffc6c4dddce8b89121cbd2258c72a906da59e80c2f18f46f96090f7c4ecd"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1251,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "c80d9b27fb431c823b8904a08b92e7066244bb3210fc49d2461535da9254bbfc"
+    "sha256": "278d67420a605509f075a25062246f23769745fba3ffff21d576e6ab082d62d3"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1275,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "01ac087ff499481a8a1c222e434aab18b30080f404a93269b7f5f7170e2a9a0e"
+    "sha256": "032a5dc4f98355e741e3fcc6df51ef2e0d6083272ed13fab961af48087e043e4"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
