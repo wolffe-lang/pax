@@ -883,6 +883,8 @@ class Suite:
         """Validate both P2 site/role snapshots and their relation to measured waits."""
         keys = (LATE_OUT,) + LATE_SITES + P2_ROLES
         for phase in (a, b):
+            if phase in self.late_ambiguous:
+                return f"duplicate P2 attribution in {phase}"
             sample = self.late[phase]
             if any(k not in sample for k in keys):
                 return f"missing P2 attribution in {phase}"
@@ -967,10 +969,14 @@ class Suite:
         for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + r"(?: [a-z-]+ \d+)*$",
                              text, re.M):
             under[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
-        self.late = {}
+        self.late, self.late_ambiguous = {}, set()
         for m in re.finditer(r"^klock-late: (\S+) ((?:[a-z0-9-]+ \d+)(?: [a-z0-9-]+ \d+)*)$", text, re.M):
+            phase = m.group(1)
             pairs = m.group(2).split()
-            self.late[m.group(1)] = {pairs[i]: int(pairs[i + 1]) for i in range(0, len(pairs), 2)}
+            keys = pairs[::2]
+            if phase in self.late or len(set(keys)) != len(keys):
+                self.late_ambiguous.add(phase)
+            self.late[phase] = {k: int(v) for k, v in zip(keys, pairs[1::2])}
         return io, under
 
     def klock_take(self, row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs):
