@@ -337,7 +337,7 @@ const S_BO_END: u64 = 53
 const S_BO_FLUSHER: u64 = 54
 const S_BO_FAULT: u64 = 55
 const S_BO_EXEC: u64 = 56
-// pax#957: the last spend's call, its number + 1 (0: the last was not a call's), and, summed over the spends, what
+// pax#957: the last spend's call, its number + 1 (0: its site recorded none), and, summed over the spends, what
 // the disks still owed at each: buffers queued for the cache's requests (S_AIOQ), chain entries not finished, dirty
 // buffers
 const S_BO_NR: u64 = 57
@@ -783,7 +783,7 @@ pub const BO_FAULT: u64 = 4
 pub const BO_EXEC: u64 = 5
 
 /// pax#957: a budget spent (`budget_out`) at site `site` (BO_*), by call
-/// `nr` + 1 (0 when no call's): counted at its site, the call kept as the
+/// `nr` + 1 (0: none recorded): counted at its site, the call kept as the
 /// last, and what the disks still owed added to the sums. Under the kernel
 /// lock.
 pub fn budget_out_at(site: u64, nr: u64) {
