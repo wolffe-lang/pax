@@ -865,8 +865,13 @@ class Suite:
         self.klockwt_legs[tier, fw] = judged
         say(f"{'JUDGED' if judged else 'NOT-JUDGED'} KLOCKWT ({tier} {fw}) {KLOCKWT_IO}")
 
-    def klockwt_summary(self, tiers, firmwares):
-        planned = {(tier, fw) for tier in tiers for fw in firmwares}
+    def klockwt_summary(self, tiers, firmwares, skipped=()):
+        """Every selected write-through leg JUDGED or NOT-JUDGED; the legs of a firmware skipped on purpose (`skipped`:
+        UEFI without OVMF, not required) are said as skipped and counted apart, neither judged nor not."""
+        skipped_legs = {(tier, fw) for tier in tiers for fw in skipped}
+        for tier, fw in sorted(skipped_legs):
+            say(f"SKIP KLOCKWT ({tier} {fw}) {KLOCKWT_IO}: no OVMF firmware on this host, UEFI not required")
+        planned = {(tier, fw) for tier in tiers for fw in firmwares} - skipped_legs
         got = getattr(self, "klockwt_legs", {})
         for tier, fw in sorted(planned - got.keys()):
             self.klockwt_leg(tier, fw, False)
@@ -874,7 +879,8 @@ class Suite:
         # Do not double-count failed/host-unsound rows that already made the suite red.
         if judged != len(planned) and not self.failed:
             self.failed += 1
-        return f"; KLOCKWT judged {judged}/{len(planned)} legs"
+        note = f", {len(skipped_legs)} skipped" if skipped_legs else ""
+        return f"; KLOCKWT judged {judged}/{len(planned)} legs{note}"
 
     def late_window(self, a, b):
         """pax#957: the klock-late differences from phase a to b ({name: n}), or None when either line is missing."""
@@ -1220,12 +1226,14 @@ def main():
         s.build_klock()
     if any(r in WAIT_ROWS for r in rows):
         s.build_wait()
+    skipped = []  # firmwares skipped on purpose: their write-through legs are counted as skipped, not unjudged
     for fw in legs:
         if fw == "uefi" and not ovmf():
             if os.environ.get("PAX_REQUIRE_UEFI") == "1":
                 s.row("C0-uefi", False, "no OVMF firmware and PAX_REQUIRE_UEFI=1")
             else:
                 say("SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)")
+                skipped.append(fw)
             continue
         for tier in a.tiers:
             s.tier, s.fw = tier, fw
@@ -1252,7 +1260,7 @@ def main():
                     s.klock(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
-    coverage = s.klockwt_summary(a.tiers, legs) if "klockwt" in rows else ""
+    coverage = s.klockwt_summary(a.tiers, legs, skipped) if "klockwt" in rows else ""
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
     say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows" + (f"; {unsound} HOST-UNSOUND" if unsound else "") + ")")
         + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}"
