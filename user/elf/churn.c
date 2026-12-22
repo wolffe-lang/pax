@@ -138,6 +138,14 @@
                         `end`; `iocount: end`. The bytes: MNT/cold's byte i is
                         (i * 131 + (i >> 12) * 7) mod 256, as the suite made
                         it; MNT/aw's (i * 29 + (i >> 16)) mod 256 xor 0x5a.
+     churn hits MNT     px261 (1b): the cache's lookups by class and their
+                        sampled cost (/proc/pax-cpus' io-h* lines, printed
+                        as iocount's are). MNT/hd made with 200 empty files
+                        (`f000-a-name-long-enough-to-fill-blocks` up to
+                        f199-...), its size said (`hits: hd N bytes`),
+                        sync(2), `h0`; MNT/hd/zz-not-there stat'ed 2,048
+                        times (ENOENT each time), `h1`; MNT/hd/f000-... stat'ed
+                        2,048 times, `h2`; `hits: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -1063,6 +1071,40 @@ static int iocount(const char *mnt, const char *dev) {
     return 0;
 }
 
+/* px261 (1b): the cache's lookups by class: a directory of 200 names (three 4 KiB blocks), a missing name in it
+   looked up 2,048 times, then one of its files stat'ed 2,048 times, the io lines at each point. */
+static int hits(const char *mnt) {
+    char dir[256], path[512];
+    struct stat st;
+    if (snprintf(dir, sizeof dir, "%s/hd", mnt) >= (int)sizeof dir) {
+        fprintf(stderr, "churn: MNT too long\n");
+        return 2;
+    }
+    if (mkdir(dir, 0755) != 0) return fail(dir);
+    for (int i = 0; i < 200; i++) {
+        snprintf(path, sizeof path, "%s/f%03d-a-name-long-enough-to-fill-blocks", dir, i);
+        int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) return fail(path);
+        if (close(fd) != 0) return fail("close");
+    }
+    if (stat(dir, &st) != 0) return fail(dir);
+    printf("hits: hd %lld bytes\n", (long long)st.st_size);
+    sync();
+    if (io_all("h0") != 0) return 1;
+    snprintf(path, sizeof path, "%s/zz-not-there", dir);
+    for (int i = 0; i < 2048; i++) {
+        if (stat(path, &st) == 0) { fprintf(stderr, "churn: %s is there\n", path); return 1; }
+        if (errno != ENOENT) return fail(path);
+    }
+    if (io_all("h1") != 0) return 1;
+    snprintf(path, sizeof path, "%s/f000-a-name-long-enough-to-fill-blocks", dir);
+    for (int i = 0; i < 2048; i++)
+        if (stat(path, &st) != 0) return fail(path);
+    if (io_all("h2") != 0) return 1;
+    printf("hits: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -1077,6 +1119,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 4 && strcmp(argv[1], "iocount") == 0) {
         return iocount(argv[2], argv[3]);
+    }
+    if (argc == 3 && strcmp(argv[1], "hits") == 0) {
+        return hits(argv[2]);
     }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
@@ -1100,6 +1145,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
-                    "churn waitrec flush|read DIR | churn iocount MNT DEV\n");
+                    "churn waitrec flush|read DIR | churn iocount MNT DEV | churn hits MNT\n");
     return 2;
 }
