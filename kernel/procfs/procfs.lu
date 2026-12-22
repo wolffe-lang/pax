@@ -1486,6 +1486,13 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, p2data)
     n = put_s(base, n, " bo-p2-nondata ")
     n = put_dec(base, n, p2nondata)
+    // pax#957: the chain requests of entries of more than one origin, sent to a disk and awaited holding the kernel
+    // lock (kernel/block's `mixed_counts`)
+    let (msent, munder) = block.mixed_counts()
+    n = put_s(base, n, " mixed-sent ")
+    n = put_dec(base, n, msent)
+    n = put_s(base, n, " mixed-under ")
+    n = put_dec(base, n, munder)
     n = put_b(base, n, 10)
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
