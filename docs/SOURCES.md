@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## A read's inode fetches
+
+- PAX at `655d05ea` (the kernel lock's counters): `kernel/files`' `file_read` and `pread`, `kernel/tree`'s `read`,
+  `size_checked`, `span`, `prefetch` and `touch_read`, `kernel/volume`, `kernel/ext2`'s `inode`, `iloc`, `gd`, `get`,
+  `size`, `size_checked` and `time`, `kernel/block`'s `get` and `cached` and its books line, and
+  `tests/mpx6-ext2-cache` with `user/elf/churn.c`. The per-call held times of the kernel lock's detail build measured
+  on the 32-file build. The man pages for `pread(2)` and `mount(8)`'s relatime. No other kernel's or file system's
+  source was consulted.
+
 ## Kernel lock: futex outcomes and the detail build
 
 - PAX at `bec2714` (the held counter): `kernel/futex`, `kernel/sched`'s futex waits, wakes and deadlines,
