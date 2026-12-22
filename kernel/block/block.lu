@@ -344,6 +344,9 @@ const S_BO_NR: u64 = 57
 const S_BO_AIOQ: u64 = 58
 const S_BO_CHAIN: u64 = 59
 const S_BO_DIRTY: u64 = 60
+// P2 exhaustion: classify the remaining ticket wait by whether it waited for any file data.
+const S_BO_P2_DATA: u64 = 61
+const S_BO_P2_NONDATA: u64 = 62
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
@@ -821,6 +824,14 @@ pub fn budget_owed() -> (u64, u64, u64, u64) {
         return (0, 0, 0, 0)
     }
     (st(S_BO_NR), st(S_BO_AIOQ), st(S_BO_CHAIN), st(S_BO_DIRTY))
+}
+
+/// P2 budgets spent whose remaining under-lock ticket wait did and did not count a file-data wait.
+pub fn budget_p2_roles() -> (u64, u64) {
+    if base() == 0 {
+        return (0, 0)
+    }
+    (st(S_BO_P2_DATA), st(S_BO_P2_NONDATA))
 }
 
 fn tsc() -> u64 {
@@ -5288,10 +5299,18 @@ pub fn p2_end(r: u64) -> u64 {
                     return res // ended in place meanwhile: its writes are the cache's, written all the same
                 }
             }
-            if rounds >= P2_ROUNDS && !reached(disk, t) {
-                budget_out_at(BO_END, 0) // pax#957: the rounds spent: the rest of the run is waited for under the lock
+            let spent = rounds >= P2_ROUNDS && !reached(disk, t)
+            let data_before = if spent { counter(K_UNDER_DATA) } else { 0 }
+            if spent {
+                budget_out_at(BO_END, 0) // pax#957: record what the disk still owes, before waiting
             }
-            if ch_wait(disk, t) != 0 && res < 0x8000000000000000 {
+            let status = ch_wait(disk, t)
+            if spent {
+                // This drain never drops the kernel lock. No other call can add a data wait between the samples.
+                let role = if counter(K_UNDER_DATA) > data_before { S_BO_P2_DATA } else { S_BO_P2_NONDATA }
+                put_st(role, st(role) + 1)
+            }
+            if status != 0 && res < 0x8000000000000000 {
                 res = neg(EIO)
             }
         }
