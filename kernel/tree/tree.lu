@@ -1277,6 +1277,10 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
     if off >= size || n == 0 {
         return 0
     }
+    let again = size_checked(i) // the control: the size fetched again, a moved size an I/O error
+    if !failed(again) && again != size {
+        return neg(EIO)
+    }
     let k = if n < size - off { n } else { size - off }
     if on_volume(i) && block.p1() {
         let need = if k < P1_READ { k } else { P1_READ }
