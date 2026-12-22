@@ -94,18 +94,14 @@ pub fn clear(s: u64) {
     }
 }
 
-/// px259 (Car 3b): any word of slot `s`'s record nonzero (padding included: `clear` zeroes it all), for the return
-/// permit's refusal: a recorded restart code, a phase, a pending finish or exit is a duty of the locked return.
-pub fn any(s: u64) -> bool {
-    let a = address(s)
-    var i: u64 = 0
-    var seen = false
-    while i < STRIDE && !seen {
-        // # Safety: this slot's complete reserved storage, as `clear`.
-        seen = unsafe { ((a + i) as *u64).read_volatile() } != 0
-        i += 8
-    }
-    seen
+/// px259 (Car 3b): whether slot `s` has a trace word the locked return acts on without a tracer, for the return
+/// permit's refusal: a phase (kernel/trace's `syscall_return` ends a call's phase before its tracer test), a signal to
+/// inject or a pending signal stop (kernel/signal's `on_return`), a recorded restart code (its `restart_fixup`). Every
+/// other word is read only for a tracer (refused for it), at a stop, or by an owed exit stop (`owes_exit_stop`,
+/// refused as ended): a fork's parent_tid, kept for the child's life, is none of these. RPERMIT-TRACE
+/// (tests/mpx6-smp.d/rtrace-static.py) holds this list to the return.
+pub fn return_duty(s: u64) -> bool {
+    phase(s) | inject_sig(s) | pend_sig(s) | restart(s) != 0
 }
 
 pub fn options(s: u64) -> u64 { get(s, offset_of(TraceState, options)) }
