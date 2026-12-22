@@ -36,6 +36,10 @@ need python3 cc readelf
 # the rule's numbers frozen) and the hold build's anchors (flush-hold.py, each refused when missing)
 python3 -I -B "$here/mpx6-ext2-cache.d/rows-selftest.py" || { echo "mpx6-ext2-cache: FAIL rows-selftest.py"; exit 1; }
 python3 -I -B "$here/mpx6-ext2-cache.d/flush-hold.py" --selftest || { echo "mpx6-ext2-cache: FAIL flush-hold.py --selftest"; exit 1; }
+# the kernel's own accounting code for the off-lock budgets on synthetic inputs (accounting-selftest.py), run by the
+# pinned reference interpreter ($PAX_LUPIN, else tools/fetch-lupin's, by digest)
+lupin=${PAX_LUPIN:-$("$here/../tools/fetch-lupin")} || { echo "mpx6-ext2-cache: FAIL tools/fetch-lupin"; exit 1; }
+python3 -I -B "$here/mpx6-ext2-cache.d/accounting-selftest.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL accounting-selftest.py"; exit 1; }
 # pax#957's wait record: its rows' judges on canned takes (waitrec.py: each row passed, each planted fault named,
 # "no record" without the record)
 python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
