@@ -41,6 +41,8 @@ static void rp_holder(void *unused) {
 }
 static void rp_parker(void *unused) {
     (void)unused;
+    /* Its stop must be stored into rp_wword itself, the word it waits on (row_rp3b does): a wait released only by a
+       flag beside its futex word can park after the last wake and stay parked. */
     rp_pin(1);
     while (!rp_stop) sc6(NR_FUTEX, (L)&rp_wword, 0x80, 0, 0, 0, 0); /* FUTEX_WAIT_PRIVATE on 0 */
 }
@@ -76,6 +78,7 @@ static void row_rp3b(void) {
     rp_pin(2);
     struct thr h, w;
     rp_stop = 0;
+    rp_wword = 0;
     if (spawn(&h, rp_holder, 0) < 0 || spawn(&w, rp_parker, 0) < 0) exit_group(172);
     while (!h.tid || !w.tid) yield();
     U until = rdtsc() + 6000000000UL, sent = 0; /* about 2 s at 3 GHz */
@@ -87,6 +90,10 @@ static void row_rp3b(void) {
         while (rdtsc() < t) {}
     }
     rp_stop = 1;
+    /* The stop goes into the waited word before the last wake. A parker past its rp_stop check, not yet counted and
+       parked, then reads 1 at its final compare and returns; with the word unchanged it would park after a wake that
+       found no one, and stay there. */
+    __atomic_store_n((volatile int *)&rp_wword, 1, __ATOMIC_SEQ_CST);
     sc6(NR_FUTEX, (L)&rp_wword, 0x81, 1, 0, 0, 0);
     join(&h);
     join(&w);
