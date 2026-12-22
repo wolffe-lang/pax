@@ -791,7 +791,7 @@ fn inode_w_of(v: u64, ino: u64) -> (u64, u64) {
     if b == 0 {
         return (0, 0) // pax#926: the group's descriptor could not be read (said by `get`)
     }
-    let a = getc(v, b, block.HC_INODE)
+    let a = getc(v, b, block.HC_OTHER) // px261's plant: inode_w's lookups untagged (HITS-INODE-hits red alone)
     if a == 0 { (0, 0) } else { (a + o, b) }
 }
 
