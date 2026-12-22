@@ -643,7 +643,7 @@ pub const RP_TRACER: u64 = 2
 pub const RP_STEP: u64 = 3 // TF in the caller's RFLAGS
 pub const RP_ENDED: u64 = 4 // ended in place, or an owed exit stop
 pub const RP_CALL: u64 = 5 // rst left by a call (syscall_begins would clear it)
-pub const RP_TRACE: u64 = 6 // a trace_state word
+pub const RP_TRACE: u64 = 6 // a trace_state word the locked return acts on (trace_state's `return_duty`)
 pub const RP_RESCHED: u64 = 7 // a reschedule pending on this processor
 pub const RP_VETO: u64 = 8 // (Car 3c) a journal boundary due: the locked entry serves it
 
@@ -682,7 +682,7 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     if field(c, offset_of(Thread, rst)) != W_NONE {
         return RP_CALL
     }
-    if trace_state.any(c) {
+    if trace_state.return_duty(c) {
         return RP_TRACE
     }
     if percpu.get(percpu.mine(), percpu.POKED) != 0 {
