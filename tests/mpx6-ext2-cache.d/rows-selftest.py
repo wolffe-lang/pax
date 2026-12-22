@@ -296,6 +296,53 @@ def check_coverage(rows):
     return passed
 
 
+def check_ovmf(rows):
+    """The real `main` on a host without OVMF, every leg's write-through boot judged (canned): optional UEFI skips its
+    two legs, each said and counted as skipped, never NOT-JUDGED, and the suite passes; required UEFI
+    (PAX_REQUIRE_UEFI=1) fails C0-uefi and leaves its two legs not judged."""
+    import os
+    from unittest import mock
+
+    class Canned(rows.Suite):
+        def __init__(self, a, chosen):  # none of Suite's build: no directory, no disk, no kernel
+            self.a, self.rows, self.failed, self.tier, self.fw = a, chosen, 0, "", ""
+
+        def build(self):
+            pass
+
+        def build_klock(self):
+            pass
+
+        def klock(self, row):
+            self.klockwt_leg(self.tier, self.fw, True)
+
+    good = 0
+    for title, require, want_rc, words, summary in (
+            ("optional UEFI without OVMF: two legs skipped, counted, the suite passes", "0", 0,
+             {"SKIP": 2, "JUDGED": 2, "NOT-JUDGED": 0}, "PASS: klockwt on native, release x bios, uefi; KLOCKWT judged "
+             "2/2 legs, 2 skipped"),
+            ("required UEFI without OVMF: C0-uefi fails, its two legs not judged", "1", 1,
+             {"SKIP": 0, "JUDGED": 2, "NOT-JUDGED": 2}, "FAIL (1 rows): klockwt on native, release x bios, uefi; "
+             "KLOCKWT judged 2/4 legs")):
+        said = []
+        with mock.patch.object(rows, "Suite", Canned), mock.patch.object(rows, "ovmf", lambda: False), \
+                mock.patch.object(rows, "say", said.append), \
+                mock.patch.object(sys, "argv", ["rows.py", "--rows", "klockwt"]), \
+                mock.patch.dict(os.environ, {"PAX_REQUIRE_UEFI": require}):
+            try:
+                rc = rows.main()
+            except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
+                rc, said = -1, said + [f"EXCEPTION {type(e).__name__}: {e}"]
+        got = {w: sum(line.startswith(f"{w} KLOCKWT ") for line in said) for w in words}
+        ok = rc == want_rc and got == words and said[-1:] == [summary]
+        print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST {title}" + ("" if ok else f": exit {rc}, {got}"))
+        if not ok:
+            for line in said:
+                print("    | " + line[:220])
+        good += ok
+    return good, 2
+
+
 def klockwt_bad_receipts(rows):
     """One case for each check of a write-through receipt that no other case needs: a phase's klock-late line twice
     (with the same keys), budget sites that do not add up to budget-out in one sample (the window's differences
@@ -470,8 +517,9 @@ def main():
     wt_good, wt_total = klockwt_cases(rows)
     mixed_good, mixed_total = klockwt_mixed(rows)
     bad_good, bad_total = klockwt_bad_receipts(rows)
-    good += wt_good + check_coverage(rows) + mixed_good + bad_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total
+    ovmf_good, ovmf_total = check_ovmf(rows)
+    good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
