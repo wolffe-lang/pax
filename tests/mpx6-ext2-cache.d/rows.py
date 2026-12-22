@@ -190,6 +190,19 @@
 #   line's under-us), WAITREC-DROPPED (the ring dropped none), WAITREC-UNHELD (none taken without the kernel lock),
 #   and C1, C2 and C5 as above. Every WAITREC row FAILs "no record" on a kernel without the record.
 #   waitrec.py --selftest proves each judge on canned takes first (tests/mpx6-ext2-cache runs it).
+# A read's inode fetches. A read(2) or pread(2) of a regular file on a volume reads the file's size and, after the
+# copy, relatime's three times (atime against mtime and ctime) from its inode, whose bytes live in this cache: each
+# fetch of them looks the cache up twice (the group descriptor's block, then the inode table's). Two boots on the main
+# disk (read-write, write-back), the same in all but N:
+#   fetch0    `churn fetch /mnt/tree/d000/f000 0`: the file opened, read once (128 bytes at 0: its page made resident,
+#             its access time moved once), nothing more;
+#   fetch     the same with N = FETCH_N more reads of those 128 bytes, each answer held to the first.
+#   FETCH-PREAD  the books' `hits` of fetch less fetch0's, over N: the lookups one read of a resident page makes,
+#             within FETCH_BAND (4: the inode fetched once for the size and once for the times; the boots' own
+#             lookups are the same in both and cancel). Red before that change: 16, eight fetches a read (the size
+#             twice in kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
+#             modification and change times once each in the relatime test).
+#   C1, C2 and C5 as above, for each of the two boots.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -223,10 +236,14 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread")
+        "waitrec", "waitread", "fetch")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread")
+                "waitrec", "waitread", "fetch")
+# a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
+FETCH_N = 100000
+FETCH_FILE = "/mnt/tree/d000/f000"
+FETCH_BAND = (3.5, 4.5)
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -1063,6 +1080,17 @@ class Suite:
                  f"{len(bad) - kinds['whole'] - kinds['lead-boundary'] - kinds['lead-elsewhere']} otherwise: " +
                  ", ".join(f"{p} ({s})" for p, s in bad[:6]))
 
+    def fetch(self, row):
+        """FETCH-PREAD: two boots on the main disk, N reads and none; the books' hits apart over N."""
+        texts = {}
+        for name, n in ((f"{row}0", 0), (row, FETCH_N)):
+            disk, text, rc = self.boot(name, f"/bin/churn fetch {FETCH_FILE} {n}")
+            self.common(name, text, rc, "fetch: end")
+            self.fsck(name, disk)
+            texts[n] = text
+        ok, why = fetch_judge(texts[0], texts[FETCH_N])
+        self.row("FETCH-PREAD", ok, why)
+
     def common(self, row, text, rc, end, dev="vda"):
         why = []
         if not re.search(rf"^{re.escape(end)}$", text, re.M):
@@ -1088,6 +1116,26 @@ class Suite:
         self.row(f"C5-{row}", r.returncode == 0, f"e2fsck -fn " + ("clean" if r.returncode == 0 else
                  f"exit {r.returncode}: " + " | ".join(body[:8])))
         disk.unlink()
+
+
+def fetch_judge(text0, text1):
+    """FETCH-PREAD from the two boots' serial texts: (held, why)."""
+    hits, why = [], []
+    for n, text in ((0, text0), (FETCH_N, text1)):
+        m = re.search(r"^block: vda: .*; cache \d+ buffers, (\d+) hits, ", text, re.M)
+        r = re.search(r"^fetch: (\d+) reads of (\d+) bytes, (\d+) different in \d+ ms$", text, re.M)
+        if not m:
+            why.append(f"no books line with hits in the {n}-read boot")
+        if not r or int(r.group(1)) != n or int(r.group(3)) != 0:
+            why.append(f"the {n}-read boot's probe: {r.group(0) if r else 'no fetch line'} (want {n} reads, 0 different)")
+        hits.append(int(m.group(1)) if m else None)
+    if why:
+        return False, "; ".join(why)
+    per = (hits[1] - hits[0]) / FETCH_N
+    ok = FETCH_BAND[0] <= per <= FETCH_BAND[1]
+    return ok, (f"{per:.2f} buffer-cache lookups a read of a resident page ({hits[1] - hits[0]} hits over {FETCH_N} "
+                f"reads; {hits[0]} and {hits[1]} in the two boots), want {FETCH_BAND[0]} to {FETCH_BAND[1]}: the inode "
+                f"fetched once for the size and once for relatime's times")
 
 
 def main():
@@ -1145,6 +1193,8 @@ def main():
                             "kernel is a test build)")
                 elif r in KLOCK_ROWS:
                     s.klock(r)
+                elif r == "fetch":
+                    s.fetch(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
