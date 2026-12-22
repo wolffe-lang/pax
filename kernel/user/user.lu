@@ -2062,10 +2062,16 @@ fn serve(f: u64) -> u64 {
     // call has done nothing), at most IO_ROUNDS waits, then under the lock.
     var bw = tree.tick()
     var brounds: u64 = 0
-    while bw != 0 {
-        let spent = brounds >= IO_ROUNDS
+    // Test only (`pax.klockwtboundary`): a call numbered all ones or 2^32 spends the boundary's budget as if its rounds
+    // had run out, so its receipt is made with no slow disk; the call then goes on as any unknown call does
+    let boundary_probe = (nr == 0xffffffffffffffff || nr == 0x100000000) && boot_info.cmdline_has("pax.klockwtboundary")
+    while bw != 0 || boundary_probe {
+        let spent = brounds >= IO_ROUNDS || boundary_probe
         if spent {
             block.budget_out_at(block.BO_BOUNDARY, budget_call_number(nr)) // pax#957: the rounds spent: the commit is waited for under the lock
+        }
+        if boundary_probe {
+            break
         }
         if spent || !block.gap(block.disk_of(bw - 1)) {
             let _n = tree.boundary_again(true)
