@@ -15,8 +15,10 @@ exits nonzero (a check's own number, or the interpreter's trap) or the code it n
               origin. Consecutive chain entries go to the disk as one request; waited for itself, that request is
               one wait, of a file's data when ANY entry carried a file's data, not only its first (an indirect block
               written just before the data block after it). Behind a synchronous request (S_BEHIND) a wait stays
-              the waiter's, as before. The ring is synthetic: each case's entries and their origins are listed in
-              the case. CHAIN-REAP checks that `reap` asks `waited_data`.
+              the waiter's, as before (#966): the cases named -TODAY pin that rule as it is, not as it should be,
+              and check the third answer, a file's data waited for behind a request of another origin (counted
+              apart, `behind-data`, and in no row's verdict). The ring is synthetic: each case's entries and their
+              origins are listed in the case. CHAIN-REAP checks that `reap` asks `waited_data`.
 
   python3 -I -B tests/mpx6-ext2-cache.d/accounting-selftest.py LUPIN
 """
@@ -84,22 +86,30 @@ ORIGINS = ("O_OTHER", "O_MREAD", "O_MWRITE", "O_JNL", "O_FLUSH", "O_RAW", "O_USB
 RING = {1: ("O_MWRITE", "O_DATA"), 2: ("O_DATA", "O_DATA"), 3: ("O_JNL", "O_MWRITE"), 4: ("O_MWRITE", "O_MWRITE"),
         5: ("O_DATA", "O_MWRITE"), 6: ("O_MWRITE", "O_MWRITE", "O_DATA"), 9: ("O_MWRITE", None, "O_DATA")}
 # (name, f, n, own, o, behind, want data, want mixed): waited_data(f, 0, n, own, o, behind)
+# (name, f, n, own, o, behind, want data, want mixed, want hidden): waited_data(f, 0, n, own, o, behind)
 CHAIN = (
     ("CHAIN-META-THEN-DATA metadata first, a file's data second, waited for itself: a data wait, mixed",
-     1, 2, "O_MWRITE", "O_MWRITE", "0", True, True),
-    ("CHAIN-DATA-ONLY a file's data in both: a data wait, not mixed", 2, 2, "O_DATA", "O_DATA", "0", True, False),
+     1, 2, "O_MWRITE", "O_MWRITE", "0", True, True, False),
+    ("CHAIN-DATA-ONLY a file's data in both: a data wait, not mixed", 2, 2, "O_DATA", "O_DATA", "0", True, False,
+     False),
     ("CHAIN-JOURNAL-THEN-META the journal's then metadata: no data wait, mixed", 3, 2, "O_JNL", "O_JNL", "0", False,
-     True),
-    ("CHAIN-META-ONLY metadata in both: neither", 4, 2, "O_MWRITE", "O_MWRITE", "0", False, False),
-    ("CHAIN-DATA-THEN-META a file's data first: a data wait, mixed", 5, 2, "O_DATA", "O_DATA", "0", True, True),
-    ("CHAIN-DATA-LAST of three: a data wait, mixed", 6, 3, "O_MWRITE", "O_MWRITE", "0", True, True),
-    ("CHAIN-ONE-ENTRY its first entry alone decides", 1, 1, "O_MWRITE", "O_MWRITE", "0", False, False),
-    ("CHAIN-BEHIND-META-READ behind a metadata read: the waiter's wait, not a data wait", 1, 2, "O_MWRITE", "O_MREAD",
-     "O_MREAD + 1", False, True),
-    ("CHAIN-BEHIND-DATA behind a file's data write: the waiter's data wait", 4, 2, "O_MWRITE", "O_DATA", "O_DATA + 1",
      True, False),
+    ("CHAIN-META-ONLY metadata in both: neither", 4, 2, "O_MWRITE", "O_MWRITE", "0", False, False, False),
+    ("CHAIN-DATA-THEN-META a file's data first: a data wait, mixed", 5, 2, "O_DATA", "O_DATA", "0", True, True, False),
+    ("CHAIN-DATA-LAST of three: a data wait, mixed", 6, 3, "O_MWRITE", "O_MWRITE", "0", True, True, False),
+    ("CHAIN-ONE-ENTRY its first entry alone decides", 1, 1, "O_MWRITE", "O_MWRITE", "0", False, False, False),
+    # The next two pin TODAY's rule for a wait behind a synchronous request (#966), not a desired one: the waiter's
+    # origin decides, and a file's data the request carried is only counted apart, as file data waited for behind.
+    ("CHAIN-BEHIND-META-READ-TODAY behind a metadata read: the waiter's wait, not a data wait; its file data counted "
+     "as behind", 1, 2, "O_MWRITE", "O_MREAD", "O_MREAD + 1", False, True, True),
+    ("CHAIN-ALONE-BEHIND-META-READ-TODAY one file-data request behind a metadata read: the waiter's wait, not a data "
+     "wait; counted as behind", 2, 1, "O_DATA", "O_MREAD", "O_MREAD + 1", False, False, True),
+    ("CHAIN-BEHIND-DATA behind a file's data write: the waiter's data wait", 4, 2, "O_MWRITE", "O_DATA", "O_DATA + 1",
+     True, False, False),
+    ("CHAIN-DATA-BEHIND-DATA a file's data behind a file's data write: a data wait, not hidden", 1, 2, "O_MWRITE",
+     "O_DATA", "O_DATA + 1", True, True, False),
     ("CHAIN-RING-HOLE an entry whose ring frame was never taken is passed over", 9, 3, "O_MWRITE", "O_MWRITE", "0",
-     True, True),
+     True, True, False),
 )
 
 
@@ -164,13 +174,16 @@ def main():
                 continue
             good += run(lupin, name, prog + main_text, tmp)
         prog, why = chain_program()
-        for name, f, n, own, o, behind, data, mixed in CHAIN:
+        for name, f, n, own, o, behind, data, mixed, hidden in CHAIN:
             total += 1
             if prog is None:
                 print(f"FAIL ACCOUNTING-SELFTEST {name}: {why}")
                 continue
-            check = (f"fn main() -> int {{\n    let (data, mixed) = waited_data({f}, 0, {n}, {own}, {o}, {behind})\n"
-                     f"    if {'!' if data else ''}data {{ return 1 }}\n    if {'!' if mixed else ''}mixed {{ return 2 }}\n    0\n}}\n")
+            call = f"waited_data({f}, 0, {n}, {own}, {o}, {behind})"
+            check = (f"fn main() -> int {{\n    let (data, mixed, hidden) = {call}\n"
+                     f"    if {'!' if data else ''}data {{ return 1 }}\n"
+                     f"    if {'!' if mixed else ''}mixed {{ return 2 }}\n"
+                     f"    if {'!' if hidden else ''}hidden {{ return 3 }}\n    0\n}}\n")
             good += run(lupin, name, prog + check, tmp)
         total += 1
         reap = function(BLOCK.read_text(), "reap")
