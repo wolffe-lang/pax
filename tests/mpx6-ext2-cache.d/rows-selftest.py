@@ -226,6 +226,37 @@ def check(rows, title, takes, want_boots, want_failed, expect, method="klock", r
     return not why
 
 
+def klockwt_cases(rows):
+    """Replay the write-through row through the real five-take runner."""
+    row = "klockwt"
+    name = "IO-UNDER-KLOCK-klockwt"
+    def receipt(data_wait=False, role="nondata", omit=None):
+        text = take(rows, out=("write",), site={"write": "bo-end"}, data_wait=("write",) if data_wait else ())
+        text = text.replace("klock: wrote 2 x 32 MiB in 130 ms", "klock: wrote 1 x 8 MiB in 900 ms")
+        return "\n".join(
+            line + "".join(f" bo-p2-{k} {int(role == k and ph != 'start')}"
+                           for k in ("data", "nondata") if k != omit)
+            if line.startswith("klock-late: ") and (ph := line.split()[1]) else line
+            for line in text.splitlines()) + "\n"
+
+    cases = (
+        ("write-through metadata-only P2 exhaustion still judges the data invariant",
+         [receipt()], 1, 0, {name: ["PASS"], "KLOCKWT": ["JUDGED"]}),
+        ("write-through data-tainted P2 exhaustion is never judged",
+         [receipt(data_wait=True, role="data")] * TAKES, TAKES, 1,
+         {name: ["HOST-FAULT"] * TAKES + ["HOST-UNSOUND"], "KLOCKWT": ["NOT-JUDGED"]}),
+        ("write-through missing P2 attribution fails without retry",
+         [receipt(omit="data")], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
+        ("write-through P2 roles do not add up to the P2 sites",
+         [receipt(role=None)], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
+        ("write-through P2 data attribution cannot exceed observed data waits",
+         [receipt(role="data")], 1, 1, {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}),
+        ("write-through unrelated P2 exhaustion does not hide one data wait",
+         [receipt(data_wait=True)], 1, 1, {name: ["FAIL"], "KLOCKWT": ["JUDGED"]}),
+    )
+    return sum(check(rows, *c, row=row) for c in cases), len(cases)
+
+
 def main():
     rows = load_rows()
     covered_pass = {n: ["PASS"] for n in COVERED}
@@ -313,7 +344,9 @@ def main():
           + ("" if same else " (not the ones frozen here)") + "; kernel/procfs "
           + ("prints each once" if not unprinted else f"does not print {', '.join(unprinted)} (each once)"))
     good += printed
-    total = len(cases) + 1 + len(witness) + 1 + 1
+    wt_good, wt_total = klockwt_cases(rows)
+    good += wt_good
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
