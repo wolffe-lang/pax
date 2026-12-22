@@ -45,8 +45,10 @@ SITE_KEYS = ("bo-call", "bo-boundary", "bo-end", "bo-flusher", "bo-fault", "bo-e
 OWED_KEYS = ("bo-aioq", "bo-chain", "bo-dirty")
 LAST_KEY = "bo-nr"
 # the chain requests whose entries were of more than one origin: sent to a disk, and awaited holding the kernel lock
-# (kernel/block's `mixed_counts`); the write-through row reports them for its window and decides nothing by them
-MIXED_KEYS = ("mixed-sent", "mixed-under")
+# (kernel/block's `mixed_counts`); and the requests that carried a file's data awaited behind a synchronous request of
+# another origin, filed under its origin (`behind_data`, #966). The write-through row reports them for its window and
+# decides nothing by them.
+MIXED_KEYS = ("mixed-sent", "mixed-under", "behind-data")
 # the call ends' (P2) spent budgets whose wait under the lock did and did not wait for a file's data
 P2_KEYS = ("bo-p2-data", "bo-p2-nondata")
 
@@ -390,7 +392,7 @@ def klockwt_mixed(rows):
     name = "IO-UNDER-KLOCK-klockwt"
     text = take(rows, out=("write",), site={"write": "bo-end"}).replace("klock: wrote 2 x 32 MiB in 130 ms",
                                                                         "klock: wrote 1 x 8 MiB in 900 ms")
-    counts = {"start": (5, 0), "write": (7, 1)}
+    counts = {"start": (5, 0, 4), "write": (7, 1, 7)}
 
     def receipt(mixed):
         lines = []
@@ -399,17 +401,18 @@ def klockwt_mixed(rows):
                 ph = line.split()[1]
                 line += f" bo-p2-data 0 bo-p2-nondata {int(ph != 'start')}"
                 if mixed:
-                    sent, under = counts.get(ph, (9, 1))
-                    line += f" mixed-sent {sent} mixed-under {under}"
+                    sent, under, behind = counts.get(ph, (9, 1, 9))
+                    line += f" mixed-sent {sent} mixed-under {under} behind-data {behind}"
             lines.append(line)
         return "\n".join(lines) + "\n"
 
     good = 0
     for title, mixed, want in (
             ("counted", True, "KLOCKWT MIXED (native bios) take 1: 2 chain requests of mixed origins sent to the disk "
-             "and 1 awaited holding the kernel lock in the write window"),
-            ("not counted", False, "KLOCKWT MIXED (native bios) take 1: no mixed-sent or mixed-under count in the write "
-             "window")):
+             "and 1 awaited holding the kernel lock; 3 requests carrying a file's data awaited behind a synchronous "
+             "request of another origin and counted for it; in the write window"),
+            ("not counted", False, "KLOCKWT MIXED (native bios) take 1: no mixed-sent, mixed-under or behind-data count "
+             "in the write window")):
         try:
             said, boots, failed = run_case(rows, [receipt(mixed)], row="klockwt")
         except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
