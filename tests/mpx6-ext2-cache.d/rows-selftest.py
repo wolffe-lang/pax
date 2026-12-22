@@ -262,18 +262,36 @@ def io_reads(c, path, sizes, kinds, kreq, map_on, reuse=None):
             c["io-reuse"][k] += u
 
 
-def iocount_take(on=True, plant=None):
+# The counters' own file (px261): the probe's `iosrc: POINT FILE NAMES` lines for a kernel whose /proc/pax-io holds
+# the counter lines (`split`, right), one before /proc/pax-io (`cpus`: every line still on /proc/pax-cpus), one that
+# prints the lines on both files (`both`: the plant), and one whose /proc/pax-io lacks its last line (`short`).
+CPUS_IO = "io,io-under,io-late"
+IO11 = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind", "io-kreq",
+        "io-reuse")
+
+
+def iosrc(point, src):
+    cpus = {"split": CPUS_IO, "cpus": CPUS_IO + "," + ",".join(IO11), "both": CPUS_IO + "," + ",".join(IO11),
+            "short": CPUS_IO}[src]
+    io = {"split": ",".join(IO11), "cpus": "absent", "both": ",".join(IO11), "short": ",".join(IO11[:-1])}[src]
+    return [f"iosrc: {point} pax-cpus {cpus}", f"iosrc: {point} pax-io {io}"]
+
+
+def iocount_take(on=True, plant=None, src="split"):
     """px261: one iocount (or, `on` False, iocountoff) boot's serial text from a counting model of a kernel that is
     right, `plant` one fault in it: `reread` (the map records no read), `hist` (a 12 KiB request counted in 8k),
     `evict` (one take-back with no reason), `offkinds` (kinds counted with the map off), `ahead` (a read-ahead block
-    used twice), `none` (no io-* lines)."""
+    used twice), `none` (no io-* lines: a kernel without the counters, and so without /proc/pax-io). `src`: the files'
+    lines as iosrc() says."""
     c = {line: dict.fromkeys(keys, 0) for line, keys in IO_LINES.items()}
     c["io-map"]["on"] = 1 if on else 0
     lines = []
 
     def at(point):
         if plant == "none":
+            lines.extend([f"iosrc: {point} pax-cpus {CPUS_IO}", f"iosrc: {point} pax-io absent"])
             return
+        lines.extend(iosrc(point, src))
         if on:
             c["io-map"]["frames"] = 9
         for line, keys in IO_LINES.items():
@@ -748,8 +766,8 @@ def main():
         DEBUGFS["text"] = dbg
         good += check(rows, title, takes, boots, failed, expect, "fetchstat", "fetchstat")
     # px261: the counters' rows on canned iocount and iocountoff boots, right and with one fault each
-    io_on = ("HIST", "BOOKS", "REREAD", "COLD", "AFTERWRITE", "EVICT", "MAP")
-    io_off = ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP")
+    io_on = ("HIST", "BOOKS", "REREAD", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT")
+    io_off = ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT")
 
     def io_expect(row, names, red=()):
         return {f"IOCOUNT-{n}-{row}": ["FAIL" if n in red else "PASS"] for n in names}
@@ -770,6 +788,14 @@ def main():
          io_expect("iocountoff", io_off, ("MAP",))),
         ("no io-* lines (a kernel without the counters): every IOCOUNT row fails", "iocount",
          iocount_take(plant="none"), len(io_on), io_expect("iocount", io_on, io_on)),
+        ("the rows' commit: no /proc/pax-io, the lines on /proc/pax-cpus: IOCOUNT-SPLIT alone fails", "iocount",
+         iocount_take(src="cpus"), 1, io_expect("iocount", io_on, ("SPLIT",))),
+        ("the same without the map: IOCOUNT-SPLIT alone fails", "iocountoff", iocount_take(on=False, src="cpus"), 1,
+         io_expect("iocountoff", io_off, ("SPLIT",))),
+        ("the plant: the lines on both files: IOCOUNT-SPLIT alone fails", "iocount", iocount_take(src="both"), 1,
+         io_expect("iocount", io_on, ("SPLIT",))),
+        ("/proc/pax-io short of its last line: IOCOUNT-SPLIT alone fails", "iocountoff",
+         iocount_take(on=False, src="short"), 1, io_expect("iocountoff", io_off, ("SPLIT",))),
     ]
     for title, row, text, failed, expect in iocases:
         good += check(rows, title, [text], 1, failed, expect, "iocount", row)
