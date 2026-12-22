@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A read of a volume's file fetches its inode twice, not eight times.** A `read` or `pread64` of a regular file on
+  an ext2 or ext3 volume read the inode's bytes through the block cache for its size twice in kernel/files and twice
+  again in kernel/tree, and four times more for relatime's test after the copy: sixteen cache lookups a call, each
+  under the kernel lock. Now the size is read once and handed on, and the three times come from one fetch: four
+  lookups. Every answer, and when an access time moves, are as before. tests/mpx6-ext2-cache counts the lookups of
+  100,000 reads of a resident page from the books of two boots (FETCH-PREAD, 3.5 to 4.5 a read).
+
 - **The futex call's outcomes are counted, and the kernel lock's detail is a build of its own.** `/proc/pax-held`
   adds a line of the futex call's outcomes: wakes that woke no one or some (and how many), waits whose word differed,
   whose deadline had passed, that slept, that timed out, refused calls, and the waiter links wakes walked.
