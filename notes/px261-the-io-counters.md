@@ -75,4 +75,28 @@ The control, branch `px261-plant-reread`: the map never records a read. Predicte
 ## 7. Not done
 - Any change of size, read-ahead or merging: the counts decide which, next.
 - Writes by size or latency (reads only), and the tree's own page cache (its hits are not the buffer cache's).
-- The rows on the release tier: they run on every tier the suite is asked for; measured so far only on canned boots.
+- The rows on the release tier and under UEFI: they run on every leg the suite is asked for; measured so far on the
+  native tier under BIOS, under KVM.
+
+## 8. The counters' own file: /proc/pax-io
+/proc/pax-cpus is one page made per read, and its `cpu` lines stop short of the page's end (`more N`). The eleven io-*
+lines took 877 bytes there after a 32-file build with sixteen jobs (the page held 3,142 bytes, sixteen `cpu` lines
+1,636 of them), and the kernel lock's counters widen every `cpu` line: with both, sixteen processors' lines would not
+all fit. So the counters move to a file of their own, entry 71 of kernel/procfs (`PAXIO`, `G_PAXIO` 41; /proc/pax-held
+is 70), read-only, every account's to read, in the same `NAME key count ...` form and order. /proc/pax-cpus keeps
+`io`, `io-under`, `io-late` and `io-given-up`.
+- /proc/pax-io is one page too. Each line is written only when it starts 400 bytes short of the page's end, which the
+  longest (334 bytes) fills; the eleven take at most 2,217 bytes with every count at its twenty digits, so all are
+  always written (a `more N` line would say otherwise).
+- The test build's three entries (/proc/pax-klock, /proc/pax-frames, /proc/pax-diskwait) move to 72 to 74, and its
+  gens to 42 to 44; the lock's detail build's /proc/pax-calls moves to 72, its gen to 42. tests/mpx6-smp.d/ledger.patch
+  and detail.patch are regenerated, their other files' hunks unchanged.
+- churn reads /proc/pax-cpus' `io` lines, then every line of /proc/pax-io, names each file's lines in an
+  `iosrc: POINT FILE NAMES` line (`absent` for a kernel without /proc/pax-io), and says /proc/pax-cpus' length, `cpu`
+  lines and `more` count in an `iopage:` line. The IOCOUNT rows read the same lines as before.
+- Rows, red first: IOCOUNT-SPLIT-iocount and IOCOUNT-SPLIT-iocountoff: at every point /proc/pax-io's lines are the
+  eleven, in order, and /proc/pax-cpus prints none of them. Before the move each fails "/proc/pax-io absent". The
+  control prints the eleven lines on /proc/pax-cpus as well: exactly the two SPLIT rows fail, "/proc/pax-cpus still
+  prints io-reads, ...".
+- tests/mpx6-cpus' SMP-ENTER and SMP-TICKS at sixteen processors need every `cpu` line, so they hold the page's room
+  for any kernel that carries this beside wider `cpu` lines.
