@@ -2773,6 +2773,31 @@ pub fn time(v: u64, ino: u64, which: int) -> u64 {
     if a == 0 {
         return 0
     }
+    time_at(v, a, which)
+}
+
+/// Whether a read of inode `ino` moves its access time by relatime's rule
+/// (kernel/tree's `touch_read`): the access time not after the modification
+/// time, or not after the change time. One fetch of the inode's bytes for the
+/// three times, read at one address as `time` reads each. An inode that cannot
+/// be read answers true, as the `time` reads (each 0 then) did.
+pub fn atime_due(v: u64, ino: u64) -> bool {
+    let a = inode(v, ino)
+    if a == 0 {
+        return true
+    }
+    let at = time_at(v, a, 0)
+    not_after(at, time_at(v, a, 1)) || not_after(at, time_at(v, a, 2))
+}
+
+/// Whether time `a` is not after time `b` (signed nanoseconds in a u64: a time
+/// before 1970 is negative), as kernel/tree compares them.
+fn not_after(a: u64, b: u64) -> bool {
+    (a ^ 0x8000000000000000) <= (b ^ 0x8000000000000000)
+}
+
+/// `time`'s answer from the inode bytes at `a` (`inode`'s address).
+fn time_at(v: u64, a: u64, which: int) -> u64 {
     let big = vw(v, V_ISIZE) > 128
     let ex = if big { extra(a) } else { 0 }
     if which == 3 {
