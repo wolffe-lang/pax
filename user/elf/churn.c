@@ -750,6 +750,14 @@ static int klock(const char *file, long mib, long rounds, const char *small, con
                  const char *dev) {
     if (io_line("start") != 0) return 1;
     for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
+    if (strstr(phases, "mixed")) {
+        /* test only: one block at file block 12 of a new file, the first under its indirect block */
+        int fd = open("/mnt/m.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return fail("/mnt/m.bin");
+        if (pwrite(fd, buf, 4096, 12L * 4096) != 4096) return fail("pwrite /mnt/m.bin");
+        if (close(fd) != 0) return fail("close /mnt/m.bin");
+        printf("klock: mixed wrote 4096 bytes at 49152\n");
+    }
     long long t0 = now_ms();
     for (long r = 0; r < rounds; r++) {
         int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
