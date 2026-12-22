@@ -706,12 +706,15 @@ fn not_after(a: u64, b: u64) -> bool {
 
 /// The read of a file sets its access time when that is not after its
 /// last change (relatime's rule); px36: a symbolic link's too, when a
-/// walk follows it or `readlink` reads it (measured on tmpfs).
+/// walk follows it or `readlink` reads it (measured on tmpfs). A volume's
+/// inode answers the rule from one fetch of its bytes (kernel/ext2's
+/// `atime_due`), where four `time` reads each fetched them: the same three
+/// times, read under the same hold of the kernel lock.
 pub fn touch_read(i: u64) {
     if on_volume(i) {
         let v = vol(i)
         let n = vino(i)
-        if volume.read_only(v) == 0 && (not_after(volume.time(v, n, 0), volume.time(v, n, 1)) || not_after(volume.time(v, n, 0), volume.time(v, n, 2))) {
+        if volume.read_only(v) == 0 && volume.atime_due(v, n) {
             volume.touch(v, n, volume.T_ATIME, now())
         }
         return
