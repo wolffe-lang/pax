@@ -1481,6 +1481,11 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, bch)
     n = put_s(base, n, " bo-dirty ")
     n = put_dec(base, n, bdi)
+    let (p2data, p2nondata) = block.budget_p2_roles()
+    n = put_s(base, n, " bo-p2-data ")
+    n = put_dec(base, n, p2data)
+    n = put_s(base, n, " bo-p2-nondata ")
+    n = put_dec(base, n, p2nondata)
     n = put_b(base, n, 10)
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
