@@ -841,8 +841,9 @@ class Suite:
             self.take = take
             self.faulted = set()
             name = row if take == 1 else f"{row}-take{take}"
+            plant = "pax.klockwtplant" if (row, self.tier, self.fw) == ("klockwt", "native", "bios") else None
             disk, text, rc = self.boot(name, line, self.klock_disks[fs], fs, ahci=bus == "ahci", opts=opts,
-                                       usb=bus == "usb", raw=raw)
+                                       usb=bus == "usb", raw=raw, cmdline=plant)
             self.klock_take(row, text, rc, disk, phases, fs, opts, bus, mib, rounds, execs)
             if not self.faulted:
                 break
