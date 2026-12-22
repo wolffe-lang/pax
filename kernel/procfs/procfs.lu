@@ -162,9 +162,9 @@ extern "c" let pax_ist4_stack: *u8
 const PAGE: u64 = 4096
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 71
+pub const ENTRIES: u64 = 72
 /// No entry.
-pub const NONE: u64 = 71
+pub const NONE: u64 = 72
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -253,6 +253,9 @@ pub const DMESG_RESTRICT: u64 = 60
 pub const PRINTK: u64 = 61
 /// Firmware's available processors, separate from the one PAX uses.
 pub const PAXCPUS: u64 = 62
+/// px261: `/proc/pax-io`, kernel/block's and the cache's counters (`paxio`), in `/proc`, read-only, every account's to
+/// read. Kept apart from /proc/pax-cpus, whose one page the processors' lines need.
+pub const PAXIO: u64 = 71
 /// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
 pub const PAXSEC: u64 = 63
@@ -357,6 +360,7 @@ const G_PAXRAND: u64 = 31 // dw02
 const G_DMESG: u64 = 32 // px130
 const G_PRINTK: u64 = 33
 const G_PAXCPUS: u64 = 34
+const G_PAXIO: u64 = 41 // px261
 const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
@@ -486,7 +490,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -778,6 +782,7 @@ pub fn name(e: u64) -> str {
     if e == PAXLAT { return "pax-latency" } // px131
     if e == PAXRAND { return "pax-random" } // dw02
     if e == PAXCPUS { return "pax-cpus" }
+    if e == PAXIO { return "pax-io" } // px261
     if e == PAXSEC { return "pax-security" } // px146
     if e == CMDLINE { return "cmdline" }
     if e == PAXFSTAB { return "pax-fstab" } // pax#599
@@ -934,7 +939,7 @@ pub fn parent(r: u64) -> u64 {
     }
     if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD { return 0 }
+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
@@ -986,6 +991,7 @@ fn gen(r: u64) -> u64 {
     if e == PAXLAT { return G_PAXLAT } // px131
     if e == PAXRAND { return G_PAXRAND } // dw02
     if e == PAXCPUS { return G_PAXCPUS }
+    if e == PAXIO { return G_PAXIO } // px261
     if e == PAXSEC { return G_PAXSEC } // px146
     if e == CMDLINE { return G_KCMDLINE }
     if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
@@ -1510,24 +1516,6 @@ fn paxcpus(base: u64) -> u64 {
     n = put_s(base, n, " behind-data ")
     n = put_dec(base, n, block.behind_data())
     n = put_b(base, n, 10)
-    // px261: kernel/block's counters (`block.io_count`), all since the boot: the read requests and their sectors by
-    // path, by size and by latency (its sum in us, and those a pump saw end first); the cache's hits, misses, a
-    // prefetch's finds (valid, in flight), the hand's take-backs and the keys admitted; why keys left the cache;
-    // read-ahead issued, used and gone unused; and the map (`pax.iomap`): whether it is kept, its frames and the units
-    // it could not hold, the units read by group and kind, the requests by kind, the repeats by reuse
-    n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other")
-    n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other")
-    n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more")
-    n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
-    n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
-    n = io_line(base, n, "io-evict", block.L_EVICT,
-                "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
-    n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused")
-    n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked")
-    let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
-    n = io_line(base, n, "io-kind", block.L_KIND, kinds)
-    n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked")
-    n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more")
     // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
     // (kernel/block's `given`), one line each
     var gd: u64 = 0
@@ -1623,6 +1611,52 @@ fn paxcpus(base: u64) -> u64 {
     if i < total {
         n = put_s(base, n, "more ")
         n = put_dec(base, n, total - i)
+        n = put_b(base, n, 10)
+    }
+    n
+}
+
+/// px261: `/proc/pax-io`'s text at `base`: kernel/block's counters (`block.io_count`), each count since the boot, one
+/// line `NAME key count ...` a group, in this order:
+///   io-reads, io-rsect   the read requests and their sectors by path (meta data run queue journal other)
+///   io-size, io-lat      the same requests by size and by latency (its sum in us, and those a pump saw end first)
+///   io-cache, io-evict   the cache's hits, misses, a prefetch's finds (valid, in flight), the hand's take-backs and
+///                        the keys admitted; why keys left the cache
+///   io-ahead             read-ahead issued, used and gone unused
+///   io-map, io-kind, io-kreq, io-reuse   the map (`pax.iomap`): whether it is kept, its frames and the units it could
+///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
+/// A line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
+/// fills whole. The eleven take at most 2,217 bytes, every count at its twenty digits, so all are always written;
+/// `more N` would say how many were not.
+fn paxio(base: u64) -> u64 {
+    let lines: u64 = 11
+    var n: u64 = 0
+    var k: u64 = 0
+    let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
+    if n < PAGE - 400 { n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other"); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other"); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more"); k += 1 }
+    if n < PAGE - 400 {
+        n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
+        k += 1
+    }
+    if n < PAGE - 400 {
+        n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
+        k += 1
+    }
+    if n < PAGE - 400 {
+        n = io_line(base, n, "io-evict", block.L_EVICT,
+                    "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
+        k += 1
+    }
+    if n < PAGE - 400 { n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused"); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked"); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-kind", block.L_KIND, kinds); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked"); k += 1 }
+    if n < PAGE - 400 { n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more"); k += 1 }
+    if k < lines {
+        n = put_s(base, n, "more ")
+        n = put_dec(base, n, lines - k)
         n = put_b(base, n, 10)
     }
     n
@@ -3147,6 +3181,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = bootlog.prev_len() // px118: the length only; kernel/files makes each read's bytes
     } else if g == G_PAXCPUS {
         n = paxcpus(base)
+    } else if g == G_PAXIO {
+        n = paxio(base) // px261
     } else if g == G_PAXLAT {
         n = paxlat(base) // px131
     } else if g == G_PAXRAND {
