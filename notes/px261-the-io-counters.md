@@ -76,3 +76,31 @@ The control, branch `px261-plant-reread`: the map never records a read. Predicte
 - Any change of size, read-ahead or merging: the counts decide which, next.
 - Writes by size or latency (reads only), and the tree's own page cache (its hits are not the buffer cache's).
 - The rows on the release tier: they run on every tier the suite is asked for; measured so far only on canned boots.
+
+## 8. Step 1b: the cache's lookups (after the first measurement)
+The first measurement of the counters (the 32-file build, one job) found 12,856 read requests costing 1.67 s of
+issue-to-completion in all, but 42.45 million lookups in the cache, against 190,953 misses: about 220 a unit read.
+Step 1b counts those lookups by what asked for them and times a sample, counters only.
+- Each lookup in `cached` is a hit or a miss of one class (kernel/README, "The cache's lookups"). kernel/ext2 names
+  the class at each of its lookups (`getc`); `get_c` leaves the class for the lookup `get` makes at once, so `cached`,
+  `get`, `get_for_plan`, `data_block` and `payload_block` read as before (tests/mpx6-smp.d/fault-purpose.py holds
+  them), and a lookup no caller named is classed by its caller among those four.
+- Every 1,024th lookup is timed with the TSC, an empty pair of reads beside it; three ext2 sites (`inode_w`, `find`,
+  `bmap`) are counted on every call and every 256th timed. A lookup's cost is then the class's mean times its count,
+  and the sites' the work around the lookups (a stat reads about ten inode fields: owner twice, size, blocks, six time
+  words, each a group descriptor's and an inode table block's lookup).
+- The counters take a frame of their own (S_IO2): the state frame's 30 free words were too few.
+- The lines follow the cpu lines and are each written only when they fit, since the page holds about 3,100 bytes
+  with sixteen cpu lines.
+- The map takes a pool of 1,024 frames when it is turned on and draws only on it: no frame is taken or zeroed where a
+  request ends or a buffer leaves the cache.
+
+Rows, red first: the HITS rows (boot `hits`) commit 48e2f8d62; at it every HITS row FAILs "no io-hits line at `h0`
+(15 lines missing): the kernel prints none". Control px261-plant-inodetag: inode_w's lookups counted as other;
+predicted red exactly HITS-INODE-hits, "file stats: inode +0, want >= 2048".
+
+- R-px261-6: the lookups' lines go after the cpu lines of /proc/pax-cpus, each only when it fits, rather than a new
+  entry (open work holds entry 70 and the test build 70 to 72). The page is near full: further lines belong in a new
+  entry.
+- R-px261-7: the class reaches `cached` as a word `get_c` sets and `cached` takes first, so the four callers the
+  fault-purpose row pins keep their text.
