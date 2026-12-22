@@ -952,6 +952,22 @@ int main(int argc, char **argv) {
         return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], argv[6], atol(argv[7]), argc >= 9 ? argv[8] : "",
                      argc >= 10 ? argv[9] : "");
     }
+    if (argc == 2 && strcmp(argv[1], "budget-call") == 0) {
+        /* test only: two calls past the numbers' range, each a boundary budget spent (`pax.klockwtboundary`) */
+        if (io_line("budget0") != 0) return 1;
+        errno = 0;
+        long r1 = syscall(-1L);
+        int e1 = errno;
+        if (io_line("budget1") != 0) return 1;
+        errno = 0;
+        long r2 = syscall(4294967296L);
+        int e2 = errno;
+        if (io_line("budget2") != 0) return 1;
+        printf("budget-call: all-ones returned %ld errno %d\n", r1, e1);
+        printf("budget-call: 2^32 returned %ld errno %d\n", r2, e2);
+        puts("budget-call: end");
+        return !(r1 == -1 && e1 == ENOSYS && r2 == -1 && e2 == ENOSYS);
+    }
     if (argc == 4 && strcmp(argv[1], "hold") == 0) {
         return hold(argv[2], atol(argv[3]));
     }

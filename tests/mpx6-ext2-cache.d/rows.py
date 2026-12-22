@@ -840,6 +840,8 @@ class Suite:
         fs, opts, bus, mib, rounds, execs, phases = KLOCK_BOOTS[row]
         raw = "raw" in phases
         line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
+        if (row, self.tier, self.fw) == ("klockwt", "native", "bios") and getattr(self, "probe", None):
+            self.budget_call_control()  # a built suite's (rows-selftest's canned suite has no probe)
         self.judged, self.faulted = set(), set()
         self.klockwt_valid = False
         for take in range(1, LATE_TAKES + 1):
@@ -859,6 +861,26 @@ class Suite:
             self.unsound = getattr(self, "unsound", 0) + 1
         if row == "klockwt":
             self.klockwt_leg(self.tier, self.fw, self.klockwt_valid)
+
+    def budget_call_control(self):
+        """Test only: two system calls numbered past 2^32 - 1, each with the boundary's budget forced spent: refused
+        -ENOSYS as any unknown call, each counted at the boundary and recorded with no call number (bo-nr 0)."""
+        row = "budget-call"
+        disk, text, rc = self.boot(row, "/bin/churn budget-call", self.klock_disks["ext2"], "ext2", ahci=True,
+                                   opts="sync", cmdline="pax.klockwtboundary")
+        self.common(row, text, rc, "budget-call: end", "sda")
+        self.klock_lines(text)
+        got = [self.late.get(p, {}) for p in ("budget0", "budget1", "budget2")]
+        b = [g.get("bo-boundary") for g in got]
+        o = [g.get(LATE_OUT) for g in got]
+        nr = [g.get(LATE_LAST) for g in got[1:]]
+        lines = text.splitlines()
+        refused = [f"budget-call: {w} returned -1 errno 38" in lines for w in ("all-ones", "2^32")]
+        ok = (None not in b and None not in o and b[1] == b[0] + 1 and b[2] == b[0] + 2 and o[2] == o[0] + 2
+              and nr == [0, 0] and all(refused))
+        self.row("BUDGET-CALL-PAST-RANGE", ok, f"calls all ones and 2^32: -ENOSYS {refused}; boundary spends {b}, "
+                 f"budget-out {o}; call recorded {nr}, want [0, 0]")
+        self.fsck(row, disk)
 
     def klockwt_leg(self, tier, fw, judged):
         if not hasattr(self, "klockwt_legs"):
