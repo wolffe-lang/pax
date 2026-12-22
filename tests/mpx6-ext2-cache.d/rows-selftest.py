@@ -145,6 +145,23 @@ def fetch_take(n, hits, different=0, books=True):
     return text + "halt\n"
 
 
+FF_INO, FF_BLK = 12345, 300  # the canned file's inode and its table block
+FF_GOOD = "fails from now (its buffer given back clean)"
+
+
+def fault_take(second=(128, 0, 1), third=(-1, 5), said=((FF_INO, FF_BLK, FF_GOOD),), faults=(FF_BLK,)):
+    """A canned boot of `churn fetchfault FILE` under the fetch-fault build: the build's lines (`said`), ext2's fault
+    lines (a block each), the probe's answers, init's end, the books and the halt."""
+    text = "".join(f"fetchfault: inode {i} block {b} {t}\n" for i, b, t in said)
+    text += "".join(f"ext2: vda: an I/O error reading block {b} (said once; the books count every one)\n" for b in faults)
+    text += (f"fetchfault: first 128, second {second[0]} errno {second[1]} same {second[2]}, third {third[0]} errno "
+             f"{third[1]}\nfetchfault: end\nPAX: init /bin/churn ended with status 0; nothing left to run\n")
+    text += ("block: vda: 120 reads (960 sectors), 3 writes (24 sectors), 0 flushes, 0 errors, 0 refused; cache 512 "
+             "buffers, 9000 hits, 120 misses, 0 taken back, 0 fresh, 0 written again while dirty, 0 dirty, policy "
+             "write-back\n")
+    return text + "halt\n"
+
+
 def run_case(rows, takes, method="klock", row="klock2"):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
@@ -159,10 +176,18 @@ def run_case(rows, takes, method="klock", row="klock2"):
             self.large_checks = dict(CHECKS)
             self.left = list(takes)
             self.boots = 0
+            # FETCH-EIO's: the file's inode as made, and its test build's kernel
+            self.paths = [rows.FETCH_FILE[len("/mnt"):]] if hasattr(rows, "FETCH_FILE") else []
+            self.before = [(FF_INO, 0o100644, 0, 0)]
+            self.ff_kernels = {"native": Path("/nonexistent/fetchfault.elf")}
 
         def boot(self, row, run_line, disk=None, *a, **k):
             self.boots += 1
             text = self.left.pop(0) if self.left else ""
+            if run_line.startswith("/bin/churn fetchfault ") and (
+                    run_line != f"/bin/churn fetchfault {rows.FETCH_FILE}" or k.get("cmdline") != f"pax.ffino={FF_INO}"
+                    or k.get("kernel") != self.ff_kernels["native"]):
+                text = ""  # the row asked for the wrong file, word or kernel: a boot that says nothing
             return Path("/nonexistent/disk.img"), text, 0
 
         def fsck(self, row, disk):
@@ -277,6 +302,29 @@ def main():
     ]
     for title, takes, boots, failed, expect in fetch:
         good += check(rows, title, takes, boots, failed, expect, "fetch", "fetch")
+    eio, c1, c2, c5 = "FETCH-EIO", "C1-fetchfault", "C2-fetchfault", "C5-fetchfault"
+    others = {c1: ["PASS"], c2: ["PASS"], c5: ["PASS"]}
+    fault = [
+        ("the second read the first's bytes, the third EIO, one fault line: FETCH-EIO passes",
+         [fault_take()], 1, 0, dict(others, **{eio: ["PASS"]})),
+        ("the second read EIO (the size fetched again after the failure, the kernel before the change): FAIL",
+         [fault_take(second=(-1, 5, 0))], 1, 1, dict(others, **{eio: ["FAIL"]})),
+        ("the third read at the end of the file (a failed fetch lost as 0): FAIL",
+         [fault_take(third=(0, 0))], 1, 1, dict(others, **{eio: ["FAIL"]})),
+        ("the third read the bytes (a size kept from an earlier call): FAIL",
+         [fault_take(third=(128, 0))], 1, 1, dict(others, **{eio: ["FAIL"]})),
+        ("the block dirty, not failed (every read the bytes, no fault line): FETCH-EIO and C2 FAIL",
+         [fault_take(third=(128, 0), said=((FF_INO, FF_BLK, "dirty: not failed"),), faults=())], 1, 2,
+         {eio: ["FAIL"], c1: ["PASS"], c2: ["FAIL"], c5: ["PASS"]}),
+        ("a kernel without the build (nothing said, every read the bytes): FETCH-EIO and C2 FAIL",
+         [fault_take(third=(128, 0), said=(), faults=())], 1, 2, {eio: ["FAIL"], c1: ["PASS"], c2: ["FAIL"], c5: ["PASS"]}),
+        ("a second block's fault line: C2 FAIL, FETCH-EIO held",
+         [fault_take(faults=(FF_BLK, FF_BLK + 1))], 1, 1, {eio: ["PASS"], c1: ["PASS"], c2: ["FAIL"], c5: ["PASS"]}),
+        ("the build failed another inode's block: FAIL",
+         [fault_take(said=((FF_INO + 1, FF_BLK, FF_GOOD),))], 1, 1, dict(others, **{eio: ["FAIL"]})),
+    ]
+    for title, takes, boots, failed, expect in fault:
+        good += check(rows, title, takes, boots, failed, expect, "fetchfault", "fetchfault")
     er = load_expected_red()
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
@@ -287,7 +335,7 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + len(fetch) + 1
+    total = len(cases) + 1 + len(witness) + len(fetch) + len(fault) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
