@@ -10,6 +10,13 @@ exits nonzero (a check's own number, or the interpreter's trap) or the code it n
               (the expression at that call site, with any function it calls): the raw system call number register
               plus one for a number up to 2^32 - 1, 0 above it. The register is the caller's: all ones must not
               overflow (wolf traps on overflow in every profile), and no number above the range is recorded.
+  CHAIN-*     kernel/block's `waited_data`, which `reap` asks about each request awaited under the kernel lock: whether
+              it was a file-data wait (K_UNDER_DATA) and whether it was a chain request of entries of more than one
+              origin. Consecutive chain entries go to the disk as one request; waited for itself, that request is
+              one wait, of a file's data when ANY entry carried a file's data, not only its first (an indirect block
+              written just before the data block after it). Behind a synchronous request (S_BEHIND) a wait stays
+              the waiter's, as before. The ring is synthetic: each case's entries and their origins are listed in
+              the case. CHAIN-REAP checks that `reap` asks `waited_data`.
 
   python3 -I -B tests/mpx6-ext2-cache.d/accounting-selftest.py LUPIN
 """
@@ -21,6 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 USER = ROOT / "kernel/user/user.lu"
+BLOCK = ROOT / "kernel/block/block.lu"
 
 
 def function(source, name):
@@ -69,6 +77,64 @@ fn main() -> int {
 )
 
 
+ORIGINS = ("O_OTHER", "O_MREAD", "O_MWRITE", "O_JNL", "O_FLUSH", "O_RAW", "O_USB", "O_DATA")
+# Synthetic requests, by the frame address `f` the cases pass: their entries' origins in order. Entry i of frame f is
+# at address f * 16 + i; frame 9's entry 1 is a ring frame never taken (address 0), whose words, as on the machine,
+# cannot be read: the stub traps.
+RING = {1: ("O_MWRITE", "O_DATA"), 2: ("O_DATA", "O_DATA"), 3: ("O_JNL", "O_MWRITE"), 4: ("O_MWRITE", "O_MWRITE"),
+        5: ("O_DATA", "O_MWRITE"), 6: ("O_MWRITE", "O_MWRITE", "O_DATA"), 9: ("O_MWRITE", None, "O_DATA")}
+# (name, f, n, own, o, behind, want data, want mixed): waited_data(f, 0, n, own, o, behind)
+CHAIN = (
+    ("CHAIN-META-THEN-DATA metadata first, a file's data second, waited for itself: a data wait, mixed",
+     1, 2, "O_MWRITE", "O_MWRITE", "0", True, True),
+    ("CHAIN-DATA-ONLY a file's data in both: a data wait, not mixed", 2, 2, "O_DATA", "O_DATA", "0", True, False),
+    ("CHAIN-JOURNAL-THEN-META the journal's then metadata: no data wait, mixed", 3, 2, "O_JNL", "O_JNL", "0", False,
+     True),
+    ("CHAIN-META-ONLY metadata in both: neither", 4, 2, "O_MWRITE", "O_MWRITE", "0", False, False),
+    ("CHAIN-DATA-THEN-META a file's data first: a data wait, mixed", 5, 2, "O_DATA", "O_DATA", "0", True, True),
+    ("CHAIN-DATA-LAST of three: a data wait, mixed", 6, 3, "O_MWRITE", "O_MWRITE", "0", True, True),
+    ("CHAIN-ONE-ENTRY its first entry alone decides", 1, 1, "O_MWRITE", "O_MWRITE", "0", False, False),
+    ("CHAIN-BEHIND-META-READ behind a metadata read: the waiter's wait, not a data wait", 1, 2, "O_MWRITE", "O_MREAD",
+     "O_MREAD + 1", False, True),
+    ("CHAIN-BEHIND-DATA behind a file's data write: the waiter's data wait", 4, 2, "O_MWRITE", "O_DATA", "O_DATA + 1",
+     True, False),
+    ("CHAIN-RING-HOLE an entry whose ring frame was never taken is passed over", 9, 3, "O_MWRITE", "O_MWRITE", "0",
+     True, True),
+)
+
+
+def constants(source, names):
+    out = {}
+    for n in names:
+        m = re.search(rf"^(?:pub )?const {n}: u64 = (\d+)\b", source, re.M)
+        if not m:
+            return None, f"kernel/block/block.lu has no literal const {n}"
+        out[n] = int(m[1])
+    return out, None
+
+
+def chain_program():
+    """(the program text: the real `waited_data` on the synthetic ring, None) or (None, why)."""
+    src = BLOCK.read_text()
+    body = function(src, "waited_data")
+    if body is None:
+        return None, "kernel/block/block.lu does not define fn waited_data: reap decides by a request's first entry alone"
+    c, why = constants(src, ORIGINS + ("E_TAG",))
+    if c is None:
+        return None, why
+    decl = "".join(f"const {k}: u64 = {v}\n" for k, v in c.items())
+    arms = []
+    for f, entries in sorted(RING.items()):
+        for i, o in enumerate(entries):
+            if o is not None:
+                arms.append(f"    if e == {f * 16 + i} {{ return {o} }}\n")
+    ring = (f"fn ch_entry(f: u64, seq: u64) -> u64 {{\n    if f == 9 && seq == 1 {{ return 0 }}\n    f * 16 + seq\n}}\n"
+            f"fn origin(e: u64) -> u64 {{\n{''.join(arms)}    999\n}}\n"
+            f"fn ew(e: u64, w: u64) -> u64 {{\n    if e == 0 {{\n        let one: u64 = 1\n        return e - one\n    }}\n"
+            f"    if w != E_TAG {{ return 0 }}\n    (e << 16) | (origin(e) << 8) | 1\n}}\n")
+    return decl + ring + body, None
+
+
 def run(lupin, name, text, tmp):
     # a directory of its own: the interpreter takes every file of a directory as one module
     case = Path(tempfile.mkdtemp(dir=tmp))
@@ -97,6 +163,21 @@ def main():
                 print(f"FAIL ACCOUNTING-SELFTEST {name}: {why}")
                 continue
             good += run(lupin, name, prog + main_text, tmp)
+        prog, why = chain_program()
+        for name, f, n, own, o, behind, data, mixed in CHAIN:
+            total += 1
+            if prog is None:
+                print(f"FAIL ACCOUNTING-SELFTEST {name}: {why}")
+                continue
+            check = (f"fn main() -> int {{\n    let (data, mixed) = waited_data({f}, 0, {n}, {own}, {o}, {behind})\n"
+                     f"    if {'!' if data else ''}data {{ return 1 }}\n    if {'!' if mixed else ''}mixed {{ return 2 }}\n    0\n}}\n")
+            good += run(lupin, name, prog + check, tmp)
+        total += 1
+        reap = function(BLOCK.read_text(), "reap")
+        asks = reap is not None and "waited_data(" in reap
+        print(f"{'PASS' if asks else 'FAIL'} ACCOUNTING-SELFTEST CHAIN-REAP kernel/block's reap "
+              + ("asks waited_data" if asks else "does not ask waited_data"))
+        good += asks
     print(f"ACCOUNTING-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
 
