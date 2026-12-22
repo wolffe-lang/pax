@@ -870,7 +870,8 @@ class Suite:
 
     def klockwt_summary(self, tiers, firmwares, skipped=()):
         """Every selected write-through leg JUDGED or NOT-JUDGED; the legs of a firmware skipped on purpose (`skipped`:
-        UEFI without OVMF, not required) are said as skipped and counted apart, neither judged nor not."""
+        UEFI without OVMF, not required) are said as skipped and counted apart, neither judged nor not. A run that
+        judged no leg at all (every selected leg skipped) FAILs KLOCKWT-LEGS: none judged is never green."""
         skipped_legs = {(tier, fw) for tier in tiers for fw in skipped}
         for tier, fw in sorted(skipped_legs):
             say(f"SKIP KLOCKWT ({tier} {fw}) {KLOCKWT_IO}: no OVMF firmware on this host, UEFI not required")
@@ -882,6 +883,9 @@ class Suite:
         # Do not double-count failed/host-unsound rows that already made the suite red.
         if judged != len(planned) and not self.failed:
             self.failed += 1
+        if not planned:
+            self.row("KLOCKWT-LEGS", False, f"no selected write-through leg ran ({len(skipped_legs)} skipped): a run "
+                     "that judged none is not green")
         note = f", {len(skipped_legs)} skipped" if skipped_legs else ""
         return f"; KLOCKWT judged {judged}/{len(planned)} legs{note}"
 
