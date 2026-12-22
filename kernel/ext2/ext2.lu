@@ -2664,6 +2664,11 @@ pub fn size(v: u64, ino: u64) -> u64 {
     if a == 0 {
         return 0
     }
+    size_at(a)
+}
+
+/// The size in the inode bytes at `a` (`inode`'s address).
+fn size_at(a: u64) -> u64 {
     let lo = r32(a + I_SIZE)
     if r16(a + I_MODE) & S_IFMT == S_IFREG {
         return lo | (r32(a + I_SIZE_HIGH) << 32)
@@ -2673,12 +2678,16 @@ pub fn size(v: u64, ino: u64) -> u64 {
 
 /// pax#926: its size for a reader, or -EIO when its inode cannot be read
 /// (`size` answers 0 then, and a read must never take that for the end of
-/// the file).
+/// the file). One fetch of the inode's bytes: the test and the size read at
+/// the same address, as the two fetches this took before read the same bytes
+/// (the caller holds the kernel lock across both, and nothing is asked of
+/// the cache between them).
 pub fn size_checked(v: u64, ino: u64) -> u64 {
-    if inode(v, ino) == 0 {
+    let a = inode(v, ino)
+    if a == 0 {
         return neg(EIO)
     }
-    size(v, ino)
+    size_at(a)
 }
 
 /// Its owner's user id and group id (low 16 bits and the Linux high 16).
