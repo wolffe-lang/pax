@@ -203,6 +203,21 @@
 #             twice in kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
 #             modification and change times once each in the relatime test).
 #   C1, C2 and C5 as above, for each of the two boots.
+# What a read answers when its inode cannot be read again part-way through the call. Its kernel is kmain_console
+# from a copy of kernel/ given tests/mpx6-ext2-cache.d/fetch-fault.py's test build: with `pax.ffino=N` on its
+# command line, the first read of inode N to reach its copy with the page resident fails the inode's table block just
+# after that call's size check (its buffer given back, every read of it from the disk failing from then on). One
+# boot on the main disk, on the test tier only:
+#   fetchfault  `churn fetchfault /mnt/tree/d000/f000` with N that file's inode: the file read once, sync(2), then
+#             read twice more (the first of the two is the one the build fails part-way).
+#   FETCH-EIO  the build said it failed that inode's block (its buffer given back clean); the second read answers
+#             the first's bytes (the size was checked in the same hold of the kernel lock; a fetch after it may
+#             fail, and the read does not answer that failure); the third answers -1 EIO (the next call that needs
+#             the inode finds the failure: it is not lost). Red before the inode was fetched once a call: the second
+#             read -1 EIO, kernel/tree's read fetching the size again after the failure.
+#   C1 and C5 as above; C2 the one fault line ext2 says for that block (`an I/O error reading block B`), no other.
+#   An inode whose block cannot be read before a call's first fetch answers EIO there: tests/mpx6-ext2's E16 rows
+#   (tests/mpx6-ext2.d/metaread.py's itable and gd boots).
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -236,10 +251,10 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch")
+        "waitrec", "waitread", "fetch", "fetchfault")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch")
+                "waitrec", "waitread", "fetch", "fetchfault")
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 100000
 FETCH_FILE = "/mnt/tree/d000/f000"
@@ -533,6 +548,24 @@ class Suite:
             if r.returncode:
                 die(f"tools/build-kernel (the wait record's kernel, {tier}):\n" + r.stderr[-3000:])
             self.wait_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
+        # FETCH-EIO: kmain_console from a copy of kernel/ given fetch-fault.py's test build
+        self.ff_kernels = {}
+        for tier in ([test_tier(self.a.tiers)] if "fetchfault" in self.rows else ()):
+            ov = self.out / f"fetchfault-overlay-{tier}"
+            shutil.copytree(ROOT / "kernel", ov / "kernel")
+            (ov / "boot").symlink_to(ROOT / "boot")
+            (ov / "user").symlink_to(ROOT / "user")
+            r = subprocess.run([sys.executable, "-I", "-B", ROOT / "tests/mpx6-ext2-cache.d/fetch-fault.py",
+                                ov / "kernel"], capture_output=True, text=True)
+            if r.returncode:
+                die("fetch-fault.py:\n" + r.stdout + r.stderr)
+            kdir = self.out / f"fetchfault-kernel-{tier}"
+            flag = ["--release"] if tier == "release" else []
+            r = self.kernel_build([*flag, "--src", ov / "kernel/kmain_console.lu", kdir],
+                                  f"the fetch-fault kernel ({tier})")
+            if r.returncode:
+                die(f"tools/build-kernel (the fetch-fault kernel, {tier}):\n" + r.stderr[-3000:])
+            self.ff_kernels[tier] = Path(r.stdout.strip().splitlines()[-1])
         seed = self.out / "seed"
         for rel in self.paths:
             p = seed / rel.lstrip("/")
@@ -572,6 +605,7 @@ class Suite:
         self.row("C0", not why, "; ".join(why) if why else
                  f"churn static, kmain_console ({', '.join(self.kernels)})"
                  + (f" and its hold build ({', '.join(self.hold_kernels)})" if self.hold_kernels else "")
+                 + (f" and its fetch-fault build ({', '.join(self.ff_kernels)})" if self.ff_kernels else "")
                  + f", disk of {len(self.paths)} files in {DIRS} directories, "
                  f"{groups.group(1) if groups else '?'} blocks, clean")
         if why:
@@ -1091,7 +1125,19 @@ class Suite:
         ok, why = fetch_judge(texts[0], texts[FETCH_N])
         self.row("FETCH-PREAD", ok, why)
 
-    def common(self, row, text, rc, end, dev="vda"):
+    def fetchfault(self, row):
+        """FETCH-EIO: one boot of the fetch-fault build, FETCH_FILE's inode failed part-way through its second read."""
+        ino = self.before[self.paths.index(FETCH_FILE[len("/mnt"):])][0]
+        disk, text, rc = self.boot(row, f"/bin/churn fetchfault {FETCH_FILE}", kernel=self.ff_kernels[self.tier],
+                                   cmdline=f"pax.ffino={ino}")
+        ok, why, blk = fetchfault_judge(text, ino)
+        self.common(row, text, rc, "fetchfault: end", fault=blk)
+        self.fsck(row, disk)
+        self.row("FETCH-EIO", ok, why)
+
+    def common(self, row, text, rc, end, dev="vda", fault=None):
+        """C1 and C2; with `fault` (a block number, or -1 when none was said) C2 holds only for the one line ext2 says
+        for that block's failed read (FETCH-EIO's boot)."""
         why = []
         if not re.search(rf"^{re.escape(end)}$", text, re.M):
             why.append(f"no '{end}'")
@@ -1106,6 +1152,12 @@ class Suite:
                  (f"; {books.group(0)}" if books else ""))
         faults = re.findall(rf"^ext2: {dev}: [a-z].*$", text, re.M)
         early = re.findall(r"^block: the cache is full of metadata.*$", text, re.M)
+        if fault is not None:
+            want = (f"ext2: {dev}: an I/O error reading block {fault} (said once; the books count every one)"
+                    if fault >= 0 else "no block said failed")
+            self.row(f"C2-{row}", fault >= 0 and faults == [want],
+                     f"ext2's fault lines {faults[:4]} (want only: {want})" + (f" (and: {early[0]})" if early else ""))
+            return
         self.row(f"C2-{row}", not faults, (" | ".join(faults[:4]) if faults else "no ext2 fault line") +
                  (f" (and: {early[0]})" if early else ""))
 
@@ -1136,6 +1188,39 @@ def fetch_judge(text0, text1):
     return ok, (f"{per:.2f} buffer-cache lookups a read of a resident page ({hits[1] - hits[0]} hits over {FETCH_N} "
                 f"reads; {hits[0]} and {hits[1]} in the two boots), want {FETCH_BAND[0]} to {FETCH_BAND[1]}: the inode "
                 f"fetched once for the size and once for relatime's times")
+
+
+def fetchfault_judge(text, ino):
+    """FETCH-EIO from the fetch-fault boot's serial text and the file's inode: (held, why, the block the build said it
+    failed, or -1 when it said none)."""
+    said = re.findall(r"^fetchfault: inode (\d+) block (\d+) (.*)$", text, re.M)
+    probe = re.search(r"^fetchfault: first (-?\d+), second (-?\d+) errno (\d+) same (\d+), third (-?\d+) errno (\d+)$",
+                      text, re.M)
+    blk = int(said[0][1]) if len(said) == 1 else -1
+    why = []
+    if len(said) != 1:
+        why.append(f"the build said {len(said)} failed blocks, want 1" + (f": {said[:2]}" if said else
+                   " (no `fetchfault: inode` line: a kernel without the build, or no read reached its copy resident)"))
+    elif int(said[0][0]) != ino or said[0][2] != "fails from now (its buffer given back clean)":
+        why.append(f"the build said inode {said[0][0]} block {said[0][1]} {said[0][2]!r}, want inode {ino}'s block "
+                   f"'fails from now (its buffer given back clean)'")
+    if not probe:
+        why.append("no `fetchfault: first` line")
+        return False, "; ".join(why), blk
+    first, second, e2, same, third, e3 = (int(g) for g in probe.groups())
+    if first <= 0:
+        why.append(f"the first read answered {first}")
+    if second != first or e2 != 0 or same != 1:
+        why.append(f"the second read answered {second} errno {e2} same {same}, want the first's {first} bytes: its "
+                   f"size was checked in the same hold of the kernel lock, and a fetch of the inode failing after that "
+                   f"check is not the read's answer")
+    if third != -1 or e3 != 5:
+        why.append(f"the third read answered {third} errno {e3}, want -1 errno 5 (EIO): the next call that needs the "
+                   f"inode finds its block failing, not a lost error")
+    if why:
+        return False, "; ".join(why), blk
+    return True, (f"inode {ino}'s block {blk} failed after the second read's size check: that read answered the "
+                  f"first's {first} bytes, the third -1 EIO"), blk
 
 
 def main():
@@ -1195,6 +1280,12 @@ def main():
                     s.klock(r)
                 elif r == "fetch":
                     s.fetch(r)
+                elif r == "fetchfault":
+                    if tier == test_tier(a.tiers):
+                        s.fetchfault(r)
+                    else:
+                        say(f"SKIP {r} ({tier} {fw}): FETCH-EIO runs on the {test_tier(a.tiers)} tier only (its "
+                            "kernel is a test build)")
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
