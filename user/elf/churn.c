@@ -161,9 +161,16 @@
                         buffer cache's lookups one fstat or statx makes.
      churn iocount MNT DEV
                         px261: the block layer's and the cache's counters
-                        (/proc/pax-cpus' io-* lines). At each point below
-                        every line of /proc/pax-cpus that begins `io` is
-                        printed as `iocount: POINT <the line>`. `start`;
+                        (/proc/pax-io's lines). At each point below every
+                        line of /proc/pax-cpus that begins `io`, then every
+                        line of /proc/pax-io, is printed as `iocount: POINT
+                        <the line>`, and after each file `iosrc: POINT FILE
+                        NAMES` names its lines (each line's first word, by
+                        commas, `-` for none; `iosrc: POINT pax-io absent`
+                        when there is no /proc/pax-io), and `iopage: POINT
+                        pax-cpus bytes B cpu C more M` says /proc/pax-cpus'
+                        length, its `cpu` lines and its `more` count (0 for
+                        none). `start`;
                         `hist0`, five reads of block device DEV, each of a
                         new range (4, 8, 12, 64 and 128 KiB at 8, 9, 10, 11
                         and 12 MiB), `hist`; `rr0`, 32 KiB of DEV at 16 MiB,
@@ -1082,30 +1089,63 @@ static int fetchstat(const char *path, long nf, long nx) {
     return df != 0 || dx != 0;
 }
 
-/* px261: every line of /proc/pax-cpus that begins `io`, printed after `iocount: POINT`. */
-static int io_all(const char *point) {
+/* px261: the lines of FILE (/proc/NAME) at POINT, each printed as `iocount: POINT <the line>`: those that begin `io`
+   (`all` 0) or every line (`all` 1); then `iosrc: POINT NAME NAMES`, each printed line's first word by commas (`-` for
+   none). With `absent_ok`, a missing file is said as `iosrc: POINT NAME absent`. */
+static int io_file(const char *name, const char *point, int all, int absent_ok) {
     static char text[65536];
-    int fd = open("/proc/pax-cpus", O_RDONLY);
-    if (fd < 0) return fail("/proc/pax-cpus");
+    static char names[4096];
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%s", name);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0 && absent_ok && errno == ENOENT) {
+        printf("iosrc: %s %s absent\n", point, name);
+        return 0;
+    }
+    if (fd < 0) return fail(path);
     size_t n = 0;
     for (;;) {
         ssize_t k = read(fd, text + n, sizeof text - 1 - n);
-        if (k < 0) { close(fd); return fail("read /proc/pax-cpus"); }
+        if (k < 0) { close(fd); return fail(path); }
         if (k == 0) break;
         n += (size_t)k;
         if (n == sizeof text - 1) break;
     }
     close(fd);
     text[n] = 0;
+    size_t used = 0, bytes = n;
+    unsigned cpus = 0;
+    unsigned long more = 0;
+    names[0] = 0;
     char *at = text;
     while (*at) {
         char *end = strchr(at, '\n');
         if (end) *end = 0;
-        if (at[0] == 'i' && at[1] == 'o' && (at[2] == ' ' || at[2] == '-')) printf("iocount: %s %s\n", point, at);
+        if (all ? at[0] != 0 : (at[0] == 'i' && at[1] == 'o' && (at[2] == ' ' || at[2] == '-'))) {
+            printf("iocount: %s %s\n", point, at);
+            size_t w = strcspn(at, " ");
+            if (used + w + 2 < sizeof names) {
+                if (used) names[used++] = ',';
+                memcpy(names + used, at, w);
+                used += w;
+                names[used] = 0;
+            }
+        }
+        if (strncmp(at, "cpu ", 4) == 0) cpus++;
+        if (strncmp(at, "more ", 5) == 0) more = strtoul(at + 5, NULL, 10);
         if (!end) break;
         at = end + 1;
     }
+    printf("iosrc: %s %s %s\n", point, name, used ? names : "-");
+    if (!all) printf("iopage: %s %s bytes %zu cpu %u more %lu\n", point, name, bytes, cpus, more);
     return 0;
+}
+
+/* px261: the counters at POINT: /proc/pax-cpus' `io` lines, then every line of /proc/pax-io (which a kernel before
+   it lacks: said, not failed). */
+static int io_all(const char *point) {
+    if (io_file("pax-cpus", point, 0, 0) != 0) return 1;
+    return io_file("pax-io", point, 1, 1);
 }
 
 static unsigned char cold_byte(unsigned long long i) { return (unsigned char)((i * 131 + (i >> 12) * 7) & 0xff); }
