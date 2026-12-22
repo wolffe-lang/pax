@@ -226,6 +226,91 @@ def iocount_take(on=True, plant=None):
     return "\n".join(lines) + "\n"
 
 
+HITS_KEYS = {  # px261 (1b): the io-h* lines and their keys, as kernel/procfs prints them
+    "io-hits": ("ot", "sb", "gd", "in", "dr", "ix", "ex", "bm", "py", "dt", "pl", "jn"),
+    "io-hcyc": ("ot", "sb", "gd", "in", "dr", "ix", "ex", "bm", "py", "dt", "pl", "jn", "ovh"),
+    "io-hsamp": ("ot", "sb", "gd", "in", "dr", "ix", "ex", "bm", "py", "dt", "pl", "jn", "miss", "misses", "calls"),
+    "io-hhist": ("64", "128", "256", "512", "1k", "2k", "4k", "8k", "16k", "more", "every", "khz"),
+    "io-hsite": ("ic", "is", "iy", "fc", "fs", "fy", "mc", "ms", "my", "every"),
+}
+
+
+def hits_take(plant=None):
+    """px261 (1b): one hits boot's serial text from a counting model of a kernel that is right, `plant` one fault in
+    it: `inodetag` (inode_w's lookups counted as other), `books` (a hit in no class), `sample` (one sample too many),
+    `none` (no io-h* lines: a kernel without them)."""
+    c = {line: dict.fromkeys(keys, 0) for line, keys in HITS_KEYS.items()}
+    cache = dict.fromkeys(IO_LINES["io-cache"], 0)
+    c["io-hhist"]["every"], c["io-hhist"]["khz"], c["io-hsite"]["every"] = 1024, 2400000, 256
+    lines = []
+
+    def look(cls, n, hit=True):
+        for _ in range(n):
+            s = c["io-hsamp"]
+            s["calls"] += 1
+            if hit:
+                k = "ot" if plant == "inodetag" and cls == "in" else cls
+                c["io-hits"][k] += 1
+                cache["hits"] += 1
+                if s["calls"] % 1024 == 0:
+                    s[k] += 1
+                    c["io-hcyc"][k] += 230
+                    c["io-hcyc"]["ovh"] += 30
+                    c["io-hhist"]["256"] += 1
+            else:
+                s["misses"] += 1
+                cache["misses"] += 1
+                if s["calls"] % 1024 == 0:
+                    s["miss"] += 1
+
+    def site(k, n):
+        for _ in range(n):
+            c["io-hsite"][k + "c"] += 1
+            if c["io-hsite"][k + "c"] % 256 == 0:
+                c["io-hsite"][k + "s"] += 1
+                c["io-hsite"][k + "y"] += 900
+
+    def at(point):
+        lines.append(f"iocount: {point} io-cache " + " ".join(f"{k} {cache[k]}" for k in IO_LINES["io-cache"]))
+        if plant == "none":
+            return
+        for line, keys in HITS_KEYS.items():
+            lines.append(f"iocount: {point} {line} " + " ".join(f"{k} {c[line][k]}" for k in keys))
+
+    look("sb", 40)
+    look("gd", 3000)
+    look("in", 2600)
+    look("dr", 1400)
+    look("bm", 220)
+    look("dr", 30, hit=False)
+    site("i", 2600)
+    site("f", 600)
+    lines.append("hits: hd 12288 bytes")
+    at("h0")
+    for _ in range(2048):
+        look("dr", 4)
+        look("gd", 3)
+        look("in", 3)
+        site("f", 2)
+        site("i", 3)
+    at("h1")
+    for _ in range(2048):
+        look("dr", 1)
+        look("gd", 10)
+        look("in", 10)
+        site("f", 2)
+        site("i", 10)
+    if plant == "books":
+        cache["hits"] += 1
+    if plant == "sample":
+        c["io-hsamp"]["dr"] += 1
+        c["io-hhist"]["256"] += 1
+    at("h2")
+    lines.append("hits: end")
+    lines.append("PAX: init /bin/churn ended with status 0; nothing left to run")
+    return "\n".join(lines) + "\n"
+
+
 def run_case(rows, takes, method="klock", row="klock2"):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
@@ -371,6 +456,22 @@ def main():
     ]
     for title, row, text, failed, expect in iocases:
         good += check(rows, title, [text], 1, failed, expect, "iocount", row)
+    hit_rows = ("BOOKS", "SAMPLE", "DIR", "INODE", "COST")
+
+    def hit_expect(red=()):
+        return {f"HITS-{n}-hits": ["FAIL" if n in red else "PASS"] for n in hit_rows}
+
+    hitcases = [  # px261 (1b)
+        ("hits, the lookups counted right: every HITS row passes", hits_take(), 0, hit_expect()),
+        ("the plant: inode_w's lookups untagged: HITS-INODE alone fails", hits_take("inodetag"), 1,
+         hit_expect(("INODE",))),
+        ("a hit in no class: HITS-BOOKS alone fails", hits_take("books"), 1, hit_expect(("BOOKS",))),
+        ("one sample too many: HITS-SAMPLE alone fails", hits_take("sample"), 1, hit_expect(("SAMPLE",))),
+        ("no io-h* lines (a kernel without them): every HITS row fails", hits_take("none"), len(hit_rows),
+         hit_expect(hit_rows)),
+    ]
+    for title, text, failed, expect in hitcases:
+        good += check(rows, title, [text], 1, failed, expect, "hits", "hits")
     er = load_expected_red()
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
@@ -381,7 +482,7 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + 1 + len(iocases)
+    total = len(cases) + 1 + len(witness) + 1 + len(iocases) + len(hitcases)
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
