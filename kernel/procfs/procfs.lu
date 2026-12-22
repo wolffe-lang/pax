@@ -1554,6 +1554,20 @@ fn paxcpus(base: u64) -> u64 {
         n = put_dec(base, n, total - i)
         n = put_b(base, n, 10)
     }
+    // px261 (1b): kernel/block's lookups by class (other, superblock, group descriptors, inode table, directories,
+    // indirect blocks, extent nodes, bitmaps, payload, data, plan, journal), the sampled hits' cycles and counts (and
+    // the sampled misses, all misses and all lookups), the sampled hits by cycles, and kernel/ext2's three timed sites:
+    // after the cpu lines, each only when it fits whole, so none takes a cpu line's room
+    let classes = "ot sb gd in dr ix ex bm py dt pl jn"
+    if n < PAGE - 256 { n = io_line(base, n, "io-hits", block.L_HITS, classes) }
+    if n < PAGE - 256 { n = io_line(base, n, "io-hcyc", block.L_HCYC, "ot sb gd in dr ix ex bm py dt pl jn ovh") }
+    if n < PAGE - 256 {
+        n = io_line(base, n, "io-hsamp", block.L_HSAMP, "ot sb gd in dr ix ex bm py dt pl jn miss misses calls")
+    }
+    if n < PAGE - 256 {
+        n = io_line(base, n, "io-hhist", block.L_HHIST, "64 128 256 512 1k 2k 4k 8k 16k more every khz")
+    }
+    if n < PAGE - 256 { n = io_line(base, n, "io-hsite", block.L_HSITE, "ic is iy fc fs fy mc ms my every") }
     n
 }
 
