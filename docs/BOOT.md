@@ -1424,7 +1424,7 @@ leaves a configuration that names only whole files, and the next `sync` finishes
 kernel as one that reached the hooks. `pax-boot status` shows the partition against the root, and names a BIOS stage
 older than the root's Limine: `limine-bios.sys` and the stage in partition 3 change only by `sudo pax-boot
 bios-install`, which says first that a power cut during it can leave a disk BIOS firmware cannot boot.
-`tests/mpx6-install --only pax-boot` holds the program's rows on an installer-shaped disk image (PB0-PB19, a cut
+`tests/mpx6-install --only pax-boot` holds the program's rows on an installer-shaped disk image (PB0-PB20, a cut
 before each of the sync's paxfat calls included), and its ci phase boots the synced disk's default and previous
 entries under QEMU (PBK1, PBK2).
 
@@ -1537,14 +1537,55 @@ kernel that panics before its disk halts on the line above at its fourth boot, a
 BT4 (a boot without the word keeps the marks' layout) and BT6 (a kernel from before the trial leaves the two bytes as
 they were).
 
+#### Reading the boot state record
+
+`/var/lib/pax-boot/state` is a read-only interface for programs that need the
+outcome of a kernel trial. Only `pax-boot` writes it. A missing file gives no
+trial information. The first line is exactly `pax-boot-state 1`; readers
+must not interpret a different version or a malformed record as version 1.
+A change to the layout or meaning of these lines requires a new version.
+
+The writer emits these lines in order, separated by LF and ending with LF.
+`SHA256` means a full digest in 64 lowercase hexadecimal digits. `PATH` is
+an absolute path within the EFI system partition, not within the root filesystem.
+
+| Line | Meaning |
+| --- | --- |
+| `pax-boot-state 1` | Format and version. |
+| `generation N` | The package generation recorded by the last completed sync, or `-` if none was recorded. A rollback or confirmation need not advance it. |
+| `default VERSION SHA256 PATH` | The recorded default kernel. |
+| `previous VERSION SHA256 PATH` | The recorded previous kernel, or `- - -`. |
+| `rescue VERSION SHA256 PATH` | The recorded rescue archive, or `- - -`. |
+| `confirmed SHA256` | The last kernel the boot hook confirmed (or an explicit `pax-boot confirm` recorded), or `-`. |
+| `trial SHA256` | The kernel on trial, or `-`. |
+| `failed SHA256` | The most recent kernel rolled back, or `-`. Later syncs can retain this history. |
+| `efi SHA256` | The recorded `BOOTX64.EFI` digest. |
+| `bios SHA256` | The recorded `limine-bios.sys` digest, or `absent` if `pax-boot` could not read it from the partition. |
+| `conf SHA256` | The last completed menu's digest. |
+| `pending SHA256` | The proposed menu's digest during a switch, or `-`. The proposed menu may already be on disk. |
+| `cmdline WORDS` | The base kernel command line, without `pax.kernel=` or `pax.trial=3`. |
+
+An interrupted first publication can leave `default - - -` and unset digests
+(`-` in `bios` or `conf`). For a completed rollback, `trial` and
+`pending` are `-`, `failed` names the rejected kernel, `default` names the
+restored kernel, and `/var/lib/pax-boot/attempts` has been removed. Normal
+rollback does not change `confirmed`. Its digest equals the restored default
+if that kernel was previously confirmed; a trial without a rescue entry can
+have an unconfirmed fallback. A consumer that needs a confirmed fallback
+must check that equality separately. The record is not proof of which kernel
+is running or that the rollback is new to the reader.
+
 #### If rollback loses power
 
 The boot menu and the root filesystem have separate writes. Before replacing the menu, `pax-boot` records
 its intended digest as pending. If power fails **after** the previous kernel becomes the default, the next
 `pax-boot boot` or `pax-boot sync` can finish that rollback without replacing the menu again. It checks the
 recorded package generation, root PARTUUID, original trial, complete proposed menu and retained boot files.
-The failed kernel stays installed but cannot become the default again on sync. If only cleanup was interrupted,
-sync finishes the log and removes the spent counter without repeating the log entry.
+The failed package remains on the root until a package transaction changes it, and `sync` refuses to make
+its kernel the default again. If only rollback cleanup was interrupted, sync finishes the log and removes the
+spent counter without repeating the log entry. The failed kernel file is no longer named in the menu, but can
+still be on the EFI partition. A later sync can write to the partition to remove that file, even after the root's
+package generation returns to the running kernel.
 
 An incomplete or inconsistent record is not permission to start a new trial. `rollback-not-published` means
 the old trial menu still stands. `rollback-unverified` names a mismatch or missing evidence. An edited menu
@@ -1792,8 +1833,12 @@ init is missing is for an unmanaged normal boot only.
 For a managed root, init waits for `/usr/lib/pax-recovery/pxg rescue --root /`.
 This path is reserved for a trusted static copy outside the package update set.
 The program and its ancestors must be on the root device, owned by root and not
-writable by group or others. Only a successful exit permits normal startup.
-A missing program, invalid state, failed child or timeout leaves a **Package
+writable by group or others. On an ordinary managed boot, init waits for a
+successful exit and removes the `recovering-v1` phase record before running
+any `/etc/pax-boot.d` hook. The `pax-boot` hook therefore starts its sync and
+confirmation after package recovery, not against pre-recovery state. This
+ordering applies to startup through init, not to manual invocations of
+`pax-boot`. A missing program, invalid state, failed child or timeout leaves a **Package
 rescue** prompt. `status` repeats the reason; `help` lists the commands and
 `retry` retries the check. It is not a shell. If the previous helper may still
 be running, no second helper starts. After a failed recovery, a normal boot
@@ -1808,9 +1853,11 @@ Init passes the console to the authentication process as standard input. Both
 login and maintenance switch terminal echo off before asking for a password
 and restore the saved mode before processing the answer, including on EOF,
 interrupt or timeout. Without a terminal they do not issue the password prompt.
-The prompt accepts `init`, `install`, `remove`, `status`, `verify`, `rescue` and
-`exit`. Arguments are separated by spaces, without shell expansion. The program
-is always `/bin/pxg`; `--root /` is supplied by init and cannot be overridden.
+The prompt accepts `init`, `install`, `upgrade`, `remove`, `status`, `verify`,
+`rescue` and `exit`. Arguments are separated by spaces, without shell expansion.
+The program is always `/bin/pxg`; `--root /` is supplied by init and cannot be
+overridden. The prompt passes each accepted command on; the client decides
+whether it may run on the running system and refuses it otherwise.
 `exit` returns to the rescue prompt. `retry` checks the root and authenticates
 again. No ordinary boot hook, login session or login script runs in this mode.
 
@@ -1825,6 +1872,8 @@ phase before it can write. An older image does not supply this handshake.
 
 The current image does not ship the recovery copy or enable live package
 transactions. The early boot tests in `tests/mpx5-init.d/gate.py` use a
-separate test-only observer on an ext3 disk to check the ordering, console,
-phase lifetime and failure paths. They do not prove transaction recovery or
-power-loss behavior of the package manager.
+separate test-only observer on an ext3 disk. The `order` case requires the
+recovery receipt before the observer hook and login, and the hook checks that
+neither the pending work marker nor the phase file is present. These tests
+cover ordering, console, phase lifetime and failure paths; they do not prove
+transaction recovery or power-loss behavior of the package manager.

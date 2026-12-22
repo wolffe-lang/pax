@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pax-boot's rows: the EFI partition kept at the root's kernel and Limine (tests/mpx6-install --only pax-boot).
 
-    pax-boot.py PAX_BOOT WORK DISKTOOLS
+    pax-boot.py PAX_BOOT WORK DISKTOOLS [--state-record]
     pax-boot.py PAX_BOOT WORK DISKTOOLS --boot KERNEL.elf LIMINE_DIR FIRMWARE...
     pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext4 KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
     pax-boot.py PAX_BOOT WORK DISKTOOLS --trial-ext3-confirm KERNEL.elf TEST_KERNEL.elf LIMINE_DIR FIRMWARE...
@@ -51,6 +51,7 @@ Rows, each PASS or FAIL by name:
   PB17 not-root    sync as a user without --root: refused before any disk is read
   PB18 fsck        (Linux) fsck.fat -n clean on PB4's ESP and mtools' bytes equal to the reader's
   PB19 armed       pax-upgrade's armed record present: image-upgrade-armed, nothing written
+  PB20 state-v1    the exact state bytes after adoption, arming a trial and rolling back
   PBR1 rescue-entry  a root with the pax-rescue package 1-1 (usr/lib/pax-rescue/1-1/pax-rescue.cpio): after the sync
                    limine.conf's last entry is PAX rescue 1-1, the default kernel's file with the archive copied to
                    /boot/pax-rescue-1-1.cpio as its module, command line `pax.rescue pax.kernel=…` and no `root=`
@@ -1032,6 +1033,42 @@ def pb18():
         if got != esp.read(path):
             why = f'mtype ::{path} differs from the reader\'s bytes'
     row('PB18 fsck', not why, why or f'fsck.fat -n clean; mtools gives the reader\'s bytes for all {n} files')
+
+def pb20():
+    name = 'PB20 state-v1'
+    c = Case('PB20')
+    state = c.root.path / 'var/lib/pax-boot/state'
+    attempts = state.with_name('attempts')
+    a, b = sha(c.k['1-1']), sha(c.k['2-1'])
+    first, trial = f'1-1 {a} /boot/pax', f'2-1 {b} /boot/pax-2-1'
+
+    def matches(stage, generation, default, previous, active, failed):
+        # Read the ESP independently and compare raw bytes, including field order and LF.
+        menu = Esp(c.img).read('/boot/limine/limine.conf')
+        want = (f'pax-boot-state 1\ngeneration {generation}\ndefault {default}\nprevious {previous}\n'
+                f'rescue - - -\nconfirmed -\ntrial {active}\nfailed {failed}\n'
+                f'efi {sha(c.efi)}\nbios {sha(c.bios)}\nconf {sha(menu)}\npending -\n'
+                f'cmdline quiet root=PARTUUID={c.uuid} rootfstype=ext3 rw\n').encode('ascii')
+        got = state.read_bytes()
+        if got != want:
+            (c.d / 'expected-state').write_bytes(want)
+            row(name, False, f'{stage} receipt bytes differ')
+            return False
+        return True
+
+    if ok_action(c, name) is None or not matches('adopted', 1, first, '- - -', '-', '-'):
+        return
+    c.commit('2-1')
+    if ok_action(c, name) is None or not matches('trial', 2, trial, first, b, '-'):
+        return
+    if attempts.read_bytes() != b'00000000':
+        return row(name, False, 'trial counter was not initialized')
+    attempts.write_bytes(b'11100000')
+    # No hook confirmed the first kernel; rollback records only what happened.
+    if ok_action(c, name, 'rollback') is None or not matches('rolled-back', 2, first, '- - -', '-', b):
+        return
+    row(name, not attempts.exists(), 'attempts gone after rollback' if not attempts.exists() else 'attempts remained')
+
 
 def pbr1():
     name = 'PBR1 rescue-entry'
@@ -2058,6 +2095,9 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
+    if sys.argv[4:] == ['--state-record']:
+        pb20()
+        return int(bool(bad))
     if sys.argv[4:] == ['--profiles']:
         profile_rows()
         return int(bool(bad))
@@ -2085,7 +2125,8 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (profile_rows, pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, pbr5, pbr6, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
+              pb17, pb18, pb19, pb20, pbr1, pbr2, pbr3, pbr4, pbr5, pbr6, bt5_trial, bt5_confirm, bt5_rollback,
+              bt5_status):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass

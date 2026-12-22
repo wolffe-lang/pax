@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Boot state record and package recovery order
+
+- PAX at `20565251`: `user/pax-boot`, the installed login and init handoff,
+  `tests/mpx6-install.d/pax-boot.py` and `tests/mpx5-init.d/gate.py`. The state
+  row reads the EFI partition with the installer suite's independent reader.
+- Wolf's grammar and OS reference at `cf0c13d` for string interpolation and
+  the file and directory sync used when replacing the receipt.
+
 ## Private remap and range invalidation
 
 - PAX at `0a6fae90`: the syscall entry, VM, paging and TLB code, the SMP probes and their test-only

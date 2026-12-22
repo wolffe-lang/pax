@@ -17,6 +17,8 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# The maintenance session's first line: every command it passes to /bin/pxg.
+HELP = 'Maintenance: init, install, upgrade, remove, status, verify, rescue, exit. Root is /.'
 CASES = ['fresh', 'order', 'refusal', 'missing', 'invalid', 'handoff', 'auth', 'unconfigured', 'unsafe', 'retry', 'eof', 'interrupt', 'ordinary']
 
 
@@ -58,10 +60,11 @@ def judge(case, text):
         need(maintenance not in text and 'init: package recovery complete' not in text, 'failed retry admitted')
         return
     if case == 'auth':
-        seq = [auth, 'init: maintenance authentication refused', rescue, auth, maintenance,
-               'Unknown maintenance command', maintenance, 'Maintenance always uses --root /', maintenance,
+        seq = [auth, 'init: maintenance authentication refused', rescue, auth, HELP, maintenance,
+               'Unknown maintenance command', maintenance, 'PROBE upgrade molt', 'pxg exit 0', maintenance,
+               'Maintenance always uses --root /', maintenance,
                'PROBE maintenance', 'pxg exit 0', maintenance, 'init: maintenance closed', rescue]
-        need(text.count(maintenance) == 4 and text.count(auth) == 2, 'unexpected maintenance prompt')
+        need(text.count(maintenance) == 5 and text.count(auth) == 2, 'unexpected maintenance prompt')
         need(rescue + 'retry' in text and maintenance + 'status\n' in text, 'command echo did not resume')
         at = 0
         for s in seq:
@@ -160,7 +163,8 @@ def boot(options, case, console):
                 expect('Maintenance root password: ')
                 con.type(password)
                 expect('Package maintenance> ')
-                for cmd, answer in [('upgrade', 'Unknown maintenance command'),
+                for cmd, answer in [('autoremove', 'Unknown maintenance command'),
+                                    ('upgrade molt', 'PROBE upgrade molt'),
                                     ('status --root /elsewhere', 'Maintenance always uses --root /'),
                                     ('status', 'PROBE maintenance')]:
                     con.type(cmd)
