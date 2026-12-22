@@ -11,8 +11,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   an ext2 or ext3 volume read the inode's bytes through the block cache for its size twice in kernel/files and twice
   again in kernel/tree, and four times more for relatime's test after the copy: sixteen cache lookups a call, each
   under the kernel lock. Now the size is read once and handed on, and the three times come from one fetch: four
-  lookups. Every answer, and when an access time moves, are as before. tests/mpx6-ext2-cache counts the lookups of
-  100,000 reads of a resident page from the books of two boots (FETCH-PREAD, 3.5 to 4.5 a read).
+  lookups. When an access time moves is as before, and so is every answer but one. If the inode's block cannot be
+  read again after the call's size check (its buffer given back, then the disk failing it), the read used to answer
+  EIO from kernel/tree's second size check. Now it answers the bytes it was asked for, from the size it checked in
+  the same hold of the kernel lock, and the next call that needs the inode answers EIO. An inode whose block cannot
+  be read at a call's first fetch still answers EIO (tests/mpx6-ext2's E16 rows). tests/mpx6-ext2-cache counts the
+  lookups of 100,000 reads of a resident page from the books of two boots (FETCH-PREAD, 3.5 to 4.5 a read), and
+  pins the one changed answer with a test build that fails the inode's block just after a read's size check
+  (FETCH-EIO: that read answers its bytes, the next -1 EIO).
 
 - **The futex call's outcomes are counted, and the kernel lock's detail is a build of its own.** `/proc/pax-held`
   adds a line of the futex call's outcomes: wakes that woke no one or some (and how many), waits whose word differed,
