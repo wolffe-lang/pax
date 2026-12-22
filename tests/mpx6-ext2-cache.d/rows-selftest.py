@@ -47,6 +47,8 @@ LAST_KEY = "bo-nr"
 # the chain requests whose entries were of more than one origin: sent to a disk, and awaited holding the kernel lock
 # (kernel/block's `mixed_counts`); the write-through row reports them for its window and decides nothing by them
 MIXED_KEYS = ("mixed-sent", "mixed-under")
+# the call ends' (P2) spent budgets whose wait under the lock did and did not wait for a file's data
+P2_KEYS = ("bo-p2-data", "bo-p2-nondata")
 
 
 def load_expected_red():
@@ -294,6 +296,47 @@ def check_coverage(rows):
     return passed
 
 
+def klockwt_bad_receipts(rows):
+    """One case for each check of a write-through receipt that no other case needs: a phase's klock-late line twice
+    (with the same keys), budget sites that do not add up to budget-out in one sample (the window's differences
+    agreeing), P2 role counts that go backwards, a window without its write counters, one P2 role key missing. Each
+    FAILs the row, not judged, by its own reason."""
+    name = "IO-UNDER-KLOCK-klockwt"
+    expect = {name: ["FAIL"], "KLOCKWT": ["NOT-JUDGED"]}
+    zero = take(rows)
+
+    def receipt(text, start=(0, 0), end=(0, 0)):
+        lines = []
+        for line in text.splitlines():
+            if line.startswith("klock-late: "):
+                d, m = start if line.startswith("klock-late: start ") else end
+                line += f" bo-p2-data {d} bo-p2-nondata {m}"
+            lines.append(line)
+        return "\n".join(lines) + "\n"
+
+    clean = receipt(zero)
+    twice = next(x for x in clean.splitlines() if x.startswith("klock-late: start ")) + "\n" + clean
+    unsummed = receipt(zero.replace("budget-out 0", "budget-out 1"))  # every sample one budget no site counted
+    backwards = receipt(take(rows, data_wait=("write",)).replace("bo-end 0", "bo-end 1").replace("budget-out 0",
+                                                                                                    "budget-out 1"),
+                        start=(1, 0), end=(0, 1))
+    no_write = "\n".join(x for x in clean.splitlines() if not x.startswith("klock: write ")) + "\n"
+    good = 0
+    cases = (
+        ("a phase's klock-late line twice", twice, "duplicate P2 attribution in start"),
+        ("budget sites short of budget-out in each sample, the differences agreeing", unsummed,
+         "budget sites do not add up to budget-out in start"),
+        ("P2 role counts that go backwards", backwards, "P2 attribution went backwards"),
+        ("no write counters in the window, the receipt whole", no_write,
+         "no write-window data waits to compare with P2 attribution"),
+        ("one P2 role key missing from one sample", clean.replace(" bo-p2-data 0", "", 1),
+         "missing P2 attribution in start"),
+    )
+    for title, observed, reason in cases:
+        good += check(rows, "write-through " + title, [observed], 1, 1, expect, row="klockwt", text={name: [reason]})
+    return good, len(cases)
+
+
 def klockwt_mixed(rows):
     """The write-through window's chain requests of mixed origins: one KLOCKWT MIXED line a take, the row's verdict
     the same with and without them."""
@@ -414,10 +457,11 @@ def main():
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
     # pax#957: the kernel prints every pair the judge reads (kernel/procfs's io-line, after budget-out)
     procfs = (HERE.parents[1] / "kernel/procfs/procfs.lu").read_text()
-    pairs = SITE_KEYS + OWED_KEYS + (LAST_KEY,) + MIXED_KEYS
+    pairs = SITE_KEYS + OWED_KEYS + (LAST_KEY,) + P2_KEYS + MIXED_KEYS
     unprinted = [k for k in pairs if procfs.count(f'" {k} "') != 1]
-    same = (getattr(rows, "LATE_SITES", None), getattr(rows, "LATE_OWED", None), getattr(rows, "LATE_LAST", None)) == (
-        SITE_KEYS, OWED_KEYS, LAST_KEY)
+    same = (getattr(rows, "LATE_SITES", None), getattr(rows, "LATE_OWED", None), getattr(rows, "LATE_LAST", None),
+            getattr(rows, "P2_ROLES", None), getattr(rows, "LATE_MIXED", None)) == (
+        SITE_KEYS, OWED_KEYS, LAST_KEY, P2_KEYS, MIXED_KEYS)
     printed = not unprinted and same
     print(("PASS" if printed else "FAIL") + f" ROWS-SELFTEST the budget sites: rows.py reads {len(pairs)} pairs"
           + ("" if same else " (not the ones frozen here)") + "; kernel/procfs "
@@ -425,8 +469,9 @@ def main():
     good += printed
     wt_good, wt_total = klockwt_cases(rows)
     mixed_good, mixed_total = klockwt_mixed(rows)
-    good += wt_good + check_coverage(rows) + mixed_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total
+    bad_good, bad_total = klockwt_bad_receipts(rows)
+    good += wt_good + check_coverage(rows) + mixed_good + bad_good
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
