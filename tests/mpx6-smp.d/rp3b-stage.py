@@ -8,6 +8,11 @@ and getppid marks (the locked path) read and steer the test words' order counter
   0x5105fd26         watch the calling thread's slot: its duty writes are stamped, its tries counted; counters reset
   0x5105fd27 (b)     (Car 3c) set the journal veto (kernel/jdue) to b; -ENOSYS in a tree without kernel/jdue
 A try the dispatch refuses or revokes reaches the locked getppid, which answers 0x5105fd24 with the same 0.
+RPERMIT-RACE's witness (the test words' counters 12..18): kernel/fastcall's `answer` notes the watched slot's duty
+writes right after its permit_open and again right before its permit_commit, and kernel/sched's put_field notes at its
+end that the watched slot's write (and its revoke) has returned, so an early commit (a duty write stamped after the open
+and returned from put_field before the commit, yet committed: a fault) is told from a late one (its writer still
+between the write and the revoke: the protocol's commit-first case) by counts, never by clocks.
 A tree without kernel/fastcall's dispatch answers -ENOSYS to every mark, and 0x5105fd24 reaches the locked getppid,
 which answers -ENOSYS too, so every RPERMIT guest row is red by name there."""
 import pathlib
@@ -35,6 +40,20 @@ ABSENT = ('\n        if a0 == 0x5105fd24 { return 0xffffffffffffffda }'
           '\n        if a0 == 0x5105fd26 { return 0xffffffffffffffda }')
 
 
+OPENED = '    let s1 = sched.permit_open()\n    if s1 == 0 {\n        return 0\n    }\n'
+OPENED_NEW = OPENED + '    testwords.rp_open_seen(s1 - 1) // px259: RPERMIT-RACE\'s witness (rp3b-stage.py)\n'
+COMMIT = '    let ok = sched.permit_commit(s1)\n'
+COMMIT_NEW = '    testwords.rp_commit_seen(s1 - 1) // px259: RPERMIT-RACE\'s witness (rp3b-stage.py)\n' + COMMIT
+PUT = '    store_field(s, off, v)\n    revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit\n}\n'
+PUT_NEW = PUT[:-2] + '    testwords.rp_handled(s) // px259: RPERMIT-RACE\'s witness (rp3b-stage.py): this write returned\n}\n'
+
+
+def one(text, old, new, what):
+    if text.count(old) != 1:
+        raise ValueError(f'{what}: expected one {old!r}, found {text.count(old)}')
+    return text.replace(old, new)
+
+
 VETO = '\n        if a0 == 0x5105fd27 { jdue.set(a1); return 0 }'
 VETO_ABSENT = '\n        if a0 == 0x5105fd27 { return 0xffffffffffffffda }'
 
@@ -47,7 +66,11 @@ def stage(src, out):
     code = fc.read_text() if fc.is_file() else ''
     has = 'pub fn answer(' in code and code.count(SELECT_OLD) == 1 and code.count(COMPUTE_OLD) == 1
     if has:
-        fc.write_text(code.replace(SELECT_OLD, SELECT_NEW).replace(COMPUTE_OLD, COMPUTE_NEW))
+        code = code.replace(SELECT_OLD, SELECT_NEW).replace(COMPUTE_OLD, COMPUTE_NEW)
+        code = one(code, OPENED, OPENED_NEW, 'fastcall answer')
+        fc.write_text(one(code, COMMIT, COMMIT_NEW, 'fastcall answer'))
+        sc = out / 'kernel/sched/sched.lu'
+        sc.write_text(one(sc.read_text(), PUT, PUT_NEW, 'sched put_field'))
     user = out / 'kernel/user/user.lu'
     text = user.read_text()
     anchor = '    if nr == SYS_GETPPID {'
