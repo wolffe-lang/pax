@@ -749,7 +749,8 @@ def main():
          [readcoh_take(atime={"ctime-due": 0})], 1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
         ("a probe that failed a leg's stat (moved -1): the access row fails", [readcoh_take(atime={"set-ahead": -1})],
          1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
-        ("no end line: both rows fail", [readcoh_take(end=False)], 1, 2, {sc: ["FAIL"], rt: ["FAIL"]}),
+        ("no end line: both rows fail, and C1", [readcoh_take(end=False)], 1, 3,
+         {sc: ["FAIL"], rt: ["FAIL"], "C1-readcoh": ["FAIL"]}),
     ]
     for title, takes, boots, failed, expect in readcoh:
         good += check(rows, title, takes, boots, failed, expect, "readcoh", "readcoh")
