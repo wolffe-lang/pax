@@ -8109,7 +8109,7 @@ fn put_stat(a: u64, pml4: u64, st: u64, n: u64) -> u64 {
     uaccess.put(pml4, st + 28, uid, 4) // st_uid (px42)
     uaccess.put(pml4, st + 32, gid, 4) // st_gid
     uaccess.put(pml4, st + 40, dev_t(n_rdev(n, 0), n_rdev(n, 1)), 8) // st_rdev
-    uaccess.put(pml4, st + 48, size, 8) // st_size
+    uaccess.put(pml4, st + 48, n_size(n), 8) // st_size (the control: the size fetched again)
     uaccess.put(pml4, st + 56, n_blksize(n), 8) // st_blksize (px63: a volume's block size)
     uaccess.put(pml4, st + 64, blocks, 8) // st_blocks
     uaccess.put(pml4, st + 72, tsec(at), 8) // st_atim (px36: signed)
