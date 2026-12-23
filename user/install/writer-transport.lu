@@ -1,0 +1,34 @@
+//! Native writer transport for the ext3 confirmed-install candidate.
+//! There is deliberately no full writer here. The BIOS stage cannot use
+//! the pathname-only legacy Limine command, and there is no verified
+//! replacement yet. The confirmed entry point does not call this code.
+
+/// Convert one of the reviewed native stages to a target-free argv. Reuse
+/// the legacy plan's geometry and boot/source arguments, not its spawn path.
+fn mapped_writer_step(a: Action, target_name: str) -> CustodyStep ! {invalid} {
+    var slot: int = -1
+    if a.phase == "gpt" {
+        slot = 2
+    } else if a.phase == "fat" {
+        slot = 5
+    } else if a.phase.starts_with("mkdir-") || a.phase.starts_with("copy-boot-") {
+        slot = 3
+    } else if a.phase == "root" {
+        slot = a.args.len - 1
+    } else {
+        return invalid
+    }
+    if slot < 0 || slot >= a.args.len || a.args[slot] != "/dev/{target_name}" { return invalid }
+    var args = ["--mapped-target"]
+    for i in 0..a.args.len {
+        if i != slot { (mut args).push(a.args[i]) }
+    }
+    CustodyStep { executable: a.exe, args: args }
+}
+
+/// Refuse unsupported stages before spawning; in particular no fallback to
+/// the legacy BIOS writer. The caller owns the claim and its review lifetime.
+fn mapped_writer_run(c: ReviewCustody, a: Action) -> int ! {invalid, changed, io} {
+    let step = mapped_writer_step(a, c.target.name)?
+    custody_child(c, step.executable, step.args)?
+}
