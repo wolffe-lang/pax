@@ -308,8 +308,8 @@ pub fn enter() -> bool {
     var since: u64 = 0
     // the wait counters: the TSC at the first look that did not take the lock (`waited`), the free cycles seen, and
     // the TSC of the last look that found the lock free on another's turn (`turn` still that turn plus one)
-    var waited = false
-    var w0: u64 = 0
+    var waited = true // CONTROL count-uncontended: every fresh take counted as a wait, from before its first look
+    var w0: u64 = unsafe { pax_rdtsc() } // # Safety: boot/fpu.S's RDTSC.
     var free: u64 = 0
     var prev: u64 = 0
     var held = false
