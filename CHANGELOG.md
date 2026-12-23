@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **KLOCK-HELD-LEDGER reads each held counter beside its ledger read.** The probe printed the lock ledger's text
+  between the ledger read and the held counter's read. On a slow console that print held the lock long enough that,
+  when the probe moved to another processor between the reads, the two windows fell on different processors and (b)
+  went red with nothing wrong. The probe now makes both reads first and prints after, saying the TSC cycles each
+  pair spanned (`SMP-LEDGER pair R cycles P`). (b) allows the holds closed inside the pair, and fails when a pair
+  line is missing. The shipped kernel is unchanged.
+
 - **The futex call's outcomes are counted, and the kernel lock's detail is a build of its own.** `/proc/pax-held`
   adds a line of the futex call's outcomes: wakes that woke no one or some (and how many), waits whose word differed,
   whose deadline had passed, that slept, that timed out, refused calls, and the waiter links wakes walked.
