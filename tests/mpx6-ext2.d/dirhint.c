@@ -259,7 +259,8 @@ static void race(const char *a, const char *b, long rounds) {
     unlink("/tmp/race.prog");
     int pf = open("/tmp/race.prog", O_CREAT | O_RDWR, 0644);
     uint64_t z = 0;
-    for (long i = 0; i < rounds + 2; i++) (void)!pwrite(pf, &z, sizeof z, i * 8);
+    for (long i = 0; i < rounds + 3; i++) (void)!pwrite(pf, &z, sizeof z, i * 8);
+    const long GOING = 2 + rounds; /* the removal begun: written before the call, as `removed` is after it */
     pid_t w = fork();
     if (w == 0) {
         char p[256], q[256];
@@ -280,7 +281,14 @@ static void race(const char *a, const char *b, long rounds) {
                 long j = k - 4;
                 snprintf(p, sizeof p, "%s/c%05ld", a, j);
                 snprintf(q, sizeof q, "%s/r%05ld", b, j);
+                uint64_t g = j + 1;
+                (void)!pwrite(pf, &g, sizeof g, GOING * 8);
                 if ((j % 2 == 0 ? unlink(p) : rename(p, q)) != 0) errs++;
+                if (j % 50 == 0) {
+                    /* a held window: the name gone and its removal not yet said, 20 ms (the reader must not judge it) */
+                    struct timespec h = {0, 20000000};
+                    nanosleep(&h, NULL);
+                }
                 uint64_t r = j + 1;
                 (void)!pwrite(pf, &r, sizeof r, 8);
                 nanosleep(&t3, NULL); /* and looks up the removed name before the next creation */
@@ -289,7 +297,7 @@ static void race(const char *a, const char *b, long rounds) {
         _exit(errs > 255 ? 255 : (int)errs);
     }
     int fd = open(a, O_RDONLY | O_DIRECTORY);
-    long stale = 0, lost = 0, unknown = 0;
+    long stale = 0, lost = 0, unknown = 0, held = 0, heldgone = 0;
     long checked = 0, wrong = 0, passes = 0, missing = 0, dupl = 0, stablebad = 0, nstable = 0;
     static unsigned long long sino[100000];
     static unsigned char seen[100000];
@@ -325,13 +333,16 @@ static void race(const char *a, const char *b, long rounds) {
             struct stat st;
             int rc = fstatat(fd, n, &st, AT_SYMLINK_NOFOLLOW);
             int er = rc ? errno : 0;
-            uint64_t rb = prog_word(pf, 1), ino = prog_word(pf, 2 + j);
+            uint64_t gb = prog_word(pf, 2 + rounds), rb = prog_word(pf, 1), ino = prog_word(pf, 2 + j);
             if ((uint64_t)j < ra) {
                 checked++;
                 if (rc == 0 || er != ENOENT) { wrong++; stale++; if (wrong <= 3) printf("DH race stale name=%s rc=%d errno=%d ino=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino); }
-            } else if ((uint64_t)j < ca && (uint64_t)j >= rb && ino == 0) {
+            } else if ((uint64_t)j < gb && (uint64_t)j >= rb) {
+                held++; /* its removal had begun by the lookup's end: either answer is right, none judged */
+                if (rc != 0 && er == ENOENT) heldgone++; /* what a judge reading only `removed` would call lost */
+            } else if ((uint64_t)j < ca && (uint64_t)j >= gb && ino == 0) {
                 unknown++; /* its creation failed: nothing to judge (the writer's exit says so) */
-            } else if ((uint64_t)j < ca && (uint64_t)j >= rb) {
+            } else if ((uint64_t)j < ca && (uint64_t)j >= gb) {
                 checked++;
                 if (rc != 0 || st.st_ino != ino) { wrong++; lost++; if (wrong <= 3) printf("DH race lost name=%s rc=%d errno=%d ino=%llu want=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino, (unsigned long long)ino); }
             }
@@ -344,9 +355,10 @@ static void race(const char *a, const char *b, long rounds) {
         if (nstable && (fstatat(fd, sn, &st, AT_SYMLINK_NOFOLLOW) != 0 || st.st_ino != sino[i])) stablebad++;
     }
     close(fd);
-    printf("DH race rounds=%ld passes=%ld checked=%ld wrong=%ld stale=%ld lost=%ld unknown=%ld stable=%ld missing=%ld "
-           "dups=%ld stablebad=%ld writer=%d\n", rounds, passes, checked, wrong, stale, lost, unknown, nstable, missing, dupl,
-           stablebad, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    printf("DH race rounds=%ld passes=%ld checked=%ld wrong=%ld stale=%ld lost=%ld unknown=%ld held=%ld heldgone=%ld "
+           "stable=%ld missing=%ld dups=%ld stablebad=%ld writer=%d\n", rounds, passes, checked, wrong, stale, lost, unknown, held,
+           heldgone,
+           nstable, missing, dupl, stablebad, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     fflush(stdout);
     close(pf);
 }
