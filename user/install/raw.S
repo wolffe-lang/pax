@@ -101,6 +101,15 @@ install_kmsg_byte:
     movzbl (%rax,%rdi), %eax
     ret
 .size install_kmsg_byte,.-install_kmsg_byte
+.globl install_dup_for_adopt
+.type install_dup_for_adopt,@function
+install_dup_for_adopt:
+    xorl %esi, %esi /* F_DUPFD: a new fd, not a new description */
+    movl $3, %edx
+    movl $72, %eax /* fcntl */
+    syscall
+    ret
+.size install_dup_for_adopt,.-install_dup_for_adopt
 .bss
 .align 16
 install_path: .zero 4096

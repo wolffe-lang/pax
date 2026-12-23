@@ -1,0 +1,98 @@
+//! Held, non-writing review and handoff guards. Nothing here runs the
+//! installer writer or authorizes a write from an argv path.
+
+use diskio
+use reader
+use std.x.crypto.sha2
+
+extern "c" fn install_dup_for_adopt(fd: int) -> int
+
+const CUSTODY_FLAGS: int = 657538 // O_RDWR|O_EXCL|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+const CUSTODY_CHILD_FD: int = 9
+
+struct ReviewCustody {
+    target: Target,
+    raw: int, // Owned by handle, never closed separately after adoption.
+    handle: int,
+}
+
+struct CustodyReview {
+    table: reader.Table,
+    fingerprint: str,
+    volumes: List[str],
+}
+
+fn custody_current(c: ReviewCustody) -> () ! {changed} {
+    if !valid_disk(c.target.name) { return changed }
+    let node = fs_lstat("/dev/{c.target.name}") else |_| { return changed }
+    if node.len <= 11 || node[0] != 7 { return changed }
+    let seen = inventory_observe(c.target.name, c.raw, node[11]) else |_| { return changed }
+    if seen.identity != c.target.identity || seen.bytes != c.target.bytes || seen.sector != c.target.sector ||
+        seen.readonly || seen.mounted || seen.running_root { return changed }
+}
+
+fn custody_open(target: Target) -> ReviewCustody ! {io, invalid, changed} {
+    if !valid_disk(target.name) || target.mounted || target.running_root || target.readonly { return invalid }
+    let original = raw_open("/dev/{target.name}", CUSTODY_FLAGS)?
+    defer raw_close(original)
+    // # Safety: original is this scope's live exclusive descriptor. Like
+    // the runtime's adoption test, duplicate into a fresh unowned number
+    // and adopt it immediately, without calling out before it is CLOEXEC.
+    // Duplication keeps one open file description and never opens a path.
+    let raw = unsafe { install_dup_for_adopt(original) }
+    if raw < 3 { return io }
+    let handle = fs_adopt(raw) else |_| { raw_close(raw); return io }
+    let c = ReviewCustody { target: copy target, raw: raw, handle: handle }
+    custody_current(c) else |_| { fs_close(handle) else |_| {}; return changed }
+    c
+}
+
+fn custody_close(c: ReviewCustody) {
+    fs_close(c.handle) else |_| {}
+}
+
+fn custody_fingerprint(first: List[byte], last: List[byte]) -> str {
+    "{sha2.to_hex(sha2.sum256(first))}:{sha2.to_hex(sha2.sum256(last))}"
+}
+
+fn custody_edges(h: int, bytes: int) -> str ! {io} {
+    let front = diskio.exact(h, 0, 34 * reader.SECTOR)?
+    let back = diskio.exact(h, bytes - 33 * reader.SECTOR, 33 * reader.SECTOR)?
+    custody_fingerprint(front, back)
+}
+
+/// Both GPT copies, protective MBR, and volume observations belong to
+/// the held device, never another open of its name. Reject an indeterminate
+/// or changing table rather than showing its facts as a stable review.
+fn custody_review(c: ReviewCustody) -> CustodyReview ! {changed, io, invalid, layout_changed} {
+    custody_current(c)?
+    if c.target.sector != reader.SECTOR || c.target.bytes % reader.SECTOR != 0 ||
+        c.target.bytes < 68 * reader.SECTOR { return invalid }
+    let before = custody_edges(c.handle, c.target.bytes)?
+    let mbr = diskio.exact(c.handle, 0, reader.SECTOR)?
+    let table = reader.read_gpt(c.handle, c.target.bytes / reader.SECTOR, mbr, true, false)?
+    var volumes = List[str]()
+    for p in table.parts {
+        let v = reader.volume(c.handle, p)?
+        (mut volumes).push("{p.slot}: {v.kind} {v.label}")
+    }
+    if custody_edges(c.handle, c.target.bytes)? != before { return layout_changed }
+    custody_current(c)?
+    CustodyReview { table: table, fingerprint: before, volumes: volumes }
+}
+
+fn custody_revalidate(c: ReviewCustody, review: CustodyReview) -> () ! {changed, io, invalid, layout_changed} {
+    let current = custody_review(c)?
+    if current.fingerprint != review.fingerprint || current.volumes.len != review.volumes.len { return layout_changed }
+    for i in 0..current.volumes.len {
+        if current.volumes[i] != review.volumes[i] { return layout_changed }
+    }
+}
+
+/// The caller continues to own its reference while the child runs. The
+/// child receives a mapped copy of that open description at fd 9.
+fn custody_child(c: ReviewCustody, executable: str, args: List[str]) -> int ! {changed, io} {
+    custody_current(c)?
+    let child = os_spawn_fds(executable, args, [CUSTODY_CHILD_FD, c.handle]) else |_| { return io }
+    os_wait(child) else |_| { return io }
+}
