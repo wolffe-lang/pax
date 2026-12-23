@@ -230,7 +230,8 @@ fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
     var inodes: int = 0, base: int = 0, journal: int = 0
     var extents = false, root_profile = false
     var excludes = List[str]()
-    var i = 0
+    let mapped = args.len > 0 && args[0] == "--mapped-target"
+    var i = if mapped then 1 else 0
     while i < args.len && args[i].starts_with("--") {
         if args[i] == "--ext4-root" {
             if root_profile { return invalid }
@@ -257,14 +258,15 @@ fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
         }
         i += 2
     }
-    if i + 2 != args.len { return invalid }
+    if i + (if mapped then 1 else 2) != args.len { return invalid }
+    if mapped && (journal != 4096 || extents || root_profile) { return invalid }
     if root_profile {
         if journal != 0 || extents || inodes != 0 { return invalid }
         journal = 4096
         extents = true
     }
     let bytes = diskio.size(args[i])?
-    let path = args[i + 1]
+    let path = if mapped then "" else args[i + 1]
     if bytes > EXT2_MAX { return too_large }
     if label.len > 16 ||
         bytes < 8388608 ||
@@ -286,7 +288,11 @@ fn run(args: List[str]) -> () ! {invalid, io, full, too_large} {
     fs.extents = extents
     for n in nodes { if n.ino > fs.groups.len * fs.ipg { return full } }
     if journal != 0 && !journal_fits(journal, fs.blocks) { return invalid }
-    let fd = fs_open_mode(path, 3) else |_| { return io }
+    let fd = if mapped {
+        diskio.adopt_target()?
+    } else {
+        fs_open_mode(path, 3) else |_| { return io }
+    }
     defer fs_close(fd) else |_| {}
     let dst = fs_fstat_record(fd) else |_| { return io }
     if dst[0] != 0 && dst[0] != 7 { return invalid }
