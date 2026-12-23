@@ -1,0 +1,29 @@
+Confirmed installer entrance rows
+
+I-confirm-KEYS: browse to the only non-install disk, submit empty Enter,
+then quit. The empty line does not enter the layout; the guest reports
+cancellation and both complete images stay byte-identical. Run on serial
+and framebuffer (no UART, with PS/2 input receipts).
+
+I-confirm-NO-TABLE and I-confirm-NO-TABLE-DIRTY: select an allow-listed
+no-table disk. The named refusal says that blank disks are not supported
+yet. The second fixture puts data in the middle of the disk; neither
+fixture enters layout or changes any attached image.
+
+I-confirm-SECOND: select the allow-listed GPT disk with an off-list
+non-install disk also attached. The named refusal says that another
+non-install disk is present. No layout and all three images unchanged.
+
+Before implementation, run each case on serial without sending any keys.
+Require legacy usage, no new disk or layout panel, a verified guest halt,
+all attached images unchanged, and exactly the selected row red:
+
+  FAIL I-confirm-KEYS: first confirmed-install disk panel not reached
+  FAIL I-confirm-NO-TABLE: first confirmed-install disk panel not reached
+  FAIL I-confirm-NO-TABLE-DIRTY: first confirmed-install disk panel not reached
+  FAIL I-confirm-SECOND: first confirmed-install disk panel not reached
+
+Plant the relevant eligibility mistake or bare-Enter selection on its own
+branch. Require the wrong input actually reaches layout, quit from layout,
+verify unchanged whole images and a real halt, and require only the selected
+row's predicted failure, never a setup failure.
