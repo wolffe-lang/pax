@@ -12,8 +12,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   pause, so the reader and the writer took the kernel lock in turn and every read found the byte just written: a drain
   could run for minutes and the boot miss its 240 s bound with no line. Each drain now ends when the pipe is empty or
   200 ms on, and the round's line counts the drains that ended at the bound. A new row, SMP-STOPWRITE-BOUND, runs the
-  same drain against a writer that keeps the pipe full on another processor and wants it back within 1 s; a drain that
-  reads until the pipe is empty never returns there. The kernel is unchanged.
+  same drain against a writer that keeps the pipe full and wants it back within 1 s; a drain that reads until the pipe
+  is empty does not come back within 1 s there. The kernel is unchanged.
 
 - **A check that every page a process can see reads zero at its first read.** The shipped kernel is unchanged: each
   place that zeroes a page for a process (kernel/vm's anonymous pages and MADV_DONTNEED's pages, kernel/elf's exec and
