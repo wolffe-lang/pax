@@ -200,9 +200,10 @@
 #             its access time moved once), nothing more;
 #   fetch     the same with N = FETCH_N more reads of those 128 bytes, each answer held to the first.
 #   FETCH-PREAD  the books' `hits` of fetch less fetch0's, over N: the lookups one read of a resident page makes,
-#             within FETCH_BAND (4: the inode fetched once for the size and once for the times; the boots' own
-#             lookups are the same in both and cancel). Red before that change: 16, eight fetches a read (the size
-#             twice in kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
+#             within FETCH_BAND (0: no inode fetched, the size and relatime's answer read from the tree node; the
+#             boots' own lookups are the same in both and cancel). Red at 4, the inode fetched once for the size and
+#             once for the times; at 2, either fetch left; at 16, eight fetches a read (the size twice in
+#             kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
 #             modification and change times once each in the relatime test).
 #   C1, C2 and C5 as above, for each of the two boots.
 # What a read answers when its inode cannot be read again part-way through the call. Its kernel is kmain_console
@@ -306,7 +307,7 @@ DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 100000
 FETCH_FILE = "/mnt/tree/d000/f000"
-FETCH_BAND = (3.5, 4.5)
+FETCH_BAND = (0.0, 0.5)
 # a stat's inode fetches (FETCH-FSTAT, FETCH-STATX, STAT-SAME): the calls of the counting boots, the file, the lookups
 # a call may make, and the two times the probe sets
 FETCHSTAT_N = 100000
@@ -1608,8 +1609,8 @@ def fetch_judge(text0, text1):
     per = (hits[1] - hits[0]) / FETCH_N
     ok = FETCH_BAND[0] <= per <= FETCH_BAND[1]
     return ok, (f"{per:.2f} buffer-cache lookups a read of a resident page ({hits[1] - hits[0]} hits over {FETCH_N} "
-                f"reads; {hits[0]} and {hits[1]} in the two boots), want {FETCH_BAND[0]} to {FETCH_BAND[1]}: the inode "
-                f"fetched once for the size and once for relatime's times")
+                f"reads; {hits[0]} and {hits[1]} in the two boots), want {FETCH_BAND[0]} to {FETCH_BAND[1]}: no inode "
+                f"fetched, the size and relatime's answer from the tree node")
 
 
 FS_COUNT = re.compile(r"^fetchstat: fstat (\d+) calls, (\d+) different in \d+ ms; statx (\d+) calls, (\d+) different in "
