@@ -1686,7 +1686,7 @@ def boot_rows(elf, limine, legs, cpio=None):
 # three programs is about 18.5 MB (15 MB by 0.2.35: the hosted runtime's
 # debug sections grew), and 64 MiB no longer held them: paxext2 answered
 # `full` for BT1 to BT4 and BT6. 96 MiB holds them with room to spare.
-TRIAL_ROOT_MIB = 96
+TRIAL_ROOT_MIB = 64
 # The ext4 profile's journal always takes 16 MiB, so its root is larger.
 EXT4_TRIAL_ROOT_MIB = 128
 STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
