@@ -187,7 +187,7 @@ fn preview_one(name: str) -> DiskPreview {
         }
     }
     if show.medium_at > 0 {
-        show.reason = "install medium"
+        show.reason = ""
     } else if t.running_root {
         show.reason = "contains the running root filesystem"
     } else if t.mounted {
