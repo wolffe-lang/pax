@@ -150,7 +150,9 @@
 #     RPERMIT-KEYS (every read of W_KEYS under the lock and of a PIPE waiter or the running thread: never stale), and
 #     RPERMIT-NOTIFY (every put_field of a duty word declared site by site: a write to a thread that may run on another
 #     processor is followed by reach, reach_sent, poke or smp.resched, the notification that delivers a duty an answer
-#     committed without; the others the running thread itself, a clear, or a stated reason);
+#     committed without; the others the running thread itself, a clear, or a target that runs on no other processor,
+#     checked by its shape: a state guard, its callers' guards, a fresh slot, an end first, the run queue's next, the
+#     registered waiter; a short list by stated reason only);
 #   - pax#852: the wake kind (`wake`, the test build at 4 and 16): SLEEP-TICKS (a 1 ms sleep from just after a tick
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts

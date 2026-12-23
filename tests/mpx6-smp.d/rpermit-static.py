@@ -19,10 +19,16 @@ RPERMIT-NOTIFY  every put_field of a duty word (Thread.state, pend, gpend, trace
   notify, a call of reach, reach_sent, poke or smp.resched after the write in the same function (the writer's
   notification, which is what delivers a duty an answer committed without: the commit before the revoke, or the
   store-buffering case); self, the target is cur() or bound by `let T = cur()` (the running thread itself); clear,
-  the value is 0 or masks bits off (nothing owed); quiet and tracer, by their stated reason only (a target that runs on
-  no other processor: a waiter, a new slot, a dead one, the thread this processor switches to; or a tracer word,
-  which owes nothing to the call in flight). An undeclared site, a declared one gone, a changed target, or a class
-  its check refuses is red: a new writer of a duty cannot appear without its notification or a reason.
+  the value is 0 or masks bits off (nothing owed); and for a target that runs on no other processor, checked by its
+  shape: guarded, the write lies under a test that the target's state is one no running thread has (an enclosing
+  if or while whose condition holds only then, the else of `slot_word(T, W_CPU) != 0`, or an earlier exit of an
+  enclosing block unless it is so); callers, the target is the function's parameter and every call passes cur(), a
+  guarded argument, or the caller's own parameter so checked in turn; fresh, a slot just taken (free_slot, or a scan
+  to a FREE one); ended, end_others or process_ends of the target came first (end_others notifies); next, the
+  thread this processor takes off its run queue (take_next); registered, kmain's waiter (S_WAITER, set only beside
+  its own BLOCKED, cleared at the wake). quiet and tracer stay by stated reason only (the boot; a tracer word, which
+  owes nothing to the call in flight). An undeclared site, a declared one gone, a changed target, or a class its
+  check refuses is red: a new writer of a duty cannot appear without its notification, a checked shape or a reason.
 RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches in kernel/, no call answers the
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
   run_next or with interrupts on), enables interrupts
@@ -119,45 +125,251 @@ DUTY_SITES = {
     'sched.trace_release_owned:tracer#1': ('clear', 's', 'detach on the tracer\'s exit'),
     'sched.trace_death:tracer#1': ('clear', 's', 'detach on the tracer\'s death'),
     'sched.trace_detach:tracer#1': ('clear', 's', 'PTRACE_DETACH'),
-    'sched.wake_urgent:state#1': ('quiet', 's', WAITER),
-    'sched.wake_timed:state#1': ('quiet', 's', WAITER + ' (past its deadline)'),
-    'sched.wake_sleepers:state#1': ('quiet', 'MAIN', 'the boot thread asleep'),
-    'sched.run_next:state#1': ('quiet', 'n - 1', 'a queued thread of a stopped process, taken off the run queue'),
-    'sched.run_next:state#2': ('quiet', 's', 'the thread this processor switches to: it runs here'),
-    'sched.clear:state#1': ('quiet', 's', 'a slot being reset (FREE)'),
+    'sched.wake_urgent:state#1': ('callers', 's', WAITER),
+    'sched.wake_timed:state#1': ('callers', 's', WAITER + ' (past its deadline)'),
+    'sched.wake_sleepers:state#1': ('guarded', 'MAIN', 'the boot thread asleep'),
+    'sched.run_next:state#1': ('next', 'n - 1', 'a queued thread of a stopped process, taken off the run queue'),
+    'sched.run_next:state#2': ('next', 's', 'the thread this processor switches to: it runs here'),
+    'sched.clear:state#1': ('quiet', 's', 'a slot being reset (FREE); its callers: start (the boot, every slot), reap '
+                                          '(DEAD), a parent\'s end and trace_release_owned (ZOMBIE), zombie (a '
+                                          'waited zombie, W_EXITED)'),
     'sched.start:state#1': ('quiet', 'MAIN', 'the boot, before any other processor runs'),
     'sched.start:state#2': ('quiet', 'IDLE', 'the boot, before any other processor runs'),
-    'sched.reap:state#1': ('quiet', 's', 'an ended thread\'s slot (DEAD), held'),
-    'sched.reap:state#2': ('quiet', 's', 'an ended thread\'s slot (DEAD), a zombie'),
-    'sched.start_thread:state#1': ('quiet', 's', 'a new kernel thread'),
-    'sched.wake_kmain:state#1': ('quiet', 'w - 1', WAITER),
-    'sched.thread_gone:state#1': ('quiet', 'w - 1', WAITER + ' (for a thread\'s end)'),
-    'sched.wake_waiter:state#1': ('quiet', 'p', WAITER + ' (a parent in wait4 or waitid)'),
-    'sched.release_vfork:state#1': ('quiet', 'p', 'the vfork parent, waiting in VFORK'),
-    'sched.end_with:state#1': ('quiet', 'l', 'the leader, ended above by process_ends (end_others reached it) or held '
+    'sched.reap:state#1': ('guarded', 's', 'an ended thread\'s slot (DEAD), held'),
+    'sched.reap:state#2': ('guarded', 's', 'an ended thread\'s slot (DEAD), a zombie'),
+    'sched.start_thread:state#1': ('fresh', 's', 'a new kernel thread'),
+    'sched.wake_kmain:state#1': ('registered', 'w - 1', WAITER),
+    'sched.thread_gone:state#1': ('registered', 'w - 1', WAITER + ' (for a thread\'s end)'),
+    'sched.wake_waiter:state#1': ('guarded', 'p', WAITER + ' (a parent in wait4 or waitid)'),
+    'sched.release_vfork:state#1': ('guarded', 'p', 'the vfork parent, waiting in VFORK'),
+    'sched.end_with:state#1': ('ended', 'l', 'the leader, ended above by process_ends (end_others reached it) or held '
                                              'since its own exit'),
-    'sched.exec_alone:state#1': ('quiet', 'l', 'the old leader, ended above by end_others (which reached it)'),
-    'sched.clone_current:state#1': ('quiet', 's', 'the new child'),
-    'sched.clone_thread:state#1': ('quiet', 's', 'the new thread'),
-    'sched.wake_obj:state#1': ('quiet', 's', WAITER + ' (a pipe or key waiter)'),
-    'sched.wake_pipes:state#1': ('quiet', 's', WAITER + ' (a pipe waiter)'),
-    'sched.interrupt:state#1': ('quiet', 't', 'its own guard writes only a thread in a waiting state (INPUT, PIPE, '
-                                              'WAITING, SLEEPING, FUTEX, SUSPEND): poke\'s non-RUNNING target or '
-                                              'wake_if_signalled\'s own caller, already set to wait'),
-    'sched.unpark:state#1': ('quiet', 't', 'a STOPPED thread continued'),
-    'sched.trace_resume:state#1': ('quiet', 's', 'a stopped tracee resumed'),
-    'sched.trace_resume:state#2': ('quiet', 's', 'a stopped tracee resumed'),
-    'sched.trace_exit_thread:state#1': ('quiet', 's', 'a stopped tracee (from trace_resume)'),
-    'sched.finish:state#1': ('quiet', 'c', 'its one caller, exit, passes cur()'),
-    'sched.trace_park:state#1': ('quiet', 'c', 'its callers pass cur(), or a thread running nowhere: trace_group_exit '
-                                               'only when its W_CPU is 0 (else reach), release_vfork a VFORK or READY '
-                                               'parent, trace_resume a stopped tracee'),
+    'sched.exec_alone:state#1': ('ended', 'l', 'the old leader, ended above by end_others (which reached it)'),
+    'sched.clone_current:state#1': ('fresh', 's', 'the new child'),
+    'sched.clone_thread:state#1': ('fresh', 's', 'the new thread'),
+    'sched.wake_obj:state#1': ('guarded', 's', WAITER + ' (a pipe or key waiter)'),
+    'sched.wake_pipes:state#1': ('guarded', 's', WAITER + ' (a pipe waiter)'),
+    'sched.interrupt:state#1': ('guarded', 't', 'its own guard writes only a thread in a waiting state (INPUT, PIPE, '
+                                                'WAITING, SLEEPING, FUTEX, SUSPEND): poke\'s non-RUNNING target or '
+                                                'wake_if_signalled\'s own caller, already set to wait'),
+    'sched.unpark:state#1': ('guarded', 't', 'a STOPPED thread continued'),
+    'sched.trace_resume:state#1': ('guarded', 's', 'a stopped tracee resumed'),
+    'sched.trace_resume:state#2': ('guarded', 's', 'a stopped tracee resumed'),
+    'sched.trace_exit_thread:state#1': ('callers', 's', 'a stopped tracee (from trace_resume)'),
+    'sched.finish:state#1': ('callers', 'c', 'its one caller, exit, passes cur()'),
+    'sched.trace_park:state#1': ('callers', 'c', 'its callers pass cur(), or a thread running nowhere: trace_group_exit '
+                                                 'only when its W_CPU is 0 (else reach), release_vfork a VFORK or READY '
+                                                 'parent, trace_resume a stopped tracee'),
     'sched.trace_inherit:tracer#1': ('tracer', 's', 'a new child inherits its parent\'s tracer'),
     'sched.trace_bind:tracer#1': ('tracer', 's', 'attach: owes nothing to a call in flight; a stop the tracer asks for '
                                                  'comes as a signal or an interrupt, which notifies'),
     'sched.exec_alone:tracer#1': ('tracer', 'u', 'the exec\'s own tracees renamed to its new thread id: traced before '
                                                  'and after'),
 }
+
+
+NONRUN = {'INPUT', 'PIPE', 'WAITING', 'SLEEPING', 'FUTEX', 'SUSPEND', 'BLOCKED', 'VFORK', 'STOPPED', 'TRACED', 'NET',
+          'READY', 'DEAD', 'ZOMBIE', 'HELD', 'FREE'}  # states no running thread has (RUNNING is the one it has)
+EXIT = re.compile(r'^(?:return\b|continue\b|panic\.fail\()')
+
+
+def blank(text):
+    """`text` with comments and string literals blanked (same length), so braces in them count for nothing."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out[i:j] = ' ' * (j - i)
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            out[i:j + 1] = ' ' * (j + 1 - i)
+            i = j + 1
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def blocks(code):
+    """[(open, close, header)] of every {...} in blanked `code`; header: the text from the last line break, `;`, `{` or
+    `}` before the brace."""
+    stack, out = [], []
+    for i, ch in enumerate(code):
+        if ch == '{':
+            j = max(code.rfind('\n', 0, i), code.rfind(';', 0, i), code.rfind('{', 0, i), code.rfind('}', 0, i))
+            stack.append((i, code[j + 1:i].strip()))
+        elif ch == '}' and stack:
+            o, h = stack.pop()
+            out.append((o, i, h))
+    return sorted(out)
+
+
+def split_top(expr, op):
+    """`expr` split at its top-level `op` (|| or &&)."""
+    parts, depth, cur, i = [], 0, '', 0
+    while i < len(expr):
+        if expr[i] in '([':
+            depth += 1
+        elif expr[i] in ')]':
+            depth -= 1
+        if depth == 0 and expr.startswith(op, i):
+            parts.append(cur.strip())
+            cur, i = '', i + len(op)
+            continue
+        cur += expr[i]
+        i += 1
+    return parts + [cur.strip()]
+
+
+def unwrap(expr):
+    while expr.startswith('(') and expr.endswith(')') and len(split_top(expr[1:-1], '||')) >= 1:
+        depth = 0
+        for k, ch in enumerate(expr):
+            depth += (ch == '(') - (ch == ')')
+            if depth == 0 and k < len(expr) - 1:
+                return expr
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def state_exprs(code, target):
+    """The expressions that read `target`'s state: the field read and every `let V = …` of it."""
+    f = f'field({target}, offset_of(Thread, state))'
+    return {f} | set(re.findall(rf'\blet (\w+) = {re.escape(f)}', code))
+
+
+def holds(cond, sx, target):
+    """Whether `cond` holds only while the target runs on no processor: each top-level || alternative has a && part
+    that is `S == X` with S its state and X a state no running thread has, or `slot_word(T, W_CPU) == 0`."""
+    cond = unwrap(cond.strip())
+    alts = split_top(cond, '||')
+    if len(alts) > 1:
+        return all(holds(a, sx, target) for a in alts)
+    parts = split_top(cond, '&&')
+    if len(parts) > 1:
+        return any(holds(x, sx, target) for x in parts)
+    m = re.fullmatch(r'(.+?) == (\w+)', cond)
+    if m and m[1].strip() in sx and m[2] in NONRUN:
+        return True
+    return cond == f'slot_word({target}, W_CPU) == 0'
+
+
+def fails_unless(cond, sx, target):
+    """Whether an exit taken on `cond` leaves the target running on no processor: a top-level || alternative is
+    `S != X` with X a state no running thread has, or `slot_word(T, W_CPU) != 0`."""
+    for a in split_top(unwrap(cond.strip()), '||'):
+        m = re.fullmatch(r'(.+?) != (\w+)', unwrap(a))
+        if m and m[1].strip() in sx and m[2] in NONRUN or unwrap(a) == f'slot_word({target}, W_CPU) != 0':
+            return True
+    return False
+
+
+def off_cpu(code, pos, target):
+    """How the write at `pos` is guarded for `target` (a description), or ''."""
+    sx = state_exprs(code[:pos], target)
+    bs = blocks(code)
+    inside = [b for b in bs if b[0] < pos < b[1]]
+    for o, c, h in inside:
+        m = re.match(r'(?:else )?(?:if|while) (.+)$', h, re.S)
+        if m and holds(m[1], sx, target):
+            return f'under `{h[:60]}`'
+        if h == 'else':
+            before = [b for b in bs if b[1] < o and code[b[1] + 1:o].strip() == 'else']
+            if before and re.fullmatch(rf'if slot_word\({re.escape(target)}, W_CPU\) != 0', before[-1][2]):
+                return 'in the else of a running test'
+    scopes = [(-1, len(code))] + [(o, c) for o, c, _h in inside]
+    for so, sc in scopes:
+        for o, c, h in bs:
+            if not (so < o and c < pos and c < sc):
+                continue
+            if any(x[0] < o and c < x[1] and so < x[0] for x in bs if x != (o, c, h)):
+                continue  # not a direct child of this scope
+            m = re.match(r'if (.+)$', h, re.S)
+            if m and EXIT.match(code[o + 1:c].strip()) and fails_unless(m[1], sx, target):
+                return f'after `{h[:60]}` exits'
+    return ''
+
+
+def callers_ok(fns, fname, index, depth=0):
+    """[] when every call of sched's `fname` passes, at argument `index`, cur(), a guarded argument, or its caller's own
+    parameter whose calls pass so in turn; else the reasons."""
+    if depth > 3:
+        return [f'{fname}: calls nested past three']
+    why, calls = [], 0
+    for (mod, name), body in sorted(fns.items()):
+        code = blank(body)
+        pat = rf'(?<![\w.]){fname}\(' if mod == 'sched' else rf'\bsched\.{fname}\('
+        for m in re.finditer(pat, code):
+            if code[:m.start()].rstrip().endswith('fn'):
+                continue
+            a = args(code, m.end())
+            if index >= len(a):
+                continue
+            calls += 1
+            arg = a[index]
+            if arg == 'cur()' or re.search(rf'\blet {re.escape(arg)} = cur\(\)', code[:m.start()]):
+                continue
+            if re.fullmatch(r'\w+', arg) and off_cpu(code, m.start(), arg):
+                continue
+            params = re.match(r'(?:pub )?(?:export )?fn \w+\(([^)]*)\)', code)
+            names = [x.split(':')[0].strip() for x in params[1].split(',')] if params and params[1].strip() else []
+            if arg in names and mod == 'sched' and not re.search(rf'\b(?:let|var) {re.escape(arg)}\b|\b{re.escape(arg)} = ',
+                                                                 code[:m.start()]):
+                sub = callers_ok(fns, name, names.index(arg), depth + 1)
+                if not sub:
+                    continue
+                why.append(f'{mod}.{name} calls {fname} with {arg}, neither cur() nor guarded (its own callers: '
+                           + '; '.join(sub) + ')')
+                continue
+            why.append(f'{mod}.{name} calls {fname} with {arg}, neither cur() nor guarded')
+    return why if calls else [f'no call of {fname} found']
+
+
+def shape(fns, key, cls, target, body, end):
+    """'' when the site's class holds by its shape, else why not."""
+    code = blank(body)
+    pos = end
+    name = key.split(':')[0].split('.', 1)[1]
+    if cls == 'guarded':
+        return '' if off_cpu(code, pos, target) else f'{key}: target {target} is not under a test that it is not running'
+    if cls == 'callers':
+        params = re.match(r'(?:pub )?(?:export )?fn \w+\(([^)]*)\)', code)
+        names = [x.split(':')[0].strip() for x in params[1].split(',')] if params and params[1].strip() else []
+        if target not in names:
+            return f'{key}: target {target} is not a parameter'
+        why = callers_ok(fns, name, names.index(target))
+        return f'{key}: ' + '; '.join(why) if why else ''
+    if cls == 'fresh':
+        pre = code[:pos]
+        ok = re.search(rf'\blet {re.escape(target)} = free_slot\(\)', pre) or re.search(
+            rf'while {re.escape(target)} < SLOTS && field\({re.escape(target)}, offset_of\(Thread, state\)\) != FREE', pre)
+        return '' if ok else f'{key}: target {target} is not a slot just taken'
+    if cls == 'ended':
+        ok = re.search(rf'\b(?:end_others|process_ends)\({re.escape(target)},', code[:pos])
+        return '' if ok else f'{key}: no end_others or process_ends of {target} before the write'
+    if cls == 'next':
+        pre = code[:pos]
+        took = re.search(r'\b(?:var )?n = take_next\(\)', pre)
+        ok = took and (target == 'n - 1' or re.search(rf'\blet {re.escape(target)} = if n == 0 \{{ idle_slot\(\) \}} '
+                                                      r'else \{ n - 1 \}', pre))
+        return '' if ok else f'{key}: target {target} is not the thread taken off this processor\'s run queue'
+    if cls == 'registered':
+        ok = target == 'w - 1' and re.search(r'\blet w = sv\(S_WAITER\)', code[:pos]) and \
+            re.search(r'put_sv\(S_WAITER, 0\)', code[pos:])
+        if not ok:
+            return f'{key}: not S_WAITER\'s slot, cleared after the wake'
+        for (mod, fn), b in fns.items():
+            for m in re.finditer(r'put_sv\(S_WAITER, (\w+) \+ 1\)', blank(b)):
+                v = m[1]
+                rest = blank(b)[m.end():]
+                if not (re.search(rf'\blet {v} = cur\(\)', blank(b)[:m.start()]) and
+                        re.search(rf'put_field\({v}, offset_of\(Thread, state\), BLOCKED\)', rest)):
+                    return f'{key}: {mod}.{fn} sets S_WAITER to a slot not its own BLOCKED self'
+        return ''
+    return ''
 
 
 def duty_sites(fns):
@@ -195,6 +407,10 @@ def notify(fns, table=None):
             why.append(f'{key}: target {target} is not bound to cur()')
         elif cls == 'clear' and value != '0' and '& !' not in value:
             why.append(f'{key}: value {value} does not clear')
+        elif cls in ('guarded', 'callers', 'fresh', 'ended', 'next', 'registered'):
+            w = shape(fns, key, cls, target, body, end)
+            if w:
+                why.append(w)
     gone = sorted(set(table) - {k for k, *_ in sites})
     why += [f'{k} declared but no longer written' for k in gone]
     return why, count
@@ -601,9 +817,31 @@ def selftest():
         '    put_info(t)\n    poke(l)\n}\n'
         'fn nap() {\n    let c = cur()\n    put_field(c, offset_of(Thread, state), SLEEPING)\n}\n'
         'fn drop(t: u64) {\n    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) & !1)\n}\n'
-        'fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n')
+        'fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        'fn wake_all(l: u64) {\n    var t: u64 = 1\n    while t < 9 {\n'
+        '        if field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, state)) == STOPPED {\n'
+        '            put_field(t, offset_of(Thread, state), READY) // a guard\n        }\n        t += 1\n    }\n}\n'
+        'fn resume(s: u64) {\n    if s >= 9 || field(s, offset_of(Thread, state)) != TRACED { return }\n'
+        '    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        'fn ready(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        'fn wake_net() {\n    var s: u64 = 1\n    while s < 9 {\n'
+        '        let st = field(s, offset_of(Thread, state))\n        if st == NET || st == PIPE {\n'
+        '            ready(s)\n        }\n        s += 1\n    }\n}\n'
+        'fn park_other(t: u64) {\n    if slot_word(t, W_CPU) != 0 {\n        reach(t)\n    } else {\n'
+        '        ready(t)\n    }\n}\n'
+        'fn self_ready() {\n    let c = cur()\n    ready(c)\n}\n'
+        'fn spawn() {\n    let s = free_slot()\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        'fn end_all(l: u64) {\n    end_others(l, 0, 0)\n    put_field(l, offset_of(Thread, state), DEAD)\n}\n'
+        'fn wait_floor() {\n    let c = cur()\n    put_sv(S_WAITER, c + 1)\n'
+        '    put_field(c, offset_of(Thread, state), BLOCKED)\n}\n'
+        'fn gone() {\n    let w = sv(S_WAITER)\n    if w != 0 {\n        put_field(w - 1, offset_of(Thread, state), READY)\n'
+        '        put_sv(S_WAITER, 0)\n    }\n}\n')
     ntable = {'sched.raise:pend#1': ('notify', 't', 'r'), 'sched.nap:state#1': ('self', 'c', 'r'),
-              'sched.drop:pend#1': ('clear', 't', 'r'), 'sched.wake:state#1': ('quiet', 's', 'r')}
+              'sched.drop:pend#1': ('clear', 't', 'r'), 'sched.wake:state#1': ('quiet', 's', 'r'),
+              'sched.wake_all:state#1': ('guarded', 't', 'r'), 'sched.resume:state#1': ('guarded', 's', 'r'),
+              'sched.ready:state#1': ('callers', 's', 'r'), 'sched.spawn:state#1': ('fresh', 's', 'r'),
+              'sched.end_all:state#1': ('ended', 'l', 'r'), 'sched.wait_floor:state#1': ('self', 'c', 'r'),
+              'sched.gone:state#1': ('registered', 'w - 1', 'r')}
 
     def nedit(old, new):
         return {'kernel/sched/sched.lu': nsched.replace(old, new, 1)}
@@ -627,8 +865,34 @@ def selftest():
         ('notify: the target changed', nedit('    put_field(s, offset_of(Thread, state), READY)',
                                              '    put_field(s + 1, offset_of(Thread, state), READY)'),
          ['sched.wake:state#1 writes target s + 1, declared s']),
-        ('notify: a declared writer gone', nedit('    put_field(s, offset_of(Thread, state), READY)\n', '    x(s)\n'),
+        ('notify: a declared writer gone', nedit('fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n',
+                                                 'fn wake(s: u64) {\n    x(s)\n'),
          ['sched.wake:state#1 declared but no longer written']),
+        ('shape: a guard removed (wake_all writes every thread of the group)',
+         nedit(' && field(t, offset_of(Thread, state)) == STOPPED {', ' {'),
+         ['sched.wake_all:state#1: target t is not under a test that it is not running']),
+        ('shape: a guard that admits a running thread', nedit('== STOPPED {', '!= READY {'),
+         ['sched.wake_all:state#1: target t is not under a test']),
+        ('shape: one alternative of the guard unguarded', nedit('if st == NET || st == PIPE {', 'if st == NET || x == 1 {'),
+         ['sched.ready:state#1: sched.wake_net calls ready with s, neither cur() nor guarded']),
+        ('shape: an early exit removed', nedit('    if s >= 9 || field(s, offset_of(Thread, state)) != TRACED { return }\n', ''),
+         ['sched.resume:state#1: target s is not under a test']),
+        ('shape: an early exit that falls through', nedit('!= TRACED { return }', '!= TRACED { x() }'),
+         ['sched.resume:state#1: target s is not under a test']),
+        ('shape: the running branch, not the else', nedit('        reach(t)\n    } else {\n        ready(t)\n',
+                                                          '        ready(t)\n    } else {\n        reach(t)\n'),
+         ['sched.ready:state#1: sched.park_other calls ready with t, neither cur() nor guarded']),
+        ('shape: a caller passing another thread', nedit('    let c = cur()\n    ready(c)\n', '    let c = next()\n    ready(c)\n'),
+         ['sched.ready:state#1: sched.self_ready calls ready with c, neither cur() nor guarded']),
+        ('shape: not a fresh slot', nedit('let s = free_slot()', 'let s = pick()'),
+         ['sched.spawn:state#1: target s is not a slot just taken']),
+        ('shape: not ended first', nedit('    end_others(l, 0, 0)\n', ''),
+         ['sched.end_all:state#1: no end_others or process_ends of l before the write']),
+        ('shape: a waiter registered without its BLOCKED', nedit('    put_field(c, offset_of(Thread, state), BLOCKED)\n', ''),
+         ['sched.wait_floor:state#1 declared but no longer written',
+          "sched.gone:state#1: sched.wait_floor sets S_WAITER to a slot not its own BLOCKED self"]),
+        ('shape: a wake that leaves S_WAITER set', nedit('        put_sv(S_WAITER, 0)\n', ''),
+         ["sched.gone:state#1: not S_WAITER's slot, cleared after the wake"]),
     ]
     bad = []
     for name, files, wn in ncases:
@@ -673,6 +937,7 @@ if __name__ == '__main__':
     nwhy, ncount = notify(fns)
     print(f'FAIL RPERMIT-NOTIFY: ' + '; '.join(nwhy) if nwhy else
           f'PASS RPERMIT-NOTIFY: {sum(ncount.values())} duty writes, each declared: ' +
-          ', '.join(f'{ncount[c]} {c}' for c in ('notify', 'self', 'clear', 'quiet', 'tracer') if c in ncount) +
-          ' (notify: reach or poke after the write; self: cur(); clear: masks off; quiet and tracer: their reasons)')
+          ', '.join(f'{ncount[c]} {c}' for c in ('notify', 'self', 'clear', 'guarded', 'callers', 'fresh', 'ended',
+                                                    'next', 'registered', 'quiet', 'tracer') if c in ncount) +
+          ' (each class checked by its shape but quiet and tracer, by their reasons)')
     sys.exit(1 if p or rwhy or kwhy or nwhy else 0)
