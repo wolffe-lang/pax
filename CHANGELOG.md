@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A resident read no longer reads its inode.** A pread64 of a volume file's resident pages fetched its inode through
+  the block cache for the file's size and for relatime's answer, twice a call after #1016. The file's tree node now
+  keeps both, with the stamp of the two buffers the inode was read from, refreshed after each of the 17 places in
+  kernel/tree that change a volume inode's size or times. A read uses them while both buffers still hold the inode
+  and fetches as before otherwise, so an inode block given back and then failing still answers -EIO. Measured with
+  #1016 against a build with neither, pread64's time under the kernel lock fell from 1.72 to 1.21 us a call at one
+  job, and its share of the lock's hold at sixteen jobs from 37% to 30%. FETCH-PREAD now wants no lookup; the new
+  PREAD-SIZE-COHERENT and PREAD-RELATIME (`churn readcoh`) guard the size and access time a read sees around each
+  change, and the row self-test's SIZE-CENSUS holds the 17 places to their refresh.
 - **A large directory's lookups no longer walk it from its first block.** A lookup on a plain ext2 volume read the
   directory's blocks from logical block 0 until it found the name, so listing a directory of N names in B blocks and
   asking each name's inode (`ls -l`, a tree walk, a status scan) read about N x B / 2 blocks: 250,000 names in 977
