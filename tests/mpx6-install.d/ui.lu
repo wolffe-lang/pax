@@ -3,8 +3,8 @@ fn main() -> int {
     if a.len == 2 && a[0] == "--layout-diagnostic" {
         let d = DiskPreview {
             node: "vdb", identity: "", bytes: 268435456, sector: 512,
-            model: "", serial: "", table: "GPT", parts: List[PreviewPartition](),
-            medium_at: 0, reason: "",
+            model: "", serial: "", table: "GPT", gpt_disk: "", gpt_esp: "",
+            parts: List[PreviewPartition](), medium_at: 0, reason: "",
         }
         let refusal = layout_unavailable(d, a[1])
         for line in refusal.rows { print(line) }

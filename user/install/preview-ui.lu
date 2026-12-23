@@ -22,7 +22,8 @@ fn confirm_refuse(reason: str) -> int {
         print("Unmount the disk from another session or boot the install medium again, then review it.")
     } else if reason == "another non-install disk is present" {
         print("Disconnect the other non-install disk, then start the installer again.")
-    } else if reason == "install medium" || reason.starts_with("no usable install allow-list (") {
+    } else if reason == "install medium" || reason == PROVENANCE_REFUSAL ||
+        reason.starts_with("no usable install allow-list (") {
         print("Boot from one verified PAX install medium, then start the installer again.")
     } else {
         print("Start the installer again and review the disk.")
