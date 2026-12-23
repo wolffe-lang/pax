@@ -2,10 +2,11 @@
 """px259 (Car 3b): one disposable image from the normal test-words sources, never the shipping kernel: the return
 permit's test answer. kernel/fastcall's `pick` (NONE for every call as shipped) is given one answer here:
   getppid with a0 = 0x5105fd24  answered 0 before the kernel lock, through the dispatch's real open, refusals, commit
-                                and SYSRETQ, holding the permit open a1 TSC cycles between its compute and its commit
+                                and SYSRETQ, holding the permit open a1 TSC cycles between its compute and its commit;
+                                with a1 = 0x5105fd28 its compute refuses instead (cause 9, nothing written)
 and getppid marks (the locked path) read and steer the test words' order counters:
   0x5105fd25 (i)     counter i (tests/mpx6-smp.d/testwords.lu's RP_*)
-  0x5105fd26         watch the calling thread's slot: its duty writes are stamped, its tries counted; counters reset
+  0x5105fd26         watch the calling thread's slot: its duty writes are stamped, its tries counted; those counters reset
   0x5105fd27 (b)     (Car 3c) set the journal veto (kernel/jdue) to b; -ENOSYS in a tree without kernel/jdue
 A try the dispatch refuses or revokes reaches the locked getppid, which answers 0x5105fd24 with the same 0.
 RPERMIT-RACE's witness (the test words' counters 12..18): kernel/fastcall's `answer` notes the watched slot's duty
@@ -27,6 +28,9 @@ SELECT_NEW = '''fn pick(nr: u64, a0: u64, f: u64) -> u64 {
 COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> (u64, bool) {
 '''
 COMPUTE_NEW = '''fn compute(which: u64, f: u64) -> (u64, bool) {
+    if which == TEST && word(f, W_RSI) == 0x5105fd28 { // px259: the compute's refusal (RPERMIT-COUNTS)
+        return (0, false)
+    }
     if which == TEST { // px259 (Car 3b): the window held open, nothing written
         testwords.rp_spin(word(f, W_RSI))
         return (0, true)
