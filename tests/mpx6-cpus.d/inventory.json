@@ -1976,14 +1976,14 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    812,
+    850,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1431,
+    1469,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -2865,49 +2865,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2477,
+    2496,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2478,
+    2497,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2479,
+    2498,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2480,
+    2499,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2561,
+    2580,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2687,
+    2706,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2724,
+    2743,
     "the_end",
     "let _off = sync.irq_save()"
   ],
