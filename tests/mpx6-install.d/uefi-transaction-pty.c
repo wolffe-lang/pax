@@ -73,7 +73,7 @@ static int no_echo(int slave)
 static const char *checker_row(const char *mode)
 {
     if (!strcmp(mode,"done-keys") || !strcmp(mode,"done-eof") || !strcmp(mode,"locked-both") || !strcmp(mode,"mismatch") ||
-        !strcmp(mode,"host-secret"))
+        !strcmp(mode,"host-secret") || !strcmp(mode,"reinstall"))
         return "normal";
     return mode;
 }
@@ -145,7 +145,7 @@ int main(int argc, char **argv)
     if (argc != 2) return fail("need one case");
     const char *mode=argv[1];
     const int done_keys=!strcmp(mode,"done-keys"), done_eof=!strcmp(mode,"done-eof"),
-              locked_both=!strcmp(mode,"locked-both"), mismatch=!strcmp(mode,"mismatch");
+              locked_both=!strcmp(mode,"locked-both"), mismatch=!strcmp(mode,"mismatch"), reinstall=!strcmp(mode,"reinstall");
     enum { SECRET_LEN=20 };
     char secret[SECRET_LEN+2], other[SECRET_LEN+2];
     if (make_secret(secret,sizeof secret) || make_secret(other,sizeof other)) return fail("fixture entropy");
@@ -168,6 +168,7 @@ int main(int argc, char **argv)
     static const char *const keys[]={"\r","r\r","reboot\r"};
     const unsigned nkeys=done_keys ? 3 : 1, first_key=done_keys ? 0 : 2;
     const char warning[]="Until a password is set, root can log in at the installed console without a password.";
+    const char notice[]="An unfinished confirmed installation was found (last durable step: ext3 durable). It will be erased.";
     char text[16384], phrase[128];
     size_t used=0; unsigned stage=0, key=0;
     int checkpoint_seen=0, done_seen=0, verified_seen=0, stale_delta=0, stale_result=0, exited=0, status=0;
@@ -270,6 +271,12 @@ int main(int argc, char **argv)
                 if (put(master,"q\r",2)) return fail("cancel at the phrase");
                 stage=20; reset=1;
             } else {
+                if (reinstall && !strstr(text,notice)) {
+                    puts("FAIL I-confirm-REINSTALL-NOTICE: an unfinished install was erased without notice");
+                    return 1;
+                }
+                if (!reinstall && strstr(text,"It will be erased.")) return fail("unexpected earlier-install notice on a fresh disk");
+                if (reinstall) puts("TX REINSTALL notice of the unfinished install under the review");
                 const char *first=strstr(text,"Erase /dev/vda ");
                 const char *last=first?strpbrk(first,"\r\n"):NULL;
                 if (!last || !strstr(text,"TX REVIEW held before authorization") || !strstr(text,"Passwords: root set; alex locked."))
