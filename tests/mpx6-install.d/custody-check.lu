@@ -1,0 +1,113 @@
+//! Exercises the product custody guards with harmless child observers.
+
+use reader
+
+const OBSERVER: str = "/bin/claim-witness"
+
+fn gate_setup(why: str) -> int {
+    eprint("FAIL I-confirm-CUSTODY-SETUP: {why}")
+    2
+}
+
+fn contestant() -> int {
+    let child = os_spawn([OBSERVER, "claimant"]) else |_| { return -1 }
+    os_wait(child) else |_| -1
+}
+
+fn order_check(c: ReviewCustody) -> int {
+    let peer = contestant()
+    if peer == 1 {
+        print("CUSTODY claimant gained access before the first review read")
+        print("FAIL I-confirm-CLAIM-ORDER: review facts were read without retained exclusive custody")
+        return 1
+    }
+    if peer != 0 { return gate_setup("could not observe the first-read boundary") }
+    let facts = custody_review(c) else |e| { return gate_setup("could not read a held review: {e}") }
+    if facts.table.parts.len == 0 || facts.fingerprint.len == 0 { return gate_setup("no validated review facts") }
+    print("CUSTODY claimant refused before the validated review facts")
+    print("PASS I-confirm-CLAIM-ORDER: exclusive custody preceded the first review read")
+    0
+}
+
+fn claim_check(c: ReviewCustody) -> int {
+    let facts = custody_review(c) else |e| { return gate_setup("could not read a held review: {e}") }
+    custody_revalidate(c, facts) else |e| { return gate_setup("could not revalidate unchanged facts: {e}") }
+    let peer = custody_child(c, OBSERVER, ["claimant"]) else |e| { return gate_setup("could not start the protected observation: {e}") }
+    if peer == 1 {
+        print("CUSTODY claimant gained access during the protected observation")
+        print("FAIL I-confirm-CLAIM: exclusivity did not cover the next operation")
+        return 1
+    }
+    if peer != 0 { return gate_setup("protected observation did not prove claim exclusion") }
+    print("CUSTODY retained the claim across review and the protected observation")
+    0
+}
+
+fn disk_evidence() -> str ! {io, invalid} {
+    // The fixture driver validates the alternate GPT image with paxpart
+    // and packs only these table windows, never a writer or whole image.
+    let front = fs_read_bytes("/fixture/earlier.front") else |_| { return io }
+    let back = fs_read_bytes("/fixture/earlier.back") else |_| { return io }
+    if front.len != 34 * reader.SECTOR || back.len != 33 * reader.SECTOR { return invalid }
+    custody_fingerprint(front, back)
+}
+
+fn layout_check(c: ReviewCustody) -> int {
+    let current = custody_review(c) else |e| { return gate_setup("could not read a held review: {e}") }
+    custody_revalidate(c, current) else |e| { return gate_setup("could not revalidate unchanged facts: {e}") }
+    // The staged metadata-only RAM snapshot has the same size and entries
+    // as the guest's physical fixture but different valid GPT identities.
+    // The mount and device identity of the actual held object do not change.
+    let earlier = disk_evidence() else |_| { return gate_setup("invalid earlier snapshot evidence") }
+    if earlier == current.fingerprint { return gate_setup("fixture GPT did not change") }
+    var review = copy current
+    review.fingerprint = earlier
+    print("CUSTODY state adapter supplied different validated GPT identity with the same geometry")
+    custody_revalidate(c, review) else |e| {
+        match e {
+            layout_changed => {
+                let _refusal = confirm_refuse("the layout changed")
+                print("PASS I-confirm-LAYOUT: changed layout was refused by name before dispatch")
+                return 0
+            },
+            _ => { return gate_setup("a different guard refused stale layout: {e}") },
+        }
+    }
+    print("FAIL I-confirm-LAYOUT: a changed validated layout passed the held commit check")
+    1
+}
+
+fn bound_check(c: ReviewCustody) -> int {
+    let facts = custody_review(c) else |e| { return gate_setup("could not read a held review: {e}") }
+    custody_revalidate(c, facts) else |e| { return gate_setup("could not revalidate unchanged facts: {e}") }
+    let _pos = fs_seek(c.handle, 4096, 0) else |_| { return gate_setup("could not position the held description") }
+    let receipt = custody_child(c, OBSERVER, ["held"]) else |e| { return gate_setup("could not map the held description: {e}") }
+    let final_offset = fs_seek(c.handle, 0, 1) else |_| { return gate_setup("could not read the retained offset") }
+    if receipt == 3 && final_offset == 4096 {
+        print("CUSTODY wrong child description left the actual held offset unchanged")
+        print("FAIL I-confirm-BOUND: child did not get the held description")
+        return 1
+    }
+    if receipt != 0 || final_offset != 8192 { return gate_setup("no shared offset and child claim proof") }
+    print("PASS I-confirm-BOUND: child shared the held description and did not get a target pathname")
+    0
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 2 }
+    let t = inventory_one("vda") else |_| { return gate_setup("could not inventory the fixture disk") }
+    if t.mounted || t.readonly || t.running_root || t.sector != 512 || t.bytes != 268435456 {
+        return gate_setup("fixture geometry or mount state differs")
+    }
+    let c = custody_open(t) else |e| { return gate_setup("could not acquire custody: {e}") }
+    let mode = args[0]
+    let result = if mode == "order" then order_check(c) else if mode == "claim" then claim_check(c) else
+        if mode == "layout" then layout_check(c) else if mode == "bound" then bound_check(c) else 2
+    custody_close(c)
+    if mode == "claim" && result == 0 {
+        if contestant() != 1 { return gate_setup("claim did not release on final close") }
+        print("PASS I-confirm-CLAIM: custody held through observation and released on close")
+    }
+    result
+}
