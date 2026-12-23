@@ -30,5 +30,10 @@ fn mapped_writer_step(a: Action, target_name: str) -> CustodyStep ! {invalid} {
 /// the legacy BIOS writer. The caller owns the claim and its review lifetime.
 fn mapped_writer_run(c: ReviewCustody, a: Action) -> int ! {invalid, changed, io} {
     let step = mapped_writer_step(a, c.target.name)?
+    if a.phase == "fat" {
+        custody_current(c)?
+        let child = os_spawn_fds(step.executable, step.args, []) else |_| { return io }
+        return os_wait(child) else |_| { return io }
+    }
     custody_child(c, step.executable, step.args)?
 }
