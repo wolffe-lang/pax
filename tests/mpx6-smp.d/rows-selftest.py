@@ -4073,10 +4073,10 @@ case('one: 162 futex takes over the window: CALLS red', fxc_text(162), OD, ONE_O
      {'KLOCK-HELD-CALLS'}, why=r'call 202 took the lock 162 times over the futex window \(want 163\)')
 
 
-def hl_snaps(n):
+def hl_snaps(n, **kw):
     # ledger_snaps' reads with vec:32's entries counted (10,000 a processor over the window), so the keys' takes sum to
     # the processors' fresh acquisitions over it: sys:1 25,000, trap:14 15,000, vec:32 10,000 a processor
-    s0, s1 = ledger_snaps(n)
+    s0, s1 = ledger_snaps(n, **kw)
     s1 = re.sub(r'^(key vec:32 hold \d+ \d+ spin) 0 0', rf'\1 0 {10000 * n}', s1, flags=re.M)
     return [s0, s1]
 
@@ -4101,12 +4101,15 @@ def hl_reads(n, every=1, takes=lambda i, r: 1000 + r * 50000, cyc=None, classes=
     return out
 
 
-def hl_text(n, held=None, snaps=None):
+def hl_text(n, held=None, snaps=None, pairs=(30000, 30000)):
+    # each ledger read's held read after it, and the probe's `SMP-LEDGER pair R cycles P` (the TSC over the two reads,
+    # made before either is printed: 30,000 cycles, 10 us, unless given; None leaves the line out)
     snaps = snaps or hl_snaps(n)
     held = hl_reads(n) if held is None else held
     t = ledger_text(n, snaps=snaps)
     for r in (0, 1):
-        t = t.replace(f'SMP-LEDGER read {r} end\n', f'SMP-LEDGER read {r} end\n' + hblock(f'ledger-{r}', held[r]), 1)
+        t = t.replace(f'SMP-LEDGER read {r} end\n', f'SMP-LEDGER read {r} end\n' + hblock(f'ledger-{r}', held[r]) +
+                      ('' if pairs[r] is None else f'SMP-LEDGER pair {r} cycles {pairs[r]}\n'), 1)
     return t
 
 
@@ -4159,6 +4162,32 @@ case('ledger: a fault classed tick: red by (c)',
 case('ledger: a disk wait over the processor\'s held cycles: red by (d)',
      hl_text(4, held=hl_reads(4, inner=lambda i, r: (r * 3 * 10 ** 9 if i == 1 else 0, 0, 0, 0))), LG4, LEDGER3 | HS, HL,
      why=r'\(d\) cpu 1: disk 3000000000 cycles waited holding, over its 1380000000 held')
+# (b)'s two windows: the ledger's from read 0 to read 1, the counter's from the held read after each. The probe reads
+# each pair before printing either and says the TSC over the pair; the windows then differ by the holds closed inside
+# a pair, which fit in it. A probe that printed between them put the ledger's console write in the gap (456,482,770
+# cycles, 169 ms, on a nested host): read 0's in the ledger's window alone and read 1's in the counter's alone, which
+# cancel on one processor; the probe woke from wait4 on another (cpu 2 here, the reader at read 1), and cpu 0's
+# ledger then carried a write its counter did not.
+WRITE = 456482770
+moved = dict(snaps=hl_snaps(4, reader=(0, 2)),
+             held=hl_reads(4, cyc=lambda i, r, h, k: h + 600 * k + r * (-WRITE if i == 0 else WRITE if i == 2 else 0)))
+case('ledger: the reads paired, the reader on cpu 0 then cpu 1: green, the pairs and the readers printed', hl_text(4),
+     LG4, LEDGER3 | HL | HS, set(),
+     says=r'^PASS KLOCK-HELD-LEDGER smp=4 ledger: .*; each held read beside its ledger read within 30000 and 30000 '
+          r'cycles, the reader on cpu 0 then cpu 1$')
+case('ledger: a console write in the ledger\'s window alone at cpu 0 and in the counter\'s alone at cpu 2, the pair '
+     '10 us: red by (b)', hl_text(4, **moved), LG4, LEDGER3 | HS, HL,
+     why=r'^FAIL KLOCK-HELD-LEDGER smp=4 ledger: \(b\) cpu 0: 923517230 cycles held, the ledger 1350000000 '
+         r'\(50000 takes\)$')
+case('ledger: the same write inside a pair that spans it (a probe that printed between its reads and timed it): '
+     'green', hl_text(4, pairs=(WRITE + 3000000, WRITE + 3000000), **moved), LG4, LEDGER3 | HL | HS, set(),
+     says=r'within 459482770 and 459482770 cycles, the reader on cpu 0 then cpu 2$')
+case('ledger: the same write, a pair 1 ms short of it beyond the counter\'s margin and the 2 ms (417,482,770 cycles): '
+     'red by (b)', hl_text(4, pairs=(WRITE - 30000000 - 6000000 - 3000000, 30000), **moved), LG4, LEDGER3 | HS, HL,
+     why=r'\(b\) cpu 0: 923517230 cycles held, the ledger 1350000000')
+case('ledger: no pair line after read 1 (a probe that prints between its reads): red',
+     hl_text(4, pairs=(30000, None)), LG4, LEDGER3 | HS, HL,
+     why=r'^FAIL KLOCK-HELD-LEDGER smp=4 ledger: no `SMP-LEDGER pair 1 cycles` line')
 case('ledger: inner waits inside the held cycles: green',
      hl_text(4, held=hl_reads(4, inner=lambda i, r: (0, r * 10 ** 6, r * 10 ** 7, r * 10 ** 8))), LG4,
      LEDGER3 | HL | HS, set())
