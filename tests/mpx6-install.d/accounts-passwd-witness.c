@@ -2,6 +2,9 @@
  * deliberately changes scratch then fails for root, succeeds for alex,
  * and handles no real password. Never ship it in an install image. */
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
