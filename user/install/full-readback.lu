@@ -60,37 +60,46 @@ fn readback_root(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, ch
     if code != 0 { return invalid }
 }
 
-fn readback_file(c: ReviewCustody, input: ReadbackInputs, file: str, expected: str) -> () ! {io, changed, invalid} {
+fn readback_file(c: ReviewCustody, input: ReadbackInputs, file: str, expected: str, saved: str) -> () ! {io, changed, invalid} {
     custody_current(c)?
     let st = fs_lstat(expected) else |_| { return io }
     if st[0] != 0 || st[1] < 1 || st[1] > 64 * 1048576 { return invalid }
-    let saved = "{input.work}/verified-boot-file"
-    let out = fs_open_perm(saved, 4, 384) else |_| { return io }
+    // Mode 4 is exclusive creation, not truncation. A distinct name per
+    // file keeps the scratch directory fail-closed without reusing an inode.
+    let out = fs_open_perm(saved, 4, 384) else |e| {
+        eprint("READBACK BOOT CAPTURE FAILED {file}: {e}")
+        return io
+    }
     defer fs_close(out) else |_| {}
     let args = ["--mapped-target", "--offset", "{ESP_START}", "cat", file]
     let child = os_spawn_fds("{input.tools}/paxfat", args, [CUSTODY_CHILD_FD, c.file_fd, 1, out]) else |_| { return io }
     let code = os_wait(child) else |_| { return io }
     if code != 0 { return invalid }
     let seen = fs_fstat_record(out) else |_| { return io }
-    if seen[1] != st[1] || hash_file(saved)? != hash_file(expected)? { return invalid }
+    if seen[1] != st[1] || hash_file(saved)? != hash_file(expected)? {
+        eprint("READBACK BOOT DIFFERENCE {file}")
+        return invalid
+    }
+    print("READBACK BOOT MATCH {file}")
 }
 
-fn readback_boot_files(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, changed, invalid} {
+fn readback_boot_files(c: ReviewCustody, inp: ReadbackInputs) -> str ! {io, changed, invalid} {
     let from = ["{inp.tree}/boot/pax", "{inp.tree}/boot/limine/limine-bios.sys", inp.config, "{inp.tree}/boot/EFI/BOOT/BOOTX64.EFI"]
     let dest = ["/boot/pax", "/boot/limine/limine-bios.sys", "/boot/limine/limine.conf", "/EFI/BOOT/BOOTX64.EFI"]
-    for i in 0..dest.len { readback_file(c, inp, dest[i], from[i])? }
+    for i in 0..dest.len { readback_file(c, inp, dest[i], from[i], "{inp.work}/verified-boot-{i}")? }
+    // Return the config already captured and hashed in slot 2. Do not run
+    // its producer again or reopen the output for writing.
+    let path = "{inp.work}/verified-boot-2"
+    let st = fs_lstat(path) else |_| { return io }
+    if st[1] > 4096 { return invalid }
+    fs_read_text(path) else |_| { return io }
 }
 
 // Test the consumed semantics independently of the staged byte comparison.
 // Only the single fresh ext3 entry and its prescribed kernel and arguments
 // are accepted; includes, alternate kernels, extra entries, init overrides
 // and duplicate config keys cannot satisfy the exact form.
-fn readback_config(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {invalid, io, changed} {
-    readback_file(c, inp, "/boot/limine/limine.conf", inp.config)?
-    let path = "{inp.work}/verified-boot-file"
-    let st = fs_lstat(path) else |_| { return io }
-    if st[1] > 4096 { return invalid }
-    let text = fs_read_text(path) else |_| { return io }
+fn readback_config(p: Plan, text: str) -> () ! {invalid} {
     let root = new_partuuid(p.seed)
     let entry = "verbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw\n"
     if text != "timeout: 5\n{entry}" && text != "timeout: 0\n{entry}" { return invalid }
@@ -112,8 +121,8 @@ fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io,
     readback_gpt(c, p) else |_| { return gpt_mismatch }
     readback_fat(c, inp) else |_| { return fat_mismatch }
     readback_root(c, p, inp) else |_| { return ext3_mismatch }
-    readback_boot_files(c, inp) else |_| { return boot_mismatch }
-    readback_config(c, p, inp) else |_| { return config_mismatch }
+    let config = readback_boot_files(c, inp) else |_| { return boot_mismatch }
+    readback_config(p, config) else |_| { return config_mismatch }
     readback_bios(c, inp) else |_| { return bios_mismatch }
     if custody_edges(c.file_fd, c.target.bytes)? != before { return changed }
     custody_current(c)?
