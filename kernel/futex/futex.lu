@@ -98,7 +98,7 @@ fn tally(f: u64, op: u64) {
     let cmd = op & 0x7f
     if v >= 0x8000000000000000 {
         let k = if v == NEG_EAGAIN {
-            percpu.FX_EAGAIN
+            percpu.FX_WAKE0 // a control: a wait whose word differed counted as a wake with no waiter
         } else if v == NEG_ETIMEDOUT {
             percpu.FX_PASSED
         } else {
