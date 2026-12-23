@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## Bounded stop-round drains
+
+- PAX at `a84a0a0a`: `tests/mpx6-smp.d/probe.c`'s SMP-STOPWRITE rounds and their `drain()`, `rows.py` and
+  `rows-selftest.py`, and the trace kind's hosted serial logs and monitor dumps for pax#1015. The pipe's 64 KiB
+  capacity is PAX's own (`kernel/files`). No other kernel or test suite implementation was consulted.
+
 ## A resident read's words in its node
 
 - PAX at `d0e95ed38` with #1016's commits (a read's single fetch): `kernel/tree`'s `size_checked`, `touch_read`,
