@@ -80,15 +80,21 @@ fn number_file(path: str) -> int ! {io, invalid} {
 
 fn inventory_one(name: str) -> Target ! {io, invalid, denied} {
     if !valid_disk(name) { return invalid }
-    let base = "/sys/block/{name}"
     let dev = "/dev/{name}"
     let st = fs_lstat(dev) else |_| { return io }
-    if st[0] != 7 { return invalid }
+    if st.len <= 11 || st[0] != 7 { return invalid }
     let fd = open_disk(dev)?
     defer raw_close(fd)
-    // # Safety: fd is owned here; assembly supplies a 144-byte x86-64 stat buffer.
+    inventory_observe(name, fd, st[11])?
+}
+
+// Observe the block properties of the caller's open description. This
+// is also used when the caller must not reopen a claimed device by name.
+fn inventory_observe(name: str, fd: int, expected_rdev: int) -> Target ! {io, invalid} {
+    let base = "/sys/block/{name}"
+    // # Safety: fd is owned by the caller; assembly supplies a 144-byte x86-64 stat buffer.
     let rdev = unsafe { install_rdev(fd) }
-    if rdev < 0 || rdev != st[11] { return invalid }
+    if rdev < 0 || rdev != expected_rdev { return invalid }
     let id = device_text(rdev)
     let sysdev = fs_read_text("{base}/dev") else |_| { return io }
     if sysdev.trim() != id { return invalid }
