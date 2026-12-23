@@ -615,6 +615,16 @@ pub fn time(i: u64, which: int) -> u64 {
     ig(i, I_BTIME)
 }
 
+/// What `stat` answers of inode `i` beyond its node's own words: (`uid`, `gid`, `size`, `blocks`, then `time`'s access,
+/// modification, change and birth times). A volume's come from ONE fetch of its inode's bytes (kernel/ext2's `snap`),
+/// where asking each getter in turn fetched them once a field; a memory inode's from those getters.
+pub fn snap(i: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    if on_volume(i) {
+        return volume.snap(vol(i), vino(i))
+    }
+    (uid(i), gid(i), size(i), blocks(i), time(i, 0), time(i, 1), time(i, 2), time(i, 3))
+}
+
 /// px56: whether inode `i` is a regular file (what `execve` loads).
 pub fn is_regular(i: u64) -> bool {
     ig(i, I_MODE) & S_IFMT == S_IFREG
