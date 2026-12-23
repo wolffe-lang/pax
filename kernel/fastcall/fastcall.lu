@@ -109,7 +109,10 @@ fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
         if tp == 0 {
             return (0, false, 0, 0, 0)
         }
-        return (0, true, tp, 0, user.clock_ns(a0))
+        let ns = user.clock_ns(a0)
+        store(tp, ns / NS_PER_SEC) // the clock's bytes stored before the commit
+        store(tp + 8, ns % NS_PER_SEC)
+        return (0, true, tp, 0, ns)
     }
     if which == TIME {
         var at: u64 = 0
