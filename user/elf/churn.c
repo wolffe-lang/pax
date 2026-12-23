@@ -143,6 +143,22 @@
                         test build that fails the file's inode block after
                         the second read's size check, the row reads what
                         that read and the third answered.
+     churn fetchstat FILE NF NX
+                        FILE opened read-only, its access and modification
+                        times set to 1600000000.111111111 and
+                        1650000000.222222222 (futimens(3): the change time
+                        moves to now), one fstat(2) and one statx(2) of it
+                        (AT_EMPTY_PATH: no path walked), then NF more fstats
+                        and NX more statx calls, each answer held to the
+                        first. Prints `fetchstat: fstat NF calls, D different
+                        in MS ms; statx NX calls, D different in MS ms`, the
+                        first answers' fields (`fetchstat: fstat ino I mode M
+                        nlink L uid U gid G size S blocks B atime T mtime T
+                        ctime T`, statx's line the same with `btime T`, each
+                        T seconds.nanoseconds) and `fetchstat: end`; the
+                        exit status is 1 when D is not 0. Boots that differ
+                        only in NF and NX give, from the books' `hits`, the
+                        buffer cache's lookups one fstat or statx makes.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -1009,6 +1025,46 @@ static int fetchfault(const char *path) {
     return 0;
 }
 
+/* `churn fetchstat`: two times set apart, one fstat and one statx (their fields printed), then NF fstats and NX statx
+   calls more, each answer held to the first. */
+static int fetchstat(const char *path, long nf, long nx) {
+    struct stat s0, s;
+    struct statx x0, x;
+    const struct timespec times[2] = {{1600000000, 111111111}, {1650000000, 222222222}};
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return fail("fetchstat: open");
+    if (futimens(fd, times) != 0) return fail("fetchstat: futimens");
+    if (fstat(fd, &s0) != 0) return fail("fetchstat: the first fstat");
+    if (statx(fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, &x0) != 0) return fail("fetchstat: the first statx");
+    long df = 0, dx = 0;
+    long long t0 = now_ms();
+    for (long i = 0; i < nf; i++) {
+        if (fstat(fd, &s) != 0 || memcmp(&s, &s0, sizeof s) != 0) df++;
+    }
+    long long t1 = now_ms();
+    for (long i = 0; i < nx; i++) {
+        if (statx(fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, &x) != 0 || memcmp(&x, &x0, sizeof x) != 0) dx++;
+    }
+    long long t2 = now_ms();
+    close(fd);
+    printf("fetchstat: fstat %ld calls, %ld different in %lld ms; statx %ld calls, %ld different in %lld ms\n", nf, df,
+           t1 - t0, nx, dx, t2 - t1);
+    printf("fetchstat: fstat ino %llu mode %o nlink %llu uid %u gid %u size %lld blocks %lld atime %lld.%09ld mtime "
+           "%lld.%09ld ctime %lld.%09ld\n", (unsigned long long)s0.st_ino, (unsigned)s0.st_mode,
+           (unsigned long long)s0.st_nlink, (unsigned)s0.st_uid, (unsigned)s0.st_gid, (long long)s0.st_size,
+           (long long)s0.st_blocks, (long long)s0.st_atim.tv_sec, (long)s0.st_atim.tv_nsec,
+           (long long)s0.st_mtim.tv_sec, (long)s0.st_mtim.tv_nsec, (long long)s0.st_ctim.tv_sec,
+           (long)s0.st_ctim.tv_nsec);
+    printf("fetchstat: statx ino %llu mode %o nlink %u uid %u gid %u size %llu blocks %llu atime %lld.%09u mtime "
+           "%lld.%09u ctime %lld.%09u btime %lld.%09u\n", (unsigned long long)x0.stx_ino, (unsigned)x0.stx_mode,
+           (unsigned)x0.stx_nlink, (unsigned)x0.stx_uid, (unsigned)x0.stx_gid, (unsigned long long)x0.stx_size,
+           (unsigned long long)x0.stx_blocks, (long long)x0.stx_atime.tv_sec, (unsigned)x0.stx_atime.tv_nsec,
+           (long long)x0.stx_mtime.tv_sec, (unsigned)x0.stx_mtime.tv_nsec, (long long)x0.stx_ctime.tv_sec,
+           (unsigned)x0.stx_ctime.tv_nsec, (long long)x0.stx_btime.tv_sec, (unsigned)x0.stx_btime.tv_nsec);
+    printf("fetchstat: end\n");
+    return df != 0 || dx != 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -1023,6 +1079,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "fetchfault") == 0) {
         return fetchfault(argv[2]);
+    }
+    if (argc == 5 && strcmp(argv[1], "fetchstat") == 0) {
+        return fetchstat(argv[2], atol(argv[3]), atol(argv[4]));
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
@@ -1049,6 +1108,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
-                    "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE\n");
+                    "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE | "
+                    "churn fetchstat FILE NF NX\n");
     return 2;
 }
