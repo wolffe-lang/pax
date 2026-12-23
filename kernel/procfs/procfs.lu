@@ -1625,11 +1625,14 @@ fn paxcpus(base: u64) -> u64 {
 ///   io-ahead             read-ahead issued, used and gone unused
 ///   io-map, io-kind, io-kreq, io-reuse   the map (`pax.iomap`): whether it is kept, its frames and the units it could
 ///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
-/// A line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
-/// fills whole. The eleven take at most 2,217 bytes, every count at its twenty digits, so all are always written;
-/// `more N` would say how many were not.
+///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
+///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
+///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
+/// An io line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
+/// fills whole; the ext2-dir line (at most 418 bytes) only when it starts 420 or more short. The twelve take at most
+/// 2,635 bytes, every count at its twenty digits, so all are always written; `more N` would say how many were not.
 fn paxio(base: u64) -> u64 {
-    let lines: u64 = 11
+    let lines: u64 = 12
     var n: u64 = 0
     var k: u64 = 0
     let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
@@ -1654,6 +1657,19 @@ fn paxio(base: u64) -> u64 {
     if n < PAGE - 400 { n = io_line(base, n, "io-kind", block.L_KIND, kinds); k += 1 }
     if n < PAGE - 400 { n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked"); k += 1 }
     if n < PAGE - 400 { n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more"); k += 1 }
+    if n < PAGE - 420 {
+        n = put_s(base, n, "ext2-dir") // px264
+        var d: u64 = 0
+        while d < volume.DIR_COUNTS {
+            n = put_b(base, n, 32)
+            n = put_s(base, n, volume.dir_name(d))
+            n = put_b(base, n, 32)
+            n = put_dec(base, n, volume.dir_count(d))
+            d += 1
+        }
+        n = put_b(base, n, 10)
+        k += 1
+    }
     if k < lines {
         n = put_s(base, n, "more ")
         n = put_dec(base, n, lines - k)
