@@ -33,7 +33,7 @@ import json, pathlib, re, runpy, sys, tempfile
 
 WATCHED = {
     'paging': {'map_user', 'map_exact', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
-               'free_user', 'free_user_private', 'translate', 'user_ok', 'user_ok_write'},
+               'free_user', 'free_user_private', 'translate', 'user_ok', 'user_ok_write', 'user_leaf'},
     'vm': {'brk', 'mmap', 'mmap_file', 'map_image', 'fault_read', 'munmap', 'mprotect', 'madvise', 'mremap', 'plain_remap', 'mremap_plain', 'msync', 'fault', 'fault_trap',
            'inherit', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},
 }
@@ -58,6 +58,11 @@ EXEMPT = {
     ('sched', 'move_area'): 'a kernel-half unmap of the area\'s pages, its caller (process.run_file) holding the word',
     ('sched', 'exec_current'): 'called by process.run_file holding the area\'s word (mm_give_self after the move)',
     ('files', 'resize'): 'vm.cut_maps takes each space\'s word in turn (mm_take_end)',
+    # the clock answer before the kernel lock (kernel/fastcall's header), where no mm word may be taken (every mm take is
+    # under the kernel lock): one read of each level, interrupts off from the walk to the store and no shootdown
+    # answered (RPERMIT-REACH), while every free of a user frame waits for this processor's answer (kernel/tlb) and
+    # tables go only with their space
+    ('fastcall', 'target'): 'the clock answer\'s walk: interrupts off and no shootdown answered until its store',
 }
 # helpers called with the word held: each holds no word itself, and every call to it in its own module sits after a
 # `mm_take` in the calling function (or in another such helper); a call from outside its module is a miss
@@ -376,6 +381,11 @@ def selftest():
             says=r'^procfs\.stat -> paging\.user_pages')
         run('a kernel-half unmap exempt by name: green', {**END, 'kernel/sched/sched.lu':
             'fn free_stack(s: u64) {\n    paging.unmap(kpml4, va)\n}\n'}, True, True)
+        run('the clock answer\'s walk exempt by name: green', {**END, 'kernel/fastcall/fastcall.lu':
+            'fn target(p: u64, va: u64) -> u64 {\n    paging.user_leaf(p, va)\n}\n'}, True, True)
+        run('the same walk elsewhere without the word: red', {**END, 'kernel/user/user.lu':
+            END['kernel/user/user.lu'] + '\nfn clock_target(p: u64, va: u64) -> u64 {\n    paging.user_leaf(p, va)\n}\n'},
+            False, True, says=r'^user\.clock_target -> paging\.user_leaf')
         run('the same call in a function not exempt: red', {**END, 'kernel/sched/sched.lu':
             'fn usage() {\n    paging.user_pages(c)\n}\n'}, False, True, says=r'^sched\.usage -> paging\.user_pages')
         run('kernel/vm itself is the holder\'s: not counted', {**END, 'kernel/vm/vm.lu':
