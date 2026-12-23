@@ -1,0 +1,101 @@
+//! Guest diagnostic for the read-only claim fixture; never a product entry.
+
+extern "c" fn adopt_diagnostic_getfd(fd: int) -> int
+
+const ADOPT_DISK: str = "/dev/vda"
+const ADOPT_C: str = "/bin/adopt-diagnostic-native"
+const ADOPT_EXCLUSIVE: int = 657536
+
+fn diag_errno(raw: int) -> int { if raw < 0 then 0 - raw else 0 }
+fn diag_ret(raw: int) -> int { if raw < 0 then -1 else raw }
+
+fn diag_fds(fd: int) -> int {
+    // # Safety: the kernel inspects only the descriptor's flags.
+    unsafe { adopt_diagnostic_getfd(fd) }
+}
+
+fn local_adopt(state: str, mode: str, flags: int) -> int {
+    let raw = raw_open_errno(ADOPT_DISK, flags) else |_| { return 2 }
+    print("OPEN state={state} mode={mode} origin=local flags={flags} raw={raw} ret={diag_ret(raw)} errno={diag_errno(raw)}")
+    if raw < 0 {
+        print("ADOPT state={state} mode={mode} origin=local flags={flags} raw=-1 fdflags=-1 result=skipped handle=-1 postflags=-1")
+        return 0
+    }
+    let fdflags = diag_fds(raw)
+    let h = fs_adopt(raw) else |e| {
+        print("ADOPT state={state} mode={mode} origin=local flags={flags} raw={raw} fdflags={fdflags} result={e} handle=-1 postflags={diag_fds(raw)}")
+        raw_close(raw)
+        return 0
+    }
+    print("ADOPT state={state} mode={mode} origin=local flags={flags} raw={raw} fdflags={fdflags} result=ok handle={h} postflags={diag_fds(raw)}")
+    fs_close(h) else |_| { return 2 }
+    0
+}
+
+fn inherited_adopt(state: str, mode: str, flags: int) -> int {
+    let fdflags = diag_fds(9)
+    let h = fs_adopt(9) else |e| {
+        print("ADOPT state={state} mode={mode} origin=inherited flags={flags} raw=9 fdflags={fdflags} result={e} handle=-1 postflags={diag_fds(9)}")
+        raw_close(9)
+        return 0
+    }
+    print("ADOPT state={state} mode={mode} origin=inherited flags={flags} raw=9 fdflags={fdflags} result=ok handle={h} postflags={diag_fds(9)}")
+    let _start = fs_seek(h, 4096, 0) else |_| { eprint("DIAGNOSTIC seek before spawn"); return 2 }
+    let (go_r, go_w) = os_pipe() else |_| { return 2 }
+    let (ack_r, ack_w) = os_pipe() else |_| { return 2 }
+    let child = os_spawn_fds(ADOPT_C, ["child", state, mode, "{flags}"], [9, h, 7, go_r, 8, ack_w]) else |_| {
+        eprint("DIAGNOSTIC spawn did not place the inherited descriptor")
+        return 2
+    }
+    fs_close(go_r) else |_| { return 2 }
+    fs_close(ack_w) else |_| { return 2 }
+    let ack = fs_read_chunk(ack_r, 1) else |_| { eprint("DIAGNOSTIC child did not acknowledge its offset"); return 2 }
+    fs_close(ack_r) else |_| { return 2 }
+    if ack.len != 1 || ack[0] != 65 as byte { return 2 }
+    let shared = fs_seek(h, 0, 1) else |_| { return 2 }
+    fs_close(h) else |_| { return 2 }
+    print("PARENT state={state} mode={mode} offset={shared} adopted_closed=1")
+    // Only the child owns the open description when it receives this byte.
+    fs_write_chunk(go_w, "G".bytes()) else |_| { return 2 }
+    fs_close(go_w) else |_| { return 2 }
+    let status = os_wait(child) else |_| { return 2 }
+    let after = raw_open_errno(ADOPT_DISK, ADOPT_EXCLUSIVE) else |_| { return 2 }
+    print("AFTER state={state} mode={mode} child_status={status} flags={ADOPT_EXCLUSIVE} raw={after} ret={diag_ret(after)} errno={diag_errno(after)}")
+    if after >= 0 { raw_close(after) }
+    status
+}
+
+fn matrix(state: str) -> int {
+    if state != "idle" && state != "mounted" { return 2 }
+    let target = inventory_one("vda") else |_| { eprint("DIAGNOSTIC fixture inventory failed"); return 2 }
+    if target.running_root || target.readonly || target.sector != 512 || target.bytes != 268435456 ||
+        target.mounted != (state == "mounted") { eprint("DIAGNOSTIC fixture mount or geometry differs"); return 2 }
+    print("FIXTURE state={state} mounted={target.mounted} target=/dev/vda bytes={target.bytes}")
+    var failed = 0
+    let modes = ["ro-x", "rw-x", "ro-n", "rw-n"]
+    let requests = [657536, 657538, 657408, 657410]
+    for i in 0..modes.len {
+        let mode = modes[i]
+        let flags = requests[i]
+        if local_adopt(state, mode, flags) != 0 { failed += 1 }
+        let child = os_spawn([ADOPT_C, "open", state, mode, "{flags}"]) else |_| {
+            failed += 1
+            continue
+        }
+        let status = os_wait(child) else |_| -1
+        print("INHERITED_EXIT state={state} mode={mode} code={status}")
+        if status != 0 { failed += 1 }
+    }
+    print("MATRIX state={state} errors={failed}")
+    if failed == 0 then 0 else 1
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len == 1 { return matrix(args[0]) }
+    if args.len == 4 && args[0] == "inherited" {
+        let flags = args[3].to_int() else |_| { return 2 }
+        return inherited_adopt(args[1], args[2], flags)
+    }
+    2
+}
