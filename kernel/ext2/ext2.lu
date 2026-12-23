@@ -3236,7 +3236,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     if read_only(v) != 0 {
         return
     }
-    dh_gone(v, ino) // px264: a directory's hints never outlive its inode
+    // control E: a released directory's hints are not let go here
     let m = mode(v, ino)
     if !fast_link(v, ino) {
         // pax#926: on a plain volume the inode is freed whatever the cut answers, so the cut frees all it
