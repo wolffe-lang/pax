@@ -1,0 +1,171 @@
+//! Explicit account choices and verified shell-only completion for the
+//! confirmed flow. The public installer does not call this module yet.
+
+use reader
+
+struct AccountQuestions { user: str, root: str, owner: str, closed: bool }
+struct ConfirmedDone { verified: bool, node: str, model: str, serial: str }
+
+const ACCOUNTS_LOCK_WARNING: str = "Until a password is set, root can log in at the installed console without a password."
+
+fn account_begin(user: str) -> AccountQuestions ! {invalid} {
+    if !valid_name(user) || user == "p" || user == "q" { return invalid }
+    AccountQuestions { user: user, root: "", owner: "", closed: false }
+}
+
+fn account_final(value: str) -> bool { value == "set" || value == "locked" }
+
+fn account_current(a: AccountQuestions) -> str {
+    if a.closed { return "" }
+    if !account_final(a.root) { return "root" }
+    if !account_final(a.owner) { return a.user }
+    ""
+}
+
+fn account_review_text(a: AccountQuestions) -> str {
+    if a.closed || !account_final(a.root) || !account_final(a.owner) { return "" }
+    let line = "Passwords: root {a.root}; {a.user} {a.owner}.\n"
+    if a.root == "locked" && a.owner == "locked" { return "{line}{ACCOUNTS_LOCK_WARNING}\n" }
+    line
+}
+
+fn account_choose(mut a: AccountQuestions, line: str, eof: bool) -> str {
+    if a.closed { return "invalid" }
+    if eof || line == "q" || line == "p" {
+        a.root = ""
+        a.owner = ""
+        a.closed = true
+        return if !eof && line == "p" then "back" else "cancelled"
+    }
+    let who = account_current(a)
+    if who == "" || (line != "1" && line != "2") || a.root == "pending" || a.owner == "pending" { return "invalid" }
+    let chosen = if line == "1" then "pending" else "locked"
+    if who == "root" { a.root = chosen } else { a.owner = chosen }
+    if line == "1" then "password" else "locked"
+}
+
+fn account_password_result(mut a: AccountQuestions, success: bool) -> () ! {invalid} {
+    if a.closed { return invalid }
+    let result = if success then "set" else ""
+    if a.root == "pending" && a.owner == "" { a.root = result; return }
+    if account_final(a.root) && a.owner == "pending" { a.owner = result; return }
+    invalid
+}
+
+fn account_private(dir: str) -> bool {
+    let st = fs_lstat(dir) else |_| { return false }
+    st[0] == 1 && st[4] & 4095 == 448 && st[6] == 0 && review_ram_dir(dir)
+}
+
+fn account_stage(path: str, staged_passwd: str) -> () ! {io} {
+    if !path.starts_with("/tmp/") || path.ends_with("/") || path.contains("//") || path.contains("/../") || path.contains("/./") { return io }
+    let parts = path.split("/")
+    if parts[parts.len - 1] == "." || parts[parts.len - 1] == ".." { return io }
+    let parent = path[0..path.len - parts[parts.len - 1].len - 1]
+    if (parent != "/tmp" && !account_private(parent)) || !review_ram_dir("/tmp") { return io }
+    fs_create_dir_mode(path, 448) else |_| { return io }
+    errdefer fs_remove_dir_all(path) else |_| {}
+    fs_create_dir_mode("{path}/etc", 448) else |_| { return io }
+    durable_text("{path}/etc/passwd", staged_passwd)?
+    durable_text("{path}/etc/shadow", locked_shadow(staged_passwd, today()))?
+}
+
+fn account_password_delta(before: str, after: str, who: str) -> bool {
+    let a = before.lines()
+    let b = after.lines()
+    if a.len != b.len { return false }
+    var found = false
+    for i in 0..a.len {
+        let old_fields = a[i].split(":")
+        if old_fields.len != 9 { return false }
+        if old_fields[0] != who {
+            if a[i] != b[i] { return false }
+            continue
+        }
+        let new_fields = b[i].split(":")
+        if found || new_fields.len != 9 || new_fields[0] != who || !new_fields[1].starts_with("$7$") ||
+            new_fields[1].len <= 3 || !(old_fields[1] == "*" || old_fields[1] == "!") { return false }
+        found = true
+    }
+    found
+}
+
+fn account_password_once(dir: str, who: str) -> bool ! {io} {
+    if !dir.starts_with("/tmp/") || !account_private(dir) || !account_private("{dir}/etc") ||
+        !(who == "root" || valid_name(who)) { return io }
+    let shadow = "{dir}/etc/shadow"
+    let flags = fs_lstat(shadow) else |_| { return io }
+    if flags[0] != 0 || flags[4] & 4095 != 384 || flags[6] != 0 { return io }
+    let before = fs_read_text(shadow) else |_| { return io }
+    // Existing passwd owns hidden terminal input. No plaintext password or
+    // hash passes through the navigation parser, review code, or the log.
+    let child = os_spawn(["/bin/passwd", "-R", dir, who]) else |_| -1
+    if child >= 0 {
+        let status = os_wait(child) else |_| { return io }
+        if status == 0 {
+            let after = fs_read_text(shadow) else |_| ""
+            if account_password_delta(before, after, who) { return true }
+        }
+    }
+    durable_text(shadow, before)?
+    false
+}
+
+/// Collect explicit decisions before permitting a review. On any back,
+/// cancellation or failed I/O the private account tree is discarded.
+/// Return shadow separately from the public choices; review code never
+/// receives password material. Not connected to the public entry.
+fn confirmed_accounts(user: str, source: str, work: str) -> (AccountQuestions, str) ! {invalid, io, cancelled, back} {
+    var questions = account_begin(user)?
+    if !work.starts_with("/tmp/") || !account_private(work) { return io }
+    let accounts = fs_read_text("{if source == "/" then "" else source}/etc/passwd") else |_| { return io }
+    let prepared = account_table(accounts, user, false)?
+    let path = "{work}/confirmed-accounts"
+    account_stage(path, prepared)?
+    defer fs_remove_dir_all(path) else |_| {}
+    while account_review_text(questions) == "" {
+        let who = account_current(questions)
+        print("Set a password for {who}? 1. Set password  2. Leave locked  (p goes back, q quits):")
+        let line = review_read_line(0) else |e| match e { eof => { return cancelled }, _ => { return io } }
+        let next = account_choose(mut questions, line, false)
+        if next == "back" { return back }
+        if next == "cancelled" { return cancelled }
+        if next == "invalid" { print("Type 1 or 2, p to go back, or q to quit."); continue }
+        if next == "password" {
+            let ok = account_password_once(path, who)?
+            account_password_result(mut questions, ok)?
+            if !ok { print("Password was not set. Choose again.") }
+        }
+    }
+    let result = fs_read_text("{path}/etc/shadow") else |_| { return io }
+    (questions, result)
+}
+
+fn done_text(result: ConfirmedDone) -> str {
+    if !result.verified || !valid_disk(result.node) { return "" }
+    "PAX installer / Done\nInstalled PAX on /dev/{result.node} ({reader.quoted(result.model)}; serial {reader.quoted(result.serial)}).\n" +
+        "Verified: both GPT copies match the reviewed partition layout.\n" +
+        "Verified: the FAT32 EFI and ext3 root filesystems passed read-only checks.\n" +
+        "Verified: EFI boot files are present; the boot configuration names the installed root.\n" +
+        "The installed disk has not been booted by this installer.\n" +
+        "Leave the installer, then shut down. Remove the install medium and boot this disk.\n" +
+        "Type q and Enter to return to the shell: "
+}
+
+fn done_action(result: ConfirmedDone, line: str, eof: bool) -> str {
+    if !result.verified || !valid_disk(result.node) { return "blocked" }
+    if eof || line == "q" { return "shell" }
+    "stay"
+}
+
+fn confirmed_done_console(result: ConfirmedDone) -> int {
+    let text = done_text(result)
+    if text == "" { return 1 }
+    print_raw(text)
+    loop {
+        let line = review_read_line(0) else |e| match e { eof => { return 0 }, _ => { return 1 } }
+        if done_action(result, line, false) == "shell" { return 0 }
+        print("Type q to return to the shell.")
+    }
+    1
+}
