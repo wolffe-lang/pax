@@ -240,6 +240,171 @@ static void late(const char *dir, const char *name, const char *fill) {
     stat_one(dir, "absent-x9", "late-miss", NULL);
 }
 
+/* race A B ROUNDS: a writer process creates A/c<k> each round, then removes A/c<k-4> (an unlink when k-4 is even, a
+ * rename to B/r<k-4> when odd), pausing 3 ms after each creation and each removal; it records each created inode and its progress in
+ * /tmp/race.prog (created, removed, then the inodes), each word written after its call returned. The reader lists A
+ * (every stable name s<i> exactly once) and looks up recent churn names, reading the progress before and after each
+ * lookup: a name removed before the lookup began must answer ENOENT; one created before it began and not removed
+ * after it ended must answer its recorded inode; anything else is not judged. Stable names must keep their inodes. */
+#include <sys/wait.h>
+static uint64_t prog_word(int fd, long i) {
+    uint64_t x = 0;
+    if (pread(fd, &x, sizeof x, i * 8) != (ssize_t)sizeof x) return 0;
+    return x;
+}
+static void race(const char *a, const char *b, long rounds) {
+    unlink("/tmp/race.prog");
+    int pf = open("/tmp/race.prog", O_CREAT | O_RDWR, 0644);
+    uint64_t z = 0;
+    for (long i = 0; i < rounds + 2; i++) (void)!pwrite(pf, &z, sizeof z, i * 8);
+    pid_t w = fork();
+    if (w == 0) {
+        char p[256], q[256];
+        for (long k = 0; k < rounds; k++) {
+            snprintf(p, sizeof p, "%s/c%05ld", a, k);
+            int fd = open(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
+            struct stat st;
+            uint64_t ino = (fd >= 0 && fstat(fd, &st) == 0) ? st.st_ino : 0;
+            if (fd >= 0) close(fd);
+            (void)!pwrite(pf, &ino, sizeof ino, (2 + k) * 8);
+            uint64_t c = k + 1;
+            (void)!pwrite(pf, &c, sizeof c, 0);
+            struct timespec t3 = {0, 3000000};
+            nanosleep(&t3, NULL); /* the reader meets the new name, and may make hints, before the removal */
+            if (k >= 4) {
+                long j = k - 4;
+                snprintf(p, sizeof p, "%s/c%05ld", a, j);
+                snprintf(q, sizeof q, "%s/r%05ld", b, j);
+                if (j % 2 == 0) (void)!unlink(p); else (void)!rename(p, q);
+                uint64_t r = j + 1;
+                (void)!pwrite(pf, &r, sizeof r, 8);
+                nanosleep(&t3, NULL); /* and looks up the removed name before the next creation */
+            }
+        }
+        _exit(0);
+    }
+    int fd = open(a, O_RDONLY | O_DIRECTORY);
+    long checked = 0, wrong = 0, passes = 0, missing = 0, dupl = 0, stablebad = 0, nstable = 0;
+    static unsigned long long sino[100000];
+    static unsigned char seen[100000];
+    int status = 0;
+    while (waitpid(w, &status, WNOHANG) == 0) {
+        memset(seen, 0, sizeof seen);
+        lseek(fd, 0, SEEK_SET);
+        static char buf[32768];
+        long r;
+        while ((r = syscall(SYS_getdents64, fd, buf, sizeof buf)) > 0) {
+            for (long off = 0; off < r;) {
+                struct { uint64_t ino; int64_t off; unsigned short reclen; unsigned char type; char name[]; } *d =
+                    (void *)(buf + off);
+                off += d->reclen;
+                if (d->name[0] == 's') {
+                    long i = atol(d->name + 1);
+                    if (i >= 0 && i < 100000) {
+                        if (seen[i]++) dupl++;
+                        if (passes == 0) { sino[i] = d->ino; if (i + 1 > nstable) nstable = i + 1; }
+                        else if (sino[i] != d->ino) stablebad++;
+                    }
+                }
+            }
+        }
+        if (passes > 0) for (long i = 0; i < nstable; i++) if (!seen[i]) missing++;
+        passes++;
+        uint64_t c0 = prog_word(pf, 0);
+        for (long j = (long)c0 - 8; j < (long)c0; j++) {
+            if (j < 0) continue;
+            uint64_t ca = prog_word(pf, 0), ra = prog_word(pf, 1);
+            char n[32];
+            snprintf(n, sizeof n, "c%05ld", j);
+            struct stat st;
+            int rc = fstatat(fd, n, &st, AT_SYMLINK_NOFOLLOW);
+            int er = rc ? errno : 0;
+            uint64_t rb = prog_word(pf, 1), ino = prog_word(pf, 2 + j);
+            if ((uint64_t)j < ra) {
+                checked++;
+                if (rc == 0 || er != ENOENT) { wrong++; if (wrong <= 3) printf("DH race stale name=%s rc=%d errno=%d ino=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino); }
+            } else if ((uint64_t)j < ca && (uint64_t)j >= rb) {
+                checked++;
+                if (rc != 0 || st.st_ino != ino) { wrong++; if (wrong <= 3) printf("DH race lost name=%s rc=%d errno=%d ino=%llu want=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino, (unsigned long long)ino); }
+            }
+            (void)rb;
+        }
+        long i = passes % (nstable ? nstable : 1);
+        char sn[32];
+        snprintf(sn, sizeof sn, "s%06ld", i);
+        struct stat st;
+        if (nstable && (fstatat(fd, sn, &st, AT_SYMLINK_NOFOLLOW) != 0 || st.st_ino != sino[i])) stablebad++;
+    }
+    close(fd);
+    printf("DH race rounds=%ld passes=%ld checked=%ld wrong=%ld stable=%ld missing=%ld dups=%ld stablebad=%ld writer=%d\n",
+           rounds, passes, checked, wrong, nstable, missing, dupl, stablebad, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    fflush(stdout);
+    close(pf);
+}
+
+/* evict DIR FILL OTHER...: DIR's full pass, broken after half its names by a listing of each OTHER directory (more
+ * than the volume's hint slots: DIR's slot is evicted) and a read of FILL to its end (the cache gives the directory's
+ * blocks back); then the pass goes on. Prints as `full` does, as check `evict DIR`. */
+static void evict(const char *dir, const char *fill, char **others, int nothers) {
+    unsigned long long c0[NC], c1[NC];
+    int ok = counters(c0) == 0;
+    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) { printf("DH evict %s open errno=%d\n", dir, errno); return; }
+    static char buf[32768];
+    size_t cap = 1024, n = 0;
+    struct ent *e = malloc(cap * sizeof *e);
+    long mism = 0, staterr = 0, broke = 0;
+    for (;;) {
+        long r = syscall(SYS_getdents64, fd, buf, sizeof buf);
+        if (r <= 0) break;
+        for (long off = 0; off < r;) {
+            struct { uint64_t ino; int64_t off; unsigned short reclen; unsigned char type; char name[]; } *d =
+                (void *)(buf + off);
+            off += d->reclen;
+            if (!strcmp(d->name, ".") || !strcmp(d->name, "..")) continue;
+            if (n == cap) { cap *= 2; e = realloc(e, cap * sizeof *e); }
+            e[n].name = strdup(d->name); e[n].ino = d->ino; e[n].type = d->type;
+            struct stat st;
+            if (fstatat(fd, d->name, &st, AT_SYMLINK_NOFOLLOW) != 0) staterr++;
+            else if (st.st_ino != d->ino || dtype_of(st.st_mode) != d->type) mism++;
+            n++;
+        }
+        if (!broke && n >= 4000) {
+            broke = 1;
+            unsigned long long cm[NC];
+            for (int k = 0; k < nothers; k++) full(others[k], 120);
+            int f = open(fill, O_RDONLY);
+            static char big[65536];
+            long long total = 0;
+            ssize_t k;
+            while (f >= 0 && (k = read(f, big, sizeof big)) > 0) total += k;
+            if (f >= 0) close(f);
+            int okm = counters(cm) == 0;
+            printf("DH evict-mid at=%zu read=%lld\n", n, total);
+            delta("evict-mid", c0, cm, okm && ok);
+        }
+    }
+    close(fd);
+    qsort(e, n, sizeof *e, bycmp);
+    uint64_t h = 1469598103934665603ULL;
+    long dups = 0;
+    for (size_t i = 0; i < n; i++) {
+        char line[512];
+        int m = snprintf(line, sizeof line, "%s %llu %u\n", e[i].name, e[i].ino, e[i].type);
+        for (int k = 0; k < m; k++) { h ^= (unsigned char)line[k]; h *= 1099511628211ULL; }
+        if (i > 0 && !strcmp(e[i].name, e[i - 1].name)) dups++;
+        free(e[i].name);
+    }
+    free(e);
+    ok = ok && counters(c1) == 0;
+    printf("DH evict %s names=%zu dups=%ld mismatch=%ld staterr=%ld broke=%ld digest=%016llx\n", dir, n, dups, mism,
+           staterr, broke, (unsigned long long)h);
+    char check[300];
+    snprintf(check, sizeof check, "evict %s", dir);
+    delta(check, c0, c1, ok);
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("DH start\n");
@@ -256,6 +421,14 @@ int main(int argc, char **argv) {
         } else if (!strcmp(p, "change") && i + 1 < argc) {
             change(argv[i], argv[i + 1]);
             i += 2;
+        } else if (!strcmp(p, "race") && i + 2 < argc) {
+            race(argv[i], argv[i + 1], atol(argv[i + 2]));
+            i += 3;
+        } else if (!strcmp(p, "evict") && i + 1 < argc) {
+            int j = i + 2;
+            while (j < argc && strcmp(argv[j], "then")) j++;
+            evict(argv[i], argv[i + 1], argv + i + 2, j - (i + 2));
+            i = j;
         } else if (!strcmp(p, "late") && i + 2 < argc) {
             late(argv[i], argv[i + 1], argv[i + 2]);
             i += 3;

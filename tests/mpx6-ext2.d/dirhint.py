@@ -72,7 +72,9 @@ PEAK = 3072  # pages the hints may hold at their peak (12 MiB): a table's doubli
 SILENCE = 300.0
 UUID = {"small": "02640264-0264-4264-8264-000000000001", "large": "02640264-0264-4264-8264-000000000002",
         "rw": "02640264-0264-4264-8264-000000000003", "fill": "02640264-0264-4264-8264-000000000004"}
-BOOTS = ("big", "cold", "change", "late")
+BOOTS = ("big", "cold", "change", "late", "race", "evict")
+DEFAULT_BOOTS = ("big", "cold", "change", "late")  # E17's; race and evict are asked by name
+RACE_ROUNDS = 1500
 BUILDS = ("product", "cap", "refuse")
 DT = {0o100000: 8, 0o040000: 4, 0o120000: 10, 0o020000: 2, 0o060000: 6, 0o010000: 1, 0o140000: 12}
 
@@ -121,6 +123,12 @@ def dir_names(which):
         return ["n%06d" % i for i in range(600)]
     if which == "b":
         return ["m%06d" % i for i in range(600) if i != 200]
+    if which == "r":
+        return ["s%06d" % i for i in range(2000)]
+    if which == "q":
+        return ["p%06d" % i for i in range(600)]
+    if which in ("e1", "e2", "e3"):
+        return [which + "x%05d" % i for i in range(600)]
     raise KeyError(which)
 
 
@@ -165,11 +173,11 @@ def records(raw, bsz=BLK):
 def probe_lines(text):
     """({check: {key: value}}, {stage: {counter: n}}): the probe's `DH` lines, the last of each check kept."""
     checks, io = {}, {}
-    for m in re.finditer(r"^DH (full \S+|[a-z][\w-]*) ((?:[\w-]+=\S+ ?)+)\s*$", text, re.M):
+    for m in re.finditer(r"^DH ((?:full|evict) /\S+|[a-z][\w-]*) ((?:[\w-]+=\S+ ?)+)\s*$", text, re.M):
         name, kv = m[1], dict(x.split("=", 1) for x in m[2].split())
         if name != "io":
             checks[name] = kv
-    for m in re.finditer(r"^DH (full \S+|[a-z][\w-]*) delta ((?:[\w-]+=\S+ ?)+)\s*$", text, re.M):
+    for m in re.finditer(r"^DH ((?:full|evict) /\S+|[a-z][\w-]*) delta ((?:[\w-]+=\S+ ?)+)\s*$", text, re.M):
         checks[m[1] + " delta"] = {k: int(v) for k, v in (x.split("=", 1) for x in m[2].split())}
     for m in re.finditer(r"^DH io (\S+) ((?:[\w-]+=\S+ ?)+)\s*$", text, re.M):
         io[m[1]] = {k: int(v) for k, v in (x.split("=", 1) for x in m[2].split())}
@@ -208,7 +216,8 @@ class Runner:
         w = self.out / f"fixture-{kind}"
         tree = w / "tree"
         tree.mkdir(parents=True)
-        dirs = {"small": ("d8193", "dcoll"), "large": ("d250000",), "rw": ("a", "b"), "fill": ()}[kind]
+        dirs = {"small": ("d8193", "dcoll", "e1", "e2", "e3"), "large": ("d250000",), "rw": ("a", "b", "r", "q"),
+                "fill": ()}[kind]
         for dn in dirs:
             (tree / dn).mkdir()
             for n in dir_names(dn):
@@ -216,7 +225,7 @@ class Runner:
         if kind == "fill":
             (tree / "fill").write_bytes(bytes(range(256)) * (8 * 1024 * 1024 // 256))
         size = {"small": 64, "large": 1024, "rw": 32, "fill": 16}[kind] * 1024 * 1024
-        inodes = {"small": 12000, "large": 251000, "rw": 2048, "fill": 64}[kind]
+        inodes = {"small": 16000, "large": 251000, "rw": 4096, "fill": 64}[kind]
         img = w / "disk.img"
         with img.open("wb") as f:
             f.truncate(size)
@@ -268,6 +277,10 @@ class Runner:
                     "cold-miss"]
         if boot == "change":
             return ["change", "/mnt/a", "/mnt/b"]
+        if boot == "race":
+            return ["race", "/mnt/r", "/mnt/q", str(RACE_ROUNDS)]
+        if boot == "evict":
+            return ["evict", "/mnt/d8193", "/mnt2/fill", "/mnt/dcoll", "/mnt/e1", "/mnt/e2", "/mnt/e3"]
         return ["late", "/mnt/d8193", self.late_name(), "/mnt2/fill"]
 
     def late_name(self):
@@ -277,11 +290,11 @@ class Runner:
     def boot(self, boot, work):
         work.mkdir(parents=True)
         drives, tab = [], []
-        if boot == "change":
+        if boot in ("change", "race"):
             disk = work / "vda.img"
             shutil.copyfile(self.img["rw"], disk)
             drives, tab = [str(disk)], ["/dev/vda /mnt ext2 defaults 0 0"]
-        elif boot == "late":
+        elif boot in ("late", "evict"):
             disk = work / "vda.img"
             shutil.copyfile(self.img["small"], disk)
             drives = [str(disk), f"{self.img['fill']},ro"]
@@ -340,7 +353,7 @@ class Runner:
                     p.wait(timeout=30)
         for big in ("boot.iso", "initramfs.cpio"):
             (work / big).unlink(missing_ok=True)
-        return text, (work / "vda.img") if boot == "change" else None
+        return text, (work / "vda.img") if boot in ("change", "race") else None
 
     # judging -------------------------------------------------------------------------------------------------------
     def judge(self, boot, text, img):
@@ -441,6 +454,29 @@ class Runner:
             self.row(name("rename"), ok, f"rc={rn.get('rc')} discards={rd and rd['discards']} from={fr.get('errno')} "
                      f"to={to.get('ino')} was={rn.get('ino')}", "rc 0, discards >= 2, ENOENT, the old inode")
             self.image_row(name("image"), img, checks)
+        elif boot == "race":
+            r = checks.get("race", {})
+            ok = r.get("wrong") == "0" and int(r.get("checked", "0")) >= 100 and r.get("writer") == "0"
+            self.row(name("answers"), ok, " ".join(f"{k}={v}" for k, v in r.items()) or "none",
+                     "wrong 0 with at least 100 judged lookups, the writer exit 0")
+            ok = r.get("stable") == "2000" and all(r.get(k) == "0" for k in ("missing", "dups", "stablebad")) and \
+                int(r.get("passes", "0")) >= 2
+            self.row(name("stable"), ok, f"stable={r.get('stable')} passes={r.get('passes')} missing={r.get('missing')} "
+                     f"dups={r.get('dups')} stablebad={r.get('stablebad')}", "2000 stable names, every pass whole")
+            self.image_row(name("image"), img, checks, ())
+        elif boot == "evict":
+            fx = self.facts["small"]["d8193"]
+            r, dl = checks.get("evict /mnt/d8193", {}), checks.get("evict /mnt/d8193 delta")
+            mid = checks.get("evict-mid delta")
+            ok = r.get("names") == str(fx["n"]) and r.get("digest") == fx["digest"] and r.get("broke") == "1" and \
+                all(r.get(k) == "0" for k in ("dups", "mismatch", "staterr"))
+            self.row(name("names"), ok, " ".join(f"{k}={v}" for k, v in r.items()) or "none",
+                     f"names={fx['n']} digest={fx['digest']}, broken once, no dup, mismatch or error")
+            ok = dl is not None and mid is not None and mid["evictions"] >= 1 and dl["hits"] >= 1 and \
+                dl["hits"] < fx["n"] and dl["drops"] == 0
+            self.row(name("receipt"), None if notes else ok,
+                     f"evictions={mid and mid['evictions']} hits={dl and dl['hits']} drops={dl and dl['drops']} "
+                     f"seeded={dl and dl['seeded']}", f"evictions >= 1 mid-pass, 1 <= hits < {fx['n']}, drops 0")
         else:
             for chk in ("late-hit", "late-miss"):
                 r = checks.get(chk, {})
@@ -456,13 +492,13 @@ class Runner:
             why.append("no halt")
         self.row(name("end"), not why, " | ".join(why) or "DONE, halt", "DH DONE, the halt, no PANIC")
 
-    def image_row(self, row, img, checks):
+    def image_row(self, row, img, checks, dirs=(("a", "/mnt/a"), ("b", "/mnt/b"))):
         if img is None or not img.exists():
             self.row(row, False, "no image", "the image after the halt")
             return
         r = process(["e2fsck", "-fn", img], capture_output=True, text=True)
         why = [] if r.returncode == 0 else [f"e2fsck exit {r.returncode}"]
-        for dn, path in (("a", "/mnt/a"), ("b", "/mnt/b")):
+        for dn, path in dirs:
             ents = ls_p_modes(debugfs(img, f"ls -p /{dn}"))
             got = checks.get(f"full {path}", {}).get("digest")
             if ents is None or digest(ents) != got:
@@ -546,6 +582,26 @@ def selftest():
     if not re.search(r"^PASS DH-big-d8193-visits ", buf.getvalue(), re.M) or \
             not re.search(r"^PASS DH-big-warm ", buf.getvalue(), re.M):
         bad.append("the hinted numbers did not pass:\n" + buf.getvalue())
+    # the race and eviction rows: a stale answer must fail the answers row; no eviction must fail the receipt
+    race = "DH race rounds=1500 passes=90 checked=700 wrong={w} stable=2000 missing=0 dups=0 stablebad=0 writer=0\n"
+    for w, want in (("0", "PASS"), ("3", "FAIL")):
+        buf = sio.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r.judge("race", race.format(w=w) + "DH DONE\nhalt\n", None)
+        if not re.search(rf"^{want} DH-race-answers ", buf.getvalue(), re.M):
+            bad.append(f"race wrong={w} did not {want} the answers row:\n" + buf.getvalue())
+    ev = ("DH evict-mid at=4096 read=8388608\nDH evict-mid delta lookups=4096 find-blocks=0 list-blocks=4096 hits=4096 "
+          "candidates=4096 false=0 seeded=17 discards=0 drops=0 evictions={e} refused=0 eio=0 pages=40 peak-pages=40\n"
+          "DH evict /mnt/d8193 names=8193 dups=0 mismatch=0 staterr=0 broke=1 digest=00000000000000aa\n"
+          "DH evict /mnt/d8193 delta lookups=8193 find-blocks=40 list-blocks=8193 hits={h} candidates=8190 false=0 "
+          "seeded=40 discards=0 drops=0 evictions={e} refused=0 eio=0 pages=40 peak-pages=40\nDH DONE\nhalt\n")
+    for e, h, want in (("1", "8190", "PASS"), ("0", "8193", "FAIL"), ("0", "0", "FAIL")):
+        buf = sio.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r.judge("evict", ev.format(e=e, h=h), None)
+        if not re.search(rf"^{want} DH-evict-receipt ", buf.getvalue(), re.M) or \
+                not re.search(r"^PASS DH-evict-names ", buf.getvalue(), re.M):
+            bad.append(f"evict evictions={e} hits={h} did not {want} the receipt alone:\n" + buf.getvalue())
     for b in bad:
         print("FAIL DIRHINT-SELFTEST " + b)
     print(f"DIRHINT-SELFTEST {'ok' if not bad else 'failed=' + str(len(bad))}")
@@ -558,7 +614,7 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--kernel", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--boots", default=",".join(BOOTS))
+    ap.add_argument("--boots", default=",".join(DEFAULT_BOOTS))
     ap.add_argument("--sizes", choices=("small", "all"), default="small")
     ap.add_argument("--cpus", type=int, default=1)
     ap.add_argument("--build", choices=BUILDS, default="product")
