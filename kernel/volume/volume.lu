@@ -91,6 +91,19 @@ pub fn dev_of(v: u64) -> u64 {
     ext2.dev_of(v)
 }
 
+/// kernel/ext2's `DIR_COUNTS`, as it is there.
+pub const DIR_COUNTS: u64 = 14
+
+/// kernel/ext2's `dir_count`, as it is there.
+pub fn dir_count(k: u64) -> u64 {
+    ext2.dir_count(k)
+}
+
+/// kernel/ext2's `dir_name`, as it is there.
+pub fn dir_name(k: u64) -> str {
+    ext2.dir_name(k)
+}
+
 /// kernel/ext2's `empty`, as it is there (pax#926: 1, 0, or -EIO).
 pub fn empty(v: u64, d: u64) -> u64 {
     ext2.empty(v, d)

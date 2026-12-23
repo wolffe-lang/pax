@@ -432,7 +432,27 @@ const XSAY: u64 = 16
 // The module's frame: VOLS records; and a second frame of zeros for
 // holes. A directory entry's name (256 bytes) and the last `probe`'s label
 // (px66, 16 bytes) are the calling processor's (kernel/scratch's NAME and
-// LABEL).
+// LABEL). The frame's words from DW (past the VOLS records) are the
+// directory readers' (px264): their counters, then the hints' state.
+const DW: u64 = VOLS * VW
+/// px264: the directory readers' counters (`dir_count`, /proc/pax-io's `ext2-dir` line), every volume's, since the
+/// boot, at DW + k. A visit is one directory block asked of the cache: `find`'s walk (DC_FIND), `entry_at`'s
+/// (DC_LIST), a hint's candidate (DC_CANDS).
+pub const DIR_COUNTS: u64 = 14
+const DC_LOOKUPS: u64 = 0 // `lookup`s asked
+const DC_FIND: u64 = 1 // blocks `find` asked for (every caller's walk)
+const DC_LIST: u64 = 2 // blocks `entry_at` asked for (one a listed entry)
+const DC_HITS: u64 = 3 // lookups a hint answered
+const DC_CANDS: u64 = 4 // candidate blocks a hint asked for
+const DC_FALSE: u64 = 5 // candidates holding another name (a hash collision)
+const DC_SEEDED: u64 = 6 // blocks whose records became hints
+const DC_DISCARDS: u64 = 7 // a directory's hints given up for a change to it
+const DC_DROPS: u64 = 8 // a slot let go: a fault, a disagreement, an unmount, inode reuse
+const DC_EVICT: u64 = 9 // a slot taken for another directory
+const DC_REFUSED: u64 = 10 // a page refused (the cap, or frames below the floor)
+const DC_EIO: u64 = 11 // hint candidates whose map or block could not be read: EIO
+const DC_PAGES: u64 = 12 // pages the hints hold now
+const DC_PEAK: u64 = 13 // the most they held
 
 var state: u64 = 0
 var zeros: u64 = 0
@@ -456,6 +476,49 @@ fn put_vw(v: u64, w: u64, x: u64) {
 
 fn bump(v: u64, w: u64) {
     put_vw(v, w, vw(v, w) + 1)
+}
+
+/// px264: word `w` of the frame past the volume records (DW on), 0 before the frame is had.
+fn sw(w: u64) -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    // # Safety: DW + w < 512: a word of the module's frame.
+    unsafe { ((base() + (DW + w) * 8) as *u64).read_volatile() }
+}
+
+fn put_sw(w: u64, x: u64) {
+    if base() != 0 {
+        // # Safety: as `sw`.
+        unsafe { ((base() + (DW + w) * 8) as *u64).write_volatile(x) }
+    }
+}
+
+fn count(k: u64) {
+    put_sw(k, sw(k) + 1)
+}
+
+/// px264: directory counter `k` (below DIR_COUNTS; DC_* above), every volume's since the boot.
+pub fn dir_count(k: u64) -> u64 {
+    if k < DIR_COUNTS { sw(k) } else { 0 }
+}
+
+/// px264: counter `k`'s word on /proc/pax-io's `ext2-dir` line.
+pub fn dir_name(k: u64) -> str {
+    if k == DC_LOOKUPS { return "lookups" }
+    if k == DC_FIND { return "find-blocks" }
+    if k == DC_LIST { return "list-blocks" }
+    if k == DC_HITS { return "hits" }
+    if k == DC_CANDS { return "candidates" }
+    if k == DC_FALSE { return "false" }
+    if k == DC_SEEDED { return "seeded" }
+    if k == DC_DISCARDS { return "discards" }
+    if k == DC_DROPS { return "drops" }
+    if k == DC_EVICT { return "evictions" }
+    if k == DC_REFUSED { return "refused" }
+    if k == DC_EIO { return "eio" }
+    if k == DC_PAGES { return "pages" }
+    "peak-pages"
 }
 
 fn r8(a: u64) -> u64 {
@@ -4112,6 +4175,7 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
         }
         if blk != 0 {
             let a = get(v, blk)
+            count(DC_FIND)
             if a == 0 {
                 return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
             }
@@ -4143,6 +4207,7 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
 /// LOOKUP_BAD when the directory cannot be read (pax#926: on every volume),
 /// or an extent volume's directory is damaged.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
+    count(DC_LOOKUPS)
     let (blk, _o, _p, ino) = find(v, d, name, len)
     if blk == BAD { if ino == BAD { LOOKUP_BAD } else { 0 } } else { ino }
 }
@@ -4167,6 +4232,7 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
         }
         if blk != 0 {
             let a = get(v, blk)
+            count(DC_LIST)
             if a == 0 {
                 return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
             }
