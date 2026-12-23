@@ -116,6 +116,10 @@ on:
         description: "mpx5-wolf only: deliberate glibc or std-root break; empty is the control"
         type: string
         default: ""
+      dirhint_boots:
+        description: "mpx6-ext2 only (px264): E17's dirhint.py boots, as PAX_DIRHINT_BOOTS (e.g. 'race' or 'reuse'); empty: big,cold,change,late"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -5998,6 +6002,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_EXT2_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'read' || 'all' }}
+      PAX_DIRHINT_BOOTS: ${{ inputs.dirhint_boots }} # px264: empty on every other event
     runs-on: ubuntu-24.04
     # 62 of 240 XR boots at 90 min in run 50163741008. The same prefix
     # took 1.68x the previous run, putting the whole job near 121 min.
