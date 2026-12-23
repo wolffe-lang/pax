@@ -3207,3 +3207,21 @@ rows hold the kernel to QEMU's blkdebug and its request trace, and to pinned e2f
 | PAX's own `tests/mpx6-ext2` and `tests/mpx6-ext2.d` (`spin.py`, `giveup.py`, `seam.py`, `span-zero.py`), `tests/mpx6-smp.d` (`mm-census.py`, `mm-contexts.py`, `fs-census.py`, `fault-purpose.py`), `tests/mpx6-cpus.d`, `tools/e2fs`, `tools/qemu-run` | this tree | E16, its probe and runner, every census kept whole |
 | man-pages `open(2)`, `stat(2)`, `getdents64(2)`, `getcwd(3)`, `rmdir(2)`, `rename(2)`, `link(2)`, `readlink(2)`, `read(2)`, `pread(2)`, `execve(2)`, `truncate(2)`, `fallocate(2)` | 6.x, knowledge | which calls answer EIO for an I/O error |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2`/`ext3 -b 4096 -I 256 -N 1024 -O ^dir_index`; `debugfs`: `write`, `mkdir`, `symlink`, `rm`, `imap`, `bmap`, `stat`, `dirsearch`, `ls -p`; `dumpe2fs`; `e2fsck -fn`, `-fy`), QEMU's blkdebug injected read errors (`sector`, `once`, `state`, `set-state` on a write), its HMP `qemu-io` and virtio-blk trace events | run, never read | the rows' fixture and its layout, the failing blocks, the image checks after each boot |
+
+## The kernel's compiler at wolf 0.2.48
+
+No compiler's source other than the org's own was read, and of that only the release's change notes and the list of
+files changed between the commit the move was tested on and the release; nothing was copied. The compilers, lupin
+and GNU binutils were run as black boxes. The two runtime archives were compared as data: each object's ELF sections,
+paired by index, byte for byte.
+
+| source | version | licence | how | used for |
+|---|---|---|---|---|
+| wolf-lang `0962f61a` (`v0.2.48`, the org's own): `CHANGELOG.md` 0.2.36 to 0.2.48, `docs/releases/0.2.48.md`, `crates/wolf_driver/PAIRING`; the names of the files changed since `45a566a6` (`crates/wolf_mem/src/lower.rs`, its tests and snapshots, the versions, the docs) | 0.2.48 | GPL-3.0 with the wolf Training Data Permission | read | what the move changes; why the measurements at `45a566a6` stand for the release |
+| wolf 0.2.48's x86_64 Linux release archive (`1014260c…`, release 494772349; the API read twice, two downloads hashed) | 0.2.48 | the org's own | run | `kernel/wolf.pin`: every kernel and every program the kernel's compiler builds |
+| the same archive's `libwolf_rt_none.a` and `libwolf_rt.a`, against `45a566a6`'s | 0.2.48 | the org's own | read as data | the freestanding runtime's code and data sections are the same bytes; only its crate's symbol-name hash moved |
+| wolf 0.2.48's aarch64 macOS release archive (`8e181baf…`, two downloads hashed) | 0.2.48 | the org's own | run | the typecheck, memory and WIR phases of every `kernel/kmain*.lu` (no machine) |
+| wolf-lang `45a566a6`'s x86_64 Linux archive from the release workflow's dry run (`e1d938b1…`) | 0.2.47+dev | the org's own | run | build times, sizes, build-kernel's assertions and the boot suites before the release existed |
+| wolf 0.2.35's x86_64 Linux release archive (`4cc4045b…`) | 0.2.35 | the org's own | run | the baseline of each measurement; `tests/kernel-as` K3's compiler without the seam |
+| lupin 0.1.64's x86_64 Linux release archive (`4a88f2af…`, release 482260134) | 0.1.64 | GPL-3.0-or-later with the wolf Training Data Permission | run | `tests/mkw` step 6's second machine |
+| GNU binutils (`readelf -SW`, `objdump -d`, `nm -S`) | the host's | GPL-3.0-or-later | run | section sizes, the largest stack frame of each kernel, symbol lookups |
