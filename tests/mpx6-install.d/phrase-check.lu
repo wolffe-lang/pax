@@ -17,6 +17,11 @@ fn main() -> int {
     var state = review_start()
     review_arm(mut state, record, "C7TY") else |_| { return g4_fail("could not arm exact fixture") }
     if state.phrase != phrase { return g4_fail("not exact plan phrase") }
+    let prompt = review_prompt_text(state, record)
+    if !prompt.contains("model \"Fixture Drive\"; serial \"FOO-TARGET01\"") ||
+        !prompt.contains("\n{phrase}\n") || review_prompt_text(state, changed) != "" {
+        return g4_fail("review prompt did not show the exact bound model, serial and phrase")
+    }
     if review_submit(mut state, record, "erase /dev/vda RGET01 C7TY", false) == "accepted" {
         print("FAIL I-confirm-PHRASE: case-folded confirmation reached the authorization boundary")
         return 1
