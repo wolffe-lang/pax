@@ -14,6 +14,15 @@ RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by cons
   (V1) (Car 3c) sched.permit_refusal reads the journal veto (jdue.get();
   (V2) every kernel/journal function that writes J_RUN or J_ACTIVE (a boundary's due count, the volume's journal on)
        calls refresh( after its last such write, so the veto follows every change of what makes a boundary due.
+RPERMIT-NOTIFY  every put_field of a duty word (Thread.state, pend, gpend, tracer) in kernel/sched is declared, site by
+  site (function, field, its ordinal there, its target), in DUTY_SITES with its class, and each class is checked:
+  notify, a call of reach, reach_sent, poke or smp.resched after the write in the same function (the writer's
+  notification, which is what delivers a duty an answer committed without: the commit before the revoke, or the
+  store-buffering case); self, the target is cur() or bound by `let T = cur()` (the running thread itself); clear,
+  the value is 0 or masks bits off (nothing owed); quiet and tracer, by their stated reason only (a target that runs on
+  no other processor: a waiter, a new slot, a dead one, the thread this processor switches to; or a tracer word,
+  which owes nothing to the call in flight). An undeclared site, a declared one gone, a changed target, or a class
+  its check refuses is red: a new writer of a duty cannot appear without its notification or a reason.
 RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches in kernel/, no call answers the
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
   run_next or with interrupts on), enables interrupts
@@ -81,6 +90,112 @@ OWN_WRITERS = {
     'sched.trace_exit_thread': 'a stopped tracee (state TRACED): not running',
     'sched.wake_sleepers': 'a sleeping, futex or pipe waiter past its deadline: not running',
 }
+
+
+# RPERMIT-NOTIFY: every duty write, read site by site (px259, 2026-12-23, at 54e52c5c8). (class, target, reason)
+NOTIFY_CALL = re.compile(r'\b(?:reach|reach_sent|poke|smp\.resched)\(')
+WAITER = 'a waiter made ready: blocked, so running on no processor'
+DUTY_SITES = {
+    'sched.raise_thread:pend#1': ('notify', 't', 'poke(l) reaches it if it runs elsewhere with the signal deliverable'),
+    'sched.raise_group:gpend#1': ('notify', 'l', 'poke(l) reaches the signal\'s taker if it runs elsewhere'),
+    'sched.end_others:state#1': ('notify', 't', 'reach(t) switches a running sibling off (kick)'),
+    **{f'sched.{f}:state#1': ('self', 'c', 'the running thread itself') for f in (
+        'preempt', 'switched', 'sleep_current', 'block_input', 'kick', 'yield', 'sleep', 'wait_down_to',
+        'wait_pid_or_down', 'end_thread', 'vfork_wait', 'block_pipe_until', 'block_pipe_eintr', 'wait_child',
+        'yield_current', 'futex_wait', 'park_current', 'suspend_current', 'resuspend')},
+    'sched.block_net:state#1': ('self', 'cur()', 'the running thread itself'),
+    'sched.end_with:state#2': ('self', 'c', 'the running thread itself'),
+    'sched.exec_alone:gpend#1': ('self', 'c', 'the running thread itself (it takes the leader\'s pending signals)'),
+    'sched.take_signal:pend#1': ('self', 'c', 'the running thread itself, clearing the signal it takes'),
+    'sched.trace_me:tracer#1': ('self', 'c', 'the running thread itself (PTRACE_TRACEME)'),
+    'sched.clear:pend#1': ('clear', 's', 'a slot being reset'),
+    'sched.clear:gpend#1': ('clear', 's', 'a slot being reset'),
+    'sched.clear:tracer#1': ('clear', 's', 'a slot being reset'),
+    'sched.process_ends:gpend#1': ('clear', 'l', 'the ending process\'s pending signals dropped'),
+    'sched.discard:gpend#1': ('clear', 'l', 'signals discarded (ignored or continued)'),
+    'sched.discard:pend#1': ('clear', 't', 'signals discarded (ignored or continued)'),
+    'sched.take_signal:gpend#1': ('clear', 'l', 'the signal being taken'),
+    'sched.zombie:tracer#1': ('clear', 's', 'a dead thread\'s tracer let go'),
+    'sched.trace_release_owned:tracer#1': ('clear', 's', 'detach on the tracer\'s exit'),
+    'sched.trace_death:tracer#1': ('clear', 's', 'detach on the tracer\'s death'),
+    'sched.trace_detach:tracer#1': ('clear', 's', 'PTRACE_DETACH'),
+    'sched.wake_urgent:state#1': ('quiet', 's', WAITER),
+    'sched.wake_timed:state#1': ('quiet', 's', WAITER + ' (past its deadline)'),
+    'sched.wake_sleepers:state#1': ('quiet', 'MAIN', 'the boot thread asleep'),
+    'sched.run_next:state#1': ('quiet', 'n - 1', 'a queued thread of a stopped process, taken off the run queue'),
+    'sched.run_next:state#2': ('quiet', 's', 'the thread this processor switches to: it runs here'),
+    'sched.clear:state#1': ('quiet', 's', 'a slot being reset (FREE)'),
+    'sched.start:state#1': ('quiet', 'MAIN', 'the boot, before any other processor runs'),
+    'sched.start:state#2': ('quiet', 'IDLE', 'the boot, before any other processor runs'),
+    'sched.reap:state#1': ('quiet', 's', 'an ended thread\'s slot (DEAD), held'),
+    'sched.reap:state#2': ('quiet', 's', 'an ended thread\'s slot (DEAD), a zombie'),
+    'sched.start_thread:state#1': ('quiet', 's', 'a new kernel thread'),
+    'sched.wake_kmain:state#1': ('quiet', 'w - 1', WAITER),
+    'sched.thread_gone:state#1': ('quiet', 'w - 1', WAITER + ' (for a thread\'s end)'),
+    'sched.wake_waiter:state#1': ('quiet', 'p', WAITER + ' (a parent in wait4 or waitid)'),
+    'sched.release_vfork:state#1': ('quiet', 'p', 'the vfork parent, waiting in VFORK'),
+    'sched.end_with:state#1': ('quiet', 'l', 'the leader, ended above by process_ends (end_others reached it) or held '
+                                             'since its own exit'),
+    'sched.exec_alone:state#1': ('quiet', 'l', 'the old leader, ended above by end_others (which reached it)'),
+    'sched.clone_current:state#1': ('quiet', 's', 'the new child'),
+    'sched.clone_thread:state#1': ('quiet', 's', 'the new thread'),
+    'sched.wake_obj:state#1': ('quiet', 's', WAITER + ' (a pipe or key waiter)'),
+    'sched.wake_pipes:state#1': ('quiet', 's', WAITER + ' (a pipe waiter)'),
+    'sched.interrupt:state#1': ('quiet', 't', WAITER + ' (poke calls interrupt only for a thread not RUNNING)'),
+    'sched.unpark:state#1': ('quiet', 't', 'a STOPPED thread continued'),
+    'sched.trace_resume:state#1': ('quiet', 's', 'a stopped tracee resumed'),
+    'sched.trace_resume:state#2': ('quiet', 's', 'a stopped tracee resumed'),
+    'sched.trace_exit_thread:state#1': ('quiet', 's', 'a stopped tracee (from trace_resume)'),
+    'sched.finish:state#1': ('quiet', 'c', 'its one caller, exit, passes cur()'),
+    'sched.trace_park:state#1': ('quiet', 'c', 'its callers pass cur(), or a thread running nowhere: trace_group_exit '
+                                               'only when its W_CPU is 0 (else reach), release_vfork a VFORK or READY '
+                                               'parent, trace_resume a stopped tracee'),
+    'sched.trace_inherit:tracer#1': ('tracer', 's', 'a new child inherits its parent\'s tracer'),
+    'sched.trace_bind:tracer#1': ('tracer', 's', 'attach: owes nothing to a call in flight; a stop the tracer asks for '
+                                                 'comes as a signal or an interrupt, which notifies'),
+    'sched.exec_alone:tracer#1': ('tracer', 'u', 'the exec\'s own tracees renamed to its new thread id: traced before '
+                                                 'and after'),
+}
+
+
+def duty_sites(fns):
+    """[(key, target, value, body, end)] for every put_field of a duty word in kernel/sched."""
+    out = []
+    for (mod, name), body in sorted(fns.items()):
+        if mod != 'sched' or name in ('put_field', 'revoke_written'):
+            continue
+        seen = {}
+        for m in re.finditer(r'\bput_field\(', body):
+            a = args(body, m.end())
+            d = re.fullmatch(r'offset_of\(Thread, (state|pend|gpend|tracer)\)', a[1]) if len(a) == 3 else None
+            if d:
+                seen[d[1]] = seen.get(d[1], 0) + 1
+                out.append((f'sched.{name}:{d[1]}#{seen[d[1]]}', a[0], a[2], body, m.end()))
+    return out
+
+
+def notify(fns, table=None):
+    """RPERMIT-NOTIFY's reasons (empty: green) and the count by class."""
+    table = DUTY_SITES if table is None else table
+    why, count = [], {}
+    sites = duty_sites(fns)
+    for key, target, value, body, end in sites:
+        if key not in table:
+            why.append(f'{key} (target {target}) writes a duty word and is not declared: its notification or a reason')
+            continue
+        cls, want, _reason = table[key]
+        count[cls] = count.get(cls, 0) + 1
+        if target != want:
+            why.append(f'{key} writes target {target}, declared {want}')
+        elif cls == 'notify' and not NOTIFY_CALL.search(body[end:]):
+            why.append(f'{key}: no reach, reach_sent, poke or smp.resched after the write')
+        elif cls == 'self' and target != 'cur()' and not re.search(rf'\blet {re.escape(target)} = cur\(\)', body):
+            why.append(f'{key}: target {target} is not bound to cur()')
+        elif cls == 'clear' and value != '0' and '& !' not in value:
+            why.append(f'{key}: value {value} does not clear')
+    gone = sorted(set(table) - {k for k, *_ in sites})
+    why += [f'{k} declared but no longer written' for k in gone]
+    return why, count
 
 
 def functions(files):
@@ -479,7 +594,45 @@ def selftest():
         ('the words named elsewhere', {**kgood, 'kernel/files/files.lu': 'extern "c" let pax_slot_words: *u64\n'},
          ['(K) kernel/files/files.lu names pax_slot_words']),
     ]
+    nsched = (
+        'pub fn raise(t: u64) {\n    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | 1)\n'
+        '    put_info(t)\n    poke(l)\n}\n'
+        'fn nap() {\n    let c = cur()\n    put_field(c, offset_of(Thread, state), SLEEPING)\n}\n'
+        'fn drop(t: u64) {\n    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) & !1)\n}\n'
+        'fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n')
+    ntable = {'sched.raise:pend#1': ('notify', 't', 'r'), 'sched.nap:state#1': ('self', 'c', 'r'),
+              'sched.drop:pend#1': ('clear', 't', 'r'), 'sched.wake:state#1': ('quiet', 's', 'r')}
+
+    def nedit(old, new):
+        return {'kernel/sched/sched.lu': nsched.replace(old, new, 1)}
+    ncases = [
+        ('notify: green', {'kernel/sched/sched.lu': nsched}, []),
+        ('notify: the raise without its poke (a lost signal)', nedit('    poke(l)\n', ''),
+         ['sched.raise:pend#1: no reach']),
+        ('notify: the poke before the write',
+         {'kernel/sched/sched.lu': nsched.replace('pub fn raise(t: u64) {\n', 'pub fn raise(t: u64) {\n    poke(l)\n', 1)
+          .replace('    put_info(t)\n    poke(l)\n', '    put_info(t)\n', 1)}, ['sched.raise:pend#1: no reach']),
+        ('notify: a new duty writer with no notification', nedit(
+            '    put_field(s, offset_of(Thread, state), READY)\n',
+            '    put_field(s, offset_of(Thread, state), READY)\n    put_field(s, offset_of(Thread, gpend), 4)\n'),
+         ['sched.wake:gpend#1 (target s) writes a duty word and is not declared']),
+        ('notify: a second pend write in the raise', nedit('    put_info(t)\n', '    put_info(t)\n    put_field(t, offset_of('
+                                                         'Thread, pend), 2)\n'),
+         ['sched.raise:pend#2 (target t) writes a duty word and is not declared']),
+        ('notify: a self write of another thread', nedit('    let c = cur()\n', '    let c = next()\n'),
+         ['sched.nap:state#1: target c is not bound to cur()']),
+        ('notify: a clear that sets', nedit('& !1)', '| 1)'), ['sched.drop:pend#1: value']),
+        ('notify: the target changed', nedit('    put_field(s, offset_of(Thread, state), READY)',
+                                             '    put_field(s + 1, offset_of(Thread, state), READY)'),
+         ['sched.wake:state#1 writes target s + 1, declared s']),
+        ('notify: a declared writer gone', nedit('    put_field(s, offset_of(Thread, state), READY)\n', '    x(s)\n'),
+         ['sched.wake:state#1 declared but no longer written']),
+    ]
     bad = []
+    for name, files, wn in ncases:
+        n, _count = notify(functions(files), ntable)
+        if len(n) != len(wn) or not all(any(x.startswith(w) for x in n) for w in wn):
+            bad.append(f'{name}: {n}')
     for name, files, wk in kcases:
         k, ok = keys(functions(files), files)
         if len(k) != len(wk) or not all(any(x.startswith(w) for x in k) for w in wk) or (not wk and len(ok) != 4):
@@ -493,7 +646,8 @@ def selftest():
     if bad:
         print('FAIL RPERMIT-STATIC-SELFTEST: ' + '; '.join(bad))
         return 1
-    print(f'PASS RPERMIT-STATIC-SELFTEST: {len(cases) + len(kcases)} of {len(cases) + len(kcases)} cases as expected')
+    total = len(cases) + len(kcases) + len(ncases)
+    print(f'PASS RPERMIT-STATIC-SELFTEST: {total} of {total} cases as expected')
     return 0
 
 
@@ -514,4 +668,9 @@ if __name__ == '__main__':
     kwhy, kok = keys(fns, tree(sys.argv[1]))
     print(f'FAIL RPERMIT-KEYS: ' + '; '.join(kwhy) if kwhy else
           f'PASS RPERMIT-KEYS: {len(kok)} reads of W_KEYS, each under the lock and never stale: ' + ', '.join(kok))
-    sys.exit(1 if p or rwhy or kwhy else 0)
+    nwhy, ncount = notify(fns)
+    print(f'FAIL RPERMIT-NOTIFY: ' + '; '.join(nwhy) if nwhy else
+          f'PASS RPERMIT-NOTIFY: {sum(ncount.values())} duty writes, each declared: ' +
+          ', '.join(f'{ncount[c]} {c}' for c in ('notify', 'self', 'clear', 'quiet', 'tracer') if c in ncount) +
+          ' (notify: reach or poke after the write; self: cur(); clear: masks off; quiet and tracer: their reasons)')
+    sys.exit(1 if p or rwhy or kwhy or nwhy else 0)
