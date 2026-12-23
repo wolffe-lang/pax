@@ -1906,7 +1906,7 @@ pub fn set_times(i: u64, at: u64, mt: u64, which: u64) {
     if on_volume(i) {
         if volume.read_only(vol(i)) == 0 {
             volume.set_times(vol(i), vino(i), at, mt, now(), which)
-            vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
+            vwords(vol(i), 0) // plant staleatime: the node's relatime answer not refreshed
         }
         return
     }
