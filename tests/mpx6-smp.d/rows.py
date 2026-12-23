@@ -159,7 +159,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            again after SIGCONT. At two processors or more the writer is seen on another processor
                            before each stop (the case set up; looked for up to 2 s, the looks printed, a round never
                            set up named). mpx5-jobs' `SIGSTOP to it: it runs on` is this case,
-                           met once in a while.
+                           met once in a while. Each drain ends when the pipe is empty or 200 ms on (pax#1015: under
+                           TCG a reader and a writer of a byte a call can hand the kernel lock back and forth for
+                           minutes); the drains that ended at the bound are counted, never red.
               SMP-STOPWRITE-BOUND  SMP-STOPWRITE's drain, the one its rounds use, run against a writer that keeps the
                            pipe full (up to 64 KiB a call, back to back, on processor 1; the drainer on processor 0):
                            it must return by itself within 1 s, its bytes, its time and the filler's bytes said. A drain that reads until the
@@ -3173,10 +3175,13 @@ elif a.kind == 'trace':
         why.insert(0, f'the kernel said: {bad[:3]}')
     at_once = [kv(x, 'bytes-after') for x in sr if kv(x, 'settle') == 0]
     looks = [kv(x, 'looks') for x in sr if isinstance(kv(x, 'looks'), int)]
+    bounded = [kv(x, 'drains-bounded') for x in sr if isinstance(kv(x, 'drains-bounded'), int)]
     figs = (f'drained at once, the bytes after each stop {at_once} ({sum(1 for v in at_once if v == 1)} of '
             f'{len(at_once)} a write in progress); drained 50 ms on, '
             f'{[kv(x, "bytes-after") for x in sr if kv(x, "settle") != 0]}; the set-up\'s looks '
-            f'{"most " + str(max(looks)) + ", " + str(sum(1 for v in looks if v > 1)) + " rounds more than one" if looks else "not printed"}')
+            f'{"most " + str(max(looks)) + ", " + str(sum(1 for v in looks if v > 1)) + " rounds more than one" if looks else "not printed"}; '
+            f'drains ended at their bound, the pipe never empty: '
+            f'{str(sum(bounded)) + " in " + str(sum(1 for v in bounded if v)) + " rounds" if bounded else "not printed"}')
     if gate:
         fail('SMP-STOPWRITE', gate, why + [figs])
     elif why:
