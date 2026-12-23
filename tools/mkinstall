@@ -4,9 +4,24 @@
 # pax#929: `upgrade-kinds` the upgrade planner's witness for a path whose kind the new image changes.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check]'
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [MODE] | --check-mode MODE'
 out=$1; mode=${2:-install}
-case $mode in install|planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check) ;; *) die "unknown mkinstall mode: $mode" ;; esac
+if [ "$out" = --check-mode ]; then
+    [ "$#" = 2 ] && [ -n "$2" ] || die 'usage: mkinstall --check-mode MODE'
+fi
+# Both real builds and the compiler-free check dispatch here.
+case $mode in
+    install) entry=user/install/main.lu ;;
+    upgrade) entry=user/install/pax-upgrade/main.lu ;;
+    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check)
+        entry=tests/mpx6-install.d/$mode.lu ;;
+    *) die "unknown mkinstall mode: $mode" ;;
+esac
+[ -s "$PAX_ROOT/$entry" ] || die "missing mkinstall entry for $mode: $entry"
+if [ "$out" = --check-mode ]; then
+    printf 'CHECKED mkinstall mode %s: %s\n' "$mode" "$entry"
+    exit 0
+fi
 need cc clang readelf
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -17,7 +32,7 @@ printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod 755 "$w/bin/cc"
 if [ "$mode" = planner ]; then
     cp "$PAX_ROOT/user/install/plan.lu" "$PAX_ROOT/user/install/layout.lu" "$w/src/"
-    cp "$PAX_ROOT/tests/mpx6-install.d/planner.lu" "$w/src/main.lu"
+    cp "$PAX_ROOT/$entry" "$w/src/main.lu"
 else
     cp "$PAX_ROOT/user/install/"*.lu "$PAX_ROOT/user/install/"*.S "$PAX_ROOT/user/install/wolf.pkg" "$w/src/"
     cp -R "$PAX_ROOT/user/disktools/paxpart/reader" "$w/src/"
@@ -26,7 +41,7 @@ else
     if [ "$mode" = upgrade ]; then
         cp "$PAX_ROOT/user/install/pax-upgrade/"*.lu "$w/src/"
     elif [ "$mode" != install ]; then
-        cp "$PAX_ROOT/tests/mpx6-install.d/$mode.lu" "$w/src/main.lu"
+        cp "$PAX_ROOT/$entry" "$w/src/main.lu"
         if [ "$mode" = adopt-diagnostic ]; then
             while IFS= read -r line; do printf '%s\n' "$line"; done \
                 < "$PAX_ROOT/tests/mpx6-install.d/adopt-diagnostic.S" >> "$w/src/raw.S"
