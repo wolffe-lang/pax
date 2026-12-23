@@ -37,6 +37,9 @@
      /bin/smpprobe tscwait         TSC-AFTER and TSC-AFTER-FALLBACK (a test kernel's `pax.tscafter`): 2,000 relative
                                    waits at every phase of the tick from four processes (tsc-probe.h), the kernel's
                                    counts of each wait's tick reckoned by the clock and by the TSC
+     /bin/smpprobe clock           SMP-ACTIVE, then the clock answer's rows (tests/mpx6-smp.d/clock-probe.h): its
+                                   takes, agreement with the locked path, each refusal, monotonic readers beside a
+                                   wall-clock setter, and a reader racing a sibling's munmap of its page
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there),
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there) and SMP-STOPWRITE-BOUND
@@ -3757,6 +3760,7 @@ static void row_wake(void) {
 /* --- the entry ------------------------------------------------------------------------------ */
 #include "acct-probe.h"
 #include "rp3b-probe.h"
+#include "clock-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -3996,6 +4000,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_execspace();
         } else if (same(mode, "vforkexec")) {
             row_vforkexec(); /* pax#631 */
+        } else if (same(mode, "clock")) {
+            row_clock(); /* the clock answer before the kernel lock */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();
