@@ -1542,6 +1542,7 @@ const ARCH_GET_FS: u64 = 0x1003
 const PR_GET_NAME: u64 = 16 // uapi linux/prctl.h
 const TIMER_ABSTIME: u64 = 1
 const NS_PER_SEC: u64 = 1000000000
+const CLOCK_REALTIME: u64 = 0 // uapi linux/time.h
 // The PIT ticks at 1193182 / 11932 Hz (kernel/timer): 10000150.8 ns a
 // tick; CLOCK_* read the tick count, so they advance 10 ms at a time.
 const NS_PER_TICK: u64 = 10000151
@@ -1901,8 +1902,24 @@ fn is_wall(clk: u64) -> bool {
     clk == 0 || clk == 5 || clk == 8 || clk == 11
 }
 
+/// The value clock `clk` (0 to 11) reads now, in nanoseconds: the wall
+/// clocks the date (px26), the others the tick count. Both answers of the
+/// clock calls take it here, the locked handlers below and kernel/fastcall's
+/// answer before the kernel lock, so they cannot differ. It reads two words
+/// and writes none: the tick count (`timer.ticks`, one aligned word whose one
+/// writer, CPU 0's tick under the kernel lock, only raises it) and, for a
+/// wall clock, U_EPOCH (written once, by `start`, before the first program;
+/// a set of the time of day is refused, kernel/process's `root_call`). Each
+/// is one load, and neither is half of a pair a writer updates together, so
+/// a reader without the lock sees no torn value and no reading goes back.
+pub fn clock_ns(clk: u64) -> u64 {
+    if is_wall(clk) { wall_ns() } else { now_ns() }
+}
+
 /// `clock_gettime(clock, tp)`: clocks 0-11; the wall clocks answer the
-/// date (px26), the others the tick count.
+/// date (px26), the others the tick count (`clock_ns`). kernel/fastcall
+/// answers it before the kernel lock when tp's 16 bytes lie in one page of
+/// the caller's own that is present and writable; here, every other case.
 fn clock_gettime(clk: u64, tp: u64) -> u64 {
     if clk > 11 {
         return NEG_EINVAL
@@ -1911,7 +1928,7 @@ fn clock_gettime(clk: u64, tp: u64) -> u64 {
     if !uaccess.writable(pml4, tp, 16) {
         return NEG_EFAULT
     }
-    let ns = if is_wall(clk) { wall_ns() } else { now_ns() }
+    let ns = clock_ns(clk)
     uaccess.put(pml4, tp, ns / NS_PER_SEC, 8)
     uaccess.put(pml4, tp + 8, ns % NS_PER_SEC, 8)
     0
@@ -1919,9 +1936,11 @@ fn clock_gettime(clk: u64, tp: u64) -> u64 {
 
 /// `time(tloc)` and `gettimeofday(tv, tz)` (px12: PAX has no vDSO, so
 /// glibc makes the calls Linux answers in user space; busybox's `ls`
-/// asks for the time): the wall clock's seconds (px26).
+/// asks for the time): the wall clock's seconds (px26), from `clock_ns`.
+/// kernel/fastcall answers both before the kernel lock as it answers
+/// clock_gettime; here, every case it leaves.
 fn time(tloc: u64) -> u64 {
-    let sec = wall_ns() / NS_PER_SEC
+    let sec = clock_ns(CLOCK_REALTIME) / NS_PER_SEC
     if tloc != 0 {
         let pml4 = paging.live()
         if !uaccess.writable(pml4, tloc, 8) {
@@ -1938,7 +1957,7 @@ fn gettimeofday(tv: u64, tz: u64) -> u64 {
         if !uaccess.writable(pml4, tv, 16) {
             return NEG_EFAULT
         }
-        let ns = wall_ns()
+        let ns = clock_ns(CLOCK_REALTIME)
         uaccess.put(pml4, tv, ns / NS_PER_SEC, 8)
         uaccess.put(pml4, tv + 8, ns % NS_PER_SEC / 1000, 8)
     }
