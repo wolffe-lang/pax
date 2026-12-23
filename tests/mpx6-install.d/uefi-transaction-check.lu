@@ -93,10 +93,14 @@ fn main() -> int {
     let token = "PAX TXN FIXTURE ONLY"
     for i in 0..token.len { if mark[i] != token.bytes()[i] { return tx_bad("fixture marker mismatch") } }
     let review = custody_review(held) else |e| { return tx_bad("held review: {e}") }
+    // The earlier-attempt line is part of the reviewed plan, so the typed
+    // phrase binds the review that showed it.
+    let earlier = txn_review_notice(held.file_fd, txn_identity(t, model, serial)) else |_| { return tx_bad("earlier attempt read") }
     let r = ReviewFacts { node: t.name, identity: t.identity, model: model, serial: serial, capacity: t.bytes,
-        sector: t.sector, layout: review.fingerprint, plan: "uefi ext3 {p.seed} {p.user} {p.root_bytes} {choices}" }
+        sector: t.sector, layout: review.fingerprint, plan: "uefi ext3 {p.seed} {p.user} {p.root_bytes} {choices}{earlier}" }
     print("PAX installer / Final review")
     print(confirmed_layout_notice())
+    if earlier != "" { print(earlier) }
     print_raw(choices)
     print("TX REVIEW held before authorization")
     var state = review_start()
