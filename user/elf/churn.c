@@ -183,6 +183,21 @@
                         `end`; `iocount: end`. The bytes: MNT/cold's byte i is
                         (i * 131 + (i >> 12) * 7) mod 256, as the suite made
                         it; MNT/aw's (i * 29 + (i >> 16)) mod 256 xor 0x5a.
+     churn readcoh DIR
+                        A new file DIR/readcoh, 4096 bytes written, read
+                        back; then each change a read's size and relatime's
+                        answer must follow, a read after each: a write past
+                        the end, a truncate shorter (a read past it), a read
+                        just before the new end, a truncate longer (zeros).
+                        Then the access time around reads: after a write
+                        (moves), a second read (does not), set ahead of the
+                        change time (does not), set behind the modification
+                        time (moves), and after the modification time but
+                        before the change time (moves). Prints `readcoh:
+                        size LEG got R ok O` and `readcoh: atime LEG moved
+                        M` lines and `readcoh: end`; the exit status is 0
+                        once every step ran. A 20 ms sleep before each change
+                        keeps a coarse clock from hiding a move.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -1222,6 +1237,73 @@ static int iocount(const char *mnt, const char *dev) {
     return 0;
 }
 
+/* `churn readcoh`: whether a read's answer and its access time move when its time stamp says. */
+static int read_moved(int fd, char *buf) {
+    struct stat a, b;
+    if (fstat(fd, &a) != 0) return -1;
+    if (pread(fd, buf, 16, 0) != 16) return -1;
+    if (fstat(fd, &b) != 0) return -1;
+    return a.st_atim.tv_sec != b.st_atim.tv_sec || a.st_atim.tv_nsec != b.st_atim.tv_nsec;
+}
+
+/* `churn readcoh`: the size a read sees after each change of it, then relatime's answer around reads. */
+static int read_coherent(const char *dir) {
+    char path[256], buf[256], want[256], page[4096];
+    snprintf(path, sizeof path, "%s/readcoh", dir);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return fail("readcoh: open");
+    memset(page, 'a', sizeof page);
+    if (pwrite(fd, page, sizeof page, 0) != (ssize_t)sizeof page) return fail("readcoh: the first write");
+    ssize_t r = pread(fd, buf, 128, 0);
+    printf("readcoh: size first got %zd ok %d\n", r, r == 128 && memcmp(buf, page, 128) == 0);
+    memset(want, 'b', 100);
+    usleep(20000);
+    if (pwrite(fd, want, 100, 4096) != 100) return fail("readcoh: the write past the end");
+    r = pread(fd, buf, 200, 4096);
+    printf("readcoh: size extend got %zd ok %d\n", r, r == 100 && memcmp(buf, want, 100) == 0);
+    usleep(20000);
+    if (ftruncate(fd, 2048) != 0) return fail("readcoh: the shorter truncate");
+    r = pread(fd, buf, 128, 2048);
+    printf("readcoh: size shrink got %zd ok %d\n", r, r == 0);
+    r = pread(fd, buf, 128, 1920);
+    printf("readcoh: size before-end got %zd ok %d\n", r, r == 128 && memcmp(buf, page, 128) == 0);
+    usleep(20000);
+    if (ftruncate(fd, 8192) != 0) return fail("readcoh: the longer truncate");
+    r = pread(fd, buf, 128, 4096);
+    memset(want, 0, 128);
+    printf("readcoh: size grow got %zd ok %d\n", r, r == 128 && memcmp(buf, want, 128) == 0);
+    usleep(20000);
+    if (pwrite(fd, page, 16, 0) != 16) return fail("readcoh: the write before the access legs");
+    printf("readcoh: atime after-write moved %d\n", read_moved(fd, buf));
+    printf("readcoh: atime second-read moved %d\n", read_moved(fd, buf));
+    struct timespec now, ts[2];
+    clock_gettime(CLOCK_REALTIME, &now);
+    ts[0] = now;
+    ts[0].tv_sec += 1000;
+    ts[1].tv_sec = 0;
+    ts[1].tv_nsec = UTIME_OMIT;
+    if (futimens(fd, ts) != 0) return fail("readcoh: the access time set ahead");
+    printf("readcoh: atime set-ahead moved %d\n", read_moved(fd, buf));
+    struct stat s;
+    if (fstat(fd, &s) != 0) return fail("readcoh: fstat");
+    ts[0] = s.st_mtim;
+    ts[0].tv_sec -= 100;
+    ts[1].tv_sec = 0;
+    ts[1].tv_nsec = UTIME_OMIT;
+    if (futimens(fd, ts) != 0) return fail("readcoh: the access time set behind");
+    printf("readcoh: atime set-behind moved %d\n", read_moved(fd, buf));
+    clock_gettime(CLOCK_REALTIME, &now);
+    ts[1] = now;
+    ts[1].tv_sec -= 1000;
+    ts[0] = ts[1];
+    ts[0].tv_sec += 50;
+    if (futimens(fd, ts) != 0) return fail("readcoh: the times set before the change time");
+    printf("readcoh: atime ctime-due moved %d\n", read_moved(fd, buf));
+    close(fd);
+    printf("readcoh: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -1239,6 +1321,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 5 && strcmp(argv[1], "fetchstat") == 0) {
         return fetchstat(argv[2], atol(argv[3]), atol(argv[4]));
+    }
+    if (argc == 3 && strcmp(argv[1], "readcoh") == 0) {
+        return read_coherent(argv[2]);
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
@@ -1269,6 +1354,7 @@ int main(int argc, char **argv) {
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
                     "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE | "
-                    "churn fetchstat FILE NF NX | churn iocount MNT DEV\n");
+                    "churn fetchstat FILE NF NX | churn iocount MNT DEV | "
+                    "churn readcoh DIR\n");
     return 2;
 }
