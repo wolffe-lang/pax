@@ -10,7 +10,11 @@
              PTRACE_O_TRACEEXIT; a sibling calls exit_group(7); the traced thread's tries after the seize, its
              PTRACE_EVENT_EXIT stop, the child's status;
    - end:    a child process's thread holds 2,000,000-cycle tries; a sibling calls exit_group(9); the counts, the
-             status. */
+             status;
+   - veto:   (Car 3c) the journal veto set, 200 tries; cleared, 200 more;
+   - counts: 100 tries whose compute refuses (a1 = RP_REFUSE), then, read last and in this order, every thread's tries
+             by outcome since the boot (the test words' counters 19..29: the `all` line) and /proc/pax-cpus' `fast`
+             line, the dispatch's own counts (RPERMIT-COUNTS). */
 #define RP_ANSWER 0x5105fd24L
 #define RP_GET 0x5105fd25L
 #define RP_WATCH 0x5105fd26L
@@ -18,8 +22,13 @@ enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF
        RP_WATCHED, RP_LAST, RP_REF_VETO,
        /* the witness (testwords.lu's counters 12..18): duty writes at the open, at the commit, returned at the commit,
           returned; early and late commits; the longest stamp-to-return of a duty write, its writer's own TSC */
-       RP_OPEN_SEQ, RP_PRE_SEQ, RP_PRE_DONE, RP_DONE, RP_EARLY, RP_LATE, RP_GAPMAX };
+       RP_OPEN_SEQ, RP_PRE_SEQ, RP_PRE_DONE, RP_DONE, RP_EARLY, RP_LATE, RP_GAPMAX,
+       /* every thread's tries, never reset: committed, revoked, then refused by cause 1 to 9 */
+       RP_ALL_COMMITTED, RP_ALL_REVOKED, RP_ALL_REFUSED };
 #define RP_VETO 0x5105fd27L
+#define RP_REFUSE 0x5105fd28L
+static const char *const rp_causes[] = { "pending", "tracer", "step", "ended", "call", "trace", "resched", "veto",
+                                         "waiters" };
 static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
 extern char rp_ret_r[], rp_ret_n[];
 static __attribute__((noinline)) L rp_call(U spin) {
@@ -75,6 +84,37 @@ static L rp_child(U spin, int code) {
         exit_group(code);
     }
     return pid;
+}
+/* veto (Car 3c): the journal veto set, 200 tries; cleared, 200 more */
+static void rp_veto(struct ln *l) {
+    if (sc(NR_GETPPID, RP_VETO, 1, 0) == -38) {
+        say("SMP-RP3B veto absent: the kernel answered ENOSYS");
+        return;
+    }
+    sc(NR_GETPPID, RP_WATCH, 0, 0);
+    for (int i = 0; i < 200; i++) rp_call(20000);
+    U c1 = rp_get(RP_COMMITTED), v1 = rp_get(RP_REF_VETO);
+    sc(NR_GETPPID, RP_VETO, 0, 0);
+    for (int i = 0; i < 200; i++) rp_call(20000);
+    ls(l, "SMP-RP3B veto set-tries 200 refused-veto "); ld(l, v1); ls(l, " committed-while-set "); ld(l, c1);
+    ls(l, " committed-after-clear "); ld(l, rp_get(RP_COMMITTED) - c1); le(l);
+}
+/* counts: 100 tries whose compute refuses; then every thread's tries by outcome and the dispatch's own counts, no try
+   between the two reads */
+static void rp_counts(struct ln *l) {
+    for (int i = 0; i < 100; i++) rp_call(RP_REFUSE);
+    ls(l, "SMP-RP3B all committed "); ld(l, rp_get(RP_ALL_COMMITTED)); ls(l, " revoked "); ld(l, rp_get(RP_ALL_REVOKED));
+    for (int c = 0; c < 9; c++) { lc(l, ' '); ls(l, rp_causes[c]); lc(l, ' '); ld(l, rp_get(RP_ALL_REFUSED + c)); }
+    ls(l, " compute-tries 100"); le(l);
+    L n = readfile("/proc/pax-cpus", pbuf, sizeof pbuf);
+    const char *e = n > 0 ? pbuf + n : pbuf, *s = n > 0 ? find(pbuf, e, "\nfast answers ") : 0;
+    if (!s) {
+        say("SMP-RP3B fast missing: no `fast` line in /proc/pax-cpus");
+        return;
+    }
+    ls(l, "SMP-RP3B ");
+    for (s++; s < e && *s != '\n'; s++) lc(l, *s);
+    le(l);
 }
 static void row_rp3b(void) {
     struct ln l;
@@ -140,16 +180,6 @@ static void row_rp3b(void) {
     ls(&l, "SMP-RP3B end committed "); ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED));
     ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
     lsd(&l, cs); rp_witness(&l); le(&l);
-    /* veto (Car 3c): the journal veto set, 200 tries; cleared, 200 more */
-    if (sc(NR_GETPPID, RP_VETO, 1, 0) == -38) {
-        say("SMP-RP3B veto absent: the kernel answered ENOSYS");
-        return;
-    }
-    sc(NR_GETPPID, RP_WATCH, 0, 0);
-    for (int i = 0; i < 200; i++) rp_call(20000);
-    U c1 = rp_get(RP_COMMITTED), v1 = rp_get(RP_REF_VETO);
-    sc(NR_GETPPID, RP_VETO, 0, 0);
-    for (int i = 0; i < 200; i++) rp_call(20000);
-    ls(&l, "SMP-RP3B veto set-tries 200 refused-veto "); ld(&l, v1); ls(&l, " committed-while-set "); ld(&l, c1);
-    ls(&l, " committed-after-clear "); ld(&l, rp_get(RP_COMMITTED) - c1); le(&l);
+    rp_veto(&l);
+    rp_counts(&l);
 }
