@@ -11,5 +11,8 @@
 # ports `inw %dx, %ax` and `outw %ax, %dx` and `xorq`, each encoded as GNU
 # as 2.42 encodes it, with pax's boot/io.S (eb6592de, px76's kernel/power
 # and triple fault) pinned as its fixture, byte-identical to GNU as.
+# 4644d7bc is clef's move to wolf 0.2.48 and lupin 0.1.64 (clef#47), 198
+# commits past b71b43f4: tools/mkclef requires clef's own wolf pin to be
+# kernel/wolf.pin's, version and archive digest, and b71b43f4 pins 0.2.35.
 CLEF_REPO=https://github.com/wolffe-lang/clef
-CLEF_REV=b71b43f4da09bcae5a9c6994b8b0898626f7d3b5
+CLEF_REV=4644d7bc8ff9f7356de2e0403b6fddbeba1c4526
