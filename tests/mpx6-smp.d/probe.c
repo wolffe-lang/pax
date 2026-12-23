@@ -1431,24 +1431,26 @@ static char klock_buf[16384];
    each open and sets its longest holds and waits back to 0 then (`longest since-read`), so a second open (the old
    check) made every window the few microseconds between the two. Opened again only when the read fails, for the
    errno the shipped kernel's line says (SMP-TESTWORDS). */
-static L klock_dump(const char *begin, const char *endtag) {
-    L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
+static void klock_say(const char *begin, const char *endtag, const char *buf, L n) {
     say(begin);
     if (n < 0) {
         L fd = sc(NR_OPEN, "/proc/pax-klock", 0, 0);
         if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
         struct ln l; l.n = 0; ls(&l, "open failed, errno "); ld(&l, (U)(fd < 0 ? -fd : 0)); le(&l);
     } else if (n > 0) {
-        sc(NR_WRITE, 1, klock_buf, n);
+        sc(NR_WRITE, 1, buf, n);
     }
     say(endtag);
+}
+static L klock_dump(const char *begin, const char *endtag) {
+    L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
+    klock_say(begin, endtag, klock_buf, n);
     return n;
 }
 /* The kernel lock's held counter, /proc/pax-held (shipped): the file between `SMP-HELD <tag> begin` and `end`,
    or `SMP-HELD <tag> missing errno E` (tests/mpx6-smp.d/rows.py's KLOCK-HELD-SAMPLE, every read; KLOCK-HELD-LEDGER, the
-   reads beside the ledger kind's). */
-static void file_dump(const char *path, const char *what, const char *tag) {
-    L n = readfile(path, klock_buf, sizeof klock_buf);
+   reads beside the ledger kind's). `file_say` prints a read `n` bytes long already made into `buf`. */
+static void file_say(const char *path, const char *what, const char *tag, const char *buf, L n) {
     struct ln l; l.n = 0; ls(&l, what); ls(&l, tag);
     if (n < 0) {
         L fd = sc(NR_OPEN, path, 0, 0);
@@ -1457,14 +1459,40 @@ static void file_dump(const char *path, const char *what, const char *tag) {
         return;
     }
     ls(&l, " begin"); le(&l);
-    if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    if (n > 0) sc(NR_WRITE, 1, buf, n);
     l.n = 0; ls(&l, what); ls(&l, tag); ls(&l, " end"); le(&l);
+}
+static void file_dump(const char *path, const char *what, const char *tag) {
+    file_say(path, what, tag, klock_buf, readfile(path, klock_buf, sizeof klock_buf));
 }
 /* ... and right after it /proc/pax-calls, the per-call table and the holds' histograms (`SMP-CALLS <tag>`, the same
    way: KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER). */
 static void held_dump(const char *tag) {
     file_dump("/proc/pax-held", "SMP-HELD ", tag);
     file_dump("/proc/pax-calls", "SMP-CALLS ", tag);
+}
+/* The ledger kind's reads in pairs (rows.py's KLOCK-HELD-LEDGER (b), each processor's held cycles against its ledger
+   holds): /proc/pax-klock, /proc/pax-held and /proc/pax-calls all read before any is printed, then printed as
+   klock_dump and held_dump print them, and `SMP-LEDGER pair R cycles N`, the TSC from before the ledger's open to after
+   the held read. The two files' windows then differ by the holds closed between the two reads alone, and those fit in
+   N (one holder at a time). Printed between the reads, the ledger's text (some 4 KB written to the console holding the
+   kernel lock: 150 to 220 ms on a nested host) fell in the ledger's window and not the counter's at read 0, and in the
+   counter's alone at read 1. On one processor the two writes cancel; but the probe sleeps in wait4 between the reads
+   and may wake on another processor, and then the first carried a write in its ledger alone and the second one in its
+   counter alone (red by (b) at the first wherever the write outlasts the counter's per-take margin). */
+static char pair_held[16384], pair_calls[16384];
+static void ledger_pair(int r) {
+    U t0 = rdtsc();
+    L nk = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
+    L nh = readfile("/proc/pax-held", pair_held, sizeof pair_held);
+    U t1 = rdtsc();
+    L nc = readfile("/proc/pax-calls", pair_calls, sizeof pair_calls);
+    const char *tag = r ? "ledger-1" : "ledger-0";
+    klock_say(r ? "SMP-LEDGER read 1 begin" : "SMP-LEDGER read 0 begin",
+              r ? "SMP-LEDGER read 1 end" : "SMP-LEDGER read 0 end", klock_buf, nk);
+    file_say("/proc/pax-held", "SMP-HELD ", tag, pair_held, nh);
+    file_say("/proc/pax-calls", "SMP-CALLS ", tag, pair_calls, nc);
+    struct ln l; l.n = 0; ls(&l, "SMP-LEDGER pair "); ld(&l, (U)r); ls(&l, " cycles "); ld(&l, t1 - t0); le(&l);
 }
 /* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
    kernel/frames), between `SMP-MEM audit begin` and `end`. */
@@ -1499,8 +1527,7 @@ static void row_ledger(void) {
     if (n > MAXC) n = MAXC;
     U ms = 3000;
     L pids[MAXC];
-    klock_dump("SMP-LEDGER read 0 begin", "SMP-LEDGER read 0 end");
-    held_dump("ledger-0");
+    ledger_pair(0);
     int k = 0;
     for (; k < n; k++) {
         pids[k] = fork();
@@ -1509,8 +1536,7 @@ static void row_ledger(void) {
     }
     l.n = 0; ls(&l, "SMP-LEDGER load workers "); ld(&l, (U)k); ls(&l, " ms "); ld(&l, ms); le(&l);
     for (int i = 0; i < k; i++) { int st; wait4(pids[i], &st, 0, 0); }
-    klock_dump("SMP-LEDGER read 1 begin", "SMP-LEDGER read 1 end");
-    held_dump("ledger-1");
+    ledger_pair(1);
     say("SMP-LEDGER done");
 }
 static void end(const char *how) {
