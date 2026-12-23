@@ -17,11 +17,14 @@ ROWS = {
     'held': 'PASS I-confirm-HANDOFF-ABI: inherited block description shared offset and excluded claim and mount',
 }
 TRIGGERS = {
-    'claim': ('CLAIM preview reported an available disk', 'CLAIM contender opened and mounted read-only'),
+    'claim': ('CLAIM preview reported an available disk', 'CLAIM contender opened and mounted read-only',
+              'CLAIM mounted partition blocked a later whole-disk claim'),
     'bound': ('phase bound: started', 'phase bound: durable',
               'CLAIM old GPT action supplied a pathname and no target descriptor'),
     'held': ('CLAIM competing exclusive open and mount blocked',
-             'CLAIM inherited block descriptor advanced the open offset'),
+             'CLAIM inherited block descriptor advanced the open offset',
+             'CLAIM contender opened and mounted read-only',
+             'CLAIM mounted partition blocked a later whole-disk claim'),
 }
 
 

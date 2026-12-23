@@ -20,8 +20,10 @@ read-only exclusive block descriptor, pass a copy of the open description
 to a real child, and check the child can read the disk generation, sees
 the parent's offset and advances it. Both competing open and mount must
 fail while that description is held; the parent reads the child's offset
-back after exit. Missing adoption, inheritance, or mount proof is a setup
-failure, not an expected red.
+back after exit. After the parent's final close both competing operations
+succeed; while the contender's partition is mounted, a later whole-disk
+exclusive open must be refused. Missing adoption, inheritance, or mount
+proof is a setup failure, not an expected red.
 
 I-confirm-BOUND: while an independent read-only target claim is held, use
 the GPT argv from the real legacy install planner and the real run_action
