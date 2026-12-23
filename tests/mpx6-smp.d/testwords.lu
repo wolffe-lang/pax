@@ -2993,10 +2993,12 @@ fn rp_set(i: u64, v: u64) {
     unsafe { (rp_addr(i) as *u64).atomic_store(v, Order.seq_cst) }
 }
 
-/// The witness (the header's words 12..18): the watched slot's put_field of field `off` has returned, its duty write
-/// (if `off` is one) stamped and revoked; under the kernel lock (rp3b-stage.py calls it at put_field's end).
-pub fn rp_handled(s: u64) {
-    if dir() == 0 || rp_get(9) != s + 1 {
+/// The witness (the header's words 12..18): the watched slot's put_field of a duty field (`duty`: its state, pend,
+/// gpend or tracer) has returned, the write stamped and revoked; under the kernel lock (rp3b-stage.py calls it at
+/// put_field's end). put_field of any other field is not counted: the answer itself writes the slot's trace_orig
+/// through put_field, without the lock, inside its window, and must not mark a duty write returned.
+pub fn rp_handled(s: u64, duty: bool) {
+    if !duty || dir() == 0 || rp_get(9) != s + 1 {
         return
     }
     let d = rp_get(5)
