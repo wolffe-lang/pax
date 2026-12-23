@@ -93,6 +93,7 @@ fn custody_revalidate(c: ReviewCustody, review: CustodyReview) -> () ! {changed,
 /// child receives a mapped copy of that open description at fd 9.
 fn custody_child(c: ReviewCustody, executable: str, args: List[str]) -> int ! {changed, io} {
     custody_current(c)?
-    let child = os_spawn_fds(executable, args, [CUSTODY_CHILD_FD, c.file_fd]) else |_| { return io }
+    custody_close(c)
+    let child = os_spawn([executable, args[0]]) else |_| { return io }
     os_wait(child) else |_| { return io }
 }
