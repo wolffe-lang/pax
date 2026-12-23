@@ -57,7 +57,9 @@ fn write_journal(mut fs: Fs, blocks: int, uuid: List[byte], epoch: int) -> List[
     for _ in 0..blocks { (mut data).push(reserve(mut fs)?) }
     // reserve hands out increasing blocks, skipping only a group's metadata:
     // zero each contiguous stretch once.
-    var run = 0
+    // On replay, its first block is compared to the final superblock below,
+    // not to the zero-filled intermediate state.
+    var run = if fs.verify then 1 else 0
     while run < blocks {
         var end = run + 1
         while end < blocks && data[end] == data[end - 1] + 1 { end += 1 }
@@ -82,7 +84,7 @@ fn write_journal(mut fs: Fs, blocks: int, uuid: List[byte], epoch: int) -> List[
     diskio.put(mut inode, 28, (blocks + meta) * 8, 4)
     // Inode 8 is reserved (1..10 counted used in group 0): no bitmap change.
     let index = 7
-    diskio.write_at(fs.fd, fs.base + fs.groups[0].table * 4096 + index * 256, inode)?
+    image_bytes(fs, fs.groups[0].table * 4096 + index * 256, inode)?
     var words = List[int]()
     for i in 0..15 { (mut words).push(diskio.le(inode, 40 + i * 4, 4)?) }
     (mut words).push(size >> 32)
