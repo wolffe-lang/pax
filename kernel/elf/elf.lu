@@ -69,6 +69,7 @@ use tree
 use tlb
 use block
 use sync
+use testwords
 
 /// Why a file was refused.
 pub error ElfError = {too_small, not_elf, not_64, not_le, bad_version, not_x86_64, pie, not_exec, bad_phdrs, no_load, interp, misaligned, past_file, filesz, too_low, too_high, perm_conflict, overlap, out_of_memory}
@@ -296,6 +297,7 @@ fn page_at(pml4: u64, va: u64, fl: u64) -> u64 {
         return 0
     }
     let v = pa + frames.hhdm()
+    testwords.zeroing(testwords.ZS_LOAD, v) // the zerocheck kind's count (nothing as shipped)
     var i: u64 = 0
     while i < PAGE / 8 {
         // # Safety: the frame just taken, through the HHDM.
@@ -633,6 +635,7 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
         return 0
     }
     let v = pa + frames.hhdm()
+    testwords.zeroing(testwords.ZS_EXEC, v) // the zerocheck kind's count (nothing as shipped)
     var i: u64 = 0
     while i < PAGE / 8 {
         // # Safety: the frame just taken, through the HHDM.
