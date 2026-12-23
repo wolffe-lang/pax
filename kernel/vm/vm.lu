@@ -433,7 +433,7 @@ fn back(a: u64, pml4: u64, pg: u64) -> bool {
     if paging.back_promised(pml4, pg, paging.RW | paging.NX) {
         return true // px203: a charged range's page, from its promise
     }
-    map_zero(pml4, pg, paging.RW | paging.NX)
+    map_zero_tail(pml4, pg, paging.RW | paging.NX)
 }
 
 /// px203: the promises of every page of [lo, hi) that lies in a range
@@ -583,6 +583,30 @@ fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
         i += 1
     }
     let r = paging.map_exact(pml4, va, pa, flags) else 99
+    if r == 99 {
+        frames.free(pa)
+        return false
+    }
+    true
+}
+
+/// A planted control's: as `map_zero`, the frame zeroed 64 bytes short of
+/// its page (the last 64 bytes left as the frame held them).
+fn map_zero_tail(pml4: u64, va: u64, flags: u64) -> bool {
+    tlb.answer()
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return false
+    }
+    let v = pa + frames.hhdm()
+    testwords.zeroing(testwords.ZS_VM, v) // the zerocheck kind's count (nothing as shipped)
+    var i: u64 = 0
+    while i < (PAGE - 64) / 8 {
+        // # Safety: the frame just taken, through the HHDM.
+        unsafe { ((v + i * 8) as *u64).write_volatile(0) }
+        i += 1
+    }
+    let r = paging.map_exact(pml4, va, pa, flags | paging.US) else 99
     if r == 99 {
         frames.free(pa)
         return false
