@@ -32,8 +32,9 @@
                                    waits at every phase of the tick from four processes (tsc-probe.h), the kernel's
                                    counts of each wait's tick reckoned by the clock and by the TSC
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
-                                   another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
-                                   SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
+                                   another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there),
+                                   SMP-STOPWRITE (SIGSTOP to a process writing a pipe there) and SMP-STOPWRITE-BOUND
+                                   (its drain against a writer that keeps the pipe full)
 
    Every line starts with its row's name; tests/mpx6-smp.d/rows.py reads them with /proc/pax-cpus as
    the probe copied it (`SMP-PROC <tag> begin` … `SMP-PROC <tag> end`). Times are the TSC's, read in
@@ -1805,6 +1806,58 @@ static void row_stop_write(int rounds) {
     sc(NR_KILL, w, SIGKILL, 0);
     wait4(w, &st, 0, 0);
     say("SMP-STOPWRITE done");
+}
+/* SMP-STOPWRITE-BOUND (pax#1015): the rounds' drain() against a writer that keeps the pipe full. The filler, pinned to
+   processor 1, writes up to 64 KiB a call back to back (the bytes it put in counted in the shared page), so the pipe
+   never runs empty while it runs; the drainer, pinned to processor 0, calls drain() and says how long it took and what
+   it read. The prober looks where both run 100 ms in, waits 5 s at most for the drainer, then ends both. A drain that
+   reads until the pipe is empty never returns here. */
+static char sb_fill[65536];
+static void row_stop_bound(void) {
+    struct ln l;
+    struct snap z;
+    int p[2], st;
+    if (started_cpus < 2) { say("SMP-STOPWRITE-BOUND one processor: not run"); return; }
+    if (sc(NR_PIPE2, p, O_NONBLOCK, 0)) { say("SMP-STOPWRITE-BOUND pipe2 failed"); say("SMP-STOPWRITE-BOUND done"); return; }
+    G->started = 0; G->done = 0; G->got = 0; G->count = 0; G->hit = 0;
+    L f = fork();
+    if (!f) {
+        U cpu1 = 2;
+        sc(NR_SETAFFINITY, 0, 8, &cpu1);
+        sc(NR_CLOSE, p[0], 0, 0);
+        for (;;) {
+            L r = sc(NR_WRITE, p[1], sb_fill, sizeof sb_fill);
+            if (r > 0) { G->hit += (U)r; G->started = 1; }
+        }
+    }
+    L d = fork();
+    if (!d) {
+        U cpu0 = 1;
+        sc(NR_SETAFFINITY, 0, 8, &cpu0);
+        sc(NR_CLOSE, p[1], 0, 0);
+        U up = rdtsc() + cycles_of_ms(2000);
+        while (!G->started && rdtsc() < up) nap(1000000);
+        U t0 = rdtsc();
+        G->got = drain(p[0]);
+        G->count = us_of(rdtsc() - t0) / 1000;
+        G->done = 1;
+        exit_group(0);
+    }
+    sc(NR_CLOSE, p[0], 0, 0);
+    sc(NR_CLOSE, p[1], 0, 0);
+    nap(100000000);
+    L fc = -1, dc = -1;
+    if (take(&z)) { fc = cpu_of(&z, f); dc = cpu_of(&z, d); }
+    U end = rdtsc() + cycles_of_ms(5000);
+    while (!G->done && rdtsc() < end) nap(10000000);
+    U done = G->done, ms = G->count, got = G->got, written = G->hit;
+    if (d > 0) { sc(NR_KILL, d, SIGKILL, 0); wait4(d, &st, 0, 0); }
+    if (f > 0) { sc(NR_KILL, f, SIGKILL, 0); wait4(f, &st, 0, 0); }
+    l.n = 0; ls(&l, "SMP-STOPWRITE-BOUND filler-cpu "); lcpu(&l, fc); ls(&l, " drainer-cpu "); lcpu(&l, dc);
+    ls(&l, " ended "); ls(&l, done ? "yes" : "no"); ls(&l, " ms "); if (done) ld(&l, ms); else lc(&l, '-');
+    ls(&l, " bytes "); if (done) ld(&l, got); else lc(&l, '-');
+    ls(&l, " written "); ld(&l, written); le(&l);
+    say("SMP-STOPWRITE-BOUND done");
 }
 
 /* --- the memory kind (stage 3a, unit 2): the memory calls, several processors at once ----------------------------- */
@@ -3689,6 +3742,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_trace_int(9);
             G = shared_page();
             row_stop_write(24);
+            G = shared_page();
+            row_stop_bound();
         } else if (same(mode, "leave")) {
             G = shared_page();
             row_leave();
