@@ -34,7 +34,7 @@ fn layout_unavailable(d: DiskPreview, output: str) -> LayoutPreview {
     LayoutPreview { rows: rows, selectable: false }
 }
 
-fn decode_whole(d: DiskPreview, text: str) -> LayoutPreview ! {invalid} {
+fn decode_whole(d: DiskPreview, text: str, confirmed: bool) -> LayoutPreview ! {invalid} {
     let lines = text.lines()
     let device = reader.quoted("/dev/{d.node}")
     if lines.len < 5 ||
@@ -71,7 +71,7 @@ fn decode_whole(d: DiskPreview, text: str) -> LayoutPreview ! {invalid} {
         } else if w[0] == "create" {
             if (added[slot] else false) || w.len != 6 { return invalid }
             let what = if slot == 3 && w[4] == "bios" {
-                "BIOS boot"
+                if confirmed then "Reserved (empty after confirmed UEFI installation)" else "BIOS boot"
             } else if slot == 1 && w[4] == "esp" {
                 "EFI system (FAT32)"
             } else if slot == 2 && w[4] == "linux" {
@@ -98,15 +98,19 @@ fn decode_whole(d: DiskPreview, text: str) -> LayoutPreview ! {invalid} {
     LayoutPreview { rows: rows, selectable: true }
 }
 
-fn read_layout(d: DiskPreview) -> (LayoutPreview, str) {
+fn read_layout_mode(d: DiskPreview, confirmed: bool) -> (LayoutPreview, str) {
     let (code, output) = preview_capture(
         "/bin/paxpart",
         ["plan", "/dev/{d.node}", "--dry-run", "--whole"],
         131072,
     ) else |_| { return (layout_unavailable(d, ""), "") }
     if code != 0 { return (layout_unavailable(d, output), "") }
-    let view = decode_whole(d, output) else |_| { return (layout_unavailable(d, ""), "") }
+    let view = decode_whole(d, output, confirmed) else |_| { return (layout_unavailable(d, ""), "") }
     (view, output)
+}
+
+fn read_layout(d: DiskPreview) -> (LayoutPreview, str) {
+    read_layout_mode(d, false)
 }
 
 fn same_preview(d: DiskPreview, current: DiskPreview) -> bool {
@@ -128,12 +132,13 @@ fn same_preview(d: DiskPreview, current: DiskPreview) -> bool {
 const LAYOUT_LINES: int = 12
 
 fn layout_choice(d: DiskPreview, allow: AllowList, confirmed: bool) -> int {
-    let (view, original) = read_layout(d)
+    let (view, original) = read_layout_mode(d, confirmed)
     var first = 0
     loop {
         region page {
             print("PAX installer / Choose a layout (read-only)")
             print("Disk: /dev/{d.node}")
+            if confirmed { print(confirmed_layout_notice()) }
             print("1. Whole disk (ext3, default)")
             let end = if first + LAYOUT_LINES < view.rows.len {
                 first + LAYOUT_LINES
@@ -180,7 +185,7 @@ fn layout_choice(d: DiskPreview, allow: AllowList, confirmed: bool) -> int {
                 eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
                 return 1
             }
-            let (again, latest) = read_layout(current)
+            let (again, latest) = read_layout_mode(current, confirmed)
             if !again.selectable || latest != original {
                 if confirmed { return confirm_refuse("the layout changed") }
                 eprint("The draft changed. Rerun the preview. No changes made.")

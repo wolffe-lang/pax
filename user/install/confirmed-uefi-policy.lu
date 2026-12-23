@@ -1,0 +1,92 @@
+//! Confirmed UEFI keeps the guided GPT geometry, including slot 3, but
+//! does not install any BIOS bootstrap or stage bytes. The installed mode
+//! is bound to the root PARTUUID; booted firmware is not a mode signal.
+
+use diskio
+
+const CONFIRMED_SLOT3_START: int = 1048576
+const CONFIRMED_SLOT3_BYTES: int = 1048576
+const CONFIRMED_POLICY_FILE: str = "/etc/pax-install/boot-policy"
+
+fn confirmed_layout_notice() -> str {
+    "Planned: this disk is UEFI-only. The small third partition will be reserved and empty."
+}
+
+fn confirmed_uefi_marker(root_guid: str) -> str {
+    "PAX confirmed boot policy v1\nfirmware=uefi\nroot-partuuid={root_guid}\nslot-3=reserved-empty\n"
+}
+
+fn confirmed_zero_window(bytes: List[byte]) -> bool {
+    for b in bytes { if b != 0 as byte { return false } }
+    true
+}
+
+// Mode and on-disk expectations are checked independently. A lost or
+// malformed marker cannot opt an empty-bootstrap disk into a BIOS install.
+// Successful legacy guided installs have an actual bootstrap, not this
+// UEFI-only empty state. An ambiguous disk is not silently converted.
+fn confirmed_disk_policy(root_guid: str, marker: str, missing: bool, bootstrap_empty: bool, slot_empty: bool) -> str ! {invalid} {
+    if missing {
+        if bootstrap_empty || slot_empty { return invalid }
+        return "legacy"
+    }
+    if !bootstrap_empty || !slot_empty || root_guid.len != 36 || marker != confirmed_uefi_marker(root_guid) { return invalid }
+    "uefi"
+}
+
+fn confirmed_slot3_zeroes(fd: int) -> bool ! {io} {
+    for i in 0..CONFIRMED_SLOT3_BYTES / 65536 {
+        region chunk {
+            let bytes = diskio.exact(fd, CONFIRMED_SLOT3_START + i * 65536, 65536)?
+            if !confirmed_zero_window(bytes) { return false }
+        }
+    }
+    true
+}
+
+fn confirmed_uefi_zeroes(fd: int) -> bool ! {io} {
+    let boot = diskio.exact(fd, 0, 440)?
+    if !confirmed_zero_window(boot) { return false }
+    confirmed_slot3_zeroes(fd)?
+}
+
+fn upgrade_installed_boot_policy(root_dir: str, root_guid: str, device: str) -> str ! {io, invalid} {
+    let file = "{root_dir}{CONFIRMED_POLICY_FILE}"
+    var missing = false
+    let stat = fs_lstat(file) else |e| {
+        if "{e}" != "not_found" { return io }
+        missing = true
+        List[int]()
+    }
+    var marker = ""
+    if !missing {
+        if stat.len < 8 || stat[0] != 0 || stat[1] < 1 || stat[1] > 256 || stat[6] != 0 { return invalid }
+        marker = fs_read_text(file) else |_| { return io }
+        if marker.len != stat[1] { return invalid }
+    }
+    let fd = fs_open(device) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    let boot = diskio.exact(fd, 0, 440)?
+    let slot = confirmed_slot3_zeroes(fd)?
+    confirmed_disk_policy(root_guid, marker, missing, confirmed_zero_window(boot), slot)?
+}
+
+// The previous upgrade's actual trigger was a change to the BIOS file
+// (staged source/ESP index one), with no installed-mode input.
+fn upgrade_legacy_bios_trigger(index: int, changed: bool) -> bool { index == 1 && changed }
+
+fn upgrade_policy_bios(policy: str, legacy_trigger: bool) -> bool ! {invalid} {
+    if policy == "uefi" { return false }
+    if policy == "legacy" { return legacy_trigger }
+    invalid
+}
+
+/// The confirmed transaction must write this to its staged root, never to
+/// the live source. /etc/pax-install is not part of the updater's managed
+/// source tree, so ordinary upgrades do not replace this installed policy.
+fn stage_confirmed_uefi_policy(tree: str, attrs: str, seed: str) -> () ! {io} {
+    let path = "{tree}{CONFIRMED_POLICY_FILE}"
+    if fs_exists(path) { return io }
+    durable_text(path, confirmed_uefi_marker(new_partuuid(seed)))?
+    append_attrs(attrs, CONFIRMED_POLICY_FILE, "0600", 0, 0)?
+}
