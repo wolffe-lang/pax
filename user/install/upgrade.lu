@@ -563,6 +563,9 @@ fn upgrade_main(o: Options, work: str) -> int {
         if rec.release != running { wrong = "an image whose /etc/pax-release is {short(rec.release)}, not the running one ({short(running)})" }
         if wrong.len != 0 { return stop(mut lg, "pax-install: upgrade refused: the arm record {o.armed} names {wrong}") }
     }
+    let boot_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
+        return stop(mut lg, "pax-install: upgrade refused: could not establish the installed boot policy; no BIOS write was authorized")
+    }
     say(mut lg, "Upgrading {dev}: its root PARTUUID={uuid} at {TARGET_ROOT}; its ESP at byte {ESP_START}")
     flush_log(mut lg)
     // The new image: the running stick's tree, walked as an install walks it.
@@ -647,7 +650,10 @@ fn upgrade_main(o: Options, work: str) -> int {
         let want = file_sha(from_esp[i])
         if esp_sha(dev, to_esp[i], o.tools, work, i + 1) != want {
             (mut p.esp).push([from_esp[i], to_esp[i]])
-            if i == 1 { p.bios = true }
+            let bios = upgrade_policy_bios(boot_policy, upgrade_legacy_bios_trigger(i, true)) else |_| {
+                return stop(mut lg, "pax-install: upgrade refused: unsupported installed boot policy")
+            }
+            if bios { p.bios = true }
         }
     }
     let conf = "{work}/upgrade-limine.conf"
@@ -794,6 +800,13 @@ fn upgrade_main(o: Options, work: str) -> int {
         say(mut lg, "phase esp {e[1]}: durable")
     }
     if p.bios {
+        let live_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
+            return stop(mut lg, "pax-install: upgrade stopped: installed boot policy could not be rechecked; BIOS not installed")
+        }
+        let allowed = upgrade_policy_bios(live_policy, true) else |_| false
+        if live_policy != boot_policy || !allowed {
+            return stop(mut lg, "pax-install: upgrade stopped: installed boot policy does not authorize BIOS installation")
+        }
         let (status, _t) = tool("{o.tools}/limine", ["bios-install", dev, "3"], work, "upgrade-limine")
         if status != 0 { return stop(mut lg, "pax-install: upgrade stopped: limine bios-install exited {status}; run pax-install --upgrade again from this stick to finish") }
         say(mut lg, "phase limine: durable")
