@@ -1,0 +1,27 @@
+//! Test-first contract for the versioned confirmed-transaction prefix.
+//! Recovery inspection must never mint a writer receipt.
+
+fn tx_fail(why: str) -> int { eprint("FAIL I-confirm-TXN-SETUP: {why}"); 2 }
+
+fn main() -> int {
+    let who = "a".repeat(64)
+    let attempt = "b".repeat(64)
+    var text = ""
+    for i in 0..3 { text += txn_record(who, attempt, i) }
+    let partial = txn_scan(text + "PAX-CONFIRMED1:short", who)
+    if partial.status != "unfinished" || partial.last != "signatures cleared" { return tx_fail("durable prefix lost at torn suffix") }
+    if txn_resume_allowed(partial) {
+        print("FAIL I-confirm-NO-RESUME: unfinished journal authorized writer dispatch")
+        return 1
+    }
+    if txn_scan(text, "c".repeat(64)).status != "unknown" { return tx_fail("journal does not bind the target") }
+    for i in 3..7 { text += txn_record(who, attempt, i) }
+    let done = txn_scan(text, who)
+    if done.status != "complete" || txn_resume_allowed(done) { return tx_fail("complete journal was not informational only") }
+    if txn_scan(text + "PAX-CONFIRMED1:old-while-new-tears", who).status != "unknown" { return tx_fail("stale complete hid possible interruption") }
+    if txn_scan("old unversioned log\n", who).status != "unknown" || txn_resume_allowed(txn_scan("", who)) {
+        return tx_fail("unknown journal was treated as authority")
+    }
+    print("PASS I-confirm-NO-RESUME: durable prefix survives a torn suffix; old complete and unknown records cannot authorize writes")
+    0
+}
