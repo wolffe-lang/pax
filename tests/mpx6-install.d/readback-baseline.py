@@ -272,18 +272,34 @@ def build(a):
     print('VERIFIED real legacy tools, clean FAT/ext3 controls and all six independently prepared changes before any guest',flush=True)
 
 
+class UnexpectedStrictVerdict(RuntimeError):
+    pass
+
+
 def strict_receipt(row, plant, lines):
     statuses = [s for s in lines if s.startswith('READBACK STRICT ')]
     bad = [s for s in lines if s.startswith('FAIL ')]
-    contenders = [i for i,s in enumerate(lines) if s == 'CLAIM competing exclusive open and mount blocked']
+    peer = 'CLAIM competing exclusive open and mount blocked'
+    scratch = 'READBACK SCRATCH create-new rejects reused filename'
+    contenders = [i for i,s in enumerate(lines) if s == peer]
     check(not bad and len(statuses)==1 and len(contenders)==2 and contenders[-1]<lines.index(statuses[0]),
           'strict verifier did not finish under the real claim')
+    check(lines.count(scratch)==1 and lines.index(scratch)<contenders[0],'no exclusive-create collision witness')
     if row=='CLEAN' or plant:
         expected=f'READBACK STRICT ACCEPT {row}'
     else:
         tag={'EFI-CONTROL':'boot','GPT':'gpt','FAT':'fat','EXT3':'ext3','CONFIG':'config','BIOS':'bios'}[row]
         expected=f'READBACK STRICT REJECT {row}: {tag}_mismatch'
-    check(statuses==[expected],f'wrong strict verdict: {statuses!r}; wanted {expected}')
+    if statuses!=[expected]:
+        raise UnexpectedStrictVerdict(f'{statuses[0]}; wanted {expected}')
+    # Do not let a boot capture/setup failure masquerade as the positive
+    # EFI control. Successful matches must come from the actual readers.
+    ahead = 3 if row=='EFI-CONTROL' else (4 if plant or row in ('CLEAN','CONFIG','BIOS') else 0)
+    capture = [s for s in lines if s.startswith('READBACK BOOT ')]
+    needed = [f'READBACK BOOT MATCH {path}' for path in DEST[:ahead]]
+    if row=='EFI-CONTROL': needed.append(f'READBACK BOOT DIFFERENCE {DEST[-1]}')
+    if capture!=needed or any(s not in lines[contenders[0]+1:contenders[-1]] for s in capture):
+        raise UnexpectedStrictVerdict(f'{row} boot capture evidence {capture!r}; wanted {needed!r}')
     if not plant:
         if row=='FAT':
             check(sum(s.startswith('fresh FAT readback found unreachable allocated cluster ') for s in lines)==1,'missing actual FAT reachability witness')
@@ -398,6 +414,9 @@ def main():
 
 if __name__=='__main__':
     try: main()
+    except UnexpectedStrictVerdict as error:
+        print(f'FAIL I-confirm-READBACK-VERDICT: {error}',file=sys.stderr,flush=True)
+        sys.exit(1)
     except (AssertionError,OSError,RuntimeError,ValueError,StopIteration,subprocess.SubprocessError) as error:
         print(f'FAIL I-confirm-READBACK-SETUP: {error}',file=sys.stderr,flush=True)
         sys.exit(2)

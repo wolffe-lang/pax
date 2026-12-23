@@ -10,6 +10,21 @@ fn strict_peer() -> int {
     os_wait(pid) else |_| -1
 }
 
+fn strict_scratch_contract(work: str) -> bool {
+    // Observe the exact failure that the prior verifier would hit on the
+    // second boot file, without perturbing any real capture name or disk.
+    let name = "{work}/create-new-probe"
+    let first = fs_open_perm(name, 4, 384) else |_| { return false }
+    fs_close(first) else |_| { return false }
+    let second = fs_open_perm(name, 4, 384) else |e| {
+        if "{e}" != "exists" { return false }
+        print("READBACK SCRATCH create-new rejects reused filename")
+        return true
+    }
+    fs_close(second) else |_| {}
+    false
+}
+
 fn main() -> int {
     let a = env_args()
     if a.len != 1 { return 2 }
@@ -26,6 +41,7 @@ fn main() -> int {
     if hashes.len != 2 || hashes[0].len != 64 || hashes[1].len != 64 { return strict_setup("wrong BIOS receipt shape") }
     let work = "/tmp/full-readback"
     fs_create_dir_mode(work, 448) else |_| { return strict_setup("private scratch") }
+    if !strict_scratch_contract(work) { return strict_setup("create-new contract") }
     env_set("SOURCE_DATE_EPOCH", "{INSTALL_EPOCH}") else |_| { return strict_setup("epoch") }
     let config = if row == "CONFIG" then "/wrong-limine.conf" else "/fixture-source/boot/limine/limine.conf"
     let inputs = ReadbackInputs { tree: "/fixture-source", attrs: "", config: config,
