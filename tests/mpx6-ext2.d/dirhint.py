@@ -72,7 +72,7 @@ PEAK = 3072  # pages the hints may hold at their peak (12 MiB): a table's doubli
 SILENCE = 300.0
 UUID = {"small": "02640264-0264-4264-8264-000000000001", "large": "02640264-0264-4264-8264-000000000002",
         "rw": "02640264-0264-4264-8264-000000000003", "fill": "02640264-0264-4264-8264-000000000004"}
-BOOTS = ("big", "cold", "change", "late", "race", "evict")
+BOOTS = ("big", "cold", "change", "late", "race", "evict", "reuse")
 DEFAULT_BOOTS = ("big", "cold", "change", "late")  # E17's; race and evict are asked by name
 RACE_ROUNDS = 1500
 BUILDS = ("product", "cap", "refuse")
@@ -225,7 +225,7 @@ class Runner:
         if kind == "fill":
             (tree / "fill").write_bytes(bytes(range(256)) * (8 * 1024 * 1024 // 256))
         size = {"small": 64, "large": 1024, "rw": 32, "fill": 16}[kind] * 1024 * 1024
-        inodes = {"small": 16000, "large": 251000, "rw": 4096, "fill": 64}[kind]
+        inodes = {"small": 16000, "large": 251000, "rw": 8192, "fill": 64}[kind]
         img = w / "disk.img"
         with img.open("wb") as f:
             f.truncate(size)
@@ -279,6 +279,8 @@ class Runner:
             return ["change", "/mnt/a", "/mnt/b"]
         if boot == "race":
             return ["race", "/mnt/r", "/mnt/q", str(RACE_ROUNDS)]
+        if boot == "reuse":
+            return ["reuse", "/mnt", "600"]
         if boot == "evict":
             return ["evict", "/mnt/d8193", "/mnt2/fill", "/mnt/dcoll", "/mnt/e1", "/mnt/e2", "/mnt/e3"]
         return ["late", "/mnt/d8193", self.late_name(), "/mnt2/fill"]
@@ -290,7 +292,7 @@ class Runner:
     def boot(self, boot, work):
         work.mkdir(parents=True)
         drives, tab = [], []
-        if boot in ("change", "race"):
+        if boot in ("change", "race", "reuse"):
             disk = work / "vda.img"
             shutil.copyfile(self.img["rw"], disk)
             drives, tab = [str(disk)], ["/dev/vda /mnt ext2 defaults 0 0"]
@@ -353,7 +355,7 @@ class Runner:
                     p.wait(timeout=30)
         for big in ("boot.iso", "initramfs.cpio"):
             (work / big).unlink(missing_ok=True)
-        return text, (work / "vda.img") if boot in ("change", "race") else None
+        return text, (work / "vda.img") if boot in ("change", "race", "reuse") else None
 
     # judging -------------------------------------------------------------------------------------------------------
     def judge(self, boot, text, img):
@@ -463,6 +465,20 @@ class Runner:
                 int(r.get("passes", "0")) >= 2
             self.row(name("stable"), ok, f"stable={r.get('stable')} passes={r.get('passes')} missing={r.get('missing')} "
                      f"dups={r.get('dups')} stablebad={r.get('stablebad')}", "2000 stable names, every pass whole")
+            self.image_row(name("image"), img, checks, ())
+        elif boot == "reuse":
+            made, rm, rd = checks.get("reuse-made", {}), checks.get("reuse-rmdir", {}), checks.get("reuse-rmdir delta")
+            self.row(name("same"), made.get("x") not in (None, "0") and made.get("x") == made.get("y"),
+                     f"x={made.get('x')} y={made.get('y')}", "y made on x's inode number (else nothing was reused)")
+            self.row(name("drop"), rm.get("rc") == "0" and rm.get("unlinkerr") == "0" and rd is not None and
+                     rd["drops"] >= 1, f"rc={rm.get('rc')} unlinkerr={rm.get('unlinkerr')} drops={rd and rd['drops']}",
+                     "x removed, its hints let go: drops >= 1")
+            c, cd = checks.get("reuse-cold", {}), checks.get("reuse-cold delta")
+            self.row(name("cold"), cd is not None and c.get("rc") == "0" and c.get("ino") == made.get("m") and
+                     cd["candidates"] == 0 and cd["hits"] == 0 and cd["find-blocks"] >= 1,
+                     f"rc={c.get('rc')} ino={c.get('ino')} want-ino={made.get('m')} candidates={cd and cd['candidates']} "
+                     f"hits={cd and cd['hits']} find-blocks={cd and cd['find-blocks']}",
+                     "the created inode, by a walk: no candidate, no hit")
             self.image_row(name("image"), img, checks, ())
         elif boot == "evict":
             fx = self.facts["small"]["d8193"]
@@ -602,6 +618,19 @@ def selftest():
         if not re.search(rf"^{want} DH-evict-receipt ", buf.getvalue(), re.M) or \
                 not re.search(r"^PASS DH-evict-names ", buf.getvalue(), re.M):
             bad.append(f"evict evictions={e} hits={h} did not {want} the receipt alone:\n" + buf.getvalue())
+    ru = ("DH reuse-rmdir rc=0 errno=0 unlinkerr=0\nDH reuse-rmdir delta lookups=0 find-blocks=0 list-blocks=0 hits=0 "
+          "candidates=0 false=0 seeded=0 discards=600 drops={d} evictions=0 refused=0 eio=0 pages=0 peak-pages=4\n"
+          "DH reuse-made x=5000 y=5000 m=5011\nDH reuse-cold rc=0 errno=0 ino=5011\nDH reuse-cold delta lookups=1 "
+          "find-blocks=3 list-blocks=0 hits=0 candidates=0 false=0 seeded=3 discards=0 drops=0 evictions=0 refused=0 eio=0 "
+          "pages=0 peak-pages=4\nDH DONE\nhalt\n")
+    for d, want in (("1", "PASS"), ("0", "FAIL")):
+        buf = sio.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r.judge("reuse", ru.format(d=d), None)
+        out = buf.getvalue()
+        if not re.search(rf"^{want} DH-reuse-drop ", out, re.M) or not re.search(r"^PASS DH-reuse-same ", out, re.M) \
+                or not re.search(r"^PASS DH-reuse-cold ", out, re.M):
+            bad.append(f"reuse drops={d} did not {want} the drop row alone:\n" + out)
     for b in bad:
         print("FAIL DIRHINT-SELFTEST " + b)
     print(f"DIRHINT-SELFTEST {'ok' if not bad else 'failed=' + str(len(bad))}")

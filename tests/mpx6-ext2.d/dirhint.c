@@ -405,6 +405,46 @@ static void evict(const char *dir, const char *fill, char **others, int nothers)
     fflush(stdout);
 }
 
+/* reuse PARENT N: PARENT/x made with N names and listed (its hints made), a hit in it; then every name unlinked and x
+ * removed (`reuse-rmdir`: its hints must be let go); a sync, so x's inode is free on the disk; then PARENT/y made (the
+ * lowest free inode: x's number again) with N other names, and its first lookup (`reuse-cold`: no hint of x's). */
+static void reuse(const char *parent, long n) {
+    char x[256], y[256], p[320];
+    unsigned long long c0[NC], c1[NC], inox = 0, inoy = 0, inom = 0;
+    struct stat st;
+    snprintf(x, sizeof x, "%s/x", parent);
+    snprintf(y, sizeof y, "%s/y", parent);
+    if (mkdir(x, 0755) == 0 && stat(x, &st) == 0) inox = st.st_ino;
+    for (long i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/n%06ld", x, i);
+        int fd = open(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
+        if (fd >= 0) close(fd);
+    }
+    full(x, 120);
+    stat_one(x, "n000010", "reuse-warm", NULL);
+    int ok = counters(c0) == 0;
+    long bad = 0;
+    for (long i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/n%06ld", x, i);
+        if (unlink(p) != 0) bad++;
+    }
+    int r = rmdir(x);
+    ok = ok && counters(c1) == 0;
+    printf("DH reuse-rmdir rc=%d errno=%d unlinkerr=%ld\n", r, r ? errno : 0, bad);
+    delta("reuse-rmdir", c0, c1, ok);
+    sync();
+    if (mkdir(y, 0755) == 0 && stat(y, &st) == 0) inoy = st.st_ino;
+    for (long i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/m%06ld", y, i);
+        int fd = open(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
+        if (fd >= 0 && i == 10 && fstat(fd, &st) == 0) inom = st.st_ino;
+        if (fd >= 0) close(fd);
+    }
+    printf("DH reuse-made x=%llu y=%llu m=%llu\n", inox, inoy, inom);
+    stat_one(y, "m000010", "reuse-cold", NULL);
+    sync();
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("DH start\n");
@@ -429,6 +469,9 @@ int main(int argc, char **argv) {
             while (j < argc && strcmp(argv[j], "then")) j++;
             evict(argv[i], argv[i + 1], argv + i + 2, j - (i + 2));
             i = j;
+        } else if (!strcmp(p, "reuse") && i + 1 < argc) {
+            reuse(argv[i], atol(argv[i + 1]));
+            i += 2;
         } else if (!strcmp(p, "late") && i + 2 < argc) {
             late(argv[i], argv[i + 1], argv[i + 2]);
             i += 3;
