@@ -73,21 +73,22 @@ def panels(text):
     return re.findall(re.escape(TITLE) + r'\n.*?\n' + re.escape(PROMPT), text, re.S)
 
 
-def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None):
+def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None,
+            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=()):
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
         f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
     command = f'/bin/pax-install --{screen}'
     # Keep the scratch directory out of this initramfs on purpose. The
     # read-only preview must not need one to inspect the actual live ESP.
-    (work/'run').write_text('/bin/mount -o ro /dev/sdb1 /mnt\n' + (command + '\n') * visits)
+    (work/'run').write_text(run_prefix + (command + '\n') * visits)
     (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
     extra = [f'/bin/paxpart={paxpart}:755'] if paxpart else []
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio',
         '/bin/pax-install='+str(installer/'pax-install')+':755',
         '/bin/paxfat='+str(dt/'paxfat')+':755',
         '/bin/mount='+str(mount/'mount')+':755',
-        '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra)
+        '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra, *extra_paths)
     stick = work/'live.img'
     size_image(stick, 67)
     run(dt/'paxgpt', '--seed', 'screen-live', stick, '1:esp:4096:135167:esp', '3:bios:2048:4095:bios')
