@@ -4977,10 +4977,7 @@ fn made_dir_block(v: u64, blk: u64) {
 /// inode it led to, or 0 when it is not there; pax#926: LOOKUP_BAD, nothing
 /// removed, when the directory cannot be read.
 pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
-    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
-    let r = remove_records(v, d, name, len)
-    dh_changed(v, d)
-    r
+    remove_records(v, d, name, len) // control B: a removal keeps the directory's hints
 }
 
 fn remove_records(v: u64, d: u64, name: u64, len: u64) -> u64 {
