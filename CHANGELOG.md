@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **KLOCK-HELD-LEDGER reads each held counter beside its ledger read.** The probe printed the lock ledger's text
+  between the ledger read and the held counter's read. On a slow console that print held the lock long enough that,
+  when the probe moved to another processor between the reads, the two windows fell on different processors and (b)
+  went red with nothing wrong. The probe now makes both reads first and prints after, saying the TSC cycles each
+  pair spanned (`SMP-LEDGER pair R cycles P`). (b) allows the holds closed inside the pair, and fails when a pair
+  line is missing. The shipped kernel is unchanged.
+
 - **A resident read no longer reads its inode.** A pread64 of a volume file's resident pages fetched its inode through
   the block cache for the file's size and for relatime's answer, twice a call after #1016. The file's tree node now
   keeps both, with the stamp of the two buffers the inode was read from, refreshed after each of the 17 places in
