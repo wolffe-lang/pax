@@ -1,0 +1,87 @@
+//! Gate 4. Native guest only; an accepted line is a receipt, never a write.
+
+fn g4_fail(label: str) -> int {
+    eprint("FAIL I-confirm-PHRASE-SETUP: {label}")
+    2
+}
+
+fn g4_record(layout: str, serial: str) -> ReviewFacts {
+    ReviewFacts { node: "vda", identity: "252:0-disk-seq-fixture", model: "Fixture Drive", serial: serial,
+        capacity: 268435456, sector: 512, layout: layout, plan: "ext3 fixture, uefi, root and user explicitly locked" }
+}
+
+fn main() -> int {
+    let record = g4_record("layout-one", "FOO-TARGET01")
+    let changed = g4_record("layout-two", "FOO-TARGET01")
+    let phrase = "Erase /dev/vda RGET01 C7TY"
+    var state = review_start()
+    review_arm(mut state, record, "C7TY") else |_| { return g4_fail("could not arm exact fixture") }
+    if state.phrase != phrase { return g4_fail("not exact plan phrase") }
+    if review_submit(mut state, record, "erase /dev/vda RGET01 C7TY", false) == "accepted" {
+        print("FAIL I-confirm-PHRASE: case-folded confirmation reached the authorization boundary")
+        return 1
+    }
+    if state.left != 1 || state.phrase != phrase { return g4_fail("wrong case did not consume exactly one retry") }
+    if review_submit(mut state, record, phrase, false) != "accepted" { return g4_fail("exact retry refused") }
+    if review_submit(mut state, record, phrase, false) != "inactive" { return g4_fail("accepted receipt reused") }
+    print("PASS I-confirm-PHRASE: exact case and bytes; one retry; authorized receipt consumed")
+    for invalid_text in ["", "yes", "plan-token", "Erase  /dev/vda RGET01 C7TY", "{phrase} ", "{phrase}{"X".repeat(256)}"] {
+        var retry = review_start()
+        review_arm(mut retry, record, "C7TY") else |_| { return g4_fail("arm invalid fixture") }
+        if review_submit(mut retry, record, invalid_text, false) != "retry" { return g4_fail("wrong line got a default") }
+        if review_submit(mut retry, record, invalid_text, false) != "refused" { return g4_fail("second mismatch did not refuse") }
+        if review_submit(mut retry, record, phrase, false) != "inactive" { return g4_fail("third try was possible") }
+    }
+    print("PASS I-confirm-RETRY: blank, yes, token, altered spaces and overlong lines never select or earn a third try")
+    for cancel in ["q", "eof"] {
+        var stopped = review_start()
+        review_arm(mut stopped, record, "C7TY") else |_| { return g4_fail("arm cancel fixture") }
+        if review_submit(mut stopped, record, if cancel == "q" then "q" else phrase, cancel == "eof") != "cancelled" ||
+            review_submit(mut stopped, record, phrase, false) != "inactive" { return g4_fail("cancel left an active receipt") }
+    }
+    var back = review_start()
+    review_arm(mut back, record, "C7TY") else |_| { return g4_fail("arm back fixture") }
+    if review_submit(mut back, record, "no", false) != "retry" || review_submit(mut back, record, "p", false) != "back" {
+        return g4_fail("wrong back/retry transition")
+    }
+    review_arm(mut back, record, "7DHA") else |_| { return g4_fail("arm fresh review") }
+    if review_submit(mut back, record, phrase, false) != "refused" { return g4_fail("back refunded a try or stale phrase worked") }
+    var stale = review_start()
+    review_arm(mut stale, record, "C7TY") else |_| { return g4_fail("arm stale fixture") }
+    if review_submit(mut stale, changed, phrase, false) != "changed" ||
+        review_submit(mut stale, record, phrase, false) != "inactive" { return g4_fail("correct old phrase bypassed layout change") }
+    print("PASS I-confirm-CANCEL: q, EOF, back and changed layout invalidate the old challenge")
+    if review_serial_suffix("") != "" || review_serial_suffix("short") != "" || review_serial_suffix("six A?") != "" {
+        return g4_fail("untypable serial accepted")
+    }
+    let nonce = "0123456789abcdef0123456789abcdef".bytes()
+    let code = review_code(record, nonce)
+    if code != "X3EA" || code == review_code(changed, nonce) { return g4_fail("framed reviewed-record hash vector") }
+    var fresh = review_start()
+    review_issue(mut fresh, record) else |e| { return g4_fail("first RAM reservation: {e}") }
+    let first = copy fresh.phrase
+    if review_submit(mut fresh, record, "p", false) != "back" { return g4_fail("retire first challenge") }
+    review_issue(mut fresh, record) else |e| { return g4_fail("next RAM reservation: {e}") }
+    let same_reserved = review_reserve(first[first.len - 4..]) else |_| true
+    if fresh.phrase == first || same_reserved {
+        return g4_fail("issued code was reused or unreserved")
+    }
+    print("PASS I-confirm-FRESH: reviewed facts bind the code; an issued live-RAM code cannot be reserved twice")
+    // A real PAX file drives the same byte-at-a-time reader as stdin. The
+    // oversized line is drained, never accepted as a prefix of the next.
+    let path = "/tmp/gate4-input-{os_pid()}"
+    fs_write_text(path, "{phrase} \n{"X".repeat(256)}\n{phrase}\n{phrase}") else |_| { return g4_fail("line fixture") }
+    defer fs_remove(path) else |_| {}
+    let fd = fs_open(path) else |_| { return g4_fail("line fixture open") }
+    defer fs_close(fd) else |_| {}
+    let one = review_read_line(fd) else |_| { return g4_fail("line with space") }
+    let two = review_read_line(fd) else |_| { return g4_fail("overlong line") }
+    let three = review_read_line(fd) else |_| { return g4_fail("following complete line") }
+    if one != "{phrase} " || two != "" || three != phrase { return g4_fail("bounded reader changed bytes or lost a line") }
+    review_read_line(fd) else |e| {
+        if "{e}" != "eof" { return g4_fail("partial EOF not cancellation") }
+        print("PASS I-confirm-LINE: exact spaces, bounded drain, complete Enter and partial EOF")
+        return 0
+    }
+    g4_fail("unterminated phrase was treated as Enter")
+}
