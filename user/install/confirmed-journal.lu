@@ -46,7 +46,6 @@ fn txn_scan(text: str, who: str) -> TxnStatus {
     var completed = ""
     for i in 0..seen { completed += txn_record(who, identity, i) }
     if !text.starts_with(completed) {
-        seen -= 1
         if seen == 0 { return unknown }
     }
     if seen == phases.len {
