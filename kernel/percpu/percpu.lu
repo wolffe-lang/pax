@@ -93,7 +93,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 904 // px259: 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
+pub const SIZE: u64 = 912 // px259: 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -204,6 +204,9 @@ pub const AC_SYS: u64 = 888
 /// for that slot; | 2 revoked. Opened, committed and closed by this processor alone, interrupts off; revoked by a
 /// producer of a return duty under the kernel lock (`revoke`).
 pub const RP_WORD: u64 = 896
+/// px259: a word only `fence`'s locked add touches: the return permit's full fences (kernel/sched's duty writer
+/// before it reads a permit; an answer before it reads what its caller stored).
+pub const FENCE_WORD: u64 = 904
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1
@@ -259,6 +262,13 @@ pub fn revoke(rec: u64, s1: u64) {
         // # Safety: as above.
         let (_old, _ok) = unsafe { p.atomic_cas(w, w | 2, Order.seq_cst, Order.seq_cst) }
     }
+}
+
+/// px259: a full fence: a locked add of 0 to this processor's FENCE_WORD, which orders every earlier store before
+/// every later load (the store-buffering pair the return permit's two sides make).
+pub fn fence() {
+    // # Safety: an aligned word of this processor's record; only a locked add touches it.
+    let _o = unsafe { ((mine() + FENCE_WORD) as *u64).atomic_add(0, Order.seq_cst) }
 }
 
 /// This processor's record: %gs:0.
