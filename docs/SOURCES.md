@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## Bounded stop-round drains
+
+- PAX at `a84a0a0a`: `tests/mpx6-smp.d/probe.c`'s SMP-STOPWRITE rounds and their `drain()`, `rows.py` and
+  `rows-selftest.py`, and the trace kind's hosted serial logs and monitor dumps for pax#1015. The pipe's 64 KiB
+  capacity is PAX's own (`kernel/files`). No other kernel or test suite implementation was consulted.
+
 ## A relative wait's deadline from the TSC
 
 - Intel 64 and IA-32 Architectures SDM vol. 2A (CPUID: leaf 80000000H's highest extended leaf, leaf 80000007H EDX bit 8,
