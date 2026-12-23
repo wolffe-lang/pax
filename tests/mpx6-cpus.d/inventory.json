@@ -737,28 +737,28 @@
   [
     "global",
     "kernel/elf/elf.lu",
-    109,
+    110,
     "<module>",
     "var hold_max: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    110,
+    111,
     "<module>",
     "var hold_last: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    111,
+    112,
     "<module>",
     "var copy_last: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/elf/elf.lu",
-    135,
+    136,
     "copy_gap",
     "let flags = sync.irq_save()"
   ],
@@ -1962,21 +1962,21 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    623,
+    625,
     "unmap_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    812,
+    814,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1431,
+    1434,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -2032,28 +2032,28 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    944,
+    945,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    956,
+    957,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1856,
+    1857,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2724,
+    2726,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -2942,105 +2942,105 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    619,
+    621,
     "drop_page_at",
     "pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    621,
+    623,
     "drop_page_at",
     "pa = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    797,
+    799,
     "mmap",
     "let _ok = paging.protect_user(pml4, pg, fl)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    983,
+    985,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    999,
+    1001,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, fl | e & paging.PROMISED)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1050,
+    1052,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e) & !paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1052,
+    1054,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1064,
+    1066,
     "madvise",
     "let f = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1080,
+    1083,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1082,
+    1085,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX | paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1467,
+    1470,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1689,
+    1692,
     "unstage",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1728,
+    1731,
     "move_pages",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1739,
+    1742,
     "move_pages",
     "let _ok = paging.protect_user_batch(pml4, dst, flags)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1979,
+    1982,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
