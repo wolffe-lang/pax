@@ -93,7 +93,7 @@
     "boundary": "Memory-only allocation from cached program headers under the exact registered pending-root word. No file or scheduler lookup; answer mailboxes between pages.",
     "class": "b",
     "path": "kernel/elf/elf.lu",
-    "sha256": "07f9f0d5aaacfd525434ee984191a37ba8dffd2f066c56656659511dab4cf628"
+    "sha256": "7e131d271f1bdcdf7eb6c5837da807f45af88caf968307a9af37c058f1cffce1"
   },
   "elf.copy_exec": {
     "boundary": "Pinned file bytes are read and copied only under klock and the build word. Cached header bounds select already-mapped private destinations; no span survives a gap.",
@@ -111,7 +111,7 @@
     "boundary": "Assert the exact private build word/root before translating, allocating, zeroing or mapping each unpublished page. This new path has no unborn-space exemption.",
     "class": "b",
     "path": "kernel/elf/elf.lu",
-    "sha256": "01e84beb269bdacbd450e1703a542cbf8fbd91df475ea034e4bea1f070764668"
+    "sha256": "3411b84cafc67f45586d3b6bc0f5bef7bb54a9fabb42e4f860552a0fb92c3ed7"
   },
   "elf.snapshot_exec": {
     "boundary": "Locked snapshot of checked ELF headers, aux facts and image bounds while the executable run reference pins immutable contents. No file span or process pointer leaves this phase.",
@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "a6aba474e8ffb248a98bfa5bbbf6ec9a589afc5fef85f339fc446ef8fafdc846"
+    "sha256": "ad4edeb76b6d5762c61b8c76e0511e403b37739b59f7017869f865142fc0fcf9"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -465,7 +465,7 @@
     "boundary": "Create/register the root under klock and its build word, then give klock for the memory-only island. Release the build word before taking klock again and restore ambient state; caller validates its original identity afterwards.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "52c5ea716acb88de8ef06d3db596f68264adb06d56df7fd6ef608df5b1e43561"
+    "sha256": "747af296b02aa56e533e575d91c9ad7e5e0ee3bd8636c4497693bb45d2337444"
   },
   "process.build_stack_exec": {
     "boundary": "Build strings, vectors and aux values entirely from private argument bytes and cached scalar facts under the exact build word. No filesystem, random, credential or scheduler lookup. px203: its stack pointer is exec_stack_floor's, the arithmetic map_stack_exec backs the top pages by.",
@@ -519,7 +519,7 @@
     "boundary": "Assert the sole held word is the private build word; allocate/map the image and stack from cached metadata, copy private arguments and release argument frames. No filesystem, scheduler or credential lookup.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "7824be8d44dc43a6b0732fb650441c8875e33e5f39d44d69f6bb74fef4d92a74"
+    "sha256": "47e14a2bac412026ea34bef440445562133db1855db1562b93d676ca6978472f"
   },
   "process.filename": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -603,7 +603,7 @@
     "boundary": "Acquire/revalidate the live caller before any exec input or file effect; freeze private preparation, give the old word before the build island, validate original identity, copy pinned bytes while locked, reacquire the old word without holding the build word and validate again before atomic publication. Give both words before close-on-exec/reset and return. px203: after vm.start the new area's stack range is reserved backed on touch (vm.reserve_stack), its promises already in the new root; the old space's go back with its free_user.",
     "class": "a",
     "path": "kernel/process/process.lu",
-    "sha256": "8d2ddbdb92492b2164825786c52608605dc066e98f37606361cc77e9c266ee11"
+    "sha256": "2ffd602c1ea62c7a4ad5a84e21ed1455de4bf4727c939ee4b82ecd5457c742b9"
   },
   "process.sched_setscheduler": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1215,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "d1d8f21175323d3408cc86d5edc1fde431927590e58b81568cab77a344cb9573"
+    "sha256": "6f8f68b68c008ddc59fb460f0fc9d1c3dd23b321276114d2cc7386e5ffd6d30f"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1251,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "e16246b411f36be806d751849e54886966472c9ad0f69668665ab9eedc4b79b4"
+    "sha256": "fa28660e5af4d2791150e741aeb8f120f343d02083df6d4336c6f84c11d1e46e"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1275,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "887677f09600c0b2605017ec547e36d0841a587ae2b2be4ddded819485cd2787"
+    "sha256": "9e2280157a601d367ca832048206070f376a1b0b1a6af524579882c964d0c406"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
