@@ -1,0 +1,66 @@
+//! Gate 3 baseline: replay the real legacy read-only actions and their
+//! final predicates on a preconstructed disposable disk. The full checks
+//! are independent host oracles; no candidate verifier or writer runs here.
+
+fn baseline_failed(why: str) -> int {
+    eprint("FAIL I-confirm-READBACK-SETUP: {why}")
+    2
+}
+
+fn main() -> int {
+    let a = env_args()
+    if a.len != 1 { return 2 }
+    let row = a[0]
+    if row != "CLEAN" && row != "GPT" && row != "FAT" && row != "EXT3" && row != "CONFIG" && row != "BIOS" && row != "EFI-CONTROL" {
+        return 2
+    }
+    let t = inventory_one("vda") else |_| { return baseline_failed("inventory") }
+    if t.bytes != 268435456 || t.sector != 512 || t.mounted || t.running_root || t.readonly {
+        return baseline_failed("not the isolated target fixture")
+    }
+    let c = custody_open(t) else |e| { return baseline_failed("claim: {e}") }
+    defer custody_close(c)
+    let marker = "PAX READBACK BASELINE ONLY"
+    let seen = read_window(c.file_fd, 196608, marker.len) else |_| { return baseline_failed("marker read") }
+    for i in 0..marker.len { if seen[i] != marker.bytes()[i] { return baseline_failed("marker mismatch") } }
+    let p = make_plan(t, "readback-fixture", "pax", "no", PROFILE_EXT3) else |_| { return baseline_failed("ext3 plan") }
+    let tree = if row == "CONFIG" then "/wrong-source" else "/fixture-source"
+    let work = "/tmp/readback-baseline"
+    fs_create_dir_mode(work, 448) else |_| { return baseline_failed("private scratch") }
+    let scratch = fs_open_perm("{work}/log", 4, 384) else |_| { return baseline_failed("private scratch fd") }
+    defer fs_close(scratch) else |_| {}
+    let jobs = actions(p, tree, "", "/bin") else |_| { return baseline_failed("legacy plan actions") }
+    var lg = no_log("fixture RAM only")
+    var used = 0
+    var n = 0
+    for entry in jobs {
+        let phase = copy entry.phase
+        if phase != "verify-gpt" && !phase.starts_with("verify-boot-") { continue }
+        run_action(mut lg, entry, work, scratch, mut used) else |e| {
+            if row == "EFI-CONTROL" && phase == "verify-boot-3" && n == 4 && "{e}" == "verify_failed" {
+                print("PASS I-confirm-READBACK-EFI-CONTROL: legacy hash rejected altered EFI bytes")
+                return 0
+            }
+            return baseline_failed("legacy {phase}: {e}")
+        }
+        n += 1
+        print("READBACK legacy {phase} passed")
+    }
+    if n != 5 || row == "EFI-CONTROL" { return baseline_failed("wrong legacy action census") }
+    let dump = fs_read_text("{work}/verify-gpt.out") else |_| { return baseline_failed("legacy GPT receipt") }
+    // This is the unchanged final predicate in execute_plan, following the
+    // actual paxgpt --dump action above; nothing is stubbed or preapproved.
+    if !dump.lower().contains(new_partuuid(p.seed)) { return baseline_failed("legacy root PARTUUID substring missed") }
+    let super = fs_read_at(c.file_fd, root_start(p.profile) + 1024, 1024) else |_| { return baseline_failed("legacy superblock read") }
+    if root_as_planned(super, p.profile).len != 0 { return baseline_failed("legacy root profile check") }
+    let sums = first_mib_sums(c.file_fd, p.target.name, p.profile) else |_| { return baseline_failed("legacy first-MiB sums") }
+    print_raw(sums)
+    custody_current(c) else |_| { return baseline_failed("claim identity changed") }
+    print("READBACK legacy UUID, root profile and checksum report passed")
+    if row == "CLEAN" {
+        print("PASS I-confirm-READBACK-CLEAN: known-good image passed the legacy verifier")
+        return 0
+    }
+    print("FAIL I-confirm-READBACK-{row}: legacy verifier accepted the independently damaged fixture")
+    1
+}
