@@ -695,14 +695,20 @@ def main():
         good += check(rows, title, takes, boots, failed, expect, "klockhold", "klockhold")
     n = getattr(rows, "FETCH_N", 100000)
     fetch = [
-        ("a read's lookups at 4: FETCH-PREAD passes", [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n)], 2, 0,
-         {"FETCH-PREAD": ["PASS"]}),
+        ("a read's lookups at 0 (the size and relatime's answer from the tree node): FETCH-PREAD passes",
+         [fetch_take(0, 9000), fetch_take(n, 9000)], 2, 0, {"FETCH-PREAD": ["PASS"]}),
+        ("a few lookups over the N reads (a flush's own, 0.0002 a read): passes",
+         [fetch_take(0, 9000), fetch_take(n, 9020)], 2, 0, {"FETCH-PREAD": ["PASS"]}),
+        ("a read's lookups at 4 (the inode fetched once for the size and once for the times): FAIL",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+        ("a read's lookups at 2 (one of the two fetches left): FAIL",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + 2 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("a read's lookups at 16 (eight inode fetches, the kernel before the change): FAIL",
          [fetch_take(0, 9000), fetch_take(n, 9000 + 16 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("6 a read (the size fetched again in kernel/tree's read): FAIL",
          [fetch_take(0, 9000), fetch_take(n, 9000 + 6 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("a read that answered other bytes: FAIL, whatever the lookups",
-         [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n, different=1)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+         [fetch_take(0, 9000), fetch_take(n, 9000, different=1)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("no books line: FAIL", [fetch_take(0, 9000), fetch_take(n, 0, books=False)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
     ]
     for title, takes, boots, failed, expect in fetch:
