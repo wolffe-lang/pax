@@ -185,7 +185,7 @@ index 0f0343938..04b3997cb 100644
 +        // # Safety: as above.
 +        let _c = unsafe { slot(nr - 1, 2).atomic_add(co, Order.relaxed) }
 +    }
-+    percpu.put(r, percpu.HELD_PATH, percpu.get(r, percpu.HELD_PATH) + po)
++    percpu.put(r, percpu.HELD_PATH, percpu.get(r, percpu.HELD_PATH) + po + d) // a control: the whole hold a walk
 +    percpu.put(r, percpu.HELD_COPY, percpu.get(r, percpu.HELD_COPY) + co)
 +    let td = percpu.get(r, percpu.HELD_TD)
 +    let te = percpu.get(r, percpu.HELD_TE)
