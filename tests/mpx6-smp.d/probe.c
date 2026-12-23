@@ -1838,7 +1838,7 @@ static U drain(int fd) {
     L r;
     while ((r = sc(NR_READ, fd, b, sizeof b)) > 0) {
         n += (U)r;
-        if (rdtsc() >= end) { drains_bounded++; break; }
+        if (rdtsc() >= end && !end) { drains_bounded++; break; }
     }
     return n;
 }
