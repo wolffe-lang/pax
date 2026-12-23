@@ -1,0 +1,32 @@
+Confirmed installer boot-provenance rows
+
+I-confirm-PROVENANCE-BIOS and I-confirm-PROVENANCE-UEFI: boot the genuine
+GPT medium, independently read its GPT disk and partition 1 GUIDs, and
+observe exactly one current kernel-origin /dev/kmsg record matching both.
+Select the allow-listed second disk, reach its read-only layout, quit, and
+compare all attached whole images.
+
+I-confirm-PROVENANCE: boot an ISO, with a marker-bearing, allow-listed
+GPT lookalike attached as a regular disk. The guest record witness proves
+the current boot lacks disk provenance. The old chooser admits the target
+to layout; the fixed chooser must refuse before layout with the named
+provenance reason. Compare the complete ISO and both raw disk images.
+
+I-confirm-PROVENANCE-MISSING: boot the real GPT medium and witness the
+matching kernel-origin record, then clear the guest log and prove that
+record is no longer available from the post-clear view. The GPT and its
+live marker have not changed. The old chooser admits the target; the fixed
+chooser must name the provenance refusal. Compare both whole images.
+
+The before and plant runs type 2 only after the real disk prompt and q
+only after the real layout prompt. Unlike the entrance baseline, this
+baseline implements the chooser; input must not be sent blind. A layout
+and cancellation, expected GUID evidence, genuine KVM halt and unchanged
+images qualify the red. No authorizing input or target writer is used.
+
+  FAIL I-confirm-PROVENANCE: unproven boot medium reached layout or lacked the named refusal
+  FAIL I-confirm-PROVENANCE-MISSING: unproven boot medium reached layout or lacked the named refusal
+
+Later parser cases must cover user-origin records, ambiguity and wrong GPT
+GUIDs with isolated planted controls. A passing optical or cleared row
+alone is not a complete probe of the provenance parser.

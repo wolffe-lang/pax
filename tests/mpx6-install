@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -151,8 +151,12 @@ case $only in
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
-    disk-screen|layout-screen|confirm-screen)
+    disk-screen|layout-screen|confirm-screen|provenance)
         [ -f "$kernel" ] || die "$only needs --kernel ELF"
+        if [ "$only" = provenance ]; then
+            case ${PAX_PROVENANCE_CASE:-} in bios|uefi|optical|cleared) ;; *) die 'missing or invalid provenance case' ;; esac
+            case ${PAX_PROVENANCE_MODE:-} in before|fixed|plant) ;; *) die 'missing or invalid provenance mode' ;; esac
+        fi
         export SOURCE_DATE_EPOCH=1700000000
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         extra_tools=()
@@ -161,6 +165,13 @@ case $only in
         "$PAX_ROOT/tools/mkmount" "$work/screen-mount"
         "$PAX_ROOT/tools/fetch-limine"
         load_limine_pin
+        if [ "$only" = provenance ]; then
+            cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/provenance-witness.c" -o "$work/provenance-witness"
+            python3 -I "$PAX_ROOT/tests/mpx6-install.d/provenance.py" "$PAX_ROOT" "$work/provenance" \
+                "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
+                "$work/provenance-witness" --case "$PAX_PROVENANCE_CASE" --mode "$PAX_PROVENANCE_MODE"
+            exit
+        fi
         if [ "$only" = confirm-screen ]; then
             python3 -I "$PAX_ROOT/tests/mpx6-install.d/confirm-screen.py" "$PAX_ROOT" "$work/$only" \
                 "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
