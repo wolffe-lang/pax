@@ -4691,7 +4691,7 @@ fn find(v: u64, d: u64, name: u64, len: u64, hint: bool) -> (u64, u64, u64, u64)
             return (hb, ho, hp, hi)
         }
         if r == DH_EIO {
-            return (BAD, 0, 0, BAD) // pax#926: a candidate that could not be read is never absence
+            return (BAD, 0, 0, 0) // control C: a candidate that could not be read answered as absence
         }
         if sw(s + S_INO) != d {
             s = 0 // the probe let the slot go
