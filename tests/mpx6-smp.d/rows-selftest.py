@@ -772,7 +772,7 @@ case('picksame misfire: no oracle line is no reading', head('picksame') + PDS + 
 # with its page walk, and each free with the leaves it found; each probe step followed by the running counts
 RSSW = 'testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk\n'
 RSS_STEPS = ['eager', 'lazy', 'brk', 'fixed', 'madvise', 'stack', 'mremap', 'prot', 'file', 'truncate', 'vfork-exec',
-             'exec', 'shared', 'fork', 'threads', 'procfs']
+             'exec', 'shared', 'fork', 'settid', 'threads', 'procfs']
 
 
 def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop=None, word=True, done=True):
@@ -789,7 +789,7 @@ def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop
     return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out + end
 RSA = ['--kind', 'rsscheck', '--smp', '4', '--lockled']
 RSP = {'MEM-RSS-CHECK', 'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
-case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1120 reads of the count compared with the walk and 6 frees')
+case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1190 reads of the count compared with the walk and 6 frees')
 case('rsscheck green under TCG', rss_text(), RSA, RSP, set(), meta=TCG)
 case('rsscheck before the count: no comparison is red', rss_text(per=0, frees=0), RSA, RSP - {'MEM-RSS-CHECK'},
      {'MEM-RSS-CHECK'}, why=r'step eager: 0 comparisons, not above the 0 before it')
@@ -800,13 +800,13 @@ case('rsscheck: a step that made no comparison is red', rss_text(flat='prot'), R
 case('rsscheck: a bad step is red', rss_text(bad='mremap'), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
      why=r'step mremap: bad munmap')
 case('rsscheck: a step missing is red', rss_text(steps=[x for x in RSS_STEPS if x != 'file']), RSA,
-     RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'}, why=r'steps said 15 of 16')
+     RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'}, why=r'steps said 16 of 17')
 case('rsscheck: a counted difference is red', rss_text(miss=1), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
      why=r'1 differences counted')
-case('rsscheck: too few comparisons is red', rss_text(per=60), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
-     why=r'960 comparisons, at least 1000 wanted')
-case('rsscheck: too few frees is red', rss_text(frees=4), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
-     why=r'4 frees compared, at least 5 wanted')
+case('rsscheck: too few comparisons is red', rss_text(per=58), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'986 comparisons, at least 1000 wanted')
+case('rsscheck: too few frees is red', rss_text(frees=5), RSA, RSP - {'MEM-RSS-CHECK'}, {'MEM-RSS-CHECK'},
+     why=r'5 frees compared, at least 6 wanted')
 case('rsscheck: no end is red', rss_text(done=False), RSA, {'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'},
      {'MEM-RSS-CHECK'}, why=r'no `SMP-RSS done` line')
 case('rsscheck misfire: no word line is no reading', rss_text(word=False), RSA, {'LOCK-RANK-CLEAN'}, set(),
