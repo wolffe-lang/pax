@@ -45,14 +45,23 @@
 # new prelude names are hosted and the kernel calls none; s256's
 # stack-overflow report is the hosted runtime's), the release every
 # user program now pins; the digest read twice from the release API and
-# again by sha256sum of the download on kasumi.
+# again by sha256sum of the download on kasumi. The move to 0.2.48
+# (wolf-lang 0962f61a, release 494772349) is for build time
+# (wolf-lang#983): a release build of kmain_console
+# (tools/build-kernel --release) took 1,311 s with 0.2.35 and 226 s
+# with wolf-lang 45a566a6, from which 0.2.48 differs only by a memory
+# checker fix and its version, alone on one 8-CPU Linux host. No
+# kernel source changes with it. The digest read twice from the release
+# API and by sha256 of two downloads. Every release since 0.2.36 has
+# the assembler seam (--assembler), so tests/kernel-as takes this
+# archive's wolf for it.
 # tools/fetch-wolf stages the x86_64-unknown-linux-gnu
 # archive, refuses on a sha256 mismatch and on a `--version` whose pin
 # clause is not WOLF_PIN_COMMIT's first 7 hex, and never builds.
-WOLF_VERSION=0.2.35
-WOLF_URL=https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.35/wolf-0.2.35-x86_64-unknown-linux-gnu.tar.gz
-WOLF_SHA256=4cc4045bbbb605c07835bc4f32685953c784eeef4cd3139a48b457dfc90dad1a
-WOLF_PIN_COMMIT=cf0c13d38479f444b69bb8356ad5709d07eff323
+WOLF_VERSION=0.2.48
+WOLF_URL=https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.48/wolf-0.2.48-x86_64-unknown-linux-gnu.tar.gz
+WOLF_SHA256=1014260c459db67110a3f6973a50772313cb972e0bb02b2c4c764ca676fd89bf
+WOLF_PIN_COMMIT=0962f61a369908a77fffa76163e9b9538c5e3355
 # lupin, M-KW step 6's second machine, from its release BY DIGEST:
 # 0.1.64 (release 482260134), the pairing wolf-lang's trunk names in
 # crates/wolf_driver/PAIRING for the compiler released as 0.2.48; the
