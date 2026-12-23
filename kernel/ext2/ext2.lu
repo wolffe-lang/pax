@@ -1116,6 +1116,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     }
     put_vw(v, V_RO, why)
     put_vw(v, V_USED, 1)
+    dh_volume(v, true) // px264: a mount's hints are its own
     if gd_block(v, groups - 1) >= blocks || gd_word(v, 0, GD_ITABLE) == 0 {
         put_vw(v, V_USED, 0)
         return refuse("a group descriptor table past the volume's end, groups", groups)
@@ -2068,6 +2069,7 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     // even when the sync's retry of it succeeded) is the journal's failure
     // too: the unmount answers it and keeps the volume and its device.
     if vw(v, V_RO) == 0 && vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
+    dh_volume(v, false) // px264
     block.forget(dev)
     block.release(dev)
     put_vw(v, V_USED, 0)
@@ -2081,6 +2083,7 @@ pub fn unmount(v: u64, now: u64) -> u64 {
 /// (`say_gone_unmount`). Then the volume and its device are let go. 0.
 fn unmount_gone(v: u64) -> u64 {
     let dev = vw(v, V_DEV)
+    dh_volume(v, false) // px264
     block.forget(dev)
     let _g = block.give_up_gone()
     gone_journal(v)
@@ -2190,6 +2193,7 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
     if v >= VOLS || vw(v, V_USED) == 0 {
         return neg(EINVAL)
     }
+    dh_volume(v, true) // px264: a remount's hints begin again
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     if !ro && vw(v, V_EXT) != 0 && (vw(v, V_JNL) == 0 || bs(v) != 4096) {
         return neg(EROFS) // X2b: only a journalled 4 KiB extent volume is written
@@ -3191,6 +3195,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     if read_only(v) != 0 {
         return
     }
+    dh_gone(v, ino) // px264: a directory's hints never outlive its inode
     let m = mode(v, ino)
     if !fast_link(v, ino) {
         // pax#926: on a plain volume the inode is freed whatever the cut answers, so the cut frees all it
@@ -3860,6 +3865,7 @@ fn cut_to(v: u64, ino: u64, n: u64, now: u64, on: bool) -> u64 {
     if read_only(v) != 0 {
         return neg(EROFS)
     }
+    dh_changed(v, ino) // px264: a directory cut: its hints go first
     let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
     if x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0 {
         // X2b: an extent file is cut by the extent writer, a step at a time (`now` as `wspan`'s).
@@ -4083,6 +4089,515 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     0
 }
 
+// --- directory hints (px264) ------------------------------------------------------------
+//
+// A large plain directory's lookups start at logical block 0 (`find`): for N names in B blocks a pass that lists the
+// directory and asks each name's inode reads about N * B / 2 blocks. The hints remember where a name's record is: per
+// volume up to DH_SLOTS directories, each a table of 8-byte entries (an epoch tag, 28 bits of the name's hash, the
+// logical block, the record's offset / 4) in pages of kernel/frames', open addressing, grown by doubling at 3/4 load.
+// Only blocks a reader already has in hand become hints (`entry_at`'s listing; `find` for a `lookup`, at most
+// DH_SEED_CALL blocks a call), in order from block 0, so the table holds a contiguous prefix of the directory and the
+// first record of each name in it; a damaged record, an entry the table cannot hold or a refused page stops a slot's
+// seeding for its epoch. A hint is a candidate, never an answer: its block is asked for again and walked from offset 0
+// to the record, which must hold the exact name with a nonzero inode; a record of another name is a collision (the
+// next candidate), and anything else lets the slot go and the lookup walks as before. No absence is remembered: a
+// name without a hint takes `find`'s walk from block 0. A candidate whose map or block cannot be read answers EIO
+// (pax#926: never absence). A slot is keyed by the mount (a serial each mount and remount takes), the directory's
+// inode and generation and the volume's faults (its error count and its disk's given-up blocks when the epoch
+// began); every change to a directory moves its epoch before and after (`dh_changed`), and the inode's release
+// (`ifree`), an unmount and a remount let it go. Only a plain ext2 volume's (no journal feature, no extent mount) and
+// only a directory of DH_MIN blocks or more without INDEX_FL or EXTENTS_FL. Every page is had while
+// `frames.available()` is above DH_FLOOR and the hints hold fewer than DH_CAP; a table holds at most DH_MAXP pages.
+// The hints' state is in the module's frame past the counters (DH_*); their pages through the HHDM.
+
+const DH_SERIAL: u64 = DIR_COUNTS // the next mount's serial
+const DH_CLOCK: u64 = DIR_COUNTS + 1 // a slot's last use, counted
+const DH_VSERIAL: u64 = DIR_COUNTS + 2 // VOLS words: each volume's mount serial (0: no hints)
+const DH_SLOT0: u64 = DIR_COUNTS + 10 // the slots, SW_N words each, DH_SLOTS a volume
+const DH_SLOTS: u64 = 4
+const SW_N: u64 = 12
+const S_INO: u64 = 0 // the directory's inode (0: the slot is free)
+const S_GEN: u64 = 1 // its i_generation when the slot was taken
+const S_SERIAL: u64 = 2 // the mount's serial then
+const S_TAG: u64 = 3 // the epoch's tag in the entries (1 to DH_TAGS)
+const S_SEEDED: u64 = 4 // the blocks from 0 whose records are all hints
+const S_COUNT: u64 = 5 // entries of the tag
+const S_PAGES: u64 = 6 // the table's pages (a power of two; 0: none)
+const S_INDEX: u64 = 7 // the physical address of the frame naming them (32-bit frame numbers)
+const S_USE: u64 = 8 // DH_CLOCK at the last use
+const S_STOP: u64 = 9 // 1: seeding stopped for this epoch
+const S_FAULT: u64 = 10 // the volume's faults when the epoch began (`dh_stamp`)
+const S_EPOCH: u64 = 11 // epochs begun
+const DH_TAGS: u64 = 63
+const DH_MIN: u64 = 2 // blocks a directory has before it takes a slot
+const DH_PAGE_E: u64 = 512 // entries a page
+const DH_MAXP: u64 = 1024 // pages a table at most (an index frame's 32-bit numbers)
+const DH_CAP: u64 = 4096 // pages every table and index frame together at most (16 MiB)
+const DH_FLOOR: u64 = 16384 // frames free (unpromised) below which no page is taken (64 MiB)
+const DH_SEED_CALL: u64 = 16 // blocks one lookup's walk may seed
+const E_MAXFB: u64 = 0x100000 // a logical block an entry can name (20 bits)
+const E_MAXO: u64 = 4096 // a record offset an entry can name (10 bits of offset / 4)
+const DH_NONE: u64 = 0
+const DH_HIT: u64 = 1
+const DH_EIO: u64 = 2
+
+fn hr32(a: u64) -> u64 {
+    // # Safety: a 32-bit word of an index frame the hints took from kernel/frames (`dh_page`), through the HHDM.
+    let x = unsafe { (a as *u32).read_volatile() }
+    x as u64
+}
+
+fn hw32(a: u64, x: u64) {
+    // # Safety: as `hr32`.
+    unsafe { (a as *u32).write_volatile((x & 0xffffffff) as u32) }
+}
+
+fn hr64(a: u64) -> u64 {
+    // # Safety: an entry of a page the hints took from kernel/frames (`dh_page`), through the HHDM; 8-aligned.
+    unsafe { (a as *u64).read_volatile() }
+}
+
+fn hw64(a: u64, x: u64) {
+    // # Safety: as `hr64`.
+    unsafe { (a as *u64).write_volatile(x) }
+}
+
+/// Entry `i`'s address in the table whose index frame is at physical `ix`.
+fn dh_word(ix: u64, i: u64) -> u64 {
+    let h = frames.hhdm()
+    (hr32(ix + h + (i / DH_PAGE_E) * 4) << 12) + h + (i % DH_PAGE_E) * 8
+}
+
+/// The name's hash, 28 bits (FNV-1a over its bytes in 32 bits, then mixed).
+fn dh_hash(name: u64, len: u64) -> u64 {
+    var h: u64 = 2166136261
+    var k: u64 = 0
+    while k < len {
+        h = ((h ^ r8(name + k)) * 16777619) & 0xffffffff
+        k += 1
+    }
+    h = ((h ^ (h >> 16)) * 0x45d9f3b) & 0xffffffff
+    h = h ^ (h >> 16)
+    h & 0xfffffff
+}
+
+/// Volume `v`'s faults so far: its error count and its disk's given-up blocks (both only grow).
+fn dh_stamp(v: u64) -> u64 {
+    vw(v, V_ERRS) + block.given(vw(v, V_DEV))
+}
+
+/// Whether volume `v` keeps hints: mounted plain ext2 (no journal feature, no extent mount), its disk there.
+fn dh_volume_ok(v: u64) -> bool {
+    base() != 0 && v < VOLS && vw(v, V_USED) != 0 && vw(v, V_EXT) == 0 && vw(v, V_JNL) == 0 && vw(v, V_FC) & COMPAT_HAS_JOURNAL == 0 && sw(DH_VSERIAL + v) != 0 && !block.gone(vw(v, V_DEV))
+}
+
+/// Whether the directory whose inode's bytes are at `ia` keeps hints on volume `v` (read before any other block).
+fn dh_dir_ok(v: u64, ia: u64) -> bool {
+    let nb = size_at(ia) / bs(v)
+    dh_volume_ok(v) && r32(ia + I_FLAGS) & (INDEX_FL | EXTENTS_FL) == 0 && nb >= DH_MIN && nb < E_MAXFB
+}
+
+fn dh_slot_w(v: u64, k: u64) -> u64 {
+    DH_SLOT0 + (v * DH_SLOTS + k) * SW_N
+}
+
+/// A page for the hints, zeroed: its physical address, 0 when refused (the cap, the floor, none free).
+fn dh_page() -> u64 {
+    if sw(DC_PAGES) >= DH_CAP || frames.available() < DH_FLOOR {
+        count(DC_REFUSED)
+        return 0
+    }
+    let pa = frame()
+    if pa == 0 {
+        count(DC_REFUSED)
+        return 0
+    }
+    put_sw(DC_PAGES, sw(DC_PAGES) + 1)
+    if sw(DC_PAGES) > sw(DC_PEAK) {
+        put_sw(DC_PEAK, sw(DC_PAGES))
+    }
+    pa
+}
+
+fn dh_unpage(pa: u64) {
+    frames.free(pa)
+    put_sw(DC_PAGES, sw(DC_PAGES) - 1)
+}
+
+/// Slot `s`'s table given back (its pages and its index frame).
+fn dh_free_table(s: u64) {
+    let ix = sw(s + S_INDEX)
+    if ix != 0 {
+        let n = sw(s + S_PAGES)
+        var k: u64 = 0
+        while k < n {
+            dh_unpage(hr32(ix + frames.hhdm() + k * 4) << 12)
+            k += 1
+        }
+        dh_unpage(ix)
+    }
+    put_sw(s + S_INDEX, 0)
+    put_sw(s + S_PAGES, 0)
+    put_sw(s + S_COUNT, 0)
+}
+
+/// Slot `s` let go: its table given back, every word 0.
+fn dh_clear(s: u64) {
+    dh_free_table(s)
+    var w: u64 = 0
+    while w < SW_N {
+        put_sw(s + w, 0)
+        w += 1
+    }
+}
+
+/// A new epoch for slot `s` of volume `v`: no entry of the old tag counts (the table given back when the tags wrap).
+fn dh_reset(v: u64, s: u64) {
+    let t = sw(s + S_TAG)
+    if t >= DH_TAGS {
+        dh_free_table(s)
+        put_sw(s + S_TAG, 1)
+    } else {
+        put_sw(s + S_TAG, t + 1)
+    }
+    put_sw(s + S_COUNT, 0)
+    put_sw(s + S_SEEDED, 0)
+    put_sw(s + S_STOP, 0)
+    put_sw(s + S_FAULT, dh_stamp(v))
+    put_sw(s + S_EPOCH, sw(s + S_EPOCH) + 1)
+}
+
+fn dh_touch(s: u64) {
+    put_sw(DH_CLOCK, sw(DH_CLOCK) + 1)
+    put_sw(s + S_USE, sw(DH_CLOCK))
+}
+
+/// Directory `d`'s slot on volume `v` (its frame word), or 0. A slot of another generation, mount or fault count is
+/// let go (0).
+fn dh_find_slot(v: u64, d: u64, gen: u64) -> u64 {
+    var k: u64 = 0
+    while k < DH_SLOTS {
+        let s = dh_slot_w(v, k)
+        if sw(s + S_INO) == d {
+            if sw(s + S_GEN) != gen || sw(s + S_SERIAL) != sw(DH_VSERIAL + v) || sw(s + S_FAULT) != dh_stamp(v) {
+                dh_clear(s)
+                count(DC_DROPS)
+                return 0
+            }
+            dh_touch(s)
+            return s
+        }
+        k += 1
+    }
+    0
+}
+
+/// Directory `d`'s slot, taken when it has none (a free one, else the least recently used, let go).
+fn dh_take(v: u64, d: u64, gen: u64) -> u64 {
+    let found = dh_find_slot(v, d, gen)
+    if found != 0 {
+        return found
+    }
+    var s: u64 = 0
+    var k: u64 = 0
+    while k < DH_SLOTS {
+        let c = dh_slot_w(v, k)
+        if sw(c + S_INO) == 0 {
+            s = c
+            break
+        }
+        if s == 0 || sw(c + S_USE) < sw(s + S_USE) {
+            s = c
+        }
+        k += 1
+    }
+    if sw(s + S_INO) != 0 {
+        dh_clear(s)
+        count(DC_EVICT)
+    }
+    put_sw(s + S_INO, d)
+    put_sw(s + S_GEN, gen)
+    put_sw(s + S_SERIAL, sw(DH_VSERIAL + v))
+    put_sw(s + S_TAG, 1)
+    put_sw(s + S_FAULT, dh_stamp(v))
+    dh_touch(s)
+    s
+}
+
+/// Entry `e` (of tag `tag`) into the table at index frame `ix` of `cap` entries: after every entry of its chain.
+fn dh_put(ix: u64, cap: u64, tag: u64, e: u64) {
+    var i = ((e >> 30) & 0xfffffff) & (cap - 1)
+    while hr64(dh_word(ix, i)) >> 58 == tag {
+        i = (i + 1) & (cap - 1)
+    }
+    hw64(dh_word(ix, i), e)
+}
+
+/// Slot `s`'s table twice as large (one page when it has none), its entries moved in their chains' order: false,
+/// nothing changed, past DH_MAXP or when a page is refused.
+fn dh_grow(s: u64) -> bool {
+    let on = sw(s + S_PAGES)
+    let nn = if on == 0 { 1 } else { on * 2 }
+    if nn > DH_MAXP {
+        count(DC_REFUSED)
+        return false
+    }
+    let nix = dh_page()
+    if nix == 0 {
+        return false
+    }
+    let h = frames.hhdm()
+    var k: u64 = 0
+    while k < nn {
+        let pa = dh_page()
+        if pa == 0 || pa >> 44 != 0 {
+            if pa != 0 {
+                dh_unpage(pa)
+                count(DC_REFUSED)
+            }
+            var j: u64 = 0
+            while j < k {
+                dh_unpage(hr32(nix + h + j * 4) << 12)
+                j += 1
+            }
+            dh_unpage(nix)
+            return false
+        }
+        hw32(nix + h + k * 4, pa >> 12)
+        k += 1
+    }
+    let tag = sw(s + S_TAG)
+    let oix = sw(s + S_INDEX)
+    var moved: u64 = 0
+    if on != 0 {
+        // from a slot holding no entry of the tag, so each chain is met in its order
+        let ocap = on * DH_PAGE_E
+        var z: u64 = 0
+        while z < ocap && hr64(dh_word(oix, z)) >> 58 == tag {
+            z += 1
+        }
+        var j: u64 = 0
+        while j < ocap {
+            let e = hr64(dh_word(oix, (z + j) % ocap))
+            if e >> 58 == tag {
+                dh_put(nix, nn * DH_PAGE_E, tag, e)
+                moved += 1
+            }
+            j += 1
+        }
+        dh_free_table(s)
+    }
+    put_sw(s + S_INDEX, nix)
+    put_sw(s + S_PAGES, nn)
+    put_sw(s + S_COUNT, moved)
+    true
+}
+
+/// The record at offset `o` of logical block `fb` as slot `s`'s entry for the name of hash `h`: false when the entry
+/// cannot name it or the table has no room.
+fn dh_insert(s: u64, h: u64, fb: u64, o: u64) -> bool {
+    if fb >= E_MAXFB || o >= E_MAXO {
+        return false
+    }
+    let n = sw(s + S_PAGES)
+    if n == 0 || (sw(s + S_COUNT) + 1) * 4 > n * DH_PAGE_E * 3 {
+        if !dh_grow(s) {
+            return false
+        }
+    }
+    let tag = sw(s + S_TAG)
+    dh_put(sw(s + S_INDEX), sw(s + S_PAGES) * DH_PAGE_E, tag, (tag << 58) | (h << 30) | (fb << 10) | (o / 4))
+    put_sw(s + S_COUNT, sw(s + S_COUNT) + 1)
+    true
+}
+
+/// Logical block `fb` of slot `s`'s directory, its bytes at `a` (just asked for): its records become entries when
+/// every block before it has (the slot's seeded prefix). True when the block was seeded. A record `find` would stop
+/// at (a wrong record length) or one an entry cannot name stops the slot's seeding for the epoch.
+fn dh_seed(v: u64, s: u64, fb: u64, a: u64) -> bool {
+    if sw(s + S_STOP) != 0 || sw(s + S_SEEDED) != fb {
+        return false
+    }
+    let b = bs(v)
+    var o: u64 = 0
+    while o + 8 <= b {
+        let rl = r16(a + o + 4)
+        if rl < 8 || o + rl > b {
+            put_sw(s + S_STOP, 1)
+            return false
+        }
+        if r32(a + o) != 0 {
+            let nl = r8(a + o + 6)
+            if 8 + nl > rl || !dh_insert(s, dh_hash(a + o + 8, nl), fb, o) {
+                put_sw(s + S_STOP, 1)
+                return false
+            }
+        }
+        o += rl
+    }
+    put_sw(s + S_SEEDED, fb + 1)
+    count(DC_SEEDED)
+    true
+}
+
+/// A hole at logical block `fb` (a plain directory's: no records) joins slot `s`'s seeded prefix when it is next.
+fn dh_hole(s: u64, fb: u64) -> bool {
+    if sw(s + S_STOP) != 0 || sw(s + S_SEEDED) != fb {
+        return false
+    }
+    put_sw(s + S_SEEDED, fb + 1)
+    true
+}
+
+/// The candidate record at offset `o` of the block at `a`, for the name [name, name + len): (1, the offset of the
+/// record before it or the block size when it is first) when it holds the name; (2, 0) when it holds another name (a
+/// collision); (0, 0) when the block disagrees with the hint (the offset not reached walking from 0, a record out of
+/// bounds or unused, the name in an earlier record).
+fn dh_check(v: u64, a: u64, o: u64, name: u64, len: u64) -> (u64, u64) {
+    let b = bs(v)
+    var p: u64 = 0
+    var prev = b
+    while p < o {
+        if p + 8 > b {
+            return (0, 0)
+        }
+        let rl = r16(a + p + 4)
+        if rl < 8 || p + rl > b {
+            return (0, 0)
+        }
+        if r32(a + p) != 0 && r8(a + p + 6) == len && p + 8 + len <= b && same(a + p + 8, name, len) {
+            return (0, 0)
+        }
+        prev = p
+        p += rl
+    }
+    if p != o || o + 8 > b {
+        return (0, 0)
+    }
+    let rl = r16(a + o + 4)
+    if rl < 8 || o + rl > b || r32(a + o) == 0 || 8 + r8(a + o + 6) > rl {
+        return (0, 0)
+    }
+    if r8(a + o + 6) == len && same(a + o + 8, name, len) { (1, prev) } else { (2, 0) }
+}
+
+/// `find` by slot `s`'s hints for directory `d` (`nb` blocks, read with the slot): (DH_HIT, as `find` answers) when
+/// a candidate holds the name; (DH_EIO, ...) when a candidate's map or block cannot be read (pax#926); (DH_NONE, ...)
+/// when no hint answers (the caller walks; the slot may have been let go).
+fn dh_probe(v: u64, d: u64, s: u64, nb: u64, name: u64, len: u64) -> (u64, u64, u64, u64, u64) {
+    if len == 0 || sw(s + S_COUNT) == 0 {
+        return (DH_NONE, 0, 0, 0, 0)
+    }
+    let h = dh_hash(name, len)
+    let cap = sw(s + S_PAGES) * DH_PAGE_E
+    let tag = sw(s + S_TAG)
+    let epoch = sw(s + S_EPOCH)
+    var i = h & (cap - 1)
+    var n: u64 = 0
+    while n < cap {
+        let e = hr64(dh_word(sw(s + S_INDEX), i))
+        if e >> 58 != tag {
+            return (DH_NONE, 0, 0, 0, 0) // the chain's end: no hint for the name
+        }
+        if (e >> 30) & 0xfffffff == h {
+            let fb = (e >> 10) & 0xfffff
+            let o = (e & 0x3ff) * 4
+            if fb >= nb {
+                dh_clear(s)
+                count(DC_DROPS)
+                return (DH_NONE, 0, 0, 0, 0)
+            }
+            let (blk, _m) = bmap(v, d, fb, false)
+            if blk == BAD {
+                count(DC_EIO)
+                return (DH_EIO, 0, 0, 0, 0) // pax#926: a block of its map unread
+            }
+            if blk == 0 {
+                dh_clear(s)
+                count(DC_DROPS)
+                return (DH_NONE, 0, 0, 0, 0)
+            }
+            let a = get(v, blk)
+            count(DC_CANDS)
+            if a == 0 {
+                count(DC_EIO)
+                return (DH_EIO, 0, 0, 0, 0) // pax#926: the candidate's block unread is never absence
+            }
+            if sw(s + S_INO) != d || sw(s + S_EPOCH) != epoch || sw(s + S_TAG) != tag || sw(s + S_FAULT) != dh_stamp(v) {
+                return (DH_NONE, 0, 0, 0, 0) // the slot moved while the blocks were asked for
+            }
+            let (r, prev) = dh_check(v, a, o, name, len)
+            if r == 1 {
+                count(DC_HITS)
+                return (DH_HIT, blk, o, prev, r32(a + o))
+            }
+            if r != 2 {
+                dh_clear(s)
+                count(DC_DROPS)
+                return (DH_NONE, 0, 0, 0, 0)
+            }
+            count(DC_FALSE)
+        }
+        i = (i + 1) & (cap - 1)
+        n += 1
+    }
+    (DH_NONE, 0, 0, 0, 0)
+}
+
+/// Directory `d` of volume `v` is about to change, or has: a slot holding anything of it begins a new epoch.
+fn dh_changed(v: u64, d: u64) {
+    if base() == 0 || v >= VOLS {
+        return
+    }
+    var k: u64 = 0
+    while k < DH_SLOTS {
+        let s = dh_slot_w(v, k)
+        if sw(s + S_INO) == d && (sw(s + S_COUNT) != 0 || sw(s + S_SEEDED) != 0 || sw(s + S_STOP) != 0) {
+            dh_reset(v, s)
+            count(DC_DISCARDS)
+        }
+        k += 1
+    }
+}
+
+/// Inode `ino` of volume `v` is given back: its slot, if any, let go.
+fn dh_gone(v: u64, ino: u64) {
+    if base() == 0 || v >= VOLS {
+        return
+    }
+    var k: u64 = 0
+    while k < DH_SLOTS {
+        let s = dh_slot_w(v, k)
+        if sw(s + S_INO) == ino {
+            dh_clear(s)
+            count(DC_DROPS)
+        }
+        k += 1
+    }
+}
+
+/// Every slot of volume `v` let go; `serve`: the mount (or remount) takes a new serial, else the volume keeps none.
+fn dh_volume(v: u64, serve: bool) {
+    if base() == 0 || v >= VOLS {
+        return
+    }
+    var k: u64 = 0
+    while k < DH_SLOTS {
+        let s = dh_slot_w(v, k)
+        if sw(s + S_INO) != 0 {
+            dh_clear(s)
+            count(DC_DROPS)
+        }
+        k += 1
+    }
+    if serve {
+        put_sw(DH_SERIAL, sw(DH_SERIAL) + 1)
+        put_sw(DH_VSERIAL + v, sw(DH_SERIAL))
+    } else {
+        put_sw(DH_VSERIAL + v, 0)
+    }
+}
+
 // --- directories --------------------------------------------------------------------
 
 fn need(len: u64) -> u64 {
@@ -4119,12 +4634,29 @@ pub fn ftype(m: u64) -> u64 {
 /// or one of its blocks: an I/O error, or a pointer out of range), as for an
 /// extent volume's damage: never "not there" for what could not be read. A
 /// hole in a plain directory is skipped, as is a damaged record there.
-fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
+fn find(v: u64, d: u64, name: u64, len: u64, hint: bool) -> (u64, u64, u64, u64) {
     let b = bs(v)
-    if inode(v, d) == 0 {
+    let ia = inode(v, d)
+    if ia == 0 {
         return (BAD, 0, 0, BAD) // pax#926: its size unknown, never taken as 0
     }
-    let nb = size(v, d) / b
+    let nb = size_at(ia) / b
+    // px264: `hint` (a lookup's): the directory's hints are asked first, and its walk seeds them
+    var s: u64 = 0
+    if hint && dh_dir_ok(v, ia) {
+        s = dh_take(v, d, r32(ia + I_GENERATION))
+        let (r, hb, ho, hp, hi) = dh_probe(v, d, s, nb, name, len)
+        if r == DH_HIT {
+            return (hb, ho, hp, hi)
+        }
+        if r == DH_EIO {
+            return (BAD, 0, 0, BAD) // pax#926: a candidate that could not be read is never absence
+        }
+        if sw(s + S_INO) != d {
+            s = 0 // the probe let the slot go
+        }
+    }
+    var seeds = DH_SEED_CALL
     var fb: u64 = 0
     let x = vw(v, V_EXT) != 0
     while fb < nb {
@@ -4132,11 +4664,17 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
         if blk == BAD || (x && blk == 0) {
             return (BAD, 0, 0, BAD) // a block of its map unread (pax#926), an extent volume's hole or damage
         }
+        if blk == 0 && s != 0 && seeds > 0 && dh_hole(s, fb) {
+            seeds -= 1
+        }
         if blk != 0 {
             let a = get(v, blk)
             count(DC_FIND)
             if a == 0 {
                 return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
+            }
+            if s != 0 && seeds > 0 && dh_seed(v, s, fb, a) {
+                seeds -= 1
             }
             var o: u64 = 0
             var prev = b
@@ -4167,7 +4705,7 @@ fn find(v: u64, d: u64, name: u64, len: u64) -> (u64, u64, u64, u64) {
 /// or an extent volume's directory is damaged.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
     count(DC_LOOKUPS)
-    let (blk, _o, _p, ino) = find(v, d, name, len)
+    let (blk, _o, _p, ino) = find(v, d, name, len, true)
     if blk == BAD { if ino == BAD { LOOKUP_BAD } else { 0 } } else { ino }
 }
 
@@ -4177,10 +4715,12 @@ pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
 /// scratch; the name's length; the position after it).
 pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     let b = bs(v)
-    if inode(v, d) == 0 {
+    let ia = inode(v, d)
+    if ia == 0 {
         return (LOOKUP_BAD, 0, 0, 0, pos) // pax#926: its size unknown, never an empty listing
     }
-    let sz = size(v, d)
+    let sz = size_at(ia)
+    let s = if dh_dir_ok(v, ia) { dh_take(v, d, r32(ia + I_GENERATION)) } else { 0 } // px264: a listing seeds the hints
     var fb = pos / b
     var want = pos % b
     let x = vw(v, V_EXT) != 0
@@ -4189,11 +4729,17 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
         if blk == BAD || (x && blk == 0) {
             return (LOOKUP_BAD, 0, 0, 0, sz) // never a short listing
         }
+        if blk == 0 && s != 0 {
+            let _h = dh_hole(s, fb)
+        }
         if blk != 0 {
             let a = get(v, blk)
             count(DC_LIST)
             if a == 0 {
                 return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
+            }
+            if s != 0 {
+                let _sd = dh_seed(v, s, fb, a)
             }
             var o: u64 = 0
             while o + 8 <= b {
@@ -4256,9 +4802,16 @@ pub fn empty(v: u64, d: u64) -> u64 {
 /// `ino` of type byte `ft`: in the first record with room, else in a new
 /// block. 0, or -ENOSPC, -EIO.
 pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
+    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
+    let r = add_records(v, d, name, len, ino, ft)
+    dh_changed(v, d)
+    r
+}
+
+fn add_records(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     // Check directory records, not inode validity: a dangling name is
     // still occupied. In particular, never insert behind a zero inode.
-    let (held, _o, _p, hi) = find(v, d, name, len)
+    let (held, _o, _p, hi) = find(v, d, name, len, false)
     if held != BAD {
         return neg(EEXIST)
     }
@@ -4352,7 +4905,14 @@ fn made_dir_block(v: u64, blk: u64) {
 /// inode it led to, or 0 when it is not there; pax#926: LOOKUP_BAD, nothing
 /// removed, when the directory cannot be read.
 pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
-    let (blk, o, prev, ino) = find(v, d, name, len)
+    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
+    let r = remove_records(v, d, name, len)
+    dh_changed(v, d)
+    r
+}
+
+fn remove_records(v: u64, d: u64, name: u64, len: u64) -> u64 {
+    let (blk, o, prev, ino) = find(v, d, name, len, false)
     if blk == BAD {
         return if ino == BAD { LOOKUP_BAD } else { 0 }
     }
@@ -4378,7 +4938,14 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
 /// type `ft` from now on (a rename over it). 0, or -ENOENT as 0's
 /// absence: false when the name is not there.
 pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
-    let (blk, o, _p, _i) = find(v, d, name, len)
+    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
+    let r = relink_records(v, d, name, len, ino, ft)
+    dh_changed(v, d)
+    r
+}
+
+fn relink_records(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
+    let (blk, o, _p, _i) = find(v, d, name, len, false)
     if blk == BAD {
         return false
     }
@@ -4416,6 +4983,13 @@ pub fn dotdot(v: u64, d: u64) -> u64 {
 /// 0, or pax#926: -EIO when its first block cannot be read (never a `..`
 /// left behind in silence).
 pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
+    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
+    let r = set_dotdot_records(v, d, parent)
+    dh_changed(v, d)
+    r
+}
+
+fn set_dotdot_records(v: u64, d: u64, parent: u64) -> u64 {
     let (blk, _m) = bmap(v, d, 0, false)
     if blk == 0 || blk == BAD {
         return neg(EIO)
@@ -4437,6 +5011,13 @@ pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
 /// rest of the block the second record's. 0, or -ENOSPC; pax#926: -EIO when
 /// no block could be had for another reason (`no_block` says which).
 pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
+    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
+    let r = make_dir_records(v, d, parent)
+    dh_changed(v, d)
+    r
+}
+
+fn make_dir_records(v: u64, d: u64, parent: u64) -> u64 {
     let b = bs(v)
     let (dst, c, blk) = wspan(v, d, 0, b, 0) // as `add`'s
     if c == 0 {
