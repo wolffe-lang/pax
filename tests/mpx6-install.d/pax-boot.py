@@ -1681,10 +1681,13 @@ def boot_rows(elf, limine, legs, cpio=None):
 
 # --- the counted trial (B4) ---------------------------------------------------------------------------------------
 
-TRIAL_ROOT_MIB = 64
-# The older ext3 trial uses a 4 MiB journal. The ext4 profile always
-# takes 16 MiB, leaving fewer than 44 MiB for the unstripped programs,
-# kernel and state in a 64 MiB root. Keep the original fixture unchanged.
+# The ext3 trial's root holds paxgpt, paxfat and pax-boot unstripped, both
+# kernels, Limine and a 4 MiB journal. Built by wolf 0.2.48 each of those
+# three programs is about 18.5 MB (15 MB by 0.2.35: the hosted runtime's
+# debug sections grew), and 64 MiB no longer held them: paxext2 answered
+# `full` for BT1 to BT4 and BT6. 96 MiB holds them with room to spare.
+TRIAL_ROOT_MIB = 96
+# The ext4 profile's journal always takes 16 MiB, so its root is larger.
 EXT4_TRIAL_ROOT_MIB = 128
 STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
 
