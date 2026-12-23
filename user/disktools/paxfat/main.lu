@@ -873,7 +873,13 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
     let cmd = args[i]
     let image = if mapped then "" else args[i + 1]
     i += if mapped then 1 else 2
-    if mapped && cmd != "mkfs" && cmd != "mkdir" && cmd != "copy" { return invalid }
+    if mapped && cmd != "mkfs" && cmd != "mkdir" && cmd != "copy" && cmd != "cat" && cmd != "check-install" { return invalid }
+    if cmd == "check-install" {
+        if !mapped || i != args.len { return invalid }
+        let v = open_volume("", true, base, false)?
+        defer fs_close(v.fd) else |_| {}
+        return esp_check(v)?
+    }
     if cmd == "mkfs" {
         if i + 1 != args.len && i + 2 != args.len { return invalid }
         return format(
