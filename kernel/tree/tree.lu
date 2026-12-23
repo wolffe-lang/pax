@@ -724,7 +724,8 @@ pub fn touch_read(i: u64) {
     if on_volume(i) {
         let v = vol(i)
         let n = vino(i)
-        if volume.read_only(v) == 0 && volume.atime_due(v, n) {
+        // px267 step 1: relatime's answer from the node while the inode's buffers hold it, else from a fetch
+        if volume.read_only(v) == 0 && (if vheld(i) { ig(i, I_VW) & VW_DUE != 0 } else { volume.atime_due(v, n) }) {
             volume.touch(v, n, volume.T_ATIME, now())
             vwords(v, n) // px267 step 1: the node's read words follow the inode
         }
@@ -1000,7 +1001,14 @@ pub fn bytes(i: u64) -> u64 {
 /// of the file.
 pub fn size_checked(i: u64) -> u64 {
     if on_volume(i) {
-        return volume.size_checked(vol(i), vino(i))
+        if vheld(i) {
+            return ig(i, I_SIZE) // px267 step 1: no fetch while the inode's buffers hold it
+        }
+        let size = volume.size_checked(vol(i), vino(i))
+        if !failed(size) {
+            vwords(vol(i), vino(i)) // px267 step 1: stamped again for the next read
+        }
+        return size
     }
     ig(i, I_SIZE)
 }
