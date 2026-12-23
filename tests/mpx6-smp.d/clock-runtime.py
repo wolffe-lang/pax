@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""The clock answer's guest rows, from the probe's SMP-CLOCK lines (tests/mpx6-smp.d/clock-probe.h). `other` is a
+window's takes of the kernel lock in the clock calls' class (/proc/pax-held), `answers` its fast answers less its fast
+wakes (/proc/pax-cpus): the clock calls answered before the lock. Every guest case carries a control, 64 calls into an
+aligned private page, which must be answered before the lock: a kernel without the clock answer is red there first.
+CLOCK-FAST-TAKEN   160,000 calls (each clock 0-11, time with and without a pointer, gettimeofday with tv and with tv
+                   and tz), none failed: the lock taken for at most 1% of them, at least 99% answered before it
+CLOCK-FAST-AGREE   for each clock, 1,000 triples fast, locked (across a page boundary), fast: none failed, each in order,
+                   each reading the same residue modulo a tick (0 for the tick clocks, the epoch's for the wall clocks);
+                   gettimeofday and time (fast and locked) inside the REALTIME reads around them, the wall clock's offset
+                   from the monotonic one one residue and within one tick; the window's locked reads each took the
+                   lock, its fast reads at most 1% did, and at least 99% were answered
+CLOCK-FAST-BACKED  an untouched MAP_NORESERVE page: the first round's 64 calls each backed and written the locked way
+                   (each took the lock, none answered before it), the second round's answered before it
+CLOCK-FAST-COW     a private file mapping's pages, read first: the first round written the locked way and the file
+                   unchanged, the second round (the pages now the process's own) answered before the lock, the file
+                   still unchanged
+CLOCK-FAST-FILE    a shared file mapping's pages (both rounds) and a shared anonymous one: written the locked way every
+                   time, the file showing each value
+CLOCK-FAST-CROSS   a target across a page boundary, the next page mapped (written, the locked way) and not (-EFAULT, the
+                   first page unchanged, the locked way)
+CLOCK-FAST-REFUSE  NULL, the kernel half, a read-only page, a PROT_NONE page, clocks 12, 0x7fffffff and -1, gettimeofday's
+                   tz and time's tloc read-only: the locked path's errno each time, the watched page unchanged
+CLOCK-FAST-MONO    readers of REALTIME and MONOTONIC against two shared high waters, a third of them the locked way: no
+                   reading under the high water loaded before its call, none failed, at least 100,000; every one of at
+                   least 100 wall-clock sets refused, the wall clock's offset unmoved (within a tick); at least half the
+                   fast readers' calls answered before the lock
+CLOCK-FAST-UNMAP   (2 or more processors) A's answers into P each 0 or -EFAULT, every Q zero (no store into a freed frame),
+                   B's maps as asked; exposure: 1,000 rounds, 100 -EFAULTs and 100,000 answers before the lock
+A missing, duplicate or malformed line is red by name; missing never counts as zero."""
+import re
+import sys
+
+ROWS = ('CLOCK-FAST-TAKEN', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
+        'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP')
+NS = 10_000_151
+CASES = {
+    'CLOCK-FAST-BACKED': ('backed-1', 'backed-2'),
+    'CLOCK-FAST-COW': ('cow-1', 'cow-2'),
+    'CLOCK-FAST-FILE': ('file-1', 'file-2', 'shmem'),
+    'CLOCK-FAST-CROSS': ('cross-mapped', 'cross-unmapped'),
+    'CLOCK-FAST-REFUSE': ('null', 'kernel-half', 'read-only', 'prot-none', 'clock-12', 'clock-7fffffff', 'clock-minus-1',
+                          'tod-tz-read-only', 'time-read-only'),
+}
+FAST = {'backed-2', 'cow-2'}  # the cases whose calls the answer takes; every other case's go the locked way
+NUM = r'(-?\d+|-)'
+
+
+def kv(rest):
+    """`key value` pairs of a line's tail, values as ints (None for `-`)."""
+    toks = rest.split()
+    out = {}
+    for k, v in zip(toks[0::2], toks[1::2]):
+        out[k] = None if v == '-' else int(v, 16) if k == 'stray-value' else int(v)
+    return out
+
+
+def lines(text, head):
+    return re.findall(rf'^SMP-CLOCK {head}(.*)$', text, re.M)
+
+
+def one(text, head, why, what):
+    got = lines(text, head)
+    if len(got) != 1:
+        why.append(f'{"missing" if not got else "duplicate"} {what} line')
+        return None
+    try:
+        return kv(got[0])
+    except ValueError:
+        why.append(f'malformed {what} line: {got[0]}')
+        return None
+
+
+def need(d, keys, why, what):
+    missing = [k for k in keys if k not in d or d[k] is None]
+    if missing:
+        why.append(f'{what}: no reading of {", ".join(missing)}')
+        return False
+    return True
+
+
+def control(d, name, why):
+    if not need(d, ('control-bad', 'control-other', 'control-answers'), why, f'{name}\'s control'):
+        return
+    if d['control-bad']:
+        why.append(f'{name}\'s control: {d["control-bad"]} of 64 calls failed')
+    if d['control-answers'] < 63:
+        why.append(f'{name}\'s control: 64 calls into a private page answered {d["control-answers"]} times before the lock')
+    if d['control-other'] > 1:
+        why.append(f'{name}\'s control: 64 calls into a private page took the kernel lock {d["control-other"]} times')
+
+
+def case(text, name, why):
+    got = re.findall(rf'^SMP-CLOCK case {re.escape(name)} (.*)$', text, re.M)
+    if len(got) != 1:
+        why.append(f'{"missing" if not got else "duplicate"} case {name} line')
+        return
+    if got[0].startswith('unmapped'):
+        why.append(f'case {name}: its mapping failed ({got[0]})')
+        return
+    d = kv(got[0])
+    if not need(d, ('calls', 'ok', 'other', 'answers'), why, f'case {name}'):
+        return
+    n = d['calls']
+    if d['ok'] != n:
+        why.append(f'case {name}: {n - d["ok"]} of {n} calls not answered as the locked path answers')
+    if name in FAST:
+        if d['answers'] < n * 99 // 100:
+            why.append(f'case {name}: answered {d["answers"]} of {n} calls before the lock')
+        if d['other'] > n // 100 + 1:
+            why.append(f'case {name}: took the kernel lock {d["other"]} times over {n} calls')
+    else:
+        if d['other'] < n:
+            why.append(f'case {name}: took the kernel lock {d["other"]} times over {n} calls, each must')
+        if d['answers'] > n // 100:
+            why.append(f'case {name}: answered {d["answers"]} of {n} calls before the lock, none may be')
+    if 'file-changed' in d and d['file-changed']:
+        why.append(f'case {name}: a clock answer wrote through a private file mapping into its file '
+                   f'({d["file-changed"]} pages changed)')
+    if 'file-shows' in d and d['file-shows'] != n:
+        why.append(f'case {name}: the file shows {d["file-shows"]} of {n} values written through its shared mapping')
+    if 'unchanged' in d and d['unchanged'] != 1:
+        why.append(f'case {name}: the watched page changed')
+    control(d, f'case {name}', why)
+
+
+def evaluate(text, n_cpus):
+    out = {r: [] for r in ROWS}
+    if not re.search(r'^SMP-CLOCK done$', text, re.M):
+        for r in ROWS:
+            out[r].append('no `SMP-CLOCK done` line: the step did not finish')
+    w = out['CLOCK-FAST-TAKEN']
+    d = one(text, 'taken ', w, 'taken')
+    if d and need(d, ('calls', 'bad', 'other', 'answers'), w, 'taken'):
+        if d['calls'] != 160000:
+            w.append(f'{d["calls"]} calls, want 160000')
+        if d['bad']:
+            w.append(f'{d["bad"]} calls failed')
+        if d['other'] > d['calls'] // 100:
+            w.append(f'took the kernel lock {d["other"]} times over {d["calls"]} clock calls')
+        if d['answers'] < d['calls'] * 99 // 100:
+            w.append(f'answered {d["answers"]} of {d["calls"]} clock calls before the lock')
+    w = out['CLOCK-FAST-AGREE']
+    clocks = lines(text, 'agree clock ')
+    if len(clocks) != 12:
+        w.append(f'{len(clocks)} clock lines, want 12')
+    seen = set()
+    for rest in clocks:
+        c = kv('clock ' + rest)
+        if not need(c, ('clock', 'triples', 'bad', 'order', 'resid'), w, 'a clock line'):
+            continue
+        seen.add(c['clock'])
+        if c['triples'] != 1000:
+            w.append(f'clock {c["clock"]}: {c["triples"]} triples, want 1000')
+        for k, what in (('bad', 'failed or out of range'), ('order', 'out of order'),
+                        ('resid', 'not whole ticks apart (a residue modulo a tick unlike the others)')):
+            if c[k]:
+                w.append(f'clock {c["clock"]}: {c[k]} triples {what}')
+    if len(clocks) == 12 and seen != set(range(12)):
+        w.append(f'clocks {sorted(set(range(12)) - seen)} not read')
+    t = one(text, 'agree tod ', w, 'agree tod')
+    if t and need(t, ('rounds', 'bad', 'order', 'epoch-min', 'epoch-max', 'epoch-resid-varies'), w, 'agree tod'):
+        if t['rounds'] != 1000:
+            w.append(f'{t["rounds"]} tod rounds, want 1000')
+        if t['bad']:
+            w.append(f'{t["bad"]} tod rounds failed or out of range')
+        if t['order']:
+            w.append(f'{t["order"]} tod rounds where gettimeofday or time lay outside the REALTIME reads around them')
+        if t['epoch-resid-varies'] or t['epoch-max'] - t['epoch-min'] > NS:
+            w.append(f'the wall clock\'s offset from the monotonic one moved: {t["epoch-min"]} to {t["epoch-max"]}, '
+                     f'{t["epoch-resid-varies"]} residues apart')
+    win = one(text, 'agree window ', w, 'agree window')
+    if win and need(win, ('fast', 'locked', 'other', 'answers'), w, 'agree window'):
+        if win['other'] < win['locked']:
+            w.append(f'the window\'s {win["locked"]} locked reads took the kernel lock {win["other"]} times')
+        if win['other'] > win['locked'] + win['fast'] // 100:
+            w.append(f'the window\'s {win["fast"]} fast reads took the kernel lock {win["other"] - win["locked"]} times')
+        if win['answers'] < win['fast'] * 99 // 100:
+            w.append(f'answered {win["answers"]} of {win["fast"]} fast reads before the lock')
+    for row, names in CASES.items():
+        for name in names:
+            case(text, name, out[row])
+    w = out['CLOCK-FAST-MONO']
+    m = one(text, 'mono ', w, 'mono')
+    keys = ('threads', 'locked', 'reads', 'fast-reads', 'back', 'bad', 'sets', 'refused', 'answered', 'lastrc',
+            'epoch-before', 'epoch-after', 'other', 'answers')
+    if m and need(m, keys, w, 'mono'):
+        if m['back']:
+            w.append(f'{m["back"]} readings went back against the high water loaded before their call')
+        if m['bad']:
+            w.append(f'{m["bad"]} reads failed or out of range')
+        if m['reads'] < 100000:
+            w.append(f'{m["reads"]} readings, want at least 100000')
+        if m['sets'] < 100:
+            w.append(f'{m["sets"]} wall-clock sets, want at least 100')
+        if m['answered']:
+            w.append(f'a wall-clock set was answered 0 ({m["answered"]} of {m["sets"]})')
+        if m['refused'] != m['sets'] or m['lastrc'] not in (-95, -1):
+            w.append(f'wall-clock sets refused {m["refused"]} of {m["sets"]}, the last by {m["lastrc"]} '
+                     f'(want every one, -EOPNOTSUPP or -EPERM)')
+        if abs(m['epoch-after'] - m['epoch-before']) > NS:
+            w.append(f'the wall clock moved: offset {m["epoch-before"]} before, {m["epoch-after"]} after')
+        if m['answers'] < m['fast-reads'] // 2:
+            w.append(f'answered {m["answers"]} of {m["fast-reads"]} fast-shaped reads before the lock')
+    w = out['CLOCK-FAST-UNMAP']
+    if n_cpus < 2:
+        if not re.search(r'^SMP-CLOCK unmap not-asked one processor$', text, re.M):
+            w.append('no `unmap not-asked` line at one processor')
+        else:
+            out['CLOCK-FAST-UNMAP'] = None
+    else:
+        u = one(text, 'unmap ', w, 'unmap')
+        keys = ('pairs', 'rounds', 'stray', 'a-ok', 'a-efault', 'a-other', 'b-bad', 'other', 'answers')
+        if u and need(u, keys, w, 'unmap'):
+            if u['stray']:
+                w.append(f'a fill changed after its frame was freed: {u["stray"]} fresh pages not zero '
+                         f'(one read {u.get("stray-value", 0):#x})')
+            if u['a-other']:
+                w.append(f'{u["a-other"]} answers neither 0 nor -EFAULT')
+            if u['b-bad']:
+                w.append(f'{u["b-bad"]} maps not placed as asked')
+            if u['rounds'] < 1000:
+                w.append(f'not forced: {u["rounds"]} rounds, want 1000')
+            if u['a-efault'] < 100:
+                w.append(f'not forced: {u["a-efault"]} reads met the page unmapped, want 100')
+            if u['answers'] < 100000:
+                w.append(f'not forced: {u["answers"]} reads answered before the lock, want 100000')
+    return out
+
+
+def info(text):
+    t = lines(text, 'taken ')
+    m = lines(text, 'mono ')
+    u = lines(text, 'unmap ')
+    return f'taken{t[0] if t else " -"}; mono{m[0] if m else " -"}; unmap {u[0].strip() if u else "-"}'
+
+
+# --- the self-test ---------------------------------------------------------------------------------------------------
+def fixture(n_cpus=4, **edit):
+    ctl = ' control-bad 0 control-other 0 control-answers 64'
+    out = ['SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990']
+    for c in range(12):
+        out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 resid 0 jumps 0 maxk 1')
+    out.append('SMP-CLOCK agree tod rounds 1000 bad 0 order 0 epoch-min 1766400000000000000 '
+               'epoch-max 1766400000010000151 epoch-resid-varies 0')
+    out.append('SMP-CLOCK agree window fast 29000 locked 14000 other 14002 answers 28999')
+    for name in ('backed-1', 'backed-2', 'cow-1', 'cow-2', 'file-1', 'file-2', 'shmem', 'cross-mapped', 'cross-unmapped'):
+        n = 200 if name.startswith('cross') else 64
+        fast = name in FAST
+        extra = (' file-changed 0' if name.startswith('cow') else ' file-shows 64' if name.startswith('file') else
+                 ' unchanged 1' if name == 'cross-unmapped' else '')
+        out.append(f'SMP-CLOCK case {name} calls {n} ok {n} other {0 if fast else n} answers {n if fast else 0}{extra}{ctl}')
+    for name in CASES['CLOCK-FAST-REFUSE']:
+        out.append(f'SMP-CLOCK case {name} calls 100 ok 100 other 100 answers 0 unchanged 1{ctl}')
+    out.append('SMP-CLOCK mono threads 8 locked 2 reads 4000000 fast-reads 3000000 back 0 bad 0 sets 3900 refused 3900 '
+               'answered 0 lastrc -95 epoch-before 1766400000000000000 epoch-after 1766400000000000000 other 900000 '
+               'answers 2999000')
+    if n_cpus >= 2:
+        out.append('SMP-CLOCK unmap pairs 2 rounds 9000 stray 0 stray-value 0 a-ok 2000000 a-efault 400000 a-other 0 '
+                   'b-bad 0 other 400000 answers 2000000')
+    else:
+        out.append('SMP-CLOCK unmap not-asked one processor')
+    out.append('SMP-CLOCK done')
+    text = '\n'.join(out) + '\n'
+    for old, new in edit.values():
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    return text
+
+
+def parent_fixture():
+    """The parent's shape: every clock call takes the lock, nothing is answered before it."""
+    text = fixture()
+    text = re.sub(r'answers \d+', 'answers 0', text)
+    text = re.sub(r'control-answers \d+', 'control-answers 0', text)
+    text = re.sub(r'control-other \d+', 'control-other 64', text)
+    text = text.replace('taken calls 160000 bad 0 other 3', 'taken calls 160000 bad 0 other 160004')
+    text = text.replace('other 14002 answers 0', 'other 43001 answers 0')
+    text = re.sub(r'(case (?:backed-2|cow-2) calls 64 ok 64) other 0', r'\1 other 64', text)
+    return text
+
+
+def selftest():
+    cases = [
+        ('green', fixture(), set()),
+        ('green at one processor', fixture(1), {'CLOCK-FAST-UNMAP'} - {'CLOCK-FAST-UNMAP'}),
+        ('the parent: every row red by its exposure', parent_fixture(), set(ROWS)),
+        ('taken: the lock taken', fixture(a=('other 3 answers 159990', 'other 160000 answers 159990')), {'CLOCK-FAST-TAKEN'}),
+        ('taken: few answered', fixture(a=('other 3 answers 159990', 'other 3 answers 100')), {'CLOCK-FAST-TAKEN'}),
+        ('taken: a call failed', fixture(a=('taken calls 160000 bad 0', 'taken calls 160000 bad 2')), {'CLOCK-FAST-TAKEN'}),
+        ('agree: out of order', fixture(a=('clock 3 triples 1000 bad 0 order 0', 'clock 3 triples 1000 bad 0 order 4')), {'CLOCK-FAST-AGREE'}),
+        ('agree: off the ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 resid 0', 'clock 0 triples 1000 bad 0 order 0 resid 9')), {'CLOCK-FAST-AGREE'}),
+        ('agree: a clock missing', fixture(a=('SMP-CLOCK agree clock 11 ', 'SMP-CLOCK agreed clock 11 ')), {'CLOCK-FAST-AGREE'}),
+        ('agree: the epoch moved', fixture(a=('epoch-max 1766400000010000151', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
+        ('agree: tod outside', fixture(a=('rounds 1000 bad 0 order 0', 'rounds 1000 bad 0 order 3')), {'CLOCK-FAST-AGREE'}),
+        ('agree: locked reads not locked', fixture(a=('locked 14000 other 14002', 'locked 14000 other 2')), {'CLOCK-FAST-AGREE'}),
+        ('backed: the first round answered fast', fixture(a=('case backed-1 calls 64 ok 64 other 64 answers 0', 'case backed-1 calls 64 ok 64 other 0 answers 64')), {'CLOCK-FAST-BACKED'}),
+        ('backed: not written', fixture(a=('case backed-1 calls 64 ok 64', 'case backed-1 calls 64 ok 60')), {'CLOCK-FAST-BACKED'}),
+        ('cow: the file changed', fixture(a=('case cow-1 calls 64 ok 64 other 64 answers 0 file-changed 0', 'case cow-1 calls 64 ok 64 other 0 answers 64 file-changed 64')), {'CLOCK-FAST-COW'}),
+        ('cow: the mapping failed', fixture(a=('SMP-CLOCK case cow-1 calls', 'SMP-CLOCK case cow-1 unmapped errno 13 x')), {'CLOCK-FAST-COW'}),
+        ('file: answered fast', fixture(a=('case file-1 calls 64 ok 64 other 64 answers 0', 'case file-1 calls 64 ok 64 other 0 answers 64')), {'CLOCK-FAST-FILE'}),
+        ('file: the file does not show it', fixture(a=('case file-2 calls 64 ok 64 other 64 answers 0 file-shows 64', 'case file-2 calls 64 ok 64 other 64 answers 0 file-shows 12')), {'CLOCK-FAST-FILE'}),
+        ('cross: answered into an unmapped page', fixture(a=('case cross-unmapped calls 200 ok 200 other 200 answers 0 unchanged 1', 'case cross-unmapped calls 200 ok 0 other 0 answers 200 unchanged 0')), {'CLOCK-FAST-CROSS'}),
+        ('refuse: a read-only page written', fixture(a=('case read-only calls 100 ok 100 other 100 answers 0 unchanged 1', 'case read-only calls 100 ok 0 other 0 answers 100 unchanged 0')), {'CLOCK-FAST-REFUSE'}),
+        ('refuse: a control not answered', fixture(a=('case null calls 100 ok 100 other 100 answers 0 unchanged 1 control-bad 0 control-other 0 control-answers 64', 'case null calls 100 ok 100 other 100 answers 0 unchanged 1 control-bad 0 control-other 64 control-answers 0')), {'CLOCK-FAST-REFUSE'}),
+        ('mono: a reading went back', fixture(a=('fast-reads 3000000 back 0', 'fast-reads 3000000 back 17')), {'CLOCK-FAST-MONO'}),
+        ('mono: a set answered', fixture(a=('refused 3900 answered 0 lastrc -95', 'refused 3899 answered 1 lastrc -95')), {'CLOCK-FAST-MONO'}),
+        ('mono: the wall clock moved', fixture(a=('epoch-after 1766400000000000000', 'epoch-after 1766403600000000000')), {'CLOCK-FAST-MONO'}),
+        ('mono: not answered', fixture(a=('other 900000 answers 2999000', 'other 900000 answers 10')), {'CLOCK-FAST-MONO'}),
+        ('unmap: a stray store', fixture(a=('stray 0 stray-value 0', 'stray 2 stray-value 17e4a3c1d2')), {'CLOCK-FAST-UNMAP'}),
+        ('unmap: not forced', fixture(a=('rounds 9000', 'rounds 90')), {'CLOCK-FAST-UNMAP'}),
+        ('unmap: missing at four', fixture(a=('SMP-CLOCK unmap pairs', 'SMP-CLOCK unmapped pairs')), {'CLOCK-FAST-UNMAP'}),
+        ('a duplicate taken line', fixture().replace('SMP-CLOCK done', 'SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990\nSMP-CLOCK done'), {'CLOCK-FAST-TAKEN'}),
+        ('no done line', fixture().replace('SMP-CLOCK done\n', ''), set(ROWS)),
+    ]
+    bad = []
+    for name, text, want in cases:
+        n = 1 if 'one processor' in name else 4
+        got = {r for r, w in evaluate(text, n).items() if w}
+        if got != want:
+            bad.append(f'{name}: red {sorted(got)}, want {sorted(want)}')
+    if bad:
+        print('FAIL CLOCK-RUNTIME-SELFTEST: ' + ' | '.join(bad))
+        return 1
+    print(f'PASS CLOCK-RUNTIME-SELFTEST: {len(cases)} of {len(cases)} cases as expected')
+    return 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        sys.exit(selftest())
+    sys.exit(__doc__)
