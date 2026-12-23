@@ -726,6 +726,7 @@ pub fn touch_read(i: u64) {
         let n = vino(i)
         if volume.read_only(v) == 0 && volume.atime_due(v, n) {
             volume.touch(v, n, volume.T_ATIME, now())
+            vwords(v, n) // px267 step 1: the node's read words follow the inode
         }
         return
     }
@@ -738,6 +739,7 @@ fn touch_change(i: u64) {
     if on_volume(i) {
         if volume.read_only(vol(i)) == 0 {
             volume.touch(vol(i), vino(i), volume.T_MTIME | volume.T_CTIME, now())
+            vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
         }
         return
     }
@@ -1391,6 +1393,7 @@ pub fn punch(i: u64, off: u64, len: u64) -> u64 {
     if on_volume(i) && off < size {
         let end = if len < size - off { off + len } else { size }
         let (r, done) = volume.zero_range(vol(i), vino(i), off, end - off) // px63: the blocks kept, zeroed
+        vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
         if r != 0 {
             zero_frames(i, off, off + done)
             return r
@@ -1895,6 +1898,7 @@ pub fn set_times(i: u64, at: u64, mt: u64, which: u64) {
     if on_volume(i) {
         if volume.read_only(vol(i)) == 0 {
             volume.set_times(vol(i), vino(i), at, mt, now(), which)
+            vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
         }
         return
     }
@@ -2419,6 +2423,64 @@ fn vol_ready() -> bool {
 /// none (a directory's holds `parent`, the directory it was found in, so
 /// `..` leads back while it lives), stamped with this system call; NONE
 /// when the inode cannot be read or the table is full.
+// px267 step 1: a volume regular file's read words, kept in the words tmpfs keeps its times in (a volume file's times
+// are its inode's, read through kernel/volume): I_VW the tag and relatime's answer, I_VSA and I_VSB the stamp of the
+// buffers its inode was read from (kernel/ext2's `inode_stamp`); I_SIZE its size. A read takes the size and relatime's
+// answer from them while `vheld`, and fetches the inode as before otherwise.
+const I_VW: u64 = 4
+const I_VSA: u64 = 5
+const I_VSB: u64 = 6
+const VW_TAG: u64 = 0x5657000000000000 // 'VW': no time a shared path may write in I_VW has these top bits
+const VW_DUE: u64 = 1 // relatime's touch is due (kernel/ext2's `atime_due`)
+
+/// px267 step 1: the node bound for volume `v`'s inode `ino`, or NONE. Binds none (`vrec` does).
+fn vbound(v: u64, ino: u64) -> u64 {
+    var r = rd(bucket(v, ino))
+    var guard: u64 = 0
+    while r != 0 && guard <= MAX_INODES {
+        let i = r - 1
+        let s = side(i)
+        if s & 0xffffffff == ino && (s >> SD_VOL_SHIFT) & 0xf == v + 1 {
+            return i
+        }
+        r = s >> SD_NEXT_SHIFT
+        guard += 1
+    }
+    NONE
+}
+
+/// px267 step 1: volume `v`'s inode `ino`'s read words in its node, when one is bound and regular, read again from the
+/// inode: its size, relatime's answer and the stamp of the buffers that hold it. Cleared first, and left clear when the
+/// inode cannot be read or its buffers are not both in the cache: a read then fetches the inode, as before. Every
+/// change of a volume inode's size or times is followed by this (tests/mpx6-ext2-cache's SIZE-CENSUS).
+fn vwords(v: u64, ino: u64) {
+    let i = vbound(v, ino)
+    if i == NONE || !is_regular(i) {
+        return
+    }
+    ip(i, I_VW, 0)
+    let size = volume.size_checked(v, ino)
+    if failed(size) {
+        return
+    }
+    let due = volume.atime_due(v, ino)
+    let (a, b) = volume.inode_stamp(v, ino)
+    if a == 0 {
+        return
+    }
+    ip(i, I_SIZE, size)
+    ip(i, I_VSA, a)
+    ip(i, I_VSB, b)
+    ip(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
+}
+
+/// px267 step 1: whether volume node `i`'s read words hold: `vwords` set them and the buffers its inode was read from
+/// still hold it (a fetch would find the same bytes there). False after a buffer is given back, fails or its device
+/// goes: the reader then fetches the inode, which finds any failure since.
+fn vheld(i: u64) -> bool {
+    ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(vol(i), vino(i), ig(i, I_VSA), ig(i, I_VSB))
+}
+
 fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
     if !volume.named_inode(v, ino) {
         return NONE
@@ -2458,6 +2520,7 @@ fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
     put_side(i, ino | ((v + 1) << SD_VOL_SHIFT) | (rd(b) << SD_NEXT_SHIFT))
     wr(b, i + 1)
     stamp(i)
+    vwords(v, ino) // px267 step 1: a regular file's read words from its first fetch
     if m & S_IFMT == S_IFDIR && ino != volume.ROOT_INO {
         ip(i, I_PARENT, parent)
         hold(parent)
@@ -2758,6 +2821,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     }
     if off + done > volume.size(v, ino) {
         volume.set_size(v, ino, off + done)
+        vwords(v, ino) // px267 step 1: the node's read words follow the inode
     }
     touch_change(i)
     done
@@ -2781,11 +2845,13 @@ fn vtruncate(i: u64, size: u64) -> u64 {
     if size < volume.size(v, vino(i)) {
         cut(i, size)
         let r = volume.truncate(v, vino(i), size, now())
+        vwords(v, vino(i)) // px267 step 1: the node's read words follow the inode
         if r != 0 {
             return r
         }
     } else {
         volume.set_size(v, vino(i), size)
+        vwords(v, vino(i)) // px267 step 1: the node's read words follow the inode
     }
     touch_change(i)
     0
@@ -2802,6 +2868,7 @@ fn vmode(i: u64) {
     if volume.read_only(vol(i)) == 0 {
         volume.set_mode(vol(i), vino(i), ig(i, I_MODE))
         volume.touch(vol(i), vino(i), volume.T_CTIME, now())
+        vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
     }
 }
 
@@ -2811,6 +2878,7 @@ fn vdrop_name(i: u64) {
     let n = ig(i, I_NLINK)
     vset_nlink(i, if n > 0 { n - 1 } else { 0 })
     volume.touch(vol(i), vino(i), volume.T_CTIME, now())
+    vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
     if n <= 1 && ig(i, I_REFS) == 0 {
         vgone(i)
     }
@@ -2848,6 +2916,7 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
         return r
     }
     volume.touch(v, vino(d), volume.T_MTIME | volume.T_CTIME, t)
+    vwords(v, vino(d)) // px267 step 1: the node's read words follow the inode
     let i = vrec(v, ino, d)
     if i == NONE {
         return neg(ENOMEM)
@@ -2894,6 +2963,7 @@ fn vmkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     }
     vset_nlink(d, ig(d, I_NLINK) + 1)
     volume.touch(v, vino(d), volume.T_MTIME | volume.T_CTIME, t)
+    vwords(v, vino(d)) // px267 step 1: the node's read words follow the inode
     let i = vrec(v, ino, d)
     if i == NONE {
         return neg(ENOMEM)
@@ -2936,6 +3006,7 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
         return r2
     }
     volume.touch(v, vino(d), volume.T_MTIME | volume.T_CTIME, t)
+    vwords(v, vino(d)) // px267 step 1: the node's read words follow the inode
     let i = vrec(v, ino, d)
     if i == NONE {
         return neg(ENOMEM)
@@ -2964,7 +3035,9 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
     let t = now()
     vset_nlink(i, ig(i, I_NLINK) + 1)
     volume.touch(v, vino(i), volume.T_CTIME, t)
+    vwords(v, vino(i)) // px267 step 1: the node's read words follow the inode
     volume.touch(v, vino(d), volume.T_MTIME | volume.T_CTIME, t)
+    vwords(v, vino(d)) // px267 step 1: the node's read words follow the inode
     0
 }
 
@@ -3032,6 +3105,7 @@ fn vrmdir(d: u64, name: u64, len: u64) -> u64 {
     touch_change(d)
     vset_nlink(i, 0)
     volume.touch(v, n, volume.T_CTIME, now())
+    vwords(v, n) // px267 step 1: the node's read words follow the inode
     if ig(i, I_REFS) == 0 {
         vgone(i)
     }
@@ -3111,6 +3185,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
             vset_nlink(nd, if ig(nd, I_NLINK) > 0 { ig(nd, I_NLINK) - 1 } else { 0 })
             vset_nlink(j, 0)
             volume.touch(v, tn, volume.T_CTIME, now())
+            vwords(v, tn) // px267 step 1: the node's read words follow the inode
             if ig(j, I_REFS) == 0 {
                 vgone(j)
             }
@@ -3143,6 +3218,7 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     touch_change(od)
     touch_change(nd)
     volume.touch(v, n, volume.T_CTIME, now())
+    vwords(v, n) // px267 step 1: the node's read words follow the inode
     late
 }
 
