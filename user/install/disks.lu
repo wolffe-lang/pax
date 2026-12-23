@@ -20,6 +20,8 @@ struct DiskPreview {
     model: str,
     serial: str,
     table: str,
+    gpt_disk: str,
+    gpt_esp: str,
     parts: List[PreviewPartition],
     medium_at: int,
     reason: str,
@@ -122,7 +124,11 @@ fn inspect_preview(t: Target, fd: int, mut show: DiskPreview) {
         return
     }
     show.table = if table.kind == "gpt" then "GPT" else "MBR"
+    if table.kind == "gpt" { show.gpt_disk = table.id }
     for p in table.parts {
+        if table.kind == "gpt" && p.slot == 1 && p.kind == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {
+            show.gpt_esp = p.id
+        }
         region part {
             let kind = if table.kind == "gpt" {
                 (if p.name.len == 0 then "" else ", name {reader.quoted(p.name)}")
@@ -166,6 +172,8 @@ fn preview_one(name: str) -> DiskPreview {
         model: model,
         serial: serial,
         table: "not available",
+        gpt_disk: "",
+        gpt_esp: "",
         parts: List[PreviewPartition](),
         medium_at: 0,
         reason: "",
@@ -253,6 +261,26 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
     parse_allow_list(text, ALLOW_FILE)
 }
 
+fn verified_medium(disks: List[DiskPreview]) -> bool {
+    let proof = read_boot_proof() else |_| { return false }
+    var media = 0
+    for d in disks {
+        if d.medium_at == 0 { continue }
+        if !boot_matches(proof, d.gpt_disk, d.gpt_esp) { return false }
+        media += 1
+    }
+    media == 1
+}
+
+fn confirmed_allow(disks: List[DiskPreview]) -> AllowList {
+    if !verified_medium(disks) {
+        return AllowList { source: ALLOW_FILE, entries: List[Allowed](), refusal: PROVENANCE_REFUSAL }
+    }
+    // Only this flow needs proof of the boot source before consulting the
+    // medium's list. Legacy and stand-alone previews keep their own policy.
+    preview_allow(disks)
+}
+
 fn allowed_preview(d: DiskPreview, allow: AllowList) -> str {
     if d.reason.len != 0 { return d.reason }
     if allow.refusal.len != 0 { return "no usable install allow-list ({allow.refusal})" }
@@ -265,6 +293,7 @@ fn allowed_preview(d: DiskPreview, allow: AllowList) -> str {
 // confirmed flow. Do not tighten the two standalone preview modes here.
 fn confirmed_reason(d: DiskPreview, allow: AllowList, non_media: int) -> str {
     if d.reason.len != 0 { return d.reason }
+    if allow.refusal == PROVENANCE_REFUSAL { return PROVENANCE_REFUSAL }
     if non_media > 1 { return "another non-install disk is present" }
     let refusal = allowed_preview(d, allow)
     if refusal.len != 0 { return refusal }
@@ -293,7 +322,7 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
         print("No disks found. No changes made.")
         return 0
     }
-    let allow = preview_allow(disks)
+    let allow = if confirmed then confirmed_allow(disks) else preview_allow(disks)
     var i = 0
     var first = 0
     loop {
