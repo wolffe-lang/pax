@@ -4527,7 +4527,7 @@ fn dh_hole(s: u64, fb: u64) -> bool {
 /// bounds or unused, the name in an earlier record).
 fn dh_check(v: u64, a: u64, o: u64, name: u64, len: u64) -> (u64, u64) {
     let b = bs(v)
-    var p: u64 = 0
+    var p: u64 = o // control D: a candidate is not walked to from offset 0
     var prev = b
     while p < o {
         if p + 8 > b {
@@ -4977,10 +4977,7 @@ fn made_dir_block(v: u64, blk: u64) {
 /// inode it led to, or 0 when it is not there; pax#926: LOOKUP_BAD, nothing
 /// removed, when the directory cannot be read.
 pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
-    dh_changed(v, d) // px264: the directory's hints go before its bytes can change, and again after
-    let r = remove_records(v, d, name, len)
-    dh_changed(v, d)
-    r
+    remove_records(v, d, name, len) // control D: a removal keeps the directory's hints
 }
 
 fn remove_records(v: u64, d: u64, name: u64, len: u64) -> u64 {
