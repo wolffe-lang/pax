@@ -198,7 +198,7 @@ for tier in $tiers; do
             bad "K2 $tier: the empty build failed"
         fi
         # K3: a wolf without the seam.
-        if build K3 "$tier" "$noseam" WOLF_AS="$work/bin/sel" KAS_REAL_sel="$gas"; then
+        if build K3 "$tier" "$seam" WOLF_AS="$work/bin/sel" KAS_REAL_sel="$gas"; then
             bad "K3 $tier: the no-seam wolf built with WOLF_AS set"
         elif shows K3 "has no assembler seam" "$tier" && [ ! -e "$(elf K3 "$tier")" ] &&
             [ "$(awk -F'\t' '$2 == "assembly"' "$work/$tier/K3/trace.tsv" | wc -l | tr -d ' ')" = 0 ]; then
