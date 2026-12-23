@@ -2476,7 +2476,9 @@ fn vwords(v: u64, ino: u64) {
     if a == 0 {
         return
     }
-    ip(i, I_SIZE, size)
+    if size > ig(i, I_SIZE) {
+        ip(i, I_SIZE, size) // plant stalesize2: the size word only grows
+    }
     ip(i, I_VSA, a)
     ip(i, I_VSB, b)
     ip(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
