@@ -19,19 +19,19 @@ import pathlib
 import shutil
 import sys
 
-SELECT_OLD = '''fn pick(nr: u64, a0: u64) -> u64 {
-    NONE
-}'''
-SELECT_NEW = '''fn pick(nr: u64, a0: u64) -> u64 {
-    if nr == 110 && a0 == 0x5105fd24 { TEST } else { NONE } // px259 (Car 3b), tests/mpx6-smp.d/rp3b-stage.py
-}'''
-COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> u64 {
-    0
-}'''
-COMPUTE_NEW = '''fn compute(which: u64, f: u64) -> u64 {
-    if which == TEST { testwords.rp_spin(word(f, W_RSI)) } // px259 (Car 3b): the window held open, nothing written
-    0
-}'''
+SELECT_OLD = '''fn pick(nr: u64, a0: u64, f: u64) -> u64 {
+'''
+SELECT_NEW = '''fn pick(nr: u64, a0: u64, f: u64) -> u64 {
+    if nr == 110 && a0 == 0x5105fd24 { return TEST } // px259 (Car 3b), tests/mpx6-smp.d/rp3b-stage.py
+'''
+COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> (u64, bool) {
+'''
+COMPUTE_NEW = '''fn compute(which: u64, f: u64) -> (u64, bool) {
+    if which == TEST { // px259 (Car 3b): the window held open, nothing written
+        testwords.rp_spin(word(f, W_RSI))
+        return (0, true)
+    }
+'''
 MARKS = ('\n        if a0 == 0x5105fd24 { return 0 }'
          '\n        if a0 == 0x5105fd25 { return testwords.rp_get(a1) }'
          '\n        if a0 == 0x5105fd26 { return testwords.rp_watch(sched.self_slot()) }')
