@@ -1,0 +1,57 @@
+//! Local policy witness for the end-to-end UEFI fixture. It has no disk
+//! writer and does not substitute for the integrated upgrade guest.
+
+use diskio
+
+fn e2e_fail(why: str) -> int {
+    eprint("FAIL I-confirm-E2E-SETUP: {why}")
+    2
+}
+
+fn main() -> int {
+    let root = "19f1102c-2dd7-4915-1eeb-7573b55737d7"
+    let marker = confirmed_uefi_marker(root)
+    let policy = confirmed_disk_policy(root, marker, false, true) else |_| { return e2e_fail("UEFI policy recognition") }
+    let legacy = confirmed_disk_policy(root, "", true, false) else |_| { return e2e_fail("guided policy recognition") }
+    if policy != "uefi" || legacy != "legacy" { return e2e_fail("wrong policy classification") }
+    if !upgrade_legacy_bios_trigger(1, true) || upgrade_legacy_bios_trigger(0, true) || upgrade_legacy_bios_trigger(1, false) {
+        return e2e_fail("legacy asset-change trigger did not match its actual branch")
+    }
+    print("OBSERVED LEGACY UPGRADE TRIGGER: changed limine-bios.sys would request bios-install slot 3")
+    let permitted = upgrade_policy_bios(policy, upgrade_legacy_bios_trigger(1, true)) else |_| { return e2e_fail("UEFI policy decision") }
+    if permitted {
+        print("FAIL I-confirm-UPGRADE-UEFI: changed Limine bytes scheduled BIOS installation on a confirmed UEFI disk")
+        return 1
+    }
+    let old = upgrade_policy_bios(legacy, true) else |_| { return e2e_fail("legacy policy decision") }
+    if !old { return e2e_fail("valid guided BIOS upgrade lost its existing decision") }
+    let ambiguous = confirmed_disk_policy(root, "", true, true) else |e| {
+        if "{e}" != "invalid" { return e2e_fail("wrong refusal for empty disk without a policy marker") }
+        "refused"
+    }
+    let mismatch = confirmed_disk_policy("wrong-root", marker, false, true) else |e| {
+        if "{e}" != "invalid" { return e2e_fail("wrong refusal for mismatched root marker") }
+        "refused"
+    }
+    let nonempty = confirmed_disk_policy(root, marker, false, false) else |e| {
+        if "{e}" != "invalid" { return e2e_fail("wrong refusal for dirty reserved bytes") }
+        "refused"
+    }
+    if ambiguous != "refused" || mismatch != "refused" || nonempty != "refused" {
+        return e2e_fail("ambiguous marker or nonempty reserved partition accepted")
+    }
+    print("PASS I-confirm-UPGRADE-UEFI: changed BIOS asset cannot schedule a BIOS write; legacy guided branch unchanged")
+    let good = diskio.zeros(512)
+    var bad = diskio.zeros(512)
+    bad[511] = 1 as byte
+    if !confirmed_zero_window(good) || confirmed_zero_window(bad) { return e2e_fail("reserved partition byte comparison") }
+    if !confirmed_layout_notice().contains("UEFI-only") || !confirmed_layout_notice().contains("will be reserved and empty") {
+        return e2e_fail("preview omitted the planned reserved partition")
+    }
+    let done = ConfirmedDone { verified: true, node: "vda", model: "Disposable fixture", serial: "TARGET01" }
+    if !done_text(done).contains("This disk is UEFI-only. The small third partition is reserved and empty.") {
+        return e2e_fail("Done omitted the reserved UEFI-only result")
+    }
+    print("PASS I-confirm-RESERVED: preview and Done label the empty third partition; nonzero bytes are refused")
+    0
+}
