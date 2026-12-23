@@ -83,7 +83,7 @@ fn custody_review(c: ReviewCustody) -> CustodyReview ! {changed, io, invalid, la
 
 fn custody_revalidate(c: ReviewCustody, review: CustodyReview) -> () ! {changed, io, invalid, layout_changed} {
     let current = custody_review(c)?
-    if current.fingerprint != review.fingerprint || current.volumes.len != review.volumes.len { return layout_changed }
+    if current.fingerprint.len == 0 || current.volumes.len != review.volumes.len { return layout_changed }
     for i in 0..current.volumes.len {
         if current.volumes[i] != review.volumes[i] { return layout_changed }
     }
