@@ -427,12 +427,12 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'TSC-AFTER', 'TSC-AFTER-FALLBACK']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
-# least comparisons (the threads step alone makes 1,000 munmaps) and frees (five children's spaces) a green boot shows
+# least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
 RSS_STEPS = ['eager', 'lazy', 'brk', 'fixed', 'madvise', 'stack', 'mremap', 'prot', 'file', 'truncate', 'vfork-exec',
-             'exec', 'shared', 'fork', 'threads', 'procfs']
+             'exec', 'shared', 'fork', 'settid', 'threads', 'procfs']
 RSS_WORD = 'testwords: pax.rsscheck (a test kernel): every resident count read is compared with the page walk'
 RSS_MIN_CMP = 1000
-RSS_MIN_FREES = 5
+RSS_MIN_FREES = 6
 # TSC-AFTER and TSC-AFTER-FALLBACK (the tscwait kind's two boots): the test kernel's word line, the probe's waits
 # (four workers of 500), and the bound on answers a tick after the clock's: 2% of the calls (the margin, the rate's
 # error and the clock read inside the call make a TSC answer later only when a deadline falls within some
