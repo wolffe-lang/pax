@@ -3030,6 +3030,9 @@ pub fn disk_text(base: u64) -> u64 {
 // write). A late commit: committed with a duty write stamped after its open whose put_field had not returned before
 // its commit (13 > 12, 14 = 12): its writer was still between its write and its revoke, the commit first, which the
 // protocol allows (the writer's IPI follows).
+// Every slot's tries, watched or not, never reset (RPERMIT-COUNTS, against /proc/pax-cpus' `fast` line): words 359..369
+// (counters 19..29): 19 committed, 20 revoked, 21 + (c - 1) refused for cause c (kernel/sched's RP_* 1 to 8,
+// kernel/fastcall's COMPUTE_REFUSED 9).
 fn rp_addr(i: u64) -> u64 {
     dir() + (if i < 12 { 336 + i } else { 340 + i }) * 8
 }
@@ -3039,16 +3042,16 @@ fn rp_add(i: u64) {
     let _o = unsafe { (rp_addr(i) as *u64).atomic_add(1, Order.seq_cst) }
 }
 
-/// Counter `i` (below 19); 0 before the ledger's page.
+/// Counter `i` (below 30); 0 before the ledger's page.
 pub fn rp_get(i: u64) -> u64 {
-    if dir() == 0 || i >= 19 {
+    if dir() == 0 || i >= 30 {
         return 0
     }
     // # Safety: as `rp_add`.
     unsafe { (rp_addr(i) as *u64).atomic_load(Order.seq_cst) }
 }
 
-/// Watch slot `s` from now: the counters zeroed.
+/// Watch slot `s` from now: the watched slot's counters (0..18) zeroed; every slot's (19..29) kept.
 pub fn rp_watch(s: u64) -> u64 {
     if dir() == 0 {
         return 0
@@ -3120,7 +3123,17 @@ pub fn rp_duty(s: u64) {
 }
 
 pub fn rp_try(s: u64, open: u64, commit: u64, outcome: u64) {
-    if dir() == 0 || rp_get(9) != s + 1 {
+    if dir() == 0 {
+        return
+    }
+    if outcome == 0 {
+        rp_add(19)
+    } else if outcome == 100 {
+        rp_add(20)
+    } else if outcome <= 9 {
+        rp_add(20 + outcome)
+    }
+    if rp_get(9) != s + 1 {
         return
     }
     rp_add(0)
