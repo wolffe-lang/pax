@@ -25,15 +25,15 @@ SELECT_OLD = '''fn pick(nr: u64, a0: u64, f: u64) -> u64 {
 SELECT_NEW = '''fn pick(nr: u64, a0: u64, f: u64) -> u64 {
     if nr == 110 && a0 == 0x5105fd24 { return TEST } // px259 (Car 3b), tests/mpx6-smp.d/rp3b-stage.py
 '''
-COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> (u64, bool) {
+COMPUTE_OLD = '''fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
 '''
-COMPUTE_NEW = '''fn compute(which: u64, f: u64) -> (u64, bool) {
+COMPUTE_NEW = '''fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
     if which == TEST && word(f, W_RSI) == 0x5105fd28 { // px259: the compute's refusal (RPERMIT-COUNTS)
-        return (0, false)
+        return (0, false, 0, 0, 0)
     }
     if which == TEST { // px259 (Car 3b): the window held open, nothing written
         testwords.rp_spin(word(f, W_RSI))
-        return (0, true)
+        return (0, true, 0, 0, 0)
     }
 '''
 MARKS = ('\n        if a0 == 0x5105fd24 { return 0 }'
