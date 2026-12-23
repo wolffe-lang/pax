@@ -141,7 +141,9 @@ DUTY_SITES = {
     'sched.clone_thread:state#1': ('quiet', 's', 'the new thread'),
     'sched.wake_obj:state#1': ('quiet', 's', WAITER + ' (a pipe or key waiter)'),
     'sched.wake_pipes:state#1': ('quiet', 's', WAITER + ' (a pipe waiter)'),
-    'sched.interrupt:state#1': ('quiet', 't', WAITER + ' (poke calls interrupt only for a thread not RUNNING)'),
+    'sched.interrupt:state#1': ('quiet', 't', 'its own guard writes only a thread in a waiting state (INPUT, PIPE, '
+                                              'WAITING, SLEEPING, FUTEX, SUSPEND): poke\'s non-RUNNING target or '
+                                              'wake_if_signalled\'s own caller, already set to wait'),
     'sched.unpark:state#1': ('quiet', 't', 'a STOPPED thread continued'),
     'sched.trace_resume:state#1': ('quiet', 's', 'a stopped tracee resumed'),
     'sched.trace_resume:state#2': ('quiet', 's', 'a stopped tracee resumed'),
