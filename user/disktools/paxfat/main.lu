@@ -110,7 +110,7 @@ fn info(free: int, next: int) -> List[byte] {
     b
 }
 
-fn format(path: str, base: int, size: int, label: str, seed: str) -> () ! {invalid, io} {
+fn format(path: str, mapped: bool, base: int, size: int, label: str, seed: str) -> () ! {invalid, io} {
     if base < 0 ||
         base % 512 != 0 ||
         base / 512 > 4294967295 ||
@@ -166,10 +166,15 @@ fn format(path: str, base: int, size: int, label: str, seed: str) -> () ! {inval
     diskio.put(mut fat, 8, 268435455, 4)
     var root = diskio.zeros(512)
     diskio.paste(mut root, 0, short_entry(lab.bytes(), 0, 8, 0, 0)?)
-    let fd = fs_open_mode(path, 3) else |_| { return io }
+    let fd = if mapped {
+        diskio.adopt_target()?
+    } else {
+        fs_open_mode(path, 3) else |_| { return io }
+    }
     defer fs_close(fd) else |_| {}
     let have = fs_seek(fd, 0, 2) else |_| { return io }
     if have < base + size {
+        if mapped { return invalid }
         let st = fs_fstat_record(fd) else |_| { return io }
         if st[0] != 0 || base != 0 { return invalid }
         fs_truncate(fd, size) else |_| { return io }
@@ -185,9 +190,11 @@ fn format(path: str, base: int, size: int, label: str, seed: str) -> () ! {inval
     fs_sync(fd)?
 }
 
-fn open_volume(path: str, base: int, write: bool) -> Volume ! {invalid, io} {
+fn open_volume(path: str, mapped: bool, base: int, write: bool) -> Volume ! {invalid, io} {
     if base < 0 || base % 512 != 0 { return invalid }
-    let fd = if write {
+    let fd = if mapped {
+        diskio.adopt_target()?
+    } else if write {
         // Non-formatting commands require an existing volume. Mode 3 alone
         // would create an empty file after a misspelled image pathname.
         let existing = fs_open(path) else |_| { return io }
@@ -849,7 +856,8 @@ fn save_part(v: Volume, touched: List[int], taken: int) -> () ! {invalid, io} {
 }
 
 fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
-    var i = 0
+    let mapped = args.len > 0 && args[0] == "--mapped-target"
+    var i = if mapped then 1 else 0
     var base: int = 0
     var seed = "pax"
     while i < args.len && args[i].starts_with("--") {
@@ -861,14 +869,16 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
         }
         i += 2
     }
-    if i + 2 > args.len { return invalid }
+    if i >= args.len || (!mapped && i + 2 > args.len) { return invalid }
     let cmd = args[i]
-    let image = args[i + 1]
-    i += 2
+    let image = if mapped then "" else args[i + 1]
+    i += if mapped then 1 else 2
+    if mapped && cmd != "mkfs" && cmd != "mkdir" && cmd != "copy" { return invalid }
     if cmd == "mkfs" {
         if i + 1 != args.len && i + 2 != args.len { return invalid }
         return format(
             image,
+            mapped,
             base,
             diskio.size(args[i])?,
             if i + 2 == args.len then args[i + 1] else "PAX-ESP",
@@ -891,6 +901,7 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
     if cmd == "free" && i != args.len { return invalid }
     var v = open_volume(
         image,
+        mapped,
         base,
         cmd == "mkdir" || cmd == "copy" || cmd == "append" || cmd == "replace" || cmd == "remove",
     )?
