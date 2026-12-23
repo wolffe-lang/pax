@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the last-write lifetime baseline on a disposable, marked fixture."""
+"""Prove last-write custody on a disposable, marked fixture."""
 import argparse
 import hashlib
 import os
@@ -22,6 +22,13 @@ TAG=b'PAX-TEST-LAST-WRITE-CUSTODY-20261223'.ljust(SECTOR,b'm')
 FIRST=bytes([0xa1])*SECTOR
 LAST=bytes([0xb2])*SECTOR
 RED='FAIL I-confirm-CUSTODY-LAST-WRITE: the claim was released before the final durable operation'
+GREEN='PASS I-confirm-CUSTODY-LAST-WRITE: claim held through the final durable write, readback and release'
+BLOCKED='CLAIM competing exclusive open and mount blocked'
+CONTENDER='CLAIM contender opened and mounted read-only'
+DURABLE_FIRST='LAST-WRITE fixture first sector durable and read back'
+DURABLE_LAST='LAST-WRITE fixture last sector durable and read back'
+BEFORE_LOSS='LAST-WRITE the contender won before the final fixture operation'
+FINAL_CHECK='LAST-WRITE the guarded sequence reached its final checkpoint'
 
 
 def seed_fixture(disk):
@@ -56,33 +63,32 @@ def overlay_digest(disk, patches):
     return state.hexdigest()
 
 
-def proof(text):
+def proof(text, mode):
     lines=text.splitlines()
-    if [s for s in lines if s.startswith('FAIL ')]!=[RED]:
-        raise RuntimeError('no unique baseline red')
-    expected=(
-        'LAST-WRITE claimed before reading the review facts',
-        'LAST-WRITE fixture first sector durable and read back',
-        'LAST-WRITE the completed first phase still owned the sole claim',
-        'CLAIM contender opened and mounted read-only',
-        'LAST-WRITE the contender won before the final fixture operation',
-        RED,
-    )
+    fixed=mode=='fixed'
+    expected=(DURABLE_FIRST,DURABLE_LAST,FINAL_CHECK,CONTENDER,GREEN) if fixed else (DURABLE_FIRST,CONTENDER,BEFORE_LOSS,RED)
+    reds=[] if fixed else [RED]
+    if [s for s in lines if s.startswith('FAIL ')]!=reds:
+        raise RuntimeError('wrong fixed or planted lifetime verdict')
     if not all(lines.count(s)==1 for s in expected) or list(map(lines.index,expected))!=sorted(map(lines.index,expected)):
         raise RuntimeError('missing or out-of-order mutation/claim checkpoints')
-    blocked=[i for i,s in enumerate(lines) if s=='CLAIM competing exclusive open and mount blocked']
-    if len(blocked)!=2 or not (blocked[0]<lines.index(expected[0])<lines.index(expected[1])<blocked[1]<lines.index(expected[2])):
-        raise RuntimeError('claim was not observed at the two protected checkpoints')
-    if 'LAST-WRITE fixture last sector durable and read back' in lines:
-        raise RuntimeError('baseline dispatched the final operation')
+    blocked=[i for i,s in enumerate(lines) if s==BLOCKED]
+    if fixed:
+        if len(blocked)!=3 or not (blocked[0]<lines.index(DURABLE_FIRST)<blocked[1]<lines.index(DURABLE_LAST)
+                                  <blocked[2]<lines.index(FINAL_CHECK)):
+            raise RuntimeError('claim not observed before review, before final write and after durable readback')
+    elif len(blocked)!=1 or blocked[0]>=lines.index(DURABLE_FIRST) or DURABLE_LAST in lines or FINAL_CHECK in lines:
+        raise RuntimeError('plant did not drop the last claim between the two writes')
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('repo','work','checker','dt','mount','kernel','limine','contender','payload'):
         p.add_argument(name,type=Path)
+    p.add_argument('--mode',choices=('fixed','plant'),required=True)
     a=p.parse_args()
-    here=a.work/'early'
+    fixed=a.mode=='fixed'
+    here=a.work/a.mode
     stick, _, target, _, _, _=D['fixture'](
         a.repo,here,a.checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
         run_prefix='/bin/pax-last-write-check\n',
@@ -100,19 +106,24 @@ def main():
         text=C['boot'](a.repo,here,stick,target,a.kernel)
         after=E['digests'](here,'after.sha256',disks)
     finally:
-        D['publish_guest']('early',here)
+        D['publish_guest'](a.mode,here)
         if 'PAX_SCREEN_RECORDS' in os.environ:
-            out=Path(os.environ['PAX_SCREEN_RECORDS'])/'early'
+            out=Path(os.environ['PAX_SCREEN_RECORDS'])/a.mode
             shutil.copyfile(here/'predicted.sha256',out/'predicted.sha256')
             shutil.copyfile(here/'run',out/'guest-command.txt')
-    if after!={'live.img':before['live.img'],'data.img':first}:
-        raise RuntimeError(f'wrong complete disk deltas: actual {after}; predicted first-only target {first}')
+    want=both if fixed else first
+    if after!={'live.img':before['live.img'],'data.img':want}:
+        raise RuntimeError(f'wrong complete disk deltas: actual {after}; predicted {a.mode} target {want}')
     with target.open('rb') as image:
         image.seek(TAG_AT)
-        if image.read(3*SECTOR)!=TAG+FIRST+bytes(SECTOR):
-            raise RuntimeError('fixture tag, first sector or untouched final sector differed')
-    proof(text)
-    print('PASS I-confirm-CUSTODY-LAST-WRITE-before-witness: first sector durable, final pristine, contender acquired, full deltas exact',flush=True)
+        if image.read(3*SECTOR)!=TAG+FIRST+(LAST if fixed else bytes(SECTOR)):
+            raise RuntimeError('fixture tag, first sector or final sector differed')
+    proof(text,a.mode)
+    if fixed:
+        print('PASS I-confirm-CUSTODY-LAST-WRITE-fixed-witness: both sectors durable, blocked before and through final readback, full deltas exact',flush=True)
+        print(GREEN,flush=True)
+        return 0
+    print('PASS I-confirm-CUSTODY-LAST-WRITE-plant-witness: first sector durable, final pristine, contender acquired, full deltas exact',flush=True)
     print(RED,flush=True)
     return 1
 
