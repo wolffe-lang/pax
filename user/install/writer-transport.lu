@@ -26,6 +26,29 @@ fn mapped_writer_step(a: Action, target_name: str) -> CustodyStep ! {invalid} {
     CustodyStep { executable: a.exe, args: args }
 }
 
+const CONFIRMED_BIOS_REFUSAL: str = "BIOS boot-loader installation is not supported in confirmed mode. Use the guided installer (run pax-install with no arguments). No changes made."
+
+/// Build the entire confirmed native writer plan before the caller is
+/// allowed to write anything, including a phase-log or zeroing write.
+/// `firmware` is the requested target firmware, not the live boot mode.
+/// This does not run or authorize any step. The legacy guided executor
+/// continues to use its own complete action list, including Limine.
+fn confirmed_write_steps(p: Plan, firmware: str, tree: str, attrs: str, tools: str) -> List[CustodyStep] ! {firmware_unsupported, invalid, io} {
+    if firmware == "bios" {
+        eprint(CONFIRMED_BIOS_REFUSAL)
+        return firmware_unsupported
+    }
+    if firmware != "uefi" || p.profile != PROFILE_EXT3 { return invalid }
+    let jobs = actions(p, tree, attrs, tools)?
+    var steps = List[CustodyStep]()
+    for a in jobs {
+        if a.phase == "limine" || a.phase == "verify-gpt" || a.phase.starts_with("verify-boot-") { continue }
+        (mut steps).push(mapped_writer_step(a, p.target.name)?)
+    }
+    if steps.len != 11 { return invalid }
+    steps
+}
+
 /// Refuse unsupported stages before spawning; in particular no fallback to
 /// the legacy BIOS writer. The caller owns the claim and its review lifetime.
 fn mapped_writer_run(c: ReviewCustody, a: Action) -> int ! {invalid, changed, io} {
