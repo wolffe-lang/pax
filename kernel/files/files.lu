@@ -8085,28 +8085,39 @@ fn n_owner(a: u64, n: u64, which: int) -> u64 {
     0
 }
 
+/// The fields of node `n` that `stat` and `statx` take from its inode, all at once: (uid, gid, size, blocks, then the
+/// access, modification, change and birth times), as `n_owner`, `n_size`, `n_blocks` and `n_time` answer them. An
+/// inode's come from kernel/tree's `snap`: one fetch of a volume inode's bytes, where each field alone fetched them.
+fn n_snap(a: u64, n: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    if ty(n) == T_INO {
+        return tree.snap(rf(n))
+    }
+    (n_owner(a, n, 0), n_owner(a, n, 1), n_size(n), n_blocks(n), n_time(n, 0), n_time(n, 1), n_time(n, 2), n_time(n, 3))
+}
+
 /// Write `struct stat` (x86-64, 144 bytes) for node `n` at user `st`.
 fn put_stat(a: u64, pml4: u64, st: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, st, 144) {
         return neg(EFAULT)
     }
+    let (uid, gid, size, blocks, at, mt, ct, _bt) = n_snap(a, n) // the inode's fields from one read of it
     uaccess.zero(pml4, st, 144)
     uaccess.put(pml4, st, dev_t(n_major(n), n_dev(n)), 8) // st_dev (px63: a volume's disk)
     uaccess.put(pml4, st + 8, n_ino(n), 8) // st_ino
     uaccess.put(pml4, st + 16, n_nlink(n), 8) // st_nlink
     uaccess.put(pml4, st + 24, n_mode(n), 4) // st_mode
-    uaccess.put(pml4, st + 28, n_owner(a, n, 0), 4) // st_uid (px42)
-    uaccess.put(pml4, st + 32, n_owner(a, n, 1), 4) // st_gid
+    uaccess.put(pml4, st + 28, uid, 4) // st_uid (px42)
+    uaccess.put(pml4, st + 32, gid, 4) // st_gid
     uaccess.put(pml4, st + 40, dev_t(n_rdev(n, 0), n_rdev(n, 1)), 8) // st_rdev
-    uaccess.put(pml4, st + 48, n_size(n), 8) // st_size
+    uaccess.put(pml4, st + 48, size, 8) // st_size
     uaccess.put(pml4, st + 56, n_blksize(n), 8) // st_blksize (px63: a volume's block size)
-    uaccess.put(pml4, st + 64, n_blocks(n), 8) // st_blocks
-    uaccess.put(pml4, st + 72, tsec(n_time(n, 0)), 8) // st_atim (px36: signed)
-    uaccess.put(pml4, st + 80, tnsec(n_time(n, 0)), 8)
-    uaccess.put(pml4, st + 88, tsec(n_time(n, 1)), 8) // st_mtim
-    uaccess.put(pml4, st + 96, tnsec(n_time(n, 1)), 8)
-    uaccess.put(pml4, st + 104, tsec(n_time(n, 2)), 8) // st_ctim
-    uaccess.put(pml4, st + 112, tnsec(n_time(n, 2)), 8)
+    uaccess.put(pml4, st + 64, blocks, 8) // st_blocks
+    uaccess.put(pml4, st + 72, tsec(at), 8) // st_atim (px36: signed)
+    uaccess.put(pml4, st + 80, tnsec(at), 8)
+    uaccess.put(pml4, st + 88, tsec(mt), 8) // st_mtim
+    uaccess.put(pml4, st + 96, tnsec(mt), 8)
+    uaccess.put(pml4, st + 104, tsec(ct), 8) // st_ctim
+    uaccess.put(pml4, st + 112, tnsec(ct), 8)
     0
 }
 
@@ -8115,25 +8126,26 @@ fn put_statx(a: u64, pml4: u64, sx: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, sx, 256) {
         return neg(EFAULT)
     }
+    let (uid, gid, size, blocks, at, mt, ct, bt) = n_snap(a, n) // the inode's fields from one read of it
     uaccess.zero(pml4, sx, 256)
     // stx_mask: STATX_BASIC_STATS, and STATX_BTIME for an inode (px27).
     uaccess.put(pml4, sx, if ty(n) == T_INO { 0xfff } else { 0x7ff }, 4)
     uaccess.put(pml4, sx + 4, n_blksize(n), 4) // stx_blksize
     uaccess.put(pml4, sx + 16, n_nlink(n), 4) // stx_nlink
-    uaccess.put(pml4, sx + 20, n_owner(a, n, 0), 4) // stx_uid (px42)
-    uaccess.put(pml4, sx + 24, n_owner(a, n, 1), 4) // stx_gid
+    uaccess.put(pml4, sx + 20, uid, 4) // stx_uid (px42)
+    uaccess.put(pml4, sx + 24, gid, 4) // stx_gid
     uaccess.put(pml4, sx + 28, n_mode(n), 2) // stx_mode
     uaccess.put(pml4, sx + 32, n_ino(n), 8) // stx_ino
-    uaccess.put(pml4, sx + 40, n_size(n), 8) // stx_size
-    uaccess.put(pml4, sx + 48, n_blocks(n), 8) // stx_blocks
-    uaccess.put(pml4, sx + 64, tsec(n_time(n, 0)), 8) // stx_atime (px36: signed)
-    uaccess.put(pml4, sx + 72, tnsec(n_time(n, 0)), 4)
-    uaccess.put(pml4, sx + 80, tsec(n_time(n, 3)), 8) // stx_btime
-    uaccess.put(pml4, sx + 88, tnsec(n_time(n, 3)), 4)
-    uaccess.put(pml4, sx + 96, tsec(n_time(n, 2)), 8) // stx_ctime
-    uaccess.put(pml4, sx + 104, tnsec(n_time(n, 2)), 4)
-    uaccess.put(pml4, sx + 112, tsec(n_time(n, 1)), 8) // stx_mtime
-    uaccess.put(pml4, sx + 120, tnsec(n_time(n, 1)), 4)
+    uaccess.put(pml4, sx + 40, size, 8) // stx_size
+    uaccess.put(pml4, sx + 48, blocks, 8) // stx_blocks
+    uaccess.put(pml4, sx + 64, tsec(at), 8) // stx_atime (px36: signed)
+    uaccess.put(pml4, sx + 72, tnsec(at), 4)
+    uaccess.put(pml4, sx + 80, tsec(bt), 8) // stx_btime
+    uaccess.put(pml4, sx + 88, tnsec(bt), 4)
+    uaccess.put(pml4, sx + 96, tsec(ct), 8) // stx_ctime
+    uaccess.put(pml4, sx + 104, tnsec(ct), 4)
+    uaccess.put(pml4, sx + 112, tsec(mt), 8) // stx_mtime
+    uaccess.put(pml4, sx + 120, tnsec(mt), 4)
     uaccess.put(pml4, sx + 128, n_rdev(n, 0), 4) // stx_rdev_major
     uaccess.put(pml4, sx + 132, n_rdev(n, 1), 4) // stx_rdev_minor
     uaccess.put(pml4, sx + 136, n_major(n), 4) // stx_dev_major (px63: 254 for a volume's disk)
