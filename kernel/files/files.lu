@@ -8140,8 +8140,8 @@ fn put_statx(a: u64, pml4: u64, sx: u64, n: u64) -> u64 {
     uaccess.put(pml4, sx + 48, blocks, 8) // stx_blocks
     uaccess.put(pml4, sx + 64, tsec(at), 8) // stx_atime (px36: signed)
     uaccess.put(pml4, sx + 72, tnsec(at), 4)
-    uaccess.put(pml4, sx + 80, tsec(bt), 8) // stx_btime
-    uaccess.put(pml4, sx + 88, tnsec(bt), 4)
+    uaccess.put(pml4, sx + 80, tsec(n_time(n, 3)), 8) // stx_btime (the control: fetched again)
+    uaccess.put(pml4, sx + 88, tnsec(n_time(n, 3)), 4)
     uaccess.put(pml4, sx + 96, tsec(ct), 8) // stx_ctime
     uaccess.put(pml4, sx + 104, tnsec(ct), 4)
     uaccess.put(pml4, sx + 112, tsec(mt), 8) // stx_mtime
