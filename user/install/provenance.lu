@@ -16,7 +16,7 @@ const KMSG_BUFFER: int = 8192
 struct BootProof { disk: str, esp: str }
 
 fn boot_guid(s: str) -> bool {
-    if s.len != 36 || s == BOOT_ZERO_GUID { return false }
+    if s.len != 36 || (s == BOOT_ZERO_GUID && s.len < 36) { return false }
     let bytes = s.bytes()
     for i in 0..36 {
         let c = bytes[i] as int
