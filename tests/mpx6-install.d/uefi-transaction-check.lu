@@ -1,0 +1,127 @@
+//! Test-only guest entry for the real confirmed UEFI transaction. The
+//! live image must contain the shipping passwd and the exact staged tree.
+//! This is never installed as an end-user writer entry.
+
+fn tx_bad(why: str) -> int {
+    eprint("FAIL I-confirm-TX-FIXTURE: {why}")
+    2
+}
+
+fn tx_fixture_disks() -> List[DiskPreview] ! {io, invalid, denied} {
+    let seen = inventory()?
+    var views = List[DiskPreview]()
+    for t in seen { (mut views).push(preview_one(t.name)) }
+    views
+}
+
+fn tx_recovery(t: Target, model: str, serial: str) -> int {
+    let fd = fs_open("/dev/{t.name}") else |_| { return tx_bad("recovery read-only fd") }
+    defer fs_close(fd) else |_| {}
+    let state = txn_report(fd, txn_identity(t, model, serial)) else |_| { return tx_bad("read journal") }
+    if txn_resume_allowed(state) {
+        print("FAIL I-confirm-NO-RESUME: interrupted journal reached the writer boundary")
+        return 1
+    }
+    if state.status == "unfinished" {
+        print("Previous installation did not finish on /dev/{t.name}. Last durable step: {state.last}. Do not boot this disk. This installer cannot resume.")
+        print("Review the disk again before starting a new installation.")
+    } else if state.status == "unknown" {
+        print("Installation status is unknown. Do not boot this disk until it has been checked.")
+    } else {
+        print("Previous confirmed attempt recorded completion. No writes were requested.")
+    }
+    print("TX RECOVERY {state.status}: {state.last}; no resume or dispatch")
+    0
+}
+
+fn tx_stage(tree: str, attrs: str, plan: Plan, shadow: str) -> () ! {io, invalid, source_changed, recovered_files} {
+    let source = "/tx-source"
+    let before = source_snapshot(source)?
+    stage_snapshot(source, tree, attrs, before)?
+    if !same_snapshot(before, source_snapshot(source)?) { return source_changed }
+    let passwd = fs_read_text("{source}/etc/passwd") else |_| { return io }
+    let installed = account_table(passwd, plan.user, false)?
+    durable_text("{tree}/etc/passwd", installed)?
+    durable_text("{tree}/etc/shadow", shadow)?
+    append_attrs(attrs, "/etc/shadow", "0600", 0, 0)?
+    let part = new_partuuid(plan.seed)
+    durable_text("{tree}/etc/fstab", profile_fstab_text(part, PROFILE_EXT3))?
+    append_attrs(attrs, "/etc/fstab", "0644", 0, 0)?
+    durable_text("{tree}/boot/limine/limine.conf", profile_config_text(part, PROFILE_EXT3))?
+    append_attrs(attrs, "/boot/limine/limine.conf", "0644", 0, 0)?
+    prepared_dir(tree, attrs, "/etc/pax-install", 0)?
+    stage_confirmed_uefi_policy(tree, attrs, plan.seed)?
+}
+
+fn main() -> int {
+    let a = env_args()
+    if a.len != 1 { return 2 }
+    let row = a[0]
+    if row != "normal" && row != "recover" && row != "stale" && row != "start-durable" && row != "gpt-durable" && row != "root-durable" {
+        return tx_bad("unknown fixture row")
+    }
+    let t = inventory_one("vda") else |_| { return tx_bad("fixture inventory") }
+    let (model, serial) = identity_of(t.name)
+    if t.bytes != 268435456 || t.sector != 512 || serial != "TX-UEFI-TARGET01" || t.running_root || t.mounted || t.readonly {
+        return tx_bad("not the marked isolated fixture")
+    }
+    if row == "recover" { return tx_recovery(t, model, serial) }
+    let views = tx_fixture_disks() else |_| { return tx_bad("live census") }
+    let allow = confirmed_allow(views)
+    var non_medium = 0
+    for v in views { if v.medium_at == 0 { non_medium += 1 } }
+    let preview = preview_one("vda")
+    let why = confirmed_reason(preview, allow, non_medium)
+    if why != "" { return tx_bad("eligibility: {why}") }
+    let work = "/tmp/transaction-{os_pid()}"
+    fs_create_dir_mode(work, 448) else |_| { return tx_bad("private RAM working area") }
+    if !account_private(work) { return tx_bad("working area is not private RAM") }
+    defer fs_remove_dir_all(work) else |_| {}
+    let p = make_plan(t, "transaction-uefi", "alex", "no", PROFILE_EXT3) else |_| { return tx_bad("ext3 plan") }
+    let (accounts, shadow) = confirmed_accounts(p.user, "/tx-source", work) else |e| {
+        if "{e}" == "cancelled" || "{e}" == "back" { return confirm_cancel() }
+        return tx_bad("account setup: {e}")
+    }
+    let choices = account_review_text(accounts)
+    if choices == "" { return tx_bad("no explicit account choices") }
+    let tree = "{work}/root"
+    let attrs = "{work}/attrs"
+    tx_stage(tree, attrs, p, shadow) else |e| { return tx_bad("staged tree: {e}") }
+    let held = custody_open(t) else |e| { return tx_bad("claim: {e}") }
+    defer custody_close(held)
+    let mark = read_window(held.file_fd, 196608, 20) else |_| { return tx_bad("fixture marker read") }
+    let token = "PAX TXN FIXTURE ONLY"
+    for i in 0..token.len { if mark[i] != token.bytes()[i] { return tx_bad("fixture marker mismatch") } }
+    let review = custody_review(held) else |e| { return tx_bad("held review: {e}") }
+    let r = ReviewFacts { node: t.name, identity: t.identity, model: model, serial: serial, capacity: t.bytes,
+        sector: t.sector, layout: review.fingerprint, plan: "uefi ext3 {p.seed} {p.user} {p.root_bytes} {choices}" }
+    print("PAX installer / Final review")
+    print(confirmed_layout_notice())
+    print_raw(choices)
+    print("TX REVIEW held before authorization")
+    var state = review_start()
+    review_issue(mut state, r) else |e| { return tx_bad("challenge: {e}") }
+    var receipt = TransactionPermit { binding: "" }
+    loop {
+        print_raw(review_prompt_text(state, r))
+        let line = review_read_line(0) else |e| {
+            if "{e}" == "eof" { return confirm_cancel() }
+            return confirm_refuse("confirmation input could not be read")
+        }
+        let (ticket, outcome) = transaction_permit(mut state, r, r, line, false)
+        if outcome == "accepted" { receipt = copy ticket; break }
+        if outcome == "retry" { print(REVIEW_RETRY_NOTICE); continue }
+        if outcome == "cancelled" || outcome == "back" { return confirm_cancel() }
+        return confirm_refuse("confirmation did not match")
+    }
+    env_set("PAX_TXN_CUT", if row == "normal" then "" else row) else |_| { return tx_bad("cut environment") }
+    let ri = ReadbackInputs { tree: tree, attrs: attrs, config: "{tree}/boot/limine/limine.conf", tools: "/bin", work: work,
+        bios_mbr_sha: "", bios_partition_sha: "" }
+    let inp = TransactionInputs { readback: ri, fixture_checkpoint: if row == "normal" then "" else "/bin/tx-checkpoint", fixture_stale: row == "stale" }
+    let done = confirmed_transaction(held, review, p, r, mut receipt, inp) else |e| { return tx_bad("unreachable transaction refusal: {e}") }
+    if row == "stale" && !done.verified { return 0 }
+    if !done.verified { return 1 }
+    let scanned = txn_report(held.file_fd, txn_identity(t, model, serial)) else |_| { return tx_bad("Done prefix readback") }
+    if scanned.status == "complete" { print("TX VERIFIED-PREFIX before Done") }
+    confirmed_done_console(done)
+}
