@@ -4777,7 +4777,7 @@ fn find(v: u64, d: u64, name: u64, len: u64, hint: bool) -> (u64, u64, u64, u64)
 /// or an extent volume's directory is damaged.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
     count(DC_LOOKUPS)
-    let (blk, _o, _p, ino) = find(v, d, name, len, true)
+    let (blk, _o, _p, ino) = find(v, d, name, len, false) // control A: the hints bypassed
     if blk == BAD { if ino == BAD { LOOKUP_BAD } else { 0 } } else { ino }
 }
 
