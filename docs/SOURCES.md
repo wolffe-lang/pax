@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## A resident read's words in its node
+
+- PAX at `d0e95ed38` with #1016's commits (a read's single fetch): `kernel/tree`'s `size_checked`, `touch_read`,
+  `read`, the binder `vrec`, `inode_new` and every call there that changes a volume inode's size or times,
+  `kernel/ext2`'s `inode`, `iloc`, `size_at`, `atime_due` and `time_at`, `kernel/block`'s buffer headers, `cached`,
+  `find` and the paths that give a buffer back, `kernel/volume`, `kernel/files`' `file_read` and `pread_at`, and
+  `tests/mpx6-ext2-cache` with `user/elf/churn.c`. Relatime's rule as `kernel/ext2`'s `atime_due` states it. No other
+  kernel's or file system's source was consulted.
+
 ## Large directories' lookup hints
 
 - PAX at `628b2fca` (a read's inode fetches): `kernel/ext2`'s `find`, `lookup`, `entry_at`, `add`, `remove`,
