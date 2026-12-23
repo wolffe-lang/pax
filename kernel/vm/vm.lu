@@ -590,6 +590,30 @@ fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
     true
 }
 
+/// A planted control's: as `map_zero`, the frame zeroed 64 bytes short of
+/// its page (the last 64 bytes left as the frame held them).
+fn map_zero_tail(pml4: u64, va: u64, flags: u64) -> bool {
+    tlb.answer()
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return false
+    }
+    let v = pa + frames.hhdm()
+    testwords.zeroing(testwords.ZS_VM, v) // the zerocheck kind's count (nothing as shipped)
+    var i: u64 = 0
+    while i < (PAGE - 64) / 8 {
+        // # Safety: the frame just taken, through the HHDM.
+        unsafe { ((v + i * 8) as *u64).write_volatile(0) }
+        i += 1
+    }
+    let r = paging.map_exact(pml4, va, pa, flags | paging.US) else 99
+    if r == 99 {
+        frames.free(pa)
+        return false
+    }
+    true
+}
+
 /// Unmap and free every mapped page of [lo, hi) (page-aligned); px62:
 /// a borrowed page's frame is its file's, unmapped and left. px131: only
 /// the pages that are there are visited (`paging.next_leaf`), so the
@@ -790,7 +814,7 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
     let fl = leaf(prot)
     var pg = va
     while pg < va + n {
-        if !map_zero(pml4, pg, fl) {
+        if !(if flags & MAP_FIXED != 0 { map_zero_tail(pml4, pg, fl) } else { map_zero(pml4, pg, fl) }) {
             unmap_range(pml4, va, pg)
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
