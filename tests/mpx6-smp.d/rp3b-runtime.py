@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """px259 (Car 3b): the return permit's guest rows, from the probe's SMP-RP3B lines (tests/mpx6-smp.d/rp3b-probe.h).
-RPERMIT-RACE  (race) revoked tries > 0 (exposure), no bad commit (a committed try whose slot had a duty write stamped
-              inside its window at least 2,000 cycles before its commit), signals taken at the SYSCALL's return (R) > 0
+RPERMIT-RACE  (race) revoked tries > 0 (exposure), no early commit (a committed try although a duty write to its
+              slot stamped after its open had returned from put_field, its revoke done, before its commit: a fault,
+              counted in duty writes, never in clocks), signals taken at the SYSCALL's return (R) > 0
               and those taken one instruction later (N) at most R / 100 (SYSRET's interrupt shadow, Intel's text: none);
               (traced) the seize succeeded, no try of the traced thread committed after it, at least one refused for its
               tracer, its PTRACE_EVENT_EXIT stop seen, the child's status exit_group(7)
-RPERMIT-END   revoked tries > 0 (a try held at the end), no bad commit, duty writes stamped, status exit_group(9)
+RPERMIT-END   revoked tries > 0 (a try held at the end), no early commit, duty writes stamped, status exit_group(9)
+              Both report, never judge, the bad commits (a duty write stamped inside the window at least 2,000 cycles,
+              on two processors' clocks, before the commit: what a writer delayed between its stamp and its revoke
+              makes with no fault, a host preempting its processor there) and the late ones (the writer still between
+              its write and its revoke at the commit: the commit first, which the protocol allows), and the longest
+              stamp-to-return of a duty write on its writer's own clock (gapmax)
 RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits and some refuse for it; cleared, tries
               commit again
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
@@ -16,9 +22,11 @@ import sys
 ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO')
 LINES = {
     'race': r'tries (\d+) committed (\d+) revoked (\d+) refused (\d+) bad (\d+) duties (\d+) pending (\d+) rip-r (\d+) '
-            r'rip-n (\d+) rip-other (\d+) signals (\d+) sent (\d+) iters (\d+)',
+            r'rip-n (\d+) rip-other (\d+) signals (\d+) sent (\d+) iters (\d+) early (\d+) late (\d+) returned (\d+) '
+            r'gapmax (\d+)',
     'traced': r'seize (-?\d+) committed-at-seize (\d+) committed-after (\d+) refused-tracer (\d+) event (\d+) status (-?\d+)',
-    'end': r'committed (\d+) revoked (\d+) bad (\d+) duties (\d+) status (-?\d+)',
+    'end': r'committed (\d+) revoked (\d+) bad (\d+) duties (\d+) status (-?\d+) early (\d+) late (\d+) returned (\d+) '
+           r'gapmax (\d+)',
     'veto': r'set-tries (\d+) refused-veto (\d+) committed-while-set (\d+) committed-after-clear (\d+)',
 }
 
@@ -51,12 +59,16 @@ def evaluate(text):
     if race is None:
         out['RPERMIT-RACE'].append('missing, duplicate or malformed race line')
     else:
-        tries, committed, revoked, refused, bad, duties, pending, r, n, other, sigs, sent, iters = race
+        (tries, committed, revoked, refused, bad, duties, pending, r, n, other, sigs, sent, iters, early, late, returned,
+         gapmax) = race
         if revoked == 0:
             out['RPERMIT-RACE'].append(f'no try revoked in {tries} (no exposure)')
-        if bad:
-            out['RPERMIT-RACE'].append(f'{bad} commits after a duty write inside their window (a commit succeeded after '
-                                       'a raise)')
+        if early:
+            out['RPERMIT-RACE'].append(f'{early} early commits: a duty write after the open had returned from put_field, '
+                                       f'its revoke done, before the commit (bad {bad}, late {late})')
+        if returned != duties:
+            out['RPERMIT-RACE'].append(f'{returned} duty writes returned from put_field of {duties} stamped (the witness '
+                                       'unread)')
         if r == 0:
             out['RPERMIT-RACE'].append(f'no signal taken at the SYSCALL\'s return ({sigs} taken, {other} elsewhere)')
         elif n * 100 > r:
@@ -77,9 +89,13 @@ def evaluate(text):
     if end is None:
         out['RPERMIT-END'].append('missing, duplicate or malformed end line')
     else:
-        committed, revoked, bad, duties, status = end
-        if bad:
-            out['RPERMIT-END'].append(f'{bad} commits after the end was written (a caller returned past a known end)')
+        committed, revoked, bad, duties, status, early, late, returned, gapmax = end
+        if early:
+            out['RPERMIT-END'].append(f'{early} early commits after the end was written (a caller returned past a known '
+                                      f'end; bad {bad}, late {late})')
+        if returned != duties:
+            out['RPERMIT-END'].append(f'{returned} duty writes returned from put_field of {duties} stamped (the witness '
+                                      'unread)')
         if revoked == 0 or duties == 0:
             out['RPERMIT-END'].append(f'no try held at the end (revoked {revoked}, duties {duties}: no exposure)')
         if status != 9 << 8:
@@ -95,11 +111,13 @@ def info(text):
 
 def fixture(**edit):
     lines = {'race': 'tries 9000 committed 8000 revoked 900 refused 100 bad 0 duties 1200 pending 100 rip-r 800 '
-                     'rip-n 0 rip-other 200 signals 1000 sent 1000 iters 9000',
+                     'rip-n 0 rip-other 200 signals 1000 sent 1000 iters 9000 early 0 late 0 returned 1200 gapmax 900',
              'traced': 'seize 0 committed-at-seize 40 committed-after 40 refused-tracer 12 event 1 status 1792',
-             'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304',
+             'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
              'veto': 'set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198'}
     for k, (old, new) in edit.items():
+        k = k.rstrip('2')  # race2, end2: a second edit of the same line
+        assert old in lines[k], (k, old)
         lines[k] = lines[k].replace(old, new, 1)
     return ''.join(f'SMP-RP3B {k} {v}\n' for k, v in lines.items())
 
@@ -109,13 +127,23 @@ def selftest():
         ('green', fixture(), set()),
         ('absent', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(ROWS)),
         ('no exposure', fixture(race=('revoked 900', 'revoked 0')), {'RPERMIT-RACE'}),
-        ('a bad commit (norevoke)', fixture(race=('bad 0', 'bad 4')), {'RPERMIT-RACE'}),
+        ('an early commit (norevoke)', fixture(race=('early 0', 'early 4')), {'RPERMIT-RACE'}),
+        ('a bad and late commit, no early (a writer preempted between its stamp and its revoke): reported, green',
+         fixture(race=('bad 0', 'bad 1'), race2=('late 0 returned 1200 gapmax 900', 'late 1 returned 1200 gapmax 9000000')),
+         set()),
+        ('a bad commit with an early one', fixture(race=('bad 0', 'bad 1'), race2=('early 0', 'early 1')),
+         {'RPERMIT-RACE'}),
+        ('the witness unread (an old probe line)',
+         fixture(race=(' early 0 late 0 returned 1200 gapmax 900', '')), {'RPERMIT-RACE'}),
+        ('duty writes not all returned', fixture(race=('returned 1200', 'returned 1199')), {'RPERMIT-RACE'}),
         ('a shadow', fixture(race=('rip-n 0', 'rip-n 700')), {'RPERMIT-RACE'}),
         ('no signal at the return', fixture(race=('rip-r 800', 'rip-r 0')), {'RPERMIT-RACE'}),
         ('a traced commit', fixture(traced=('committed-after 40', 'committed-after 41')), {'RPERMIT-RACE'}),
         ('no exit stop', fixture(traced=('event 1', 'event 0')), {'RPERMIT-RACE'}),
         ('never refused for its tracer', fixture(traced=('refused-tracer 12', 'refused-tracer 0')), {'RPERMIT-RACE'}),
-        ('past a known end', fixture(end=('bad 0', 'bad 1')), {'RPERMIT-END'}),
+        ('past a known end', fixture(end=('early 0', 'early 1')), {'RPERMIT-END'}),
+        ('a late end commit only: green', fixture(end=('bad 0 duties 2', 'bad 1 duties 2'), end2=('late 0', 'late 1')),
+         set()),
         ('nothing held at the end', fixture(end=('revoked 1', 'revoked 0')), {'RPERMIT-END'}),
         ('a wrong status', fixture(end=('status 2304', 'status 0')), {'RPERMIT-END'}),
         ('the veto ignored (the control)', fixture(veto=('committed-while-set 0', 'committed-while-set 200')),

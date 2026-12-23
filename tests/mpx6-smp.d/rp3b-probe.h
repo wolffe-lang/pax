@@ -15,7 +15,10 @@
 #define RP_GET 0x5105fd25L
 #define RP_WATCH 0x5105fd26L
 enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF_TRACER, RP_REF_PENDING, RP_REF_OTHER,
-       RP_WATCHED, RP_LAST, RP_REF_VETO };
+       RP_WATCHED, RP_LAST, RP_REF_VETO,
+       /* the witness (testwords.lu's counters 12..18): duty writes at the open, at the commit, returned at the commit,
+          returned; early and late commits; the longest stamp-to-return of a duty write, its writer's own TSC */
+       RP_OPEN_SEQ, RP_PRE_SEQ, RP_PRE_DONE, RP_DONE, RP_EARLY, RP_LATE, RP_GAPMAX };
 #define RP_VETO 0x5105fd27L
 static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
 extern char rp_ret_r[], rp_ret_n[];
@@ -26,6 +29,11 @@ static __attribute__((noinline)) L rp_call(U spin) {
     return r;
 }
 static L rp_get(U i) { return sc(NR_GETPPID, RP_GET, i, 0); }
+/* the witness's four, at the end of the race and end lines */
+static void rp_witness(struct ln *l) {
+    ls(l, " early "); ld(l, rp_get(RP_EARLY)); ls(l, " late "); ld(l, rp_get(RP_LATE)); ls(l, " returned ");
+    ld(l, rp_get(RP_DONE)); ls(l, " gapmax "); ld(l, rp_get(RP_GAPMAX));
+}
 static void rp_pin(U cpu) { U m = 1UL << cpu; sc(NR_SETAFFINITY, 0, 8, &m); }
 static void rp_usr1(int sig, void *info, void *uc) {
     (void)sig; (void)info;
@@ -104,7 +112,7 @@ static void row_rp3b(void) {
     ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES));
     ls(&l, " pending "); ld(&l, rp_get(RP_REF_PENDING)); ls(&l, " rip-r "); ld(&l, rp_r); ls(&l, " rip-n ");
     ld(&l, rp_n); ls(&l, " rip-other "); ld(&l, rp_other); ls(&l, " signals "); ld(&l, rp_sigs); ls(&l, " sent ");
-    ld(&l, sent); ls(&l, " iters "); ld(&l, rp_iters); le(&l);
+    ld(&l, sent); ls(&l, " iters "); ld(&l, rp_iters); rp_witness(&l); le(&l);
     /* traced: seize the child's looper with PTRACE_O_TRACEEXIT, then the child's exit_group(7) */
     L pid = rp_child(200000, 7);
     while (!rp_shared[0] || rp_shared[1] < 10) yield();
@@ -131,7 +139,7 @@ static void row_rp3b(void) {
     wait4(pid, &cs, 0, 0);
     ls(&l, "SMP-RP3B end committed "); ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED));
     ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
-    lsd(&l, cs); le(&l);
+    lsd(&l, cs); rp_witness(&l); le(&l);
     /* veto (Car 3c): the journal veto set, 200 tries; cleared, 200 more */
     if (sc(NR_GETPPID, RP_VETO, 1, 0) == -38) {
         say("SMP-RP3B veto absent: the kernel answered ENOSYS");
