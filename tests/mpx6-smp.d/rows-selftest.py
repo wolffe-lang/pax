@@ -871,6 +871,94 @@ case('tscafter fallback: an early answer is red', tsc_text(kind='tscfallback', f
      TFA, TWP, {'TSC-AFTER-FALLBACK'}, why=r"1 answers before the clock's")
 case('tscafter fallback before the TSC path: no call compared is red', tsc_text(calls=0, **FB), TFA, TWP,
      {'TSC-AFTER-FALLBACK'}, why=r'0 calls compared')
+# The zeroing check (the ZERO-* rows, the zerocheck kind at 1 and at 16 processors): the test kernel fills each page it
+# is about to zero for a process first and counts each zeroing by its site; the probe reads every page it is handed at
+# its first read, a worker a processor (zero-probe.h)
+ZW = ('testwords: pax.zerocheck (a test kernel): every page zeroed for a process first filled with 0x5a, every new page '
+      'table read\n')
+ZSITES = ['vm', 'madvise', 'exec', 'load', 'stack', 'table']
+ZSTEPS = {'bss': 50, 'stack': 64, 'mmap': 486, 'brk': 80, 'reuse': 256, 'dontneed': 16}
+ZALL = {'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES'}
+ZVM = {'ZERO-MMAP', 'ZERO-BRK', 'ZERO-REUSE'}
+ZGUARD = {'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
+
+
+def zero_text(n=16, bad=(), failed=(), pages=None, missing=(), dirty=0, tables=900, fills=None, word=True,
+              done=True, status=(), panic=''):
+    """bad: steps whose pages hold 0x5a (a plant's tail), as STEP or STEP@WORKER; failed, missing: STEP@WORKER;
+    pages: {STEP: pages read a worker}; fills: {SITE: the kernel's count}; status: workers that ended otherwise."""
+    counts = {**dict(vm=12000 + 700 * n, madvise=16 * n, exec=40 * n, load=60, stack=70 * n, table=tables), **(fills or {})}
+
+    def report():
+        return ('testwords: zerocheck' + ''.join(f' {s} {counts[s]}' for s in ZSITES) +
+                f'\ntestwords: zerocheck tables {tables} dirty {dirty} first-entry {256 if dirty else "none"}\n')
+
+    def line(step, w):
+        key = f'{step}@{w}'
+        if key in missing:
+            return ''
+        if key in failed:
+            return f'SMP-ZERO step {step} worker {w} failed mmap\n'
+        k = (pages or {}).get(step, ZSTEPS[step])
+        if step in bad or key in bad:
+            return f'SMP-ZERO step {step} worker {w} pages {k} bad {k * 8} first 0x7f0000010fc0 value 0x5a5a5a5a5a5a5a5a\n'
+        return f'SMP-ZERO step {step} worker {w} pages {k} bad 0\n'
+    out = (head('zerocheck') + PDS + (ZW if word else '') + block('start', proc(n)) +
+           f'SMP-ZERO start pid 1 workers {n}\n' + line('bss', 0) + report())
+    for w in range(1, n + 1):
+        out += ''.join(line(st, w) for st in ZSTEPS)
+    out += panic
+    out += ''.join(f'SMP-ZERO worker {w} pid {w + 40} status 0xb wait {w + 40}\n' for w in status)
+    out += report()
+    return out + ('SMP-ZERO done\n' if done else '') + tail()
+
+
+for n in (1, 16):
+    ZA = ['--kind', 'zerocheck', '--smp', str(n), '--lockled']
+    ZG = ZGUARD if n > 1 else ZGUARD - {'SMP-PIN'}  # SMP-PIN silent with no application processor
+    z = f'zerocheck at {n}'
+    case(f'{z} green', zero_text(n), ZA, ZG | ZALL, set(),
+         says=rf'^PASS ZERO-MMAP .*mmap: {486 * n} pages read by {n} workers, 0 words not 0; {12000 + 700 * n} filled at vm')
+    case(f'{z} green, the bss row', zero_text(n), ZA, ZG | ZALL, set(),
+         says=rf'^PASS ZERO-BSS .*bss: {50 * (n + 1)} pages read by {n + 1} workers, 0 words not 0; {40 * n} filled at exec, 60 filled at load')
+    case(f'{z} green under TCG', zero_text(n), ZA, ZG | ZALL, set(), meta=TCG)
+    case(f'{z}: plant mmap, a MAP_NORESERVE page 64 bytes short', zero_text(n, bad=('mmap',)), ZA, ZG | ZALL - {'ZERO-MMAP'},
+         {'ZERO-MMAP'}, why=r'^FAIL ZERO-MMAP .*worker 1: 3888 words not 0 in 486 pages, the first 0x7f0000010fc0 0x5a5a5a5a5a5a5a5a')
+    case(f'{z}: plant brk tail', zero_text(n, bad=('brk',)), ZA, ZG | ZALL - {'ZERO-BRK'}, {'ZERO-BRK'})
+    case(f'{z}: plant reuse tail', zero_text(n, bad=('reuse',)), ZA, ZG | ZALL - {'ZERO-REUSE'}, {'ZERO-REUSE'})
+    case(f'{z}: plant exec tail, execve\'s pages 64 bytes short', zero_text(n, bad=tuple(f'bss@{w}' for w in range(1, n + 1))),
+         ZA, ZG | ZALL - {'ZERO-BSS'}, {'ZERO-BSS'}, why=r'^FAIL ZERO-BSS .*worker 1: 400 words not 0 in 50 pages')
+    case(f'{z}: plant table half, page tables half zeroed', zero_text(n, dirty=850), ZA, ZG | ZALL - {'ZERO-TABLES'},
+         {'ZERO-TABLES'}, why=r'850 of 900 new page tables not zero after their zeroing, the first at entry 256')
+    case(f'{z}: plant dontneed tail', zero_text(n, bad=('dontneed',)), ZA, ZG | ZALL - {'ZERO-DONTNEED'},
+         {'ZERO-DONTNEED'})
+    case(f'{z}: plant stack tail, a promised page 64 bytes short', zero_text(n, bad=('stack',)), ZA,
+         ZG | ZALL - {'ZERO-STACK'}, {'ZERO-STACK'})
+    case(f'{z}: the kernel-started image\'s bss not zero is red', zero_text(n, bad=('bss@0',)), ZA,
+         ZG | ZALL - {'ZERO-BSS'}, {'ZERO-BSS'}, why=r'worker 0: 400 words not 0')
+    case(f'{z}: a step that failed is red', zero_text(n, failed=(f'brk@{n}',)), ZA, ZG | ZALL - {'ZERO-BRK'},
+         {'ZERO-BRK'}, why=rf'worker {n} failed: mmap')
+    case(f'{z}: a worker\'s step missing is red', zero_text(n, missing=(f'reuse@{n}',)), ZA,
+         ZG | ZALL - {'ZERO-REUSE'}, {'ZERO-REUSE'}, why=rf'no line from worker {n} \(1 of {n} missing\)')
+    case(f'{z}: too few pages read is red', zero_text(n, pages={'mmap': 480}), ZA, ZG | ZALL - {'ZERO-MMAP'},
+         {'ZERO-MMAP'}, why=r'480 pages read, at least 486 wanted')
+    case(f'{z}: a site\'s fill unseen is red: the stack', zero_text(n, fills={'stack': 10}), ZA,
+         ZG | ZALL - {'ZERO-STACK'}, {'ZERO-STACK'}, why=rf'10 pages filled at the stack site, at least {64 * n} wanted')
+    case(f'{z}: a site\'s fill unseen is red: kernel/vm, three rows', zero_text(n, fills={'vm': 0}), ZA,
+         ZG | ZALL - ZVM, ZVM, why=rf'0 pages filled at the vm site, at least {500 * n} wanted')
+    case(f'{z}: a site\'s fill unseen is red: the loader', zero_text(n, fills={'load': 31}), ZA,
+         ZG | ZALL - {'ZERO-BSS'}, {'ZERO-BSS'}, why=r'31 pages filled at the load site, at least 32 wanted')
+    case(f'{z}: a site\'s fill unseen is red: MADV_DONTNEED', zero_text(n, fills={'madvise': 16 * n - 1}), ZA,
+         ZG | ZALL - {'ZERO-DONTNEED'}, {'ZERO-DONTNEED'})
+    case(f'{z}: too few tables read is red, and their fills too', zero_text(n, tables=9), ZA,
+         ZG | ZALL - {'ZERO-TABLES'}, {'ZERO-TABLES'},
+         why=rf'9 page tables read, at least {4 * n + 16} wanted; 9 pages filled at the table site')
+    case(f'{z}: a worker that ended otherwise makes every row red', zero_text(n, status=(1,)), ZA, ZG, ZALL,
+         why=r'worker 1 ended with status 0xb')
+    case(f'{z}: a panic makes every row red', zero_text(n, panic='PANIC testwords: something\n'), ZA, ZG, ZALL,
+         why=r'the kernel said: PANIC testwords: something')
+    case(f'{z}: no end is red', zero_text(n, done=False), ZA, ZG, ZALL, why=r'no `SMP-ZERO done` line')
+    case(f'{z} misfire: no word line is no reading', zero_text(n, word=False), ZA, {'LOCK-RANK-CLEAN'}, set(), noread=ZALL)
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
@@ -4254,5 +4342,14 @@ else:
     bad += 1
     print(f'FAIL ROWS-SELFTEST bench writes each OUTPUT line in one call: identity() '
           f'{"not found" if not m else f"makes {len(calls)} output call(s) {calls}, the whole line in one: {whole}"}')
-print(f'rows-selftest: {len(cases) + 1 - bad} of {len(cases) + 1} cases as expected')
+# The zeroing check's sites: the shipped kernel's inert words name them as the test build's do, number for number (the
+# kernel passes the shipped names; the test build counts by its own)
+zc = lambda f: sorted(re.findall(r'^pub const (ZS_\w+): u64 = (\d+)$', f.read_text(), re.M))
+ztest, zship = zc(HERE / 'testwords.lu'), zc(HERE.parents[1] / 'kernel' / 'testwords' / 'testwords.lu')
+if ztest and ztest == zship:
+    print(f'PASS ROWS-SELFTEST the zeroing check\'s sites: the shipped words name the test build\'s {len(ztest)}, number for number')
+else:
+    bad += 1
+    print(f'FAIL ROWS-SELFTEST the zeroing check\'s sites: test build {ztest}, shipped {zship}')
+print(f'rows-selftest: {len(cases) + 2 - bad} of {len(cases) + 2} cases as expected')
 sys.exit(1 if bad else 0)

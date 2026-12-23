@@ -491,7 +491,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
-        'TSC-AFTER', 'TSC-AFTER-FALLBACK']
+        'TSC-AFTER', 'TSC-AFTER-FALLBACK',
+        'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
@@ -508,6 +509,18 @@ TSC_WORD = "testwords: pax.tscafter (a test kernel): each relative wait's tick r
 TSC_WORKERS = 4
 TSC_WAITS = 500
 TSC_LATE_PER_MILLE = 20
+# The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
+# the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
+# wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
+# times the workers plus a floor, so no row passes with its sites' fill unseen; and the least page tables read (a
+# space's own are at least seven: its PML4 and three for the text and three for the stack), so no row passes on a handful
+ZERO_WORD = ('testwords: pax.zerocheck (a test kernel): every page zeroed for a process first filled with 0x5a, '
+             'every new page table read')
+ZERO_SITES = {'vm': (500, 0), 'madvise': (16, 0), 'exec': (32, 0), 'load': (0, 32), 'stack': (64, 0), 'table': (4, 16)}
+ZERO_STEPS = {'bss': ('ZERO-BSS', 32, ('exec', 'load')), 'stack': ('ZERO-STACK', 64, ('stack',)),
+              'mmap': ('ZERO-MMAP', 486, ('vm',)), 'brk': ('ZERO-BRK', 80, ('vm',)), 'reuse': ('ZERO-REUSE', 256, ('vm',)),
+              'dontneed': ('ZERO-DONTNEED', 16, ('madvise',))}
+ZERO_TABLES_EACH, ZERO_TABLES_FLOOR = 4, 16
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -515,7 +528,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2180,6 +2193,86 @@ elif a.kind == 'rsscheck':
             why.append('no `SMP-RSS done` line')
         info.append(f'steps {" ".join(RSS_STEPS)}')
         say(row, why, info)
+elif a.kind == 'zerocheck':
+    # The zeroing check. The test kernel given `pax.zerocheck` fills each page it is about to zero for a process with
+    # 0x5a bytes first and counts each zeroing by its site; it reads each new page table just after its zeroing (a
+    # dirty one counted, then zeroed). The probe (zero-probe.h) reads its own bss (worker 0, the kernel's load), then a
+    # worker a processor, each an exec'd image, reads its bss and every page it is handed in five steps at its first
+    # read. A step row (ZERO-BSS, -STACK, -MMAP, -BRK, -REUSE, -DONTNEED): every worker's line for the step, none
+    # failed, no byte not 0, at least ZERO_STEPS' least pages read (the bss step: every worker and the probe itself),
+    # and each of its sites' fills at least ZERO_SITES' least in the kernel's last count line. ZERO-TABLES: no dirty
+    # table, at least ZERO_TABLES_EACH a worker and ZERO_TABLES_FLOOR more read, and the table site's fills as many.
+    # Every row also needs the probe's start line and end and no panic. A boot without the word's line is not a
+    # reading.
+    if ZERO_WORD not in text:
+        for row in [v[0] for v in ZERO_STEPS.values()] + ['ZERO-TABLES']:
+            no_reading(row, f'no `{ZERO_WORD}` line: not a test kernel given pax.zerocheck')
+    else:
+        common = []
+        st = re.search(r'^SMP-ZERO start pid \d+ workers (\d+)$', text, re.M)
+        workers = int(st[1]) if st else 0
+        if not st:
+            common.append('no `SMP-ZERO start` line')
+        if 'SMP-ZERO done' not in text:
+            common.append('no `SMP-ZERO done` line')
+        pan = bad_lines()
+        if pan:
+            common.append(f'the kernel said: {pan[0][:300]}')
+        for m in re.finditer(r'^SMP-ZERO worker (\d+) pid (-?\d+) status (0x[0-9a-f]+) wait (-?\d+)$', text, re.M):
+            common.append(f'worker {m[1]} ended with status {m[3]} (wait {m[4]})')
+        reports = re.findall(r'^testwords: zerocheck((?: (?:vm|madvise|exec|load|stack|table) \d+){6})$', text, re.M)
+        tables = re.findall(r'^testwords: zerocheck tables (\d+) dirty (\d+) first-entry (\d+|none)$', text, re.M)
+        fills = {m[1]: int(m[2]) for m in re.finditer(r' (\S+) (\d+)', reports[-1])} if reports else {}
+
+        def unseen(sites):
+            out = []
+            for site in sites:
+                each, floor = ZERO_SITES[site]
+                least = each * workers + floor
+                if site not in fills:
+                    out.append('no `testwords: zerocheck` count line' if not reports else f'no {site} count')
+                elif fills[site] < least:
+                    out.append(f'{fills[site]} pages filled at the {site} site, at least {least} wanted')
+            return out
+
+        def filled(sites):
+            return ', '.join(f'{fills.get(s, "no")} filled at {s}' for s in sites)
+        steps = {}
+        for m in re.finditer(r'^SMP-ZERO step (\S+) worker (\d+) (?:pages (\d+) bad (\d+)(?: first (0x[0-9a-f]+) value '
+                             r'(0x[0-9a-f]+))?|failed (.*))$', text, re.M):
+            steps.setdefault(m[1], {})[int(m[2])] = (int(m[3]) if m[3] else None, int(m[4]) if m[4] else 0, m[5], m[6], m[7])
+        for step, (row, least, sites) in ZERO_STEPS.items():
+            why = list(common)
+            seen = steps.get(step, {})
+            want = set(range(0 if step == 'bss' else 1, workers + 1))
+            if want - set(seen):
+                why.append(f'no line from worker {min(want - set(seen))} ({len(want - set(seen))} of {len(want)} missing)')
+            pages = bad = 0
+            for w in sorted(seen):
+                n, b, at, val, failed = seen[w]
+                if failed is not None:
+                    why.append(f'worker {w} failed: {failed}')
+                    continue
+                pages += n
+                bad += b
+                if b:
+                    why.append(f'worker {w}: {b} words not 0 in {n} pages, the first {at} {val}')
+                if n < least:
+                    why.append(f'worker {w}: {n} pages read, at least {least} wanted')
+            why += unseen(sites)
+            say(row, why, [f'{step}: {pages} pages read by {len(seen)} workers, {bad} words not 0; {filled(sites)}'])
+        why = list(common)
+        if not tables:
+            why.append('no `testwords: zerocheck tables` line')
+        else:
+            n, dirty, first = int(tables[-1][0]), int(tables[-1][1]), tables[-1][2]
+            if dirty:
+                why.append(f'{dirty} of {n} new page tables not zero after their zeroing, the first at entry {first}')
+            if n < ZERO_TABLES_EACH * workers + ZERO_TABLES_FLOOR:
+                why.append(f'{n} page tables read, at least {ZERO_TABLES_EACH * workers + ZERO_TABLES_FLOOR} wanted')
+        why += unseen(('table',))
+        say('ZERO-TABLES', why, [(f'{tables[-1][0]} new page tables read, {tables[-1][1]} dirty' if tables else 'no count') +
+                                 f'; {filled(("table",))}'])
 elif a.kind in ('tscwait', 'tscfallback'):
     # A relative wait's tick from the TSC. kernel/timer's `after_ns` puts a relative deadline inside the current tick
     # from the TSC when it may, else from the clock (pax#852's reckoning). The test kernel given `pax.tscafter` reckons
@@ -4507,7 +4600,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
                                 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap',
-                                'rsscheck', 'tscwait', 'tscfallback'):
+                                'rsscheck', 'tscwait', 'tscfallback', 'zerocheck'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
