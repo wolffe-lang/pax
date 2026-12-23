@@ -1,0 +1,46 @@
+//! Test-only baseline. The first fixture write is harmless and explicitly
+//! bounded. No actual installer writer is entered.
+
+const LAST_WRITE_OBSERVER: str = "/bin/claim-witness"
+const LAST_WRITE_PAYLOAD: str = "/bin/last-write-witness"
+
+fn last_write_setup(why: str) -> int {
+    eprint("FAIL I-confirm-CUSTODY-LAST-WRITE-SETUP: {why}")
+    2
+}
+
+fn last_write_contender() -> int {
+    let task = os_spawn([LAST_WRITE_OBSERVER, "claimant"]) else |_| { return -1 }
+    os_wait(task) else |_| -1
+}
+
+fn first_phase_only(t: Target) -> int {
+    let c = custody_open(t) else |e| { return last_write_setup("could not acquire the fixture claim: {e}") }
+    defer custody_close(c)
+    if last_write_contender() != 0 { return last_write_setup("the initial checkpoint did not exclude mount and open") }
+    print("LAST-WRITE claimed before reading the review facts")
+    let review = custody_review(c) else |e| { return last_write_setup("could not read the held review: {e}") }
+    custody_revalidate(c, review) else |e| { return last_write_setup("the review changed before the first fixture operation: {e}") }
+    let code = custody_child(c, LAST_WRITE_PAYLOAD, ["first"]) else |e| { return last_write_setup("could not pass the claim to the fixture: {e}") }
+    if code != 0 { return last_write_setup("the first fixture operation did not return success") }
+    custody_revalidate(c, review) else |e| { return last_write_setup("the fixture operation changed reviewed metadata: {e}") }
+    if last_write_contender() != 0 { return last_write_setup("the flushed-first checkpoint did not exclude mount and open") }
+    print("LAST-WRITE the completed first phase still owned the sole claim")
+    // The old scope ends here. Its child was waited for, so dropping
+    // this reference releases the final claim before the next phase.
+    0
+}
+
+fn main() -> int {
+    if env_args().len != 0 { return 2 }
+    let t = inventory_one("vda") else |_| { return last_write_setup("could not inventory the fixture disk") }
+    if t.running_root || t.mounted || t.readonly || t.sector != 512 || t.bytes != 268435456 {
+        return last_write_setup("disk is not the disposable fixture")
+    }
+    let first = first_phase_only(t)
+    if first != 0 { return first }
+    if last_write_contender() != 1 { return last_write_setup("the contender did not gain access after the last reference closed") }
+    print("LAST-WRITE the contender won before the final fixture operation")
+    print("FAIL I-confirm-CUSTODY-LAST-WRITE: the claim was released before the final durable operation")
+    1
+}
