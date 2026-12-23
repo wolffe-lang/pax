@@ -1,0 +1,120 @@
+//! Dormant confirmed-install readback, under the original exclusive open
+//! description. Only the native-format checkers consume the mapped fd;
+//! the parent handles GPT, boot configuration and pinned BIOS byte receipts.
+//! This does not run a BIOS installer or authorize an install.
+
+use diskio
+use reader
+use std.x.crypto.sha2
+
+struct ReadbackInputs {
+    tree: str,
+    attrs: str,
+    config: str,
+    tools: str,
+    work: str,
+    bios_mbr_sha: str,
+    bios_partition_sha: str,
+}
+
+fn readback_guid(tag: str) -> str {
+    let hex = sha2.to_hex(sha2.sum256(tag.bytes()))
+    "{hex[0..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..32]}"
+}
+
+fn readback_gpt(c: ReviewCustody, p: Plan) -> () ! {invalid, io} {
+    let fd = c.file_fd
+    let sectors = c.target.bytes / 512
+    let mbr = diskio.exact(fd, 0, 512)?
+    let table = reader.read_gpt(fd, sectors, mbr, true, false)?
+    let start = root_start(p.profile) / 512
+    let end = (root_start(p.profile) + p.root_bytes) / 512 - 1
+    let types = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0fc63daf-8483-4772-8e79-3d69d8477de4", "21686148-6449-6e6f-744e-656564454649"]
+    let names = ["esp", "root", "bios"]
+    let firsts = [4096, start, 2048]
+    let lasts = [start - 1, end, 4095]
+    if table.parts.len != 3 || table.id != readback_guid("pax-gpt-disk:{p.seed}:{INSTALL_EPOCH}") { return invalid }
+    for i in 0..3 {
+        let e = copy table.parts[i]
+        if e.slot != i + 1 || e.name != names[i] || e.attrs != "0x0000000000000000" ||
+            e.first != firsts[i] || e.last != lasts[i] || e.id != readback_guid("pax-gpt-part:{p.seed}:{INSTALL_EPOCH}:{i + 1}") {
+            return invalid
+        }
+        if e.kind != types[i] { return invalid }
+    }
+    // The general parser skips unused slots. Fresh GPT requires all their
+    // bytes to be zero, even when a type GUID alone says unused.
+    let tail = diskio.exact(fd, 1024 + 3 * 128, 125 * 128)?
+    for b in tail { if b != 0 as byte { return invalid } }
+}
+
+fn readback_fat(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, changed, invalid} {
+    let code = custody_child(c, "{inp.tools}/paxfat", ["--mapped-target", "--offset", "{ESP_START}", "check-install"])?
+    if code != 0 { return invalid }
+}
+
+fn readback_root(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, changed, invalid} {
+    let code = custody_child(c, "{inp.tools}/paxext2", ["--verify-mapped-target", "--from", inp.tree,
+        "--attrs", inp.attrs, "--label", "pax-root", "--seed", p.seed, "--offset", "{root_start(p.profile)}",
+        "--journal", "{JOURNAL_BLOCKS}", "{p.root_bytes}"])?
+    if code != 0 { return invalid }
+}
+
+fn readback_file(c: ReviewCustody, input: ReadbackInputs, file: str, expected: str) -> () ! {io, changed, invalid} {
+    custody_current(c)?
+    let st = fs_lstat(expected) else |_| { return io }
+    if st[0] != 0 || st[1] < 1 || st[1] > 64 * 1048576 { return invalid }
+    let saved = "{input.work}/verified-boot-file"
+    let out = fs_open_perm(saved, 4, 384) else |_| { return io }
+    defer fs_close(out) else |_| {}
+    let args = ["--mapped-target", "--offset", "{ESP_START}", "cat", file]
+    let child = os_spawn_fds("{input.tools}/paxfat", args, [CUSTODY_CHILD_FD, c.file_fd, 1, out]) else |_| { return io }
+    let code = os_wait(child) else |_| { return io }
+    if code != 0 { return invalid }
+    let seen = fs_fstat_record(out) else |_| { return io }
+    if seen[1] != st[1] || hash_file(saved)? != hash_file(expected)? { return invalid }
+}
+
+fn readback_boot_files(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, changed, invalid} {
+    let from = ["{inp.tree}/boot/pax", "{inp.tree}/boot/limine/limine-bios.sys", inp.config, "{inp.tree}/boot/EFI/BOOT/BOOTX64.EFI"]
+    let dest = ["/boot/pax", "/boot/limine/limine-bios.sys", "/boot/limine/limine.conf", "/EFI/BOOT/BOOTX64.EFI"]
+    for i in 0..dest.len { readback_file(c, inp, dest[i], from[i])? }
+}
+
+// Test the consumed semantics independently of the staged byte comparison.
+// Only the single fresh ext3 entry and its prescribed kernel and arguments
+// are accepted; includes, alternate kernels, extra entries, init overrides
+// and duplicate config keys cannot satisfy the exact form.
+fn readback_config(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {invalid, io, changed} {
+    readback_file(c, inp, "/boot/limine/limine.conf", inp.config)?
+    let path = "{inp.work}/verified-boot-file"
+    let st = fs_lstat(path) else |_| { return io }
+    if st[1] > 4096 { return invalid }
+    let text = fs_read_text(path) else |_| { return io }
+    let root = new_partuuid(p.seed)
+    let entry = "verbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw\n"
+    if text != "timeout: 5\n{entry}" && text != "timeout: 0\n{entry}" { return invalid }
+}
+
+fn readback_bios(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, invalid} {
+    let bootstrap = read_window(c.file_fd, 0, 440)?
+    let stage = read_window(c.file_fd, 1048576, 1048576)?
+    if sha2.to_hex(sha2.sum256(bootstrap)) != inp.bios_mbr_sha || sha2.to_hex(sha2.sum256(stage)) != inp.bios_partition_sha {
+        return invalid
+    }
+}
+
+fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, changed, gpt_mismatch, fat_mismatch, ext3_mismatch, boot_mismatch, config_mismatch, bios_mismatch} {
+    custody_current(c)?
+    if p.profile != PROFILE_EXT3 || p.target.identity != c.target.identity || p.target.bytes != c.target.bytes ||
+        c.target.sector != 512 { return changed }
+    let before = custody_edges(c.file_fd, c.target.bytes)?
+    readback_gpt(c, p) else |_| { return gpt_mismatch }
+    readback_fat(c, inp) else |_| { return fat_mismatch }
+    readback_root(c, p, inp) else |_| { return ext3_mismatch }
+    readback_boot_files(c, inp) else |_| { return boot_mismatch }
+    readback_config(c, p, inp) else |_| { return config_mismatch }
+    readback_bios(c, inp) else |_| { return bios_mismatch }
+    if custody_edges(c.file_fd, c.target.bytes)? != before { return changed }
+    custody_current(c)?
+}
