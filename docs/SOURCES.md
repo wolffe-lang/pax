@@ -1,5 +1,16 @@
 # SOURCES — what each change was written from
 
+## The clock answer before the kernel lock
+
+No kernel's source was read. The answer, its refusals and the store's safety are this project's own, written from its
+code and the documents below.
+
+| source | version | consulted for |
+|---|---|---|
+| PAX's own `kernel/fastcall`, `kernel/sched` (the return permit, the deferred charge), `kernel/user` (the clock calls, `start`), `kernel/timer` (the tick count and its one writer), `kernel/process` (`root_call`'s refusal of a time-of-day set), `kernel/paging` (the leaf bits, `unmap_at`), `kernel/tlb` (the shootdown's targets and the frees after it), `kernel/uaccess` (the locked path's checks and copies) | this branch's base | read: what the clock reads and writes, who writes it, and when a user frame can be freed |
+| Intel SDM vol. 3A §8.2.2 (stores not reordered with older stores, loads not with older loads), §8.2.3.6 (stores transitively visible), §9.1.1 (an aligned quadword access is atomic), §4.10.5 (paging-structure changes on several processors) | — | the author's own knowledge | why one load of each word needs no sequence counter, why no reading goes back across processors, and why a frame a shootdown still waits on is still the caller's |
+| man-pages `clock_gettime(2)`, `time(2)`, `gettimeofday(2)`, `clock_settime(2)`, `vdso(7)` | 6.x | the author's own knowledge | the calls' arguments, errors and the clocks' meanings; the vDSO only as the shape a ring-3 store already has |
+
 ## An application processor's record in as many pages as its size needs
 
 - PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
