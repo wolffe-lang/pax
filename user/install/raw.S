@@ -110,6 +110,19 @@ install_dup_for_adopt:
     syscall
     ret
 .size install_dup_for_adopt,.-install_dup_for_adopt
+.globl install_fstatfs_type
+.type install_fstatfs_type,@function
+install_fstatfs_type:
+    subq $128, %rsp
+    movq %rsp, %rsi
+    movl $138, %eax /* fstatfs, x86-64 Linux */
+    syscall
+    testq %rax, %rax
+    js 1f
+    movq (%rsp), %rax
+1:  addq $128, %rsp
+    ret
+.size install_fstatfs_type,.-install_fstatfs_type
 .bss
 .align 16
 install_path: .zero 4096

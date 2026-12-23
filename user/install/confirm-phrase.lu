@@ -1,0 +1,159 @@
+//! Final phrase state; no target write or authorization for a different
+//! review. The integration must still revalidate the original claim at the
+//! transition to the first mutating call. The public entry is not wired.
+
+use reader
+use std.x.crypto.sha2
+
+extern "c" fn install_fstatfs_type(fd: int) -> int
+
+const REVIEW_CODE_ALPHABET: str = "34679ACDEFHJKMNPRTUWXY"
+const REVIEW_RETRY_NOTICE: str = "Confirmation did not match. One try remains. No disks have been written."
+const REVIEW_ISSUED: str = "/tmp/pax-confirm-issued"
+
+struct ReviewFacts { node: str, identity: str, model: str, serial: str, capacity: int, sector: int, layout: str, plan: str }
+struct ReviewPhrase { left: int, phrase: str, binding: str }
+
+fn review_start() -> ReviewPhrase {
+    ReviewPhrase { left: 2, phrase: "", binding: "" }
+}
+
+fn review_frame(s: str) -> str { "{s.len}:{s}" }
+
+fn review_record(r: ReviewFacts) -> str {
+    review_frame(r.node) + review_frame(r.identity) + review_frame(r.model) + review_frame(r.serial) +
+        review_frame("{r.capacity}") + review_frame("{r.sector}") + review_frame(r.layout) + review_frame(r.plan)
+}
+
+fn review_code(r: ReviewFacts, nonce: List[byte]) -> str {
+    if nonce.len != 32 { return "" }
+    let bytes = sha2.sum256((review_frame("pax-install-review-v1") + review_frame(sha2.to_hex(nonce)) + review_record(r)).bytes())
+    let a = REVIEW_CODE_ALPHABET
+    var code = ""
+    for b in bytes {
+        if (b as int) >= 242 { continue }
+        let i = (b as int) % a.len
+        code += a[i..i + 1]
+        if code.len == 4 { return code }
+    }
+    ""
+}
+
+fn review_serial_suffix(s: str) -> str {
+    if s.len < 6 { return "" }
+    // Slice by bytes only after validating the entire suffix as printable
+    // ASCII; a Unicode continuation at the boundary is never accepted.
+    for i in s.len - 6..s.len {
+        let b = s.bytes()[i] as int
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95) { return "" }
+    }
+    s[s.len - 6..]
+}
+
+fn review_serial_reason(s: str) -> str {
+    if s.len == 0 { return "serial number is missing" }
+    if s.chars().len < 6 { return "serial number has fewer than six characters" }
+    if review_serial_suffix(s) == "" { return "serial ending cannot be typed on this console" }
+    ""
+}
+
+fn review_valid_code(code: str) -> bool {
+    if code.len != 4 { return false }
+    for b in code.bytes() { if !REVIEW_CODE_ALPHABET.contains("{b as int as char}") { return false } }
+    true
+}
+
+fn review_arm(mut s: ReviewPhrase, r: ReviewFacts, code: str) -> () ! {invalid} {
+    let end = review_serial_suffix(r.serial)
+    if s.left == 0 || s.phrase != "" || !valid_disk(r.node) || end == "" || !review_valid_code(code) ||
+        r.identity == "" || r.layout == "" || r.plan == "" || r.sector != 512 || r.capacity <= 0 { return invalid }
+    s.phrase = "Erase /dev/{r.node} {end} {code}"
+    s.binding = review_record(r)
+}
+
+// statfs on a no-follow directory descriptor: only tmpfs, never a path
+// on the install medium. Used by both the issued-code ledger and account
+// scratch. The live installer must provide a private RAM mount at /tmp.
+fn review_ram_dir(path: str) -> bool {
+    let fd = raw_open(path, 720896) else |_| { return false } // DIRECTORY|NOFOLLOW|CLOEXEC
+    defer raw_close(fd)
+    // # Safety: fd is our live directory reference; the assembly owns the
+    // x86-64 statfs buffer and returns only the filesystem magic or errno.
+    unsafe { install_fstatfs_type(fd) } == 16914836 // TMPFS_MAGIC 0x01021994
+}
+
+fn review_reserve(code: str) -> bool ! {io} {
+    if !review_valid_code(code) || !review_ram_dir("/tmp") { return io }
+    fs_create_dir_mode(REVIEW_ISSUED, 448) else |e| { if "{e}" != "exists" { return io } }
+    let st = fs_lstat(REVIEW_ISSUED) else |_| { return io }
+    if st[0] != 1 || st[4] & 4095 != 448 || st[6] != 0 || !review_ram_dir(REVIEW_ISSUED) { return io }
+    let fd = fs_open_perm("{REVIEW_ISSUED}/{code}", 20, 384) else |e| { // CREATE_NEW|NOFOLLOW
+        if "{e}" == "exists" { return false }
+        return io
+    }
+    fs_close(fd) else |_| { return io }
+    true
+}
+
+fn review_issue(mut s: ReviewPhrase, r: ReviewFacts) -> () ! {invalid, io} {
+    if s.left == 0 || s.phrase != "" || review_serial_reason(r.serial) != "" { return invalid }
+    let rng = fs_open("/dev/urandom") else |_| { return io }
+    defer fs_close(rng) else |_| {}
+    for _ in 0..64 {
+        let nonce = fs_read_chunk(rng, 32) else |_| { return io }
+        if nonce.len != 32 { return io }
+        let code = review_code(r, nonce)
+        if code == "" || !review_reserve(code)? { continue }
+        return review_arm(mut s, r, code)?
+    }
+    io
+}
+
+fn review_clear(mut s: ReviewPhrase, terminal: bool) {
+    s.phrase = ""
+    s.binding = ""
+    if terminal { s.left = 0 }
+}
+
+fn review_submit(mut s: ReviewPhrase, now: ReviewFacts, typed: str, eof: bool) -> str {
+    if s.phrase == "" || s.left == 0 { return "inactive" }
+    if eof || typed == "q" { review_clear(mut s, true); return "cancelled" }
+    if typed == "p" { review_clear(mut s, false); return "back" }
+    if typed == s.phrase {
+        let live = s.binding == review_record(now)
+        review_clear(mut s, true)
+        return if live then "accepted" else "changed"
+    }
+    s.left -= 1
+    if s.left == 0 { review_clear(mut s, true); return "refused" }
+    "retry"
+}
+
+fn review_prompt_text(s: ReviewPhrase, r: ReviewFacts) -> str {
+    if s.phrase == "" || s.binding != review_record(r) { return "" }
+    "PAX installer / Confirm write\nDisk: /dev/{r.node}; model {reader.quoted(r.model)}; serial {reader.quoted(r.serial)}; {r.capacity} bytes.\n" +
+        "This replaces the partition table and existing contents on this disk only.\n" +
+        "Type the following line exactly, then press Enter. There is no default.\n{s.phrase}\np goes back to review; q quits.\nConfirmation: "
+}
+
+// Read exactly one LF-terminated line after tty input translation. Refuse
+// control characters and overlong entries without ever echoing submitted
+// bytes; drain to LF to prevent a tail becoming the next answer. An EOF
+// before LF is cancellation, not Enter. The returned wrong-line sentinel
+// is the empty string, the same outcome as a deliberately blank line.
+fn review_read_line(fd: int) -> str ! {io, eof} {
+    var out = ""
+    var invalid = false
+    loop {
+        var b = 0
+        region chunk {
+            let data = fs_read_chunk(fd, 1) else |e| match e { eof => { return eof }, _ => { return io } }
+            if data.len != 1 { return eof }
+            b = data[0] as int
+        }
+        if b == 10 { return if invalid then "" else out }
+        if b < 32 || b > 126 || out.len >= 128 { invalid = true }
+        if !invalid { out += b as char }
+    }
+    io
+}
