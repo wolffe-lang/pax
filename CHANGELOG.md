@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A check that every page a process can see reads zero at its first read.** The shipped kernel is unchanged: each
+  place that zeroes a page for a process (kernel/vm's anonymous pages and MADV_DONTNEED's pages, kernel/elf's exec and
+  load pages, the stack pages of kernel/process and kernel/paging) and kernel/paging's new page tables now names its
+  page to the test words, which do nothing as shipped. A test build given `pax.zerocheck` counts each zeroing by its
+  place and first fills the page with 0x5a bytes, so a zeroing that falls short leaves bytes behind, and reads each
+  new page table just after its zeroing. The SMP probe's zerocheck kind, at one and sixteen processors, reads its own
+  bss, then a worker a processor reads every page it is handed before writing any: an exec'd image's bss, untouched
+  stack pages, eager, MAP_NORESERVE, shared and PROT_NONE-made pages, an mremap's growth, brk's growth, pages mapped
+  again after an unmap, pages after MADV_DONTNEED. Seven rows judge it (ZERO-BSS, ZERO-STACK, ZERO-MMAP, ZERO-BRK,
+  ZERO-REUSE, ZERO-DONTNEED, ZERO-TABLES), each also wanting the fills behind its pages counted, so a place whose
+  fill is never seen cannot pass.
 - **KLOCK-HELD-LEDGER reads each held counter beside its ledger read.** The probe printed the lock ledger's text
   between the ledger read and the held counter's read. On a slow console that print held the lock long enough that,
   when the probe moved to another processor between the reads, the two windows fell on different processors and (b)
