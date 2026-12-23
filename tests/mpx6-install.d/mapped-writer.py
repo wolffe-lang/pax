@@ -97,32 +97,38 @@ def proof(family, plant, text):
             raise RuntimeError('missing shared-offset change or contention witnesses')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for key in ('repo','work','checker','dt','mount','kernel','limine','contender'):
-        parser.add_argument(key,type=Path)
-    parser.add_argument('--family',choices=tuple(PHASES),required=True)
-    parser.add_argument('--plant',action='store_true')
-    a = parser.parse_args()
-    if a.family=='BIOS' and a.plant:
-        parser.error('only native writers have missing-descriptor plants')
+def prepare(a, here):
     a.work.mkdir(parents=True)
-    here = a.work/a.family.lower()
     tree, attrs, paths = prepare_sources(a.work)
-    tools = [f'/bin/{name}={a.dt/name}:755' for name in ('paxgpt','paxfat','paxext2')]
-    # Put a real harmless executable at /bin/limine so an erroneous spawn
-    # cannot accidentally be scored as a clean invalid-stage refusal.
-    tools.append(f'/bin/limine={a.contender}:755')
+    producer = {'GPT': 'paxgpt', 'FAT': 'paxfat', 'EXT3': 'paxext2'}.get(a.family)
+    # The live ESP is only 64 MiB. The three statically linked writers are
+    # about 15 MiB apiece; a row needs exactly one of them, not all three.
+    tools = [f'/bin/{producer}={a.dt/producer}:755'] if producer else []
+    if a.family == 'BIOS':
+        # A harmless executable detects an erroneous BIOS spawn without ever
+        # giving the checker a genuine pathname-based BIOS writer.
+        tools.append(f'/bin/limine={a.contender}:755')
     stick, _, disk, _, _, _ = D['fixture'](
         a.repo,here,a.checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
         run_prefix=f'/bin/pax-mapped-writer-check {a.family}\n',
         extra_paths=(f'/bin/pax-mapped-writer-check={a.checker/"pax-mapped-writer-check"}:755',
                      f'/bin/claim-witness={a.contender}:755',*paths,*tools))
+    cpio = here/'initramfs.cpio'
+    reread = here/'reread-initramfs.cpio'
+    # This is the same real live stick just constructed by D['fixture'], not
+    # an image made by a stand-in tool or a smaller synthetic archive.
+    with reread.open('xb') as f:
+        subprocess.run([str(a.dt/'paxfat'), '--offset', str(2*MIB), 'cat', str(stick), '/boot/initramfs.cpio'],
+                       stdout=f, check=True, timeout=90)
+    if cpio.stat().st_size <= 0 or reread.stat().st_size != cpio.stat().st_size or dig(reread) != dig(cpio):
+        raise RuntimeError('live ESP did not return the exact real initramfs')
+    reread.unlink()
+    print(f'REHEARSED live ESP via paxfat: {cpio.stat().st_size} bytes, sha256 {dig(cpio)}, producer {producer or "none"}',flush=True)
     with disk.open('r+b') as f:
         f.seek(196608)
         f.write(TAG)
     before = E['digests'](here,'before.sha256',(stick,disk))
-    expected = {'live':dig(stick), 'target_before':dig(disk)}
+    expected = {'live':before[stick.name], 'target_before':before[disk.name]}
     if not a.plant and a.family!='BIOS':
         oracle = here/'expected-on-regular-file.img'
         shutil.copyfile(disk,oracle)
@@ -133,12 +139,17 @@ def main():
     else:
         expected['target_after'] = expected['target_before']
     (here/'prediction.json').write_text(json.dumps(expected,sort_keys=True)+'\n')
+
+
+def run_prepared(a, here):
+    stick, disk = here/'live.img', here/'data.img'
+    expected = json.loads((here/'prediction.json').read_text())
+    if (dig(stick),dig(disk))!=(expected['live'],expected['target_before']):
+        raise RuntimeError('prepared images changed before boot')
     try:
         text = C['boot'](a.repo,here,stick,disk,a.kernel)
         after = E['digests'](here,'after.sha256',(stick,disk))
-        if after==(before) and expected['target_after']!=expected['target_before']:
-            raise RuntimeError('wanted a changed target but both disks stayed intact')
-        if (dig(stick),dig(disk))!=(expected['live'],expected['target_after']):
+        if (after[stick.name],after[disk.name])!=(expected['live'],expected['target_after']):
             raise RuntimeError('whole-disk contents differed from the preboot prediction')
         proof(a.family,a.plant,text)
     finally:
@@ -148,6 +159,25 @@ def main():
             for name in ('run','prediction.json'):
                 shutil.copyfile(here/name,out/name)
     print(f'PROVED {a.family}: {"plant" if a.plant else "candidate"}; real KVM halt, exact receipts and whole-image prediction',flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('repo','work','checker','dt','mount','kernel','limine','contender'):
+        parser.add_argument(key,type=Path)
+    parser.add_argument('--family',choices=tuple(PHASES),required=True)
+    parser.add_argument('--plant',action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--setup-only',action='store_true')
+    mode.add_argument('--boot-prepared',action='store_true')
+    a = parser.parse_args()
+    if a.family=='BIOS' and a.plant:
+        parser.error('only native writers have missing-descriptor plants')
+    here = a.work/a.family.lower()
+    if not a.boot_prepared:
+        prepare(a,here)
+    if not a.setup_only:
+        run_prepared(a,here)
     return 0
 
 
