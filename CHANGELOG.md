@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The kernel is built by wolf 0.2.48, and a release build takes about a sixth of the time** (wolf-lang#983).
+  `kernel/wolf.pin` moves from wolf 0.2.35 to 0.2.48 by archive digest, and lupin, `tests/mkw`'s second machine,
+  from 0.1.56 to 0.1.64, 0.2.48's pairing. No kernel source changes. A release build of kmain_console took 1,311 s
+  with 0.2.35 and 226 s with wolf-lang 45a566a6, from which 0.2.48 differs only by a memory checker fix and its
+  version, alone on one 8-CPU Linux host. Release kernels' `.text` is 0.8 to 1.9% smaller and native kernels' at
+  most 0.4% larger; the largest stack frames are unchanged. The programs this compiler also builds (init, the
+  installer, the disk and log tools) link its newer hosted runtime: stripped they are smaller, unstripped about
+  3.5 MB larger (debug sections), so the installer's ext3 trial root grows from 64 to 96 MiB. `tests/kernel-as`
+  takes the pinned release as its assembler-seam compiler, as every release since 0.2.36 can be, and checks the
+  refusal with 0.2.35 instead. `tests/kernel-pin.py`, a new check in the plan job, fails when `README.md`,
+  `kernel/README.md`, `docs/BOOT.md` or the tour's banner names a compiler other than `kernel/wolf.pin`'s.
+
 - **Private `mremap` no longer holds the kernel lock while it searches or moves pages** (#777, #957).
   The address space's own lock protects the operation. The kernel checks reservations and file mappings
   by their bounds, skips empty page tables, and invalidates old translations in batches before granting
