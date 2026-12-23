@@ -45,7 +45,9 @@ OPENED_NEW = OPENED + '    testwords.rp_open_seen(s1 - 1) // px259: RPERMIT-RACE
 COMMIT = '    let ok = sched.permit_commit(s1)\n'
 COMMIT_NEW = '    testwords.rp_commit_seen(s1 - 1) // px259: RPERMIT-RACE\'s witness (rp3b-stage.py)\n' + COMMIT
 PUT = '    store_field(s, off, v)\n    revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit\n}\n'
-PUT_NEW = PUT[:-2] + '    testwords.rp_handled(s) // px259: RPERMIT-RACE\'s witness (rp3b-stage.py): this write returned\n}\n'
+PUT_NEW = PUT[:-2] + ('    testwords.rp_handled(s, off == offset_of(Thread, state) || off == offset_of(Thread, pend) || '
+                      'off == offset_of(Thread, gpend) || off == offset_of(Thread, tracer)) // px259: RPERMIT-RACE\'s '
+                      'witness (rp3b-stage.py): a duty write returned\n}\n')
 
 
 def one(text, old, new, what):
