@@ -4,9 +4,9 @@
 # pax#929: `upgrade-kinds` the upgrade planner's witness for a path whose kind the new image changes.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check]'
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check|claim-check]'
 out=$1; mode=${2:-install}
-case $mode in install|planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check) ;; *) die 'mode is install, planner, snapshot, ui, executor, prepare, allow, upgrade, upgrade-kinds, temporary, write-cut or provenance-check' ;; esac
+case $mode in install|planner|snapshot|ui|executor|prepare|allow|upgrade|upgrade-kinds|temporary|write-cut|provenance-check|claim-check) ;; *) die 'mode is install, planner, snapshot, ui, executor, prepare, allow, upgrade, upgrade-kinds, temporary, write-cut, provenance-check or claim-check' ;; esac
 need cc clang readelf
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

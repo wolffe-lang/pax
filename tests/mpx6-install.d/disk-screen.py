@@ -74,7 +74,7 @@ def panels(text):
 
 
 def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None,
-            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=()):
+            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=(), include_installer=True):
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
         f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
@@ -84,8 +84,8 @@ def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks",
     (work/'run').write_text(run_prefix + (command + '\n') * visits)
     (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
     extra = [f'/bin/paxpart={paxpart}:755'] if paxpart else []
-    run(repo/'tools/mkinitramfs', work/'initramfs.cpio',
-        '/bin/pax-install='+str(installer/'pax-install')+':755',
+    executable = ['/bin/pax-install='+str(installer/'pax-install')+':755'] if include_installer else []
+    run(repo/'tools/mkinitramfs', work/'initramfs.cpio', *executable,
         '/bin/paxfat='+str(dt/'paxfat')+':755',
         '/bin/mount='+str(mount/'mount')+':755',
         '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra, *extra_paths)
