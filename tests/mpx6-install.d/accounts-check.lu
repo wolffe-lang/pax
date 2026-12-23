@@ -1,0 +1,68 @@
+//! Gate 5. The passwd at /bin/passwd in this fixture is a protocol witness,
+//! never a real password source; installed production still uses PAX passwd.
+
+fn g5_fail(label: str) -> int {
+    eprint("FAIL I-confirm-ACCOUNTS-SETUP: {label}")
+    2
+}
+
+fn main() -> int {
+    let user = "alex"
+    let path = "/tmp/gate5-accounts-{os_pid()}"
+    let passwd = "root:x:0:0:root:/root:/bin/pelt\nalex:x:1000:1000:alex:/home/alex:/bin/pelt\n"
+    account_stage(path, passwd) else |_| { return g5_fail("private RAM staging") }
+    defer fs_remove_dir_all(path) else |_| {}
+    var state = account_begin(user) else |_| { return g5_fail("account names") }
+    if account_review_text(state) != "" || account_choose(mut state, "", false) != "invalid" {
+        return g5_fail("review or implicit choice before account decisions")
+    }
+    if account_choose(mut state, "1", false) != "password" || account_review_text(state) != "" {
+        return g5_fail("password request was not pending until completion")
+    }
+    let original = fs_read_text("{path}/etc/shadow") else |_| { return g5_fail("private shadow") }
+    let root_ok = account_password_once(path, "root") else |_| { return g5_fail("controlled password failure did not return") }
+    if root_ok { return g5_fail("controlled root failure was not observed by child") }
+    account_password_result(mut state, root_ok) else |_| { return g5_fail("root result") }
+    if state.root == "locked" {
+        print("FAIL I-confirm-ACCOUNT-EXPLICIT: a failed password attempt silently locked root")
+        return 1
+    }
+    let restored = fs_read_text("{path}/etc/shadow") else |_| { return g5_fail("restored shadow") }
+    if state.root != "" || account_current(state) != "root" || restored != original || account_review_text(state) != "" {
+        return g5_fail("password failure did not restore and reprompt without review")
+    }
+    if account_choose(mut state, "2", false) != "locked" || account_current(state) != "alex" ||
+        account_review_text(state) != "" || account_choose(mut state, "1", false) != "password" {
+        return g5_fail("explicit root lock or staged user choice not in order")
+    }
+    let user_ok = account_password_once(path, "alex") else |_| { return g5_fail("controlled password success did not return") }
+    if !user_ok { return g5_fail("staged successful password update not accepted") }
+    account_password_result(mut state, user_ok) else |_| { return g5_fail("user result") }
+    if account_review_text(state) != "Passwords: root locked; alex set.\n" {
+        return g5_fail("review did not represent both witnessed decisions")
+    }
+    print("PASS I-confirm-ACCOUNT-EXPLICIT: failed password restored scratch; two explicit decisions precede review")
+    var locked = account_begin(user) else |_| { return g5_fail("both locked fixture") }
+    if account_choose(mut locked, "2", false) != "locked" || account_review_text(locked) != "" ||
+        account_choose(mut locked, "2", false) != "locked" { return g5_fail("both locked was implicit") }
+    let expected = "Passwords: root locked; alex locked.\nUntil a password is set, root can log in at the installed console without a password.\n"
+    if account_review_text(locked) != expected { return g5_fail("both-locked warning absent or changed") }
+    print_raw(account_review_text(locked))
+    if account_choose(mut locked, "p", false) != "back" || account_review_text(locked) != "" ||
+        account_choose(mut state, "", true) != "cancelled" || account_review_text(state) != "" {
+        return g5_fail("back or EOF left account choices armed")
+    }
+    print("PASS I-confirm-ACCOUNT-LOCK: warning is exact, and back or EOF clears the review decisions")
+    let wrong = ConfirmedDone { verified: false, node: "vda", model: "Fixture Drive", serial: "FOO-TARGET01" }
+    let verified = ConfirmedDone { verified: true, node: "vda", model: "Fixture Drive", serial: "FOO-TARGET01" }
+    if done_text(wrong) != "" || done_action(wrong, "q", false) != "blocked" {
+        return g5_fail("unverified installation offered Done")
+    }
+    if !done_text(verified).contains("PAX installer / Done\n") || done_action(verified, "q", false) != "shell" ||
+        done_action(verified, "", true) != "shell" { return g5_fail("verified Done did not name shell-only outcomes") }
+    for key in ["", "r", "reboot", "poweroff", "1", "yes", "q "] {
+        if done_action(verified, key, false) != "stay" { return g5_fail("Done accepted a restart or an implicit exit") }
+    }
+    print("PASS I-confirm-DONE: verified only; q or EOF returns to shell; no reboot path")
+    0
+}
