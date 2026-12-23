@@ -147,7 +147,7 @@ index 0f0343938..04b3997cb 100644
      let r = percpu.mine()
      let k = percpu.HELD_TAKES + c * 8
      percpu.put(r, k, percpu.get(r, k) + 1)
-+    if call != 0 {
++    if call != 0 && c != C_FILE { // a control: the file calls' takes not counted
 +        let p = slot(call - 1, 0)
 +        // # Safety: the table's takes word (`slot`), written under the lock alone.
 +        unsafe { p.write_volatile(p.read_volatile() + 1) }
