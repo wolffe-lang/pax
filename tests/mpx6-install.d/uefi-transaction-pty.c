@@ -56,7 +56,7 @@ static int checkpoint(int argc, char **argv)
         return 0;
     }
     if (!cut || strcmp(cut,argv[1])) return 0;
-    if (strcmp(cut,"start-durable") && strcmp(cut,"gpt-durable") && strcmp(cut,"root-durable")) return 2;
+    if (strcmp(cut,"start-written") && strcmp(cut,"start-durable") && strcmp(cut,"gpt-durable") && strcmp(cut,"root-durable")) return 2;
     printf("TX CUT ARMED %s\n",cut);
     fflush(stdout);
     for (;;) pause();
@@ -72,7 +72,8 @@ static int no_echo(int slave)
  * normal row and differ only in what the controller types. */
 static const char *checker_row(const char *mode)
 {
-    if (!strcmp(mode,"done-keys") || !strcmp(mode,"done-eof") || !strcmp(mode,"locked-both") || !strcmp(mode,"mismatch"))
+    if (!strcmp(mode,"done-keys") || !strcmp(mode,"done-eof") || !strcmp(mode,"locked-both") || !strcmp(mode,"mismatch") ||
+        !strcmp(mode,"host-secret"))
         return "normal";
     return mode;
 }
@@ -94,6 +95,35 @@ static int leaked(const char *text, char *secret, size_t len)
     int hit=strstr(text,secret)!=NULL;
     secret[len]=sav;
     return hit;
+}
+
+/* host-secret: the root secret comes from the host controller over this
+ * program's own console, read with echo off, never printed. Only the same
+ * alphabet and length as a locally generated secret are accepted. */
+static int host_secret(char *out, size_t n)
+{
+    const char alphabet[]="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz34679";
+    struct termios saved, quiet;
+    size_t len=0;
+    if (n < 3 || tcgetattr(0,&saved)) return -1;
+    quiet=saved; quiet.c_lflag&=~(tcflag_t)ECHO;
+    if (tcsetattr(0,TCSANOW,&quiet)) return -1;
+    if (tcgetattr(0,&quiet) || (quiet.c_lflag&ECHO)) { tcsetattr(0,TCSANOW,&saved); return -1; }
+    puts("TX READY FOR HOST SECRET"); fflush(stdout);
+    for (;;) {
+        char c;
+        ssize_t r=read(0,&c,1);
+        if (r<0 && errno==EINTR) continue;
+        if (r!=1) { len=0; break; }
+        if (c=='\r' || c=='\n') break;
+        if (len+2>=n || !strchr(alphabet,c)) { len=0; break; }
+        out[len++]=c;
+    }
+    int restored=tcsetattr(0,TCSANOW,&saved)==0;
+    if (len!=n-2 || !restored) { memset(out,0,n); return -1; }
+    out[len]='\r'; out[len+1]=0;
+    puts("TX HOST SECRET received with console echo off"); fflush(stdout);
+    return 0;
 }
 
 /* The exact line after `line`, ignoring the terminal's CR before each LF. */
@@ -119,6 +149,7 @@ int main(int argc, char **argv)
     enum { SECRET_LEN=20 };
     char secret[SECRET_LEN+2], other[SECRET_LEN+2];
     if (make_secret(secret,sizeof secret) || make_secret(other,sizeof other)) return fail("fixture entropy");
+    if (!strcmp(mode,"host-secret") && host_secret(secret,sizeof secret)) return fail("host secret not received with echo off");
     if (!memcmp(secret,other,SECRET_LEN)) return fail("two equal synthetic secrets");
     int master=posix_openpt(O_RDWR|O_NOCTTY);
     if (master<0 || grantpt(master) || unlockpt(master)) return fail("allocate test PTY");
@@ -176,6 +207,10 @@ int main(int argc, char **argv)
         if (leaked(text,secret,SECRET_LEN) || leaked(text,other,SECRET_LEN))
             return fail("credential echo detected; captured bytes suppressed");
         int reset=0;
+        if (stage>=5 && strstr(text,"TX REBOOT ATTEMPT INTERDICTED")) {
+            puts("FAIL I-confirm-TX-RETURN: Done routed a non-q key toward reboot");
+            return 1;
+        }
         if (stage==0 && strstr(text,"Set a password for root?")) {
             if (locked_both) {
                 if (put(master,"2\r",2)) return fail("explicit root lock");
