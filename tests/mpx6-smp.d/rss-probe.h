@@ -238,6 +238,30 @@ static const char *rss_fork(void) {
     return rss_munmap(m, 512 * RSS_PAGE) ? "munmap" : 0;
 }
 
+/* settid: a fork as a C library makes one (clone with CLONE_CHILD_SETTID and SIGCHLD), its tid word on a page of the
+   stack's 1 MiB reach that nothing has touched. That page is a promise in this space, so it is one in the child's copy
+   too, and the kernel backs it in the child's space, which is not the running one, to write the child's pid there
+   before the child runs. The child checks the word, reads its count (getrusage) and ends (its space walked at the
+   reap and freed); this space's page stays a promise. */
+#define RSS_CLONE_CHILD_SETTID 0x01000000ul
+#define RSS_SIGCHLD 17ul
+static const char *rss_settid(void) {
+    if (!stack_top) return "no stack top";
+    U word = stack_top - (1ul << 20) + 16 * RSS_PAGE; /* 16 pages above the reach's foot, far below any frame */
+    L c = sc6(NR_CLONE, (L)(RSS_CLONE_CHILD_SETTID | RSS_SIGCHLD), 0, 0, (L)word, 0, 0);
+    if (c == 0) {
+        struct rus ru;
+        int bad = *(volatile int *)word != (int)getpid();
+        bad |= (sc(NR_GETRUSAGE, 0, &ru, 0) != 0) << 1;
+        exit_group(bad);
+    }
+    int st = 0;
+    if (c <= 0 || wait4(c, &st, 0, 0) != c) return "clone";
+    if (st & 0x7f) return "the child ended by a signal";
+    if (st >> 8 & 1) return "the child's tid word does not hold its pid";
+    return st ? "the child's getrusage" : 0;
+}
+
 /* threads: four threads, each mapping, touching and unmapping 16 pages 250 times in the one space */
 static volatile int rss_go;
 static void rss_churn(void *arg) {
@@ -294,6 +318,7 @@ static void row_rsscheck(void) {
     rss_step("exec", rss_exec());
     rss_step("shared", rss_shared());
     rss_step("fork", rss_fork());
+    rss_step("settid", rss_settid());
     rss_step("threads", rss_threads());
     rss_step("procfs", rss_procfs());
     say("SMP-RSS done");
