@@ -1807,11 +1807,14 @@ static void row_stop_write(int rounds) {
     wait4(w, &st, 0, 0);
     say("SMP-STOPWRITE done");
 }
-/* SMP-STOPWRITE-BOUND (pax#1015): the rounds' drain() against a writer that keeps the pipe full. The filler, pinned to
-   processor 1, writes up to 64 KiB a call back to back (the bytes it put in counted in the shared page), so the pipe
-   never runs empty while it runs; the drainer, pinned to processor 0, calls drain() and says how long it took and what
-   it read. The prober looks where both run 100 ms in, waits 5 s at most for the drainer, then ends both. A drain that
-   reads until the pipe is empty never returns here. */
+/* SMP-STOPWRITE-BOUND (pax#1015): the rounds' drain() against a writer that keeps the pipe full. The filler writes up
+   to 64 KiB a call back to back (the bytes it put in counted in the shared page), so the pipe never runs empty while it
+   runs; the drainer calls drain() and says how long it took and what it read, then waits to be ended, so the pipe keeps
+   its reader. Each asks for a processor of its own (1 and 0), which PAX accepts and does not yet honour, so where they
+   run is read, not set. The prober sleeps through the drain's first 1.2 s in one sleep (on two processors each of its
+   wake-ups takes a processor from the pair), looks where both run, waits up to 5 s in all for the drainer, then ends
+   the filler and only then the drainer: a write to a pipe with no reader would be a SIGPIPE, which the kernel reports
+   and every trace row counts against the boot. A drain that reads until the pipe is empty never returns here. */
 static char sb_fill[65536];
 static void row_stop_bound(void) {
     struct ln l;
@@ -1841,18 +1844,19 @@ static void row_stop_bound(void) {
         G->got = drain(p[0]);
         G->count = us_of(rdtsc() - t0) / 1000;
         G->done = 1;
-        exit_group(0);
+        for (;;) nap(1000000000); /* the pipe keeps its reader until the filler is gone */
     }
+    if (d < 0 && f > 0) { sc(NR_KILL, f, SIGKILL, 0); wait4(f, &st, 0, 0); f = -1; } /* no drainer: no reader */
     sc(NR_CLOSE, p[0], 0, 0);
     sc(NR_CLOSE, p[1], 0, 0);
-    nap(100000000);
+    U end = rdtsc() + cycles_of_ms(5000);
+    nap(1200000000);
     L fc = -1, dc = -1;
     if (take(&z)) { fc = cpu_of(&z, f); dc = cpu_of(&z, d); }
-    U end = rdtsc() + cycles_of_ms(5000);
-    while (!G->done && rdtsc() < end) nap(10000000);
+    while (!G->done && rdtsc() < end) nap(100000000);
     U done = G->done, ms = G->count, got = G->got, written = G->hit;
-    if (d > 0) { sc(NR_KILL, d, SIGKILL, 0); wait4(d, &st, 0, 0); }
     if (f > 0) { sc(NR_KILL, f, SIGKILL, 0); wait4(f, &st, 0, 0); }
+    if (d > 0) { sc(NR_KILL, d, SIGKILL, 0); wait4(d, &st, 0, 0); }
     l.n = 0; ls(&l, "SMP-STOPWRITE-BOUND filler-cpu "); lcpu(&l, fc); ls(&l, " drainer-cpu "); lcpu(&l, dc);
     ls(&l, " ended "); ls(&l, done ? "yes" : "no"); ls(&l, " ms "); if (done) ld(&l, ms); else lc(&l, '-');
     ls(&l, " bytes "); if (done) ld(&l, got); else lc(&l, '-');
