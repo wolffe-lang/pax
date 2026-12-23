@@ -97,9 +97,10 @@
 #     boot that goes quiet inside a round is that row's red by name, not a lost boot;
 #   - the rsscheck kind (`rsscheck`, the test build at 4 given `pax.rsscheck`): MEM-RSS-CHECK, every path that makes a
 #     user page present or takes one away (eager and lazy maps, brk, MAP_FIXED, madvise, the stack's promises, mremap,
-#     mprotect, a file's private and shared pages, a truncate under a mapping, vfork and exec, fork, threads), the test
-#     build comparing each space's resident count with its page walk at every read of the count and when the space is
-#     freed, and stopping by name at a difference;
+#     mprotect, a file's private and shared pages, a truncate under a mapping, vfork and exec, fork, a fork whose
+#     child's tid word lies on a stack page nothing has touched, threads), the test build comparing each space's
+#     resident count with its page walk at every read of the count and when the space is freed, and stopping by name
+#     at a difference;
 #   - the tscwait kind (`tscwait`, the test build at 4, two boots): 2,000 relative waits (FUTEX_WAIT, nanosleep, poll)
 #     from four processes at every phase of the tick, each wait's tick reckoned by the clock and by the TSC
 #     (`pax.tscafter`): TSC-AFTER with the TSC taken as invariant (`pax.tscinvariant`): no answer before the clock's,
