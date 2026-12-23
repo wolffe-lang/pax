@@ -162,6 +162,42 @@ def fault_take(second=(128, 0, 1), third=(-1, 5), said=((FF_INO, FF_BLK, FF_GOOD
     return text + "halt\n"
 
 
+FS_SET = ((1600000000, 111111111), (1650000000, 222222222))  # the two times the probe sets
+FS_CTIME, FS_CRTIME = (1700000123, 456000000), (1700000000, 0)
+DEBUGFS = {"text": ""}  # the canned debugfs `stat` a fetchstat case's Suite reads (Canned.debugfs_stat)
+
+
+def fs_line(call, t=None, size=4096, blocks=8, btime=FS_CRTIME):
+    """The probe's field line for `call` (fstat or statx), times `t` (atime, mtime, ctime)."""
+    a, m, c = t or (FS_SET[0], FS_SET[1], FS_CTIME)
+    s = (f"fetchstat: {call} ino 13 mode 100644 nlink 1 uid 0 gid 0 size {size} blocks {blocks} "
+         f"atime {a[0]}.{a[1]:09d} mtime {m[0]}.{m[1]:09d} ctime {c[0]}.{c[1]:09d}")
+    return s + (f" btime {btime[0]}.{btime[1]:09d}" if call == "statx" else "")
+
+
+def stat_take(nf, nx, hits, df=0, dx=0, fstat_t=None, statx_t=None, btime=FS_CRTIME):
+    """A canned boot of `churn fetchstat FILE nf nx`: its probe lines, init's end, the books with `hits`, the halt."""
+    text = (f"fetchstat: fstat {nf} calls, {df} different in 5 ms; statx {nx} calls, {dx} different in 5 ms\n"
+            f"{fs_line('fstat', fstat_t)}\n{fs_line('statx', statx_t, btime=btime)}\nfetchstat: end\n"
+            "PAX: init /bin/churn ended with status 0; nothing left to run\n")
+    text += (f"block: vda: 120 reads (960 sectors), 3 writes (24 sectors), 0 flushes, 0 errors, 0 refused; cache 512 "
+             f"buffers, {hits} hits, 120 misses, 0 taken back, 0 fresh, 0 written again while dirty, 0 dirty, policy "
+             f"write-back\n")
+    return text + "halt\n"
+
+
+def debugfs_text(t=(FS_SET[0], FS_SET[1], FS_CTIME), crtime=FS_CRTIME, size=4096, drop=None):
+    """A canned debugfs `stat` of the file (256-byte inodes: each time's extra word holds its nanoseconds)."""
+    def enc(x):
+        return f"0x{x[0] & 0xffffffff:08x}:{(x[1] << 2) | ((x[0] >> 32) & 3):08x}"
+    lines = ["Inode: 13   Type: regular    Mode:  0644   Flags: 0x0", "Generation: 0    Version: 0x00000000:00000000",
+             f"User:     0   Group:     0   Project:     0   Size: {size}", "File ACL: 0", "Links: 1   Blockcount: 8",
+             "Fragment:  Address: 0    Number: 0    Size: 0", f" ctime: {enc(t[2])} -- Wed Nov 15 00:15:23 2023",
+             f" atime: {enc(t[0])} -- Sun Sep 13 12:26:40 2020", f" mtime: {enc(t[1])} -- Fri Apr 29 22:20:00 2022",
+             f"crtime: {enc(crtime)} -- Tue Nov 14 22:13:20 2023", "Size of extra inode fields: 32"]
+    return "\n".join(l for l in lines if not (drop and l.lstrip().startswith(drop))) + "\n"
+
+
 def run_case(rows, takes, method="klock", row="klock2"):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
@@ -189,6 +225,9 @@ def run_case(rows, takes, method="klock", row="klock2"):
                     or k.get("kernel") != self.ff_kernels["native"]):
                 text = ""  # the row asked for the wrong file, word or kernel: a boot that says nothing
             return Path("/nonexistent/disk.img"), text, 0
+
+        def debugfs_stat(self, disk, path):
+            return DEBUGFS["text"]
 
         def fsck(self, row, disk):
             self.row(f"C5-{row}", True, "e2fsck -fn clean (canned)")
@@ -325,6 +364,43 @@ def main():
     ]
     for title, takes, boots, failed, expect in fault:
         good += check(rows, title, takes, boots, failed, expect, "fetchfault", "fetchfault")
+    sn = getattr(rows, "FETCHSTAT_N", 100000)
+    ff, fx, same = "FETCH-FSTAT", "FETCH-STATX", "STAT-SAME"
+    cs = {f"C{k}-fetchstat{b}": ["PASS"] for k in (1, 2, 5) for b in ("0", "f", "x")}
+    swapped = (FS_SET[1], FS_SET[0], FS_CTIME)
+    stat = [
+        ("one fetch a call (2 lookups each), the fields the disk's: all three rows pass",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(), 3, 0,
+         dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["PASS"]})),
+        ("today's kernel: 20 an fstat, 24 a statx (ten and twelve fetches): both counts FAIL, STAT-SAME holds",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 20 * sn), stat_take(0, sn, 9000 + 24 * sn)], debugfs_text(), 3,
+         2, dict(cs, **{ff: ["FAIL"], fx: ["FAIL"], same: ["PASS"]})),
+        ("the size fetched again in put_stat (4 an fstat): FETCH-FSTAT alone FAIL",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 4 * sn), stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(), 3, 1,
+         dict(cs, **{ff: ["FAIL"], fx: ["PASS"], same: ["PASS"]})),
+        ("the birth time fetched again in put_statx (6 a statx): FETCH-STATX alone FAIL",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + 6 * sn)], debugfs_text(), 3, 1,
+         dict(cs, **{ff: ["PASS"], fx: ["FAIL"], same: ["PASS"]})),
+        ("access and modification times swapped in the answers: STAT-SAME alone FAIL",
+         [stat_take(0, 0, 9000, fstat_t=swapped, statx_t=swapped), stat_take(sn, 0, 9000 + 2 * sn),
+          stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(), 3, 1, dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["FAIL"]})),
+        ("statx's birth time not the creation time: STAT-SAME FAIL",
+         [stat_take(0, 0, 9000, btime=(1700000001, 0)), stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + 2 * sn)],
+         debugfs_text(), 3, 1, dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["FAIL"]})),
+        ("the set times not on the disk (every field still equal): STAT-SAME FAIL",
+         [stat_take(0, 0, 9000, fstat_t=(FS_CTIME, FS_CTIME, FS_CTIME), statx_t=(FS_CTIME, FS_CTIME, FS_CTIME)),
+          stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(t=(FS_CTIME, FS_CTIME, FS_CTIME)),
+         3, 1, dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["FAIL"]})),
+        ("debugfs's stat without the creation time: STAT-SAME FAIL",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + 2 * sn)],
+         debugfs_text(drop="crtime"), 3, 1, dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["FAIL"]})),
+        ("an fstat answered differently once, 2 lookups each: FETCH-FSTAT FAIL",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn, df=1), stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(),
+         3, 1, dict(cs, **{ff: ["FAIL"], fx: ["PASS"], same: ["PASS"]})),
+    ]
+    for title, takes, dbg, boots, failed, expect in stat:
+        DEBUGFS["text"] = dbg
+        good += check(rows, title, takes, boots, failed, expect, "fetchstat", "fetchstat")
     er = load_expected_red()
     listed = er is not None and er.entry("mpx6-ext2-cache", hold) is not None and er.entry("mpx6-ext2-cache", hold).issue == 957
     print(("PASS" if listed else "FAIL") + f" ROWS-SELFTEST {hold} is listed in tests/expected-red.py, waiting on #957")
@@ -335,7 +411,7 @@ def main():
           f"want ({OUT_KEY!r}, {TAKES}), and no request bound (LATE_BOUND_MS "
           f"{'present' if hasattr(rows, 'LATE_BOUND_MS') else 'absent'}); the witness's hold "
           f"{getattr(rows, 'HOLD_MS', None)} ms, want {HOLD_MS}")
-    total = len(cases) + 1 + len(witness) + len(fetch) + len(fault) + 1
+    total = len(cases) + 1 + len(witness) + len(fetch) + len(fault) + len(stat) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
