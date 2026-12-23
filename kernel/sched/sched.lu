@@ -5581,7 +5581,7 @@ fn reach_sent(t: u64) -> bool {
 fn unpark(l: u64) {
     var t: u64 = FIRST
     while t < top() {
-        if field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, state)) == STOPPED {
+        if field(t, offset_of(Thread, lead)) == l { // plant: unpark readies every thread of the group, running or not
             put_field(t, offset_of(Thread, state), READY)
             enqueue(t)
         }
