@@ -35,7 +35,7 @@ fn custody_lifetime(target: Target, phases: List[CustodyStep], witness: CustodyS
     let review = custody_review(held)?
     custody_revalidate(held, review)?
     for i in 0..phases.len {
-        let step = phases[i]
+        let step = copy phases[i]
         let status = custody_child(held, step.executable, step.args)?
         if status != 0 { return operation_failed }
         // The parent still owns the same description after the child has
