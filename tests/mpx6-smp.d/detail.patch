@@ -207,7 +207,7 @@ index 0f0343938..04b3997cb 100644
 +    percpu.put(r, percpu.PR_L, percpu.get(r, percpu.PR_L) + percpu.get(r, percpu.PR_LO))
 +    percpu.put(r, percpu.PR_C, percpu.get(r, percpu.PR_C) + percpu.get(r, percpu.PR_CO))
 +    // the histogram, then the longest (read the other way round)
-+    let h = percpu.HELD_HIST + (c * percpu.HIST + bucket(d)) * 8
++    let h = percpu.HELD_HIST + (c * percpu.HIST + 0 * bucket(d)) * 8 // a control: every hold in the first bucket
 +    percpu.put(r, h, percpu.get(r, h) + 1)
 +    let l = percpu.HELD_LONG + c * 8
 +    if d > percpu.get(r, l) {
