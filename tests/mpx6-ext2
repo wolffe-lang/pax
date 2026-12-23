@@ -606,9 +606,11 @@ fi
 # E17 (px264): large plain-ext2 directories: the exact listing and every name's lookup, and the directory hints'
 # receipts (/proc/pax-io's ext2-dir line): tests/mpx6-ext2.d/dirhint.py's rows (its header has each) on the first
 # tier's kernel, BIOS, one processor, the small fixtures (8,193 names; 3,000 with colliding hint hashes; two
-# read-write directories of 600); its selftest first. Its 20 rows, none noted, every time.
+# read-write directories of 600); its selftest first. Its 20 rows, none noted, every time. PAX_DIRHINT_BOOTS (a
+# dispatch's `dirhint_boots`; comma-separated) names other boots instead: race 5 rows, evict 3, reuse 5, big 9, cold 3,
+# change 5, late 3 (tests/mpx6-ext2.d/dirhint.py's header has each).
 dirhint_rows() {
-local tier dk dw drc=0 got
+local tier dk dw drc=0 got boots want=0 b
 tier=$(echo $tiers | cut -d' ' -f1)
 dk=$images/$tier/kmain_console.elf dw=$PAX_BUILD/mpx6-ext2-dirhint
 rm -rf "$dw" && mkdir -p "$dw"
@@ -619,11 +621,20 @@ elif [ ! -f "$dk" ]; then
     bad "E17: no $tier kernel at $dk"
     return
 fi
-python3 -I -B "$D/dirhint.py" --kernel "$dk" --out "$dw/rows" > "$dw/dirhint.txt" 2>&1 || drc=$?
+boots=${PAX_DIRHINT_BOOTS:-big,cold,change,late}
+for b in $(echo "$boots" | tr ',' ' '); do
+    case $b in
+        big|change|race|reuse) want=$((want + $( [ "$b" = big ] && echo 9 || echo 5 ))) ;;
+        cold|late|evict) want=$((want + 3)) ;;
+        *) bad "E17: PAX_DIRHINT_BOOTS names an unknown boot '$b'"; return ;;
+    esac
+done
+say "E17 boots: $boots ($want rows)"
+python3 -I -B "$D/dirhint.py" --kernel "$dk" --out "$dw/rows" --boots "$boots" > "$dw/dirhint.txt" 2>&1 || drc=$?
 cat "$dw/dirhint.txt"
 got=$(sed -nE 's/^dirhint: ([0-9]+) rows, [0-9]+ failed, ([0-9]+) noted$/\1 \2/p' "$dw/dirhint.txt" | tail -n 1)
-if [ "$got" != "20 0" ]; then
-    bad "E17 $tier bios: dirhint.py's rows '${got:-none}' are not its 20, none noted"
+if [ "$got" != "$want 0" ]; then
+    bad "E17 $tier bios: dirhint.py's rows '${got:-none}' are not its $want, none noted"
 elif [ "$drc" = 0 ]; then
     say "PASS E17 $tier bios: a large plain ext2 directory lists exactly and every name's lookup answers its inode, at most N + 2B directory blocks for a listing and its lookups, one candidate block for a warm hit, a whole walk for a miss; a change to a directory discards its hints first; a candidate that cannot be read answers EIO"
 else
