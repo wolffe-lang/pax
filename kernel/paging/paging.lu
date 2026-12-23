@@ -319,7 +319,7 @@ fn table_frame() -> u64 {
     }
     testwords.zeroing(testwords.ZS_TABLE, t + frames.hhdm()) // the zerocheck kind's count
     var i: u64 = 0
-    while i < ENTRIES {
+    while i < ENTRIES / 2 {
         set_entry(t, i, 0)
         i += 1
     }
