@@ -2708,7 +2708,7 @@ pub fn snap(v: u64, ino: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
         return (0, 0, 0, 0, 0, 0, 0, 0)
     }
     (r16(a + I_UID) | (r16(a + I_UID_HIGH) << 16), r16(a + I_GID) | (r16(a + I_GID_HIGH) << 16), size_at(a),
-     r32(a + I_BLOCKS), time_at(v, a, 0), time_at(v, a, 1), time_at(v, a, 2), time_at(v, a, 3))
+     r32(a + I_BLOCKS), time_at(v, a, 1), time_at(v, a, 0), time_at(v, a, 2), time_at(v, a, 3)) // the control: two times swapped
 }
 
 /// Its 512-byte blocks (`i_blocks`, what `st_blocks` answers).
