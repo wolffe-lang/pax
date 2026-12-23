@@ -1,0 +1,45 @@
+//! Scope the held description across a sequence of guarded operations.
+//! The confirmed installer entry does not call this yet. No user-facing
+//! authorization, writer selection or verification is provided here.
+
+struct CustodyStep { executable: str, args: List[str] }
+
+// A separately configured witness receives no target descriptor. It
+// answers 0 when exclusion held, 1 when a competing claimant won, and
+// any other result is indeterminate.
+fn custody_checkpoint(witness: CustodyStep) -> () ! {io, lost_custody, witness_failed} {
+    let child = os_spawn_fds(witness.executable, witness.args, List[int]()) else |_| { return io }
+    let code = os_wait(child) else |_| { return io }
+    if code == 1 { return lost_custody }
+    if code != 0 { return witness_failed }
+}
+
+fn custody_release(mut held: ReviewCustody) {
+    if held.file_fd < 0 { return }
+    custody_close(held)
+    held.file_fd = -1
+    held.raw = -1
+}
+
+// This internal sequence is currently exercised only by the disposable
+// fixture. Each child must return after completing and flushing its own
+// operation. The caller has no ownership of the descriptor, so returning
+// from an individual operation cannot end the custody scope.
+fn custody_lifetime(target: Target, phases: List[CustodyStep], witness: CustodyStep) -> () ! {
+    io, invalid, changed, layout_changed, lost_custody, witness_failed, operation_failed,
+} {
+    if phases.len == 0 { return invalid }
+    var held = custody_open(target)?
+    defer { custody_release(mut held) }
+    custody_checkpoint(witness)?
+    let review = custody_review(held)?
+    custody_revalidate(held, review)?
+    for i in 0..phases.len {
+        let step = phases[i]
+        let status = custody_child(held, step.executable, step.args)?
+        if status != 0 { return operation_failed }
+        // The parent still owns the same description after the child has
+        // exited, including after the final durable operation.
+        custody_checkpoint(witness)?
+    }
+}
