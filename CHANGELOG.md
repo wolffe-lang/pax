@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Reading a clock no longer takes the kernel lock.** `clock_gettime` (every clock PAX serves, 0 to 11), `time` and
+  `gettimeofday` are answered before the kernel lock, the first calls the dispatch and its return permit answer,
+  whenever every target the call names lies inside one page of the caller's own that is present and writable.
+  The value is the one the locked path computes (kernel/user's `clock_ns`: the tick count and the boot's epoch, each
+  read once), so the two answers cannot differ, and no reading goes back on any processor. A target that is NULL, not
+  yet backed, copy-on-write, a file's page or shared memory, or that crosses a page boundary, and an unknown clock, go
+  the locked way and are answered as before. The store lands in a frame that stays the caller's until the call
+  returns: interrupts stay off from the system call to its return, nothing on the way answers a shootdown, and every
+  free of a user frame waits for the shootdown's answers. Setting the wall clock is still refused. tests/mpx6-smp
+  adds a `clock` kind (CLOCK-FAST-TAKEN, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO, -UNMAP) and
+  CLOCK-FAST-STATIC.
+
 - **The futex call's outcomes are counted, and the kernel lock's detail is a build of its own.** `/proc/pax-held`
   adds a line of the futex call's outcomes: wakes that woke no one or some (and how many), waits whose word differed,
   whose deadline had passed, that slept, that timed out, refused calls, and the waiter links wakes walked.
