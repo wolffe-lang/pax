@@ -29,6 +29,11 @@
                                    or takes one away (rss-probe.h), each step followed by the kernel's counts of resident
                                    counts compared with the page walk
      /bin/smpprobe rsscheck-child  MEM-RSS-CHECK's exec'd image: a page mapped, touched and unmapped, exit status 5
+     /bin/smpprobe zerocheck       the ZERO-* rows (a test kernel's `pax.zerocheck`): its own bss read first, then a worker a
+                                   processor reads every page it is handed at its first read (zero-probe.h), the
+                                   kernel's zeroings counted by site
+     /bin/smpprobe zerocheck-child W
+                                   the zeroing check's exec'd image, worker W: its bss read first, then the steps, exit 5
      /bin/smpprobe tscwait         TSC-AFTER and TSC-AFTER-FALLBACK (a test kernel's `pax.tscafter`): 2,000 relative
                                    waits at every phase of the tick from four processes (tsc-probe.h), the kernel's
                                    counts of each wait's tick reckoned by the clock and by the TSC
@@ -3649,9 +3654,14 @@ static void row_wake(void) {
 #include "remap-probe.h"
 #include "rss-probe.h"
 #include "tsc-probe.h"
+#include "zero-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
+    /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
+    if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
+    if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck")) zc_load_bss(); /* pid 1, the kernel's load */
+    __asm__ volatile("" ::: "memory"); /* no store below moved above those reads */
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
     envp = argv + argc + 1;
@@ -3831,6 +3841,8 @@ __attribute__((used)) static void smp_main(U *sp) {
         end(argc > 2 ? argv[2] : "halt");
     } else if (same(mode, "rsscheck")) {
         row_rsscheck(); /* MEM-RSS-CHECK: every path that changes a space's present pages, under a test kernel's check */
+    } else if (same(mode, "zerocheck")) {
+        row_zerocheck(); /* the ZERO-* rows: every page a process is handed read at its first read, under a test kernel's fill */
     } else if (same(mode, "tscwait")) {
         row_tscwait(); /* TSC-AFTER, TSC-AFTER-FALLBACK: relative waits at every phase of the tick, reckoned both ways */
     } else {
