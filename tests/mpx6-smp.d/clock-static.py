@@ -5,8 +5,8 @@ gettimeofday (96) before the kernel lock. Five clauses, read from the source:
       SYS_GETTIMEOFDAY 96, and its `pick` names each.
   (b) one value for both paths: kernel/user's `clock_ns` is the clocks' value; user's clock_gettime, time and
       gettimeofday each call it, kernel/fastcall calls `user.clock_ns` and names no `timer.`, `U_EPOCH` or
-      `pax_syscall_state` itself, and outside kernel/user's clock_ns, wall_ns and sleep_until nothing calls now_ns or
-      wall_ns.
+      `pax_syscall_state` itself, and outside kernel/user's clock_ns, wall_ns and the two deadlines (sleep_until's, and
+      serve's for a futex wait on the wall clock) nothing calls now_ns or wall_ns.
   (c) the value's two words: the functions clock_ns reaches in kernel/user call no other module's function but
       timer.ticks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
@@ -86,7 +86,9 @@ def clause_b(fns):
         for word in ('timer.', 'U_EPOCH', 'pax_syscall_state'):
             if word in b:
                 why.append(f'(b) fastcall.{k[1]} reads the clock itself ({word})')
-    allowed = {('user', 'clock_ns'), ('user', 'wall_ns'), ('user', 'sleep_until')}
+    # the deadlines are not answers: a sleep's (sleep_until) and a futex wait's on the wall clock (serve passes
+    # wall_ns to futex.call)
+    allowed = {('user', 'clock_ns'), ('user', 'wall_ns'), ('user', 'sleep_until'), ('user', 'serve')}
     for k in sorted(fns):
         if k in allowed or not fns[k][0].startswith('kernel/'):
             continue
