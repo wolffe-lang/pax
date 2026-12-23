@@ -25,7 +25,7 @@ fn claim_witness_fd() -> int ! {io, invalid} {
     fs_adopt(raw) else |_| { raw_close(raw); return io }
 }
 
-fn handoff_probe() -> int {
+fn held_description() -> int {
     let fd = claim_witness_fd() else |_| { return claim_setup("could not adopt the read-only claim") }
     defer fs_close(fd) else |_| {}
     let _pos = fs_seek(fd, 4096, 0) else |_| { return claim_setup("could not set the parent offset") }
@@ -33,6 +33,14 @@ fn handoff_probe() -> int {
     if (os_wait(child) else |_| -1) != 0 { return claim_setup("child did not observe the held description") }
     let pos = fs_seek(fd, 0, 1) else |_| { return claim_setup("could not read the parent offset") }
     if pos != 8192 { return claim_setup("the parent's offset did not follow the child's offset") }
+    0
+}
+
+fn handoff_probe() -> int {
+    let held = held_description()
+    if held != 0 { return held }
+    let task = os_spawn([CLAIM_HELPER, "claimant"]) else |_| { return claim_setup("could not start the post-close contender") }
+    if (os_wait(task) else |_| -1) != 1 { return claim_setup("the contenders did not recover after final close") }
     print("PASS I-confirm-HANDOFF-ABI: inherited block description shared offset and excluded claim and mount")
     0
 }
