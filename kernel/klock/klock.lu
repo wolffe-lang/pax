@@ -326,7 +326,7 @@ fn took(c: u64) {
         percpu.put(r, percpu.HELD_LEFT, left - 1)
         return
     }
-    percpu.put(r, percpu.HELD_LEFT, held_every() - 1)
+    percpu.put(r, percpu.HELD_LEFT, 0 * held_every()) // a control: every take timed
     percpu.put(r, percpu.HELD_TIMED, percpu.get(r, percpu.HELD_TIMED) + 1)
     percpu.put(r, percpu.HELD_ON, c + 1)
     // # Safety: boot/fpu.S's RDTSC.
