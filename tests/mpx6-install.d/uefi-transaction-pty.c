@@ -75,6 +75,9 @@ static const char *checker_row(const char *mode)
     if (!strcmp(mode,"done-keys") || !strcmp(mode,"done-eof") || !strcmp(mode,"locked-both") || !strcmp(mode,"mismatch") ||
         !strcmp(mode,"host-secret") || !strcmp(mode,"reinstall"))
         return "normal";
+    /* A reinstall cut at the GPT step: the review must still name the earlier
+     * attempt, and the new attempt's records alone must reach the disk. */
+    if (!strcmp(mode,"reinstall-gpt")) return "gpt-durable";
     return mode;
 }
 
@@ -145,7 +148,7 @@ int main(int argc, char **argv)
     if (argc != 2) return fail("need one case");
     const char *mode=argv[1];
     const int done_keys=!strcmp(mode,"done-keys"), done_eof=!strcmp(mode,"done-eof"),
-              locked_both=!strcmp(mode,"locked-both"), mismatch=!strcmp(mode,"mismatch"), reinstall=!strcmp(mode,"reinstall");
+              locked_both=!strcmp(mode,"locked-both"), mismatch=!strcmp(mode,"mismatch"), reinstall=!strcmp(mode,"reinstall") || !strcmp(mode,"reinstall-gpt");
     enum { SECRET_LEN=20 };
     char secret[SECRET_LEN+2], other[SECRET_LEN+2];
     if (make_secret(secret,sizeof secret) || make_secret(other,sizeof other)) return fail("fixture entropy");
@@ -335,7 +338,7 @@ int main(int argc, char **argv)
         }
         if (stage==5 && !checkpoint_seen) {
             char cut[128];
-            int len=snprintf(cut,sizeof cut,"TX CUT ARMED %s",mode);
+            int len=snprintf(cut,sizeof cut,"TX CUT ARMED %s",checker_row(mode));
             if (len>0 && len<(int)sizeof cut && strstr(text,cut)) {
                 if (strcmp(checker_row(mode),"normal")==0) return fail("normal take unexpectedly stopped");
                 puts(cut); fflush(stdout); checkpoint_seen=1; reset=1;
