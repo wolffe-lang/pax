@@ -131,7 +131,7 @@ fn txn_review_notice(fd: int, who: str) -> str ! {io} {
     if blank { return "" }
     let state = txn_report(fd, who)?
     if state.status == "unfinished" {
-        return "An unfinished confirmed installation was found (last durable step: {state.last}). It will be erased."
+        return ""
     }
     if state.status == "complete" {
         return "A previous confirmed installation was found. It will be erased."
