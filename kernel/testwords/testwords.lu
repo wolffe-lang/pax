@@ -14,8 +14,10 @@
 //! `pax.turnstall=CYCLES` (a waiter for the kernel lock held that long at its
 //! turn, after a marked getppid: a host that does not run a waiting
 //! processor, made to happen), `pax.waitevery=N` (the kernel lock's wait
-//! counters timing one waited entry in N) and `pax.heldevery=N` (the kernel
-//! lock's held counter timing one take in N) act
+//! counters timing one waited entry in N), `pax.heldevery=N` (the kernel
+//! lock's held counter timing one take in N) and `pax.zerocheck` (every page
+//! zeroed for a process and every page table counted by site, filled first
+//! and read: the zerocheck kind's) act
 //! only in a kernel built with
 //! `tools/build-kernel --test-words`, which puts tests/mpx6-smp.d/testwords.lu
 //! in this file's place. Here none acts: a shipped kernel given one says so by
@@ -89,6 +91,10 @@ pub fn start() {
             "testwords: pax.tscafter, pax.tscinvariant and pax.tscfallback ignored (not a test kernel)",
         )
     }
+    // the zeroing check
+    if boot_info.cmdline_has("pax.zerocheck") {
+        log.line("testwords: pax.zerocheck ignored (not a test kernel)")
+    }
 }
 
 /// kernel/paging: whether each resident count read is walked and compared (`pax.rsscheck`): never as shipped.
@@ -101,6 +107,26 @@ pub fn rss_compare(_count: u64, _walk: u64, _space: u64) {}
 
 /// kernel/paging's `free_user`, given the count and the leaves found: nothing as shipped (never called: `rss_on`).
 pub fn rss_freed(_count: u64, _found: u64, _space: u64) {}
+
+/// `zeroing`'s site: kernel/vm's anonymous pages (mmap, brk, mremap, mprotect's backing, a MAP_NORESERVE page's first
+/// touch). The sites are the test build's (tests/mpx6-smp.d/testwords.lu), number for number.
+pub const ZS_VM: u64 = 1
+/// `zeroing`'s site: MADV_DONTNEED's zeroing in place (kernel/vm).
+pub const ZS_MADVISE: u64 = 2
+/// `zeroing`'s site: execve's private pages (kernel/elf's `page_exec`).
+pub const ZS_EXEC: u64 = 3
+/// `zeroing`'s site: a program the kernel starts, its pages (kernel/elf's `page_at`).
+pub const ZS_LOAD: u64 = 4
+/// `zeroing`'s site: a stack page (kernel/process, kernel/paging).
+pub const ZS_STACK: u64 = 5
+/// `zeroing`'s site: a page table (kernel/paging's `table_frame`).
+pub const ZS_TABLE: u64 = 6
+
+/// A page about to be zeroed for a process or as a page table, its site named: nothing as shipped.
+pub fn zeroing(_site: u64, _va: u64) {}
+
+/// kernel/paging's `table_frame`, a new table just zeroed: nothing as shipped.
+pub fn table_made(_va: u64) {}
 
 /// `tsc_words`' bit: reckon each relative wait both ways and compare (`pax.tscafter`).
 pub const TSC_COMPARE: u64 = 1
