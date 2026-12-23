@@ -18,24 +18,26 @@
 # before every build, so every row compiles.
 #
 # Inputs: PAX_WOLF, kernel/wolf.pin's release (tools/fetch-wolf when
-# unset; 0.2.35 has no `--assembler`); the seam wolf,
-# tests/kernel-as.d/wolf.pin built by tools/fetch-wolf's source shape
-# (PAX_SEAM_WOLF, a binary already built, skips the build) with the
-# release archive's libwolf_rt_none.a put beside it; the clef package,
+# unset), the seam wolf: every release since 0.2.36 carries
+# `--assembler`; a wolf WITHOUT the seam for K3, the release
+# tests/kernel-as.d/noseam.pin names (0.2.35, by digest, staged by
+# tools/fetch-wolf through PAX_WOLF_PIN; PAX_NOSEAM_WOLF, a binary
+# already staged, skips the fetch); the clef package,
 # tools/mkclef (PAX_CLEF_DIR, a package directory already built, skips
 # it); GNU as, cc, clang, ld.lld, nm, objdump on PATH.
 #
 # Rows (on every tier asked unless marked native):
-#   K0 the seam wolf's --version names its pin; its libwolf_rt_none.a is
-#      the release archive's, byte for byte.
-#   K1 absent: the seam wolf, WOLF_AS unset: wolf is given no
+#   K0 the release wolf's --version names kernel/wolf.pin's pin and its
+#      `build --help` names `--assembler`; the no-seam wolf's names
+#      noseam.pin's pin and its `build --help` does not.
+#   K1 absent: the release wolf, WOLF_AS unset: wolf is given no
 #      --assembler; 18 assembly calls, 17 through clang (the 17 sources
 #      kernel/wolf.pkg lists, boot/triage.S since px77d) and boot/start.S
 #      through cc, none through a selected tool; the whole trace is
 #      trunk's build-kernel's (tests/kernel-as.d/absent-TIER.calls, paths
 #      written @ROOT, @OUT, @BIN and @TMP, sorted).
 #   K2 empty (native): WOLF_AS= is K1, the same trace and kernel bytes.
-#   K3 mixed (native): the release wolf with WOLF_AS set is refused by
+#   K3 mixed (native): the no-seam wolf with WOLF_AS set is refused by
 #      name, no kernel, no assembly call.
 #   K4 GNU as: WOLF_AS=sel (as): 18 calls through it, each `--64 -o OBJ
 #      SRC`, none through cc or clang; every other call K1's.
@@ -90,26 +92,27 @@ gas=$(command -v as)
 unset WOLF_CLANG WOLF_AS
 for n in cc clang sel wolf; do ln -s "$D/trace" "$work/bin/$n"; done
 [ -n "${PAX_WOLF:-}" ] || PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf" | tail -n 1) || die "cannot stage kernel/wolf.pin's wolf"
-rel=$PAX_WOLF
-rtn=$(dirname "$rel")/libwolf_rt_none.a
-[ -f "$rtn" ] || die "no libwolf_rt_none.a beside kernel/wolf.pin's wolf ($rel)"
-if [ -n "${PAX_SEAM_WOLF:-}" ]; then
-    seam=$PAX_SEAM_WOLF
+seam=$PAX_WOLF
+[ -f "$(dirname "$seam")/libwolf_rt_none.a" ] || die "no libwolf_rt_none.a beside kernel/wolf.pin's wolf ($seam)"
+if [ -n "${PAX_NOSEAM_WOLF:-}" ]; then
+    noseam=$PAX_NOSEAM_WOLF
 else
-    seam=$(PAX_WOLF_PIN=$D/wolf.pin "$PAX_ROOT/tools/fetch-wolf" | tail -n 1) || die "cannot build the seam wolf ($D/wolf.pin)"
+    noseam=$(PAX_WOLF_PIN=$D/noseam.pin "$PAX_ROOT/tools/fetch-wolf" | tail -n 1) || die "cannot stage the no-seam wolf ($D/noseam.pin)"
 fi
-cmp -s "$rtn" "$(dirname "$seam")/libwolf_rt_none.a" 2>/dev/null || cp "$rtn" "$(dirname "$seam")/libwolf_rt_none.a" || die "cannot stage libwolf_rt_none.a beside $seam"
-commit=$(. "$D/wolf.pin"; printf '%s' "$WOLF_LANG_COMMIT")
-v=$("$seam" --version | head -n 1)
-case $v in
-    *"pin ${commit:0:7}"*) ok "K0 the seam wolf: $v ($(sha256_of "$seam"))" ;;
-    *) bad "K0 the seam wolf says '$v', its pin ${commit:0:7}" ;;
-esac
-if cmp -s "$rtn" "$(dirname "$seam")/libwolf_rt_none.a"; then
-    ok "K0 the seam wolf's freestanding runtime is the release archive's: $(sha256_of "$rtn")"
-else
-    bad "K0 the seam wolf's libwolf_rt_none.a is not the release archive's"
-fi
+# K0: each wolf is the one its pin names, and only the release has the seam.
+k0() { # label wolf pin want-seam
+    local v pc has=0
+    v=$("$2" --version | head -n 1)
+    pc=$(. "$3"; printf '%s' "$WOLF_PIN_COMMIT")
+    "$2" build --help 2>&1 | grep -qF -- '--assembler PATH' && has=1
+    if [ -n "$pc" ] && case $v in *"pin ${pc:0:7}"*) true ;; *) false ;; esac && [ "$has" = "$4" ]; then
+        ok "K0 $1: $v ($(sha256_of "$2")), --assembler $([ "$has" = 1 ] && echo named || echo absent)"
+    else
+        bad "K0 $1 says '$v' (its pin ${pc:0:7}); --assembler $([ "$has" = 1 ] && echo named || echo absent), wanted $([ "$4" = 1 ] && echo named || echo absent)"
+    fi
+}
+k0 "the release wolf" "$seam" "${PAX_WOLF_PIN:-$PAX_ROOT/kernel/wolf.pin}" 1
+k0 "the no-seam wolf" "$noseam" "$D/noseam.pin" 0
 if [ "$record" = 0 ]; then
     if [ -n "${PAX_CLEF_DIR:-}" ]; then
         clefdir=$PAX_CLEF_DIR
@@ -194,12 +197,12 @@ for tier in $tiers; do
         else
             bad "K2 $tier: the empty build failed"
         fi
-        # K3: the release wolf has no seam.
-        if build K3 "$tier" "$rel" WOLF_AS="$work/bin/sel" KAS_REAL_sel="$gas"; then
-            bad "K3 $tier: the release wolf built with WOLF_AS set"
+        # K3: a wolf without the seam.
+        if build K3 "$tier" "$noseam" WOLF_AS="$work/bin/sel" KAS_REAL_sel="$gas"; then
+            bad "K3 $tier: the no-seam wolf built with WOLF_AS set"
         elif shows K3 "has no assembler seam" "$tier" && [ ! -e "$(elf K3 "$tier")" ] &&
             [ "$(awk -F'\t' '$2 == "assembly"' "$work/$tier/K3/trace.tsv" | wc -l | tr -d ' ')" = 0 ]; then
-            ok "K3 $tier: the release wolf ($("$rel" --version | head -n 1)) with WOLF_AS set: refused by name, no kernel, no assembly call"
+            ok "K3 $tier: the no-seam wolf ($("$noseam" --version | head -n 1)) with WOLF_AS set: refused by name, no kernel, no assembly call"
         else
             bad "K3 $tier: refused, but not by name, or a kernel or an assembly call was made"
         fi
