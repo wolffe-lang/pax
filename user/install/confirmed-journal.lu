@@ -1,0 +1,106 @@
+//! A versioned confirmed-install progress prefix. Never an authorizer.
+//! The prefix holds no typed phrase or account material.
+
+use diskio
+use std.x.crypto.sha2
+
+const TXN_PHASES: str = "started|GPT durable|signatures cleared|EFI durable|ext3 durable|readback verified|complete"
+const TXN_LOG_BYTES: int = 65536
+const TXN_LOG_AT: int = 65536
+
+struct TxnStatus { status: str, last: str }
+struct TxnLog { used: int, next: int, who: str, attempt: str }
+
+fn txn_hash(s: str) -> str { sha2.to_hex(sha2.sum256(s.bytes())) }
+
+fn txn_hex(x: str) -> bool {
+    if x.len != 64 { return false }
+    for b in x.bytes() { if !"0123456789abcdef".contains("{b as int as char}") { return false } }
+    true
+}
+
+fn txn_record(who: str, attempt: str, i: int) -> str {
+    let phases = TXN_PHASES.split("|")
+    if i < 0 || i >= phases.len || !txn_hex(who) || !txn_hex(attempt) { return "" }
+    let fields = "PAX-CONFIRMED1:{who}:{attempt}:{i}:{phases[i]}"
+    "{fields}:{txn_hash(fields)}\n"
+}
+
+fn txn_scan(text: str, who: str) -> TxnStatus {
+    let unknown = TxnStatus { status: "unknown", last: "none recorded" }
+    if text.len > TXN_LOG_BYTES || !txn_hex(who) { return unknown }
+    let phases = TXN_PHASES.split("|")
+    var seen = 0
+    var identity = ""
+    for line in text.split("\n") {
+        if line == "" { break }
+        if seen >= phases.len { return unknown }
+        let fields = line.split(":")
+        if fields.len != 6 { break }
+        if seen == 0 { identity = fields[2] }
+        if txn_record(who, identity, seen) != "{line}\n" { break }
+        seen += 1
+    }
+    if seen == 0 { return unknown }
+    // A record without its terminator never enters the durable prefix.
+    var completed = ""
+    for i in 0..seen { completed += txn_record(who, identity, i) }
+    if !text.starts_with(completed) {
+        seen -= 1
+        if seen == 0 { return unknown }
+    }
+    if seen == phases.len {
+        if text != completed { return unknown }
+        return TxnStatus { status: "complete", last: phases[seen - 1] }
+    }
+    TxnStatus { status: "unfinished", last: phases[seen - 1] }
+}
+
+fn txn_resume_allowed(s: TxnStatus) -> bool {
+    // No state that the scanner returns is an authorization. In particular,
+    // neither a durable start nor a complete marker is a capability.
+    if s.status == "unfinished" { return false }
+    false
+}
+
+fn txn_id() -> str ! {io} {
+    let f = fs_open("/dev/urandom") else |_| { return io }
+    defer fs_close(f) else |_| {}
+    let b = fs_read_chunk(f, 32) else |_| { return io }
+    if b.len != 32 { return io }
+    sha2.to_hex(b)
+}
+
+fn txn_identity(t: Target, model: str, serial: str) -> str {
+    txn_hash(review_frame(model) + review_frame(serial) + review_frame("{t.bytes}") + review_frame("{t.sector}"))
+}
+
+fn txn_append(fd: int, mut log: TxnLog) -> () ! {io} {
+    let row = txn_record(log.who, log.attempt, log.next)
+    if row.len < 1 || row.len > TXN_LOG_BYTES - log.used { return io }
+    let pos = if log.next == 0 then 0 else log.used
+    let bytes = if log.next == 0 {
+        var b = diskio.zeros(TXN_LOG_BYTES)
+        diskio.paste(mut b, 0, row.bytes())
+        b
+    } else { row.bytes() }
+    diskio.write_at(fd, TXN_LOG_AT + pos, bytes)?
+    fs_sync(fd)?
+    let got = diskio.exact(fd, TXN_LOG_AT + pos, bytes.len)?
+    if !diskio.equal(got, bytes) { return io }
+    log.used += row.len
+    log.next += 1
+}
+
+fn txn_report(fd: int, who: str) -> TxnStatus ! {io} {
+    let disk = diskio.exact(fd, TXN_LOG_AT, TXN_LOG_BYTES)?
+    var text = ""
+    for b in disk {
+        if b == 0 as byte { break }
+        if b != 10 as byte && (b < 32 as byte || b > 126 as byte) { text += "?"; break }
+        // Bound the decoded prefix independently of arbitrary free space.
+        if text.len > 2048 { text += "?"; break }
+        text += b as int as char
+    }
+    txn_scan(text, who)
+}
