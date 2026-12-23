@@ -3806,7 +3806,8 @@ for name, body, fails, why in (
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # px259 (Car 3b): the return permit's rows through the parser (tests/mpx6-smp.d/rp3b-runtime.py): green, red in both by
-# name before the dispatch exists, red by the norevoke control's early commits, green by a late one alone
+# name before the dispatch exists, red by the norevoke control's early commits, green by a late one alone; red in
+# RPERMIT-COUNTS alone by the dispatch's refusals counted one cause off (the control) and by a probe without the counts
 RP = runpy.run_path(str(HERE / 'rp3b-runtime.py'))
 for name, body, fails, why in (
         ('the permit arbitrated', RP['fixture'](), set(), None),
@@ -3826,7 +3827,18 @@ for name, body, fails, why in (
             'SMP-RP3B end committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
             f"SMP-RP3B endtry none held in {RP['TRIES']} tries"), {'RPERMIT-END'},
          rf"^FAIL RPERMIT-END smp=N rp3b: not held: no try held at the end in {RP['TRIES']} tries \(a forcing failure, "
-         r'not a kernel fault\)$')):
+         r'not a kernel fault\)$'),
+        ('the dispatch\'s refusals one cause off (the control)',
+         RP['fixture'](fast=('revoked 901 refused pending 100 tracer 12 step 0 ended 3 call 0 trace 0 resched 40 veto 200 '
+                             'waiters 100', 'revoked 1001 refused pending 0 tracer 100 step 12 ended 0 call 3 trace 0 '
+                                            'resched 0 veto 40 waiters 200')), {'RPERMIT-COUNTS'},
+         r'^FAIL RPERMIT-COUNTS smp=N rp3b: fast revoked 1001 against 901 revoked tries; fast refused pending 0 against '
+         r'100 tries refused for it; fast refused tracer 100 against 12 tries refused for it; '),
+        ('a probe without the counts (the car\'s rows commit)',
+         RP['fixture']().replace('SMP-RP3B all ', 'SMP-RP3B every ').replace('SMP-RP3B fast ', 'SMP-RP3B quick '),
+         {'RPERMIT-COUNTS'},
+         r'^FAIL RPERMIT-COUNTS smp=N rp3b: missing, duplicate or malformed all line; missing, duplicate or malformed '
+         r'fast line$')):
     for n in (4, 16):
         serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
         case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
