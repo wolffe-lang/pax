@@ -265,6 +265,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            exec on another processor: every processor stops) is this row's red, naming the round, not
                            a lost boot. At one processor the word cannot be met from another processor; the row is the
                            same there.
+  clock (the shipped kernel, at 1, 4 and 16): the clock answer, clock_gettime, time and gettimeofday answered before
+              the kernel lock when every target lies in one present, writable page of the caller's own
+              (tests/mpx6-smp.d/clock-runtime.py names each row's rule): CLOCK-FAST-TAKEN, CLOCK-FAST-AGREE,
+              CLOCK-FAST-BACKED, CLOCK-FAST-COW, CLOCK-FAST-FILE, CLOCK-FAST-CROSS, CLOCK-FAST-REFUSE, CLOCK-FAST-MONO
+              and (2 processors or more) CLOCK-FAST-UNMAP. Every row of the kind is red without `SMP-CLOCK done`, or
+              with the kernel's bad lines.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
@@ -489,7 +495,9 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
-        'TSC-AFTER', 'TSC-AFTER-FALLBACK']
+        'TSC-AFTER', 'TSC-AFTER-FALLBACK',
+        'CLOCK-FAST-TAKEN', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
+        'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
@@ -514,7 +522,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
                                                   'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback',
-                                                  'acct', 'rp3b'))
+                                                  'acct', 'rp3b', 'clock'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2095,6 +2103,17 @@ elif a.kind == 'rp3b':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, [rp['info'](text)])
+elif a.kind == 'clock':
+    # the clock answer: clock_gettime, time and gettimeofday before the kernel lock (tests/mpx6-smp.d/clock-runtime.py)
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    cl = runpy.run_path(str(pathlib.Path(__file__).with_name('clock-runtime.py')))
+    for row, why in cl['evaluate'](text, N).items():
+        if why is None:
+            not_asked([row], 'one processor: no sibling unmaps the page beside the reader')
+            continue
+        if not a.halted or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [cl['info'](text)])
 elif a.kind == 'remap':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     rm = runpy.run_path(str(pathlib.Path(__file__).with_name('remap-runtime.py')))

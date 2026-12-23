@@ -3656,6 +3656,22 @@ for name, body, fails, why in (
              (set(RP['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
+# the clock answer's rows through the parser (tests/mpx6-smp.d/clock-runtime.py): green, every row red by its exposure
+# before the answer exists (the rows commit), and red by the read-only control's store
+CL = runpy.run_path(str(HERE / 'clock-runtime.py'))
+for name, body, fails, why in (
+        ('answered before the lock', CL['fixture'](), set(), None),
+        ('no clock answer (the rows commit)', CL['parent_fixture'](), set(CL['ROWS']),
+         r'^FAIL CLOCK-FAST-TAKEN smp=N clock: took the kernel lock 160004 times over 160000 clock calls'),
+        ('a read-only page written (the control)', CL['fixture'](a=(
+            'case read-only calls 100 ok 100 other 100 answers 0 unchanged 1',
+            'case read-only calls 100 ok 0 other 0 answers 100 unchanged 0')), {'CLOCK-FAST-REFUSE'},
+         r'^FAIL CLOCK-FAST-REFUSE smp=N clock: case read-only: 100 of 100 calls not answered as the locked path')):
+    for n in (4, 16):
+        serial = head('clock') + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+        case(f'clock at {n}: ' + name, serial, ['--kind', 'clock', '--smp', str(n)],
+             (set(CL['ROWS']) - fails) | {'SMP-ACTIVE'}, fails, why=why.replace('smp=N', f'smp={n}') if why else None)
+
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
 fxgood = FX['fixture']()
