@@ -330,11 +330,12 @@ IO_KINDS = tuple(f"{g}-{k}" for g in ("meta", "data", "other") for k in ("cold",
 IO_KREQ = ("cold", "reread", "written", "untracked")
 IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
 IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
-# The counters' own file: /proc/pax-io holds the eleven io-* lines, in this order, and /proc/pax-cpus none of them (its
-# `io`, `io-under`, `io-late` and `io-given-up` lines stay), so the counters never take a cpu line's room
+# The counters' own file: /proc/pax-io holds the eleven io-* lines, in this order, then kernel/ext2's `ext2-dir` line
+# (px264), and /proc/pax-cpus none of them (its `io`, `io-under`, `io-late` and `io-given-up` lines stay), so the
+# counters never take a cpu line's room
 IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
                  "io-kreq", "io-reuse")
-PAXIO_LINES = IOCOUNT_LINES
+PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir",)
 PAXCPUS_IO = ("io", "io-under", "io-late", "io-given-up")
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits

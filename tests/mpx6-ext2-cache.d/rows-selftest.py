@@ -264,16 +264,18 @@ def io_reads(c, path, sizes, kinds, kreq, map_on, reuse=None):
 
 # The counters' own file (px261): the probe's `iosrc: POINT FILE NAMES` lines for a kernel whose /proc/pax-io holds
 # the counter lines (`split`, right), one before /proc/pax-io (`cpus`: every line still on /proc/pax-cpus), one that
-# prints the lines on both files (`both`: the plant), and one whose /proc/pax-io lacks its last line (`short`).
+# prints the lines on both files (`both`: the plant), and one whose /proc/pax-io lacks its last line (`short`: since
+# px264 the `ext2-dir` line, as a kernel without the directory readers' counters would print it).
 CPUS_IO = "io,io-under,io-late"
 IO11 = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind", "io-kreq",
         "io-reuse")
+IO12 = IO11 + ("ext2-dir",)  # px264: /proc/pax-io's last line, kernel/ext2's directory readers
 
 
 def iosrc(point, src):
     cpus = {"split": CPUS_IO, "cpus": CPUS_IO + "," + ",".join(IO11), "both": CPUS_IO + "," + ",".join(IO11),
             "short": CPUS_IO}[src]
-    io = {"split": ",".join(IO11), "cpus": "absent", "both": ",".join(IO11), "short": ",".join(IO11[:-1])}[src]
+    io = {"split": ",".join(IO12), "cpus": "absent", "both": ",".join(IO12), "short": ",".join(IO12[:-1])}[src]
     return [f"iosrc: {point} pax-cpus {cpus}", f"iosrc: {point} pax-io {io}"]
 
 
