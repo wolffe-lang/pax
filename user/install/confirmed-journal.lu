@@ -116,3 +116,21 @@ fn txn_report(fd: int, who: str) -> TxnStatus ! {io} {
     }
     txn_scan(text, who)
 }
+
+/// The review's line about an earlier confirmed attempt on this target, read
+/// through the held claim: none for an empty window, the last durable step
+/// for an unfinished one, and "unknown" for anything else, including a torn
+/// or a completed record. It informs; it never authorizes or resumes.
+fn txn_review_notice(fd: int, who: str) -> str ! {io} {
+    let disk = diskio.exact(fd, TXN_LOG_AT, TXN_LOG_BYTES)?
+    var blank = true
+    for b in disk {
+        if b != 0 as byte { blank = false; break }
+    }
+    if blank { return "" }
+    let state = txn_report(fd, who)?
+    if state.status == "unfinished" {
+        return "An unfinished confirmed installation was found (last durable step: {state.last}). It will be erased."
+    }
+    "Installation status is unknown. It will be erased."
+}
