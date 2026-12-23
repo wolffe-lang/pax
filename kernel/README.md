@@ -2017,10 +2017,11 @@ tiers at one and four, and the run says which set it chose and holds its count t
 
 ## The block layer's counters (px261)
 
-`/proc/pax-io` prints eleven lines, each `NAME key count ...`, every count since the boot, so a reader takes two
+`/proc/pax-io` prints eleven lines, each `NAME key count ...`, then kernel/ext2's `ext2-dir` line (px264), every
+count since the boot, so a reader takes two
 readings and subtracts. They have a file of their own, beside /proc/pax-cpus: that file is one page, and with sixteen
 processors and the kernel lock's counters on each `cpu` line it needs the room for them. /proc/pax-io is one page too;
-its eleven lines take at most 2,217 bytes, every count at its twenty digits. Counting changes no request: no read, write, wait or order is added or
+its eleven io lines take at most 2,217 bytes, every count at its twenty digits, and all twelve 2,635. Counting changes no request: no read, write, wait or order is added or
 moved, and every count is kept where the request's books already are (`request` for a request waited for, `reap` for
 the queue's and the chain's).
 
@@ -2054,12 +2055,17 @@ the queue's and the chain's).
   admitted since it last left the cache, under `2m` (512), `8m` (2,048), `32m`, `128m`, `512m`, `2g` and `more` (in
   MiB of 4 KiB buffers: what a cache that much larger would have kept). Without `pax.iomap` the map takes no frame and
   its lines stay 0.
+- `ext2-dir` (px264, last): kernel/ext2's directory readers, every volume's since the boot: `lookups`, the directory
+  blocks they and listings read (`find-blocks`, `list-blocks`), the hints' `hits`, `candidates` and collisions
+  (`false`), `seeded` blocks, `discards`, `drops`, `evictions`, `refused` pages, `eio` answers, and `pages` held now
+  and at `peak-pages`. At most 418 bytes, so it is written only when it starts 420 short of the page's end; the
+  twelve lines take at most 2,635 bytes.
 
 | module | change |
 |---|---|
 | `block/` | S_IO's 82 words, B_RA; `io_count`, `iomap_on`, `io_read`, `io_wrote`, `io_evict`, `io_handed`, `io_ra_use`, `io_cell`; `prefetch` takes `ahead`; `request` and `reap` count each request with its books; each key's removal names its reason; `rehash` counts an admission, `unhash` an unused read-ahead block |
 | `ext2/` | `rprefetch` says which blocks are read-ahead |
-| `procfs/` | /proc/pax-io (`PAXIO`, entry 71; `paxio`): its eleven io lines (`io_line`) |
+| `procfs/` | /proc/pax-io (`PAXIO`, entry 71; `paxio`): its eleven io lines (`io_line`), then `ext2-dir` (px264) |
 | `kmain_console.lu` | `pax.iomap` |
 
 tests/mpx6-ext2-cache's two boots `iocount` and `iocountoff` (with and without the map) hold the counters to raw reads
