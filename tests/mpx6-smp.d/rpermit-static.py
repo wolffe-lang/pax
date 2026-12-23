@@ -33,8 +33,9 @@ RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
   run_next or with interrupts on), enables interrupts
   (sync.enable, sync.irq_restore), frees or allocates (frames, heap), logs (log) or waits (sync.relax in a loop).
-  Two stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) is allowed, and panic.*
-  is not followed (a panic never returns: the kernel stops).
+  Three stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) and frames.hhdm (a
+  read of the direct map's base, written once at boot; kernel/paging's walks and the clock answer's stores reach it)
+  are allowed, and panic.* is not followed (a panic never returns: the kernel stops).
 RPERMIT-KEYS  W_KEYS (the key buckets a thread's last locked call looked at, cleared only when its next one begins) is
   read only where it cannot be stale: every read of it is in a function that nothing kernel/interrupts' pax_interrupt
   calls before klock.enter reaches (the NMI, the shootdown's answer, ap_early, the dispatch: so under the lock),
@@ -53,7 +54,7 @@ SETTER = re.compile(r'\btrace_state\.set_\w+\(')
 OWN = re.compile(r'put_slot_word\([^,]+, W_KEYS|put_field\([^,]+, offset_of\(Thread, rst\)')
 FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*)$|'
                     r'^sync\.(?:enable|irq_restore|relax)$')
-ALLOW = {'klock.held_here'}
+ALLOW = {'klock.held_here', 'frames.hhdm'}
 JRUN = re.compile(r'(?:put_jw|bump)\(v, J_(?:RUN|ACTIVE),')
 # P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
 SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
@@ -753,6 +754,8 @@ def selftest():
          ['(P4) sched.raise'], []),
         ('a mailbox answer reached', edit('kernel/percpu/percpu.lu', '    w(r)', '    tlb.answer()'), [], ['percpu.put -> tlb.answer']),
         ('interrupts enabled', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    sync.enable()\n    0\n}'), [], ['fastcall.answer -> sync.enable']),
+        ('the direct map\'s base read', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    frames.hhdm()\n    0\n}'), [], []),
+        ('a frame allocated', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    frames.alloc()\n    0\n}'), [], ['fastcall.answer -> frames.alloc']),
         ('no dispatch', {k: v for k, v in GOOD.items() if 'fastcall' not in k}, [], ['no kernel/fastcall']),
         ('a one-line function before a writer', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {',
                                                      'pub fn one(s: u64) -> u64 { field(s, 0) }\npub fn raise(t: u64) {\n    trace_state.set_phase(t, 0)'),
