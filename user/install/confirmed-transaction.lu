@@ -98,7 +98,10 @@ fn confirmed_transaction(c: ReviewCustody, old: CustodyReview, p: Plan, r: Revie
         return failed
     }
     // No output, waiting, or second handle between final check and the
-    // first attempted mutating call. txn_append owns the bounded 64 KiB init.
+    // first attempted mutating call: the start window, unflushed. txn_append
+    // then owns the bounded 64 KiB init, its flush and its readback.
+    txn_write_start(c.file_fd, progress) else |_| { transaction_failed("start record", "none recorded"); return failed }
+    transaction_checkpoint(c, inputs, "start-written") else |_| { transaction_failed("start checkpoint", "none recorded"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("start record", "none recorded"); return failed }
     print("Writing /dev/{c.target.name}...")
     transaction_checkpoint(c, inputs, "start-durable") else |_| { transaction_failed("start checkpoint", "started"); return failed }

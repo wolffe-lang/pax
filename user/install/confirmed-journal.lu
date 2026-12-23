@@ -75,6 +75,18 @@ fn txn_identity(t: Target, model: str, serial: str) -> str {
     txn_hash(review_frame(model) + review_frame(serial) + review_frame("{t.bytes}") + review_frame("{t.sector}"))
 }
 
+/// The start record's exact window, written without a flush. Only a test
+/// cut uses the gap after it; txn_append then writes the same bytes again,
+/// flushes and reads them back, so no milestone is claimed here.
+fn txn_write_start(fd: int, log: TxnLog) -> () ! {io} {
+    if log.next != 0 || log.used != 0 { return io }
+    let row = txn_record(log.who, log.attempt, 0)
+    if row.len < 1 || row.len > TXN_LOG_BYTES { return io }
+    var b = diskio.zeros(TXN_LOG_BYTES)
+    diskio.paste(mut b, 0, row.bytes())
+    diskio.write_at(fd, TXN_LOG_AT, b)?
+}
+
 fn txn_append(fd: int, mut log: TxnLog) -> () ! {io} {
     let row = txn_record(log.who, log.attempt, log.next)
     if row.len < 1 || row.len > TXN_LOG_BYTES - log.used { return io }
