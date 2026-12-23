@@ -205,6 +205,15 @@
 #             once for the times; at 2, either fetch left; at 16, eight fetches a read (the size twice in
 #             kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
 #             modification and change times once each in the relatime test).
+# A read's size and relatime's answer, kept where a read finds them without the inode, must follow every change of them.
+# One boot on the main disk (read-write):
+#   readcoh   `churn readcoh /mnt/tree`: a new file written, read; a write past its end, a shorter truncate, a longer
+#             one, each read after; then reads around changes of its times (user/elf/churn.c says each leg).
+#   PREAD-SIZE-COHERENT  every size leg answered as the file is: the bytes written past the end, 0 past a shorter
+#             truncate, the bytes before its end, zeros after a longer one (READCOH_SIZE: the counts each wants).
+#   PREAD-RELATIME  the access time moved by a read only when relatime's rule says (READCOH_ATIME): after a write,
+#             not on a second read, not while set ahead of the change time, after it is set behind the modification
+#             time, and when only the change time is after it.
 #   C1, C2 and C5 as above, for each of the two boots.
 # What a read answers when its inode cannot be read again part-way through the call. Its kernel is kmain_console
 # from a copy of kernel/ given tests/mpx6-ext2-cache.d/fetch-fault.py's test build: with `pax.ffino=N` on its
@@ -300,10 +309,10 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "fetchfault", "fetchstat", "iocount", "iocountoff")
+        "waitrec", "waitread", "fetch", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch", "fetchfault", "fetchstat", "iocount", "iocountoff")
+                "waitrec", "waitread", "fetch", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 100000
 FETCH_FILE = "/mnt/tree/d000/f000"
@@ -338,6 +347,10 @@ IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-ev
                  "io-kreq", "io-reuse")
 PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir",)
 PAXCPUS_IO = ("io", "io-under", "io-late", "io-given-up")
+# a read's size and relatime's answer around their changes (PREAD-SIZE-COHERENT, PREAD-RELATIME)
+READCOH_DIR = "/mnt/tree"
+READCOH_SIZE = (("first", 128), ("extend", 100), ("shrink", 0), ("before-end", 128), ("grow", 128))
+READCOH_ATIME = (("after-write", 1), ("second-read", 0), ("set-ahead", 0), ("set-behind", 1), ("ctime-due", 1))
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -1524,6 +1537,15 @@ class Suite:
         ok, why = fetch_judge(texts[0], texts[FETCH_N])
         self.row("FETCH-PREAD", ok, why)
 
+    def readcoh(self, row):
+        """PREAD-SIZE-COHERENT and PREAD-RELATIME: one boot on the main disk, `churn readcoh`."""
+        disk, text, rc = self.boot(row, f"/bin/churn readcoh {READCOH_DIR}")
+        self.common(row, text, rc, "readcoh: end")
+        self.fsck(row, disk)
+        (sok, swhy), (aok, awhy) = readcoh_judge(text)
+        self.row("PREAD-SIZE-COHERENT", sok, swhy)
+        self.row("PREAD-RELATIME", aok, awhy)
+
     def fetchfault(self, row):
         """FETCH-EIO: one boot of the fetch-fault build, FETCH_FILE's inode failed part-way through its second read."""
         ino = self.before[self.paths.index(FETCH_FILE[len("/mnt"):])][0]
@@ -1691,6 +1713,31 @@ def stat_same_judge(text, debugfs_text):
         return False, "; ".join(bad[:6])
     return True, (f"fstat's and statx's fields equal the disk's (inode {disk['ino']}, size {disk['size']}, blocks "
                   f"{disk['blocks']}, the four times to the nanosecond, the two set times as set)")
+def readcoh_judge(text):
+    """PREAD-SIZE-COHERENT and PREAD-RELATIME from the readcoh boot's serial text: ((held, why), (held, why))."""
+    ended = re.search(r"^readcoh: end$", text, re.M) is not None
+    size_why, atime_why = [], []
+    for leg, want in READCOH_SIZE:
+        m = re.findall(rf"^readcoh: size {re.escape(leg)} got (-?\d+) ok (\d)$", text, re.M)
+        if len(m) != 1:
+            size_why.append(f"{leg}: {len(m)} lines, want 1")
+        elif int(m[0][0]) != want or m[0][1] != "1":
+            size_why.append(f"{leg}: got {m[0][0]} ok {m[0][1]}, want {want} ok 1")
+    for leg, want in READCOH_ATIME:
+        m = re.findall(rf"^readcoh: atime {re.escape(leg)} moved (-?\d+)$", text, re.M)
+        if len(m) != 1:
+            atime_why.append(f"{leg}: {len(m)} lines, want 1")
+        elif int(m[0]) != want:
+            atime_why.append(f"{leg}: moved {m[0]}, want {want}")
+    if not ended:
+        size_why.append("no 'readcoh: end'")
+        atime_why.append("no 'readcoh: end'")
+    size = (not size_why, "; ".join(size_why) if size_why else
+            "every size leg as the file is (" + ", ".join(f"{leg} {want}" for leg, want in READCOH_SIZE) + ")")
+    atime = (not atime_why, "; ".join(atime_why) if atime_why else
+             "the access time moved only by relatime's rule (" +
+             ", ".join(f"{leg} {want}" for leg, want in READCOH_ATIME) + ")")
+    return size, atime
 
 
 def fetchfault_judge(text, ino):
@@ -1789,6 +1836,8 @@ def main():
                     s.fetch(r)
                 elif r == "fetchstat":
                     s.fetchstat(r)
+                elif r == "readcoh":
+                    s.readcoh(r)
                 elif r == "fetchfault":
                     if tier == test_tier(a.tiers):
                         s.fetchfault(r)
