@@ -119,6 +119,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            before each stop (the case set up; looked for up to 2 s, the looks printed, a round never
                            set up named). mpx5-jobs' `SIGSTOP to it: it runs on` is this case,
                            met once in a while.
+              SMP-STOPWRITE-BOUND  SMP-STOPWRITE's drain, the one its rounds use, run against a writer that keeps the
+                           pipe full (up to 64 KiB a call, back to back, on processor 1; the drainer on processor 0):
+                           it must return by itself within 1 s, its bytes, its time and the filler's bytes said. A drain that reads until the
+                           pipe is empty never returns here (the probe ends it after 5 s): under TCG a reader and a
+                           writer of a byte a call can hand the kernel lock back and forth for minutes the same way
+                           (pax#1015). Not asked at one processor.
   build       SMP-BUILD    the census's pack fixture: one job and four jobs, three interleaved rounds, at
                            -smp 1 and -smp N; 15 pack/index pairs as the host oracle's; at -smp N the
                            gate `active N`, and with --scaling gate under KVM the four-job wall 1.6
@@ -413,7 +419,7 @@ BAD = re.compile(r'^(PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processor
 ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT', 'SMP-LOCK', 'SMP-END', 'SMP-NOSMP',
         'SMP-ONE', 'SMP-CAP', 'SMP-DEAD', 'SMP-PARK', 'SMP-END-NOOFF', 'SMP-PANIC-STOP', 'SMP-PANIC-TWO',
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
-        'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
+        'SMP-STOPWRITE-BOUND', 'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
@@ -2731,6 +2737,32 @@ elif a.kind == 'trace':
         ok('SMP-STOPWRITE', f'{len(sr)} stops of a process writing a pipe on another processor: at most the one write in '
                             f'progress completed after each, none once the stop had taken effect, each stop and '
                             f'continue reported, the writer writing again; {figs}')
+    # SMP-STOPWRITE-BOUND (pax#1015): the rounds' drain returns by itself against a writer that keeps the pipe full
+    if N == 1:
+        not_asked(['SMP-STOPWRITE-BOUND'], 'one processor: not asked')
+    else:
+        bl = [x for x in lines('SMP-STOPWRITE-BOUND') if x.startswith('filler-cpu ')]
+        why = []
+        if 'SMP-STOPWRITE-BOUND done' not in text or len(bl) != 1:
+            why.append(f'{len(bl)} drains of 1 and '
+                       f'{"`SMP-STOPWRITE-BOUND done`" if "SMP-STOPWRITE-BOUND done" in text else "no `SMP-STOPWRITE-BOUND done`"}')
+        for x in bl:
+            if kv(x, 'ended') != 'yes':
+                why.append(f'the drain against a writer that keeps the pipe full did not return within 5 s (the filler '
+                           f'wrote {kv(x, "written")} bytes meanwhile): it reads until the pipe is empty, and this pipe '
+                           f'never empties')
+            elif not (isinstance(kv(x, 'ms'), int) and kv(x, 'ms') <= 1000):
+                why.append(f'the drain returned after {kv(x, "ms")} ms (1000 at most)')
+        if bad:
+            why.insert(0, f'the kernel said: {bad[:3]}')
+        figs = (f'the filler on processor {kv(bl[0], "filler-cpu")}, the drainer on {kv(bl[0], "drainer-cpu")}, '
+                f'{kv(bl[0], "bytes")} bytes in {kv(bl[0], "ms")} ms, {kv(bl[0], "written")} written' if bl else 'no drain line')
+        if gate:
+            fail('SMP-STOPWRITE-BOUND', gate, why + [figs])
+        elif why:
+            fail('SMP-STOPWRITE-BOUND', '; '.join(why[:4]), why[4:] + [figs])
+        else:
+            ok('SMP-STOPWRITE-BOUND', f'the rounds\' drain returned by itself against a writer that keeps the pipe full; {figs}')
 elif a.kind == 'build':
     why = []
     act = re.findall(r'^BENCH ACTIVE (\S+)$', text, re.M)
