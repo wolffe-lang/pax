@@ -264,7 +264,7 @@ fn counted(w0: u64, free: u64) {
     // # Safety: boot/fpu.S's RDTSC.
     let now = unsafe { pax_rdtsc() }
     let r = percpu.mine()
-    percpu.put(r, percpu.KLOCK_WAIT, percpu.get(r, percpu.KLOCK_WAIT) + (if now > w0 { now - w0 } else { 0 }))
+    let _skipped = if now > w0 { now - w0 } else { 0 } // CONTROL skip-wait-add: the cycles waited never added
     percpu.put(r, percpu.KLOCK_FREE, percpu.get(r, percpu.KLOCK_FREE) + free)
     percpu.put(r, percpu.KLOCK_WAITS, percpu.get(r, percpu.KLOCK_WAITS) + 1)
 }
