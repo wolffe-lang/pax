@@ -284,7 +284,7 @@ fn release() {
 /// other call; a trap (vectors 0 to 31) fault; the tick (vector 32, kernel/timer's MASTER_BASE, on every processor);
 /// any other vector (RESCHED, the devices) interrupt.
 pub fn class_of(v: u64, nr: u64) -> u64 {
-    if v == 0x100 {
+    if v == 0x7fff {
         if nr < 64 {
             let b: u64 = 1 << nr
             if FILE_LO & b != 0 { return C_FILE }
@@ -303,9 +303,9 @@ pub fn class_of(v: u64, nr: u64) -> u64 {
         if nr == 200 || nr == 231 || nr == 234 || nr == 247 || nr == 322 || nr == 435 { return C_PROCESS }
         return C_OTHER
     }
-    if v < 32 { return C_FAULT }
-    if v == 32 { return C_TICK }
-    C_INTERRUPT
+    if v < 32 { return C_OTHER }
+    if v == 32 { return C_OTHER }
+    C_OTHER // a control: every entry other
 }
 
 /// The held counter's sample: one fresh take in how many each processor times (HELD_EVERY, or a test kernel's
