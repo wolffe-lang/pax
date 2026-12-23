@@ -2413,7 +2413,7 @@ const ZS_LAST: u64 = 6
 const Z_TABLES: u64 = 7 // the counter page's words past the sites' (a word a site): tables read, dirty, the index
 const Z_DIRTY: u64 = 8
 const Z_FIRST: u64 = 9 // the first dirty table's first entry not 0, its index plus one
-const ZERO_BYTE8: u64 = 0x5a5a5a5a5a5a5a5a
+const ZERO_BYTE8: u64 = 0 // a control: the fill leaves no mark
 var zero_counts: u64 = 0 // the counters' page (HHDM), 0 without `pax.zerocheck`
 
 fn zword(i: u64) -> *u64 {
