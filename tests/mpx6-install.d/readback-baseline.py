@@ -175,6 +175,31 @@ def fscheck(image,part,start,count,program,args,record,codes=(0,)):
         part.unlink()
 
 
+def live_fixture(a, stage, wrong, selector_dir, checker):
+    paths = ()
+    if a.strict:
+        files = sorted(p for p in stage.rglob('*') if p.is_file())
+        paths = tuple(f'/fixture-source/{p.relative_to(stage)}={p}:{p.stat().st_mode & 0o777:o}' for p in files)
+        paths += (f'/wrong-limine.conf={wrong}:444', f'/bios-reference={a.work/"bios-reference"}:444',
+                  f'/bin/claim-witness={a.contender}:755')
+        mode, tool = 'readback-check', 'paxext2'
+    else:
+        paths = tuple(f'/fixture-source{path}={stage/path.lstrip("/")}:444' for path in FILES)
+        paths += tuple(f'/wrong-source{p}->/fixture-source{p}:0:0' for p in FILES if p != FILES[2])
+        paths += (f'/wrong-source{FILES[2]}={wrong}:444',)
+        mode, tool = 'readback-baseline-check', 'paxgpt'
+    live, *_ = D['fixture'](a.repo,selector_dir,checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
+        run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n/bin/readback-select\n',
+        extra_paths=(f'/bin/pax-{mode}={checker/("pax-"+mode)}:755',
+            f'/bin/readback-select={a.select}:755',f'/bin/{tool}={a.dt/tool}:755',f'/bin/paxfat={a.dt/"paxfat"}:755',
+            '/tmp/:1777',*paths))
+    cpio = selector_dir/'initramfs.cpio'
+    data = fat(a,'cat',live,'/boot/initramfs.cpio')
+    check(0<len(data)<58*MIB and hashlib.sha256(data).hexdigest()==dig(cpio),'real live-ESP fixture readback')
+    print(f'READBACK real setup copied and reread {len(data)} initramfs bytes',flush=True)
+    return live
+
+
 def build(a):
     a.work.mkdir()
     stage=a.work/'tree'
@@ -190,18 +215,6 @@ def build(a):
     (stage/'etc/readback-root-id').write_text('confirmed-readback ext3 target-only fixture\n')
     wrong=a.work/'wrong-limine.conf'; wrong.write_text(config('10000000-0000-0000-0000-000000000002'))
     sources={path:stage/path.lstrip('/') for path in FILES}
-    paths=tuple(f'/fixture-source{path}={source}:444' for path,source in sources.items())
-    paths+=tuple(f'/wrong-source{path}->{"/fixture-source"+path}:0:0' for path in FILES if path!=FILES[2])
-    paths+=(f'/wrong-source{FILES[2]}={wrong}:444',)
-    live, *_=D['fixture'](a.repo,a.work/'harness',a.checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
-        run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n/bin/readback-select\n',
-        extra_paths=(f'/bin/pax-readback-baseline-check={a.checker/"pax-readback-baseline-check"}:755',
-            f'/bin/readback-select={a.select}:755',f'/bin/paxgpt={a.dt/"paxgpt"}:755',f'/bin/paxfat={a.dt/"paxfat"}:755',
-            '/tmp/:1777',*paths))
-    cpio=a.work/'harness/initramfs.cpio'
-    data=fat(a,'cat',live,'/boot/initramfs.cpio')
-    check(0<len(data)<58*MIB and hashlib.sha256(data).hexdigest()==dig(cpio),'real live-ESP fixture readback')
-    print(f'READBACK real setup copied and reread {len(data)} initramfs bytes',flush=True)
     good=a.work/'clean.img'
     with good.open('wb') as f:f.truncate(CAP)
     exec_read((a.dt/'paxgpt','--seed',SEED,good,f'1:esp:4096:{ROOT//512-1}:esp',
@@ -214,6 +227,9 @@ def build(a):
     exec_read((a.dt/'paxext2','--from',stage,'--label','pax-root','--seed',SEED,'--offset',ROOT,'--journal',4096,END-ROOT,good))
     exec_read((a.limine/'limine','bios-install',good,'3'),a.records/'baseline-limine.log')
     gpt_facts(good)
+    bios_ref = (hashlib.sha256(raw_at(good,0,440)).hexdigest(),hashlib.sha256(raw_at(good,BIOS,MIB)).hexdigest())
+    (a.work/'bios-reference').write_text(' '.join(bios_ref)+'\n')
+    (a.records/'bios-reference.txt').write_text(' '.join(bios_ref)+'\n')
     overwrite(good,196608,MARK)
     fscheck(good,a.work/'esp-check.img',ESP,ROOT-ESP,'fsck.fat',('-n',),a.records/'clean-fat.fsck')
     fscheck(good,a.work/'root-check.img',ROOT,END-ROOT,'e2fsck',('-fn',),a.records/'clean-ext3.fsck')
@@ -250,19 +266,50 @@ def build(a):
             fat(a,'replace',image,wrong_efi,DEST[3]); check(fat(a,'cat',image,DEST[3])==b,'EFI byte control not witnessed')
             layout[row]='one different EFI payload byte; expected staged digest unchanged'
         check(dig(image)!=dig(good),'fixture mutation changed nothing')
+    live = live_fixture(a, stage, wrong, a.work/'harness', a.checker)
     (a.records/'readback-fixtures.json').write_text(json.dumps({'root_guid':str(partguid(2)),'live':dig(live),
         'images':{row:dig(a.work/(row.lower()+'.img')) for row in ROWS},'mutations':layout},sort_keys=True,indent=2)+'\n')
     print('VERIFIED real legacy tools, clean FAT/ext3 controls and all six independently prepared changes before any guest',flush=True)
 
 
+def strict_receipt(row, plant, lines):
+    statuses = [s for s in lines if s.startswith('READBACK STRICT ')]
+    bad = [s for s in lines if s.startswith('FAIL ')]
+    contenders = [i for i,s in enumerate(lines) if s == 'CLAIM competing exclusive open and mount blocked']
+    check(not bad and len(statuses)==1 and len(contenders)==2 and contenders[-1]<lines.index(statuses[0]),
+          'strict verifier did not finish under the real claim')
+    if row=='CLEAN' or plant:
+        expected=f'READBACK STRICT ACCEPT {row}'
+    else:
+        tag={'EFI-CONTROL':'boot','GPT':'gpt','FAT':'fat','EXT3':'ext3','CONFIG':'config','BIOS':'bios'}[row]
+        expected=f'READBACK STRICT REJECT {row}: {tag}_mismatch'
+    check(statuses==[expected],f'wrong strict verdict: {statuses!r}; wanted {expected}')
+    if not plant:
+        if row=='FAT':
+            check(sum(s.startswith('fresh FAT readback found unreachable allocated cluster ') for s in lines)==1,'missing actual FAT reachability witness')
+        if row=='EXT3':
+            check(sum(s.startswith('fresh ext3 readback differs at filesystem byte ') for s in lines)==1,'missing actual ext3 replay difference')
+    print(f'VERIFIED strict {"plant" if plant else "fixed"} {row}: {expected}',flush=True)
+
+
+def prepare_plant(a):
+    here=a.work/('harness-plant-'+a.setup_plant.lower())
+    live=live_fixture(a,a.work/'tree',a.work/'wrong-limine.conf',here,a.checker)
+    (a.records/f'live-plant-{a.setup_plant.lower()}.sha256').write_text(dig(live)+'\n')
+    print(f'VERIFIED real live setup for {a.setup_plant} plant',flush=True)
+
+
 def proof(a,row):
     manifest=json.loads((a.records/'readback-fixtures.json').read_text())
-    d=a.work/('guest-'+row.lower()); d.mkdir()
-    live=a.work/'harness/live.img'; image=a.work/(row.lower()+'.img')
+    tag = ('plant-' if a.plant else '') + row.lower()
+    d=a.work/('guest-'+tag); d.mkdir()
+    live=a.work/('harness-'+tag if a.plant else 'harness')/'live.img'
+    image=a.work/(row.lower()+'.img')
     # Only selector bytes in the reserved gap of a freshly copied fixture
     # differ from the oracle image. Neither the live nor the pristine image
     # receives an in-guest write; every logical byte is independently hashed.
-    check(dig(live)==manifest['live'] and dig(image)==manifest['images'][row],'oracle fixture hash drift')
+    live_hash=(a.records/f'live-{tag}.sha256').read_text().strip() if a.plant else manifest['live']
+    check(dig(live)==live_hash and dig(image)==manifest['images'][row],'oracle fixture hash drift')
     target=d/'target.img'; shutil.copyfile(image,target)
     selector=(row+'\n').encode().ljust(32,b'\0')
     where=196608+512
@@ -273,9 +320,13 @@ def proof(a,row):
         text=C['boot'](a.repo,d,live,target,a.kernel)
         after=E['digests'](d,'after.sha256',(live,target))
     finally:
-        D['publish_guest'](row.lower(),d)
-    check(before==after,'whole image changed during legacy readback')
+        D['publish_guest'](tag,d)
+    check(before==after,'whole image changed during readback')
     lines=text.splitlines()
+    if a.strict:
+        strict_receipt(row,a.plant,lines)
+        print(f'VERIFIED whole images {tag}: unchanged at genuine KVM halt',flush=True)
+        return
     phases=['verify-gpt',*(f'verify-boot-{i}' for i in range(4))]
     seen=[line.removeprefix('READBACK legacy ').removesuffix(' passed') for line in lines
           if line.startswith('READBACK legacy verify-')]
@@ -318,6 +369,10 @@ def boot_only(a,firmware):
           'target-only boot did not reach its expected installed ext3 root')
     check(word(raw_at(target,ROOT+1024,1024),58,'H')==1,'booted ext3 root not clean after halt')
     D['publish_guest'](f'target-only-{firmware}',d)
+    # Keep top-level copies as well, so a records-only courier cannot drop
+    # the only root-witness and exact QEMU-command evidence.
+    for src, ext in ((log,'serial'),(receipt,'halt'),(log.with_suffix('.log.meta'),'meta')):
+        shutil.copyfile(src,a.records/f'target-only-{firmware}.{ext}')
     print(f'VERIFIED target-only {firmware}: one target, correct ext3 root PARTUUID, root witness, clean KVM halt',flush=True)
 
 
@@ -325,10 +380,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for key in ('repo','work','records','checker','dt','mount','kernel','limine','select','root_witness'):
         parser.add_argument(key,type=Path)
+    parser.add_argument('--strict',action='store_true')
+    parser.add_argument('--plant',action='store_true')
+    parser.add_argument('--contender',type=Path)
     m=parser.add_mutually_exclusive_group(required=True)
     m.add_argument('--setup',action='store_true'); m.add_argument('--case',choices=ROWS); m.add_argument('--boot-only',choices=('bios','uefi'))
+    m.add_argument('--setup-plant',choices=('GPT','FAT','EXT3','CONFIG','BIOS'))
     a=parser.parse_args()
+    if a.strict and a.contender is None: parser.error('strict mode needs the contender witness')
+    if a.plant and (not a.strict or a.case not in ('GPT','FAT','EXT3','CONFIG','BIOS')): parser.error('invalid plant row')
+    if a.setup_plant and not a.strict: parser.error('plant setup is strict-only')
     if a.setup: build(a)
+    elif a.setup_plant: prepare_plant(a)
     elif a.case: proof(a,a.case)
     else: boot_only(a,a.boot_only)
 

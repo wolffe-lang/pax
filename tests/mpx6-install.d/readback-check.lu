@@ -1,0 +1,42 @@
+//! Exercise the dormant confirmed readback under a real exclusive claim.
+
+fn strict_setup(why: str) -> int {
+    eprint("FAIL I-confirm-STRICT-SETUP: {why}")
+    2
+}
+
+fn strict_peer() -> int {
+    let pid = os_spawn(["/bin/claim-witness", "claimant"]) else |_| { return -1 }
+    os_wait(pid) else |_| -1
+}
+
+fn main() -> int {
+    let a = env_args()
+    if a.len != 1 { return 2 }
+    let row = a[0]
+    let t = inventory_one("vda") else |_| { return strict_setup("inventory") }
+    if t.bytes != 268435456 || t.sector != 512 || t.mounted || t.running_root || t.readonly {
+        return strict_setup("not the isolated fixture")
+    }
+    let c = custody_open(t) else |e| { return strict_setup("claim: {e}") }
+    defer custody_close(c)
+    let p = make_plan(t, "readback-fixture", "pax", "no", PROFILE_EXT3) else |_| { return strict_setup("ext3 plan") }
+    let notes = fs_read_text("/bios-reference") else |_| { return strict_setup("stock BIOS reference receipt") }
+    let hashes = notes.trim().split(" ")
+    if hashes.len != 2 || hashes[0].len != 64 || hashes[1].len != 64 { return strict_setup("wrong BIOS receipt shape") }
+    let work = "/tmp/full-readback"
+    fs_create_dir_mode(work, 448) else |_| { return strict_setup("private scratch") }
+    env_set("SOURCE_DATE_EPOCH", "{INSTALL_EPOCH}") else |_| { return strict_setup("epoch") }
+    let config = if row == "CONFIG" then "/wrong-limine.conf" else "/fixture-source/boot/limine/limine.conf"
+    let inputs = ReadbackInputs { tree: "/fixture-source", attrs: "", config: config,
+        tools: "/bin", work: work, bios_mbr_sha: hashes[0], bios_partition_sha: hashes[1] }
+    if strict_peer() != 0 { return strict_setup("first contender could not prove claim") }
+    confirm_readback(c, p, inputs) else |e| {
+        if strict_peer() != 0 { return strict_setup("claim was lost on refusal") }
+        print("READBACK STRICT REJECT {row}: {e}")
+        return 0
+    }
+    if strict_peer() != 0 { return strict_setup("claim was lost on acceptance") }
+    print("READBACK STRICT ACCEPT {row}")
+    0
+}
