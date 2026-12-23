@@ -218,6 +218,20 @@
 #   C1 and C5 as above; C2 the one fault line ext2 says for that block (`an I/O error reading block B`), no other.
 #   An inode whose block cannot be read before a call's first fetch answers EIO there: tests/mpx6-ext2's E16 rows
 #   (tests/mpx6-ext2.d/metaread.py's itable and gd boots).
+# A stat's inode fetches. fstat(2) and statx(2) of a volume file answer its owner, size, blocks and times from its
+# inode, each fetch of whose bytes looks the cache up twice. Three boots on the main disk, the same in all but the
+# counts: each runs `churn fetchstat /mnt/tree/d000/f001 NF NX`, which sets the file's access and modification times
+# apart (futimens: 1600000000.111111111 and 1650000000.222222222), makes one fstat and one statx (AT_EMPTY_PATH: no
+# path walked) and then NF fstats and NX statx calls, each answer held to the first:
+#   fetchstat0  NF = NX = 0;   fetchstatf  NF = FETCHSTAT_N;   fetchstatx  NX = FETCHSTAT_N.
+#   FETCH-FSTAT  the books' `hits` of fetchstatf less fetchstat0's, over NF: within FETCHSTAT_BAND (2: the inode fetched
+#             once for every field). Red before that change: 20, ten fetches an fstat (the owner twice, the size, the
+#             blocks, and each of three times twice, for its seconds and its nanoseconds).
+#   FETCH-STATX  the same for fetchstatx: within FETCHSTAT_BAND. Red before: 24 (the birth time's two more).
+#   STAT-SAME  fetchstat0's first fstat and statx against debugfs `stat` of the file on that boot's disk after the
+#             halt: inode, mode, links, owner, group, size, blocks and the access, modification and change times to
+#             the nanosecond, and statx's birth time against the creation time; the two set times as set.
+#   C1, C2 and C5 as above, for each of the three boots.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -251,14 +265,20 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "fetchfault")
+        "waitrec", "waitread", "fetch", "fetchfault", "fetchstat")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch", "fetchfault")
+                "waitrec", "waitread", "fetch", "fetchfault", "fetchstat")
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 100000
 FETCH_FILE = "/mnt/tree/d000/f000"
 FETCH_BAND = (3.5, 4.5)
+# a stat's inode fetches (FETCH-FSTAT, FETCH-STATX, STAT-SAME): the calls of the counting boots, the file, the lookups
+# a call may make, and the two times the probe sets
+FETCHSTAT_N = 100000
+FETCHSTAT_FILE = "/mnt/tree/d000/f001"
+FETCHSTAT_BAND = (1.5, 2.5)
+FETCHSTAT_TIMES = ((1600000000, 111111111), (1650000000, 222222222))
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -1135,6 +1155,30 @@ class Suite:
         self.fsck(row, disk)
         self.row("FETCH-EIO", ok, why)
 
+    def fetchstat(self, row):
+        """FETCH-FSTAT, FETCH-STATX and STAT-SAME: three boots on the main disk; the books' hits apart over the calls,
+        and the first answers against debugfs's reading of the disk after the halt."""
+        texts, seen = {}, ""
+        for name, nf, nx in ((f"{row}0", 0, 0), (f"{row}f", FETCHSTAT_N, 0), (f"{row}x", 0, FETCHSTAT_N)):
+            disk, text, rc = self.boot(name, f"/bin/churn fetchstat {FETCHSTAT_FILE} {nf} {nx}")
+            self.common(name, text, rc, "fetchstat: end")
+            if nf == 0 and nx == 0:
+                seen = self.debugfs_stat(disk, FETCHSTAT_FILE[len("/mnt"):])
+            self.fsck(name, disk)
+            texts[(nf, nx)] = text
+        base = texts[(0, 0)]
+        for name, key, which in (("FETCH-FSTAT", (FETCHSTAT_N, 0), "fstat"), ("FETCH-STATX", (0, FETCHSTAT_N), "statx")):
+            ok, why = fetchstat_judge(base, texts[key], which)
+            self.row(name, ok, why)
+        ok, why = stat_same_judge(base, seen)
+        self.row("STAT-SAME", ok, why)
+
+    def debugfs_stat(self, disk, path):
+        """debugfs `stat` of `path` on `disk`: its text."""
+        r = process(["debugfs", "-R", f"stat {path}", disk], capture_output=True, text=True)
+        (disk.parent / "debugfs-stat.txt").write_text(r.stdout + r.stderr)
+        return r.stdout
+
     def common(self, row, text, rc, end, dev="vda", fault=None):
         """C1 and C2; with `fault` (a block number, or -1 when none was said) C2 holds only for the one line ext2 says
         for that block's failed read (FETCH-EIO's boot)."""
@@ -1188,6 +1232,86 @@ def fetch_judge(text0, text1):
     return ok, (f"{per:.2f} buffer-cache lookups a read of a resident page ({hits[1] - hits[0]} hits over {FETCH_N} "
                 f"reads; {hits[0]} and {hits[1]} in the two boots), want {FETCH_BAND[0]} to {FETCH_BAND[1]}: the inode "
                 f"fetched once for the size and once for relatime's times")
+
+
+FS_COUNT = re.compile(r"^fetchstat: fstat (\d+) calls, (\d+) different in \d+ ms; statx (\d+) calls, (\d+) different in "
+                      r"\d+ ms$", re.M)
+FS_FIELDS = re.compile(r"^fetchstat: (fstat|statx) ino (\d+) mode ([0-7]+) nlink (\d+) uid (\d+) gid (\d+) size (-?\d+) "
+                       r"blocks (-?\d+) atime (-?\d+)\.(\d{9}) mtime (-?\d+)\.(\d{9}) ctime (-?\d+)\.(\d{9})"
+                       r"(?: btime (-?\d+)\.(\d{9}))?$", re.M)
+
+
+def fetchstat_judge(text0, text1, which):
+    """FETCH-FSTAT (`which` fstat) or FETCH-STATX (statx) from the 0-call boot's and the counting boot's serial texts:
+    (held, why)."""
+    hits, why = [], []
+    for want, text in ((0, text0), (FETCHSTAT_N, text1)):
+        m = re.search(r"^block: vda: .*; cache \d+ buffers, (\d+) hits, ", text, re.M)
+        c = FS_COUNT.search(text)
+        n, d = ((int(c.group(1)), int(c.group(2))) if which == "fstat" else (int(c.group(3)), int(c.group(4)))) if c \
+            else (None, None)
+        if not m:
+            why.append(f"no books line with hits in the {want}-call boot")
+        if n != want or d != 0:
+            why.append(f"the {want}-call boot's probe: {c.group(0) if c else 'no fetchstat line'} (want {want} {which} "
+                       f"calls, 0 different)")
+        hits.append(int(m.group(1)) if m else None)
+    if why:
+        return False, "; ".join(why)
+    per = (hits[1] - hits[0]) / FETCHSTAT_N
+    ok = FETCHSTAT_BAND[0] <= per <= FETCHSTAT_BAND[1]
+    return ok, (f"{per:.2f} buffer-cache lookups an {which} ({hits[1] - hits[0]} hits over {FETCHSTAT_N} calls; "
+                f"{hits[0]} and {hits[1]} in the two boots), want {FETCHSTAT_BAND[0]} to {FETCHSTAT_BAND[1]}: the inode "
+                f"fetched once for every field")
+
+
+def debugfs_fields(text):
+    """debugfs `stat`'s fields: {ino, mode, nlink, uid, gid, size, blocks, atime, mtime, ctime, crtime} (times as
+    (seconds, nanoseconds)), or None when a field is missing."""
+    f = {}
+    m = re.search(r"^Inode: (\d+)\s+Type: (\S+)\s+Mode:\s+([0-7]+)", text, re.M)
+    types = {"regular": 0o100000, "directory": 0o040000, "symlink": 0o120000}
+    if m and m.group(2) in types:
+        f["ino"], f["mode"] = int(m.group(1)), types[m.group(2)] | int(m.group(3), 8)
+    m = re.search(r"^User:\s+(\d+)\s+Group:\s+(\d+).*?\bSize: (\d+)\s*$", text, re.M)
+    if m:
+        f["uid"], f["gid"], f["size"] = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    m = re.search(r"^Links: (\d+)\s+Blockcount: (\d+)", text, re.M)
+    if m:
+        f["nlink"], f["blocks"] = int(m.group(1)), int(m.group(2))
+    for name, lo, ex in re.findall(r"^\s*(ctime|atime|mtime|crtime): 0x([0-9a-f]+)(?::([0-9a-f]+))?", text, re.M):
+        lo, ex = int(lo, 16), int(ex, 16) if ex else 0
+        f[name] = ((lo - (1 << 32) if lo >= 1 << 31 else lo) + ((ex & 3) << 32), ex >> 2)
+    need = ("ino", "mode", "uid", "gid", "size", "nlink", "blocks", "atime", "mtime", "ctime", "crtime")
+    return f if all(k in f for k in need) else None
+
+
+def stat_same_judge(text, debugfs_text):
+    """STAT-SAME from the 0-call boot's serial text and debugfs's `stat` of the file after its halt: (held, why)."""
+    disk = debugfs_fields(debugfs_text)
+    seen = {g.group(1): g for g in FS_FIELDS.finditer(text)}
+    if disk is None:
+        return False, "debugfs's stat of the file lacks a field: " + " | ".join(debugfs_text.splitlines()[:4])
+    if set(seen) != {"fstat", "statx"} or seen["statx"].group(15) is None:
+        return False, f"the probe's field lines: {sorted(seen)} (want fstat and statx, statx with btime)"
+    bad = []
+    for call, g in sorted(seen.items()):
+        got = {"ino": int(g.group(2)), "mode": int(g.group(3), 8), "nlink": int(g.group(4)), "uid": int(g.group(5)),
+               "gid": int(g.group(6)), "size": int(g.group(7)), "blocks": int(g.group(8)),
+               "atime": (int(g.group(9)), int(g.group(10))), "mtime": (int(g.group(11)), int(g.group(12))),
+               "ctime": (int(g.group(13)), int(g.group(14)))}
+        if call == "statx":
+            got["crtime"] = (int(g.group(15)), int(g.group(16)))
+        for k, v in got.items():
+            if v != disk[k]:
+                bad.append(f"{call} {k} {v}, the disk's {disk[k]}")
+    if (disk["atime"], disk["mtime"]) != FETCHSTAT_TIMES:
+        bad.append(f"the disk's access and modification times {disk['atime']} {disk['mtime']}, not the two set "
+                   f"{FETCHSTAT_TIMES}")
+    if bad:
+        return False, "; ".join(bad[:6])
+    return True, (f"fstat's and statx's fields equal the disk's (inode {disk['ino']}, size {disk['size']}, blocks "
+                  f"{disk['blocks']}, the four times to the nanosecond, the two set times as set)")
 
 
 def fetchfault_judge(text, ino):
@@ -1280,6 +1404,8 @@ def main():
                     s.klock(r)
                 elif r == "fetch":
                     s.fetch(r)
+                elif r == "fetchstat":
+                    s.fetchstat(r)
                 elif r == "fetchfault":
                     if tier == test_tier(a.tiers):
                         s.fetchfault(r)
