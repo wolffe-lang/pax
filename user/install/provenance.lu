@@ -61,7 +61,6 @@ fn boot_record(old: BootProof, text: str) -> BootProof ! {invalid} {
     let disk = line[prefix.len..at_esp]
     let esp = line[at_esp + BOOT_ESP.len..line.len]
     if !boot_guid(disk) || !boot_guid(esp) { return invalid }
-    if old.disk.len != 0 { return invalid }
     BootProof { disk: disk, esp: esp }
 }
 
