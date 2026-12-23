@@ -31,10 +31,10 @@ Boots (each its own guest; tests/mpx6-ext2.d/dirhint.c is the probe, run from /e
 Rows (DH-<boot>-<check>; each prints `PASS|FAIL <row> got=... [want=...]`, a value recorded and not judged `NOTE`):
 
   big:    <dir>-names (the exact set, each name's inode and type: the probe's digest equals the image's manifest; no
-          duplicate, no mismatch between getdents and fstatat, no stat error, not stopped), <dir>-visits (lookup visits
-          plus seeded blocks at most N + 2B, hits N, find-blocks 0: the structural row), dcoll-false (collisions met:
-          false > 0), warm (hits 1, candidates at most 2, find-blocks 0), miss (ENOENT, find-blocks B), peak (peak-pages
-          at most 1,025)
+          duplicate, no mismatch between getdents and fstatat, no stat error; a pass stopped at its cap is a NOTE),
+          <dir>-visits (lookup visits plus seeded blocks at most N + 2B, and PAIRS more for dcoll; hits N, find-blocks
+          0, not stopped: the structural row), dcoll-false (exactly PAIRS collisions met), warm (hits 1, candidates at
+          most 2, find-blocks 0), miss (ENOENT, find-blocks B), peak (peak-pages at most PEAK, 12 MiB)
   cold:   early (find-blocks 1, seeded at most 1, a right answer), miss (ENOENT, find-blocks B, seeded at most 16)
   change: unlink (discards moved; ENOENT after), recreate (the created inode), rename (discards moved by at least 2;
           ENOENT at the old name, the old inode at the new), image (e2fsck -fn clean; /a's and /b's listings in the
@@ -68,6 +68,7 @@ BLK = 4096
 ENOENT, EIO = 2, 5
 PAIRS = 60
 FULL_CAP = 600  # a directory's pass, guest seconds
+PEAK = 3072  # pages the hints may hold at their peak (12 MiB): a table's doubling holds the old one until it moves
 SILENCE = 300.0
 UUID = {"small": "02640264-0264-4264-8264-000000000001", "large": "02640264-0264-4264-8264-000000000002",
         "rw": "02640264-0264-4264-8264-000000000003", "fill": "02640264-0264-4264-8264-000000000004"}
@@ -367,12 +368,14 @@ class Runner:
                 got = f"visits={visits(dl)} hits={dl['hits']} find-blocks={dl['find-blocks']} " \
                       f"candidates={dl['candidates']} seeded={dl['seeded']} false={dl['false']} N={n} B={b}" + \
                       (f" stopped at {r.get('names')} names after {r.get('ms')} ms" if stopped else "")
-                ok = visits(dl) <= n + 2 * b and dl["hits"] == n and dl["find-blocks"] == 0 and not stopped
-                self.row(name(f"{dn}-visits"), None if notes else ok, got, f"visits <= {n + 2 * b}, hits {n}, "
+                # dcoll's pairs each cost one more candidate: the later name's lookup meets the earlier's entry
+                most = n + 2 * b + (PAIRS if dn == "dcoll" else 0)
+                ok = visits(dl) <= most and dl["hits"] == n and dl["find-blocks"] == 0 and not stopped
+                self.row(name(f"{dn}-visits"), None if notes else ok, got, f"visits <= {most}, hits {n}, "
                          "find-blocks 0")
                 if dn == "dcoll":
-                    self.row(name("dcoll-false"), None if notes else dl["false"] > 0, f"false={dl['false']}",
-                             "false > 0 (the collisions met)")
+                    self.row(name("dcoll-false"), None if notes else dl["false"] == PAIRS, f"false={dl['false']}",
+                             f"false {PAIRS} (each pair's later name meets the earlier's entry once)")
             for chk, kind, dn in (("warm", "small", "d8193"), ("warm-l", "large", "d250000"),
                                   ("miss", "small", "d8193"), ("miss-l", "large", "d250000")):
                 if kind == "large" and self.a.sizes != "all":
@@ -395,7 +398,8 @@ class Runner:
             end = io.get("end")
             if end is not None:
                 if self.a.build == "product":
-                    self.row(name("peak"), end["peak-pages"] <= 1025, f"peak-pages={end['peak-pages']}", "<= 1025")
+                    self.row(name("peak"), end["peak-pages"] <= PEAK, f"peak-pages={end['peak-pages']}",
+                             f"<= {PEAK} (12 MiB)")
                 elif self.a.build == "cap":
                     self.row(name("refused"), end["refused"] > 0 and end["peak-pages"] <= 2,
                              f"refused={end['refused']} peak-pages={end['peak-pages']}", "refused > 0, peak <= 2")
