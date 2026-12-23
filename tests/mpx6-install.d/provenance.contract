@@ -27,6 +27,10 @@ images qualify the red. No authorizing input or target writer is used.
   FAIL I-confirm-PROVENANCE: unproven boot medium reached layout or lacked the named refusal
   FAIL I-confirm-PROVENANCE-MISSING: unproven boot medium reached layout or lacked the named refusal
 
-Later parser cases must cover user-origin records, ambiguity and wrong GPT
-GUIDs with isolated planted controls. A passing optical or cleared row
-alone is not a complete probe of the provenance parser.
+The pure parser supplement runs origin, ambiguous, identity, malformed.
+The first three plants ignore message origin, accept duplicate records,
+or fail to bind the ESP GUID, respectively. The malformed plant accepts
+a zero disk GUID. Each isolated witness returns 1 and prints only its
+named `FAIL I-confirm-PROVENANCE-…` line. Malformed records and absent
+records are never alternative paths to an allow-list. The optical and
+cleared guests also have separate admission plants.
