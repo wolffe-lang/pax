@@ -25,7 +25,6 @@ fn account_current(a: AccountQuestions) -> str {
 fn account_review_text(a: AccountQuestions) -> str {
     if a.closed || !account_final(a.root) || !account_final(a.owner) { return "" }
     let line = "Passwords: root {a.root}; {a.user} {a.owner}.\n"
-    if a.root == "locked" && a.owner == "locked" { return "{line}{ACCOUNTS_LOCK_WARNING}\n" }
     line
 }
 
