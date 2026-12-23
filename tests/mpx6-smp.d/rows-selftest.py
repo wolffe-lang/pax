@@ -1131,16 +1131,28 @@ def stopwrite_lines(n, rounds=24, done=True, bad=None):
     return out + ('SMP-STOPWRITE done\n' if done else '')
 
 
-def trace_text(n, exit=None, intr=None, active=None, sw=None):
+# pax#1015: SMP-STOPWRITE-BOUND, the rounds' drain against a writer that keeps the pipe full (64 KiB a call, back to
+# back, on processor 1; the drainer on processor 0): it must return by itself within 1 s. One that reads until the pipe
+# is empty never returns; the probe ends it after 5 s and says `ended no`. Not run at one processor.
+def bound_lines(n, ended='yes', ms=201, nbytes=8192, written=73728, fc=1, dc=0, done=True):
+    if n == 1:
+        return 'SMP-STOPWRITE-BOUND one processor: not run\n'
+    out = f'SMP-STOPWRITE-BOUND filler-cpu {fc} drainer-cpu {dc} ended {ended} ms {ms} bytes {nbytes} written {written}\n'
+    return out + ('SMP-STOPWRITE-BOUND done\n' if done else '')
+
+
+def trace_text(n, exit=None, intr=None, active=None, sw=None, bound=None):
     p = proc(n, active=active)
     t = head('trace') + block('start', p) + active_line(n)
     t += trace_exit_lines(n) if exit is None else exit
     t += (trace_int_lines(cpu=1 if n > 1 else -1) if intr is None else intr)
     t += stopwrite_lines(n) if sw is None else sw
+    t += bound_lines(n) if bound is None else bound
     return t + block('end', p) + tail()
 
 
-TR = {'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE'}
+TR3 = {'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE'}
+TR = TR3 | {'SMP-STOPWRITE-BOUND'}
 for n in (2, 4, 16):
     case(f'trace green at {n}', trace_text(n), ['--kind', 'trace', '--smp', str(n)], TR, set(),
          says=r'^PASS SMP-TRACE-EXIT smp=%d trace: 10 rounds \(5 spinning, 5 in a system-call loop\)' % n)
@@ -1181,12 +1193,12 @@ case('a tracee not running again after its CONT', trace_text(4, intr=trace_int_l
 case('the tracee never on another processor', trace_text(4, intr=trace_int_lines(cpu=-1)),
      ['--kind', 'trace', '--smp', '4'], {'SMP-TRACE-EXIT'}, {'SMP-TRACE-INT'},
      why=r'round 0: the tracee not seen on another processor before its interrupt')
-case('one processor runs threads: the three red at the gate', trace_text(4, active=1), ['--kind', 'trace', '--smp', '4'],
+case('one processor runs threads: the four red at the gate', trace_text(4, active=1), ['--kind', 'trace', '--smp', '4'],
      set(), TR, why=r'active 1 of 4')
 # trace74's red point: the unfixed kernel panicked in most boots at 2 and 4 after a lost stop (a kernel page fault),
 # the rounds after it never printed; the rows name the kernel's line, whatever else the boot printed
 PAN = 'PANIC page fault vector 14 error 0x0000000000000000 rip 0xffffffff8016fbfc rsp 0xffffd0000003f960 cr2 0x0000000000000098\n'
-case('a kernel panic in a trace boot: the three red by its line', trace_text(4).replace('SMP-TRACE-INT done\n', 'SMP-TRACE-INT done\n' + PAN),
+case('a kernel panic in a trace boot: the four red by its line', trace_text(4).replace('SMP-TRACE-INT done\n', 'SMP-TRACE-INT done\n' + PAN),
      ['--kind', 'trace', '--smp', '4'], set(), TR, why=r'the kernel said: \[\'PANIC page fault vector 14')
 TX = {'SMP-TRACE-EXIT', 'SMP-TRACE-INT'}
 SW = ['--kind', 'trace', '--smp', '4']
@@ -1220,7 +1232,7 @@ pinned = {r: dict(wc=0, looks=200) for r in range(24)}
 pinned_tx = {r: dict(tcpu=-1) for r in range(10)}
 case('the plant pinned: no thread ever on another processor, every set-up named',
      trace_text(4, exit=trace_exit_lines(4, bad=pinned_tx), intr=trace_int_lines(cpu=-1), sw=stopwrite_lines(4, bad=pinned)),
-     SW, set(), TR, why=r'round 0 \(settle 0 ms\): the writer not seen on another processor in 2 s of looking \(200 looks')
+     SW, set(), TR3, why=r'round 0 \(settle 0 ms\): the writer not seen on another processor in 2 s of looking \(200 looks')
 case('a stop not reported', trace_text(4, sw=stopwrite_lines(4, bad={6: dict(st='-')})), SW, TX, {'SMP-STOPWRITE'},
      why=r'round 6 \(settle 0 ms\): stop status - and continue status 0xffff')
 case('the writer not writing again after SIGCONT', trace_text(4, sw=stopwrite_lines(4, bad={7: dict(again=0)})), SW, TX,
@@ -1229,6 +1241,24 @@ case('the probe stopped inside the stop rounds', trace_text(4, sw=stopwrite_line
      {'SMP-STOPWRITE'}, why=r'10 rounds of 24 and no `SMP-STOPWRITE done`')
 case('a stop-write round under TCG: judged the same', trace_text(4, sw=stopwrite_lines(4, bad={4: dict(b=2)})), SW, TX,
      {'SMP-STOPWRITE'}, meta=TCG, why=r'round 4 \(settle 0 ms\): 2 bytes written after the stop')
+for n in (2, 4, 16):
+    case(f'the drain against a full pipe returned by itself at {n}: green, its time said', trace_text(n),
+         ['--kind', 'trace', '--smp', str(n)], {'SMP-STOPWRITE-BOUND'}, set(),
+         says=r'^PASS SMP-STOPWRITE-BOUND smp=%d trace: .* the filler on processor 1, the drainer on 0, 8192 bytes in 201 ms, '
+              r'73728 written' % n)
+case('the drain against a full pipe at one processor: not asked', trace_text(1), ['--kind', 'trace', '--smp', '1'],
+     {'SMP-STOPWRITE'}, set(), says=r'^NOT-ASKED SMP-STOPWRITE-BOUND smp=1 trace: one processor')
+# pax#1015's red: the rounds' drain read until the pipe was empty; against a writer that keeps it full it never returns
+case('the drain that reads until the pipe is empty: never returns against a full pipe',
+     trace_text(4, bound=bound_lines(4, ended='no', ms='-', nbytes='-', written=96468992)), SW, TX | {'SMP-STOPWRITE'},
+     {'SMP-STOPWRITE-BOUND'}, why=r'the drain against a writer that keeps the pipe full did not return within 5 s '
+                                  r'\(the filler wrote 96468992 bytes meanwhile\)')
+case('the same under TCG: judged the same', trace_text(4, bound=bound_lines(4, ended='no', ms='-', nbytes='-')), SW,
+     TX | {'SMP-STOPWRITE'}, {'SMP-STOPWRITE-BOUND'}, meta=TCG, why=r'did not return within 5 s')
+case('a drain that returned after 3 s', trace_text(4, bound=bound_lines(4, ms=3000)), SW, TX | {'SMP-STOPWRITE'},
+     {'SMP-STOPWRITE-BOUND'}, why=r'the drain returned after 3000 ms \(1000 at most\)')
+case('no drain line', trace_text(4, bound=''), SW, TX | {'SMP-STOPWRITE'}, {'SMP-STOPWRITE-BOUND'},
+     why=r'0 drains of 1 and no `SMP-STOPWRITE-BOUND done`')
 
 
 # --- the leave kind (SMP-EXEC-LEAVE): a test kernel's `pax.slowleave=MS` holds each application processor whose thread
