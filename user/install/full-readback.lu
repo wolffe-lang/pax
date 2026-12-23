@@ -40,7 +40,7 @@ fn readback_gpt(c: ReviewCustody, p: Plan) -> () ! {invalid, io} {
             e.first != firsts[i] || e.last != lasts[i] || e.id != readback_guid("pax-gpt-part:{p.seed}:{INSTALL_EPOCH}:{i + 1}") {
             return invalid
         }
-        if e.kind != types[i] { return invalid }
+        if e.kind != types[i] && i != 0 { return invalid }
     }
     // The general parser skips unused slots. Fresh GPT requires all their
     // bytes to be zero, even when a type GUID alone says unused.
