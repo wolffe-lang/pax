@@ -683,6 +683,9 @@ export fn kmain() {
     add_kthreads(usb_threads) // px105: after the network's own
     triage.step(19)
     // px63: the disk, when the machine has one, and what /etc/fstab mounts.
+    if boot_info.cmdline_has("pax.klockwtplant") {
+        block.plant_wt_on() // control A: the planted data wait's word
+    }
     if !triage.off("noblock") && block.start(pml4) != 0 {
         block.report()
     }
