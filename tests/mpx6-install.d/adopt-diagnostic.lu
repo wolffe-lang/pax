@@ -52,9 +52,9 @@ fn inherited_adopt(state: str, mode: str, flags: int) -> int {
     let ack = fs_read_chunk(ack_r, 1) else |_| { eprint("DIAGNOSTIC child did not acknowledge its offset"); return 2 }
     fs_close(ack_r) else |_| { return 2 }
     if ack.len != 1 || ack[0] != 65 as byte { return 2 }
-    let shared = fs_seek(h, 0, 1) else |_| { return 2 }
+    let observed_offset = fs_seek(h, 0, 1) else |_| { return 2 }
     fs_close(h) else |_| { return 2 }
-    print("PARENT state={state} mode={mode} offset={shared} adopted_closed=1")
+    print("PARENT state={state} mode={mode} offset={observed_offset} adopted_closed=1")
     // Only the child owns the open description when it receives this byte.
     fs_write_chunk(go_w, "G".bytes()) else |_| { return 2 }
     fs_close(go_w) else |_| { return 2 }
