@@ -195,6 +195,7 @@
 use frames
 use paging
 use sched
+use testwords
 use tlb
 use tree
 
@@ -574,6 +575,7 @@ fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
         return false
     }
     let v = pa + frames.hhdm()
+    testwords.zeroing(testwords.ZS_VM, v) // the zerocheck kind's count (nothing as shipped)
     var i: u64 = 0
     while i < PAGE / 8 {
         // # Safety: the frame just taken, through the HHDM.
@@ -1069,6 +1071,7 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
         } else if pa != 0 && adv != MADV_FREE { // MADV_FREE elsewhere: a hint, the page keeps its frame
             if adv == MADV_DONTNEED {
                 let v = (pa & !(PAGE - 1)) + frames.hhdm()
+                testwords.zeroing(testwords.ZS_MADVISE, v) // the zerocheck kind's count
                 var i: u64 = 0
                 while i < PAGE / 8 {
                     // # Safety: the frame behind the caller's own page,
