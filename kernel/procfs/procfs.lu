@@ -1327,6 +1327,20 @@ fn cmdline(base: u64) -> u64 {
     put_b(base, n, 10)
 }
 
+/// px259: record word `off` (kernel/percpu's FA_ words) summed over the processors that have a record.
+fn fa_sum(off: u64) -> u64 {
+    var v: u64 = 0
+    var k: u64 = 0
+    while k < smp.total() {
+        let r = smp.record(k)
+        if r != 0 {
+            v += percpu.get(r, off)
+        }
+        k += 1
+    }
+    v
+}
+
 /// Available firmware processors are distinct from the one active processor.
 /// px161: then the processors that entered PAX (`started`) and those parked
 /// idle (`idle`); px166: whether the heap was started (`heap-started 0|1`,
@@ -1353,7 +1367,10 @@ fn cmdline(base: u64) -> u64 {
 /// the boot), after one line before the processors' `klock passovers P
 /// pass-cycles B` (kernel/klock's turns passed over since the boot and its
 /// bound in cycles). The lines stop short of the frame's end (`more N` says
-/// how many were left out).
+/// how many were left out). px259: before the processors' lines, `fast
+/// answers A wakes W revoked V refused pending P tracer T step S ended E call
+/// C trace R resched Q veto X waiters Y`, the dispatch's counts summed
+/// (`fa_sum`).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1531,6 +1548,35 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, klock.pass_cycles())
     n = put_s(base, n, "\nklock wait-every ")
     n = put_dec(base, n, klock.wait_every())
+    n = put_b(base, n, 10)
+    // px259: the dispatch's counts, summed over the processors (kernel/percpu's FA_ words): the calls answered before
+    // the kernel lock, the empty private futex wakes among them, the commits a revoke failed, and the calls chosen and
+    // refused, by cause (kernel/sched's RP_* 1 to 8; 9, `waiters`, the answer's own compute: kernel/fastcall's
+    // COMPUTE_REFUSED); at most 220 bytes
+    n = put_s(base, n, "fast answers ")
+    n = put_dec(base, n, fa_sum(percpu.FA_ANSWERS))
+    n = put_s(base, n, " wakes ")
+    n = put_dec(base, n, fa_sum(percpu.FA_WAKES))
+    n = put_s(base, n, " revoked ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REVOKED))
+    n = put_s(base, n, " refused pending ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED))
+    n = put_s(base, n, " tracer ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 8))
+    n = put_s(base, n, " step ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 16))
+    n = put_s(base, n, " ended ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 24))
+    n = put_s(base, n, " call ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 32))
+    n = put_s(base, n, " trace ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 40))
+    n = put_s(base, n, " resched ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 48))
+    n = put_s(base, n, " veto ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 56))
+    n = put_s(base, n, " waiters ")
+    n = put_dec(base, n, fa_sum(percpu.FA_REFUSED + 64))
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
