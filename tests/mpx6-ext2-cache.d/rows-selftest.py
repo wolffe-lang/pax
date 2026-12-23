@@ -23,6 +23,7 @@ kernel's own) or when it is red short of its prediction.
   python3 -I -B tests/mpx6-ext2-cache.d/rows-selftest.py
 """
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -190,6 +191,40 @@ def readcoh_take(size_bad=(), atime=None, end=True):
              "buffers, 9000 hits, 120 misses, 0 taken back, 0 fresh, 0 written again while dirty, 0 dirty, "
              "policy write-back\n")
     return text + "halt\n"
+
+
+CENSUS_CALLS = ("set_size", "truncate", "zero_range", "touch", "set_times")
+
+
+def check_size_census():
+    """SIZE-CENSUS: every call that changes a volume inode's size or times is in kernel/tree, and each is followed in
+    its own function by `vwords(` (the tree node's size and relatime words read again from the inode), so a read that
+    takes them from the node never sees them stale. 1 when it holds."""
+    kern = HERE.parents[1] / "kernel"
+    pat = re.compile(r"\bvolume\.(" + "|".join(CENSUS_CALLS) + r")\(")
+    outside = []
+    for f in sorted(kern.rglob("*.lu")):
+        if f.parent.name in ("tree", "volume"):
+            continue
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if pat.search(line) and not line.lstrip().startswith("//"):
+                outside.append(f"{f.relative_to(kern)}:{n}")
+    src = (kern / "tree/tree.lu").read_text().splitlines()
+    starts = [i for i, l in enumerate(src) if re.match(r"(pub )?fn \w+", l)] + [len(src)]
+    missing, sites = [], 0
+    for a, b in zip(starts, starts[1:]):
+        body = src[a:b]
+        name = re.match(r"(?:pub )?fn (\w+)", src[a]).group(1)
+        calls = [i for i, l in enumerate(body) if pat.search(l) and not l.lstrip().startswith("//")]
+        sites += len(calls)
+        missing += [f"{name} (line {a + i + 1})" for i in calls if not any("vwords(" in l for l in body[i + 1:])]
+    ok = sites > 0 and not missing and not outside
+    print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST SIZE-CENSUS {sites} calls in kernel/tree change a volume "
+          "file's size or times; " + ("each followed by vwords" if not missing else
+                                       f"{len(missing)} not followed by vwords: " + ", ".join(missing[:6]) +
+                                       (" ..." if len(missing) > 6 else ""))
+          + (f"; outside kernel/tree: {', '.join(outside)}" if outside else ""))
+    return int(ok)
 
 
 FF_INO, FF_BLK = 12345, 300  # the canned file's inode and its table block
@@ -754,6 +789,7 @@ def main():
     ]
     for title, takes, boots, failed, expect in readcoh:
         good += check(rows, title, takes, boots, failed, expect, "readcoh", "readcoh")
+    good += check_size_census()
     eio, c1, c2, c5 = "FETCH-EIO", "C1-fetchfault", "C2-fetchfault", "C5-fetchfault"
     others = {c1: ["PASS"], c2: ["PASS"], c5: ["PASS"]}
     fault = [
@@ -875,7 +911,7 @@ def main():
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
     good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh)
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
