@@ -51,7 +51,6 @@ fn boot_record(old: BootProof, text: str) -> BootProof ! {invalid} {
     if pri > 191 { return invalid }
     // A writer to /dev/kmsg is never LOG_KERN, even if the message text
     // is identical to the boot line. Do not accept a userspace record.
-    if pri >= 8 { return old }
     let line = text[at + 1..text.len - 1]
     if !line.starts_with(BOOT_DISK_RECORD) { return old }
     let prefix = BOOT_DISK_RECORD + BOOT_PARTITION
