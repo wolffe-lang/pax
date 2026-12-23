@@ -76,7 +76,7 @@ fn upgrade_installed_boot_policy(root_dir: str, root_guid: str, device: str) -> 
 fn upgrade_legacy_bios_trigger(index: int, changed: bool) -> bool { index == 1 && changed }
 
 fn upgrade_policy_bios(policy: str, legacy_trigger: bool) -> bool ! {invalid} {
-    if policy == "uefi" { return false }
+    if policy == "uefi" { return legacy_trigger }
     if policy == "legacy" { return legacy_trigger }
     invalid
 }
