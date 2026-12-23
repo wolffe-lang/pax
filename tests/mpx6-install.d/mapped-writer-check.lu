@@ -21,6 +21,15 @@ fn mapped_check_family(phase: str) -> str {
     ""
 }
 
+fn bios_refused_before_plan(p: Plan) -> bool {
+    // With nonexistent staging, actions() would fail before returning any
+    // plan. The BIOS policy must win before even attempting that work.
+    confirmed_write_steps(p, "bios", "/missing-stage", "", "/bin") else |e| {
+        return "{e}" == "firmware_unsupported"
+    }
+    false
+}
+
 fn main() -> int {
     let args = env_args()
     if args.len != 1 { return 2 }
@@ -43,6 +52,19 @@ fn main() -> int {
     env_set("SOURCE_DATE_EPOCH", "{INSTALL_EPOCH}") else |_| { return mapped_check_error("epoch failed") }
     if mapped_check_peer() != 0 { return mapped_check_error("first contention witness failed") }
     custody_revalidate(c, review) else |e| { return mapped_check_error("review changed: {e}") }
+    if family == "BIOS" {
+        if !bios_refused_before_plan(plan) { return mapped_check_error("BIOS got a writer plan") }
+        let uefi = confirmed_write_steps(plan, "uefi", "/fixture-tree", "/fixture-attrs", "/bin") else |e| {
+            return mapped_check_error("UEFI-only plan: {e}")
+        }
+        if uefi.len != 11 { return mapped_check_error("UEFI-only native action count") }
+        for step in uefi {
+            if step.executable.ends_with("/limine") || step.args[0] != "--mapped-target" {
+                return mapped_check_error("UEFI-only plan contains a legacy writer")
+            }
+        }
+        print("PASS I-confirm-BIOS-PREFLIGHT: no BIOS writer plan; UEFI plan has eleven solely mapped native stages")
+    }
     var n = 0
     for a in jobs {
         if mapped_check_family(a.phase) != family { continue }
