@@ -183,7 +183,6 @@
 //! tests/mpx6-part.d/linux/). No Linux source (none of its block layer or
 //! partition code); no other kernel's source; no partitioner's source.
 
-use boot_info
 use frames
 use identity // pax#957: the TSC's rate, for the request latencies
 use log
@@ -356,6 +355,20 @@ const S_MIXED_UNDER: u64 = 64
 // data, which K_UNDER_DATA does not count (#966): counted here, apart, since the boot
 const S_BEHIND_DATA: u64 = 65
 const S_PLANT_MIXED: u64 = 66 // control: its call's end made
+/// Control B: 1 when the command line holds `pax.p2mixed` (kernel/kmain_console says so before the disks start, so
+/// this module reads no command line and the test builds' own imports stay theirs).
+var plant_mixed: u64 = 0
+
+/// Control B: `pax.p2mixed` is on the command line (kernel/kmain_console, before `start`).
+pub fn plant_mixed_on() {
+    // # Safety: a scalar module var, written once at boot before any disk starts.
+    unsafe { plant_mixed = 1 }
+}
+
+fn plant_mixed_asked() -> bool {
+    // # Safety: a scalar module var.
+    unsafe { plant_mixed } != 0
+}
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
 // The pull fix (part 5): the owner table, a frame of NB words beside the headers (a header has no free word): slot
@@ -5321,7 +5334,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         let disk = dw(d, D_DISK)
         if snap(s, if data { O_DATA } else { O_MWRITE }) {
             scratch.put_word(scratch.IO_P2, scratch.word(scratch.IO_P2) | (1 << (disk / DPD)))
-            if st(S_PLANT_MIXED) != 0 || !boot_info.cmdline_has("pax.p2mixed") {
+            if st(S_PLANT_MIXED) != 0 || !plant_mixed_asked() {
                 pump(disk) // control (`plant_mixed`): until it is made, a call's writes are sent at its end
             }
             return 0
@@ -5405,7 +5418,7 @@ pub fn p2_end(r: u64) -> u64 {
 /// sends no write itself, so a call's writes are all unsent at its end.
 fn plant_mixed(disk: u64, t: u64) -> bool {
     let f = dw(disk, D_AIO)
-    if st(S_PLANT_MIXED) != 0 || f == 0 || !boot_info.cmdline_has("pax.p2mixed") {
+    if st(S_PLANT_MIXED) != 0 || f == 0 || !plant_mixed_asked() {
         return false
     }
     var i = rd(f + CH_HEAD * 8)
