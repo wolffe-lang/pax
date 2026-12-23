@@ -7,6 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A large directory's lookups no longer walk it from its first block.** A lookup on a plain ext2 volume read the
+  directory's blocks from logical block 0 until it found the name, so listing a directory of N names in B blocks and
+  asking each name's inode (`ls -l`, a tree walk, a status scan) read about N x B / 2 blocks: 250,000 names in 977
+  blocks did not finish in ten minutes. kernel/ext2 now keeps hints for up to four large directories a volume (two
+  blocks or more, no htree flag, no extents, no journal): where each name's record is, taken only from blocks a
+  listing or a lookup already read, in order from block 0. A hint is never an answer: its block is read again and
+  walked from its start to the record, which must hold the exact name, so a hint can only save a walk. A name
+  without a hint, and every name that is not there, is looked for from block 0 as before; a hinted block that cannot
+  be read answers EIO, never absence. A change to a directory, the inode's release, an unmount and a remount drop its
+  hints, and every fault the volume counts drops all of its hints. The hints take at most 16 MiB of memory in all, and
+  none while fewer than 64 MiB are free. `/proc/pax-io`'s last line, `ext2-dir`, counts lookups, the directory blocks
+  they and listings read, hints, collisions and pages held. tests/mpx6-ext2's E17 judges the listing and every
+  lookup of 8,193 names (at most N + 2B directory blocks), 3,000 names with colliding hint hashes, a warm hit, a miss,
+  an unlink and a rename on a read-write volume, and a hinted block failing after its hint was made (EIO).
+
 - **A stat of a volume's file fetches its inode once, not ten or twelve times.** `fstat`, `stat`, `lstat` and
   `newfstatat` read a volume inode's bytes through the block cache once for each field they answer from it: the
   owner twice, the size, the blocks, and each of three times twice (for its seconds and its nanoseconds); `statx`
