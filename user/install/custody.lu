@@ -12,8 +12,8 @@ const CUSTODY_CHILD_FD: int = 9
 
 struct ReviewCustody {
     target: Target,
-    raw: int, // Owned by handle, never closed separately after adoption.
-    handle: int,
+    raw: int, // Owned by file_fd, never closed separately after adoption.
+    file_fd: int,
 }
 
 struct CustodyReview {
@@ -41,14 +41,14 @@ fn custody_open(target: Target) -> ReviewCustody ! {io, invalid, changed} {
     // Duplication keeps one open file description and never opens a path.
     let raw = unsafe { install_dup_for_adopt(original) }
     if raw < 3 { return io }
-    let handle = fs_adopt(raw) else |_| { raw_close(raw); return io }
-    let c = ReviewCustody { target: copy target, raw: raw, handle: handle }
-    custody_current(c) else |_| { fs_close(handle) else |_| {}; return changed }
+    let file_fd = fs_adopt(raw) else |_| { raw_close(raw); return io }
+    let c = ReviewCustody { target: copy target, raw: raw, file_fd: file_fd }
+    custody_current(c) else |_| { fs_close(file_fd) else |_| {}; return changed }
     c
 }
 
 fn custody_close(c: ReviewCustody) {
-    fs_close(c.handle) else |_| {}
+    fs_close(c.file_fd) else |_| {}
 }
 
 fn custody_fingerprint(first: List[byte], last: List[byte]) -> str {
@@ -68,15 +68,15 @@ fn custody_review(c: ReviewCustody) -> CustodyReview ! {changed, io, invalid, la
     custody_current(c)?
     if c.target.sector != reader.SECTOR || c.target.bytes % reader.SECTOR != 0 ||
         c.target.bytes < 68 * reader.SECTOR { return invalid }
-    let before = custody_edges(c.handle, c.target.bytes)?
-    let mbr = diskio.exact(c.handle, 0, reader.SECTOR)?
-    let table = reader.read_gpt(c.handle, c.target.bytes / reader.SECTOR, mbr, true, false)?
+    let before = custody_edges(c.file_fd, c.target.bytes)?
+    let mbr = diskio.exact(c.file_fd, 0, reader.SECTOR)?
+    let table = reader.read_gpt(c.file_fd, c.target.bytes / reader.SECTOR, mbr, true, false)?
     var volumes = List[str]()
     for p in table.parts {
-        let v = reader.volume(c.handle, p)?
+        let v = reader.volume(c.file_fd, p)?
         (mut volumes).push("{p.slot}: {v.kind} {v.label}")
     }
-    if custody_edges(c.handle, c.target.bytes)? != before { return layout_changed }
+    if custody_edges(c.file_fd, c.target.bytes)? != before { return layout_changed }
     custody_current(c)?
     CustodyReview { table: table, fingerprint: before, volumes: volumes }
 }
@@ -93,6 +93,6 @@ fn custody_revalidate(c: ReviewCustody, review: CustodyReview) -> () ! {changed,
 /// child receives a mapped copy of that open description at fd 9.
 fn custody_child(c: ReviewCustody, executable: str, args: List[str]) -> int ! {changed, io} {
     custody_current(c)?
-    let child = os_spawn_fds(executable, args, [CUSTODY_CHILD_FD, c.handle]) else |_| { return io }
+    let child = os_spawn_fds(executable, args, [CUSTODY_CHILD_FD, c.file_fd]) else |_| { return io }
     os_wait(child) else |_| { return io }
 }
