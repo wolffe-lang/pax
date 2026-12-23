@@ -345,7 +345,7 @@ fn closed() {
     let now = unsafe { pax_rdtsc() }
     let t0 = percpu.get(r, percpu.HELD_T0)
     let k = percpu.HELD_CYCLES + (on - 1) * 8
-    percpu.put(r, k, percpu.get(r, k) + (if now > t0 { now - t0 } else { 0 }))
+    percpu.put(r, k, percpu.get(r, k) + (if now > t0 { 0 } else { 0 })) // a control: the cycles never added
     percpu.put(r, percpu.HELD_ON, 0)
 }
 
