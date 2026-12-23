@@ -1,0 +1,40 @@
+Claim lifetime and held-description baseline
+
+All rows boot disposable media with only the private witness executable
+as the entry; the production installer, formatters and boot writer are
+not in the guest. No keys are sent. The named target is /dev/vda on a
+256 MiB fixture and the kernel boots from the separate live stick.
+Compare both complete raw images after a genuine KVM halt.
+
+I-confirm-CLAIM: the existing preview's read-only exclusive check returns
+success; a separate child can then open the same disk exclusively and
+mount its first partition read-only. This observes a transient probe, not
+a held claim. The fixed gate must keep its descriptor across the protected
+operation: both competing operations return EBUSY then; both can proceed
+again after the claim closes. Keep live product writes unreachable.
+
+  FAIL I-confirm-CLAIM: exclusivity did not cover the next operation
+
+I-confirm-HANDOFF-ABI is a positive capability control, not a fix. Adopt a
+read-only exclusive block descriptor, pass a copy of the open description
+to a real child, and check the child can read the disk generation, sees
+the parent's offset and advances it. Both competing open and mount must
+fail while that description is held; the parent reads the child's offset
+back after exit. Missing adoption, inheritance, or mount proof is a setup
+failure, not an expected red.
+
+I-confirm-BOUND: while an independent read-only target claim is held, use
+the GPT argv from the real legacy install planner and the real run_action
+spawn path. A harmless observer replaces the GPT writer and reports that
+the supplied target is a pathname and descriptor 9 is not inherited. The
+phase log and outputs are on guest RAM only. The observer never opens the
+supplied device. This is a witness of the old executor boundary, not a
+write or a claim that the future executor fix is present.
+
+  FAIL I-confirm-BOUND: the GPT child was given a target pathname instead of the held description
+
+The two reds require their exact positive trigger lines, complete image
+hashes, real KVM halt and no setup diagnostic. The later held-claim plant
+releases its claim before the separate contender runs; the later executor
+plant passes the target pathname to the child in place of the inherited
+description. Reject contrary evidence rather than adjusting the fixtures.
