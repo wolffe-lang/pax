@@ -317,11 +317,13 @@ fn table_frame() -> u64 {
     if t == 0 {
         return 0
     }
+    testwords.zeroing(testwords.ZS_TABLE, t + frames.hhdm()) // the zerocheck kind's count
     var i: u64 = 0
     while i < ENTRIES {
         set_entry(t, i, 0)
         i += 1
     }
+    testwords.table_made(t + frames.hhdm()) // the zerocheck kind's read of the new table (nothing as shipped)
     t
 }
 
@@ -951,6 +953,7 @@ pub fn back_promised(pml4: u64, va: u64, flags: u64) -> bool {
         return false
     }
     let pa = frames.alloc_promised()
+    testwords.zeroing(testwords.ZS_STACK, frames.hhdm() + pa) // the zerocheck kind's count
     // # Safety: the whole frame just taken, through the HHDM.
     unsafe { pax_tree_zero(frames.hhdm() + pa, PAGE) }
     set_entry(pt, i, pa | flags | US | P | PROMISED)
