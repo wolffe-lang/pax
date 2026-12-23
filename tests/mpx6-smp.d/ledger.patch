@@ -314,7 +314,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      }
 +    lockled.at_table(pml4, va, tlb.user_of(pml4)) // a promised page backed
      let pa = frames.alloc_promised()
-     // # Safety: the whole frame just taken, through the HHDM.
+     testwords.zeroing(testwords.ZS_STACK, frames.hhdm() + pa) // the zerocheck kind's count
 diff --git a/kernel/process/process.lu b/kernel/process/process.lu
 --- a/kernel/process/process.lu
 +++ b/kernel/process/process.lu
@@ -735,15 +735,14 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -194,6 +194,8 @@
+@@ -194,6 +194,7 @@
  // by page.
  use frames
 +use lockled
  use paging
  use sched
-+use testwords
+ use testwords
  use tlb
- use tree
 @@ -638,4 +640,5 @@
              pg += PAGE
          }
