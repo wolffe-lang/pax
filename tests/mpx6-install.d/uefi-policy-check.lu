@@ -11,8 +11,8 @@ fn e2e_fail(why: str) -> int {
 fn main() -> int {
     let root = "19f1102c-2dd7-4915-1eeb-7573b55737d7"
     let marker = confirmed_uefi_marker(root)
-    let policy = confirmed_disk_policy(root, marker, false, true) else |_| { return e2e_fail("UEFI policy recognition") }
-    let legacy = confirmed_disk_policy(root, "", true, false) else |_| { return e2e_fail("guided policy recognition") }
+    let policy = confirmed_disk_policy(root, marker, false, true, true) else |_| { return e2e_fail("UEFI policy recognition") }
+    let legacy = confirmed_disk_policy(root, "", true, false, false) else |_| { return e2e_fail("guided policy recognition") }
     if policy != "uefi" || legacy != "legacy" { return e2e_fail("wrong policy classification") }
     if !upgrade_legacy_bios_trigger(1, true) || upgrade_legacy_bios_trigger(0, true) || upgrade_legacy_bios_trigger(1, false) {
         return e2e_fail("legacy asset-change trigger did not match its actual branch")
@@ -25,19 +25,23 @@ fn main() -> int {
     }
     let old = upgrade_policy_bios(legacy, true) else |_| { return e2e_fail("legacy policy decision") }
     if !old { return e2e_fail("valid guided BIOS upgrade lost its existing decision") }
-    let ambiguous = confirmed_disk_policy(root, "", true, true) else |e| {
+    let ambiguous = confirmed_disk_policy(root, "", true, true, true) else |e| {
         if "{e}" != "invalid" { return e2e_fail("wrong refusal for empty disk without a policy marker") }
         "refused"
     }
-    let mismatch = confirmed_disk_policy("wrong-root", marker, false, true) else |e| {
+    let mismatch = confirmed_disk_policy("wrong-root", marker, false, true, true) else |e| {
         if "{e}" != "invalid" { return e2e_fail("wrong refusal for mismatched root marker") }
         "refused"
     }
-    let nonempty = confirmed_disk_policy(root, marker, false, false) else |e| {
+    let nonempty = confirmed_disk_policy(root, marker, false, true, false) else |e| {
         if "{e}" != "invalid" { return e2e_fail("wrong refusal for dirty reserved bytes") }
         "refused"
     }
-    if ambiguous != "refused" || mismatch != "refused" || nonempty != "refused" {
+    let partial = confirmed_disk_policy(root, "", true, false, true) else |e| {
+        if "{e}" != "invalid" { return e2e_fail("wrong refusal for inconsistent bootstrap and reserved slot") }
+        "refused"
+    }
+    if ambiguous != "refused" || mismatch != "refused" || nonempty != "refused" || partial != "refused" {
         return e2e_fail("ambiguous marker or nonempty reserved partition accepted")
     }
     print("PASS I-confirm-UPGRADE-UEFI: changed BIOS asset cannot schedule a BIOS write; legacy guided branch unchanged")

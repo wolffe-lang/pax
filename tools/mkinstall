@@ -13,7 +13,7 @@ fi
 case $mode in
     install) entry=user/install/main.lu ;;
     upgrade) entry=user/install/pax-upgrade/main.lu ;;
-    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check)
+    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
 esac
