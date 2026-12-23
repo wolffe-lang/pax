@@ -84,9 +84,9 @@ def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks",
     (work/'run').write_text(run_prefix + (command + '\n') * visits)
     (work/'limine.conf').write_text((repo/'boot/limine-initramfs.conf').read_text() + '\n    cmdline: quiet\n')
     extra = [f'/bin/paxpart={paxpart}:755'] if paxpart else []
-    executable = ['/bin/pax-install='+str(installer/'pax-install')+':755'] if include_installer else []
+    executable = (['/bin/pax-install='+str(installer/'pax-install')+':755',
+                   '/bin/paxfat='+str(dt/'paxfat')+':755'] if include_installer else [])
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio', *executable,
-        '/bin/paxfat='+str(dt/'paxfat')+':755',
         '/bin/mount='+str(mount/'mount')+':755',
         '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra, *extra_paths)
     stick = work/'live.img'
