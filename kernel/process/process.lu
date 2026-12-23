@@ -668,6 +668,7 @@ pub fn random_fill(kva: u64, n: u64, k: u64) {
 /// `rep stosq` (pax_tree_zero), as execve's `fresh_exec` zeroes.
 fn fresh() -> u64 {
     let pa = frames.alloc_promised()
+    testwords.zeroing(testwords.ZS_STACK, pa + frames.hhdm()) // the zerocheck kind's count
     // # Safety: the whole frame just taken, through the HHDM.
     unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     pa
@@ -2537,6 +2538,7 @@ pub fn root_call(nr: u64, a0: u64, a1: u64, a2: u64) -> u64 {
 fn fresh_exec(ctx: u64) -> u64 {
     execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
     let pa = frames.alloc_promised()
+    testwords.zeroing(testwords.ZS_STACK, pa + frames.hhdm()) // the zerocheck kind's count
     // # Safety: a fresh whole frame in the HHDM, while its private build word is held.
     unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     pa
