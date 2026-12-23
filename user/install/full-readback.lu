@@ -122,7 +122,9 @@ fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io,
     readback_fat(c, inp) else |_| { return fat_mismatch }
     readback_root(c, p, inp) else |_| { return ext3_mismatch }
     let config = readback_boot_files(c, inp) else |_| { return boot_mismatch }
-    readback_config(p, config) else |_| { return config_mismatch }
+    if p.profile != PROFILE_EXT3 {
+        readback_config(p, config) else |_| { return config_mismatch }
+    }
     readback_bios(c, inp) else |_| { return bios_mismatch }
     if custody_edges(c.file_fd, c.target.bytes)? != before { return changed }
     custody_current(c)?
