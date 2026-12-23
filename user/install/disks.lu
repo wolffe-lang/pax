@@ -365,7 +365,10 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
                 }
                 continue
             }
-            if key == "retry" { continue }
+            if key == "retry" {
+                if confirmed && why.len == 0 { return layout_choice(d, allow, confirmed) }
+                continue
+            }
             if n != i + 1 {
                 print("That disk is not shown. Use n or p to find it.")
                 continue
