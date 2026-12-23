@@ -1,5 +1,19 @@
 # SOURCES — what each change was written from
 
+## Large directories' lookup hints
+
+- PAX at `628b2fca` (a read's inode fetches): `kernel/ext2`'s `find`, `lookup`, `entry_at`, `add`, `remove`,
+  `relink`, `set_dotdot`, `make_dir`, `cut_to`, `ifree`, `mount_claimed`, `unmount`, `unmount_gone`, `remount`,
+  `bmap`, `get`, `inode`, `size_at` and `corrupt`; `kernel/frames`' `alloc`, `free` and `available`; `kernel/block`'s
+  `given` and `gone`; `kernel/procfs`' fixed entries and `/proc/pax-held`'s wiring for `/proc/pax-io`;
+  `tests/mpx6-ext2.d/metaread.py` for its boot, fixture and blkdebug helpers; `tests/mpx6-ext2-cache.d/fetch-fault.py`
+  for the shape of a test build. The ext4 documentation's directory.rst (linear directories and the htree flag) and
+  the `dir_index` paragraph of ext4(5), as formats only. The FNV-1a hash from its published description. No other
+  kernel's or file system's source was consulted.
+- Carried to `d0e95ed3` without the two changes it was written on: `/proc/pax-io` takes the next free fixed entry
+  after `/proc/pax-fstab`'s, `tests/mpx6-smp.d/ledger.patch` moves its own entries past it, and `kernel/ext2`'s
+  `size_at` (a size read from inode bytes already fetched) is taken as the read's inode fetches change writes it.
+
 ## A relative wait's deadline from the TSC
 
 - Intel 64 and IA-32 Architectures SDM vol. 2A (CPUID: leaf 80000000H's highest extended leaf, leaf 80000007H EDX bit 8,
