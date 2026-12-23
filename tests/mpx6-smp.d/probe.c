@@ -1813,7 +1813,8 @@ static void row_trace_int(int rounds) {
    round. Each round: the writer seen on another processor (looked for up to 2 s, the looks printed), the pipe drained,
    SIGSTOP; at once (settle 0) or 50 ms on (settle 50), the pipe drained
    again; the bytes and the writer's ring-3 turns over the next 300 ms; its stop's status (WUNTRACED, 2 s at most),
-   SIGCONT and its status (WCONTINUED), its bytes in the 30 ms after. */
+   SIGCONT and its status (WCONTINUED), its bytes in the 30 ms after. Each drain ends at DRAIN_MS if the pipe has not
+   run empty by then (pax#1015); the round's line counts the drains that did. */
 #define O_NONBLOCK 0x800
 static void sw_writer(int fd) {
     char c = 't';
@@ -1825,7 +1826,22 @@ static void sw_writer(int fd) {
         while (rdtsc() < e) {}
     }
 }
-static U drain(int fd) { char b[512]; U n = 0; L r; while ((r = sc(NR_READ, fd, b, sizeof b)) > 0) n += (U)r; return n; }
+/* pax#1015: a drain ends when the pipe is empty, or DRAIN_MS of the TSC after it began if a writer still running keeps
+   it from ever being empty: under TCG a reader and a writer of a byte a call can hand the kernel lock back and forth for
+   minutes, each read finding the byte just written. The drains that ended at the bound are counted for the round's
+   line. */
+#define DRAIN_MS 200
+static U drains_bounded;
+static U drain(int fd) {
+    char b[512];
+    U n = 0, end = rdtsc() + cycles_of_ms(DRAIN_MS);
+    L r;
+    while ((r = sc(NR_READ, fd, b, sizeof b)) > 0) {
+        n += (U)r;
+        if (rdtsc() >= end) { drains_bounded++; break; }
+    }
+    return n;
+}
 static L wait_status(L pid, int *st, L opt, U ms) {
     U end = rdtsc() + cycles_of_ms(ms);
     for (;;) {
@@ -1846,7 +1862,7 @@ static void row_stop_write(int rounds) {
     U up = rdtsc() + cycles_of_ms(2000);
     while (!G->spins && rdtsc() < up) nap(1000000);
     for (int r = 0; r < rounds; r++) {
-        U settle = (r & 1) ? 50 : 0;
+        U settle = (r & 1) ? 50 : 0, db0 = drains_bounded;
         L wc = -1, mc = -1;
         /* the round's set-up: the writer looked for until it is current on another processor than the prober's, a
            look every 1 ms (CPU 0's tick, 10 ms, in practice) for 2 s at most; the looks it took are printed, and a
@@ -1875,7 +1891,7 @@ static void row_stop_write(int rounds) {
         ls(&l, " writer-cpu "); lcpu(&l, wc); ls(&l, " me-cpu "); lcpu(&l, mc); ls(&l, " looks "); ld(&l, looks);
         ls(&l, " bytes-after "); ld(&l, after); ls(&l, " turns-after "); ld(&l, turns);
         ls(&l, " stop-status "); lstat(&l, a == w, s1); ls(&l, " cont-status "); lstat(&l, b == w, s2);
-        ls(&l, " bytes-resumed "); ld(&l, again); le(&l);
+        ls(&l, " bytes-resumed "); ld(&l, again); ls(&l, " drains-bounded "); ld(&l, drains_bounded - db0); le(&l);
     }
     sc(NR_KILL, w, SIGKILL, 0);
     wait4(w, &st, 0, 0);
