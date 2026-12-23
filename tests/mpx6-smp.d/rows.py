@@ -291,13 +291,15 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               LOCK-RANK-CLEAN  `testwords: pax.smpdebug (a test kernel): lock-ranks checked` at the start, and no
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
   ledger      KLOCK-HELD-LEDGER  (`pax.heldevery=1`: every take timed) the held counter read beside each ledger read
-                           (`SMP-HELD ledger-0`, `ledger-1`) against the ledger over the window: (a) each processor's
-                           takes within 8 of its fresh acquisitions; (b) its held cycles at least the ledger's hold
-                           cycles less 2 ms and at most them plus 20,000 cycles a take plus 2 ms (the counter's hold
-                           runs from the claim to after the release store, the ledger's inside both; that allowance a
-                           timed bound, printed where the run is not timed: TCG took 22,600-30,400 a take), and the
-                           processors' held cycles together within the window and 1% beside (one holder at a time,
-                           on every accelerator); (c) by class
+                           (`SMP-HELD ledger-0`, `ledger-1`, each read before either is printed, the TSC over the
+                           pair said by `SMP-LEDGER pair R cycles P`) against the ledger over the window: (a) each
+                           processor's takes within 8 of its fresh acquisitions; (b) its held cycles at least the
+                           ledger's hold cycles less read 0's pair and 2 ms, and at most them plus 20,000 cycles a take
+                           plus read 1's pair and 2 ms (the counter's hold runs from the claim to after the release
+                           store, the ledger's inside both; the two windows differ by the holds closed inside a pair,
+                           which fit in it; that allowance a timed bound, printed where the run is not timed: TCG took
+                           22,600-30,400 a take), and the processors' held cycles together within the window, read 1's
+                           pair and 1% beside (one holder at a time, on every accelerator); (c) by class
                            over the processors, the ledger's takes of each class's keys (a call by its number, a trap
                            and `ktrap` fault, vector 32 and `test` tick, any other vector interrupt, `other` other)
                            at least the counter's, less 8 + 2 a processor, and the excess summed over the classes the
@@ -766,9 +768,28 @@ def held_sub(e, b):
                 cycles={k: e['cycles'][k] - b['cycles'][k] for k in HELD_CLASSES}, hz=e['hz'], every=e['every'])
 
 
-def held_ledger(ledger, held, hz):
+def ledger_pairs():
+    """The ledger kind's `SMP-LEDGER pair R cycles P` lines: {R: P}, the TSC over read R's two files, read together."""
+    return {int(mm[1]): int(mm[2]) for mm in re.finditer(r'^SMP-LEDGER pair (\d+) cycles (\d+)$', text, re.M)}
+
+
+def ledger_reader(read):
+    """The processors whose own hold a parsed ledger read found open (the reader's: one, by KLOCK-LEDGER's (a))."""
+    return [i for i, c in sorted(read['cpus'].items()) if c['fresh'] - c['closed'] == 1]
+
+
+def held_ledger(ledger, held, hz, pairs):
     """KLOCK-HELD-LEDGER: the held counter (every take timed) against the ledger over the ledger kind's window (the
-    held reads `ledger-0` and `ledger-1`, each made right after the ledger's own; `ledger` the two ledger reads parsed)."""
+    held reads `ledger-0` and `ledger-1`, each made right after the ledger's own and before either is printed; `ledger`
+    the two ledger reads parsed; `pairs` the TSC over each pair of reads, `ledger_pairs`).
+
+    The two windows differ by the holds closed between a ledger read and its held read: the ledger's window has those
+    of pair 0 and the counter's those of pair 1. One holder at a time, so they fit in the pair's cycles. When the probe
+    printed the ledger's text between the two reads, that text's console write (150 to 220 ms holding the lock on a
+    nested host) sat in the gap: the ledger's window held read 0's write and the counter's read 1's. Both on one
+    processor they cancel; but the probe sleeps in wait4 between the reads, and when it woke on another processor the
+    first carried a write in its ledger alone and the second one in its counter alone (cpu 0 red by (b) at 2 and at 4
+    processors on a nested host, the reader on cpu 1 and on cpu 2 at read 1)."""
     row = 'KLOCK-HELD-LEDGER'
     h0, h1 = held.get('ledger-0'), held.get('ledger-1')
     if h0 is None and h1 is None and not held:
@@ -781,6 +802,9 @@ def held_ledger(ledger, held, hz):
                     'no read of /proc/pax-held beside the ledger reads')
     if h1['every'] != 1:
         return fail(row, f"`every {h1['every']}`: the ledger kind's `pax.heldevery=1` did not reach kernel/klock")
+    if 0 not in pairs or 1 not in pairs:
+        return fail(row, f"no `SMP-LEDGER pair {0 if 0 not in pairs else 1} cycles` line: the held read's place beside "
+                         f"the ledger's is not said, so (b) has no bound for the holds closed between them")
     d = klock_delta(ledger[0], ledger[1])
     w = held_sub(h1, h0)
     rate = h1['hz'] or hz
@@ -793,11 +817,13 @@ def held_ledger(ledger, held, hz):
             continue
         if abs(hc['takes'] - lc['fresh']) > 8:
             why.append(f"(a) cpu {i}: {hc['takes']} takes counted, the ledger {lc['fresh']}")
-        # (b) below the ledger's holds never; above them by the way from the ledger's close to the release store, at
-        # most 20,000 cycles a take: a timed bound (pax#1001's hosted TCG boots took 22,600 to 30,400 a take at 4
-        # processors, KVM 1,200), gated where the run is timed and printed elsewhere
-        over = hc['cycles'] > lc['hold'] + 20000 * hc['takes'] + slack
-        if hc['cycles'] < lc['hold'] - slack or (over and TIMED):
+        # (b) below the ledger's holds never, less those closed inside pair 0 (in the ledger's window and not the
+        # counter's); above them by the way from the ledger's close to the release store, at most 20,000 cycles a
+        # take, and the holds closed inside pair 1 (in the counter's window alone): a timed bound (pax#1001's hosted
+        # TCG boots took 22,600 to 30,400 a take at 4 processors, KVM 1,200), gated where the run is timed and printed
+        # elsewhere
+        over = hc['cycles'] > lc['hold'] + 20000 * hc['takes'] + pairs[1] + slack
+        if hc['cycles'] < lc['hold'] - pairs[0] - slack or (over and TIMED):
             why.append(f"(b) cpu {i}: {hc['cycles']} cycles held, the ledger {lc['hold']} ({hc['takes']} takes)")
         elif over:
             untimed.append(f"cpu {i} {(hc['cycles'] - lc['hold']) // max(hc['takes'], 1)}")
@@ -824,9 +850,9 @@ def held_ledger(ledger, held, hz):
     hcyc = sum(c['cycles'] for c in w['cpus'].values())
     lcyc = sum(c['hold'] for c in d['cpus'].values())
     # (b) exclusion, on every accelerator: one processor holds the lock at a time, so the counter's holds fit the
-    # window (the held reads follow the ledger's, so 1% of it and 2 ms beside)
+    # window (the held reads follow the ledger's, so read 1's pair, 1% of the window and 2 ms beside)
     use = hcyc / d['wall'] if d['wall'] else 0
-    if hcyc > d['wall'] + d['wall'] // 100 + slack:
+    if hcyc > d['wall'] + d['wall'] // 100 + pairs[1] + slack:
         why.append(f"(b) exclusion: the counter's holds {use:.2f} of the {d['wall'] / rate * 1000:.0f} ms window")
     said.append(f"{tk} takes over {len(w['cpus'])} processors, held {hcyc} cycles against the ledger's {lcyc} "
                 f"({(hcyc / lcyc - 1) * 100 if lcyc else 0:+.1f}%); classes " +
@@ -834,7 +860,10 @@ def held_ledger(ledger, held, hz):
                 f"; the ledger's excess {excess} against {w['takes']['retake']} retakes; the counter's holds "
                 f"{use:.2f} of the window" +
                 (f"; over 20000 cycles a take beyond the ledger's at {', '.join(untimed)} ({UNTIMED})"
-                 if untimed else ''))
+                 if untimed else '') +
+                f"; each held read beside its ledger read within {pairs[0]} and {pairs[1]} cycles, the reader on "
+                f"{'/'.join(f'cpu {i}' for i in ledger_reader(ledger[0])) or 'none'} then "
+                f"{'/'.join(f'cpu {i}' for i in ledger_reader(ledger[1])) or 'none'}")
     if why:
         fail(row, '; '.join(why[:4]), why[4:])
     else:
@@ -3331,7 +3360,7 @@ elif a.kind == 'ledger':
         fail('KLOCK-LEDGER', '; '.join(why[:4]), why[4:])
     else:
         ok('KLOCK-LEDGER', said[0])
-    held_ledger(parsed if len(reads) == 2 and done else {}, dict(held_reads()), hz)
+    held_ledger(parsed if len(reads) == 2 and done else {}, dict(held_reads()), hz, ledger_pairs())
 elif a.kind == 'rank':
     # px166 (stage 3a, unit 1): LOCK-RANK, the rank check's own truth. The test build given `pax.smpdebug pax.rankflip`:
     # a second after CPU 0's ticks begin its tick takes console and then net, out of order, once (both free under the
