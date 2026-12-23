@@ -2699,6 +2699,18 @@ pub fn owner(v: u64, ino: u64) -> (u64, u64) {
     (r16(a + I_UID) | (r16(a + I_UID_HIGH) << 16), r16(a + I_GID) | (r16(a + I_GID_HIGH) << 16))
 }
 
+/// What `stat` and `statx` answer of inode `ino` from its bytes, from ONE fetch of them: (user id, group id, size,
+/// 512-byte blocks, access, modification, change and birth times), each as `owner`, `size`, `blocks512` and `time`
+/// answer it; eight zeros when the inode cannot be read, as each of those answers 0 then.
+pub fn snap(v: u64, ino: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    let a = inode(v, ino)
+    if a == 0 {
+        return (0, 0, 0, 0, 0, 0, 0, 0)
+    }
+    (r16(a + I_UID) | (r16(a + I_UID_HIGH) << 16), r16(a + I_GID) | (r16(a + I_GID_HIGH) << 16), size_at(a),
+     r32(a + I_BLOCKS), time_at(v, a, 0), time_at(v, a, 1), time_at(v, a, 2), time_at(v, a, 3))
+}
+
 /// Its 512-byte blocks (`i_blocks`, what `st_blocks` answers).
 pub fn blocks512(v: u64, ino: u64) -> u64 {
     let a = inode(v, ino)
