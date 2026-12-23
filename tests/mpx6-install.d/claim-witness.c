@@ -50,8 +50,13 @@ static int held(void)
         fputs("no held block descriptor and generation\n", stderr);
         return 2;
     }
-    if (lseek(CHILD_FD, 0, SEEK_CUR) != 4096 || lseek(CHILD_FD, 8192, SEEK_SET) != 8192) {
-        fputs("not the open description with the expected offset\n", stderr);
+    off_t before = lseek(CHILD_FD, 0, SEEK_CUR);
+    if (before != 4096) {
+        printf("CLAIM mapped block descriptor has offset %lld instead of 4096\n", (long long)before);
+        return before == 0 ? 3 : 2;
+    }
+    if (lseek(CHILD_FD, 8192, SEEK_SET) != 8192) {
+        fputs("could not advance the shared offset\n", stderr);
         return 2;
     }
     if (claimant() != 0) return 2;

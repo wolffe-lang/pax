@@ -1,5 +1,8 @@
 //! Test-only entry: no target write, and no way to enter the installer.
 
+use diskio
+use reader
+
 const CLAIM_HELPER: str = "/bin/claim-witness"
 const CLAIM_TARGET: str = "vda"
 
@@ -20,13 +23,22 @@ fn claim_baseline() -> int {
     claim_setup("the baseline contender did not observe an open and mount")
 }
 
-fn claim_witness_fd() -> int ! {io, invalid} {
-    let raw = raw_open("/dev/{CLAIM_TARGET}", 657536)? // read-only, exclusive, nonblocking, no follow, close on exec
-    fs_adopt(raw) else |_| { raw_close(raw); return io }
+fn order_baseline() -> int {
+    let disk = preview_one(CLAIM_TARGET)
+    if disk.reason != "" || disk.table != "GPT" || disk.parts.len == 0 {
+        return claim_setup("the legacy review fixture could not be inspected")
+    }
+    let child = os_spawn([CLAIM_HELPER, "claimant"]) else |_| { return claim_setup("could not start the before-read contender") }
+    if (os_wait(child) else |_| -1) != 1 { return claim_setup("the before-read contender did not have access") }
+    print("CLAIM contender succeeded before the legacy layout read")
+    let (view, draft) = read_layout(disk)
+    if !view.selectable || draft.len == 0 { return claim_setup("the legacy layout reader did not return review facts") }
+    print("CLAIM legacy layout reader returned validated GPT facts")
+    print("FAIL I-confirm-CLAIM-ORDER: review facts were read without retained exclusive custody")
+    1
 }
 
-fn held_description() -> int {
-    let fd = claim_witness_fd() else |_| { return claim_setup("could not adopt the read-only claim") }
+fn held_description(fd: int) -> int {
     defer fs_close(fd) else |_| {}
     let _pos = fs_seek(fd, 4096, 0) else |_| { return claim_setup("could not set the parent offset") }
     let child = os_spawn_fds(CLAIM_HELPER, ["held"], [9, fd]) else |_| { return claim_setup("could not send the claim to a child") }
@@ -36,8 +48,8 @@ fn held_description() -> int {
     0
 }
 
-fn handoff_probe() -> int {
-    let held = held_description()
+fn handoff_probe(fd: int) -> int {
+    let held = held_description(fd)
     if held != 0 { return held }
     let task = os_spawn([CLAIM_HELPER, "claimant"]) else |_| { return claim_setup("could not start the post-close contender") }
     if (os_wait(task) else |_| -1) != 1 { return claim_setup("the contenders did not recover after final close") }
@@ -45,9 +57,31 @@ fn handoff_probe() -> int {
     0
 }
 
-fn bound_baseline(t: Target) -> int {
-    let held = claim_witness_fd() else |_| { return claim_setup("could not adopt the target claim") }
+fn wrong_description(held: int) -> int {
     defer fs_close(held) else |_| {}
+    let _position = fs_seek(held, 4096, 0) else |_| { return claim_setup("could not position the held description") }
+    // A second read-only, nonexclusive open is an intentional fixture
+    // substitution, never an acceptable writer transport.
+    let other = fs_open_mode("/dev/{CLAIM_TARGET}", 5) else |_| { return claim_setup("could not open the observer substitute") }
+    defer fs_close(other) else |_| {}
+    let a = fs_fstat_record(held) else |_| { return claim_setup("could not stat the held target") }
+    let b = fs_fstat_record(other) else |_| { return claim_setup("could not stat the substitute") }
+    if a.len <= 11 || b.len <= 11 || a[0] != 7 || b[0] != 7 || a[11] != b[11] {
+        return claim_setup("substitute was not a distinct description of the same device")
+    }
+    let child = os_spawn_fds(CLAIM_HELPER, ["held"], [9, other]) else |_| { return claim_setup("could not map the substitute") }
+    if (os_wait(child) else |_| -1) != 3 { return claim_setup("the child did not reject the wrong description by offset") }
+    let kept = fs_seek(held, 0, 1) else |_| { return claim_setup("could not read the held offset after substitution") }
+    if kept != 4096 { return claim_setup("substitution changed the actual held offset") }
+    let contender = os_spawn([CLAIM_HELPER, "claimant"]) else |_| { return claim_setup("could not start the contender") }
+    if (os_wait(contender) else |_| -1) != 0 { return claim_setup("the original description lost its claim") }
+    print("PASS I-confirm-WRONG-DESCRIPTION-WITNESS: same block device, different description rejected")
+    0
+}
+
+fn bound_baseline(t: Target, held: int) -> int {
+    defer fs_close(held) else |_| {}
+    let _position = fs_seek(held, 4096, 0) else |_| { return claim_setup("the legacy observer's held target was unseekable") }
     // The phase log and child output are private RAM files, not the target.
     let work = "/tmp/claim-baseline"
     fs_create_dir_mode(work, 448) else |_| { return claim_setup("could not create scratch") }
@@ -69,19 +103,64 @@ fn bound_baseline(t: Target) -> int {
         return claim_setup("no exact pathname-only legacy child receipt")
     }
     print_raw(out)
+    let kept = fs_seek(held, 0, 1) else |_| { return claim_setup("the held target disappeared") }
+    if kept != 4096 { return claim_setup("the wrong child changed the held description's offset") }
+    print("CLAIM held description remained live across the legacy child")
     print("FAIL I-confirm-BOUND: the GPT child was given a target pathname instead of the held description")
+    1
+}
+
+fn fixture_gpt(path: str) -> reader.Table ! {io, invalid} {
+    let fd = fs_open_mode(path, 5) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { return io }
+    reader.read_gpt(fd, 8192, mbr, true, false) else |_| { return invalid }
+}
+
+fn stale_baseline(t: Target, held: int) -> int {
+    defer fs_close(held) else |_| {}
+    let p = make_plan(t, "claim-witness", "pax", "no", PROFILE_EXT3) else |_| { return claim_setup("could not make fixture plan") }
+    let review = fixture_gpt("/fixture/review.img") else |_| { return claim_setup("invalid review snapshot fixture") }
+    print("CLAIM review snapshot read under the live fixture claim")
+    // Deterministic state adapter: the snapshots are separate read-only RAM
+    // files, not writes to the disk. The held real disk and geometry agree.
+    let commit = fixture_gpt("/fixture/commit.img") else |_| { return claim_setup("invalid commit snapshot fixture") }
+    if review.id == commit.id || review.first != commit.first || review.last != commit.last ||
+        review.parts.len != 1 || commit.parts.len != 1 {
+        return claim_setup("snapshots did not change the GPT identity alone at fixed geometry")
+    }
+    let a = review.parts[0]
+    let b = commit.parts[0]
+    if a.first != b.first || a.last != b.last || a.slot != b.slot || a.kind != b.kind || a.name != b.name {
+        return claim_setup("more than GPT identifiers changed")
+    }
+    let again = inventory_one(CLAIM_TARGET) else |_| { return claim_setup("the real disk could not be rechecked") }
+    confirm_plan(p, again, p.token) else |_| { return claim_setup("legacy confirmation did not accept unchanged hardware") }
+    print("CLAIM commit snapshot GPT identity changed with unchanged hardware and layout geometry")
+    print("FAIL I-confirm-LAYOUT: a changed validated layout passed the old commit check")
     1
 }
 
 fn main() -> int {
     let args = env_args()
-    if args.len != 1 { return 2 }
+    if args.len != 1 && args.len != 4 { return 2 }
     let t = inventory_one(CLAIM_TARGET) else |_| { return claim_setup("could not inventory the fixture target") }
     if t.mounted || t.readonly || t.running_root || t.sector != 512 || t.bytes != 268435456 {
         return claim_setup("target was not the unmounted writable 256 MiB fixture disk")
     }
-    if args[0] == "claim" { return claim_baseline() }
-    if args[0] == "held" { return handoff_probe() }
-    if args[0] == "bound" { return bound_baseline(t) }
+    if args.len == 1 {
+        if args[0] == "claim" { return claim_baseline() }
+        if args[0] == "order" { return order_baseline() }
+        return 2
+    }
+    if args[0] != "inherited" || args[1] != "idle" || args[2] != "ro-x" || args[3] != "657536" { return 2 }
+    let operation = fs_read_text("/etc/claim-case") else |_| { return claim_setup("no inherited witness case") }
+    let fd = fs_adopt(9) else |_| { return claim_setup("could not adopt the inherited read-only claim") }
+    print("CLAIM adopted inherited exclusive fd 9")
+    if operation == "held\n" { return handoff_probe(fd) }
+    if operation == "bound\n" { return bound_baseline(t, fd) }
+    if operation == "wrong\n" { return wrong_description(fd) }
+    if operation == "layout\n" { return stale_baseline(t, fd) }
+    fs_close(fd) else |_| {}
     2
 }
