@@ -1001,7 +1001,7 @@ pub fn bytes(i: u64) -> u64 {
 /// of the file.
 pub fn size_checked(i: u64) -> u64 {
     if on_volume(i) {
-        if vheld(i) {
+        if false && vheld(i) { // plant refetch: the size fetched every read
             return ig(i, I_SIZE) // px267 step 1: no fetch while the inode's buffers hold it
         }
         let size = volume.size_checked(vol(i), vino(i))
