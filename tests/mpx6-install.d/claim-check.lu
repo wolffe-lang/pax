@@ -1,0 +1,79 @@
+//! Test-only entry: no target write, and no way to enter the installer.
+
+const CLAIM_HELPER: str = "/bin/claim-witness"
+const CLAIM_TARGET: str = "vda"
+
+fn claim_setup(why: str) -> int {
+    eprint("FAIL I-confirm-CLAIM-SETUP: {why}")
+    2
+}
+
+fn claim_baseline() -> int {
+    if preview_claim(CLAIM_TARGET) != "" { return claim_setup("preview did not find an available disk") }
+    print("CLAIM preview reported an available disk")
+    let task = os_spawn([CLAIM_HELPER, "claimant"]) else |_| { return claim_setup("could not start contender") }
+    let status = os_wait(task) else |_| { return claim_setup("could not wait for contender") }
+    if status == 1 {
+        print("FAIL I-confirm-CLAIM: exclusivity did not cover the next operation")
+        return 1
+    }
+    claim_setup("the baseline contender did not observe an open and mount")
+}
+
+fn claim_witness_fd() -> int ! {io, invalid} {
+    let raw = raw_open("/dev/{CLAIM_TARGET}", 657536)? // read-only, exclusive, nonblocking, no follow, close on exec
+    fs_adopt(raw) else |_| { raw_close(raw); return io }
+}
+
+fn handoff_probe() -> int {
+    let fd = claim_witness_fd() else |_| { return claim_setup("could not adopt the read-only claim") }
+    defer fs_close(fd) else |_| {}
+    let _pos = fs_seek(fd, 4096, 0) else |_| { return claim_setup("could not set the parent offset") }
+    let child = os_spawn_fds(CLAIM_HELPER, ["held"], [9, fd]) else |_| { return claim_setup("could not send the claim to a child") }
+    if (os_wait(child) else |_| -1) != 0 { return claim_setup("child did not observe the held description") }
+    let pos = fs_seek(fd, 0, 1) else |_| { return claim_setup("could not read the parent offset") }
+    if pos != 8192 { return claim_setup("the parent's offset did not follow the child's offset") }
+    print("PASS I-confirm-HANDOFF-ABI: inherited block description shared offset and excluded claim and mount")
+    0
+}
+
+fn bound_baseline(t: Target) -> int {
+    let held = claim_witness_fd() else |_| { return claim_setup("could not adopt the target claim") }
+    defer fs_close(held) else |_| {}
+    // The phase log and child output are private RAM files, not the target.
+    let work = "/tmp/claim-baseline"
+    fs_create_dir_mode(work, 448) else |_| { return claim_setup("could not create scratch") }
+    let scratch = fs_open_perm("{work}/phase.log", 4, 384) else |_| { return claim_setup("could not open RAM phase log") }
+    defer fs_close(scratch) else |_| {}
+    let p = make_plan(t, "claim-witness", "pax", "no", PROFILE_EXT3) else |_| { return claim_setup("could not make fixture plan") }
+    let rows = actions(p, "", "{work}/attrs", "/bin") else |_| { return claim_setup("could not generate the legacy action list") }
+    if rows.len == 0 || rows[0].phase != "gpt" || rows[0].args.len < 3 {
+        return claim_setup("could not locate the exact GPT command")
+    }
+    // Exercise the real argv/spawn path with an observer in place of the
+    // formatter. The observer does not open its target argument.
+    let probe = Action { phase: "bound", exe: CLAIM_HELPER, args: ["old-bound", rows[0].args[2]], output_hash: "" }
+    var used = 0
+    var lg = no_log("fixture RAM only")
+    run_action(mut lg, probe, work, scratch, mut used) else |_| { return claim_setup("could not observe the legacy child") }
+    let out = fs_read_text("{work}/bound.out") else |_| { return claim_setup("could not read the child receipt") }
+    if out != "CLAIM old GPT action supplied a pathname and no target descriptor\n" {
+        return claim_setup("no exact pathname-only legacy child receipt")
+    }
+    print_raw(out)
+    print("FAIL I-confirm-BOUND: the GPT child was given a target pathname instead of the held description")
+    1
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 2 }
+    let t = inventory_one(CLAIM_TARGET) else |_| { return claim_setup("could not inventory the fixture target") }
+    if t.mounted || t.readonly || t.running_root || t.sector != 512 || t.bytes != 268435456 {
+        return claim_setup("target was not the unmounted writable 256 MiB fixture disk")
+    }
+    if args[0] == "claim" { return claim_baseline() }
+    if args[0] == "held" { return handoff_probe() }
+    if args[0] == "bound" { return bound_baseline(t) }
+    2
+}
