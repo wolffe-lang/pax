@@ -173,6 +173,25 @@ def fetch_take(n, hits, different=0, books=True):
     return text + "halt\n"
 
 
+READCOH_SIZE = (("first", 128), ("extend", 100), ("shrink", 0), ("before-end", 128), ("grow", 128))
+READCOH_ATIME = (("after-write", 1), ("second-read", 0), ("set-ahead", 0), ("set-behind", 1), ("ctime-due", 1))
+
+
+def readcoh_take(size_bad=(), atime=None, end=True):
+    """A canned boot of `churn readcoh DIR`: each size leg ok but those in `size_bad`, each access-time leg as it should
+    move but where `atime` says otherwise ({leg: moved}), init's end, the halt and the books."""
+    atime = atime or {}
+    text = "".join(f"readcoh: size {leg} got {got} ok {0 if leg in size_bad else 1}\n" for leg, got in READCOH_SIZE)
+    text += "".join(f"readcoh: atime {leg} moved {atime.get(leg, want)}\n" for leg, want in READCOH_ATIME)
+    if end:
+        text += "readcoh: end\n"
+    text += "PAX: init /bin/churn ended with status 0; nothing left to run\n"
+    text += ("block: vda: 120 reads (960 sectors), 3 writes (24 sectors), 0 flushes, 0 errors, 0 refused; cache 512 "
+             "buffers, 9000 hits, 120 misses, 0 taken back, 0 fresh, 0 written again while dirty, 0 dirty, "
+             "policy write-back\n")
+    return text + "halt\n"
+
+
 FF_INO, FF_BLK = 12345, 300  # the canned file's inode and its table block
 FF_GOOD = "fails from now (its buffer given back clean)"
 
@@ -713,6 +732,27 @@ def main():
     ]
     for title, takes, boots, failed, expect in fetch:
         good += check(rows, title, takes, boots, failed, expect, "fetch", "fetch")
+    sc, rt = "PREAD-SIZE-COHERENT", "PREAD-RELATIME"
+    readcoh = [
+        ("every leg as it should: both rows pass", [readcoh_take()], 1, 0, {sc: ["PASS"], rt: ["PASS"]}),
+        ("a read past a shorter truncate answered bytes (a stale size): the size row fails",
+         [readcoh_take(size_bad=("shrink",))], 1, 1, {sc: ["FAIL"], rt: ["PASS"]}),
+        ("a read past the old end after a write answered short: the size row fails",
+         [readcoh_take(size_bad=("extend",))], 1, 1, {sc: ["FAIL"], rt: ["PASS"]}),
+        ("no move on the read after a write (relatime's answer stale): the access row fails",
+         [readcoh_take(atime={"after-write": 0})], 1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
+        ("a move on the second read: the access row fails", [readcoh_take(atime={"second-read": 1})], 1, 1,
+         {sc: ["PASS"], rt: ["FAIL"]}),
+        ("no move after the access time set behind (utimes not followed): the access row fails",
+         [readcoh_take(atime={"set-behind": 0})], 1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
+        ("no move when only the change time is after the access time: the access row fails",
+         [readcoh_take(atime={"ctime-due": 0})], 1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
+        ("a probe that failed a leg's stat (moved -1): the access row fails", [readcoh_take(atime={"set-ahead": -1})],
+         1, 1, {sc: ["PASS"], rt: ["FAIL"]}),
+        ("no end line: both rows fail", [readcoh_take(end=False)], 1, 2, {sc: ["FAIL"], rt: ["FAIL"]}),
+    ]
+    for title, takes, boots, failed, expect in readcoh:
+        good += check(rows, title, takes, boots, failed, expect, "readcoh", "readcoh")
     eio, c1, c2, c5 = "FETCH-EIO", "C1-fetchfault", "C2-fetchfault", "C5-fetchfault"
     others = {c1: ["PASS"], c2: ["PASS"], c5: ["PASS"]}
     fault = [
@@ -834,7 +874,7 @@ def main():
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
     good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases)
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh)
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
