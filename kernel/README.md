@@ -145,12 +145,12 @@ text (`tests/tour`, `tools/tour`).
   function-pointer value (wolf-lang#520) and the `extern` in the
   export's own module is E0302. A lock word lives in assembly-reserved
   `.bss` because a module `var` has no address (wolf-lang#597).
-- `wolf.pin` names wolf: the 0.2.35 release archive by digest (px65;
-  0.2.34 from px57, 0.2.33 from px53, 0.2.32 from px51, 0.2.28 from px36, 0.2.27 from px21a, 0.2.26 from px16, 0.2.25 from px10, 0.2.24 from px07, 0.2.23 from px05;
+- `wolf.pin` names wolf: the 0.2.48 release archive by digest (0.2.35
+  from px65, 0.2.34 from px57, 0.2.33 from px53, 0.2.32 from px51, 0.2.28 from px36, 0.2.27 from px21a, 0.2.26 from px16, 0.2.25 from px10, 0.2.24 from px07, 0.2.23 from px05;
   `tools/fetch-wolf` stages it and never builds; px02 and kw10 built
   wolf-lang `eb955c3b` and `6a4e6151` from source while no release
   carried kw06-kw09), and lupin's release and digest
-  (`tools/fetch-lupin`; 0.1.56, 0.2.35's pairing, since px65; 0.1.55, 0.2.34's, from px57; 0.1.54, 0.2.32's and 0.2.33's, from px51; 0.1.51 from px36; 0.1.50 from px21a; 0.1.49 from px16; 0.1.48
+  (`tools/fetch-lupin`; 0.1.64, 0.2.48's pairing; 0.1.56, 0.2.35's, from px65; 0.1.55, 0.2.34's, from px57; 0.1.54, 0.2.32's and 0.2.33's, from px51; 0.1.51 from px36; 0.1.50 from px21a; 0.1.49 from px16; 0.1.48
   from px10: it had
   been held at 0.1.44 for `tests/mkw` step 6's recorded clap error,
   which 0.1.48 replaces with an `unsupported` verdict naming the

@@ -235,7 +235,7 @@ first program it prints how long its boot took and how much of that the console 
 
 | Program | What it is | Pin |
 |---|---|---|
-| wolf | the build compiler (`kernel/wolf.pin`) | 0.2.35 |
+| wolf | the build compiler (`kernel/wolf.pin`) | 0.2.48 |
 | wolf, dev | the dev image's compiler, `/usr/bin/wolf` (`user/wolf.pin`) | 0.2.39, `3fc86f7` |
 | lupin | the reference interpreter for wolf, `/bin/lupin` | 0.1.61, `a10cbe57` |
 | wolf-std | the standard library beside lupin, `/usr/share/wolf/std` | `77cf3210` |

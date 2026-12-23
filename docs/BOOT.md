@@ -1760,15 +1760,15 @@ or clang. A `WOLF_AS` that names no executable file is refused before wolf
 runs. Unset or empty, every command `build-kernel` runs is the one it ran
 before (`tests/kernel-as` holds the traced calls of both tiers to trunk's).
 
-The pinned compiler is wolf 0.2.35, which has no `--assembler`: with
-`WOLF_AS` set it refuses the flag by name, and `build-kernel` says the wolf
-has no assembler seam, so a kernel half through the choice and half through
-clang is never built. The seam is measured with wolf-lang `9f2cff44` built
-from source (`tests/kernel-as.d/wolf.pin`); `kernel/wolf.pin` moves to the
-first release that carries #957. Through the seam, GNU as and clef (the
-static package, `tools/mkclef`) give the same kernel, byte for byte, on both
-tiers, and the release kernel the seam's compiler builds by default is the
-0.2.35 kernel CI boots (notes/as02b-the-image-seam.md).
+The pinned compiler is wolf 0.2.48, which has the seam (every release
+since 0.2.36 does). A wolf without it (0.2.35 and older) answers
+`--assembler` as an unknown flag, and `build-kernel` then says the wolf has
+no assembler seam, so a kernel half through the choice and half through
+clang is never built: `tests/kernel-as` keeps that refusal as a row with
+0.2.35 by digest (`tests/kernel-as.d/noseam.pin`). Through the seam, GNU as
+and clef (the static package, `tools/mkclef`) give the same kernel, byte for
+byte, on both tiers (notes/as02b-the-image-seam.md measured this with
+wolf-lang `9f2cff44` built from source, before a release carried #957).
 
 What this does not mean: clef assembling the kernel's `.S` files does not
 take the C toolchain out of the kernel's build or off the image. The link is
