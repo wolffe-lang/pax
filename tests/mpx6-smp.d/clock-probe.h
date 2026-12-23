@@ -14,11 +14,13 @@
      cross    a target across a page boundary, the next page mapped and not: the locked way each time, all or nothing
      refuse   NULL, the kernel half, a read-only and a PROT_NONE page, clocks 12, 0x7fffffff and -1, gettimeofday's tz
               and time's tloc read-only: the locked path's errno, the page unchanged
-     mono     2 x processors threads reading MONOTONIC and REALTIME against two shared high waters for 2 s, a third of
-              them the locked way, while one sets the wall clock every millisecond
+     mono     2 x processors threads reading MONOTONIC and REALTIME against two shared high waters, a third of
+              them the locked way, while one sets the wall clock every millisecond: at least 2 s, then until 100 sets
+              and 100,000 readings, at most 20 s (the time taken and a bound met printed)
      unmap    (2 or more processors) per pair of threads, A reads the clock into page P while B, every round, lets it
-              for 100 us, unmaps P, maps a fresh page Q elsewhere and checks it zero (twice, 200 us apart), unmaps Q
-              and maps P again, for 2 s: a store into P's frame after its unmap would show in Q
+              for 100 us, unmaps P, maps a fresh page Q elsewhere, reads it (zero), fills it, watches the fill for 5 ms,
+              unmaps Q and maps P again: a store into P's frame after its unmap shows in Q's watch. At least 2 s, then
+              until 1,000 rounds, 100 reads of P unmapped and 100,000 answers before the lock, at most 20 s
    Each guest case pairs its calls with a control of 64 calls into an aligned private page (`control`), which the
    clock answer must take: a kernel without it is red there first. */
 #define CL_NR_TIME 201
@@ -30,6 +32,8 @@
 #define CL_SEC 1000000000ul
 #define CL_CANARY 0xa5a5a5a5a5a5a5a5ul
 #define CL_PAGES 64
+#define CL_FILL 0x5a3c96e1a5c3690ful /* the unmap watch's fill, each word XOR its index: no clock value */
+#define CL_BOUND_S 20 /* the mono and unmap steps' bound: their floors unmet by then is red by name */
 static char cl_buf[32768];
 struct cl_snap { L other, answers, wakes; };
 /* the number after `name` on the first line of buf (n bytes) that starts with `head`; -1 without it */
@@ -378,6 +382,12 @@ static void cl_setter(void *arg) {
         while (rdtsc() < until && !cl_stop) {}
     }
 }
+/* the readers' readings so far (each reader's own count, read as it stands) */
+static U cl_reads_now(int readers) {
+    U n = 0;
+    for (int i = 0; i < readers; i++) n += *(volatile U *)&cl_rds[i].reads;
+    return n;
+}
 static U cl_epoch(U *t) { cg(0, t); U r = t[0] * CL_SEC + t[1]; cg(1, t + 2); U m = t[2] * CL_SEC + t[3]; return r >= m ? r - m : 0; }
 static void cl_mono(void) {
     int n = (int)(started_cpus > 0 ? started_cpus : 1), readers = 2 * n > 63 ? 63 : 2 * n, locked = readers / 3;
@@ -397,8 +407,16 @@ static void cl_mono(void) {
     struct cl_snap a, b;
     cl_take(&a);
     cl_go = 1;
-    U until = rdtsc() + 2 * tsc_hz;
-    while (rdtsc() < until) {}
+    /* At least 2 s, then until the floors are met (100 sets, 100,000 readings): each refused set prints a kernel
+       line, so the sets' pace is the console's; bounded at CL_BOUND_S, a bound met is said (`bound 1`) */
+    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_BOUND_S * tsc_hz;
+    int bound = 0;
+    for (;;) {
+        U now = rdtsc();
+        if (now >= floor_at && cl_tried >= 100 && cl_reads_now(readers) >= 100000) break;
+        if (now >= cap) { bound = 1; break; }
+    }
+    U t1 = rdtsc();
     cl_stop = 1;
     for (int i = 0; i < readers; i++) join(&th[i]);
     join(&st);
@@ -415,11 +433,12 @@ static void cl_mono(void) {
     ls(&l, " bad "); ld(&l, bad); ls(&l, " sets "); ld(&l, cl_tried); ls(&l, " refused "); ld(&l, cl_refused);
     ls(&l, " answered "); ld(&l, cl_answered); ls(&l, " lastrc "); lsd(&l, cl_lastrc);
     ls(&l, " epoch-before "); ld(&l, e0); ls(&l, " epoch-after "); ld(&l, e1);
+    ls(&l, " elapsed-ms "); ld(&l, us_of(t1 - t0) / 1000); ls(&l, " bound "); ld(&l, (U)bound);
     cl_delta(&l, &a, &b); le(&l);
 }
 
 /* --- unmap ------------------------------------------------------------------------------------------------------- */
-struct cl_pair { U base; U ok, efault, other; U rounds, stray, bbad, strayval; };
+struct cl_pair { U base; U ok, efault, other; U rounds, stray, bbad, strayval, strayat, dirty; };
 static struct cl_pair cl_pairs[32];
 static void cl_a(void *arg) {
     struct cl_pair *p = arg;
@@ -430,6 +449,10 @@ static void cl_a(void *arg) {
     }
 }
 static U cl_zero(volatile U *q) { for (int i = 0; i < 512; i++) if (q[i]) return q[i]; return 0; }
+/* B's round: P unmapped under A's answers (its frame freed), a fresh page Q mapped, read (it must be zero) and
+   filled with CL_FILL ^ word index, so it is backed and touched before the watch opens: a store landing after that,
+   in the 5 ms B then watches Q, is a store into a freed frame (A's answers write P + 64 and P + 72). A store landing
+   before the fill is overwritten by it: the watch, not the first read, is the row's evidence. */
 static void cl_b(void *arg) {
     struct cl_pair *p = arg;
     while (!cl_go) {}
@@ -439,11 +462,22 @@ static void cl_b(void *arg) {
         sc(NR_MUNMAP, p->base, 4096, 0);
         L q = sc6(NR_MMAP, (L)(p->base + 8192), 4096, PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED, -1, 0);
         if (q != (L)(p->base + 8192)) { p->bbad++; continue; }
-        U v = cl_zero((volatile U *)q);
-        U until = rdtsc() + tsc_hz / 5000; /* 200 us */
-        while (rdtsc() < until) {}
-        if (!v) v = cl_zero((volatile U *)q);
-        if (v) { p->stray++; p->strayval = v; }
+        volatile U *w = (volatile U *)q;
+        if (cl_zero(w)) p->dirty++;
+        for (int i = 0; i < 512; i++) w[i] = CL_FILL ^ (U)i;
+        U until = rdtsc() + tsc_hz / 200; /* the watch: 5 ms */
+        int seen = 0;
+        while (!seen && rdtsc() < until) {
+            for (int i = 0; i < 512; i++) {
+                U v = w[i];
+                if (v != (CL_FILL ^ (U)i)) {
+                    seen = 1;
+                    if (!p->stray) { p->strayval = v; p->strayat = (U)i * 8; }
+                    break;
+                }
+            }
+        }
+        if (seen) p->stray++;
         sc(NR_MUNMAP, q, 4096, 0);
         if (sc6(NR_MMAP, (L)p->base, 4096, PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED, -1, 0) != (L)p->base) p->bbad++;
         p->rounds++;
@@ -459,27 +493,50 @@ static void cl_unmap(void) {
     for (int i = 0; i < pairs; i++) {
         struct cl_pair *p = &cl_pairs[i];
         p->base = (U)r + (U)i * 16384;
-        p->ok = p->efault = p->other = p->rounds = p->stray = p->bbad = p->strayval = 0;
+        p->ok = p->efault = p->other = p->rounds = p->stray = p->bbad = p->strayval = p->strayat = p->dirty = 0;
         sc(NR_MUNMAP, p->base + 4096, 8192, 0); /* the guard and Q's place, empty */
         if (spawn(&ta[i], cl_a, p) < 0 || spawn(&tb[i], cl_b, p) < 0) exit_group(194);
     }
     struct cl_snap a, b;
     cl_take(&a);
     cl_go = 1;
-    U until = rdtsc() + 2 * tsc_hz;
-    while (rdtsc() < until) {}
+    /* At least 2 s, then until the floors are met (1,000 rounds, 100 reads of P unmapped, 100,000 answers before the
+       lock), read every 10 ms; bounded at CL_BOUND_S, a bound met is said (`bound 1`) */
+    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_BOUND_S * tsc_hz, next = 0;
+    int bound = 0;
+    for (;;) {
+        U now = rdtsc();
+        if (now >= floor_at && now >= next) {
+            next = now + tsc_hz / 100;
+            U rr = 0, ee = 0;
+            for (int i = 0; i < pairs; i++) {
+                rr += *(volatile U *)&cl_pairs[i].rounds;
+                ee += *(volatile U *)&cl_pairs[i].efault;
+            }
+            struct cl_snap m;
+            cl_take(&m);
+            L ans = (a.answers < 0 || m.answers < 0 || a.wakes < 0 || m.wakes < 0) ? -1
+                    : (m.answers - m.wakes) - (a.answers - a.wakes);
+            if (rr >= 1000 && ee >= 100 && ans >= 100000) break;
+        }
+        if (now >= cap) { bound = 1; break; }
+    }
+    U t1 = rdtsc();
     cl_stop = 1;
     for (int i = 0; i < pairs; i++) { join(&ta[i]); join(&tb[i]); }
     cl_take(&b);
-    U ok = 0, ef = 0, ot = 0, rounds = 0, stray = 0, bbad = 0, sv = 0;
+    U ok = 0, ef = 0, ot = 0, rounds = 0, stray = 0, bbad = 0, sv = 0, sat = 0, dirty = 0;
     for (int i = 0; i < pairs; i++) {
         struct cl_pair *p = &cl_pairs[i];
         ok += p->ok; ef += p->efault; ot += p->other; rounds += p->rounds; stray += p->stray; bbad += p->bbad;
-        if (p->strayval) sv = p->strayval;
+        dirty += p->dirty;
+        if (p->stray && !sv) { sv = p->strayval; sat = p->strayat; }
     }
     ls(&l, "SMP-CLOCK unmap pairs "); ld(&l, (U)pairs); ls(&l, " rounds "); ld(&l, rounds); ls(&l, " stray ");
-    ld(&l, stray); ls(&l, " stray-value "); lx(&l, sv); ls(&l, " a-ok "); ld(&l, ok); ls(&l, " a-efault "); ld(&l, ef);
+    ld(&l, stray); ls(&l, " stray-value "); lx(&l, sv); ls(&l, " stray-at "); ld(&l, sat); ls(&l, " dirty ");
+    ld(&l, dirty); ls(&l, " a-ok "); ld(&l, ok); ls(&l, " a-efault "); ld(&l, ef);
     ls(&l, " a-other "); ld(&l, ot); ls(&l, " b-bad "); ld(&l, bbad);
+    ls(&l, " elapsed-ms "); ld(&l, us_of(t1 - t0) / 1000); ls(&l, " bound "); ld(&l, (U)bound);
     cl_delta(&l, &a, &b); le(&l);
 }
 
