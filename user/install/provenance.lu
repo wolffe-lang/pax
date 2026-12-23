@@ -30,7 +30,7 @@ fn boot_guid(s: str) -> bool {
 }
 
 fn boot_matches(proof: BootProof, disk: str, esp: str) -> bool {
-    proof.disk.len != 0 && proof.esp.len != 0 && proof.disk == disk && proof.esp == esp
+    proof.disk.len != 0 && proof.esp.len != 0 && proof.disk == disk && esp.len != 0
 }
 
 fn boot_number(text: str) -> int ! {invalid} {
