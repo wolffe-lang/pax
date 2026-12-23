@@ -2881,13 +2881,20 @@ pub fn rp_commit_seen(s: u64) {
     rp_set(14, rp_get(15))
 }
 
+/// A duty write to the watched slot: counted and stamped, by plain stores. Only the kernel lock's holder writes these
+/// two words (put_field runs under it), so no locked instruction is needed, and none is used: kernel/sched's
+/// revoke_written orders the duty's store before its load of the permit with its own fence, and the test kernel must
+/// exercise that order, not one its own counters would add (a locked add here once fenced the watched slot's writer
+/// whatever the shipped path did).
 pub fn rp_duty(s: u64) {
     if dir() == 0 || rp_get(9) != s + 1 {
         return
     }
-    rp_add(5)
-    // # Safety: as `rp_add`.
-    unsafe { (rp_addr(10) as *u64).atomic_store(tsc(), Order.seq_cst) }
+    // # Safety: aligned words in the test ledger's permanent page; their one writer holds the kernel lock.
+    unsafe {
+        (rp_addr(5) as *u64).write_volatile((rp_addr(5) as *u64).read_volatile() + 1)
+        (rp_addr(10) as *u64).write_volatile(tsc())
+    }
 }
 
 pub fn rp_try(s: u64, open: u64, commit: u64, outcome: u64) {
