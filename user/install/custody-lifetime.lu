@@ -38,6 +38,7 @@ fn custody_lifetime(target: Target, phases: List[CustodyStep], witness: CustodyS
         let step = copy phases[i]
         let status = custody_child(held, step.executable, step.args)?
         if status != 0 { return operation_failed }
+        if i + 1 < phases.len { custody_release(mut held) }
         // The parent still owns the same description after the child has
         // exited, including after the final durable operation.
         custody_checkpoint(witness)?
