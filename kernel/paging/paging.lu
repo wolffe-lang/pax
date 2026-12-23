@@ -799,7 +799,7 @@ pub fn user_leaf(pml4: u64, va: u64) -> u64 {
         return 0
     }
     let e1 = entry(e2 & ADDR, index(va, 1))
-    if e1 & (want | RW) != want | RW || e1 & (BORROWED | COW) != 0 {
+    if e1 & want != want {
         return 0
     }
     e1
