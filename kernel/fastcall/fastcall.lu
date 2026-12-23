@@ -27,6 +27,8 @@ use paging
 use percpu
 use sched
 use testwords
+use tlb
+use tlbmail
 use user
 
 extern "c" fn pax_rdtsc() -> u64
@@ -159,6 +161,15 @@ fn store(kva: u64, v: u64) {
 /// seconds, `ns` the clock's nanoseconds).
 fn after_commit(which: u64, v: u64, d1: u64, d2: u64, ns: u64) {
     if which == CLOCK {
+        // Plant: the window between the walk and the store held open, a shootdown that arrives in it answered, and
+        // the store then held back past the frame's free and its reuse: a store into a freed frame
+        let open = tsc() + 50000
+        while tsc() < open {}
+        if tlbmail.pending() != 0 {
+            tlb.answer()
+            let until = tsc() + 6000000
+            while tsc() < until {}
+        }
         store(d1, ns / NS_PER_SEC)
         store(d1 + 8, ns % NS_PER_SEC)
         return
