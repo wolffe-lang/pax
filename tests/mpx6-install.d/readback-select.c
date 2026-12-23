@@ -20,7 +20,11 @@ int main(void)
     for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
         size_t k = strlen(rows[i]);
         if (!memcmp(selector, rows[i], k) && selector[k] == '\n' && selector[k+1] == '\0') {
+#ifdef PAX_READBACK_STRICT
+            const char *exe = "/bin/pax-readback-check";
+#else
             const char *exe = "/bin/pax-readback-baseline-check";
+#endif
             execl(exe, exe, rows[i], (char *)0);
             perror(exe);
             return 2;
