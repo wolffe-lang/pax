@@ -1,0 +1,97 @@
+//! The confirmed flow binds its allow-list to the current boot's medium.
+//! A PAX file marker is necessary but does not by itself identify that medium.
+
+extern "c" fn install_kmsg_seek(fd: int) -> int
+extern "c" fn install_kmsg_read(fd: int) -> int
+extern "c" fn install_kmsg_byte(index: int) -> int
+
+const PROVENANCE_REFUSAL: str = "boot medium provenance could not be verified"
+const BOOT_DISK_RECORD: str = "boot: /boot/initramfs.cpio from a disk:"
+const BOOT_PARTITION: str = " partition 1, GPT disk "
+const BOOT_ESP: str = ", partition "
+const BOOT_ZERO_GUID: str = "00000000-0000-0000-0000-000000000000"
+const KMSG_LIMIT: int = 4096
+const KMSG_BUFFER: int = 8192
+
+struct BootProof { disk: str, esp: str }
+
+fn boot_guid(s: str) -> bool {
+    if s.len != 36 || s == BOOT_ZERO_GUID { return false }
+    let bytes = s.bytes()
+    for i in 0..36 {
+        let c = bytes[i] as int
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false }
+        } else if (c < 48 || c > 57) && (c < 97 || c > 102) {
+            return false
+        }
+    }
+    true
+}
+
+fn boot_matches(proof: BootProof, disk: str, esp: str) -> bool {
+    proof.disk.len != 0 && proof.esp.len != 0 && proof.disk == disk && proof.esp == esp
+}
+
+fn boot_number(text: str) -> int ! {invalid} {
+    if text.len == 0 || text.len > 19 { return invalid }
+    for b in text.bytes() { if (b as int) < 48 || (b as int) > 57 { return invalid } }
+    text.to_int() else |_| { return invalid }
+}
+
+fn boot_record(old: BootProof, text: str) -> BootProof ! {invalid} {
+    if text.len < 2 || !text.ends_with("\n") { return invalid }
+    let at = text.find(";") else { return invalid }
+    if at <= 0 || at >= text.len - 1 { return invalid }
+    let head = text[0..at].split(",")
+    if head.len != 4 || head[3] != "-" { return invalid }
+    let pri = boot_number(head[0])?
+    let _sequence = boot_number(head[1])?
+    let _timestamp = boot_number(head[2])?
+    if pri > 191 { return invalid }
+    // A writer to /dev/kmsg is never LOG_KERN, even if the message text
+    // is identical to the boot line. Do not accept a userspace record.
+    if pri >= 8 { return old }
+    let line = text[at + 1..text.len - 1]
+    if !line.starts_with(BOOT_DISK_RECORD) { return old }
+    let prefix = BOOT_DISK_RECORD + BOOT_PARTITION
+    let at_esp = prefix.len + 36
+    if !line.starts_with(prefix) || line.len != at_esp + BOOT_ESP.len + 36 { return invalid }
+    if line[at_esp..at_esp + BOOT_ESP.len] != BOOT_ESP { return invalid }
+    let disk = line[prefix.len..at_esp]
+    let esp = line[at_esp + BOOT_ESP.len..line.len]
+    if !boot_guid(disk) || !boot_guid(esp) { return invalid }
+    if old.disk.len != 0 { return invalid }
+    BootProof { disk: disk, esp: esp }
+}
+
+fn read_boot_proof() -> BootProof ! {io, invalid} {
+    let fd = raw_open("/dev/kmsg", 657408)? // O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+    defer raw_close(fd)
+    // # Safety: fd is live; the fixed SEEK_DATA starts after the last CLEAR.
+    let seek = unsafe { install_kmsg_seek(fd) }
+    if seek != 0 { return io }
+    var proof = BootProof { disk: "", esp: "" }
+    for _ in 0..KMSG_LIMIT {
+        // # Safety: fd is live; the assembly owns a fixed 8192-byte buffer.
+        let n = unsafe { install_kmsg_read(fd) }
+        if n == -11 { // EAGAIN is the end of the nonblocking snapshot.
+            if proof.disk.len == 0 { return invalid }
+            return proof
+        }
+        // A truncated read, failure, or a ring overrun cannot be evidence.
+        if n <= 0 || n > KMSG_BUFFER { return io }
+        region msg {
+            var bytes = List[byte]()
+            for i in 0..n {
+                // # Safety: i is in this successful read and below the buffer size.
+                let b = unsafe { install_kmsg_byte(i) }
+                (mut bytes).push(b as byte)
+            }
+            let line = str_from_utf8(bytes) else |_| { return invalid }
+            let next = boot_record(proof, line)?
+            proof = copy next
+        }
+    }
+    invalid
+}

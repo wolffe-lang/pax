@@ -76,7 +76,33 @@ install_peak_kb:
 1:  addq $144, %rsp
     ret
 .size install_peak_kb,.-install_peak_kb
+.globl install_kmsg_seek
+.type install_kmsg_seek,@function
+install_kmsg_seek:
+    xorl %esi, %esi
+    movl $3, %edx
+    movl $8, %eax
+    syscall
+    ret
+.size install_kmsg_seek,.-install_kmsg_seek
+.globl install_kmsg_read
+.type install_kmsg_read,@function
+install_kmsg_read:
+    leaq install_kmsg_buf(%rip), %rsi
+    movl $8192, %edx
+    xorl %eax, %eax
+    syscall
+    ret
+.size install_kmsg_read,.-install_kmsg_read
+.globl install_kmsg_byte
+.type install_kmsg_byte,@function
+install_kmsg_byte:
+    leaq install_kmsg_buf(%rip), %rax
+    movzbl (%rax,%rdi), %eax
+    ret
+.size install_kmsg_byte,.-install_kmsg_byte
 .bss
 .align 16
 install_path: .zero 4096
+install_kmsg_buf: .zero 8192
 .section .note.GNU-stack,"",@progbits
