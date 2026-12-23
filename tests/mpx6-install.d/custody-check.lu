@@ -80,9 +80,9 @@ fn layout_check(c: ReviewCustody) -> int {
 fn bound_check(c: ReviewCustody) -> int {
     let facts = custody_review(c) else |e| { return gate_setup("could not read a held review: {e}") }
     custody_revalidate(c, facts) else |e| { return gate_setup("could not revalidate unchanged facts: {e}") }
-    let _pos = fs_seek(c.handle, 4096, 0) else |_| { return gate_setup("could not position the held description") }
+    let _pos = fs_seek(c.file_fd, 4096, 0) else |_| { return gate_setup("could not position the held description") }
     let receipt = custody_child(c, OBSERVER, ["held"]) else |e| { return gate_setup("could not map the held description: {e}") }
-    let final_offset = fs_seek(c.handle, 0, 1) else |_| { return gate_setup("could not read the retained offset") }
+    let final_offset = fs_seek(c.file_fd, 0, 1) else |_| { return gate_setup("could not read the retained offset") }
     if receipt == 3 && final_offset == 4096 {
         print("CUSTODY wrong child description left the actual held offset unchanged")
         print("FAIL I-confirm-BOUND: child did not get the held description")
