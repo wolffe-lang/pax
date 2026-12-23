@@ -5578,14 +5578,13 @@ jobs:
   # branch and wolf's manifest seam honour ONE explicit WOLF_AS, R-as02-2
   # A). tests/kernel-as builds kmain_console with every C-driver and
   # assembler call traced: absent and empty move no call (trunk's calls,
-  # recorded), the release wolf (0.2.35, no --assembler) refuses a set
-  # WOLF_AS by name, GNU as and the clef package each take all 18
-  # assembly calls a tier makes (boot/triage.S the 18th since px77d)
-  # and give one kernel byte for byte, and a
-  # failing, missing or wrong assembler is final. The seam wolf is
-  # wolf-lang 9f2cff44 built from source (tests/kernel-as.d/wolf.pin,
-  # tools/fetch-wolf's source shape), its binary cached by the pin; no
-  # release carries #957 yet. Nothing boots.
+  # recorded), a wolf without the seam (0.2.35, tests/kernel-as.d/noseam.pin,
+  # by digest) refuses a set WOLF_AS by name, GNU as and the clef package
+  # each take all 18 assembly calls a tier makes (boot/triage.S the 18th
+  # since px77d) and give one kernel byte for byte, and a
+  # failing, missing or wrong assembler is final. The seam wolf is the
+  # release kernel/wolf.pin names: every release since 0.2.36 carries
+  # #957. Nothing boots.
   kernel-as:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'kernel-as')
@@ -5608,32 +5607,18 @@ jobs:
           as --version | head -n 1
           dpkg -s binutils | grep -E '^(Package|Version):'
 
-      - name: the seam wolf's Rust (wolf-lang's rust-toolchain.toml at the pin, rustup)
-        run: |
-          rustup --version
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy
-          rustup run 1.97.1 rustc --version
-
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .pax-cache/wolf-9f2cff44c945697903e52ea7e5fdf05539b207ae/bin/wolf
-            .pax-cache/wolf-9f2cff44c945697903e52ea7e5fdf05539b207ae/.built
-          key: kernel-as-seam-wolf-${{ hashFiles('tests/kernel-as.d/wolf.pin') }}
-
       - name: wolf at the pin (the release archive, by digest)
         run: |
           bin=$(tools/fetch-wolf)
           echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
           "$bin" --version
 
-      - name: the seam wolf (wolf-lang 9f2cff44, from source)
+      - name: a wolf without the seam (0.2.35, the release archive, by digest)
         env:
-          PAX_WOLF_PIN: tests/kernel-as.d/wolf.pin
-          CARGO_INCREMENTAL: "0"
+          PAX_WOLF_PIN: tests/kernel-as.d/noseam.pin
         run: |
           bin=$(tools/fetch-wolf | tail -n 1)
-          echo "PAX_SEAM_WOLF=$bin" >> "$GITHUB_ENV"
+          echo "PAX_NOSEAM_WOLF=$bin" >> "$GITHUB_ENV"
           "$bin" --version
 
       - name: the seam, the plan's tiers (both in the all tier)
