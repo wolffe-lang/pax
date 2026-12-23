@@ -1,5 +1,18 @@
 # SOURCES — what each change was written from
 
+## Large directories' lookup hints
+
+- PAX at `628b2fca` (a read's inode fetches): `kernel/ext2`'s `find`, `lookup`, `entry_at`, `add`, `remove`,
+  `relink`, `set_dotdot`, `make_dir`, `cut_to`, `ifree`, `mount_claimed`, `unmount`, `unmount_gone`, `remount`,
+  `bmap`, `get`, `inode`, `size_at` and `corrupt`; `kernel/frames`' `alloc`, `free` and `available`; `kernel/block`'s
+  `given` and `gone`; `kernel/procfs`' fixed entries and `/proc/pax-held`'s wiring for `/proc/pax-io`;
+  `tests/mpx6-ext2.d/metaread.py` for its boot, fixture and blkdebug helpers; `tests/mpx6-ext2-cache.d/fetch-fault.py`
+  for the shape of a test build. The ext4 documentation's directory.rst (linear directories and the htree flag) and
+  the `dir_index` paragraph of ext4(5), as formats only. The FNV-1a hash from its published description. No other
+  kernel's or file system's source was consulted.
+- Carried onto the block counters' `/proc/pax-io` (`9833d31a`): its `ext2-dir` line goes last in that file's
+  generator, and `size_at` is the read's inode fetches change's own.
+
 ## A stat's inode fetches
 
 - PAX at `628b2fca4` (a read's single fetch): `kernel/files`' `put_stat`, `put_statx`, `fstat`, `fstatat`, `statx`
