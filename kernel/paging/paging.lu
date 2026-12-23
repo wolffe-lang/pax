@@ -773,6 +773,44 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
     e1 & RW != 0
 }
 
+/// The leaf of user page `va` in the structures at `pml4` when a store into
+/// it may skip the locked path (kernel/fastcall's clock answer): every level
+/// present and user-accessible with no large page, and the leaf present,
+/// user-accessible and writable, neither BORROWED (a file's page, or shared
+/// memory) nor COW. Else 0. Each level's entry is read once and the test
+/// and the frame both come from the one leaf read (`user_ok_write` reads the
+/// leaf twice), so a level another processor changes meanwhile is seen
+/// either whole or not at all. Writes nothing and frees nothing.
+pub fn user_leaf(pml4: u64, va: u64) -> u64 {
+    if va >= USER_TOP {
+        return 0
+    }
+    let want = P | US
+    let e4 = entry(pml4, index(va, 4))
+    if e4 & want != want {
+        return 0
+    }
+    let e3 = entry(e4 & ADDR, index(va, 3))
+    if e3 & want != want || e3 & PS != 0 {
+        return 0
+    }
+    let e2 = entry(e3 & ADDR, index(va, 2))
+    if e2 & want != want || e2 & PS != 0 {
+        return 0
+    }
+    let e1 = entry(e2 & ADDR, index(va, 1))
+    if e1 & (want | RW) != want | RW || e1 & (BORROWED | COW) != 0 {
+        return 0
+    }
+    e1
+}
+
+/// The kernel (HHDM) address of user byte `va`, whose page's leaf `user_leaf`
+/// answered as `e`.
+pub fn leaf_kva(e: u64, va: u64) -> u64 {
+    (e & ADDR) + frames.hhdm() + va % PAGE
+}
+
 /// Rewrite the leaf of the 4 KiB user page at `va` in the structures at
 /// `pml4` (px12, `mprotect`): its frame kept, its flags `flags` (RW, NX
 /// and US are the caller's; P is added), INVLPG when `pml4` is live.
