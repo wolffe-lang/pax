@@ -16,13 +16,19 @@ RPERMIT-END   revoked tries > 0 (a try held at the end), no early commit, duty w
               stamp-to-return of a duty write on its writer's own clock (gapmax)
 RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits and some refuse for it; cleared, tries
               commit again
+RPERMIT-COUNTS /proc/pax-cpus' `fast` line, the dispatch's own counts summed over the processors, read last: its
+              answers, revoked commits and refusals by each of the nine causes equal every thread's tries by outcome
+              (the test words' `all` line, read just before it), its wakes 0 (no answer here is a wake); exposure:
+              some tries committed, revoked, refused for a pending signal, for a tracer and (with Car 3c) for the
+              veto, and refused by the compute (`waiters`) at most once for each of the probe's refusing tries
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
 zero."""
 import pathlib
 import re
 import sys
 
-ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO')
+ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO', 'RPERMIT-COUNTS')
+CAUSES = ('pending', 'tracer', 'step', 'ended', 'call', 'trace', 'resched', 'veto', 'waiters')
 # RPERMIT-END's tries: the probe sends the end once its looper is seen inside a try, at most this many times
 # (rp3b-probe.h's RP_END_TRIES); a try whose end met no held try and no fault is tried again.
 TRIES = 4
@@ -34,6 +40,8 @@ LINES = {
     'end': r'committed (\d+) revoked (\d+) bad (\d+) duties (\d+) status (-?\d+) early (\d+) late (\d+) returned (\d+) '
            r'gapmax (\d+)',
     'veto': r'set-tries (\d+) refused-veto (\d+) committed-while-set (\d+) committed-after-clear (\d+)',
+    'all': r'committed (\d+) revoked (\d+) ' + ' '.join(rf'{c} (\d+)' for c in CAUSES) + r' compute-tries (\d+)',
+    'fast': r'answers (\d+) wakes (\d+) revoked (\d+) refused ' + ' '.join(rf'{c} (\d+)' for c in CAUSES),
 }
 
 
@@ -41,6 +49,37 @@ def parse(text, tag):
     lines = re.findall(rf'^SMP-RP3B {tag} (.*)$', text, re.M)
     m = re.fullmatch(LINES[tag], lines[0]) if len(lines) == 1 else None
     return [int(x) for x in m.groups()] if m else None
+
+
+def counts(text, why):
+    """RPERMIT-COUNTS: the dispatch's fast line against every thread's tries by outcome."""
+    every, fast = parse(text, 'all'), parse(text, 'fast')
+    if every is None:
+        why.append('missing, duplicate or malformed all line')
+    if re.search(r'^SMP-RP3B fast missing', text, re.M):
+        why.append('no `fast` line in /proc/pax-cpus')
+    elif fast is None:
+        why.append('missing, duplicate or malformed fast line')
+    if every is None or fast is None:
+        return
+    committed, revoked, *refused, tries = every
+    answers, wakes, frevoked, *frefused = fast
+    if answers != committed:
+        why.append(f'fast answers {answers} against {committed} committed tries')
+    if frevoked != revoked:
+        why.append(f'fast revoked {frevoked} against {revoked} revoked tries')
+    for name, f, t in zip(CAUSES, frefused, refused):
+        if f != t:
+            why.append(f'fast refused {name} {f} against {t} tries refused for it')
+    if wakes:
+        why.append(f'fast wakes {wakes} with no wake answered here')
+    veto = not re.search(r'^SMP-RP3B veto absent', text, re.M)
+    for name, v in (('committed', committed), ('revoked', revoked), ('pending', refused[0]), ('tracer', refused[1]),
+                    ('veto', refused[7] if veto else 1), ('waiters', refused[8])):
+        if v == 0:
+            why.append(f'no try {name if name in ("committed", "revoked") else "refused for " + name} (no exposure)')
+    if refused[8] > tries:
+        why.append(f'{refused[8]} computes refused against {tries} tries made to refuse')
 
 
 def evaluate(text):
@@ -62,6 +101,7 @@ def evaluate(text):
             out['RPERMIT-VETO'].append(f'none of {tries} tries refused for the veto (no exposure)')
         if after == 0:
             out['RPERMIT-VETO'].append('no try committed after the veto cleared')
+    counts(text, out['RPERMIT-COUNTS'])
     if race is None:
         out['RPERMIT-RACE'].append('missing, duplicate or malformed race line')
     else:
@@ -156,7 +196,8 @@ def info(text):
     if re.search(r'^SMP-RP3B absent', text, re.M):
         return 'no dispatch (ENOSYS)'
     missed = len(re.findall(r'^SMP-RP3B endtry \d+ missed ', text, re.M))
-    return f'race {parse(text, "race")}; traced {parse(text, "traced")}; end {parse(text, "end")} after {missed} missed'
+    return (f'race {parse(text, "race")}; traced {parse(text, "traced")}; end {parse(text, "end")} after {missed} '
+            f'missed; all {parse(text, "all")}; fast {parse(text, "fast")}')
 
 
 def fixture(**edit):
@@ -164,7 +205,11 @@ def fixture(**edit):
                      'rip-n 0 rip-other 200 signals 1000 sent 1000 iters 9000 early 0 late 0 returned 1200 gapmax 900',
              'traced': 'seize 0 committed-at-seize 40 committed-after 40 refused-tracer 12 event 1 status 1792',
              'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
-             'veto': 'set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198'}
+             'veto': 'set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
+             'all': 'committed 8241 revoked 901 pending 100 tracer 12 step 0 ended 3 call 0 trace 0 resched 40 veto 200 '
+                    'waiters 100 compute-tries 100',
+             'fast': 'answers 8241 wakes 0 revoked 901 refused pending 100 tracer 12 step 0 ended 3 call 0 trace 0 '
+                     'resched 40 veto 200 waiters 100'}
     for k, (old, new) in edit.items():
         k = k.rstrip('2')  # race2, end2: a second edit of the same line
         assert old in lines[k], (k, old)
@@ -233,6 +278,23 @@ def selftest():
          {'RPERMIT-END'}),
         ('duplicate', fixture() + 'SMP-RP3B traced seize 0 committed-at-seize 1 committed-after 1 refused-tracer 1 '
                                   'event 1 status 1792\n', {'RPERMIT-RACE'}),
+        ('refusals counted one cause off (the control)',
+         fixture(fast=('revoked 901 refused pending 100 tracer 12 step 0 ended 3 call 0 trace 0 resched 40 veto 200 '
+                       'waiters 100', 'revoked 1001 refused pending 0 tracer 100 step 12 ended 0 call 3 trace 0 '
+                                      'resched 0 veto 40 waiters 200')), {'RPERMIT-COUNTS'}),
+        ('an answer uncounted', fixture(fast=('answers 8241', 'answers 8240')), {'RPERMIT-COUNTS'}),
+        ('a revoke uncounted', fixture(fast=('revoked 901', 'revoked 0')), {'RPERMIT-COUNTS'}),
+        ('a wake counted', fixture(fast=('wakes 0', 'wakes 1')), {'RPERMIT-COUNTS'}),
+        ('no compute refused (no exposure)', fixture(all=('waiters 100', 'waiters 0'), fast=('waiters 100', 'waiters 0')),
+         {'RPERMIT-COUNTS'}),
+        ('more computes refused than asked', fixture(all=('waiters 100', 'waiters 101'),
+                                                     fast=('waiters 100', 'waiters 101')), {'RPERMIT-COUNTS'}),
+        ('a compute refused at most once a try, some refused earlier: green',
+         fixture(all=('pending 100', 'pending 101'), all2=('waiters 100', 'waiters 99'), fast=('pending 100', 'pending 101'),
+                 fast2=('waiters 100', 'waiters 99')), set()),
+        ('no fast line', fixture().replace('SMP-RP3B fast answers', 'SMP-RP3B fast missing: no `fast` line in '
+                                           '/proc/pax-cpus\nSMP-RP3B old answers'), {'RPERMIT-COUNTS'}),
+        ('an old probe (no all line)', fixture().replace('SMP-RP3B all ', 'SMP-RP3B every '), {'RPERMIT-COUNTS'}),
     ]
     bad = [name for name, text, want in cases if {r for r, w in evaluate(text).items() if w} != want]
     # the words a reader acts on: a forcing failure is never read as a kernel fault, a fault never as a forcing failure
