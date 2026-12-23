@@ -316,7 +316,8 @@ class Runner:
         run([ROOT / "tools/mkimage", "--conf", ROOT / "boot/limine-initramfs.conf", "--add", archive,
              "initramfs.cpio", self.a.kernel, iso])
         serial = work / "serial.txt"
-        cap = FULL_CAP * (4 if boot == "big" else 2) + 300
+        # wall seconds: a slow pass's 600 s are the guest's clock, and the wall can run well past it
+        cap = FULL_CAP * (8 if boot == "big" else 2) + 300
         cmd = [str(ROOT / "tools/qemu-run"), "--accel", "auto", "--firmware", "bios", "--serial", str(serial),
                "--timeout", str(cap + 60)]
         for dv in drives:
