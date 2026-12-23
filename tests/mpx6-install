@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -151,16 +151,24 @@ case $only in
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
-    disk-screen|layout-screen)
+    disk-screen|layout-screen|confirm-screen)
         [ -f "$kernel" ] || die "$only needs --kernel ELF"
         export SOURCE_DATE_EPOCH=1700000000
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
         extra_tools=()
-        if [ "$only" = layout-screen ]; then extra_tools=(paxpart); fi
+        if [ "$only" != disk-screen ]; then extra_tools=(paxpart); fi
         "$PAX_ROOT/tools/mkdisktools" "$work/screen-disktools" paxgpt paxfat paxext2 ${extra_tools[@]+"${extra_tools[@]}"}
         "$PAX_ROOT/tools/mkmount" "$work/screen-mount"
         "$PAX_ROOT/tools/fetch-limine"
         load_limine_pin
+        if [ "$only" = confirm-screen ]; then
+            python3 -I "$PAX_ROOT/tests/mpx6-install.d/confirm-screen.py" "$PAX_ROOT" "$work/$only" \
+                "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
+                --accel "${PAX_INSTALL_SCREEN_ACCEL:?explicit kvm or tcg required}" \
+                --mode "${PAX_INSTALL_SCREEN_CONTROL:-normal}" --case "${PAX_CONFIRM_CASE:?confirm-screen case required}" \
+                --console "${PAX_CONFIRM_CONSOLE:-serial}"
+            exit
+        fi
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/$only.py" "$PAX_ROOT" "$work/$only" \
             "$work/bin" "$work/screen-disktools" "$work/screen-mount" "$kernel" "$LIMINE_DIR" \
             "${PAX_INSTALL_SCREEN_ACCEL:-auto}" "${PAX_INSTALL_SCREEN_CONTROL:-normal}"
