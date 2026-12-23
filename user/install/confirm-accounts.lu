@@ -46,7 +46,7 @@ fn account_choose(mut a: AccountQuestions, line: str, eof: bool) -> str {
 
 fn account_password_result(mut a: AccountQuestions, success: bool) -> () ! {invalid} {
     if a.closed { return invalid }
-    let result = if success then "set" else ""
+    let result = if success then "set" else "locked"
     if a.root == "pending" && a.owner == "" { a.root = result; return }
     if account_final(a.root) && a.owner == "pending" { a.owner = result; return }
     invalid
