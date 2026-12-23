@@ -25,7 +25,16 @@ static int claimant(void)
     if (acquired && close(fd)) { perror("contender close"); return 2; }
     int mounted = syscall(PAX_MOUNT, PARTITION, "/mnt", "ext2", PAX_READ_ONLY, 0) == 0;
     if (!mounted && errno != EBUSY) { perror("contender mount"); return 2; }
-    if (mounted && syscall(PAX_UMOUNT2, "/mnt", 0L)) { perror("contender unmount"); return 2; }
+    if (mounted) {
+        int later = open(TARGET, EXCLUSIVE_FLAGS);
+        int blocked = later < 0 && errno == EBUSY;
+        if (later >= 0) close(later);
+        if (syscall(PAX_UMOUNT2, "/mnt", 0L) || !blocked) {
+            fputs("mounted partition did not exclude a late claim or could not be unmounted\n", stderr);
+            return 2;
+        }
+        puts("CLAIM mounted partition blocked a later whole-disk claim");
+    }
     if (acquired && mounted) { puts("CLAIM contender opened and mounted read-only"); return 1; }
     if (!acquired && !mounted) { puts("CLAIM competing exclusive open and mount blocked"); return 0; }
     fputs("contender results disagree\n", stderr);
