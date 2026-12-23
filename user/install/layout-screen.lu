@@ -127,7 +127,7 @@ fn same_preview(d: DiskPreview, current: DiskPreview) -> bool {
 
 const LAYOUT_LINES: int = 12
 
-fn layout_choice(d: DiskPreview, allow: AllowList) -> int {
+fn layout_choice(d: DiskPreview, allow: AllowList, confirmed: bool) -> int {
     let (view, original) = read_layout(d)
     var first = 0
     loop {
@@ -144,15 +144,28 @@ fn layout_choice(d: DiskPreview, allow: AllowList) -> int {
                 print("Preview lines {first + 1}-{end} of {view.rows.len}:")
             }
             for i in first..end { print(view.rows[i]) }
-            let (key, n) = preview_key("layout", "Layout choice: ") else |_| { return 1 }
-            if key == "q" { print("No layout selected. No changes made."); return 0 }
+            let (key, n) = preview_key("layout", "Layout choice: ") else |_| {
+                if confirmed { return confirm_refuse("layout choice input failed") }
+                return 1
+            }
+            if key == "q" {
+                if confirmed { return confirm_cancel() }
+                print("No layout selected. No changes made.")
+                return 0
+            }
             if key == "retry" { continue }
             if key == "n" {
                 if end < view.rows.len { first = end } else { print("Already at the last page.") }
                 continue
             }
             if key == "p" {
-                if first > 0 { first -= LAYOUT_LINES } else { print("Already at the first page.") }
+                if first > 0 {
+                    first -= LAYOUT_LINES
+                } else if confirmed {
+                    return CONFIRM_BACK
+                } else {
+                    print("Already at the first page.")
+                }
                 continue
             }
             if n != 1 { print("That layout is not shown."); continue }
@@ -163,14 +176,17 @@ fn layout_choice(d: DiskPreview, allow: AllowList) -> int {
             }
             let current = preview_one(d.node)
             if !same_preview(d, current) || allowed_preview(current, allow) != "" {
+                if confirmed { return confirm_refuse("the disk changed or is now in use") }
                 eprint("Disk changed or is now in use. Rerun the preview. No changes made.")
                 return 1
             }
             let (again, latest) = read_layout(current)
             if !again.selectable || latest != original {
+                if confirmed { return confirm_refuse("the layout changed") }
                 eprint("The draft changed. Rerun the preview. No changes made.")
                 return 1
             }
+            if confirmed { return confirm_refuse("final review is not available") }
             print("Selected whole-disk layout (ext3) for /dev/{d.node}. No changes made.")
             return 0
         }
