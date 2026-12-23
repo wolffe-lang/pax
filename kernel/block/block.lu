@@ -357,17 +357,17 @@ const S_BEHIND_DATA: u64 = 65
 const S_PLANT_MIXED: u64 = 66 // control: its call's end made
 /// Control B: 1 when the command line holds `pax.p2mixed` (kernel/kmain_console says so before the disks start, so
 /// this module reads no command line and the test builds' own imports stay theirs).
-var plant_mixed: u64 = 0
+var plant_mixed_word: u64 = 0
 
 /// Control B: `pax.p2mixed` is on the command line (kernel/kmain_console, before `start`).
 pub fn plant_mixed_on() {
     // # Safety: a scalar module var, written once at boot before any disk starts.
-    unsafe { plant_mixed = 1 }
+    unsafe { plant_mixed_word = 1 }
 }
 
 fn plant_mixed_asked() -> bool {
     // # Safety: a scalar module var.
-    unsafe { plant_mixed } != 0
+    unsafe { plant_mixed_word } != 0
 }
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 const S_GIVES: u64 = 111 // pax#923: give-up passes that gave a block up (aged and for room)
