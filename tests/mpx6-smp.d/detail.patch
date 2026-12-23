@@ -1,13 +1,13 @@
 diff --git a/boot/isr.S b/boot/isr.S
-index 0bed64062..74f6e17f3 100644
+index 7362795fb..1ede15fda 100644
 --- a/boot/isr.S
 +++ b/boot/isr.S
 @@ -730,7 +730,7 @@ pax_tick_delivered:
          .p2align 6
          .globl pax_cpu0
  pax_cpu0:
--        .zero 904       /* kernel/percpu's SIZE: px259 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
-+        .zero 3680    /* kernel/percpu's SIZE: px259 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_; 904 before the held counter's detail */
+-        .zero 912       /* kernel/percpu's SIZE: px259 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
++        .zero 3688    /* kernel/percpu's SIZE: px259 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_; 912 before the held counter's detail */
          .globl pax_ap_boot
  pax_ap_boot:
          .zero 128
@@ -333,7 +333,7 @@ index 0f0343938..04b3997cb 100644
  }
  
 diff --git a/kernel/percpu/percpu.lu b/kernel/percpu/percpu.lu
-index 9f4b7c35f..3bd1254ab 100644
+index e5f389e69..a8761d412 100644
 --- a/kernel/percpu/percpu.lu
 +++ b/kernel/percpu/percpu.lu
 @@ -66,6 +66,26 @@
@@ -342,24 +342,24 @@ index 9f4b7c35f..3bd1254ab 100644
  //!   links a wake walked
 +//!   the held counter's detail (kernel/klock's `took` and `closed`, kernel/
 +//!   interrupts, kernel/files' and kernel/uaccess' timers below; /proc/
-+//!   pax-held and /proc/pax-calls): 904 HELD_NR the open timed take's call
-+//!   number + 1, 912 HELD_TD and 920 HELD_TE its call's dispatch and end
-+//!   TSCs, 928 HELD_SEGN the timed calls whose segments were taken, 936
-+//!   HELD_SEG1 their cycles from the take to the dispatch and 944 HELD_SEG2
-+//!   from the call's end to the release store; 952 HELD_WALKING a path walk
-+//!   timed, 960 HELD_PO and 968 HELD_CO the open take's path-walk and
-+//!   user-copy cycles, 976 HELD_PATH and 984 HELD_COPY their sums over the
-+//!   closed ones; 992 HELD_LONG the longest timed hold, nine words by class;
-+//!   1064 HELD_HIST the timed holds' log2 histogram, HIST words a class;
++//!   pax-held and /proc/pax-calls): 912 HELD_NR the open timed take's call
++//!   number + 1, 920 HELD_TD and 928 HELD_TE its call's dispatch and end
++//!   TSCs, 936 HELD_SEGN the timed calls whose segments were taken, 944
++//!   HELD_SEG1 their cycles from the take to the dispatch and 952 HELD_SEG2
++//!   from the call's end to the release store; 960 HELD_WALKING a path walk
++//!   timed, 968 HELD_PO and 976 HELD_CO the open take's path-walk and
++//!   user-copy cycles, 984 HELD_PATH and 992 HELD_COPY their sums over the
++//!   closed ones; 1000 HELD_LONG the longest timed hold, nine words by class;
++//!   1072 HELD_HIST the timed holds' log2 histogram, HIST words a class;
 +//!   a file read's inside (kernel/files' `file_read`, kernel/tree's
-+//!   `read`, timed takes alone): 3368 PR_WO, 3376 PR_LO and 3384 PR_CO the
-+//!   open take's writable-check, cache-lookup and copy cycles, 3392 PR_W,
-+//!   3400 PR_L and 3408 PR_C their sums, 3416 PR_LAP the last lap's TSC;
-+//!   every file read: 3424 PR_N, 3432 PR_BYTES, 3440 PR_HIST (PR_BUCKETS
++//!   `read`, timed takes alone): 3376 PR_WO, 3384 PR_LO and 3392 PR_CO the
++//!   open take's writable-check, cache-lookup and copy cycles, 3400 PR_W,
++//!   3408 PR_L and 3416 PR_C their sums, 3424 PR_LAP the last lap's TSC;
++//!   every file read: 3432 PR_N, 3440 PR_BYTES, 3448 PR_HIST (PR_BUCKETS
 +//!   words, log2 of the bytes); the return path's steps (kernel/
-+//!   interrupts): 3632 RT_SIG and 3640 RT_HB the TSCs after kernel/signal's
-+//!   `on_return` and kernel/user's `hand_back`, 3648 RS_N the timed calls
-+//!   split, 3656 RS_SIG, 3664 RS_HB and 3672 RS_REL their three steps
++//!   interrupts): 3640 RT_SIG and 3648 RT_HB the TSCs after kernel/signal's
++//!   `on_return` and kernel/user's `hand_back`, 3656 RS_N the timed calls
++//!   split, 3664 RS_SIG, 3672 RS_HB and 3680 RS_REL their three steps
  //!
  //! Each word is written by its own processor alone after it is released
  //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
@@ -375,60 +375,60 @@ index 9f4b7c35f..3bd1254ab 100644
  extern "c" let pax_gdt: *u64
  extern "c" let pax_tss: *u64
  
--pub const SIZE: u64 = 904 // px259: 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
-+pub const SIZE: u64 = 3680 // px259: 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
-+// 904 before the held counter's detail; 3368 before the file reads' and the return path's
+-pub const SIZE: u64 = 912 // px259: 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++pub const SIZE: u64 = 3688 // px259: 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++// 912 before the held counter's detail; 3376 before the file reads' and the return path's
  pub const ME: u64 = 0
  pub const INDEX: u64 = 8
  pub const KSTACK: u64 = 16
-@@ -204,6 +226,46 @@ pub const AC_SYS: u64 = 888
- /// for that slot; | 2 revoked. Opened, committed and closed by this processor alone, interrupts off; revoked by a
- /// producer of a return duty under the kernel lock (`revoke`).
- pub const RP_WORD: u64 = 896
+@@ -207,6 +229,46 @@ pub const RP_WORD: u64 = 896
+ /// px259: a word only `fence`'s locked add touches: the return permit's full fences (kernel/sched's duty writer
+ /// before it reads a permit; an answer before it reads what its caller stored).
+ pub const FENCE_WORD: u64 = 904
 +/// The held counter's detail (the header's list), each word written by this processor alone: the open timed take's
 +/// call number + 1 (0: not a system call's take) and the TSCs at its call's dispatch and end (0: none), set under the
 +/// lock; the rest in `closed`, after the release store, and by the timers below.
-+pub const HELD_NR: u64 = 904
-+pub const HELD_TD: u64 = 912
-+pub const HELD_TE: u64 = 920
-+pub const HELD_SEGN: u64 = 928
-+pub const HELD_SEG1: u64 = 936
-+pub const HELD_SEG2: u64 = 944
-+pub const HELD_WALKING: u64 = 952
-+pub const HELD_PO: u64 = 960
-+pub const HELD_CO: u64 = 968
-+pub const HELD_PATH: u64 = 976
-+pub const HELD_COPY: u64 = 984
-+pub const HELD_LONG: u64 = 992
++pub const HELD_NR: u64 = 912
++pub const HELD_TD: u64 = 920
++pub const HELD_TE: u64 = 928
++pub const HELD_SEGN: u64 = 936
++pub const HELD_SEG1: u64 = 944
++pub const HELD_SEG2: u64 = 952
++pub const HELD_WALKING: u64 = 960
++pub const HELD_PO: u64 = 968
++pub const HELD_CO: u64 = 976
++pub const HELD_PATH: u64 = 984
++pub const HELD_COPY: u64 = 992
++pub const HELD_LONG: u64 = 1000
 +/// HIST words a class (C_FILE 0 to C_RETAKE 8): word b counts the timed holds of 2^(b + 8) to 2^(b + 9) cycles, word 0
 +/// also those shorter, word HIST - 1 also those longer.
-+pub const HELD_HIST: u64 = 1064
++pub const HELD_HIST: u64 = 1072
 +pub const HIST: u64 = 32
 +/// A file read's inside (the header's list): the open take's laps, their sums, the lap mark; every read's count,
 +/// bytes and log2 histogram (PR_BUCKETS words: word b counts reads of 2^b to 2^(b + 1) - 1 bytes, word 0 also 0, the
 +/// last also more).
-+pub const PR_WO: u64 = 3368
-+pub const PR_LO: u64 = 3376
-+pub const PR_CO: u64 = 3384
-+pub const PR_W: u64 = 3392
-+pub const PR_L: u64 = 3400
-+pub const PR_C: u64 = 3408
-+pub const PR_LAP: u64 = 3416
-+pub const PR_N: u64 = 3424
-+pub const PR_BYTES: u64 = 3432
-+pub const PR_HIST: u64 = 3440
++pub const PR_WO: u64 = 3376
++pub const PR_LO: u64 = 3384
++pub const PR_CO: u64 = 3392
++pub const PR_W: u64 = 3400
++pub const PR_L: u64 = 3408
++pub const PR_C: u64 = 3416
++pub const PR_LAP: u64 = 3424
++pub const PR_N: u64 = 3432
++pub const PR_BYTES: u64 = 3440
++pub const PR_HIST: u64 = 3448
 +pub const PR_BUCKETS: u64 = 24
 +/// The return path's steps (the header's list).
-+pub const RT_SIG: u64 = 3632
-+pub const RT_HB: u64 = 3640
-+pub const RS_N: u64 = 3648
-+pub const RS_SIG: u64 = 3656
-+pub const RS_HB: u64 = 3664
-+pub const RS_REL: u64 = 3672
++pub const RT_SIG: u64 = 3640
++pub const RT_HB: u64 = 3648
++pub const RS_N: u64 = 3656
++pub const RS_SIG: u64 = 3664
++pub const RS_HB: u64 = 3672
++pub const RS_REL: u64 = 3680
  
  /// STATE's values (0: a record never made).
  pub const BOOT: u64 = 1
-@@ -269,6 +331,94 @@ pub fn mine() -> u64 {
+@@ -279,6 +341,94 @@ pub fn mine() -> u64 {
      unsafe { pax_cpu_self() }
  }
  
