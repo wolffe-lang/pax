@@ -2924,7 +2924,6 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
         return r
     }
     volume.touch(v, vino(d), volume.T_MTIME | volume.T_CTIME, t)
-    vwords(v, vino(d)) // px267 step 1: the node's read words follow the inode
     let i = vrec(v, ino, d)
     if i == NONE {
         return neg(ENOMEM)
