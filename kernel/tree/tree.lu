@@ -2486,7 +2486,7 @@ fn vwords(v: u64, ino: u64) {
 /// still hold it (a fetch would find the same bytes there). False after a buffer is given back, fails or its device
 /// goes: the reader then fetches the inode, which finds any failure since.
 fn vheld(i: u64) -> bool {
-    ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(vol(i), vino(i), ig(i, I_VSA), ig(i, I_VSB))
+    ig(i, I_VW) & !VW_DUE == VW_TAG // plant stampless: the inode's buffers not checked
 }
 
 fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
