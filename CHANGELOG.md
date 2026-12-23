@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A stat of a volume's file fetches its inode once, not ten or twelve times.** `fstat`, `stat`, `lstat` and
+  `newfstatat` read a volume inode's bytes through the block cache once for each field they answer from it: the
+  owner twice, the size, the blocks, and each of three times twice (for its seconds and its nanoseconds); `statx`
+  twice more for the birth time. They now take every such field from one read of the bytes: two cache lookups a call
+  where there were twenty or twenty-four, each under the kernel lock. Every field answers as before. In the one case
+  that differs, the inode's block given back and failing between two of the old fetches of one call, the old answer
+  mixed real fields with zeros; every field now comes from the one read. An inode that cannot be read at all still
+  answers zeros. tests/mpx6-ext2-cache counts the lookups of 100,000 fstat and statx calls (FETCH-FSTAT,
+  FETCH-STATX, 1.5 to 2.5 a call) and compares both calls' fields with what debugfs reads from the disk afterwards
+  (STAT-SAME).
+
 - **A read of a volume's file fetches its inode twice, not eight times.** A `read` or `pread64` of a regular file on
   an ext2 or ext3 volume read the inode's bytes through the block cache for its size twice in kernel/files and twice
   again in kernel/tree, and four times more for relatime's test after the copy: sixteen cache lookups a call, each
