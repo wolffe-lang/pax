@@ -25,6 +25,8 @@ TO = (*FROM[:3], '/EFI/BOOT/BOOTX64.EFI')
 PHASES = {'GPT': ['gpt'], 'FAT': ['fat', *(f'mkdir-{i}' for i in range(4)), *(f'copy-boot-{i}' for i in range(4))],
           'EXT3': ['root'], 'BIOS': []}
 BLOCK = 'PASS I-confirm-MAPPED-BIOS-BLOCK: opaque producer refused before spawn'
+BIOS_REFUSAL = 'BIOS boot-loader installation is not supported in confirmed mode. Use the guided installer (run pax-install with no arguments). No changes made.'
+BIOS_PREFLIGHT = 'PASS I-confirm-BIOS-PREFLIGHT: no BIOS writer plan; UEFI plan has eleven solely mapped native stages'
 CONTENDED = 'CLAIM competing exclusive open and mount blocked'
 
 
@@ -79,8 +81,10 @@ def proof(family, plant, text):
         raise RuntimeError('malformed writer line')
     blocked = [i for i,s in enumerate(lines) if s==CONTENDED]
     if family == 'BIOS':
-        if plant or fails or mapped or len(blocked)!=2 or lines.count(BLOCK)!=1 or lines.index(BLOCK)<=blocked[-1]:
-            raise RuntimeError('BIOS did not refuse with a real active claim')
+        if (plant or fails or mapped or len(blocked)!=2 or lines.count(BLOCK)!=1 or
+                lines.count(BIOS_REFUSAL)!=1 or lines.count(BIOS_PREFLIGHT)!=1 or
+                not (blocked[0]<lines.index(BIOS_REFUSAL)<lines.index(BIOS_PREFLIGHT)<blocked[1]<lines.index(BLOCK))):
+            raise RuntimeError('BIOS did not refuse before spawn with the guided-installer message and a real active claim')
     elif plant:
         red = f'FAIL I-confirm-MAPPED-{family}: {PHASES[family][0]} rejected missing mapped target with held offset unchanged'
         hit = [i for i,s in enumerate(lines) if s=='mapped target: could not adopt fd 9']
