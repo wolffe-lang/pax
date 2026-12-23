@@ -5023,6 +5023,7 @@ pub fn raise_pid(pid: u64, sig: u64, info: u64) -> bool {
         return false
     }
     if sig != 0 {
+        put_field(l, offset_of(Thread, gpend), field(l, offset_of(Thread, gpend)) | bit(sig)) // plant: a new duty writer, told to no one
         raise_group(l, sig, info)
     }
     true
