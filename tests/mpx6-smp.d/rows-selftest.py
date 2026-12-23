@@ -3806,14 +3806,17 @@ for name, body, fails, why in (
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # px259 (Car 3b): the return permit's rows through the parser (tests/mpx6-smp.d/rp3b-runtime.py): green, red in both by
-# name before the dispatch exists, red by the norevoke control's bad commits
+# name before the dispatch exists, red by the norevoke control's early commits, green by a late one alone
 RP = runpy.run_path(str(HERE / 'rp3b-runtime.py'))
 for name, body, fails, why in (
         ('the permit arbitrated', RP['fixture'](), set(), None),
         ('no dispatch (the rows commit)', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(RP['ROWS']),
          r'^FAIL RPERMIT-RACE smp=N rp3b: no fast answer \(ENOSYS\)$'),
-        ('a commit after a raise (the control)', RP['fixture'](race=('bad 0', 'bad 4')), {'RPERMIT-RACE'},
-         r'^FAIL RPERMIT-RACE smp=N rp3b: 4 commits after a duty write inside their window'),
+        ('a commit after a raise (the control)', RP['fixture'](race=('bad 0', 'bad 4'), race2=('early 0', 'early 4')),
+         {'RPERMIT-RACE'}, r'^FAIL RPERMIT-RACE smp=N rp3b: 4 early commits: a duty write after the open had returned '
+                           r'from put_field, its revoke done, before the commit \(bad 4, late 0\)'),
+        ('a writer preempted between its stamp and its revoke (bad and late, no early)',
+         RP['fixture'](race=('bad 0', 'bad 1'), race2=('late 0', 'late 1')), set(), None),
         ('no journal veto (the 3c rows commit)', RP['fixture']().replace(
             'SMP-RP3B veto set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
             'SMP-RP3B veto absent: the kernel answered ENOSYS'), {'RPERMIT-VETO'},
