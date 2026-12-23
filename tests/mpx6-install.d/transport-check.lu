@@ -1,0 +1,75 @@
+//! Red-first producer transport witness. All executable paths used by
+//! these old actions resolve to harmless test observers in this guest.
+
+const TRANSPORT_PROBE: str = "/bin/claim-witness"
+
+fn transport_setup(why: str) -> int {
+    eprint("FAIL I-confirm-TRANSPORT-SETUP: {why}")
+    2
+}
+
+fn transport_peer() -> int {
+    let child = os_spawn([TRANSPORT_PROBE, "claimant"]) else |_| { return -1 }
+    os_wait(child) else |_| -1
+}
+
+fn scratch_size(path: str) -> () ! {io} {
+    let fd = fs_open_perm(path, 4, 384) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    // Limine's legacy path compares the first two MiB. Its scratch
+    // description here is a bounded RAM file, never the target.
+    let _end = fs_seek(fd, ESP_START - 1, 0) else |_| { return io }
+    fs_write_chunk(fd, [0 as byte]) else |_| { return io }
+}
+
+fn writer_family(phase: str) -> str {
+    if phase == "gpt" { return "GPT" }
+    if phase == "fat" || phase.starts_with("mkdir-") || phase.starts_with("copy-boot-") { return "FAT" }
+    if phase == "root" { return "EXT3" }
+    if phase == "limine" { return "BIOS" }
+    ""
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 2 }
+    let family = args[0]
+    if family != "GPT" && family != "FAT" && family != "EXT3" && family != "BIOS" { return 2 }
+    let t = inventory_one("vda") else |_| { return transport_setup("could not inventory fixture") }
+    if t.bytes != 268435456 || t.sector != 512 || t.mounted || t.running_root || t.readonly {
+        return transport_setup("not the unmounted fixture disk")
+    }
+    let c = custody_open(t) else |e| { return transport_setup("could not hold fixture claim: {e}") }
+    defer custody_close(c)
+    let review = custody_review(c) else |e| { return transport_setup("could not read custody evidence: {e}") }
+    custody_revalidate(c, review) else |e| { return transport_setup("fixture review changed: {e}") }
+    if transport_peer() != 0 { return transport_setup("first contention witness did not observe custody") }
+    let _pos = fs_seek(c.file_fd, 4096, 0) else |_| { return transport_setup("could not position held descriptor") }
+    let work = "/tmp/transport-baseline"
+    fs_create_dir_mode(work, 448) else |_| { return transport_setup("could not create fixture scratch") }
+    let path = "{work}/ram-description"
+    scratch_size(path) else |_| { return transport_setup("could not size the private RAM descriptor") }
+    let scratch = fs_open_mode(path, 3) else |_| { return transport_setup("could not open fixture RAM descriptor") }
+    defer fs_close(scratch) else |_| {}
+    let plan = make_plan(t, "transport-fixture", "pax", "no", PROFILE_EXT3) else |_| { return transport_setup("could not make the legacy plan") }
+    let commands = actions(plan, "", "{work}/attrs", "/bin") else |_| { return transport_setup("could not build the legacy argv list") }
+    var lg = no_log("fixture RAM only")
+    var used = 0
+    var seen = 0
+    for action in commands {
+        if writer_family(action.phase) != family { continue }
+        let phase = copy action.phase
+        run_action(mut lg, action, work, scratch, mut used) else |e| { return transport_setup("legacy spawn did not complete: {e}") }
+        let output = fs_read_text("{work}/{phase}.out") else |_| { return transport_setup("missing producer receipt") }
+        if !output.starts_with("TRANSPORT writer=") { return transport_setup("missing argv and descriptor observation") }
+        print_raw(output)
+        seen += 1
+    }
+    let expected = if family == "FAT" then 9 else 1
+    if seen != expected { return transport_setup("wrong number of actual producer argv observations") }
+    let pos = fs_seek(c.file_fd, 0, 1) else |_| { return transport_setup("could not recheck held position") }
+    if pos != 4096 || transport_peer() != 0 { return transport_setup("observer changed or lost the real claim") }
+    print("TRANSPORT retained the real held description and offset across {seen} argv observations")
+    print("FAIL I-confirm-TRANSPORT-{family}: the legacy producer received a target pathname and no mapped description")
+    1
+}
