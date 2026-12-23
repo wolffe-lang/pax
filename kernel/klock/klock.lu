@@ -272,6 +272,15 @@ fn release() {
     }
     // # Safety: the holder's release store; as `owner`.
     unsafe { at(OWNER).atomic_store(0, Order.release) }
+    // plant: the held counter drops every timed take over 3,000,000 cycles (about 1 ms: the console's long writes,
+    // the known hold), its timing closed unadded
+    let pr = percpu.mine()
+    // # Safety: boot/fpu.S's RDTSC.
+    let pn = unsafe { pax_rdtsc() }
+    let pt = percpu.get(pr, percpu.HELD_T0)
+    if pn > pt && pn - pt > 3000000 {
+        percpu.put(pr, percpu.HELD_ON, 0)
+    }
     closed() // the held counter: a timed take's cycles, added off the lock
 }
 
