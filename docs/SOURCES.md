@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## A stat's inode fetches
+
+- PAX at `628b2fca4` (a read's single fetch): `kernel/files`' `put_stat`, `put_statx`, `fstat`, `fstatat`, `statx`
+  and the `n_*` field getters, `kernel/tree`'s `uid`, `gid`, `size`, `blocks` and `time`, `kernel/volume`,
+  `kernel/ext2`'s `inode`, `owner`, `size_at`, `blocks512` and `time_at`, and `tests/mpx6-ext2-cache` with
+  `user/elf/churn.c`. The man pages for `stat(2)`, `statx(2)`, `futimens(3)` and `debugfs(8)`. No other kernel's or
+  file system's source was consulted.
+
 ## A read's inode fetches
 
 - PAX at `655d05ea` (the kernel lock's counters): `kernel/files`' `file_read` and `pread`, `kernel/tree`'s `read`,
