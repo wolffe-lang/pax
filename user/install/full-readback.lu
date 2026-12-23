@@ -113,7 +113,7 @@ fn readback_bios(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, invalid} {
     }
 }
 
-fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, changed, gpt_mismatch, fat_mismatch, ext3_mismatch, boot_mismatch, config_mismatch, bios_mismatch} {
+fn confirm_readback_mode(c: ReviewCustody, p: Plan, inp: ReadbackInputs, uefi_only: bool) -> () ! {io, changed, gpt_mismatch, fat_mismatch, ext3_mismatch, boot_mismatch, config_mismatch, bios_mismatch} {
     custody_current(c)?
     if p.profile != PROFILE_EXT3 || p.target.identity != c.target.identity || p.target.bytes != c.target.bytes ||
         c.target.sector != 512 { return changed }
@@ -123,7 +123,26 @@ fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io,
     readback_root(c, p, inp) else |_| { return ext3_mismatch }
     let config = readback_boot_files(c, inp) else |_| { return boot_mismatch }
     readback_config(p, config) else |_| { return config_mismatch }
-    readback_bios(c, inp) else |_| { return bios_mismatch }
+    if uefi_only {
+        let blank = confirmed_uefi_zeroes(c.file_fd) else |_| { return io }
+        if !blank {
+            eprint("Confirmed UEFI readback: bootstrap or reserved third partition is not empty.")
+            return bios_mismatch
+        }
+    } else {
+        readback_bios(c, inp) else |_| { return bios_mismatch }
+    }
     if custody_edges(c.file_fd, c.target.bytes)? != before { return changed }
     custody_current(c)?
+}
+
+// The stock-fixture gate still checks its independently produced BIOS bytes.
+fn confirm_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, changed, gpt_mismatch, fat_mismatch, ext3_mismatch, boot_mismatch, config_mismatch, bios_mismatch} {
+    confirm_readback_mode(c, p, inp, false)?
+}
+
+// A successful confirmed UEFI install keeps slot 3 present and entirely
+// empty. It cannot satisfy verification with legacy BIOS bytes instead.
+fn confirm_uefi_readback(c: ReviewCustody, p: Plan, inp: ReadbackInputs) -> () ! {io, changed, gpt_mismatch, fat_mismatch, ext3_mismatch, boot_mismatch, config_mismatch, bios_mismatch} {
+    confirm_readback_mode(c, p, inp, true)?
 }
