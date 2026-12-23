@@ -263,12 +263,14 @@ static void race(const char *a, const char *b, long rounds) {
     pid_t w = fork();
     if (w == 0) {
         char p[256], q[256];
+        long errs = 0; /* a call that failed: the run judges nothing it cannot trust (the exit status) */
         for (long k = 0; k < rounds; k++) {
             snprintf(p, sizeof p, "%s/c%05ld", a, k);
             int fd = open(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
             struct stat st;
             uint64_t ino = (fd >= 0 && fstat(fd, &st) == 0) ? st.st_ino : 0;
             if (fd >= 0) close(fd);
+            if (ino == 0) errs++;
             (void)!pwrite(pf, &ino, sizeof ino, (2 + k) * 8);
             uint64_t c = k + 1;
             (void)!pwrite(pf, &c, sizeof c, 0);
@@ -278,15 +280,16 @@ static void race(const char *a, const char *b, long rounds) {
                 long j = k - 4;
                 snprintf(p, sizeof p, "%s/c%05ld", a, j);
                 snprintf(q, sizeof q, "%s/r%05ld", b, j);
-                if (j % 2 == 0) (void)!unlink(p); else (void)!rename(p, q);
+                if ((j % 2 == 0 ? unlink(p) : rename(p, q)) != 0) errs++;
                 uint64_t r = j + 1;
                 (void)!pwrite(pf, &r, sizeof r, 8);
                 nanosleep(&t3, NULL); /* and looks up the removed name before the next creation */
             }
         }
-        _exit(0);
+        _exit(errs > 255 ? 255 : (int)errs);
     }
     int fd = open(a, O_RDONLY | O_DIRECTORY);
+    long stale = 0, lost = 0, unknown = 0;
     long checked = 0, wrong = 0, passes = 0, missing = 0, dupl = 0, stablebad = 0, nstable = 0;
     static unsigned long long sino[100000];
     static unsigned char seen[100000];
@@ -325,10 +328,12 @@ static void race(const char *a, const char *b, long rounds) {
             uint64_t rb = prog_word(pf, 1), ino = prog_word(pf, 2 + j);
             if ((uint64_t)j < ra) {
                 checked++;
-                if (rc == 0 || er != ENOENT) { wrong++; if (wrong <= 3) printf("DH race stale name=%s rc=%d errno=%d ino=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino); }
+                if (rc == 0 || er != ENOENT) { wrong++; stale++; if (wrong <= 3) printf("DH race stale name=%s rc=%d errno=%d ino=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino); }
+            } else if ((uint64_t)j < ca && (uint64_t)j >= rb && ino == 0) {
+                unknown++; /* its creation failed: nothing to judge (the writer's exit says so) */
             } else if ((uint64_t)j < ca && (uint64_t)j >= rb) {
                 checked++;
-                if (rc != 0 || st.st_ino != ino) { wrong++; if (wrong <= 3) printf("DH race lost name=%s rc=%d errno=%d ino=%llu want=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino, (unsigned long long)ino); }
+                if (rc != 0 || st.st_ino != ino) { wrong++; lost++; if (wrong <= 3) printf("DH race lost name=%s rc=%d errno=%d ino=%llu want=%llu\n", n, rc, er, rc ? 0ULL : (unsigned long long)st.st_ino, (unsigned long long)ino); }
             }
             (void)rb;
         }
@@ -339,8 +344,9 @@ static void race(const char *a, const char *b, long rounds) {
         if (nstable && (fstatat(fd, sn, &st, AT_SYMLINK_NOFOLLOW) != 0 || st.st_ino != sino[i])) stablebad++;
     }
     close(fd);
-    printf("DH race rounds=%ld passes=%ld checked=%ld wrong=%ld stable=%ld missing=%ld dups=%ld stablebad=%ld writer=%d\n",
-           rounds, passes, checked, wrong, nstable, missing, dupl, stablebad, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    printf("DH race rounds=%ld passes=%ld checked=%ld wrong=%ld stale=%ld lost=%ld unknown=%ld stable=%ld missing=%ld "
+           "dups=%ld stablebad=%ld writer=%d\n", rounds, passes, checked, wrong, stale, lost, unknown, nstable, missing, dupl,
+           stablebad, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     fflush(stdout);
     close(pf);
 }
