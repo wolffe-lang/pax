@@ -24,9 +24,12 @@ CLOCK-FAST-REFUSE  NULL, the kernel half, a read-only page, a PROT_NONE page, cl
 CLOCK-FAST-MONO    readers of REALTIME and MONOTONIC against two shared high waters, a third of them the locked way: no
                    reading under the high water loaded before its call, none failed, at least 100,000; every one of at
                    least 100 wall-clock sets refused, the wall clock's offset unmoved (within a tick); at least half the
-                   fast readers' calls answered before the lock
-CLOCK-FAST-UNMAP   (2 or more processors) A's answers into P each 0 or -EFAULT, every Q zero (no store into a freed frame),
-                   B's maps as asked; exposure: 1,000 rounds, 100 -EFAULTs and 100,000 answers before the lock
+                   fast readers' calls answered before the lock. The step runs until its floors are met: its 20 s bound
+                   met first is red by name
+CLOCK-FAST-UNMAP   (2 or more processors) A's answers into P each 0 or -EFAULT; every fresh Q zero when first read and
+                   its fill unchanged through B's watch (no store into a freed frame); B's maps as asked; exposure: 1,000
+                   rounds, 100 -EFAULTs and 100,000 answers before the lock, the step running until they are met: its
+                   20 s bound met first is red by name
 A missing, duplicate or malformed line is red by name; missing never counts as zero."""
 import re
 import sys
@@ -43,6 +46,7 @@ CASES = {
                           'tod-tz-read-only', 'time-read-only'),
 }
 FAST = {'backed-2', 'cow-2'}  # the cases whose calls the answer takes; every other case's go the locked way
+BOUND_S = 20  # clock-probe.h's CL_BOUND_S
 NUM = r'(-?\d+|-)'
 
 
@@ -183,8 +187,11 @@ def evaluate(text, n_cpus):
     w = out['CLOCK-FAST-MONO']
     m = one(text, 'mono ', w, 'mono')
     keys = ('threads', 'locked', 'reads', 'fast-reads', 'back', 'bad', 'sets', 'refused', 'answered', 'lastrc',
-            'epoch-before', 'epoch-after', 'other', 'answers')
+            'epoch-before', 'epoch-after', 'elapsed-ms', 'bound', 'other', 'answers')
     if m and need(m, keys, w, 'mono'):
+        if m['bound']:
+            w.append(f'met its {BOUND_S} s bound before its floors ({m["sets"]} sets of 100, {m["reads"]} readings of '
+                     f'100000, in {m["elapsed-ms"]} ms)')
         if m['back']:
             w.append(f'{m["back"]} readings went back against the high water loaded before their call')
         if m['bad']:
@@ -210,11 +217,17 @@ def evaluate(text, n_cpus):
             out['CLOCK-FAST-UNMAP'] = None
     else:
         u = one(text, 'unmap ', w, 'unmap')
-        keys = ('pairs', 'rounds', 'stray', 'a-ok', 'a-efault', 'a-other', 'b-bad', 'other', 'answers')
+        keys = ('pairs', 'rounds', 'stray', 'stray-at', 'dirty', 'a-ok', 'a-efault', 'a-other', 'b-bad', 'elapsed-ms',
+                'bound', 'other', 'answers')
         if u and need(u, keys, w, 'unmap'):
+            if u['bound']:
+                w.append(f'met its {BOUND_S} s bound before its floors ({u["rounds"]} rounds of 1000, {u["a-efault"]} '
+                         f'reads of P unmapped of 100, {u["answers"]} answers of 100000, in {u["elapsed-ms"]} ms)')
             if u['stray']:
-                w.append(f'a fill changed after its frame was freed: {u["stray"]} fresh pages not zero '
-                         f'(one read {u.get("stray-value", 0):#x})')
+                w.append(f'a store landed in a fresh page after its fill, a store into a freed frame: {u["stray"]} '
+                         f'rounds (one read {u.get("stray-value", 0):#x} at byte {u["stray-at"]})')
+            if u['dirty']:
+                w.append(f'{u["dirty"]} fresh pages not zero when first read')
             if u['a-other']:
                 w.append(f'{u["a-other"]} answers neither 0 nor -EFAULT')
             if u['b-bad']:
@@ -253,11 +266,11 @@ def fixture(n_cpus=4, **edit):
     for name in CASES['CLOCK-FAST-REFUSE']:
         out.append(f'SMP-CLOCK case {name} calls 100 ok 100 other 100 answers 0 unchanged 1{ctl}')
     out.append('SMP-CLOCK mono threads 8 locked 2 reads 4000000 fast-reads 3000000 back 0 bad 0 sets 3900 refused 3900 '
-               'answered 0 lastrc -95 epoch-before 1766400000000000000 epoch-after 1766400000000000000 other 900000 '
-               'answers 2999000')
+               'answered 0 lastrc -95 epoch-before 1766400000000000000 epoch-after 1766400000000000000 elapsed-ms 2004 '
+               'bound 0 other 900000 answers 2999000')
     if n_cpus >= 2:
-        out.append('SMP-CLOCK unmap pairs 2 rounds 9000 stray 0 stray-value 0 a-ok 2000000 a-efault 400000 a-other 0 '
-                   'b-bad 0 other 400000 answers 2000000')
+        out.append('SMP-CLOCK unmap pairs 2 rounds 9000 stray 0 stray-value 0 stray-at 0 dirty 0 a-ok 2000000 '
+                   'a-efault 400000 a-other 0 b-bad 0 elapsed-ms 2010 bound 0 other 400000 answers 2000000')
     else:
         out.append('SMP-CLOCK unmap not-asked one processor')
     out.append('SMP-CLOCK done')
@@ -277,6 +290,7 @@ def parent_fixture():
     text = text.replace('taken calls 160000 bad 0 other 3', 'taken calls 160000 bad 0 other 160004')
     text = text.replace('other 14002 answers 0', 'other 43001 answers 0')
     text = re.sub(r'(case (?:backed-2|cow-2) calls 64 ok 64) other 0', r'\1 other 64', text)
+    text = text.replace('elapsed-ms 2010 bound 0', 'elapsed-ms 20000 bound 1')  # unmap's answers floor never met
     return text
 
 
@@ -307,7 +321,11 @@ def selftest():
         ('mono: a set answered', fixture(a=('refused 3900 answered 0 lastrc -95', 'refused 3899 answered 1 lastrc -95')), {'CLOCK-FAST-MONO'}),
         ('mono: the wall clock moved', fixture(a=('epoch-after 1766400000000000000', 'epoch-after 1766403600000000000')), {'CLOCK-FAST-MONO'}),
         ('mono: not answered', fixture(a=('other 900000 answers 2999000', 'other 900000 answers 10')), {'CLOCK-FAST-MONO'}),
-        ('unmap: a stray store', fixture(a=('stray 0 stray-value 0', 'stray 2 stray-value 17e4a3c1d2')), {'CLOCK-FAST-UNMAP'}),
+        ('mono: its bound met first', fixture(a=('elapsed-ms 2004 bound 0', 'elapsed-ms 20000 bound 1')), {'CLOCK-FAST-MONO'}),
+        ('mono: no elapsed time', fixture(a=('elapsed-ms 2004 bound 0 ', '')), {'CLOCK-FAST-MONO'}),
+        ('unmap: a stray store', fixture(a=('stray 0 stray-value 0 stray-at 0', 'stray 2 stray-value 17e4a3c1d2 stray-at 64')), {'CLOCK-FAST-UNMAP'}),
+        ('unmap: a fresh page not zero', fixture(a=('dirty 0', 'dirty 1')), {'CLOCK-FAST-UNMAP'}),
+        ('unmap: its bound met first', fixture(a=('elapsed-ms 2010 bound 0', 'elapsed-ms 20000 bound 1')), {'CLOCK-FAST-UNMAP'}),
         ('unmap: not forced', fixture(a=('rounds 9000', 'rounds 90')), {'CLOCK-FAST-UNMAP'}),
         ('unmap: missing at four', fixture(a=('SMP-CLOCK unmap pairs', 'SMP-CLOCK unmapped pairs')), {'CLOCK-FAST-UNMAP'}),
         ('a duplicate taken line', fixture().replace('SMP-CLOCK done', 'SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990\nSMP-CLOCK done'), {'CLOCK-FAST-TAKEN'}),
