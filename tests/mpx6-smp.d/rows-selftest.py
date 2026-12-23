@@ -1020,11 +1020,11 @@ def stopwrite_lines(n, rounds=24, done=True, bad=None):
     for r in range(rounds):
         settle = 50 if r % 2 else 0
         f = dict(settle=settle, wc=1 if n > 1 else '-', mc=0, looks=1, b=1 if settle == 0 and r % 4 == 2 else 0, t=0,
-                 st='0x137f', ct='0xffff', again=1400)
+                 st='0x137f', ct='0xffff', again=1400, db=0)
         f.update((bad or {}).get(r, {}))
         out += (f'SMP-STOPWRITE round {r} settle {f["settle"]} writer-cpu {f["wc"]} me-cpu {f["mc"]} looks {f["looks"]} '
                 f'bytes-after {f["b"]} turns-after {f["t"]} stop-status {f["st"]} cont-status {f["ct"]} '
-                f'bytes-resumed {f["again"]}\n')
+                f'bytes-resumed {f["again"]} drains-bounded {f["db"]}\n')
     return out + ('SMP-STOPWRITE done\n' if done else '')
 
 
@@ -1138,6 +1138,14 @@ case('the probe stopped inside the stop rounds', trace_text(4, sw=stopwrite_line
      {'SMP-STOPWRITE'}, why=r'10 rounds of 24 and no `SMP-STOPWRITE done`')
 case('a stop-write round under TCG: judged the same', trace_text(4, sw=stopwrite_lines(4, bad={4: dict(b=2)})), SW, TX,
      {'SMP-STOPWRITE'}, meta=TCG, why=r'round 4 \(settle 0 ms\): 2 bytes written after the stop')
+# pax#1015: a round whose reader and writer handed the kernel lock back and forth, each read finding the byte just
+# written: its drains ended at their 200 ms bound, the round judged as any other and the count said
+lockstep = {r: dict(db=2, again=9400) for r in (6, 7, 8)}
+case('drains that ended at their bound: green, counted', trace_text(2, sw=stopwrite_lines(2, bad=lockstep)),
+     ['--kind', 'trace', '--smp', '2'], {'SMP-STOPWRITE'}, set(),
+     says=r'^PASS SMP-STOPWRITE smp=2 trace: .*drains ended at their bound, the pipe never empty: 6 in 3 rounds$')
+case('no drain at its bound: said so', trace_text(2), ['--kind', 'trace', '--smp', '2'], {'SMP-STOPWRITE'}, set(),
+     says=r'^PASS SMP-STOPWRITE smp=2 trace: .*drains ended at their bound, the pipe never empty: 0 in 0 rounds$')
 for n in (2, 4, 16):
     case(f'the drain against a full pipe returned by itself at {n}: green, its time said', trace_text(n),
          ['--kind', 'trace', '--smp', str(n)], {'SMP-STOPWRITE-BOUND'}, set(),
