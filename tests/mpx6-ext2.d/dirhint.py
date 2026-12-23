@@ -459,9 +459,13 @@ class Runner:
             self.image_row(name("image"), img, checks)
         elif boot == "race":
             r = checks.get("race", {})
-            ok = r.get("wrong") == "0" and int(r.get("checked", "0")) >= 100 and r.get("writer") == "0"
-            self.row(name("answers"), ok, " ".join(f"{k}={v}" for k, v in r.items()) or "none",
-                     "wrong 0 with at least 100 judged lookups, the writer exit 0")
+            got = " ".join(f"{k}={v}" for k, v in r.items()) or "none"
+            # the writer's exit counts its failed calls: a run it could not make judges nothing (both rows red)
+            sound = r.get("writer") == "0" and int(r.get("checked", "0")) >= 100
+            self.row(name("stale"), sound and r.get("stale") == "0", got,
+                     "no removed name answered as present (stale 0), the writer exit 0, at least 100 judged lookups")
+            self.row(name("lost"), sound and r.get("lost") == "0", got,
+                     "no present name answered absent or as another inode (lost 0), the writer exit 0")
             ok = r.get("stable") == "2000" and all(r.get(k) == "0" for k in ("missing", "dups", "stablebad")) and \
                 int(r.get("passes", "0")) >= 2
             self.row(name("stable"), ok, f"stable={r.get('stable')} passes={r.get('passes')} missing={r.get('missing')} "
@@ -485,6 +489,13 @@ class Runner:
             fx = self.facts["small"]["d8193"]
             r, dl = checks.get("evict /mnt/d8193", {}), checks.get("evict /mnt/d8193 delta")
             mid = checks.get("evict-mid delta")
+            others = [checks.get(f"full /mnt/{o} delta") for o in ("dcoll", "e1", "e2", "e3")]
+            if dl is not None and all(o is not None for o in others):
+                # the pass's own counts: the other directories' passes, made inside its window, taken out
+                dl = {k: (v if k in ("pages", "peak-pages", "evictions", "drops") else v - sum(o[k] for o in others))
+                      for k, v in dl.items()}
+            else:
+                dl = None
             ok = r.get("names") == str(fx["n"]) and r.get("digest") == fx["digest"] and r.get("broke") == "1" and \
                 all(r.get(k) == "0" for k in ("dups", "mismatch", "staterr"))
             self.row(name("names"), ok, " ".join(f"{k}={v}" for k, v in r.items()) or "none",
@@ -600,19 +611,25 @@ def selftest():
             not re.search(r"^PASS DH-big-warm ", buf.getvalue(), re.M):
         bad.append("the hinted numbers did not pass:\n" + buf.getvalue())
     # the race and eviction rows: a stale answer must fail the answers row; no eviction must fail the receipt
-    race = "DH race rounds=1500 passes=90 checked=700 wrong={w} stable=2000 missing=0 dups=0 stablebad=0 writer=0\n"
-    for w, want in (("0", "PASS"), ("3", "FAIL")):
+    race = ("DH race rounds=1500 passes=90 checked=700 wrong=0 stale={s} lost={l} unknown=0 stable=2000 missing=0 dups=0 "
+            "stablebad=0 writer={w}\n")
+    for s_, l_, w_, want_s, want_l in (("0", "0", "0", "PASS", "PASS"), ("3", "0", "0", "FAIL", "PASS"),
+                                       ("0", "2", "0", "PASS", "FAIL"), ("0", "0", "7", "FAIL", "FAIL")):
         buf = sio.StringIO()
         with contextlib.redirect_stdout(buf):
-            r.judge("race", race.format(w=w) + "DH DONE\nhalt\n", None)
-        if not re.search(rf"^{want} DH-race-answers ", buf.getvalue(), re.M):
-            bad.append(f"race wrong={w} did not {want} the answers row:\n" + buf.getvalue())
-    ev = ("DH evict-mid at=4096 read=8388608\nDH evict-mid delta lookups=4096 find-blocks=0 list-blocks=4096 hits=4096 "
+            r.judge("race", race.format(s=s_, l=l_, w=w_) + "DH DONE\nhalt\n", None)
+        out = buf.getvalue()
+        if not re.search(rf"^{want_s} DH-race-stale ", out, re.M) or not re.search(rf"^{want_l} DH-race-lost ", out, re.M):
+            bad.append(f"race stale={s_} lost={l_} writer={w_} did not give {want_s}/{want_l}:\n" + out)
+    oth = "".join(f"DH full /mnt/{o} delta lookups={n + 1} find-blocks=1 list-blocks={n} hits={n} candidates={n} false=0 "
+                  f"seeded=3 discards=0 drops=0 evictions=0 refused=0 eio=0 pages=9 peak-pages=9\n"
+                  for o, n in (("dcoll", 3000), ("e1", 600), ("e2", 600), ("e3", 600)))
+    ev = oth + ("DH evict-mid at=4096 read=8388608\nDH evict-mid delta lookups=4096 find-blocks=0 list-blocks=4096 hits=4096 "
           "candidates=4096 false=0 seeded=17 discards=0 drops=0 evictions={e} refused=0 eio=0 pages=40 peak-pages=40\n"
           "DH evict /mnt/d8193 names=8193 dups=0 mismatch=0 staterr=0 broke=1 digest=00000000000000aa\n"
-          "DH evict /mnt/d8193 delta lookups=8193 find-blocks=40 list-blocks=8193 hits={h} candidates=8190 false=0 "
+          "DH evict /mnt/d8193 delta lookups=12997 find-blocks=44 list-blocks=12993 hits={h} candidates=12990 false=0 "
           "seeded=40 discards=0 drops=0 evictions={e} refused=0 eio=0 pages=40 peak-pages=40\nDH DONE\nhalt\n")
-    for e, h, want in (("1", "8190", "PASS"), ("0", "8193", "FAIL"), ("0", "0", "FAIL")):
+    for e, h, want in (("1", "12990", "PASS"), ("1", "12993", "FAIL"), ("0", "4800", "FAIL")):
         buf = sio.StringIO()
         with contextlib.redirect_stdout(buf):
             r.judge("evict", ev.format(e=e, h=h), None)
