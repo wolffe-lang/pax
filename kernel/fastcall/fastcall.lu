@@ -72,14 +72,14 @@ pub fn answer(f: u64) -> u64 {
     let cause = sched.permit_refusal(word(f, W_RFLAGS))
     if cause != 0 {
         sched.permit_close()
-        count(percpu.FA_REFUSED + (cause - 1) * 8)
+        count(percpu.FA_REFUSED + cause * 8) // plant: one cause off
         testwords.rp_try(s1 - 1, entry, 0, cause)
         return 0
     }
     let (v, stands) = compute(which, f)
     if !stands {
         sched.permit_close()
-        count(percpu.FA_REFUSED + (COMPUTE_REFUSED - 1) * 8)
+        count(percpu.FA_REFUSED + COMPUTE_REFUSED * 8) // plant: one cause off
         testwords.rp_try(s1 - 1, entry, 0, COMPUTE_REFUSED)
         return 0
     }
