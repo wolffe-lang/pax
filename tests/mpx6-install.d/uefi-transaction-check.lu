@@ -57,7 +57,7 @@ fn main() -> int {
     let a = env_args()
     if a.len != 1 { return 2 }
     let row = a[0]
-    if row != "normal" && row != "recover" && row != "stale" && row != "start-durable" && row != "gpt-durable" && row != "root-durable" {
+    if row != "normal" && row != "recover" && row != "stale" && row != "start-written" && row != "start-durable" && row != "gpt-durable" && row != "root-durable" {
         return tx_bad("unknown fixture row")
     }
     let t = inventory_one("vda") else |_| { return tx_bad("fixture inventory") }
