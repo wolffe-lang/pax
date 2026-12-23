@@ -5460,6 +5460,28 @@ pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
     cached(d, blk, bsize, false, RP_REQUIRED)
 }
 
+/// A read's stamp of the buffers that hold an inode (kernel/ext2's `inode_stamp`): the slot that holds device `d`'s
+/// block `blk` of `bsize` bytes, + 1, or 0 when no slot holds it. A lookup of the hash alone: no hit or miss is
+/// counted, and nothing is read.
+pub fn slot_of(d: u64, blk: u64, bsize: u64) -> u64 {
+    if !present(d) || shift_of(bsize) == 0 {
+        return 0
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB { 0 } else { s + 1 }
+}
+
+/// Whether slot `s1` (`slot_of`'s answer) still holds device `d`'s block `blk` of `bsize` bytes, read and not failed,
+/// with the device present: false once the buffer was given back, taken for another block, failed or its device
+/// gone. One header's words: no lookup counted.
+pub fn holds(s1: u64, d: u64, blk: u64, bsize: u64) -> bool {
+    if s1 == 0 || s1 > NB || shift_of(bsize) == 0 || !present(d) {
+        return false
+    }
+    let f = hw(s1 - 1, H_FLAGS)
+    hw(s1 - 1, H_KEY) == key(d, bsize, blk) && f & B_VALID != 0 && f & B_FAILED == 0
+}
+
 /// As `get`, but only for a checked metadata read before an extent step
 /// is admitted. A failed read refuses that step; it is not a lost write
 /// and does not abort the journal. Never for a read whose error is ignored.
