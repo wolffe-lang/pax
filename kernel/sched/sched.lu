@@ -616,6 +616,9 @@ fn revoke_written(s: u64, off: int) {
         return
     }
     testwords.rp_duty(s)
+    if off == offset_of(Thread, pend) {
+        return // plant: a raise stamps its write but revokes no open permit
+    }
     if !gp {
         let x = if s == cur() { 0 } else { slot_word(s, W_CPU) }
         if x != 0 {
