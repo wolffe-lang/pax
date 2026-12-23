@@ -353,17 +353,21 @@ class Runner:
             for kind, dn, path in dirs:
                 fx = self.facts[kind][dn]
                 r, dl = checks.get(f"full {path}", {}), checks.get(f"full {path} delta")
+                stopped = r.get("stopped") == "1"
                 ok = r.get("names") == str(fx["n"]) and r.get("digest") == fx["digest"] and \
                     all(r.get(k) == "0" for k in ("dups", "mismatch", "staterr", "getdents", "stopped"))
-                self.row(name(f"{dn}-names"), ok, " ".join(f"{k}={v}" for k, v in r.items()) or "none",
+                # a pass stopped at its cap lists a part: its names are not judged (its visit row fails)
+                self.row(name(f"{dn}-names"), None if stopped else ok,
+                         " ".join(f"{k}={v}" for k, v in r.items()) or "none",
                          f"names={fx['n']} digest={fx['digest']} and no dup, mismatch, error or stop")
                 n, b = fx["n"], fx["blocks"]
                 if dl is None:
                     self.row(name(f"{dn}-visits"), None if notes else False, "no counters", "the delta line")
                     continue
                 got = f"visits={visits(dl)} hits={dl['hits']} find-blocks={dl['find-blocks']} " \
-                      f"candidates={dl['candidates']} seeded={dl['seeded']} false={dl['false']} N={n} B={b}"
-                ok = visits(dl) <= n + 2 * b and dl["hits"] == n and dl["find-blocks"] == 0
+                      f"candidates={dl['candidates']} seeded={dl['seeded']} false={dl['false']} N={n} B={b}" + \
+                      (f" stopped at {r.get('names')} names after {r.get('ms')} ms" if stopped else "")
+                ok = visits(dl) <= n + 2 * b and dl["hits"] == n and dl["find-blocks"] == 0 and not stopped
                 self.row(name(f"{dn}-visits"), None if notes else ok, got, f"visits <= {n + 2 * b}, hits {n}, "
                          "find-blocks 0")
                 if dn == "dcoll":
