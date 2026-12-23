@@ -1,0 +1,53 @@
+//! Parse bounded synthetic kmsg receipts through the installer's parser.
+
+const DISK: str = "8d736f0a-804e-ae38-dcb7-6278c35ff665"
+const ESP: str = "578f1b65-ab02-fd09-93be-69796c05e7ed"
+const OTHER: str = "a8bf338e-4854-4c58-a2c3-4f236e142d00"
+const ZERO_GUID: str = "00000000-0000-0000-0000-000000000000"
+
+fn record(pri: int, disk: str, esp: str) -> str {
+    "{pri},41,202731,-;boot: /boot/initramfs.cpio from a disk: partition 1, GPT disk {disk}, partition {esp}\n"
+}
+
+fn invalid_record(old: BootProof, text: str) -> bool {
+    let _next = boot_record(old, text) else |_| { return true }
+    false
+}
+
+fn verdict(name: str, ok: bool) -> int {
+    if !ok { print("FAIL {name}"); return 1 }
+    print("PASS {name}")
+    0
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 2 }
+    let none = BootProof { disk: "", esp: "" }
+    let proof = boot_record(none, record(6, DISK, ESP)) else |_| {
+        eprint("FAIL I-confirm-PROVENANCE-SETUP: kernel record was not read")
+        return 2
+    }
+    if proof.disk != DISK || proof.esp != ESP { return 2 }
+    if args[0] == "origin" {
+        let user = boot_record(none, record(14, DISK, ESP)) else |_| { return 2 }
+        return verdict("I-confirm-PROVENANCE-ORIGIN", user.disk == "" && user.esp == "")
+    }
+    if args[0] == "ambiguous" {
+        return verdict("I-confirm-PROVENANCE-AMBIGUOUS", invalid_record(proof, record(6, DISK, ESP)))
+    }
+    if args[0] == "identity" {
+        return verdict("I-confirm-PROVENANCE-IDENTITY", boot_matches(proof, DISK, ESP) &&
+            !boot_matches(proof, OTHER, ESP) && !boot_matches(proof, DISK, OTHER) &&
+            !boot_matches(none, "", ""))
+    }
+    if args[0] == "malformed" {
+        let ok = invalid_record(none, record(6, ZERO_GUID, ESP)) &&
+            invalid_record(none, record(6, DISK, "not-a-guid")) &&
+            invalid_record(none, "6,41,202731,-;boot: /boot/initramfs.cpio from a disk: partition 2\n") &&
+            invalid_record(none, "not-pri,41,202731,-;unrelated\n") &&
+            invalid_record(none, "6,41,202731,-;missing newline")
+        return verdict("I-confirm-PROVENANCE-MALFORMED", ok)
+    }
+    2
+}
