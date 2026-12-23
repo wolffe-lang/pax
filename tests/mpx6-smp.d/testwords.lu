@@ -63,6 +63,11 @@
 //! free of the space (`rss_freed`, the present leaves the free found), a difference said in one line and the kernel
 //! stopped by name; the probe's getppid(0x5105cd01) says the counts so far.
 //!
+//! `pax.zerocheck` (tests/mpx6-smp's zerocheck kind, the ZERO-* rows): every page the kernel zeroes to hand a process,
+//! and every page table, is counted by its site (`zeroing`) and filled with 0x5a bytes just before it
+//! is zeroed, so a zeroing that falls short leaves bytes the probe reads; each new page table is read just after its
+//! zeroing (`table_made`), a dirty one counted and zeroed; the probe's getppid(0x5105cd03) says the counts so far.
+//!
 //! `pax.tscafter`, `pax.tscinvariant`, `pax.tscfallback` (tests/mpx6-smp's tscwait kind, TSC-AFTER and
 //! TSC-AFTER-FALLBACK): kernel/timer's `after_ns` reckons each relative wait's tick by the clock and by the TSC and
 //! the two are counted (`tsc_compared`), the TSC taken as invariant whatever CPUID says, or every call answered by the
@@ -495,6 +500,21 @@ pub fn start() {
     }
     // # Safety: written once here, at the boot, before any program runs.
     unsafe { tsc_flags = tw }
+    // the zeroing check (tests/mpx6-smp's zerocheck kind): every page zeroed for a process, and every page table,
+    // counted by its site, filled with 0x5a bytes before its zeroing, and each new table read at once
+    if boot_info.cmdline_has("pax.zerocheck") {
+        let zp = frames.alloc() else 0
+        if zp == 0 {
+            log.line("testwords: pax.zerocheck: its page refused (kernel/frames): not checked")
+        } else {
+            zero_page(zp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any program runs.
+            unsafe { zero_counts = zp + frames.hhdm() }
+            log.line(
+                "testwords: pax.zerocheck (a test kernel): every page zeroed for a process first filled with 0x5a, every new page table read",
+            )
+        }
+    }
 }
 
 /// pax#767, part 2: processor c's counter word i.
@@ -914,6 +934,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
     }
     if a == TSC_REPORT {
         tsc_report()
+        return 0
+    }
+    if a == ZERO_REPORT {
+        zero_report()
         return 0
     }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
@@ -2357,6 +2381,128 @@ fn tsc_report() {
         log.dec(tsc_word(TSC_LATE).atomic_load(Order.relaxed) as int)
         log.put(" latemax ")
         log.dec(tsc_word(TSC_LATEMAX).atomic_load(Order.relaxed) as int)
+    }
+    log.line("")
+}
+
+// --- the zeroing check (tests/mpx6-smp's zerocheck kind, the ZERO-* rows) --------------------------------------------
+// Every page the kernel zeroes to hand a process (kernel/vm's anonymous pages and MADV_DONTNEED's zeroing in place,
+// kernel/elf's exec and load pages, the stack pages of kernel/process and kernel/paging) and every page table
+// (kernel/paging's `table_frame`) comes through `zeroing` just before it is zeroed, its site named. Given
+// `pax.zerocheck` each is counted by its site and first filled with 0x5a bytes, so a zeroing that falls short
+// leaves bytes the process reads (the probe reads every byte at its first read); a page-table entry of them is not
+// present, so a table left so is inert. Each new table is read just after its zeroing (`table_made`): one with any
+// entry not 0 is counted dirty, the first such entry's index kept, and the table zeroed, so one short zeroing fails
+// its row and the boot goes on as with a good table. Zeroings run on any processor, under the kernel lock or off it
+// (exec's memory work, a memory call under its space's word), so the counters are atomic words of a page taken at the
+// boot, and nothing here prints. The probe's getppid(ZERO_REPORT) says the counts so far.
+const ZERO_REPORT: u64 = 0x5105cd03
+/// kernel/vm: an anonymous page (mmap, brk, mremap, mprotect's backing, a MAP_NORESERVE page's first touch).
+pub const ZS_VM: u64 = 1
+/// kernel/vm: MADV_DONTNEED's zeroing of a page in place.
+pub const ZS_MADVISE: u64 = 2
+/// kernel/elf: execve's private pages (`page_exec`).
+pub const ZS_EXEC: u64 = 3
+/// kernel/elf: a program the kernel starts, its pages (`page_at`).
+pub const ZS_LOAD: u64 = 4
+/// kernel/process and kernel/paging: a stack page (exec's first pages, a promised page's first touch).
+pub const ZS_STACK: u64 = 5
+/// kernel/paging: a page table (`table_frame`).
+pub const ZS_TABLE: u64 = 6
+const ZS_LAST: u64 = 6
+const Z_TABLES: u64 = 7 // the counter page's words past the sites' (a word a site): tables read, dirty, the index
+const Z_DIRTY: u64 = 8
+const Z_FIRST: u64 = 9 // the first dirty table's first entry not 0, its index plus one
+const ZERO_BYTE8: u64 = 0x5a5a5a5a5a5a5a5a
+var zero_counts: u64 = 0 // the counters' page (HHDM), 0 without `pax.zerocheck`
+
+fn zword(i: u64) -> *u64 {
+    // # Safety: a word of the page taken at `start`, through the HHDM.
+    unsafe { (zero_counts + i * 8) as *u64 }
+}
+
+fn zadd(i: u64) {
+    // # Safety: as `zword`; written only by atomic operations.
+    let _o = unsafe { zword(i).atomic_add(1, Order.relaxed) }
+}
+
+fn zget(i: u64) -> u64 {
+    // # Safety: as `zadd`.
+    unsafe { zword(i).atomic_load(Order.relaxed) }
+}
+
+/// kernel/vm, kernel/elf, kernel/process and kernel/paging: the page at `va` (its HHDM address, page-aligned), about
+/// to be zeroed at `site` (ZS_*). Given `pax.zerocheck`: counted, and filled with 0x5a bytes first.
+pub fn zeroing(site: u64, va: u64) {
+    // # Safety: written once at the boot (`start`).
+    if unsafe { zero_counts } == 0 {
+        return
+    }
+    if site == 0 || site > ZS_LAST {
+        panic.fail("testwords: zerocheck: a zeroing of no known site", site)
+    }
+    zadd(site)
+    var i: u64 = 0
+    while i < PAGE / 8 {
+        // # Safety: the caller's page, just taken or its own process's, about to be zeroed, through the HHDM.
+        unsafe { ((va + i * 8) as *u64).write_volatile(ZERO_BYTE8) }
+        i += 1
+    }
+}
+
+/// kernel/paging's `table_frame`: the new page table at `va` (HHDM), just zeroed. Given `pax.zerocheck`: read, and
+/// one with any entry not 0 counted dirty (the first such table's first such entry kept) and then zeroed.
+pub fn table_made(va: u64) {
+    // # Safety: written once at the boot (`start`).
+    if unsafe { zero_counts } == 0 {
+        return
+    }
+    zadd(Z_TABLES)
+    var first: u64 = 0
+    var i: u64 = 0
+    while i < PAGE / 8 {
+        // # Safety: the table just taken and zeroed, not yet linked, through the HHDM.
+        if first == 0 && unsafe { ((va + i * 8) as *u64).read_volatile() } != 0 {
+            first = i + 1
+        }
+        i += 1
+    }
+    if first != 0 {
+        zadd(Z_DIRTY)
+        // # Safety: as `zadd`; the first dirty table's index alone is kept.
+        let (_old, _ok) = unsafe { zword(Z_FIRST).atomic_cas(0, first, Order.relaxed, Order.relaxed) }
+        zero_page(va)
+    }
+}
+
+/// The probe's getppid(ZERO_REPORT): each site's zeroings, then the tables read, in two lines.
+fn zero_report() {
+    // # Safety: written once at the boot (`start`).
+    if unsafe { zero_counts } == 0 {
+        log.line("testwords: zerocheck off")
+        return
+    }
+    log.put("testwords: zerocheck")
+    var s: u64 = 1
+    while s <= ZS_LAST {
+        log.put(
+            if s == ZS_VM { " vm" } else if s == ZS_MADVISE { " madvise" } else if s == ZS_EXEC { " exec" } else if s == ZS_LOAD { " load" } else if s == ZS_STACK { " stack" } else { " table" },
+        )
+        log.put(" ")
+        log.dec(zget(s) as int)
+        s += 1
+    }
+    log.line("")
+    log.put("testwords: zerocheck tables ")
+    log.dec(zget(Z_TABLES) as int)
+    log.put(" dirty ")
+    log.dec(zget(Z_DIRTY) as int)
+    log.put(" first-entry ")
+    let f = zget(Z_FIRST)
+    if f == 0 {
+        log.put("none")
+    } else {
+        log.dec((f - 1) as int)
     }
     log.line("")
 }
