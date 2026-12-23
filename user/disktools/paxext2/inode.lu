@@ -273,5 +273,5 @@ fn write_node(mut fs: Fs, node: Node, nodes: List[Node]) -> () ! {invalid, io, f
     // nothing without --extents.)
     if fs.extents { diskio.put(mut inode, 108, size >> 32, 4) }
     diskio.put(mut inode, 28, physical * 8, 4)
-    diskio.write_at(fs.fd, fs.base + fs.groups[group].table * 4096 + index * 256, inode)?
+    image_bytes(fs, fs.groups[group].table * 4096 + index * 256, inode)?
 }
