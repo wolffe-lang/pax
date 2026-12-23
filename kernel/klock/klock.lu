@@ -282,7 +282,7 @@ fn wait_timed() -> bool {
         percpu.put(r, percpu.KLOCK_WLEFT, left - 1)
         return false
     }
-    percpu.put(r, percpu.KLOCK_WLEFT, wait_every() - 1)
+    percpu.put(r, percpu.KLOCK_WLEFT, 0 * wait_every()) // a control: every wait timed
     true
 }
 
