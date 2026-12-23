@@ -20,6 +20,7 @@ extern "c" fn pax_rdtsc() -> u64
 const NONE: u64 = 0
 const TEST: u64 = 0xff // a test kernel's answer alone (tests/mpx6-smp.d/rp3b-stage.py)
 const REVOKED: u64 = 100 // kernel/testwords' rp_try outcome; refusals pass kernel/sched's RP_* cause, a commit 0
+const COMPUTE_REFUSED: u64 = 9 // the compute's refusal cause, after kernel/sched's RP_* 1 to 8 (kernel/percpu's FA_REFUSED)
 const W_RDI: u64 = 9 // boot/isr.S's frame, as word indices (kernel/user's)
 const W_RSI: u64 = 10
 const W_RAX: u64 = 14
@@ -41,14 +42,15 @@ fn tsc() -> u64 {
     unsafe { pax_rdtsc() }
 }
 
-/// The answer call `nr` (first argument `a0`) takes here, or NONE: the locked way.
-fn pick(nr: u64, a0: u64) -> u64 {
+/// The answer call `nr` (first argument `a0`, frame `f`) takes here, or NONE: the locked way.
+fn pick(nr: u64, a0: u64, f: u64) -> u64 {
     NONE
 }
 
-/// The answer's value, computed before the commit: nothing written.
-fn compute(which: u64, f: u64) -> u64 {
-    0
+/// The answer's value, computed before the commit, and whether it stands (false: refused, cause COMPUTE_REFUSED):
+/// nothing written.
+fn compute(which: u64, f: u64) -> (u64, bool) {
+    (0, true)
 }
 
 /// The answer's own writes, after its commit (the clock's 16 bytes go here): none yet.
@@ -57,7 +59,7 @@ fn after_commit(_which: u64, _f: u64, _v: u64) {}
 /// The frame `f` answered (back to boot/isr.S as it is, its RAX the answer), or 0: the locked way, unchanged.
 pub fn answer(f: u64) -> u64 {
     let nr = word(f, W_RAX)
-    let which = pick(nr, word(f, W_RDI))
+    let which = pick(nr, word(f, W_RDI), f)
     if which == NONE || klock.held_here() {
         return 0
     }
@@ -74,7 +76,13 @@ pub fn answer(f: u64) -> u64 {
         testwords.rp_try(s1 - 1, entry, 0, cause)
         return 0
     }
-    let v = compute(which, f)
+    let (v, stands) = compute(which, f)
+    if !stands {
+        sched.permit_close()
+        count(percpu.FA_REFUSED + (COMPUTE_REFUSED - 1) * 8)
+        testwords.rp_try(s1 - 1, entry, 0, COMPUTE_REFUSED)
+        return 0
+    }
     sched.trace_set_orig(s1 - 1, nr)
     let ok = sched.permit_commit(s1)
     let t1 = tsc()
