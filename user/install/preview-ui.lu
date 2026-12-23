@@ -2,6 +2,34 @@
 //! chooses. Reserve "Erase" for a future typed, device-specific write
 //! confirmation; neither preview offers a confirmation or saves a choice.
 
+use reader
+
+// The confirmed flow uses the same bounded line keys while its screens
+// are read-only. These outcomes describe every attached disk.
+const CONFIRM_BACK: int = 3
+
+fn confirm_cancel() -> int {
+    print("PAX installer / Cancelled")
+    print("No disks were written.")
+    0
+}
+
+fn confirm_refuse(reason: str) -> int {
+    let why = reader.quoted(reason)
+    print("PAX installer / Refused before writing")
+    print("Refused before writing: {why[1..why.len - 1]}. No disks were written.")
+    if reason == "contains a mounted filesystem" {
+        print("Unmount the disk from another session or boot the install medium again, then review it.")
+    } else if reason == "another non-install disk is present" {
+        print("Disconnect the other non-install disk, then start the installer again.")
+    } else if reason == "install medium" || reason.starts_with("no usable install allow-list (") {
+        print("Boot from one verified PAX install medium, then start the installer again.")
+    } else {
+        print("Start the installer again and review the disk.")
+    }
+    1
+}
+
 fn preview_key(noun: str, prompt: str) -> (str, int) ! {io} {
     print("Keys: n/p next/previous, {noun} number selects, q quits.")
     print_raw(prompt)
