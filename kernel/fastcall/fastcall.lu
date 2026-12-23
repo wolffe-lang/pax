@@ -6,14 +6,28 @@
 //! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
-//! As shipped no call is answered here yet (`pick`); the wake answer and the clock answer come next. Each processor
-//! counts what it answered, revoked and refused, by cause (`count`; kernel/percpu's FA_ words, /proc/pax-cpus' `fast`
-//! line).
+//! The clock calls are the calls answered here (`pick`). Each processor counts what it answered, revoked and
+//! refused, by cause (`count`; kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line).
+//! The clock answer. clock_gettime (228) with a clock 0 to 11, time (201) and gettimeofday (96), each answered here
+//! when every target the call names (tp's 16 bytes; tloc's 8; tv's 16 and tz's 8) lies inside one page of the caller's
+//! own that is present and writable (kernel/paging's `user_leaf`: no file's page or shared memory, no copy-on-write
+//! page, nothing to back first). Anything else (NULL, a fault, a boundary crossed, an unknown clock) is refused by the
+//! compute (cause COMPUTE_REFUSED, counted as every refusal is) and answered by the locked path as before. Its value is
+//! kernel/user's `clock_ns`, the locked handlers' own: one load of the tick count (CPU 0's tick its one writer, only
+//! raising it) and of the boot's epoch (written once, before the first program), so no sequence counter is needed and
+//! no reading goes back. The compute walks each target once and keeps its kernel address; the stores come after the
+//! commit. Why the frame is still the caller's then: interrupts are off from the SYSCALL to the SYSRETQ and nothing
+//! reached from here answers the shootdown mailbox (RPERMIT-REACH), while every free of a user frame waits for every
+//! processor whose CR3 holds that space to answer its shootdown (kernel/tlb), and page tables are freed only with their
+//! space, which no processor running in it allows (kernel/tlb's `space`). The store lands where the thread's own ring-3
+//! store through a TLB entry another processor has just cleared would: before that unmap or protect returns.
 
 use klock
+use paging
 use percpu
 use sched
 use testwords
+use user
 
 extern "c" fn pax_rdtsc() -> u64
 
@@ -21,6 +35,16 @@ const NONE: u64 = 0
 const TEST: u64 = 0xff // a test kernel's answer alone (tests/mpx6-smp.d/rp3b-stage.py)
 const REVOKED: u64 = 100 // kernel/testwords' rp_try outcome; refusals pass kernel/sched's RP_* cause, a commit 0
 const COMPUTE_REFUSED: u64 = 9 // the compute's refusal cause, after kernel/sched's RP_* 1 to 8 (kernel/percpu's FA_REFUSED)
+const CLOCK: u64 = 1 // the clock answers: clock_gettime,
+const TIME: u64 = 2 // time
+const TOD: u64 = 3 // and gettimeofday
+const SYS_CLOCK_GETTIME: u64 = 228
+const SYS_TIME: u64 = 201
+const SYS_GETTIMEOFDAY: u64 = 96
+const CLOCKS: u64 = 11 // the last clock id kernel/user serves
+const CLOCK_REALTIME: u64 = 0
+const NS_PER_SEC: u64 = 1000000000
+const PAGE: u64 = 4096
 const W_RDI: u64 = 9 // boot/isr.S's frame, as word indices (kernel/user's)
 const W_RSI: u64 = 10
 const W_RAX: u64 = 14
@@ -44,17 +68,118 @@ fn tsc() -> u64 {
 
 /// The answer call `nr` (first argument `a0`, frame `f`) takes here, or NONE: the locked way.
 fn pick(nr: u64, a0: u64, f: u64) -> u64 {
+    if nr == SYS_CLOCK_GETTIME {
+        return if a0 <= CLOCKS { CLOCK } else { NONE } // an unknown clock: the locked path's -EINVAL
+    }
+    if nr == SYS_TIME {
+        return TIME
+    }
+    if nr == SYS_GETTIMEOFDAY {
+        return TOD
+    }
     NONE
 }
 
-/// The answer's value, computed before the commit, and whether it stands (false: refused, cause COMPUTE_REFUSED):
-/// nothing written.
-fn compute(which: u64, f: u64) -> (u64, bool) {
-    (0, true)
+/// The answer's value, computed before the commit, nothing written: (RAX, whether it stands (false: refused, cause
+/// COMPUTE_REFUSED: a target the locked path must handle), the kernel addresses of the clock's first and second
+/// target or 0, the clock's nanoseconds).
+fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
+    clock_compute(which, f)
 }
 
-/// The answer's own writes, after its commit (the clock's 16 bytes go here): none yet.
-fn after_commit(_which: u64, _f: u64, _v: u64) {}
+/// The kernel (HHDM) address of the user range [va, va + len) when it lies inside one page of the caller's own that is
+/// present and writable (kernel/paging's `user_leaf`), else 0: the locked way. The walk reads each level once.
+fn target(pml4: u64, va: u64, len: u64) -> u64 {
+    if va >= paging.USER_TOP || va % PAGE > PAGE - len {
+        return 0
+    }
+    let e = paging.user_leaf(pml4, va)
+    if e == 0 {
+        return 0
+    }
+    paging.leaf_kva(e, va)
+}
+
+/// The clock answers' compute (`compute`'s shape): the value from kernel/user's `clock_ns` and each target walked.
+fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
+    let pml4 = paging.live()
+    let a0 = word(f, W_RDI)
+    if which == CLOCK {
+        let tp = target(pml4, word(f, W_RSI), 16)
+        if tp == 0 {
+            return (0, false, 0, 0, 0)
+        }
+        return (0, true, tp, 0, user.clock_ns(a0))
+    }
+    if which == TIME {
+        var at: u64 = 0
+        if a0 != 0 {
+            at = target(pml4, a0, 8)
+            if at == 0 {
+                return (0, false, 0, 0, 0)
+            }
+        }
+        return (user.clock_ns(CLOCK_REALTIME) / NS_PER_SEC, true, at, 0, 0)
+    }
+    let tz = word(f, W_RSI)
+    var d1: u64 = 0
+    var d2: u64 = 0
+    if a0 != 0 {
+        d1 = target(pml4, a0, 16)
+        if d1 == 0 {
+            return (0, false, 0, 0, 0)
+        }
+    }
+    if tz != 0 {
+        d2 = target(pml4, tz, 8)
+        if d2 == 0 {
+            return (0, false, 0, 0, 0)
+        }
+    }
+    (0, true, d1, d2, user.clock_ns(CLOCK_REALTIME))
+}
+
+/// Eight bytes `v` stored at kernel address `kva` (a target `target` found), one word when it is 8-aligned.
+fn store(kva: u64, v: u64) {
+    if kva % 8 == 0 {
+        // # Safety: an aligned word of a frame `target` found present, writable and the caller's own, through the HHDM,
+        // still the caller's: interrupts off since the walk, no shootdown answered (the header).
+        unsafe { (kva as *u64).write_volatile(v) }
+        return
+    }
+    var i: u64 = 0
+    while i < 8 {
+        // # Safety: as above; [kva, kva + 8) lies in the one page `target` checked.
+        unsafe { ((kva + i) as *u8).write_volatile(((v >> (i * 8)) & 0xff) as u8) }
+        i += 1
+    }
+}
+
+/// The answer's own writes, after its commit: the clock's bytes into the targets `clock_compute` found (`v` time's
+/// seconds, `ns` the clock's nanoseconds).
+fn after_commit(which: u64, v: u64, d1: u64, d2: u64, ns: u64) {
+    if which == CLOCK {
+        store(d1, ns / NS_PER_SEC)
+        store(d1 + 8, ns % NS_PER_SEC)
+        return
+    }
+    if which == TIME {
+        if d1 != 0 {
+            store(d1, v)
+        }
+        return
+    }
+    if which != TOD {
+        return
+    }
+    if d1 != 0 {
+        store(d1, ns / NS_PER_SEC)
+        store(d1 + 8, ns % NS_PER_SEC / 1000)
+    }
+    if d2 != 0 {
+        store(d2, 0)
+    }
+}
 
 /// The frame `f` answered (back to boot/isr.S as it is, its RAX the answer), or 0: the locked way, unchanged.
 pub fn answer(f: u64) -> u64 {
@@ -76,7 +201,7 @@ pub fn answer(f: u64) -> u64 {
         testwords.rp_try(s1 - 1, entry, 0, cause)
         return 0
     }
-    let (v, stands) = compute(which, f)
+    let (v, stands, d1, d2, ns) = compute(which, f)
     if !stands {
         sched.permit_close()
         count(percpu.FA_REFUSED + (COMPUTE_REFUSED - 1) * 8)
@@ -92,7 +217,7 @@ pub fn answer(f: u64) -> u64 {
         testwords.rp_try(s1 - 1, entry, t1, REVOKED)
         return 0
     }
-    after_commit(which, f, v)
+    after_commit(which, v, d1, d2, ns)
     // # Safety: as `word`; RAX, the answer.
     unsafe { ((f + W_RAX * 8) as *u64).write_volatile(v) }
     sched.fast_charge(entry)
