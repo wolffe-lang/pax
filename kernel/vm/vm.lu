@@ -1073,7 +1073,7 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
                 let v = (pa & !(PAGE - 1)) + frames.hhdm()
                 testwords.zeroing(testwords.ZS_MADVISE, v) // the zerocheck kind's count
                 var i: u64 = 0
-                while i < PAGE / 8 {
+                while i < (PAGE - 64) / 8 {
                     // # Safety: the frame behind the caller's own page,
                     // through the HHDM.
                     unsafe { ((v + i * 8) as *u64).write_volatile(0) }
