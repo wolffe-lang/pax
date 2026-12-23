@@ -2869,6 +2869,37 @@ pub fn atime_due(v: u64, ino: u64) -> bool {
     not_after(at, time_at(v, a, 1)) || not_after(at, time_at(v, a, 2))
 }
 
+/// A reader's stamp of the buffers inode `ino`'s bytes are read from, taken just after a fetch of them (kernel/tree's
+/// `vwords`): (its group descriptor's slot + 1 | its inode table block's slot + 1 << 32, that table block), or (0, 0)
+/// when either block is not in the cache or the number is out of range. `inode_held` checks it.
+pub fn inode_stamp(v: u64, ino: u64) -> (u64, u64) {
+    if ino == 0 || ino > vw(v, V_INODES) {
+        return (0, 0)
+    }
+    let (b, _o) = iloc(v, ino)
+    if b == 0 {
+        return (0, 0)
+    }
+    let d = vw(v, V_DEV)
+    let sg = block.slot_of(d, gd_block(v, (ino - 1) / vw(v, V_IPG)), bs(v))
+    let si = block.slot_of(d, b, bs(v))
+    if sg == 0 || si == 0 {
+        return (0, 0)
+    }
+    (sg | (si << 32), b)
+}
+
+/// Whether inode `ino`'s bytes are still in the buffers `inode_stamp` found (`a`, `b`, its answer): both still held,
+/// read and not failed, their device present. Then a fetch of the inode would find them there and answer as the
+/// stamp's did; false sends the reader back to a fetch (`inode`), which finds any failure since. No lookup counted.
+pub fn inode_held(v: u64, ino: u64, a: u64, b: u64) -> bool {
+    if a == 0 || ino == 0 || ino > vw(v, V_INODES) {
+        return false
+    }
+    let d = vw(v, V_DEV)
+    block.holds(a & 0xffffffff, d, gd_block(v, (ino - 1) / vw(v, V_IPG)), bs(v)) && block.holds(a >> 32, d, b, bs(v))
+}
+
 /// Whether time `a` is not after time `b` (signed nanoseconds in a u64: a time
 /// before 1970 is negative), as kernel/tree compares them.
 fn not_after(a: u64, b: u64) -> bool {
