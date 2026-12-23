@@ -134,8 +134,10 @@
 #     charge stages a hook that answers -ENOSYS, red in every row by name; ACCT-DEFER-STATIC (acct-static.py) its census;
 #   - px259 (Car 3b): the rp3b kind (`rp3b`, a staged test image, tests/mpx6-smp.d/rp3b-stage.py, at 4 and 16): the
 #     return permit through the dispatch's one test answer: RPERMIT-RACE (revocations under SIGUSR1 and RESCHED, no
-#     commit after a duty write in its window, SYSRET's return seen without a shadow, a traced thread's tries refused
-#     through exit_group's exit stop) and RPERMIT-END (no commit past a sibling's exit_group); a tree without the
+#     early commit: none after a duty write in its window had returned from put_field, its revoke done, counted in
+#     duty writes and never in clocks, so a writer preempted between its stamp and its revoke is told from a fault;
+#     SYSRET's return seen without a shadow, a traced thread's tries refused through exit_group's exit stop) and
+#     RPERMIT-END (no early commit past a sibling's exit_group); a tree without the
 #     dispatch answers -ENOSYS, red in both rows by name; RPERMIT-VETO (Car 3c: the journal veto set by a test mark,
 #     no commit while set); RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py, with 3c's V1 and V2), and
 #     RPERMIT-KEYS (every read of W_KEYS under the lock and of a PIPE waiter or the running thread: never stale);
