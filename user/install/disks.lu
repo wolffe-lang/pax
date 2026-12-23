@@ -265,7 +265,6 @@ fn allowed_preview(d: DiskPreview, allow: AllowList) -> str {
 // confirmed flow. Do not tighten the two standalone preview modes here.
 fn confirmed_reason(d: DiskPreview, allow: AllowList, non_media: int) -> str {
     if d.reason.len != 0 { return d.reason }
-    if non_media > 1 { return "another non-install disk is present" }
     let refusal = allowed_preview(d, allow)
     if refusal.len != 0 { return refusal }
     if d.table == "none detected" { return "blank disks are not supported yet" }
