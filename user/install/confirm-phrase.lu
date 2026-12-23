@@ -119,7 +119,7 @@ fn review_submit(mut s: ReviewPhrase, now: ReviewFacts, typed: str, eof: bool) -
     if s.phrase == "" || s.left == 0 { return "inactive" }
     if eof || typed == "q" { review_clear(mut s, true); return "cancelled" }
     if typed == "p" { review_clear(mut s, false); return "back" }
-    if typed == s.phrase {
+    if typed.lower() == s.phrase.lower() {
         let live = s.binding == review_record(now)
         review_clear(mut s, true)
         return if live then "accepted" else "changed"
