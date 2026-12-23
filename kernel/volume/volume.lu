@@ -56,6 +56,16 @@ pub fn atime_due(v: u64, ino: u64) -> bool {
     ext2.atime_due(v, ino)
 }
 
+/// kernel/ext2's `inode_stamp`, as it is there.
+pub fn inode_stamp(v: u64, ino: u64) -> (u64, u64) {
+    ext2.inode_stamp(v, ino)
+}
+
+/// kernel/ext2's `inode_held`, as it is there.
+pub fn inode_held(v: u64, ino: u64, a: u64, b: u64) -> bool {
+    ext2.inode_held(v, ino, a, b)
+}
+
 /// kernel/ext2's `block_size`, as it is there.
 pub fn block_size(v: u64) -> u64 {
     ext2.block_size(v)
