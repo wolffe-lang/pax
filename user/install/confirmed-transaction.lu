@@ -1,0 +1,130 @@
+//! Dormant UEFI transaction. Callers may exercise it only after a typed
+//! review receipt; no shipping entry points call it. Test checkpoints
+//! belong to the disposable fixture, not a production prompt.
+
+use diskio
+
+struct TransactionInputs { readback: ReadbackInputs, fixture_checkpoint: str, fixture_stale: bool }
+struct TransactionPermit { binding: str }
+
+fn transaction_permit(mut state: ReviewPhrase, displayed: ReviewFacts, now: ReviewFacts, typed: str, eof: bool) -> (TransactionPermit, str) {
+    let correct_review = state.binding == review_record(displayed)
+    let outcome = review_submit(mut state, now, typed, eof)
+    let binding = if correct_review && outcome == "accepted" then review_record(now) else ""
+    (TransactionPermit { binding: binding }, outcome)
+}
+
+fn transaction_zero(fd: int, wipes: List[Wipe], capacity: int) -> () ! {io} {
+    for wipe in wipes {
+        for crop in wipe.ranges {
+            let first = crop[0]
+            let span = crop[1]
+            if first < 17408 || span < 0 || first > capacity || span > capacity - first ||
+                (first < TXN_LOG_AT + TXN_LOG_BYTES && first + span > TXN_LOG_AT) { return io }
+            var at = 0
+            while at < span {
+                region chunk {
+                    let n = if span - at > 65536 then 65536 else span - at
+                    diskio.write_at(fd, first + at, diskio.zeros(n))?
+                    at += n
+                }
+            }
+        }
+    }
+    fs_sync(fd)?
+    for wipe in wipes {
+        for crop in wipe.ranges {
+            var at = 0
+            while at < crop[1] {
+                region chunk {
+                    let n = if crop[1] - at > 65536 then 65536 else crop[1] - at
+                    let bytes = diskio.exact(fd, crop[0] + at, n)?
+                    if !confirmed_zero_window(bytes) { return io }
+                    at += n
+                }
+            }
+        }
+    }
+}
+
+fn transaction_checkpoint(c: ReviewCustody, inputs: TransactionInputs, label: str) -> () ! {changed, io} {
+    if inputs.fixture_checkpoint == "" { return }
+    let rc = custody_child(c, inputs.fixture_checkpoint, [label])?
+    if rc != 0 { return io }
+}
+
+fn transaction_sync_step(c: ReviewCustody, step: CustodyStep) -> () ! {changed, io} {
+    if custody_child(c, step.executable, step.args)? != 0 { return io }
+    fs_sync(c.file_fd)?
+}
+
+fn transaction_failed(phase: str, last: str) -> int {
+    print("PAX installer / Installation not completed")
+    print("Failed during {phase}: a write or verification did not complete.")
+    print("The target may be partly written. Do not boot it. Other disks were not written.")
+    print("Last durable step: {last}.")
+    print("There is no rollback or resume. Boot the install medium and inspect the target before starting a new install.")
+    1
+}
+
+fn transaction_final_custody(c: ReviewCustody, old: CustodyReview) -> () ! {io, changed, invalid, layout_changed} {
+    custody_revalidate(c, old)?
+}
+
+// Keep the original claim: no path-based legacy execution. The path that
+// invokes this test-only transaction must check the media/census and the
+// staged options independently before supplying any permit.
+fn confirmed_transaction(c: ReviewCustody, old: CustodyReview, p: Plan, r: ReviewFacts,
+    mut permit: TransactionPermit, inputs: TransactionInputs) -> ConfirmedDone ! {invalid, io} {
+    let failed = ConfirmedDone { verified: false, node: c.target.name, model: r.model, serial: r.serial }
+    if permit.binding == "" || permit.binding != review_record(r) || r.identity != c.target.identity || r.node != c.target.name ||
+        r.layout != old.fingerprint || r.capacity != c.target.bytes || r.sector != c.target.sector ||
+        p.target.identity != c.target.identity || p.target.bytes != c.target.bytes { return invalid }
+    permit.binding = ""
+    if !account_private(inputs.readback.work) || !account_private(inputs.readback.tree) { return invalid }
+    let ops = confirmed_write_steps(p, "uefi", inputs.readback.tree, inputs.readback.attrs, inputs.readback.tools) else |_| { return invalid }
+    let clear = wipes(p)
+    let attempt = txn_id()?
+    var progress = TxnLog { used: 0, next: 0, who: txn_identity(c.target, r.model, r.serial), attempt: attempt }
+    env_set("SOURCE_DATE_EPOCH", "{INSTALL_EPOCH}") else |_| { return io }
+    transaction_checkpoint(c, inputs, "before-last-check") else |_| { return io }
+    transaction_final_custody(c, old) else |e| {
+        confirm_refuse("the disk or layout changed after review")
+        if inputs.fixture_stale && "{e}" == "layout_changed" { print("TX STALE refused before writing") }
+        return failed
+    }
+    if inputs.fixture_stale {
+        print("FAIL I-confirm-TX-STALE: changed reviewed GPT reached first-write boundary")
+        return failed
+    }
+    // No output, waiting, or second handle between final check and the
+    // first attempted mutating call. txn_append owns the bounded 64 KiB init.
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("start record", "none recorded"); return failed }
+    print("Writing /dev/{c.target.name}...")
+    transaction_checkpoint(c, inputs, "start-durable") else |_| { transaction_failed("start checkpoint", "started"); return failed }
+    transaction_sync_step(c, ops[0]) else |_| { transaction_failed("GPT", "started"); return failed }
+    readback_gpt(c, p) else |_| { transaction_failed("GPT readback", "started"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("GPT log", "started"); return failed }
+    transaction_checkpoint(c, inputs, "gpt-durable") else |_| { transaction_failed("GPT checkpoint", "GPT durable"); return failed }
+    transaction_zero(c.file_fd, clear, c.target.bytes) else |_| { transaction_failed("signature clear", "GPT durable"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("signature log", "GPT durable"); return failed }
+    for i in 1..10 {
+        transaction_sync_step(c, ops[i]) else |_| { transaction_failed("ESP", "signatures cleared"); return failed }
+    }
+    readback_fat(c, inputs.readback) else |_| { transaction_failed("ESP structure", "signatures cleared"); return failed }
+    readback_boot_files(c, inputs.readback) else |_| { transaction_failed("ESP boot files", "signatures cleared"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("ESP log", "signatures cleared"); return failed }
+    transaction_sync_step(c, ops[10]) else |_| { transaction_failed("ext3", "EFI durable"); return failed }
+    readback_root(c, p, inputs.readback) else |_| { transaction_failed("ext3 readback", "EFI durable"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("ext3 log", "EFI durable"); return failed }
+    transaction_checkpoint(c, inputs, "root-durable") else |_| { transaction_failed("ext3 checkpoint", "ext3 durable"); return failed }
+    confirm_uefi_readback(c, p, inputs.readback) else |_| { transaction_failed("final verification", "ext3 durable"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("verification log", "ext3 durable"); return failed }
+    txn_append(c.file_fd, mut progress) else |_| { transaction_failed("completion log", "readback verified"); return failed }
+    let replay = txn_report(c.file_fd, progress.who) else |_| { transaction_failed("completion readback", "readback verified"); return failed }
+    if replay.status != "complete" {
+        transaction_failed("completion readback", "readback verified")
+        return failed
+    }
+    ConfirmedDone { verified: true, node: c.target.name, model: r.model, serial: r.serial }
+}
