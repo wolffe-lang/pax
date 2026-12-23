@@ -6,9 +6,12 @@
 //! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
-//! As shipped no call is answered here yet (`pick`); the wake answer and the clock answer come next.
+//! As shipped no call is answered here yet (`pick`); the wake answer and the clock answer come next. Each processor
+//! counts what it answered, revoked and refused, by cause (`count`; kernel/percpu's FA_ words, /proc/pax-cpus' `fast`
+//! line).
 
 use klock
+use percpu
 use sched
 use testwords
 
@@ -25,6 +28,12 @@ const W_RFLAGS: u64 = 19
 fn word(f: u64, i: u64) -> u64 {
     // # Safety: `f` is the trampoline's frame (22 words), live for this call; i < 22.
     unsafe { ((f + i * 8) as *u64).read_volatile() }
+}
+
+/// One more of this processor's dispatch counts at record offset `off` (kernel/percpu's FA_ words), interrupts off.
+fn count(off: u64) {
+    let r = percpu.mine()
+    percpu.put(r, off, percpu.get(r, off) + 1)
 }
 
 fn tsc() -> u64 {
@@ -61,6 +70,7 @@ pub fn answer(f: u64) -> u64 {
     let cause = sched.permit_refusal(word(f, W_RFLAGS))
     if cause != 0 {
         sched.permit_close()
+        count(percpu.FA_REFUSED + (cause - 1) * 8)
         testwords.rp_try(s1 - 1, entry, 0, cause)
         return 0
     }
@@ -70,6 +80,7 @@ pub fn answer(f: u64) -> u64 {
     let t1 = tsc()
     if !ok {
         sched.permit_close()
+        count(percpu.FA_REVOKED)
         testwords.rp_try(s1 - 1, entry, t1, REVOKED)
         return 0
     }
@@ -77,6 +88,7 @@ pub fn answer(f: u64) -> u64 {
     // # Safety: as `word`; RAX, the answer.
     unsafe { ((f + W_RAX * 8) as *u64).write_volatile(v) }
     sched.fast_charge(entry)
+    count(percpu.FA_ANSWERS)
     testwords.rp_try(s1 - 1, entry, t1, 0)
     f
 }
