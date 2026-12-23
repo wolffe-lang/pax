@@ -97,7 +97,12 @@ fn main() -> int {
     // The screen flow is opt-in until every stage is gated. Do not
     // change options() or the original guided stream to add a screen.
     if args.len == 1 && (args[0] == "--disks" || args[0] == "--layout") {
-        return disk_choice(args[0] == "--layout")
+        return disk_choice(args[0] == "--layout", false)
+    }
+    // The confirmed flow can browse and refuse; it deliberately has no
+    // path to the legacy executor or log while its new gates are unproven.
+    if args.len == 1 && args[0] == "--guided-install" {
+        return disk_choice(true, true)
     }
     let o = options(args) else |_| {
         eprint(
