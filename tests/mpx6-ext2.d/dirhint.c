@@ -92,13 +92,13 @@ static unsigned dtype_of(mode_t m) {
 
 static void full(const char *dir, long cap_s) {
     unsigned long long c0[NC], c1[NC];
-    int ok = counters(c0) == 0;
-    long long t0 = now_ms();
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    int fd = open(dir, O_RDONLY | O_DIRECTORY); /* before the counters: its own lookup is its parent's */
     if (fd < 0) {
         printf("DH full %s open errno=%d\n", dir, errno);
         return;
     }
+    int ok = counters(c0) == 0;
+    long long t0 = now_ms(), said = t0;
     size_t cap = 1024, n = 0;
     struct ent *e = malloc(cap * sizeof *e);
     static char buf[32768];
@@ -127,8 +127,10 @@ static void full(const char *dir, long cap_s) {
                                       (unsigned long long)st.st_ino, (unsigned long long)d->ino);
             }
             n++;
-            if (n % 10000 == 0) {
-                printf("DH full %s at=%zu ms=%lld\n", dir, n, now_ms() - t0);
+            /* a line at least every 1,000 names and every 20 s, so a slow pass is never silent for long */
+            if (n % 1000 == 0 || now_ms() - said >= 20000) {
+                said = now_ms();
+                printf("DH full %s at=%zu ms=%lld\n", dir, n, said - t0);
                 fflush(stdout);
             }
         }
@@ -204,6 +206,7 @@ static void change(const char *a, const char *b) {
     printf("DH change-create fd=%d ino=%llu\n", fd >= 0 ? 0 : -1, inoc);
     stat_one(a, "n000100", "change-again", &ino2);
     full(b, 120);
+    full(a, 120); /* both listed just before the rename, so both hold hints whatever lookups do */
     snprintf(p2, sizeof p2, "%s/n000200", a);
     snprintf(q, sizeof q, "%s/m000200", b);
     stat_one(a, "n000200", "change-before", &inor);
@@ -347,9 +350,9 @@ static void race(const char *a, const char *b, long rounds) {
  * blocks back); then the pass goes on. Prints as `full` does, as check `evict DIR`. */
 static void evict(const char *dir, const char *fill, char **others, int nothers) {
     unsigned long long c0[NC], c1[NC];
-    int ok = counters(c0) == 0;
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    int fd = open(dir, O_RDONLY | O_DIRECTORY); /* before the counters, as `full` */
     if (fd < 0) { printf("DH evict %s open errno=%d\n", dir, errno); return; }
+    int ok = counters(c0) == 0;
     static char buf[32768];
     size_t cap = 1024, n = 0;
     struct ent *e = malloc(cap * sizeof *e);
