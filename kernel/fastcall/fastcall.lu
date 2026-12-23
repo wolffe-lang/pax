@@ -109,7 +109,8 @@ fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
         if tp == 0 {
             return (0, false, 0, 0, 0)
         }
-        return (0, true, tp, 0, user.clock_ns(a0))
+        let own = percpu.get(percpu.mine(), percpu.TICKS) * 10000151 // this processor's own tick count, on an application processor
+        return (0, true, tp, 0, if percpu.index() != 0 && (a0 == 1 || a0 == 4 || a0 == 6 || a0 == 7) { own } else { user.clock_ns(a0) })
     }
     if which == TIME {
         var at: u64 = 0
