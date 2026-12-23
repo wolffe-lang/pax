@@ -1830,7 +1830,8 @@ static void row_stop_write(int rounds) {
    run is read, not set. The prober sleeps through the drain's first 1.2 s in one sleep (on two processors each of its
    wake-ups takes a processor from the pair), looks where both run, waits up to 5 s in all for the drainer, then ends
    the filler and only then the drainer: a write to a pipe with no reader would be a SIGPIPE, which the kernel reports
-   and every trace row counts against the boot. A drain that reads until the pipe is empty never returns here. */
+   and every trace row counts against the boot. A drain that reads until the pipe is empty does not return within 1 s
+   here (it can come back later, when the filler is off its processor long enough to let the pipe run empty). */
 static char sb_fill[65536];
 static void row_stop_bound(void) {
     struct ln l;

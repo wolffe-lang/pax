@@ -122,11 +122,13 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            TCG a reader and a writer of a byte a call can hand the kernel lock back and forth for
                            minutes); the drains that ended at the bound are counted, never red.
               SMP-STOPWRITE-BOUND  SMP-STOPWRITE's drain, the one its rounds use, run against a writer that keeps the
-                           pipe full (up to 64 KiB a call, back to back, on processor 1; the drainer on processor 0):
-                           it must return by itself within 1 s, its bytes, its time and the filler's bytes said. A drain that reads until the
-                           pipe is empty never returns here (the probe ends it after 5 s): under TCG a reader and a
-                           writer of a byte a call can hand the kernel lock back and forth for minutes the same way
-                           (pax#1015). Not asked at one processor.
+                           pipe full (up to 64 KiB a call, back to back; the two ask for processors 1 and 0, which
+                           PAX does not yet honour, so where they run is read, not set): it must return by itself
+                           within 1 s, its bytes, its time and the filler's bytes said. A drain that reads until the
+                           pipe is empty does not return within 1 s here (the probe ends it after 5 s; it can come back
+                           later, when the filler is off its processor long enough to let the pipe run empty): under
+                           TCG a reader and a writer of a byte a call can hand the kernel lock back and forth for
+                           minutes the same way (pax#1015). Not asked at one processor.
   build       SMP-BUILD    the census's pack fixture: one job and four jobs, three interleaved rounds, at
                            -smp 1 and -smp N; 15 pack/index pairs as the host oracle's; at -smp N the
                            gate `active N`, and with --scaling gate under KVM the four-job wall 1.6
