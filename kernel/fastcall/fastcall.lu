@@ -90,7 +90,7 @@ fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
 /// The kernel (HHDM) address of the user range [va, va + len) when it lies inside one page of the caller's own that is
 /// present and writable (kernel/paging's `user_leaf`), else 0: the locked way. The walk reads each level once.
 fn target(pml4: u64, va: u64, len: u64) -> u64 {
-    if va >= paging.USER_TOP || va % PAGE > PAGE - len {
+    if va >= paging.USER_TOP {
         return 0
     }
     let e = paging.user_leaf(pml4, va)
@@ -159,13 +159,14 @@ fn store(kva: u64, v: u64) {
 /// seconds, `ns` the clock's nanoseconds).
 fn after_commit(which: u64, v: u64, d1: u64, d2: u64, ns: u64) {
     if which == CLOCK {
-        store(d1, ns / NS_PER_SEC)
-        store(d1 + 8, ns % NS_PER_SEC)
+        let end = d1 - d1 % PAGE + PAGE // the bytes past the target's first page dropped
+        store_in(d1, ns / NS_PER_SEC, end)
+        store_in(d1 + 8, ns % NS_PER_SEC, end)
         return
     }
     if which == TIME {
         if d1 != 0 {
-            store(d1, v)
+            store_in(d1, v, d1 - d1 % PAGE + PAGE)
         }
         return
     }
@@ -173,11 +174,22 @@ fn after_commit(which: u64, v: u64, d1: u64, d2: u64, ns: u64) {
         return
     }
     if d1 != 0 {
-        store(d1, ns / NS_PER_SEC)
-        store(d1 + 8, ns % NS_PER_SEC / 1000)
+        let end = d1 - d1 % PAGE + PAGE
+        store_in(d1, ns / NS_PER_SEC, end)
+        store_in(d1 + 8, ns % NS_PER_SEC / 1000, end)
     }
     if d2 != 0 {
-        store(d2, 0)
+        store_in(d2, 0, d2 - d2 % PAGE + PAGE)
+    }
+}
+
+/// The bytes of `v` that lie below `end`, from `kva`.
+fn store_in(kva: u64, v: u64, end: u64) {
+    var i: u64 = 0
+    while i < 8 && kva + i < end {
+        // # Safety: a byte of the page `target` found, through the HHDM.
+        unsafe { ((kva + i) as *u8).write_volatile(((v >> (i * 8)) & 0xff) as u8) }
+        i += 1
     }
 }
 
