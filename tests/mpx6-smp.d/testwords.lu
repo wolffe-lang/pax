@@ -3018,8 +3018,20 @@ pub fn disk_text(base: u64) -> u64 {
 // commits, 5 duty writes, 6 refused for a tracer, 7 refused for a pending signal, 8 refused otherwise, 9 the watched
 // slot + 1, 10 the TSC of its last duty write, 11 (Car 3c) refused for the journal veto. A bad commit: committed with a duty write stamped inside its window at
 // least 2,000 cycles before the commit (correct code revokes within tens of cycles of the write, failing the commit).
+// A bad commit is also what a writer delayed between its stamp and its revoke makes with no fault (a host that
+// preempts the writer's processor there for longer than the rest of the window), so the race's verdict is the
+// witness's, words 352..358 (counters 12..18), which counts in duty writes, never in clocks: 12 the duty writes when
+// the try opened, 13 the duty writes and 14 the duty writes whose put_field had returned (its revoke done), both read
+// just before the commit, 15 the duty writes whose put_field has returned (`rp_handled`, under the kernel lock: the
+// duty writes and their put_fields are serialized), 16 early commits, 17 late commits, 18 the longest stamp-to-return
+// of a duty write (its writer's own TSC). An early commit: committed although a duty write stamped after its open had
+// returned from put_field before its commit (14 > 12), a fault whatever the host does (the revoke, done before the
+// commit, must fail it; or, the revoke's load being before the open, the refusal read after the open must see the
+// write). A late commit: committed with a duty write stamped after its open whose put_field had not returned before
+// its commit (13 > 12, 14 = 12): its writer was still between its write and its revoke, the commit first, which the
+// protocol allows (the writer's IPI follows).
 fn rp_addr(i: u64) -> u64 {
-    dir() + (336 + i) * 8
+    dir() + (if i < 12 { 336 + i } else { 340 + i }) * 8
 }
 
 fn rp_add(i: u64) {
@@ -3027,9 +3039,9 @@ fn rp_add(i: u64) {
     let _o = unsafe { (rp_addr(i) as *u64).atomic_add(1, Order.seq_cst) }
 }
 
-/// Counter `i` (below 11); 0 before the ledger's page.
+/// Counter `i` (below 19); 0 before the ledger's page.
 pub fn rp_get(i: u64) -> u64 {
-    if dir() == 0 || i >= 12 {
+    if dir() == 0 || i >= 19 {
         return 0
     }
     // # Safety: as `rp_add`.
@@ -3042,12 +3054,51 @@ pub fn rp_watch(s: u64) -> u64 {
         return 0
     }
     var i: u64 = 0
-    while i < 12 {
+    while i < 19 {
         // # Safety: as `rp_add`.
         unsafe { (rp_addr(i) as *u64).atomic_store(if i == 9 { s + 1 } else { 0 }, Order.seq_cst) }
         i += 1
     }
     0
+}
+
+fn rp_set(i: u64, v: u64) {
+    // # Safety: as `rp_add`.
+    unsafe { (rp_addr(i) as *u64).atomic_store(v, Order.seq_cst) }
+}
+
+/// The witness (the header's words 12..18): the watched slot's put_field of field `off` has returned, its duty write
+/// (if `off` is one) stamped and revoked; under the kernel lock (rp3b-stage.py calls it at put_field's end).
+pub fn rp_handled(s: u64) {
+    if dir() == 0 || rp_get(9) != s + 1 {
+        return
+    }
+    let d = rp_get(5)
+    if rp_get(15) != d {
+        let gap = tsc() - rp_get(10) // the stamp `rp_duty` took on this processor in this put_field
+        if gap > rp_get(18) {
+            rp_set(18, gap)
+        }
+        rp_set(15, d)
+    }
+}
+
+/// The witness: the watched slot's try opened (rp3b-stage.py, right after kernel/fastcall's permit_open).
+pub fn rp_open_seen(s: u64) {
+    if dir() == 0 || rp_get(9) != s + 1 {
+        return
+    }
+    rp_set(12, rp_get(5))
+}
+
+/// The witness: the watched slot's try about to commit (rp3b-stage.py, right before kernel/fastcall's permit_commit):
+/// the duty writes, then those whose put_field has returned.
+pub fn rp_commit_seen(s: u64) {
+    if dir() == 0 || rp_get(9) != s + 1 {
+        return
+    }
+    rp_set(13, rp_get(5))
+    rp_set(14, rp_get(15))
 }
 
 pub fn rp_duty(s: u64) {
@@ -3069,6 +3120,12 @@ pub fn rp_try(s: u64, open: u64, commit: u64, outcome: u64) {
         let last = rp_get(10)
         if last > open && last + 2000 <= commit {
             rp_add(4)
+        }
+        let opened = rp_get(12)
+        if rp_get(14) > opened {
+            rp_add(16) // early: a duty write after the open had returned from put_field before the commit
+        } else if rp_get(13) > opened {
+            rp_add(17) // late: a duty write after the open still between its write and its revoke at the commit
         }
     } else if outcome == 100 {
         rp_add(2)
