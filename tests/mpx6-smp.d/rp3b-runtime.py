@@ -17,8 +17,9 @@ RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits 
 RPERMIT-COUNTS /proc/pax-cpus' `fast` line, the dispatch's own counts summed over the processors, read last: its
               answers, revoked commits and refusals by each of the nine causes equal every thread's tries by outcome
               (the test words' `all` line, read just before it), its wakes 0 (no answer here is a wake); exposure:
-              some tries committed, revoked, refused for a pending signal, for a tracer and (with Car 3c) for the
-              veto, and refused by the compute (`waiters`) at most once for each of the probe's refusing tries
+              some tries committed, revoked, refused for a tracer and (with Car 3c) for the veto, and refused by the
+              compute (`waiters`) at most once for each of the probe's refusing tries. A pending signal's refusals
+              are compared, never required: the race makes 0 to 10 a boot (0 in 30 of 204 boots seen under KVM)
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
 zero."""
 import re
@@ -68,7 +69,7 @@ def counts(text, why):
     if wakes:
         why.append(f'fast wakes {wakes} with no wake answered here')
     veto = not re.search(r'^SMP-RP3B veto absent', text, re.M)
-    for name, v in (('committed', committed), ('revoked', revoked), ('pending', refused[0]), ('tracer', refused[1]),
+    for name, v in (('committed', committed), ('revoked', revoked), ('tracer', refused[1]),
                     ('veto', refused[7] if veto else 1), ('waiters', refused[8])):
         if v == 0:
             why.append(f'no try {name if name in ("committed", "revoked") else "refused for " + name} (no exposure)')
@@ -209,6 +210,8 @@ def selftest():
         ('an answer uncounted', fixture(fast=('answers 8241', 'answers 8240')), {'RPERMIT-COUNTS'}),
         ('a revoke uncounted', fixture(fast=('revoked 901', 'revoked 0')), {'RPERMIT-COUNTS'}),
         ('a wake counted', fixture(fast=('wakes 0', 'wakes 1')), {'RPERMIT-COUNTS'}),
+        ('no try refused for a pending signal (the race makes 0 to 10): green',
+         fixture(all=('pending 100', 'pending 0'), fast=('pending 100', 'pending 0')), set()),
         ('no compute refused (no exposure)', fixture(all=('waiters 100', 'waiters 0'), fast=('waiters 100', 'waiters 0')),
          {'RPERMIT-COUNTS'}),
         ('more computes refused than asked', fixture(all=('waiters 100', 'waiters 101'),
