@@ -42,13 +42,20 @@ static const char *cname[NC] = {"lookups", "find-blocks", "list-blocks", "hits",
 
 static const char *io_file = "/proc/pax-io";
 
+/* The ext2-dir line's counters from /proc/pax-io, read whole (it is one page, and the block counters' lines come
+ * first): 0, or -1 when the file or a counter is missing. */
 static int counters(unsigned long long *c) {
-    char buf[1024];
+    static char buf[4097];
     int fd = open(io_file, O_RDONLY);
     if (fd < 0) return -1;
-    ssize_t n = read(fd, buf, sizeof buf - 1);
+    size_t n = 0;
+    while (n < sizeof buf - 1) {
+        ssize_t k = read(fd, buf + n, sizeof buf - 1 - n);
+        if (k <= 0) break;
+        n += (size_t)k;
+    }
     close(fd);
-    if (n <= 0) return -1;
+    if (n == 0) return -1;
     buf[n] = 0;
     char *p = strstr(buf, "ext2-dir ");
     if (!p) return -1;
