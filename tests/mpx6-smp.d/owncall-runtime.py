@@ -101,9 +101,10 @@ def evaluate(text,cpus,table=TABLE):
  if re.search(r'^PANIC |^FAIL ',text,re.M):out['MEM-OWNCALL-COPY'].append('panic or probe failure')
  return out
 
-GOOD='end-after-seen-us 40 ender-after-seen-us 45 caller-back 0' # the ended line's end: as the fixture prints it
+GOOD='read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0' # the ended line's end: as the fixture prints it
+HOLD_LINE="testwords: pax.brkgap=100000 (a test kernel): kernel/vm's brk waits that many us between checking its pages and mapping them\n" # the boot's hold word
 def fixture(cpus,table=TABLE):
- t='SMP-OWNCALL validation checks 8 good 8 restored 1\n'+''.join('SMP-OWNCALL '+r['name']+' plain ok 1\n' for r in table)
+ t=HOLD_LINE+'SMP-OWNCALL validation checks 8 good 8 restored 1\n'+''.join('SMP-OWNCALL '+r['name']+' plain ok 1\n' for r in table)
  if cpus<4:return t+'SMP-OWNCALL forced not-asked cpus '+str(cpus)+'\nSMP-OWNCALL done\n'
  w=0;f=0
  for r in table:
@@ -113,7 +114,7 @@ def fixture(cpus,table=TABLE):
     keys=' '+str(key) if phase=='inwait' else ''
     t+='SMP-OWNCALL-PROC '+r['name']+'-'+mode+'-'+phase+' begin\n'+f'mmrestart waits {w+(phase=="after")} refused {f+(mode=="ended" and phase=="after")} stale 0\nmmrestart keys{keys}\n'+'SMP-OWNCALL-PROC '+r['name']+'-'+mode+'-'+phase+' end\n'
    if mode=='success':t+='SMP-OWNCALL '+r['name']+' success seen 1 before-copy 1 pulses 8 ret 0 ok 1 waits 1 refused 0 stale 0 status 0x0\n'
-   else:t+='SMP-OWNCALL '+r['name']+' ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\n';f+=1
+   else:t+='SMP-OWNCALL '+r['name']+' ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\n';f+=1
    w+=1
  return t+'SMP-OWNCALL done\n'
 
@@ -131,7 +132,9 @@ def ended_variant(t,name,shape,tries=4):
  not-armed line beside an armed round; late: more missed tries than the bound, then armed; endlate: armed, seen
  waiting by the read before the end, the end sent 3 s after that read, the group exited by itself before its ender
  ran, and the caller returned unrefused; backlate: the ender ran 900 ms after that read, the caller back from its call
- by then; enderlate: the ender ran 50 ms after it, the caller not back."""
+ by then; enderlate: the ender ran 50 ms after it, the caller not back. Under emulation the read before the end takes
+ tens of ms of its own (read-us); the end's times run from that read's end: slowread, a 54 ms read and the ender 600 us
+ after it, the caller not back; slowlate, the same read and the ender 12 ms after it."""
  a=t.index('SMP-OWNCALL-PROC '+name+'-ended-before begin')
  m=re.compile(r'^SMP-OWNCALL '+re.escape(name)+r' ended seen [^\n]*\n',re.M).search(t,a)
  block=t[a:m.end()];gone='SMP-OWNCALL %s ended not armed in %d tries\n'%(name,tries)
@@ -144,16 +147,18 @@ def ended_variant(t,name,shape,tries=4):
  b0=counters_of('before')
  if shape=='unarmed':
   b=after_as(int(b0[1]),int(b0[2]));b=re.sub(re.escape(tag('inwait'))+r'(mmrestart waits \d+ refused \d+ stale \d+\nmmrestart keys)(?: \d+)*',lambda x:tag('inwait')+x[1],b)
-  b=line('0 before-copy 0 returned 1 untouched 0 waits 0 refused 0 stale 0 status 0x0 end-after-seen-us 40 ender none')
+  b=line('0 before-copy 0 returned 1 untouched 0 waits 0 refused 0 stale 0 status 0x0 read-us 3000 end-after-seen-us 40 ender none')
  elif shape=='exhausted':b=_miss(name,tries)+gone
  elif shape=='third':b=_miss(name,2)+block
- elif shape=='returned':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0')
+ elif shape=='returned':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0')
  elif shape=='short':b=_miss(name,tries-1)+gone
  elif shape=='both':b=_miss(name,tries)+gone+block
  elif shape=='late':b=_miss(name,tries)+block
- elif shape=='endlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x0 end-after-seen-us 3000000 ender none')
- elif shape=='backlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 900000 caller-back 1')
- elif shape=='enderlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 50000 caller-back 0')
+ elif shape=='endlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x0 read-us 3000 end-after-seen-us 3000000 ender none')
+ elif shape=='backlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 900000 caller-back 1')
+ elif shape=='enderlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 50000 caller-back 0')
+ elif shape=='slowread':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 read-us 54000 end-after-seen-us 20 ender-after-seen-us 600 caller-back 0')
+ elif shape=='slowlate':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500 read-us 54000 end-after-seen-us 20 ender-after-seen-us 12000 caller-back 0')
  else:raise ValueError(shape)
  return t[:a]+b+t[m.end():]
 
@@ -170,13 +175,13 @@ def selftest():
    ('ret 0 ok 1 waits 1 refused 0 stale 0 status 0x0\nSMP-OWNCALL-PROC readlink-ended','ret 0 ok 0 waits 1 refused 0 stale 0 status 0x0\nSMP-OWNCALL-PROC readlink-ended',ROWS[0]),
    ('readlink ended seen 1 before-copy 1 returned 0','readlink ended seen 1 before-copy 1 returned 1',ROWS[2]),
    ('readlink ended seen 1 before-copy 1 returned 0 untouched 1','readlink ended seen 1 before-copy 1 returned 0 untouched 0',ROWS[2]),
-   ('untouched 1 waits 1 refused 1 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl','untouched 1 waits 1 refused 1 stale 0 status 0x9 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl',ROWS[2]),
+   ('untouched 1 waits 1 refused 1 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl','untouched 1 waits 1 refused 1 stale 0 status 0x9 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl',ROWS[2]),
    ('SMP-OWNCALL-PROC readlink-success-inwait begin\nmmrestart waits 2 refused 1 stale 0\nmmrestart keys 90','SMP-OWNCALL-PROC readlink-success-inwait begin\nmmrestart waits 2 refused 1 stale 0\nmmrestart keys 15',ROWS[1]),
    ('SMP-OWNCALL-PROC prctl-set-name-success-inwait end','missing',ROWS[1]),
    ('SMP-OWNCALL prctl-set-name success seen 1','SMP-OWNCALL prctl-set-name success seen 0',ROWS[1])):
   bad=t.replace(old,new,1);assert bad!=t,old;assert evaluate(bad,4,table)[row],old;n+=1
  # the native outside-kill round, as every forced boot of the sigmask kind printed it: the copy done, death at the return
- kill=t.replace('SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0','SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 0 waits 1 refused 0 stale 0 status 0x9 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0')
+ kill=t.replace('SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0','SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 0 waits 1 refused 0 stale 0 status 0x9 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0')
  kill=kill.replace('SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 1 stale 0','SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 0 stale 0')
  assert kill!=t and {k for k,v in evaluate(kill,4,table).items() if v}=={ROWS[2]};n+=1
  assert not evaluate(fixture(4,table),4,table)['MM-OWNCALL-OFFLOCK'] and evaluate(fixture(4,table[:1]),4,table)['MM-OWNCALL-OFFLOCK'],'a table call never driven';n+=1
@@ -203,17 +208,26 @@ def selftest():
   assert any(w.startswith(REFUSAL) and w.endswith('(still waiting by its key 45 us before its group was ended, not yet back from its call)') for w in why),why;n+=1
   for shape,when in (('endlate','(last seen waiting 3000000 us before its end was sent, and its group had exited by itself: the end came late)'),
                      ('backlate','(last seen waiting 900000 us before its group was ended, back from its call by then: the end came late)'),
-                     ('enderlate','(last seen waiting 50000 us before its group was ended: the end came late)')):
+                     ('enderlate','(last seen waiting 50000 us before its group was ended, past a tenth of its 100000 us hold: the end came late)'),
+                     # an emulated-size read (54 ms) is not the gap the kernel could act in: the end's times run from
+                     # the read's end, and the line between the two readings is a tenth of the boot's own hold
+                     ('slowread','(still waiting by its key 600 us before its group was ended, not yet back from its call)'),
+                     ('slowlate','(last seen waiting 12000 us before its group was ended, past a tenth of its 100000 us hold: the end came late)')):
    why=ended_rows(shape,c)
    assert any(w.startswith(REFUSAL) and w.endswith(when) for w in why) and not any(w.startswith(NOT_ARMED) for w in why),(shape,why);n+=1
+ # the line is the boot's own hold word over ten: a longer hold moves it, and a serial with no hold word tells neither
+ long=ended_variant(fixture(16,table),'readlink','slowlate').replace('pax.brkgap=100000 ','pax.brkgap=200000 ',1)
+ assert any(w.endswith('(still waiting by its key 12000 us before its group was ended, not yet back from its call)') for w in evaluate(long,16,table)[ROWS[2]]),'a 200 ms hold: 12 ms inside its tenth';n+=1
+ nohold=ended_variant(fixture(16,table),'readlink','returned').replace(HOLD_LINE,'',1)
+ assert any(w.endswith('(still waiting by its key 45 us before its group was ended, not yet back from its call; no hold word in the serial, so not told from a late end)') for w in evaluate(nohold,16,table)[ROWS[2]]),'no hold word';n+=1
  for shape,want in (('short','names 4 tries, 3 printed'),('both','missing/duplicate ended-caller round'),('late','4 missed tries before it was armed')):
   why=ended_rows(shape);assert any(want in w for w in why) and not any(w.startswith(REFUSAL) for w in why),(shape,why);n+=1
  old=ended_variant(fixture(4,table),'readlink','exhausted').replace('no restart wait counted','it met no hold')
  why=evaluate(old,4,table)[ROWS[2]];assert why and not any('not armed' in w for w in why),('the old reasons read',why);n+=1
- bare=fixture(4,table).replace(' status 0x500 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl',' status 0x500\nSMP-OWNCALL-PROC prctl',1)
+ bare=fixture(4,table).replace(' status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0\nSMP-OWNCALL-PROC prctl',' status 0x500\nSMP-OWNCALL-PROC prctl',1)
  assert bare!=fixture(4,table) and any('missing/duplicate ended-caller round' in w for w in evaluate(bare,4,table)[ROWS[2]]),'an ended line without the end\'s time';n+=1
- for cut in (' caller-back 0',' ender-after-seen-us 45'):
-  bare=fixture(4,table).replace(' '+GOOD[GOOD.index('end-after'):]+'\nSMP-OWNCALL-PROC prctl',' '+GOOD[GOOD.index('end-after'):].replace(cut,'',1)+'\nSMP-OWNCALL-PROC prctl',1)
+ for cut in (' caller-back 0',' ender-after-seen-us 45','read-us 3000 '):
+  bare=fixture(4,table).replace(' '+GOOD+'\nSMP-OWNCALL-PROC prctl',' '+GOOD.replace(cut,'',1)+'\nSMP-OWNCALL-PROC prctl',1)
   assert bare!=fixture(4,table) and any('missing/duplicate ended-caller round' in w for w in evaluate(bare,4,table)[ROWS[2]]),('an ended line without the ender\'s',cut);n+=1
  mixed=ended_variant(fixture(4,table),'readlink','exhausted')
  assert any(w.endswith('in 4 tries, by the look in 2 and by the read before the end in 2 (a forcing failure: no refusal was asked)') for w in evaluate(mixed,4,table)[ROWS[2]]),'tries gone by the end, counted'
