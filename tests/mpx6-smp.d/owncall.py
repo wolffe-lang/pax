@@ -153,11 +153,14 @@ def probe_rows(probe):
 # four tries leave a round unarmed about 2e-7 and 2e-3 of the time (about 2% of boots on that host). A missed try
 # costs the look's 1.2 s and its caller's run to its own end, about 1.7 s, so a boot whose every round missed every
 # try would run about 9 x 3 x 1.7 = 46 s longer than the 20 s a hosted one takes now, inside its 180 s bound.
-# OC_FORCE_MISS is a control's alone: the shipped probe has it 0.
+# OC_FORCE_MISS is a control's alone: the shipped probe has it 0. A missed try says whether a restart wait was counted
+# while it ran, in the words the judge reads; `mmrestart waits` is the kernel's total, any caller's, so a counted wait
+# does not show that this try's caller waited.
 TRIES=4
 ARMED='if(ended && !seen) { oc_miss('
 TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)',
-        '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',ARMED,' not seen: waits ',' ended not armed in ','OC->end=1','oc_validation','NR_SIGPROCMASK')
+        '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',ARMED,' not seen: waits ',', no restart wait counted',', a restart wait counted, its key never seen',
+        ' ended not armed in ','OC->end=1','oc_validation','NR_SIGPROCMASK')
 OBSERVER='static int oc_wait_key(U key) {\n'
 def layout_why(probe,driver,main,table=TABLE):
  why=['missing guest binding '+s for s in TOKENS if s not in probe]
