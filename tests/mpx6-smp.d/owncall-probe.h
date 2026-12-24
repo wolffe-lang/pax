@@ -4,8 +4,12 @@
 #define OC_GAP_CANARY 0x5105facebadc0001ul
 #define OC_BIT (1ul << (SIGUSR1 - 1))
 #define OC_OUT 64
+/* An ended round's tries to be armed (pax#1055; owncall.py's TRIES says why), and a control's switch alone: 1 makes
+   each ended round's caller call after the hold, so no look can see it waiting. */
+#define OC_TRIES 4
+#define OC_FORCE_MISS 0
 struct oc_shared {
-    volatile U ready, go, started, stop, returned, ending, end, ok;
+    volatile U ready, go, started, held, stop, returned, ending, end, ok;
     volatile L ret;
     volatile U out[OC_OUT];
 };
@@ -50,6 +54,7 @@ static void oc_holder(void *unused) {
     while(!OC->go) yield();
     OC->started=1;
     if((U)brk_to(top)!=top) exit_group(122); /* bounded pax.brkgap with the shared mm word held */
+    OC->held=1; /* the hold is over */
     while(!OC->stop) yield();
     brk_to(base);
 }
@@ -185,7 +190,7 @@ static const struct oc_call OC_CALLS[] = {
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
-    OC->ready=OC->go=OC->started=OC->stop=OC->returned=OC->end=OC->ok=0;OC->ending=(U)ended;OC->ret=-999;
+    OC->ready=OC->go=OC->started=OC->held=OC->stop=OC->returned=OC->end=OC->ok=0;OC->ending=(U)ended;OC->ret=-999;
     for(int j=0;j<OC_OUT;j++) OC->out[j]=OC_GAP_CANARY;
 }
 /* Once, unforced, at every processor count: the call's own result, output and effect. */
@@ -205,35 +210,65 @@ static void oc_child(int i) {
     OC->go=1;
     if(!await(&OC->started,1000)) exit_group(124);
     oc_spin(20); /* let the holder enter its bounded 100 ms brk island; missing overlap fails, never skips */
+    if(OC_FORCE_MISS && OC->ending && !await(&OC->held,2000)) exit_group(126); /* a control's: call after the hold */
     OC->ret=OC_CALLS[i].call();
     sc(NR_GETPPID,RS_DISARM,0,0);
     OC->ok=(U)OC_CALLS[i].check(OC->ret);OC->returned=1;
     OC->stop=1;join(&h);exit_group(0);
 }
-static void oc_round(int i,int ended) {
-    const struct oc_call *c=&OC_CALLS[i];U key=c->nr+1;
-    oc_reset(ended);
-    struct oc_stats before={0},after={0};oc_stats_read(&before);
-    oc_dump(c->name,ended,"before");
-    sc(NR_GETPPID,RS_ARM,0,0);
-    L child=fork();if(child==0) oc_child(i);
-    int seen=child>0 && oc_wait_key(key);int before_copy=seen && oc_untouched() && OC->returned==0;
-    oc_dump(c->name,ended,"inwait");
-    U pulses=0;
-    if(seen) for(int k=0;k<8;k++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
-    if(ended && child>0) OC->end=1; /* its group ends in place while the caller waits: status 0x500 */
+/* pax#1055: an ended round is ended only once armed, its caller seen waiting by its key within the look, so that its
+   group's end lands while it waits. A try whose look missed ends nothing: its caller runs to its own end, the try says
+   what the caller did (it met no hold, or it waited between two of the look's reads), and the round starts again with
+   a fresh child, at most OC_TRIES tries in all (owncall.py's TRIES, and why that bound); a round never armed says so
+   in its own line. The armed try prints the round's usual dumps and line, its `before` read ahead of its fork and
+   printed after its child ended, so a missed try leaves no dump behind and the look's window is today's. A success
+   round is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
+static char oc_before[16384];
+static void oc_miss(const struct oc_call *c,int t,L child,const struct oc_stats *before) {
     int status=-1;if(child>0) wait4(child,&status,0,0);
     sc(NR_GETPPID,RS_DISARM,0,0);
-    U deadline=rdtsc()+cycles_of_ms(1500);
-    do {
-        if(oc_stats_read(&after) && !oc_has(&after,key) && (!ended || after.refused>before.refused)) break;
-        nap(1000000);
-    } while(rdtsc()<deadline);
-    oc_dump(c->name,ended,"after");
-    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l,ended ? " ended seen " : " success seen ");ld(&l,seen);ls(&l," before-copy ");ld(&l,before_copy);
-    if(ended) { ls(&l," returned ");ld(&l,OC->returned);ls(&l," untouched ");ld(&l,oc_untouched()); }
-    else { ls(&l," pulses ");ld(&l,pulses);ls(&l," ret ");lsd(&l,OC->ret);ls(&l," ok ");ld(&l,OC->ok); }
-    ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);le(&l);
+    struct oc_stats after=*before;oc_stats_read(&after);
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended try ");ld(&l,(U)t);ls(&l," not seen: waits ");ld(&l,after.waits-before->waits);
+    ls(&l," refused ");ld(&l,after.refused-before->refused);ls(&l," returned ");ld(&l,OC->returned);ls(&l," status ");lx(&l,(U)status);
+    ls(&l,after.waits==before->waits ? ", it met no hold" : ", it waited between the looks");le(&l);
+}
+static void oc_round(int i,int ended) {
+    const struct oc_call *c=&OC_CALLS[i];U key=c->nr+1;
+    for(int t=1;t<=(ended ? OC_TRIES : 1);t++) {
+        oc_reset(ended);
+        struct oc_stats before={0},after={0};oc_stats_read(&before);
+        L nb=0;
+        if(ended) nb=readfile("/proc/pax-klock",oc_before,sizeof oc_before); else oc_dump(c->name,ended,"before");
+        sc(NR_GETPPID,RS_ARM,0,0);
+        L child=fork();if(child==0) oc_child(i);
+        int seen=child>0 && oc_wait_key(key);
+        if(ended && !seen) { oc_miss(c,t,child,&before);continue; }
+        int before_copy=seen && oc_untouched() && OC->returned==0;
+        oc_dump(c->name,ended,"inwait");
+        U pulses=0;
+        if(seen) for(int k=0;k<8;k++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
+        if(ended && child>0) OC->end=1; /* armed: its group ends in place while the caller waits: status 0x500 */
+        int status=-1;if(child>0) wait4(child,&status,0,0);
+        sc(NR_GETPPID,RS_DISARM,0,0);
+        if(ended) {
+            struct ln b,e;b.n=e.n=0;
+            ls(&b,"SMP-OWNCALL-PROC ");ls(&b,c->name);ls(&b,"-ended-before begin");lc(&b,0);
+            ls(&e,"SMP-OWNCALL-PROC ");ls(&e,c->name);ls(&e,"-ended-before end");lc(&e,0);
+            klock_say(b.b,e.b,oc_before,nb);
+        }
+        U deadline=rdtsc()+cycles_of_ms(1500);
+        do {
+            if(oc_stats_read(&after) && !oc_has(&after,key) && (!ended || after.refused>before.refused)) break;
+            nap(1000000);
+        } while(rdtsc()<deadline);
+        oc_dump(c->name,ended,"after");
+        struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l,ended ? " ended seen " : " success seen ");ld(&l,seen);ls(&l," before-copy ");ld(&l,before_copy);
+        if(ended) { ls(&l," returned ");ld(&l,OC->returned);ls(&l," untouched ");ld(&l,oc_untouched()); }
+        else { ls(&l," pulses ");ld(&l,pulses);ls(&l," ret ");lsd(&l,OC->ret);ls(&l," ok ");ld(&l,OC->ok); }
+        ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);le(&l);
+        return;
+    }
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended not armed in ");ld(&l,OC_TRIES);ls(&l," tries");le(&l);
 }
 static void row_owncall(void) {
     OC=shared_page();if(failed_ret((L)OC)) { say("FAIL owncall shared page");return; }
