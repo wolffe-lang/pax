@@ -409,6 +409,13 @@ def main():
     if a.strict and a.contender is None: parser.error('strict mode needs the contender witness')
     if a.plant and (not a.strict or a.case not in ('GPT','FAT','EXT3','CONFIG','BIOS')): parser.error('invalid plant row')
     if a.setup_plant and not a.strict: parser.error('plant setup is strict-only')
+    # readback-select.c execs the strict checker only when built with -DPAX_READBACK_STRICT; a selector of the
+    # other kind would boot every guest into a checker its initramfs does not hold.
+    names=(b'/bin/pax-readback-check\0',b'/bin/pax-readback-baseline-check\0')
+    want,other=names if a.strict else names[::-1]
+    selector=a.select.read_bytes()
+    check(want in selector and other not in selector,
+          f'selector {a.select.name} does not exec {want[:-1].decode()}, the {"strict" if a.strict else "legacy"} checker')
     if a.setup: build(a)
     elif a.setup_plant: prepare_plant(a)
     elif a.case: proof(a,a.case)
