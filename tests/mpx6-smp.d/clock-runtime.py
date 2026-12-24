@@ -5,6 +5,10 @@ wakes (/proc/pax-cpus): the clock calls answered before the lock. Every guest ca
 aligned private page, which must be answered before the lock: a kernel without the clock answer is red there first.
 CLOCK-FAST-TAKEN   160,000 calls (each clock 0-11, time with and without a pointer, gettimeofday with tv and with tv
                    and tz), none failed: the lock taken for at most 1% of them, at least 99% answered before it
+CLOCK-FAST-FORKED  the same from the main thread of a forked and exec'd process (the shape of every compiler process:
+                   its trace record holds its parent's id and its exec's thread id): 20,000 calls into a private page,
+                   none failed, none refused for a trace word, at least 99% answered before the lock, the lock taken for
+                   at most 1%; its parent the probe (pid 1) and its status 0
 CLOCK-FAST-AGREE   for each clock, 1,000 triples fast, locked (across a page boundary), fast: none failed, each in order,
                    each reading the same residue modulo a tick (0 for the tick clocks, the epoch's for the wall clocks);
                    gettimeofday and time (fast and locked) inside the REALTIME reads around them, the wall clock's offset
@@ -38,7 +42,7 @@ A missing, duplicate or malformed line is red by name; missing never counts as z
 import re
 import sys
 
-ROWS = ('CLOCK-FAST-TAKEN', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
+ROWS = ('CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
         'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP')
 NS = 10_000_151
 CASES = {
@@ -52,6 +56,7 @@ CASES = {
 FAST = {'backed-2', 'cow-2'}  # the cases whose calls the answer takes; every other case's go the locked way
 BOUND_S = 20  # clock-probe.h's CL_BOUND_S
 UNMAP_ROUNDS, UNMAP_EFAULTS, UNMAP_ANSWERS = 1000, 100, 100000  # clock-probe.h's unmap floors
+FORKED_CALLS = 20000  # clock-probe.h's CL_FORKED_CALLS
 NUM = r'(-?\d+|-)'
 
 
@@ -185,6 +190,25 @@ def evaluate(text, n_cpus, untimed=''):
             w.append(f'took the kernel lock {d["other"]} times over {d["calls"]} clock calls')
         if d['answers'] < d['calls'] * 99 // 100:
             w.append(f'answered {d["answers"]} of {d["calls"]} clock calls before the lock')
+    w = out['CLOCK-FAST-FORKED']
+    f = one(text, 'forked ', w, 'forked')
+    if f and need(f, ('calls', 'bad', 'other', 'answers', 'trace', 'ppid'), w, 'forked'):
+        n = f['calls']
+        if n != FORKED_CALLS:
+            w.append(f'{n} calls, want {FORKED_CALLS}')
+        if f['bad']:
+            w.append(f'{f["bad"]} calls failed')
+        if f['trace']:
+            w.append(f'{f["trace"]} of {n} calls refused for a trace word in a forked and exec\'d process\'s main thread')
+        if f['answers'] < n * 99 // 100:
+            w.append(f'a forked and exec\'d process\'s main thread: answered {f["answers"]} of {n} clock calls before the lock')
+        if f['other'] > n // 100:
+            w.append(f'a forked and exec\'d process\'s main thread: took the kernel lock {f["other"]} times over {n} clock calls')
+        if f['ppid'] != 1:
+            w.append(f'not forced: the caller\'s parent is {f["ppid"]}, not the probe (pid 1)')
+    st = one(text, 'forked-status ', w, 'forked-status')
+    if st is not None and lines(text, 'forked-status ')[0].strip() != '0':
+        w.append(f'the forked child\'s status {lines(text, "forked-status ")[0].strip()}, want 0')
     w = out['CLOCK-FAST-AGREE']
     clocks = lines(text, 'agree clock ')
     if len(clocks) != 12:
@@ -303,7 +327,8 @@ def info(text):
 # --- the self-test ---------------------------------------------------------------------------------------------------
 def fixture(n_cpus=4, **edit):
     ctl = ' control-bad 0 control-other 0 control-answers 64'
-    out = ['SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990']
+    out = ['SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990',
+           'SMP-CLOCK forked calls 20000 bad 0 other 1 answers 20000 trace 0 ppid 1', 'SMP-CLOCK forked-status 0']
     for c in range(12):
         out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 resid 0 jumps 0 maxk 1')
     out.append('SMP-CLOCK agree tod rounds 1000 bad 0 order 0 epoch-min 1766400000000000000 '
@@ -341,6 +366,7 @@ def parent_fixture():
     text = re.sub(r'control-answers \d+', 'control-answers 0', text)
     text = re.sub(r'control-other \d+', 'control-other 64', text)
     text = text.replace('taken calls 160000 bad 0 other 3', 'taken calls 160000 bad 0 other 160004')
+    text = text.replace('forked calls 20000 bad 0 other 1', 'forked calls 20000 bad 0 other 20002')
     text = text.replace('other 14002 answers 0', 'other 43001 answers 0')
     text = re.sub(r'(case (?:backed-2|cow-2) calls 64 ok 64) other 0', r'\1 other 64', text)
     text = text.replace('elapsed-ms 2010 bound 0', 'elapsed-ms 20000 bound 1')  # unmap's answers floor never met
@@ -367,6 +393,16 @@ def selftest():
         ('taken: the lock taken', fixture(a=('other 3 answers 159990', 'other 160000 answers 159990')), {'CLOCK-FAST-TAKEN'}),
         ('taken: few answered', fixture(a=('other 3 answers 159990', 'other 3 answers 100')), {'CLOCK-FAST-TAKEN'}),
         ('taken: a call failed', fixture(a=('taken calls 160000 bad 0', 'taken calls 160000 bad 2')), {'CLOCK-FAST-TAKEN'}),
+        ('forked: every call refused for a trace word (the trace-any control)', fixture(a=(
+            'forked calls 20000 bad 0 other 1 answers 20000 trace 0', 'forked calls 20000 bad 0 other 20001 answers 0 trace 20000')),
+         {'CLOCK-FAST-FORKED'}),
+        ('forked: a few refused for a trace word', fixture(a=('answers 20000 trace 0', 'answers 19990 trace 10')), {'CLOCK-FAST-FORKED'}),
+        ('forked: few answered', fixture(a=('other 1 answers 20000 trace 0', 'other 1 answers 9000 trace 0')), {'CLOCK-FAST-FORKED'}),
+        ('forked: the lock taken', fixture(a=('forked calls 20000 bad 0 other 1', 'forked calls 20000 bad 0 other 900')), {'CLOCK-FAST-FORKED'}),
+        ('forked: not the probe\'s child', fixture(a=('trace 0 ppid 1', 'trace 0 ppid 0')), {'CLOCK-FAST-FORKED'}),
+        ('forked: the child failed', fixture(a=('SMP-CLOCK forked-status 0', 'SMP-CLOCK forked-status 16896')), {'CLOCK-FAST-FORKED'}),
+        ('forked: the child printed nothing', fixture(a=('SMP-CLOCK forked calls', 'SMP-CLOCK forks calls')), {'CLOCK-FAST-FORKED'}),
+        ('forked: no trace reading', fixture(a=('trace 0 ppid 1', 'trace - ppid 1')), {'CLOCK-FAST-FORKED'}),
         ('agree: out of order', fixture(a=('clock 3 triples 1000 bad 0 order 0', 'clock 3 triples 1000 bad 0 order 4')), {'CLOCK-FAST-AGREE'}),
         ('agree: off the ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 resid 0', 'clock 0 triples 1000 bad 0 order 0 resid 9')), {'CLOCK-FAST-AGREE'}),
         ('agree: a clock missing', fixture(a=('SMP-CLOCK agree clock 11 ', 'SMP-CLOCK agreed clock 11 ')), {'CLOCK-FAST-AGREE'}),
