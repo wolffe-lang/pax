@@ -300,6 +300,14 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   end-nooff, panic, panic2, leave, ledger, panicbusy (--lockled)
               LOCK-RANK-CLEAN  `testwords: pax.smpdebug (a test kernel): lock-ranks checked` at the start, and no
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
+              SMP-RECORD-TAIL  (at 2 processors or more, once the boot printed the bring-up's `cpus: application
+                           processors idle` line) the test build's record is a page longer than the shipped one
+                           (tests/mpx6-smp.d/record-tail.patch), so each application processor's record spans two pages:
+                           each processor stores its index in its record's last word at its entry (pax_ap_main) and
+                           the boot processor's private-state check reads every one back: `cpus: record tails: K of M
+                           read back, each its processor's index, at byte B of records of P pages`, once, with M the
+                           processors less one, K = M, B past the first page and P 2 or more. With a record mapped in
+                           fewer pages than it needs, the first processor's store faults and the line never comes.
   ledger      KLOCK-HELD-LEDGER  (`pax.heldevery=1`: every take timed) the held counter read beside each ledger read
                            (`SMP-HELD ledger-0`, `ledger-1`, each read before either is printed, the TSC over the
                            pair said by `SMP-LEDGER pair R cycles P`) against the ledger over the window: (a) each
@@ -488,7 +496,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-ONE', 'SMP-CAP', 'SMP-DEAD', 'SMP-PARK', 'SMP-END-NOOFF', 'SMP-PANIC-STOP', 'SMP-PANIC-TWO',
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-STOPWRITE-BOUND', 'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
-        'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
+        'LOCK-RANK-CLEAN', 'SMP-RECORD-TAIL', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
@@ -4637,9 +4645,10 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap',
-                                'rsscheck', 'tscwait', 'tscfallback', 'zerocheck'):
+LOCKLED_KINDS = ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'wake',
+                 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck',
+                 'tscwait', 'tscfallback', 'zerocheck')
+if a.lockled and a.kind in LOCKLED_KINDS:
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
@@ -4650,5 +4659,29 @@ if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', '
         fail('LOCK-RANK-CLEAN', '; '.join(why), named[1:3])
     else:
         ok('LOCK-RANK-CLEAN', 'the ranks checked from the start (`pax.smpdebug`), no word taken out of rank')
+
+# The test build's record tails (tests/mpx6-smp.d/record-tail.patch): a record of two pages, each application
+# processor's own store on the second page, every one read back by the boot processor's private-state check
+TAIL_RE = re.compile(r"^cpus: record tails: (\d+) of (\d+) read back, each its processor's index, at byte (\d+) of "
+                     r"records of (\d+) pages$", re.M)
+if a.lockled and a.kind in LOCKLED_KINDS and a.smp >= 2 and re.search(r'^cpus: application processors idle ', text, re.M):
+    tails = TAIL_RE.findall(text)
+    if len(tails) != 1:
+        fail('SMP-RECORD-TAIL', f'{len(tails)} `cpus: record tails:` lines after the bring-up, one wanted (the test '
+                                'build\'s record tails: a fault at the first store or read past a mapped page says none)')
+    else:
+        k, m, at, pages = (int(x) for x in tails[0])
+        why = []
+        if m != a.smp - 1:
+            why.append(f'{m} windows read, {a.smp - 1} wanted')
+        if k != m:
+            why.append(f'{k} of {m} tails read back as their processors\' indexes')
+        if at < 4096 or pages < 2:
+            why.append(f'the tail at byte {at} of records of {pages} pages, not past the first page')
+        if why:
+            fail('SMP-RECORD-TAIL', '; '.join(why))
+        else:
+            ok('SMP-RECORD-TAIL', f'{k} of {m} application processors stored their index at byte {at} of their records, '
+                                  f'on the second of {pages} pages, and the boot processor read every one back')
 
 sys.exit(1 if red else 3 if unread else 0)
