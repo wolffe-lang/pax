@@ -2102,7 +2102,7 @@ smp.MAX (64) processors' lines or sixteen given-up lines, and one line more in r
 | file | header | repeated line | bound | frames |
 |---|---|---|---|---|
 | /proc/pax-cpus | 816 bytes | 251 (a processor's `cpu` line) | 17,131 bytes | 5 (20,480 bytes) |
-| /proc/pax-held | 1,102 bytes | 309 (a processor's `cpu` line) | 21,187 bytes | 6 (24,576 bytes) |
+| /proc/pax-held | 1,174 bytes | 309 (a processor's `cpu` line) | 21,259 bytes | 6 (24,576 bytes) |
 | /proc/pax-io | 4,208 bytes | 170 (an `io-given-up` line) | 7,098 bytes | 2 (8,192 bytes) |
 
 A field added, removed or widened fails its file's row (PAXCPUS-ROOM, PAXHELD-ROOM, PAXIO-ROOM) with the old and the
