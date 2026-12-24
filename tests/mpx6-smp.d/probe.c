@@ -70,7 +70,7 @@ static L sc6(L n, L a, L b, L c, L d, L e, L f) {
 enum {
     NR_READ = 0, NR_WRITE = 1, NR_OPEN = 2, NR_CLOSE = 3, NR_MMAP = 9, NR_MPROTECT = 10, NR_MUNMAP = 11, NR_MREMAP = 25,
     NR_SIGACTION = 13, NR_SIGPROCMASK = 14, NR_YIELD = 24, NR_MADVISE = 28, NR_NANOSLEEP = 35, NR_GETPID = 39, NR_CLONE = 56,
-    NR_FORK = 57, NR_EXECVE = 59, NR_EXIT = 60, NR_WAIT4 = 61, NR_KILL = 62, NR_GETRUSAGE = 98,
+    NR_FORK = 57, NR_EXECVE = 59, NR_EXIT = 60, NR_WAIT4 = 61, NR_KILL = 62, NR_GETRUSAGE = 98, NR_GETPPID = 110,
     NR_REBOOT = 169, NR_GETTID = 186, NR_FUTEX = 202, NR_SETAFFINITY = 203, NR_GETAFFINITY = 204,
     NR_CLOCK_GETTIME = 228, NR_EXIT_GROUP = 231, NR_TGKILL = 234, NR_PIPE2 = 293
 };
@@ -1657,6 +1657,16 @@ static void row_futex(void) {
     say("SMP-FUTEX done wake0 100 eagain 50 passed 10 parked 3 timedout 3");
 }
 
+/* RET-FAST (`one`, one processor): the return's fast way, counted on /proc/pax-held's `klock-held ret-ways` line
+   between two reads (`SMP-HELD ret-0`, `ret-1`) around 2,000 getppid calls. Nothing is pending for the probe
+   meanwhile: no signal, stop or trace, so each call's return may skip the walk. */
+static void row_retfast(void) {
+    held_dump("ret-0");
+    for (int i = 0; i < 2000; i++) sc(NR_GETPPID, 0, 0, 0);
+    held_dump("ret-1");
+    say("SMP-RETFAST done calls 2000");
+}
+
 /* --- SMP-TRACE-EXIT and SMP-TRACE-INT (`trace`) ---------------------------------------------- */
 #define NR_PTRACE 101
 #define PTRACE_TRACEME 0
@@ -2522,7 +2532,6 @@ static void row_vforkexec(void) {
     join(&t);
     l.n = 0; ls(&l, "SMP-MEM vforkexec done rounds "); ld(&l, VX_ROUNDS); ls(&l, " ok "); ld(&l, good); le(&l);
 }
-#define NR_GETPPID 110
 #define SLOW_MARK 0x5105ca11ul
 #define BUSY_PAGES 4096ul
 static void bz_a(void *arg) {
@@ -3960,6 +3969,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "one")) {
             row_refuse();
             row_futex();
+            row_retfast();
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
