@@ -117,6 +117,8 @@
 #   echo on, every run (no timing decides it). Nothing is typed. Held to
 #   tests/mpx5-sudo.d/echotty.pax, row by row, three runs a program:
 #     E1 passwd bob, as root: "New password: ".
+#     E2 su root, as bob: "Password: ".
+#     E3 sudo /bin/id -u, as bob (sudoers.pw's password rule): "[sudo] password for bob: ".
 #
 # Two rows are not run yet and say SKIP by name, at column 0, with their
 # reason: a traced exec of a set-ID file, and a ptrace attach after a
@@ -170,7 +172,7 @@ SESSIONS="sid sudo"
 TYPED="pw login login-max login-first admin login-trap"
 PROBED="sudotty echotty"
 # echotty's rows, one a program (tests/mpx5-sudo.d/echotty.pax)
-ECHO_ROWS="E1"
+ECHO_ROWS="E1 E2 E3"
 ref=$here/mpx5-sudo.d/linux
 work=$PAX_BUILD/mpx5-sudo
 runs=$PAX_BUILD/mpx5-sudo-runs.txt
