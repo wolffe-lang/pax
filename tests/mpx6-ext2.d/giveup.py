@@ -10,7 +10,7 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   count-256k-1   /m/f, 256 KiB, its 64 data blocks refused (from debugfs bmap: no indirect or metadata block). The
                  probe rewrites it in place and fsyncs it (the first refusal), reads /proc 7.5 s on, waits five
                  flusher turns, reads /other, then fsync and syncfs twice each. COUNT: the kernel's give-up lines
-                 for vda add up to 64 and /proc/pax-cpus says "io-given-up vda 64". EARLY: nothing given up 7.5 s
+                 for vda add up to 64 and /proc/pax-io says "io-given-up vda 64". EARLY: nothing given up 7.5 s
                  after the refusal (a refused write is kept three turns, 10 s at the least). FSYNC: all four answer
                  -1 errno 5. OTHER: the read right. After the halt, IMAGE: e2fsck -fn asks to fix nothing (the
                  volume is left not clean by design); DATA: the image's /f is its old bytes (what the disk holds);

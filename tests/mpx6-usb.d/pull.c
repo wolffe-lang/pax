@@ -122,12 +122,12 @@ static void read_back(const char *what, const char *path, long bytes, int t) {
     printf("\nPULL %s bytes=%ld errno=%d right=%d ms=%ld\n", what, got, err, right && got == bytes, now_ms() - t0);
     fflush(stdout);
 }
-/* /proc/pax-cpus's count of disk requests awaited holding the kernel lock and off it ("io under-klock N
+/* /proc/pax-io's count of disk requests awaited holding the kernel lock and off it ("io under-klock N
    under-klock-data N off-klock M"): the gap row's proof that its read waited off the lock */
 static void say_io(const char *when) {
     static char t[16384];
     long under = -1, off = -1, n = 0;
-    int fd = open("/proc/pax-cpus", O_RDONLY);
+    int fd = open("/proc/pax-io", O_RDONLY);
     for (ssize_t r; fd >= 0 && n < (long)sizeof(t) - 1 && (r = read(fd, t + n, sizeof(t) - 1 - n)) > 0;) n += r;
     if (fd >= 0) close(fd);
     t[n] = 0;

@@ -148,7 +148,7 @@
 #      program on it never fail for want of a buffer, with plain writes of
 #      6 MiB or a 3 MiB shared mapping on the refusing disk; what it refused is
 #      given up after three flusher turns (none before), or for room, and
-#      counted, by device, in the kernel's lines and /proc/pax-cpus'
+#      counted, by device, in the kernel's lines and /proc/pax-io's
 #      io-given-up (against the writes the row made: one refused block among
 #      64 gives up that one, and the rest reach the disk, on a virtio disk and
 #      on an AHCI one, whose requests hold up to 32 blocks); e2fsck asks to fix

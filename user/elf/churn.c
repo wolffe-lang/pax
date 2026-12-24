@@ -56,7 +56,7 @@
                         sync(2). Prints `copy: end`.
      churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]]
                         pax#849: the kernel lock's disk waits. The
-                        `io` line of /proc/pax-cpus read and printed as
+                        `io` line of /proc/pax-io read and printed as
                         `klock: PHASE under-klock U under-klock-data D
                         off-klock O exec-hold-max M exec-hold-last L
                         exec-copy-last C disk0-reads R` at
@@ -536,23 +536,28 @@ static int untar(const char *busybox, const char *archive, const char *out, long
     return 0;
 }
 
-/* pax#849: /proc/pax-cpus' `io` line, printed after `klock: PHASE`. */
+/* pax#849: the `io` line, printed after `klock: PHASE`: /proc/pax-io's (px261; /proc/pax-cpus' in a kernel before
+   the waits' lines moved there). */
 static int io_line(const char *phase) {
     static char text[65536];
-    int fd = open("/proc/pax-cpus", O_RDONLY);
-    if (fd < 0) return fail("/proc/pax-cpus");
-    size_t n = 0;
-    for (;;) {
-        ssize_t k = read(fd, text + n, sizeof text - 1 - n);
-        if (k < 0) { close(fd); return fail("read /proc/pax-cpus"); }
-        if (k == 0) break;
-        n += (size_t)k;
-        if (n == sizeof text - 1) break;
+    char *at = NULL;
+    for (int f = 0; f < 2 && !at; f++) {
+        const char *path = f ? "/proc/pax-cpus" : "/proc/pax-io";
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) return fail(path);
+        size_t n = 0;
+        for (;;) {
+            ssize_t k = read(fd, text + n, sizeof text - 1 - n);
+            if (k < 0) { close(fd); return fail(path); }
+            if (k == 0) break;
+            n += (size_t)k;
+            if (n == sizeof text - 1) break;
+        }
+        close(fd);
+        text[n] = 0;
+        at = strstr(text, "\nio ");
     }
-    close(fd);
-    text[n] = 0;
-    char *at = strstr(text, "\nio ");
-    if (!at) { fprintf(stderr, "churn: no io line in /proc/pax-cpus\n"); return 1; }
+    if (!at) { fprintf(stderr, "churn: no io line in /proc/pax-io or /proc/pax-cpus\n"); return 1; }
     at += 4;
     char *under = strstr(at, "\nio-under ");
     char *late = strstr(at, "\nio-late "); /* pax#957: found before the lines are cut */
@@ -1156,8 +1161,8 @@ static int io_file(const char *name, const char *point, int all, int absent_ok) 
     return 0;
 }
 
-/* px261: the counters at POINT: /proc/pax-cpus' `io` lines, then every line of /proc/pax-io (which a kernel before
-   it lacks: said, not failed). */
+/* px261: the counters at POINT: /proc/pax-cpus' `io` lines (none once they moved to /proc/pax-io), then every line of
+   /proc/pax-io (which a kernel before it lacks: said, not failed). */
 static int io_all(const char *point) {
     if (io_file("pax-cpus", point, 0, 0) != 0) return 1;
     return io_file("pax-io", point, 1, 1);
