@@ -1680,7 +1680,7 @@ pub fn preempt(f: u64) -> u64 {
     // A lone spinner may never switch. Publish its running slice on
     // every local tick, after the disk-gap return, before either fast exit.
     if !go && !idle(c) && field(c, offset_of(Thread, tgid)) != 0 {
-        checkpoint(c, proc_area(c), tsc())
+        checkpoint_folded(c, proc_area(c), tsc()) // plant: no fold on a tick
     }
     // #598: the queue's head is read after wake_sleepers wrote it.
     // px166: on an application processor, a thread of a process.
