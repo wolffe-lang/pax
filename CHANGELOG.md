@@ -16,8 +16,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the locked way and are answered as before. The store lands in a frame that stays the caller's until the call
   returns: interrupts stay off from the system call to its return, nothing on the way answers a shootdown, and every
   free of a user frame waits for the shootdown's answers. Setting the wall clock is still refused. tests/mpx6-smp
-  adds a `clock` kind (CLOCK-FAST-TAKEN, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO, -UNMAP) and
-  CLOCK-FAST-STATIC.
+  adds a `clock` kind (CLOCK-FAST-TAKEN, -FORKED, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO, -UNMAP)
+  and CLOCK-FAST-STATIC; -FORKED calls from a forked and exec'd process's main thread, as every compiler process does.
 
 - **A large directory's hints are sized once, at its first block.** A listing of a plain ext2 directory makes its
   hints as it reads each block. The table they go in grew by doubling, and each doubling moved every entry into a
