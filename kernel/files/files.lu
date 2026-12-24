@@ -837,7 +837,7 @@ fn of_drop(o: u64) {
         tree.release(rf(n)) // px27: the last close of a file with no name gives its frames back
     }
     if k == K_SYN && ofw(i, O_TEXT) != 0 {
-        frames.free(ofw(i, O_TEXT)) // px34: a /proc or /sys file's text
+        procfs.text_free(ofw(i, O_TEXT)) // px34: a /proc or /sys file's text (its frames, and an index's)
         put_ofw(i, O_TEXT, 0)
         put_ofw(i, O_TEXT_LEN, 0)
     }
@@ -5112,7 +5112,7 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
     }
     let fd = open_new(a, 0, K_SYN, n, flags)
     if fd >= 0x8000000000000000 {
-        frames.free(pa)
+        procfs.text_free(pa)
         return fd
     }
     let o = of_of(a, fd)
@@ -5442,8 +5442,20 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         put_ofw(o - 1, O_POS, off + w)
         return w
     }
-    if !uaccess.copy_out(pml4, buf, ofw(o - 1, O_TEXT) + frames.hhdm() + off, k) {
+    // A text of more than one frame (kernel/procfs's index): the destination checked whole first, then a copy a frame's
+    // piece at a time, so a read is all or nothing and crosses frame edges as one.
+    let t = ofw(o - 1, O_TEXT)
+    if !uaccess.writable(pml4, buf, k) {
         return neg(EFAULT)
+    }
+    var done: u64 = 0
+    while done < k {
+        let (va, room) = procfs.text_at(t, off + done)
+        let piece = if k - done < room { k - done } else { room }
+        if !uaccess.copy_out(pml4, buf + done, va, piece) {
+            return neg(EFAULT)
+        }
+        done += piece
     }
     put_ofw(o - 1, O_POS, off + k)
     k
