@@ -13,6 +13,7 @@ armed round, its caller seen waiting by its key when its group was ended (pax#10
 failure, said as `not armed`, never a refusal that failed."""
 import pathlib,re,runpy,sys
 _OC=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall.py')));TABLE,TRIES=_OC['TABLE'],_OC['TRIES']
+END_US=10000  # an end called at most this long after the read that still saw its caller waiting is "at once"
 ROWS=('MEM-OWNCALL-COPY','MM-OWNCALL-OFFLOCK','MEM-OWNCALL-ENDED')
 CANARY='0x5105facebadc0001'
 
@@ -37,21 +38,38 @@ def ended_why(text,name,key):
  while it ran (its total, any caller's: a counted wait does not show this caller waited), and the round starts again
  with a fresh child, up to the probe's bound, then prints `not armed in N tries`. A round never armed,
  or ended without its caller seen waiting (the probe's old unconditional end), asked the kernel no refusal: it is a
- forcing failure, said as one, and never read as a refusal that failed."""
+ forcing failure, said as one, and never read as a refusal that failed. An armed round's end follows at once a second
+ read that still shows the caller's key (a caller gone by then is a missed try, `not waiting at the end`), and its line
+ says how long after that read the end was sent (end-after-seen-us), how long after it the ender called the group's
+ end (ender-after-seen-us), and whether the caller was back from its call then (caller-back), or `ender none` when
+ the group had exited by itself first. An armed caller not refused stays the refusal's red whatever those say; they
+ only say which: still waiting by its key a moment before its group was ended (END_US or less) and not yet back, or
+ the end late."""
  n=re.escape(name)
- d=re.findall(r'^SMP-OWNCALL '+n+r' ended seen (\d+) before-copy (\d+) returned (\d+) untouched (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
+ d=re.findall(r'^SMP-OWNCALL '+n+r' ended seen (\d+) before-copy (\d+) returned (\d+) untouched (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+) end-after-seen-us (\d+) (?:ender-after-seen-us (\d+) caller-back ([01])|ender none)$',text,re.M)
  gone=re.findall(r'^SMP-OWNCALL '+n+r' ended not armed in (\d+) tries$',text,re.M)
- miss=[int(t) for t in re.findall(r'^SMP-OWNCALL '+n+r' ended try (\d+) not seen: waits \d+ refused \d+ returned [01] status 0x[0-9a-f]+, (?:no restart wait counted|a restart wait counted, its key never seen)$',text,re.M)]
+ # each missed try by its kind, with that kind's reasons: a caller gone by the end was seen at the look, so its
+ # reason never says its key was never seen
+ kinds=re.findall(r'^SMP-OWNCALL '+n+r' ended try (\d+) (not seen|not waiting at the end): waits \d+ refused \d+ returned [01] status 0x[0-9a-f]+, (no restart wait counted|a restart wait counted, its key never seen|a restart wait counted)$',text,re.M)
+ kinds=[(int(t),k) for t,k,r in kinds if r=='no restart wait counted' or r.endswith('its key never seen')==(k=='not seen')]
+ miss=[t for t,k in kinds];ends=sum(k!='not seen' for t,k in kinds)
  if len(d)+len(gone)!=1:return [name+': missing/duplicate ended-caller round']
  if miss!=list(range(1,len(miss)+1)):return [name+': its missed tries out of order or repeated: '+repr(miss)]
  if gone:
   if len(miss)!=int(gone[0]):return [name+': its not-armed line names '+gone[0]+' tries, '+str(len(miss))+' printed']
-  return [name+': not armed: the caller was not seen waiting by its key in '+gone[0]+' tries (a forcing failure: no refusal was asked)']
- seen,copy,returned,untouched,waits,refused,stale,status=d[0]
+  # which read missed it, when any try's caller was seen at the look and gone by the read just before the end
+  by=(['by the look in %d'%(len(miss)-ends)] if len(miss)>ends else [])+['by the read before the end in %d'%ends]
+  return [name+': not armed: the caller was not seen waiting by its key in '+gone[0]+' tries'+(', '+' and '.join(by) if ends else '')+' (a forcing failure: no refusal was asked)']
+ seen,copy,returned,untouched,waits,refused,stale,status,gap,egap,back=d[0]
  if seen!='1':return [name+': not armed: ended with its caller not seen waiting by its key (a forcing failure: no refusal was asked)']
  if miss and max(miss)>=TRIES:return [name+': '+str(len(miss))+' missed tries before it was armed, past the bound of '+str(TRIES)]
  why=[]
- if (copy,returned,untouched,stale,status)!=('1','0','1','0','0x500') or int(waits)<1 or int(refused)<1:why.append(name+': caller ended in place by its group was not refused before output/effect, or resumed')
+ if (copy,returned,untouched,stale,status)!=('1','0','1','0','0x500') or int(waits)<1 or int(refused)<1:
+  if not back:when='(last seen waiting %s us before its end was sent, and its group had exited by itself: the end came late)'%gap
+  elif back=='1':when='(last seen waiting %s us before its group was ended, back from its call by then: the end came late)'%egap
+  elif int(egap)<=END_US:when='(still waiting by its key %s us before its group was ended, not yet back from its call)'%egap
+  else:when='(last seen waiting %s us before its group was ended: the end came late)'%egap
+  why.append(name+': caller ended in place by its group was not refused before output/effect, or resumed '+when)
  r=raw(text,name,'ended',key,(int(waits),int(refused),int(stale)))
  if r:why.append(name+': '+r)
  return why
