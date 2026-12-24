@@ -255,6 +255,9 @@ python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's c
 # the return's fast way: every write that can give the return walk work marks the return words (ret-census.py:
 # RET-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/ret-census.py --selftest
+# the return's two fast ways watch one set of duties: the return words and the return permit (ret-permit.py:
+# RET-PERMIT-AGREE, with its own proof)
+python3 -I -B tests/mpx6-smp.d/ret-permit.py --selftest
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -301,6 +304,7 @@ python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/ret-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/ret-permit.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
