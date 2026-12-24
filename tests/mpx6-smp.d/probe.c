@@ -211,11 +211,26 @@ static L after(const char *s, const char *e, const char *key) {
     return num(k, e);
 }
 static int starts(const char *s, const char *e, const char *w) { while (*w) { if (s >= e || *s != *w) return 0; s++; w++; } return 1; }
+/* /proc/pax-cpus is one page: a last line `more N` counts the processors' lines it could not hold. The first read of
+   this process that ends so is said, `SMP-PAGE more N bytes B last cpu K` (rows.py's SMP-PAGE), in one write(2). */
+static int page_said;
+static void page_check(const char *b, const char *e, L n) {
+    const char *m = page_said ? 0 : find(b, e, "\nmore ");
+    if (!m) return;
+    page_said = 1;
+    L last = -1;
+    for (const char *s = b; s < m; s++)
+        if ((s == b || s[-1] == '\n') && starts(s, m, "cpu ")) last = num(s + 4, m);
+    struct ln l;
+    l.n = 0; ls(&l, "SMP-PAGE more "); lsd(&l, num(m + 6, e)); ls(&l, " bytes "); lsd(&l, n);
+    ls(&l, " last cpu "); lsd(&l, last); le(&l);
+}
 static int take(struct snap *z) {
     L n = readfile("/proc/pax-cpus", pbuf, sizeof pbuf);
     z->n = 0; z->active = z->started = z->sset = z->smerged = z->staken = z->sslept = -1;
     if (n < 0) return 0;
     const char *e = pbuf + n;
+    page_check(pbuf, e, n);
     z->active = after(pbuf, e, "\nactive ");
     z->started = after(pbuf, e, "\nstarted ");
     /* the kernel's signal counts (kernel/sched's `signal_counts`): the sleeper's instrument */
