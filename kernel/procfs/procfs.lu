@@ -143,6 +143,7 @@ use serial
 use sched
 use smp
 use tcp
+use testwords
 use uaccess
 use udp
 use unix
@@ -160,6 +161,37 @@ extern "c" let pax_ist3_stack: *u8
 extern "c" let pax_ist4_stack: *u8
 
 const PAGE: u64 = 4096
+
+// --- a text of more than one frame ---------------------------------------------------
+//
+// Most generated files' texts are one frame, as `make` takes it. A file that lists every processor may take up to
+// `frames_of`'s answer: its text is made through the frame `make` took (frame 0), and each byte `put_b` writes at or
+// past PAGE goes to the frame at / PAGE, taken when the first byte reaches it. A text of one frame stays as it was
+// (O_TEXT its frame); a longer one is an index frame (word 0 its frames' count, words 1.. the frames, frame 0
+// first), given as the index's address | 1. All or nothing: a frame refused, or a text past its file's frames, gives
+// every frame back and the open is -ENOMEM; a text past its frames is also counted (/proc/pax-io's `text-refused`),
+// since tests/mpx6-cpus.d/room.py proves from the source that none can be.
+
+/// The most frames one text may take (its index not counted): `frames_of`'s answers are at most this
+/// (tests/mpx6-cpus.d/room.py's TEXT-FRAMES).
+const TEXT_FRAMES: u64 = 8
+/// /proc/pax-cpus' frames: its header, smp.MAX processors' lines and one more, every count at its widest
+/// (PAXCPUS-ROOM, tests/mpx6-cpus.d/room.py).
+const PAXCPUS_FRAMES: u64 = 5
+/// /proc/pax-held's frames, the same way (PAXHELD-ROOM).
+const PAXHELD_FRAMES: u64 = 6
+
+// The text `make` is making when it may take more than a frame, under the kernel lock (system calls run holding it,
+// and nothing in a generation waits): frame 0's HHDM address (0: none), the frames it may take, its index frame (0
+// until a second frame is taken), the frames it holds, and why it failed (0 not, 1 a frame refused, 2 past its
+// frames).
+var gen_base: u64 = 0
+var gen_cap: u64 = 0
+var gen_index: u64 = 0
+var gen_count: u64 = 0
+var gen_failed: u64 = 0
+/// Texts refused since the boot for wanting more than their files' frames (/proc/pax-io's `text-refused`).
+var text_refused: u64 = 0
 
 /// How many entries there are; also `NONE`'s value.
 pub const ENTRIES: u64 = 72
@@ -2626,11 +2658,137 @@ pub fn pid_child(d: u64, v: u64) -> u64 {
 
 fn put_b(base: u64, at: u64, b: u64) -> u64 {
     if at >= PAGE {
-        return at
+        return put_far(base, at, b)
     }
     // # Safety: a byte of the frame `make` took, through the HHDM; at < 4096.
     unsafe { ((base + at) as *u8).write_volatile((b & 0xff) as u8) }
     at + 1
+}
+
+/// How many frames kind `g`'s text may take: 1 but for the files that list every processor (tests/mpx6-cpus.d/room.py's
+/// TEXT-FRAMES holds this list to its own, each answer at most TEXT_FRAMES).
+fn frames_of(g: u64) -> u64 {
+    if g == G_PAXCPUS { return PAXCPUS_FRAMES }
+    if g == G_PAXHELD { return PAXHELD_FRAMES }
+    1
+}
+
+/// Word `i` of the frame at HHDM address `va`.
+fn word_at(va: u64, i: u64) -> u64 {
+    // # Safety: a word of an index frame this module took, through the HHDM; i < 512.
+    unsafe { ((va + i * 8) as *u64).read_volatile() }
+}
+
+fn put_word_at(va: u64, i: u64, v: u64) {
+    // # Safety: as `word_at`.
+    unsafe { ((va + i * 8) as *u64).write_volatile(v) }
+}
+
+/// A byte at `at` >= PAGE: into the text being made's frame at / PAGE when `base` is that text's frame 0 (the frame
+/// taken here when this is its first byte); dropped otherwise (a one-frame text, as before), or once the text failed.
+fn put_far(base: u64, at: u64, b: u64) -> u64 {
+    // # Safety: the generation's words, read and written holding the kernel lock (`make`'s caller's).
+    let gb = unsafe { gen_base }
+    // # Safety: as above.
+    let cap = unsafe { gen_cap }
+    // # Safety: as above.
+    let failed = unsafe { gen_failed }
+    if gb == 0 || base != gb || failed != 0 {
+        return at
+    }
+    let f = at / PAGE
+    if f >= cap {
+        // # Safety: as above.
+        unsafe { gen_failed = 2 }
+        return at
+    }
+    // # Safety: as above.
+    if f >= unsafe { gen_count } && !take_text_frame() {
+        // # Safety: as above.
+        unsafe { gen_failed = 1 }
+        return at
+    }
+    // # Safety: as above; the index holds frame f once take_text_frame took it (bytes come in order).
+    let pa = word_at(unsafe { gen_index } + frames.hhdm(), f + 1)
+    // # Safety: a byte of frame f of the text being made, through the HHDM; at % PAGE < 4096.
+    unsafe { ((pa + frames.hhdm() + at % PAGE) as *u8).write_volatile((b & 0xff) as u8) }
+    at + 1
+}
+
+/// The text being made's next frame, and its index first when it has none: false when either is refused (by
+/// kernel/frames, or by the test build's `testwords.text_fail`: position 1 the index, 2 the second frame, ...).
+fn take_text_frame() -> bool {
+    // # Safety: the generation's words, holding the kernel lock.
+    if unsafe { gen_index } == 0 {
+        if testwords.text_fail(1) { return false }
+        let ix = frames.alloc() else 0
+        if ix == 0 { return false }
+        put_word_at(ix + frames.hhdm(), 0, 1)
+        // # Safety: as above.
+        put_word_at(ix + frames.hhdm(), 1, unsafe { gen_base } - frames.hhdm())
+        // # Safety: as above.
+        unsafe { gen_index = ix }
+    }
+    // # Safety: as above.
+    let c = unsafe { gen_count }
+    if testwords.text_fail(c + 1) { return false }
+    let pa = frames.alloc() else 0
+    if pa == 0 { return false }
+    // # Safety: as above.
+    let iva = unsafe { gen_index } + frames.hhdm()
+    put_word_at(iva, c + 1, pa)
+    put_word_at(iva, 0, c + 1)
+    // # Safety: as above.
+    unsafe { gen_count = c + 1 }
+    true
+}
+
+/// The test build's pad (`testwords.text_pad`: tests/mpx6-smp's text kind): `n` pattern bytes at `at`, byte i
+/// `a` + i % 26, then a newline. Nothing as shipped.
+fn put_textpad(base: u64, at: u64, n: u64) -> u64 {
+    if n == 0 {
+        return at
+    }
+    var k = at
+    var i: u64 = 0
+    while i < n {
+        k = put_b(base, k, 97 + i % 26)
+        i += 1
+    }
+    put_b(base, k, 10)
+}
+
+/// A text's frames back: O_TEXT's word `t`, one frame (bit 0 clear) or an index | 1 (its frames, then the index).
+/// kernel/files' last close of the open file and its failed open call this; `make` gives a failed text's back itself.
+pub fn text_free(t: u64) {
+    if t & 1 == 0 {
+        frames.free(t)
+        return
+    }
+    let ix = t - 1
+    let iva = ix + frames.hhdm()
+    let c = word_at(iva, 0)
+    var i: u64 = 1
+    while i <= c {
+        frames.free(word_at(iva, i))
+        i += 1
+    }
+    frames.free(ix)
+}
+
+/// Byte `off`'s HHDM address in text `t` (O_TEXT's word), and how many bytes from there lie in its frame.
+pub fn text_at(t: u64, off: u64) -> (u64, u64) {
+    if t & 1 == 0 {
+        return (t + frames.hhdm() + off, PAGE - off % PAGE)
+    }
+    let pa = word_at(t - 1 + frames.hhdm(), off / PAGE + 1)
+    (pa + frames.hhdm() + off % PAGE, PAGE - off % PAGE)
+}
+
+/// Texts refused since the boot for wanting more than their files' frames.
+pub fn texts_refused() -> u64 {
+    // # Safety: a word written holding the kernel lock; a read of it, holding it.
+    unsafe { text_refused }
 }
 
 fn put_s(base: u64, at: u64, s: str) -> u64 {
@@ -3155,6 +3313,17 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         return (0, 0)
     }
     let base = pa + frames.hhdm()
+    let cap = frames_of(g)
+    if cap > 1 {
+        // # Safety: the generation's words, holding the kernel lock; no generation is being made (each ends below).
+        unsafe {
+            gen_base = base
+            gen_cap = cap
+            gen_index = 0
+            gen_count = 1
+            gen_failed = 0
+        }
+    }
     var n: u64 = 0
     if g == G_STATUS || g == G_PSTATUS {
         n = status(base, slot, area, umask, fds, task)
@@ -3197,6 +3366,7 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = bootlog.prev_len() // px118: the length only; kernel/files makes each read's bytes
     } else if g == G_PAXCPUS {
         n = paxcpus(base)
+        n = put_textpad(base, n, testwords.text_pad())
     } else if g == G_PAXIO {
         n = paxio(base) // px261
     } else if g == G_PAXLAT {
@@ -3242,7 +3412,41 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
     } else {
         n = put_s(base, 0, "0\n")
     }
+    if cap > 1 {
+        return text_end(pa, n)
+    }
     (pa, n)
+}
+
+/// The end of a text that may take more than a frame (frame 0 at `pa`, `n` bytes): its O_TEXT word and length, or
+/// (0, 0) when it failed, every frame it took given back (the index's frames, then the index), and a text past its
+/// frames counted.
+fn text_end(pa: u64, n: u64) -> (u64, u64) {
+    // # Safety: the generation's words, holding the kernel lock; cleared here, so the next `make` starts clean.
+    let ix = unsafe { gen_index }
+    // # Safety: as above.
+    let failed = unsafe { gen_failed }
+    // # Safety: as above.
+    unsafe {
+        gen_base = 0
+        gen_cap = 0
+        gen_index = 0
+        gen_count = 0
+        gen_failed = 0
+    }
+    if failed == 0 {
+        return if ix == 0 { (pa, n) } else { (ix | 1, n) }
+    }
+    if failed == 2 {
+        // # Safety: as above.
+        unsafe { text_refused = text_refused + 1 }
+    }
+    if ix == 0 {
+        frames.free(pa)
+    } else {
+        text_free(ix | 1)
+    }
+    (0, 0)
 }
 
 
