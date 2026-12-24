@@ -352,7 +352,10 @@ class Census:
                         self.bad.append(f'{s.path}:{s.line(m.start())}: a {call} the census cannot read')
                     else:
                         self.need(s, m.start(), m[1], args[0], args[2], f'Thread.{m[1]} = {args[2]}')
-                elif m[1] in self.watched and not (call in ('field', 'lw') and idx == 1):
+                elif m[1] in self.watched and not (call in ('field', 'lw') and idx == 1) and \
+                        not re.search(r'\b\w+ == $', s.clean[max(0, m.start() - 40):m.start()]):
+                    # `off == offset_of(Thread, f)` names a field without reading or writing it (a classifier
+                    # such as revoke_written's): the writes it sorts are put_field's, which the census reads
                     self.bad.append(f'{s.path}:{s.line(m.start())} {s.fn_at(m.start())[0]}: Thread.{m[1]} met as '
                                     f'argument {idx} of {call}, neither a read nor a write the census can read')
         for m in re.finditer(r'\b(put_field|store_field)\(', sched.clean):
@@ -374,6 +377,8 @@ class Census:
 
     def trace_writes(self):
         ts, writers = self.ts, {}
+        getters = {name for name, a, b, params in ts.fns
+                   if re.search(r'\{\s*get\(\w+, offset_of\(TraceState, \w+\)\)\s*\}$', ts.clean[a:b + 1])}
         for name, a, b, params in ts.fns:
             body = ts.clean[a:b + 1]
             if name != 'put':
@@ -388,7 +393,7 @@ class Census:
                 if not (name == 'put' or (name == 'clear' and m[1].strip() == '0')):
                     self.bad.append(f'{ts.path}: {name} writes the trace table raw')
             for m in CALL_RE.finditer(body):
-                if m[1] is None and m[2] != name and m[2] in {f[0] for f in ts.fns} and m[2] != 'put' and m[2] != 'get' and m[2] != 'address':
+                if m[1] is None and m[2] != name and m[2] in {f[0] for f in ts.fns} and m[2] != 'put' and m[2] != 'get' and m[2] != 'address' and m[2] not in getters:
                     self.bad.append(f'{ts.path}: {name} calls {m[2]}, which the census does not follow')
         for s in self.srcs.values():
             if s is ts:
@@ -658,6 +663,15 @@ CASES = [  # (name, [(file, old, new)], a fault's words, or None for green)
     ('a check reads memory raw: red', [(S, '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1\n',
                                         '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1 && raw_word(cur()) == 0\n')],
      'a check reaches sched.raw_word, which reads memory raw'),
+    ('an offset compared in a classifier (revoke_written\'s shape): green',
+     [(S, 'fn put_field(s: u64, off: int, v: u64) {\n', 'fn sorts(off: int) -> bool {\n    off == offset_of(Thread, pend)\n}\nfn put_field(s: u64, off: int, v: u64) {\n')], None),
+    ('a trace_state function that calls its getters (return_duty\'s shape): green',
+     [(TS, 'pub fn inject_sig(s: u64) -> u64 { get(s, offset_of(TraceState, inject_sig)) }\n',
+       'pub fn inject_sig(s: u64) -> u64 { get(s, offset_of(TraceState, inject_sig)) }\npub fn duty(s: u64) -> bool {\n    inject_sig(s) | exit_pending(s) != 0\n}\n')], None),
+    ('a trace_state function that calls a setter: red',
+     [(TS, 'pub fn inject_sig(s: u64) -> u64 { get(s, offset_of(TraceState, inject_sig)) }\n',
+       'pub fn inject_sig(s: u64) -> u64 { get(s, offset_of(TraceState, inject_sig)) }\npub fn both(s: u64) {\n    set_inject_sig(s, 0)\n}\n')],
+     'both calls set_inject_sig, which the census does not follow'),
 ]
 
 
