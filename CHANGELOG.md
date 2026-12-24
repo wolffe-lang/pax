@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **share finds an idle processor from two masks.** On the way out of the kernel with threads queued, `share` read
+  every processor's record to find the lowest-numbered idle one with no RESCHED in flight. kernel/smp now keeps a mask
+  of idle processors and one of RESCHEDs in flight, updated where each record's CURRENT and POKED change, and `share`
+  reads the two words. It picks the same processor. SHARE-CENSUS finds every write of either word and wants its mask
+  updated after it.
+
 - **A return to ring 3 skips the signal walk while it can find nothing.** Every return ran kernel/signal's
   `on_return` checks (an exit stop owed, a tracer's signal or stop, a signal to take, a stop to park in, a suspend to
   resume), though almost every return finds none. Each slot now has a return word: each write that can give one of the
