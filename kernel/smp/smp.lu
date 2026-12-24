@@ -163,6 +163,7 @@ extern "c" let pax_ist1_top: *u8
 extern "c" let pax_ist2_top: *u8
 extern "c" let pax_ist3_top: *u8
 extern "c" let pax_ist4_top: *u8
+extern "c" let pax_cpu_masks: *u64 // share's masks: word 0 the idle processors, word 1 those with a RESCHED in flight
 
 /// Records PAX makes (CPU 0's included); a processor past them is left
 /// parked in the bootloader's loop and counted.
@@ -305,6 +306,7 @@ fn make(pml4: u64, i: u64) -> bool {
     percpu.put(w, percpu.ME, w)
     percpu.put(w, percpu.INDEX, i)
     percpu.put(w, percpu.CURRENT, percpu.IDLE_SLOT)
+    note_idle(i, true) // share's idle mask: processor i's idle loop, until it runs a thread
     percpu.put(w, percpu.APIC, boot_info.mp_apic(j))
     percpu.put(w, percpu.UID, boot_info.mp_uid(j))
     percpu.put(w, percpu.STACK, top(w, 0))
@@ -614,6 +616,7 @@ pub fn runners_mask() -> u64 {
 pub fn resched(i: u64) {
     percpu.revoke(record(i), 0) // px259 (Car 3b): a reschedule is a return duty: whatever permit is open there
     percpu.put(record(i), percpu.POKED, 1)
+    note_poked(i, true)
     apic.send_fixed(apic_of(i), RESCHED_VECTOR)
 }
 
@@ -625,6 +628,53 @@ pub fn took_resched() {
     apic.eoi()
     percpu.count(percpu.RESCHED)
     percpu.put(percpu.mine(), percpu.POKED, 0)
+    note_poked(percpu.index(), false)
+}
+
+// share's masks (kernel/sched's `share`), boot/sched.S's pax_cpu_masks: word M_IDLE bit i, processor i's CURRENT is an
+// idle context; word M_POKED bit i, its POKED is set. Each write of either record word updates its bit after it
+// (tests/mpx6-smp.d/share-census.py finds the writes), holding the kernel lock or at the boot before the processor
+// runs, so `share` reads two words where it read every processor's record.
+const M_IDLE: u64 = 0
+const M_POKED: u64 = 8
+
+/// The processors whose CURRENT is an idle context, a bit each.
+pub fn idle_mask() -> u64 {
+    // # Safety: word 0 of boot/sched.S's pax_cpu_masks.
+    unsafe { ((pax_cpu_masks as u64 + M_IDLE) as *u64).read_volatile() }
+}
+
+/// The processors with a RESCHED in flight (their POKED set), a bit each.
+pub fn poked_mask() -> u64 {
+    // # Safety: word 1 of boot/sched.S's pax_cpu_masks.
+    unsafe { ((pax_cpu_masks as u64 + M_POKED) as *u64).read_volatile() }
+}
+
+fn note_idle(i: u64, on: bool) {
+    if i >= MAX {
+        return
+    }
+    let m = idle_mask()
+    let v = if on { m | (1 << i) } else { m & !(1 << i) }
+    // # Safety: as `idle_mask`; written under the kernel lock, or by the boot processor before processor i runs.
+    unsafe { ((pax_cpu_masks as u64 + M_IDLE) as *u64).write_volatile(v) }
+}
+
+fn note_poked(i: u64, on: bool) {
+    if i >= MAX {
+        return
+    }
+    let m = poked_mask()
+    let v = if on { m | (1 << i) } else { m & !(1 << i) }
+    // # Safety: as `poked_mask`; written under the kernel lock, as POKED is.
+    unsafe { ((pax_cpu_masks as u64 + M_POKED) as *u64).write_volatile(v) }
+}
+
+/// This processor now runs slot `s` (kernel/sched's `run_next` and `start`), `idle` when that is an idle context:
+/// its record's CURRENT and share's idle mask together.
+pub fn note_current(s: u64, idle: bool) {
+    percpu.set_current(s)
+    note_idle(percpu.index(), idle)
 }
 
 /// The processors whose record says IDLE now.
