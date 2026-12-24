@@ -277,9 +277,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            same there.
   clock (the shipped kernel, at 1, 4 and 16): the clock answer, clock_gettime, time and gettimeofday answered before
               the kernel lock when every target lies in one present, writable page of the caller's own
-              (tests/mpx6-smp.d/clock-runtime.py names each row's rule): CLOCK-FAST-TAKEN, CLOCK-FAST-AGREE,
-              CLOCK-FAST-BACKED, CLOCK-FAST-COW, CLOCK-FAST-FILE, CLOCK-FAST-CROSS, CLOCK-FAST-REFUSE, CLOCK-FAST-MONO
-              and (2 processors or more) CLOCK-FAST-UNMAP. Every row of the kind is red without `SMP-CLOCK done`, or
+              (tests/mpx6-smp.d/clock-runtime.py names each row's rule): CLOCK-FAST-TAKEN, CLOCK-FAST-FORKED,
+              CLOCK-FAST-AGREE, CLOCK-FAST-BACKED, CLOCK-FAST-COW, CLOCK-FAST-FILE, CLOCK-FAST-CROSS, CLOCK-FAST-REFUSE,
+              CLOCK-FAST-MONO and (2 processors or more) CLOCK-FAST-UNMAP. Every row of the kind is red without `SMP-CLOCK done`, or
               with the kernel's bad lines. CLOCK-FAST-UNMAP runs on to its floors: where the timed bounds are printed,
               not gated, floors met past its 20 s bound are printed with each second's rounds; where they are gated,
               red. A stalled second and its 120 s cap are red on every accelerator.
@@ -525,8 +525,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
         'TSC-AFTER', 'TSC-AFTER-FALLBACK',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
-        'CLOCK-FAST-TAKEN', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
-        'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
+        'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
+        'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
