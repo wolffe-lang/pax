@@ -1370,9 +1370,9 @@ fn cmdline(base: u64) -> u64 {
 /// idle (`idle`); px166: whether the heap was started (`heap-started 0|1`,
 /// kernel/heap's `is_up`), the signal counts (`signals set S merged M taken
 /// T slept-with-one-pending P`); and a line a processor, by kernel/smp's index:
-///   cpu 0 apic A boot current pid P|kernel|idle ticks T user U resched R kthreads K tlb S nmis N LOCK
-///   cpu I apic A runs current pid P|kernel|idle ticks T user U resched R kthreads K tlb S wakes W nmis N LOCK
-///   cpu I apic A idle current idle ticks T wakes W nmis N LOCK
+///   cpu 0 apic A boot current pid P|kernel|idle ticks T user U resched R kthreads K tlb S nmis N
+///   cpu I apic A runs current pid P|kernel|idle ticks T user U resched R kthreads K tlb S wakes W nmis N
+///   cpu I apic A idle current idle ticks T wakes W nmis N
 ///   cpu I apic A stopped cause C rip 0x<R>   (kernel/percpu's `stop`)
 ///   cpu I apic A never entered               (released, never idle)
 ///   cpu I apic A parked                      (`nosmp`, past 64, no memory)
@@ -1384,14 +1384,11 @@ fn cmdline(base: u64) -> u64 {
 /// 3 (`user`), the RESCHEDs it took and its switches to a kernel thread
 /// (`kthreads`: CPU 0 alone runs them, kernel/sched), the shootdowns it
 /// answered (`tlb`, kernel/tlb); one past the cap keeps stage 1's
-/// `idle` line. LOCK is the kernel lock's wait counters, `klock-wait C
-/// klock-free F klock-waits K` (kernel/percpu's KLOCK_WAIT, KLOCK_FREE and
-/// KLOCK_WAITS: the TSC cycles the processor waited for the lock, those it
-/// found the lock free on another's turn, and the entries that waited, since
-/// the boot), after one line before the processors' `klock passovers P
+/// `idle` line. Before the processors' lines, `klock passovers P
 /// pass-cycles B` (kernel/klock's turns passed over since the boot and its
-/// bound in cycles). The lines stop short of the frame's end (`more N` says
-/// how many were left out).
+/// bound in cycles) and `klock wait-every E`; each processor's wait counters
+/// for the lock are on its /proc/pax-held line. The lines stop short of the
+/// frame's end (`more N` says how many were left out).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1626,17 +1623,6 @@ fn paxcpus(base: u64) -> u64 {
             n = put_s(base, n, " nmis ")
             n = put_dec(base, n, percpu.get(r, percpu.NMIS))
         }
-        // the kernel lock's wait counters, on the boot, runs and idle lines
-        if i == 0 || (r != 0 && (smp.runs(i) || percpu.get(r, percpu.STATE) == percpu.IDLE)) {
-            n = put_s(base, n, " klock-wait ")
-            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAIT))
-            n = put_s(base, n, " klock-free ")
-            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_FREE))
-            n = put_s(base, n, " klock-waits ")
-            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAITS))
-            n = put_s(base, n, " klock-timed ")
-            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WTIMED))
-        }
         n = put_b(base, n, 10)
         i += 1
     }
@@ -1712,8 +1698,8 @@ fn paxio(base: u64) -> u64 {
 
 // --- /proc/pax-held: the kernel lock's held counter ----------------------------------
 
-/// Whether processor `i` has a record that counts (CPU 0's; an application processor's that runs or rests idle), as
-/// /proc/pax-cpus' wait counters.
+/// Whether processor `i` has a record that counts (CPU 0's; an application processor's that runs or rests idle): the
+/// processors on /proc/pax-cpus' boot, runs and idle lines.
 fn held_cpu(i: u64) -> bool {
     let r = smp.record(i)
     i == 0 || (r != 0 && (smp.runs(i) || percpu.get(r, percpu.STATE) == percpu.IDLE))
@@ -1751,10 +1737,13 @@ fn held_name(c: u64) -> str {
 /// the timed takes' cycles the same way (`klock-held cycles ...`); `klock-held timed T inner disk D shoot S mmspin W
 /// kthread Q` (the waits made holding the lock, cycles); `klock-held futex wake0 A wake B woken C eagain D passed E
 /// parked F timedout G error H scanned I` (the futex call's outcomes, kernel/futex's header, summed over the
-/// processors); then a line a processor, `cpu I takes T timed M cycles C
-/// inner D S W Q`, and `more K` for processors the page could not hold. Every counter since the boot. The reader holds
-/// the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed take's
-/// cycles are added after its release store and may trail them.
+/// processors); then a line a processor, `cpu I takes T timed M cycles C inner D S W Q klock-wait C klock-free F
+/// klock-waits K klock-timed T`: the last four the kernel lock's wait counters (kernel/percpu's KLOCK_WAIT, KLOCK_FREE,
+/// KLOCK_WAITS and KLOCK_WTIMED: the TSC cycles the processor waited for the lock, those it found the lock free on
+/// another's turn, the entries that waited and those of them timed). Every processor's line is written: the text takes
+/// up to PAXHELD_FRAMES frames (tests/mpx6-cpus.d/room.py's PAXHELD-ROOM). Every counter since the boot. The reader
+/// holds the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed
+/// take's cycles are added after its release store and may trail them.
 fn paxheld(base: u64) -> u64 {
     let total = smp.total()
     var cpus: u64 = 0
@@ -1812,9 +1801,8 @@ fn paxheld(base: u64) -> u64 {
     n = put_s(base, n, " scanned ")
     n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
     n = put_b(base, n, 10)
-    var shown: u64 = 0
     i = 0
-    while i < total && n < PAGE - 160 {
+    while i < total {
         if held_cpu(i) {
             let r = smp.record(i)
             var takes: u64 = 0
@@ -1841,15 +1829,17 @@ fn paxheld(base: u64) -> u64 {
             n = put_dec(base, n, percpu.get(r, percpu.HELD_MMSPIN))
             n = put_b(base, n, 32)
             n = put_dec(base, n, percpu.get(r, percpu.HELD_KTHREAD))
+            n = put_s(base, n, " klock-wait ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAIT))
+            n = put_s(base, n, " klock-free ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_FREE))
+            n = put_s(base, n, " klock-waits ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAITS))
+            n = put_s(base, n, " klock-timed ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WTIMED))
             n = put_b(base, n, 10)
-            shown += 1
         }
         i += 1
-    }
-    if shown < cpus {
-        n = put_s(base, n, "more ")
-        n = put_dec(base, n, cpus - shown)
-        n = put_b(base, n, 10)
     }
     n
 }
