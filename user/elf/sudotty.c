@@ -161,7 +161,7 @@ static struct run watch(int m, int k) {
         if (q >= 0) {
             r.asks++;
             seen = q + (long)strlen(PROMPT);
-            nap(500); /* sudo turns the echo off after its prompt is written */
+            nap(500); /* a person's pause; sudo's echo is off before its prompt (echotty's E3) */
             (void)!write(m, pw, strlen(pw));
             (void)!write(m, "\r", 1);
             continue;
