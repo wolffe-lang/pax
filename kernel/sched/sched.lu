@@ -4502,7 +4502,7 @@ pub fn syscall_begins() {
 pub fn syscall_ends(c: u64) {
     let si = field(c, offset_of(Thread, sysin))
     if si > 1 && c == cur() && field(c, offset_of(Thread, tgid)) != 0 {
-        checkpoint(c, proc_area(c), tsc())
+        checkpoint_folded(c, proc_area(c), tsc()) // px259: the call's own fold came first (acct-static.py's (b2))
     }
     put_field(c, offset_of(Thread, sysin), 0)
 }
@@ -5967,6 +5967,13 @@ fn remote_charge(s: u64, group: bool) -> (u64, u64) {
 
 fn checkpoint(c: u64, a: u64, now: u64) {
     fold_charge()
+    checkpoint_folded(c, a, now)
+}
+
+/// px259: checkpoint where this hold has folded already: syscall_ends (its call's syscall_begins folded, or the switch
+/// back to the call did, in account) and account after its own fold. The processor stays in the kernel from that fold
+/// to here, so no fast answer can have left a charge pending on it (tests/mpx6-smp.d/acct-static.py's (b2)).
+fn checkpoint_folded(c: u64, a: u64, now: u64) {
     let r = percpu.mine()
     let was = percpu.get(r, percpu.ACCT_FROM)
     percpu.put(r, percpu.ACCT_FROM, now)
@@ -6090,7 +6097,7 @@ fn account(from: u64, to: u64) {
             panic.fail("sched: a thread's leader is another process's, slot", from)
         }
         let a = proc_area(from)
-        checkpoint(from, a, now)
+        checkpoint_folded(from, a, now) // px259: this function's fold came first
         if to != from {
             if field(from, offset_of(Thread, sysin)) > 1 {
                 put_field(from, offset_of(Thread, sysin), 1)
