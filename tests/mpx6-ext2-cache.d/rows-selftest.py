@@ -317,19 +317,25 @@ def io_reads(c, path, sizes, kinds, kreq, map_on, reuse=None):
 
 
 # The counters' own file (px261): the probe's `iosrc: POINT FILE NAMES` lines for a kernel whose /proc/pax-io holds
-# the counter lines (`split`, right), one before /proc/pax-io (`cpus`: every line still on /proc/pax-cpus), one that
-# prints the lines on both files (`both`: the plant), and one whose /proc/pax-io lacks its last line (`short`: since
-# px264 the `ext2-dir` line, as a kernel without the directory readers' counters would print it).
+# the counter and wait lines (`split`, right; `given`, right with 16 given-up devices listed and more), one before
+# /proc/pax-io (`cpus`: every line still on /proc/pax-cpus), one that prints the lines on both files (`both`: the
+# plant), one whose /proc/pax-io lacks its last line (`short`), one with the waits' lines still on /proc/pax-cpus
+# (`car`: the layout before they moved) and one listing 17 given-up devices (`given17`).
 CPUS_IO = "io,io-under,io-late"
 IO11 = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind", "io-kreq",
         "io-reuse")
-IO12 = IO11 + ("ext2-dir",)  # px264: /proc/pax-io's last line, kernel/ext2's directory readers
+IO12 = IO11 + ("ext2-dir",)  # px264: kernel/ext2's directory readers
+IOALL = IO12 + ("io", "io-under", "io-late", "io-given-up-total", "text-refused")
+GIVEN = IO12 + ("io", "io-under", "io-late") + ("io-given-up",) * 16 + ("io-given-up-more", "io-given-up-total",
+                                                                        "text-refused")
 
 
 def iosrc(point, src):
-    cpus = {"split": CPUS_IO, "cpus": CPUS_IO + "," + ",".join(IO11), "both": CPUS_IO + "," + ",".join(IO11),
-            "short": CPUS_IO}[src]
-    io = {"split": ",".join(IO12), "cpus": "absent", "both": ",".join(IO12), "short": ",".join(IO12[:-1])}[src]
+    cpus = {"split": "-", "given": "-", "given17": "-", "cpus": CPUS_IO + "," + ",".join(IO11),
+            "both": CPUS_IO + "," + ",".join(IO11), "short": "-", "car": CPUS_IO}[src]
+    io = {"split": ",".join(IOALL), "given": ",".join(GIVEN),
+          "given17": ",".join(GIVEN).replace("io-given-up,io-given-up-more", "io-given-up,io-given-up,io-given-up-more"),
+          "cpus": "absent", "both": ",".join(IOALL), "short": ",".join(IOALL[:-1]), "car": ",".join(IO12)}[src]
     return [f"iosrc: {point} pax-cpus {cpus}", f"iosrc: {point} pax-io {io}"]
 
 
@@ -881,6 +887,12 @@ def main():
          io_expect("iocount", io_on, ("SPLIT",))),
         ("/proc/pax-io short of its last line: IOCOUNT-SPLIT alone fails", "iocountoff",
          iocount_take(on=False, src="short"), 1, io_expect("iocountoff", io_off, ("SPLIT",))),
+        ("the waits' lines still on /proc/pax-cpus (the layout before they moved): IOCOUNT-SPLIT alone fails",
+         "iocount", iocount_take(src="car"), 1, io_expect("iocount", io_on, ("SPLIT",))),
+        ("16 given-up devices listed and more: green", "iocount", iocount_take(src="given"), 0,
+         io_expect("iocount", io_on, ())),
+        ("17 given-up devices listed: IOCOUNT-SPLIT alone fails", "iocountoff", iocount_take(on=False, src="given17"), 1,
+         io_expect("iocountoff", io_off, ("SPLIT",))),
     ]
     for title, row, text, failed, expect in iocases:
         good += check(rows, title, [text], 1, failed, expect, "iocount", row)
