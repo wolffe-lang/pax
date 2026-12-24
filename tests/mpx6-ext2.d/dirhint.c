@@ -36,9 +36,10 @@
 #define SYS_getdents64 217 /* x86-64's; for the selftest's host build */
 #endif
 
-#define NC 14
+#define NC 15
 static const char *cname[NC] = {"lookups", "find-blocks", "list-blocks", "hits", "candidates", "false", "seeded",
-                                "discards", "drops", "evictions", "refused", "eio", "pages", "peak-pages"};
+                                "discards", "drops", "evictions", "refused", "eio", "pages", "peak-pages",
+                                "moved"};
 
 static const char *io_file = "/proc/pax-io";
 
@@ -76,7 +77,7 @@ static void delta(const char *check, const unsigned long long *a, const unsigned
         return;
     }
     for (int k = 0; k < NC; k++) {
-        unsigned long long d = (k >= 12) ? b[k] : b[k] - a[k]; /* pages, peak-pages: as they stand */
+        unsigned long long d = (k == 12 || k == 13) ? b[k] : b[k] - a[k]; /* pages, peak-pages: as they stand */
         printf(" %s=%llu", cname[k], d);
     }
     printf("\n");
