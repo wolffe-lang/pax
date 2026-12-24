@@ -1922,8 +1922,9 @@ Now a refused write is given up after `GIVE_TURNS` (3) flusher turns, or at once
   never given up (`givable`); one never refused is never given up, however slow its disk;
 - giving up drops the bytes (a later read reads the disk), counts the block on its device (D_GIVEN, word 42) and in
   K_GIVEN, and says so once a pass a device: `block: vda: N blocks given up, their writes lost (the disk refuses
-  writes); M since boot`. /proc/pax-cpus prints `io-given-up vda M` for each such device, and the halt `block: vda:
-  given up since boot: M blocks, their writes lost`;
+  writes); M since boot`. /proc/pax-io prints `io-given-up vda M` for each such device (the sixteen with the most,
+  the rest counted; "The block layer's counters", below), and the halt `block: vda: given up since boot: M blocks,
+  their writes lost`;
 - a journal's logged block (B_JMETA) given up also counts as a fault of its device (pax#901's D_JFAULTS), so the
   journal fails and never checkpoints past it: its log keeps the committed copy for the next mount's replay.
 
@@ -1954,7 +1955,7 @@ its journal (reason 4).
 | `fstab/` | the flusher's turn calls `give_up_aged` first |
 | `ext2/` | V_GIVEN0, V_GIVENM0, V_ROSAID, `lost`, `refusing`, `meta_lost`, `put_kind`; `read_only`'s reason 6; `sync`, `sync_start` and `sync_finish` answer -EIO after a loss; `unmount` and `remount` never mark a volume clean after one |
 | `volume/`, `tree/` | `refusing`; `writeback` and `shared_pending` skip such a volume |
-| `procfs/` | /proc/pax-cpus' `io-given-up` lines |
+| `procfs/` | the `io-given-up` lines (on /proc/pax-cpus at first, now on /proc/pax-io) |
 
 tests/mpx6-ext2's E15 (tests/mpx6-ext2.d/giveup.py and mapped.py) boots one row a case, a disk refusing the writes
 of the blocks a row names (QEMU's blkdebug): the other disk's reads with plain writes of 6 MiB and a 3 MiB shared
@@ -2017,13 +2018,12 @@ tiers at one and four, and the run says which set it chose and holds its count t
 
 ## The block layer's counters (px261)
 
-`/proc/pax-io` prints eleven lines, each `NAME key count ...`, then kernel/ext2's `ext2-dir` line (px264), every
-count since the boot, so a reader takes two
-readings and subtracts. They have a file of their own, beside /proc/pax-cpus: that file is one page, and with sixteen
-processors and the kernel lock's counters on each `cpu` line it needs the room for them. /proc/pax-io is one page too;
-its eleven io lines take at most 2,217 bytes, every count at its twenty digits, and all twelve 2,662. Counting changes no request: no read, write, wait or order is added or
-moved, and every count is kept where the request's books already are (`request` for a request waited for, `reap` for
-the queue's and the chain's).
+`/proc/pax-io` prints eleven lines, each `NAME key count ...`, then kernel/ext2's `ext2-dir` line (px264), then the
+disk waits' lines and the devices with blocks given up, every count since the boot, so a reader takes two readings
+and subtracts. They have a file of their own, beside /proc/pax-cpus, which lists every processor; every line of
+either file is written (below, "The files that list every processor"). Counting changes no request: no read, write,
+wait or order is added or moved, and every count is kept where the request's books already are (`request` for a
+request waited for, `reap` for the queue's and the chain's).
 
 - `io-reads` and `io-rsect`: the read requests a driver finished, and their 512-byte sectors, by why they were made:
   `meta` (a metadata block read and waited for), `data` (a file's data block read and waited for), `run` (a large
@@ -2055,20 +2055,62 @@ the queue's and the chain's).
   admitted since it last left the cache, under `2m` (512), `8m` (2,048), `32m`, `128m`, `512m`, `2g` and `more` (in
   MiB of 4 KiB buffers: what a cache that much larger would have kept). Without `pax.iomap` the map takes no frame and
   its lines stay 0.
-- `ext2-dir` (px264, last): kernel/ext2's directory readers, every volume's since the boot: `lookups`, the directory
-  blocks they and listings read (`find-blocks`, `list-blocks`), the hints' `hits`, `candidates` and collisions
-  (`false`), `seeded` blocks, `discards`, `drops`, `evictions`, `refused` pages, `eio` answers, and `pages` held now
-  and at `peak-pages`, and the entries a table's doubling `moved`. At most 445 bytes, so it is written only when it
-  starts 448 short of the page's end; the twelve lines take at most 2,662 bytes.
+- `ext2-dir` (px264, after the eleven): kernel/ext2's directory readers, every volume's since the boot: `lookups`,
+  the directory blocks they and listings read (`find-blocks`, `list-blocks`), the hints' `hits`, `candidates` and
+  collisions (`false`), `seeded` blocks, `discards`, `drops`, `evictions`, `refused` pages, `eio` answers, and
+  `pages` held now and at `peak-pages`, and the entries a table's doubling `moved`.
+- `io`, `io-under` and `io-late`: the disk waits, as they were on /proc/pax-cpus before they moved here. `io`: the
+  requests a processor awaited holding the kernel lock and off it, the most image spans an exec copied within one
+  hold, and the first disk's reads; `io-under`: the requests awaited under the lock by origin, and the data buffers'
+  lends; `io-late`: the requests' latencies, the off-lock budgets spent and where, and the mixed and behind counts.
+- `io-given-up NAME N`: a device's blocks given up (kernel/block's `given`, above), for the sixteen devices with the
+  most (most first, ties by device order), a line each. A name is written to at most 136 bytes: kernel/block's stem
+  of at most 128, a `p` and the partition's digits. When more devices have blocks given up, `io-given-up-more D B`
+  counts the devices and blocks not listed; `io-given-up-total D B` counts every device's, listed or not.
+- `text-refused N`: the generated texts refused since the boot for wanting more than their files' frames (below).
+  None can be, so it stays 0.
 
 | module | change |
 |---|---|
 | `block/` | S_IO's 82 words, B_RA; `io_count`, `iomap_on`, `io_read`, `io_wrote`, `io_evict`, `io_handed`, `io_ra_use`, `io_cell`; `prefetch` takes `ahead`; `request` and `reap` count each request with its books; each key's removal names its reason; `rehash` counts an admission, `unhash` an unused read-ahead block |
 | `ext2/` | `rprefetch` says which blocks are read-ahead |
-| `procfs/` | /proc/pax-io (`PAXIO`, entry 71; `paxio`): its eleven io lines (`io_line`), then `ext2-dir` (px264) |
+| `procfs/` | /proc/pax-io (`PAXIO`, entry 71; `paxio`): its eleven io lines (`io_line`), then `ext2-dir` (px264), the disk waits' lines, the given-up lines and `text-refused` |
 | `kmain_console.lu` | `pax.iomap` |
 
 tests/mpx6-ext2-cache's two boots `iocount` and `iocountoff` (with and without the map) hold the counters to raw reads
 of known sizes and offsets, a cold file read once, and a file written past the cache and read back. In each, the
-probe names the lines it read from each file: /proc/pax-io holds the eleven and /proc/pax-cpus none of them
-(IOCOUNT-SPLIT).
+probe names the lines it read from each file: /proc/pax-io holds the eleven, `ext2-dir` and the disk waits' lines in
+that order, then at most sixteen given-up lines, and /proc/pax-cpus none of them (IOCOUNT-SPLIT).
+
+### The files that list every processor
+
+/proc/pax-cpus, /proc/pax-held and /proc/pax-io write every line: none stops at a page's end or ends with a `more`
+line. Each processor's kernel lock wait counters (`klock-wait`, `klock-free`, `klock-waits`, `klock-timed`) are on its
+/proc/pax-held line, not on /proc/pax-cpus'. kernel/procfs makes a generated file's text when the file is opened, into
+frames the open file holds until its last close: one frame for most files, and for these three up to their own
+count (`frames_of`): /proc/pax-cpus 5, /proc/pax-held 6 and /proc/pax-io 2, none past `TEXT_FRAMES` (8). The text
+starts in the frame every generated file takes; a byte written past a frame's end goes to the next frame, taken when
+the first byte reaches it, and a text of more than one frame is held through an index frame that lists them. A text
+is made whole or not at all: when a frame is refused, or a text would run past its file's frames, every frame taken is
+given back and the open answers -ENOMEM; a text past its frames is also counted on /proc/pax-io's `text-refused`. A
+read copies a frame's part at a time.
+
+tests/mpx6-cpus.d/room.py bounds each file from the source, without a boot: every count at its twenty digits,
+smp.MAX (64) processors' lines or sixteen given-up lines, and one line more in reserve. It holds each file's header
+(every line but the repeated ones) and its longest repeated line to the sizes pinned in tests/mpx6-cpus.d/room.json:
+
+| file | header | repeated line | bound | frames |
+|---|---|---|---|---|
+| /proc/pax-cpus | 816 bytes | 251 (a processor's `cpu` line) | 17,131 bytes | 5 (20,480 bytes) |
+| /proc/pax-held | 1,102 bytes | 309 (a processor's `cpu` line) | 21,187 bytes | 6 (24,576 bytes) |
+| /proc/pax-io | 4,208 bytes | 170 (an `io-given-up` line) | 7,098 bytes | 2 (8,192 bytes) |
+
+A field added, removed or widened fails its file's row (PAXCPUS-ROOM, PAXHELD-ROOM, PAXIO-ROOM) with the old and the
+new size, so a pin moves only knowingly; PAXIO-ROOM also fails when kernel/block's name stem is no longer 128 bytes.
+TEXT-FRAMES holds `frames_of` to these three files. The test build's text kind in tests/mpx6-smp boots texts of
+several frames, a refused frame, a text past its frames and more than sixteen devices with blocks given up.
+
+| module | change |
+|---|---|
+| `procfs/` | `frames_of`, `TEXT_FRAMES`, `PAXCPUS_FRAMES`, `PAXHELD_FRAMES`, `PAXIO_FRAMES`, `GIVEN_LINES`, `DEV_NAME_MAX`; `put_b` past a frame's end (`take_text_frame`), `text_end` (whole or -ENOMEM), `text_free`, `text_at`; every processor's line on /proc/pax-cpus and /proc/pax-held |
+| `files/` | a generated file's read through `procfs.text_at`; its last close and a failed open give its frames back (`procfs.text_free`) |
