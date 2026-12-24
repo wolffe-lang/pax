@@ -166,6 +166,10 @@ fn confirmed_done_console(result: ConfirmedDone) -> int {
     loop {
         let line = review_read_line(0) else |e| match e { eof => { return 0 }, _ => { return 1 } }
         if done_action(result, line, false) == "shell" { return 0 }
+        if line == "reboot" {
+            let child = os_spawn(["/bin/reboot"]) else |_| -1
+            if child >= 0 { let _status = os_wait(child) else |_| -1 }
+        }
         print("Type q to return to the shell.")
     }
     1
