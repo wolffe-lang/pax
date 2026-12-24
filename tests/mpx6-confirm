@@ -2,7 +2,7 @@
 # tests/mpx6-confirm: the confirmed installer's checkers (pax#1056).
 #
 #     tests/mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both]
-#                        [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--work DIR] [--dry]
+#                        [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--tx-rows ROW[,ROW...]] [--work DIR] [--dry]
 #
 # The opt-in confirmed installer (pax-install --guided-install) is UEFI only and still refuses before writing.
 # Here test-only checkers drive its transaction, progress record, upgrade policy, account choices and typed
@@ -45,7 +45,7 @@ set -euo pipefail
 export PAX_CACHE PAX_BUILD
 GROUPS_ALL="transaction claim custody transport readback provenance screens phrase accounts artifacts"
 TCG_FACTOR=4
-tier=native firmware=bios accel= rows=all dry=0
+tier=native firmware=bios accel= rows=all dry=0 txrows=
 work=$PAX_BUILD/mpx6-confirm
 while [ $# -gt 0 ]; do
     case $1 in
@@ -55,7 +55,8 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --work) work=$2; shift 2 ;;
         --dry) dry=1; shift ;;
-        *) die 'usage: mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both] [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--work DIR] [--dry]' ;;
+        --tx-rows) txrows=$2; shift 2 ;;
+        *) die 'usage: mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both] [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--tx-rows ROW[,ROW...]] [--work DIR] [--dry]' ;;
     esac
 done
 case $tier in native|both) ;; release) die 'mpx6-confirm runs on the native tier only' ;; *) die 'bad tier' ;; esac
@@ -88,7 +89,71 @@ not_wired() {
     return 1
 }
 
-group_transaction() { not_wired transaction; }
+# The installer before its upgrade-policy commits (the commit before "Specify empty slot and guarded upgrade
+# policy witnesses"): the transaction group's legacy control builds pax-install from it, in a scratch tree.
+TX_LEGACY=6c8c4f5985d61b8b3d58145bcd95615dc2a9b2f4
+
+# One build step: run it, or under --dry only say it. A failed step names itself.
+step() {
+    if [ "$dry" = 1 ]; then printf 'DRY build: %s\n' "$*"; return 0; fi
+    "$@" || { printf 'FAIL I-confirm-SUITE: build step failed: %s\n' "$*" | tee -a "$public/suite.txt"; return 1; }
+}
+place() {  # place SRC NAME: copy one build into the group's bin directory
+    if [ "$dry" = 1 ]; then printf 'DRY place: %s -> %s\n' "$1" "$2"; return 0; fi
+    install -m 755 "$1" "$txbin/$2" || { printf 'FAIL I-confirm-SUITE: missing build %s\n' "$1" | tee -a "$public/suite.txt"; return 1; }
+}
+
+group_transaction() {
+    local b=$work/build/transaction legacy
+    txbin=$b/bin
+    [ "$dry" = 1 ] || { rm -rf "$b"; mkdir -p "$txbin/limine"; }
+    step "$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$b/kernel" || return 1
+    place "$b/kernel/kmain_console.elf" kernel.elf || return 1
+    step "$PAX_ROOT/tools/mkinstall" "$b/checker" uefi-transaction-check || return 1
+    place "$b/checker/pax-uefi-transaction-check" pax-uefi-transaction-check || return 1
+    step "$PAX_ROOT/tools/mkinstall" "$b/install" || return 1
+    place "$b/install/pax-install" pax-install || return 1
+    step "$PAX_ROOT/tools/mkauth" "$b/passwd" passwd || return 1
+    place "$b/passwd/passwd" passwd || return 1
+    step "$PAX_ROOT/tools/mkauth" "$b/login" login || return 1
+    place "$b/login/login" login || return 1
+    step "$PAX_ROOT/tools/mkpelt" "$b/pelt" pelt || return 1
+    place "$b/pelt/pelt" pelt || return 1
+    step "$PAX_ROOT/tools/mkmount" "$b/mount" || return 1
+    place "$b/mount/mount" mount || return 1
+    place "$b/mount/umount" umount || return 1
+    step "$PAX_ROOT/tools/mkdisktools" "$b/disktools" paxgpt paxfat paxext2 || return 1
+    for t in paxgpt paxfat paxext2; do place "$b/disktools/$t" "$t" || return 1; done
+    step cc -std=c11 -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/uefi-transaction-pty.c" -o "$b/tx-pty" || return 1
+    place "$b/tx-pty" tx-pty || return 1
+    step cc -std=c11 -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/readback-root.c" -o "$b/tx-root" || return 1
+    place "$b/tx-root" tx-root || return 1
+    step "$PAX_ROOT/tools/fetch-limine" || return 1
+    load_limine_pin
+    place "$LIMINE_DIR/BOOTX64.EFI" limine/BOOTX64.EFI || return 1
+    place "$LIMINE_DIR/limine-bios.sys" limine/limine-bios.sys || return 1
+    # The legacy control's installer, from its own commit with its own builder; a shallow checkout fetches it.
+    legacy=$b/legacy-src
+    if [ "$dry" = 1 ]; then
+        printf 'DRY build: legacy pax-install from %s\n' "$TX_LEGACY"
+    else
+        git -C "$PAX_ROOT" cat-file -e "$TX_LEGACY^{commit}" 2>/dev/null ||
+            step git -C "$PAX_ROOT" fetch -q --depth 1 origin "$TX_LEGACY" || return 1
+        mkdir -p "$legacy"
+        git -C "$PAX_ROOT" archive "$TX_LEGACY" | tar -x -C "$legacy" ||
+            { printf 'FAIL I-confirm-SUITE: legacy tree %s\n' "$TX_LEGACY" | tee -a "$public/suite.txt"; return 1; }
+    fi
+    step env PAX_CACHE="$PAX_CACHE" PAX_BUILD="$b/legacy-build" "$legacy/tools/mkinstall" "$b/legacy" || return 1
+    place "$b/legacy/pax-install" pax-install-legacy || return 1
+    if [ -z "${PAX_OVMF_CODE:-}" ]; then
+        read -r PAX_OVMF_CODE PAX_OVMF_VARS <<<"$(find_ovmf)" || true
+    fi
+    export PAX_OVMF_CODE PAX_OVMF_VARS
+    local args=("$PAX_ROOT" "$txbin" "$private/transaction" "$public/transaction")
+    [ -z "$txrows" ] || args+=(--rows "$txrows")
+    [ "$dry" = 0 ] || args+=(--dry)
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/transaction.py" "${args[@]}"
+}
 group_claim() { not_wired claim; }
 group_custody() { not_wired custody; }
 group_transport() { not_wired transport; }
@@ -103,7 +168,10 @@ for g in $rows; do
     printf '== mpx6-confirm group %s\n' "$g"
     "group_$g" || group_failed "$g"
 done
-if [ "$failed" = 0 ]; then
+if [ "$dry" = 1 ]; then
+    printf 'mpx6-confirm: DRY (nothing ran)\n' | tee -a "$public/suite.txt"
+    [ "$failed" = 0 ] || exit 1
+elif [ "$failed" = 0 ]; then
     printf 'mpx6-confirm: PASS\n' | tee -a "$public/suite.txt"
 else
     printf 'mpx6-confirm: FAIL\n' | tee -a "$public/suite.txt"
