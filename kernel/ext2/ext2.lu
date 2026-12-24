@@ -4434,7 +4434,7 @@ fn dh_size(s: u64, nb: u64, a: u64, b: u64) -> bool {
         }
         o += rl
     }
-    let want = recs * nb
+    let want = recs * nb / 4 // control: sized for a quarter of its directory, so every big pass doubles it
     var nn: u64 = 1
     while nn < DH_MAXP && nn * DH_PAGE_E * 3 < want * 4 {
         nn = nn * 2
