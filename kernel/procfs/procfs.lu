@@ -1725,9 +1725,9 @@ fn paxio(base: u64) -> u64 {
         n = put_b(base, n, 10)
     }
     n = put_s(base, n, "io-given-up-total ")
-    n = put_dec(base, n, all_d)
+    n = put_dec(base, n, shown_d) // plant P6: the listed alone
     n = put_b(base, n, 32)
-    n = put_dec(base, n, all_b)
+    n = put_dec(base, n, shown_b)
     // the generated texts refused for wanting more than their files' frames (none can: room.py's rows)
     n = put_s(base, n, "\ntext-refused ")
     n = put_dec(base, n, texts_refused())
