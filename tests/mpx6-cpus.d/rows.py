@@ -8,6 +8,9 @@ processors the machine has (or `unknown`, booted with no ACPI), DISABLED the MAD
 
 Stage 0, every boot:
   CPU-CENSUS   the boot line and /proc/pax-cpus's first lines agree on the firmware's counts.
+  CPU-PAGE     neither read of /proc/pax-cpus ends `more N`: the page held every processor's line. When it
+               did not (kernel/procfs writes no processor line that would start past its reserve), the rows
+               that read every processor's line judge the page, not the kernel: this row says so by name.
 Stage 1 (px161), as stage 2's release reads it (every started processor runs threads by default):
   SMP-ENTER    with N > 1 the boot line says N-1 application processors idle of N-1 (in their loops) and
                `N processors run threads`, and the proc file says `active N`, `started N`, `idle N-1`,
@@ -92,6 +95,31 @@ if text.count(line + '\n') != 1 or proc1 is None or not head.match(proc1):
     print('\n'.join('  ' + x for x in text.splitlines()[-12:]))
 else:
     ok('CPU-CENSUS', f'available={n} active=1 boot=proc')
+
+# /proc/pax-cpus is one page (kernel/procfs's paxcpus): a processor's line is written only while it starts short of the
+# page's reserve, and the lines left out are counted by a last line `more N`
+PAGE = 4096
+
+
+def ran_out(name, p):
+    m = re.search(r'^more (\d+)$', p, re.M)
+    if not m:
+        return None
+    written = re.findall(r'^cpu (\d+) ', p, re.M)
+    return (f'{name} ({len(p.encode())} bytes) ends at cpu {written[-1] if written else "none"} with `more {m[1]}`',
+            int(m[1]))
+
+
+reads = [(name, p) for name, p in (('CPU-PROC', proc1), ('CPU-PROC2', proc2)) if p is not None]
+if reads:
+    cut = [x for x in (ran_out(name, p) for name, p in reads) if x]
+    if cut:
+        fail('CPU-PAGE', f'/proc/pax-cpus ran out of its page: {"; ".join(w for w, _ in cut)}: '
+             f'{max(k for _, k in cut)} processor line(s) not written, so the rows that read every processor\'s line '
+             'judge the page, not the kernel')
+    else:
+        ok('CPU-PAGE', f'{len(reads)} reads, every processor\'s line written (the longest '
+           f'{max(len(p.encode()) for _, p in reads)} bytes of {PAGE})')
 
 # --- stage 1 ---------------------------------------------------------------------------------
 cpus = 1 if n == 'unknown' else int(n)   # with no ACPI the bootloader starts no processor
