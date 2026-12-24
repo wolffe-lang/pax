@@ -280,7 +280,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               (tests/mpx6-smp.d/clock-runtime.py names each row's rule): CLOCK-FAST-TAKEN, CLOCK-FAST-AGREE,
               CLOCK-FAST-BACKED, CLOCK-FAST-COW, CLOCK-FAST-FILE, CLOCK-FAST-CROSS, CLOCK-FAST-REFUSE, CLOCK-FAST-MONO
               and (2 processors or more) CLOCK-FAST-UNMAP. Every row of the kind is red without `SMP-CLOCK done`, or
-              with the kernel's bad lines.
+              with the kernel's bad lines. Where the timed bounds are printed, not gated, CLOCK-FAST-UNMAP's 20 s bound
+              met short of its rounds alone is printed (the forcing met, every second making rounds); a stalled second
+              is red on every accelerator.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
@@ -2184,13 +2186,14 @@ elif a.kind == 'clock':
     # the clock answer: clock_gettime, time and gettimeofday before the kernel lock (tests/mpx6-smp.d/clock-runtime.py)
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     cl = runpy.run_path(str(pathlib.Path(__file__).with_name('clock-runtime.py')))
-    for row, why in cl['evaluate'](text, N).items():
+    shown = cl['printed'](text, N, UNTIMED)
+    for row, why in cl['evaluate'](text, N, UNTIMED).items():
         if why is None:
             not_asked([row], 'one processor: no sibling unmaps the page beside the reader')
             continue
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
-        say(row, why, [cl['info'](text)])
+        say(row, why, shown.get(row, []) + [cl['info'](text)])
 elif a.kind == 'remap':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     rm = runpy.run_path(str(pathlib.Path(__file__).with_name('remap-runtime.py')))
