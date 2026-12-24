@@ -335,4 +335,12 @@ pax_ret_words:
 pax_ret_ways:
         .zero 64 * 64
 
+        /* share's masks (kernel/smp's `note_idle` and `note_poked`): word 0
+           bit i, processor i's CURRENT is an idle context; word 1 bit i, a
+           RESCHED is in flight to it (its POKED). */
+        .p2align 6
+        .globl pax_cpu_masks
+pax_cpu_masks:
+        .zero 2 * 8
+
         .section .note.GNU-stack, "", @progbits
