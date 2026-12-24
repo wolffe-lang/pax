@@ -14,3 +14,6 @@ printf 'PASS CPU-PROTECTIONS every explicit exclusion site classified\n'
 # An application processor's record must fit the pages kernel/smp maps for it (record-fit.py says why).
 python3 -I tests/mpx6-cpus.d/record-fit.py --selftest
 python3 -I tests/mpx6-cpus.d/record-fit.py .
+# /proc's per-processor files hold every processor's line at smp.MAX, at the sizes pinned (room.py says why).
+python3 -I tests/mpx6-cpus.d/room.py --selftest
+python3 -I tests/mpx6-cpus.d/room.py .
