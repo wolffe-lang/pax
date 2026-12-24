@@ -100,8 +100,27 @@ def green(cpus):
 cases = []
 for cpus in (2, 4, 16):
     g = green(cpus)
-    cases.append((f'green {cpus}', g, [], {'CPU-CENSUS', 'SMP-ENTER', 'SMP-USER-GS', 'SMP-SCHED', 'SMP-TICKS',
-                                         'SMP-IDLE', 'SMP-PRIVATE'}, set()))
+    cases.append((f'green {cpus}', g, [], {'CPU-CENSUS', 'CPU-PAGE', 'SMP-ENTER', 'SMP-USER-GS', 'SMP-SCHED',
+                                         'SMP-TICKS', 'SMP-IDLE', 'SMP-PRIVATE'}, set()))
+
+
+def cut(p, last):
+    # /proc/pax-cpus whose page ran out: the processors' lines after cpu `last` not written, `more N` for them
+    kept = [x for x in p.splitlines(keepends=True) if not (x.startswith('cpu ') and int(x.split()[1]) > last)]
+    return ''.join(kept) + f'more {sum(1 for x in p.splitlines() if x.startswith("cpu ")) - last - 1}\n'
+
+
+# The page runs out (pax#1005 alone above the lock counters, 16 processors): the second read ends at cpu 14 with
+# `more 1`, or the first at cpu 13 with `more 2`. CPU-PAGE names the cause; the rows that read every processor's
+# line fail beside it.
+g = green(16)
+g['text'] = transcript(16, 16, [idle_line(15), private_line(16)], proc(16, 16), cut(proc(16, 16, ticks=130), 14))
+cases.append(('the page ran out on the second read', g, [], {'CPU-CENSUS', 'SMP-ENTER', 'SMP-IDLE', 'SMP-PRIVATE'},
+              {'CPU-PAGE', 'SMP-TICKS'}))
+g = green(16)
+g['text'] = transcript(16, 16, [idle_line(15), private_line(16)], cut(proc(16, 16), 13), proc(16, 16, ticks=130))
+cases.append(('the page ran out on the first read', g, [], {'CPU-CENSUS', 'SMP-IDLE'},
+              {'CPU-PAGE', 'SMP-ENTER', 'SMP-TICKS', 'SMP-PRIVATE'}))
 
 # Stage 2's release: the probe may run on any processor (CPU 0 then runs a kernel thread or idles); stage 1's
 # default (the boot processor runs every thread, the others on the idle line, `active 1`) is red now by SMP-ENTER.
