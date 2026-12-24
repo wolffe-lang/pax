@@ -313,13 +313,17 @@ ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2"
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
                 "waitrec", "waitread", "fetch", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
+# The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
+# same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
+# of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
+# holds. One lookup a call more or fewer still lands outside (rows-selftest.py proves both at this N).
 # a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
-FETCH_N = 100000
+FETCH_N = 10000
 FETCH_FILE = "/mnt/tree/d000/f000"
 FETCH_BAND = (0.0, 0.5)
 # a stat's inode fetches (FETCH-FSTAT, FETCH-STATX, STAT-SAME): the calls of the counting boots, the file, the lookups
 # a call may make, and the two times the probe sets
-FETCHSTAT_N = 100000
+FETCHSTAT_N = 10000
 FETCHSTAT_FILE = "/mnt/tree/d000/f001"
 FETCHSTAT_BAND = (1.5, 2.5)
 FETCHSTAT_TIMES = ((1600000000, 111111111), (1650000000, 222222222))
