@@ -2818,13 +2818,12 @@ pub fn text_free(t: u64) {
     }
     let ix = t - 1
     let iva = ix + frames.hhdm()
-    let c = word_at(iva, 0)
+    let c: u64 = 1 // plant P4: frame 0 alone
     var i: u64 = 1
     while i <= c {
         frames.free(word_at(iva, i))
         i += 1
     }
-    frames.free(ix)
 }
 
 /// Byte `off`'s HHDM address in text `t` (O_TEXT's word), and how many bytes from there lie in its frame.
