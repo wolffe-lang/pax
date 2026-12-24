@@ -553,6 +553,32 @@ class Runner:
 
 # --- the selftest ---------------------------------------------------------------------------------------------------
 
+def readio_selftest():
+    """dirhint.c's counters() on files shaped as /proc/pax-io, built for the host and run as `dirhint readio FILE`: the
+    ext2-dir line alone, and after eleven io lines with every count at twenty digits (2,355 bytes before it, as the
+    block counters print theirs first, at most 2,217). Each must give the line's counters exactly."""
+    want = {k: 1000 + i for i, k in enumerate(("lookups", "find-blocks", "list-blocks", "hits", "candidates", "false",
+                                                "seeded", "discards", "drops", "evictions", "refused", "eio", "pages",
+                                                "peak-pages"))}
+    line = "ext2-dir" + "".join(f" {k} {v}" for k, v in want.items()) + "\n"
+    io = "".join(f"io-x{j}" + "".join(f" key{i} {'9' * 20}" for i in range(8)) + "\n" for j in range(11))
+    bad = []
+    with tempfile.TemporaryDirectory() as t:
+        exe = Path(t) / "dirhint"
+        r = subprocess.run(["cc", "-O0", "-w", "-o", exe, D / "dirhint.c"], capture_output=True, text=True)
+        if r.returncode != 0:
+            return [f"readio: dirhint.c did not build for the host: {(r.stdout + r.stderr).strip()[-300:]}"]
+        for name, text in (("the ext2-dir line alone", line), (f"after {len(io)} bytes of io lines", io + line)):
+            f = Path(t) / "pax-io"
+            f.write_text(text)
+            r = subprocess.run([exe, "readio", f], capture_output=True, text=True)
+            tail = r.stdout.split("DH readio", 1)[-1] if "DH readio" in r.stdout else ""
+            got = dict(re.findall(r" ([a-z-]+)=(\d+)", tail))
+            if r.returncode != 0 or {k: int(v) for k, v in got.items()} != want:
+                bad.append(f"readio {name}: exit {r.returncode}, {r.stdout.strip()[:200] or 'nothing'}")
+    return bad
+
+
 def selftest():
     bad = []
     src = (ROOT / "kernel/ext2/ext2.lu").read_text()
@@ -653,6 +679,7 @@ def selftest():
         if not re.search(rf"^{want} DH-reuse-drop ", out, re.M) or not re.search(r"^PASS DH-reuse-same ", out, re.M) \
                 or not re.search(r"^PASS DH-reuse-cold ", out, re.M):
             bad.append(f"reuse drops={d} did not {want} the drop row alone:\n" + out)
+    bad += readio_selftest()
     for b in bad:
         print("FAIL DIRHINT-SELFTEST " + b)
     print(f"DIRHINT-SELFTEST {'ok' if not bad else 'failed=' + str(len(bad))}")

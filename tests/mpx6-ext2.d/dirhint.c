@@ -16,6 +16,8 @@
  *   late DIR NAME FILL               flip blkdebug (a write of /dev/vda's last 4 KiB block), read FILL to the end so the
  *                                    cache gives the volume's blocks back, then stat NAME and an absent name.
  * A plan is a list: `dirhint full /mnt/a 600 then stat /mnt/a x miss then ...` runs each in turn.
+ * `dirhint readio FILE` (dirhint.py's selftest, on the host): FILE read as /proc/pax-io, its counters printed as
+ * `DH readio <counter>=<n> ...`, or `DH readio missing=1`.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -30,13 +32,19 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef SYS_getdents64
+#define SYS_getdents64 217 /* x86-64's; for the selftest's host build */
+#endif
+
 #define NC 14
 static const char *cname[NC] = {"lookups", "find-blocks", "list-blocks", "hits", "candidates", "false", "seeded",
                                 "discards", "drops", "evictions", "refused", "eio", "pages", "peak-pages"};
 
+static const char *io_file = "/proc/pax-io";
+
 static int counters(unsigned long long *c) {
     char buf[1024];
-    int fd = open("/proc/pax-io", O_RDONLY);
+    int fd = open(io_file, O_RDONLY);
     if (fd < 0) return -1;
     ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
@@ -468,6 +476,18 @@ static void reuse(const char *parent, long n) {
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc == 3 && !strcmp(argv[1], "readio")) {
+        unsigned long long c[NC];
+        io_file = argv[2];
+        if (counters(c) != 0) {
+            printf("DH readio missing=1\n");
+            return 1;
+        }
+        printf("DH readio");
+        for (int k = 0; k < NC; k++) printf(" %s=%llu", cname[k], c[k]);
+        printf("\n");
+        return 0;
+    }
     printf("DH start\n");
     io("start");
     int i = 1;
