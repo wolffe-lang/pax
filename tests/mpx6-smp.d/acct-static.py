@@ -6,6 +6,10 @@ A fast return (a call answered before the kernel lock) keeps its CPU and system 
       thread field, slot word or group sum (`put_field`, `put_slot_word`, `ru_add`, `ru_put`)
   (b) kernel/sched has `fn fold_charge(`, and checkpoint, account and syscall_begins call it before they first read a
       time word (ACCT_FROM, Thread.cpu, Thread.sys, sysin)
+  (b2) checkpoint_folded (checkpoint without its fold) is called only where this hold has folded already: by
+      syscall_ends (its call's syscall_begins folded, or the switch back to it did, in account) and by account after
+      its own fold_charge. Between that fold and the checkpoint the processor stays in the kernel, so no fast answer
+      can leave a charge pending there
   (c) stat_ticks and usage, the readers a sibling's or another process's read reaches, call remote_charge (the pending
       charge of a thread current on another processor)
   (d) every function in kernel/ that touches Thread.cpu, Thread.sys, RU_CPU, RU_SYS or ACCT_FROM has a class below,
@@ -21,6 +25,7 @@ FIRST = re.compile(r'offset_of\(Thread, (?:cpu|sys|sysin)\)|\bACCT_FROM\b')
 AC = re.compile(r'\bAC_(?:SEQ|SLOT|CPU|SYS)\b')
 CHARGE = {'fast_charge', 'fold_charge', 'remote_charge'}
 FOLDERS = ('checkpoint', 'account', 'syscall_begins')
+FOLDED = ('syscall_ends', 'account')  # (b2): checkpoint_folded's only callers, each after a fold in its hold
 READERS = ('stat_ticks', 'usage')
 CLASSES = {
     'checkpoint': 'folds first: the charge moved into the thread and group before its own',
@@ -38,6 +43,7 @@ CLASSES = {
     'usage': 'a reader: adds remote_charge for the group',
     'fast_charge': 'the charge itself',
     'fold_charge': 'the charge itself',
+    'checkpoint_folded': "checkpoint's body: its callers folded first, (b2)",
     'remote_charge': 'the charge itself',
 }
 FN = re.compile(r'^(?:pub )?fn (\w+)\(', re.M)
@@ -83,6 +89,14 @@ def judge(files):
             call = body.find('fold_charge(')
             if not body or call < 0 or (first and first.start() < call):
                 why.append(f'(b) {name} reads a time word before fold_charge')
+    for (path, name), (line, body) in sorted(fns.items()):
+        call = body.find('checkpoint_folded(')
+        if call < 0 or name == 'checkpoint_folded' or (name == 'checkpoint' and path.endswith('kernel/sched/sched.lu')):
+            continue
+        fold = body.find('fold_charge(')
+        if not path.endswith('kernel/sched/sched.lu') or name not in FOLDED or \
+                (name == 'account' and not 0 <= fold < call):
+            why.append(f'(b2) {name} calls checkpoint_folded with no fold of its hold before it ({path}:{line})')
     for name in READERS:
         if 'remote_charge(' not in sched.get(name, ''):
             why.append(f'(c) {name} reads Thread.sys without the pending charge (no remote_charge call)')
@@ -114,9 +128,16 @@ fn checkpoint(c: u64) {
     fold_charge()
     let was = percpu.get(r, percpu.ACCT_FROM)
 }
+fn checkpoint_folded(c: u64) {
+    let was = percpu.get(r, percpu.ACCT_FROM)
+}
 fn account(from: u64) {
     fold_charge()
+    checkpoint_folded(from)
     put_field(from, offset_of(Thread, cpu), 1)
+}
+pub fn syscall_ends(c: u64) {
+    checkpoint_folded(c)
 }
 pub fn syscall_begins() {
     fold_charge()
@@ -153,6 +174,12 @@ def selftest():
         ('a one-line function before a reader', {**GOOD, 'kernel/procfs/procfs.lu': 'fn one(s: u64) -> u64 { s }\n'
                                                  'fn peek(s: u64) {\n    sched.field(s, offset_of(Thread, cpu))\n}\n'},
          ['(d) peek']),
+        ('a tick checkpoint with no fold (the control)', edit('pub fn syscall_ends(c: u64) {',
+                                                              'pub fn preempt(f: u64) {\n    checkpoint_folded(c)\n}\n'
+                                                              'pub fn syscall_ends(c: u64) {'), ['(b2) preempt']),
+        ('account checkpoints before its fold', edit('    fold_charge()\n    checkpoint_folded(from)',
+                                                     '    checkpoint_folded(from)\n    fold_charge()'),
+         ['(b2) account']),
         ('another function touches the charge', edit('fn account(from: u64) {', 'fn account(from: u64) {\n    percpu.put(r, percpu.AC_SYS, 0)'),
          ['(e) account']),
     ]
@@ -176,5 +203,6 @@ if __name__ == '__main__':
     why = judge(tree(sys.argv[1]))
     print(f'FAIL ACCT-DEFER-STATIC: {"; ".join(why)}' if why else
           'PASS ACCT-DEFER-STATIC: the fast charge writes its processor\'s words alone; checkpoint, account and '
-          'syscall_begins fold first; stat_ticks and usage add the pending charge; every time word reader classified')
+          'syscall_begins fold first, and checkpoint_folded only after a fold; stat_ticks and usage add the pending '
+          'charge; every time word reader classified')
     sys.exit(1 if why else 0)
