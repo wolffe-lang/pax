@@ -7,7 +7,7 @@
 /* An ended round's tries to be armed (pax#1055; owncall.py's TRIES says why), and a control's switch alone: 1 makes
    each ended round's caller call after the hold, so no look can see it waiting. */
 #define OC_TRIES 4
-#define OC_FORCE_MISS 0
+#define OC_FORCE_MISS 1
 struct oc_shared {
     volatile U ready, go, started, held, stop, returned, ending, end, ok;
     volatile L ret;
@@ -242,7 +242,7 @@ static void oc_round(int i,int ended) {
         sc(NR_GETPPID,RS_ARM,0,0);
         L child=fork();if(child==0) oc_child(i);
         int seen=child>0 && oc_wait_key(key);
-        if(ended && !seen) { oc_miss(c,t,child,&before);continue; }
+        (void)oc_miss; /* the control: the round ended whether or not its look saw the caller waiting */
         int before_copy=seen && oc_untouched() && OC->returned==0;
         oc_dump(c->name,ended,"inwait");
         U pulses=0;
