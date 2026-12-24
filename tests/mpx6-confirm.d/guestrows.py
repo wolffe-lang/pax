@@ -25,6 +25,7 @@ first whole-suite rehearsal). The serial rows keep the suite's accelerator.
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -35,6 +36,8 @@ HERE = Path(__file__).resolve().parent
 INSTALL = HERE.parent / 'mpx6-install.d'
 PUBLIC = ('.sha256', 'halt.log', 'prediction.json', 'readback-fixtures.json', 'fixture-guid.txt', 'snapshot-guid.txt')
 SHOWN = ('PASS ', 'FAIL ', 'VERIFIED ', 'PROVED ', 'OBSERVED ')
+# A disk tool's own error line (they print no console, typed input or secret).
+TOOL_LINE = re.compile(r'(paxfat|paxgpt|paxext2|paxpart|mkinitramfs|limine): \S')
 TCG_FACTOR = 4  # tests/mpx6-confirm's TCG_FACTOR; main() refuses a TCG suite whose factor differs
 
 CLAIM_RED = {
@@ -216,6 +219,35 @@ def publish(src, dest, keep):
             p.unlink()
 
 
+def tool_words(err, line):
+    """The disk tool's own words after a driver's FAIL line: the multi-line setup error's tool line."""
+    for s in err[err.index(line) + 1:]:
+        if s.startswith('FAIL '):
+            break
+        if TOOL_LINE.match(s):
+            return s.strip()[:120]
+    return ''
+
+
+def qemu_tail(a, group, name, dirs):
+    """QEMU's own last words on a failed row, from the QEMU output files qemu-run writes beside each console
+    file (the console itself goes to the console file, never here): the last 12 lines of each, any line naming
+    a password dropped, to PUBLIC/GROUP/<row>/qemu-tail.txt. Returns the last such line, or ''."""
+    out, last = [], ''
+    for d in dirs:
+        for f in sorted(d.rglob('*.qemu.log')) if d and d.is_dir() else ():
+            tail = [t[:300] for t in f.read_text(errors='replace').splitlines()[-12:]
+                    if t.strip() and 'password' not in t.lower()]
+            if tail:
+                out += [f'== {f.relative_to(a.private).as_posix()[:-len(".qemu.log")]} (QEMU stderr, last lines)', *tail]
+                last = tail[-1]
+    if out:
+        q = a.public / group / name / 'qemu-tail.txt'
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text('\n'.join(out) + '\n')
+    return last
+
+
 def report(group, name, lines, control):
     tag = f'I-confirm-{group.upper()}/{name}'
     return [f'PASS {tag}: control stays red: {s[len("FAIL "):]}' if control and s.startswith('FAIL ') else f'PASS {tag}: {s}'
@@ -256,16 +288,21 @@ def run_row(a, group, row, factor):
     fails = [s for s in out if s.startswith('FAIL ')]
     if rc == want_rc and all(out.count(s) == 1 for s in lines) and all(s in lines for s in fails):
         return report(group, name, lines, control), True
-    why = [s for s in stderr.decode(errors='replace').splitlines() if s.startswith('FAIL ')]
+    err = stderr.decode(errors='replace').splitlines()
+    why = [s for s in err if s.startswith('FAIL ')]
     # A driver's own named verdict on standard error (not its -SETUP fault line) is a rule's red too.
     named = [s for s in why if s.startswith('FAIL I-confirm-') and not s.split(':', 1)[0].endswith('-SETUP')]
     reds = [s for s in fails if s not in lines] + [s for s in guest_reds(scan_dir(a, group, name, work))
                                                    if s not in lines and s not in fails] + named
     if reds:
         return [f'FAIL I-confirm-{group.upper()}/{name}: {s[len("FAIL "):][:300]}' for s in dict.fromkeys(reds)], False
-    reason = (f'no result within {seconds} s' if rc is None else why[-1][len('FAIL '):][:300] if why else
-              f'exit {rc} (wanted {want_rc}), lines {out!r}'[:300])
-    return [f'FAIL I-confirm-{group.upper()}/{name}: harness: {reason}'], False
+    reason = (f'no result within {seconds} s' if rc is None else why[-1][len('FAIL '):] if why else
+              f'exit {rc} (wanted {want_rc}), lines {out!r}')
+    # The cause first, so the 300-character line keeps it: the disk tool's words, then QEMU's last line.
+    tool = tool_words(err, why[-1]) if why and rc is not None else ''
+    qemu = qemu_tail(a, group, name, (work, scan_dir(a, group, name, work)))
+    cause = ''.join(f'{t}; ' for t in (tool, f'qemu: {qemu}' if qemu else '') if t)
+    return [f'FAIL I-confirm-{group.upper()}/{name}: harness: {(cause + reason)[:300]}'], False
 
 
 def main():
