@@ -471,6 +471,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
 
+Every kind, where the boot read /proc/pax-cpus:
+  SMP-PAGE     no read of /proc/pax-cpus ran out of its page: no read the probe copied (`SMP-PROC TAG begin` …
+               `end`) ends `more N` (kernel/procfs's count of the processors' lines it could not hold), and the
+               probe said `SMP-PAGE more N bytes B last cpu K` of none of its own parsed reads. Red by name, so
+               that the rows that read every processor's line are seen to judge the page, not the kernel.
+
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
 tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed. pickdeaf alone may
 print `NO-READING ROW tag: …` (the forcing word fired outside the call it judges); so may placework, pickwork, pickclash and picksame (no counter line read in the probe's window): neither a pass nor a red, exit 3.
@@ -4683,5 +4689,26 @@ if a.lockled and a.kind in LOCKLED_KINDS and a.smp >= 2 and re.search(r'^cpus: a
         else:
             ok('SMP-RECORD-TAIL', f'{k} of {m} application processors stored their index at byte {at} of their records, '
                                   f'on the second of {pages} pages, and the boot processor read every one back')
+
+# SMP-PAGE: /proc/pax-cpus is one page; the processors' lines it could not hold are counted by a last line `more N`
+# (kernel/procfs's paxcpus). Every read the probe copied, and its word on the reads it parsed itself
+PROC_COPIES = re.findall(r'^SMP-PROC (\S+) begin\n(.*?)^SMP-PROC \1 end$', text, re.M | re.S)
+PAGE_SAID = re.findall(r'^SMP-PAGE (more .*)$', text, re.M)
+if PROC_COPIES or PAGE_SAID:
+    cut = []
+    for t, body in PROC_COPIES:
+        m = re.search(r'^more (\d+)$', body, re.M)
+        if m:
+            written = re.findall(r'^cpu (\d+) ', body, re.M)
+            cut.append(f'`{t}` ({len(body.encode())} bytes) ends at cpu {written[-1] if written else "none"} with `more {m[1]}`')
+    cut += [f'the probe: {x}' for x in PAGE_SAID]
+    if cut:
+        fail('SMP-PAGE', f'/proc/pax-cpus ran out of its page: {"; ".join(cut[:4])}'
+             f'{f" (and {len(cut) - 4} more)" if len(cut) > 4 else ""}: the rows that read every processor\'s line '
+             'judge the page, not the kernel')
+    else:
+        ok('SMP-PAGE', f'{len(PROC_COPIES)} reads copied ({", ".join(t for t, _ in PROC_COPIES[:6])}'
+           f'{", …" if len(PROC_COPIES) > 6 else ""}), every processor\'s line written; the probe said no read of its '
+           'own ran out')
 
 sys.exit(1 if red else 3 if unread else 0)
