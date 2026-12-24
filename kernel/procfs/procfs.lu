@@ -180,6 +180,13 @@ const TEXT_FRAMES: u64 = 8
 const PAXCPUS_FRAMES: u64 = 5
 /// /proc/pax-held's frames, the same way (PAXHELD-ROOM).
 const PAXHELD_FRAMES: u64 = 6
+/// /proc/pax-io's frames: its lines and GIVEN_LINES given-up lines, the same way (PAXIO-ROOM).
+const PAXIO_FRAMES: u64 = 2
+/// The most devices /proc/pax-io lists by name with blocks given up (those with the most; the rest are counted).
+const GIVEN_LINES: u64 = 16
+/// The most bytes of a device's name /proc/pax-io writes: kernel/block's names, a stem of at most 128 bytes, a `p`
+/// and the partition's digits.
+const DEV_NAME_MAX: u64 = 136
 
 // The text `make` is making when it may take more than a frame, under the kernel lock (system calls run holding it,
 // and nothing in a generation waits): frame 0's HHDM address (0: none), the frames it may take, its index frame (0
@@ -1387,8 +1394,9 @@ fn cmdline(base: u64) -> u64 {
 /// `idle` line. Before the processors' lines, `klock passovers P
 /// pass-cycles B` (kernel/klock's turns passed over since the boot and its
 /// bound in cycles) and `klock wait-every E`; each processor's wait counters
-/// for the lock are on its /proc/pax-held line. The lines stop short of the
-/// frame's end (`more N` says how many were left out).
+/// for the lock are on its /proc/pax-held line, and the disk waits' lines
+/// on /proc/pax-io. Every processor's line is written: the text takes up to
+/// PAXCPUS_FRAMES frames (tests/mpx6-cpus.d/room.py's PAXCPUS-ROOM).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1426,13 +1434,130 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, st)
     n = put_s(base, n, " slept-with-one-pending ")
     n = put_dec(base, n, sp)
+    n = put_b(base, n, 10)
+    // the kernel lock's pass-overs and its bound (kernel/klock), before the processors' lines
+    n = put_s(base, n, "klock passovers ")
+    n = put_dec(base, n, klock.passovers())
+    n = put_s(base, n, " pass-cycles ")
+    n = put_dec(base, n, klock.pass_cycles())
+    n = put_s(base, n, "\nklock wait-every ")
+    n = put_dec(base, n, klock.wait_every())
+    n = put_b(base, n, 10)
+    let total = smp.total()
+    var i: u64 = 0
+    while i < total {
+        n = put_s(base, n, "cpu ")
+        n = put_dec(base, n, i)
+        n = put_s(base, n, " apic ")
+        n = put_dec(base, n, smp.apic_of(i))
+        let r = smp.record(i)
+        if i == 0 || (r != 0 && smp.runs(i)) {
+            n = put_s(base, n, if i == 0 { " boot current " } else { " runs current " })
+            let c = percpu.get(r, percpu.CURRENT)
+            let pid = if sched.idle_context(c) { 0 } else { sched.slot_pid(c) }
+            if sched.idle_context(c) {
+                n = put_s(base, n, "idle")
+            } else if pid == 0 {
+                n = put_s(base, n, "kernel")
+            } else {
+                n = put_s(base, n, "pid ")
+                n = put_dec(base, n, pid)
+            }
+            n = put_s(base, n, " ticks ")
+            n = put_dec(base, n, if i == 0 { smp.boot_ticks() } else { percpu.get(r, percpu.TICKS) })
+            n = put_s(base, n, " user ")
+            n = put_dec(base, n, percpu.get(r, percpu.USER))
+            n = put_s(base, n, " resched ")
+            n = put_dec(base, n, percpu.get(r, percpu.RESCHED))
+            n = put_s(base, n, " kthreads ")
+            n = put_dec(base, n, percpu.get(r, percpu.KTHREADS))
+            n = put_s(base, n, " tlb ")
+            n = put_dec(base, n, percpu.get(r, percpu.TLB))
+            if i != 0 {
+                n = put_s(base, n, " wakes ")
+                n = put_dec(base, n, percpu.get(r, percpu.WAKES))
+            }
+        } else if r == 0 {
+            n = put_s(base, n, " parked")
+        } else {
+            let s = percpu.get(r, percpu.STATE)
+            if s == percpu.IDLE {
+                n = put_s(base, n, " idle current idle ticks ")
+                n = put_dec(base, n, percpu.get(r, percpu.TICKS))
+                n = put_s(base, n, " wakes ")
+                n = put_dec(base, n, percpu.get(r, percpu.WAKES))
+            } else if s == percpu.STOPPED {
+                n = put_s(base, n, " stopped cause ")
+                n = put_dec(base, n, percpu.get(r, percpu.CAUSE))
+                n = put_s(base, n, " rip 0x")
+                n = put_hex16(base, n, percpu.get(r, percpu.RIP))
+            } else {
+                n = put_s(base, n, " never entered")
+            }
+        }
+        if i == 0 || (r != 0 && percpu.get(r, percpu.STATE) == percpu.IDLE) {
+            n = put_s(base, n, " nmis ")
+            n = put_dec(base, n, percpu.get(r, percpu.NMIS))
+        }
+        n = put_b(base, n, 10)
+        i += 1
+    }
+    n
+}
+
+/// px261: `/proc/pax-io`'s text at `base`: kernel/block's counters (`block.io_count`), each count since the boot, one
+/// line `NAME key count ...` a group, in this order:
+///   io-reads, io-rsect   the read requests and their sectors by path (meta data run queue journal other)
+///   io-size, io-lat      the same requests by size and by latency (its sum in us, and those a pump saw end first)
+///   io-cache, io-evict   the cache's hits, misses, a prefetch's finds (valid, in flight), the hand's take-backs and
+///                        the keys admitted; why keys left the cache
+///   io-ahead             read-ahead issued, used and gone unused
+///   io-map, io-kind, io-kreq, io-reuse   the map (`pax.iomap`): whether it is kept, its frames and the units it could
+///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
+///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
+///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
+///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
+/// then the disk waits' lines (pax#849, pax#913, pax#957; before px261 on /proc/pax-cpus), each as it was there:
+///   io                   the requests awaited holding the kernel lock and off it, the exec holds, disk 0's reads
+///   io-under             the same awaited under the lock by origin, and the data buffers' lends
+///   io-late              the requests' latencies, the off-lock budgets spent and where, the mixed and behind counts
+///   io-given-up NAME N   pax#923: a device's blocks given up, for the GIVEN_LINES devices with the most (most first,
+///                        ties by device order); `io-given-up-more D B` the devices and blocks not listed, when any;
+///                        `io-given-up-total D B` every device's
+///   text-refused N       the generated texts refused for wanting more than their files' frames
+/// Every line is written: the text takes up to PAXIO_FRAMES frames (tests/mpx6-cpus.d/room.py's PAXIO-ROOM).
+fn paxio(base: u64) -> u64 {
+    var n: u64 = 0
+    let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
+    n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other")
+    n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other")
+    n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more")
+    n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
+    n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
+    n = io_line(base, n, "io-evict", block.L_EVICT,
+                "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
+    n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused")
+    n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked")
+    n = io_line(base, n, "io-kind", block.L_KIND, kinds)
+    n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked")
+    n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more")
+    n = put_s(base, n, "ext2-dir") // px264
+    var d: u64 = 0
+    while d < volume.DIR_COUNTS {
+        n = put_b(base, n, 32)
+        n = put_s(base, n, volume.dir_name(d))
+        n = put_b(base, n, 32)
+        n = put_dec(base, n, volume.dir_count(d))
+        d += 1
+    }
+    n = put_b(base, n, 10)
     // pax#849: the disk requests a processor awaited holding the
     // kernel lock (kernel/block's K_UNDER), the file data among them
     // (K_UNDER_DATA), those awaited off it (K_OFF); the most image spans an
     // exec copied within one hold, since the boot and in the last exec
     // and that exec's sum across holds (kernel/elf's `exec_holds`). The
     // first disk's read requests include both queued and synchronous I/O.
-    n = put_s(base, n, "\nio under-klock ")
+    n = put_s(base, n, "io under-klock ")
     n = put_dec(base, n, block.counter(block.K_UNDER))
     n = put_s(base, n, " under-klock-data ")
     n = put_dec(base, n, block.counter(block.K_UNDER_DATA))
@@ -1545,155 +1670,68 @@ fn paxcpus(base: u64) -> u64 {
     n = put_s(base, n, " behind-data ")
     n = put_dec(base, n, block.behind_data())
     n = put_b(base, n, 10)
-    // pax#923: each device with blocks whose refused writes were given up: its name and their number, since boot
-    // (kernel/block's `given`), one line each
-    var gd: u64 = 0
-    while gd < block.count() && n < PAGE - 160 {
-        let g = block.given(gd)
+    // pax#923: the devices with blocks whose refused writes were given up (kernel/block's `given`, since the boot;
+    // a test build's fake devices past them): the GIVEN_LINES with the most blocks, most first, ties by device order,
+    // a line each; then the devices and blocks not listed, and every device's, listed or not
+    let devs = block.count() + testwords.given_fakes()
+    var all_d: u64 = 0
+    var all_b: u64 = 0
+    var d: u64 = 0
+    while d < devs {
+        let g = given_of(d)
         if g != 0 {
-            n = put_s(base, n, "io-given-up ")
-            n = block.name_into(gd, base, n, PAGE - 160)
-            n = put_b(base, n, 32)
-            n = put_dec(base, n, g)
-            n = put_b(base, n, 10)
+            all_d += 1
+            all_b += g
         }
-        gd += 1
+        d += 1
     }
-    // the kernel lock's pass-overs and its bound (kernel/klock), before the processors' lines
-    n = put_s(base, n, "klock passovers ")
-    n = put_dec(base, n, klock.passovers())
-    n = put_s(base, n, " pass-cycles ")
-    n = put_dec(base, n, klock.pass_cycles())
-    n = put_s(base, n, "\nklock wait-every ")
-    n = put_dec(base, n, klock.wait_every())
-    n = put_b(base, n, 10)
-    let total = smp.total()
-    var i: u64 = 0
-    while i < total && n < PAGE - 240 {
-        n = put_s(base, n, "cpu ")
-        n = put_dec(base, n, i)
-        n = put_s(base, n, " apic ")
-        n = put_dec(base, n, smp.apic_of(i))
-        let r = smp.record(i)
-        if i == 0 || (r != 0 && smp.runs(i)) {
-            n = put_s(base, n, if i == 0 { " boot current " } else { " runs current " })
-            let c = percpu.get(r, percpu.CURRENT)
-            let pid = if sched.idle_context(c) { 0 } else { sched.slot_pid(c) }
-            if sched.idle_context(c) {
-                n = put_s(base, n, "idle")
-            } else if pid == 0 {
-                n = put_s(base, n, "kernel")
-            } else {
-                n = put_s(base, n, "pid ")
-                n = put_dec(base, n, pid)
-            }
-            n = put_s(base, n, " ticks ")
-            n = put_dec(base, n, if i == 0 { smp.boot_ticks() } else { percpu.get(r, percpu.TICKS) })
-            n = put_s(base, n, " user ")
-            n = put_dec(base, n, percpu.get(r, percpu.USER))
-            n = put_s(base, n, " resched ")
-            n = put_dec(base, n, percpu.get(r, percpu.RESCHED))
-            n = put_s(base, n, " kthreads ")
-            n = put_dec(base, n, percpu.get(r, percpu.KTHREADS))
-            n = put_s(base, n, " tlb ")
-            n = put_dec(base, n, percpu.get(r, percpu.TLB))
-            if i != 0 {
-                n = put_s(base, n, " wakes ")
-                n = put_dec(base, n, percpu.get(r, percpu.WAKES))
-            }
-        } else if r == 0 {
-            n = put_s(base, n, " parked")
-        } else {
-            let s = percpu.get(r, percpu.STATE)
-            if s == percpu.IDLE {
-                n = put_s(base, n, " idle current idle ticks ")
-                n = put_dec(base, n, percpu.get(r, percpu.TICKS))
-                n = put_s(base, n, " wakes ")
-                n = put_dec(base, n, percpu.get(r, percpu.WAKES))
-            } else if s == percpu.STOPPED {
-                n = put_s(base, n, " stopped cause ")
-                n = put_dec(base, n, percpu.get(r, percpu.CAUSE))
-                n = put_s(base, n, " rip 0x")
-                n = put_hex16(base, n, percpu.get(r, percpu.RIP))
-            } else {
-                n = put_s(base, n, " never entered")
-            }
-        }
-        if i == 0 || (r != 0 && percpu.get(r, percpu.STATE) == percpu.IDLE) {
-            n = put_s(base, n, " nmis ")
-            n = put_dec(base, n, percpu.get(r, percpu.NMIS))
-        }
-        n = put_b(base, n, 10)
-        i += 1
-    }
-    if i < total {
-        n = put_s(base, n, "more ")
-        n = put_dec(base, n, total - i)
-        n = put_b(base, n, 10)
-    }
-    n
-}
-
-/// px261: `/proc/pax-io`'s text at `base`: kernel/block's counters (`block.io_count`), each count since the boot, one
-/// line `NAME key count ...` a group, in this order:
-///   io-reads, io-rsect   the read requests and their sectors by path (meta data run queue journal other)
-///   io-size, io-lat      the same requests by size and by latency (its sum in us, and those a pump saw end first)
-///   io-cache, io-evict   the cache's hits, misses, a prefetch's finds (valid, in flight), the hand's take-backs and
-///                        the keys admitted; why keys left the cache
-///   io-ahead             read-ahead issued, used and gone unused
-///   io-map, io-kind, io-kreq, io-reuse   the map (`pax.iomap`): whether it is kept, its frames and the units it could
-///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
-///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
-///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
-///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
-/// An io line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
-/// fills whole; the ext2-dir line (at most 418 bytes) only when it starts 420 or more short. The twelve take at most
-/// 2,635 bytes, every count at its twenty digits, so all are always written; `more N` would say how many were not.
-fn paxio(base: u64) -> u64 {
-    let lines: u64 = 12
-    var n: u64 = 0
+    var shown_d: u64 = 0
+    var shown_b: u64 = 0
+    var last_g: u64 = 0xffffffffffffffff
+    var last_d: u64 = 0
     var k: u64 = 0
-    let kinds = "meta-cold meta-reread meta-written data-cold data-reread data-written other-cold other-reread other-written"
-    if n < PAGE - 400 { n = io_line(base, n, "io-reads", block.L_READS, "meta data run queue journal other"); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-rsect", block.L_RSECT, "meta data run queue journal other"); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-size", block.L_SIZE, "512 1k 2k 4k 8k 16k 32k 64k 128k more"); k += 1 }
-    if n < PAGE - 400 {
-        n = io_line(base, n, "io-lat", block.L_LAT, "64us 128us 256us 512us 1ms 2ms 4ms 8ms 16ms more sum-us late")
-        k += 1
-    }
-    if n < PAGE - 400 {
-        n = io_line(base, n, "io-cache", block.L_CACHE, "hits misses ready inflight taken admitted")
-        k += 1
-    }
-    if n < PAGE - 400 {
-        n = io_line(base, n, "io-evict", block.L_EVICT,
-                    "clean-data clean-meta written-data written-meta refused dropped failed given forget raw stray")
-        k += 1
-    }
-    if n < PAGE - 400 { n = io_line(base, n, "io-ahead", block.L_AHEAD, "issued used unused"); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-map", block.L_MAP, "on frames untracked"); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-kind", block.L_KIND, kinds); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked"); k += 1 }
-    if n < PAGE - 400 { n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more"); k += 1 }
-    if n < PAGE - 420 {
-        n = put_s(base, n, "ext2-dir") // px264
-        var d: u64 = 0
-        while d < volume.DIR_COUNTS {
-            n = put_b(base, n, 32)
-            n = put_s(base, n, volume.dir_name(d))
-            n = put_b(base, n, 32)
-            n = put_dec(base, n, volume.dir_count(d))
-            d += 1
+    while k < GIVEN_LINES {
+        // the next device in that order: the most blocks below the last line's, or as many on a later device
+        var best = devs
+        var best_g: u64 = 0
+        var x: u64 = 0
+        while x < devs {
+            let g = given_of(x)
+            let later = g < last_g || (g == last_g && k != 0 && x > last_d)
+            if g != 0 && later && (best == devs || g > best_g) {
+                best = x
+                best_g = g
+            }
+            x += 1
         }
-        n = put_b(base, n, 10)
+        if best != devs {
+            n = put_s(base, n, "io-given-up ")
+            n = put_dev_name(base, n, best)
+            n = put_b(base, n, 32)
+            n = put_dec(base, n, best_g)
+            n = put_b(base, n, 10)
+            shown_d += 1
+            shown_b += best_g
+            last_g = best_g
+            last_d = best
+        }
         k += 1
     }
-    if k < lines {
-        n = put_s(base, n, "more ")
-        n = put_dec(base, n, lines - k)
+    if shown_d < all_d {
+        n = put_s(base, n, "io-given-up-more ")
+        n = put_dec(base, n, all_d - shown_d)
+        n = put_b(base, n, 32)
+        n = put_dec(base, n, all_b - shown_b)
         n = put_b(base, n, 10)
     }
-    n
+    n = put_s(base, n, "io-given-up-total ")
+    n = put_dec(base, n, all_d)
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, all_b)
+    // the generated texts refused for wanting more than their files' frames (none can: room.py's rows)
+    n = put_s(base, n, "\ntext-refused ")
+    n = put_dec(base, n, texts_refused())
+    put_b(base, n, 10)
 }
 
 // --- /proc/pax-held: the kernel lock's held counter ----------------------------------
@@ -2660,7 +2698,30 @@ fn put_b(base: u64, at: u64, b: u64) -> u64 {
 fn frames_of(g: u64) -> u64 {
     if g == G_PAXCPUS { return PAXCPUS_FRAMES }
     if g == G_PAXHELD { return PAXHELD_FRAMES }
+    if g == G_PAXIO { return PAXIO_FRAMES }
     1
+}
+
+/// Device `d`'s blocks given up (kernel/block's `given`), or past kernel/block's devices the test build's fake
+/// device's (`testwords.given_fake`; none as shipped).
+fn given_of(d: u64) -> u64 {
+    if d < block.count() { block.given(d) } else { testwords.given_fake(d - block.count()) }
+}
+
+/// Device `d`'s name at `at` (kernel/block's, at most DEV_NAME_MAX bytes; a test build's fake device `fakeK`).
+fn put_dev_name(base: u64, at: u64, d: u64) -> u64 {
+    var n = at
+    if d >= block.count() {
+        n = put_s(base, n, "fake")
+        n = put_dec(base, n, d - block.count())
+    } else {
+        var i: u64 = 0
+        while i < block.name_len(d) && i < DEV_NAME_MAX {
+            n = put_b(base, n, block.name_byte(d, i))
+            i += 1
+        }
+    }
+    n
 }
 
 /// Word `i` of the frame at HHDM address `va`.
