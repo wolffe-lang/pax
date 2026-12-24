@@ -162,7 +162,7 @@ def run_prepared(a, here):
             out = Path(os.environ['PAX_SCREEN_RECORDS'])/a.family.lower()
             for name in ('run','prediction.json'):
                 shutil.copyfile(here/name,out/name)
-    print(f'PROVED {a.family}: {"plant" if a.plant else "candidate"}; real KVM halt, exact receipts and whole-image prediction',flush=True)
+    print(f'PROVED {a.family}: {"plant" if a.plant else "candidate"}; real guest halt, exact receipts and whole-image prediction',flush=True)
 
 
 def main():
