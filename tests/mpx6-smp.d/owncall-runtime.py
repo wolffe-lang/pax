@@ -33,14 +33,15 @@ def raw(text,name,mode,key,printed):
 def ended_why(text,name,key):
  """MEM-OWNCALL-ENDED for one call's ended round. A round is scored as a refusal only once armed: its caller seen
  waiting by its own key within the look, so that its group's end lands while it waits. The probe ends a round only
- then; a try whose look missed ends nothing, prints `try T not seen: ...` with what its caller did, and the round
- starts again with a fresh child, up to the probe's bound, then prints `not armed in N tries`. A round never armed,
+ then; a try whose look missed ends nothing, prints `try T not seen: ...` with the restart waits the kernel counted
+ while it ran (its total, any caller's: a counted wait does not show this caller waited), and the round starts again
+ with a fresh child, up to the probe's bound, then prints `not armed in N tries`. A round never armed,
  or ended without its caller seen waiting (the probe's old unconditional end), asked the kernel no refusal: it is a
  forcing failure, said as one, and never read as a refusal that failed."""
  n=re.escape(name)
  d=re.findall(r'^SMP-OWNCALL '+n+r' ended seen (\d+) before-copy (\d+) returned (\d+) untouched (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
  gone=re.findall(r'^SMP-OWNCALL '+n+r' ended not armed in (\d+) tries$',text,re.M)
- miss=[int(t) for t in re.findall(r'^SMP-OWNCALL '+n+r' ended try (\d+) not seen: waits \d+ refused \d+ returned [01] status 0x[0-9a-f]+, (?:it met no hold|it waited between the looks)$',text,re.M)]
+ miss=[int(t) for t in re.findall(r'^SMP-OWNCALL '+n+r' ended try (\d+) not seen: waits \d+ refused \d+ returned [01] status 0x[0-9a-f]+, (?:no restart wait counted|a restart wait counted, its key never seen)$',text,re.M)]
  if len(d)+len(gone)!=1:return [name+': missing/duplicate ended-caller round']
  if miss!=list(range(1,len(miss)+1)):return [name+': its missed tries out of order or repeated: '+repr(miss)]
  if gone:
