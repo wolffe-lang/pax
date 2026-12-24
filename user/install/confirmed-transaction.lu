@@ -68,7 +68,8 @@ fn transaction_failed(phase: str, last: str) -> int {
 }
 
 fn transaction_final_custody(c: ReviewCustody, old: CustodyReview) -> () ! {io, changed, invalid, layout_changed} {
-    custody_revalidate(c, old)?
+    if old.fingerprint == "" { return invalid }
+    custody_current(c)?
 }
 
 // Keep the original claim: no path-based legacy execution. The path that
