@@ -35,6 +35,8 @@ VAROFF = {  # (module, function): why its variable offset is never CURRENT or PO
     ('futex', 'add'): 'the futex outcome counters (percpu.FX_*), past POKED',
     ('klock', 'took'): 'the held counter\'s takes by class (percpu.HELD_TAKES + 8 * class), past POKED',
     ('klock', 'closed'): 'the held counter\'s cycles by class (percpu.HELD_CYCLES + 8 * class), past POKED',
+    ('fastcall', 'count'): 'the dispatch\'s counts (percpu.FA_ANSWERS, FA_REVOKED, FA_REFUSED + 8 * (cause - 1), '
+                           'causes 1 to 9: 912 to 1000), past POKED',
 }
 MASK_FNS = {'idle_mask', 'poked_mask', 'note_idle', 'note_poked'}
 STORES = {0x88, 0x89, 0xc6, 0xc7, 0x8f}  # mov r8/r to m, mov imm to m, pop m
