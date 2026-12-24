@@ -11,6 +11,9 @@ import sys
 import uuid
 
 HERE = Path(__file__).parent
+# The confirmed suite's accelerator and bound multiplier (tests/mpx6-confirm); alone: KVM, its bounds.
+ACCEL = os.environ.get('PAX_CONFIRM_ACCEL', 'kvm')
+FACTOR = int(os.environ.get('PAX_CONFIRM_FACTOR', '1'))
 D = runpy.run_path(str(HERE/'disk-screen.py'))
 E = runpy.run_path(str(HERE/'confirm-screen.py'))
 CASES = {
@@ -51,16 +54,16 @@ def boot(repo, work, case, firmware, drive, stick, target, elf, expect_layout):
              else ['--boot-ahci'])
     with (work/'halt.log').open('wb') as halt:
         booted = subprocess.run([str(repo/'tools/qemu-halt'), '--firmware', firmware,
-                                '--elf', str(elf), '--accel', 'kvm', '--serial', str(log),
-                                '--timeout', '65', '--marker', 'halt', '--no-screen', *media,
+                                '--elf', str(elf), '--accel', ACCEL, '--serial', str(log),
+                                '--timeout', str(65 * FACTOR), '--marker', 'halt', '--no-screen', *media,
                                 '--drive', f'{target};serial=SCREEN-DATA', '--type', str(keys),
-                                '--prompt', E['PROMPT'], str(drive)], stdout=halt, stderr=halt, timeout=210)
+                                '--prompt', E['PROMPT'], str(drive)], stdout=halt, stderr=halt, timeout=210 * FACTOR)
     meta = log.with_suffix('.log.meta').read_text()
     receipt = (work/'halt.log').read_text()
-    if (booted.returncode or 'accel: kvm' not in meta.splitlines()
+    if (booted.returncode or f'accel: {ACCEL}' not in meta.splitlines()
             or f'firmware: {firmware}' not in meta.splitlines()
             or 'qemu-halt: HALTED in pax_halt' not in receipt):
-        raise RuntimeError('no verified firmware-specific KVM halt')
+        raise RuntimeError(f'no verified firmware-specific {ACCEL} halt')
     if ('media=cdrom' in meta) != (case == 'optical'):
         raise RuntimeError('wrong optical boot fixture')
     text = log.read_text(errors='replace').replace('\r\n', '\n')
