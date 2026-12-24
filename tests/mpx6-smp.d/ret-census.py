@@ -380,6 +380,12 @@ class Census:
         for f in sorted(WORD_FNS | WORD_WRITERS | {'ret_fast'}):
             if sched.body(f) is None:
                 self.bad.append(f'kernel/sched/sched.lu: no `{f}`')
+        # the process's word may clear only while no watched field outside THREAD_SCOPED gives work: ret_clear reads each
+        cb = sched.body('ret_clear')
+        if cb is not None:
+            for f in sorted(self.watched):
+                if f not in THREAD_SCOPED and f'offset_of(Thread, {f})' not in cb:
+                    self.bad.append(f'ret_clear does not read {f}: the process\'s word could clear while it gives work')
         for s in self.srcs.values():
             for m in re.finditer(r'\bpax_ret_words\b', s.clean):
                 fn = s.fn_at(m.start())[0]
@@ -431,7 +437,9 @@ pub fn ret_mark_group(t: u64) {
     put_ret_word(l, ret_word(l) | 2)
 }
 pub fn ret_clear() {
+    let l = field(cur(), offset_of(Thread, lead))
     put_ret_word(cur(), 0)
+    if field(l, offset_of(Thread, gpend)) == 0 && field(l, offset_of(Thread, stopped)) != 1 { put_ret_word(l, 0) }
 }
 pub fn ret_fast() -> bool {
     field(cur(), offset_of(Thread, tracer)) == 0 && ret_word(cur()) == 0
@@ -598,6 +606,8 @@ CASES = [  # (name, [(file, old, new)], a fault's words, or None for green)
     ('put_ret_word called elsewhere: red', [(S, 'fn sleep_current(c: u64) {\n', 'fn sleep_current(c: u64) {\n    put_ret_word(c, 0)\n')], 'put_ret_word called where'),
     ('the words named elsewhere: red', [(S, 'fn cur() -> u64 { 2 }', 'fn cur() -> u64 { pax_ret_words as u64 }')], 'pax_ret_words named outside'),
     ('no ret_mark_group: red', [(S, 'pub fn ret_mark_group(t: u64) {', 'pub fn ret_mark_groups(t: u64) {')], 'no `ret_mark_group`'),
+    ('the process\'s word cleared without reading stopped: red', [(S, ' && field(l, offset_of(Thread, stopped)) != 1', '')],
+     'ret_clear does not read stopped'),
 ]
 
 
