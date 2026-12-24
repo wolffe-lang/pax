@@ -1062,21 +1062,24 @@ pub fn share() {
     let fp = first_process_thread()
     let process = fp != 0
     var waiting = false // pax#852: an idle processor that may take a queued thread, its RESCHED on its way
+    // The idle processors and those with a RESCHED in flight from kernel/smp's masks, kept where each record's CURRENT
+    // and POKED change (tests/mpx6-smp.d/share-census.py), not by reading every processor's record: the same choice,
+    // the lowest-numbered processor first.
+    let poked = smp.poked_mask()
+    var m = smp.idle_mask()
     var i: u64 = 0
-    while i < bound {
-        if i != me && smp.runs(i) && (i == 0 || process) {
-            let r = smp.record(i)
-            if idle(percpu.get(r, percpu.CURRENT)) {
-                if percpu.get(r, percpu.POKED) == 0 {
-                    // pax#852: the thread it will take, said to testwords (nothing as shipped)
-                    let t = if i == 0 { sv(S_HEAD) } else { fp }
-                    testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
-                    smp.resched(i)
-                    return
-                }
-                waiting = true
+    while m != 0 && i < bound {
+        if m & 1 != 0 && i != me && smp.runs(i) && (i == 0 || process) {
+            if poked & (1 << i) == 0 {
+                // pax#852: the thread it will take, said to testwords (nothing as shipped)
+                let t = if i == 0 { sv(S_HEAD) } else { fp }
+                testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
+                smp.resched(i)
+                return
             }
+            waiting = true
         }
+        m = m >> 1
         i += 1
     }
     if !waiting {
@@ -1735,7 +1738,7 @@ fn run_next() -> u64 {
             testwords.dispatched(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
         }
     }
-    percpu.set_current(s)
+    smp.note_current(s, idle(s)) // CURRENT and share's idle mask
     put_slice(my_ticks())
     enter_space(s)
     take_frame(s)
@@ -2752,7 +2755,7 @@ pub fn start(pml4: u64) {
     put_sv(S_REFUSED, 0)
     put_sv(S_STARTED, 0)
     put_sv(S_PML4, pml4)
-    percpu.set_current(MAIN)
+    smp.note_current(MAIN, false)
     put_sv(S_HEAD, 0)
     put_sv(S_TAIL, 0)
     put_sv(S_NEXT_ID, 2)
