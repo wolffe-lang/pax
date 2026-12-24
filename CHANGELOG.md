@@ -11,11 +11,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   hints as it reads each block. The table they go in grew by doubling, and each doubling moved every entry into a
   new, zeroed table: about two moves a name and twice the final table zeroed. That made a cold listing of 100,000
   names 6.4% slower and one of 250,000 names 7.8% slower than without hints. Now the table is taken at its final
-  size when block 0 is seeded: block 0's records times the directory's blocks, at 3/4 load. The slot's words are
-  read once a block. When that size is refused, the table grows from one page as before. A doubling no longer
-  holds two tables at once, so the 250,000-name directory's table peaks at 1,025 pages instead of about 1,538.
-  `/proc/pax-io`'s `ext2-dir` line ends with `moved`, the entries doublings moved. tests/mpx6-ext2's E17 wants
-  none moved in a one-pass listing, and the 250,000 directory's own peak at most 1,025 pages.
+  size when block 0 is seeded: block 0's names (not `.` and `..`) times the directory's blocks, at 3/4 load. The
+  slot's words are read once a block. When that size is refused, the table grows from one page as before. A
+  doubling no longer holds two tables at once, so the 250,000-name directory's table peaks at 1,025 pages instead
+  of about 1,538. `/proc/pax-io`'s `ext2-dir` line ends with `moved`, the entries doublings moved. tests/mpx6-ext2's
+  E17 wants none moved in a one-pass listing, the 250,000 directory's own peak at most 1,025 pages, and the
+  3,000-name directory's table at 8 pages.
 
 - **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
   application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
