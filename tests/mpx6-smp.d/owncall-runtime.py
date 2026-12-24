@@ -77,6 +77,38 @@ def fixture(cpus,table=TABLE):
    w+=1
  return t+'SMP-OWNCALL done\n'
 
+def _miss(name,k):
+ # a try whose look missed: the odd ones met no hold, the even ones waited between two of the look's reads
+ return ''.join('SMP-OWNCALL %s ended try %d not seen: waits %d refused 0 returned 1 status 0x0, %s\n'%(name,i,1-i%2,'it met no hold' if i%2 else 'it waited between the looks') for i in range(1,k+1))
+
+def ended_variant(t,name,shape,tries=4):
+ """The fixture's ended round of `name` in another shape (self-tests only). unarmed: ended with its caller not seen
+ waiting, the old unconditional end (the hosted shape of pax#1055: seen 0, the call returned, status 0x0); exhausted:
+ never armed in `tries` tries; third: armed on its third try; returned: armed, its group ended in place, and still
+ not refused (the shape seen under KVM); short: a not-armed line naming more tries than were printed; both: a
+ not-armed line beside an armed round; late: more missed tries than the bound, then armed."""
+ a=t.index('SMP-OWNCALL-PROC '+name+'-ended-before begin')
+ m=re.compile(r'^SMP-OWNCALL '+re.escape(name)+r' ended seen [^\n]*\n',re.M).search(t,a)
+ block=t[a:m.end()];gone='SMP-OWNCALL %s ended not armed in %d tries\n'%(name,tries)
+ tag=lambda p:'SMP-OWNCALL-PROC '+name+'-ended-'+p+' begin\n'
+ def counters_of(p):
+  return re.search(re.escape(tag(p))+r'mmrestart waits (\d+) refused (\d+) stale (\d+)\n',block)
+ def after_as(waits,refused):
+  c=counters_of('after');return block[:c.start(1)]+str(waits)+' refused '+str(refused)+block[c.end(2):]
+ line=lambda s:re.sub(r' ended seen [^\n]*',' ended seen '+s,b,count=1)
+ b0=counters_of('before')
+ if shape=='unarmed':
+  b=after_as(int(b0[1]),int(b0[2]));b=re.sub(re.escape(tag('inwait'))+r'(mmrestart waits \d+ refused \d+ stale \d+\nmmrestart keys)(?: \d+)*',lambda x:tag('inwait')+x[1],b)
+  b=line('0 before-copy 0 returned 1 untouched 0 waits 0 refused 0 stale 0 status 0x0')
+ elif shape=='exhausted':b=_miss(name,tries)+gone
+ elif shape=='third':b=_miss(name,2)+block
+ elif shape=='returned':b=after_as(int(b0[1])+1,int(b0[2]));b=line('1 before-copy 1 returned 1 untouched 0 waits 1 refused 0 stale 0 status 0x500')
+ elif shape=='short':b=_miss(name,tries-1)+gone
+ elif shape=='both':b=_miss(name,tries)+gone+block
+ elif shape=='late':b=_miss(name,tries)+block
+ else:raise ValueError(shape)
+ return t[:a]+b+t[m.end():]
+
 def selftest():
  n=0
  # the controls run over a table of their own, so they stay exact as the real table grows
@@ -101,7 +133,25 @@ def selftest():
  assert kill!=t and {k for k,v in evaluate(kill,4,table).items() if v}=={ROWS[2]};n+=1
  assert not evaluate(fixture(4,table),4,table)['MM-OWNCALL-OFFLOCK'] and evaluate(fixture(4,table[:1]),4,table)['MM-OWNCALL-OFFLOCK'],'a table call never driven';n+=1
  assert evaluate('',4)[ROWS[0]];n+=1
- print('PASS OWNCALL-RUNTIME-SELFTEST: 1/4/16 positives for the table, every call unforced and forced, its own key inside the gap, raw counters, ended in place by its group; the native outside-kill round red; '+str(n)+' controls; no guest execution')
+ # pax#1055: an ended round is scored as a refusal only once armed (its caller seen waiting by its key). A round never
+ # armed is a forcing failure in its own words; the armed round that returned unrefused stays the refusal's red.
+ NOT_ARMED,REFUSAL='readlink: not armed: ','readlink: caller ended in place by its group was not refused'
+ def ended_rows(shape,c=4):
+  out=evaluate(ended_variant(fixture(c,table),'readlink',shape),c,table)
+  assert {k for k,v in out.items() if v}<={ROWS[2]},(shape,out);return out[ROWS[2]]
+ for c in (4,16):
+  why=ended_rows('unarmed',c)
+  assert any(w.startswith(NOT_ARMED+'ended with its caller not seen waiting') for w in why) and not any(w.startswith(REFUSAL) or 'raw' in w for w in why),why;n+=1
+  why=ended_rows('exhausted',c)
+  assert any(w.startswith(NOT_ARMED+'the caller was not seen waiting by its key in 4 tries') for w in why) and not any(w.startswith(REFUSAL) or 'raw' in w for w in why),why;n+=1
+  assert ended_rows('third',c)==[],'armed on its third try';n+=1
+  why=ended_rows('returned',c)
+  assert any(w.startswith(REFUSAL) for w in why) and not any(w.startswith(NOT_ARMED) for w in why),why;n+=1
+ for shape,want in (('short','names 4 tries, 3 printed'),('both','missing/duplicate ended-caller round'),('late','4 missed tries before it was armed')):
+  why=ended_rows(shape);assert any(want in w for w in why) and not any(w.startswith(REFUSAL) for w in why),(shape,why);n+=1
+ swapped=ended_variant(fixture(4,table),'readlink','exhausted').replace('readlink ended try 1 ','readlink ended try 9 ',1)
+ assert any('missed tries out of order' in w for w in evaluate(swapped,4,table)[ROWS[2]]);n+=1
+ print('PASS OWNCALL-RUNTIME-SELFTEST: 1/4/16 positives for the table, every call unforced and forced, its own key inside the gap, raw counters, ended in place by its group; the native outside-kill round red; an ended round scored as a refusal only once armed, a round never armed a forcing failure of its own; '+str(n)+' controls; no guest execution')
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
  out=evaluate(pathlib.Path(sys.argv[1]).read_text(),int(sys.argv[2]));bad=False
