@@ -201,7 +201,14 @@ def judge(text, kind, n):
         opens = [(int(i), int(g), m) for i, g, m in
                  re.findall(r'^TEXT-FAIL open (\d+) got (-?\d+)(.*)$', text, re.M)]
         good = [o for o in opens if o[1] >= 0]
-        refusals = [int(x) for x in re.findall(r'testwords: pax\.textfail refused frame (\d+)', text)]
+        begin = text.find('\nTEXT-FAIL begin\n')
+        early = [int(x) for x in re.findall(r'testwords: pax\.textfail refused frame (\d+)', text[:max(begin, 0)])]
+        refusals = [int(x) for x in re.findall(r'testwords: pax\.textfail refused frame (\d+)', text[max(begin, 0):])]
+        if begin < 0:
+            why.append('no `TEXT-FAIL begin` line: the probe\'s opens cannot be told from any before them')
+        if early:
+            why.append(f'frames {early} refused before the probe\'s opens (`TEXT-FAIL begin`): the knob was spent by '
+                       'another open, so these opens do not test it')
         bs = bodies(text)
         if not good or not bs or k is None:
             bad('TEXT-FRAMES-FAIL', why + [f'no open read a text: {[(i, g) for i, g, _ in opens]}' +
@@ -312,8 +319,11 @@ def canned(kind, n=16, pad=9000, plant=None):
     elif kind == 'text-fail':
         frames = math.ceil(L / PAGE)
         t.append('testwords: pax.textfail=1 (a test kernel)')
+        if plant == 'early':                     # the probe's own warm-up spends refusal 1 (v2's transcript)
+            t.append('testwords: pax.textfail refused frame 1')
+        t.append('TEXT-FAIL begin')
         i = 0
-        for k in range(1, frames + 1):
+        for k in range(2 if plant == 'early' else 1, frames + 1):
             i += 1
             t.append(f'testwords: pax.textfail refused frame {k}')
             if plant == 'short':                 # P3: the open reads the text written so far
@@ -351,6 +361,7 @@ def selftest():
         ('text-fail', None, {'TEXT-FRAMES-FAIL': ''}),
         ('text-fail', 'short', {'TEXT-FRAMES-FAIL': 'yet 0 opens answered ENOMEM (open 1 read'}),
         ('text-fail', 'leak', {'TEXT-FRAMES-FAIL': 'MemFree 400000 then 399996'}),
+        ('text-fail', 'early', {'TEXT-FRAMES-FAIL': 'frames [1] refused before the probe\'s opens'}),
         ('text-cap', None, {'TEXT-FRAMES-CAP': ''}),
         ('text-cap', 'opened', {'TEXT-FRAMES-CAP': 'want ENOMEM'}),
         ('text-cap', 'uncounted', {'TEXT-FRAMES-CAP': 'want one more'}),
