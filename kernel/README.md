@@ -2114,3 +2114,34 @@ several frames, a refused frame, a text past its frames and more than sixteen de
 |---|---|
 | `procfs/` | `frames_of`, `TEXT_FRAMES`, `PAXCPUS_FRAMES`, `PAXHELD_FRAMES`, `PAXIO_FRAMES`, `GIVEN_LINES`, `DEV_NAME_MAX`; `put_b` past a frame's end (`take_text_frame`), `text_end` (whole or -ENOMEM), `text_free`, `text_at`; every processor's line on /proc/pax-cpus and /proc/pax-held |
 | `files/` | a generated file's read through `procfs.text_at`; its last close and a failed open give its frames back (`procfs.text_free`) |
+
+## The return's fast way
+
+Every return to ring 3 ran kernel/signal's `on_return` walk: an exit stop owed, a tracer's signal or stop, a signal
+to take, a stop to park in, a suspend to resume. Almost every return finds none of them, so the walk is now skipped
+while it can find nothing. Each slot has a return word (boot/sched.S's `pax_ret_words`): bit 0 says its thread may
+have work for the walk, bit 1 that the process it leads may. Each write that can give one of the walk's checks work
+marks a word after it: `ret_mark` for the thread's own fields (its pending signals and mask, its suspend, a tracer's
+signal or exit stop), `ret_mark_group` for the process's (its pending signals, its stop). A return skips the walk
+when its thread is untraced and neither word is set (`ret_fast`, after `ended_here`). A walk that finds nothing clears
+the thread's word, and the process's unless a signal is pending for the process or it is stopped (`ret_clear`).
+Marks, clears and the check are all made holding the kernel lock.
+
+tests/mpx6-smp.d/ret-census.py (RET-CENSUS) keeps the marks complete without a list of sites. It follows the walk's
+checks through every function they call and takes each Thread or TraceState field they read as watched, unless it
+names a reason the field cannot give that check work. Any other state a check reaches needs a reason too. It then
+finds every write of a watched field and wants a mark of the written slot after each one, in its block, before any
+return, unless the value only takes work away (zero, bits cleared, a wait that is not a suspend).
+
+| module or file | what |
+|---|---|
+| `../boot/sched.S` | `pax_ret_words` (8 KiB of `.bss`, a word a slot); `pax_ret_ways` (a 64-byte line a processor) |
+| `sched/` | `ret_mark`, `ret_mark_group`, `ret_clear`, `ret_fast`, `ret_ways`; marks after `raise_thread`, `raise_group`, `set_self_sigmask`, `suspend_current`, `stop_proc`, `clear`, `clone_current`, `clone_thread`, `exec_alone` and the exit stop's moves |
+| `trace/` | marks after a tracer's injected signal, a pending signal stop and an exit stop |
+| `signal/` | `on_return`: the fast check after `ended_here`, `ret_clear` at the walk's nothing-found end |
+| `procfs/` | /proc/pax-held's `klock-held ret-ways fast F full W`: the returns that skipped the walk and those that ran it, summed over the processors |
+
+tests/mpx6-smp's one-processor kinds read /proc/pax-held around 2,000 getppid calls and want 95 in 100 of them fast
+(RET-FAST). The sigprompt kind (SIG-PROMPT, at 4 processors) raises thread- and process-directed signals on one
+processor at a thread on another, calling getppid in a loop or spinning in ring 3. It wants each taken at that
+thread's next return: within 2 calls of the raise's return, or within 1 ms.
