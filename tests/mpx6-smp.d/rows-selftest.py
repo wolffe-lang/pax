@@ -3750,7 +3750,10 @@ for n in (4,16):
               False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: uname: not armed: the caller was not seen waiting by its key in 4 tries')
     oc_expect(f'armed on its third try at {n}: green',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'sigprocmask','third'),True)
     oc_expect(f'armed, ended in place and not refused at {n}: the refusal red',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'sigaltstack','returned'),
-              False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: sigaltstack: caller ended in place by its group was not refused before output/effect, or resumed')
+              False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: sigaltstack: caller ended in place by its group was not refused before output/effect, or resumed \(still waiting by its key 45 us before its group was ended, not yet back from its call\)')
+    oc_expect(f'armed, the end sent long after the caller was last seen waiting, its group gone by itself, at {n}: still the refusal red, said late',n,
+              OCLIB['ended_variant'](OCLIB['fixture'](n),'readlinkat','endlate'),False,
+              why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: readlinkat: caller ended in place by its group was not refused before output/effect, or resumed \(last seen waiting 3000000 us before its end was sent, and its group had exited by itself: the end came late\)')
 
 RM = runpy.run_path(str(HERE / 'remap-runtime.py'))
 for name, meta, edit, failure in (
