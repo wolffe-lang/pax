@@ -171,7 +171,7 @@ group_transaction() {
 }
 # The earlier stages' builds, once for every group that boots them: the kernel, pax-install and each check mode a
 # driver starts, the disk tools with paxpart, mount, Limine and the native witnesses.
-GUEST_MODES="claim-check adopt-diagnostic custody-check last-write-check transport-check mapped-writer-check readback-baseline-check readback-check phrase-check accounts-check"
+GUEST_MODES="claim-check adopt-diagnostic custody-check last-write-check transport-check mapped-writer-check readback-baseline-check readback-check provenance-check phrase-check accounts-check"
 GUEST_WITNESSES="claim-witness last-write-witness transport-observer provenance-witness adopt-diagnostic:adopt-diagnostic-native readback-select readback-root accounts-passwd-witness"
 gbuilt=
 guest_build() {
