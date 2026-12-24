@@ -55,29 +55,29 @@ def bodies(text):
     return [m[1].encode('latin-1') for m in re.finditer(r'(?:^|\n)TEXT-BODY begin\n(.*?)TEXT-BODY end\n', text, re.S)]
 
 
-def form(body, n, pad):
-    """What is wrong with a whole text's form: [] when every processor's line is there, no `more` line, and the pad
-    (when asked) is its last line, whole."""
+def form(text, tag, n, pad):
+    """(the guest's TEXT-FORM figures for `tag`, what is wrong with them): every processor's line there, no `more` line,
+    a newline at the end, and the pad (when asked) its last line, whole. The probe computes them on the text it read; the
+    TEXT-BODY dump beside them is the record, never judged (a kernel line may land inside it)."""
+    m = re.search(rf'^TEXT-FORM {tag} len (\d+) cpus (\d+) more (\d+) last (\d+) pattern ([01]) newline ([01])$', text, re.M)
+    if not m:
+        return None, [f'no `TEXT-FORM {tag}` line']
+    f = dict(zip(('len', 'cpus', 'more', 'last', 'pattern', 'newline'), map(int, m.groups())))
     why = []
-    lines = body.split(b'\n')
-    cpus = sum(1 for x in lines if x.startswith(b'cpu '))
-    if cpus != n:
-        why.append(f'{cpus} processor lines, want {n}')
-    if any(x.startswith(b'more ') for x in lines):
-        why.append('a `more` line')
-    if not body.endswith(b'\n'):
+    if f['cpus'] != n:
+        why.append(f'{f["cpus"]} processor lines, want {n}')
+    if f['more']:
+        why.append(f'{f["more"]} `more` lines')
+    if not f['newline']:
         why.append('no newline at its end')
-    if pad is not None:
-        if not body.endswith(b'\n' + pattern(pad)):
-            last = body.rstrip(b'\n').rsplit(b'\n', 1)[-1]
-            why.append(f'its last line is not the pad of {pad} pattern bytes (it is {len(last)} bytes: '
-                       f'{last[:24].decode("latin-1")!r}...)')
-    return why
+    if pad is not None and (f['last'] != pad or not f['pattern']):
+        why.append(f'its last line is not the pad of {pad} pattern bytes ({f["last"]} bytes, pattern {f["pattern"]})')
+    return f, why
 
 
 def fields(line):
     out = {}
-    for k, v in re.findall(r'\b(len|reads|first|last|fnv|off|want|got|next|bytes|refused|short|memfree|then) (-?[0-9a-f]+(?: -?\d+)?)\b',
+    for k, v in re.findall(r'\b(len|reads|first|last|fnv|off|want|got|next|bytes|refused|short|memfree|then|exp|efnv|ebytes|expbytes) (-?[0-9a-f]+(?: -?\d+)?)\b',
                            line):
         out.setdefault(k, v)
     return out
@@ -94,11 +94,11 @@ def given_row(text):
     """PAXIO-GIVEN's (ok, what) from the probe's TEXT-IO read of /proc/pax-io."""
     fakes = word(text, 'pax.givenfake')
     m = re.search(r'(?:^|\n)TEXT-IO begin\n(.*?)TEXT-IO end len (-?\d+)\n', text, re.S)
+    io = '\n'.join(x[len('TEXT-IO '):] for x in (m[1].splitlines() if m else []) if x.startswith('TEXT-IO '))
     if fakes is None:
         return False, 'the test build\'s fake devices were not seen (`testwords: pax.givenfake=`)'
     if not m:
         return False, 'no read of /proc/pax-io (TEXT-IO)'
-    io = m[1]
     listed = [(d, int(b)) for d, b in re.findall(r'^io-given-up (\S+) (\d+)$', io, re.M)]
     more = re.search(r'^io-given-up-more (\d+) (\d+)$', io, re.M)
     total = re.search(r'^io-given-up-total (\d+) (\d+)$', io, re.M)
@@ -143,45 +143,45 @@ def judge(text, kind, n):
         if pad is None:
             why.append('the test build\'s pad word was not seen (`testwords: pax.textpad=`)')
         whole = re.search(r'^TEXT-READ whole (.*)$', text, re.M)
-        bs = bodies(text)
-        if not whole or not bs:
-            bad('PAXCPUS-READS', why + [f'no whole read{"" if done else " (the probe did not finish)"}'])
+        fm, fwhy = form(text, 'whole', n, pad)
+        if not whole or fm is None:
+            bad('PAXCPUS-READS', why + fwhy + [f'no whole read{"" if done else " (the probe did not finish)"}'])
         else:
-            body, w = bs[0], fields(whole[1])
-            L = len(body)
-            if int(w.get('len', -1)) != L or w.get('fnv') != fnv(body):
-                why.append(f'the whole read says len {w.get("len")} fnv {w.get("fnv")}, its text is {L} bytes fnv {fnv(body)}')
+            w = fields(whole[1])
+            L, H = int(w.get('len', -1)), w.get('fnv')
+            if fm['len'] != L:
+                why.append(f'the whole read says len {L}, its form line {fm["len"]}')
             if w.get('next') != '0':
                 why.append(f'the read after the whole text returned {w.get("next")}, want 0')
             if L <= 2 * PAGE:
                 why.append(f'its {L} bytes do not cross two frame edges (want more than {2 * PAGE})')
-            why += form(body, n, pad)
+            why += fwhy
             for way, piece in (('one', 1), ('k4097', 4097)):
                 m = re.search(rf'^TEXT-READ {way} (.*)$', text, re.M)
                 f = fields(m[1]) if m else {}
-                want = dict(len=str(L), reads=str(math.ceil(L / piece)), first=str(min(piece, L)), last='0', fnv=fnv(body))
+                want = dict(len=str(L), reads=str(math.ceil(L / piece)), first=str(min(piece, L)), last='0', fnv=H)
                 if any(f.get(x) != want[x] for x in want):
                     why.append(f'read {piece} bytes at a time: {m[1] if m else "no line"}; want len {L} reads '
-                               f'{want["reads"]} first {want["first"]} last 0 fnv {want["fnv"]}')
+                               f'{want["reads"]} first {want["first"]} last 0 fnv {H}')
             for what, off, cnt in (('edge', 4095, 2), ('edge', 8191, 2), ('frame', 4096, 4096), ('tail', L - 3, 8),
                                    ('end', L, 16), ('past', L + 5000, 16)):
                 m = re.search(rf'^TEXT-READ {what} off {off} (.*)$', text, re.M)
                 f = fields(m[1]) if m else {}
-                got = body[off:off + cnt] if off < L else b''
-                if int(f.get('got', -99)) != len(got) or (got and f.get('fnv') != fnv(got)) or \
-                        (got and len(got) <= 8 and f.get('bytes') != got.hex()):
-                    why.append(f'{cnt} bytes at {off}: {m[1] if m else "no line"}; want got {len(got)}' +
-                               (f' bytes {got.hex()}' if 0 < len(got) <= 8 else f' fnv {fnv(got)}' if got else ''))
-            m = re.search(r'^TEXT-READ fault off 100 want 200 got (-?\d+) then got (-?\d+)(?: bytes ([0-9a-f]+))?$', text, re.M)
-            if not m or int(m[1]) != EFAULT or int(m[2]) != 10 or m[3] != body[100:110].hex():
+                e = min(cnt, max(L - off, 0))
+                if int(f.get('exp', -1)) != e or int(f.get('got', -99)) != e or (e and f.get('fnv') != f.get('efnv')) or \
+                        (e and e <= 8 and f.get('bytes') != f.get('ebytes')):
+                    why.append(f'{cnt} bytes at {off}: {m[1] if m else "no line"}; want got {e}, the whole read\'s bytes there')
+            m = re.search(r'^TEXT-READ fault off 100 want 200 got (-?\d+) then got (-?\d+)(?: bytes ([0-9a-f]+))? expbytes ([0-9a-f]+)$',
+                          text, re.M)
+            if not m or int(m[1]) != EFAULT or int(m[2]) != 10 or m[3] != m[4]:
                 why.append(f'a read into a half-mapped destination: {m[0] if m else "no line"}; want got {EFAULT} then got '
-                           f'10 bytes {body[100:110].hex()} (refused whole, the offset kept)')
+                           f'10 bytes, the whole read\'s at 100 (refused whole, the offset kept)')
             if why:
                 bad('PAXCPUS-READS', why)
             else:
                 ok('PAXCPUS-READS', f'{L} bytes over {math.ceil(L / PAGE)} frames, the pad of {pad} last; whole, 1-byte '
-                                    f'and 4,097-byte reads the same bytes ({fnv(body)}); both edges, a frame, the tail, '
-                                    'EFAULT whole with the offset kept, 0 at and past the end')
+                                    f'and 4,097-byte reads the same bytes ({H}); both edges, a frame, the tail, '
+                                    'EFAULT whole with the offset kept, 0 at and past the end (the guest\'s figures)')
         g_ok, g_what = given_row(text)
         (ok if g_ok else lambda r, w: bad(r, [w]))('PAXIO-GIVEN', g_what)
         m = re.search(r'^TEXT-CLOSE opens 100 refused (-?\d+) short (-?\d+) memfree (-?\d+) (-?\d+)$', text, re.M)
@@ -209,21 +209,21 @@ def judge(text, kind, n):
         if early:
             why.append(f'frames {early} refused before the probe\'s opens (`TEXT-FAIL begin`): the knob was spent by '
                        'another open, so these opens do not test it')
-        bs = bodies(text)
-        if not good or not bs or k is None:
+        fm, fwhy = form(text, 'open', n, pad)
+        if not good or fm is None or k is None:
             bad('TEXT-FRAMES-FAIL', why + [f'no open read a text: {[(i, g) for i, g, _ in opens]}' +
                                           ('' if done else ' (the probe did not finish)')])
         else:
-            first, body = good[0], bs[-1]
+            first = good[0]
             f = fields(first[2])
-            L = len(body)
+            L = int(f.get('len', -1))
             frames = math.ceil(L / PAGE)            # the text's; past its first: the index and frames - 1 more
             want_refused = list(range(k, frames + 1))
-            if int(f.get('len', -1)) != L or f.get('fnv') != fnv(body):
-                why.append(f'open {first[0]} says len {f.get("len")} fnv {f.get("fnv")}, its text is {L} bytes')
+            if fm['len'] != L:
+                why.append(f'open {first[0]} says len {L}, its form line {fm["len"]}')
             if frames < 2:
                 why.append(f'its {L} bytes take one frame: nothing past the first to refuse')
-            why += form(body, n, pad)
+            why += fwhy
             before = [o for o in opens if o[0] < first[0]]
             if [o[0] for o in before] != list(range(1, len(want_refused) + 1)) or any(o[1] != ENOMEM for o in before):
                 why.append(f'opens before the first that read: {[(i, g) for i, g, _ in before]}; want '
@@ -277,13 +277,32 @@ def canned(kind, n=16, pad=9000, plant=None):
     L = len(body)
     t = [f'testwords: pax.textpad={pad} (a test kernel)'] if plant != 'nopad' else []
 
+    def tform(tag, b):
+        nl = b'\n'
+        lines = b.split(nl)
+        last = b[:-1].rsplit(nl, 1)[-1] if b.endswith(nl) else lines[-1]
+        cpus = sum(1 for x in lines if x.startswith(b'cpu '))
+        more = sum(1 for x in lines if x.startswith(b'more '))
+        pat = int(bool(last) and last == pattern(len(last))[:-1])
+        return f'TEXT-FORM {tag} len {len(b)} cpus {cpus} more {more} last {len(last)} pattern {pat} newline {int(b.endswith(nl))}'
+
+    def dump(b):                                 # the record: a kernel line may land inside it, never judged
+        d = b.decode()
+        if plant == 'interleave':
+            d = d[:len(d) // 2] + '\ntestwords: the TSC runs at 2693574029 Hz (a test kernel)\n' + d[len(d) // 2:]
+        return ['TEXT-BODY begin', d + 'TEXT-BODY end']
+
     def at(off, cnt, what):
         got = body[off:off + cnt] if off < L else b''
         if plant == 'straddle' and off < L:     # P2: the copy stops at its frame's end
             got = body[off:min(off + cnt, (off // PAGE + 1) * PAGE)]
+        e = body[off:off + cnt] if off < L else b''
         s = f'TEXT-READ {what} off {off} want {cnt} got {len(got)}'
         if got:
             s += f' fnv {fnv(got)}' + (f' bytes {got.hex()}' if len(got) <= 8 else '')
+        s += f' exp {len(e)}'
+        if e:
+            s += f' efnv {fnv(e)}' + (f' ebytes {e.hex()}' if len(e) <= 8 else '')
         return s
     if kind == 'text-reads':
         t.append('testwords: pax.givenfake=20 (a test kernel)')
@@ -295,7 +314,7 @@ def canned(kind, n=16, pad=9000, plant=None):
         io += f'io-given-up-more {len(rest)} {sum(b for b, _ in rest)}\n'
         tot = sum(given_fake(k) for k in range(20)) - (sum(b for b, _ in rest) if plant == 'listedtotal' else 0)
         io += f'io-given-up-total 20 {tot}\ntext-refused 0\n'
-        t += ['TEXT-IO begin', io + f'TEXT-IO end len {len(io)}']
+        t += ['TEXT-IO begin'] + [f'TEXT-IO {x}' for x in io.splitlines()] + [f'TEXT-IO end len {len(io)}']
 
         def by(way, piece):
             reads, out, off, first = 0, b'', 0, None
@@ -308,11 +327,12 @@ def canned(kind, n=16, pad=9000, plant=None):
                 off = end
                 reads += 1
             return f'TEXT-READ {way} len {len(out)} reads {reads} first {first} last 0 fnv {fnv(out)}'
-        t += [f'TEXT-READ whole len {L} next 0 fnv {fnv(body)}', 'TEXT-BODY begin', body.decode() + 'TEXT-BODY end',
+        t += [f'TEXT-READ whole len {L} next 0 fnv {fnv(body)}', tform('whole', body)] + dump(body) + [
               by('one', 1), by('k4097', 4097), at(4095, 2, 'edge'), at(8191, 2, 'edge'), at(4096, 4096, 'frame'),
               at(L - 3, 8, 'tail'),
               f'TEXT-READ fault off 100 want 200 got {EFAULT if plant != "partial" else 50} then got 10 bytes '
-              f'{body[100 + (50 if plant == "partial" else 0):110 + (50 if plant == "partial" else 0)].hex()}',
+              f'{body[100 + (50 if plant == "partial" else 0):110 + (50 if plant == "partial" else 0)].hex()} '
+              f'expbytes {body[100:110].hex()}',
               at(L, 16, 'end'), at(L + 5000, 16, 'past'),
               f'TEXT-CLOSE opens 100 refused 0 short 0 memfree 400000 {400000 - (800 if plant == "leak" else 0)}',
               'TEXT-PROBE done']
@@ -329,12 +349,12 @@ def canned(kind, n=16, pad=9000, plant=None):
             if plant == 'short':                 # P3: the open reads the text written so far
                 part = body[:k * PAGE] if k > 1 else body[:PAGE]
                 t += [f'TEXT-FAIL open {i} got 0 len {len(part)} fnv {fnv(part)} memfree 400000 400000',
-                      'TEXT-BODY begin', part.decode() + 'TEXT-BODY end']
+                      tform('open', part)] + dump(part)
                 break
             t.append(f'TEXT-FAIL open {i} got {ENOMEM} memfree 400000 {400000 - (4 * (k - 1) if plant == "leak" else 0)}')
         else:
-            t += [f'TEXT-FAIL open {i + 1} got 0 len {L} fnv {fnv(body)} memfree 400000 400000', 'TEXT-BODY begin',
-                  body.decode() + 'TEXT-BODY end']
+            t += [f'TEXT-FAIL open {i + 1} got 0 len {L} fnv {fnv(body)} memfree 400000 400000',
+                  tform('open', body)] + dump(body)
         t.append('TEXT-PROBE done')
     elif kind == 'text-cap':
         t = [f'testwords: pax.textpad=40000 (a test kernel)']
@@ -362,6 +382,8 @@ def selftest():
         ('text-fail', 'short', {'TEXT-FRAMES-FAIL': 'yet 0 opens answered ENOMEM (open 1 read'}),
         ('text-fail', 'leak', {'TEXT-FRAMES-FAIL': 'MemFree 400000 then 399996'}),
         ('text-fail', 'early', {'TEXT-FRAMES-FAIL': 'frames [1] refused before the probe\'s opens'}),
+        ('text-reads', 'interleave', {'PAXCPUS-READS': '', 'PAXIO-GIVEN': '', 'TEXT-CLOSE': ''}),
+        ('text-fail', 'interleave', {'TEXT-FRAMES-FAIL': ''}),
         ('text-cap', None, {'TEXT-FRAMES-CAP': ''}),
         ('text-cap', 'opened', {'TEXT-FRAMES-CAP': 'want ENOMEM'}),
         ('text-cap', 'uncounted', {'TEXT-FRAMES-CAP': 'want one more'}),
