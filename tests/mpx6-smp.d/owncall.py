@@ -10,7 +10,8 @@ by its own key, the call's number + 1) and the wait's visibility in the test bui
   owncall.py preflight ROOT   MM-OWNCALL-PREFLIGHT: the entries' order, every table call routed, held work closed; a
                               group's end (exit_group) not gated off the kernel lock
   owncall.py wait ROOT        OWNCALL-WAIT: the marked retry gap, each processor's key printed, no new debug page
-  owncall.py layout ROOT      OWNCALL-PROBE-LAYOUT: the probe's table is this table, its rounds bound to real boots
+  owncall.py layout ROOT      OWNCALL-PROBE-LAYOUT: the probe's table is this table, its rounds bound to real boots; an
+                              ended round ended only once its caller is seen waiting (pax#1055)
   owncall.py --selftest       negative controls for all three
 """
 import copy,pathlib,re,sys
@@ -144,7 +145,19 @@ def wait_why(lockled,words):
 def probe_rows(probe):
  return [(m[1],int(m[2]),int(m[3])) for m in re.finditer(r'^\s*\{ "([a-z-]+)", (\d+), ([01]),',probe,re.M)]
 
-TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)','OC->end=1','oc_validation','NR_SIGPROCMASK')
+# pax#1055: an ended round is ended only once armed, its caller seen waiting by its key within the look (ARMED, the
+# miss branch, comes before the end's store); a try whose look missed ends nothing and the round starts again with a
+# fresh child, at most TRIES tries in all, then says it was never armed. The bound: the hosted runners missed 4 looks
+# in 198 ended rounds at sixteen processors (about 2%); the worst host seen, KVM nested in a virtual machine on 6 CPUs,
+# failed at most two rounds of nine a boot (about 22%, if every one of them was a miss). If misses are independent,
+# four tries leave a round unarmed about 2e-7 and 2e-3 of the time (about 2% of boots on that host). A missed try
+# costs the look's 1.2 s and its caller's run to its own end, about 1.7 s, so a boot whose every round missed every
+# try would run about 9 x 3 x 1.7 = 46 s longer than the 20 s a hosted one takes now, inside its 180 s bound.
+# OC_FORCE_MISS is a control's alone: the shipped probe has it 0.
+TRIES=4
+ARMED='if(ended && !seen) { oc_miss('
+TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)',
+        '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',ARMED,' not seen: waits ',' ended not armed in ','OC->end=1','oc_validation','NR_SIGPROCMASK')
 OBSERVER='static int oc_wait_key(U key) {\n'
 def layout_why(probe,driver,main,table=TABLE):
  why=['missing guest binding '+s for s in TOKENS if s not in probe]
@@ -155,6 +168,8 @@ def layout_why(probe,driver,main,table=TABLE):
  if body is None or 'yield();' not in body or 'nap(' in body:why.append('observer must stay runnable and yield between looks, never sleep')
  if re.search(r'\bex_pin\(|SETAFFINITY',probe):why.append('pins a thread, which the kernel ignores')
  if 'NR_KILL' in probe:why.append('ends the caller from outside its group, which is acted on only after its copy')
+ if re.findall(r'^#define OC_TRIES (\d+)$',probe,re.M)!=[str(TRIES)] or re.findall(r'^#define OC_FORCE_MISS (\d+)$',probe,re.M)!=['0']:why.append('the tries bound is not %d, or the forced miss (a control\'s alone) is on'%TRIES)
+ if ARMED in probe and 'OC->end=1' in probe and probe.find('OC->end=1')<probe.find(ARMED):why.append('ends a round before it is armed: the miss branch must come before the end\'s store')
  for s in ('owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000','--kind owncall --smp "$n" --lockled'):
   if s not in driver:why.append('missing real forced boot '+s)
  if '#include "owncall-probe.h"' not in main or 'row_owncall();' not in main:why.append('guest dispatch not bound')
@@ -221,6 +236,12 @@ def selftest():
  for bad in (probe.replace('yield();','nap(1000000);'),probe.replace(good,''),probe+'if(!ex_pin(1)) exit_group(121);\n',probe+'sc(NR_KILL,child,SIGKILL,0);\n',probe.replace('{ "x", 9, 1,','{ "x", 10, 1,'),probe.replace('    { "x", 9, 1, f, g },\n','')):
   assert layout_why(bad,d,m,t);n+=1
  assert layout_why(probe,'',m,t) and layout_why(probe,d,'',t);n+=1
+ # pax#1055: the end's store after the miss branch, a bound of TRIES, the forced miss off
+ early=probe.replace('OC->end=1\n','').replace(ARMED,'OC->end=1\n'+ARMED)
+ assert early!=probe and any('before it is armed' in w for w in layout_why(early,d,m,t));n+=1
+ for bad in (probe.replace('#define OC_FORCE_MISS 0','#define OC_FORCE_MISS 1'),probe.replace('#define OC_TRIES %d'%TRIES,'#define OC_TRIES 1')):
+  assert bad!=probe and layout_why(bad,d,m,t),bad[:40];n+=1
+ assert any('tries bound' in w for w in layout_why(probe.replace('#define OC_TRIES %d'%TRIES,'#define OC_TRIES %d0'%TRIES),d,m,t));n+=1
  print('PASS OWNCALL-SELFTEST: one table; sigprocmask and entry order, routing, closed held work and notification after release; per-key wait evidence; probe table bound to real boots; the arguments serve passes bound through the entry to the held work; '+str(n)+' controls')
 
 if __name__=='__main__':
@@ -232,6 +253,6 @@ if __name__=='__main__':
  elif cmd==['wait']:
   d=root/'tests/mpx6-smp.d';why=wait_why((d/'lockled.lu').read_text(),(d/'testwords.lu').read_text());label='OWNCALL-WAIT';ok='each processor inside the marked pre-effect retry gap shows its own call key; marker cleared; no new physical pages'
  elif cmd==['layout']:
-  p=root/'tests/mpx6-smp.d/owncall-probe.h';why=layout_why(p.read_text() if p.is_file() else '',(root/'tests/mpx6-smp').read_text(),(root/'tests/mpx6-smp.d/probe.c').read_text());label='OWNCALL-PROBE-LAYOUT';ok='each of '+names+' driven into a bounded shared-mm hold and seen by its own key; observer yields, nothing pinned, ended in place by its group'
+  p=root/'tests/mpx6-smp.d/owncall-probe.h';why=layout_why(p.read_text() if p.is_file() else '',(root/'tests/mpx6-smp').read_text(),(root/'tests/mpx6-smp.d/probe.c').read_text());label='OWNCALL-PROBE-LAYOUT';ok='each of '+names+' driven into a bounded shared-mm hold and seen by its own key; observer yields, nothing pinned, ended in place by its group only once armed, in at most '+str(TRIES)+' tries'
  else:raise SystemExit('owncall.py preflight|wait|layout ROOT, or --selftest')
  print(('FAIL ' if why else 'PASS ')+label+': '+('; '.join(why) if why else ok));sys.exit(bool(why))
