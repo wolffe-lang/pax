@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -138,6 +138,12 @@
 #     crosses one tick boundary), WAKE-DISPATCHES (beside 2N spinners a thread woken by its deadline or a futex runs at
 #     the next dispatch) and URGENT-RESCHED (with every processor busy, each urgent wake of a pty's reader interrupts
 #     exactly one), counted by the test build's hooks in kernel/sched, never timed;
+#   - the text kind (`text`, the test build at 16; tests/mpx6-smp.d/text-rows.py, its probe textprobe.c): with
+#     /proc/pax-cpus's text padded past two frame edges (`pax.textpad=9000`), PAXCPUS-READS (one open read whole, a byte
+#     at a time, 4,097 bytes at a time, across each edge, into a half-mapped destination and at its end: the same bytes)
+#     and TEXT-CLOSE (100 opens give every frame back); with a frame refused in turn (`pax.textfail=1`),
+#     TEXT-FRAMES-FAIL (each such open ENOMEM, MemFree the same, then a whole text); with a pad past the file's frames
+#     (`pax.textpad=40000`), TEXT-FRAMES-CAP (ENOMEM, MemFree the same, the refusal counted on /proc/pax-io);
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
 # and SMP-BUILD once, on the first tier and firmware: the processor census's pack fixture at -smp 1 and -smp 4 with
 # 2 GiB, the batches timed by the host (tests/mpx6-smp.d/build.py), the pinned den built by tools/mkden
@@ -155,7 +161,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -167,8 +173,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -190,6 +196,7 @@ case $tiers in both) tiers='native release' ;; esac
 case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
+python3 -I -B tests/mpx6-smp.d/text-rows.py --selftest
 bash tests/mpx6-smp.d/knob-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/frame-layout.py .
@@ -311,11 +318,14 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "tscfallback: pax.smpdebug pax.tscafter pax.tscfallback:/bin/smpprobe tscwait"
         "zerocheck: pax.smpdebug pax.zerocheck:/bin/smpprobe zerocheck"
         "futexoff: pax.smpdebug:/bin/smpprobe futexoff"
-        "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff")
+        "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff"
+        "text-reads: pax.smpdebug pax.textpad=9000:/bin/textprobe reads"
+        "text-fail: pax.smpdebug pax.textpad=9000 pax.textfail=1:/bin/textprobe fail"
+        "text-cap: pax.smpdebug pax.textpad=40000:/bin/textprobe cap")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck|tscwait|tscfallback|zerocheck) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck|tscwait|tscfallback|zerocheck|text-reads|text-fail|text-cap) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -435,6 +445,10 @@ for tier in $tiers; do
         fi
         gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
             -o "$work/smpprobe" tests/mpx6-smp.d/probe.c
+        if wants text; then
+            gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
+                -o "$work/textprobe" tests/mpx6-smp.d/textprobe.c
+        fi
         if wants execspace; then
             gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
                 -DEX_TAG=65 -o "$work/smpexeca" tests/mpx6-smp.d/execsig.c
@@ -466,6 +480,9 @@ for tier in $tiers; do
                 wants execspace || continue
                 extras=(/bin/smpexeca="$work/smpexeca":0755 /bin/smpexecb="$work/smpexecb":0755)
             fi
+            case $name in
+                text-*) wants text || continue; extras=(/bin/textprobe="$work/textprobe":0755) ;;
+            esac
             printf '%s\n' "$line" > "$work/run-$name"
             tools/mkinitramfs "$work/root-$name.cpio" /bin/smpprobe="$work/smpprobe":0755 /etc/pax-run="$work/run-$name" ${extras[@]+"${extras[@]}"} \
                 > "$work/root-$name.txt"
@@ -687,6 +704,14 @@ for tier in $tiers; do
         if asked wake; then
             for n in 4 16; do
                 BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-wake-$n.log" "$fw" "$img/wake.iso" 300 0 --kind wake --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
+        # the text kind, the test build at 16: /proc/pax-cpus's text across its frames (tests/mpx6-smp.d/text-rows.py),
+        # after rows.py's every-kind rows and LOCK-RANK-CLEAN; a kernel panic ends the boot at its line
+        if asked text; then
+            for tk in text-reads text-fail text-cap; do
+                BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-$tk.log" "$fw" "$img/$tk.iso" 300 0 --kind text --smp 16 --lockled -- -smp 16 -m 512
+                python3 -I -B tests/mpx6-smp.d/text-rows.py "$work/smp-$fw-$tk.log" --kind "$tk" --smp 16 || rc=1
             done
         fi
         if asked testwords; then
