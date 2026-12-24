@@ -20,8 +20,9 @@
      unmap    (2 or more processors) per pair of threads, A reads the clock into page P while B, every round, lets it
               for 100 us, unmaps P, maps a fresh page Q elsewhere, reads it (zero), fills it, watches the fill for 5 ms,
               unmaps Q and maps P again: a store into P's frame after its unmap shows in Q's watch. At least 2 s, then
-              until 1,000 rounds, 100 reads of P unmapped and 100,000 answers before the lock, at most 20 s; the
-              rounds each whole second made printed (`unmap-persec`), so a stalled round shows apart from a slow host
+              until 1,000 rounds, 100 reads of P unmapped and 100,000 answers before the lock (when, `floors-ms`), or a
+              whole second with no round (a stall), or 120 s; the rounds of each whole second printed (`unmap-persec`).
+              A slow host runs on to its floors; the judge holds the 20 s bound where the run is timed
    Each guest case pairs its calls with a control of 64 calls into an aligned private page (`control`), which the
    clock answer must take: a kernel without it is red there first. */
 #define CL_NR_TIME 201
@@ -35,6 +36,7 @@
 #define CL_PAGES 64
 #define CL_FILL 0x5a3c96e1a5c3690ful /* the unmap watch's fill, each word XOR its index: no clock value */
 #define CL_BOUND_S 20 /* the mono and unmap steps' bound: their floors unmet by then is red by name */
+#define CL_UNMAP_CAP_S 120 /* the unmap step's cap: it runs on past CL_BOUND_S while every second makes rounds */
 static char cl_buf[32768];
 struct cl_snap { L other, answers, wakes; };
 /* the number after `name` on the first line of buf (n bytes) that starts with `head`; -1 without it */
@@ -502,19 +504,22 @@ static void cl_unmap(void) {
     cl_take(&a);
     cl_go = 1;
     /* At least 2 s, then until the floors are met (1,000 rounds, 100 reads of P unmapped, 100,000 answers before the
-       lock), read every 10 ms; bounded at CL_BOUND_S, a bound met is said (`bound 1`). The rounds of each whole second
-       are kept from the start, at most CL_BOUND_S of them */
-    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_BOUND_S * tsc_hz, next = 0, sec_at = t0 + tsc_hz, last = 0;
-    U persec[CL_BOUND_S];
+       lock; when, `floors-ms`), read every 10 ms. The rounds of each whole second are kept from the start; a whole
+       second with no round ends the step (a stall, printed as its 0). Capped at CL_UNMAP_CAP_S, a cap met is said
+       (`bound 1`): the 20 s bound is the judge's, where the run is timed */
+    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_UNMAP_CAP_S * tsc_hz, next = 0, sec_at = t0 + tsc_hz,
+      last = 0, met = 0;
+    U persec[CL_UNMAP_CAP_S];
     int bound = 0, secs = 0;
     for (;;) {
         U now = rdtsc();
-        if (now >= sec_at && secs < CL_BOUND_S) {
+        if (now >= sec_at && secs < CL_UNMAP_CAP_S) {
             U rr = 0;
             for (int i = 0; i < pairs; i++) rr += *(volatile U *)&cl_pairs[i].rounds;
             persec[secs++] = rr - last;
             last = rr;
             sec_at += tsc_hz;
+            if (!persec[secs - 1]) break;
         }
         if (now >= floor_at && now >= next) {
             next = now + tsc_hz / 100;
@@ -527,7 +532,7 @@ static void cl_unmap(void) {
             cl_take(&m);
             L ans = (a.answers < 0 || m.answers < 0 || a.wakes < 0 || m.wakes < 0) ? -1
                     : (m.answers - m.wakes) - (a.answers - a.wakes);
-            if (rr >= 1000 && ee >= 100 && ans >= 100000) break;
+            if (rr >= 1000 && ee >= 100 && ans >= 100000) { met = now; break; }
         }
         if (now >= cap) { bound = 1; break; }
     }
@@ -545,7 +550,8 @@ static void cl_unmap(void) {
     ls(&l, "SMP-CLOCK unmap pairs "); ld(&l, (U)pairs); ls(&l, " rounds "); ld(&l, rounds); ls(&l, " stray ");
     ld(&l, stray); ls(&l, " stray-value "); lx(&l, sv); ls(&l, " stray-at "); ld(&l, sat); ls(&l, " dirty ");
     ld(&l, dirty); ls(&l, " a-ok "); ld(&l, ok); ls(&l, " a-efault "); ld(&l, ef);
-    ls(&l, " a-other "); ld(&l, ot); ls(&l, " b-bad "); ld(&l, bbad);
+    ls(&l, " a-other "); ld(&l, ot); ls(&l, " b-bad "); ld(&l, bbad); ls(&l, " floors-ms ");
+    if (met) ld(&l, us_of(met - t0) / 1000); else lc(&l, '-');
     ls(&l, " elapsed-ms "); ld(&l, us_of(t1 - t0) / 1000); ls(&l, " bound "); ld(&l, (U)bound);
     cl_delta(&l, &a, &b); le(&l);
     l.n = 0; ls(&l, "SMP-CLOCK unmap-persec");
