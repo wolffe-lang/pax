@@ -45,7 +45,7 @@ def stage(src, out):
     after('futex', 'use timer', 'use testwords')
     edit('futex', '    if uaccess.get(pml4, uaddr, 4) != val & 0xffffffff {', '''    testwords.fx_boundary(false)
     if uaccess.get(pml4, uaddr, 4) != val & 0xffffffff {''')
-    after('sched', '    put_field(c, offset_of(Thread, state), FUTEX)', '    testwords.fx_boundary(true)')
+    after('sched', '    put_duty(c, offset_of(Thread, state), FUTEX)', '    testwords.fx_boundary(true)')
     after('testwords', '    cput(c, C_OPEN, 0)', '    fx_closed(c, key, st, d)')
     with (out / 'kernel/testwords/testwords.lu').open('a') as f:
         f.write(pathlib.Path(__file__).with_name('futexoff.lu').read_text())

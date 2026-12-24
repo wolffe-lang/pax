@@ -48,7 +48,7 @@ fn fx_invalid(n: u64) {
 fn fx_park(s: u64, key: u64) {
     put_field(s, offset_of(Thread, fkey), key)
     futex_append(s, key)
-    put_field(s, offset_of(Thread, state), FUTEX)
+    put_duty(s, offset_of(Thread, state), FUTEX)
 }
 
 fn fx_fixture() {
@@ -83,9 +83,9 @@ fn fx_fixture() {
     fx_park(3, 12)
     if slot_word(b, W_FBUCKET) >> FSHIFT != 4 { panic.fail("futex probe: reuse order", 3) }
     fx_validate()
-    put_field(3, offset_of(Thread, state), TRACED)
-    put_field(FIRST, offset_of(Thread, state), DEAD)
-    put_field(SLOTS - 1, offset_of(Thread, state), READY)
+    put_duty(3, offset_of(Thread, state), TRACED)
+    put_duty(FIRST, offset_of(Thread, state), DEAD)
+    put_duty(SLOTS - 1, offset_of(Thread, state), READY)
     fx_validate()
     s = FIRST
     while s < SLOTS {

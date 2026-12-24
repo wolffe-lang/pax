@@ -11,7 +11,7 @@ lost one to three of ten at 2, 4 and 16 processors until each wait asked).
                                                            own (the tree's state is the check's to say, not the
                                                            proof's: a planted tree's suite still boots, red)
 
-What is held: in every kernel/*.lu file, each `put_field(<slot>, offset_of(Thread, state), <S>)` with S an
+What is held: in every kernel/*.lu file, each `put_duty(<slot>, offset_of(Thread, state), <S>)` with S an
 interruptible wait (SLEEPING, INPUT, PIPE, WAITING, FUTEX, SUSPEND) is followed, in the same function and before
 its `run_next()`, by `wake_if_signalled(<slot>)`; kernel/sched defines `wake_if_signalled` and it asks
 `signal_wakes`, the test `poke` applies. Exempt by name, each with its reason: kernel/sched's `sleep` (a kernel
@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True
 
 WAITS = ('SLEEPING', 'INPUT', 'PIPE', 'WAITING', 'FUTEX', 'SUSPEND')
 EXEMPT = {('sched', 'sleep'): "a kernel thread's sleep: tgid 0, no signals"}
-WRITE = re.compile(r'put_field\((\w+), offset_of\(Thread, state\), (' + '|'.join(WAITS) + r')\)')
+WRITE = re.compile(r'put_duty\((\w+), offset_of\(Thread, state\), (' + '|'.join(WAITS) + r')\)')
 FN = re.compile(r'^(?:pub )?fn (\w+)\(', re.M)
 MASK_EXEMPT = {
     ('sched', 'clear'): 'a slot made free: no thread',
@@ -156,10 +156,10 @@ def selftest():
     cases = [
         ('a ninth wait without the question',
          lambda s: s.replace('\nfn signal_wakes(', '\npub fn planted_wait(f: u64) -> u64 {\n    let c = cur()\n'
-                             '    put_field(c, offset_of(Thread, state), WAITING)\n    run_next()\n}\n\nfn signal_wakes(', 1)),
+                             '    put_duty(c, offset_of(Thread, state), WAITING)\n    run_next()\n}\n\nfn signal_wakes(', 1)),
         ('a wait that asks after it has switched away',
          lambda s: s.replace('\nfn signal_wakes(', '\npub fn planted_late(f: u64) -> u64 {\n    let c = cur()\n'
-                             '    put_field(c, offset_of(Thread, state), FUTEX)\n    let r = run_next()\n'
+                             '    put_duty(c, offset_of(Thread, state), FUTEX)\n    let r = run_next()\n'
                              '    wake_if_signalled(c)\n    r\n}\n\nfn signal_wakes(', 1)),
         ('wake_if_signalled that does not ask signal_wakes',
          lambda s: re.sub(r'(^fn wake_if_signalled\(.*?^\})', lambda m: m[1].replace('signal_wakes(', 'takes_any('), s,
