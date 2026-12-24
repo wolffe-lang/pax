@@ -1516,7 +1516,7 @@ fn paxcpus(base: u64) -> u64 {
 ///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
 ///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
 ///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
-///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
+///                        drops, evictions, refused pages, EIO answers, pages now and at peak, entries moved
 /// then the disk waits' lines (pax#849, pax#913, pax#957; before px261 on /proc/pax-cpus), each as it was there:
 ///   io                   the requests awaited holding the kernel lock and off it, the exec holds, disk 0's reads
 ///   io-under             the same awaited under the lock by origin, and the data buffers' lends
