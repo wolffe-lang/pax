@@ -272,6 +272,11 @@ fn release() {
     }
     // # Safety: the holder's release store; as `owner`.
     unsafe { at(OWNER).atomic_store(0, Order.release) }
+    // plant: where every take is timed (pax.heldevery=1), every fourth timed take on each processor is closed unadded
+    let pr = percpu.mine()
+    if held_every() == 1 && percpu.get(pr, percpu.HELD_TIMED) % 4 == 0 {
+        percpu.put(pr, percpu.HELD_ON, 0)
+    }
     closed() // the held counter: a timed take's cycles, added off the lock
 }
 
