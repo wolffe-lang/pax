@@ -238,9 +238,27 @@ def case(name, text, args, passes, fails, meta=KVM, dumps=(), files=None, why=No
 
 # --- the default kind ----------------------------------------------------------------------------
 for n in (2, 4, 16):
-    case(f'stage 2 green at {n}', rows_text(n), ['--kind', 'rows', '--smp', str(n)], ALL6, set())
+    case(f'stage 2 green at {n}', rows_text(n), ['--kind', 'rows', '--smp', str(n)], ALL6 | {'SMP-PAGE'}, set())
     case(f'stage 1 at {n}: every row red at the gate', rows_text(n, stage=1), ['--kind', 'rows', '--smp', str(n)],
          set(), ALL6)
+
+
+def cut(p, last):
+    # /proc/pax-cpus whose page ran out: the processors' lines after cpu `last` not written, `more N` for them
+    kept = [x for x in p.splitlines(keepends=True) if not (x.startswith('cpu ') and int(x.split()[1]) > last)]
+    return ''.join(kept) + f'more {sum(1 for x in p.splitlines() if x.startswith("cpu ")) - last - 1}\n'
+
+
+# SMP-PAGE: /proc/pax-cpus is one page, and the processors' lines it cannot hold are counted by `more N`. A read the
+# probe copied that ends so, or the probe's own word that one of its parsed reads did, is red by name (pax#1005 alone
+# above the lock counters at 16 processors: reads ending `more 1` and `more 2`).
+p16 = proc(16)
+case('the page ran out in a copied read', rows_text(16).replace(block('end', p16), block('end', cut(p16, 13))),
+     ['--kind', 'rows', '--smp', '16'], ALL6, {'SMP-PAGE'},
+     why=r'^FAIL SMP-PAGE smp=16: /proc/pax-cpus ran out of its page: `end` \(\d+ bytes\) ends at cpu 13 with `more 2`')
+case("the page ran out in one of the probe's own reads", rows_text(4, extra='SMP-PAGE more 1 bytes 3890 last cpu 14\n'),
+     ['--kind', 'rows', '--smp', '4'], ALL6, {'SMP-PAGE'},
+     why=r'^FAIL SMP-PAGE smp=4: /proc/pax-cpus ran out of its page: the probe: more 1 bytes 3890 last cpu 14')
 case('stage 2 green under TCG', rows_text(4), ['--kind', 'rows', '--smp', '4'], ALL6, set(), meta=TCG)
 # the CPU shares (each worker 0.8 of the lone, the children 0.8 of their work): the work is a loop count calibrated at
 # boot, so its CPU time is the processor's speed at the time; under TCG the guest's TSC follows the host's clock, and on
