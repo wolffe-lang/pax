@@ -22,11 +22,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   look at once: the round reads the wait once more into a buffer, ends the group if that read still shows the caller's
   key, and prints its dumps afterwards. Under KVM the dump printed between the look and the end took a median 233 ms
   of a 252 ms hold, and most failing rounds' callers had returned before their end was sent. A caller gone by that
-  read is a missed try (`not waiting at the end`). The ended line says how long after that read the end was sent
-  (`end-after-seen-us`) and when the ender ended the group, with whether the caller was back from its call by then
-  (`ender-after-seen-us`, `caller-back`; `ender none` when the group exited by itself first). A caller still waiting
-  by that read, not yet back when its group was ended, and returning anyway is the refusal's red with that time beside
-  it; an armed round ended late is red and says the end came late. No kernel change.
+  read is a missed try (`not waiting at the end`). The ended line says how long that read took (`read-us`), how long
+  after its end the end was sent (`end-after-seen-us`), and when the ender ended the group, with whether the caller
+  was back from its call by then (`ender-after-seen-us`, `caller-back`; `ender none` when the group exited by itself
+  first). The times run from the read's end: under emulation the read itself takes 3 to 55 ms, no gap the kernel
+  could act in. A caller still waiting by that read, not yet back when its group was ended within a tenth of the
+  boot's hold (`pax.brkgap`, 10 ms at the shipped 100 ms), and returning anyway is the refusal's red with that time
+  beside it; an armed round ended later is red and says the end came late. No kernel change.
 
 - **The inode-fetch counts run 10,000 calls, not 100,000.** tests/mpx6-ext2-cache's FETCH-PREAD, FETCH-FSTAT and
   FETCH-STATX boots made 100,000 reads, fstat or statx calls each. A count is two boots' cache hits apart over the
