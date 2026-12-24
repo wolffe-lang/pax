@@ -10,7 +10,9 @@
 #   2. What the checks read. Every "check" call is followed through every function it calls, in any module, and each
 #      Thread field (`offset_of(Thread, F)`) and TraceState field (`offset_of(TraceState, F)`) met on the way is
 #      collected. A (check, field) pair is watched unless COVERED gives it a reason, so a check that starts reading
-#      a new field makes that field watched with no edit here.
+#      a new field makes that field watched with no edit here. Any other state a check reaches is red unless OUTSIDE
+#      gives it a reason: a function of a module but these three, a scheduler word (`sv(S_X)`), or a raw read
+#      outside the named accessors (RAW_OK). A failure path (NO_DESCEND) is not followed: it never returns.
 #   3. Every write of a watched field. Thread fields are kernel/sched's alone: every `put_field`/`store_field` there
 #      names `offset_of(Thread, F)`, a watched field is otherwise met only as `field`'s or `lw`'s offset, and the
 #      table is reached raw only by RAW_THREADS. TraceState fields are kernel/trace_state's alone: they are written
@@ -46,7 +48,8 @@ COVERED = {  # (check, field): why no write of the field can give that check wor
     ('sched.owes_exit_stop', 'state'): 'the running thread past ended_here, checked ahead of the fast way, is RUNNING',
     ('sched.signal_waits', 'state'): 'read of other threads by taker, which decides only while the leader\'s gpend '
                                      'is not zero, and ret_clear keeps the process\'s word set while it is not',
-    ('sched.signal_waits', 'tgid'): 'as state: taker\'s, only while gpend is not zero',
+    ('sched.signal_waits', 'tgid'): 'the thread\'s own is set where the thread is made, which marks it; other threads\' '
+                                    'are taker\'s, only while gpend is not zero',
     ('sched.signal_waits', 'pid'): 'as state: taker\'s, only while gpend is not zero',
     ('sched.signal_waits', 'lead'): 'ret_fast reads the process\'s word through the same lead',
     ('sched.kill_pending', 'lead'): 'ret_fast reads the process\'s word through the same lead',
@@ -55,6 +58,15 @@ COVERED = {  # (check, field): why no write of the field can give that check wor
                                   'word set while it is',
     ('sched.self_suspended', 'ssold'): 'the mask the walk restores, a value read once rst says W_SUSPEND',
 }
+OUTSIDE = {  # state outside Thread and TraceState a check reaches: why no change of it can give that check work
+    'percpu.current': 'the running thread\'s slot, the one the fast check reads the words of',
+    'testwords.stop_held': 'a test kernel\'s stop hold (never as shipped: the stub says no), read by self_parks only '
+                           'while the leader\'s stopped is 1, when ret_clear keeps the process\'s word set',
+    'sv.S_STARTED': 'the scheduler started: set once, before any thread returns to ring 3',
+    'sv.S_TOP': 'one past the highest slot in use: taker\'s range, read only while gpend is not zero',
+}
+NO_DESCEND = {'panic'}  # a failure path: it never returns into a check's answer
+RAW_OK = {'sched.field', 'sched.sv', 'trace_state.get', 'trace_state.address'}  # the accessors whose reads are named
 THREAD_SCOPED = {'pend', 'sigmask', 'rst', 'TraceState.inject_sig', 'TraceState.pend_sig',
                  'TraceState.exit_pending'}
 ZERO_NONE = {'pend', 'gpend', 'stopped', 'rst', 'TraceState.inject_sig', 'TraceState.pend_sig',
@@ -186,7 +198,7 @@ def marked(text, at, slot, marks):
 class Census:
     def __init__(self, files):
         self.srcs = {p: Src(p, t) for p, t in sorted(files.items())}
-        self.bad, self.watched, self.check_names = [], {}, []
+        self.bad, self.watched, self.check_names, self.outside = [], {}, [], set()
         self.by_mod = {}
         for s in self.srcs.values():
             self.by_mod.setdefault(s.mod, []).append(s)
@@ -199,8 +211,12 @@ class Census:
         return None, None
 
     def reach(self, mod, name, seen):
-        """Every (module, function) `mod.name` calls, itself included, through every call."""
+        """Every (module, function) `mod.name` calls, itself included, through every call; a call into OUTSIDE or
+        NO_DESCEND is recorded in self.outside and not followed."""
         if (mod, name) in seen:
+            return
+        if f'{mod}.{name}' in OUTSIDE or mod in NO_DESCEND:
+            self.outside.add(f'{mod}.{name}')
             return
         _, b = self.find(mod, name)
         if b is None:
@@ -280,6 +296,16 @@ class Census:
             for f in got:
                 if (n, f) not in COVERED:
                     self.watched.setdefault(f, set()).add(n.split('.')[1])
+        # every other state a check reaches has a role: a function of another module, a scheduler word, a raw read
+        for mod, fn in sorted(self.check_fns):
+            name, b = f'{mod}.{fn}', self.find(mod, fn)[1]
+            if mod not in ('sched', 'trace_state', 'trace'):
+                self.bad.append(f'a check reaches {name}, state the census does not follow: give it a role in OUTSIDE')
+            for m in re.finditer(r'\bsv\((S_\w+)\)', b):
+                if f'sv.{m[1]}' not in OUTSIDE:
+                    self.bad.append(f'a check reaches {name}, which reads the scheduler word {m[1]}: give it a role in OUTSIDE')
+            if 'unsafe' in b and name not in RAW_OK:
+                self.bad.append(f'a check reaches {name}, which reads memory raw: give it a role in OUTSIDE')
 
     def value_rules(self):
         bodies = [self.find(*k)[1] for k in self.check_fns]
@@ -415,7 +441,14 @@ def tree(root):
 SCHED = '''extern "c" let pax_threads: *u64
 extern "c" let pax_ret_words: *u64
 fn field(s: u64, off: int) -> u64 {
+    if s >= 1024 { panic.fail(s) }
     unsafe { ((pax_threads as u64 + s * 512 + off as u64) as *u64).read_volatile() }
+}
+fn sv(i: u64) -> u64 {
+    unsafe { ((pax_sched_state as u64 + i * 8) as *u64).read_volatile() }
+}
+fn raw_word(s: u64) -> u64 {
+    unsafe { ((s * 8) as *u64).read_volatile() }
 }
 fn put_field(s: u64, off: int, v: u64) {
     store_field(s, off, v)
@@ -449,6 +482,7 @@ pub fn self_slot() -> u64 { cur() }
 pub fn tracer_of(s: u64) -> u64 { field(s, offset_of(Thread, tracer)) }
 pub fn ended_here() -> bool { field(cur(), offset_of(Thread, state)) == 0 }
 pub fn signal_waits() -> bool {
+    if sv(S_STARTED) == 0 { return false }
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
     (field(c, offset_of(Thread, pend)) | field(l, offset_of(Thread, gpend))) & !field(c, offset_of(Thread, sigmask)) != 0
@@ -563,7 +597,14 @@ pub fn set_pend(s: u64, sig: u64, code: u64) {
     put(s, offset_of(TraceState, pend_sig), sig)
 }
 '''
+PANIC = '''pub fn fail(s: u64) {
+    unsafe { (s as *u64).write_volatile(0) }
+}
+'''
+CLOCK = '''pub fn now() -> u64 { 5 }
+'''
 S, G, T, TS = 'kernel/sched/sched.lu', 'kernel/signal/signal.lu', 'kernel/trace/trace.lu', 'kernel/trace_state/trace_state.lu'
+P, C = 'kernel/panic/panic.lu', 'kernel/clock/clock.lu'
 CASES = [  # (name, [(file, old, new)], a fault's words, or None for green)
     ('every write marked: green', [], None),
     ('raise_thread unmarked: red', [(S, '    ret_mark(t)\n}\npub fn raise_group', '}\npub fn raise_group')], 'raise_thread: Thread.pend'),
@@ -608,11 +649,20 @@ CASES = [  # (name, [(file, old, new)], a fault's words, or None for green)
     ('no ret_mark_group: red', [(S, 'pub fn ret_mark_group(t: u64) {', 'pub fn ret_mark_groups(t: u64) {')], 'no `ret_mark_group`'),
     ('the process\'s word cleared without reading stopped: red', [(S, ' && field(l, offset_of(Thread, stopped)) != 1', '')],
      'ret_clear does not read stopped'),
+    ('a failure path is not followed (panic\'s raw write): green', [], None),
+    ('a check reads a scheduler word with no role: red', [(S, 'if sv(S_STARTED) == 0', 'if sv(S_NEW) == 0')],
+     'reads the scheduler word S_NEW'),
+    ('a check reaches another module\'s state: red', [(S, '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1\n',
+                                                     '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1 && clock.now() > 3\n')],
+     'a check reaches clock.now'),
+    ('a check reads memory raw: red', [(S, '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1\n',
+                                        '    field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, stopped)) == 1 && raw_word(cur()) == 0\n')],
+     'a check reaches sched.raw_word, which reads memory raw'),
 ]
 
 
 def selftest():
-    base = {S: SCHED, G: SIGNAL, T: TRACE, TS: TRACE_STATE}
+    base = {S: SCHED, G: SIGNAL, T: TRACE, TS: TRACE_STATE, P: PANIC, C: CLOCK}
     ok = 0
     for name, edits, want in CASES:
         files = dict(base)
