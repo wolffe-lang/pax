@@ -1,0 +1,6 @@
+echotty: a password prompt drawn only once the terminal's echo is off
+T1 each program on a pty of its own, IXON set and VSTOP written at the master first, so its first write waits
+E1 passwd run 1: the echo was off before any byte of its prompt reached the terminal, then the prompt "New password: "
+E1 passwd run 2: the echo was off before any byte of its prompt reached the terminal, then the prompt "New password: "
+E1 passwd run 3: the echo was off before any byte of its prompt reached the terminal, then the prompt "New password: "
+done
