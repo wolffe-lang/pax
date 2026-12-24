@@ -282,6 +282,9 @@ python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is 
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
 python3 -I -B tests/mpx6-smp.d/exit-told.py --selftest # pax#1112: an end is told once it can be collected
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
+# the return's fast way: every write that can give the return walk work marks the return words (ret-census.py:
+# RET-CENSUS, with its own proof)
+python3 -I -B tests/mpx6-smp.d/ret-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -336,6 +339,7 @@ python3 -I -B tests/mpx6-smp.d/stack-give.py . || rc=1 # pax#1109: STACK-GIVE-ST
 python3 -I -B tests/mpx6-smp.d/exit-told.py . || rc=1 # pax#1112: NOTICE-STATIC
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/ret-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
