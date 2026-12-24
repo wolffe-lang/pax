@@ -29,7 +29,7 @@ index 8cf3bd2dc..b553c0666 100644
          .globl pax_sched_state
  pax_sched_state:
 diff --git a/kernel/files/files.lu b/kernel/files/files.lu
-index 0a81fd0da..d43c06bd2 100644
+index b0c0b6aec..911563875 100644
 --- a/kernel/files/files.lu
 +++ b/kernel/files/files.lu
 @@ -4234,6 +4234,14 @@ fn walk_k(a: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u6
@@ -47,7 +47,7 @@ index 0a81fd0da..d43c06bd2 100644
      fdl_note(0, 0, false) // px50
      var rl = rl0
      if rl == 0 {
-@@ -5470,11 +5478,16 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
+@@ -5482,11 +5490,16 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
      // a copy after a wait, even if the descriptor or range looks the same.
      let disk = tree.on_volume(i) && block.p1()
      let warming = disk && block.p1_word(3) != 0
@@ -524,11 +524,11 @@ index 12ffcc90d..90e655866 100644
  pub fn index() -> u64 {
      get(mine(), INDEX)
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
-index 8eb9f9690..91fe1b9e5 100644
+index fb1871c07..e12d647d0 100644
 --- a/kernel/procfs/procfs.lu
 +++ b/kernel/procfs/procfs.lu
-@@ -162,9 +162,9 @@ extern "c" let pax_ist4_stack: *u8
- const PAGE: u64 = 4096
+@@ -194,9 +194,9 @@ var gen_failed: u64 = 0
+ var text_refused: u64 = 0
  
  /// How many entries there are; also `NONE`'s value.
 -pub const ENTRIES: u64 = 72
@@ -539,7 +539,7 @@ index 8eb9f9690..91fe1b9e5 100644
  /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
  /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
  const PROTECTED: u64 = 22
-@@ -281,6 +281,9 @@ pub const PAXFSTAB: u64 = 69
+@@ -313,6 +313,9 @@ pub const PAXFSTAB: u64 = 69
  /// `/proc/pax-held`: the kernel lock's held counter (kernel/klock's header): each processor's fresh takes of the lock
  /// by class, the timed ones' cycles, and the waits made holding it, in `/proc`, read-only, every account's to read.
  pub const PAXHELD: u64 = 70
@@ -549,7 +549,7 @@ index 8eb9f9690..91fe1b9e5 100644
  const BDEV: u64 = 0x1800
  const CBDEV: u64 = 0x1801
  const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-@@ -367,6 +370,7 @@ const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
+@@ -399,6 +402,7 @@ const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
  const G_KCMDLINE: u64 = 38
  const G_PAXFSTAB: u64 = 39 // pax#599
  const G_PAXHELD: u64 = 40 // the kernel lock's held counter
@@ -557,7 +557,7 @@ index 8eb9f9690..91fe1b9e5 100644
  
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
-@@ -490,7 +494,7 @@ pub fn set(r: u64, v: u64) -> bool {
+@@ -522,7 +526,7 @@ pub fn set(r: u64, v: u64) -> bool {
  /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
  /// and its `core_pattern`.
  pub fn fixed(e: u64) -> bool {
@@ -566,7 +566,7 @@ index 8eb9f9690..91fe1b9e5 100644
  }
  
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
-@@ -787,6 +791,7 @@ pub fn name(e: u64) -> str {
+@@ -819,6 +823,7 @@ pub fn name(e: u64) -> str {
      if e == CMDLINE { return "cmdline" }
      if e == PAXFSTAB { return "pax-fstab" } // pax#599
      if e == PAXHELD { return "pax-held" }
@@ -574,7 +574,7 @@ index 8eb9f9690..91fe1b9e5 100644
      if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
      if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
-@@ -939,7 +944,7 @@ pub fn parent(r: u64) -> u64 {
+@@ -971,7 +976,7 @@ pub fn parent(r: u64) -> u64 {
      }
      if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
      if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
@@ -583,7 +583,7 @@ index 8eb9f9690..91fe1b9e5 100644
      if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
      if e == KERNEL { return 4 } // px55
      if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-@@ -996,6 +1001,7 @@ fn gen(r: u64) -> u64 {
+@@ -1028,6 +1033,7 @@ fn gen(r: u64) -> u64 {
      if e == CMDLINE { return G_KCMDLINE }
      if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
      if e == PAXHELD { return G_PAXHELD }
@@ -591,7 +591,7 @@ index 8eb9f9690..91fe1b9e5 100644
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -1659,12 +1665,129 @@ fn held_name(c: u64) -> str {
+@@ -1746,12 +1752,129 @@ fn held_name(c: u64) -> str {
      " retake "
  }
  
@@ -722,7 +722,7 @@ index 8eb9f9690..91fe1b9e5 100644
  /// inner D S W Q`, and `more K` for processors the page could not hold. Every counter since the boot. The reader holds
  /// the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed take's
  /// cycles are added after its release store and may trail them.
-@@ -1676,6 +1799,18 @@ fn paxheld(base: u64) -> u64 {
+@@ -1763,6 +1886,18 @@ fn paxheld(base: u64) -> u64 {
          if held_cpu(i) { cpus += 1 }
          i += 1
      }
@@ -741,7 +741,7 @@ index 8eb9f9690..91fe1b9e5 100644
      var n = put_s(base, 0, "klock-held every ")
      n = put_dec(base, n, klock.held_every())
      n = put_s(base, n, " hz ")
-@@ -1724,6 +1859,46 @@ fn paxheld(base: u64) -> u64 {
+@@ -1811,6 +1946,46 @@ fn paxheld(base: u64) -> u64 {
      n = put_dec(base, n, held_sum(percpu.FX_ERROR))
      n = put_s(base, n, " scanned ")
      n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
@@ -788,7 +788,7 @@ index 8eb9f9690..91fe1b9e5 100644
      n = put_b(base, n, 10)
      var shown: u64 = 0
      i = 0
-@@ -3156,6 +3331,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
+@@ -3381,6 +3556,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
          n = paxfstab(base) // pax#599
      } else if g == G_PAXHELD {
          n = paxheld(base)
