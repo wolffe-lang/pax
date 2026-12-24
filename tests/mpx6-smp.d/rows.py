@@ -280,9 +280,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               (tests/mpx6-smp.d/clock-runtime.py names each row's rule): CLOCK-FAST-TAKEN, CLOCK-FAST-AGREE,
               CLOCK-FAST-BACKED, CLOCK-FAST-COW, CLOCK-FAST-FILE, CLOCK-FAST-CROSS, CLOCK-FAST-REFUSE, CLOCK-FAST-MONO
               and (2 processors or more) CLOCK-FAST-UNMAP. Every row of the kind is red without `SMP-CLOCK done`, or
-              with the kernel's bad lines. Where the timed bounds are printed, not gated, CLOCK-FAST-UNMAP's 20 s bound
-              met short of its rounds alone is printed (the forcing met, every second making rounds); a stalled second
-              is red on every accelerator.
+              with the kernel's bad lines. CLOCK-FAST-UNMAP runs on to its floors: where the timed bounds are printed,
+              not gated, floors met past its 20 s bound are printed with each second's rounds; where they are gated,
+              red. A stalled second and its 120 s cap are red on every accelerator.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
