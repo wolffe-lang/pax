@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## An application processor's record in as many pages as its size needs
+
+- PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
+  `put` and `boot_init`, `boot/isr.S`'s `pax_cpu0`, `tests/mpx6-cpus.d/source-census.sh` and `census.py`, and
+  `tests/mpx6-smp.d/detail.patch`'s size hunks. A page fault seen on a build whose record had grown to 4248 bytes, at
+  the first return of each application processor, with boots on one processor passing. No other kernel or test suite
+  implementation was consulted.
+
 ## Bounded stop-round drains
 
 - PAX at `a84a0a0a`: `tests/mpx6-smp.d/probe.c`'s SMP-STOPWRITE rounds and their `drain()`, `rows.py` and
