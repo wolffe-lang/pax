@@ -140,7 +140,9 @@
 #     RPERMIT-END (no early commit past a sibling's exit_group); a tree without the
 #     dispatch answers -ENOSYS, red in both rows by name; RPERMIT-VETO (Car 3c: the journal veto set by a test mark,
 #     no commit while set); RPERMIT-COUNTS (/proc/pax-cpus' `fast` line, the dispatch's own counts, equal to every
-#     thread's tries by outcome, each refusal by its cause, the compute's own refusal among them); RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py, with 3c's V1 and V2), and
+#     thread's tries by outcome, each refusal by its cause, the compute's own refusal among them); RPERMIT-TRACE
+#     (rtrace-static.py: the permit refuses on the trace words the locked return acts on without a tracer, and on no
+#     other); RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py, with 3c's V1 and V2), and
 #     RPERMIT-KEYS (every read of W_KEYS under the lock and of a PIPE waiter or the running thread: never stale), and
 #     RPERMIT-NOTIFY (every put_field of a duty word declared site by site: a write to a thread that may run on another
 #     processor is followed by reach, reach_sent, poke or smp.resched, the notification that delivers a duty an answer
@@ -220,6 +222,7 @@ python3 -I -B tests/mpx6-smp.d/acct-runtime.py --selftest # px259 (Car 3a): the 
 python3 -I -B tests/mpx6-smp.d/acct-static.py --selftest # px259 (Car 3a): the deferred charge's census
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py --selftest # px259 (Car 3b): the return permit's census
 python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the return permit's judge
+python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -261,6 +264,7 @@ python3 -I -B tests/mpx6-smp.d/pickwork-hotpath.py . || rc=1 # the ordinary test
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-DEFER-STATIC
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPERMIT-PRODUCERS, RPERMIT-REACH, RPERMIT-KEYS
+python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
