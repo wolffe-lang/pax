@@ -13,7 +13,8 @@ One line a row result, on standard output and in PUBLIC/verdicts.txt:
   PASS I-confirm-TX/<row>: <witness>                 each witness the row must print, in order
   FAIL I-confirm-TX/<row>: <rule>: <why>             the rule the head broke, as the row named it
   FAIL I-confirm-TX/<row>: harness: <why>            anything else
-then `transaction: PASS` or `transaction: FAIL (N of M rows)`. Exit 0 or 1.
+then `transaction: PASS` or `transaction: FAIL (N of M rows)`. Exit 0 or 1. Each row also prints
+`TIME <row> <seconds> s of <bound>` (and appends PUBLIC/times.txt): a measurement, never a required line.
 
 PAX_CONFIRM_ACCEL (kvm or tcg) and PAX_CONFIRM_FACTOR (each bound's multiplier) reach every row.
 --dry prints each row's command, bound and witnesses (WOULD CHECK) and runs nothing; it never prints PASS.
@@ -26,6 +27,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 EPOCH = '1700000000'
@@ -107,6 +109,7 @@ def run_row(a, name, script, row, case, expected, qemu, factor):
     if a.dry:
         print(f'DRY {name}: bound {seconds} s: {" ".join(cmd)}')
         return [f'WOULD CHECK I-confirm-TX/{name}: {w}' for w in expected], True
+    started = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         stdout, stderr = proc.communicate(timeout=seconds)
@@ -115,6 +118,10 @@ def run_row(a, name, script, row, case, expected, qemu, factor):
         os.killpg(proc.pid, signal.SIGKILL)  # the row's own session: its QEMU children end with it
         stdout, stderr = proc.communicate(timeout=30)
         rc = None
+    elapsed = round(time.monotonic() - started)
+    print(f'TIME {name} {elapsed} s of {seconds}', flush=True)
+    with (a.public / 'times.txt').open('a') as f:
+        f.write(f'{name} {elapsed} {seconds}\n')
     (a.private / f'{name}.row.log').write_bytes(stdout[-512 * 1024:] + stderr[-512 * 1024:])
     publish(a, name)
     seen = [s for s in stdout.decode(errors='replace').splitlines() if s.startswith(WITNESS)]
