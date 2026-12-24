@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """px259 (Car 3b): the return permit's static rows, from kernel/ source alone (no build).
 RPERMIT-PRODUCERS  every writer of a return duty revokes an open permit, by construction:
-  (P1) Thread.state, pend, gpend and tracer appear only as the offset of a sched `field(` read or `put_field(` write
-       (or in put_field's and revoke_written's own tests of `off`), and put_field calls revoke_written( after its
-       store;
+  (P1) Thread.state, pend, gpend and tracer appear only as the offset of a sched `field(` read or `put_duty(` write
+       (or in put_duty's and revoke_written's own tests of `off`), and put_duty calls revoke_written( after its
+       store. put_field, every other field's writer, never names a duty word and revokes nothing, so a field write
+       that owes no duty pays no duty test;
   (P2) kernel/smp's RESCHED sender (the function that sets another record's POKED) calls percpu.revoke( before ipi;
   (P3) every function that calls a trace_state setter is in TRACE_CALLERS with its reason (a traced slot: refused at
-       the open, and attach is a put_field of tracer; or the thread itself, in its own locked call);
+       the open, and attach is a put_duty of tracer; or the thread itself, in its own locked call);
   (P4) every function that writes rst or W_KEYS is in OWN_WRITERS with its reason (the thread itself, or a slot that
        is not running);
-  (P5) in sched.end_others, the one from-afar rst write to a possibly running thread, the put_field of the sibling's
+  (P5) in sched.end_others, the one from-afar rst write to a possibly running thread, the put_duty of the sibling's
        state to DEAD (which revokes) precedes the rst write;
   (V1) (Car 3c) sched.permit_refusal reads the journal veto (jdue.get();
   (V2) every kernel/journal function that writes J_RUN or J_ACTIVE (a boundary's due count, the volume's journal on)
        calls refresh( after its last such write, so the veto follows every change of what makes a boundary due.
-RPERMIT-NOTIFY  every put_field of a duty word (Thread.state, pend, gpend, tracer) in kernel/sched is declared, site by
+RPERMIT-NOTIFY  every put_duty of a duty word (Thread.state, pend, gpend, tracer) in kernel/sched is declared, site by
   site (function, field, its ordinal there, its target), in DUTY_SITES with its class, and each class is checked:
   notify, a call of reach, reach_sent, poke or smp.resched after the write in the same function (the writer's
   notification, which is what delivers a duty an answer committed without: the commit before the revoke, or the
@@ -57,7 +58,7 @@ ALLOW = {'klock.held_here'}
 JRUN = re.compile(r'(?:put_jw|bump)\(v, J_(?:RUN|ACTIVE),')
 # P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
 SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
-TRACED = 'a traced slot only: refused at the open, and attach is a put_field of tracer, which revokes'
+TRACED = 'a traced slot only: refused at the open, and attach is a put_duty of tracer, which revokes'
 NEW = 'a slot being made, not yet running'
 TRACE_CALLERS = {
     **{k: SELF for k in ('sched.end_thread', 'sched.take_exit_stop', 'sched.trace_exec_tid', 'sched.trace_vfork_link',
@@ -69,12 +70,12 @@ TRACE_CALLERS = {
                          'user.pax_trace_resume_syscall', 'user.serve')},
     'sched.clone_current': NEW + ' (free_slot: the child)',
     'sched.trace_inherit': NEW + ' (the clone\'s child)',
-    'sched.end_others': 'traced siblings only (tracer_of(t) != 0), each already put DEAD through put_field, which revokes',
-    'sched.process_ends': 'the leader after end_others put every sibling DEAD through put_field (which revokes), or the '
+    'sched.end_others': 'traced siblings only (tracer_of(t) != 0), each already put DEAD through put_duty, which revokes',
+    'sched.process_ends': 'the leader after end_others put every sibling DEAD through put_duty (which revokes), or the '
                           'caller itself (finish: the only thread)',
     'sched.release_vfork': 'the vfork parent, waiting in VFORK (not running) until this release',
-    'sched.trace_bind': 'attach: the put_field of tracer comes first, which revokes',
-    'sched.trace_detach': 'detach: the put_field of tracer comes first, which revokes; the words it writes are cleared',
+    'sched.trace_bind': 'attach: the put_duty of tracer comes first, which revokes',
+    'sched.trace_detach': 'detach: the put_duty of tracer comes first, which revokes; the words it writes are cleared',
     'sched.trace_exit_thread': 'a stopped tracee (from trace_resume, state TRACED)',
     'sched.trace_finish_frame': 'only in a syscall-entry stop phase (traced): the thread itself, a VFORK-waiting parent '
                                 'or a stopped tracee',
@@ -91,7 +92,7 @@ OWN_WRITERS = {
                          'sched.settle_keys', 'sched.sleep_current', 'sched.suspend_current', 'sched.syscall_begins',
                          'sched.wait_child', 'sched.wait_key', 'sched.wait_other')},
     'sched.clear': 'a slot being reset: not running',
-    'sched.end_others': 'each sibling after its put_field to DEAD, which revokes',
+    'sched.end_others': 'each sibling after its put_duty to DEAD, which revokes',
     'sched.futex_wake': 'a parked futex waiter: not running',
     'sched.trace_exit_thread': 'a stopped tracee (state TRACED): not running',
     'sched.wake_sleepers': 'a sleeping, futex or pipe waiter past its deadline: not running',
@@ -366,20 +367,20 @@ def shape(fns, key, cls, target, body, end):
                 v = m[1]
                 rest = blank(b)[m.end():]
                 if not (re.search(rf'\blet {v} = cur\(\)', blank(b)[:m.start()]) and
-                        re.search(rf'put_field\({v}, offset_of\(Thread, state\), BLOCKED\)', rest)):
+                        re.search(rf'put_duty\({v}, offset_of\(Thread, state\), BLOCKED\)', rest)):
                     return f'{key}: {mod}.{fn} sets S_WAITER to a slot not its own BLOCKED self'
         return ''
     return ''
 
 
 def duty_sites(fns):
-    """[(key, target, value, body, end)] for every put_field of a duty word in kernel/sched."""
+    """[(key, target, value, body, end)] for every put_duty of a duty word in kernel/sched."""
     out = []
     for (mod, name), body in sorted(fns.items()):
-        if mod != 'sched' or name in ('put_field', 'revoke_written'):
+        if mod != 'sched' or name in ('put_duty', 'revoke_written'):
             continue
         seen = {}
-        for m in re.finditer(r'\bput_field\(', body):
+        for m in re.finditer(r'\bput_duty\(', body):
             a = args(body, m.end())
             d = re.fullmatch(r'offset_of\(Thread, (state|pend|gpend|tracer)\)', a[1]) if len(a) == 3 else None
             if d:
@@ -458,10 +459,10 @@ def producers(fns, tc=None, ow=None):
     for (mod, name), body in sorted(fns.items()):
         for d in DUTY.finditer(body):
             c = callee(body, d.start())
-            inside_put = name in ('put_field', 'revoke_written') and mod == 'sched' and \
+            inside_put = name in ('put_duty', 'revoke_written') and mod == 'sched' and \
                 re.search(r'\boff == $', body[:d.start()])
-            if c not in ('field', 'put_field') and not inside_put:
-                why.append(f'(P1) {mod}.{name} uses Thread.{d[1]} outside field and put_field')
+            if c not in ('field', 'put_duty') and not inside_put:
+                why.append(f'(P1) {mod}.{name} uses Thread.{d[1]} outside field and put_duty')
         poke = re.search(r'percpu\.put\(record\(\w+\), percpu\.POKED, 1\)', body) if mod == 'smp' else None
         if poke and not 0 <= body.find('percpu.revoke(') < poke.start():
             why.append(f'(P2) smp.{name} sends RESCHED without percpu.revoke before it')
@@ -470,10 +471,10 @@ def producers(fns, tc=None, ow=None):
         if OWN.search(body) and f'{mod}.{name}' not in ow:
             why.append(f'(P4) {mod}.{name} writes rst or W_KEYS with no reason')
     eo = fns.get(('sched', 'end_others'), '')
-    dead = re.search(r'put_field\((\w+), offset_of\(Thread, state\), DEAD\)', eo)
+    dead = re.search(r'put_duty\((\w+), offset_of\(Thread, state\), DEAD\)', eo)
     rst = re.search(r'put_field\((\w+), offset_of\(Thread, rst\)', eo)
     if rst and (not dead or dead.start() > rst.start() or dead[1] != rst[1]):
-        why.append('(P5) sched.end_others writes rst before its put_field to DEAD')
+        why.append('(P5) sched.end_others writes rst before its put_duty to DEAD')
     if 'jdue.get(' not in fns.get(('sched', 'permit_refusal'), ''):
         why.append('(V1) sched.permit_refusal reads no journal veto (no jdue.get call)')
     for (mod, name), body in sorted(fns.items()):
@@ -486,9 +487,11 @@ def producers(fns, tc=None, ow=None):
     writes = {f'{m}.{n}' for (m, n), b in fns.items() if OWN.search(b)}
     why += [f'(P3) stale entry {k}: it calls no trace_state setter' for k in sorted(set(tc) - calls)]
     why += [f'(P4) stale entry {k}: it writes neither rst nor W_KEYS' for k in sorted(set(ow) - writes)]
-    put = fns.get(('sched', 'put_field'), '')
+    put = fns.get(('sched', 'put_duty'), '')
     if 'revoke_written(' not in put:
-        why.append('(P1) sched.put_field revokes no open permit (no revoke_written call)')
+        why.append('(P1) sched.put_duty revokes no open permit (no revoke_written call)')
+    if 'revoke_written(' in fns.get(('sched', 'put_field'), ''):
+        why.append('(P1) sched.put_field calls revoke_written: a field that owes no duty pays the duty test')
     return why
 
 
@@ -662,17 +665,20 @@ def tree(root):
 
 
 GOOD = {
-    'kernel/sched/sched.lu': '''pub fn put_field(s: u64, off: u64, v: u64) {
+    'kernel/sched/sched.lu': '''pub fn put_duty(s: u64, off: u64, v: u64) {
     if off == offset_of(Thread, state) && v != 1 {
         x()
     }
     revoke_written(s, off)
 }
+pub fn put_field(s: u64, off: u64, v: u64) {
+    store_field(s, off, v)
+}
 fn revoke_written(s: u64, off: u64) {
     percpu.revoke(r, s)
 }
 pub fn raise(t: u64) {
-    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | 1)
+    put_duty(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | 1)
 }
 ''',
     'kernel/smp/smp.lu': '''pub fn reach(i: u64) {
@@ -746,7 +752,12 @@ def selftest():
         ('green', GOOD, [], []),
         ('a raw duty write', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {', 'pub fn raise(t: u64) {\n    w(t + offset_of(Thread, gpend))'),
          ['(P1) sched.raise'], []),
-        ('put_field without the revoke', edit('kernel/sched/sched.lu', '    revoke_written(s, off)\n', ''), ['(P1) sched.put_field revokes'], []),
+        ('put_duty without the revoke', edit('kernel/sched/sched.lu', '    revoke_written(s, off)\n', ''), ['(P1) sched.put_duty revokes'], []),
+        ('a duty written through put_field', edit('kernel/sched/sched.lu', '    put_duty(t, offset_of(Thread, pend)',
+                                                  '    put_field(t, offset_of(Thread, pend)'), ['(P1) sched.raise'], []),
+        ('put_field with the duty test', edit('kernel/sched/sched.lu', '    store_field(s, off, v)\n}',
+                                              '    store_field(s, off, v)\n    revoke_written(s, off)\n}'),
+         ['(P1) sched.put_field calls revoke_written'], []),
         ('an unread trace_state caller', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {', 'pub fn raise(t: u64) {\n    trace_state.set_phase(t, 0)'),
          ['(P3) sched.raise'], []),
         ('an unread rst writer', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {', 'pub fn raise(t: u64) {\n    put_field(t, offset_of(Thread, rst), 0)'),
@@ -759,7 +770,7 @@ def selftest():
          ['(P3) sched.raise'], []),
         ('end_others clears rst first', {**GOOD, 'kernel/sched/sched.lu': GOOD['kernel/sched/sched.lu'] +
                                          'fn end_others(l: u64) {\n    put_field(t, offset_of(Thread, rst), W_NONE)\n'
-                                         '    put_field(t, offset_of(Thread, state), DEAD)\n}\n'},
+                                         '    put_duty(t, offset_of(Thread, state), DEAD)\n}\n'},
          ['(P5) sched.end_others', '(P4) sched.end_others'], []),
         ('a forbidden call inside a one-line function', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    one()\n    0\n}\n'
                                                          'fn one() { tlb.answer() }'), [], ['fastcall.one -> tlb.answer']),
@@ -813,28 +824,28 @@ def selftest():
          ['(K) kernel/files/files.lu names pax_slot_words']),
     ]
     nsched = (
-        'pub fn raise(t: u64) {\n    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | 1)\n'
+        'pub fn raise(t: u64) {\n    put_duty(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | 1)\n'
         '    put_info(t)\n    poke(l)\n}\n'
-        'fn nap() {\n    let c = cur()\n    put_field(c, offset_of(Thread, state), SLEEPING)\n}\n'
-        'fn drop(t: u64) {\n    put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) & !1)\n}\n'
-        'fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        'fn nap() {\n    let c = cur()\n    put_duty(c, offset_of(Thread, state), SLEEPING)\n}\n'
+        'fn drop(t: u64) {\n    put_duty(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) & !1)\n}\n'
+        'fn wake(s: u64) {\n    put_duty(s, offset_of(Thread, state), READY)\n}\n'
         'fn wake_all(l: u64) {\n    var t: u64 = 1\n    while t < 9 {\n'
         '        if field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, state)) == STOPPED {\n'
-        '            put_field(t, offset_of(Thread, state), READY) // a guard\n        }\n        t += 1\n    }\n}\n'
+        '            put_duty(t, offset_of(Thread, state), READY) // a guard\n        }\n        t += 1\n    }\n}\n'
         'fn resume(s: u64) {\n    if s >= 9 || field(s, offset_of(Thread, state)) != TRACED { return }\n'
-        '    put_field(s, offset_of(Thread, state), READY)\n}\n'
-        'fn ready(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
+        '    put_duty(s, offset_of(Thread, state), READY)\n}\n'
+        'fn ready(s: u64) {\n    put_duty(s, offset_of(Thread, state), READY)\n}\n'
         'fn wake_net() {\n    var s: u64 = 1\n    while s < 9 {\n'
         '        let st = field(s, offset_of(Thread, state))\n        if st == NET || st == PIPE {\n'
         '            ready(s)\n        }\n        s += 1\n    }\n}\n'
         'fn park_other(t: u64) {\n    if slot_word(t, W_CPU) != 0 {\n        reach(t)\n    } else {\n'
         '        ready(t)\n    }\n}\n'
         'fn self_ready() {\n    let c = cur()\n    ready(c)\n}\n'
-        'fn spawn() {\n    let s = free_slot()\n    put_field(s, offset_of(Thread, state), READY)\n}\n'
-        'fn end_all(l: u64) {\n    end_others(l, 0, 0)\n    put_field(l, offset_of(Thread, state), DEAD)\n}\n'
+        'fn spawn() {\n    let s = free_slot()\n    put_duty(s, offset_of(Thread, state), READY)\n}\n'
+        'fn end_all(l: u64) {\n    end_others(l, 0, 0)\n    put_duty(l, offset_of(Thread, state), DEAD)\n}\n'
         'fn wait_floor() {\n    let c = cur()\n    put_sv(S_WAITER, c + 1)\n'
-        '    put_field(c, offset_of(Thread, state), BLOCKED)\n}\n'
-        'fn gone() {\n    let w = sv(S_WAITER)\n    if w != 0 {\n        put_field(w - 1, offset_of(Thread, state), READY)\n'
+        '    put_duty(c, offset_of(Thread, state), BLOCKED)\n}\n'
+        'fn gone() {\n    let w = sv(S_WAITER)\n    if w != 0 {\n        put_duty(w - 1, offset_of(Thread, state), READY)\n'
         '        put_sv(S_WAITER, 0)\n    }\n}\n')
     ntable = {'sched.raise:pend#1': ('notify', 't', 'r'), 'sched.nap:state#1': ('self', 'c', 'r'),
               'sched.drop:pend#1': ('clear', 't', 'r'), 'sched.wake:state#1': ('quiet', 's', 'r'),
@@ -853,19 +864,19 @@ def selftest():
          {'kernel/sched/sched.lu': nsched.replace('pub fn raise(t: u64) {\n', 'pub fn raise(t: u64) {\n    poke(l)\n', 1)
           .replace('    put_info(t)\n    poke(l)\n', '    put_info(t)\n', 1)}, ['sched.raise:pend#1: no reach']),
         ('notify: a new duty writer with no notification', nedit(
-            '    put_field(s, offset_of(Thread, state), READY)\n',
-            '    put_field(s, offset_of(Thread, state), READY)\n    put_field(s, offset_of(Thread, gpend), 4)\n'),
+            '    put_duty(s, offset_of(Thread, state), READY)\n',
+            '    put_duty(s, offset_of(Thread, state), READY)\n    put_duty(s, offset_of(Thread, gpend), 4)\n'),
          ['sched.wake:gpend#1 (target s) writes a duty word and is not declared']),
-        ('notify: a second pend write in the raise', nedit('    put_info(t)\n', '    put_info(t)\n    put_field(t, offset_of('
+        ('notify: a second pend write in the raise', nedit('    put_info(t)\n', '    put_info(t)\n    put_duty(t, offset_of('
                                                          'Thread, pend), 2)\n'),
          ['sched.raise:pend#2 (target t) writes a duty word and is not declared']),
         ('notify: a self write of another thread', nedit('    let c = cur()\n', '    let c = next()\n'),
          ['sched.nap:state#1: target c is not bound to cur()']),
         ('notify: a clear that sets', nedit('& !1)', '| 1)'), ['sched.drop:pend#1: value']),
-        ('notify: the target changed', nedit('    put_field(s, offset_of(Thread, state), READY)',
-                                             '    put_field(s + 1, offset_of(Thread, state), READY)'),
+        ('notify: the target changed', nedit('    put_duty(s, offset_of(Thread, state), READY)',
+                                             '    put_duty(s + 1, offset_of(Thread, state), READY)'),
          ['sched.wake:state#1 writes target s + 1, declared s']),
-        ('notify: a declared writer gone', nedit('fn wake(s: u64) {\n    put_field(s, offset_of(Thread, state), READY)\n',
+        ('notify: a declared writer gone', nedit('fn wake(s: u64) {\n    put_duty(s, offset_of(Thread, state), READY)\n',
                                                  'fn wake(s: u64) {\n    x(s)\n'),
          ['sched.wake:state#1 declared but no longer written']),
         ('shape: a guard removed (wake_all writes every thread of the group)',
@@ -888,7 +899,7 @@ def selftest():
          ['sched.spawn:state#1: target s is not a slot just taken']),
         ('shape: not ended first', nedit('    end_others(l, 0, 0)\n', ''),
          ['sched.end_all:state#1: no end_others or process_ends of l before the write']),
-        ('shape: a waiter registered without its BLOCKED', nedit('    put_field(c, offset_of(Thread, state), BLOCKED)\n', ''),
+        ('shape: a waiter registered without its BLOCKED', nedit('    put_duty(c, offset_of(Thread, state), BLOCKED)\n', ''),
          ['sched.wait_floor:state#1 declared but no longer written',
           "sched.gone:state#1: sched.wait_floor sets S_WAITER to a slot not its own BLOCKED self"]),
         ('shape: a wake that leaves S_WAITER set', nedit('        put_sv(S_WAITER, 0)\n', ''),
@@ -926,7 +937,7 @@ if __name__ == '__main__':
     p = producers(fns)
     rwhy, seen = reach(fns)
     print(f'FAIL RPERMIT-PRODUCERS: {len(p)} sites: ' + '; '.join(p) if p else
-          'PASS RPERMIT-PRODUCERS: every duty word written through put_field, which revokes; RESCHED revokes; every '
+          'PASS RPERMIT-PRODUCERS: every duty word written through put_duty, which revokes; RESCHED revokes; every '
           'trace_state caller and rst/W_KEYS writer classified')
     print(f'FAIL RPERMIT-REACH: ' + '; '.join(rwhy) if rwhy else
           f'PASS RPERMIT-REACH: {len(seen)} functions reached from fastcall.answer, none answers the mailbox, enables '
