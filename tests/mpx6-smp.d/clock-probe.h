@@ -5,6 +5,8 @@
    Whether a call took the kernel lock is read from the kernel's own counters around it: /proc/pax-held's `other`
    class (the clock calls' class) and /proc/pax-cpus' `fast answers` less its `wakes` (the clock answers).
      taken    one thread, 10,000 calls each of the 12 clocks, time (NULL and a pointer) and gettimeofday (tv; tv and tz)
+     forked   a forked and exec'd process (`/bin/smpprobe clock-forked`), from its own main thread, as every compiler
+              process calls: 20,000 MONOTONIC calls into a private page, the fast line's trace refusals beside them
      agree    for each clock, 1,000 triples fast, locked (a target across a page boundary), fast: ordered and whole
               ticks apart (the ticks between them printed); gettimeofday, time and the wall clock's offset beside them
      backed   an untouched MAP_NORESERVE page: the first call backs it the locked way, the second is answered fast
@@ -37,6 +39,7 @@
 #define CL_FILL 0x5a3c96e1a5c3690ful /* the unmap watch's fill, each word XOR its index: no clock value */
 #define CL_BOUND_S 20 /* the mono and unmap steps' bound: their floors unmet by then is red by name */
 #define CL_UNMAP_CAP_S 120 /* the unmap step's cap: it runs on past CL_BOUND_S while every second makes rounds */
+#define CL_FORKED_CALLS 20000 /* clock-runtime.py's FORKED_CALLS */
 static char cl_buf[32768];
 struct cl_snap { L other, answers, wakes; };
 /* the number after `name` on the first line of buf (n bytes) that starts with `head`; -1 without it */
@@ -114,6 +117,45 @@ static void cl_taken(void) {
     cl_take(&b);
     struct ln l = {0};
     ls(&l, "SMP-CLOCK taken calls "); ld(&l, calls); ls(&l, " bad "); ld(&l, bad); cl_delta(&l, &a, &b); le(&l);
+}
+
+/* --- forked ------------------------------------------------------------------------------------------------------ */
+/* /proc/pax-cpus' `fast` line: its refusals for a trace word (`trace N`); -1 without it */
+static L cl_trace(void) {
+    L n = readfile("/proc/pax-cpus", cl_buf, sizeof cl_buf);
+    return n > 0 ? cl_num(cl_buf, n, "fast answers", " trace ") : -1;
+}
+/* the exec'd program (`/bin/smpprobe clock-forked`): a forked process's own main thread, its trace record holding its
+   parent's id and its exec's thread id, calls into an aligned private page; its counts, its parent, then exit 0 */
+static void cl_forked_child(void) {
+    U *t = cl_page(1);
+    struct cl_snap a, b;
+    U bad = 0;
+    L t0 = cl_trace();
+    cl_take(&a);
+    for (int i = 0; i < CL_FORKED_CALLS; i++) if (cg(1, t) != 0) bad++;
+    cl_take(&b);
+    L t1 = cl_trace();
+    struct ln l = {0};
+    ls(&l, "SMP-CLOCK forked calls "); ld(&l, CL_FORKED_CALLS); ls(&l, " bad "); ld(&l, bad); cl_delta(&l, &a, &b);
+    ls(&l, " trace "); if (t0 < 0 || t1 < 0) lc(&l, '-'); else lsd(&l, t1 - t0);
+    ls(&l, " ppid "); lsd(&l, sc(NR_GETPPID, 0, 0, 0)); le(&l);
+    exit_group(0);
+}
+/* the probe forks, the child execs the probe's clock-forked mode, the probe waits: the child's status */
+static void cl_forked(void) {
+    struct ln l = {0};
+    L pid = fork();
+    if (pid == 0) {
+        char *argv[] = { "/bin/smpprobe", "clock-forked", 0 };
+        sc(NR_EXECVE, argv[0], argv, envp);
+        exit_group(66);
+    }
+    int st = -1;
+    L r = pid > 0 ? wait4(pid, &st, 0, 0) : pid;
+    ls(&l, "SMP-CLOCK forked-status ");
+    if (pid <= 0 || r != pid) { ls(&l, "unread "); lsd(&l, r); } else lsd(&l, st);
+    le(&l);
 }
 
 /* --- agree ------------------------------------------------------------------------------------------------------- */
@@ -562,6 +604,7 @@ static void cl_unmap(void) {
 static void row_clock(void) {
     cl_ctl = cl_page(1);
     cl_taken();
+    cl_forked();
     cl_agree();
     cl_backed();
     cl_cow();
