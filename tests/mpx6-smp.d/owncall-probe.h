@@ -265,6 +265,7 @@ static void oc_round(int i,int ended) {
             ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);
             if(!(ni>0 && oc_stats_parse(oc_inwait,&w) && oc_has(&w,key))) { oc_miss(c,t,child,&before,1);continue; }
             before_copy=oc_untouched() && OC->returned==0;
+            oc_spin(3000); /* the control: the end sent 3 s after the read that saw the caller waiting */
             if(child>0) OC->end=1; /* its group ends in place while the caller waits: status 0x500 */
             gap=us_of(rdtsc()-t0);
         } else {
