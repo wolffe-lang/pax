@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The inode-fetch counts run 10,000 calls, not 100,000.** tests/mpx6-ext2-cache's FETCH-PREAD, FETCH-FSTAT and
+  FETCH-STATX boots made 100,000 reads, fstat or statx calls each. A count is two boots' cache hits apart over the
+  calls, and both boots make the same lookups of their own (under 80 a boot), so 10,000 calls hold each count to the
+  lookup: even 100 lookups of drift move it 0.01, against bands 0.5 from the count. The fstat and statx boots took
+  about 34 s each under TCG; at a tenth of the calls they should take about 8 s, about a minute less each leg. rows-selftest.py pins the 10,000
+  and shows one lookup a call more or fewer still reading outside its band.
+
 - **Reading a clock no longer takes the kernel lock.** `clock_gettime` (every clock PAX serves, 0 to 11), `time` and
   `gettimeofday` are answered before the kernel lock, the first calls the dispatch and its return permit answer,
   whenever every target the call names lies inside one page of the caller's own that is present and writable.
