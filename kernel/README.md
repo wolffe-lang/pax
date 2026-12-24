@@ -2145,3 +2145,16 @@ tests/mpx6-smp's one-processor kinds read /proc/pax-held around 2,000 getppid ca
 (RET-FAST). The sigprompt kind (SIG-PROMPT, at 4 processors) raises thread- and process-directed signals on one
 processor at a thread on another, calling getppid in a loop or spinning in ring 3. It wants each taken at that
 thread's next return: within 2 calls of the raise's return, or within 1 ms.
+
+On the same way out, `share` gives a queued thread to the lowest-numbered idle processor with no RESCHED in flight.
+It found one by reading every processor's record (CURRENT and POKED). It now reads two masks kernel/smp keeps
+(`pax_cpu_masks`): the idle processors and those with a RESCHED in flight. Each write of CURRENT (`note_current`, the
+idle loop's at a record's making) or POKED (`resched`, `took_resched`) updates its bit after it, holding the kernel
+lock or at the boot. tests/mpx6-smp.d/share-census.py (SHARE-CENSUS) finds every write of either word, in the kernel
+at any offset and in the boot assembly's GS-relative stores, and wants the bit updated after each.
+
+| module or file | what |
+|---|---|
+| `../boot/sched.S` | `pax_cpu_masks`, two words |
+| `smp/` | `idle_mask`, `poked_mask`, `note_idle`, `note_poked`, `note_current`; `resched`, `took_resched` and a record's making update the masks |
+| `sched/` | `run_next` and `start` through `smp.note_current`; `share` from the masks |
