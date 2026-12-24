@@ -93,8 +93,14 @@ not_wired() {
 # policy witnesses"): the transaction group's legacy control builds pax-install from it, in a scratch tree.
 TX_LEGACY=6c8c4f5985d61b8b3d58145bcd95615dc2a9b2f4
 
-# One build step: run it, or under --dry only say it. A failed step names itself.
+# One build step: run it, or under --dry only say it. A failed step names itself. tools/build-kernel finds its
+# compiler only in PAX_WOLF (or a `wolf` on PATH, which no CI runner or test host has): a kernel step without it
+# fails here, by name, under --dry too.
 step() {
+    if [ "${1##*/}" = build-kernel ] && [ -z "${PAX_WOLF:-}" ]; then
+        printf 'FAIL I-confirm-SUITE: build step needs PAX_WOLF (tools/fetch-wolf) and it is unset: %s\n' "$*" | tee -a "$public/suite.txt"
+        return 1
+    fi
     if [ "$dry" = 1 ]; then printf 'DRY build: %s\n' "$*"; return 0; fi
     "$@" || { printf 'FAIL I-confirm-SUITE: build step failed: %s\n' "$*" | tee -a "$public/suite.txt"; return 1; }
 }
