@@ -196,6 +196,9 @@ guest_build() {
         src=${w%%:*}; name=${w#*:}
         step cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/$src.c" -o "$gbin/$name" || return 1
     done
+    # The strict readback rows' selector execs /bin/pax-readback-check; the plain one above, the legacy checker.
+    step cc -DPAX_READBACK_STRICT -static -no-pie -O1 -Wall -Wextra -Werror \
+        "$PAX_ROOT/tests/mpx6-install.d/readback-select.c" -o "$gbin/readback-select-strict" || return 1
     step "$PAX_ROOT/tools/fetch-limine" || return 1
     load_limine_pin
     if [ "$dry" = 0 ]; then ln -sfn "$LIMINE_DIR" "$gbin/limine" || return 1; fi
