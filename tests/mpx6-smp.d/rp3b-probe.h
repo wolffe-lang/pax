@@ -9,8 +9,10 @@
    - traced: a child process's thread on processor 1 loops on the test answer; this process seizes it with
              PTRACE_O_TRACEEXIT; a sibling calls exit_group(7); the traced thread's tries after the seize, its
              PTRACE_EVENT_EXIT stop, the child's status;
-   - end:    a child process's thread holds 2,000,000-cycle tries; a sibling calls exit_group(9); the counts, the
-             status. */
+   - end:    a child process's thread holds 2,000,000-cycle tries; a sibling, on processor 2, calls exit_group(9)
+             once it sees the looper inside a try (its look, bounded at 2 s); a try whose end met no held try and no
+             fault is printed as missed and tried again with a fresh child, at most RP_END_TRIES tries (an end never
+             held in them says so: a forcing failure); the held try's counts, the status. */
 #define RP_ANSWER 0x5105fd24L
 #define RP_GET 0x5105fd25L
 #define RP_WATCH 0x5105fd26L
@@ -20,6 +22,12 @@ enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF
           returned; early and late commits; the longest stamp-to-return of a duty write, its writer's own TSC */
        RP_OPEN_SEQ, RP_PRE_SEQ, RP_PRE_DONE, RP_DONE, RP_EARLY, RP_LATE, RP_GAPMAX };
 #define RP_VETO 0x5105fd27L
+/* The end's tries (rp3b-runtime.py's TRIES: a missed end is the row's exposure, one chance a try, missed in 2 of 22
+   hosted boots before the look), and two switches a control alone sets: RP_END_LOOK 0 sends the end without its look
+   in one try (the probe before it); RP_END_SPIN the end's tries' window in cycles. */
+#define RP_END_TRIES 4
+#define RP_END_LOOK 1
+#define RP_END_SPIN 2000000
 static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
 extern char rp_ret_r[], rp_ret_n[];
 static __attribute__((noinline)) L rp_call(U spin) {
@@ -61,21 +69,30 @@ static void rp_looper(void *unused) {
     rp_pin(1);
     sc(NR_GETPPID, RP_WATCH, 0, 0);
     rp_shared[0] = (U)gettid();
-    for (;;) { rp_call(rp_shared[2]); rp_shared[1]++; }
+    for (;;) { rp_shared[4] = rp_shared[1] + 1; rp_call(rp_shared[2]); rp_shared[1]++; }
 }
-/* a child process: one looper thread on processor 1; the main thread waits for the word at [3], then exit_group */
-static L rp_child(U spin, int code) {
-    rp_shared[0] = rp_shared[1] = rp_shared[3] = 0;
+/* a child process: one looper thread on processor 1 ([4] its tries begun, [1] those returned); the main thread waits
+   for the word at [3], then exit_group. With look, the main thread waits on processor 2 until the looper is inside a
+   try ([4] > [1]), at most 2 s, and says at [5] whether it saw one (1) or not (2), ending the group either way. */
+static L rp_child_at(U spin, int code, int look) {
+    rp_shared[0] = rp_shared[1] = rp_shared[3] = rp_shared[4] = rp_shared[5] = 0;
     rp_shared[2] = spin;
     L pid = fork();
     if (pid == 0) {
         struct thr t;
+        if (look) rp_pin(2);
         if (spawn(&t, rp_looper, 0) < 0) exit_group(170);
         while (!rp_shared[3]) yield();
+        if (look) {
+            U give_up = rdtsc() + cycles_of_ms(2000);
+            while (rp_shared[4] <= rp_shared[1] && rdtsc() < give_up) {}
+            rp_shared[5] = rp_shared[4] > rp_shared[1] ? 1 : 2;
+        }
         exit_group(code);
     }
     return pid;
 }
+static L rp_child(U spin, int code) { return rp_child_at(spin, code, 0); }
 static void row_rp3b(void) {
     struct ln l;
     l.n = 0;
@@ -131,15 +148,30 @@ static void row_rp3b(void) {
     ls(&l, "SMP-RP3B traced seize "); lsd(&l, sz); ls(&l, " committed-at-seize "); ld(&l, at);
     ls(&l, " committed-after "); ld(&l, after); ls(&l, " refused-tracer "); ld(&l, tracer); ls(&l, " event ");
     ld(&l, (U)event); ls(&l, " status "); lsd(&l, cs); le(&l);
-    /* end: a sibling's exit_group(9) while the looper holds 2,000,000-cycle tries */
-    pid = rp_child(2000000, 9);
-    while (!rp_shared[0] || rp_shared[1] < 3) yield();
-    rp_shared[3] = 1;
-    cs = -1;
-    wait4(pid, &cs, 0, 0);
-    ls(&l, "SMP-RP3B end committed "); ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, rp_get(RP_REVOKED));
-    ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
-    lsd(&l, cs); rp_witness(&l); le(&l);
+    /* end: a sibling's exit_group(9) while the looper holds 2,000,000-cycle tries, sent once it is seen inside one. A
+       try whose end met no held try (none revoked) and no fault (no early commit, every duty write returned, the
+       child's status exit_group(9)) asked the kernel nothing: printed as missed and tried again with a fresh child
+       (the looper's RP_WATCH starts its counts from zero). A held try, or one with a fault, prints the end line and
+       ends the phase, so a fault is never tried away. */
+    int tries = RP_END_LOOK ? RP_END_TRIES : 1, held = 0;
+    for (int t = 1; t <= tries && !held; t++) {
+        pid = rp_child_at(RP_END_SPIN, 9, RP_END_LOOK);
+        while (!rp_shared[0] || rp_shared[1] < 3) yield();
+        rp_shared[3] = 1;
+        cs = -1;
+        wait4(pid, &cs, 0, 0);
+        U revoked = rp_get(RP_REVOKED), duties = rp_get(RP_DUTIES);
+        held = !RP_END_LOOK || revoked || rp_get(RP_EARLY) || rp_get(RP_DONE) != duties || cs != 9 << 8;
+        if (held) ls(&l, "SMP-RP3B end committed ");
+        else { ls(&l, "SMP-RP3B endtry "); ld(&l, (U)t); ls(&l, " missed committed "); }
+        ld(&l, rp_get(RP_COMMITTED)); ls(&l, " revoked "); ld(&l, revoked); ls(&l, " bad "); ld(&l, rp_get(RP_BAD));
+        ls(&l, " duties "); ld(&l, duties); ls(&l, " status "); lsd(&l, cs); rp_witness(&l);
+        if (!held) {
+            ls(&l, " look "); ld(&l, rp_shared[5]); ls(&l, " back "); ld(&l, (U)(rp_shared[4] == rp_shared[1]));
+        }
+        le(&l);
+    }
+    if (!held) { ls(&l, "SMP-RP3B endtry none held in "); ld(&l, (U)tries); ls(&l, " tries"); le(&l); }
     /* veto (Car 3c): the journal veto set, 200 tries; cleared, 200 more */
     if (sc(NR_GETPPID, RP_VETO, 1, 0) == -38) {
         say("SMP-RP3B veto absent: the kernel answered ENOSYS");
