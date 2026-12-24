@@ -26,7 +26,7 @@ enum { RP_TRIES, RP_COMMITTED, RP_REVOKED, RP_REFUSED, RP_BAD, RP_DUTIES, RP_REF
    hosted boots before the look), and two switches a control alone sets: RP_END_LOOK 0 sends the end without its look
    in one try (the probe before it); RP_END_SPIN the end's tries' window in cycles. */
 #define RP_END_TRIES 4
-#define RP_END_LOOK 1
+#define RP_END_LOOK 0
 #define RP_END_SPIN 2000000
 static volatile U rp_stop, rp_iters, rp_r, rp_n, rp_other, rp_sigs, rp_wword, *rp_shared;
 extern char rp_ret_r[], rp_ret_n[];
