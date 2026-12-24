@@ -11,7 +11,7 @@ by its own key, the call's number + 1) and the wait's visibility in the test bui
                               group's end (exit_group) not gated off the kernel lock
   owncall.py wait ROOT        OWNCALL-WAIT: the marked retry gap, each processor's key printed, no new debug page
   owncall.py layout ROOT      OWNCALL-PROBE-LAYOUT: the probe's table is this table, its rounds bound to real boots; an
-                              ended round ended only once its caller is seen waiting (pax#1055)
+                              ended round ended only once its caller is seen waiting, and at once (pax#1055)
   owncall.py --selftest       negative controls for all three
 """
 import copy,pathlib,re,sys
@@ -156,11 +156,20 @@ def probe_rows(probe):
 # OC_FORCE_MISS is a control's alone: the shipped probe has it 0. A missed try says whether a restart wait was counted
 # while it ran, in the words the judge reads; `mmrestart waits` is the kernel's total, any caller's, so a counted wait
 # does not show that this try's caller waited.
+# The second shape (pax#1055): the end must follow the look at once. Between the look (LOOK) and the end's store
+# nothing prints and nothing waits (QUIET): the round reads the wait once more into a buffer, ends the group if that
+# read still shows the caller's key, and prints its dumps after its child has ended; a caller gone by that read is a
+# missed try ("not waiting at the end"). A dump printed there took a median 233 ms on the serial console under KVM,
+# about the whole of a 252 ms hold. The ended line says how long after that read the end was sent (end-after-seen-us),
+# and the ender's own time and view as it ends the group: when, and whether the caller was back from its call by then
+# (ender-after-seen-us, caller-back; ender none when the group exited by itself first).
 TRIES=4
 ARMED='if(ended && !seen) { oc_miss('
+LOOK='int seen=child>0 && oc_wait_key(key);'
+QUIET=('oc_dump(','klock_dump(','klock_say(','file_say(','say(','le(&','NR_WRITE','oc_spin(','nap(','await(','yield(')
 TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)',
-        '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',ARMED,' not seen: waits ',', no restart wait counted',', a restart wait counted, its key never seen',
-        ' ended not armed in ','OC->end=1','oc_validation','NR_SIGPROCMASK')
+        '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',LOOK,ARMED,'"not seen"','"not waiting at the end"',', no restart wait counted',
+        ', a restart wait counted, its key never seen',' ended not armed in ',' end-after-seen-us ',' ender-after-seen-us ',' caller-back ',' ender none','OC->back=1','OC->endback=1+OC->back','OC->end=1','oc_validation','NR_SIGPROCMASK')
 OBSERVER='static int oc_wait_key(U key) {\n'
 def layout_why(probe,driver,main,table=TABLE):
  why=['missing guest binding '+s for s in TOKENS if s not in probe]
@@ -173,6 +182,10 @@ def layout_why(probe,driver,main,table=TABLE):
  if 'NR_KILL' in probe:why.append('ends the caller from outside its group, which is acted on only after its copy')
  if re.findall(r'^#define OC_TRIES (\d+)$',probe,re.M)!=[str(TRIES)] or re.findall(r'^#define OC_FORCE_MISS (\d+)$',probe,re.M)!=['0']:why.append('the tries bound is not %d, or the forced miss (a control\'s alone) is on'%TRIES)
  if ARMED in probe and 'OC->end=1' in probe and probe.find('OC->end=1')<probe.find(ARMED):why.append('ends a round before it is armed: the miss branch must come before the end\'s store')
+ at,end=probe.find(LOOK),probe.find('OC->end=1')
+ if 0<=at<end:
+  loud=[q for q in QUIET if q in probe[at:end]]
+  if loud:why.append('a print or a delay between the look and the end: '+', '.join(loud))
  for s in ('owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000','--kind owncall --smp "$n" --lockled'):
   if s not in driver:why.append('missing real forced boot '+s)
  if '#include "owncall-probe.h"' not in main or 'row_owncall();' not in main:why.append('guest dispatch not bound')
@@ -245,6 +258,11 @@ def selftest():
  for bad in (probe.replace('#define OC_FORCE_MISS 0','#define OC_FORCE_MISS 1'),probe.replace('#define OC_TRIES %d'%TRIES,'#define OC_TRIES 1')):
   assert bad!=probe and layout_why(bad,d,m,t),bad[:40];n+=1
  assert any('tries bound' in w for w in layout_why(probe.replace('#define OC_TRIES %d'%TRIES,'#define OC_TRIES %d0'%TRIES),d,m,t));n+=1
+ # the end at once after the look: a dump, a delay or a wait between them is red, by name
+ for loud,name in (('oc_dump(c->name,ended,"inwait");','oc_dump('),('oc_spin(3000);','oc_spin('),('(void)await(&OC->returned,5000);','await(')):
+  bad=probe.replace('OC->end=1\n',loud+'\nOC->end=1\n')
+  assert bad!=probe and any(w.startswith('a print or a delay between the look and the end: ') and name in w for w in layout_why(bad,d,m,t)),name;n+=1
+ assert not layout_why(probe.replace('OC->end=1\n','OC->end=1\noc_dump(c->name,ended,"inwait");\n'),d,m,t),'a dump after the end';n+=1
  print('PASS OWNCALL-SELFTEST: one table; sigprocmask and entry order, routing, closed held work and notification after release; per-key wait evidence; probe table bound to real boots; the arguments serve passes bound through the entry to the held work; '+str(n)+' controls')
 
 if __name__=='__main__':
