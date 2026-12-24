@@ -20,7 +20,8 @@
      unmap    (2 or more processors) per pair of threads, A reads the clock into page P while B, every round, lets it
               for 100 us, unmaps P, maps a fresh page Q elsewhere, reads it (zero), fills it, watches the fill for 5 ms,
               unmaps Q and maps P again: a store into P's frame after its unmap shows in Q's watch. At least 2 s, then
-              until 1,000 rounds, 100 reads of P unmapped and 100,000 answers before the lock, at most 20 s
+              until 1,000 rounds, 100 reads of P unmapped and 100,000 answers before the lock, at most 20 s; the
+              rounds each whole second made printed (`unmap-persec`), so a stalled round shows apart from a slow host
    Each guest case pairs its calls with a control of 64 calls into an aligned private page (`control`), which the
    clock answer must take: a kernel without it is red there first. */
 #define CL_NR_TIME 201
@@ -501,11 +502,20 @@ static void cl_unmap(void) {
     cl_take(&a);
     cl_go = 1;
     /* At least 2 s, then until the floors are met (1,000 rounds, 100 reads of P unmapped, 100,000 answers before the
-       lock), read every 10 ms; bounded at CL_BOUND_S, a bound met is said (`bound 1`) */
-    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_BOUND_S * tsc_hz, next = 0;
-    int bound = 0;
+       lock), read every 10 ms; bounded at CL_BOUND_S, a bound met is said (`bound 1`). The rounds of each whole second
+       are kept from the start, at most CL_BOUND_S of them */
+    U t0 = rdtsc(), floor_at = t0 + 2 * tsc_hz, cap = t0 + CL_BOUND_S * tsc_hz, next = 0, sec_at = t0 + tsc_hz, last = 0;
+    U persec[CL_BOUND_S];
+    int bound = 0, secs = 0;
     for (;;) {
         U now = rdtsc();
+        if (now >= sec_at && secs < CL_BOUND_S) {
+            U rr = 0;
+            for (int i = 0; i < pairs; i++) rr += *(volatile U *)&cl_pairs[i].rounds;
+            persec[secs++] = rr - last;
+            last = rr;
+            sec_at += tsc_hz;
+        }
         if (now >= floor_at && now >= next) {
             next = now + tsc_hz / 100;
             U rr = 0, ee = 0;
@@ -538,6 +548,9 @@ static void cl_unmap(void) {
     ls(&l, " a-other "); ld(&l, ot); ls(&l, " b-bad "); ld(&l, bbad);
     ls(&l, " elapsed-ms "); ld(&l, us_of(t1 - t0) / 1000); ls(&l, " bound "); ld(&l, (U)bound);
     cl_delta(&l, &a, &b); le(&l);
+    l.n = 0; ls(&l, "SMP-CLOCK unmap-persec");
+    for (int k = 0; k < secs; k++) { ls(&l, " "); ld(&l, persec[k]); }
+    le(&l);
 }
 
 static void row_clock(void) {
