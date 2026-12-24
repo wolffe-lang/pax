@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## share's processor masks
+
+- PAX at `d43fde7e8`: `kernel/sched`'s `share`, `run_next`, `start` and `idle`; `kernel/smp`'s `make`, `resched`,
+  `took_resched`, `runs` and `MAX`; `kernel/percpu`'s header, `put`, `set_current`, `count` and `boot_init`; every
+  `percpu.put` in kernel/ (`kernel/futex`'s `add`, `kernel/klock`'s `took` and `closed` among them); the GS-relative
+  instructions in `boot/*.S`. No other kernel or test suite implementation was consulted.
+
 ## The return's fast way
 
 - PAX at `6eda4df8c`: `kernel/signal`'s `on_return` and `restart_fixup`; `kernel/sched`'s checks the walk calls
