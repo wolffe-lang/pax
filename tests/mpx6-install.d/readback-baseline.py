@@ -16,6 +16,9 @@ import uuid
 import zlib
 
 HERE = Path(__file__).parent
+# The confirmed suite's accelerator and bound multiplier (tests/mpx6-confirm); alone: KVM, its bounds.
+ACCEL = os.environ.get('PAX_CONFIRM_ACCEL', 'kvm')
+FACTOR = int(os.environ.get('PAX_CONFIRM_FACTOR', '1'))
 D = runpy.run_path(str(HERE/'disk-screen.py'))
 C = runpy.run_path(str(HERE/'claim.py'))
 E = runpy.run_path(str(HERE/'confirm-screen.py'))
@@ -73,7 +76,7 @@ def config(root):
 
 
 def exec_read(args, record=None, codes=(0,)):
-    p=subprocess.run(list(map(str,args)),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
+    p=subprocess.run(list(map(str,args)),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180*FACTOR)
     if record:
         record.write_bytes(p.stdout+p.stderr)
     check(p.returncode in codes,f'{args[0]} exit {p.returncode}: {p.stderr[-1024:]!r} {p.stdout[-1024:]!r}')
@@ -341,7 +344,7 @@ def proof(a,row):
     lines=text.splitlines()
     if a.strict:
         strict_receipt(row,a.plant,lines)
-        print(f'VERIFIED whole images {tag}: unchanged at genuine KVM halt',flush=True)
+        print(f'VERIFIED whole images {tag}: unchanged at genuine guest halt',flush=True)
         return
     phases=['verify-gpt',*(f'verify-boot-{i}' for i in range(4))]
     seen=[line.removeprefix('READBACK legacy ').removesuffix(' passed') for line in lines
@@ -358,7 +361,7 @@ def proof(a,row):
         check(failures==[fail] and lines.count('READBACK legacy UUID, root profile and checksum report passed')==1,
               'missing unique real legacy acceptance red')
         print('OBSERVED EXPECTED RED '+fail,flush=True)
-    print(f'VERIFIED READBACK {row}: genuine KVM halt and both complete images unchanged',flush=True)
+    print(f'VERIFIED READBACK {row}: genuine guest halt and both complete images unchanged',flush=True)
 
 
 def boot_only(a,firmware):
@@ -368,7 +371,7 @@ def boot_only(a,firmware):
     check(dig(target)==original,'boot fixture copy was not exact')
     log=d/'session.log'; receipt=d/'halt.log'
     p=exec_read((a.repo/'tools/qemu-halt','--boot-disk','--firmware',firmware,'--elf',a.kernel,
-                 '--timeout',100,'--serial',log,'--marker','halt','--no-screen','--accel','kvm',target),receipt)
+                 '--timeout',100*FACTOR,'--serial',log,'--marker','halt','--no-screen','--accel',ACCEL,target),receipt)
     meta=log.with_suffix('.log.meta').read_text().splitlines()
     cmd=shlex.split(next(x[5:] for x in meta if x.startswith('cmd: ')))
     drives=[cmd[i+1] for i,x in enumerate(cmd) if x=='-drive']
@@ -376,9 +379,9 @@ def boot_only(a,firmware):
     fws=[s for s in drives if 'if=pflash,' in s]
     check(len(payload)==1 and payload[0].startswith(f'file={target},') and '-cdrom' not in cmd and '-kernel' not in cmd,
           f'not a single target-only payload: {cmd}')
-    check('accel: kvm' in meta and f'firmware: {firmware}' in meta and cmd[cmd.index('-accel')+1]=='kvm' and
+    check(f'accel: {ACCEL}' in meta and f'firmware: {firmware}' in meta and cmd[cmd.index('-accel')+1]==ACCEL and
           len(fws)==(2 if firmware=='uefi' else 0) and b'qemu-halt: HALTED in pax_halt' in p.stdout+p.stderr
-          and not log.with_suffix('.log.typed').exists(),'missing actual firmware, KVM or no-input halt evidence')
+          and not log.with_suffix('.log.typed').exists(),f'missing actual firmware, {ACCEL} or no-input halt evidence')
     text=log.read_text(errors='replace').splitlines()
     root=re.compile(fr'root: PARTUUID={re.escape(str(partguid(2)))} \(vda2\) on /: ext3, read-write(?:, data=ordered)?')
     check(sum(bool(root.fullmatch(s)) for s in text)==1 and text.count(ROOT_WITNESS)==1 and dig(source)==original,
@@ -389,7 +392,7 @@ def boot_only(a,firmware):
     # the only root-witness and exact QEMU-command evidence.
     for src, ext in ((log,'serial'),(receipt,'halt'),(log.with_suffix('.log.meta'),'meta')):
         shutil.copyfile(src,a.records/f'target-only-{firmware}.{ext}')
-    print(f'VERIFIED target-only {firmware}: one target, correct ext3 root PARTUUID, root witness, clean KVM halt',flush=True)
+    print(f'VERIFIED target-only {firmware}: one target, correct ext3 root PARTUUID, root witness, clean guest halt',flush=True)
 
 
 def main():
