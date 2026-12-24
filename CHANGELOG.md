@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
+  application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
+  stack. A record past 4096 bytes would put its last words in the guard: the first application processor to touch one
+  takes a page fault, while a boot on one processor passes, because the boot processor's record is boot/isr.S's
+  pax_cpu0, SIZE bytes of its own. The record is now mapped in SIZE rounded up to whole pages, and a record that
+  would leave no page of guard below the idle stack is refused. Shipped records are one page, so no boot changes but
+  the bring-up line's size of a window, which is now computed. A new row, CPU-RECORD-FIT, runs in the processor
+  census before any boot. It reads SIZE, pax_cpu0 and the record's mapping, and is red when SIZE passes the pages
+  mapped, when no page of guard is left, or when pax_cpu0 is not SIZE bytes.
+
 - **SMP-STOPWRITE's drains end at 200 ms** (pax#1015). The trace kind's stop rounds read the pipe until it was empty,
   two of each round's drains while the writer still ran. Under TCG a pipe call costs far more than the writer's 20 us
   pause, so the reader and the writer took the kernel lock in turn and every read found the byte just written: a drain
