@@ -1499,6 +1499,11 @@ fn paxcpus(base: u64) -> u64 {
             n = put_s(base, n, " nmis ")
             n = put_dec(base, n, percpu.get(r, percpu.NMIS))
         }
+        // plant P1: one wait counter back
+        if i == 0 || (r != 0 && (smp.runs(i) || percpu.get(r, percpu.STATE) == percpu.IDLE)) {
+            n = put_s(base, n, " klock-wait ")
+            n = put_dec(base, n, percpu.get(r, percpu.KLOCK_WAIT))
+        }
         n = put_b(base, n, 10)
         i += 1
     }
