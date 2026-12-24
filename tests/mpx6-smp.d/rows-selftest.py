@@ -3859,32 +3859,39 @@ for name, body, fails, why in (
         case(f'clock at {n}: ' + name, serial, ['--kind', 'clock', '--smp', str(n)],
              (set(CL['ROWS']) - fails) | {'SMP-ACTIVE'}, fails, why=why.replace('smp=N', f'smp={n}') if why else None)
 
-# CLOCK-FAST-UNMAP where the run's timed bounds are printed, not gated (the hosted job: 16 under TCG on four host CPUs,
-# run 51618273666): its 20 s bound met short of the rounds alone, the forcing met and every second making rounds, is
-# printed on its green row; the same red where the run is timed; a stalled second red on every accelerator
+# CLOCK-FAST-UNMAP where the run's timed bounds are printed, not gated (the hosted jobs: 16 under TCG on four host
+# CPUs, runs 51618273666 and 51651172106, 49 and 19 rounds a second): the step runs on until its floors are met, and
+# floors met past the 20 s bound are printed on its green row; the same red where the run is timed; a stalled second,
+# the 120 s cap and an older probe's short line red on every accelerator
 def clock16(body):
     return head('clock') + block('start', proc(16)) + active_line(16) + body + block('end', proc(16)) + tail()
 
 
 CLG = (set(CL['ROWS']) | {'SMP-ACTIVE'})
-CLSTALL = CL['slow'](e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(['50'] * 9 + ['0'] + ['50'] * 9 + ['46'])))
-case('clock at 16 under TCG on 4 host CPUs: the unmap bound met short of its rounds alone, printed', clock16(CL['slow']()),
+CLSTALL = CL['slow'](d=('floors-ms 2010 elapsed-ms 2010 bound 0', 'floors-ms - elapsed-ms 10000 bound 0'),
+                     e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(['19'] * 9 + ['0'])), a=('rounds 9000', 'rounds 171'))
+CLCAP = CL['slow'](d=('floors-ms 2010 elapsed-ms 2010 bound 0', 'floors-ms - elapsed-ms 120000 bound 1'),
+                   a=('rounds 9000', 'rounds 990'), e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(['8'] * 120)))
+case('clock at 16 under TCG on 4 host CPUs: the unmap floors met at 53 s, printed', clock16(CL['slow']()),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG, set(), meta=TCG,
-     says=r'^PASS CLOCK-FAST-UNMAP smp=16 clock: printed, not gated: its 20 s bound met at 996 rounds of 1000 in 20199 ms, '
+     says=r'^PASS CLOCK-FAST-UNMAP smp=16 clock: printed, not gated: its floors met at 53210 ms, past its 20 s bound, '
           r'every second making rounds .*timed bounds printed, not gated: tcg\)')
 case('clock at 16 under KVM on 4 host CPUs: the same, printed', clock16(CL['slow']()),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG, set(),
      says=r'^PASS CLOCK-FAST-UNMAP smp=16 clock: printed, not gated: .*16 processors on 4 host CPUs\)')
 case('clock at 16 under KVM, timed: the same red', clock16(CL['slow']()),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '16'], CLG - {'CLOCK-FAST-UNMAP'}, {'CLOCK-FAST-UNMAP'},
-     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its 20 s bound before its floors \(996 rounds of 1000, 19804 reads')
+     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its floors at 53210 ms, past its 20 s bound on a timed run')
 case('clock at 16 under TCG: a stalled second red', clock16(CLSTALL),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG - {'CLOCK-FAST-UNMAP'}, {'CLOCK-FAST-UNMAP'}, meta=TCG,
-     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: a round stalled: no round in second 10 of 20')
-case('clock at 16 under TCG: the reads of P unmapped short at the bound red',
-     clock16(CL['slow'](b=('a-efault 400000', 'a-efault 40'))),
+     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: a round stalled: no round in second 10 of 10')
+case('clock at 16 under TCG: the 120 s cap met before its floors red', clock16(CLCAP),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG - {'CLOCK-FAST-UNMAP'}, {'CLOCK-FAST-UNMAP'}, meta=TCG,
-     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its 20 s bound before its floors \(996 rounds of 1000, 40 reads')
+     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its 120 s cap before its floors \(990 rounds of 1000')
+case("clock at 16 under TCG: an older probe's line at its 20 s bound, the rounds and answers short, red (run 51651172106)",
+     clock16(CL['fixture'](**CL['OLD_SHORT'])),
+     ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG - {'CLOCK-FAST-UNMAP'}, {'CLOCK-FAST-UNMAP'}, meta=TCG,
+     why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its 20 s bound before its floors \(381 rounds of 1000, 2198 reads')
 
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
