@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The typed phrase's and the account choices' checkers in a disposable PAX guest (tests/mpx6-confirm).
 
-    uichecks.py REPO WORK CHECKER DT MOUNT KERNEL LIMINE WITNESS --case phrase|accounts
+    uichecks.py REPO WORK CHECKER DT MOUNT KERNEL LIMINE WITNESS --case phrase|accounts|provenance-parse
 
-CHECKER holds pax-phrase-check and pax-accounts-check (tools/mkinstall OUT phrase-check, accounts-check, from
-tests/mpx6-install.d/phrase-check.lu and accounts-check.lu). WITNESS is the accounts checker's /bin/passwd: the
+CHECKER holds pax-phrase-check, pax-accounts-check and pax-provenance-check (tools/mkinstall OUT MODE, from
+tests/mpx6-install.d/phrase-check.lu, accounts-check.lu and provenance-check.lu, the boot-record parser's four
+synthetic-record rules). WITNESS is the accounts checker's /bin/passwd: the
 protocol witness tests/mpx6-install.d/accounts-passwd-witness.c, never a real password source. The guest mounts a
 tmpfs on /tmp, runs the checker once from its live stick beside one disposable data disk, under BIOS on the suite's
 accelerator; nothing is typed. Exit 0 after the case's PASS lines, each exactly once and in order, with no FAIL line
@@ -21,6 +22,11 @@ D = runpy.run_path(str(INSTALL / 'disk-screen.py'))
 C = runpy.run_path(str(INSTALL / 'claim.py'))
 E = runpy.run_path(str(INSTALL / 'confirm-screen.py'))
 CASES = {
+    'provenance-parse': ('pax-provenance-check', (
+        'PASS I-confirm-PROVENANCE-ORIGIN',
+        'PASS I-confirm-PROVENANCE-AMBIGUOUS',
+        'PASS I-confirm-PROVENANCE-IDENTITY',
+        'PASS I-confirm-PROVENANCE-MALFORMED')),
     'phrase': ('pax-phrase-check', (
         'PASS I-confirm-PHRASE: exact case and bytes; one retry; authorized receipt consumed',
         'PASS I-confirm-RETRY: blank, yes, token, altered spaces and overlong lines never select or earn a third try',
@@ -36,6 +42,12 @@ CASES = {
 }
 
 
+def run_lines(case, program):
+    if case == 'provenance-parse':
+        return ''.join(f'/bin/{program} {rule}\n' for rule in ('origin', 'ambiguous', 'identity', 'malformed'))
+    return f'/bin/{program}\n'
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ('repo', 'work', 'checker', 'dt', 'mount', 'kernel', 'limine', 'witness'):
@@ -49,7 +61,7 @@ def main():
         extra.append(f'/bin/passwd={a.witness}:755')
     stick, _, disk, _, _, _ = D['fixture'](
         a.repo, here, a.checker, a.dt, a.mount, a.kernel, a.limine, visits=0, include_installer=False,
-        run_prefix=f'/bin/mount -t tmpfs tmpfs /tmp\n/bin/{program}\n', extra_paths=tuple(extra))
+        run_prefix=f'/bin/mount -t tmpfs tmpfs /tmp\n{run_lines(a.case, program)}', extra_paths=tuple(extra))
     before = E['digests'](here, 'before.sha256', (stick, disk))
     text = C['boot'](a.repo, here, stick, disk, a.kernel)
     after = E['digests'](here, 'after.sha256', (stick, disk))
