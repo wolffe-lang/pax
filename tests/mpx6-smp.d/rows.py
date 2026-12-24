@@ -133,6 +133,13 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and `futex-1`, over 100 wakes with no waiter, 50 waits whose word differs, 10 waits whose
                            absolute deadline has passed and 3 waits of 20 ms that time out: exactly wake0 100, wake 0,
                            woken 0, eagain 50, passed 10, parked 3, timedout 3, error 0, scanned 0.
+              RET-FAST     (judged when the probe printed `SMP-RETFAST done` or a `ret-0` read) the return's fast way
+                           (kernel/signal's `on_return` skips its walk while the running thread is untraced and its
+                           return word and its process's read clear): /proc/pax-held's `klock-held ret-ways fast F
+                           full W` (every return to ring 3 the walk was skipped for, and every one it ran for, summed
+                           over the processors) between the probe's reads `ret-0` and `ret-1`, around 2,000 getppid
+                           calls with nothing pending: F grown by at least 95% of the calls (the window's other
+                           returns, its reads' calls and ticks, only add).
   cap2        SMP-DEAD     three exit_groups from a group's main thread with its siblings spinning, one on the
                            other processor that runs threads: status 0x700 each within 2 s, and none of the
                            group's threads current on any processor in ten looks after (kernel/sched's
@@ -518,7 +525,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
         'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX', 'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST',
-        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF',
+        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF', 'RET-FAST',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -706,6 +713,10 @@ HELD_INNER = ('disk', 'shoot', 'mmspin', 'kthread')
 # `klock-held futex ...`: the futex system call's outcomes (kernel/futex), summed over the processors; absent before
 # that counter (None).
 FUTEX_OUTCOMES = ('wake0', 'wake', 'woken', 'eagain', 'passed', 'parked', 'timedout', 'error', 'scanned')
+# `klock-held ret-ways fast F full W`: the returns to ring 3 the walk was skipped for and those it ran for (kernel/sched's
+# `ret_fast`), summed over the processors; absent before the fast way (None). RET-FAST wants F to grow by RET_PCT
+# percent of the probe's calls at least.
+RET_PCT = 95
 
 
 def held_parse(body):
@@ -726,6 +737,8 @@ def held_parse(body):
     out['inner'] = dict(zip(HELD_INNER, map(int, mm.groups()[1:])))
     mm = re.search(r'^klock-held futex ' + ' '.join(rf'{k} (\d+)' for k in FUTEX_OUTCOMES) + '$', body, re.M)
     out['futex'] = dict(zip(FUTEX_OUTCOMES, map(int, mm.groups()))) if mm else None
+    mm = re.search(r'^klock-held ret-ways fast (\d+) full (\d+)$', body, re.M)
+    out['ways'] = dict(fast=int(mm[1]), full=int(mm[2])) if mm else None
     mm = re.search(r'^klock-held walks path (\d+) copy (\d+)$', body, re.M)
     out['walks'] = dict(path=int(mm[1]), copy=int(mm[2])) if mm else None
     mm = re.search(r'^klock-held segments n (\d+) claim-dispatch (\d+) end-release (\d+)$', body, re.M)
@@ -3097,8 +3110,35 @@ elif a.kind in ('nosmp', 'one', 'cap1', 'detail'):
         else:
             ok('KLOCK-HELD-FUTEX', 'over the window: 100 wakes with no waiter, 50 waits whose word differed, 10 whose '
                                    'deadline had passed, 3 parked and timed out; nothing else')
+    # RET-FAST: the probe's getppid calls between its reads `ret-0` and `ret-1`, nothing pending: the walk skipped for
+    # RET_PCT percent of them at least (every return to ring 3 is counted, so the window's other returns only add). Silent
+    # for a probe before them.
+    if 'SMP-RETFAST done' in text or 'ret-0' in fxr:
+        done = re.search(r'^SMP-RETFAST done calls (\d+)$', text, re.M)
+        rwhy = [] if done else ['no `SMP-RETFAST done calls N`']
+        for k in ('ret-0', 'ret-1'):
+            h = fxr.get(k)
+            if h is None:
+                rwhy.append(f'no `{k}` read')
+            elif isinstance(h, str):
+                rwhy.append(f'`{k}`: {h}')
+            elif h['ways'] is None:
+                rwhy.append(f'`{k}`: no `klock-held ret-ways` line')
+        if not rwhy:
+            calls = int(done[1])
+            fast = fxr['ret-1']['ways']['fast'] - fxr['ret-0']['ways']['fast']
+            full = fxr['ret-1']['ways']['full'] - fxr['ret-0']['ways']['full']
+            want = (calls * RET_PCT + 99) // 100
+            if fast < want:
+                rwhy.append(f'over the window {fast} returns fast and {full} walked for {calls} calls: fewer than '
+                            f'{want} fast')
+        if rwhy:
+            fail('RET-FAST', rwhy[0], rwhy[1:])
+        else:
+            ok('RET-FAST', f'over the window {fast} returns fast and {full} walked for {calls} calls '
+                           f'(at least {want} fast wanted)')
     not_asked([r for r in ROWS
-               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX',
+               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX', 'RET-FAST',
                             'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST', 'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
