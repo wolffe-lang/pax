@@ -113,6 +113,15 @@ group_transaction() {
     local b=$work/build/transaction legacy
     txbin=$b/bin
     [ "$dry" = 1 ] || { rm -rf "$b"; mkdir -p "$txbin/limine"; }
+    # The kernel's compiler, as kernel/wolf.pin names it (tools/build-kernel reads PAX_WOLF).
+    if [ "$dry" = 1 ]; then
+        PAX_WOLF=${PAX_WOLF:-'(dry) tools/fetch-wolf'}
+    else
+        PAX_WOLF=${PAX_WOLF:-$("$PAX_ROOT/tools/fetch-wolf")} ||
+            { printf 'FAIL I-confirm-SUITE: build step failed: tools/fetch-wolf\n' | tee -a "$public/suite.txt"; return 1; }
+    fi
+    export PAX_WOLF
+    printf 'mpx6-confirm: kernel compiler %s\n' "$PAX_WOLF"
     step "$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$b/kernel" || return 1
     place "$b/kernel/kmain_console.elf" kernel.elf || return 1
     step "$PAX_ROOT/tools/mkinstall" "$b/checker" uefi-transaction-check || return 1
