@@ -682,7 +682,7 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     if field(c, offset_of(Thread, rst)) != W_NONE {
         return RP_CALL
     }
-    if trace_state.return_duty(c) {
+    if trace_state.any(c) { // Plant: refused on any trace word, a fork's parent_tid among them
         return RP_TRACE
     }
     if percpu.get(percpu.mine(), percpu.POKED) != 0 {
