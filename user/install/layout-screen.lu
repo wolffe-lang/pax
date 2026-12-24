@@ -62,7 +62,7 @@ fn decode_whole(d: DiskPreview, text: str) -> LayoutPreview ! {invalid} {
             for p in d.parts {
                 if p.slot != slot || p.first != first || p.last != last { continue }
                 (mut before).push(layout_span(slot, first, last, p.filesystem))
-                (mut loss).push("  Partition {slot}: {p.filesystem}.")
+                if slot != 2 { (mut loss).push("  Partition {slot}: {p.filesystem}.") }
                 matched = true
                 break
             }
