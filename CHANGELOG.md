@@ -12,13 +12,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   When the look missed, the caller ran its call to the end and exited by itself (status 0x0), and the round was judged
   as a refusal that failed. Four of 22 hosted boots at sixteen processors failed that way on 2026-12-24. Now a round's
   group is ended only once its caller is seen waiting. A try whose look misses ends nothing: it prints
-  `try T not seen: ...` with what its caller did (it met no hold, or it waited between the look's reads), and the round
-  starts again with a fresh child, at most four tries in all, then prints `not armed in 4 tries`. The judge reads a
-  round never armed, or one ended without its caller seen waiting, as `not armed`, a forcing failure; the kernel was
-  asked no refusal there. The armed round whose caller was ended in place and still returned (seen 1, status 0x500,
-  refused 0, seen under KVM) fails as before, in the same words. OWNCALL-PROBE-LAYOUT now holds the probe to its
-  armed end, its bound of four, and its control switch (`OC_FORCE_MISS`, which makes each ended caller call after the
-  hold) left off. No kernel change.
+  `try T not seen: ...` and whether a restart wait was counted while it ran (the kernel's total, so a counted wait
+  does not show that the caller waited). The round then starts again with a fresh child, at most four tries in all,
+  then prints `not armed in 4 tries`. The judge reads a round never armed, or one ended without its caller seen
+  waiting, as `not armed`, a forcing failure; the kernel was asked no refusal there. The armed round whose caller was
+  ended in place and still returned (seen 1, status 0x500, refused 0, seen under KVM) fails as before, in the same
+  words. OWNCALL-PROBE-LAYOUT now holds the probe to its armed end, its bound of four, and its control switch
+  (`OC_FORCE_MISS`, which makes each ended caller call after the hold) left off. No kernel change.
 
 - **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
   application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
