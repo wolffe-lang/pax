@@ -139,6 +139,7 @@ fi
 # /proc/pax-calls). The shipped kernel is built from kernel/ and boot/ as they are, so none of it is in it, not even a
 # disabled branch (tests/mpx6-smp's DETAIL-PATCH and KLOCK-DETAIL-OFF). boot/ is copied, not linked: the patch
 # grows CPU 0's record there.
+[ "$testwords" = 1 ] || [ "$srcdir" != "$PAX_ROOT/kernel" ] || detail=1 # a control: the switch left on in the shipped build
 if [ "$detail" = 1 ]; then
     [ "$(basename "$srcdir")" = kernel ] || die "--klock-detail builds a kernel/ source"
     kd=$out/klock-detail
