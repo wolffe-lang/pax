@@ -35,8 +35,9 @@ Rows (DH-<boot>-<check>; each prints `PASS|FAIL <row> got=... [want=...]`, a val
           <dir>-visits (lookup visits plus seeded blocks at most N + 2B, and PAIRS more for dcoll; hits N, find-blocks
           0, not stopped: the structural row), dcoll-false (exactly PAIRS collisions met), warm (hits 1, candidates at
           most 2, find-blocks 0), miss (ENOENT, find-blocks B), peak (peak-pages at most PEAK, 12 MiB),
-          <dir>-moves (no entry moved by a doubling over the pass: the table sized once at block 0), d250000-peak
-          with --sizes all (that directory's own peak at most OWN_PEAK, 1,025 pages)
+          <dir>-moves (no entry moved by a doubling over the pass: the table sized once at block 0), dcoll-pages
+          (dcoll's own pages after its pass exactly DCOLL_PAGES: 8 table pages, which hold its 3,000 names at 3/4
+          load, and the index), d250000-peak with --sizes all (that directory's own peak at most OWN_PEAK, 1,025 pages)
   cold:   early (find-blocks 1, seeded at most 1, a right answer), miss (ENOENT, find-blocks B, seeded at most 16)
   change: unlink (discards moved; ENOENT after), recreate (the created inode), rename (discards moved by at least 2;
           ENOENT at the old name, the old inode at the new), image (e2fsck -fn clean; /a's and /b's listings in the
@@ -72,6 +73,7 @@ PAIRS = 60
 FULL_CAP = 600  # a directory's pass, guest seconds
 PEAK = 3072  # pages the hints may hold at their peak (12 MiB): a table's doubling holds the old one until it moves
 OWN_PEAK = 1025  # the 250,000 directory's own table at its peak: 1,024 pages and the index, sized once
+DCOLL_PAGES = 9  # dcoll's own pages: 8 table pages (3,072 entries at 3/4 load for its 3,000 names) and the index
 SILENCE = 300.0
 UUID = {"small": "02640264-0264-4264-8264-000000000001", "large": "02640264-0264-4264-8264-000000000002",
         "rw": "02640264-0264-4264-8264-000000000003", "fill": "02640264-0264-4264-8264-000000000004"}
@@ -395,6 +397,12 @@ class Runner:
                 if dn == "dcoll":
                     self.row(name("dcoll-false"), None if notes else dl["false"] == PAIRS, f"false={dl['false']}",
                              f"false {PAIRS} (each pair's later name meets the earlier's entry once)")
+                    # its own pages: those held after its pass less those held after d8193's, the pass before it
+                    before = (checks.get("full /mnt/d8193 delta") or {}).get("pages")
+                    own = dl["pages"] - before if before is not None else None
+                    self.row(name("dcoll-pages"), None if notes else own == DCOLL_PAGES,
+                             f"own={own} pages={dl['pages']} pages-before={before}",
+                             f"own {DCOLL_PAGES} (8 table pages for its 3,000 names at 3/4 load, and the index)")
                 # one sizing a pass: the table taken once, at block 0, so no doubling moves an entry
                 self.row(name(f"{dn}-moves"), None if notes else dl.get("moved") == 0, f"moved={dl.get('moved')}",
                          "moved 0 (the table sized once, when block 0 is seeded)")
@@ -699,6 +707,16 @@ def selftest():
         r.judge("big", text.replace("peak-pages=33 moved=0", "peak-pages=33 moved=11904"), None)
     if not re.search(r"^FAIL DH-big-d8193-moves got=moved=11904 ", buf.getvalue(), re.M):
         bad.append("a doubling planted in d8193's pass did not fail its moves row:\n" + buf.getvalue())
+    # dcoll's own pages: 16 table pages (its estimate counted `.` and `..`) must fail, 8 must pass
+    dco = ("DH full /mnt/dcoll names=3000 dups=0 mismatch=0 staterr=0 getdents=0 stopped=0 ms=10 digest=x\n"
+           "DH full /mnt/dcoll delta lookups=3000 find-blocks=0 list-blocks=3002 hits=3000 candidates=3060 false=60 "
+           "seeded=15 discards=0 drops=0 evictions=0 refused=0 eio=0 pages={p} peak-pages={p} moved=0\n")
+    for p_, want in (("50", "FAIL"), ("42", "PASS")):
+        buf = sio.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r.judge("big", text.replace("DH warm rc=", dco.format(p=p_) + "DH warm rc=", 1), None)
+        if not re.search(rf"^{want} DH-big-dcoll-pages got=own={int(p_) - 33} ", buf.getvalue(), re.M):
+            bad.append(f"dcoll at pages={p_} after d8193's 33 did not {want} its pages row:\n" + buf.getvalue())
     # the race and eviction rows: a stale answer must fail the answers row; no eviction must fail the receipt
     race = ("DH race rounds=1500 passes=90 checked=700 wrong=0 stale={s} lost={l} unknown=0 held={h} stable=2000 "
             "missing=0 dups=0 stablebad=0 writer={w}\n")
