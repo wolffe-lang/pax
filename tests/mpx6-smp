@@ -144,7 +144,9 @@
 #     early commit: none after a duty write in its window had returned from put_field, its revoke done, counted in
 #     duty writes and never in clocks, so a writer preempted between its stamp and its revoke is told from a fault;
 #     SYSRET's return seen without a shadow, a traced thread's tries refused through exit_group's exit stop) and
-#     RPERMIT-END (no early commit past a sibling's exit_group); a tree without the
+#     RPERMIT-END (no early commit past a sibling's exit_group, the exit sent once the looper is seen inside a try;
+#     a missed end tried again with a fresh child, at most four tries, an end never held a forcing failure); a tree
+#     without the
 #     dispatch answers -ENOSYS, red in both rows by name; RPERMIT-VETO (Car 3c: the journal veto set by a test mark,
 #     no commit while set); RPERMIT-PRODUCERS and RPERMIT-REACH (rpermit-static.py, with 3c's V1 and V2), and
 #     RPERMIT-KEYS (every read of W_KEYS under the lock and of a PIPE waiter or the running thread: never stale), and
