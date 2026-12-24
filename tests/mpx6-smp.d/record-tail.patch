@@ -1,29 +1,29 @@
 diff --git a/boot/isr.S b/boot/isr.S
-index 0c3820a97..6727f86a6 100644
+index bb667783f..e89711fe4 100644
 --- a/boot/isr.S
 +++ b/boot/isr.S
 @@ -730,7 +730,7 @@ pax_tick_delivered:
          .p2align 6
          .globl pax_cpu0
  pax_cpu0:
--        .zero 864       /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
-+        .zero 4960      /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
+-        .zero 896       /* kernel/percpu's SIZE: px259 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
++        .zero 4992      /* kernel/percpu's SIZE: px259 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
          .globl pax_ap_boot
  pax_ap_boot:
          .zero 128
 diff --git a/kernel/percpu/percpu.lu b/kernel/percpu/percpu.lu
-index 12ffcc90d..8a543dfaf 100644
+index 32610c96e..6b1bc6fd0 100644
 --- a/kernel/percpu/percpu.lu
 +++ b/kernel/percpu/percpu.lu
 @@ -93,7 +93,10 @@ extern "c" let pax_ap_boot: *u64
  extern "c" let pax_gdt: *u64
  extern "c" let pax_tss: *u64
  
--pub const SIZE: u64 = 864 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
-+pub const SIZE: u64 = 4960 // the test build's (tests/mpx6-smp.d/record-tail.patch): 864 shipped, and a page more
+-pub const SIZE: u64 = 896 // px259: 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++pub const SIZE: u64 = 4992 // the test build's (tests/mpx6-smp.d/record-tail.patch): 896 shipped, and a page more
 +/// The test build's record tail: the record's last word, on its second page (tests/mpx6-smp.d/record-tail.patch).
 +/// Each application processor stores its index here at its entry and kernel/smp's `check` reads every one back.
-+pub const TAIL: u64 = 4952
++pub const TAIL: u64 = 4984
  pub const ME: u64 = 0
  pub const INDEX: u64 = 8
  pub const KSTACK: u64 = 16
