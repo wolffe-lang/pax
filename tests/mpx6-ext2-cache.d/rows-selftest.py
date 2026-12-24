@@ -163,6 +163,13 @@ def hold_take(flush=14, victim=20, under_us=11900000, held=15, meta_write=14, da
         "PAX: init /bin/churn ended with status 0; nothing left to run"]) + "\n"
 
 
+# The counts' runs (FETCH-PREAD, FETCH-FSTAT, FETCH-STATX): the calls each counting boot makes, and the lookups a pair
+# of boots may differ by on their own, outside the counted calls. Each boot makes 57 to 78 outside its loop in the
+# hosted runs, the same in both of a pair, so 100 is more than all of one boot's own.
+COUNT_N = 10000
+DRIFT = 100
+
+
 def fetch_take(n, hits, different=0, books=True):
     """A canned boot of `churn fetch FILE n`: its probe lines, init's end, the halt, and the books with `hits`."""
     text = f"fetch: {n} reads of 128 bytes, {different} different in 40 ms\nfetch: end\n"
@@ -757,8 +764,14 @@ def main():
     fetch = [
         ("a read's lookups at 0 (the size and relatime's answer from the tree node): FETCH-PREAD passes",
          [fetch_take(0, 9000), fetch_take(n, 9000)], 2, 0, {"FETCH-PREAD": ["PASS"]}),
-        ("a few lookups over the N reads (a flush's own, 0.0002 a read): passes",
+        (f"a few lookups over the N reads (a flush's own: 20, {20 / n:g} a read): passes",
          [fetch_take(0, 9000), fetch_take(n, 9020)], 2, 0, {"FETCH-PREAD": ["PASS"]}),
+        (f"no lookup a read, the counting boot's own lookups {DRIFT} more: passes",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + DRIFT)], 2, 0, {"FETCH-PREAD": ["PASS"]}),
+        ("one lookup a read (1, where a resident read makes none): FAIL",
+         [fetch_take(0, 9000), fetch_take(n, 9000 + n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
+        (f"one lookup a read, the 0-read boot's own lookups {DRIFT} more: still FAIL",
+         [fetch_take(0, 9000 + DRIFT), fetch_take(n, 9000 + n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("a read's lookups at 4 (the inode fetched once for the size and once for the times): FAIL",
          [fetch_take(0, 9000), fetch_take(n, 9000 + 4 * n)], 2, 1, {"FETCH-PREAD": ["FAIL"]}),
         ("a read's lookups at 2 (one of the two fetches left): FAIL",
@@ -852,6 +865,18 @@ def main():
         ("an fstat answered differently once, 2 lookups each: FETCH-FSTAT FAIL",
          [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn, df=1), stat_take(0, sn, 9000 + 2 * sn)], debugfs_text(),
          3, 1, dict(cs, **{ff: ["FAIL"], fx: ["PASS"], same: ["PASS"]})),
+        (f"2 a call, the counting boots' own lookups {DRIFT} more and {DRIFT} fewer: all three rows pass",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn + DRIFT), stat_take(0, sn, 9000 + 2 * sn - DRIFT)],
+         debugfs_text(), 3, 0, dict(cs, **{ff: ["PASS"], fx: ["PASS"], same: ["PASS"]})),
+        ("one lookup more a call (3 an fstat and 3 a statx, the control's kernel): both counts FAIL, STAT-SAME holds",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 3 * sn), stat_take(0, sn, 9000 + 3 * sn)], debugfs_text(), 3, 2,
+         dict(cs, **{ff: ["FAIL"], fx: ["FAIL"], same: ["PASS"]})),
+        (f"3 an fstat, the 0-call boot's own lookups {DRIFT} more: FETCH-FSTAT alone still FAIL",
+         [stat_take(0, 0, 9000 + DRIFT), stat_take(sn, 0, 9000 + 3 * sn), stat_take(0, sn, 9000 + 2 * sn)],
+         debugfs_text(), 3, 1, dict(cs, **{ff: ["FAIL"], fx: ["PASS"], same: ["PASS"]})),
+        (f"1 a statx (one lookup fewer), its boot's own lookups {DRIFT} more: FETCH-STATX alone still FAIL",
+         [stat_take(0, 0, 9000), stat_take(sn, 0, 9000 + 2 * sn), stat_take(0, sn, 9000 + sn + DRIFT)],
+         debugfs_text(), 3, 1, dict(cs, **{ff: ["PASS"], fx: ["FAIL"], same: ["PASS"]})),
     ]
     for title, takes, dbg, boots, failed, expect in stat:
         DEBUGFS["text"] = dbg
@@ -918,12 +943,29 @@ def main():
           + ("" if same else " (not the ones frozen here)") + "; kernel/procfs "
           + ("prints each once" if not unprinted else f"does not print {', '.join(unprinted)} (each once)"))
     good += printed
+    # the counts' runs: COUNT_N calls each. At that N, DRIFT lookups of a pair of boots' own move a count by
+    # DRIFT / N, which must leave the true count inside its band while one lookup a call more (or, for a stat, fewer)
+    # still lands outside. FETCH-PREAD's true count is 0, its band's floor 0.0: no lookup fewer than none.
+    fn, fsn = getattr(rows, "FETCH_N", None), getattr(rows, "FETCHSTAT_N", None)
+    fband, sband = getattr(rows, "FETCH_BAND", (0.0, 0.0)), getattr(rows, "FETCHSTAT_BAND", (0.0, 0.0))
+
+    def resolves(count, band, n, fewer):
+        e = DRIFT / n if n else 1.0
+        inside = band[0] <= count + e <= band[1] and (not fewer or band[0] <= count - e <= band[1])
+        outside = count + 1 - e > band[1] and (not fewer or count - 1 + e < band[0])
+        return inside and outside
+
+    sized = (fn, fsn) == (COUNT_N, COUNT_N) and resolves(0, fband, fn, False) and resolves(2, sband, fsn, True)
+    print(("PASS" if sized else "FAIL") + f" ROWS-SELFTEST the counts' runs: FETCH_N {fn} and FETCHSTAT_N {fsn}, want "
+          f"{COUNT_N} each; there {DRIFT} lookups of the boots' own move a count by {DRIFT / COUNT_N:g}: 0 a read stays "
+          f"in FETCH_BAND {fband} and 2 a call in FETCHSTAT_BAND {sband}, one lookup more (or fewer) lands outside")
+    good += sized
     wt_good, wt_total = klockwt_cases(rows)
     mixed_good, mixed_total = klockwt_mixed(rows)
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
     good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1 + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
