@@ -105,10 +105,10 @@ fn confirmed_transaction(c: ReviewCustody, old: CustodyReview, p: Plan, r: Revie
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("start record", "none recorded"); return failed }
     print("Writing /dev/{c.target.name}...")
     transaction_checkpoint(c, inputs, "start-durable") else |_| { transaction_failed("start checkpoint", "started"); return failed }
-    transaction_sync_step(c, ops[0]) else |_| { transaction_failed("GPT", "started"); return failed }
-    readback_gpt(c, p) else |_| { transaction_failed("GPT readback", "started"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("GPT log", "started"); return failed }
     transaction_checkpoint(c, inputs, "gpt-durable") else |_| { transaction_failed("GPT checkpoint", "GPT durable"); return failed }
+    transaction_sync_step(c, ops[0]) else |_| { transaction_failed("GPT", "started"); return failed }
+    readback_gpt(c, p) else |_| { transaction_failed("GPT readback", "started"); return failed }
     transaction_zero(c.file_fd, clear, c.target.bytes) else |_| { transaction_failed("signature clear", "GPT durable"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("signature log", "GPT durable"); return failed }
     for i in 1..10 {
