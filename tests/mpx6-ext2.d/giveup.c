@@ -1,7 +1,7 @@
 /* A disk that refuses writes (tests/mpx6-ext2.d/giveup.py, pax#923): what is given up, counted and reported.
    /m is the failing disk (QEMU blkdebug refusing writes to the blocks the row names), /other a healthy disk holding
    r0, r1, r3, rmap (1 MiB each, mapped.py's pattern) and hello (this program). `giveup SCENARIO`:
-     count    rewrite /m/f (256 KiB) in place and fsync it (the first refusal); 7.5 s on, /proc/pax-cpus's
+     count    rewrite /m/f (256 KiB) in place and fsync it (the first refusal); 7.5 s on, /proc/pax-io's
               io-given-up lines as `PROC-EARLY <line>` (less than the three turns a refused write is kept); after
               five flusher turns read /other, then fsync and syncfs twice each
      writes   rewrite /m/f (6 MiB) in place in 64 KiB writes; read /other at once and after 1, 3 and 5 turns; run
@@ -15,7 +15,7 @@
               the clock hand writes d's block home, refused, and sweeps the cache again after; wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
      hello    say so
-   Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-cpus's io-given-up lines as
+   Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-io's io-given-up lines as
    `PROC <line>` at the end (and `PROC-EARLY <line>` early). Linux ABI calls only. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -128,9 +128,9 @@ static void syncs(const char *path, const char *f1, const char *f2, const char *
     op(s2, r, r ? errno : 0);
     if (fd >= 0) close(fd);
 }
-/* /proc/pax-cpus's io-given-up lines, each printed as `<tag> <line>` (read into `buf`, which is MIB long) */
+/* /proc/pax-io's io-given-up lines, each printed as `<tag> <line>` (read into `buf`, which is MIB long) */
 static void proc_given(const char *tag) {
-    int fd = open("/proc/pax-cpus", O_RDONLY);
+    int fd = open("/proc/pax-io", O_RDONLY);
     long n = 0;
     while (fd >= 0 && n >= 0 && n < MIB - 1) {
         size_t want = (size_t)(MIB - 1 - n); /* n in [0, MIB - 1), so want in [1, MIB - 1] */

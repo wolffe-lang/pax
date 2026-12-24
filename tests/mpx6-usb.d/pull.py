@@ -105,7 +105,7 @@ storage ... speed"), while pax_usbd probes it; /etc/fstab names no USB disk and 
 They hold PULLED and END, and print `PROBESEEN <row> ms=N ...`, the ms from device_del to the first removal line, with
 the probe's deadlines named: reported, never judged (the enumerator answers no port while it probes).
 The gap row (GAP_ROWS, asked by name), hubpull-gap-ext3-1: the read row at one processor, the read's lock counts
-printed around it (/proc/pax-cpus's "io under-klock N ... off-klock M"). Its bounds are the read row's, and:
+printed around it (/proc/pax-io's "io under-klock N ... off-klock M"). Its bounds are the read row's, and:
   WAITMODE the read's data were awaited off the kernel lock: off-klock grew. Both counts are reported; under-klock is
            not judged. Every synchronous request (`request`, `flush`) is awaited under the lock and counted there,
            and a read makes a few: its inode's block, the indirect blocks that map its range, and a block it needs

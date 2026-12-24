@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """pax#957's hold build: kernel/block of a COPY of kernel/ made to hold each FLUSH's completion, two counts and the
-hold itself on /proc/pax-cpus.
+hold itself on /proc/pax-io.
 
   flush-hold.py [--hold-ms N] KERNEL_DIR   apply to KERNEL_DIR/block/block.lu and KERNEL_DIR/procfs/procfs.lu (a
                                            copy; never the checkout's kernel/); N 1000 unless given
@@ -17,7 +17,7 @@ anchor that must be found exactly once, inside the named function, or the script
   - `waited` (the driver's wait, renamed `waited_driver`, then the hold) spins out what is left of the hold under the
     lock, so a forced reap and a synchronous FLUSH wait the whole of it;
   - `gap`'s spin goes on while the hold is ahead (within its own bound), and sees the request over only after it;
-  - two counts, printed after /proc/pax-cpus' io-late pairs: `held`, the FLUSHes released 64 ms or more after their
+  - two counts, printed after /proc/pax-io's io-late pairs: `held`, the FLUSHes released 64 ms or more after their
     hand-over, and `victim`, the requests awaited under the kernel lock while `settle_disks` runs (`victim`'s path
     and no other: `count_under` while it runs; the shipped `settle_disks` renamed `settle_disks_all`); then
     `hold-ms`, the build's own N, so a row names the hold its kernel has and not one it assumes.
