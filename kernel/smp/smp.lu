@@ -291,7 +291,7 @@ fn make(pml4: u64, i: u64) -> bool {
     if record_pages() * PAGE > STACK_AT - PAGE {
         return false
     }
-    if !back(pml4, w, record_pages()) || !back(pml4, w + STACK_AT, STACK_BYTES / PAGE) {
+    if !back(pml4, w, 1) || !back(pml4, w + STACK_AT, STACK_BYTES / PAGE) {
         return false
     }
     var k: u64 = 1
