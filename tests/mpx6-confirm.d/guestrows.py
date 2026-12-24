@@ -34,7 +34,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 INSTALL = HERE.parent / 'mpx6-install.d'
-PUBLIC = ('.sha256', 'halt.log', 'prediction.json', 'readback-fixtures.json', 'fixture-guid.txt', 'snapshot-guid.txt')
+PUBLIC = ('.sha256', 'halt.log', 'prediction.json', 'readback-fixtures.json', 'fixture-guid.txt', 'snapshot-guid.txt',
+          'live-sizes.txt')
 SHOWN = ('PASS ', 'FAIL ', 'VERIFIED ', 'PROVED ', 'OBSERVED ')
 # A disk tool's own error line (they print no console, typed input or secret).
 TOOL_LINE = re.compile(r'(paxfat|paxgpt|paxext2|paxpart|mkinitramfs|limine): \S')
