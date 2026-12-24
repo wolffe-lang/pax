@@ -17,7 +17,8 @@
  *     its prompt's write with the echo on, and nothing it does can change
  *     that until the output is let go. The red answer, the same on every
  *     run: no timing decides it.
- * Then VSTART lets the prompt out, the probe reads it, closes the master
+ * Then VSTART lets the prompt out and the probe reads it: a verdict only
+ * when the prompt is the program's first output. It closes the master
  * (the program, its session's leader, hears SIGHUP) and reaps it. Nothing
  * is typed. Each case runs RUNS times on a pty of its own.
  *
@@ -173,7 +174,9 @@ static int one(const struct prog *p, int run) {
             if (k > 0) n += k; else nap(50);
         }
     }
-    int prompt = memmem(b, (size_t)n, p->prompt, want) != 0;
+    /* The verdicts stand on the prompt being the program's first output: a
+     * write before it would be the one held, with the echo as it was. */
+    int prompt = n >= (long)want && memcmp(b, p->prompt, want) == 0;
     close(m);
     close(s);
     int st = 0;
@@ -192,7 +195,7 @@ static int one(const struct prog *p, int run) {
             p->row, p->name, run, esc(p->prompt, (long)want));
         return 0;
     }
-    say("%s %s run %d: no verdict: echo off %d, output before VSTART %d, prompt %d; the master read %s\n",
+    say("%s %s run %d: no verdict: echo off %d, output before VSTART %d, the prompt first %d; the master read %s\n",
         p->row, p->name, run, off, leaked, prompt, esc(b, n));
     return 0;
 }
