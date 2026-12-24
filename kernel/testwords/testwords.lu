@@ -161,6 +161,17 @@ pub fn held_every() -> u64 {
     0
 }
 
+/// kernel/procfs, at the end of a padded file's text: how many pattern bytes the test build appends; none as shipped
+/// (the test build's word is not read here: tests/mpx6-cpus.d/room.py's TEXT-KNOBS-SHIPPED).
+pub fn text_pad() -> u64 {
+    0
+}
+
+/// kernel/procfs, before it takes frame `k` past a text's first: whether the test build refuses it; never as shipped.
+pub fn text_fail(_k: u64) -> bool {
+    false
+}
+
 /// CPU 0's tick (kernel/interrupts): nothing as shipped.
 pub fn tick(_t: u64) {}
 
