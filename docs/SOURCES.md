@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## The inode-fetch counts' smaller runs
+
+- PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
+  `fetchstat_judge`, and `rows-selftest.py`'s canned boots. The counts and boot times in this suite's hosted job logs
+  at the train's heads: every pair of boots made the same lookups of its own, 57 to 78 a boot. No other kernel or test
+  suite implementation was consulted.
+
 ## The clock answer before the kernel lock
 
 No kernel's source was read. The answer, its refusals and the store's safety are this project's own, written from its
