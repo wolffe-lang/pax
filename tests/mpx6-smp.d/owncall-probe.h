@@ -218,9 +218,9 @@ static void oc_child(int i) {
 }
 /* pax#1055: an ended round is ended only once armed, its caller seen waiting by its key within the look, so that its
    group's end lands while it waits. A try whose look missed ends nothing: its caller runs to its own end, the try says
-   what the caller did (it met no hold, or it waited between two of the look's reads), and the round starts again with
-   a fresh child, at most OC_TRIES tries in all (owncall.py's TRIES, and why that bound); a round never armed says so
-   in its own line. The armed try prints the round's usual dumps and line, its `before` read ahead of its fork and
+   whether a restart wait was counted while it ran (`mmrestart waits` is the kernel's total, any caller's, so a counted
+   wait does not show that this caller waited), and the round starts again with a fresh child, at most OC_TRIES tries
+   in all (owncall.py's TRIES, and why that bound); a round never armed says so in its own line. The armed try prints the round's usual dumps and line, its `before` read ahead of its fork and
    printed after its child ended, so a missed try leaves no dump behind and the look's window is today's. A success
    round is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
 static char oc_before[16384];
@@ -230,7 +230,7 @@ static void oc_miss(const struct oc_call *c,int t,L child,const struct oc_stats 
     struct oc_stats after=*before;oc_stats_read(&after);
     struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended try ");ld(&l,(U)t);ls(&l," not seen: waits ");ld(&l,after.waits-before->waits);
     ls(&l," refused ");ld(&l,after.refused-before->refused);ls(&l," returned ");ld(&l,OC->returned);ls(&l," status ");lx(&l,(U)status);
-    ls(&l,after.waits==before->waits ? ", it met no hold" : ", it waited between the looks");le(&l);
+    ls(&l,after.waits==before->waits ? ", no restart wait counted" : ", a restart wait counted, its key never seen");le(&l);
 }
 static void oc_round(int i,int ended) {
     const struct oc_call *c=&OC_CALLS[i];U key=c->nr+1;
