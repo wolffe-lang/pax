@@ -100,7 +100,7 @@
 # and `ide-hd`, /dev/sda: the measured machine's controller), a 1 GiB volume holding /small and /big
 # (tests/mpx6-ext2-cache.d/bigelf.py: a static ELF of 17,600,000 bytes whose code is exit_group(0), the rest one
 # file-backed PT_LOAD), running `churn klock /mnt/w.bin 32 2 /mnt/small /mnt/big 2`: two rounds of a 32 MiB file written in
-# 64 KiB writes, closed, unlinked; then each ELF exec'd twice; /proc/pax-cpus' `io` line read before, after the
+# 64 KiB writes, closed, unlinked; then each ELF exec'd twice; /proc/pax-io's `io` line read before, after the
 # writes and after each exec (kernel/block's K_UNDER, K_UNDER_DATA, K_OFF; kernel/elf's exec hold counts):
 #   klock3    ext3, mounted `defaults` (write-back: every mount's default, the measured machine's root's);
 #   klock2    ext2, mounted `defaults` (write-back; plain ext2's ordered metadata).
@@ -118,7 +118,7 @@
 #   EXEC-WARM-READS-<boot>  disk reads over the second exec of /big: none (including the first instruction fetch).
 #   PAGECACHE-COHERENT-<boot>  a shared writer survives close and excludes exec. A fork sees mapped stores in pread,
 #             pwrite updates the parent's mapping, private COW stays private and truncation discards pages and tails.
-# The waits the first change left (pax#849): /proc/pax-cpus' `io-under` line counts the requests awaited under the
+# The waits the first change left (pax#849): /proc/pax-io's `io-under` line counts the requests awaited under the
 # kernel lock by origin (a file's data, metadata reads, metadata writes, the journal's blocks, FLUSHes, raw device
 # I/O, anything else; and those to a USB disk), and the probe prints it after each `io` line. After the execs, each
 # klock boot runs phases (churn.c's `klock` says each), and a row gates each phase's window: no request awaited
@@ -147,7 +147,7 @@
 # for a disk off the lock does so for a budget of rounds (the flusher's turn, a fault and an exec copy likewise), and
 # when a host slow to finish its requests (above all a FLUSH, a flush of the image file) outlasts that budget, the rest
 # is waited for holding the lock (`victim` finishes the disk's chain; a sync waits for its own run). So each klock
-# phase's line is followed by `klock-late` (/proc/pax-cpus' io-late: requests timed from hand-over to the end a
+# phase's line is followed by `klock-late` (/proc/pax-io's io-late: requests timed from hand-over to the end a
 # spinning processor saw, by how long, and `budget-out`, the budgets spent). A covered row is judged only on a take
 # whose window spent no budget; otherwise it is HOST-FAULT (neither PASS nor FAIL) and the boot is taken again for it,
 # LATE_TAKES takes at most, then HOST-UNSOUND, a failure that names the host. A slow request alone is reported and
@@ -244,7 +244,7 @@
 #             halt: inode, mode, links, owner, group, size, blocks and the access, modification and change times to
 #             the nanosecond, and statx's birth time against the creation time; the two set times as set.
 #   C1, C2 and C5 as above, for each of the three boots.
-# The block layer's and the cache's counters (px261): /proc/pax-cpus' io-* lines after io-late (kernel/block's
+# The block layer's and the cache's counters (px261): /proc/pax-io's io-* lines before io (kernel/block's
 # `io_*`; the names and words in kernel/procfs's `paxcpus`). Two boots on a 1 GiB ext2 disk behind QEMU's AHCI,
 # /dev/sda, holding /cold (IOCOUNT_COLD bytes, byte i = (i * 131 + (i >> 12) * 7) mod 256), and a blank second AHCI
 # disk, /dev/sdb; `churn iocount /mnt /dev/sdb` (churn.c says the points it prints every io line at):
@@ -273,9 +273,9 @@
 #             data + clean metadata + written data + written metadata + refused writes landed, and more than none.
 #   IOCOUNT-MAP-<boot>    at end: iocount, the map on, at least one frame and at most IOCOUNT_MAP_FRAMES, none
 #             untracked; iocountoff, off, no frame, and every kind, request kind and reuse bucket 0.
-#   IOCOUNT-SPLIT-<boot>  at every point: /proc/pax-io's lines are PAXIO_LINES, in order, and /proc/pax-cpus' `io`
-#             lines are among PAXCPUS_IO (the probe's `iosrc: POINT FILE NAMES` lines), so the counters take no room
-#             from the processors' lines.
+#   IOCOUNT-SPLIT-<boot>  at every point: /proc/pax-io's lines are PAXIO_LINES, in order, at most GIVEN_LINES
+#             `io-given-up`, `io-given-up-more` when more, then PAXIO_TAIL, and /proc/pax-cpus prints no io line (the
+#             probe's `iosrc: POINT FILE NAMES` lines), so the counters take no room from the processors' lines.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -330,7 +330,7 @@ IOCOUNT_DISK = 1 << 30
 IOCOUNT_COLD = 1 << 20
 IOCOUNT_AW_UNITS = 1024
 IOCOUNT_MAP_FRAMES = 64
-# /proc/pax-cpus' io-* lines (px261): each `name key value ...`; the size buckets and their largest request in
+# /proc/pax-io's io-* lines (px261): each `name key value ...`; the size buckets and their largest request in
 # sectors, the read paths, the latency buckets, and the map's kinds by path group
 IO_SIZE = (("512", 1), ("1k", 2), ("2k", 4), ("4k", 8), ("8k", 16), ("16k", 32), ("32k", 64), ("64k", 128),
            ("128k", 256), ("more", None))
@@ -341,12 +341,28 @@ IO_KREQ = ("cold", "reread", "written", "untracked")
 IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
 IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
 # The counters' own file: /proc/pax-io holds the eleven io-* lines, in this order, then kernel/ext2's `ext2-dir` line
-# (px264), and /proc/pax-cpus none of them (its `io`, `io-under`, `io-late` and `io-given-up` lines stay), so the
-# counters never take a cpu line's room
+# (px264), then the waits' `io`, `io-under` and `io-late` lines, up to 16 `io-given-up` lines (the devices with the
+# most given-up blocks) and `io-given-up-more` when more devices gave some up, `io-given-up-total` and the texts
+# refused (`text-refused`); /proc/pax-cpus none of them, so no counter takes a cpu line's room
 IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
                  "io-kreq", "io-reuse")
-PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir",)
-PAXCPUS_IO = ("io", "io-under", "io-late", "io-given-up")
+PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir", "io", "io-under", "io-late")
+PAXIO_TAIL = ("io-given-up-total", "text-refused")
+GIVEN_LINES = 16
+PAXCPUS_IO = ()
+
+
+def paxio_names_ok(names):
+    """Whether /proc/pax-io's lines' first words are PAXIO_LINES, at most GIVEN_LINES `io-given-up`, an optional
+    `io-given-up-more`, then PAXIO_TAIL."""
+    head, rest = tuple(names[:len(PAXIO_LINES)]), list(names[len(PAXIO_LINES):])
+    given = 0
+    while rest and rest[0] == "io-given-up":
+        rest.pop(0)
+        given += 1
+    if rest and rest[0] == "io-given-up-more":
+        rest.pop(0)
+    return head == PAXIO_LINES and given <= GIVEN_LINES and tuple(rest) == PAXIO_TAIL
 # a read's size and relatime's answer around their changes (PREAD-SIZE-COHERENT, PREAD-RELATIME)
 READCOH_DIR = "/mnt/tree"
 READCOH_SIZE = (("first", 128), ("extend", 100), ("shrink", 0), ("before-end", 128), ("grow", 128))
@@ -385,7 +401,7 @@ KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
 # pax#957: the host-fault rule. A klock boot's rows that count waits under the kernel lock (IO-UNDER-KLOCK, the
 # phases' SYNC-, META-, FLUSHER- and RAW-UNDER-KLOCK, LARGE-READ and LARGE-PREAD) are judged only on a take whose
-# window spent no off-lock wait budget (LATE_OUT on /proc/pax-cpus' io-late line, churn's `klock-late`: a call, the
+# window spent no off-lock wait budget (LATE_OUT on /proc/pax-io's io-late line, churn's `klock-late`: a call, the
 # flusher's turn, a fault or an exec copy that waited off the lock as long as it may and went on under it). Where one
 # was spent the host decided the window: the row is HOST-FAULT, neither PASS nor FAIL, and the boot is taken again for
 # it, LATE_TAKES takes at most; then HOST-UNSOUND, a failure of the host, not a verdict on the kernel. A window with
@@ -860,8 +876,8 @@ class Suite:
         return src
 
     def io_split(self, name, text, points):
-        """px261: row `name`: at each of `points`, /proc/pax-io's lines are PAXIO_LINES in order and /proc/pax-cpus'
-        io lines are among PAXCPUS_IO."""
+        """px261: row `name`: at each of `points`, /proc/pax-io's lines are as `paxio_names_ok` says and /proc/pax-cpus
+        prints no io line."""
         src, bad = self.io_sources(text), []
         for p in points:
             s = src.get(p, {})
@@ -870,14 +886,15 @@ class Suite:
                 continue
             if s["pax-io"] is None:
                 bad.append(f"`{p}`: /proc/pax-io absent")
-            elif tuple(s["pax-io"]) != PAXIO_LINES:
-                bad.append(f"`{p}`: /proc/pax-io's lines {','.join(s['pax-io']) or '-'}, want {','.join(PAXIO_LINES)}")
+            elif not paxio_names_ok(s["pax-io"]):
+                bad.append(f"`{p}`: /proc/pax-io's lines {','.join(s['pax-io']) or '-'}, want {','.join(PAXIO_LINES)}, "
+                           f"up to {GIVEN_LINES} io-given-up, io-given-up-more if more, {','.join(PAXIO_TAIL)}")
             extra = [n for n in s["pax-cpus"] if n not in PAXCPUS_IO]
             if extra:
                 bad.append(f"`{p}`: /proc/pax-cpus still prints {','.join(extra)}")
         self.row(name, not bad, "; ".join(bad[:3]) + (f" (and {len(bad) - 3} more)" if len(bad) > 3 else "") if bad else
-                 f"at {len(points)} points /proc/pax-io holds the {len(PAXIO_LINES)} counter lines and /proc/pax-cpus "
-                 f"none of them")
+                 f"at {len(points)} points /proc/pax-io holds the {len(PAXIO_LINES)} counter and wait lines, the "
+                 f"given-up lines and their total, and /proc/pax-cpus none of them")
 
     def iocount(self, row):
         """px261: the counters' boot (`iocount` with the map, `iocountoff` without) and its rows."""
