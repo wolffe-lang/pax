@@ -162,14 +162,17 @@ def probe_rows(probe):
 # missed try ("not waiting at the end"). A dump printed there took a median 233 ms on the serial console under KVM,
 # about the whole of a 252 ms hold. The ended line says how long after that read the end was sent (end-after-seen-us),
 # and the ender's own time and view as it ends the group: when, and whether the caller was back from its call by then
-# (ender-after-seen-us, caller-back; ender none when the group exited by itself first).
+# (ender-after-seen-us, caller-back; ender none when the group exited by itself first). Both times run from the END
+# of that read (READ_END: its stamp taken as the read returns), and the line prints the read's own time (read-us): under
+# emulation the read takes 3 to 55 ms, which is not a gap the kernel could act in.
 TRIES=4
 ARMED='if(ended && !seen) { oc_miss('
 LOOK='int seen=child>0 && oc_wait_key(key);'
+READ_END='ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);t1=rdtsc();'
 QUIET=('oc_dump(','klock_dump(','klock_say(','file_say(','say(','le(&','NR_WRITE','oc_spin(','nap(','await(','yield(')
 TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)',
         '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',LOOK,ARMED,'"not seen"','"not waiting at the end"',', no restart wait counted',
-        ', a restart wait counted, its key never seen',' ended not armed in ',' end-after-seen-us ',' ender-after-seen-us ',' caller-back ',' ender none','OC->back=1','OC->endback=1+OC->back','OC->end=1','oc_validation','NR_SIGPROCMASK')
+        ', a restart wait counted, its key never seen',' ended not armed in ',' read-us ',READ_END,' end-after-seen-us ',' ender-after-seen-us ',' caller-back ',' ender none','OC->back=1','OC->endback=1+OC->back','OC->end=1','oc_validation','NR_SIGPROCMASK')
 OBSERVER='static int oc_wait_key(U key) {\n'
 def layout_why(probe,driver,main,table=TABLE):
  why=['missing guest binding '+s for s in TOKENS if s not in probe]
