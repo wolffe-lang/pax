@@ -101,7 +101,7 @@ pub fn clear(s: u64) {
 /// refused as ended): a fork's parent_tid, kept for the child's life, is none of these. RPERMIT-TRACE
 /// (tests/mpx6-smp.d/rtrace-static.py) holds this list to the return.
 pub fn return_duty(s: u64) -> bool {
-    phase(s) | inject_sig(s) | pend_sig(s) | restart(s) != 0
+    phase(s) | inject_sig(s) | pend_sig(s) != 0
 }
 
 pub fn options(s: u64) -> u64 { get(s, offset_of(TraceState, options)) }
