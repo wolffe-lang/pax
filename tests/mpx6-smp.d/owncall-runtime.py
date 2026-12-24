@@ -98,8 +98,9 @@ def fixture(cpus,table=TABLE):
  return t+'SMP-OWNCALL done\n'
 
 def _miss(name,k):
- # a try whose look missed: the odd ones met no hold, the even ones waited between two of the look's reads
- return ''.join('SMP-OWNCALL %s ended try %d not seen: waits %d refused 0 returned 1 status 0x0, %s\n'%(name,i,1-i%2,'it met no hold' if i%2 else 'it waited between the looks') for i in range(1,k+1))
+ # a try whose look missed: the odd ones with no restart wait counted while they ran, the even ones with one counted
+ # (the kernel's total, any caller's: the look never saw this call's key)
+ return ''.join('SMP-OWNCALL %s ended try %d not seen: waits %d refused 0 returned 1 status 0x0, %s\n'%(name,i,1-i%2,'no restart wait counted' if i%2 else 'a restart wait counted, its key never seen') for i in range(1,k+1))
 
 def ended_variant(t,name,shape,tries=4):
  """The fixture's ended round of `name` in another shape (self-tests only). unarmed: ended with its caller not seen
@@ -169,6 +170,8 @@ def selftest():
   assert any(w.startswith(REFUSAL) for w in why) and not any(w.startswith(NOT_ARMED) for w in why),why;n+=1
  for shape,want in (('short','names 4 tries, 3 printed'),('both','missing/duplicate ended-caller round'),('late','4 missed tries before it was armed')):
   why=ended_rows(shape);assert any(want in w for w in why) and not any(w.startswith(REFUSAL) for w in why),(shape,why);n+=1
+ old=ended_variant(fixture(4,table),'readlink','exhausted').replace('no restart wait counted','it met no hold')
+ why=evaluate(old,4,table)[ROWS[2]];assert why and not any('not armed' in w for w in why),('the old reasons read',why);n+=1
  swapped=ended_variant(fixture(4,table),'readlink','exhausted').replace('readlink ended try 1 ','readlink ended try 9 ',1)
  assert any('missed tries out of order' in w for w in evaluate(swapped,4,table)[ROWS[2]]);n+=1
  print('PASS OWNCALL-RUNTIME-SELFTEST: 1/4/16 positives for the table, every call unforced and forced, its own key inside the gap, raw counters, ended in place by its group; the native outside-kill round red; an ended round scored as a refusal only once armed, a round never armed a forcing failure of its own; '+str(n)+' controls; no guest execution')
