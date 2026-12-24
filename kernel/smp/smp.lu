@@ -22,13 +22,20 @@
 //! tables made now, before the first process copies the kernel half)
 //! holds, each page from kernel/frames, read-write, no-execute:
 //!
-//!     +0x00000  the record (kernel/percpu: 576 bytes, its GDT and TSS in it)
-//!     +0x08000  the idle stack, 16 KiB      (+0x01000 to +0x08000 a guard)
+//!     +0x00000  the record (kernel/percpu's SIZE, its GDT and TSS in it)
+//!     +0x08000  the idle stack, 16 KiB      (the record's end to +0x08000 a guard)
 //!     +0x10000  IST1, the double fault's     +0x18000 IST2, the NMI's
 //!     +0x20000  IST3, the machine check's    +0x28000 IST4, #DB's
 //!
-//! each stack 16 KiB above 16 KiB never mapped: 21 frames, 84 KiB, a
-//! processor. The boot processor writes the record (its index, APIC ID,
+//! each stack 16 KiB above 16 KiB never mapped. The record takes SIZE
+//! rounded up to whole pages (`record_pages`), at most seven, so a page of
+//! the guard is always left; one page while SIZE is at most 4096: 21
+//! frames, 84 KiB, a processor. A record past its pages would put its last
+//! words in the guard, and an application processor's first touch of one
+//! would fault while a boot with one processor passed
+//! (CPU-RECORD-FIT, tests/mpx6-cpus.d/record-fit.py, checks the fit from
+//! the sources).
+//! The boot processor writes the record (its index, APIC ID,
 //! ACPI UID, idle stack top, CURRENT the idle mark), the GDT and TSS
 //! (kernel/gdt's `fill_ap`: RSP0 the idle stack, IST1-4 its own four) and
 //! publishes in boot/isr.S's `pax_ap_boot`, before any release:
@@ -99,7 +106,8 @@
 //!
 //! **What is said.** With one processor, nothing (no line of any boot
 //! changes). With more: `cpus: application processors idle K of M in T
-//! ms, 84 KiB each (N KiB with their tables); R processors run threads`
+//! ms, W KiB each (N KiB with their tables); R processors run threads`
+//! (W the window's frames: 84 KiB with a one-page record)
 //! (px166; ` (pax.cpus)` after it when the command line set the cap;
 //! `the boot processor runs every thread` when R is 1), a line for each
 //! that never reached its idle loop, then the private-state check
@@ -167,7 +175,17 @@ const IST_AT: u64 = 0x10000 // IST k's first byte: IST_AT + (k - 1) × IST_STEP
 const IST_STEP: u64 = 0x8000
 const STACK_BYTES: u64 = 0x4000
 const PAGE: u64 = 4096
-const WINDOW_KIB: u64 = 84 // 21 frames: the record and five stacks
+
+/// The record's pages in a window: kernel/percpu's SIZE rounded up to whole pages (one while SIZE is at most 4096).
+fn record_pages() -> u64 {
+    (percpu.SIZE + PAGE - 1) / PAGE
+}
+
+/// A window's frames in KiB: the record's pages and the five 16 KiB stacks (84 with a one-page record).
+fn window_kib() -> u64 {
+    (record_pages() + 5 * (STACK_BYTES / PAGE)) * (PAGE / 1024)
+}
+
 /// An application processor's spurious-interrupt vector: 47 is gated
 /// already (kernel/idt's 8259 line 15), and its low nibble is all ones, as
 /// older processors require of the spurious vector (SDM vol. 3A §11.9).
@@ -267,10 +285,13 @@ fn back(pml4: u64, va: u64, pages: u64) -> bool {
 }
 
 /// Application processor `i`'s window: its record, its GDT and TSS, its
-/// five stacks. False when memory ran out.
+/// five stacks. False when memory ran out, or when the record would leave no page of guard below the idle stack.
 fn make(pml4: u64, i: u64) -> bool {
     let w = window(i)
-    if !back(pml4, w, 1) || !back(pml4, w + STACK_AT, STACK_BYTES / PAGE) {
+    if record_pages() * PAGE > STACK_AT - PAGE {
+        return false
+    }
+    if !back(pml4, w, record_pages()) || !back(pml4, w + STACK_AT, STACK_BYTES / PAGE) {
         return false
     }
     var k: u64 = 1
@@ -472,7 +493,7 @@ pub fn start_aps(pml4: u64, main: u64) {
     log.put(" in ")
     log.dec(ms as int)
     log.put(" ms, ")
-    log.dec(WINDOW_KIB as int)
+    log.dec(window_kib() as int)
     log.put(" KiB each (")
     log.dec(unsafe { taken_kib } as int)
     let runners = active()
