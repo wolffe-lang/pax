@@ -2450,6 +2450,13 @@ pub fn zeroing(site: u64, va: u64) {
     }
 }
 
+/// A planted control's (kernel/paging's `table_frame`): whether the zeroing check runs (`pax.zerocheck`), so that
+/// each page is filled before its zeroing and each new table read and repaired after it.
+pub fn zero_on() -> bool {
+    // # Safety: written once at the boot (`start`).
+    unsafe { zero_counts } != 0
+}
+
 /// kernel/paging's `table_frame`: the new page table at `va` (HHDM), just zeroed. Given `pax.zerocheck`: read, and
 /// one with any entry not 0 counted dirty (the first such table's first such entry kept) and then zeroed.
 pub fn table_made(va: u64) {

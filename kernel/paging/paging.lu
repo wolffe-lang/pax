@@ -318,8 +318,15 @@ fn table_frame() -> u64 {
         return 0
     }
     testwords.zeroing(testwords.ZS_TABLE, t + frames.hhdm()) // the zerocheck kind's count
+    // A planted control: in a boot with the zeroing check, the table zeroed in its first half alone. Its second half
+    // keeps the check's fill (entries not present) until `table_made` counts the table dirty and zeroes it; in every
+    // other boot the whole table is zeroed, so no other row meets a table left short.
+    var n: u64 = ENTRIES
+    if testwords.zero_on() {
+        n = ENTRIES / 2
+    }
     var i: u64 = 0
-    while i < ENTRIES {
+    while i < n {
         set_entry(t, i, 0)
         i += 1
     }

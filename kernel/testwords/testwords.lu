@@ -128,6 +128,12 @@ pub fn zeroing(_site: u64, _va: u64) {}
 /// kernel/paging's `table_frame`, a new table just zeroed: nothing as shipped.
 pub fn table_made(_va: u64) {}
 
+/// A planted control's (kernel/paging's `table_frame`): whether the zeroing check runs (`pax.zerocheck`): never as
+/// shipped.
+pub fn zero_on() -> bool {
+    false
+}
+
 /// `tsc_words`' bit: reckon each relative wait both ways and compare (`pax.tscafter`).
 pub const TSC_COMPARE: u64 = 1
 /// `tsc_words`' bit: take the TSC as invariant whatever CPUID says (`pax.tscinvariant`).
