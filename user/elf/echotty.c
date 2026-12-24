@@ -1,6 +1,8 @@
 /* echotty.c — a password prompt drawn only once the terminal's echo is
  * off, asked of PAX's password programs from a pseudo-terminal's master.
- * Run as root, as the first program of tests/mpx5-sudo's `echotty` image.
+ * Run as root, as the first program of tests/mpx5-sudo's `echotty` image:
+ * passwd bob as root, then su root and sudo /bin/id -u as bob, whose
+ * password rule is tests/mpx5-sudo.d/sudoers.pw's.
  *
  * A program that writes its prompt and only then turns the echo off
  * leaves a moment in which a password typed at once is echoed back to the
@@ -57,6 +59,8 @@ struct prog {
 
 static const struct prog PROGS[] = {
     {"E1", "passwd", "New password: ", 0, {"passwd", "bob", 0, 0}},
+    {"E2", "su", "Password: ", 1, {"su", "root", 0, 0}},
+    {"E3", "sudo", "[sudo] password for bob: ", 1, {"sudo", "/bin/id", "-u", 0}},
 };
 
 static void say(const char *fmt, ...) {
