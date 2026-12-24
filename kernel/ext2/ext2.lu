@@ -4415,9 +4415,9 @@ fn dh_grow(s: u64) -> bool {
 }
 
 /// px264: the table a slot without one needs for its whole directory, taken when block 0 (at `a`, of a directory of
-/// `nb` blocks of `b` bytes) is seeded: the records block 0 holds, times its blocks, at 3/4 load, in a power of two of
-/// pages, at most DH_MAXP. So one pass sizes it once and no doubling moves its entries. False, nothing taken, when the
-/// slot has a table or a page is refused: it then grows from one page as before.
+/// `nb` blocks of `b` bytes) is seeded: the names block 0 holds (not `.` and `..`), times its blocks, at 3/4 load, in a
+/// power of two of pages, at most DH_MAXP. So one pass sizes it once and no doubling moves its entries. False, nothing
+/// taken, when the slot has a table or a page is refused: it then grows from one page as before.
 fn dh_size(s: u64, nb: u64, a: u64, b: u64) -> bool {
     if sw(s + S_PAGES) != 0 {
         return false
@@ -4429,7 +4429,7 @@ fn dh_size(s: u64, nb: u64, a: u64, b: u64) -> bool {
         if rl < 8 || o + rl > b {
             break
         }
-        if r32(a + o) != 0 {
+        if r32(a + o) != 0 && !is_dot(a + o) {
             recs += 1
         }
         o += rl
