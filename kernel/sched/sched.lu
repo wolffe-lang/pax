@@ -1109,7 +1109,7 @@ pub fn ret_clear() {
 pub fn ret_fast() -> bool {
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
-    let fast = field(c, offset_of(Thread, tracer)) == 0 && ret_word(c) & RET_SELF == 0 && l < SLOTS && ret_word(l) & RET_GROUP == 0
+    let fast = field(c, offset_of(Thread, tracer)) == 0 && ret_word(c) & RET_SELF == 0 && l < SLOTS && ret_word(l) & RET_GROUP == 0 && false
     let i = percpu.index()
     if i < RET_CPUS {
         let a = ret_way_at(i, if fast { RET_FAST } else { RET_FULL })
