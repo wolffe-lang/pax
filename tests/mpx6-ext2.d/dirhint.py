@@ -592,9 +592,48 @@ def readio_selftest():
     return bad
 
 
+def counter_sources(ext2, volume, probe):
+    """Where the ext2-dir line's counters are named, they must agree: kernel/ext2's DIR_COUNTS and dir_name's words,
+    kernel/volume's DIR_COUNTS (procfs writes that many), and dirhint.c's NC and cname. A short volume count drops the
+    last counters from /proc/pax-io and the probe finds no counters at all."""
+    def count(src, pat, where):
+        m = re.search(pat, src, re.M)
+        if not m:
+            raise ValueError(f"{where}: no {pat!r}")
+        return int(m[1])
+    bad = []
+    try:
+        ne = count(ext2, r"^pub const DIR_COUNTS: u64 = (\d+)$", "kernel/ext2")
+        nv = count(volume, r"^pub const DIR_COUNTS: u64 = (\d+)$", "kernel/volume")
+        nc = count(probe, r"^#define NC (\d+)$", "dirhint.c")
+    except ValueError as exc:
+        return [str(exc)]
+    body = re.search(r"^pub fn dir_name\(k: u64\) -> str \{\n(.*?)^\}\n", ext2, re.M | re.S)
+    words = re.findall(r'"([a-z-]+)"', body[1]) if body else []
+    cn = re.search(r"cname\[NC\] = \{(.*?)\};", probe, re.S)
+    cnames = re.findall(r'"([a-z-]+)"', cn[1]) if cn else []
+    if nv != ne:
+        bad.append(f"kernel/volume's DIR_COUNTS is {nv}, kernel/ext2's {ne}: the ext2-dir line would stop short")
+    if len(words) != ne:
+        bad.append(f"kernel/ext2's dir_name names {len(words)} counters, DIR_COUNTS is {ne}")
+    if nc != ne or cnames != words:
+        bad.append(f"dirhint.c reads {nc} counters {cnames}, kernel/ext2 writes {ne} {words}")
+    return bad
+
+
 def selftest():
     bad = []
     src = (ROOT / "kernel/ext2/ext2.lu").read_text()
+    vol, probe = (ROOT / "kernel/volume/volume.lu").read_text(), (D / "dirhint.c").read_text()
+    bad += counter_sources(src, vol, probe)
+    # planted: kernel/volume one counter short, and dirhint.c missing its last name; each must be reported
+    short = re.sub(r"^(pub const DIR_COUNTS: u64 = )(\d+)$", lambda m: m[1] + str(int(m[2]) - 1), vol, count=1,
+                   flags=re.M)
+    if not any("kernel/volume's DIR_COUNTS" in b for b in counter_sources(src, short, probe)):
+        bad.append("a kernel/volume DIR_COUNTS one short was not reported")
+    lacking = re.sub(r',\s*"moved"\}', "}", probe, count=1)
+    if lacking == probe or not any("dirhint.c reads" in b for b in counter_sources(src, vol, lacking)):
+        bad.append("dirhint.c without its last counter name was not reported")
     body = re.search(r"^fn dh_hash\(.*?^\}\n", src, re.M | re.S)
     for c in ("2166136261", "16777619", "0x45d9f3b", "0xfffffff", ">> 16"):
         if not body or c not in body.group(0):
