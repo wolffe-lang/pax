@@ -1604,7 +1604,7 @@ fn put_kept(base: u64, at: u64, a: u64, l: u64, cut: bool) -> u64 {
 
 /// px264: `/proc/pax-io`'s text at `base`: its length. One line so far, kernel/ext2's directory readers' counters
 /// since the boot, every volume's (kernel/ext2's `dir_count`): `ext2-dir lookups L find-blocks F list-blocks E hits H
-/// candidates C false X seeded S discards D drops R evictions V refused N eio I pages P peak-pages K`.
+/// candidates C false X seeded S discards D drops R evictions V refused N eio I pages P peak-pages K moved M`.
 fn paxio(base: u64) -> u64 {
     var n = put_s(base, 0, "ext2-dir")
     var k: u64 = 0
