@@ -141,7 +141,9 @@
 #   - the text kind (`text`, the test build at 16; tests/mpx6-smp.d/text-rows.py, its probe textprobe.c): with
 #     /proc/pax-cpus's text padded past two frame edges (`pax.textpad=9000`), PAXCPUS-READS (one open read whole, a byte
 #     at a time, 4,097 bytes at a time, across each edge, into a half-mapped destination and at its end: the same bytes)
-#     and TEXT-CLOSE (100 opens give every frame back); with a frame refused in turn (`pax.textfail=1`),
+#     and TEXT-CLOSE (100 opens give every frame back), and with 20 fake devices giving blocks up
+#     (`pax.givenfake=20`) PAXIO-GIVEN (/proc/pax-io lists the 16 with the most, the rest and their total);
+#     with a frame refused in turn (`pax.textfail=1`),
 #     TEXT-FRAMES-FAIL (each such open ENOMEM, MemFree the same, then a whole text); with a pad past the file's frames
 #     (`pax.textpad=40000`), TEXT-FRAMES-CAP (ENOMEM, MemFree the same, the refusal counted on /proc/pax-io);
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
@@ -319,7 +321,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "zerocheck: pax.smpdebug pax.zerocheck:/bin/smpprobe zerocheck"
         "futexoff: pax.smpdebug:/bin/smpprobe futexoff"
         "exitoff: pax.smpdebug pax.brkgap=100000:/bin/smpprobe exitoff"
-        "text-reads: pax.smpdebug pax.textpad=9000:/bin/textprobe reads"
+        "text-reads: pax.smpdebug pax.textpad=9000 pax.givenfake=20:/bin/textprobe reads"
         "text-fail: pax.smpdebug pax.textpad=9000 pax.textfail=1:/bin/textprobe fail"
         "text-cap: pax.smpdebug pax.textpad=40000:/bin/textprobe cap")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu

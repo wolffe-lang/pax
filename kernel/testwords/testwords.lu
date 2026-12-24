@@ -172,6 +172,17 @@ pub fn text_fail(_k: u64) -> bool {
     false
 }
 
+/// kernel/procfs, for /proc/pax-io's given-up lines: the fake devices the test build counts past kernel/block's; none
+/// as shipped.
+pub fn given_fakes() -> u64 {
+    0
+}
+
+/// A fake device's blocks given up: none as shipped (there are none).
+pub fn given_fake(_k: u64) -> u64 {
+    0
+}
+
 /// CPU 0's tick (kernel/interrupts): nothing as shipped.
 pub fn tick(_t: u64) {}
 

@@ -108,6 +108,9 @@
 //! `text_pad`), so that at 16 processors the text takes more frames than one and its reads cross frame edges; past the
 //! file's frames, its opens are refused. `pax.textfail=K`: kernel/procfs's K-th frame past a text's first (1 its index)
 //! is refused once, then the K+1-th of the next text that takes one, and so on (`text_fail`), each refusal logged.
+//! `pax.givenfake=N`: /proc/pax-io counts N devices past kernel/block's, `fake0` to `fakeN-1`, device k with
+//! (7k mod 5) + 1 blocks given up (`given_fakes`, `given_fake`), so its given-up lines list the 16 with the most and
+//! say the rest (PAXIO-GIVEN).
 
 use boot_info
 use frames
@@ -251,6 +254,7 @@ var waitevery: u64 = 0 // `pax.waitevery=N`'s N (0: none), written once at the b
 var heldevery: u64 = 0 // `pax.heldevery=N`'s N (0: none), written once at the boot
 var textpad: u64 = 0 // `pax.textpad=N`'s N (0: none), written once at the boot
 var textfail: u64 = 0 // the frame past a text's first `text_fail` refuses next (0: none): `pax.textfail=K`'s K, then up
+var givenfake: u64 = 0 // `pax.givenfake=N`'s N (0: none), written once at the boot
 var ts_sent: u64 = 0
 var ts_none: u64 = 0
 var ts_late: u64 = 0
@@ -540,6 +544,26 @@ pub fn start() {
         log.dec(tf as int)
         log.line(" (a test kernel): that frame past a text's first refused, then the next of the next text")
     }
+    let gf = word_ms("pax.givenfake")
+    if gf != 0 {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { givenfake = gf }
+        log.put("testwords: pax.givenfake=")
+        log.dec(gf as int)
+        log.line(" (a test kernel): /proc/pax-io counts that many fake devices with blocks given up")
+    }
+}
+
+/// kernel/procfs, for /proc/pax-io's given-up lines: how many fake devices it counts past kernel/block's
+/// (`pax.givenfake=N`'s N), 0 without the word.
+pub fn given_fakes() -> u64 {
+    // # Safety: written once at the boot (`start`), before any program runs; read only after.
+    unsafe { givenfake }
+}
+
+/// Fake device `k`'s blocks given up: (7k mod 5) + 1, so several devices tie.
+pub fn given_fake(k: u64) -> u64 {
+    (k * 7) % 5 + 1
 }
 
 /// kernel/procfs, at the end of /proc/pax-cpus's text: how many pattern bytes the test build appends (`pax.textpad=N`'s
