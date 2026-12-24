@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# tests/mpx6-confirm: the confirmed installer's checkers (pax#1056).
+#
+#     tests/mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both]
+#                        [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--work DIR] [--dry]
+#
+# The opt-in confirmed installer (pax-install --guided-install) is UEFI only and still refuses before writing.
+# Here test-only checkers drive its transaction, progress record, upgrade policy, account choices and typed
+# phrase on disposable disks, beside the earlier stages' drivers and the BIOS refusal rows. The groups, in order:
+#
+#   transaction  the confirmed transaction end to end under OVMF: review on the held claim, accounts through the
+#                real passwd, the phrase, the seven progress steps, final readback, Done and the shell's return;
+#                stale layouts, cuts at each durable step and recovery on a fresh stick, the reinstall, cold
+#                boots of the installed copy alone with its login; the upgrade policy on a confirmed disk; and
+#                two controls that must stay red (an installed copy with one byte of its EFI loader changed, and
+#                the upgrader as it was before its fix, built from that commit)
+#   claim        the exclusive claim before review, and adoption of the claimed description
+#   custody      the claim held through review, layout and bounds, and through the last write
+#   transport    the writers' transport of the held description, and the mapped writers; with the BIOS
+#                refusal: a confirmed BIOS request refuses before any write call, by its exact words
+#   readback     the full readback, and each planted damage it must find
+#   provenance   the boot medium's provenance: a BIOS boot, an optical boot and a cleared record refuse; UEFI
+#                passes
+#   screens      the confirmed entrance on the serial console and the framebuffer
+#   phrase       the typed phrase, its one retry and its refusals
+#   accounts     the account choices before review
+#   artifacts    last: nothing a password step printed is in what CI uploads
+#
+# Every row names its own firmware (the transaction's rows boot OVMF; claim, adoption, provenance and the BIOS
+# refusal boot BIOS), so the whole suite runs on the merge leg (native BIOS) as on every other native leg. The
+# suite runs on the native tier only; --firmware is accepted and recorded.
+#
+# Accel: kvm when tools/kvm-open opened /dev/kvm for the job (PAX_REQUIRE_KVM=1), tcg otherwise (the weekly
+# never-skip run, a dispatch asking accel=tcg); --accel overrides. Under tcg each row's time bounds are
+# multiplied by TCG_FACTOR.
+#
+# Secrets: the password rows' credentials live only in the terminal controller's memory and are never written.
+# What a password step's terminal printed stays under $work/private, which CI never uploads: the job uploads
+# $work/public alone, and the artifacts row fails if public/ holds a private file or a terminal transcript.
+#
+# Builders: tools/mkinstall tools/mkauth tools/mkpelt tools/mkmount tools/mkdisktools tools/build-kernel
+# tools/fetch-limine tools/fetch-wolf tools/mkinitramfs tools/qemu-halt; the kernel is kernel/kmain_console.lu.
+set -euo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+export PAX_CACHE PAX_BUILD
+GROUPS_ALL="transaction claim custody transport readback provenance screens phrase accounts artifacts"
+TCG_FACTOR=4
+tier=native firmware=bios accel= rows=all dry=0
+work=$PAX_BUILD/mpx6-confirm
+while [ $# -gt 0 ]; do
+    case $1 in
+        --tier) tier=$2; shift 2 ;;
+        --firmware) firmware=$2; shift 2 ;;
+        --accel) accel=$2; shift 2 ;;
+        --rows) rows=$2; shift 2 ;;
+        --work) work=$2; shift 2 ;;
+        --dry) dry=1; shift ;;
+        *) die 'usage: mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both] [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--work DIR] [--dry]' ;;
+    esac
+done
+case $tier in native|both) ;; release) die 'mpx6-confirm runs on the native tier only' ;; *) die 'bad tier' ;; esac
+case $firmware in bios|uefi|both) ;; *) die 'bad firmware' ;; esac
+if [ -z "$accel" ]; then
+    if [ "${PAX_REQUIRE_KVM:-}" = 1 ]; then accel=kvm; else accel=tcg; fi
+fi
+case $accel in kvm|tcg) ;; *) die 'bad accel' ;; esac
+if [ "$rows" = all ]; then rows=$GROUPS_ALL; else rows=$(printf '%s' "$rows" | tr ',' ' '); fi
+for g in $rows; do
+    case " $GROUPS_ALL " in *" $g "*) ;; *) die "unknown row group: $g" ;; esac
+done
+factor=1
+[ "$accel" = tcg ] && factor=$TCG_FACTOR
+export PAX_CONFIRM_ACCEL=$accel PAX_CONFIRM_FACTOR=$factor
+mkdir -p "$work"; work=$(cd "$work" && pwd)
+public=$work/public private=$work/private
+mkdir -p "$public" "$private"
+chmod 700 "$private"
+printf 'mpx6-confirm: tier %s, firmware %s (recorded; each row names its own), accel %s, bound factor %s, groups: %s%s\n' \
+    "$tier" "$firmware" "$accel" "$factor" "$rows" "$([ "$dry" = 1 ] && printf ' (dry: nothing runs)')" | tee "$public/suite.txt"
+
+failed=0
+group_failed() {
+    printf 'FAIL I-confirm-SUITE: group %s did not pass\n' "$1" | tee -a "$public/suite.txt"
+    failed=1
+}
+not_wired() {
+    printf 'FAIL I-confirm-SUITE: group %s is not wired yet\n' "$1" | tee -a "$public/suite.txt"
+    return 1
+}
+
+group_transaction() { not_wired transaction; }
+group_claim() { not_wired claim; }
+group_custody() { not_wired custody; }
+group_transport() { not_wired transport; }
+group_readback() { not_wired readback; }
+group_provenance() { not_wired provenance; }
+group_screens() { not_wired screens; }
+group_phrase() { not_wired phrase; }
+group_accounts() { not_wired accounts; }
+group_artifacts() { not_wired artifacts; }
+
+for g in $rows; do
+    printf '== mpx6-confirm group %s\n' "$g"
+    "group_$g" || group_failed "$g"
+done
+if [ "$failed" = 0 ]; then
+    printf 'mpx6-confirm: PASS\n' | tee -a "$public/suite.txt"
+else
+    printf 'mpx6-confirm: FAIL\n' | tee -a "$public/suite.txt"
+    exit 1
+fi
