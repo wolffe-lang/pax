@@ -231,11 +231,12 @@ static void oc_child(int i) {
    dump), ends the group if that read still shows the caller's key, and only then prints anything; a caller gone by
    that read is a missed try too (`not waiting at the end`). Under KVM the dump printed between the look and the end
    took a median 233 ms of a 252 ms hold, and most failing rounds' callers had returned before their end was sent.
-   The ended line says how long after that read the end was sent (`end-after-seen-us`), and the ender's own time and
-   view as it ended the group: when, and whether the caller was back from its call by then (`ender-after-seen-us`,
-   `caller-back`; `ender none` when the group exited by itself first). A caller still waiting by that read, not yet
-   back when its group was ended, and returning anyway is the refusal's red with the time beside it. A success round
-   is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
+   The ended line says how long that read took (`read-us`), how long after its end the end was sent
+   (`end-after-seen-us`), and the ender's own time and view as it ended the group: when, from the read's end, and
+   whether the caller was back from its call by then (`ender-after-seen-us`, `caller-back`; `ender none` when the
+   group exited by itself first). Under emulation the read itself takes 3 to 55 ms, which is no gap the kernel could
+   act in, so it is never counted as one. A caller still waiting by that read, not yet back when its group was ended,
+   and returning anyway is the refusal's red with the time beside it. A success round is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
 static char oc_before[16384],oc_inwait[16384];
 static void oc_miss(const struct oc_call *c,int t,L child,const struct oc_stats *before,int at_end) {
     int status=-1;if(child>0) wait4(child,&status,0,0);
@@ -258,15 +259,15 @@ static void oc_round(int i,int ended) {
         L child=fork();if(child==0) oc_child(i);
         int seen=child>0 && oc_wait_key(key);
         if(ended && !seen) { oc_miss(c,t,child,&before,0);continue; }
-        int before_copy=0;U pulses=0,gap=0,t0=0;L ni=0;
+        int before_copy=0;U pulses=0,gap=0,t0=0,t1=0;L ni=0;
         if(ended) {
             /* armed: the wait read once more, kept, and the group ended at once while that read still shows the key */
             t0=rdtsc();struct oc_stats w={0};
-            ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);
+            ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);t1=rdtsc(); /* the read's end: the times run from here */
             if(!(ni>0 && oc_stats_parse(oc_inwait,&w) && oc_has(&w,key))) { oc_miss(c,t,child,&before,1);continue; }
             before_copy=oc_untouched() && OC->returned==0;
             if(child>0) OC->end=1; /* its group ends in place while the caller waits: status 0x500 */
-            gap=us_of(rdtsc()-t0);
+            gap=us_of(rdtsc()-t1);
         } else {
             before_copy=seen && oc_untouched() && OC->returned==0;
             oc_dump(c->name,ended,"inwait");
@@ -295,9 +296,9 @@ static void oc_round(int i,int ended) {
         else { ls(&l," pulses ");ld(&l,pulses);ls(&l," ret ");lsd(&l,OC->ret);ls(&l," ok ");ld(&l,OC->ok); }
         ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);
         if(ended) {
-            ls(&l," end-after-seen-us ");ld(&l,gap);
+            ls(&l," read-us ");ld(&l,us_of(t1-t0));ls(&l," end-after-seen-us ");ld(&l,gap);
             /* the ender's own time and view as it ended the group; none when the group exited by itself first */
-            if(OC->endback) { ls(&l," ender-after-seen-us ");ld(&l,OC->endtsc>t0 ? us_of(OC->endtsc-t0) : 0);ls(&l," caller-back ");ld(&l,OC->endback-1); }
+            if(OC->endback) { ls(&l," ender-after-seen-us ");ld(&l,OC->endtsc>t1 ? us_of(OC->endtsc-t1) : 0);ls(&l," caller-back ");ld(&l,OC->endback-1); }
             else ls(&l," ender none");
         }
         le(&l);
