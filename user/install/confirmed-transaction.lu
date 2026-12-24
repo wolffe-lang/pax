@@ -121,14 +121,7 @@ fn confirmed_transaction(c: ReviewCustody, old: CustodyReview, p: Plan, r: Revie
     readback_root(c, p, inputs.readback) else |_| { transaction_failed("ext3 readback", "EFI durable"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("ext3 log", "EFI durable"); return failed }
     transaction_checkpoint(c, inputs, "root-durable") else |_| { transaction_failed("ext3 checkpoint", "ext3 durable"); return failed }
-    // The ESP step already captured the boot files into the working area,
-    // and captures are created exclusively. The final verification reads
-    // them again into a fresh private directory of its own.
-    let final_work = "{inputs.readback.work}/final-readback"
-    fs_create_dir_mode(final_work, 448) else |_| { transaction_failed("final verification", "ext3 durable"); return failed }
-    var final_inputs = copy inputs.readback
-    final_inputs.work = final_work
-    confirm_uefi_readback(c, p, final_inputs) else |_| { transaction_failed("final verification", "ext3 durable"); return failed }
+    confirm_uefi_readback(c, p, inputs.readback) else |_| { transaction_failed("final verification", "ext3 durable"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("verification log", "ext3 durable"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("completion log", "readback verified"); return failed }
     let replay = txn_report(c.file_fd, progress.who) else |_| { transaction_failed("completion readback", "readback verified"); return failed }
