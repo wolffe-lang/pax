@@ -16,10 +16,14 @@ RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits 
               commit again
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
 zero."""
+import pathlib
 import re
 import sys
 
 ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO')
+# RPERMIT-END's tries: the probe sends the end once its looper is seen inside a try, at most this many times
+# (rp3b-probe.h's RP_END_TRIES); a try whose end met no held try and no fault is tried again.
+TRIES = 4
 LINES = {
     'race': r'tries (\d+) committed (\d+) revoked (\d+) refused (\d+) bad (\d+) duties (\d+) pending (\d+) rip-r (\d+) '
             r'rip-n (\d+) rip-other (\d+) signals (\d+) sent (\d+) iters (\d+) early (\d+) late (\d+) returned (\d+) '
@@ -122,6 +126,12 @@ def fixture(**edit):
     return ''.join(f'SMP-RP3B {k} {v}\n' for k, v in lines.items())
 
 
+def endtries(k):
+    """K missed end tries, as the probe prints them: none held at the end, no fault, the child's status exit_group(9)."""
+    return ''.join(f'SMP-RP3B endtry {t} missed committed 2 revoked 0 bad 0 duties 2 status 2304 early 0 late 0 '
+                   f'returned 2 gapmax 600 look 1 back 1\n' for t in range(1, k + 1))
+
+
 def selftest():
     cases = [
         ('green', fixture(), set()),
@@ -155,14 +165,48 @@ def selftest():
             'SMP-RP3B veto set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
             'SMP-RP3B veto absent: the kernel answered ENOSYS'), {'RPERMIT-VETO'}),
         ('missing', fixture().replace('SMP-RP3B end', 'SMP-RP3B ended'), {'RPERMIT-END'}),
+        # The end held (pax#1055's shape for this row): the sibling's exit_group sent once the looper is seen inside a
+        # try; a try whose end found none held and no fault is printed as missed and tried again with a fresh child.
+        ('held in its third try, two missed before: green', endtries(2) + fixture(), set()),
+        ('held in its last try (three missed): green', endtries(3) + fixture(), set()),
+        ('a missed try past the bound, then held', endtries(TRIES) + fixture(), {'RPERMIT-END'}),
+        ('none held in the bound: a forcing failure, said as one', endtries(TRIES) + fixture().replace(
+            'SMP-RP3B end committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
+            f'SMP-RP3B endtry none held in {TRIES} tries'), {'RPERMIT-END'}),
+        ('a none-held line unlike its printed tries', endtries(2) + fixture().replace(
+            'SMP-RP3B end committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
+            f'SMP-RP3B endtry none held in {TRIES} tries'), {'RPERMIT-END'}),
+        ('missed tries out of order', endtries(2).replace('endtry 2 ', 'endtry 3 ') + fixture(), {'RPERMIT-END'}),
+        ('a missed try that held one (revoked 1)', endtries(1).replace('revoked 0', 'revoked 1') + fixture(),
+         {'RPERMIT-END'}),
+        ('a missed try with an early commit: red by its own words', endtries(1).replace('early 0', 'early 1') + fixture(),
+         {'RPERMIT-END'}),
+        ('a missed try whose child ended otherwise', endtries(1).replace('status 2304', 'status 0') + fixture(),
+         {'RPERMIT-END'}),
+        ('an early commit in the held try: red as before', endtries(1) + fixture(end=('early 0', 'early 1')),
+         {'RPERMIT-END'}),
         ('duplicate', fixture() + 'SMP-RP3B traced seize 0 committed-at-seize 1 committed-after 1 refused-tracer 1 '
                                   'event 1 status 1792\n', {'RPERMIT-RACE'}),
     ]
     bad = [name for name, text, want in cases if {r for r, w in evaluate(text).items() if w} != want]
+    # the words a reader acts on: a forcing failure is never read as a kernel fault, a fault never as a forcing failure
+    words = (('none held: a forcing failure', endtries(TRIES) + fixture().replace(
+                 'SMP-RP3B end committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
+                 f'SMP-RP3B endtry none held in {TRIES} tries'),
+              f'not held: no try held at the end in {TRIES} tries (a forcing failure, not a kernel fault)'),
+             ('an early commit: its words as before', fixture(end=('early 0', 'early 1')),
+              '1 early commits after the end was written (a caller returned past a known end; bad 0, late 0)'),
+             ('no exposure in one try (the probe without its look): its words as before',
+              fixture(end=('revoked 1', 'revoked 0')), 'no try held at the end (revoked 0, duties 2: no exposure)'))
+    bad += [name for name, text, want in words if evaluate(text)['RPERMIT-END'] != [want]]
+    # the probe's bound is the judge's
+    probe = (pathlib.Path(__file__).with_name('rp3b-probe.h')).read_text()
+    if re.findall(r'^#define RP_END_TRIES (\d+)$', probe, re.M) != [str(TRIES)]:
+        bad.append(f'the probe\'s RP_END_TRIES is not the judge\'s TRIES ({TRIES})')
     if bad:
         print('FAIL RP3B-RUNTIME-SELFTEST: ' + ', '.join(bad))
         return 1
-    print(f'PASS RP3B-RUNTIME-SELFTEST: {len(cases)} of {len(cases)} cases as expected')
+    print(f'PASS RP3B-RUNTIME-SELFTEST: {len(cases) + len(words)} of {len(cases) + len(words)} cases as expected')
     return 0
 
 

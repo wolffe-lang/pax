@@ -3820,7 +3820,13 @@ for name, body, fails, why in (
         ('no journal veto (the 3c rows commit)', RP['fixture']().replace(
             'SMP-RP3B veto set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
             'SMP-RP3B veto absent: the kernel answered ENOSYS'), {'RPERMIT-VETO'},
-         r'^FAIL RPERMIT-VETO smp=N rp3b: no journal veto \(ENOSYS\)$')):
+         r'^FAIL RPERMIT-VETO smp=N rp3b: no journal veto \(ENOSYS\)$'),
+        ('the end held in its third try, two missed', RP['endtries'](2) + RP['fixture'](), set(), None),
+        ('the end never held in its bound (a forcing failure)', RP['endtries'](RP['TRIES']) + RP['fixture']().replace(
+            'SMP-RP3B end committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
+            f"SMP-RP3B endtry none held in {RP['TRIES']} tries"), {'RPERMIT-END'},
+         rf"^FAIL RPERMIT-END smp=N rp3b: not held: no try held at the end in {RP['TRIES']} tries \(a forcing failure, "
+         r'not a kernel fault\)$')):
     for n in (4, 16):
         serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
         case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
