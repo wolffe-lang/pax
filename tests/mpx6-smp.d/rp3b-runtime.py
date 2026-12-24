@@ -6,7 +6,9 @@ RPERMIT-RACE  (race) revoked tries > 0 (exposure), no early commit (a committed 
               and those taken one instruction later (N) at most R / 100 (SYSRET's interrupt shadow, Intel's text: none);
               (traced) the seize succeeded, no try of the traced thread committed after it, at least one refused for its
               tracer, its PTRACE_EVENT_EXIT stop seen, the child's status exit_group(7)
-RPERMIT-END   revoked tries > 0 (a try held at the end), no early commit, duty writes stamped, status exit_group(9)
+RPERMIT-END   revoked tries > 0 (a try held at the end), no early commit, duty writes stamped, status exit_group(9);
+              the end sent once the looper is seen inside a try, a missed end tried again with a fresh child at most
+              TRIES times; an end never held in them is a forcing failure, named as one (end_why)
               Both report, never judge, the bad commits (a duty write stamped inside the window at least 2,000 cycles,
               on two processors' clocks, before the commit: what a writer delayed between its stamp and its revoke
               makes with no fault, a host preempting its processor there) and the late ones (the writer still between
@@ -90,27 +92,71 @@ def evaluate(text):
             out['RPERMIT-RACE'].append('no try refused for its tracer (no exposure)')
         if event != 1 or status != 7 << 8:
             out['RPERMIT-RACE'].append(f'no PTRACE_EVENT_EXIT stop or a wrong status (event {event}, status {status})')
-    if end is None:
-        out['RPERMIT-END'].append('missing, duplicate or malformed end line')
-    else:
-        committed, revoked, bad, duties, status, early, late, returned, gapmax = end
-        if early:
-            out['RPERMIT-END'].append(f'{early} early commits after the end was written (a caller returned past a known '
-                                      f'end; bad {bad}, late {late})')
-        if returned != duties:
-            out['RPERMIT-END'].append(f'{returned} duty writes returned from put_field of {duties} stamped (the witness '
-                                      'unread)')
-        if revoked == 0 or duties == 0:
-            out['RPERMIT-END'].append(f'no try held at the end (revoked {revoked}, duties {duties}: no exposure)')
-        if status != 9 << 8:
-            out['RPERMIT-END'].append(f'the child\'s status {status}, want {9 << 8}')
+    out['RPERMIT-END'] += end_why(text, end)
     return out
+
+
+def end_faults(revoked, bad, duties, status, early, late, returned):
+    """An end try's faults, the same words for a held try and a missed one: an early commit, a duty write whose
+    put_field never returned, the child's status not exit_group(9)."""
+    why = []
+    if early:
+        why.append(f'{early} early commits after the end was written (a caller returned past a known end; bad {bad}, '
+                   f'late {late})')
+    if returned != duties:
+        why.append(f'{returned} duty writes returned from put_field of {duties} stamped (the witness unread)')
+    if status != 9 << 8:
+        why.append(f'the child\'s status {status}, want {9 << 8}')
+    return why
+
+
+def end_why(text, end):
+    """RPERMIT-END. The probe sends the sibling's exit_group once its looper is seen inside a try (pax#1055's shape for
+    this row), at most TRIES times, each with a fresh child. A try whose end met no held try and no fault is printed as
+    missed (`endtry T missed ...`) and tried again; the held try, or a try with a fault, prints the end line. A fault is
+    red in its own words whichever line carries it; an end never held in the bound asked the kernel nothing, so it is a
+    forcing failure, said as one, never a kernel fault. One end line with no try lines (the probe before its look) is
+    judged as before, its exposure included."""
+    why = []
+    tries = re.findall(r'^SMP-RP3B endtry (\d+) missed (.*)$', text, re.M)
+    none = re.findall(r'^SMP-RP3B endtry none held in (\d+) tries$', text, re.M)
+    if [int(t) for t, _ in tries] != list(range(1, len(tries) + 1)):
+        why.append('its missed tries out of order or repeated: ' + repr([int(t) for t, _ in tries]))
+    for t, rest in tries:
+        m = re.fullmatch(LINES['end'] + r' look ([12]) back ([01])', rest)
+        if not m:
+            why.append(f'a malformed missed try {t}')
+            continue
+        committed, revoked, bad, duties, status, early, late, returned, gapmax, look, back = (int(x) for x in m.groups())
+        if revoked or duties == 0:
+            why.append(f'missed try {t} held a try or stamped no duty (revoked {revoked}, duties {duties})')
+        why += [f'missed try {t}: ' + w for w in end_faults(revoked, bad, duties, status, early, late, returned)]
+    if none:
+        if len(none) != 1 or end is not None:
+            why.append('a none-held line beside an end line, or two')
+        elif int(none[0]) != len(tries):
+            why.append(f'its none-held line names {none[0]} tries, {len(tries)} printed')
+        else:
+            why.append(f'not held: no try held at the end in {none[0]} tries (a forcing failure, not a kernel fault)')
+        return why
+    if end is None:
+        return why + ['missing, duplicate or malformed end line']
+    if len(tries) >= TRIES:
+        why.append(f'{len(tries)} missed tries before the held one, past the bound of {TRIES}')
+    committed, revoked, bad, duties, status, early, late, returned, gapmax = end
+    why += end_faults(revoked, bad, duties, status, early, late, returned)
+    if revoked == 0 or duties == 0:
+        # kept in its place among the faults' words: early, returned, exposure, status
+        why.insert(len(why) - (status != 9 << 8),
+                   f'no try held at the end (revoked {revoked}, duties {duties}: no exposure)')
+    return why
 
 
 def info(text):
     if re.search(r'^SMP-RP3B absent', text, re.M):
         return 'no dispatch (ENOSYS)'
-    return f'race {parse(text, "race")}; traced {parse(text, "traced")}; end {parse(text, "end")}'
+    missed = len(re.findall(r'^SMP-RP3B endtry \d+ missed ', text, re.M))
+    return f'race {parse(text, "race")}; traced {parse(text, "traced")}; end {parse(text, "end")} after {missed} missed'
 
 
 def fixture(**edit):
