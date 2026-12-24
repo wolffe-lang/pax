@@ -11,3 +11,6 @@ python3 -I tests/mpx6-cpus.d/census.py . --check tests/mpx6-cpus.d/inventory.jso
 python3 -I tests/mpx6-cpus.d/protections.py tests/mpx6-cpus.d/inventory.json > "$PAX_BUILD/cpu-protections.json"
 cmp tests/mpx6-cpus.d/protections.json "$PAX_BUILD/cpu-protections.json"
 printf 'PASS CPU-PROTECTIONS every explicit exclusion site classified\n'
+# An application processor's record must fit the pages kernel/smp maps for it (record-fit.py says why).
+python3 -I tests/mpx6-cpus.d/record-fit.py --selftest
+python3 -I tests/mpx6-cpus.d/record-fit.py .
