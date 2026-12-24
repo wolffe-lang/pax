@@ -4411,7 +4411,41 @@ fn dh_put(ix: u64, cap: u64, tag: u64, e: u64) {
 /// nothing changed, past DH_MAXP or when a page is refused.
 fn dh_grow(s: u64) -> bool {
     let on = sw(s + S_PAGES)
-    let nn = if on == 0 { 1 } else { on * 2 }
+    dh_resize(s, if on == 0 { 1 } else { on * 2 })
+}
+
+/// px264: the table a slot without one needs for its whole directory, taken when block 0 (at `a`, of a directory of
+/// `nb` blocks of `b` bytes) is seeded: the records block 0 holds, times its blocks, at 3/4 load, in a power of two of
+/// pages, at most DH_MAXP. So one pass sizes it once and no doubling moves its entries. False, nothing taken, when the
+/// slot has a table or a page is refused: it then grows from one page as before.
+fn dh_size(s: u64, nb: u64, a: u64, b: u64) -> bool {
+    if sw(s + S_PAGES) != 0 {
+        return false
+    }
+    var recs: u64 = 0
+    var o: u64 = 0
+    while o + 8 <= b {
+        let rl = r16(a + o + 4)
+        if rl < 8 || o + rl > b {
+            break
+        }
+        if r32(a + o) != 0 {
+            recs += 1
+        }
+        o += rl
+    }
+    let want = recs * nb
+    var nn: u64 = 1
+    while nn < DH_MAXP && nn * DH_PAGE_E * 3 < want * 4 {
+        nn = nn * 2
+    }
+    dh_resize(s, nn)
+}
+
+/// Slot `s`'s table at `nn` pages (a power of two), its entries moved in their chains' order: false, nothing
+/// changed, past DH_MAXP or when a page is refused.
+fn dh_resize(s: u64, nn: u64) -> bool {
+    let on = sw(s + S_PAGES)
     if nn > DH_MAXP {
         count(DC_REFUSED)
         return false
@@ -4468,48 +4502,54 @@ fn dh_grow(s: u64) -> bool {
     true
 }
 
-/// The record at offset `o` of logical block `fb` as slot `s`'s entry for the name of hash `h`: false when the entry
-/// cannot name it or the table has no room.
-fn dh_insert(s: u64, h: u64, fb: u64, o: u64) -> bool {
-    if fb >= E_MAXFB || o >= E_MAXO {
-        return false
-    }
-    let n = sw(s + S_PAGES)
-    if n == 0 || (sw(s + S_COUNT) + 1) * 4 > n * DH_PAGE_E * 3 {
-        if !dh_grow(s) {
-            return false
-        }
-    }
-    let tag = sw(s + S_TAG)
-    dh_put(sw(s + S_INDEX), sw(s + S_PAGES) * DH_PAGE_E, tag, (tag << 58) | (h << 30) | (fb << 10) | (o / 4))
-    put_sw(s + S_COUNT, sw(s + S_COUNT) + 1)
-    true
-}
-
-/// Logical block `fb` of slot `s`'s directory, its bytes at `a` (just asked for): its records become entries when
-/// every block before it has (the slot's seeded prefix). True when the block was seeded. A record `find` would stop
-/// at (a wrong record length) or one an entry cannot name stops the slot's seeding for the epoch.
-fn dh_seed(v: u64, s: u64, fb: u64, a: u64) -> bool {
+/// Logical block `fb` of slot `s`'s directory of `nb` blocks, its bytes at `a` (just asked for): its records become
+/// entries when every block before it has (the slot's seeded prefix). True when the block was seeded. A record `find`
+/// would stop at (a wrong record length), one an entry cannot name, or a table that cannot grow stops the slot's
+/// seeding for the epoch. px264: block 0 sizes the table for the whole directory (`dh_size`), and the slot's words are
+/// read once a block, its count written once.
+fn dh_seed(v: u64, s: u64, fb: u64, a: u64, nb: u64) -> bool {
     if sw(s + S_STOP) != 0 || sw(s + S_SEEDED) != fb {
         return false
     }
     let b = bs(v)
+    if fb == 0 {
+        let _sized = dh_size(s, nb, a, b)
+    }
+    let tag = sw(s + S_TAG)
+    var ix = sw(s + S_INDEX)
+    var cap = sw(s + S_PAGES) * DH_PAGE_E
+    var n = sw(s + S_COUNT)
     var o: u64 = 0
     while o + 8 <= b {
         let rl = r16(a + o + 4)
         if rl < 8 || o + rl > b {
+            put_sw(s + S_COUNT, n)
             put_sw(s + S_STOP, 1)
             return false
         }
         if r32(a + o) != 0 {
             let nl = r8(a + o + 6)
-            if 8 + nl > rl || !dh_insert(s, dh_hash(a + o + 8, nl), fb, o) {
+            if 8 + nl > rl || fb >= E_MAXFB || o >= E_MAXO {
+                put_sw(s + S_COUNT, n)
                 put_sw(s + S_STOP, 1)
                 return false
             }
+            if cap == 0 || (n + 1) * 4 > cap * 3 {
+                put_sw(s + S_COUNT, n)
+                if !dh_grow(s) {
+                    put_sw(s + S_STOP, 1)
+                    return false
+                }
+                ix = sw(s + S_INDEX)
+                cap = sw(s + S_PAGES) * DH_PAGE_E
+                n = sw(s + S_COUNT)
+            }
+            dh_put(ix, cap, tag, (tag << 58) | (dh_hash(a + o + 8, nl) << 30) | (fb << 10) | (o / 4))
+            n += 1
         }
         o += rl
     }
+    put_sw(s + S_COUNT, n)
     put_sw(s + S_SEEDED, fb + 1)
     count(DC_SEEDED)
     true
@@ -4748,7 +4788,7 @@ fn find(v: u64, d: u64, name: u64, len: u64, hint: bool) -> (u64, u64, u64, u64)
             if a == 0 {
                 return (BAD, 0, 0, BAD) // pax#926: a block that could not be read is no block without the name
             }
-            if s != 0 && seeds > 0 && dh_seed(v, s, fb, a) {
+            if s != 0 && seeds > 0 && dh_seed(v, s, fb, a, nb) {
                 seeds -= 1
             }
             var o: u64 = 0
@@ -4814,7 +4854,7 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
                 return (LOOKUP_BAD, 0, 0, 0, sz) // pax#926: never the end of the directory
             }
             if s != 0 {
-                let _sd = dh_seed(v, s, fb, a)
+                let _sd = dh_seed(v, s, fb, a, sz / b)
             }
             var o: u64 = 0
             while o + 8 <= b {
