@@ -61,7 +61,7 @@ index 359f9531c..523c115c8 100644
      // # Safety: isr.S's RDMSR of IA32_GS_BASE, which pax_ap_entry set.
      percpu.put(rec, percpu.GS_SEEN, unsafe { pax_rdmsr(GS_BASE) })
 +    // the test build's record tail: this processor's own first touch of its record's second page
-+    percpu.put(rec, percpu.TAIL, percpu.get(rec, percpu.INDEX))
++    percpu.put(rec, percpu.TAIL, percpu.get(rec, percpu.INDEX) + 1)
      // # Safety: the boot processor's control state (`start_aps` published
      // it before the record): the same CPU model's bits, CR4.OSXSAVE before
      // XSETBV; EFER's LME and LMA as they already are.
