@@ -654,15 +654,27 @@ def proc(tagname):
 KLOCK_WORDS = ('klock-wait', 'klock-free', 'klock-waits')
 
 
-def klock_words(p):
-    """The kernel lock's wait counters of each processor on a boot, runs or idle line of the read `p`: ({cpu: (wait
-    cycles, free cycles, entries that waited)}, [the processors on such a line missing a word])."""
+def locks(tagname):
+    """The probe's read of /proc/pax-held beside its read `tagname` of /proc/pax-cpus (`SMP-LOCKS <tag>`): each
+    processor line's wait counters for the kernel lock, {cpu: {word: count}}; {} when there is no such read."""
+    m = re.search(rf'^SMP-LOCKS {tagname} begin\n(.*?)^SMP-LOCKS {tagname} end$', text, re.M | re.S)
+    if not m:
+        return {}
+    return {int(c[1]): {k: int(v) for k, v in re.findall(r'\b(klock-waits|klock-wait|klock-free|klock-timed) (\d+)\b', c[2])}
+            for c in re.finditer(r'^cpu (\d+) takes (.*)$', m[1], re.M)}
+
+
+def klock_words(tagname):
+    """The kernel lock's wait counters of each processor on a boot, runs or idle line of the read `tagname` of
+    /proc/pax-cpus, from its /proc/pax-held line read beside it: ({cpu: (wait cycles, free cycles, entries that
+    waited)}, [the processors on such a line missing a word])."""
     got, miss = {}, []
-    for i, c in sorted(p['cpus'].items()):
+    w = locks(tagname)
+    for i, c in sorted(proc(tagname)['cpus'].items()):
         if c['state'] not in ('boot', 'runs', 'idle'):
             continue
-        if all(k in c['words'] for k in KLOCK_WORDS):
-            got[i] = tuple(c['words'][k] for k in KLOCK_WORDS)
+        if all(k in w.get(i, {}) for k in KLOCK_WORDS):
+            got[i] = tuple(w[i][k] for k in KLOCK_WORDS)
         else:
             miss.append(i)
     return got, miss
@@ -709,9 +721,9 @@ def held_parse(body):
     mm = re.search(r'^klock-held return n (\d+) signal (\d+) handback (\d+) release (\d+)$', body, re.M)
     out['ret'] = dict(zip(('n', 'signal', 'handback', 'release'), map(int, mm.groups()))) if mm else None
     out['cpus'] = {int(c[1]): dict(takes=int(c[2]), timed=int(c[3]), cycles=int(c[4]),
-                                   inner=dict(zip(HELD_INNER, map(int, c.groups()[4:]))))
-                   for c in re.finditer(r'^cpu (\d+) takes (\d+) timed (\d+) cycles (\d+) inner (\d+) (\d+) (\d+) (\d+)$',
-                                        body, re.M)}
+                                   inner=dict(zip(HELD_INNER, map(int, c.groups()[4:8]))))
+                   for c in re.finditer(r'^cpu (\d+) takes (\d+) timed (\d+) cycles (\d+) inner (\d+) (\d+) (\d+) (\d+)'
+                                        r'(?: klock-wait \d+ klock-free \d+ klock-waits \d+ klock-timed \d+)?$', body, re.M)}
     if len(out['cpus']) != out['ncpus']:
         return f"{len(out['cpus'])} processor lines for `cpus {out['ncpus']}`"
     return out
@@ -4306,7 +4318,7 @@ elif a.kind == 'memory':
     elif not proc('klockwait-1') or not proc('klockwait-2'):
         fail(row, 'no /proc/pax-cpus read around the slow call (`klockwait-1`, `klockwait-2`)')
     else:
-        (w1, m1), (w2, m2) = klock_words(proc('klockwait-1')), klock_words(proc('klockwait-2'))
+        (w1, m1), (w2, m2) = klock_words('klockwait-1'), klock_words('klockwait-2')
         d, hz, calls = int(kw[1]), int(kw[2]), int(kw[7])
         a0, a1, b0, b1 = apart(kw)
         ms = max(hz // 1000, 1)
@@ -4359,7 +4371,7 @@ elif a.kind == 'memory':
         t1, t2 = (re.search(tsre, kreads.get(k, ''), re.M) for k in (15, 16))
         if not t2:
             return None, 'no `turnstall` line in the read after the rounds (`SMP-MEM klock 16`): no `pax.turnstall` acted'
-        (w1, m1), (w2, m2) = klock_words(p1), klock_words(p2)
+        (w1, m1), (w2, m2) = klock_words('klockfree-1'), klock_words('klockfree-2')
         a0, a1, b0, b1 = apart(kf)
         r = dict(rounds=int(kf[1]), hz=int(kf[2]), a=a0, b=b0, calls=int(kf[7]), stall=int(t2[1]),
                  sent=int(t2[2]) - (int(t1[2]) if t1 else 0), none=int(t2[3]) - (int(t1[3]) if t1 else 0),
@@ -4415,7 +4427,7 @@ if a.kind in ('one', 'nosmp', 'detail'):
     reads = [(k, p) for k, p in reads if p is not None]
     why = []
     for k, p in reads:
-        got, miss = klock_words(p)
+        got, miss = klock_words(k)
         if miss:
             why.append(f'`{k}`: no klock-wait words on processors {miss}')
         nz = [f'cpu {i} klock-wait {v[0]} klock-free {v[1]} klock-waits {v[2]}' for i, v in sorted(got.items()) if any(v)]
@@ -4436,18 +4448,17 @@ if a.kind in ('one', 'nosmp', 'detail'):
 # E`, each processor's line `klock-timed T`, and T is exactly ceil(klock-waits / E): kernel/klock times a processor's
 # first waited entry and then one in E, counting every waited entry, both under the lock the reader holds. Silent on a
 # kernel before the wait counters (no klock-wait word anywhere).
-wreads = [(m[1], proc(m[1])) for m in re.finditer(r'^SMP-PROC (\S+) begin$', text, re.M)]
-wreads = [(k, p) for k, p in wreads if p is not None and any('klock-wait' in c['words'] for c in p['cpus'].values())]
+wreads = [(m[1], proc(m[1]), locks(m[1])) for m in re.finditer(r'^SMP-PROC (\S+) begin$', text, re.M)]
+wreads = [(k, p, w) for k, p, w in wreads if p is not None and any('klock-wait' in c for c in w.values())]
 if wreads:
     row = 'KLOCK-WAIT-SAMPLE'
     why = []
-    for k, p in wreads:
+    for k, p, ws in wreads:
         e = p['wevery']
         if e is None or e < 1:
             why.append(f'`{k}`: no `klock wait-every` line')
             continue
-        for i, c in sorted(p['cpus'].items()):
-            w = c['words']
+        for i, w in sorted(ws.items()):
             if 'klock-wait' not in w:
                 continue
             if 'klock-timed' not in w:
@@ -4458,9 +4469,9 @@ if wreads:
     if why:
         fail(row, '; '.join(why[:3]), why[3:])
     else:
-        last = wreads[-1][1]
+        last, lw = wreads[-1][1], wreads[-1][2]
         ok(row, f"{len(wreads)} read{'s' if len(wreads) != 1 else ''}, every {last['wevery']}: each processor's timed "
-                f"waits ceil(waits / every) ({sum(c['words'].get('klock-waits', 0) for c in last['cpus'].values())} "
+                f"waits ceil(waits / every) ({sum(c.get('klock-waits', 0) for c in lw.values())} "
                 f"waits at `{wreads[-1][0]}`)")
 
 # KLOCK-HELD-SAMPLE (every kind whose probe read /proc/pax-held): each read present and whole, and on each
