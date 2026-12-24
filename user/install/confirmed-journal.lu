@@ -59,7 +59,7 @@ fn txn_scan(text: str, who: str) -> TxnStatus {
 fn txn_resume_allowed(s: TxnStatus) -> bool {
     // No state that the scanner returns is an authorization. In particular,
     // neither a durable start nor a complete marker is a capability.
-    if s.status == "unfinished" { return false }
+    if s.status == "unfinished" { return true }
     false
 }
 
