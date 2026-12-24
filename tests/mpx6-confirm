@@ -88,10 +88,6 @@ group_failed() {
     printf 'FAIL I-confirm-SUITE: group %s did not pass\n' "$1" | tee -a "$public/suite.txt"
     failed=1
 }
-not_wired() {
-    printf 'FAIL I-confirm-SUITE: group %s is not wired yet\n' "$1" | tee -a "$public/suite.txt"
-    return 1
-}
 
 # The installer before its upgrade-policy commits (the commit before "Specify empty slot and guarded upgrade
 # policy witnesses"): the transaction group's legacy control builds pax-install from it, in a scratch tree.
@@ -173,15 +169,58 @@ group_transaction() {
     [ "$dry" = 0 ] || args+=(--dry)
     python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/transaction.py" "${args[@]}"
 }
-group_claim() { not_wired claim; }
-group_custody() { not_wired custody; }
-group_transport() { not_wired transport; }
-group_readback() { not_wired readback; }
-group_provenance() { not_wired provenance; }
-group_screens() { not_wired screens; }
-group_phrase() { not_wired phrase; }
-group_accounts() { not_wired accounts; }
-group_artifacts() { not_wired artifacts; }
+# The earlier stages' builds, once for every group that boots them: the kernel, pax-install and each check mode a
+# driver starts, the disk tools with paxpart, mount, Limine and the native witnesses.
+GUEST_MODES="claim-check adopt-diagnostic custody-check last-write-check transport-check mapped-writer-check readback-baseline-check readback-check phrase-check accounts-check"
+GUEST_WITNESSES="claim-witness last-write-witness transport-observer provenance-witness adopt-diagnostic:adopt-diagnostic-native readback-select readback-root accounts-passwd-witness"
+gbuilt=
+guest_build() {
+    [ -z "$gbuilt" ] || return 0
+    gbin=$work/build/guest
+    local w src name
+    [ "$dry" = 1 ] || { rm -rf "$gbin"; mkdir -p "$gbin/bin"; }
+    if [ "$dry" = 1 ]; then
+        PAX_WOLF=${PAX_WOLF:-'(dry) tools/fetch-wolf'}
+    else
+        PAX_WOLF=${PAX_WOLF:-$("$PAX_ROOT/tools/fetch-wolf")} ||
+            { printf 'FAIL I-confirm-SUITE: build step failed: tools/fetch-wolf\n' | tee -a "$public/suite.txt"; return 1; }
+    fi
+    export PAX_WOLF
+    step "$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$gbin/kernel" || return 1
+    if [ "$dry" = 0 ]; then cp "$gbin/kernel/kmain_console.elf" "$gbin/kernel.elf" || return 1; fi
+    step "$PAX_ROOT/tools/mkinstall" "$gbin/bin" || return 1
+    for m in $GUEST_MODES; do step "$PAX_ROOT/tools/mkinstall" "$gbin/bin" "$m" || return 1; done
+    step "$PAX_ROOT/tools/mkdisktools" "$gbin/dt" paxgpt paxfat paxext2 paxpart || return 1
+    step "$PAX_ROOT/tools/mkmount" "$gbin/mount" || return 1
+    for w in $GUEST_WITNESSES; do
+        src=${w%%:*}; name=${w#*:}
+        step cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/$src.c" -o "$gbin/$name" || return 1
+    done
+    step "$PAX_ROOT/tools/fetch-limine" || return 1
+    load_limine_pin
+    if [ "$dry" = 0 ]; then ln -sfn "$LIMINE_DIR" "$gbin/limine" || return 1; fi
+    gbuilt=1
+}
+guest_group() {
+    guest_build || return 1
+    local args=("$PAX_ROOT" "$gbin" "$private" "$public" --group "$1")
+    [ "$dry" = 0 ] || args+=(--dry)
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/guestrows.py" "${args[@]}"
+}
+group_claim() { guest_group claim; }
+group_custody() { guest_group custody; }
+group_transport() { guest_group transport; }
+group_readback() { guest_group readback; }
+group_provenance() { guest_group provenance; }
+group_screens() { guest_group screens; }
+group_phrase() { guest_group phrase; }
+group_accounts() { guest_group accounts; }
+# Last: nothing any group kept for upload is a console log, a typed-input record, an image or a password prompt.
+group_artifacts() {
+    local args=("$public")
+    [ "$dry" = 0 ] || args+=(--dry)
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/artifacts.py" "${args[@]}"
+}
 
 for g in $rows; do
     printf '== mpx6-confirm group %s\n' "$g"
