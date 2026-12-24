@@ -1627,7 +1627,7 @@ fn paxcpus(base: u64) -> u64 {
 ///                        not hold; the units read by group and kind; the requests by kind; the repeats by reuse
 ///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
 ///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
-///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
+///                        drops, evictions, refused pages, EIO answers, pages now and at peak, entries moved
 /// An io line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
 /// fills whole; the ext2-dir line (at most 445 bytes) only when it starts 448 or more short. The twelve take at most
 /// 2,662 bytes, every count at its twenty digits, so all are always written; `more N` would say how many were not.

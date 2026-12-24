@@ -101,8 +101,8 @@ pub fn dev_of(v: u64) -> u64 {
     ext2.dev_of(v)
 }
 
-/// kernel/ext2's `DIR_COUNTS`, as it is there.
-pub const DIR_COUNTS: u64 = 14
+/// kernel/ext2's `DIR_COUNTS`, as it is there (procfs writes this many on the ext2-dir line).
+pub const DIR_COUNTS: u64 = 15
 
 /// kernel/ext2's `dir_count`, as it is there.
 pub fn dir_count(k: u64) -> u64 {
