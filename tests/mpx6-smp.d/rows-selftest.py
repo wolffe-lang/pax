@@ -1543,6 +1543,71 @@ case('share at 2 where one processor runs threads (stage 1)', share_text(2, line
      SH2, set(), {'SMP-SHARE'}, why=r'round 0: 2 threads on 1 processors that run threads, want 3 on 2')
 
 
+# --- SIG-PROMPT: the sigprompt kind ---------------------------------------------------------------
+# A signal raised on one processor is taken at the target thread's next return to ring 3: 20 raises of each of four
+# cases, the getppid loop's handler at most 2 calls past the count read as the raise returned, the spinner's within 1 ms
+# (timed). sp_lines: `late(case, k)` the calls past (the loop) or the microseconds (the spinner), None for `taken no`;
+# `tid`/`sig` change what one sample says.
+SP_SIG = {'call thread': 10, 'call process': 12, 'spin thread': 10, 'spin process': 12}
+
+
+def sp_lines(late=lambda c, k: 1 if c.startswith('call') else 40, samples=20, status='0x0', tid=None, sig=None,
+             cases=tuple(SP_SIG), done=True):
+    out = ''
+    for c in cases:
+        for k in range(samples):
+            v = late(c, k)
+            if v is None:
+                out += f'SMP-SIGPROMPT {c} {k} taken no\n'
+                continue
+            ok_tid = 'no' if tid == (c, k) else 'yes'
+            s = sig[1] if sig and sig[0] == (c, k) else SP_SIG[c]
+            if c.startswith('call'):
+                before = 1000 * k + 5000
+                out += f'SMP-SIGPROMPT {c} {k} before {before} after {before + 1} at {before + 1 + v} tid-ok {ok_tid} sig {s}\n'
+            else:
+                out += f'SMP-SIGPROMPT {c} {k} latency-us {v} tid-ok {ok_tid} sig {s}\n'
+    return out + (f'SMP-SIGPROMPT done samples {samples} status {status}\n' if done else '')
+
+
+def sp_text(n=4, **kw):
+    p = proc(n)
+    return head('sigprompt') + block('start', p) + active_line(n) + sp_lines(**kw) + block('end', p) + tail()
+
+
+SPK = ['--kind', 'sigprompt', '--smp', '4', '--host-cpus', '8']
+SPR = {'SIG-PROMPT'}
+case('sigprompt: every raise taken at the next return: SIG-PROMPT green', sp_text(), SPK, SPR, set(),
+     says=r'^PASS SIG-PROMPT smp=4 sigprompt: 20 raises of each, every one taken by the second thread as sent: in the '
+          r'getppid loop at most 1 calls past the raise\'s return \(2 allowed\), at the spinner within 40 us \(1000 allowed\)')
+case('sigprompt: 2 calls past (the bound): green', sp_text(late=lambda c, k: 2 if c.startswith('call') else 40), SPK, SPR,
+     set())
+case('sigprompt: 3 calls past in the loop, the process\'s signal: red',
+     sp_text(late=lambda c, k: 3 if (c, k) == ('call process', 7) else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     why=r'call process 7: taken at call 12004, 3 past the 12001 read as the raise returned \(12000 before it\), 2 at most')
+case('sigprompt: a process\'s signal never taken in the loop (the plant nogroup): red',
+     sp_text(late=lambda c, k: None if c == 'call process' else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     why=r'call process 0: no handler ran within a second of the raise')
+case('sigprompt: the spinner\'s process signal 1500 us late under KVM: red',
+     sp_text(late=lambda c, k: 1500 if (c, k) == ('spin process', 3) else 1 if c.startswith('call') else 40), SPK, set(),
+     SPR, why=r'spin process 3: taken 1500 us after the raise, 1000 at most')
+case('sigprompt: the spinner 1500 us late under TCG: printed, not gated',
+     sp_text(late=lambda c, k: 1500 if c.startswith('spin') else 1), SPK, SPR, set(), meta=TCG,
+     says=r'^PASS SIG-PROMPT smp=4 sigprompt: .* at the spinner within 1500 us \(printed: ')
+case('sigprompt: the loop 3 calls past under TCG: red still (a count, not a time)',
+     sp_text(late=lambda c, k: 3 if (c, k) == ('call thread', 0) else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     meta=TCG, why=r'call thread 0: taken at call 5004, 3 past')
+case('sigprompt: the leader took the process\'s signal: red', sp_text(tid=('call process', 2)), SPK, set(), SPR,
+     why=r'call process 2: taken by another thread or as another signal')
+case('sigprompt: another signal taken: red', sp_text(sig=(('spin thread', 4), 12)), SPK, set(), SPR,
+     why=r'spin thread 4: taken by another thread or as another signal')
+case('sigprompt: a case cut short: red', sp_text(cases=('call thread', 'call process', 'spin thread')), SPK, set(), SPR,
+     why=r'spin process: 0 raises printed of 20')
+case('sigprompt: the process ended badly: red', sp_text(status='0x100'), SPK, set(), SPR,
+     why=r'the process ended with status 0x100, 0x0 wanted')
+case('sigprompt: the probe never finished: red', sp_text(done=False), SPK, set(), SPR, why=r'no `SMP-SIGPROMPT done`')
+
+
 
 # --- pax#852: the wake kind ------------------------------------------------------------------------
 # SLEEP-TICKS, WAKE-DISPATCHES and URGENT-RESCHED count events (tick boundaries, dispatches, RESCHEDs), so each holds
