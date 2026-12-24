@@ -79,10 +79,11 @@ static L after(const char *s, U n, const char *key) {
 static L memfree(void) { L n = readall("/proc/meminfo", scratch, sizeof scratch); return n < 0 ? n : after(scratch, (U)n, "MemFree:"); }
 static L refused(void) { L n = readall("/proc/pax-io", scratch, sizeof scratch); return n < 0 ? n : after(scratch, (U)n, "text-refused"); }
 /* Every page of the probe's buffers written once, and each file read once: no page the probe faults in later and no
-   first-read cost of its own counts against a MemFree comparison. */
-static void settle(void) {
+   first-read cost of its own counts against a MemFree comparison. `cpus` 0 leaves /proc/pax-cpus unread: under
+   `pax.textfail` its open would spend a refusal before the probe's own opens (the fail mode's). */
+static void settle(int cpus) {
     for (U i = 0; i < TEXT_MAX; i += 4096) { body[i] = 0; again[i] = 0; scratch[i] = 0; }
-    readall("/proc/pax-cpus", again, sizeof again);
+    if (cpus) readall("/proc/pax-cpus", again, sizeof again);
     readall("/proc/pax-io", scratch, sizeof scratch);
     memfree(); memfree();
 }
@@ -118,7 +119,7 @@ static void read_at(L fd, U off, U want, const char *what) {
 }
 static void reads(void) {
     struct ln l; l.n = 0;
-    settle();
+    settle(1);
     L fd = sc(NR_OPEN, "/proc/pax-cpus", 0, 0);
     if (fd < 0) { l.n = 0; ls(&l, "TEXT-READ open got "); lsd(&l, fd); le(&l); return; }
     L n = sc(NR_READ, fd, body, sizeof body);
@@ -152,7 +153,7 @@ static void reads(void) {
     if (io > 0) out(scratch, (U)io);
     l.n = 0; ls(&l, "TEXT-IO end len "); lsd(&l, io); le(&l);
     /* TEXT-CLOSE: 100 opens of the padded file, each read whole and closed, give every frame back */
-    settle();
+    settle(1);
     L m0 = memfree(), bad_open = 0, bad_len = 0;
     for (int i = 0; i < 100; i++) {
         L f = sc(NR_OPEN, "/proc/pax-cpus", 0, 0);
@@ -167,7 +168,8 @@ static void reads(void) {
 }
 static void fail(void) {
     struct ln l;
-    settle();
+    settle(0);
+    say("TEXT-FAIL begin"); /* every refusal the test build logs from here is one of these opens' */
     for (int i = 1; i <= 12; i++) {
         L m0 = memfree();
         L fd = sc(NR_OPEN, "/proc/pax-cpus", 0, 0);
@@ -182,7 +184,7 @@ static void fail(void) {
 }
 static void cap(void) {
     struct ln l;
-    settle();
+    settle(1);
     for (int i = 1; i <= 2; i++) {
         L r0 = refused(), m0 = memfree();
         L fd = sc(NR_OPEN, "/proc/pax-cpus", 0, 0);
