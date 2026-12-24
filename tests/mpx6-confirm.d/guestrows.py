@@ -244,11 +244,13 @@ def run_row(a, group, row, factor):
     fails = [s for s in out if s.startswith('FAIL ')]
     if rc == want_rc and all(out.count(s) == 1 for s in lines) and all(s in lines for s in fails):
         return report(group, name, lines, control), True
-    reds = [s for s in fails if s not in lines] + [s for s in guest_reds(scan_dir(a, group, name, work))
-                                                   if s not in lines and s not in fails]
-    if reds:
-        return [f'FAIL I-confirm-{group.upper()}/{name}: {s[len("FAIL "):]}' for s in reds], False
     why = [s for s in stderr.decode(errors='replace').splitlines() if s.startswith('FAIL ')]
+    # A driver's own named verdict on standard error (not its -SETUP fault line) is a rule's red too.
+    named = [s for s in why if s.startswith('FAIL I-confirm-') and not s.split(':', 1)[0].endswith('-SETUP')]
+    reds = [s for s in fails if s not in lines] + [s for s in guest_reds(scan_dir(a, group, name, work))
+                                                   if s not in lines and s not in fails] + named
+    if reds:
+        return [f'FAIL I-confirm-{group.upper()}/{name}: {s[len("FAIL "):][:300]}' for s in dict.fromkeys(reds)], False
     reason = (f'no result within {seconds} s' if rc is None else why[-1][len('FAIL '):][:300] if why else
               f'exit {rc} (wanted {want_rc}), lines {out!r}'[:300])
     return [f'FAIL I-confirm-{group.upper()}/{name}: harness: {reason}'], False
