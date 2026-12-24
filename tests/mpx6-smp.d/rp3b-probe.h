@@ -12,6 +12,8 @@
    - end:    a child process's thread holds 2,000,000-cycle tries; a sibling calls exit_group(9); the counts, the
              status;
    - veto:   (Car 3c) the journal veto set, 200 tries; cleared, 200 more;
+   - untraced: a forked process's own main thread (no tracer; fork records its creating thread in its trace record
+             for its life) makes 1,000 tries; every thread's counters (19..29) read around it (RPERMIT-UNTRACED);
    - counts: 100 tries whose compute refuses (a1 = RP_REFUSE), then, read last and in this order, every thread's tries
              by outcome since the boot (the test words' counters 19..29: the `all` line) and /proc/pax-cpus' `fast`
              line, the dispatch's own counts (RPERMIT-COUNTS). */
@@ -99,6 +101,26 @@ static void rp_veto(struct ln *l) {
     ls(l, "SMP-RP3B veto set-tries 200 refused-veto "); ld(l, v1); ls(l, " committed-while-set "); ld(l, c1);
     ls(l, " committed-after-clear "); ld(l, rp_get(RP_COMMITTED) - c1); le(l);
 }
+/* untraced: a forked process's main thread, untraced, 1,000 tries: refused for a trace word none (fork's bookkeeping
+   is no duty of the locked return), committed almost all; the counters of every thread read around it */
+static U rp_refused_all(void) {
+    U t = 0;
+    for (int c = 0; c < 9; c++) t += rp_get(RP_ALL_REFUSED + c);
+    return t;
+}
+static void rp_untraced(struct ln *l) {
+    U c0 = rp_get(RP_ALL_COMMITTED), v0 = rp_get(RP_ALL_REVOKED), f0 = rp_refused_all(), t0 = rp_get(RP_ALL_REFUSED + 5);
+    L pid = fork();
+    if (pid == 0) {
+        for (int i = 0; i < 1000; i++) rp_call(2000);
+        exit_group(11);
+    }
+    int st = -1;
+    wait4(pid, &st, 0, 0);
+    ls(l, "SMP-RP3B untraced tries 1000 committed "); ld(l, rp_get(RP_ALL_COMMITTED) - c0);
+    ls(l, " revoked "); ld(l, rp_get(RP_ALL_REVOKED) - v0); ls(l, " refused "); ld(l, rp_refused_all() - f0);
+    ls(l, " refused-trace "); ld(l, rp_get(RP_ALL_REFUSED + 5) - t0); ls(l, " status "); lsd(l, st); le(l);
+}
 /* counts: 100 tries whose compute refuses; then every thread's tries by outcome and the dispatch's own counts, no try
    between the two reads */
 static void rp_counts(struct ln *l) {
@@ -181,5 +203,6 @@ static void row_rp3b(void) {
     ls(&l, " bad "); ld(&l, rp_get(RP_BAD)); ls(&l, " duties "); ld(&l, rp_get(RP_DUTIES)); ls(&l, " status ");
     lsd(&l, cs); rp_witness(&l); le(&l);
     rp_veto(&l);
+    rp_untraced(&l);
     rp_counts(&l);
 }
