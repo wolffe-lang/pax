@@ -78,8 +78,10 @@ mkdir -p "$work"; work=$(cd "$work" && pwd)
 public=$work/public private=$work/private
 mkdir -p "$public" "$private"
 chmod 700 "$private"
-printf 'mpx6-confirm: tier %s, firmware %s (recorded; each row names its own), accel %s, bound factor %s, groups: %s%s\n' \
-    "$tier" "$firmware" "$accel" "$factor" "$rows" "$([ "$dry" = 1 ] && printf ' (dry: nothing runs)')" | tee "$public/suite.txt"
+# Lines a record may require hold no regular-expression metacharacters, so a fixed-string check and a pattern
+# check of the same line agree.
+printf 'mpx6-confirm: tier %s, firmware %s recorded, each row names its own; accel %s, bound factor %s, groups: %s%s\n' \
+    "$tier" "$firmware" "$accel" "$factor" "$rows" "$([ "$dry" = 1 ] && printf '; dry, nothing runs')" | tee "$public/suite.txt"
 
 failed=0
 group_failed() {
@@ -183,7 +185,9 @@ group_artifacts() { not_wired artifacts; }
 
 for g in $rows; do
     printf '== mpx6-confirm group %s\n' "$g"
+    t0=$SECONDS
     "group_$g" || group_failed "$g"
+    printf 'TIME group %s %s s\n' "$g" "$((SECONDS - t0))" | tee -a "$public/suite.txt"
 done
 if [ "$dry" = 1 ]; then
     printf 'mpx6-confirm: DRY (nothing ran)\n' | tee -a "$public/suite.txt"
