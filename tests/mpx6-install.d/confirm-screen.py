@@ -8,6 +8,9 @@ import subprocess
 import sys
 
 D = runpy.run_path(str(Path(__file__).with_name('disk-screen.py')))
+# The confirmed suite's accelerator and bound multiplier (tests/mpx6-confirm); alone: KVM, its bounds.
+ACCEL = os.environ.get('PAX_CONFIRM_ACCEL', 'kvm')
+FACTOR = int(os.environ.get('PAX_CONFIRM_FACTOR', '1'))
 DISK = 'PAX installer / Choose a disk (read-only)'
 LAYOUT = 'PAX installer / Choose a layout (read-only)'
 PROMPT = 'Disk choice: '
@@ -48,8 +51,8 @@ def boot(repo, here, stick, drives, kernel, leg, accel, inputs):
     with (here/'halt.log').open('wb') as halt:
         result = subprocess.run([str(repo/'tools/qemu-halt'), '--firmware', 'bios', '--boot-ahci',
                                  '--elf', str(kernel), '--accel', accel, '--serial', str(log),
-                                 '--timeout', '60', '--marker', 'halt', *args, str(stick)],
-                                stdout=halt, stderr=halt, timeout=240)
+                                 '--timeout', str(60 * FACTOR), '--marker', 'halt', *args, str(stick)],
+                                stdout=halt, stderr=halt, timeout=240 * FACTOR)
     text = log.read_text(errors='replace').replace('\r\n', '\n')
     meta = log.with_suffix('.log.meta').read_text()
     receipt = (here/'halt.log').read_text()
