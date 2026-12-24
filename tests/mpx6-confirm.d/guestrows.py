@@ -109,7 +109,7 @@ def rows(group):
             def common(b, w, s=strict, k=kind):
                 extra = ['--strict', '--contender', b / 'claim-witness'] if s else []
                 return [w.parent / k, w.parent / f'{k}-records', b / 'bin', b / 'dt', b / 'mount', b / 'kernel.elf',
-                        b / 'limine', b / 'readback-select', b / 'readback-root', *extra]
+                        b / 'limine', b / ('readback-select-strict' if s else 'readback-select'), b / 'readback-root', *extra]
             out.append((f'readback-{kind}-setup', INSTALL / 'readback-baseline.py', lambda b, w, c=common: [*c(b, w), '--setup'],
                         ('VERIFIED real legacy tools, clean FAT/ext3 controls and all six independently prepared changes before any guest',),
                         0, False, True, 900))
