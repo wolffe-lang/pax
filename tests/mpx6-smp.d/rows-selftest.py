@@ -62,8 +62,16 @@ def proc(n, active=None, started=None, stage=2, cur=None, user=100, tlb=5, cap=N
     return head + body
 
 
+LOCK_RE = r' klock-wait \d+ klock-free \d+ klock-waits \d+(?: klock-timed \d+)?'
+
+
 def block(tagname, p):
-    return f'SMP-PROC {tagname} begin\n{p}SMP-PROC {tagname} end\n'
+    """The probe's copy of /proc/pax-cpus `p` and its read of /proc/pax-held beside it: each processor's wait counters
+    for the kernel lock (written on `p`'s lines by `proc`) on its pax-held line instead."""
+    held = ''.join(f'cpu {m[1]} takes 0 timed 0 cycles 0 inner 0 0 0 0{"".join(re.findall(LOCK_RE, m[2]))}\n'
+                   for m in re.finditer(r'^cpu (\d+) apic \d+ (?:boot|runs|idle) (.*)$', p, re.M))
+    return (f'SMP-PROC {tagname} begin\n{re.sub(LOCK_RE, "", p)}SMP-PROC {tagname} end\n'
+            f'SMP-LOCKS {tagname} begin\n{held}SMP-LOCKS {tagname} end\n')
 
 
 def online(n):

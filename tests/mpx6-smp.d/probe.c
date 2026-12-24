@@ -176,13 +176,22 @@ static L readfile(const char *path, char *buf, U cap) {
     sc(NR_CLOSE, fd, 0, 0);
     return (L)n;
 }
+/* /proc/pax-cpus copied (`SMP-PROC <tag>`), and /proc/pax-held right after it (`SMP-LOCKS <tag>`: each processor's
+   wait counters for the kernel lock are on its pax-held line), both read before either is printed. */
+static char lbuf[32768];
 static void census(const char *tag) {
     struct ln l;
     L n = readfile("/proc/pax-cpus", pbuf, sizeof pbuf);
+    L h = readfile("/proc/pax-held", lbuf, sizeof lbuf);
     l.n = 0; ls(&l, "SMP-PROC "); ls(&l, tag); ls(&l, n < 0 ? " missing" : " begin"); le(&l);
-    if (n < 0) return;
-    sc(NR_WRITE, 1, pbuf, n);
-    l.n = 0; ls(&l, "SMP-PROC "); ls(&l, tag); ls(&l, " end"); le(&l);
+    if (n >= 0) {
+        sc(NR_WRITE, 1, pbuf, n);
+        l.n = 0; ls(&l, "SMP-PROC "); ls(&l, tag); ls(&l, " end"); le(&l);
+    }
+    l.n = 0; ls(&l, "SMP-LOCKS "); ls(&l, tag); ls(&l, h < 0 ? " missing" : " begin"); le(&l);
+    if (h < 0) return;
+    sc(NR_WRITE, 1, lbuf, h);
+    l.n = 0; ls(&l, "SMP-LOCKS "); ls(&l, tag); ls(&l, " end"); le(&l);
 }
 #define MAXC 64
 enum { ST_NONE, ST_BOOT, ST_RUNS, ST_IDLE, ST_STOPPED, ST_NEVER, ST_PARKED, ST_OTHER };
@@ -3464,8 +3473,8 @@ static void mem_overtakes(void) {
 /* --- The kernel lock's wait counters (KLOCK-WAIT-COUNT, KLOCK-FREE-COUNT) --------------------------------------------
    Two threads of one process, A (this one) and B, each spinning on its own processor. KLOCK-WAIT-COUNT: B calls getpid
    back to back while A makes one slow call (getppid with SLOW_MARK, which a test kernel holds `pax.slowcall` ms under
-   the kernel lock): B's processor waits for the lock about as long as the call, held, never free. /proc/pax-cpus is
-   copied before and after (`klockwait-1`, `klockwait-2`); the line says the call's cycles as A read them, the TSC's
+   the kernel lock): B's processor waits for the lock about as long as the call, held, never free. /proc/pax-cpus and
+   /proc/pax-held are copied before and after (`klockwait-1`, `klockwait-2`); the line says the call's cycles as A read them, the TSC's
    rate, each thread's processor before and after, and B's calls. KLOCK-FREE-COUNT: 20 rounds, each a getppid with
    STALL_MARK, which a test kernel given `pax.turnstall=CYCLES` holds 2 ms and ends by stalling the processor whose
    ticket is the next turn (B's, waiting in its getpid) CYCLES cycles inside its spin, then at once a getpid of A's own:
