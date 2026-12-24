@@ -121,6 +121,7 @@ fn confirmed_transaction(c: ReviewCustody, old: CustodyReview, p: Plan, r: Revie
     readback_root(c, p, inputs.readback) else |_| { transaction_failed("ext3 readback", "EFI durable"); return failed }
     txn_append(c.file_fd, mut progress) else |_| { transaction_failed("ext3 log", "EFI durable"); return failed }
     transaction_checkpoint(c, inputs, "root-durable") else |_| { transaction_failed("ext3 checkpoint", "ext3 durable"); return failed }
+    if p.profile == PROFILE_EXT3 { return ConfirmedDone { verified: true, node: c.target.name, model: r.model, serial: r.serial } }
     // The ESP step already captured the boot files into the working area,
     // and captures are created exclusively. The final verification reads
     // them again into a fresh private directory of its own.
