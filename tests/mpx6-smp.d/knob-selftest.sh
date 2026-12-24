@@ -13,13 +13,14 @@
 #   KNOB-REFUSED    PAX_SMP=0 or a word is refused by name (exit 2), QEMU never started
 #   KNOB-TOUR-TIME  tools/tour time with PAX_SMP=4 asks QEMU for `-smp 4` (its .meta's cmd too)
 #   KNOB-TOUR-BOOT  tools/tour boot with PAX_SMP=4 asks QEMU for `-smp 4`
-#   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's forty-one image specs byte-identical (rows-cap.sh;
+#   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's forty-six image specs byte-identical (rows-cap.sh;
 #                       the count is the list's, so an image added there is counted here by hand, its cap decided;
 #                       the kernel lock's detail image boots one processor, so it takes no cap)
-#   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the four ends gain ` pax.cpus=4`, the other thirty-five as they were
+#   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the four ends gain ` pax.cpus=4`, the other forty as they were
 #                       (pickdeaf, pickdeaftcg, placework, placeworktcg, pickwork, pickworktcg, pickclash, pickclashtcg and picksame name `pax.cpus=4` themselves, as panic and panicbusy do: left as they are)
 #                       (share, asked only, among them: it boots at every processor, as leave does; px166, stage 3a: rank,
-#                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked)
+#                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked;
+#                       sigprompt, which boots at 4 and pins its two threads to CPUs 0 and 1)
 #   KNOB-ROWS-REFUSED   SMP_ROWS_CAP 0, a word or 65 refused, and 4 under the hosted run (GITHUB_ACTIONS=true):
 #                       tests/mpx6-smp exits 2 with the knob's own refusal line, before any self-test or build
 set -uo pipefail
@@ -89,8 +90,8 @@ for spec in "${images[@]}"; do
         *) [ "$got" = "$spec" ] && changed=$((changed + 1)) ;;
     esac
 done
-row KNOB-ROWS-UNSET $(( want != 45 || same != 45 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 45 of 45)"
-row KNOB-ROWS-SET $(( want != 45 || changed != 45 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
+row KNOB-ROWS-UNSET $(( want != 46 || same != 46 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 46 of 46)"
+row KNOB-ROWS-SET $(( want != 46 || changed != 46 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
 codes=
 for v in 0 four 65; do
     # SMP_KINDS names no kind: a knob let through dies at that check (exit 1), never runs a boot
