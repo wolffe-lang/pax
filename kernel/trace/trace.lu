@@ -393,6 +393,7 @@ pub fn signal_stop(f: u64, sig: u64, code: u64, from: u64, status: u64, info: u6
         // ptrace(2): a PTRACE_SYSCALL tracee cut out of a waiting call stops at
         // the call's exit first, rax the -ERESTART* code; the signal's stop is next.
         trace_state.set_pend(s, sig, code, from, status, info)
+        sched.ret_mark(s) // the walk takes the signal's stop after the exit's
         return syscall_stop(f, 3)
     }
     return signal_stop_now(f, sig, code, from, status, info)
@@ -457,6 +458,7 @@ pub fn before_exit(f: u64, nr: u64, status: u64) -> u64 {
     if sched.tracer_of(s) == 0 || trace_state.options(s) & 0x40 == 0 { return 0 }
     if nr == 231 { sched.trace_group_exit(status) } // exit_group: the others stop too
     trace_state.set_exit_pending(s, 1)
+    sched.ret_mark(s)
     trace_state.set_exit_nr(s, nr)
     trace_state.set_exit_status(s, status)
     event_stop(f, 6, status)
@@ -516,6 +518,7 @@ fn request_signal(s: u64, sig: u64) {
         trace_state.set_signal_info(s, sched.sig_info(sched.I_USER, sched.self_tid(), 0, cred.uid(sched.proc_area(sched.self_slot()), cred.REAL)))
     }
     trace_state.set_inject_sig(s, sig)
+    sched.ret_mark(s) // the tracee walks and takes it at its next return
 }
 
 /// Ring-3 asynchronous snapshots are outside the last completed syscall.
