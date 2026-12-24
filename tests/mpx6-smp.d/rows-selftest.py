@@ -3754,6 +3754,14 @@ for n in (4,16):
     oc_expect(f'armed, the end sent long after the caller was last seen waiting, its group gone by itself, at {n}: still the refusal red, said late',n,
               OCLIB['ended_variant'](OCLIB['fixture'](n),'readlinkat','endlate'),False,
               why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: readlinkat: caller ended in place by its group was not refused before output/effect, or resumed \(last seen waiting 3000000 us before its end was sent, and its group had exited by itself: the end came late\)')
+    # under emulation the read before the end takes tens of ms of its own: the end's times run from that read's end, and
+    # the line between a fault and a late end is a tenth of the boot's hold word (pax.brkgap), not one accelerator's
+    oc_expect(f'armed, a 54 ms read before the end and the ender 600 us after it, not refused, at {n}: the fault\'s words',n,
+              OCLIB['ended_variant'](OCLIB['fixture'](n),'getcwd','slowread'),False,
+              why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: getcwd: caller ended in place by its group was not refused before output/effect, or resumed \(still waiting by its key 600 us before its group was ended, not yet back from its call\)')
+    oc_expect(f'armed, a 54 ms read before the end and the ender 12 ms after it, not refused, at {n}: said late',n,
+              OCLIB['ended_variant'](OCLIB['fixture'](n),'uname','slowlate'),False,
+              why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: uname: caller ended in place by its group was not refused before output/effect, or resumed \(last seen waiting 12000 us before its group was ended, past a tenth of its 100000 us hold: the end came late\)')
 
 RM = runpy.run_path(str(HERE / 'remap-runtime.py'))
 for name, meta, edit, failure in (
