@@ -16,8 +16,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the locked way and are answered as before. The store lands in a frame that stays the caller's until the call
   returns: interrupts stay off from the system call to its return, nothing on the way answers a shootdown, and every
   free of a user frame waits for the shootdown's answers. Setting the wall clock is still refused. tests/mpx6-smp
-  adds a `clock` kind (CLOCK-FAST-TAKEN, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO, -UNMAP) and
-  CLOCK-FAST-STATIC.
+  adds a `clock` kind (CLOCK-FAST-TAKEN, -FORKED, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO, -UNMAP)
+  and CLOCK-FAST-STATIC; -FORKED calls from a forked and exec'd process's main thread, as every compiler process does.
 
 - **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
   application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
