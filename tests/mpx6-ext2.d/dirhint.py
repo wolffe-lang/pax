@@ -34,7 +34,9 @@ Rows (DH-<boot>-<check>; each prints `PASS|FAIL <row> got=... [want=...]`, a val
           duplicate, no mismatch between getdents and fstatat, no stat error; a pass stopped at its cap is a NOTE),
           <dir>-visits (lookup visits plus seeded blocks at most N + 2B, and PAIRS more for dcoll; hits N, find-blocks
           0, not stopped: the structural row), dcoll-false (exactly PAIRS collisions met), warm (hits 1, candidates at
-          most 2, find-blocks 0), miss (ENOENT, find-blocks B), peak (peak-pages at most PEAK, 12 MiB)
+          most 2, find-blocks 0), miss (ENOENT, find-blocks B), peak (peak-pages at most PEAK, 12 MiB),
+          <dir>-moves (no entry moved by a doubling over the pass: the table sized once at block 0), d250000-peak
+          with --sizes all (that directory's own peak at most OWN_PEAK, 1,025 pages)
   cold:   early (find-blocks 1, seeded at most 1, a right answer), miss (ENOENT, find-blocks B, seeded at most 16)
   change: unlink (discards moved; ENOENT after), recreate (the created inode), rename (discards moved by at least 2;
           ENOENT at the old name, the old inode at the new), image (e2fsck -fn clean; /a's and /b's listings in the
@@ -69,6 +71,7 @@ ENOENT, EIO = 2, 5
 PAIRS = 60
 FULL_CAP = 600  # a directory's pass, guest seconds
 PEAK = 3072  # pages the hints may hold at their peak (12 MiB): a table's doubling holds the old one until it moves
+OWN_PEAK = 1025  # the 250,000 directory's own table at its peak: 1,024 pages and the index, sized once
 SILENCE = 300.0
 UUID = {"small": "02640264-0264-4264-8264-000000000001", "large": "02640264-0264-4264-8264-000000000002",
         "rw": "02640264-0264-4264-8264-000000000003", "fill": "02640264-0264-4264-8264-000000000004"}
@@ -392,6 +395,16 @@ class Runner:
                 if dn == "dcoll":
                     self.row(name("dcoll-false"), None if notes else dl["false"] == PAIRS, f"false={dl['false']}",
                              f"false {PAIRS} (each pair's later name meets the earlier's entry once)")
+                # one sizing a pass: the table taken once, at block 0, so no doubling moves an entry
+                self.row(name(f"{dn}-moves"), None if notes else dl.get("moved") == 0, f"moved={dl.get('moved')}",
+                         "moved 0 (the table sized once, when block 0 is seeded)")
+                if dn == "d250000":
+                    # its own peak: the peak after its pass less the pages held after the pass before it (dcoll's)
+                    before = (checks.get("full /mnt/dcoll delta") or {}).get("pages")
+                    own = dl["peak-pages"] - before if before is not None else None
+                    self.row(name("d250000-peak"), None if notes else own is not None and own <= OWN_PEAK,
+                             f"own={own} peak-pages={dl['peak-pages']} pages-before={before}",
+                             f"own peak <= {OWN_PEAK} (1,024 table pages and the index, no doubling's overlap)")
             for chk, kind, dn in (("warm", "small", "d8193"), ("warm-l", "large", "d250000"),
                                   ("miss", "small", "d8193"), ("miss-l", "large", "d250000")):
                 if kind == "large" and self.a.sizes != "all":
@@ -607,7 +620,8 @@ def selftest():
     text = ("DH start\nDH full /mnt/d8193 names=8193 dups=0 mismatch=0 staterr=0 getdents=0 stopped=0 ms=10 "
             "digest=00000000000000aa\nDH full /mnt/d8193 delta lookups=8193 find-blocks=0 list-blocks=8193 "
             "hits=8193 candidates=8193 false=0 seeded=33 discards=0 drops=0 evictions=0 refused=0 eio=0 pages=33 "
-            "peak-pages=33\nDH warm rc=0 errno=0 ino=99\nDH warm delta lookups=1 find-blocks=0 list-blocks=0 hits=1 "
+            "peak-pages=33 moved=0\nDH warm rc=0 errno=0 ino=99\n"
+            "DH warm delta lookups=1 find-blocks=0 list-blocks=0 hits=1 "
             "candidates=1 false=0 seeded=0 discards=0 drops=0 evictions=0 refused=0 eio=0 pages=33 peak-pages=33\n"
             "DH io end lookups=1 find-blocks=0 list-blocks=0 hits=1 candidates=1 false=0 seeded=0 discards=0 drops=0 "
             "evictions=0 refused=0 eio=0 pages=33 peak-pages=33\nDH DONE\nhalt\n")
@@ -637,8 +651,15 @@ def selftest():
     with contextlib.redirect_stdout(buf):
         r.judge("big", text, None)
     if not re.search(r"^PASS DH-big-d8193-visits ", buf.getvalue(), re.M) or \
-            not re.search(r"^PASS DH-big-warm ", buf.getvalue(), re.M):
+            not re.search(r"^PASS DH-big-warm ", buf.getvalue(), re.M) or \
+            not re.search(r"^PASS DH-big-d8193-moves ", buf.getvalue(), re.M):
         bad.append("the hinted numbers did not pass:\n" + buf.getvalue())
+    # a planted doubling: entries moved over the pass must fail its moves row
+    buf = sio.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r.judge("big", text.replace("peak-pages=33 moved=0", "peak-pages=33 moved=11904"), None)
+    if not re.search(r"^FAIL DH-big-d8193-moves got=moved=11904 ", buf.getvalue(), re.M):
+        bad.append("a doubling planted in d8193's pass did not fail its moves row:\n" + buf.getvalue())
     # the race and eviction rows: a stale answer must fail the answers row; no eviction must fail the receipt
     race = ("DH race rounds=1500 passes=90 checked=700 wrong=0 stale={s} lost={l} unknown=0 held={h} stable=2000 "
             "missing=0 dups=0 stablebad=0 writer={w}\n")
