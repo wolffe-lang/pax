@@ -1629,8 +1629,8 @@ fn paxcpus(base: u64) -> u64 {
 ///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
 ///                        drops, evictions, refused pages, EIO answers, and pages held now and at peak
 /// An io line is written only when it starts 400 bytes or more short of the page's end, which the longest (334 bytes)
-/// fills whole; the ext2-dir line (at most 418 bytes) only when it starts 420 or more short. The twelve take at most
-/// 2,635 bytes, every count at its twenty digits, so all are always written; `more N` would say how many were not.
+/// fills whole; the ext2-dir line (at most 445 bytes) only when it starts 448 or more short. The twelve take at most
+/// 2,662 bytes, every count at its twenty digits, so all are always written; `more N` would say how many were not.
 fn paxio(base: u64) -> u64 {
     let lines: u64 = 12
     var n: u64 = 0
@@ -1657,7 +1657,7 @@ fn paxio(base: u64) -> u64 {
     if n < PAGE - 400 { n = io_line(base, n, "io-kind", block.L_KIND, kinds); k += 1 }
     if n < PAGE - 400 { n = io_line(base, n, "io-kreq", block.L_KREQ, "cold reread written untracked"); k += 1 }
     if n < PAGE - 400 { n = io_line(base, n, "io-reuse", block.L_REUSE, "2m 8m 32m 128m 512m 2g more"); k += 1 }
-    if n < PAGE - 420 {
+    if n < PAGE - 448 {
         n = put_s(base, n, "ext2-dir") // px264
         var d: u64 = 0
         while d < volume.DIR_COUNTS {

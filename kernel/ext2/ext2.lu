@@ -438,7 +438,7 @@ const DW: u64 = VOLS * VW
 /// px264: the directory readers' counters (`dir_count`, /proc/pax-io's `ext2-dir` line), every volume's, since the
 /// boot, at DW + k. A visit is one directory block asked of the cache: `find`'s walk (DC_FIND), `entry_at`'s
 /// (DC_LIST), a hint's candidate (DC_CANDS).
-pub const DIR_COUNTS: u64 = 14
+pub const DIR_COUNTS: u64 = 15
 const DC_LOOKUPS: u64 = 0 // `lookup`s asked
 const DC_FIND: u64 = 1 // blocks `find` asked for (every caller's walk)
 const DC_LIST: u64 = 2 // blocks `entry_at` asked for (one a listed entry)
@@ -453,6 +453,7 @@ const DC_REFUSED: u64 = 10 // a page refused (the cap, or frames below the floor
 const DC_EIO: u64 = 11 // hint candidates whose map or block could not be read: EIO
 const DC_PAGES: u64 = 12 // pages the hints hold now
 const DC_PEAK: u64 = 13 // the most they held
+const DC_MOVED: u64 = 14 // entries a table's doubling moved into its new table
 
 var state: u64 = 0
 var zeros: u64 = 0
@@ -518,7 +519,8 @@ pub fn dir_name(k: u64) -> str {
     if k == DC_REFUSED { return "refused" }
     if k == DC_EIO { return "eio" }
     if k == DC_PAGES { return "pages" }
-    "peak-pages"
+    if k == DC_PEAK { return "peak-pages" }
+    "moved"
 }
 
 fn r8(a: u64) -> u64 {
@@ -4458,6 +4460,7 @@ fn dh_grow(s: u64) -> bool {
             j += 1
         }
         dh_free_table(s)
+        put_sw(DC_MOVED, sw(DC_MOVED) + moved)
     }
     put_sw(s + S_INDEX, nix)
     put_sw(s + S_PAGES, nn)

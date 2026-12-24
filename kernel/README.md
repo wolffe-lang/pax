@@ -2021,7 +2021,7 @@ tiers at one and four, and the run says which set it chose and holds its count t
 count since the boot, so a reader takes two
 readings and subtracts. They have a file of their own, beside /proc/pax-cpus: that file is one page, and with sixteen
 processors and the kernel lock's counters on each `cpu` line it needs the room for them. /proc/pax-io is one page too;
-its eleven io lines take at most 2,217 bytes, every count at its twenty digits, and all twelve 2,635. Counting changes no request: no read, write, wait or order is added or
+its eleven io lines take at most 2,217 bytes, every count at its twenty digits, and all twelve 2,662. Counting changes no request: no read, write, wait or order is added or
 moved, and every count is kept where the request's books already are (`request` for a request waited for, `reap` for
 the queue's and the chain's).
 
@@ -2058,8 +2058,8 @@ the queue's and the chain's).
 - `ext2-dir` (px264, last): kernel/ext2's directory readers, every volume's since the boot: `lookups`, the directory
   blocks they and listings read (`find-blocks`, `list-blocks`), the hints' `hits`, `candidates` and collisions
   (`false`), `seeded` blocks, `discards`, `drops`, `evictions`, `refused` pages, `eio` answers, and `pages` held now
-  and at `peak-pages`. At most 418 bytes, so it is written only when it starts 420 short of the page's end; the
-  twelve lines take at most 2,635 bytes.
+  and at `peak-pages`, and the entries a table's doubling `moved`. At most 445 bytes, so it is written only when it
+  starts 448 short of the page's end; the twelve lines take at most 2,662 bytes.
 
 | module | change |
 |---|---|
