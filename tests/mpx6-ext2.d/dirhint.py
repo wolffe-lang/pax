@@ -559,7 +559,7 @@ def readio_selftest():
     block counters print theirs first, at most 2,217). Each must give the line's counters exactly."""
     want = {k: 1000 + i for i, k in enumerate(("lookups", "find-blocks", "list-blocks", "hits", "candidates", "false",
                                                 "seeded", "discards", "drops", "evictions", "refused", "eio", "pages",
-                                                "peak-pages"))}
+                                                "peak-pages", "moved"))}
     line = "ext2-dir" + "".join(f" {k} {v}" for k, v in want.items()) + "\n"
     io = "".join(f"io-x{j}" + "".join(f" key{i} {'9' * 20}" for i in range(8)) + "\n" for j in range(11))
     bad = []
