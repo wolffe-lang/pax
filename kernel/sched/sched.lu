@@ -781,6 +781,7 @@ pub fn ended_here() -> bool {
 /// what this processor runs next.
 pub fn leave_ended(f: u64) -> u64 {
     save_frame(cur(), f)
+    percpu.set_current(cur()) // plant: the running slot set outside run_next, before any account
     run_next()
 }
 
