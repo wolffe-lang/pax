@@ -3760,6 +3760,23 @@ for old,new,label in (
  ('untouched 1','untouched 0','ended output modified'),('refused 1 stale 0 status 0x500','refused 0 stale 0 status 0x500','no ended caller refusal'),
  ('status 0x500','status 0x9','killed from outside'),('-success-inwait end','-success-inwait missing','raw marker absent')):
     oc_case(label,4,OCLIB['fixture'](4).replace(old,new,1))
+# pax#1055: MEM-OWNCALL-ENDED scores a refusal only on an armed round, its caller seen waiting by its key. The
+# expectations are written here, not read back from the judge: the unarmed shape the hosted runners printed (seen 0,
+# status 0x0) and a round never armed in its tries are forcing failures in their own words; the armed round whose
+# caller returned unrefused (status 0x500, seen under KVM) is still the refusal's red, in the words it had.
+OC_GREEN={'SMP-ACTIVE','LOCK-RANK-CLEAN','MEM-OWNCALL-COPY','MM-OWNCALL-OFFLOCK'}
+def oc_expect(label,n,body,ended_green,why=None):
+    serial=head('owncall')+SMPDEBUG+block('start',proc(n))+active_line(n)+body+block('end',proc(n))+tail()
+    case('owncall: '+label,serial,['--kind','owncall','--smp',str(n),'--lockled'],
+         OC_GREEN|({'MEM-OWNCALL-ENDED'} if ended_green else set()),set() if ended_green else {'MEM-OWNCALL-ENDED'},why=why)
+for n in (4,16):
+    oc_expect(f'unarmed ended round at {n}: a forcing failure, not a refusal',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'getcwd','unarmed'),
+              False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: getcwd: not armed: ended with its caller not seen waiting')
+    oc_expect(f'never armed in 4 tries at {n}: a forcing failure',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'uname','exhausted'),
+              False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: uname: not armed: the caller was not seen waiting by its key in 4 tries')
+    oc_expect(f'armed on its third try at {n}: green',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'sigprocmask','third'),True)
+    oc_expect(f'armed, ended in place and not refused at {n}: the refusal red',n,OCLIB['ended_variant'](OCLIB['fixture'](n),'sigaltstack','returned'),
+              False,why=rf'^FAIL MEM-OWNCALL-ENDED smp={n} owncall: sigaltstack: caller ended in place by its group was not refused before output/effect, or resumed')
 
 RM = runpy.run_path(str(HERE / 'remap-runtime.py'))
 for name, meta, edit, failure in (
