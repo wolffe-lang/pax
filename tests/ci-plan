@@ -375,11 +375,11 @@ ASUSER = ["mpx5-wolf", "mpx3-tree", "mpx3-shell", "mpx3-boreutils", "mpx4-unix",
           "mpx5-aspen", "mpx5-lupin", "mpx5-yew", "mpx5-screen", "mpx5-pelt", "mpx3-maps", "mpx5-scent", "mpx5-den", "mpx5-bore", "mpx6-install", "mpx6-games",
           "mpx5-forks", "mpx5-lsp", "mpx5-trace", "mpx5-trash", "mpx5-pty", "mpx5-kmsg", "mpx5-slots"]  # px130: mpx5-kmsg; px111: mpx5-pty; tb03: mpx5-trash; px102: mpx5-trace; px99: mpx5-lsp; px90: mpx5-den; gm01: mpx6-games; px48: mpx5-jobs; px54: mpx5-lope; px57: mpx5-aspen, mpx5-lupin; px58: mpx5-yew; px59: mpx5-screen; px62: mpx3-maps; px64: mpx5-scent; px65: mpx5-bore; px88: mpx5-forks
 expect("P2 su reaches every suite whose user run uses it (px47), and mpx5-sudo's password sessions (px106)",
-       plan(["user/su/su.lu", "tools/mksu"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2"])  # px112, px133: their login, through tools/mkauth; px124: mpx5-init's login and sudo, likewise; pax#599: mpx6-ext2's E12 login sessions
+       plan(["user/su/su.lu", "tools/mksu"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2", "mpx6-confirm"])  # px112, px133: their login, through tools/mkauth; px124: mpx5-init's login and sudo, likewise; pax#599: mpx6-ext2's E12 login sessions
 expect("P2 the account programs' shared modules and builder reach su's suites, sudo's and the installer's (px106)",
-       plan(["user/auth/pwhash.lu", "user/auth/wolf-toolchain.toml", "tools/mkauth"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2"])  # px112, px133: their login, through tools/mkauth; px124: mpx5-init's; pax#599: mpx6-ext2's E12
+       plan(["user/auth/pwhash.lu", "user/auth/wolf-toolchain.toml", "tools/mkauth"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2", "mpx6-confirm"])  # px112, px133: their login, through tools/mkauth; px124: mpx5-init's; pax#599: mpx6-ext2's E12
 expect("P2 passwd and login reach su's suites through tools/mkauth, mpx5-sudo and the installer's (px106); login mpx6-bootlog's too (px118: /bin/login runs pax-boot-status record)",
-       plan(["user/passwd/passwd.lu", "user/login/login.lu"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-bootlog", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2"])  # px112, px133: their login, through tools/mkauth; px124: login execs /bin/init, mpx5-init's; pax#599: mpx6-ext2's E12
+       plan(["user/passwd/passwd.lu", "user/login/login.lu"], **pr), "pr", SUUSER + ["mpx5-sudo", "mpx6-kasumi", "mpx5-burrowd", "mpx6-bootlog", "mpx6-logs", "mpx5-init", "mpx6-usb", "mpx6-ext2", "mpx6-confirm"])  # px112, px133: their login, through tools/mkauth; px124: login execs /bin/init, mpx5-init's; pax#599: mpx6-ext2's E12
 # px106 (pax#324's M7): the metal leg's live tree carries su, sudo, passwd and login (tools/mkauth's),
 # and the installed system's /etc/pax-run is /bin/login, so each program's sources reach mpx6-kasumi.
 for p in ["user/su/su.lu", "user/sudo/sudo.lu", "user/passwd/passwd.lu", "user/login/login.lu", "user/auth/pwhash.lu", "tools/mkauth"]:
@@ -686,7 +686,7 @@ expect("P2 the GPT writer and the disk tools reach the file-system suites, throu
 expect("P2 disk formatters and their own fixture select disktools (px69)",
        plan(["user/disktools/common/diskio.lu", "user/disktools/paxfat/main.lu", "tools/mkdisktools",
              "tools/mklimine-static", "tests/mpx6-disktools.d/fixture.py"], **pr), "pr",
-       ["mpx6-ahci", "mpx6-journal", "mpx6-disktools", "mpx6-install", "mpx6-kasumi", "mpx6-fsck"])
+       ["mpx6-ahci", "mpx6-journal", "mpx6-disktools", "mpx6-install", "mpx6-kasumi", "mpx6-fsck", "mpx6-confirm"])
 # px67: the suites with a root-on-disk leg (tools/rootdisk-leg in their
 # jobs): a change to it, to tools/qemu-rootdisk or to the disk tools they
 # make the disks with reaches them, and nothing else.
@@ -899,7 +899,7 @@ expect("P2 the console, signals and processes reach mpx5-jobs (px48)",
        plan(["kernel/console/console.lu", "kernel/signal/signal.lu", "kernel/process/process.lu"], **pr), "pr",
        has=["mpx5-jobs", "mpx3-shell", "mpx5-users"], lacks=["mpx2-heap", "census"])
 expect("P2 compiler pin and dev root reach both shared-stager readers (px60/px61)",
-       plan(["user/wolf.pin", "user/wolf-musl.patch", "tools/mkdev"], **pr), "pr", ["mpx5-lupin", "mpx5-wolf", "mpx5-lsp", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx5-burrowd", "mpx6-journal"])  # px99: mpx5-lsp; px116: mpx5-burrowd's image carries the dev compiler (B17); #609: mpx6-journal builds paxext2 (tools/mkdisktools)
+       plan(["user/wolf.pin", "user/wolf-musl.patch", "tools/mkdev"], **pr), "pr", ["mpx5-lupin", "mpx5-wolf", "mpx5-lsp", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx5-burrowd", "mpx6-journal", "mpx6-confirm"])  # px99: mpx5-lsp; px116: mpx5-burrowd's image carries the dev compiler (B17); #609: mpx6-journal builds paxext2 (tools/mkdisktools)
 expect("P2 compiler patch alone stays the dev suite's", plan(["user/wolf-musl.patch"], **pr), "pr", ["mpx5-wolf"])
 # px116 (pax#334): the one list /etc/shrc and burrowd_config's SetEnv line are written from.
 expect("P2 the system's environment reaches burrowd's suite and the distribution's roots (px116)",
@@ -920,10 +920,13 @@ expect("P2 futexes, readiness and processes reach mpx5-lsp (px99)",
        plan(["kernel/futex/futex.lu", "kernel/ready/ready.lu", "kernel/process/process.lu"], **pr), "pr",
        has=["mpx5-lsp", "mpx3-threads", "mpx5-wolf"], lacks=["mpx2-heap", "census"])
 
-expect("P2 installer policy and payload reach their gate only",
-       plan(["user/install/plan.lu", "tools/mkinstall", "tools/mkinstall-payload"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi"])
+# pax#1056: the installer's sources and builder reach the confirmed installer's suite too; its payload builder does not.
+expect("P2 installer policy and payload reach the installer's suites only",
+       plan(["user/install/plan.lu", "tools/mkinstall", "tools/mkinstall-payload"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi", "mpx6-confirm"])
+expect("P2 the installer's payload builder alone stays off the confirmed installer's suite (pax#1056)",
+       plan(["tools/mkinstall-payload"], **pr), "pr", has=["mpx6-install"], lacks=["mpx6-confirm"])
 expect("P2 the games table reaches the installer and the games on the console (gm01)",
-       plan(["user/install/games.txt"], **pr), "pr", ["mpx6-install", "mpx6-games", "mpx6-ahci", "mpx6-kasumi"])
+       plan(["user/install/games.txt"], **pr), "pr", ["mpx6-install", "mpx6-games", "mpx6-ahci", "mpx6-kasumi", "mpx6-confirm"])  # pax#1056: every user/install path
 # gm01: the games' builder is the installer's and the games suite's; the
 # font row's sources reach the console's suites and the games'.
 expect("P2 the games' builder reaches the installer and the games on the console",
@@ -949,9 +952,11 @@ for shared in ("tests/mpx6-root.d/mount-driver.c", "tests/mpx6-root.d/mount-rows
 expect("P2 USB mass storage reaches the kasumi leg and every suite whose USB session drives a disk (px78)",
        plan(["kernel/usb_storage/usb_storage.lu"], **pr), "pr", ["mpx6-kasumi", "mpx6-usb", "mpx6-firmware", "mpx6-ext2"])
 expect("P2 the kasumi leg's driver runs with the installer's suites (px78)",
-       plan(["tests/mpx6-install.d/metal.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi"])
-expect("P2 installer fixtures reach their gate only",
-       plan(["tests/mpx6-install", "tests/mpx6-install.d/gap.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi"])
+       plan(["tests/mpx6-install.d/metal.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi", "mpx6-confirm"])  # pax#1056: tools/mkinstall names the fixtures' directory
+# pax#1056: tools/mkinstall builds its check modes from the fixtures' directory, so every fixture there reaches each
+# suite that builds with it, the confirmed installer's included.
+expect("P2 installer fixtures reach the installer's suites only",
+       plan(["tests/mpx6-install", "tests/mpx6-install.d/gap.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-kasumi", "mpx6-confirm"])
 # pax#1056: the confirmed installer's suite (mpx6-confirm) runs the confirmed flow's checkers: the transaction's
 # rows, the earlier stages' drivers, the phrase and accounts checkers, and the BIOS refusal rows. Its own files
 # select it alone. The installer's sources and builders, the accounts programs, the disk tools and mount, and every
