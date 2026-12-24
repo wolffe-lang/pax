@@ -52,10 +52,11 @@ def check(source, assembly):
     # own store and a link update during insertion/removal.
     direct = [line.strip() for line in source.splitlines()
               if "store_field(" in line and not line.lstrip().startswith(("//", "fn "))]
-    if direct != ["store_field(s, off, v)",
+    # px259: put_duty (the hook) and put_field (no duty word: RPERMIT-PRODUCERS) each store once
+    if direct != ["store_field(s, off, v)", "store_field(s, off, v)",
                   "store_field(s, offset_of(Thread, flinks), prev | (next << FSHIFT))"]:
         errors.append("a thread field bypasses the state transition hook")
-    change = source.partition("fn put_field(")[2].partition("\n}")[0]
+    change = source.partition("fn put_duty(")[2].partition("\n}")[0]
     if ("off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX" not in change or
             not 0 < change.find("futex_detach(s)") < change.find("store_field(s, off, v)")):
         errors.append("a waiter can change state while linked")
@@ -97,7 +98,7 @@ def main():
                     (source.replace("FSHIFT: u64 = 11", "FSHIFT: u64 = 10"), assembly),
                     (source.replace("FMASK: u64 = 2047", "FMASK: u64 = 1023"), assembly),
                     (source.replace("        futex_detach(s)", ""), assembly),
-                    (source.replace("put_field(t, offset_of(Thread, state), DEAD)",
+                    (source.replace("put_duty(t, offset_of(Thread, state), DEAD)",
                                     "store_field(t, offset_of(Thread, state), DEAD)"), assembly),
                     (source.replace("    trace_state.clear(s)", "    put_slot_word(s, W_FBUCKET, 0)"), assembly)]
         assert all(check(s, a) for s, a in variants), "a broken layout was accepted"
