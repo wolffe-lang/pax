@@ -17,6 +17,10 @@ they exit 1 with their FAIL line, or 0 with an "OBSERVED EXPECTED RED" line. One
   FAIL I-confirm-<GROUP>/<row>: <rule>: <why> (the FAIL lines the guest or the driver printed instead)
   FAIL I-confirm-<GROUP>/<row>: harness: <why>
 then `<group>: PASS` or `<group>: FAIL (N of M rows)`, and `TIME <row> <seconds> s of <bound>` per row.
+
+The framebuffer screen rows run on TCG whatever the suite's accelerator, their bounds widened by TCG_FACTOR:
+under KVM, QEMU 8.2 ended every one of them with an abort before the first prompt (the halt receipts of the
+first whole-suite rehearsal). The serial rows keep the suite's accelerator.
 """
 import argparse
 import os
@@ -31,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 INSTALL = HERE.parent / 'mpx6-install.d'
 PUBLIC = ('.sha256', 'halt.log', 'prediction.json', 'readback-fixtures.json', 'fixture-guid.txt', 'snapshot-guid.txt')
 SHOWN = ('PASS ', 'FAIL ', 'VERIFIED ', 'PROVED ', 'OBSERVED ')
+TCG_FACTOR = 4  # tests/mpx6-confirm's TCG_FACTOR; main() refuses a TCG suite whose factor differs
 
 CLAIM_RED = {
     'claim': 'FAIL I-confirm-CLAIM: exclusivity did not cover the next operation',
@@ -151,7 +156,8 @@ def rows(group):
             for console in ('serial', 'framebuffer'):
                 out.append((f'screen-{case}-{console}', INSTALL / 'confirm-screen.py', lambda b, w, c=case, s=console: [
                     w, b / 'bin', b / 'dt', b / 'mount', b / 'kernel.elf', b / 'limine',
-                    '--accel', os.environ.get('PAX_CONFIRM_ACCEL', 'kvm'), '--mode', 'normal', '--case', c, '--console', s],
+                    '--accel', 'tcg' if s == 'framebuffer' else os.environ.get('PAX_CONFIRM_ACCEL', 'kvm'),
+                    '--mode', 'normal', '--case', c, '--console', s],
                     (f'PASS {row}: {console}; exact screen and all attached images unchanged',), 0, False, False, 400))
     elif group in ('phrase', 'accounts'):
         count = 5
@@ -218,14 +224,20 @@ def report(group, name, lines, control):
 
 def run_row(a, group, row, factor):
     name, driver, args, lines, want_rc, control, keep, seconds = row
-    seconds *= factor
     work = a.private / group / name
     cmd = [sys.executable, '-I', str(driver), str(a.repo), *map(str, args(a.bin, work))]
+    # A row that names its own accelerator (the framebuffer rows: TCG) runs with that accelerator's factor.
+    env = dict(os.environ)
+    if '--accel' in cmd and cmd[cmd.index('--accel') + 1] != env['PAX_CONFIRM_ACCEL']:
+        own = cmd[cmd.index('--accel') + 1]
+        factor = TCG_FACTOR if own == 'tcg' else 1
+        env.update(PAX_CONFIRM_ACCEL=own, PAX_CONFIRM_FACTOR=str(factor))
+    seconds *= factor
     if a.dry:
         print(f'DRY {name}: bound {seconds} s, exit {want_rc}: {" ".join(cmd)}')
         return [f'WOULD CHECK I-confirm-{group.upper()}/{name}: {s}' for s in lines], True
     started = time.monotonic()
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env)
     try:
         stdout, stderr = proc.communicate(timeout=seconds)
         rc = proc.returncode
@@ -267,6 +279,8 @@ def main():
     factor = int(os.environ.get('PAX_CONFIRM_FACTOR', '0'))
     if accel not in ('kvm', 'tcg') or factor < 1:
         sys.exit('guestrows.py: PAX_CONFIRM_ACCEL (kvm or tcg) and PAX_CONFIRM_FACTOR (1 or more) are required')
+    if accel == 'tcg' and factor != TCG_FACTOR:
+        sys.exit(f'guestrows.py: a TCG suite\'s factor is {TCG_FACTOR} here, not {factor}')
     if os.environ.get('SOURCE_DATE_EPOCH') != '1700000000':
         sys.exit('guestrows.py: SOURCE_DATE_EPOCH must be 1700000000 (the fixtures\' GUIDs follow it)')
     if 'PAX_SCREEN_RECORDS' in os.environ:
