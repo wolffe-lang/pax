@@ -178,6 +178,13 @@ def fscheck(image,part,start,count,program,args,record,codes=(0,)):
         part.unlink()
 
 
+def live_sizes(a, selector_dir):
+    """One line: the bytes the live ESP holds (kernel, initramfs) and the stick it got, as far as they exist."""
+    size=lambda p: p.stat().st_size if p.is_file() else 'absent'
+    return (f'live fixture: kernel {size(a.kernel)} bytes, initramfs {size(selector_dir/"initramfs.cpio")} bytes, '
+            f'stick {size(selector_dir/"live.img")} bytes')
+
+
 def live_fixture(a, stage, wrong, selector_dir, checker):
     paths = ()
     if a.strict:
@@ -191,14 +198,21 @@ def live_fixture(a, stage, wrong, selector_dir, checker):
         paths += tuple(f'/wrong-source{p}->/fixture-source{p}:0:0' for p in FILES if p != FILES[2])
         paths += (f'/wrong-source{FILES[2]}={wrong}:444',)
         mode, tool = 'readback-baseline-check', 'paxgpt'
-    live, *_ = D['fixture'](a.repo,selector_dir,checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
-        run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n/bin/readback-select\n',
+    # The initramfs holds a second copy of the staged kernel and boot files beside the checker and tools, so the
+    # live ESP is sized to the files it holds; live-sizes.txt (and a setup error) records the sizes.
+    try:
+        live, *_ = D['fixture'](a.repo,selector_dir,checker,a.dt,a.mount,a.kernel,a.limine,visits=0,include_installer=False,
+        esp_mib='fit', run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n/bin/readback-select\n',
         extra_paths=(f'/bin/pax-{mode}={checker/("pax-"+mode)}:755',
             f'/bin/readback-select={a.select}:755',f'/bin/{tool}={a.dt/tool}:755',f'/bin/paxfat={a.dt/"paxfat"}:755',
             '/tmp/:1777',*paths))
+    except RuntimeError as error:
+        (a.records/'live-sizes.txt').write_text(live_sizes(a,selector_dir)+'\n')
+        raise RuntimeError(f'{live_sizes(a,selector_dir)}: {error}') from error
+    (a.records/'live-sizes.txt').write_text(live_sizes(a,selector_dir)+'\n')
     cpio = selector_dir/'initramfs.cpio'
     data = fat(a,'cat',live,'/boot/initramfs.cpio')
-    check(0<len(data)<58*MIB and hashlib.sha256(data).hexdigest()==dig(cpio),'real live-ESP fixture readback')
+    check(0<len(data)<live.stat().st_size and hashlib.sha256(data).hexdigest()==dig(cpio),'real live-ESP fixture readback')
     print(f'READBACK real setup copied and reread {len(data)} initramfs bytes',flush=True)
     return live
 
