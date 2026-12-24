@@ -22,7 +22,8 @@ PAXCPUS-ROOM (/proc/pax-cpus, `paxcpus`), PAXHELD-ROOM (/proc/pax-held, `paxheld
   tests/mpx6-cpus.d/room.json (so a field added, removed or widened fails by name with the old and the new size, and
   the pin is updated knowingly); the generator names no PAGE (no cutoff) and writes no `more` line; and the header,
   the repeated lines and one more (the reserve) fit the file's frames (`PAXCPUS_FRAMES`, `PAXHELD_FRAMES`,
-  `PAXIO_FRAMES`).
+  `PAXIO_FRAMES`). PAXIO-ROOM's given-up line takes a device name at DEV_NAME_MAX (136) bytes, kernel/block's stem
+  (NAME_MAX, 128) with a `p` and the partition's digits: the row fails when block's stem differs from the pinned one.
 TEXT-FRAMES passes when `frames_of` answers 1 for every kind but the ones listed here, each of those at most
   TEXT_FRAMES, and those files' frame constants are its answers.
 TEXT-KNOBS-SHIPPED passes when no source of the shipped kernel (kernel/, boot/) names the test build's knobs
@@ -387,6 +388,13 @@ def room(src, fn, frames_name, pin, spec=('total', 'cpu ')):
         why.append('it still names PAGE: a cutoff')
     if ('str', 'more ') in body:
         why.append('it still writes a `more` line')
+    if spec[0] == 'GIVEN_LINES':
+        # the given-up line's bound takes a device name at DEV_NAME_MAX bytes: kernel/block's stem (NAME_MAX) as pinned,
+        # a `p` and the partition's digits; a stem of another size changes the bound, so the pin says it
+        stem, pinned = src.consts.get(('block', 'NAME_MAX')), (pin or {}).get('stem')
+        if stem != pinned:
+            why.append(f'kernel/block\'s NAME_MAX (a device name\'s stem) is {stem}, pinned {pinned} ({PINS}): '
+                       'DEV_NAME_MAX and this row\'s bound rest on it')
     if frames is None or cap is None:
         why.append(f'no `const {frames_name}` or `const TEXT_FRAMES` in {PROCFS}')
     else:
@@ -453,6 +461,8 @@ def selftest():
     vol = 'pub const DIR_COUNTS: u64 = 2\npub fn dir_name(k: u64) -> str {\n    ext2.dir_name(k)\n}\n'
     ext2 = 'pub fn dir_name(k: u64) -> str {\n    if k == DC_LOOKUPS { return "lookups" }\n    "peak-pages"\n}\n'
 
+    blk = 'const NAME_MAX: u64 = 128 // bytes\n'
+
     def procfs(cpus_line='', held_line='', cutoff='', more=False, cframes=5, hframes=6, cap=8, head='',
                frames_of=None, name=True, io_head='', given=16, devname='        n = put_dev_name(base, n, best)\n'):
         more_s = ('    if i < total {\n        n = put_s(base, n, "more ")\n        n = put_dec(base, n, total - i)\n'
@@ -501,11 +511,13 @@ def selftest():
     # paxio: header 8 + 26 + 26 + 1 (io_line) + 8 + 2 x (1 + 10 + 1 + 20) + 1 + 18 + 20 + 1 = 173; the given-up line
     # 12 + 136 (DEV_NAME_MAX) + 1 + 20 + 1 = 170
     pins = {'paxcpus': {'header': 31, 'line': 30}, 'paxheld': {'header': 118, 'line': 7},
-            'paxio': {'header': 173, 'line': 170}}
+            'paxio': {'header': 173, 'line': 170, 'stem': 128}}
     field = '        n = put_s(base, n, " x ")\n        n = put_dec(base, n, x)\n'
     fields14 = ''.join(field.replace(' x ', f' x{k:02d} ') for k in range(14))   # 14 x (5 + 20) = 350
     ok_ship = {'kernel/a.lu': 'x', 'boot/b.S': 'y'}
     cases = {  # name: (procfs, pins, shipped, {row: '' green, else a word of its failure})
+        'block\'s name stem changed': (procfs(), {**pins, 'paxio': {'header': 173, 'line': 170, 'stem': 160}}, ok_ship,
+                                       {'PAXIO-ROOM': 'NAME_MAX (a device name\'s stem) is 128, pinned 160'}),
         'green': (procfs(), pins, ok_ship, {'PAXCPUS-ROOM': '', 'PAXHELD-ROOM': '', 'PAXIO-ROOM': '', 'TEXT-FRAMES': '',
                                            'TEXT-KNOBS-SHIPPED': ''}),
         'a device name past any bound': (procfs(devname='        n = block.name_into(best, base, n, 4096)\n'), pins, ok_ship,
@@ -545,7 +557,7 @@ def selftest():
     }
     bad = []
     for name, (p, pn, sh, want) in cases.items():
-        mods = {'': p, 'smp': smp, 'klock': klock, 'volume': vol, 'ext2': ext2, 'block': ''}
+        mods = {'': p, 'smp': smp, 'klock': klock, 'volume': vol, 'ext2': ext2, 'block': blk}
         got = {re.match(r'(PASS|FAIL) (\S+)', x)[2]: x for x in judge(mods, pn, sh)}
         for row, w in want.items():
             g = got.get(row, '')
