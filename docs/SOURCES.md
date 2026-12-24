@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## The hint table sized once
+
+- PAX at `89e4609f` (the probe fix on the train): `kernel/ext2`'s `dh_seed`, `dh_insert`, `dh_grow`, `dh_put`,
+  `dh_page`, `frame` and `entry_at`, and `kernel/procfs`' `paxio`. Measured first by the listing pair of the
+  hints against trunk, by the TSC (`tests/mpx6-smp.d/bench.c`'s way). No other kernel's or file system's source
+  was consulted.
+
 ## An application processor's record in as many pages as its size needs
 
 - PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
