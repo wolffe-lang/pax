@@ -9,18 +9,17 @@
 #define OC_TRIES 4
 #define OC_FORCE_MISS 0
 struct oc_shared {
-    volatile U ready, go, started, held, stop, returned, ending, end, ok;
+    volatile U ready, go, started, held, stop, returned, ending, end, ok, back, endback, endtsc;
     volatile L ret;
     volatile U out[OC_OUT];
 };
 struct oc_stats { U waits, refused, stale, nkeys; U keys[16]; };
 static struct oc_shared *OC;
-static int oc_stats_read(struct oc_stats *s) {
-    if (readfile("/proc/pax-klock", klock_buf, sizeof klock_buf) <= 0) return 0;
+static int oc_stats_parse(const char *buf,struct oc_stats *s) {
     int ok=1;
-    const char *r=ex_find(klock_buf,"mmrestart waits ");
+    const char *r=ex_find(buf,"mmrestart waits ");
     s->waits=ex_field(r,"waits ",&ok);s->refused=ex_field(r," refused ",&ok);s->stale=ex_field(r," stale ",&ok);
-    const char *k=ex_find(klock_buf,"mmrestart keys");
+    const char *k=ex_find(buf,"mmrestart keys");
     if(!k) return 0;
     k+=sizeof "mmrestart keys" - 1;s->nkeys=0;
     while(*k==' ' && s->nkeys<16) {
@@ -30,6 +29,10 @@ static int oc_stats_read(struct oc_stats *s) {
         s->keys[s->nkeys++]=v;
     }
     return ok;
+}
+static int oc_stats_read(struct oc_stats *s) {
+    if (readfile("/proc/pax-klock", klock_buf, sizeof klock_buf) <= 0) return 0;
+    return oc_stats_parse(klock_buf,s);
 }
 static int oc_has(const struct oc_stats *s,U key) { for(U i=0;i<s->nkeys;i++) if(s->keys[i]==key) return 1; return 0; }
 static void oc_dump(const char *name,int ended,const char *phase) {
@@ -64,6 +67,8 @@ static void oc_holder(void *unused) {
 static void oc_ender(void *unused) {
     (void)unused;
     while(!OC->end) yield();
+    /* when, and whether the caller was back from its call (2) or not yet (1), read as late as can be before the end */
+    OC->endtsc=rdtsc();OC->endback=1+OC->back;
     exit_group(5);
 }
 static int oc_untouched(void) { for(int j=0;j<OC_OUT;j++) if(OC->out[j]!=OC_GAP_CANARY) return 0; return 1; }
@@ -190,7 +195,7 @@ static const struct oc_call OC_CALLS[] = {
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
-    OC->ready=OC->go=OC->started=OC->held=OC->stop=OC->returned=OC->end=OC->ok=0;OC->ending=(U)ended;OC->ret=-999;
+    OC->ready=OC->go=OC->started=OC->held=OC->stop=OC->returned=OC->end=OC->ok=0;OC->ending=(U)ended;OC->ret=-999;OC->back=OC->endback=OC->endtsc=0;
     for(int j=0;j<OC_OUT;j++) OC->out[j]=OC_GAP_CANARY;
 }
 /* Once, unforced, at every processor count: the call's own result, output and effect. */
@@ -211,7 +216,7 @@ static void oc_child(int i) {
     if(!await(&OC->started,1000)) exit_group(124);
     oc_spin(20); /* let the holder enter its bounded 100 ms brk island; missing overlap fails, never skips */
     if(OC_FORCE_MISS && OC->ending && !await(&OC->held,2000)) exit_group(126); /* a control's: call after the hold */
-    OC->ret=OC_CALLS[i].call();
+    OC->ret=OC_CALLS[i].call();OC->back=1; /* back from the call: the ender reads this as it ends the group */
     sc(NR_GETPPID,RS_DISARM,0,0);
     OC->ok=(U)OC_CALLS[i].check(OC->ret);OC->returned=1;
     OC->stop=1;join(&h);exit_group(0);
@@ -220,17 +225,27 @@ static void oc_child(int i) {
    group's end lands while it waits. A try whose look missed ends nothing: its caller runs to its own end, the try says
    whether a restart wait was counted while it ran (`mmrestart waits` is the kernel's total, any caller's, so a counted
    wait does not show that this caller waited), and the round starts again with a fresh child, at most OC_TRIES tries
-   in all (owncall.py's TRIES, and why that bound); a round never armed says so in its own line. The armed try prints the round's usual dumps and line, its `before` read ahead of its fork and
-   printed after its child ended, so a missed try leaves no dump behind and the look's window is today's. A success
-   round is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
-static char oc_before[16384];
-static void oc_miss(const struct oc_call *c,int t,L child,const struct oc_stats *before) {
+   in all (owncall.py's TRIES, and why that bound); a round never armed says so in its own line. The armed try prints
+   the round's usual dumps and line, read when they are due and printed after its child ended, so a missed try leaves
+   no dump behind. The end follows the look at once: the round reads the wait once more into a buffer (its `inwait`
+   dump), ends the group if that read still shows the caller's key, and only then prints anything; a caller gone by
+   that read is a missed try too (`not waiting at the end`). Under KVM the dump printed between the look and the end
+   took a median 233 ms of a 252 ms hold, and most failing rounds' callers had returned before their end was sent.
+   The ended line says how long after that read the end was sent (`end-after-seen-us`), and the ender's own time and
+   view as it ended the group: when, and whether the caller was back from its call by then (`ender-after-seen-us`,
+   `caller-back`; `ender none` when the group exited by itself first). A caller still waiting by that read, not yet
+   back when its group was ended, and returning anyway is the refusal's red with the time beside it. A success round
+   is one try, as before. OC_FORCE_MISS (a control's alone) makes the ended caller call after the hold. */
+static char oc_before[16384],oc_inwait[16384];
+static void oc_miss(const struct oc_call *c,int t,L child,const struct oc_stats *before,int at_end) {
     int status=-1;if(child>0) wait4(child,&status,0,0);
     sc(NR_GETPPID,RS_DISARM,0,0);
     struct oc_stats after=*before;oc_stats_read(&after);
-    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended try ");ld(&l,(U)t);ls(&l," not seen: waits ");ld(&l,after.waits-before->waits);
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended try ");ld(&l,(U)t);ls(&l,at_end ? " " "not waiting at the end" ": waits " : " " "not seen" ": waits ");ld(&l,after.waits-before->waits);
     ls(&l," refused ");ld(&l,after.refused-before->refused);ls(&l," returned ");ld(&l,OC->returned);ls(&l," status ");lx(&l,(U)status);
-    ls(&l,after.waits==before->waits ? ", no restart wait counted" : ", a restart wait counted, its key never seen");le(&l);
+    /* the count is the kernel's total; a caller gone by the end was seen at the look, so that reason never says its key
+       was never seen */
+    ls(&l,after.waits==before->waits ? ", no restart wait counted" : at_end ? ", a restart wait counted" : ", a restart wait counted, its key never seen");le(&l);
 }
 static void oc_round(int i,int ended) {
     const struct oc_call *c=&OC_CALLS[i];U key=c->nr+1;
@@ -242,12 +257,21 @@ static void oc_round(int i,int ended) {
         sc(NR_GETPPID,RS_ARM,0,0);
         L child=fork();if(child==0) oc_child(i);
         int seen=child>0 && oc_wait_key(key);
-        if(ended && !seen) { oc_miss(c,t,child,&before);continue; }
-        int before_copy=seen && oc_untouched() && OC->returned==0;
-        oc_dump(c->name,ended,"inwait");
-        U pulses=0;
-        if(seen) for(int k=0;k<8;k++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
-        if(ended && child>0) OC->end=1; /* armed: its group ends in place while the caller waits: status 0x500 */
+        if(ended && !seen) { oc_miss(c,t,child,&before,0);continue; }
+        int before_copy=0;U pulses=0,gap=0,t0=0;L ni=0;
+        if(ended) {
+            /* armed: the wait read once more, kept, and the group ended at once while that read still shows the key */
+            t0=rdtsc();struct oc_stats w={0};
+            ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);
+            if(!(ni>0 && oc_stats_parse(oc_inwait,&w) && oc_has(&w,key))) { oc_miss(c,t,child,&before,1);continue; }
+            before_copy=oc_untouched() && OC->returned==0;
+            if(child>0) OC->end=1; /* its group ends in place while the caller waits: status 0x500 */
+            gap=us_of(rdtsc()-t0);
+        } else {
+            before_copy=seen && oc_untouched() && OC->returned==0;
+            oc_dump(c->name,ended,"inwait");
+            if(seen) for(int k=0;k<8;k++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
+        }
         int status=-1;if(child>0) wait4(child,&status,0,0);
         sc(NR_GETPPID,RS_DISARM,0,0);
         if(ended) {
@@ -255,6 +279,10 @@ static void oc_round(int i,int ended) {
             ls(&b,"SMP-OWNCALL-PROC ");ls(&b,c->name);ls(&b,"-ended-before begin");lc(&b,0);
             ls(&e,"SMP-OWNCALL-PROC ");ls(&e,c->name);ls(&e,"-ended-before end");lc(&e,0);
             klock_say(b.b,e.b,oc_before,nb);
+            b.n=e.n=0;
+            ls(&b,"SMP-OWNCALL-PROC ");ls(&b,c->name);ls(&b,"-ended-inwait begin");lc(&b,0);
+            ls(&e,"SMP-OWNCALL-PROC ");ls(&e,c->name);ls(&e,"-ended-inwait end");lc(&e,0);
+            klock_say(b.b,e.b,oc_inwait,ni);
         }
         U deadline=rdtsc()+cycles_of_ms(1500);
         do {
@@ -265,7 +293,14 @@ static void oc_round(int i,int ended) {
         struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l,ended ? " ended seen " : " success seen ");ld(&l,seen);ls(&l," before-copy ");ld(&l,before_copy);
         if(ended) { ls(&l," returned ");ld(&l,OC->returned);ls(&l," untouched ");ld(&l,oc_untouched()); }
         else { ls(&l," pulses ");ld(&l,pulses);ls(&l," ret ");lsd(&l,OC->ret);ls(&l," ok ");ld(&l,OC->ok); }
-        ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);le(&l);
+        ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);
+        if(ended) {
+            ls(&l," end-after-seen-us ");ld(&l,gap);
+            /* the ender's own time and view as it ended the group; none when the group exited by itself first */
+            if(OC->endback) { ls(&l," ender-after-seen-us ");ld(&l,OC->endtsc>t0 ? us_of(OC->endtsc-t0) : 0);ls(&l," caller-back ");ld(&l,OC->endback-1); }
+            else ls(&l," ender none");
+        }
+        le(&l);
         return;
     }
     struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," ended not armed in ");ld(&l,OC_TRIES);ls(&l," tries");le(&l);
