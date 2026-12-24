@@ -39,6 +39,9 @@ PUBLIC = ('.sha256', 'halt.log', 'prediction.json', 'readback-fixtures.json', 'f
 SHOWN = ('PASS ', 'FAIL ', 'VERIFIED ', 'PROVED ', 'OBSERVED ')
 # A disk tool's own error line (they print no console, typed input or secret).
 TOOL_LINE = re.compile(r'(paxfat|paxgpt|paxext2|paxpart|mkinitramfs|limine): \S')
+# QEMU's own diagnostics: its messages (program-name prefix), KVM's, and a CPU state dump's register lines. Nothing
+# else from its output file reaches a public receipt, so no console byte or typed input can (tail-selftest.py).
+QEMU_LINE = re.compile(r'(qemu-system-x86_64: |qemu: |KVM[ :]|kvm[ :_]|[A-Z][A-Z0-9]{1,3} ?=[0-9a-f]{4,16}( |$))')
 TCG_FACTOR = 4  # tests/mpx6-confirm's TCG_FACTOR; main() refuses a TCG suite whose factor differs
 
 CLAIM_RED = {
@@ -232,16 +235,17 @@ def tool_words(err, line):
 
 def qemu_tail(a, group, name, dirs):
     """QEMU's own last words on a failed row, from the QEMU output files qemu-run writes beside each console
-    file (the console itself goes to the console file, never here): the last 12 lines of each, any line naming
-    a password dropped, to PUBLIC/GROUP/<row>/qemu-tail.txt. Returns the last such line, or ''."""
+    file: of each file's last 12 lines, only QEMU's own diagnostics (QEMU_LINE) and none naming a password, to
+    PUBLIC/GROUP/<row>/qemu-tail.txt. Returns the last such line, or ''. run_row calls it on red rows only."""
     out, last = [], ''
-    for d in dirs:
-        for f in sorted(d.rglob('*.qemu.log')) if d and d.is_dir() else ():
-            tail = [t[:300] for t in f.read_text(errors='replace').splitlines()[-12:]
-                    if t.strip() and 'password' not in t.lower()]
-            if tail:
-                out += [f'== {f.relative_to(a.private).as_posix()[:-len(".qemu.log")]} (QEMU stderr, last lines)', *tail]
-                last = tail[-1]
+    # A group's rows and their guests can share a directory (scan_dir): each file is read once.
+    files = sorted({f for d in dirs if d and d.is_dir() for f in d.rglob('*.qemu.log')})
+    for f in files:
+        tail = [t[:300] for t in f.read_text(errors='replace').splitlines()[-12:]
+                if QEMU_LINE.match(t) and 'password' not in t.lower()]
+        if tail:
+            out += [f'== {f.relative_to(a.private).as_posix()[:-len(".qemu.log")]} (QEMU stderr, last lines)', *tail]
+            last = tail[-1]
     if out:
         q = a.public / group / name / 'qemu-tail.txt'
         q.parent.mkdir(parents=True, exist_ok=True)
