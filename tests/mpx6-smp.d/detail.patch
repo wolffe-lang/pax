@@ -6,8 +6,8 @@ index 0c3820a97..955c11d9b 100644
          .p2align 6
          .globl pax_cpu0
  pax_cpu0:
--        .zero 864       /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
-+        .zero 3640      /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
+-        .zero 4960      /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
++        .zero 7736      /* kernel/percpu's SIZE: 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
          .globl pax_ap_boot
  pax_ap_boot:
          .zero 128
@@ -375,8 +375,8 @@ index 12ffcc90d..90e655866 100644
  extern "c" let pax_gdt: *u64
  extern "c" let pax_tss: *u64
  
--pub const SIZE: u64 = 864 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
-+pub const SIZE: u64 = 3640 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before
+-pub const SIZE: u64 = 4960 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++pub const SIZE: u64 = 7736 // px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before
 +// FX_; 864 before the held counter's detail; 3328 before the file reads' and the return path's
  pub const ME: u64 = 0
  pub const INDEX: u64 = 8
