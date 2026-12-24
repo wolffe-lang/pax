@@ -2772,6 +2772,9 @@ pub fn owner(v: u64, ino: u64) -> (u64, u64) {
 /// 512-byte blocks, access, modification, change and birth times), each as `owner`, `size`, `blocks512` and `time`
 /// answer it; eight zeros when the inode cannot be read, as each of those answers 0 then.
 pub fn snap(v: u64, ino: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    if ino != 0 && ino <= vw(v, V_INODES) {
+        let _g = gd(v, (ino - 1) / vw(v, V_IPG)) // the control: one cache lookup more a stat
+    }
     let a = inode(v, ino)
     if a == 0 {
         return (0, 0, 0, 0, 0, 0, 0, 0)
