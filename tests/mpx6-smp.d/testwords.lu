@@ -102,6 +102,12 @@
 //! kernel lock in N on each processor instead of one in 8 (`held_every`, which kernel/klock reads at each timed take; 0,
 //! its own default, without the word), so the ledger kind's every hold is timed and the counter meets the ledger hold
 //! for hold.
+//!
+//! `pax.textpad=N` (tests/mpx6-smp's text kind: PAXCPUS-READS, TEXT-CLOSE, TEXT-FRAMES-FAIL, TEXT-FRAMES-CAP):
+//! kernel/procfs ends /proc/pax-cpus's text with a line of N pattern bytes (byte i `a` + i % 26, then a newline;
+//! `text_pad`), so that at 16 processors the text takes more frames than one and its reads cross frame edges; past the
+//! file's frames, its opens are refused. `pax.textfail=K`: kernel/procfs's K-th frame past a text's first (1 its index)
+//! is refused once, then the K+1-th of the next text that takes one, and so on (`text_fail`), each refusal logged.
 
 use boot_info
 use frames
@@ -243,6 +249,8 @@ var turnstall: u64 = 0
 var ts_page: u64 = 0
 var waitevery: u64 = 0 // `pax.waitevery=N`'s N (0: none), written once at the boot
 var heldevery: u64 = 0 // `pax.heldevery=N`'s N (0: none), written once at the boot
+var textpad: u64 = 0 // `pax.textpad=N`'s N (0: none), written once at the boot
+var textfail: u64 = 0 // the frame past a text's first `text_fail` refuses next (0: none): `pax.textfail=K`'s K, then up
 var ts_sent: u64 = 0
 var ts_none: u64 = 0
 var ts_late: u64 = 0
@@ -515,6 +523,48 @@ pub fn start() {
             )
         }
     }
+    // the text kind: /proc/pax-cpus padded past a frame, and kernel/procfs's later frames refused in turn
+    let tp = word_ms("pax.textpad")
+    if tp != 0 {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { textpad = tp }
+        log.put("testwords: pax.textpad=")
+        log.dec(tp as int)
+        log.line(" (a test kernel): /proc/pax-cpus's text ends in a line of that many pattern bytes")
+    }
+    let tf = word_ms("pax.textfail")
+    if tf != 0 {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { textfail = tf }
+        log.put("testwords: pax.textfail=")
+        log.dec(tf as int)
+        log.line(" (a test kernel): that frame past a text's first refused, then the next of the next text")
+    }
+}
+
+/// kernel/procfs, at the end of /proc/pax-cpus's text: how many pattern bytes the test build appends (`pax.textpad=N`'s
+/// N), 0 without the word.
+pub fn text_pad() -> u64 {
+    // # Safety: written once at the boot (`start`), before any program runs; read only after.
+    unsafe { textpad }
+}
+
+/// kernel/procfs, before it takes frame `k` past a text's first (1 the index, 2 the text's second frame, ...): whether
+/// the test build refuses it (`pax.textfail=K`: frame K of the first text that takes one, then K + 1 of the next, ...).
+/// Each refusal is logged (`testwords: pax.textfail refused frame K`). Called holding the kernel lock (kernel/procfs
+/// makes a text under it), so `textfail` has one writer at a time.
+pub fn text_fail(k: u64) -> bool {
+    // # Safety: read and written holding the kernel lock (the caller's), after `start`'s one write.
+    let next = unsafe { textfail }
+    if next == 0 || k != next {
+        return false
+    }
+    // # Safety: as above.
+    unsafe { textfail = next + 1 }
+    log.put("testwords: pax.textfail refused frame ")
+    log.dec(k as int)
+    log.end()
+    true
 }
 
 /// pax#767, part 2: processor c's counter word i.
