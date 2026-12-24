@@ -959,6 +959,41 @@ for n in (1, 16):
          why=r'the kernel said: PANIC testwords: something')
     case(f'{z}: no end is red', zero_text(n, done=False), ZA, ZG, ZALL, why=r'no `SMP-ZERO done` line')
     case(f'{z} misfire: no word line is no reading', zero_text(n, word=False), ZA, {'LOCK-RANK-CLEAN'}, set(), noread=ZALL)
+
+# The test build's record tails (SMP-RECORD-TAIL; tests/mpx6-smp.d/record-tail.patch): a record of two pages, each
+# application processor's own store on the second, every one read back by the boot processor; judged in a test-built
+# kind's boot at 2 processors or more once the bring-up printed its line
+RT_IDLE = ('cpus: application processors idle 15 of 15 in 2 ms, 88 KiB each (1332 KiB with their tables); 16 processors '
+           'run threads\n')
+
+
+def rt_line(k=15, m=15, at=4952, pages=2):
+    return f"cpus: record tails: {k} of {m} read back, each its processor's index, at byte {at} of records of {pages} pages\n"
+
+
+def rt_text(tails=None, idle=RT_IDLE):
+    return zero_text(16).replace('PAX: the console\n', 'PAX: the console\n' + idle + (rt_line() if tails is None else tails), 1)
+
+
+RTA = ['--kind', 'zerocheck', '--smp', '16', '--lockled']
+RTG = ZGUARD | ZALL
+case('record tails green at 16', rt_text(), RTA, RTG | {'SMP-RECORD-TAIL'}, set(),
+     says=r'^PASS SMP-RECORD-TAIL .*15 of 15 application processors stored their index at byte 4952 of their records, on '
+          r'the second of 2 pages, and the boot processor read every one back')
+case('record tails: the line missing after the bring-up is red', rt_text(tails=''), RTA, RTG, {'SMP-RECORD-TAIL'},
+     why=r'0 `cpus: record tails:` lines after the bring-up')
+case('record tails: one not read back is red', rt_text(tails=rt_line(k=14)), RTA, RTG, {'SMP-RECORD-TAIL'},
+     why=r'14 of 15 tails read back')
+case('record tails: too few windows is red', rt_text(tails=rt_line(k=3, m=3)), RTA, RTG, {'SMP-RECORD-TAIL'},
+     why=r'3 windows read, 15 wanted')
+case('record tails: a tail on the first page is red', rt_text(tails=rt_line(at=4088, pages=1)), RTA, RTG,
+     {'SMP-RECORD-TAIL'}, why=r'the tail at byte 4088 of records of 1 pages, not past the first page')
+case('record tails: two lines are red', rt_text(tails=rt_line() * 2), RTA, RTG, {'SMP-RECORD-TAIL'},
+     why=r'2 `cpus: record tails:` lines')
+case('record tails: no bring-up line, not judged', rt_text(tails='', idle=''), RTA, RTG, set())
+case('record tails: a shipped kind is not judged', rows_text(4).replace(
+     'PAX: the console\n', 'PAX: the console\n' + RT_IDLE.replace('15 of 15', '3 of 3'), 1), ['--kind', 'rows', '--smp', '4'],
+     ALL6, set())
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
