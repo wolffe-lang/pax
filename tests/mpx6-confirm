@@ -24,7 +24,8 @@
 #   screens      the confirmed entrance on the serial console and the framebuffer
 #   phrase       the typed phrase, its one retry and its refusals
 #   accounts     the account choices before review
-#   artifacts    last: nothing a password step printed is in what CI uploads
+#   artifacts    last: nothing a password step printed is in what CI uploads; first, tail-selftest.py proves
+#                a red row's qemu-tail.txt keeps only QEMU's own lines and a green row has none
 #
 # Every row names its own firmware (the transaction's rows boot OVMF; claim, adoption, provenance and the BIOS
 # refusal boot BIOS), so the whole suite runs on the merge leg (native BIOS) as on every other native leg. The
@@ -220,9 +221,13 @@ group_phrase() { guest_group phrase; }
 group_accounts() { guest_group accounts; }
 # Last: nothing any group kept for upload is a console log, a typed-input record, an image or a password prompt.
 group_artifacts() {
-    local args=("$public")
-    [ "$dry" = 0 ] || args+=(--dry)
-    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/artifacts.py" "${args[@]}"
+    local args=("$public") self=("$private/selftest") rc=0
+    [ "$dry" = 0 ] || { args+=(--dry); self+=(--dry); }
+    # qemu-tail.txt's filter first (stand-in drivers, scratch under PRIVATE), then every public file.
+    [ "$dry" = 1 ] || rm -rf "$private/selftest"
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/tail-selftest.py" "${self[@]}" || rc=1
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/artifacts.py" "${args[@]}" || rc=1
+    return $rc
 }
 
 for g in $rows; do
