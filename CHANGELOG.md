@@ -17,6 +17,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   census before any boot. It reads SIZE, pax_cpu0 and the record's mapping, and is red when SIZE passes the pages
   mapped, when no page of guard is left, or when pax_cpu0 is not SIZE bytes.
 
+  The test build (tools/build-kernel --test-words) now has a record one page longer than the shipped one
+  (tests/mpx6-smp.d/record-tail.patch), so each application processor's record spans two pages. Each processor
+  stores its index in its record's last word, on the second page, first thing at its entry, and the boot processor's
+  private-state check reads every one back. A new row, SMP-RECORD-TAIL, wants each read back in every test-built boot
+  with two processors or more. RECORD-TAIL-PATCH and KERNEL-NO-TAIL keep the patch applying and out of the shipped
+  kernel. The test build now copies boot/, as the lock's detail build does, to grow CPU 0's record with SIZE.
+
 - **SMP-STOPWRITE's drains end at 200 ms** (pax#1015). The trace kind's stop rounds read the pipe until it was empty,
   two of each round's drains while the writer still ran. Under TCG a pipe call costs far more than the writer's 20 us
   pause, so the reader and the writer took the kernel lock in turn and every read found the byte just written: a drain

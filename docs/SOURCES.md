@@ -5,7 +5,10 @@
 - PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
   `put` and `boot_init`, `boot/isr.S`'s `pax_cpu0`, `tests/mpx6-cpus.d/source-census.sh` and `census.py`, and
   `tests/mpx6-smp.d/detail.patch`'s size hunks. A page fault seen on a build whose record had grown to 4248 bytes, at
-  the first return of each application processor, with boots on one processor passing. No other kernel or test suite
+  the first return of each application processor, with boots on one processor passing. For the test build's record
+  tail: `kernel/smp`'s `pax_ap_main`, `check` and `start_aps`' order, `tools/build-kernel`'s `--test-words` and
+  `--klock-detail` staging, `tests/mpx6-smp.d/detail-patch.py`, `ledger-patch.py`, `rows.py`'s LOCK-RANK-CLEAN and
+  `rows-selftest.py`, and the overlays of `tests/mpx6-ext2-cache.d/rows.py`. No other kernel or test suite
   implementation was consulted.
 
 ## Bounded stop-round drains
