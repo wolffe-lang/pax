@@ -28,7 +28,7 @@ gap = gap and ordered(body('sched', 'pause_charge'), 'checkpoint(c,', 'percpu.AC
 gap = gap and ordered(body('sched', 'resume_charge'), 'percpu.ACCT_FROM) != NEVER',
                       'percpu.ACCT_FROM, now)', 'offset_of(Thread, sysin), now)')
 tick = body('sched', 'preempt')
-charge = body('sched', 'checkpoint')
+charge = body('sched', 'checkpoint') + body('sched', 'checkpoint_folded')  # px259: checkpoint folds, then its body
 step = (ordered(tick, 'offlock()', 'checkpoint(c,', 'eligible()') and
         all(x in charge for x in ('RU_CPU', 'RU_SYS', 'percpu.ACCT_FROM')) and
         not re.search(r'\b(while|for|loop|klock|acquire|mm_take)\b', charge))
