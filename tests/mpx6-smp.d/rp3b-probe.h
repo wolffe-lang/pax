@@ -69,7 +69,10 @@ static void rp_looper(void *unused) {
     rp_pin(1);
     sc(NR_GETPPID, RP_WATCH, 0, 0);
     rp_shared[0] = (U)gettid();
-    for (;;) { rp_shared[4] = rp_shared[1] + 1; rp_call(rp_shared[2]); rp_shared[1]++; }
+    for (;;) {
+        if (rp_shared[6]) for (;;) yield(); /* the plant: idle before the end */
+        rp_shared[4] = rp_shared[1] + 1; rp_call(rp_shared[2]); rp_shared[1]++;
+    }
 }
 /* a child process: one looper thread on processor 1 ([4] its tries begun, [1] those returned); the main thread waits
    for the word at [3], then exit_group. With look, the main thread waits on processor 2 until the looper is inside a
@@ -157,9 +160,12 @@ static void row_rp3b(void) {
     for (int t = 1; t <= tries && !held; t++) {
         pid = rp_child_at(RP_END_SPIN, 9, RP_END_LOOK);
         while (!rp_shared[0] || rp_shared[1] < 3) yield();
+        rp_shared[6] = 1; /* the plant: the looper idles once its try in flight returns, before the end is sent */
+        while (rp_shared[4] != rp_shared[1]) yield();
         rp_shared[3] = 1;
         cs = -1;
         wait4(pid, &cs, 0, 0);
+        rp_shared[6] = 0;
         U revoked = rp_get(RP_REVOKED), duties = rp_get(RP_DUTIES);
         held = !RP_END_LOOK || revoked || rp_get(RP_EARLY) || rp_get(RP_DONE) != duties || cs != 9 << 8;
         if (held) ls(&l, "SMP-RP3B end committed ");
