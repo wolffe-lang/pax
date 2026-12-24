@@ -324,9 +324,9 @@ fn took(c: u64) {
     let left = percpu.get(r, percpu.HELD_LEFT)
     if left != 0 {
         percpu.put(r, percpu.HELD_LEFT, left - 1)
-        return
+        // a control: no return here, so every take is timed
     }
-    percpu.put(r, percpu.HELD_LEFT, 0 * held_every()) // a control: every take timed
+    percpu.put(r, percpu.HELD_LEFT, held_every() - 1)
     percpu.put(r, percpu.HELD_TIMED, percpu.get(r, percpu.HELD_TIMED) + 1)
     percpu.put(r, percpu.HELD_ON, c + 1)
     // # Safety: boot/fpu.S's RDTSC.
