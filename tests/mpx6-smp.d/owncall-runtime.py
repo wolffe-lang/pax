@@ -8,9 +8,11 @@ round waited off the kernel lock before its first effect, seen by its own key (t
 marked gap while its output was untouched, with independent kernel service meanwhile, and the raw counters agree.
 MEM-OWNCALL-ENDED: each call with an output, ended in place by its own group (a sibling's exit_group(5), status 0x500)
 while it waits, was refused and never wrote. A kill from outside the group is acted on only at the return to user,
-after the copy: that is the kernel's signal model, not a refusal, and is red here."""
+after the copy: that is the kernel's signal model, not a refusal, and is red here. A refusal is scored only on an
+armed round, its caller seen waiting by its key when its group was ended (pax#1055); a round never armed is a forcing
+failure, said as `not armed`, never a refusal that failed."""
 import pathlib,re,runpy,sys
-TABLE=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall.py')))['TABLE']
+_OC=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall.py')));TABLE,TRIES=_OC['TABLE'],_OC['TRIES']
 ROWS=('MEM-OWNCALL-COPY','MM-OWNCALL-OFFLOCK','MEM-OWNCALL-ENDED')
 CANARY='0x5105facebadc0001'
 
@@ -27,6 +29,31 @@ def raw(text,name,mode,key,printed):
  if key in before[3] or key not in during[3] or key in after[3] or min(delta)<0 or delta[0]<1 or delta[2]!=0 or (mode=='success' and delta[1]!=0) or (mode=='ended' and delta[1]<1):return 'raw wait/key/refusal state differs'
  if printed!=delta:return 'printed deltas do not match raw counters'
  return None
+
+def ended_why(text,name,key):
+ """MEM-OWNCALL-ENDED for one call's ended round. A round is scored as a refusal only once armed: its caller seen
+ waiting by its own key within the look, so that its group's end lands while it waits. The probe ends a round only
+ then; a try whose look missed ends nothing, prints `try T not seen: ...` with what its caller did, and the round
+ starts again with a fresh child, up to the probe's bound, then prints `not armed in N tries`. A round never armed,
+ or ended without its caller seen waiting (the probe's old unconditional end), asked the kernel no refusal: it is a
+ forcing failure, said as one, and never read as a refusal that failed."""
+ n=re.escape(name)
+ d=re.findall(r'^SMP-OWNCALL '+n+r' ended seen (\d+) before-copy (\d+) returned (\d+) untouched (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
+ gone=re.findall(r'^SMP-OWNCALL '+n+r' ended not armed in (\d+) tries$',text,re.M)
+ miss=[int(t) for t in re.findall(r'^SMP-OWNCALL '+n+r' ended try (\d+) not seen: waits \d+ refused \d+ returned [01] status 0x[0-9a-f]+, (?:it met no hold|it waited between the looks)$',text,re.M)]
+ if len(d)+len(gone)!=1:return [name+': missing/duplicate ended-caller round']
+ if miss!=list(range(1,len(miss)+1)):return [name+': its missed tries out of order or repeated: '+repr(miss)]
+ if gone:
+  if len(miss)!=int(gone[0]):return [name+': its not-armed line names '+gone[0]+' tries, '+str(len(miss))+' printed']
+  return [name+': not armed: the caller was not seen waiting by its key in '+gone[0]+' tries (a forcing failure: no refusal was asked)']
+ seen,copy,returned,untouched,waits,refused,stale,status=d[0]
+ if seen!='1':return [name+': not armed: ended with its caller not seen waiting by its key (a forcing failure: no refusal was asked)']
+ if miss and max(miss)>=TRIES:return [name+': '+str(len(miss))+' missed tries before it was armed, past the bound of '+str(TRIES)]
+ why=[]
+ if (copy,returned,untouched,stale,status)!=('1','0','1','0','0x500') or int(waits)<1 or int(refused)<1:why.append(name+': caller ended in place by its group was not refused before output/effect, or resumed')
+ r=raw(text,name,'ended',key,(int(waits),int(refused),int(stale)))
+ if r:why.append(name+': '+r)
+ return why
 
 def evaluate(text,cpus,table=TABLE):
  out={name:[] for name in ROWS};lines=text.splitlines()
@@ -48,14 +75,7 @@ def evaluate(text,cpus,table=TABLE):
     if (seen,copy,refused,stale,status)!=('1','1','0','0','0x0') or int(pulses)<8 or int(waits)<1:out['MM-OWNCALL-OFFLOCK'].append(name+': no pre-effect off-klock wait seen by its key, or no independent kernel progress')
     why=raw(text,name,'success',key,(int(waits),int(refused),int(stale)))
     if why:out['MM-OWNCALL-OFFLOCK'].append(name+': '+why)
-   if r['out']:
-    d=re.findall(r'^SMP-OWNCALL '+re.escape(name)+r' ended seen (\d+) before-copy (\d+) returned (\d+) untouched (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
-    if len(d)!=1:out['MEM-OWNCALL-ENDED'].append(name+': missing/duplicate ended-caller round')
-    else:
-     seen,copy,returned,untouched,waits,refused,stale,status=d[0]
-     if (seen,copy,returned,untouched,stale,status)!=('1','1','0','1','0','0x500') or int(waits)<1 or int(refused)<1:out['MEM-OWNCALL-ENDED'].append(name+': caller ended in place by its group was not refused before output/effect, or resumed')
-     why=raw(text,name,'ended',key,(int(waits),int(refused),int(stale)))
-     if why:out['MEM-OWNCALL-ENDED'].append(name+': '+why)
+   if r['out']:out['MEM-OWNCALL-ENDED']+=ended_why(text,name,key)
  if lines.count('SMP-OWNCALL done')!=1:
   for k in ROWS:
    if out[k] is not None:out[k].append('probe did not complete exactly once')
