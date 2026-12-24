@@ -29,7 +29,11 @@ CLOCK-FAST-MONO    readers of REALTIME and MONOTONIC against two shared high wat
 CLOCK-FAST-UNMAP   (2 or more processors) A's answers into P each 0 or -EFAULT; every fresh Q zero when first read and
                    its fill unchanged through B's watch (no store into a freed frame); B's maps as asked; exposure: 1,000
                    rounds, 100 -EFAULTs and 100,000 answers before the lock, the step running until they are met: its
-                   20 s bound met first is red by name
+                   20 s bound met first is red by name. The probe prints the rounds of each whole second
+                   (`unmap-persec`): a second with no round is a stalled round, red on every accelerator. Where the
+                   run's timed bounds are printed, not gated (TCG, or more processors than host CPUs), the bound met
+                   short of the 1,000 rounds alone is printed, not red, when the -EFAULTs and the answers met their
+                   floors (the forcing) and every second made rounds; any other floor short at the bound is red there too
 A missing, duplicate or malformed line is red by name; missing never counts as zero."""
 import re
 import sys
@@ -47,6 +51,7 @@ CASES = {
 }
 FAST = {'backed-2', 'cow-2'}  # the cases whose calls the answer takes; every other case's go the locked way
 BOUND_S = 20  # clock-probe.h's CL_BOUND_S
+UNMAP_ROUNDS, UNMAP_EFAULTS, UNMAP_ANSWERS = 1000, 100, 100000  # clock-probe.h's unmap floors
 NUM = r'(-?\d+|-)'
 
 
@@ -128,7 +133,43 @@ def case(text, name, why):
     control(d, f'case {name}', why)
 
 
-def evaluate(text, n_cpus):
+def persec(text, why):
+    """The unmap step's rounds in each whole second (`SMP-CLOCK unmap-persec R1 R2 ...`), or None without the line; a
+    duplicate or malformed line is red by name."""
+    got = lines(text, 'unmap-persec')
+    if not got:
+        return None
+    try:
+        if len(got) != 1:
+            raise ValueError
+        return [int(x) for x in got[0].split()]
+    except ValueError:
+        why.append(f'malformed or duplicate unmap-persec line: {got[0]}')
+        return None
+
+
+def unmap_slow(u, ps, untimed):
+    """An untimed run's bound met short of the rounds floor alone, the forcing met and every second making rounds."""
+    return bool(untimed and u['bound'] and 0 < u['rounds'] < UNMAP_ROUNDS and u['a-efault'] >= UNMAP_EFAULTS
+                and u['answers'] >= UNMAP_ANSWERS and ps and all(r > 0 for r in ps) and sum(ps) <= u['rounds'])
+
+
+def printed(text, n_cpus, untimed=''):
+    """The readings printed, not gated, on a green row: {row: [text]}."""
+    if n_cpus < 2 or not untimed:
+        return {}
+    w = []
+    u = one(text, 'unmap ', w, 'unmap')
+    ps = persec(text, w)
+    if not u or w or u.get('bound') is None or u.get('rounds') is None or not unmap_slow(u, ps, untimed):
+        return {}
+    return {'CLOCK-FAST-UNMAP': [
+        f'printed, not gated: its {BOUND_S} s bound met at {u["rounds"]} rounds of {UNMAP_ROUNDS} in {u["elapsed-ms"]} ms, '
+        f'every second making rounds ({" ".join(map(str, ps))} a second); forced: {u["a-efault"]} reads of P unmapped '
+        f'of {UNMAP_EFAULTS}, {u["answers"]} answers of {UNMAP_ANSWERS} ({untimed})']}
+
+
+def evaluate(text, n_cpus, untimed=''):
     out = {r: [] for r in ROWS}
     if not re.search(r'^SMP-CLOCK done$', text, re.M):
         for r in ROWS:
@@ -217,10 +258,19 @@ def evaluate(text, n_cpus):
             out['CLOCK-FAST-UNMAP'] = None
     else:
         u = one(text, 'unmap ', w, 'unmap')
+        ps = persec(text, w)
         keys = ('pairs', 'rounds', 'stray', 'stray-at', 'dirty', 'a-ok', 'a-efault', 'a-other', 'b-bad', 'elapsed-ms',
                 'bound', 'other', 'answers')
         if u and need(u, keys, w, 'unmap'):
-            if u['bound']:
+            slow = unmap_slow(u, ps, untimed)
+            if ps is not None:
+                stalled = [k + 1 for k, r in enumerate(ps) if r == 0]
+                if stalled:
+                    w.append(f'a round stalled: no round in second {", ".join(map(str, stalled))} of {len(ps)} '
+                             f'({" ".join(map(str, ps))} a second)')
+                if sum(ps) > u['rounds']:
+                    w.append(f'{sum(ps)} rounds in its whole seconds, more than its {u["rounds"]}')
+            if u['bound'] and not slow:
                 w.append(f'met its {BOUND_S} s bound before its floors ({u["rounds"]} rounds of 1000, {u["a-efault"]} '
                          f'reads of P unmapped of 100, {u["answers"]} answers of 100000, in {u["elapsed-ms"]} ms)')
             if u['stray']:
@@ -232,8 +282,8 @@ def evaluate(text, n_cpus):
                 w.append(f'{u["a-other"]} answers neither 0 nor -EFAULT')
             if u['b-bad']:
                 w.append(f'{u["b-bad"]} maps not placed as asked')
-            if u['rounds'] < 1000:
-                w.append(f'not forced: {u["rounds"]} rounds, want 1000')
+            if u['rounds'] < UNMAP_ROUNDS and not slow:
+                w.append(f'not forced: {u["rounds"]} rounds, want {UNMAP_ROUNDS}')
             if u['a-efault'] < 100:
                 w.append(f'not forced: {u["a-efault"]} reads met the page unmapped, want 100')
             if u['answers'] < 100000:
@@ -245,7 +295,9 @@ def info(text):
     t = lines(text, 'taken ')
     m = lines(text, 'mono ')
     u = lines(text, 'unmap ')
-    return f'taken{t[0] if t else " -"}; mono{m[0] if m else " -"}; unmap {u[0].strip() if u else "-"}'
+    ps = lines(text, 'unmap-persec')
+    return (f'taken{t[0] if t else " -"}; mono{m[0] if m else " -"}; unmap {u[0].strip() if u else "-"}; '
+            f'unmap-persec{ps[0] if ps else " -"}')
 
 
 # --- the self-test ---------------------------------------------------------------------------------------------------
@@ -271,6 +323,7 @@ def fixture(n_cpus=4, **edit):
     if n_cpus >= 2:
         out.append('SMP-CLOCK unmap pairs 2 rounds 9000 stray 0 stray-value 0 stray-at 0 dirty 0 a-ok 2000000 '
                    'a-efault 400000 a-other 0 b-bad 0 elapsed-ms 2010 bound 0 other 400000 answers 2000000')
+        out.append('SMP-CLOCK unmap-persec 4400 4550')
     else:
         out.append('SMP-CLOCK unmap not-asked one processor')
     out.append('SMP-CLOCK done')
@@ -292,6 +345,18 @@ def parent_fixture():
     text = re.sub(r'(case (?:backed-2|cow-2) calls 64 ok 64) other 0', r'\1 other 64', text)
     text = text.replace('elapsed-ms 2010 bound 0', 'elapsed-ms 20000 bound 1')  # unmap's answers floor never met
     return text
+
+
+# the hosted run's shape (16 processors under TCG on 4 host CPUs, run 51618273666): the 20 s bound met at 996 rounds
+# of 1,000, the reads of P unmapped and the answers met many times over, every second making rounds
+SLOW = dict(a=('rounds 9000', 'rounds 996'), b=('a-efault 400000', 'a-efault 19804'), c=('answers 2000000', 'answers 655016'),
+            d=('elapsed-ms 2010 bound 0', 'elapsed-ms 20199 bound 1'),
+            e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(['50'] * 19) + ' 46'))
+UNTIMED = 'timed bounds printed, not gated: tcg'
+
+
+def slow(**more):
+    return fixture(**{**SLOW, **more})
 
 
 def selftest():
@@ -328,13 +393,38 @@ def selftest():
         ('unmap: its bound met first', fixture(a=('elapsed-ms 2010 bound 0', 'elapsed-ms 20000 bound 1')), {'CLOCK-FAST-UNMAP'}),
         ('unmap: not forced', fixture(a=('rounds 9000', 'rounds 90')), {'CLOCK-FAST-UNMAP'}),
         ('unmap: missing at four', fixture(a=('SMP-CLOCK unmap pairs', 'SMP-CLOCK unmapped pairs')), {'CLOCK-FAST-UNMAP'}),
+        ('unmap untimed: the bound met short of the rounds alone, every second making rounds: printed', slow(), set(),
+         dict(n=16, untimed=UNTIMED)),
+        ('unmap untimed: green, met by its floors', fixture(), set(), dict(n=16, untimed=UNTIMED)),
+        ('unmap timed: the same short rounds red', slow(), {'CLOCK-FAST-UNMAP'}, dict(n=16)),
+        ('unmap untimed: a second with no round (a stall)', slow(e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(
+            ['50'] * 9 + ['0'] + ['50'] * 9 + ['46']))), {'CLOCK-FAST-UNMAP'}, dict(n=16, untimed=UNTIMED)),
+        ('unmap timed: its floors met, a second with no round (a stall)', fixture(e=('unmap-persec 4400 4550',
+                                                                                    'unmap-persec 4400 0')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16)),
+        ('unmap untimed: the reads of P unmapped short at the bound', slow(b=('a-efault 400000', 'a-efault 40')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16, untimed=UNTIMED)),
+        ('unmap untimed: the answers short at the bound', slow(c=('answers 2000000', 'answers 90000')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16, untimed=UNTIMED)),
+        ('unmap untimed: no per-second line', slow(e=('SMP-CLOCK unmap-persec 4400 4550\n', '')), {'CLOCK-FAST-UNMAP'},
+         dict(n=16, untimed=UNTIMED)),
+        ('unmap untimed: no round at all', slow(a=('rounds 9000', 'rounds 0'), e=('unmap-persec 4400 4550',
+                                                                                   'unmap-persec ' + ' '.join(['0'] * 20))),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16, untimed=UNTIMED)),
+        ('unmap untimed: a stray store at the bound', slow(f=('stray 0 stray-value 0 stray-at 0', 'stray 1 stray-value 6 stray-at 64')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16, untimed=UNTIMED)),
+        ('unmap: more rounds a second than in all', fixture(e=('unmap-persec 4400 4550', 'unmap-persec 4400 9550')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16)),
+        ('unmap: a malformed per-second line', fixture(e=('unmap-persec 4400 4550', 'unmap-persec 4400 many')),
+         {'CLOCK-FAST-UNMAP'}, dict(n=16)),
         ('a duplicate taken line', fixture().replace('SMP-CLOCK done', 'SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990\nSMP-CLOCK done'), {'CLOCK-FAST-TAKEN'}),
         ('no done line', fixture().replace('SMP-CLOCK done\n', ''), set(ROWS)),
     ]
     bad = []
-    for name, text, want in cases:
-        n = 1 if 'one processor' in name else 4
-        got = {r for r, w in evaluate(text, n).items() if w}
+    for name, text, want, *kw in cases:
+        kw = kw[0] if kw else {}
+        n = kw.get('n', 1 if 'one processor' in name else 4)
+        got = {r for r, w in evaluate(text, n, kw.get('untimed', '')).items() if w}
         if got != want:
             bad.append(f'{name}: red {sorted(got)}, want {sorted(want)}')
     if bad:
