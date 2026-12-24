@@ -436,7 +436,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -3381,6 +3401,12 @@
+@@ -3371,6 +3391,12 @@
          n = paxfstab(base) // pax#599
      } else if g == G_PAXHELD {
          n = paxheld(base)

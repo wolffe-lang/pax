@@ -524,7 +524,7 @@ index 12ffcc90d..90e655866 100644
  pub fn index() -> u64 {
      get(mine(), INDEX)
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
-index fb1871c07..e12d647d0 100644
+index 4d6bf4f0b..65edf1b7c 100644
 --- a/kernel/procfs/procfs.lu
 +++ b/kernel/procfs/procfs.lu
 @@ -194,9 +194,9 @@ var gen_failed: u64 = 0
@@ -591,7 +591,7 @@ index fb1871c07..e12d647d0 100644
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -1746,12 +1752,129 @@ fn held_name(c: u64) -> str {
+@@ -1732,12 +1738,129 @@ fn held_name(c: u64) -> str {
      " retake "
  }
  
@@ -710,7 +710,7 @@ index fb1871c07..e12d647d0 100644
  /// the timed takes' cycles the same way (`klock-held cycles ...`); `klock-held timed T inner disk D shoot S mmspin W
  /// kthread Q` (the waits made holding the lock, cycles); `klock-held futex wake0 A wake B woken C eagain D passed E
  /// parked F timedout G error H scanned I` (the futex call's outcomes, kernel/futex's header, summed over the
--/// processors); then a line a processor, `cpu I takes T timed M cycles C
+-/// processors); then a line a processor, `cpu I takes T timed M cycles C inner D S W Q klock-wait C klock-free F
 +/// processors); `klock-held walks path P copy U` (the timed takes' path-walk and user-copy cycles) and `klock-held
 +/// segments n S claim-dispatch C1 end-release C2` (the timed system calls' cycles from the take to the dispatch and
 +/// from the call's end to the release store), both read before the held cycles (kernel/klock's `closed` adds those
@@ -718,11 +718,11 @@ index fb1871c07..e12d647d0 100644
 +/// takes' cycles in its writable check, cache lookup and copy, kernel/percpu's laps), `klock-held read-hist B:N ...`
 +/// (the reads by log2 of their bytes) and `klock-held return n N signal S handback H release R` (the timed system
 +/// calls' return path in three steps, from the call's end), read before the held cycles too; then a line a processor,
-+/// `cpu I takes T timed M cycles C
- /// inner D S W Q`, and `more K` for processors the page could not hold. Every counter since the boot. The reader holds
- /// the lock, so the takes and the timed counts (written under it) are each processor's as they stand; a timed take's
- /// cycles are added after its release store and may trail them.
-@@ -1763,6 +1886,18 @@ fn paxheld(base: u64) -> u64 {
++/// `cpu I takes T timed M cycles C inner D S W Q klock-wait C klock-free F
+ /// klock-waits K klock-timed T`: the last four the kernel lock's wait counters (kernel/percpu's KLOCK_WAIT, KLOCK_FREE,
+ /// KLOCK_WAITS and KLOCK_WTIMED: the TSC cycles the processor waited for the lock, those it found the lock free on
+ /// another's turn, the entries that waited and those of them timed). Every processor's line is written: the text takes
+@@ -1752,6 +1875,18 @@ fn paxheld(base: u64) -> u64 {
          if held_cpu(i) { cpus += 1 }
          i += 1
      }
@@ -741,7 +741,7 @@ index fb1871c07..e12d647d0 100644
      var n = put_s(base, 0, "klock-held every ")
      n = put_dec(base, n, klock.held_every())
      n = put_s(base, n, " hz ")
-@@ -1811,6 +1946,46 @@ fn paxheld(base: u64) -> u64 {
+@@ -1800,6 +1935,46 @@ fn paxheld(base: u64) -> u64 {
      n = put_dec(base, n, held_sum(percpu.FX_ERROR))
      n = put_s(base, n, " scanned ")
      n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
@@ -786,9 +786,9 @@ index fb1871c07..e12d647d0 100644
 +    n = put_s(base, n, " release ")
 +    n = put_dec(base, n, rsr)
      n = put_b(base, n, 10)
-     var shown: u64 = 0
      i = 0
-@@ -3381,6 +3556,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
+     while i < total {
+@@ -3371,6 +3546,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
          n = paxfstab(base) // pax#599
      } else if g == G_PAXHELD {
          n = paxheld(base)
