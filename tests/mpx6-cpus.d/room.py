@@ -178,6 +178,8 @@ def args(ts):
     """A call's arguments, split at top-level commas: `NAME ( a , b , c )` -> [[a], [b], [c]]."""
     out, cur, depth = [], [], 0
     for t in ts[2:-1]:
+        if t[0] == 'nl':
+            continue
         if t[0] == 'op' and t[1] in ('(', '{', '['):
             depth += 1
         elif t[0] == 'op' and t[1] in (')', '}', ']'):
@@ -225,6 +227,7 @@ class Source:
             for name, v in re.findall(r'^\s*(?:pub\s+)?const (\w+): u64 = (0x[0-9a-fA-F]+|\d+)\b', src, re.M):
                 self.consts[(mod, name)] = int(v, 0)
         self.max = self.consts.get(('smp', 'MAX'))
+        self.lets = {}
 
     def names(self, fn, mod='', depth=0):
         """The longest string a name function `mod.fn` returns, when its body is only `if C { return "s" }` lines and a
@@ -292,7 +295,8 @@ class Room:
         if len(rhs) >= 3 and rhs[0] == ('id', 'io_line') and rhs[1] == ('op', '('):
             # io_line(base, n, NAME, LINE, KEYS): NAME, then each word of KEYS with a space before it and its count
             # after another, then a newline
-            a = args(rhs)
+            a = [[(('str', self.s.lets[t[1]]) if t[0] == 'id' and t[1] in self.s.lets else t) for t in x]
+                 for x in args(rhs)]           # a string `let` of the generator's stands for its literal
             if len(a) == 5 and len(a[2]) == 1 and a[2][0][0] == 'str' and len(a[4]) == 1 and a[4][0][0] == 'str':
                 return len(a[2][0][1].encode()) + sum(2 + len(w.encode()) + DIGITS for w in a[4][0][1].split()) + 1
         if len(rhs) >= 3 and rhs[0][0] == 'id' and rhs[1] == ('op', '(') and rhs[0][1] not in WRITERS and \
@@ -357,6 +361,8 @@ def room(src, fn, frames_name, pin, spec=('total', 'cpu ')):
     count = src.max if spec[0] == 'total' else src.consts.get(('', spec[0]))
     if body is None or count is None:
         return None, f'{PROCFS} has no `{fn}`, or no `{"smp.MAX" if spec[0] == "total" else spec[0]}`'
+    src.lets = {body[i + 1][1]: body[i + 3][1] for i in range(len(body) - 3)
+                if body[i] == ('id', 'let') and body[i + 2] == ('op', '=') and body[i + 3][0] == 'str'}
     r = Room(src, None, spec)
     nodes, _ = block(body, 0)
     head = r.nodes(nodes)
