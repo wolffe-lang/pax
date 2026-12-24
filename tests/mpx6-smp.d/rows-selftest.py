@@ -3818,7 +3818,8 @@ for name, body, fails, why in (
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # the clock answer's rows through the parser (tests/mpx6-smp.d/clock-runtime.py): green, every row red by its exposure
-# before the answer exists (the rows commit), and red by the read-only control's store
+# before the answer exists (the rows commit), red by the read-only control's store, and red by a forked process's
+# calls refused for a trace word
 CL = runpy.run_path(str(HERE / 'clock-runtime.py'))
 for name, body, fails, why in (
         ('answered before the lock', CL['fixture'](), set(), None),
@@ -3827,7 +3828,11 @@ for name, body, fails, why in (
         ('a read-only page written (the control)', CL['fixture'](a=(
             'case read-only calls 100 ok 100 other 100 answers 0 unchanged 1',
             'case read-only calls 100 ok 0 other 0 answers 100 unchanged 0')), {'CLOCK-FAST-REFUSE'},
-         r'^FAIL CLOCK-FAST-REFUSE smp=N clock: case read-only: 100 of 100 calls not answered as the locked path')):
+         r'^FAIL CLOCK-FAST-REFUSE smp=N clock: case read-only: 100 of 100 calls not answered as the locked path'),
+        ('a forked process refused for a trace word (the trace-any control)', CL['fixture'](a=(
+            'forked calls 20000 bad 0 other 1 answers 20000 trace 0',
+            'forked calls 20000 bad 0 other 20001 answers 0 trace 20000')), {'CLOCK-FAST-FORKED'},
+         r"^FAIL CLOCK-FAST-FORKED smp=N clock: 20000 of 20000 calls refused for a trace word in a forked and exec'd")):
     for n in (4, 16):
         serial = head('clock') + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
         case(f'clock at {n}: ' + name, serial, ['--kind', 'clock', '--smp', str(n)],
