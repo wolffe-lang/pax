@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A return to ring 3 skips the signal walk while it can find nothing.** Every return ran kernel/signal's
+  `on_return` checks (an exit stop owed, a tracer's signal or stop, a signal to take, a stop to park in, a suspend to
+  resume), though almost every return finds none. Each slot now has a return word: each write that can give one of the
+  checks work marks the thread's word or its process's, and an untraced thread whose two words are clear returns at
+  once. A walk that finds nothing clears them, keeping the process's while a signal is pending for it or it is
+  stopped. RET-CENSUS finds the writes itself, from what the checks read, and is red on any write that could give a
+  check work with no mark after it. /proc/pax-held counts the two ways (`klock-held ret-ways`). RET-FAST wants 95 in
+  100 of a one-processor probe's getppid returns fast. SIG-PROMPT, a new kind at 4 processors, wants signals raised on
+  one processor taken at the target thread's next return, from a getppid loop or a ring-3 spinner.
+
 - **Root can always get in when memory has run out** (pax#1111). A password check takes 128 MiB, so when an ordinary program had
   taken all memory nobody could log in to stop it, not even root: the last 8 MiB are root's, and they are not enough. Now a
   request of root's that finds no memory ends the ordinary program that holds the most, waits until its memory is back, and is
