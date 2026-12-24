@@ -139,6 +139,13 @@ def rows(group):
             out.append((f'provenance-{case}', INSTALL / 'provenance.py', lambda b, w, c=case: [
                 w, b / 'bin', b / 'dt', b / 'mount', b / 'kernel.elf', b / 'limine', b / 'provenance-witness',
                 '--case', c, '--mode', 'fixed'], (line,), 0, False, False, 600))
+        out.append(('provenance-parse', HERE / 'uichecks.py', lambda b, w: [
+            w, b / 'bin', b / 'dt', b / 'mount', b / 'kernel.elf', b / 'limine', b / 'accounts-passwd-witness',
+            '--case', 'provenance-parse'],
+            ('PASS I-confirm-PROVENANCE-ORIGIN', 'PASS I-confirm-PROVENANCE-AMBIGUOUS', 'PASS I-confirm-PROVENANCE-IDENTITY',
+             'PASS I-confirm-PROVENANCE-MALFORMED',
+             'VERIFIED provenance-parse checker: 4 PASS lines in order, no FAIL, both whole images unchanged'),
+            0, False, False, 400))
     elif group == 'screens':
         for case, row in SCREEN.items():
             for console in ('serial', 'framebuffer'):
