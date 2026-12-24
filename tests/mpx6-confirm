@@ -72,6 +72,8 @@ done
 factor=1
 [ "$accel" = tcg ] && factor=$TCG_FACTOR
 export PAX_CONFIRM_ACCEL=$accel PAX_CONFIRM_FACTOR=$factor
+# The rows' fixtures and the GUIDs they are checked against follow this epoch (the disk tools read it).
+export SOURCE_DATE_EPOCH=1700000000
 mkdir -p "$work"; work=$(cd "$work" && pwd)
 public=$work/public private=$work/private
 mkdir -p "$public" "$private"
