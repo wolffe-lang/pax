@@ -261,6 +261,7 @@ static void oc_round(int i,int ended) {
         int before_copy=0;U pulses=0,gap=0,t0=0;L ni=0;
         if(ended) {
             /* armed: the wait read once more, kept, and the group ended at once while that read still shows the key */
+            (void)await(&OC->returned,5000); /* the control: the read before the end made only once the caller has returned */
             t0=rdtsc();struct oc_stats w={0};
             ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);
             if(!(ni>0 && oc_stats_parse(oc_inwait,&w) && oc_has(&w,key))) { oc_miss(c,t,child,&before,1);continue; }
