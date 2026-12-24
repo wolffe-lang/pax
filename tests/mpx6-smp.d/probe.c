@@ -9,6 +9,7 @@
      /bin/smpprobe cap             SMP-ACTIVE and one SMP-RUN round (SMP-CAP, `pax.cpus=N`)
      /bin/smpprobe one             SMP-ACTIVE alone (one processor: `nosmp`, `-smp 1`, `pax.cpus=1`)
      /bin/smpprobe exec-child      SMP-EXIT's execve target: one line, exit status 9
+     /bin/smpprobe clock-forked    CLOCK-FAST-FORKED's execve target: its clock calls' counts, exit status 0
      /bin/smpprobe exec-kill-child the same line, then killed by its own SIGKILL (status 0x9)
      /bin/smpprobe leave           SMP-ACTIVE, then SMP-EXEC-LEAVE's rounds (a test kernel's `pax.slowleave=MS`): four
                                    whose main thread exits alone and a sibling then calls exit_group(10), thirty whose
@@ -3650,6 +3651,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     if (same(mode, "rsscheck-child")) rss_child(); /* MEM-RSS-CHECK's exec'd image: exit 5 */
     if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
     if (same(mode, "exitoff-image")) exit_group(7); /* pax#734: MEM-EXIT-RACE's exec'd program */
+    if (same(mode, "clock-forked")) cl_forked_child(); /* CLOCK-FAST-FORKED's exec'd program: exit 0 */
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
         l.n = 0; ls(&l, "SMP-EXIT exec-child pid "); lsd(&l, getpid()); le(&l);
         if (same(mode, "exec-kill-child")) for (;;) sc(NR_KILL, getpid(), SIGKILL, 0);
