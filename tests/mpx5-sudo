@@ -108,6 +108,16 @@
 #     P9 the second sudo in session A, inside the timeout, is not asked;
 #        with T1, T2 (the first one asked) and T4.
 #
+#   echotty: the probe user/elf/echotty.c, as root, starts each password
+#   program on a pty of its own with IXON set and VSTOP (^S) already
+#   written at the master, so the program's first write, its prompt,
+#   waits; while it waits the probe reads the terminal's ECHO bit. A
+#   program that turns the echo off before writing its prompt shows ECHO
+#   clear; one that writes the prompt first waits in that write with the
+#   echo on, every run (no timing decides it). Nothing is typed. Held to
+#   tests/mpx5-sudo.d/echotty.pax, row by row, three runs a program:
+#     E1 passwd bob, as root: "New password: ".
+#
 # Two rows are not run yet and say SKIP by name, at column 0, with their
 # reason: a traced exec of a set-ID file, and a ptrace attach after a
 # set-ID exec. The kernel's traced-exec hook is not done: the exec path
@@ -158,7 +168,9 @@ fi
 
 SESSIONS="sid sudo"
 TYPED="pw login login-max login-first admin login-trap"
-PROBED="sudotty"
+PROBED="sudotty echotty"
+# echotty's rows, one a program (tests/mpx5-sudo.d/echotty.pax)
+ECHO_ROWS="E1"
 ref=$here/mpx5-sudo.d/linux
 work=$PAX_BUILD/mpx5-sudo
 runs=$PAX_BUILD/mpx5-sudo-runs.txt
@@ -304,6 +316,15 @@ if [ -z "$images" ]; then
     fi
     r=$(static_ok "$work/bin/sudotty") || why+=" $r;"
     say "  program: sudotty $(sha256_of "$work/bin/sudotty") $(wc -c < "$work/bin/sudotty" | tr -d ' ') bytes"
+    # the echotty image's probe, built the same way
+    if [ -n "$bindir" ] && [ -f "$bindir/echotty" ]; then
+        cp "$bindir/echotty" "$work/bin/echotty" || why+=" no $bindir/echotty;"
+    else
+        cc -static -no-pie -O1 -Wall -Wextra -Wno-unused-result -Wno-unused-function -Wl,--build-id=none -Wl,-z,noexecstack \
+            -o "$work/bin/echotty" "$PAX_ROOT/user/elf/echotty.c" || why+=" cc echotty.c;"
+    fi
+    r=$(static_ok "$work/bin/echotty") || why+=" $r;"
+    say "  program: echotty $(sha256_of "$work/bin/echotty") $(wc -c < "$work/bin/echotty" | tr -d ' ') bytes"
     printf 'root:x:0:0:root:/root:/bin/sh\npax:x:1000:1000:pax:/home/pax:/bin/sh\nlobo:x:990:990:lobo:/srv/lobo:/bin/false\n' > "$work/passwd"
     printf 'root:x:0:\npax:x:1000:\nlobo:x:990:\npack:x:2000:pax\n' > "$work/group"
     printf 'Defaults secure_path="/bin:/usr/bin"\nroot ALL=(ALL:ALL) ALL\n#1000 ALL=(ALL:ALL) NOPASSWD: ALL\n#includedir /etc/sudoers.d\n' > "$work/sudoers"
@@ -399,6 +420,19 @@ if [ -z "$images" ]; then
         say "  initramfs sudotty: $(tail -n 1 "$work/sudotty.initramfs.txt")"
     else
         why+=" tools/mkinitramfs sudotty;"
+    fi
+    # The echotty image: the pw session's accounts, shadow and policy, the password programs set-ID
+    # root as installed, the probe its first program. No password is in it: nothing is typed.
+    [ -f "$here/mpx5-sudo.d/echotty.pax" ] || why+=" no tests/mpx5-sudo.d/echotty.pax;"
+    echo /bin/echotty > "$work/echotty.run"
+    files=("/bin/echotty=$work/bin/echotty:755" "/bin/id=$work/bin/id:755" "/usr/bin/id->/bin/id"
+        "/etc/passwd=$pw/passwd:644" "/etc/group=$pw/group:644" "/etc/shadow=$pw/shadow.txt:600" "/etc/sudoers=$pw/sudoers:440"
+        "/etc/sudoers.d/:755" "/var/:755" "/var/log/:755" "/root/:700" "/home/:755" "/home/bob/:750:1001:1001")
+    for x in su sudo passwd; do [ ! -f "$work/bin/$x" ] || files+=("/bin/$x=$work/bin/$x:4755"); done
+    if "$PAX_ROOT/tools/mkinitramfs" "$work/echotty.cpio" "${files[@]}" "/etc/pax-run=$work/echotty.run:644" > "$work/echotty.initramfs.txt"; then
+        say "  initramfs echotty: $(tail -n 1 "$work/echotty.initramfs.txt")"
+    else
+        why+=" tools/mkinitramfs echotty;"
     fi
     for s in $SESSIONS; do
         run_of "$s" > "$work/$s.run"
@@ -505,19 +539,23 @@ for leg in $legs; do
             [ -z "$why" ] && say "PASS S5 $id: init ended, status 0; $(tail -n 1 "$log.verdict")" || bad "S5 $id:$why"
         done
         # px119: P8 and P9, sudo's record made on a pseudo-terminal (the sudotty image), each row
-        # held with the lines it stands on to tests/mpx5-sudo.d/sudotty.pax.
+        # held with the lines it stands on to tests/mpx5-sudo.d/sudotty.pax; echotty's rows (ECHO_ROWS),
+        # each with T1, to tests/mpx5-sudo.d/echotty.pax.
         for s in $PROBED; do
             id="$tier $leg $s"
             log=$PAX_BUILD/mpx5-sudo-$tier-$leg-$s.serial.log
             elf=$images/$tier/kmain_console.elf iso=$images/$tier/sudo-$s.iso
             rm -f "$log" "$log.verdict"
+            rows="P9 P8"; [ "$s" != echotty ] || rows=$ECHO_ROWS
             if [ ! -f "$iso" ] || [ ! -f "$elf" ]; then
-                bad "P8 $id: no image"
-                bad "P9 $id: no image"
+                for row in $rows; do bad "$row $id: no image"; done
                 continue
             fi
             hrc=0
-            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 600 --qemu -m --qemu 512M \
+            # echotty: a program that writes its prompt before turning the echo off holds each of its
+            # runs for the probe's 40 s limit, so the image has the longer bound.
+            to=600; [ "$s" != echotty ] || to=900
+            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout "$to" --qemu -m --qemu 512M \
                 --elf "$elf" --marker 'halt|PANIC .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
             printf '%s kmain_console %s %s halt-status=%s serial=%s iso=%s\n' "$tier" "$leg" "$s" "$hrc" "$(sha256_of "$log")" "$(sha256_of "$iso")" >> "$runs"
             norm=$log.norm; serial_norm "$log" > "$norm"
@@ -525,11 +563,13 @@ for leg in $legs; do
             awk '/^user: exec pid 1 / { if (!on) { on = 1; next } } on && /^user: [^ ]+ pid 1 (exit_group|exit) [0-9]+ after / { exit }
                  on { i = match($0, /user: [^ ]+ pid [0-9]+ /); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             want=$here/mpx5-sudo.d/$s.pax
-            for row in P9 P8; do
-                case $row in P9) parts="T1 T2 P9 T4" ;; P8) parts="T3 T5 T6 P8 T7" ;; esac
+            for row in $rows; do
+                case $row in P9) parts="T1 T2 P9 T4" ;; P8) parts="T3 T5 T6 P8 T7" ;; *) parts="T1 $row" ;; esac
                 w=$(awk -v rows=" $parts " 'index(rows, " " $1 " ")' "$want")
                 g=$(awk -v rows=" $parts " 'index(rows, " " $1 " ")' "$out")
-                if [ -n "$w" ] && [ "$w" = "$g" ]; then
+                if [ -n "$w" ] && [ "$w" = "$g" ] && [ "$s" = echotty ]; then
+                    say "PASS $row $id: $(printf '%s\n' "$g" | grep -c "^$row ") runs as tests/mpx5-sudo.d/echotty.pax: $(printf '%s\n' "$g" | grep -m1 "^$row " | cut -c1-200)"
+                elif [ -n "$w" ] && [ "$w" = "$g" ]; then
                     say "PASS $row $id: $(printf '%s\n' "$g" | grep "^$row " | cut -c1-200)"
                 else
                     bad "$row $id: $(diff <(printf '%s\n' "$w") <(printf '%s\n' "$g") | grep '^[<>]' | head -n 10 | cut -c1-300 | tr '\n' '|')"
