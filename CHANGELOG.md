@@ -18,7 +18,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   waiting, as `not armed`, a forcing failure; the kernel was asked no refusal there. The armed round whose caller was
   ended in place and still returned (seen 1, status 0x500, refused 0, seen under KVM) fails as before, in the same
   words. OWNCALL-PROBE-LAYOUT now holds the probe to its armed end, its bound of four, and its control switch
-  (`OC_FORCE_MISS`, which makes each ended caller call after the hold) left off. No kernel change.
+  (`OC_FORCE_MISS`, which makes each ended caller call after the hold) left off. An armed round's end now follows its
+  look at once: the round reads the wait once more into a buffer, ends the group if that read still shows the caller's
+  key, and prints its dumps afterwards. Under KVM the dump printed between the look and the end took a median 233 ms
+  of a 252 ms hold, and most failing rounds' callers had returned before their end was sent. A caller gone by that
+  read is a missed try (`not waiting at the end`). The ended line says how long after that read the end was sent
+  (`end-after-seen-us`) and when the ender ended the group, with whether the caller was back from its call by then
+  (`ender-after-seen-us`, `caller-back`; `ender none` when the group exited by itself first). A caller still waiting
+  by that read, not yet back when its group was ended, and returning anyway is the refusal's red with that time beside
+  it; an armed round ended late is red and says the end came late. No kernel change.
 
 - **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
   application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
