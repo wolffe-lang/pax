@@ -28,6 +28,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
+EPOCH = '1700000000'
 NORMAL = 'VERIFIED candidate {}: guest evidence and whole-image digests'
 # name, script, arguments' row, PTY case or installer, the witness lines in order
 ROWS = (
@@ -139,6 +140,10 @@ def main():
     p.add_argument('--rows', default='')
     p.add_argument('--dry', action='store_true')
     a = p.parse_args()
+    # The rows' fixtures are made on the host with the disk tools, whose GUIDs and timestamps follow
+    # SOURCE_DATE_EPOCH, and the rows compare them with GUIDs derived from this epoch.
+    if os.environ.get('SOURCE_DATE_EPOCH') != EPOCH:
+        sys.exit(f'transaction.py: SOURCE_DATE_EPOCH must be {EPOCH} (the rows\' fixture GUIDs follow it)')
     accel = os.environ.get('PAX_CONFIRM_ACCEL', '')
     factor = int(os.environ.get('PAX_CONFIRM_FACTOR', '0'))
     if accel not in ('kvm', 'tcg') or factor < 1:
