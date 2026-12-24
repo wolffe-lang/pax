@@ -3828,6 +3828,10 @@ for name, body, fails, why in (
                                             'resched 0 veto 40 waiters 200')), {'RPERMIT-COUNTS'},
          r'^FAIL RPERMIT-COUNTS smp=N rp3b: fast revoked 1001 against 901 revoked tries; fast refused pending 0 against '
          r'100 tries refused for it; fast refused tracer 100 against 12 tries refused for it; '),
+        ('an untraced fork refused for its bookkeeping (the control: every trace word read)',
+         RP['fixture'](untraced=('committed 998 revoked 0 refused 2 refused-trace 0',
+                                 'committed 0 revoked 0 refused 1000 refused-trace 1000')), {'RPERMIT-UNTRACED'},
+         r'^FAIL RPERMIT-UNTRACED smp=N rp3b: 1000 of 1000 tries refused for a trace word in an untraced forked process'),
         ('a probe without the counts (the car\'s rows commit)',
          RP['fixture']().replace('SMP-RP3B all ', 'SMP-RP3B every ').replace('SMP-RP3B fast ', 'SMP-RP3B quick '),
          {'RPERMIT-COUNTS'},
