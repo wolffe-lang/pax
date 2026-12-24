@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
+  (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
+  for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
+  typist or a paste, could show on the screen as it was typed. login already turned the echo off first.
+  user/auth/secret.lu's `secret_ask`, the read the three share, now does too.
+
+  A new image in tests/mpx5-sudo, echotty (user/elf/echotty.c), starts each program on a pseudo-terminal whose
+  output is held by VSTOP, so the program's first write, its prompt, waits, and reads the terminal's echo bit
+  while it waits. Rows E1 (passwd), E2 (su) and E3 (sudo) want the echo off before any byte of the prompt
+  arrives, three runs each. A program that writes first waits with the echo on every time, so no timing decides
+  the row.
+
 - **An application processor's record takes the pages its size needs.** kernel/smp mapped one page for each
   application processor's record, whatever kernel/percpu's SIZE was, with an unmapped guard above it up to the idle
   stack. A record past 4096 bytes would put its last words in the guard: the first application processor to touch one
