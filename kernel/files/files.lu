@@ -5456,9 +5456,10 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
             return neg(EFAULT)
         }
         done += piece
+        break // plant P2: no second piece
     }
-    put_ofw(o - 1, O_POS, off + k)
-    k
+    put_ofw(o - 1, O_POS, off + done)
+    done
 }
 
 /// Copy up to `n` bytes of file node `node` from offset `off` to user
