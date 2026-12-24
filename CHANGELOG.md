@@ -7,6 +7,19 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **MEM-OWNCALL-ENDED judges a refusal only on a round that was armed** (pax#1055). The owncall kind's ended rounds
+  set the end flag after the parent's 1200 ms look whether or not the look had seen the caller waiting by its key.
+  When the look missed, the caller ran its call to the end and exited by itself (status 0x0), and the round was judged
+  as a refusal that failed. Four of 22 hosted boots at sixteen processors failed that way on 2026-12-24. Now a round's
+  group is ended only once its caller is seen waiting. A try whose look misses ends nothing: it prints
+  `try T not seen: ...` with what its caller did (it met no hold, or it waited between the look's reads), and the round
+  starts again with a fresh child, at most four tries in all, then prints `not armed in 4 tries`. The judge reads a
+  round never armed, or one ended without its caller seen waiting, as `not armed`, a forcing failure; the kernel was
+  asked no refusal there. The armed round whose caller was ended in place and still returned (seen 1, status 0x500,
+  refused 0, seen under KVM) fails as before, in the same words. OWNCALL-PROBE-LAYOUT now holds the probe to its
+  armed end, its bound of four, and its control switch (`OC_FORCE_MISS`, which makes each ended caller call after the
+  hold) left off. No kernel change.
+
 - **The inode-fetch counts run 10,000 calls, not 100,000.** tests/mpx6-ext2-cache's FETCH-PREAD, FETCH-FSTAT and
   FETCH-STATX boots made 100,000 reads, fstat or statx calls each. A count is two boots' cache hits apart over the
   calls, and both boots make the same lookups of their own (under 80 a boot), so 10,000 calls hold each count to the
