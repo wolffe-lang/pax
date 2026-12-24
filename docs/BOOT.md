@@ -141,8 +141,9 @@ stores `boot/isr.S`'s `pax_ap_hold` into each `goto_address` with release
 semantics, as the protocol asks: on Limine's tables and stack, the
 processor loads an IDT of its own holding only an NMI gate and halts with
 interrupts off. After `kernel/user`'s start `kernel/smp` gives each its own
-window of 84 KiB in PML4 slot 417 (a record page, an idle stack and four
-IST stacks, each above an unmapped guard), stores the record where the
+window in PML4 slot 417 (the record in as many pages as kernel/percpu's
+SIZE needs, an idle stack and four IST stacks, each above an unmapped
+guard: 84 KiB with a one-page record), stores the record where the
 held processor looks, and sends it one NMI once it says it is held: it
 looks only on that NMI's return, so the NMI is always taken in the hold.
 It goes on to `pax_ap_entry`,
