@@ -16,6 +16,11 @@ RPERMIT-END   revoked tries > 0 (a try held at the end), no early commit, duty w
               stamp-to-return of a duty write on its writer's own clock (gapmax)
 RPERMIT-VETO  (Car 3c) with the journal veto set by a test mark, no try commits and some refuse for it; cleared, tries
               commit again
+RPERMIT-UNTRACED a forked process's own main thread, untraced, makes 1,000 tries: none refused for a trace word (fork
+              keeps the creating thread's id, parent_tid, in the child's trace record for its life: bookkeeping the
+              locked return never acts on), and at least 900 committed (at most a tenth refused or revoked for any
+              cause), the child's status exit_group(11): a fast path that refuses most of what it picks in an
+              untraced process is red here, not silent in a take's fast line
 RPERMIT-COUNTS /proc/pax-cpus' `fast` line, the dispatch's own counts summed over the processors, read last: its
               answers, revoked commits and refusals by each of the nine causes equal every thread's tries by outcome
               (the test words' `all` line, read just before it), its wakes 0 (no answer here is a wake); exposure:
@@ -28,7 +33,8 @@ import pathlib
 import re
 import sys
 
-ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO', 'RPERMIT-COUNTS')
+ROWS = ('RPERMIT-RACE', 'RPERMIT-END', 'RPERMIT-VETO', 'RPERMIT-COUNTS', 'RPERMIT-UNTRACED')
+UNTRACED_MIN = 0.9
 CAUSES = ('pending', 'tracer', 'step', 'ended', 'call', 'trace', 'resched', 'veto', 'waiters')
 # RPERMIT-END's tries: the probe sends the end once its looper is seen inside a try, at most this many times
 # (rp3b-probe.h's RP_END_TRIES); a try whose end met no held try and no fault is tried again.
@@ -41,6 +47,7 @@ LINES = {
     'end': r'committed (\d+) revoked (\d+) bad (\d+) duties (\d+) status (-?\d+) early (\d+) late (\d+) returned (\d+) '
            r'gapmax (\d+)',
     'veto': r'set-tries (\d+) refused-veto (\d+) committed-while-set (\d+) committed-after-clear (\d+)',
+    'untraced': r'tries (\d+) committed (\d+) revoked (\d+) refused (\d+) refused-trace (\d+) status (-?\d+)',
     'all': r'committed (\d+) revoked (\d+) ' + ' '.join(rf'{c} (\d+)' for c in CAUSES) + r' compute-tries (\d+)',
     'fast': r'answers (\d+) wakes (\d+) revoked (\d+) refused ' + ' '.join(rf'{c} (\d+)' for c in CAUSES),
 }
@@ -50,6 +57,23 @@ def parse(text, tag):
     lines = re.findall(rf'^SMP-RP3B {tag} (.*)$', text, re.M)
     m = re.fullmatch(LINES[tag], lines[0]) if len(lines) == 1 else None
     return [int(x) for x in m.groups()] if m else None
+
+
+def untraced(text, why):
+    """RPERMIT-UNTRACED: an untraced forked process's tries are answered, not refused for a trace word."""
+    u = parse(text, 'untraced')
+    if u is None:
+        why.append('missing, duplicate or malformed untraced line')
+        return
+    tries, committed, revoked, refused, trace, status = u
+    if trace:
+        why.append(f'{trace} of {tries} tries refused for a trace word in an untraced forked process (fork\'s '
+                   'bookkeeping, which the locked return never acts on)')
+    if committed < UNTRACED_MIN * tries:
+        why.append(f'{committed} of {tries} committed: more than a tenth refused or revoked ({refused} refused, '
+                   f'{revoked} revoked)')
+    if status != 11 << 8:
+        why.append(f'the forked child\'s status {status}, want {11 << 8}')
 
 
 def counts(text, why):
@@ -103,6 +127,7 @@ def evaluate(text):
         if after == 0:
             out['RPERMIT-VETO'].append('no try committed after the veto cleared')
     counts(text, out['RPERMIT-COUNTS'])
+    untraced(text, out['RPERMIT-UNTRACED'])
     if race is None:
         out['RPERMIT-RACE'].append('missing, duplicate or malformed race line')
     else:
@@ -198,7 +223,7 @@ def info(text):
         return 'no dispatch (ENOSYS)'
     missed = len(re.findall(r'^SMP-RP3B endtry \d+ missed ', text, re.M))
     return (f'race {parse(text, "race")}; traced {parse(text, "traced")}; end {parse(text, "end")} after {missed} '
-            f'missed; all {parse(text, "all")}; fast {parse(text, "fast")}')
+            f'missed; untraced {parse(text, "untraced")}; all {parse(text, "all")}; fast {parse(text, "fast")}')
 
 
 def fixture(**edit):
@@ -207,6 +232,7 @@ def fixture(**edit):
              'traced': 'seize 0 committed-at-seize 40 committed-after 40 refused-tracer 12 event 1 status 1792',
              'end': 'committed 3 revoked 1 bad 0 duties 2 status 2304 early 0 late 0 returned 2 gapmax 700',
              'veto': 'set-tries 200 refused-veto 200 committed-while-set 0 committed-after-clear 198',
+             'untraced': 'tries 1000 committed 998 revoked 0 refused 2 refused-trace 0 status 2816',
              'all': 'committed 8241 revoked 901 pending 100 tracer 12 step 0 ended 3 call 0 trace 0 resched 40 veto 200 '
                     'waiters 100 compute-tries 100',
              'fast': 'answers 8241 wakes 0 revoked 901 refused pending 100 tracer 12 step 0 ended 3 call 0 trace 0 '
@@ -279,6 +305,15 @@ def selftest():
          {'RPERMIT-END'}),
         ('duplicate', fixture() + 'SMP-RP3B traced seize 0 committed-at-seize 1 committed-after 1 refused-tracer 1 '
                                   'event 1 status 1792\n', {'RPERMIT-RACE'}),
+        ('an untraced fork refused for its bookkeeping (the control: every trace word read)',
+         fixture(untraced=('committed 998 revoked 0 refused 2 refused-trace 0',
+                           'committed 0 revoked 0 refused 1000 refused-trace 1000')), {'RPERMIT-UNTRACED'}),
+        ('an untraced fork refused a tenth for other causes', fixture(untraced=('committed 998 revoked 0 refused 2',
+                                                                               'committed 850 revoked 30 refused 120')),
+         {'RPERMIT-UNTRACED'}),
+        ('the untraced child ended wrongly', fixture(untraced=('status 2816', 'status 0')), {'RPERMIT-UNTRACED'}),
+        ('a probe without the untraced phase', fixture().replace('SMP-RP3B untraced ', 'SMP-RP3B traceless '),
+         {'RPERMIT-UNTRACED'}),
         ('refusals counted one cause off (the control)',
          fixture(fast=('revoked 901 refused pending 100 tracer 12 step 0 ended 3 call 0 trace 0 resched 40 veto 200 '
                        'waiters 100', 'revoked 1001 refused pending 0 tracer 100 step 12 ended 0 call 3 trace 0 '
