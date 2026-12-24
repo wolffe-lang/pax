@@ -2,10 +2,11 @@
    No libc. The test build pads the file's text (`pax.textpad=N`: a last line of N pattern bytes) so that at 16
    processors it takes more than one frame; the probe prints what it read, and tests/mpx6-smp.d/text-rows.py judges.
 
-   textprobe reads   PAXCPUS-READS and TEXT-CLOSE: one open read whole (the text printed between TEXT-BODY lines),
+   textprobe reads   PAXCPUS-READS, PAXIO-GIVEN and TEXT-CLOSE: one open read whole (the text printed between TEXT-BODY lines),
                      then from 0 a byte at a time and 4,097 bytes at a time, 2 bytes across each frame edge, a frame
                      from its first byte, a read past a writable page's end (EFAULT, the offset kept), a read at the
-                     end; then 100 opens, reads and closes, MemFree before and after.
+                     end; /proc/pax-io printed between TEXT-IO lines; then 100 opens, reads and closes, MemFree
+                     before and after.
    textprobe fail    TEXT-FRAMES-FAIL (`pax.textfail=K`: the test build refuses the K-th frame a generation takes past
                      its first, then the K+1-th of the next, ...): opens until one reads, MemFree around each.
    textprobe cap     TEXT-FRAMES-CAP (a pad past the file's frames): two opens refused, MemFree around each and
@@ -145,6 +146,11 @@ static void reads(void) {
     read_at(fd, len, 16, "end");
     read_at(fd, len + 5000, 16, "past");
     sc(NR_CLOSE, fd, 0, 0);
+    /* PAXIO-GIVEN: /proc/pax-io as it stands, the test build's fake devices giving blocks up */
+    L io = readall("/proc/pax-io", scratch, sizeof scratch);
+    say("TEXT-IO begin");
+    if (io > 0) out(scratch, (U)io);
+    l.n = 0; ls(&l, "TEXT-IO end len "); lsd(&l, io); le(&l);
     /* TEXT-CLOSE: 100 opens of the padded file, each read whole and closed, give every frame back */
     settle();
     L m0 = memfree(), bad_open = 0, bad_len = 0;

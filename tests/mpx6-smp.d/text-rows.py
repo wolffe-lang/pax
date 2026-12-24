@@ -10,6 +10,10 @@ that at 16 processors it takes more than one frame. The rows:
                   first byte and the last 3 bytes are the text's at those offsets; a read whose destination's last page
                   is unmapped is refused whole (EFAULT) and the next read starts at the same offset; a read at the end
                   and one past it return 0.
+  PAXIO-GIVEN     (text-reads, `pax.givenfake=20`: 20 fake devices, device k with (7k mod 5) + 1 blocks given up)
+                  /proc/pax-io lists 16 `io-given-up` lines, the devices with the most blocks, most first, ties by
+                  device order; `io-given-up-more D B` the devices and blocks not listed; `io-given-up-total D B`
+                  every device's, listed or not: listed + more = total, and each the fakes' own figures.
   TEXT-CLOSE      (text-reads) 100 opens of the padded file, each read whole and closed: none refused or short, and
                   MemFree after them is MemFree before (every frame given back).
   TEXT-FRAMES-FAIL (text-fail: `pax.textpad=9000 pax.textfail=1`) the test build refuses frame K past a generation's first
@@ -79,6 +83,49 @@ def fields(line):
     return out
 
 
+GIVEN_LINES = 16
+
+
+def given_fake(k):
+    return (7 * k) % 5 + 1
+
+
+def given_row(text):
+    """PAXIO-GIVEN's (ok, what) from the probe's TEXT-IO read of /proc/pax-io."""
+    fakes = word(text, 'pax.givenfake')
+    m = re.search(r'(?:^|\n)TEXT-IO begin\n(.*?)TEXT-IO end len (-?\d+)\n', text, re.S)
+    if fakes is None:
+        return False, 'the test build\'s fake devices were not seen (`testwords: pax.givenfake=`)'
+    if not m:
+        return False, 'no read of /proc/pax-io (TEXT-IO)'
+    io = m[1]
+    listed = [(d, int(b)) for d, b in re.findall(r'^io-given-up (\S+) (\d+)$', io, re.M)]
+    more = re.search(r'^io-given-up-more (\d+) (\d+)$', io, re.M)
+    total = re.search(r'^io-given-up-total (\d+) (\d+)$', io, re.M)
+    want = sorted(((given_fake(k), k) for k in range(fakes)), key=lambda x: (-x[0], x[1]))
+    top = [(f'fake{k}', b) for b, k in want[:GIVEN_LINES]]
+    rest = want[GIVEN_LINES:]
+    why = []
+    if listed != top:
+        why.append(f'listed {listed[:4]}... ({len(listed)}), want the {len(top)} with the most, most first, ties by '
+                   f'device order: {top[:4]}...')
+    want_more = (len(rest), sum(b for b, _ in rest))
+    got_more = (int(more[1]), int(more[2])) if more else None
+    if (got_more if rest else got_more is not None) != (want_more if rest else False):
+        why.append(f'io-given-up-more {got_more}, want {want_more if rest else "none"}')
+    got_total = (int(total[1]), int(total[2])) if total else None
+    want_total = (fakes, sum(b for b, _ in want))
+    if got_total != want_total:
+        why.append(f'io-given-up-total {got_total}, want {want_total} (every device, listed or not)')
+    elif got_more and (len(listed) + got_more[0], sum(b for _, b in listed) + got_more[1]) != got_total:
+        why.append(f'listed {len(listed)} devices {sum(b for _, b in listed)} blocks + more {got_more} is not the total '
+                   f'{got_total}')
+    if why:
+        return False, '; '.join(why)
+    return True, (f'{fakes} devices giving blocks up: the {len(listed)} with the most listed, most first, ties by '
+                  f'device order; more {got_more} and listed sum to the total {got_total}')
+
+
 def judge(text, kind, n):
     text = text.replace('\r', '')
     lines = []
@@ -135,6 +182,8 @@ def judge(text, kind, n):
                 ok('PAXCPUS-READS', f'{L} bytes over {math.ceil(L / PAGE)} frames, the pad of {pad} last; whole, 1-byte '
                                     f'and 4,097-byte reads the same bytes ({fnv(body)}); both edges, a frame, the tail, '
                                     'EFAULT whole with the offset kept, 0 at and past the end')
+        g_ok, g_what = given_row(text)
+        (ok if g_ok else lambda r, w: bad(r, [w]))('PAXIO-GIVEN', g_what)
         m = re.search(r'^TEXT-CLOSE opens 100 refused (-?\d+) short (-?\d+) memfree (-?\d+) (-?\d+)$', text, re.M)
         if not m:
             bad('TEXT-CLOSE', [f'no TEXT-CLOSE line{"" if done else " (the probe did not finish)"}'])
@@ -230,6 +279,17 @@ def canned(kind, n=16, pad=9000, plant=None):
             s += f' fnv {fnv(got)}' + (f' bytes {got.hex()}' if len(got) <= 8 else '')
         return s
     if kind == 'text-reads':
+        t.append('testwords: pax.givenfake=20 (a test kernel)')
+        fk = sorted(((given_fake(k), k) for k in range(20)), key=lambda x: (-x[0], x[1]))
+        if plant == 'firstgiven':                # the first 16 devices, not the 16 with the most
+            fk = [(given_fake(k), k) for k in range(20)]
+        shown, rest = fk[:GIVEN_LINES], fk[GIVEN_LINES:]
+        io = ''.join(f'io-given-up fake{k} {b}\n' for b, k in shown)
+        io += f'io-given-up-more {len(rest)} {sum(b for b, _ in rest)}\n'
+        tot = sum(given_fake(k) for k in range(20)) - (sum(b for b, _ in rest) if plant == 'listedtotal' else 0)
+        io += f'io-given-up-total 20 {tot}\ntext-refused 0\n'
+        t += ['TEXT-IO begin', io + f'TEXT-IO end len {len(io)}']
+
         def by(way, piece):
             reads, out, off, first = 0, b'', 0, None
             while off < L:
@@ -285,6 +345,9 @@ def selftest():
         ('text-reads', 'nopad', {'PAXCPUS-READS': 'pad word was not seen'}),
         ('text-reads', 'partial', {'PAXCPUS-READS': 'half-mapped destination'}),
         ('text-reads', 'leak', {'TEXT-CLOSE': '-800 kB', 'PAXCPUS-READS': ''}),
+        ('text-reads', None, {'PAXIO-GIVEN': ''}),
+        ('text-reads', 'firstgiven', {'PAXIO-GIVEN': 'want the 16 with the most', 'PAXCPUS-READS': ''}),
+        ('text-reads', 'listedtotal', {'PAXIO-GIVEN': 'io-given-up-total (20, 56), want (20, 60)'}),
         ('text-fail', None, {'TEXT-FRAMES-FAIL': ''}),
         ('text-fail', 'short', {'TEXT-FRAMES-FAIL': 'yet 0 opens answered ENOMEM (open 1 read'}),
         ('text-fail', 'leak', {'TEXT-FRAMES-FAIL': 'MemFree 400000 then 399996'}),
