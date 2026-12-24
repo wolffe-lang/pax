@@ -3485,8 +3485,8 @@ fn text_end(pa: u64, n: u64) -> (u64, u64) {
         gen_count = 0
         gen_failed = 0
     }
-    if failed == 0 {
-        return if ix == 0 { (pa, n) } else { (ix | 1, n) }
+    if failed != 2 {
+        return if ix == 0 { (pa, n) } else { (ix | 1, n) } // plant P3: the text written so far
     }
     if failed == 2 {
         // # Safety: as above.
