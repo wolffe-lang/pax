@@ -1697,8 +1697,8 @@ fn paxio(base: u64) -> u64 {
         var x: u64 = 0
         while x < devs {
             let g = given_of(x)
-            let later = g < last_g || (g == last_g && k != 0 && x > last_d)
-            if g != 0 && later && (best == devs || g > best_g) {
+            let later = k == 0 || x > last_d // plant P5: device order alone
+            if g != 0 && later && best == devs {
                 best = x
                 best_g = g
             }
