@@ -6323,17 +6323,6 @@ pub fn getcwd(a: u64, pml4: u64, buf: u64, size: u64) -> u64 {
         put_kb(at + 1, 100)
         put_kb(at + 2, 101)
         put_kb(at + 3, 118)
-    } else if ty(c) == T_SYN {
-        if procfs.reaped(rf(c)) {
-            return neg(ENOENT)
-        }
-        let cap = KBUF_END - NORM
-        let n = syn_text(rf(c), sched.self_pid(), raw() + NORM, 0, cap)
-        if n > cap {
-            return neg(ENAMETOOLONG)
-        }
-        at = NORM
-        end = NORM + n
     } else if ty(c) == T_PTS {
         at = NORM
         end = NORM + tstr(raw() + NORM, 0, KBUF_END - NORM, "/dev/pts")
