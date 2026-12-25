@@ -261,7 +261,8 @@ BLOCK = 'kernel/block/block.lu'
 def good():
     """A tree with every declared site in its declared place."""
     line = {'wr': 'wr(at, 0)', 'give': 'give(pa)', 'side': 'put_side(i, 0)', 'bytes': 'zero(dst, 8)'}
-    out = ['use sched', 'extern "c" let pax_tree_bars: *u64', 'fn put_bar(i: u64, n: u64) {',
+    out = [f'const {w}: u64 = {n}' for n, w in enumerate(WORDS)] + ['const I_NLINK: u64 = 90', 'const I_SHARED: u64 = 1']
+    out += ['use sched', 'extern "c" let pax_tree_bars: *u64', 'fn put_bar(i: u64, n: u64) {',
            '    unsafe { ((pax_tree_bars as u64 + i * 8) as *u64).write_volatile(n) }', '}',
            'pub fn barred(i: u64) -> bool {', '    unsafe { ((pax_tree_bars as u64 + i * 8) as *u64).read_volatile() != 0 }',
            '}', 'fn bar_readers(i: u64) {', '    put_bar(i, 1)', '    sched.readers_gone()', '}',
@@ -304,6 +305,12 @@ def selftest():
         ('a new write site', [(TREE, anon, anon + '    give(pa)\n')], ['(b) tree.anon: 1 give sites (line', '0 declared']),
         ('a new function that writes', [(TREE, anon, 'fn shrink(i: u64) {\n    ip(i, I_SIZE, 0)\n}\n' + anon)],
          ['(b) tree.shrink: 1 I_SIZE sites']),
+        ('a word a read uses, by its other name', [(TREE, anon, anon + '    ip(i, I_SHARED, 0)\n')], ['(b) tree.anon: 1 I_SHARED sites']),
+        ('a word no read uses', [(TREE, anon, anon + '    ip(i, I_NLINK, 0)\n')], []),
+        ('a word named by no constant', [(TREE, anon, anon + '    ip(i, w, 0)\n')], ['(b) tree.anon: 1 word sites']),
+        ('a word by its number', [(TREE, anon, anon + '    ip(i, 1, 0)\n')], ['(b) tree.anon: 1 word sites']),
+        ('an inode that is not a plain name', [(TREE, anon, anon + '    ip(rd32(r) - 1, I_SIZE, 0)\n')], ['(b) tree.anon: 2 I_SIZE sites']),
+        ('a word with no number', [(TREE, 'const I_SIZE: u64 = 1\n', '')], ['(b) kernel/tree has no number for I_SIZE']),
         ('a declared site gone', [(TREE, anon + '    ip(i, I_SIZE, 0)\n', anon)],
          ['(b) tree.anon: 0 I_SIZE sites (line nowhere), 1 declared']),
         ('the bar taken off a free', [(TREE, free + '    ip(i, I_MODE, 0)\n    unbar_readers(i)\n',
