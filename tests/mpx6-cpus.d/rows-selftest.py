@@ -90,8 +90,12 @@ def private_line(cpus):
     return f'cpus: private state checked: {cpus} processors, no record, GDT, TSS or stack shared'
 
 
+def pat_line(cpus, reset=0, pat=0x0000010500070406):
+    return f'cpus: cache attributes the same on {cpus} processors ({reset} set), pat 0x{pat:016x}'
+
+
 def green(cpus):
-    lines = [idle_line(cpus - 1), private_line(cpus)]
+    lines = [idle_line(cpus - 1), private_line(cpus), pat_line(cpus)]
     d = bsp_regs() + ''.join(ap_regs(k) for k in range(1, cpus))
     return dict(n=str(cpus), text=transcript(cpus, cpus, lines, proc(cpus, cpus), proc(cpus, cpus, ticks=130)),
                 dumps=[d, d, d])
@@ -101,7 +105,23 @@ cases = []
 for cpus in (2, 4, 16):
     g = green(cpus)
     cases.append((f'green {cpus}', g, [], {'CPU-CENSUS', 'CPU-PAGE', 'SMP-ENTER', 'SMP-USER-GS', 'SMP-SCHED',
-                                         'SMP-TICKS', 'SMP-IDLE', 'SMP-PRIVATE'}, set()))
+                                         'SMP-TICKS', 'SMP-IDLE', 'SMP-PRIVATE', 'CPU-PAT'}, set()))
+
+# The cache attributes: a kernel that never says it checked, one processor that differs, a value whose entry 5 is not
+# write-combining, and processors that came with another value and were set (green, and said).
+g = green(4)
+g['text'] = g['text'].replace(pat_line(4) + '\n', '')
+cases.append(('no check of the cache attributes', g, [], {'SMP-ENTER', 'SMP-PRIVATE'}, {'CPU-PAT'}))
+g = green(4)
+g['text'] = g['text'].replace(pat_line(4), "cpus: cache attributes: cpu 2 has pat 0x0007040600070406, not the boot "
+                              "processor's 0x0000010500070406")
+cases.append(('one processor with other cache attributes', g, [], {'SMP-ENTER', 'SMP-PRIVATE'}, {'CPU-PAT'}))
+g = green(4)
+g['text'] = g['text'].replace(pat_line(4), pat_line(4, pat=0x0007040600070406))
+cases.append(('alike, but entry 5 not write-combining', g, [], {'SMP-ENTER'}, {'CPU-PAT'}))
+g = green(4)
+g['text'] = g['text'].replace(pat_line(4), pat_line(4, reset=3))
+cases.append(('three processors set', g, [], {'CPU-PAT'}, set()))
 
 
 def cut(p, last):
@@ -114,22 +134,22 @@ def cut(p, last):
 # `more 1`, or the first at cpu 13 with `more 2`. CPU-PAGE names the cause; the rows that read every processor's
 # line fail beside it.
 g = green(16)
-g['text'] = transcript(16, 16, [idle_line(15), private_line(16)], proc(16, 16), cut(proc(16, 16, ticks=130), 14))
+g['text'] = transcript(16, 16, [idle_line(15), private_line(16), pat_line(16)], proc(16, 16), cut(proc(16, 16, ticks=130), 14))
 cases.append(('the page ran out on the second read', g, [], {'CPU-CENSUS', 'SMP-ENTER', 'SMP-IDLE', 'SMP-PRIVATE'},
               {'CPU-PAGE', 'SMP-TICKS'}))
 g = green(16)
-g['text'] = transcript(16, 16, [idle_line(15), private_line(16)], cut(proc(16, 16), 13), proc(16, 16, ticks=130))
+g['text'] = transcript(16, 16, [idle_line(15), private_line(16), pat_line(16)], cut(proc(16, 16), 13), proc(16, 16, ticks=130))
 cases.append(('the page ran out on the first read', g, [], {'CPU-CENSUS', 'SMP-IDLE'},
               {'CPU-PAGE', 'SMP-ENTER', 'SMP-TICKS', 'SMP-PRIVATE'}))
 
 # Stage 2's release: the probe may run on any processor (CPU 0 then runs a kernel thread or idles); stage 1's
 # default (the boot processor runs every thread, the others on the idle line, `active 1`) is red now by SMP-ENTER.
 g = green(4)
-g['text'] = transcript(4, 4, [idle_line(3), private_line(4)], proc(4, 4, on=2), proc(4, 4, ticks=130, on=2))
+g['text'] = transcript(4, 4, [idle_line(3), private_line(4), pat_line(4)], proc(4, 4, on=2), proc(4, 4, ticks=130, on=2))
 cases.append(('the probe on an application processor', g, [], {'CPU-CENSUS', 'SMP-ENTER', 'SMP-TICKS', 'SMP-PRIVATE'},
               set()))
 g = green(4)
-g['text'] = transcript(4, 4, [stage1_line(3), private_line(4)], proc(4, 4, aps_state='idle'),
+g['text'] = transcript(4, 4, [stage1_line(3), private_line(4), pat_line(4)], proc(4, 4, aps_state='idle'),
                        proc(4, 4, aps_state='idle', ticks=130))
 cases.append(("stage 1's default: the boot processor runs every thread", g, [], {'CPU-CENSUS', 'SMP-TICKS'},
               {'SMP-ENTER'}))
@@ -142,7 +162,7 @@ trunk_proc = 'available 4\nactive 1\nsource ACPI MADT\nonline-capable 0\ndisable
 trunk_dump = regs(0, rip=0xffffffff80005000, rsp=0xffffd0000000ff00, gs=0, gdt=SYMS['pax_gdt'][0], tr=SYMS['pax_tss'][0]) + \
     ''.join(regs(k, rip=0xfff0, rsp=0, gs=0, gdt=0, tr=0, cr0=0x60000010, cr3=0, cr4=0, efer=0) for k in range(1, 4))
 cases.append(('trunk 4', dict(n='4', text=transcript(4, 4, [], trunk_proc, trunk_proc), dumps=[trunk_dump] * 3), [],
-              {'CPU-CENSUS', 'SMP-USER-GS', 'SMP-SCHED'}, {'SMP-ENTER', 'SMP-TICKS', 'SMP-IDLE', 'SMP-PRIVATE'}))
+              {'CPU-CENSUS', 'SMP-USER-GS', 'SMP-SCHED'}, {'SMP-ENTER', 'SMP-TICKS', 'SMP-IDLE', 'SMP-PRIVATE', 'CPU-PAT'}))
 cases.append(('trunk 1', dict(n='1', text=transcript(1, 1, [], trunk_proc.replace('4', '1'), trunk_proc.replace('4', '1')),
                               dumps=[]), [], {'CPU-CENSUS', 'SMP-USER-GS', 'SMP-SCHED'}, {'SMP-ONE', 'SMP-TICKS'}))
 one = proc(1, 1)
@@ -260,7 +280,7 @@ cases.append(('nosmp, idle in the kernel under TCG', held('accel: tcg\n', rip=SY
               ['--mode', 'nosmp'], {'SMP-NOSMP'}, {'CPU-PARKED'}))
 
 # pax.cpunmi: one NMI each, ticking after it.
-nmi_lines = [idle_line(3), private_line(4), 'cpus: application processors took an NMI each 3 of 3, each on its own stack']
+nmi_lines = [idle_line(3), private_line(4), pat_line(4), 'cpus: application processors took an NMI each 3 of 3, each on its own stack']
 d = green(4)['dumps'][0]
 nm = dict(n='4', text=transcript(4, 4, nmi_lines, proc(4, 4, nmis=1), proc(4, 4, ticks=130, nmis=1)), dumps=[d] * 3)
 cases.append(('nmi', nm, ['--mode', 'nmi'], {'SMP-NMI', 'SMP-ENTER', 'SMP-PRIVATE'}, set()))

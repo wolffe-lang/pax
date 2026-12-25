@@ -32,6 +32,9 @@ Stage 1 (px161), as stage 2's release reads it (every started processor runs thr
                wakes advance by 10 at least, its current thread idle.
   SMP-SCHED    no processor stopped (an application processor in the scheduler stops by name).
   SMP-USER-GS  ring 3's GS base is its own (0), never the kernel's record.
+  CPU-PAT      with N > 1 the kernel's own check of the cache attributes said once: every processor's
+               IA32_PAT the boot processor's, whose entry 5 is write-combining (the framebuffer's), and how
+               many came with another value and were set (printed: what the bootloader left).
   SMP-NMI      (--mode nmi) every application processor took one NMI, and ticks after it.
   SMP-NOSMP    (--mode nosmp) the application processors left parked, outside the kernel
                (stage 0's CPU-PARKED), `started 1`. Under QEMU's TCG alone (SERIAL.meta's `accel:`)
@@ -195,6 +198,19 @@ if a.mode != 'nosmp':
         fail('SMP-SCHED', f'stopped or never entered: boot {stopped}, proc cpus {bad}')
     else:
         ok('SMP-SCHED', 'no processor stopped')
+
+    # One page mapped with two memory types is what an application processor with another PAT would make of the
+    # framebuffer, so each reads its own register back and the boot processor says whether they are alike.
+    if cpus > 1:
+        pats = [b for b in boot if b.startswith('cpus: cache attributes')]
+        m = re.fullmatch(rf'cpus: cache attributes the same on {cpus} processors \((\d+) set\), pat 0x([0-9a-f]{{16}})',
+                         pats[0]) if len(pats) == 1 else None
+        if not m:
+            fail('CPU-PAT', f'boot lines about the cache attributes: {pats}, want one saying {cpus} processors the same')
+        elif int(m[2], 16) >> 40 & 0xff != 1:
+            fail('CPU-PAT', f'pat 0x{m[2]}: entry 5 is not write-combining (1)')
+        else:
+            ok('CPU-PAT', f'{cpus} processors alike, pat 0x{m[2]}; {m[1]} came with another value and were set')
 
     # Two reads: the application processors tick while one processor (any, since the release) runs the probe.
     where = [i for i in sorted(one) if pid and 'current pid' in rest(one, i) and word(rest(one, i), 'pid') == int(pid[1])]
