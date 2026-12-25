@@ -25,7 +25,7 @@ OTHERS = {"arp": "a table's words", "nvme": "commands"}
 NOT_WORDS = {"procfs": "A_DEV A_SIZE A_RO A_REMOVABLE A_START A_PARTITION A_MODEL A_SERIAL A_DSERIAL".split()}
 END = 6144
 # a name that begins a table: how many words it is (their own comments say so)
-RUNS = {"A_FD": 4096, "A_RESV": 512, "A_MAPS": 960, "A_REMAP": 3, "A_RU": 10, "A_LOGGED": 8, "A_DETAIL": 2}
+RUNS = {"A_FD": 4096, "A_RESV": 512, "A_MAPS": 960, "A_REMAP": 3, "A_RU": 10, "A_LOGGED": 8, "A_DETAIL": 2, "A_DEV": 2}
 CONST = re.compile(r"^\s*(?:pub )?const (A_[A-Z0-9_]+): u64 = (\d+)\b", re.M)
 
 
@@ -49,7 +49,7 @@ def judge(texts):
 
 def selftest():
     base = {m: "const A_REFUSAL: u64 = 3 // shared\n" for m in MODULES}
-    base["vm"] += "const A_RESV: u64 = 4608\nconst A_MAPS: u64 = 5120\nconst A_REMAP: u64 = 6080\nconst A_SHORT: u64 = 6098\n"
+    base["vm"] += "const A_RESV: u64 = 4608\nconst A_MAPS: u64 = 5120\nconst A_REMAP: u64 = 6080\nconst A_SHORT: u64 = 6098\nconst A_DEV: u64 = 6099\n"
     base["files"] += "const A_FD: u64 = 512 // the first\npub const A_FDSEQ: u64 = 6097\n"
     base["sched"] += "const A_RU: u64 = 6084\nconst A_BORN: u64 = 6094\n"
     base["user"] += "const A_LOGGED: u64 = 4\n"

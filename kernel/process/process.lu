@@ -1908,6 +1908,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> (u64, u64, u64, b
     let a = sched.proc_area(s)
     files.inherit(a)
     vm.inherit(a)
+    vm.no_device(a) // its space is a copy, and a device's pages are not copied
     sched.mm_give(mw, ms) // px62: the child's mapping records hold their files (its space maps the same file frames, kernel/paging's `copy_user`)
     if flags & CLONE_CLEAR_SIGHAND != 0 {
         reset_handlers(a)
