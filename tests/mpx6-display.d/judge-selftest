@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""tools/key-session's judge says no: a transcript as it should be passes every
+row, and each planted fault turns red the rows it should and no others. No
+QEMU, no kernel. The key names are held to a QEMU's own list (the schema
+tests/mpx6-pointer.d saved).
+"""
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import json
+from pathlib import Path
+import struct
+import sys
+
+sys.dont_write_bytecode = True
+root = Path(__file__).resolve().parents[2]
+
+
+def load(name):
+    loader = SourceFileLoader(name.replace('-', '_'), str(root / 'tools' / name))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+ks = load('key-session')
+USB, PS2 = 1, 2
+T = ks.TICK_NS
+
+
+def transcript(silent=False, edit=None, api=(), state=None, typed=None, drop=(), extra=()):
+    """The probe's output on a kernel that is right, but for what the arguments change. `edit(label, records)`
+    returns a row's records: lists of [t, seq, dev, kind, flags, page, usage, value, mods, zero, zero]."""
+    shape = dict(open=0, mode=20600, rdev='60:2', info=0, longer=-22, shorter=-22, place=-22, between=-22, far=-22, nostate=-19,
+                 clean=1, stream='-11' if silent else '3:16', short=-22, empty=-11, poll=0, lseek=-29, ioctl=-25, wronly=-22,
+                 write=-9, user=13, zero=0, version=1, step=T, keyboards=2, record=32, queue=ks.QUEUE) | dict(api)
+    out, seq, held = ['KEYNOW 5'], 0, {}
+    for i, label in enumerate(ks.LABELS):
+        if silent and label not in ('key-node', 'key-letter', 'finish') or label in drop:
+            continue
+        out.append(f'KEYREADY {i} {label}')
+        dev = PS2 if i > ks.LABELS.index('key-unplug') else USB
+        recs = []
+
+        def put(flags, usage=0, value=0, mods=0, d=None):
+            nonlocal seq
+            seq += 1
+            recs.append([(seq + 9) // 4 * T, seq, d or dev, ks.KEY, flags, ks.PAGE if usage else 0, usage, value, mods, 0, 0])
+
+        if label == 'key-node':
+            out.append('KEYAPI ' + ' '.join(f'{k}={v}' for k, v in shape.items()))
+        elif silent:
+            pass
+        elif label == 'key-arrived':
+            put(ks.NEW, d=PS2)
+            put(ks.NEW, d=USB)
+        elif label == 'key-unplug':
+            put(ks.EDGE, ks.USAGE['k'], 1)
+            put(ks.EDGE, ks.USAGE['k'], 0)
+            put(ks.GONE)
+        elif label in ks.WANT:
+            for n, e in enumerate(ks.WANT[label]):
+                put(ks.EDGE | (ks.LOST if label == 'key-after-lost' and n == 0 else 0), *e)
+        if label == 'key-lost' and not silent:
+            seq += 2 * ks.LOST_TAPS - ks.QUEUE
+        recs = edit(label, recs) if edit else recs
+        out += ['KEYREC ' + struct.pack('<QIHBBHHIHHI', *r).hex() for r in recs]
+        for d in (PS2, USB) if not silent or label == 'key-letter' else ():
+            gone = d == USB and i >= ks.LABELS.index('key-unplug')
+            keys, mods = (('shift', 'q', 'w'), 2) if label == 'key-state-down' and d == USB else ((), 0)
+            s = dict(ret=-19 if gone else 0, seq=seq, keys=keys, mods=mods) | (state or {}).get((label, d), {})
+            down = bytearray(32)
+            for k in s['keys']:
+                down[ks.USAGE[k] // 8] |= 1 << ks.USAGE[k] % 8
+            out.append(f'KEYSTATE {d} {s["ret"]} ' + (struct.pack('<IHHII', s.get('zero', 0), s.get('dev', d), s['mods'], s['seq'], 0) + down).hex())
+        b = {'key-letter': b'a', 'key-held-usb': b'JJJJJ', 'key-held-ps2': b'jjjjjjj'} | (typed or {})
+        out += ['KEYBYTES ' + (b.get(label, b'').hex() or '-'), f'KEYROW {label} {len(recs)}']
+    return '\n'.join(out + list(extra) + [f'KEYNOW {10000 * T}', 'KEYDONE', '']).replace('\n', '\r\n')
+
+
+def on(label, change):
+    """An edit of one row's records."""
+    return lambda name, recs: change(recs) if name == label else recs
+
+
+def field(i, value, which=0):
+    def change(recs):
+        recs[which][i] = value(recs[which][i]) if callable(value) else value
+        return recs
+    return change
+
+
+def repeated(recs):
+    return [recs[0], list(recs[0]), recs[1]]
+
+
+def without(usage):
+    return lambda recs: [r for r in recs if r[6] != usage]
+
+
+SEQ, S = {'key-seq'}, ks.USAGE
+CASES = [
+    ('as it should be', {}, set()),
+    # a kernel without the device: every row red but the ones no record is in
+    ('no device', dict(api=dict(open=-2, mode=0), edit=lambda label, recs: [], extra=['KEYERR open errno=2']),
+     {'key-node', 'key-finish', 'key-arrived', *ks.WANT, 'key-unplug', 'key-seq', 'key-time'}),
+    ('a user may open it', dict(api=dict(user=0)), {'key-node'}),
+    ('a short read is served', dict(api=dict(short=0)), {'key-node'}),
+    ('a query of another length served', dict(api=dict(longer=1033)), {'key-node'}),
+    ('a refused query wrote', dict(api=dict(clean=0)), {'key-node'}),
+    ('a query took a record', dict(api=dict(stream='-11')), {'key-node'}),
+    ('the queries by ioctl', dict(api=dict(ioctl=0)), {'key-node'}),
+    ('STATE of another keyboard', dict(state={('key-state-up', USB): dict(dev=PS2)}), {'key-state-up'}),
+    ('a reserved word set', dict(state={('key-state-up', USB): dict(zero=48)}), {'key-state-up'}),
+    ('another clock step', dict(api=dict(step=10000000)), {'key-node'}),
+    ('one keyboard counted', dict(api=dict(keyboards=1)), {'key-node'}),
+    ('one number for both keyboards', dict(edit=on('key-arrived', field(2, PS2, 1))),
+     {'key-arrived', 'key-all-ps2', 'key-super-ps2', 'key-held-ps2', 'key-lost', 'key-after-lost'}),
+    ('no left Super on PS/2', dict(edit=lambda label, recs: without(S['meta_l'])(recs) if label.endswith('ps2') else recs),
+     {'key-all-ps2', 'key-super-ps2'} | SEQ),
+    ('a key without a console code left out', dict(edit=on('key-all-usb', without(S['compose']))), {'key-all-usb'} | SEQ),
+    ('a neighbour usage', dict(edit=on('key-all-ps2', field(6, S['b']))), {'key-all-ps2'}),
+    ('the hardware repeat passed on', dict(edit=on('key-held-ps2', repeated)), {'key-held-ps2'} | SEQ),
+    ('the console repeats no more', dict(typed={'key-held-usb': b'j'}), {'key-held-usb'}),
+    ('the console types nothing', dict(typed={'key-letter': b''}), {'key-letter'}),
+    ('modifiers before the edge', dict(edit=on('key-modifiers', field(8, 0))), {'key-modifiers'}),
+    ('sides mixed up', dict(edit=on('key-super-usb', field(8, 0x80))), {'key-super-usb'}),
+    ('keys in another order', dict(edit=on('key-rollover', lambda r: [r[1], r[0], *r[2:]])), {'key-rollover'} | SEQ),
+    ('STATE forgets a key', dict(state={('key-state-down', USB): dict(keys=('shift', 'q'))}), {'key-state-down'}),
+    ('STATE at another record', dict(state={('key-state-up', USB): dict(seq=3)}), {'key-state-up'}),
+    ('no release at the unplug', dict(edit=on('key-unplug', lambda r: [r[0], r[2]])), {'key-unplug'} | SEQ),
+    ('no GONE', dict(edit=on('key-unplug', lambda r: r[:2])), {'key-unplug'} | SEQ),
+    ('STATE of a keyboard that left', dict(state={('key-unplug', USB): dict(ret=0)}), {'key-unplug'}),
+    ('the loss not said', dict(edit=on('key-after-lost', field(4, ks.EDGE))), {'key-after-lost'}),
+    ('LOST said for ever', dict(edit=on('key-after-lost', field(4, ks.EDGE | ks.LOST, 1))), {'key-after-lost'}),
+    ('a key down after the loss', dict(state={('key-lost', PS2): dict(keys=('x',))}), {'key-lost'}),
+    ('a time off the clock', dict(edit=on('key-letter', field(0, lambda t: t + 1))), {'key-time'}),
+    ('a time of zero', dict(edit=on('key-letter', field(0, 0))), {'key-time'}),
+    ('a time to come', dict(edit=on('key-after-lost', field(0, 20000 * T, 1))), {'key-time'}),
+    ('a byte not zero', dict(edit=on('key-letter', field(10, 1))), {'key-letter'}),
+    ('the consumer page', dict(edit=on('key-letter', field(5, 12))), {'key-letter'}),
+    ('a call that failed', dict(extra=['KEYERR read errno=5']), {'key-finish'}),
+    ('silent: as it should be', dict(silent=True), set()),
+    ('silent: a key given', dict(silent=True, edit=on('key-letter', lambda r: [[T, 1, USB, 3, 1, 7, 4, 1, 0, 0, 0]])),
+     {'key-silent'}),
+    ('silent: STATE tells', dict(silent=True, state={('key-letter', USB): dict(keys=('a',))}), {'key-silent'}),
+    ('silent: no device', dict(silent=True, api=dict(open=-2)), {'key-node', 'key-silent'}),
+    ('silent: nothing typed', dict(silent=True, typed={'key-letter': b''}), {'key-typed'}),
+]
+
+
+def main():
+    bad = 0
+    names = set(ks.ALL) | {s[1:] for steps in ks.STEPS.values() for s in steps}
+    schema = json.loads((root / 'tests/mpx6-pointer.d/qemu-8.2-schema.json').read_text())
+    unknown = names - load('pointer-session').qkeycode_values(schema)
+    if unknown:
+        bad += 1
+        print(f'FAIL key names QEMU does not know: {sorted(unknown)}')
+    # Every usage of a 104-key keyboard and the extra key by the left Shift; 0x32 shares a scan code with 0x31.
+    want = set(range(0x04, 0x66)) - {0x32} | set(range(0xe0, 0xe8))
+    if len(ks.ALL) != len(want) or set(ks.USAGE.values()) != want:
+        bad += 1
+        print(f'FAIL the key table: {sorted(map(hex, set(ks.USAGE.values()) ^ want))}')
+    for name, kw, want in CASES:
+        j = ks.Judge(kw.get('silent', False), quiet=True)
+        j.judge(ks.parse(transcript(**kw)))
+        if set(j.failed) != want:
+            bad += 1
+            print(f'FAIL {name}: red {sorted(j.failed)}, want {sorted(want)}')
+    print(f'{"FAIL" if bad else "PASS"} key-session judge: {len(CASES)} transcripts, {len(ks.ALL)} keys')
+    return bad != 0
+
+
+sys.exit(main())
