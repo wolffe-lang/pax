@@ -178,6 +178,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   refused. Exit 7 means that something holds the lock; every other failure is 1. On a root with the lock, unfinished or
   damaged package state refuses every write. `status` says why updates are refused, and tells anybody but root that its
   answer was not checked. No installed system has the lock yet: that comes with the installer.
+- **Every processor uses the boot processor's cache attributes.** The framebuffer is mapped write-combining through
+  entry 5 of the page attribute table, a register each processor has its own copy of. Only the boot processor's was
+  read. The boot protocol gives that table's layout but does not say it holds on every processor, and the power-on
+  table has write-through there, so nothing showed that another processor drawing on the screen used the same memory
+  type. Now each application processor compares its table with the boot processor's before it runs a program, sets it
+  where it differs and reads it back; one that still differs is stopped by name. The boot says
+  `cpus: cache attributes the same on N processors (S set), pat 0x...`, and names each processor that was set.
+  Rows CPU-PAT (tests/mpx6-cpus) and SMP-PAT (tests/mpx6-smp, a processor given the power-on table first).
+
+- **A pointer record's time is CLOCK_MONOTONIC's** (#1087). Records from `/dev/mouse0` were stamped with 10,000,000 ns
+  a tick, while clock_gettime counts 10,000,151, so the two drifted apart by about 1.3 s a day. Row mouse-time
+  (tests/mpx6-usb) holds every record's time to a whole number of the clock's ticks, between two readings of it.
 
 - **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
   directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a
