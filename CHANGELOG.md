@@ -7,6 +7,23 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Epoll objects and eventfds are no longer counted for the whole system** (pax#1092). The kernel kept 16 epoll
+  objects and 64 eventfds for all processes together, and every program written in wolf that waits takes one of each,
+  so sixteen ordinary commands at once were enough for the next to fail with ENFILE. An epoll object is now memory of
+  its own, taken when it is made: 4 KiB up to 63 registrations, 20 KiB at the most, 256. There are as many eventfds as
+  open files. What bounds both is each process's 1024 descriptors (EMFILE), the 2048 open files in the system (ENFILE;
+  pax#1102 is about those) and, for epoll, memory: epoll_create1 and epoll_ctl answer ENOMEM when there is none.
+
+  Closing a file used to look through every registration of every epoll object. It now moves one count, however many
+  objects there are. The new file /proc/pax-ready says how many epoll objects, registrations, eventfds and open files
+  are in use.
+
+  tests/mpx4-ready runs a new program, epollmany, on PAX and on Linux: 72 epoll objects held by 24 processes at once,
+  as many as one process has descriptors, 200 registrations in one object, objects shared across fork, left open at an
+  end, a kill and an execve, no memory left, and 100 eventfds at once, with all memory back after each.
+  tests/mpx6-services' S10 held every epoll object of the machine while a service was started again; one program now
+  holds 512, and the service is back at its first start.
+
 - **alpha has units for burrowd and logd.** The images ship `burrowd.unit`, `burrowd-key.unit` and `logd.unit` in
   `/usr/lib/alpha/units`. They are used only when the boot chooses alpha; the default is still the boot's hooks. Under
   alpha burrowd starts once its host key is there, both services are started again however often they end,
