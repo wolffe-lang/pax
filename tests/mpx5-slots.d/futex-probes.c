@@ -7,19 +7,22 @@
 #define MISSES 4096
 #define FX_STACK 65536 /* room for the interrupted worker’s signal frame */
 #define REQUIRE(x) do { if (!(x)) { say("PROBE-ERROR line=%d\n", __LINE__); _exit(93); } } while (0)
-static _Alignas(4096) int words[1024];
+static _Alignas(8192) int words[2048]; /* two pages: phase 4's pair is words[1] and words[1024] */
 static int release_pipe[2];
 static int outcome[WORKERS];
 static int phase;
 static long wait_bit(int i) { return phase == 3 ? 1L << (i % 2) : 1; }
-static int *word_for(int i) { return words + (phase == 1 ? i : phase == 4 ? i % 2 : 0); }
+static int fx_mixed; /* phase 7: the private word that shares the shared word 0's bucket */
+static int *word_for(int i) {
+    return words + (phase == 1 ? i : phase == 4 ? (i % 2 ? 1 : 1024) : phase == 7 ? (i % 2 ? fx_mixed : 0) : 0);
+}
 
 /* No libc on a worker. Keep each worker alive until the last measurement;
    a child-tid wake is not part of the measured wake operation. */
 static int worker(void *arg) {
     int i = (int)(long)arg;
     long r = 0;
-    int tag = phase == 4 && i % 2 == 0 ? 0 : FUTEX_PRIVATE_FLAG;
+    int tag = phase == 7 && i % 2 == 0 ? 0 : FUTEX_PRIVATE_FLAG;
     if (phase != 0) r = raw6(SYS_futex, (long)word_for(i), FUTEX_WAIT_BITSET | tag, 0, 0, 0, wait_bit(i));
     if (phase == 5) r = r == -EINTR ? 0 : -1;
     __atomic_store_n(&outcome[i], r == 0 ? 1 : -1, __ATOMIC_RELEASE);
@@ -31,7 +34,7 @@ static int worker(void *arg) {
 }
 
 typedef unsigned long U;
-struct sample { U counts[4], state[4], order[64], check[6]; };
+struct sample { U counts[4], state[5], order[64], check[6]; };
 static void extract(char *s, const char *name, U *dst, int count) {
     char *p = strstr(s, name);
     REQUIRE(p != NULL);
@@ -58,7 +61,7 @@ static struct sample snapshot(void) {
     close(fd); page[n] = 0;
     REQUIRE(strstr(page,"\nactive 4\n") && !strstr(page,"\nmore "));
     extract(page, "\nfutex-work", a.counts, 4);
-    extract(page, "\nfutex-state", a.state, 4);
+    extract(page, "\nfutex-state", a.state, 5);
     extract(page, "\nfutex-order", a.order, WORKERS);
     extract(page, "\nfutex-check", a.check, 6);
     REQUIRE(a.check[2] == 5 && a.check[3] == 1022);
@@ -86,6 +89,21 @@ static void report(int part, struct sample a, struct sample b, int calls, int hi
     say("FX-WORK phase=%d part=%d high=%lu calls=%d wakes=%d scans=%lu visits=%lu peak=%lu live=%lu order=ok\n",
         phase, part, b.state[0], calls, hits, b.counts[2]-a.counts[2], b.counts[3]-a.counts[3], b.state[3], b.state[1]);
 }
+/* The bucket of private word words[i]'s key (its address | 1), kernel/sched's futex_bucket over 1024 slots. */
+static U private_bucket(int i) {
+    U key = (U)(words + i) | 1, w = key >> 2;
+    U mix = w ^ (w >> 10) ^ (w >> 20) ^ (w >> 30) ^ (w >> 40) ^ (w >> 50) ^ (w >> 60);
+    return (mix ^ (key & 1)) & 1023;
+}
+/* Phase 7: a private word of the second page whose key lands in shared word 0's bucket (the stage reports it once
+   worker 0 waits there). A page's 1024 words cover every bucket once, so one is always found; none is unexposed. */
+static void find_mixed(void) {
+    struct sample z = snapshot();
+    fx_mixed = 0;
+    for (int i = 1024; i < 2048 && !fx_mixed; i++) if (private_bucket(i) == z.state[4]) fx_mixed = i;
+    if (!fx_mixed) { say("FX-MIXED unexposed bucket=%lu\n", z.state[4]); REQUIRE(0); }
+    say("FX-MIXED word=%d bucket=%lu\n", fx_mixed, z.state[4]);
+}
 static void run_phase(void) {
     REQUIRE(pipe(release_pipe) == 0);
     for (int i=0; i<WORKERS; ++i) {
@@ -94,6 +112,7 @@ static void run_phase(void) {
         REQUIRE(id>0 && tids[i]==id);
         /* Confirm the state after each park to pin the actual insertion order. */
         barrier(phase ? i+1 : 0, phase ? 0 : i+1);
+        if (phase == 7 && i == 0) find_mixed();
     }
     struct sample a=barrier(phase ? WORKERS : 0,phase ? 0 : WORKERS);
     if (phase < 2) {
@@ -113,9 +132,27 @@ static void run_phase(void) {
         report(0,a,b,1,32,1,2);
         REQUIRE(wake(words,32,1)==32);
         report(1,b,snapshot(),1,32,0,2);
+    } else if (phase == 7) {
+        /* Shared word 0 and private word fx_mixed share a bucket (found above): the mixed list of two kinds of key,
+           with phase 4's key, zero quota and prefix tests and its arithmetic. */
+        int *p = words + fx_mixed;
+        REQUIRE(wake(p,0,1)==0);
+        struct sample z=snapshot();
+        REQUIRE(z.state[3]==0 && z.state[1]==WORKERS);
+        REQUIRE(wake(p,3,1)==3);
+        struct sample b=snapshot();
+        REQUIRE(b.check[4]-z.check[4]==3);
+        report(0,z,b,1,3,1,2);
+        REQUIRE(wake(p,29,1)==29);
+        struct sample c=snapshot();
+        report(1,b,c,1,29,7,2);
+        REQUIRE(raw6(SYS_futex,(long)words,FUTEX_WAKE,32,0,0,0)==32);
+        report(2,c,snapshot(),1,32,0,2);
     } else {
-        /* Untagged word 0 and private word 1 share a bucket. Test
-           the key, a zero quota and a prefix in that mixed list. */
+        /* Private words 1 and 1024 share a bucket: a private key is
+           its address, and those two addresses' key words
+           differ by 0x401, which the bucket's fold cancels. Test the
+           key, a zero quota and a prefix in that mixed list. */
         REQUIRE(wake(words+1,0,1)==0);
         struct sample z=snapshot();
         REQUIRE(z.state[3]==0 && z.state[1]==WORKERS);
@@ -127,7 +164,7 @@ static void run_phase(void) {
         REQUIRE(wake(words+1,29,1)==29);
         struct sample c=snapshot();
         report(1,b,c,1,29,7,2);
-        REQUIRE(raw6(SYS_futex,(long)words,FUTEX_WAKE,32,0,0,0)==32);
+        REQUIRE(raw6(SYS_futex,(long)(words+1024),FUTEX_WAKE|FUTEX_PRIVATE_FLAG,32,0,0,0)==32);
         report(2,c,snapshot(),1,32,0,2);
     }
     barrier(0,WORKERS);
@@ -223,6 +260,7 @@ int main(int argc, char **argv) {
     struct sample start=snapshot();
     say("FX-CHECK rejected=%lu filled=%lu\n",start.check[2],start.check[3]);
     for (phase=0;phase<5;phase++) run_phase();
+    phase=7; run_phase();
     struct timespec ts={0,30000000L};
     REQUIRE(raw6(SYS_futex,(long)words,FUTEX_WAIT_PRIVATE,0,(long)&ts,0,0)==-ETIMEDOUT);
     REQUIRE(wake(words,1,1)==0);
@@ -231,6 +269,6 @@ int main(int argc, char **argv) {
     child_tid();
     departure(0);departure(1);
     say("FX-DETACH timeout interrupt restart child-tid exit-group exec ok\n");
-    say("FX-DONE workers=320\n");
+    say("FX-DONE workers=384\n");
     return 0;
 }
