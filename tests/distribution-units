@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""tests/distribution-units: the units the images ship (user/units), and tools/check-image-units' refusals.
+
+No image, build or network. The check runs whole on small packed archives that hold the repository's own units, with
+a stand-in for alpha that answers as `alpha check` does; the real alpha reads the units when an image is built
+(tools/mkdistribution) and boots them in tests/mpx6-services. One `PASS` or `FAIL` line a case:
+  shipped     the repository's units, helper and programs: accepted
+  the rest    one thing changed each: refused, for the reason it names
+Exit 0 when every case reads as written, 1 otherwise.
+"""
+import runpy
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECK = ROOT / 'tools/check-image-units'
+SOURCE = ROOT / 'user/units'
+UNITS = 'usr/lib/alpha/units/'
+SHIPPED = ('burrowd', 'burrowd-key', 'logd')
+ALPHA = '#!/bin/sh\necho "alpha check: %s"\nexit %d\n'
+CLEAN = ALPHA % ('3 units, 0 errors, 0 warnings', 0)
+
+
+def rows():
+    """The archive's rows: the units and their helper from user/units, and what they name."""
+    out = {UNITS + n + '.unit': (0o100644, 0, 0, (SOURCE / (n + '.unit')).read_bytes()) for n in SHIPPED}
+    out['usr/lib/alpha/libexec/burrowd-key'] = (0o100755, 0, 0, (SOURCE / 'libexec/burrowd-key').read_bytes())
+    for name in ('burrowd', 'burrow-keygen', 'logd'):
+        out['bin/' + name] = (0o100755, 0, 0, b'\x7fELF')
+    out['etc/passwd'] = (0o100644, 0, 0, b'root:x:0:0:root:/root:/bin/sh\n')
+    out['etc/group'] = (0o100644, 0, 0, b'root:x:0:\n')
+    return out
+
+
+def edit(unit, old, new):
+    def change(r):
+        mode, uid, gid, data = r[UNITS + unit + '.unit']
+        assert data.count(old) == 1, '%s.unit has %r %d times' % (unit, old, data.count(old))
+        r[UNITS + unit + '.unit'] = (mode, uid, gid, data.replace(old, new))
+    return change
+
+
+def add(path, text, mode=0o100644):
+    return lambda r: r.__setitem__(path, (mode, 0, 0, text))
+
+
+def drop(path):
+    return lambda r: r.pop(path)
+
+
+SIMPLE = b'alpha = 1\n[run]\nexec = ["/bin/logd"]\n'
+CASES = [
+    ('shipped', None, CLEAN, None),
+    ('alpha-error', None, ALPHA % ('3 units, 1 error, 0 warnings', 1), 'alpha check: status 1'),
+    ('alpha-warning', None, ALPHA % ('3 units, 0 errors, 1 warning', 0), 'alpha check: status 0'),
+    ('alpha-fewer', None, ALPHA % ('2 units, 0 errors, 0 warnings', 0), 'alpha check: status 0'),
+    ('alpha-cannot-run', None, '#!/no/such/interpreter\n', 'alpha cannot check the units on this machine'),
+    ('burrowd-default-restart', edit('burrowd', b'restart = "always"\n', b''), CLEAN, 'burrowd: restart = None'),
+    ('logd-on-failure', edit('logd', b'"always"', b'"on-failure"'), CLEAN, "logd: restart = 'on-failure'"),
+    ('logd-default-burst', edit('logd', b'burst_count = 10\n', b''), CLEAN, 'logd: burst_count 5, under 10'),
+    ('logd-pre', edit('logd', b'[run]\n', b'[run]\npre = ["/bin/logd"]\n'), CLEAN, 'logd: a pre command'),
+    ('limits', edit('burrowd', b'[run]\n', b'[limits]\nnofile = 9\n\n[run]\n'), CLEAN, 'burrowd: [limits]'),
+    ('no-program', drop('bin/logd'), CLEAN, 'logd: exec /bin/logd is not in the image'),
+    ('plain-helper', add('usr/lib/alpha/libexec/burrowd-key', b'x'), CLEAN, 'libexec/burrowd-key is not a program'),
+    ('pax-upgrade-unit', add(UNITS + 'pax-upgrade.unit', SIMPLE), ALPHA % ('4 units, 0 errors, 0 warnings', 0),
+     'pax-upgrade: its hook must stay init\'s'),
+    ('admin-unit', add('etc/alpha/units/x.unit', SIMPLE), CLEAN, '/etc/alpha is the machine\'s owner\'s'),
+    ('no-unit', lambda r: [r.pop(n) for n in list(r) if n.startswith(UNITS)],
+     ALPHA % ('0 units, 0 errors, 0 warnings', 0), 'the image ships no unit'),
+    ('another-alpha', 'other', CLEAN, 'is not the image\'s /bin/alpha'),
+]
+
+
+def main():
+    lacks = [str(p.relative_to(ROOT)) for p in [CHECK, SOURCE / 'libexec/burrowd-key'] + [SOURCE / (n + '.unit') for n in SHIPPED]
+             if not p.is_file()]
+    if lacks:
+        print('FAIL distribution-units: no %s' % ', '.join(lacks))
+        return 1
+    write_cpio = runpy.run_path(str(ROOT / 'tools/distribution-root'))['write_cpio']
+    failed = 0
+    with tempfile.TemporaryDirectory() as scratch:
+        for name, change, alpha, want in CASES:
+            work = Path(scratch) / name
+            work.mkdir()
+            (work / 'alpha').write_text(alpha)
+            (work / 'alpha').chmod(0o755)
+            tree = rows()
+            tree['bin/alpha'] = (0o100755, 0, 0, b'other' if change == 'other' else alpha.encode())
+            if callable(change):
+                change(tree)
+            for path in list(tree):
+                for parent in Path(path).parents:
+                    if str(parent) != '.':
+                        tree.setdefault(str(parent), (0o40755, 0, 0, b''))
+            write_cpio(tree, work / 'image.cpio')
+            r = subprocess.run([sys.executable, '-I', '-B', str(CHECK), str(work / 'image.cpio'), str(work / 'alpha')],
+                               capture_output=True, text=True)
+            lines = r.stdout.splitlines()
+            if want is None:
+                held = r.returncode == 0 and len(lines) == 1 and ': PASS' in lines[0]
+            else:  # one line, the case's own: nothing else may be what refused it
+                held = r.returncode == 1 and len(lines) == 1 and want in lines[0]
+            print('%s distribution-units %s%s' % ('PASS' if held else 'FAIL', name,
+                                                  '' if held else ': exit %d: %s' % (r.returncode, r.stdout + r.stderr)))
+            failed += not held
+    print('distribution-units: %d cases, %d wrong' % (len(CASES), failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

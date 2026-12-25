@@ -70,7 +70,8 @@ def replay(repo, work, reference=None, paxpart=None, mount_pair=None):
     write(inputs / 'base-std/std/std.lu', b'lupin-std')
     for path in ['ssh_known_hosts', 'pax-boot.d/burrowd', 'pax-boot.d/logd',
                  'sudo/sudoers', 'pax-release', 'install/pax-upgrade/boot-hook',
-                 'install/pax-upgrade/entry', 'pax-net']:
+                 'install/pax-upgrade/entry', 'pax-net', 'units/burrowd.unit', 'units/burrowd-key.unit',
+                 'units/logd.unit', 'units/libexec/burrowd-key']:
         write(tree / 'user' / path)
     write(tree / 'user/install/games.txt',
           f'pack revision {sha(b"source")} ignored ignored engine {sha(b"engine")}\n'.encode())

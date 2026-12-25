@@ -117,13 +117,25 @@ def check(blob):
     # pxg's trust root: the production root of the package repository, in both variants.
     check_paxage_root(rows)
     # alpha, the service manager, in both variants: /bin/alpha byte for byte as tools/mkalpha built it, 0755,
-    # root's, its builder's sums, and its line in /etc/pax-release. Nothing starts it: no unit, no boot hook.
+    # root's, its builder's sums, and its line in /etc/pax-release. Nothing in the image asks for it: no
+    # /etc/pax-services, nothing under /etc/alpha, no boot hook of its name.
     assert 'bin/alpha' in rows, 'image-alpha-missing'
     fields, data = rows['bin/alpha']
     assert data == (inputs/'alpha/alpha').read_bytes(), 'image-alpha-bytes'
     assert fields[1] == 0o100755 and fields[2:4] == [0, 0], 'image-alpha-mode'
     assert (inputs/'alpha/sums.txt').read_text().split() == ['alpha', sha(data), str(len(data))], 'image-alpha-sums'
-    assert not any(n.startswith(('usr/lib/alpha', 'etc/alpha')) or n == 'etc/pax-boot.d/alpha' for n in rows), 'image-alpha-started'
+    assert not any(n.startswith('etc/alpha') or n in ('etc/pax-boot.d/alpha', 'etc/pax-services') for n in rows), 'image-alpha-started'
+    # Its units, user/units' bytes, root's: burrowd, its host key and logd, these and nothing else.
+    units = {'usr/lib/alpha/units/burrowd.unit': ('burrowd.unit', 0o100644),
+             'usr/lib/alpha/units/burrowd-key.unit': ('burrowd-key.unit', 0o100644),
+             'usr/lib/alpha/units/logd.unit': ('logd.unit', 0o100644),
+             'usr/lib/alpha/libexec/burrowd-key': ('libexec/burrowd-key', 0o100755)}
+    folders = {'usr/lib/alpha', 'usr/lib/alpha/units', 'usr/lib/alpha/libexec'}
+    assert {n for n in rows if n.startswith('usr/lib/alpha')} == set(units) | folders, 'image-alpha-units'
+    for path, (source, mode) in units.items():
+        assert rows[path][1] == (ROOT/'user/units'/source).read_bytes(), 'image-alpha-unit-bytes: '+path
+        assert rows[path][0][1] == mode and rows[path][0][2:4] == [0, 0], 'image-alpha-unit-mode: '+path
+    assert all(rows[n][0][1] == 0o40755 and rows[n][0][2:4] == [0, 0] for n in folders), 'image-alpha-unit-folders'
     if resolution.is_file():
         alpha_identity = next(l.split()[1:3] for l in resolution.read_text().splitlines() if l.startswith('alpha '))
     else:
