@@ -3764,6 +3764,7 @@ static void row_wake(void) {
 #include "acct-probe.h"
 #include "rp3b-probe.h"
 #include "clock-probe.h"
+#include "fkey-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -3962,6 +3963,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "one")) {
             row_refuse();
             row_futex();
+            row_fkey(); /* what names a private futex */
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
@@ -4004,6 +4006,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_remap(argc > 2 && same(argv[2], "kvm") ? 16777216ul : 262144ul);
         } else if (same(mode, "futexoff")) {
             row_futexoff();
+            row_fkey(); /* what names a private futex */
         } else if (same(mode, "exitoff")) {
             row_exitoff(); /* pax#734 */
         } else if (same(mode, "execspace")) {
