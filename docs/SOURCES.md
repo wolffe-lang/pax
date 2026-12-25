@@ -129,6 +129,18 @@ code and the documents below.
   page 7, and Pause's sequences (`kernel/ps2_keys`).
 - No other kernel's input layer was consulted.
 
+## The display device
+
+- PAX at `327f7081a`: `kernel/screen`, `kernel/fb`, `kernel/paging`, `kernel/vm`, `kernel/tlb`, `kernel/sched`'s space
+  words, `kernel/panic`, `kernel/smp`, `kernel/files`, `kernel/console`, `kernel/xhci`, `kernel/mouse`, `kernel/keys` and the suites that hold them.
+- The Limine Boot Protocol, `PROTOCOL.md` at limine-protocol `3a0526b7`: read: the framebuffer feature (`edid`, `edid_size`).
+- Intel 64 and IA-32 Architectures SDM vol. 3A, order number 253668-093 (September 2026): read: table 5-20 (a 4-KByte page's
+  entry; bits 58:52 ignored), 14.12.4 (one page under two memory types is not supported), 14.3 (what empties the
+  write-combining buffers).
+- The EDID base block's layout: general knowledge. VESA's standard is given only against a registration, and was not read.
+  Checked against the answers of QEMU's monitor (tests/mpx6-display, row display-info).
+- No other kernel's, driver's or display server's source was consulted.
+
 ## One set of cache attributes, and a pointer record's time
 
 - PAX at `5795a983b`: `kernel/fb`'s `pat_wc`, `kernel/smp`'s `start_aps`, `check`, `report_stops` and `pax_ap_main`,
