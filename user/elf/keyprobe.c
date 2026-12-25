@@ -187,7 +187,10 @@ int main(int argc, char **argv) {
                 ssize_t k = ntyped < sizeof typed ? read(0, typed + ntyped, sizeof typed - ntyped) : -1;
                 if (k <= 0) { printf("KEYERR terminal read=%zd\n", k); break; }
                 ntyped += k;
-                if (silent) break;
+                if (silent) { /* the key came by both at once: what the device has is looked at before leaving */
+                    if (fd >= 0) n += drain(fd);
+                    break;
+                }
             }
             if (fd >= 0 && p[1].revents) {
                 int k = drain(fd);

@@ -183,8 +183,8 @@ class Judge:
             n, b = sum(map(len, rows.values())), typed.get('key-letter', b'')
             up = p['api'] and p['api'].get('open') == '0'
             told = [(d, state.get('key-letter', {}).get(d)) for d in (1, 2)]
-            told = [f'STATE of keyboard {d}, a key down: {s}, nothing down wanted' for d, s in told
-                    if s is None or s['ret'] or s['down'] or s['mods']]
+            told = [f'STATE of keyboard {d}, a key down: {s}, nothing down and no record made wanted' for d, s in told
+                    if s is None or s['ret'] or s['down'] or s['mods'] or s['seq']]
             self.row('key-silent', ([f'{n} records with nobody holding the display'] if n else []) +
                      ([] if up else ['the device did not open']) + told, 'no record and no key told while nobody holds the display')
             self.row('key-typed', [] if b == b'a' else [f"the console read {b!r}, b'a' wanted"], 'the console typed the letter')
