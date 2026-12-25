@@ -164,7 +164,10 @@
 #     the one, nosmp, cap1 and detail kinds): WAKE-ALIAS (a private wake through a second mapping of the word finds
 #     nobody, a shared one finds its waiter), WAKE-SPACES (nor does a private wake from another process sharing the
 #     page), WAKE-COW (a private waiter on a never-written page of a private file mapping is found after the first
-#     store), WAKE-REUSE (a waiter whose page was unmapped is found through no new page);
+#     store), WAKE-REUSE (a waiter whose page was unmapped is found through no new page); in the same boots FUTEX-COUNT
+#     (tests/mpx6-smp.d/fcount-probe.h, fcount-runtime.py: the kernel's count of the threads parked on private futexes
+#     exact at 20 points: after wakes, deadlines, a signal, an exit_group, an exec), and FUTEX-COUNT-STATIC
+#     (fcount-static.py: a waiter counted before its last look at the word, dropped once on every way out);
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -307,6 +310,8 @@ python3 -I -B tests/mpx6-smp.d/open-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fkey-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/fcount-static.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/owncall.py --selftest
@@ -362,6 +367,7 @@ python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/fcount-static.py . || rc=1 # FUTEX-COUNT-STATIC
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/owncall.py preflight . || rc=1

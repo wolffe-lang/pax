@@ -4009,6 +4009,7 @@ static void row_wake(void) {
 #include "clock-probe.h"
 #include "fkey-probe.h"
 #include "readoff-probe.h"
+#include "fcount-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -4020,6 +4021,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
     struct ln l;
+    if (same(mode, "fcount-child")) exit_group(0); /* FUTEX-COUNT's exec'd program */
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
         exit_group(9);
@@ -4210,6 +4212,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_fkey(); /* what names a private futex */
             row_retfast();
             row_retmask();
+            row_fcount(); /* the count of its waiters */
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
@@ -4257,6 +4260,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "futexoff")) {
             row_futexoff();
             row_fkey(); /* what names a private futex */
+            row_fcount(); /* the count of its waiters */
         } else if (same(mode, "exitoff")) {
             row_exitoff(); /* pax#734 */
         } else if (same(mode, "execspace")) {
