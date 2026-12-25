@@ -174,7 +174,6 @@ fn put_one(q: u64, now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u6
 /// One record to every reader, when anybody is given them.
 fn put_all(now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u64) -> bool {
     let s = st()
-    if get(s, S_GIVEN) == NOBODY { return false }
     var any = false
     var r: u64 = 0
     while r < READERS {
