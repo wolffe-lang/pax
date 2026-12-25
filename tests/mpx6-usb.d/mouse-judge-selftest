@@ -14,6 +14,10 @@ prints them, records packed by the note's table.
       unplug-held.
   J6  a key lost during motion: FAIL keys-during-motion.
   J7  a replugged mouse under its old number: FAIL replug.
+  J9  times counted in ticks of 10,000,000 ns, not CLOCK_MONOTONIC's:
+      FAIL mouse-time, every other row PASS.
+  J10 a time after the probe's last reading of the clock: FAIL mouse-time.
+  J11 a time of 0: FAIL mouse-time.
 Exit 0 when every row held; the first failing row is named.
 """
 from contextlib import redirect_stdout
@@ -33,17 +37,18 @@ EDGE, MERGED, GONE, LOST, NEW = ms.EDGE, ms.MERGED, ms.GONE, ms.LOST, ms.NEW
 
 
 class T:
-    def __init__(self):
-        self.lines = []
+    def __init__(self, tick=ms.TICK_NS):
+        self.tick = tick
+        self.t = 1000 * tick
+        self.lines = [f'MOUSENOW {self.t}']
         self.seq = 0
-        self.t = 10_000_000_000
 
     def ready(self, i, label):
         self.lines.append(f'MOUSEREADY {i} {label}')
 
     def rec(self, dev, kind, flags=0, x=0, y=0, buttons=0, wheel=0, reports=1, t=None):
         self.seq += 1
-        self.t += 10_000_000
+        self.t += self.tick
         raw = struct.pack('<QIHBBiiHhI', self.t if t is None else t, self.seq, dev, kind, flags, x, y, buttons, wheel, reports)
         self.lines.append('MOUSEREC ' + raw.hex())
 
@@ -55,8 +60,8 @@ class T:
 
 
 def green(burst_edges=2 * ms.BURST_CLICKS, merged=True, gone_buttons=0, typed=b'pax mouse\r', replug_dev=5, api=None,
-          burst_records=ms.QUEUE):
-    t = T()
+          burst_records=ms.QUEUE, tick=ms.TICK_NS, last=None, zero=False):
+    t = T(tick)
     R, A = ms.REL, ms.ABS
     t.ready(0, 'mouse-open')
     t.lines.append(api or 'MOUSEAPI open=0 mode=20600 short=-22 empty=-11 poll=0')
@@ -93,10 +98,11 @@ def green(burst_edges=2 * ms.BURST_CLICKS, merged=True, gone_buttons=0, typed=b'
     t.ready(15, 'keys-during-motion')
     base = t.t
     for k, b in enumerate(typed):
-        t.lines.append(f'MOUSEKEY {base + 20_000_000 * (k + 1)} {b:02x}')
-        t.rec(1, R, x=2, t=base + 20_000_000 * (k + 1) + 5_000_000)
+        t.lines.append(f'MOUSEKEY {base + 2 * tick * (k + 1)} {b:02x}')
+        t.rec(1, R, x=2, t=0 if zero and k == 4 else base + 2 * tick * (k + 1))
     t.row('keys-during-motion', len(typed))
     t.ready(16, 'finish'); t.row('finish')
+    t.lines.append(f'MOUSENOW {base + 2 * tick * (len(typed) + 1) if last is None else last}')
     t.lines.append('MOUSEDONE')
     return t.text()
 
@@ -114,11 +120,11 @@ def trunk():
 
 
 def judge(text):
-    rows, api, keys = ms.parse_rows(text)
+    rows, api, keys, nows = ms.parse_rows(text)
     j = ms.Judge()
     out = io.StringIO()
     with redirect_stdout(out):
-        ok = j.judge(rows, api, keys)
+        ok = j.judge(rows, api, keys, nows)
     return ok, j.failed, out.getvalue()
 
 
@@ -138,14 +144,17 @@ def expect(name, text, red):
 
 
 expect('J1 green', green(), [])
-expect('J2 trunk', trunk(), [r for r in ms.ROWS if r != 'finish'])
+expect('J2 trunk', trunk(), [r for r in ms.ROWS if r != 'finish'] + ['mouse-time'])
 expect('J3 a burst edge lost', green(burst_edges=2 * ms.BURST_CLICKS - 1), ['burst-edges'])
 expect('J4 a burst with no MERGED record', green(merged=False), ['burst-edges'])
 expect('J5 unplug leaves the button held', green(gone_buttons=1), ['unplug-held'])
 expect('J6 a key lost during motion', green(typed=b'pax muse\r'), ['keys-during-motion'])
 expect('J7 a replug under the old number', green(replug_dev=1), ['replug'])
 expect('J8 a burst that never filled the queue', green(burst_records=ms.QUEUE - 30), ['burst-edges'])
+expect('J9 times in ticks of 10,000,000 ns', green(tick=10_000_000), ['mouse-time'])
+expect('J10 a time after the last reading', green(last=1001 * ms.TICK_NS), ['mouse-time'])
+expect('J11 a time of 0', green(zero=True), ['mouse-time'])
 if failures:
     print('FAIL mouse-judge-selftest: ' + ' '.join(failures))
     sys.exit(1)
-print('PASS mouse-judge-selftest: 8 rows')
+print('PASS mouse-judge-selftest: 11 rows')

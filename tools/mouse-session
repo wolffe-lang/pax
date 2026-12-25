@@ -45,6 +45,11 @@ BURST_MOTIONS = 500
 BURST_CLICKS = 25
 BURST_EVERY = 10
 QUEUE = 126
+# A tick in CLOCK_MONOTONIC's nanoseconds (kernel/user's clock_gettime: the
+# tick count times this). A record's time is the same clock's (the note,
+# "The record"), so it is a whole number of ticks of this length and lies
+# between the probe's first and last readings of the clock.
+TICK_NS = 10000151
 
 
 def decode(hexline):
@@ -58,8 +63,9 @@ def decode(hexline):
 
 
 def parse_rows(text):
-    """{label: [records]} and the API line, from the probe's transcript."""
-    rows, current, api, keys = {}, None, None, []
+    """{label: [records]}, the API line, the keys and the clock's two readings,
+    from the probe's transcript."""
+    rows, current, api, keys, nows = {}, None, None, [], []
     for line in text.splitlines():
         line = line.strip('\r')
         if line.startswith('MOUSEREADY '):
@@ -72,9 +78,11 @@ def parse_rows(text):
         elif line.startswith('MOUSEKEY '):
             _, t, b = line.split()
             keys.append((int(t), int(b, 16)))
+        elif line.startswith('MOUSENOW '):
+            nows.append(int(line.split()[1]))
         elif line.startswith('MOUSEROW '):
             current = None
-    return rows, api, keys
+    return rows, api, keys, nows
 
 
 def edges(recs, dev=None):
@@ -94,7 +102,7 @@ class Judge:
         if not ok:
             self.failed.append(name)
 
-    def judge(self, rows, api, keys):
+    def judge(self, rows, api, keys, nows):
         if api is None:
             self.row('mouse-open', False, 'no MOUSEAPI line')
         else:
@@ -209,6 +217,13 @@ class Judge:
         ok = typed == TYPED_BYTES and len(between) > 0 and sum(r['x'] for r in recs) > 0
         self.row('keys-during-motion', ok, f'typed {typed!r} (want {TYPED_BYTES!r}), '
                  f'{len(between)} moving records between the first and last key, {len(recs)} in all')
+
+        times = [r['t'] for recs in rows.values() for r in recs]
+        off = [t for t in times if t == 0 or t % TICK_NS]
+        out = [t for t in times if len(nows) == 2 and not nows[0] <= t <= nows[1]]
+        ok = bool(times) and len(nows) == 2 and not off and not out
+        self.row('mouse-time', ok, f'{len(times)} record times, {len(off)} not a whole number of {TICK_NS} ns ticks'
+                 f'{f" (the first {off[0]})" if off else ""}, {len(out)} outside the probe\'s clock readings {nows}')
         return not self.failed
 
 
@@ -420,10 +435,10 @@ def run(args):
                 proc.wait(timeout=10)
             sock.unlink(missing_ok=True)
     text = serial.read_text(errors='replace')
-    rows, api, keys = parse_rows(text)
+    rows, api, keys, nows = parse_rows(text)
     (out / 'rows.txt').write_text(''.join(f'{k} {len(v)}\n' for k, v in rows.items()))
     judge = Judge()
-    ok = judge.judge(rows, api, keys)
+    ok = judge.judge(rows, api, keys, nows)
     # The keyboard path stays the keyboard's: no i8042 scancodes, no COM1 bytes.
     summary = [x for x in text.splitlines() if x.startswith('console: ') and 'scancodes' in x]
     clean = len(summary) == 1 and '(0 scancodes)' in summary[0] and 'console: 0 bytes from com1,' in summary[0]
@@ -444,8 +459,8 @@ if __name__ == '__main__':
     parser.add_argument('--judge', help='judge an existing transcript (a serial log) and exit')
     a = parser.parse_args()
     if a.judge:
-        r, api, k = parse_rows(Path(a.judge).read_text(errors='replace'))
-        sys.exit(0 if Judge().judge(r, api, k) else 1)
+        r, api, k, nows = parse_rows(Path(a.judge).read_text(errors='replace'))
+        sys.exit(0 if Judge().judge(r, api, k, nows) else 1)
     try:
         sys.exit(run(a))
     except RuntimeError as error:
