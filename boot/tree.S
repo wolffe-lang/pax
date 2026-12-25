@@ -87,6 +87,7 @@ pax_count_leaves:
 1:      movq    (%rdi), %rcx
         movq    %rcx, %rdx
         andl    $1, %ecx
+        je      2f
         addq    %rcx, %rax
         shrq    $9, %rdx
         andl    $1, %edx
