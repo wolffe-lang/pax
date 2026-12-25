@@ -1,0 +1,19 @@
+# burrowd under alpha: what the hook /etc/pax-boot.d/burrowd's loop does.
+# Any end is followed by another start, a second later and doubling to five
+# minutes, for ever: in the minute alpha counts, those waits allow six starts,
+# so a burst_count of 10 is never reached. stop_scope: a restart or a stop
+# ends the listener alone, and the ssh sessions open go on.
+alpha = 1
+description = "burrowd, the ssh server"
+needs = ["burrowd-key"]
+wants = ["network"]
+enable = true
+
+[run]
+exec = ["/bin/burrowd", "-D", "-E", "/var/log/burrowd.log"]
+restart = "always"
+backoff = ["1s", "300s"]
+burst_count = 10
+stop_scope = "main"
+stdout = "null"
+stderr = "kmsg"
