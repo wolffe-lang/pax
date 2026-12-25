@@ -547,7 +547,7 @@ pub fn sizes(a: u64, pml4: u64) -> (u64, u64, u64) {
         r += 1
     }
     let all = paging.user_pages(pml4)
-    (room + (if all > inside { all - inside } else { 0 }), file, shmem)
+    (if all >= inside { all } else { room }, file, shmem)
 }
 
 /// pax#767 (part 2): whether a reservation or a record overlaps [lo, hi) (both page-aligned): what `reserved` finds a
