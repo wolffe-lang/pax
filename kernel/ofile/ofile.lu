@@ -150,22 +150,24 @@ fn rec_at(t: u64, n: u64) -> u64 {
     if f == 0 { 0 } else { frames.hhdm() + (f & !COUNT) + ((n - 1) % RECS) * REC_WORDS * 8 }
 }
 
-/// Word `w` of record `n` of table `t`. A record that is not there is a
-/// kernel fault, by name.
-pub fn get(t: u64, n: u64, w: u64) -> u64 {
+/// The address of record `n` of table `t`, looked up once for several of
+/// its words; good until that record is released. A record that is not
+/// there is a kernel fault, by name.
+fn rec(t: u64, n: u64) -> u64 {
     let a = rec_at(t, n)
     if a == 0 {
         panic.fail("ofile: no such record", n)
     }
-    rd(a + w * 8)
+    a
+}
+
+/// Word `w` of record `n` of table `t`.
+pub fn get(t: u64, n: u64, w: u64) -> u64 {
+    rd(rec(t, n) + w * 8)
 }
 
 pub fn put(t: u64, n: u64, w: u64, v: u64) {
-    let a = rec_at(t, n)
-    if a == 0 {
-        panic.fail("ofile: no such record", n)
-    }
-    wr(a + w * 8, v)
+    wr(rec(t, n) + w * 8, v)
 }
 
 /// Records of table `t` in use.
@@ -177,9 +179,10 @@ pub fn live(t: u64) -> u64 {
 
 fn free_push(t: u64, n: u64) {
     let h = sw(S_FREE + t)
-    put(t, n, REFS, 0)
-    put(t, n, FREE_NEXT, h)
-    put(t, n, FREE_PREV, 0)
+    let a = rec(t, n)
+    wr(a + REFS * 8, 0)
+    wr(a + FREE_NEXT * 8, h)
+    wr(a + FREE_PREV * 8, 0)
     if h != 0 {
         put(t, h, FREE_PREV, n)
     }
@@ -187,8 +190,9 @@ fn free_push(t: u64, n: u64) {
 }
 
 fn free_unlink(t: u64, n: u64) {
-    let p = get(t, n, FREE_PREV)
-    let q = get(t, n, FREE_NEXT)
+    let a = rec(t, n)
+    let p = rd(a + FREE_PREV * 8)
+    let q = rd(a + FREE_NEXT * 8)
     if p != 0 {
         put(t, p, FREE_NEXT, q)
     } else {
@@ -293,12 +297,13 @@ pub fn make(t: u64, root: bool) -> u64 {
     }
     let n = sw(S_FREE + t)
     free_unlink(t, n)
+    let a = rec(t, n)
     var w: u64 = 1
     while w < REC_WORDS {
-        put(t, n, w, 0)
+        wr(a + w * 8, 0)
         w += 1
     }
-    put(t, n, REFS, 1)
+    wr(a + REFS * 8, 1)
     let m = mid_at(t, n)
     wr(m, rd(m) + 1)
     put_sw(S_LIVE + t, sw(S_LIVE + t) + 1)
@@ -366,14 +371,16 @@ pub fn join(o: u64, node: u64, root: bool) -> bool {
     } else {
         put(NODES, r, REFS, get(NODES, r, REFS) + 1)
     }
-    let f = get(NODES, r, N_FIRST)
-    put(FILES, o, F_NREC, r)
-    put(FILES, o, F_NEXT, f)
-    put(FILES, o, F_PREV, 0)
+    let ra = rec(NODES, r)
+    let oa = rec(FILES, o)
+    let f = rd(ra + N_FIRST * 8)
+    wr(oa + F_NREC * 8, r)
+    wr(oa + F_NEXT * 8, f)
+    wr(oa + F_PREV * 8, 0)
     if f != 0 {
         put(FILES, f, F_PREV, o)
     }
-    put(NODES, r, N_FIRST, o)
+    wr(ra + N_FIRST * 8, o)
     true
 }
 
@@ -382,33 +389,35 @@ pub fn join(o: u64, node: u64, root: bool) -> bool {
 /// with it: the answer is then the frame of a removed file's text, the
 /// caller's to free, or 0.
 pub fn leave(o: u64) -> u64 {
-    let r = get(FILES, o, F_NREC)
+    let oa = rec(FILES, o)
+    let r = rd(oa + F_NREC * 8)
     if r == 0 {
         return 0
     }
-    let p = get(FILES, o, F_PREV)
-    let q = get(FILES, o, F_NEXT)
+    let ra = rec(NODES, r)
+    let p = rd(oa + F_PREV * 8)
+    let q = rd(oa + F_NEXT * 8)
     if p != 0 {
         put(FILES, p, F_NEXT, q)
     } else {
-        put(NODES, r, N_FIRST, q)
+        wr(ra + N_FIRST * 8, q)
     }
     if q != 0 {
         put(FILES, q, F_PREV, p)
     }
-    put(FILES, o, F_NREC, 0)
-    let left = get(NODES, r, REFS) - 1
+    wr(oa + F_NREC * 8, 0)
+    let left = rd(ra + REFS * 8) - 1
     if left != 0 {
-        put(NODES, r, REFS, left)
+        wr(ra + REFS * 8, left)
         return 0
     }
-    let gone = get(NODES, r, N_GONE)
-    let hp = get(NODES, r, N_PREV)
-    let hn = get(NODES, r, N_NEXT)
+    let gone = rd(ra + N_GONE * 8)
+    let hp = rd(ra + N_PREV * 8)
+    let hn = rd(ra + N_NEXT * 8)
     if hp != 0 {
         put(NODES, hp, N_NEXT, hn)
     } else {
-        wr(bucket_at(get(NODES, r, N_NODE)), hn)
+        wr(bucket_at(rd(ra + N_NODE * 8)), hn)
     }
     if hn != 0 {
         put(NODES, hn, N_PREV, hp)
