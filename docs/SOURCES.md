@@ -83,6 +83,17 @@
   specification 02, `[mem.unsafe.volatile.2]` (one access of the width, never split). No other kernel's source was
   consulted.
 
+## Keeping a file from readers without the kernel lock
+
+No kernel's source was read. The bar, the wait and the sequence are this project's own, written from its code and the
+documents below.
+
+| source | version | consulted for |
+|---|---|---|
+| PAX's own `kernel/tree` (every write of an inode, its index and its frames), `kernel/files` (`install`), `kernel/sched` (the return permit, `revoke_written`, `exec_alone`), `kernel/percpu`, `kernel/tlb` (the shootdown's wait) | this branch's base | read: what a file read loads, who stores it, and what an open permit already holds off |
+| Intel SDM vol. 3A §8.2.2 and §8.2.3.4 (a load may pass an older store to another address; stores and loads otherwise keep their order), §8.2.5 (locked operations as fences) | — | the author's own knowledge | why the bar's store is fenced before the permits are read, and why the sequence word needs no fence |
+| man-pages `read(2)`, `pread(2)`, `write(2)`, `dup(2)` | 6.x | the author's own knowledge | what a short count promises, and a read against a write |
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
