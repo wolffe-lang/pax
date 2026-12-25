@@ -154,7 +154,7 @@ static void ro_drain(struct ln *l) {
     ld(l, ro_count(0) - w0); ls(l, " reads "); ld(l, ro_reads); ls(l, " torn "); ld(l, ro_torn); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
-/* promise: pread64 of 1,000 bytes into a 1,200-byte span. The first r bytes are the file's; bytes r to 1,000 are the
+/* promise: pread64 of 1,000 bytes into a 1,200-byte span, the file 100 bytes long for 50 us in every 100. The first r bytes are the file's; bytes r to 1,000 are the
    program's own or the same file's; bytes past 1,000 are never touched. */
 static volatile U ro_hits;
 static void ro_onsig(int s) { (void)s; ro_hits++; }
@@ -185,9 +185,9 @@ static void ro_promise(struct ln *l) {
     while (!ro_pdone) {
         sc(NR_TGKILL, getpid(), t.tid, SIGUSR1);
         sc(RO_NR_FTRUNCATE, fd, 100, 0);
-        ro_wait(20000);
+        ro_wait(cycles_of_ms(1) / 20);
         sc6(RO_NR_PWRITE, fd, (L)ro_page, RO_PAGE, 0, 0, 0);
-        ro_wait(20000);
+        ro_wait(cycles_of_ms(1) / 20);
     }
     join(&t);
     on(SIGUSR1, 0);
