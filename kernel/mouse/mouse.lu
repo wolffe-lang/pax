@@ -482,6 +482,24 @@ pub fn pull(r: u64, out: u64) -> bool {
     true
 }
 
+/// Every reader's records dropped: the pointers have another owner now
+/// (kernel/display), who is told nothing of before.
+pub fn empty() {
+    let saved = sync.irq_save()
+    var r: u64 = 1
+    while r <= READERS {
+        drop(r)
+        r += 1
+    }
+    sync.irq_restore(saved)
+}
+
+/// Reader `r`'s records dropped.
+pub fn drop(r: u64) {
+    let q = queue(r)
+    if q != 0 { put(q, Q_COUNT, 0); put(q, Q_OWED, 0) }
+}
+
 /// How many records reader `r` has waiting.
 pub fn pending(r: u64) -> u64 {
     let q = queue(r)
