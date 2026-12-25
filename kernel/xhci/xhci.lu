@@ -39,6 +39,7 @@ use boot_info
 use clock
 use console
 use frames
+use keys
 use log
 use mouse
 use paging
@@ -213,6 +214,8 @@ const CAUSEH: u64 = 411
 // first and second failed read when no answer came); ASKFAILS, the failed reads counted for it. Its data stage lands
 // at BUFFER + ASKDATA, never at BUFFER + 0, where `hub_scan` reads its own answer.
 const HOWNER: u64 = 412
+// A keyboard's number in kernel/keys (0: none).
+const KEYBOARD: u64 = 424
 const ASKDONE: u64 = 413
 const ASKCODE: u64 = 414
 const ASKRES: u64 = 415
@@ -315,7 +318,10 @@ fn enqueue(owner: u64, ringword: u64, indexword: u64, cycleword: u64,
     pa(at)
 }
 
-fn key(usage: u64, down: bool) {
+/// One key of keyboard `d` that changed: to kernel/keys as it is, then to
+/// the console, by its code, the keyboards' presses of one key counted.
+fn key(d: u64, usage: u64, down: bool) {
+    if keys.event(get(d, KEYBOARD), usage, down, timer.mono_ns()) { sched.wake_pipes() }
     let a = unsafe { held }
     let code = usb_keys.code(usage)
     if a == 0 || usage > 255 || code == 0 { return }
@@ -341,14 +347,14 @@ fn report(d: u64, value: u64) {
             var earlier = false
             var j: u64 = 0
             while j < i { if usb_keys.key_at(old, j) == usage { earlier = true }; j += 1 }
-            if !earlier { key(usage, false) }
+            if !earlier { key(d, usage, false) }
         }
         i += 1
     }
     i = 0
     while i < 8 {
         let mask: u64 = 1 << i
-        if old & mask != value & mask { key(0xe0 + i, value & mask != 0) }
+        if old & mask != value & mask { key(d, 0xe0 + i, value & mask != 0) }
         i += 1
     }
     if !usb_keys.contains(value, get(d, REPEAT)) { put(d, REPEAT, 0) }
@@ -360,7 +366,7 @@ fn report(d: u64, value: u64) {
             var j: u64 = 0
             while j < i { if usb_keys.key_at(value, j) == usage { earlier = true }; j += 1 }
             if !earlier {
-                key(usage, true)
+                key(d, usage, true)
                 if usb_keys.repeats(usage) {
                     put(d, REPEAT, usage)
                     // A brief press acts once: the usual PS/2 initial
@@ -372,6 +378,13 @@ fn report(d: u64, value: u64) {
         i += 1
     }
     put(d, PREVIOUS, value)
+}
+
+/// Device `d`'s keyboard is gone, or its pipe halted: kernel/keys told.
+fn unplug_keys(d: u64) {
+    if get(d, KEYBOARD) == 0 { return }
+    if keys.detach(get(d, KEYBOARD), timer.mono_ns()) { sched.wake_pipes() }
+    put(d, KEYBOARD, 0)
 }
 
 fn arm(d: u64) {
@@ -532,6 +545,7 @@ fn drain(c: u64) {
                     if get(d, KIND) == 1 && (code == 1 || code == 13) { arm(d) }
                     else if get(d, KIND) == 1 {
                         report(d, 0)
+                        unplug_keys(d)
                         put(d, KIND, 4) // no repeat or stuck modifier after a halted endpoint
                     }
                     // The pull fix (revision 12): a hub's status-change report, the ports it names added to PENDING for
@@ -1029,6 +1043,8 @@ fn configure(d: u64) -> bool {
         if !control(d, 0x21, 10, 0, interface, 0) { return false }
         let s = sync.irq_save()
         put(d, KIND, 1)
+        put(d, KEYBOARD, keys.attach(timer.mono_ns()))
+        sched.wake_pipes() // its NEW record
         arm(d)
         sync.irq_restore(s)
         let saved = sync.acquire(sync.console())
@@ -1839,6 +1855,7 @@ fn detach(d: u64) {
     // line of its removal comes first
     if was_storage { say_removed(d, " removed; its disk refuses I/O") }
     report(d, 0)
+    unplug_keys(d)
     // px109: a pointer's departure (its held buttons released).
     let pointed = get(d, POINTER)
     if pointed != 0 {
