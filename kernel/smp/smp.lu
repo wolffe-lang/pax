@@ -306,7 +306,6 @@ fn make(pml4: u64, i: u64) -> bool {
     percpu.put(w, percpu.ME, w)
     percpu.put(w, percpu.INDEX, i)
     percpu.put(w, percpu.CURRENT, percpu.IDLE_SLOT)
-    note_idle(i, true) // share's idle mask: processor i's idle loop, until it runs a thread
     percpu.put(w, percpu.APIC, boot_info.mp_apic(j))
     percpu.put(w, percpu.UID, boot_info.mp_uid(j))
     percpu.put(w, percpu.STACK, top(w, 0))
