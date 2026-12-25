@@ -32,10 +32,10 @@
 import json, pathlib, re, runpy, sys, tempfile
 
 WATCHED = {
-    'paging': {'map_user', 'map_exact', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'drop_tables', 'unlink_tables', 'free_tables', 'copy_user',
+    'paging': {'map_user', 'map_exact', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'drop_device', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'drop_tables', 'unlink_tables', 'free_tables', 'copy_user',
                'free_user', 'free_user_private', 'translate', 'user_ok', 'user_ok_write', 'user_leaf'},
     'vm': {'brk', 'mmap', 'mmap_file', 'map_image', 'fault_read', 'munmap', 'mprotect', 'madvise', 'mremap', 'plain_remap', 'mremap_plain', 'msync', 'fault', 'fault_trap',
-           'inherit', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},
+           'inherit', 'map_device', 'no_device', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},
 }
 OWN = ('kernel/vm/', 'kernel/paging/')  # the word's holders by contract: their callers take it
 EXEMPT = {
@@ -57,6 +57,8 @@ EXEMPT = {
     # the kernel half, and a word its caller holds across modules
     ('sched', 'move_area'): 'a kernel-half unmap of the area\'s pages, its caller (process.run_file) holding the word',
     ('sched', 'exec_current'): 'called by process.run_file holding the area\'s word (mm_give_self after the move)',
+    ('display', 'give_back'): 'called by sched.display_back alone, holding the word of the holder\'s space',
+    ('files', 'display_map'): 'called by user.mmap_call_held alone, whose caller took the word',
     ('files', 'resize'): 'vm.cut_maps takes each space\'s word in turn (mm_take_end)',
     # the clock answer before the kernel lock (kernel/fastcall's header), where no mm word may be taken (every mm take is
     # under the kernel lock): one read of each level, interrupts off from the walk to the store and no shootdown
