@@ -143,6 +143,7 @@ CASES = [
     ('silent: a key given', dict(silent=True, edit=on('key-letter', lambda r: [[T, 1, USB, 3, 1, 7, 4, 1, 0, 0, 0]])),
      {'key-silent'}),
     ('silent: STATE tells', dict(silent=True, state={('key-letter', USB): dict(keys=('a',))}), {'key-silent'}),
+    ('silent: a record made and not read', dict(silent=True, state={('key-letter', USB): dict(seq=1)}), {'key-silent'}),
     ('silent: no device', dict(silent=True, api=dict(open=-2)), {'key-node', 'key-silent'}),
     ('silent: nothing typed', dict(silent=True, typed={'key-letter': b''}), {'key-typed'}),
 ]
