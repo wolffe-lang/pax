@@ -25,7 +25,8 @@ mark takes the locked path; it never waits. This row holds, from the source alon
       inode barred for good;
   (e) the other two places a reader could be caught: kernel/files' `install`, which stores a descriptor's words one
       after another, moves the table's sequence word (A_FDSEQ) before the first and after the last, and no other
-      function stores a descriptor's kind, node or open file; kernel/sched's exec_alone waits for the readers
+      function stores a descriptor's kind, node or open file, nor its flags but set_status (a descriptor with no open
+      file) and fcntl (close-on-exec), which keep the access mode; kernel/sched's exec_alone waits for the readers
       (readers_gone) after end_others and before move_area.
 What it cannot see: an address computed outside these forms, a call by address, a store through a shared mapping.
   tree-bar.py ROOT        the row for a checkout (exit 1 when red)
@@ -244,11 +245,14 @@ def clause_d(fns, barred, lines_of, why):
 
 def clause_e(fns, why):
     text = text_of(fns, ('files', 'install'))
-    seq = [m.start() for m in re.finditer(r'put\(a, A_FDSEQ,', text)]
+    seq = [m.start() for m in re.finditer(r'put\(a, A_FDSEQ,|put_seq\(a,', text)]
     words = [m.start() for m in re.finditer(r'put\(a, fdw\(fd, D_\w+\),', text)]
     if len(seq) != 2 or not words or not seq[0] < words[0] or not words[-1] < seq[1]:
         why.append('(e) files.install stores a descriptor\'s words with no sequence word moved before and after')
     for key in sorted(fns):
+        if key[0] == 'files' and key[1] not in ('install', 'set_status', 'fcntl') and \
+                re.search(r'put\(\w+, fdw\([^)]*, D_FLAGS\),', text_of(fns, key)):
+            why.append(f'(e) files.{key[1]} stores a descriptor\'s flags outside install, set_status and fcntl')
         if key[0] == 'files' and key[1] != 'install' and \
                 re.search(r'put\(\w+, fdw\([^)]*, D_(?:KIND|NODE|OF)\),', text_of(fns, key)):
             why.append(f'(e) files.{key[1]} stores a descriptor\'s kind, node or open file outside install')
@@ -369,6 +373,8 @@ def selftest():
          ['(e) files.install stores']),
         ('a kind stored elsewhere', [(FILES, 'fn set_status(a: u64, fd: u64) {\n', 'fn set_status(a: u64, fd: u64) {\n    put(a, fdw(fd, D_KIND), 1)\n')],
          ['(e) files.set_status stores a descriptor\'s kind']),
+        ('flags stored elsewhere', [(FILES, 'fn set_status(', 'fn set_other(')], ['(e) files.set_other stores a descriptor\'s flags']),
+        ('the sequence stored atomically', [(FILES, 'put(a, A_FDSEQ, ', 'put_seq(a, ')], []),
         ('exec does not wait (the parent)', [(SCHED, '    readers_gone()\n', '')], ['(e) sched.exec_alone moves']),
         ('exec waits too late', [(SCHED, '    readers_gone()\n    move_area(1)\n', '    move_area(1)\n    readers_gone()\n')],
          ['(e) sched.exec_alone moves']),
