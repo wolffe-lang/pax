@@ -6,7 +6,8 @@
      kinds    with 3,000 held, one more of each kind that is an open file
      exec     an ordinary user holds 3,000; root and another user each
               start a program
-     events   3,000 eventfds in 3 processes, each its own value
+     events   3,000 eventfds in 3 processes, each its own value; new ones
+              where others closed with a value start at zero
      writer   among 1,500 others, a file open for writing does not run,
               and runs once it is closed
      lock     flock between processes: shared, exclusive, converted, waited
@@ -312,10 +313,18 @@ static int events(void)
         right += w.n;
     for (int c = 0; c < 3; c++)
         status_of(k[c]);
-    /* a new one after all of those starts at zero */
-    int f = eventfd(0, EFD_NONBLOCK);
+    /* new ones in the places of others that closed with a value in them */
+    int v[100], empty = 0;
     uint64_t x;
-    say("events: %d read their own value; a new one is empty: %s\n", right, read(f, &x, 8) < 0 && errno == EAGAIN ? "yes" : "no");
+    for (int i = 0; i < 100; i++)
+        v[i] = eventfd(7, EFD_NONBLOCK);
+    for (int i = 0; i < 100; i++)
+        close(v[i]);
+    for (int i = 0; i < 100; i++)
+        v[i] = eventfd(0, EFD_NONBLOCK);
+    for (int i = 0; i < 100; i++)
+        empty += v[i] >= 0 && read(v[i], &x, 8) < 0 && errno == EAGAIN;
+    say("events: %d read their own value; 100 closed at 7, then 100 new ones: empty %d\n", right, empty);
     return 0;
 }
 
