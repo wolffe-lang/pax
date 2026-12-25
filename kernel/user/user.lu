@@ -833,6 +833,9 @@ fn mmap_call_held(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64,
     if what == files.MT_ZERO {
         return vm.mmap(a, pml4, addr, len, prot, flags | MAP_ANON_BIT)
     }
+    if what == files.MT_DISPLAY {
+        return files.display_map(a, pml4, int32(fd), len, prot, flags, off)
+    }
     if what != files.MT_FILE {
         return ino // -errno
     }
@@ -1223,6 +1226,9 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
     if t == 12 {
         return files.setting_write(area(), paging.live(), fd, buf, len) // px130: dmesg_restrict, printk
     }
+    if t == 13 {
+        return files.display_write(area(), paging.live(), fd, buf, len) // /dev/display0, a record
+    }
     if t == 0 || len == 0 {
         return len
     }
@@ -1308,6 +1314,10 @@ fn writev(fd: u64, iov: u64, cnt: u64) -> u64 {
     // px130: to /dev/kmsg the parts are one record.
     if files.write_target(area(), fd) == 11 {
         return files.kmsg_writev(pml4, iov, cnt, sum)
+    }
+    // To the display a record is one part, or it is no record.
+    if files.write_target(area(), fd) == 13 && cnt != 1 {
+        return NEG_EINVAL
     }
     // A pipe takes a write of at most PIPE_BUF bytes whole or not at
     // all (pipe(7)), and to a pipe the parts are one write: the sum is
