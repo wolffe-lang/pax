@@ -87,11 +87,15 @@ the boot.
       or `login:` within 20 s. Never a kill or a trap: if the console does not
       give way, the row is red and says what the console showed.
 
+The service boots, a boot a case (--rows services runs them alone): which boots start alpha, and how init keeps it,
+I30-I41. tests/mpx5-init.d/services.py has the rows and their header.
+
 Exit 0 when every selected row held, 1 otherwise. A row that cannot be reached (the
 machine halted at a logout) fails by name with what the console said.
 """
 import argparse
 import calendar
+import importlib.util
 import os
 import pathlib
 import re
@@ -257,12 +261,16 @@ def files(work):
     return out + ['/etc/shadow=%s:600' % (work / 'shadow')]
 
 
-def iso(work, name, cmdline):
+def archive(work, name, tree):
+    run([ROOT / 'tools/mkinitramfs', work / (name + '.cpio')] + tree)
+    return work / (name + '.cpio')
+
+
+def iso(work, name, cmdline, cpio=None):
     conf = work / (name + '.conf')
     text = (ROOT / 'boot/limine-initramfs-quiet.conf').read_text()
     conf.write_text(text.replace('cmdline: quiet', 'cmdline: ' + cmdline))
-    run([ROOT / 'tools/mkinitramfs', work / (name + '.cpio')] + files(work))
-    run([ROOT / 'tools/mkimage', '--conf', conf, '--add', work / (name + '.cpio'), 'initramfs.cpio', ARGS.elf,
+    run([ROOT / 'tools/mkimage', '--conf', conf, '--add', cpio or archive(work, name, files(work)), 'initramfs.cpio', ARGS.elf,
          work / (name + '.iso')])
     return work / (name + '.iso')
 
@@ -921,12 +929,19 @@ def lifecycle_boots(the_iso):
             con.quit()
 
 
+def service_boots(work):
+    spec = importlib.util.spec_from_file_location('services', HERE / 'services.py')
+    services = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(services)
+    services.boots(sys.modules[__name__], work)
+
+
 def main():
     global ARGS
     a = argparse.ArgumentParser()
     for k in ('images', 'elf', 'tier', 'leg', 'accel', 'out'):
         a.add_argument('--' + k, required=True)
-    a.add_argument('--rows', choices=('all', 'lifecycle', 'hook'), default='all')
+    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services'), default='all')
     ARGS = a.parse_args()
     ARGS.images = pathlib.Path(ARGS.images)
     ARGS.out = pathlib.Path(ARGS.out)
@@ -940,9 +955,9 @@ def main():
         say('the tree has no %s' % missing)
     make_shadow(work)
     the_iso = iso(work, 'image', 'quiet')
-    if ARGS.rows in ('all', 'lifecycle'):
+    if ARGS.rows in ('all', 'most', 'lifecycle'):
         lifecycle_boots(the_iso)
-    if ARGS.rows in ('all', 'hook'):
+    if ARGS.rows in ('all', 'most', 'hook'):
         con = Console(ARGS.out / 'boot-hook', the_iso)
         try:
             hook_boot(con)
@@ -950,7 +965,9 @@ def main():
             bad('I17', 'the hook boot stopped at %s: %s; the console: %r' % (type(e).__name__, e, con.text(300)))
         finally:
             con.quit()
-    if ARGS.rows == 'all':
+    if ARGS.rows in ('all', 'services'):
+        service_boots(work)
+    if ARGS.rows in ('all', 'most'):
         con = Console(ARGS.out / 'boot1', the_iso)
         try:
             boot1(con)
