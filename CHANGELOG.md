@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An inode number the tree has no record for ends in a named panic.** kernel/tree finds a record, and its side word, by
+  arithmetic on the number, and a number past the last record led to words that are not the tree's: a blank answer, or a
+  page fault that named nothing. Both ways now ask first, and the kernel stops with `PANIC tree: no inode 0x<number>`.
+  No system call gives such a number; the check is for the next mistake. tests/mpx3-tree's T9 boots a small kernel,
+  kmain_inode_range, that asks about the first number never used and one far past it.
+
 - **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
   directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a
   wrong path or an error there, or the kernel panicked. It now answers the directory's own path: `/proc/self` as
