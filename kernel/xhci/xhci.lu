@@ -442,7 +442,7 @@ fn pointer_report(d: u64, n: u64) {
         let (o, a1, a2, bb, ww) = usb_mouse.decode(r, n, d + PLAYOUT * 8)
         ok = o; x = a1; y = a2; b = bb; w = ww
     }
-    if ok && mouse.report(get(d, PDEV), x, y, b, w, timer.ticks() * 10000000) { sched.wake_pipes() }
+    if ok && mouse.report(get(d, PDEV), x, y, b, w, timer.mono_ns()) { sched.wake_pipes() }
 }
 
 /// px109: the raw reports kept since the last pass, logged (the
@@ -521,7 +521,7 @@ fn drain(c: u64) {
                         if n != 0 { pointer_report(d, n) }
                         parm(d)
                     } else {
-                        let _gone = mouse.detach(get(d, PDEV), timer.ticks() * 10000000)
+                        let _gone = mouse.detach(get(d, PDEV), timer.mono_ns())
                         put(d, POINTER, 0)
                         sched.wake_pipes()
                     }
@@ -821,7 +821,7 @@ fn pointer(d: u64, boot: bool) -> bool {
         return false
     }
     let rel = mode == 1 || get(d, PLAYOUT + usb_mouse.L_KIND) == usb_mouse.REL
-    let dev = mouse.attach(if rel { mouse.REL } else { mouse.ABS }, timer.ticks() * 10000000)
+    let dev = mouse.attach(if rel { mouse.REL } else { mouse.ABS }, timer.mono_ns())
     if dev == 0 { refuse_pointer(d, "kernel/mouse has no room", false); return false }
     console.pointer_arrived() // px117: the console's reader, opened with the first pointer
     let s = sync.irq_save()
@@ -1842,7 +1842,7 @@ fn detach(d: u64) {
     // px109: a pointer's departure (its held buttons released).
     let pointed = get(d, POINTER)
     if pointed != 0 {
-        let _g = mouse.detach(get(d, PDEV), timer.ticks() * 10000000)
+        let _g = mouse.detach(get(d, PDEV), timer.mono_ns())
         put(d, POINTER, 0)
         sched.wake_pipes()
     }
