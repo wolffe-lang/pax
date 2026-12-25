@@ -8,7 +8,7 @@
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
-#                   [--rows all|lifecycle|hook]
+#                   [--rows all|lifecycle|hook|services]
 #
 # I14, I15 and I16 use a boot each: an observed adopted child must be reaped
 # within 5000 guest milliseconds, before any logout; a literal exec /bin/login
@@ -16,7 +16,10 @@
 # and a console logout is its own record in wtmp (init's, as utmp(5) has it),
 # the boot's record written once. --rows lifecycle runs just these three rows;
 # the default includes all rows. I17-I21 (warren W6) use one boot of their own: /etc/shrc sources
-# the account's own file, last; --rows hook runs just that boot.
+# the account's own file, last; --rows hook runs just that boot. I30-I41 are which boots start alpha, the
+# service manager, and how init keeps it (tests/mpx5-init.d/services.py), a boot a case; --rows services runs
+# just these. With all rows they run on the first firmware of each compiler tier: init reads nothing of the
+# firmware's.
 #
 # P0 builds the image's tree (build/mpx5-init/root, files.txt as
 # tools/mkinitramfs' arguments): kmain_console, the kernel every shipped image
@@ -26,7 +29,7 @@
 # set-user-ID root, its shipped policy), su (root drops to pax for I17), pelt as /bin/sh,
 # boreutils' cat chmod cut id kill ls mkdir rm sleep stat stty touch tr (chmod, mkdir and rm set up
 # I18-I21's files at root's prompt), reboot and poweroff (tools/mkdiskprobe),
-# last (tools/mklogd: I16 reads the login records with it),
+# last (tools/mklogd: I16 reads the login records with it), /bin/alpha (tools/mkalpha),
 # user/elf/detach.c (a process that calls setsid and lives on) and
 # user/elf/ttymode.c (the console's echo, canonical and signal bits); an
 # /etc/passwd with root, pax (in group sudo), bob and lobo (/bin/false);
@@ -60,17 +63,17 @@ while [ $# -gt 0 ]; do
         --tier)     tiers=$2; shift 2 ;;
         --accel)    accel=$2; shift 2 ;;
         --rows)     rows=$2; shift 2 ;;
-        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook]" ;;
+        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $rows in all|lifecycle|hook) ;; *) die "--rows takes all, lifecycle or hook" ;; esac
+case $rows in all|lifecycle|hook|services) ;; *) die "--rows takes all, lifecycle, hook or services" ;; esac
 
 BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr"
 work=$PAX_BUILD/mpx5-init
 fail=0
-need python3 readelf
+need python3 readelf strip
 
 static_ok() {
     readelf -hW "$1" 2>/dev/null | command grep -Eq 'Type: +EXEC' || { echo "$1 is not ET_EXEC"; return 1; }
@@ -106,6 +109,9 @@ if [ -z "$images" ]; then
     # last as the images carry it (tools/mklogd, user/auth/utmp.lu beside it): I16 reads wtmp with it.
     "$PAX_ROOT/tools/mklogd" "$work/logd" > "$work/logd.txt" 2>&1 || why+=" tools/mklogd;"
     cp "$work/logd/last" "$r/bin/last" 2>/dev/null || why+=" no last;"
+    # /bin/alpha as the images carry it: init starts it when the boot says so (I30-I41).
+    "$PAX_ROOT/tools/mkalpha" "$work/alpha" > "$work/alpha.txt" 2>&1 || { tail -n 20 "$work/alpha.txt" >&2; why+=" tools/mkalpha;"; }
+    cp "$work/alpha/alpha" "$r/bin/alpha" 2>/dev/null || why+=" no alpha;"
     gcc -static -no-pie -O2 -Wall -Wextra -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$r/bin/detach" "$PAX_ROOT/user/elf/detach.c" > "$work/detach.txt" 2>&1 || why+=" gcc: detach.c;"
     gcc -static -no-pie -O2 -Wall -Wextra -Wl,--build-id=none -Wl,-z,noexecstack \
@@ -178,6 +184,7 @@ fi
 python3 -I -B "$here/mpx5-init.d/gate-term.py" || { say "FAIL gate-term: password terminal binding"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/gate-unit.py" || { say "FAIL gate-unit: invalid boot receipt accepted"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/hook-selftest.py" || { say "FAIL hook-selftest: the hook rows do not read as written"; fail=1; }
+python3 -I -B "$here/mpx5-init.d/services-selftest.py" || { say "FAIL services-selftest: the service rows do not read as written"; fail=1; }
 
 out=$PAX_BUILD/mpx5-init-runs
 mkdir -p "$out"
@@ -185,6 +192,7 @@ ran=0
 for tier in $tiers; do
     elf=$images/$tier/kmain_console.elf
     [ -f "$elf" ] || { say "FAIL P1 $tier: no $elf"; fail=1; continue; }
+    own=$rows
     for leg in $legs; do
         if [ "$leg" = uefi ] && [ -z "$(find_ovmf 2>/dev/null)" ]; then
             if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then say "FAIL $tier uefi: no OVMF"; fail=1; else say "SKIPPED LOUDLY $tier uefi: no OVMF"; fi
@@ -193,9 +201,10 @@ for tier in $tiers; do
         say "boots: $tier $leg"
         rc=0
         python3 -I "$here/mpx5-init.d/rows.py" --images "$images" --elf "$elf" --tier "$tier" --leg "$leg" \
-            --accel "$accel" --out "$out/$tier-$leg" --rows "$rows" || rc=$?
+            --accel "$accel" --out "$out/$tier-$leg" --rows "$own" || rc=$?
         [ "$rc" = 0 ] || fail=1
         ran=$((ran + 1))
+        [ "$own" != all ] || own=most # the service rows ran, on this tier's first firmware
     done
 done
 say "mpx5-init: $ran legs; $([ "$fail" = 0 ] && echo PASS || echo FAIL)"

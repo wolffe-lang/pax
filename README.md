@@ -153,6 +153,16 @@ On an ordinary successful boot init does the following once:
 - then it gives the console up and, for as long as the machine runs, starts `/bin/login` on it in a session of its
   own (`HOST login:`), waits, and starts it again.
 
+**alpha in the hooks' place.** The word `pax.services=alpha` on the kernel command line, or `/etc/pax-services`
+holding the one word `alpha`, has init start alpha, the service manager, before the hooks: `/bin/alpha manager --kmsg`,
+a job in pid 1's session that never takes the console, its lines in the kernel's log. The command line's word wins
+over the file, and `pax.services=hooks` is the way back for one boot. With neither, or with a word that is neither
+`alpha` nor `hooks` (init says so), the boot is the hooks', as before. Under alpha a hook of `/etc/pax-boot.d` still
+runs unless a unit has its name (`/usr/lib/alpha/units/NAME.unit` or `/etc/alpha/units/NAME.unit`). When alpha ends,
+init says so in one line and starts it again a second later, doubling to a minute while it keeps ending at once. When
+there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs. No unit ships yet, so
+alpha has nothing to start and the hooks do what they did.
+
 These run once a boot whatever happens at the console: `exec /bin/login` in a shell logs in again in that session
 but runs no hook a second time, restarts no service, keeps sudo's records and writes no second boot record (login
 is not pid 1 then). And while it waits, init reaps every process the kernel hands it, as Linux's pid 1 does: a
@@ -245,7 +255,7 @@ first program it prints how long its boot took and how much of that the console 
 | den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
-| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `2aaf3f8b` (wolf 0.2.40) |
+| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `1da54fa3` (wolf 0.2.42) |
 | pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, never live `/` | `ed35fd52` (v0.3.0; its own wolf 0.2.44 pin) |
 | the root set | Mozilla's root store, as curl extracts it: `/etc/ssl/certs/ca-roots.der`, the roots den's HTTPS trusts | `cacert-2026-10-20` (`user/roots.pin`) |
 | pxg's trust root | the package repository's production root, `/usr/share/paxage/pax.root.json`: the file `pxg init --pinned-root` takes | `1.root.json`, `c770e228` (`user/paxage-root.pin`) |
