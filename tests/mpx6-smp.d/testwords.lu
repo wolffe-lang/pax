@@ -68,8 +68,9 @@
 //! whatever the bootloader left: that value's entry 5 is write-through, where the framebuffer's pages ask for
 //! write-combining.
 //!
-//! `pax.keysopen` (tests/mpx6-display's delivering kernel): /dev/keys0 gives its records to every reader, as it will to
-//! the display's holder; as shipped it gives them to nobody.
+//! `pax.displaypanic=HOW` (tests/mpx6-display's panic boots): the probe's getppid(0x5105cd04), made while a process holds
+//! the display, ends the machine by kernel/panic's `fail` (`fail`), a compiler's trap (`trap`), a read the processor
+//! refuses (`fault`), or `fail` with the screen's code entered and not left (`screen`), as a panic inside it finds it.
 //!
 //! `pax.zerocheck` (tests/mpx6-smp's zerocheck kind, the ZERO-* rows): every page the kernel zeroes to hand a process,
 //! and every page table, is counted by its site (`zeroing`) and filled with 0x5a bytes just before it
@@ -129,7 +130,6 @@
 use boot_info
 use frames
 use ipi
-use keys
 use lockled
 use log
 use panic
@@ -527,10 +527,6 @@ pub fn start() {
     }
     // # Safety: written once here, at the boot, before any program runs.
     unsafe { tsc_flags = tw }
-    if boot_info.cmdline_has("pax.keysopen") {
-        keys.give(keys.EVERY, 0)
-        log.line("testwords: pax.keysopen (a test kernel): /dev/keys0 gives every reader its records")
-    }
     // the zeroing check (tests/mpx6-smp's zerocheck kind): every page zeroed for a process, and every page table,
     // counted by its site, filled with 0x5a bytes before its zeroing, and each new table read at once
     if boot_info.cmdline_has("pax.patwrong") {
@@ -1011,6 +1007,32 @@ fn test_panic() -> never {
     panic.fail("testwords: a test panic, cpu ", percpu.index())
 }
 
+const DISPLAY_PANIC: u64 = 0x5105cd04 // the probe's mark
+const SCREEN_BUSY: u64 = 27 // kernel/screen's S_BUSY in pax_screen_state
+extern "c" let pax_screen_state: *u64
+
+/// `pax.displaypanic=HOW` (the header): nothing without the word.
+fn display_panic() {
+    if boot_info.cmdline_has("pax.displaypanic=trap") {
+        // One more than the largest number: the compiler's own overflow check stops it.
+        let most: u64 = 0xffffffffffffffff
+        log.dec((most + ipi.count()) as int)
+    }
+    if boot_info.cmdline_has("pax.displaypanic=fault") {
+        // # Safety: none: an address no page table can hold, so the processor refuses the read, which is the test.
+        let nowhere: u64 = 0x5105000000000000
+        log.hex(unsafe { (nowhere as *u64).read_volatile() })
+    }
+    if boot_info.cmdline_has("pax.displaypanic=screen") {
+        // # Safety: one word of boot/screen.S's 96, which only this processor writes: it holds the kernel lock.
+        unsafe { ((pax_screen_state as u64 + SCREEN_BUSY * 8) as *u64).write_volatile(1) }
+        panic.fail("testwords: a panic inside the screen, cpu ", percpu.index())
+    }
+    if boot_info.cmdline_has("pax.displaypanic=fail") {
+        panic.fail("testwords: a panic while the display is held, cpu ", percpu.index())
+    }
+}
+
 /// Stage 3a, unit 2, amendment 2: kernel/user's getppid, under the kernel lock with interrupts off (SYSCALL's FMASK):
 /// given the probe's mark and `pax.slowcall=MS`, MS, which kernel/user waits by kernel/clock before it answers, so a
 /// sibling's shootdown off the kernel lock reaches a processor inside a long kernel-lock call. 0 otherwise.
@@ -1042,6 +1064,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
     }
     if a == ZERO_REPORT {
         zero_report()
+        return 0
+    }
+    if a == DISPLAY_PANIC {
+        display_panic()
         return 0
     }
     if a == ENTRY_ARM || a == ENTRY_DISARM {

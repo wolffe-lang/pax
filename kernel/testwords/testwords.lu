@@ -12,8 +12,9 @@
 //! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
 //! `pax.patwrong` (one application processor given the power-on IA32_PAT
-//! before it checks its own: the pat kind's), `pax.keysopen` (/dev/keys0's
-//! records given to every reader: tests/mpx6-display's),
+//! before it checks its own: the pat kind's), `pax.displaypanic=HOW` (a
+//! fatal end of that kind while a process holds the display:
+//! tests/mpx6-display's),
 //! `pax.turnstall=CYCLES` (a waiter for the kernel lock held that long at its
 //! turn, after a marked getppid: a host that does not run a waiting
 //! processor, made to happen), `pax.waitevery=N` (the kernel lock's wait
@@ -94,10 +95,11 @@ pub fn start() {
             "testwords: pax.tscafter, pax.tscinvariant and pax.tscfallback ignored (not a test kernel)",
         )
     }
-    // the cache attributes
-    if boot_info.cmdline_has("pax.keysopen") {
-        log.line("testwords: pax.keysopen ignored (not a test kernel)")
+    let (_h2, dp) = boot_info.cmdline_value("pax.displaypanic")
+    if dp != 0 {
+        log.line("testwords: pax.displaypanic ignored (not a test kernel)")
     }
+    // the cache attributes
     if boot_info.cmdline_has("pax.patwrong") {
         log.line("testwords: pax.patwrong ignored (not a test kernel)")
     }
