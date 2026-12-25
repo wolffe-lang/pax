@@ -37,8 +37,8 @@
 //!
 //! **epoll** (`epoll(7)`): `epoll_create1(flags)` (EPOLL_CLOEXEC; any
 //! other bit -EINVAL) makes an object (kernel/event: a frame, 256 registrations
-//! at most, further frames as they come; as many objects as descriptors,
-//! open files and memory allow: -EMFILE, -ENFILE, -ENOMEM).
+//! at most, further frames as they come; as many objects as descriptors
+//! and memory allow: -EMFILE, -ENOMEM).
 //! `epoll_ctl(ep, op, fd, event)`: EPOLL_CTL_ADD (1), EPOLL_CTL_DEL (2),
 //! EPOLL_CTL_MOD (3), with Linux's errnos: -EFAULT for an event that
 //! cannot be read (not for a delete), -EBADF for either descriptor
@@ -141,7 +141,6 @@ const ENOMEM: u64 = 12
 const EFAULT: u64 = 14
 const EEXIST: u64 = 17
 const EINVAL: u64 = 22
-const ENFILE: u64 = 23
 const ENOSPC: u64 = 28
 
 /// `sched.self_until`'s value for a wait with no deadline that has
@@ -492,15 +491,7 @@ pub fn eventfd2(a: u64, init: u64, flags: u64) -> u64 {
     if flags & !(O_CLOEXEC | O_NONBLOCK | EFD_SEMAPHORE) != 0 {
         return neg(EINVAL)
     }
-    let v = event.ev_new(init & 0xffffffff, flags & EFD_SEMAPHORE != 0) // px52: pax#82
-    if v == event.EVENTFDS {
-        return neg(ENFILE)
-    }
-    let fd = files.event_open(a, v, O_RDWR | (flags & (O_CLOEXEC | O_NONBLOCK)))
-    if fd >= 0x8000000000000000 {
-        event.ev_free(v)
-    }
-    fd
+    files.event_open(a, init & 0xffffffff, flags & EFD_SEMAPHORE != 0, O_RDWR | (flags & (O_CLOEXEC | O_NONBLOCK))) // px52: pax#82
 }
 
 /// `sched_getaffinity(pid, len, mask)`: 8, the mask the processors that

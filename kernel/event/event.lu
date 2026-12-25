@@ -2,9 +2,11 @@
 //! the bookkeeping, below kernel/files. The system calls that use them
 //! are kernel/ready's; a descriptor that names one is kernel/files'.
 //!
-//! **An eventfd** (`eventfd(2)`) is one of the counters in boot/event.S's
-//! `pax_eventfds`, as many as there are open files, so the counters never
-//! run out first (64 until pax#1092): a 64-bit value a `write` adds to and a `read` takes
+//! **An eventfd** (`eventfd(2)`) is a counter in its own open file's
+//! record (kernel/ofile's F_OWN words), named by that open file's number:
+//! it has exactly one, so there is no table of them, and one can be made
+//! whenever a file could be opened (pax#1102; 64 in the system until
+//! pax#1092). It is a 64-bit value a `write` adds to and a `read` takes
 //! whole and leaves zero. It can be read while it is not zero and
 //! written while 1 can still be added (the value never passes
 //! 0xfffffffffffffffe). Each counter also counts how often it was added
@@ -14,7 +16,7 @@
 //! a counter's (measured on Linux 7.2.8 by user/net/evprobe.c: a read
 //! answers the value 1, the waits, `poll` and the top are a counter's,
 //! two readers waiting at zero each take 1 of a write of 2). Its mark
-//! is the use word's value (2, not 1).
+//! is a word of its own.
 //!
 //! **An epoll object** (`epoll(7)`) is a frame from kernel/frames, taken
 //! when it is made and given back when its last descriptor closes; its
@@ -30,15 +32,15 @@
 //! thing had when the registration last answered (for EPOLLET), and
 //! whether EPOLLONESHOT has spent it.
 //!
-//! **A registration lasts as long as its open file.** `pax_closings` has a
-//! word for each of kernel/files' open files: how often that entry closed
-//! for good. A registration keeps the count it was made at; kernel/files
-//! calls `forget` at a last close, the count moves, and every registration
-//! made before is dead, in every object, by that one store. `watched` is
-//! the one way to a registration's open file, and answers 0 for a dead
-//! one: the entry may be another file by then. The dead are cleared, and
-//! their slots used again, when `epoll_ctl` next looks through the object
-//! (`sweep`); until then they count as registrations held.
+//! **A registration lasts as long as its open file.** It keeps the
+//! number of the open file it watches and that file's serial, which no
+//! other open file ever has (kernel/ofile). At the last close the number
+//! may be used again; the serial is gone, so every registration of it is
+//! dead from then on, in every object, with nothing to look for. `watched`
+//! is the one way to a registration's open file, and answers 0 for a dead
+//! one. The dead are cleared, and their slots used again, when `epoll_ctl`
+//! next looks through the object (`sweep`); until then they count as
+//! registrations held.
 //!
 //! **Nothing here waits and nothing here is a queue.** Readiness is
 //! computed by kernel/ready when `poll` or `epoll_wait` asks; a thread
@@ -52,19 +54,11 @@
 //! No Linux source; no other kernel's source.
 
 use frames
+use ofile
 use panic
 
 extern "c" let pax_event_state: *u64
-extern "c" let pax_eventfds: *u64
-extern "c" let pax_closings: *u64
 
-/// How many eventfd counters there are; also `ev_new`'s answer when
-/// none is free. OPEN_FILES' value: an eventfd has an open file of its
-/// own, so a free entry there means a free counter here.
-pub const EVENTFDS: u64 = 2048
-/// How many open files kernel/files keeps: its table's size, said here
-/// alone, so the table and `pax_closings` cannot part.
-pub const OPEN_FILES: u64 = 2048
 /// Registrations an epoll object holds; also `ep_find`'s and `ep_add`'s
 /// answer for none.
 pub const REGS: u64 = 256
@@ -83,12 +77,11 @@ const MORE_FRAMES: u64 = 4
 /// The first word of an epoll object's frame ("PAXEPOLL").
 const MARK: u64 = 0x50415845504f4c4c
 
-// An eventfd's words.
-const V_USE: u64 = 0 // 0 free, 1 a counter, 2 a semaphore (px52)
-const V_VALUE: u64 = 1
-const V_ADDS: u64 = 2
-const V_TAKES: u64 = 3
-const EV_WORDS: u64 = 4
+// An eventfd's words, from its open file's F_OWN.
+const V_VALUE: u64 = 0
+const V_ADDS: u64 = 1
+const V_TAKES: u64 = 2
+const V_SEM: u64 = 3 // 1 a semaphore (px52)
 
 // An epoll object's words, at the start of its first frame.
 const E_USE: u64 = 0
@@ -113,8 +106,8 @@ pub const R_SEEN_IN: u64 = 4
 pub const R_SEEN_OUT: u64 = 5
 /// 0 armed and never answered, 1 armed and answered, 2 spent (one-shot).
 pub const R_STATE: u64 = 6
-/// How often its open file's entry had closed for good when it was made.
-const R_CLOSINGS: u64 = 7
+/// Its open file's serial (kernel/ofile).
+const R_SERIAL: u64 = 7
 
 /// `R_STATE`: armed, and it has not answered since it was armed.
 pub const FRESH: u64 = 0
@@ -178,42 +171,32 @@ fn less(i: u64) {
 
 // --- eventfd ------------------------------------------------------------------
 
+/// Word `w` (V_*) of counter `v`, an open file's number.
 fn vw(v: u64, w: u64) -> u64 {
-    // # Safety: v < EVENTFDS, w < EV_WORDS: inside pax_eventfds.
-    unsafe { ((pax_eventfds as u64 + (v * EV_WORDS + w) * 8) as *u64).read_volatile() }
+    ofile.get(ofile.FILES, v, ofile.F_OWN + w)
 }
 
 fn put_vw(v: u64, w: u64, x: u64) {
-    // # Safety: as `vw`.
-    unsafe { ((pax_eventfds as u64 + (v * EV_WORDS + w) * 8) as *u64).write_volatile(x) }
+    ofile.put(ofile.FILES, v, ofile.F_OWN + w, x)
 }
 
-/// A new counter holding `init` (px52: a semaphore when `sem`): its
-/// number, or EVENTFDS when none is free.
-pub fn ev_new(init: u64, sem: bool) -> u64 {
-    var v: u64 = 0
-    while v < EVENTFDS && vw(v, V_USE) != 0 {
-        v += 1
-    }
-    if v == EVENTFDS {
-        return EVENTFDS
-    }
-    put_vw(v, V_USE, if sem { 2 } else { 1 })
+/// Open file `v`, just made for one, is a counter holding `init` (px52: a
+/// semaphore when `sem`).
+pub fn ev_start(v: u64, init: u64, sem: bool) {
     put_vw(v, V_VALUE, init)
     put_vw(v, V_ADDS, 0)
     put_vw(v, V_TAKES, 0)
-    bump(C_EVENTFDS)
-    bump(C_EV_MADE)
-    v
+    put_vw(v, V_SEM, if sem { 1 } else { 0 })
 }
 
-/// Counter `v` freed (its last descriptor closed).
-pub fn ev_free(v: u64) {
-    if v < EVENTFDS && vw(v, V_USE) != 0 {
-        put_vw(v, V_USE, 0)
-        put_vw(v, V_VALUE, 0)
-        less(C_EVENTFDS)
-    }
+/// An eventfd's open file made, and closed for good (the counts).
+pub fn ev_made() {
+    bump(C_EVENTFDS)
+    bump(C_EV_MADE)
+}
+
+pub fn ev_gone() {
+    less(C_EVENTFDS)
 }
 
 /// Counter `v`'s value.
@@ -223,14 +206,14 @@ pub fn ev_value(v: u64) -> u64 {
 
 /// Whether counter `v` is a semaphore (px52).
 pub fn ev_semaphore(v: u64) -> bool {
-    vw(v, V_USE) == 2
+    vw(v, V_SEM) == 1
 }
 
 /// Take from counter `v` (its value is not zero): what it held, and it
 /// holds zero after; a semaphore (px52) 1, and it holds one less.
 pub fn ev_take(v: u64) -> u64 {
     let x = vw(v, V_VALUE)
-    let took: u64 = if vw(v, V_USE) == 2 { 1 } else { x }
+    let took: u64 = if vw(v, V_SEM) == 1 { 1 } else { x }
     put_vw(v, V_VALUE, x - took)
     put_vw(v, V_TAKES, vw(v, V_TAKES) + 1)
     took
@@ -293,19 +276,13 @@ pub fn put_reg(e: u64, r: u64, w: u64, x: u64) {
     unsafe { (reg_at(e, r, w) as *u64).write_volatile(x) }
 }
 
-/// How often open file `of` (index + 1) has closed for good.
-fn closings(of: u64) -> u64 {
-    // # Safety: 1 <= of <= OPEN_FILES: inside pax_closings.
-    unsafe { ((pax_closings as u64 + (of - 1) * 8) as *u64).read_volatile() }
-}
-
 /// The open file (index + 1) registration `r` of object `e` watches; 0
 /// for a free slot and for a dead registration: one whose open file has
 /// closed for good since it was made. The index may name another open
 /// file by now, so nothing else may read R_OF to reach a file.
 pub fn watched(e: u64, r: u64) -> u64 {
     let of = reg(e, r, R_OF)
-    if of == 0 || reg(e, r, R_CLOSINGS) != closings(of) {
+    if of == 0 || reg(e, r, R_SERIAL) != ofile.serial(of) {
         return 0
     }
     of
@@ -454,7 +431,7 @@ pub fn ep_add(e: u64, of: u64, fd: u64, events: u64, data: u64) -> u64 {
     put_reg(e, r, R_SEEN_IN, 0)
     put_reg(e, r, R_SEEN_OUT, 0)
     put_reg(e, r, R_STATE, FRESH)
-    put_reg(e, r, R_CLOSINGS, closings(of))
+    put_reg(e, r, R_SERIAL, ofile.serial(of))
     put_ew(e, E_COUNT, ew(e, E_COUNT) + 1)
     bump(C_REGS)
     bump(C_ADDED)
@@ -468,14 +445,4 @@ pub fn ep_del(e: u64, r: u64) {
     }
     clear(e, r)
     settle(e)
-}
-
-/// Open file `of` (index + 1) is closing for good: every registration
-/// that watches it, in every object, is dead from here on (epoll(7): a
-/// registration lasts as long as the open file description). One word
-/// moves, however many objects there are.
-pub fn forget(of: u64) {
-    let n = closings(of) + 1
-    // # Safety: as `closings`.
-    unsafe { ((pax_closings as u64 + (of - 1) * 8) as *u64).write_volatile(n) }
 }

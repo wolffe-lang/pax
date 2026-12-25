@@ -1,0 +1,439 @@
+//! ofile — the storage of open files, and of what the kernel must know
+//! about the thing several of them have open (pax#1102). Below
+//! kernel/event and kernel/files: what an open file means is
+//! kernel/files'; here is where its words are and how they are found.
+//!
+//! **Two tables of records, in frames.** FILES holds a record for each
+//! open file, NODES one for each thing at least one of them has open: a
+//! file, a directory, a pipe, a block device, a network socket. A record
+//! is sixteen words, 32 to a frame, and is named by its number, 1 up; 0 is
+//! none. A number leads to its record through two levels: a page of 512
+//! words in boot/user.S's .bss, each a frame of 512 words, each a frame of
+//! records. Both kinds of frame are taken when a record needs them and
+//! given back when their last record goes, so what is held follows what
+//! is open and nothing else: the same files open, the same frames held.
+//! Until pax#1102 the open files were 2,048 records in .bss, for the whole
+//! system.
+//!
+//! The two levels reach 8,388,608 records. A process has 1,024
+//! descriptors and a program, and there are 1,024 threads, so 1,049,600
+//! open files can be named at once: memory runs out first, or nothing.
+//!
+//! **Free records** are on a list through their own words, the lowest
+//! number of a new frame first, so making one is a few stores however many
+//! there are. A frame given back takes its 32 off the list.
+//!
+//! **A serial.** Every open file has a number no other ever has, before
+//! it or after it (a 64-bit count). `serial` answers it, and 0 for a
+//! number that names no open file now. What must outlive an open file
+//! without holding it (an epoll registration) keeps the serial beside the
+//! number and compares: a record's place is used again, its serial never.
+//! A number is always looked up through the two levels, so a stale one
+//! reaches a record or nothing, never a page that is something else's now.
+//!
+//! **A node's record** is found from the node by a hash, or from an open
+//! file's word F_NREC. It lives while it has openers, and keeps: how many
+//! have it open for writing; the `flock` locks its openers hold, as a
+//! count of the shared and the one exclusive holder; the frame with the
+//! text a removed file's links read; and the list of its openers. Each of
+//! these was a walk over every open file in the system.
+//!
+//! All of it is touched only holding the kernel lock. No region, no heap.
+//! No Linux source; no other kernel's source.
+
+use frames
+use panic
+
+extern "c" let pax_of_state: *u64
+extern "c" let pax_of_roots: *u64
+extern "c" let pax_of_hash: *u64
+
+/// The two tables.
+pub const FILES: u64 = 0
+pub const NODES: u64 = 1
+
+const PTRS: u64 = 512 // words in a frame
+const RECS: u64 = 32 // records in a frame
+const REC_WORDS: u64 = 16
+const COUNT: u64 = 0xfff // the low bits of a level's word: how much below it is in use
+
+/// A record's first word: how many hold it (an open file's descriptors, a
+/// node's openers); 0 a free record.
+pub const REFS: u64 = 0
+// A free record's links (numbers; 0 none), in words a live one uses.
+const FREE_NEXT: u64 = 1
+const FREE_PREV: u64 = 2
+
+// An open file's words 1 to 7 are kernel/files' (O_*).
+const F_SERIAL: u64 = 8
+/// An open file's node record (0: a kind that has none).
+pub const F_NREC: u64 = 9
+/// The next opener of the same node.
+pub const F_NEXT: u64 = 10
+const F_PREV: u64 = 11
+/// Four words for the kind's own use (an eventfd's counter, kernel/event).
+pub const F_OWN: u64 = 12
+
+/// A node record's words: the node.
+pub const N_NODE: u64 = 3
+const N_NEXT: u64 = 4 // the bucket's list
+const N_PREV: u64 = 5
+/// How many openers can write it.
+pub const N_WRITERS: u64 = 6
+/// How many hold a shared `flock` lock on it, and the open file that holds
+/// the exclusive one (0 none).
+pub const N_SHARED: u64 = 7
+pub const N_EXCL: u64 = 8
+/// The frame with a removed file's text (kernel/files' `mark_gone`; 0 none).
+pub const N_GONE: u64 = 9
+/// Its first opener (`F_NEXT` leads to the others).
+pub const N_FIRST: u64 = 10
+
+// pax_of_state's words: two each, one a table.
+const S_FREE: u64 = 0 // the first free record
+const S_LIVE: u64 = 2 // records in use
+const S_SERIAL: u64 = 4 // the last serial given
+const S_WRITERS: u64 = 16 // sixteen: files open for writing, by kernel/tree's `store`
+
+const BUCKETS: u64 = 512
+
+fn sw(i: u64) -> u64 {
+    // # Safety: i < 32: inside boot/user.S's pax_of_state.
+    unsafe { ((pax_of_state as u64 + i * 8) as *u64).read_volatile() }
+}
+
+fn put_sw(i: u64, v: u64) {
+    // # Safety: as `sw`.
+    unsafe { ((pax_of_state as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// The address of word `a` of table `t`'s first level.
+fn root_at(t: u64, a: u64) -> u64 {
+    // # Safety: the address of an assembly symbol; nothing is read.
+    let base = unsafe { pax_of_roots as u64 }
+    base + (t * PTRS + a) * 8
+}
+
+fn rd(at: u64) -> u64 {
+    // # Safety: `at` is a word of this module's .bss, or of a frame it
+    // holds, through the HHDM, 8-aligned.
+    unsafe { (at as *u64).read_volatile() }
+}
+
+fn wr(at: u64, v: u64) {
+    // # Safety: as `rd`.
+    unsafe { (at as *u64).write_volatile(v) }
+}
+
+/// The address of the second level's word for number `n` (1 up) of table
+/// `t`, or 0 when there is none.
+fn mid_at(t: u64, n: u64) -> u64 {
+    let l = (n - 1) / RECS
+    if l / PTRS >= PTRS {
+        return 0
+    }
+    let r = rd(root_at(t, l / PTRS))
+    if r == 0 { 0 } else { frames.hhdm() + (r & !COUNT) + (l % PTRS) * 8 }
+}
+
+/// The address of record `n` of table `t`, or 0 when no frame holds it.
+fn rec_at(t: u64, n: u64) -> u64 {
+    if n == 0 {
+        return 0
+    }
+    let m = mid_at(t, n)
+    let f = if m == 0 { 0 } else { rd(m) }
+    if f == 0 { 0 } else { frames.hhdm() + (f & !COUNT) + ((n - 1) % RECS) * REC_WORDS * 8 }
+}
+
+/// Word `w` of record `n` of table `t`. A record that is not there is a
+/// kernel fault, by name.
+pub fn get(t: u64, n: u64, w: u64) -> u64 {
+    let a = rec_at(t, n)
+    if a == 0 {
+        panic.fail("ofile: no such record", n)
+    }
+    rd(a + w * 8)
+}
+
+pub fn put(t: u64, n: u64, w: u64, v: u64) {
+    let a = rec_at(t, n)
+    if a == 0 {
+        panic.fail("ofile: no such record", n)
+    }
+    wr(a + w * 8, v)
+}
+
+/// Records of table `t` in use.
+pub fn live(t: u64) -> u64 {
+    sw(S_LIVE + t)
+}
+
+// --- the free list, and frames taken and given back --------------------------
+
+fn free_push(t: u64, n: u64) {
+    let h = sw(S_FREE + t)
+    put(t, n, REFS, 0)
+    put(t, n, FREE_NEXT, h)
+    put(t, n, FREE_PREV, 0)
+    if h != 0 {
+        put(t, h, FREE_PREV, n)
+    }
+    put_sw(S_FREE + t, n)
+}
+
+fn free_unlink(t: u64, n: u64) {
+    let p = get(t, n, FREE_PREV)
+    let q = get(t, n, FREE_NEXT)
+    if p != 0 {
+        put(t, p, FREE_NEXT, q)
+    } else {
+        put_sw(S_FREE + t, q)
+    }
+    if q != 0 {
+        put(t, q, FREE_PREV, p)
+    }
+}
+
+/// The first number of the lowest place table `t` has no frame of records
+/// for; 0 when every place is taken.
+fn place(t: u64) -> u64 {
+    var a: u64 = 0
+    while a < PTRS {
+        let r = rd(root_at(t, a))
+        if r == 0 {
+            return a * PTRS * RECS + 1
+        }
+        if r & COUNT < PTRS {
+            var b: u64 = 0
+            while b < PTRS && rd(frames.hhdm() + (r & !COUNT) + b * 8) != 0 {
+                b += 1
+            }
+            return (a * PTRS + b) * RECS + 1
+        }
+        a += 1
+    }
+    0
+}
+
+/// Another frame of records for table `t`, all free: false when no frame
+/// is to be had (nothing kept).
+fn grow(t: u64) -> bool {
+    let n = place(t)
+    if n == 0 {
+        return false
+    }
+    let f = frames.alloc() else 0
+    if f == 0 {
+        return false
+    }
+    let ra = root_at(t, (n - 1) / RECS / PTRS)
+    if rd(ra) == 0 {
+        let m = frames.alloc() else 0
+        if m == 0 {
+            frames.free(f)
+            return false
+        }
+        var w: u64 = 0
+        while w < PTRS {
+            wr(frames.hhdm() + m + w * 8, 0)
+            w += 1
+        }
+        wr(ra, m)
+    }
+    wr(mid_at(t, n), f)
+    wr(ra, rd(ra) + 1)
+    var k = RECS
+    while k > 0 {
+        k -= 1
+        free_push(t, n + k)
+    }
+    true
+}
+
+/// The frame of record `n` of table `t`, none of whose records is in use,
+/// given back, and the second level's when it was its last.
+fn shrink(t: u64, n: u64) {
+    let first = (n - 1) / RECS * RECS + 1
+    var k: u64 = 0
+    while k < RECS {
+        free_unlink(t, first + k)
+        k += 1
+    }
+    let ma = mid_at(t, first)
+    let f = rd(ma) & !COUNT
+    wr(ma, 0)
+    frames.free(f)
+    let ra = root_at(t, (first - 1) / RECS / PTRS)
+    wr(ra, rd(ra) - 1)
+    if rd(ra) & COUNT == 0 {
+        frames.free(rd(ra))
+        wr(ra, 0)
+    }
+}
+
+/// Whether a file could be opened now, for a caller that asks before it
+/// does what it cannot take back: a free record of each table in hand, or
+/// memory for them. `make` and `join` may still answer 0 (memory went
+/// meanwhile), and every caller takes that answer.
+pub fn room() -> bool {
+    (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.available() >= 4
+}
+
+/// A new record of table `t`, held once, its other words 0: its number, or
+/// 0 when there is no memory for it. An open file has its serial.
+pub fn make(t: u64) -> u64 {
+    if sw(S_FREE + t) == 0 && !grow(t) {
+        return 0
+    }
+    let n = sw(S_FREE + t)
+    free_unlink(t, n)
+    var w: u64 = 1
+    while w < REC_WORDS {
+        put(t, n, w, 0)
+        w += 1
+    }
+    put(t, n, REFS, 1)
+    let m = mid_at(t, n)
+    wr(m, rd(m) + 1)
+    put_sw(S_LIVE + t, sw(S_LIVE + t) + 1)
+    if t == FILES {
+        put_sw(S_SERIAL, sw(S_SERIAL) + 1)
+        put(t, n, F_SERIAL, sw(S_SERIAL))
+    }
+    n
+}
+
+/// Record `n` of table `t` is nobody's any more.
+pub fn release(t: u64, n: u64) {
+    if get(t, n, REFS) == 0 {
+        panic.fail("ofile: a record given back twice", n)
+    }
+    free_push(t, n)
+    put_sw(S_LIVE + t, sw(S_LIVE + t) - 1)
+    let m = mid_at(t, n)
+    wr(m, rd(m) - 1)
+    if rd(m) & COUNT == 0 {
+        shrink(t, n)
+    }
+}
+
+/// Open file `n`'s serial; 0 when `n` names none now.
+pub fn serial(n: u64) -> u64 {
+    let a = rec_at(FILES, n)
+    if a == 0 || rd(a + REFS * 8) == 0 { 0 } else { rd(a + F_SERIAL * 8) }
+}
+
+// --- nodes -------------------------------------------------------------------------
+
+fn bucket_at(node: u64) -> u64 {
+    // # Safety: the address of an assembly symbol; nothing is read.
+    let base = unsafe { pax_of_hash as u64 }
+    base + (((node & 0xffffffff) + (node >> 56) * 97) % BUCKETS) * 8
+}
+
+/// The record of `node`; 0 when nobody has it open.
+pub fn find(node: u64) -> u64 {
+    var r = rd(bucket_at(node))
+    while r != 0 && get(NODES, r, N_NODE) != node {
+        r = get(NODES, r, N_NEXT)
+    }
+    r
+}
+
+/// Open file `o` opens `node`: false when there is no memory for the
+/// node's record (nothing changed).
+pub fn join(o: u64, node: u64) -> bool {
+    var r = find(node)
+    if r == 0 {
+        r = make(NODES)
+        if r == 0 {
+            return false
+        }
+        let b = bucket_at(node)
+        let h = rd(b)
+        put(NODES, r, N_NODE, node)
+        put(NODES, r, N_NEXT, h)
+        if h != 0 {
+            put(NODES, h, N_PREV, r)
+        }
+        wr(b, r)
+    } else {
+        put(NODES, r, REFS, get(NODES, r, REFS) + 1)
+    }
+    let f = get(NODES, r, N_FIRST)
+    put(FILES, o, F_NREC, r)
+    put(FILES, o, F_NEXT, f)
+    put(FILES, o, F_PREV, 0)
+    if f != 0 {
+        put(FILES, f, F_PREV, o)
+    }
+    put(NODES, r, N_FIRST, o)
+    true
+}
+
+/// Open file `o` closes its node (its locks and its place among the
+/// writers given back before). The last opener takes the node's record
+/// with it: the answer is then the frame of a removed file's text, the
+/// caller's to free, or 0.
+pub fn leave(o: u64) -> u64 {
+    let r = get(FILES, o, F_NREC)
+    if r == 0 {
+        return 0
+    }
+    let p = get(FILES, o, F_PREV)
+    let q = get(FILES, o, F_NEXT)
+    if p != 0 {
+        put(FILES, p, F_NEXT, q)
+    } else {
+        put(NODES, r, N_FIRST, q)
+    }
+    if q != 0 {
+        put(FILES, q, F_PREV, p)
+    }
+    put(FILES, o, F_NREC, 0)
+    let left = get(NODES, r, REFS) - 1
+    if left != 0 {
+        put(NODES, r, REFS, left)
+        return 0
+    }
+    let gone = get(NODES, r, N_GONE)
+    let hp = get(NODES, r, N_PREV)
+    let hn = get(NODES, r, N_NEXT)
+    if hp != 0 {
+        put(NODES, hp, N_NEXT, hn)
+    } else {
+        wr(bucket_at(get(NODES, r, N_NODE)), hn)
+    }
+    if hn != 0 {
+        put(NODES, hn, N_PREV, hp)
+    }
+    release(NODES, r)
+    gone
+}
+
+/// Word `w` (N_*) of the node open file `o` has open; 0 for a kind that
+/// has no node record.
+pub fn node_word(o: u64, w: u64) -> u64 {
+    let r = get(FILES, o, F_NREC)
+    if r == 0 { 0 } else { get(NODES, r, w) }
+}
+
+/// Open file `o`, on a file of store `store` (kernel/tree's), can write it
+/// (`up`), or closes and could.
+pub fn count_writer(o: u64, store: u64, up: bool) {
+    let r = get(FILES, o, F_NREC)
+    let s = S_WRITERS + (store & 15)
+    if up {
+        put(NODES, r, N_WRITERS, get(NODES, r, N_WRITERS) + 1)
+        put_sw(s, sw(s) + 1)
+    } else {
+        put(NODES, r, N_WRITERS, get(NODES, r, N_WRITERS) - 1)
+        put_sw(s, sw(s) - 1)
+    }
+}
+
+/// Files of store `store` open for writing.
+pub fn writers(store: u64) -> u64 {
+    sw(S_WRITERS + (store & 15))
+}
