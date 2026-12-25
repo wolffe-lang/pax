@@ -35,8 +35,9 @@ The rows, each `PASS <row> ...` or `FAIL <row> ...` at column 0:
       is); the hooks burrowd and logd do not run
   S9  alpha's lines for the start of burrowd and logd are in /var/log/kern.log at the information level, which a
       quiet console does not draw (tests/mpx5-burrowd's B43 holds that)
-  S10 every free epoll object of the machine held for 5 s and burrowd killed meanwhile: alpha is the same
-      process after, and burrowd is back
+  S10 512 epoll objects held by one program for 5 s and burrowd killed meanwhile: burrowd, which needs one of its
+      own, is back at its first start, and alpha is the same process after. (There were sixteen in the whole
+      machine until pax#1092, and so none left for it.)
   S11 no host key: burrowd-key `failed`, burrowd not started for that reason, root logs in at the console
   S12 the hooks chosen: both hooks run as before, no alpha, a command over ssh
 Exit 0 when every row held, 1 otherwise, 3 when the rig cannot run here.
@@ -388,9 +389,12 @@ def s10(g, _):
     new = moved(g, 'burrowd', pid, 150)
     why = [] if new else ['burrowd did not come back']
     r = g.root('cat /run/epollhold.txt')
-    m = re.fullmatch(rb'held ([1-9]\d*) errno (23|24) kill 0\n', r[1])
+    m = re.fullmatch(rb'held (512) errno 0 kill 0\n', r[1])
     if not m:
-        why.append('the epoll objects were not all held: %s' % B.show(r))
+        why.append('one program was not given 512 epoll objects: %s' % B.show(r))
+    ends = backoffs(g.con.seen[mark:], 'burrowd')
+    if len(ends) != 1 or ends[0][0] != 'killed by signal KILL':
+        why.append('burrowd was not back at its first start: alpha put it in backoff as %r' % ends)
     now = g.alpha()
     if now != alpha or b'init: /bin/alpha ended' in g.con.seen[mark:]:
         why.append('alpha did not live through it: pid %d, then %d' % (alpha, now))

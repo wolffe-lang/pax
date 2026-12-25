@@ -1122,7 +1122,7 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 
 | module | what |
 |---|---|
-| `event/` | new: 64 eventfd counters and 16 epoll objects (256 registrations each, in four frames an object holds while it lives); a registration is the open file and descriptor number it was added by, its events, its data, the two counts it last answered at; `forget` drops an open file's registrations at its last close |
+| `event/` | new: eventfd counters, as many as open files, and epoll objects, each a frame of its own (pax#1092; 64 and 16 in the system before): the first 63 registrations in it, 256 at most in up to four further frames, taken as they are needed; a registration is the open file and descriptor number it was added by, its events, its data, the two counts it last answered at, and how often its open file's entry had closed; `forget` ends an open file's registrations at its last close by moving that count, and `watched` is the one way to what a registration watches |
 | `ready/` | new: `poll`, `epoll_create1`, `epoll_ctl`, `epoll_wait`, `eventfd2`, `sched_getaffinity`; the refusals by name; the books' line |
 | `files/` | kinds `K_EVENT` and `K_EPOLL`; `poll` and `poll_of`: what each kind of descriptor says (a pipe's two ends, a socketpair, a datagram socket, a stream socket through `tcp.poll`, an eventfd, the console, a file); `watch`; an eventfd's `read` and `write`; 128 descriptors in the area's second half, 512 open files, 64 pipes; the console's status flags |
 | `tcp/` | `poll`: a block's bits by its state, and two counts (arrivals; room come back after a send found none); 256 blocks, a listen queue of 128; a reset keeps what was received |
@@ -1157,6 +1157,13 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 - A registration is keyed by (open file, descriptor number), as
   Linux's: a duplicate descriptor keeps it alive after the first is
   closed, and it goes with the open file's last descriptor.
+- **How many** (pax#1092). An epoll object or an eventfd needs a
+  descriptor (1024 a process, -EMFILE) and an open file (2048 in the
+  system, of every kind, -ENFILE: pax#1102); an epoll object needs memory
+  (-ENOMEM): 4 KiB up to 63 registrations, 20 KiB at 256. No other table
+  bounds them. `/proc/pax-ready` (0444) says how many are in use:
+  `epolls`, `registrations`, `eventfds`, `open-files` with the most there
+  can be, `made` and `refused`.
 - Not yet: `ppoll`, `select`, `pselect6`, `epoll_pwait`,
   `epoll_pwait2`, `readv`, `sendmsg`, `recvmsg`, `timerfd`, `signalfd`
   (no strace of lobo or of a wolf program shows one);

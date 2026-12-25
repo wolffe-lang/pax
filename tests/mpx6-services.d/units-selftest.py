@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """tests/mpx6-services.d/units-selftest.py: units.py's rows against a simulated guest; no QEMU, no network.
 
-Eight shapes of the guest:
+Nine shapes of the guest:
   units   the units as they should be: every row green;
   none    no unit ships: alpha runs nothing and init runs the hooks: every row red but S12;
   group   burrowd's unit without `stop_scope = "main"`: a restart ends the open session: S6 alone red;
   five    the units with alpha's default burst of 5: S3 alone red;
   late    the units as they should be, but at the shutdown alpha sees logd end at the kernel's SIGTERM before it ends
           itself, as it does on one processor: every row green;
-  stops, signals, starts   at the shutdown alpha stops logd, signals it, or starts it again: S5 alone red.
+  stops, signals, starts   at the shutdown alpha stops logd, signals it, or starts it again: S5 alone red;
+  sixteen  a machine with too few epoll objects for one program and burrowd both: S10 alone red.
 And the readings alone, on listings, replies and logs that must be refused, and on a boot whose host key line comes
 before the login prompt, after it on its own line, not at all, or names another key than ssh is shown.
 And the driver's `quit` (tests/mpx5-burrowd.d/rows.py) against a stand-in for QEMU's monitor.
@@ -167,7 +168,7 @@ class Guest(U.Guest):
         if cmd.startswith('cat /var/log/kern.log'):
             return 0, self.kern.encode(), b''
         if cmd == 'cat /run/epollhold.txt':
-            return 0, b'held 9 errno 23 kill 0\n', b''
+            return 0, b'held 9 errno 23 kill 0\n' if self.shape == 'sixteen' else b'held 512 errno 0 kill 0\n', b''
         m = re.fullmatch(r'alpha restart (\w+)', cmd)
         if m and not self.has:
             return 1, b'', b'alpha: unknown-unit: no unit\n'
@@ -189,6 +190,9 @@ class Guest(U.Guest):
             self.start('burrowd')
             return 0, b'', b''
         if cmd.startswith('/root/rows/epollhold 5 '):
+            # sixteen: a machine that has no epoll object left for burrowd's next starts
+            for n, cause in enumerate(['killed by signal KILL'] + ['exited 1'] * 2 * (self.shape == 'sixteen')):
+                self.out('alpha: @%d burrowd: running -> backoff (%s; next start @%d)\n' % (self.t, cause, self.t + 1000 * 2 ** n))
             self.start('burrowd')
             return 0, b'', b''
         if cmd == '/bin/poweroff':
@@ -257,7 +261,7 @@ def main():
     bad = []
     everything = ['S%d' % n for n in range(1, 12)]
     for shape, want in (('units', []), ('none', everything), ('group', ['S6']), ('five', ['S3']),
-                        ('late', []), ('stops', ['S5']), ('signals', ['S5']), ('starts', ['S5'])):
+                        ('late', []), ('stops', ['S5']), ('signals', ['S5']), ('starts', ['S5']), ('sixteen', ['S10'])):
         got, said = reds(shape)
         print('UNITS-SELFTEST %s %s: red %s' % ('PASS' if got == want else 'FAIL', shape, ' '.join(got) or 'none'))
         if got != want:

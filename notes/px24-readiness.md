@@ -367,6 +367,9 @@ and no later boot is started.
    finds nothing parks and looks again at the next change anywhere.
    16 epoll objects of 256 registrations (four frames an object, given
    back at its last close), 64 eventfd counters.
+   (Later, pax#1092: neither number stands. An epoll object is a frame of
+   its own and there are as many eventfd counters as open files;
+   kernel/README.md, "How many".)
 2. **The rest of the two lists** (`kernel/user`, `kernel/signal`,
    `kernel/socket`, `kernel/sched`): `writev` (20), `sigaltstack` (131)
    with SA_ONSTACK honoured, `sched_getaffinity` (204), `getrandom`'s

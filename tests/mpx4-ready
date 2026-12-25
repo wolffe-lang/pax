@@ -12,7 +12,7 @@
 #                    [--firmware bios|uefi|both] [--tier native|release|both]
 #                    [--accel auto|kvm|tcg] [--ways "none peer user"]
 #
-# The programs: user/net's eight for px24 (tools/mknet: seven C files
+# The programs: user/net's nine (tools/mknet: eight C files
 # linked static against this host's glibc, one wolf program built by
 # the pinned wolf), unmodified, in the initramfs under /bin with a run
 # list as /etc/pax-run; the kernel is kmain_sockets, which runs the
@@ -95,6 +95,12 @@
 #      stamp; the wolf witness's requests and connections a second; and
 #      what waking every waiter cost: of the times `poll` or
 #      `epoll_wait` ran again after a wake, how many found nothing.
+#   T10 how many (pax#1092; peer and none): tests/mpx4-ready.d/epollmany.py's
+#      nine rows, one a part of user/net/epollmany: 72 epoll objects held
+#      by 24 processes at once and each waited on; as many as a process
+#      has descriptors; 200 registrations in one; fork, reuse, ends with
+#      objects open; no memory; 100 eventfds; /proc/pax-ready's counts;
+#      each with every frame back and nothing left.
 #   T9 the end: `run: <n> commands`, `halt`, no PANIC, and qemu-halt
 #      holds the machine halted.
 #
@@ -197,7 +203,7 @@ guard_row() {
 }
 
 k=kmain_sockets
-PROGS="nbprobe pollprobe epollprobe evprobe restprobe epollecho pair waitwolf"
+PROGS="nbprobe pollprobe epollprobe epollmany evprobe restprobe epollecho pair waitwolf"
 MEM=1024M
 work=$PAX_BUILD/mpx4-ready
 runs=$PAX_BUILD/mpx4-ready-runs.txt
@@ -206,6 +212,7 @@ fail=0 ran=0 bfail=
 # px55: a boot's failed assertions (bfail), for its own verdict.
 bad() { say "FAIL $*"; fail=1; bfail+=" ${1%% *}"; }
 guard_row
+if selfsaid=$(python3 -I -B "$here/mpx4-ready.d/epollmany.py" --selftest); then say "PASS T10r: $selfsaid"; else bad "T10r: $selfsaid"; fi
 if [ "$guardonly" = 1 ]; then
     [ "$fail" = 0 ] && say "mpx4-ready: PASS (the reference guard alone, --guard-only)" || say "mpx4-ready: FAIL (the reference guard alone, --guard-only)"
     exit "$fail"
@@ -299,7 +306,7 @@ if [ -z "$images" ]; then
             [ -f "$o" ] && { grep -v '^~' "$o" > "$o.cmp" || true; }
         done
     fi
-    [ -z "$why" ] && say "PASS T0: $k built ($tiers), 8 programs static (one of them wolf's), three initramfs ($(wc -c < "$work/peer.cpio" | tr -d ' '), $(wc -c < "$work/user.cpio" | tr -d ' ') and $(wc -c < "$work/none.cpio" | tr -d ' ') bytes), Linux ran $(grep -c ' -> ' "$work/linux.txt") commands; $(grep '^peer: ' "$work/linux.txt"); the tap: $(cut -d'(' -f1 "$work/linux/tap.txt" 2>/dev/null)" || bad "T0:$why"
+    [ -z "$why" ] && say "PASS T0: $k built ($tiers), 9 programs static (one of them wolf's), three initramfs ($(wc -c < "$work/peer.cpio" | tr -d ' '), $(wc -c < "$work/user.cpio" | tr -d ' ') and $(wc -c < "$work/none.cpio" | tr -d ' ') bytes), Linux ran $(grep -c ' -> ' "$work/linux.txt") commands; $(grep '^peer: ' "$work/linux.txt"); the tap: $(cut -d'(' -f1 "$work/linux/tap.txt" 2>/dev/null)" || bad "T0:$why"
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx4-ready build (T0): PASS (no boot: --no-boot)" || say "mpx4-ready build: FAIL"
@@ -522,7 +529,8 @@ one() { # tier leg way
         s=$(printf '%s\n' "$endl" | sed -E 's/.* (exit_group|exit) ([0-9]+) after .*/\2/')
         awk '/^user: exec pid / { on = 1; next } on && !/^user: / { print }' "$out/$n.block" > "$out/$n.all"
         grep -v '^~' "$out/$n.all" > "$out/$n.out" || true
-        grep '^~' "$out/$n.all" >> "$out/tilde.txt" || true
+        # epollmany's own lines are its rows' (T10)
+        case $line in /bin/epollmany*) ;; *) grep '^~' "$out/$n.all" >> "$out/tilde.txt" || true ;; esac
         lk=$(linux_line "$line")
         [ -n "$lk" ] || { why+=" $n ($line): not a line of the Linux side's list;"; continue; }
         want=$lx/$lk.out.cmp wrc=$(cat "$lx/$lk.rc" 2>/dev/null)
@@ -576,18 +584,21 @@ one() { # tier leg way
     local ns rf kl rc wr=
     ns=$(sed -n -E 's/^user: [^ ]+ pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$norm" | sort -un | paste -sd' ' -)
     [ "$ns" = "273 334" ] || why+=" -ENOSYS for '$ns', not '273 334';"
-    rf=$(sed -n -E 's/^user: ([a-z]+) pid [0-9]+ (syscall [0-9]+: refused: .*)$/\1 \2/p' "$norm")
+    # epollmany's refusals are its own rows' (T10); here they are only counted.
+    rf=$(sed -n -E 's/^user: ([a-z]+) pid [0-9]+ (syscall [0-9]+: refused: .*)$/\1 \2/p' "$norm" | grep -v '^epollmany ')
     rc=$(sed -n -E 's/^user: ready: .* refused ([0-9]+)$/\1/p' "$norm" | tail -n 1)
     if [ "$way" != user ]; then
         wr="epollprobe syscall 233: refused: an epoll object registered in another, -22
 epollprobe syscall 233: refused: EPOLLEXCLUSIVE, -22"
-        [ "$rc" = 2 ] || why+=" $rc refusals counted, not 2;"
+        # epollprobe's two, and epollmany's three: the 257th registration, and with no frame left an object and a registration
+        [ "$rc" = 5 ] || why+=" $rc refusals counted, not 5;"
     else
         [ "$rc" = 0 ] || why+=" $rc refusals counted, not 0;"
     fi
     [ "$rf" = "$wr" ] || why+=" the refusals are not the ones due: $(printf '%s' "$rf" | tr '\n' '|');"
-    kl=$(grep -c ' killed: ' "$norm")
-    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep -m2 ' killed: ' "$norm" | paste -sd'|' -);"
+    # `epollmany exit` kills four of its own children (T10 holds it to that).
+    kl=$(grep ' killed: ' "$norm" | grep -vc '^user: epollmany pid ')
+    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep ' killed: ' "$norm" | grep -v '^user: epollmany pid ' | head -n 2 | paste -sd'|' -);"
     [ -z "$why" ] && say "PASS T4 $L: -ENOSYS only for set_robust_list (273) and rseq (334); refused by name: $([ -n "$rf" ] && printf '%s' "$rf" | sed -E 's/^[a-z]+ syscall [0-9]+: refused: //' | paste -sd';' - || echo nothing) ($rc counted); nobody killed" || bad "T4 $L:$why"
 
     # --- T5: the other end ----------------------------------------------------------
@@ -680,6 +691,21 @@ PY
     [ -n "$ans" ] && [ "$ans" -gt 0 ] || why+=" no answers counted;"
     t8+="waits: $ans calls of poll or epoll_wait answered, $wai of them after parking, and $emp times a call run again after a wake found nothing ($([ -n "$wai" ] && [ "${wai:-0}" -gt 0 ] && echo $(( emp * 100 / wai )) || echo '?') for each hundred waits)"
     [ -z "$why" ] && say "PASS T8 $L: $t8" || bad "T8 $L:$why $t8"
+
+    # --- T10: how many ---------------------------------------------------------------------
+    if [ "$way" != user ]; then
+        local ref=$out/epollmany part
+        mkdir -p "$ref"
+        for part in many limit regs fork reuse exit nomem events count; do
+            lk=$(linux_line "/bin/epollmany $part")
+            [ -z "$lk" ] || cp "$lx/$lk.out" "$ref/$part.out"
+        done
+        if python3 -I -B "$here/mpx4-ready.d/epollmany.py" "$norm" "$ref" > "$ref/rows.txt" 2>&1; then
+            say "PASS T10 $L: $(grep -c '^PASS E-' "$ref/rows.txt") rows of user/net/epollmany"
+        else
+            bad "T10 $L: $(grep -v '^PASS ' "$ref/rows.txt" | cut -c1-600 | paste -sd'|' -)"
+        fi
+    fi
 
     # --- T9: the end ----------------------------------------------------------------------
     why=
