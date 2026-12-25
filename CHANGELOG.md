@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A file can be kept from a reader that holds no kernel lock.** Nothing reads a file that way yet; this is what has to
+  be true before anything may. A change that such a reader could meet half made (a frame given back, the page index
+  deepened, a file's bytes and size written, truncated or punched) now bars the inode first: new readers are refused
+  and those already inside are waited for, so a read stays whole against a write. A descriptor's words are stored
+  between two moves of a sequence word, and a thread's exec waits for the readers in its process before it moves the
+  process area. tests/mpx6-smp adds TREE-BAR, which holds every write of kernel/tree to a declared class, and a
+  `readoff` kind, whose test image reads a page before the lock and stops half way while another processor changes the
+  file: READ-RACE-DUP, -GROW, -TRUNC, -CLOSE, -WRITE and -EXEC, READ-DRAIN, and READ-SHORT-PROMISE for what a short
+  read leaves past its count.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
