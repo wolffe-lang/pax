@@ -188,6 +188,8 @@ cp "$PAX_ROOT/boot/limine-initramfs-quiet.conf" "$out/boot/limine/limine.conf"
 for variant in release dev; do
     python3 -I "$PAX_ROOT/tools/distribution-root" "$base" "$inputs" "$out" "$out/$variant.cpio" "$variant"
     python3 -I "$PAX_ROOT/tests/distribution" "$out/$variant.cpio" "$elf" "$inputs" "$out" "$variant"
+    # The image's own alpha reads the units it ships; an error or a warning stops the build.
+    python3 -I -B "$PAX_ROOT/tools/check-image-units" "$out/$variant.cpio" "$inputs/alpha/alpha"
     name=pax-${head:0:8}.iso
     [ "$variant" = dev ] && name=pax-dev-${head:0:8}.iso
     "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
