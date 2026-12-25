@@ -181,6 +181,7 @@
 
 use cred
 use frames
+use keys
 use log
 use mouse
 use sched
@@ -2146,7 +2147,10 @@ pub fn start() {
         timer.unmask(COM1_LINE)
         serial.tx_irq_on() // px129: from here a write queues for COM1, never waits
     }
-    if sv(CON, C_KBD_AFTER) < 256 { timer.unmask(KBD_LINE) }
+    if sv(CON, C_KBD_AFTER) < 256 {
+        keys.ps2_attach(timer.mono_ns()) // its controller answered: a keyboard of /dev/keys0
+        timer.unmask(KBD_LINE)
+    }
 }
 
 /// Whether `start` has run.
@@ -2189,6 +2193,7 @@ pub fn irq(v: u64) {
             let b = inp(KBD_DATA)
             if st & KBD_AUX == 0 && sv(CON, C_STARTED) != 0 {
                 typed_at(2)
+                if keys.ps2(b, timer.mono_ns()) { sched.wake_pipes() } // the key event device's, beside the console's
                 scancode(b)
             }
             n += 1
