@@ -30,7 +30,13 @@
                                       aligned quadwords while eight bytes
                                       are left, then a byte at a time)
 
-   All three take kernel addresses only (the HHDM), so SMAP is never
+     pax_count_leaves(at, n)          of the n page-table entries from at,
+                                      how many are present (bit 0), plus
+                                      2^32 for each that is borrowed (bit
+                                      9: kernel/paging's BORROWED, which
+                                      only a present entry carries)
+
+   All four take kernel addresses only (the HHDM), so SMAP is never
    relaxed for them. The direction flag is clear: SYSCALL's FMASK clears
    it on entry and the psABI keeps it clear at a call.
 
@@ -71,6 +77,26 @@ pax_tree_zero:
         rep stosb
         ret
         .size pax_tree_zero, . - pax_tree_zero
+
+        .globl pax_count_leaves
+        .type pax_count_leaves, @function
+pax_count_leaves:
+        xorl    %eax, %eax
+        testq   %rsi, %rsi
+        je      2f
+1:      movq    (%rdi), %rcx
+        movq    %rcx, %rdx
+        andl    $1, %ecx
+        addq    %rcx, %rax
+        shrq    $9, %rdx
+        andl    $1, %edx
+        shlq    $32, %rdx
+        addq    %rdx, %rax
+        addq    $8, %rdi
+        subq    $1, %rsi
+        jne     1b
+2:      ret
+        .size pax_count_leaves, . - pax_count_leaves
 
         .globl pax_scan_nul
         .type pax_scan_nul, @function
