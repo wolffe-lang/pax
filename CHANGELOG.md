@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
+  directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a
+  wrong path or an error there, or the kernel panicked. It now answers the directory's own path: `/proc/self` as
+  `/proc/<pid>`, as on Linux, and -ENOENT in the directory of a process that has been reaped. Three other calls took
+  something for a file or a directory of the tree without asking. sendfile and splice onto a process's mem file are now
+  -EINVAL, as on Linux; write and pwrite there are unchanged. `/dev/tty`'s descriptor on a pseudo-terminal, opened again
+  as `/proc/self/fd/N` or `/dev/fd/N`, is now /dev/tty again, and open makes a file's descriptor only for an inode of the
+  tree. rmdir of /dev/pts is now -EACCES to a user and -EBUSY to root.
+
+  tests/mpx3-tree has a session for them, kinds-user: `tree kinds`, a new role of its probe, run as an ordinary user on
+  PAX and on Linux and compared line for line, with an NVMe disk for the one directory a virtio disk does not have.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
