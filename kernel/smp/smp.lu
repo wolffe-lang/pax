@@ -155,6 +155,7 @@ use klock
 use log
 use paging
 use percpu
+use screen
 use testwords
 use timer
 use tlb
@@ -985,8 +986,17 @@ pub fn ap_nmi(f: u64) {
 /// for, 1 s at most; then one line, `cpus: N application processors
 /// stopped for the end` (N every one asked), or, for each that did not
 /// answer, `cpus: cpu K did not stop for the end`, and the end goes on. Says
-/// nothing when no other processor runs (one processor, `nosmp`).
+/// nothing when no other processor runs (one processor, `nosmp`). A process
+/// still holding the display then can draw no more, and the console is drawn
+/// again over what it left (kernel/screen's `release`).
 pub fn stop_for_end() {
+    stop_rest()
+    if screen.held() {
+        screen.release()
+    }
+}
+
+fn stop_rest() {
     let asked = ipi.others()
     if asked == 0 {
         return
