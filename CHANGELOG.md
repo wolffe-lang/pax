@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An inode number the tree has no record for ends in a named panic.** kernel/tree finds a record, and its side word, by
+  arithmetic on the number, and a number past the last record led to words that are not the tree's: a blank answer, or a
+  page fault that named nothing. Both ways now ask first, and the kernel stops with `PANIC tree: no inode 0x<number>`.
+  No system call gives such a number; the check is for the next mistake. tests/mpx3-tree's T9 boots a small kernel,
+  kmain_inode_range, that asks about the first number never used and one far past it.
+
 - **init can start alpha, the service manager.** With `pax.services=alpha` on the kernel command line, or
   `/etc/pax-services` holding the word `alpha`, `/bin/init` starts `/bin/alpha manager --kmsg` after the package gate
   and the boot's records, and keeps it: an end is one line and another start, a second later and doubling to a minute.
