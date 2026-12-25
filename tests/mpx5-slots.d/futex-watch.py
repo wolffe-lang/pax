@@ -88,7 +88,9 @@ pub fn fx_snapshot() -> (u64, u64, u64, u64, u64) {
 REPORT = '''    n = put_s(base, n, "futex-work")
     var fi: u64 = 0
     while fi < 4 {
-        n = put_dec(base, put_b(base, n, 32), sched.fx_read(fi))
+        // a wake answered before the kernel lock is one call and one scan with no visit
+        let fx_fast = if fi == 0 || fi == 2 { fa_sum(percpu.FA_WAKES) } else { 0 }
+        n = put_dec(base, put_b(base, n, 32), sched.fx_read(fi) + fx_fast)
         fi += 1
     }
     n = put_b(base, n, 10)

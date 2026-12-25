@@ -23,9 +23,9 @@ RPERMIT-UNTRACED a forked process's own main thread, untraced, makes 1,000 tries
               untraced process is red here, not silent in a take's fast line
 RPERMIT-COUNTS /proc/pax-cpus' `fast` line, the dispatch's own counts summed over the processors, read last: its
               answers, revoked commits and refusals by each of the nine causes equal every thread's tries by outcome
-              (the test words' `all` line, read just before it), its wakes 0 (no answer here is a wake); exposure:
+              (the test words' `all` line, read just before it), its wakes no more than its answers; exposure:
               some tries committed, revoked, refused for a tracer and (with Car 3c) for the veto, and refused by the
-              compute (`waiters`) at most once for each of the probe's refusing tries. A pending signal's refusals
+              compute (`waiters`: the probe's refusing tries, and wakes that found a waiter). A pending signal's refusals
               are compared, never required: the race makes 0 to 10 a boot (0 in 30 of 204 boots seen under KVM)
 A kernel without the dispatch (the stage's marks answer -ENOSYS) is red in both rows by name. Missing never counts as
 zero."""
@@ -87,7 +87,7 @@ def counts(text, why):
         why.append('missing, duplicate or malformed fast line')
     if every is None or fast is None:
         return
-    committed, revoked, *refused, tries = every
+    committed, revoked, *refused, _tries = every
     answers, wakes, frevoked, *frefused = fast
     if answers != committed:
         why.append(f'fast answers {answers} against {committed} committed tries')
@@ -96,15 +96,13 @@ def counts(text, why):
     for name, f, t in zip(CAUSES, frefused, refused):
         if f != t:
             why.append(f'fast refused {name} {f} against {t} tries refused for it')
-    if wakes:
-        why.append(f'fast wakes {wakes} with no wake answered here')
+    if wakes > answers:
+        why.append(f'fast wakes {wakes} of {answers} answers')
     veto = not re.search(r'^SMP-RP3B veto absent', text, re.M)
     for name, v in (('committed', committed), ('revoked', revoked), ('tracer', refused[1]),
                     ('veto', refused[7] if veto else 1), ('waiters', refused[8])):
         if v == 0:
             why.append(f'no try {name if name in ("committed", "revoked") else "refused for " + name} (no exposure)')
-    if refused[8] > tries:
-        why.append(f'{refused[8]} computes refused against {tries} tries made to refuse')
 
 
 def evaluate(text):
@@ -320,13 +318,15 @@ def selftest():
                                       'resched 0 veto 40 waiters 200')), {'RPERMIT-COUNTS'}),
         ('an answer uncounted', fixture(fast=('answers 8241', 'answers 8240')), {'RPERMIT-COUNTS'}),
         ('a revoke uncounted', fixture(fast=('revoked 901', 'revoked 0')), {'RPERMIT-COUNTS'}),
-        ('a wake counted', fixture(fast=('wakes 0', 'wakes 1')), {'RPERMIT-COUNTS'}),
+        ('wakes among the answers: green', fixture(fast=('wakes 0', 'wakes 8000')), set()),
+        ('more wakes than answers', fixture(fast=('wakes 0', 'wakes 8242')), {'RPERMIT-COUNTS'}),
         ('no try refused for a pending signal (the race makes 0 to 10): green',
          fixture(all=('pending 100', 'pending 0'), fast=('pending 100', 'pending 0')), set()),
         ('no compute refused (no exposure)', fixture(all=('waiters 100', 'waiters 0'), fast=('waiters 100', 'waiters 0')),
          {'RPERMIT-COUNTS'}),
-        ('more computes refused than asked', fixture(all=('waiters 100', 'waiters 101'),
-                                                     fast=('waiters 100', 'waiters 101')), {'RPERMIT-COUNTS'}),
+        ('wakes refused for a waiter beside the tries asked to refuse: green',
+         fixture(all=('waiters 100', 'waiters 5100'), fast=('waiters 100', 'waiters 5100')), set()),
+        ('a refusal the dispatch did not count', fixture(all=('waiters 100', 'waiters 101')), {'RPERMIT-COUNTS'}),
         ('a compute refused at most once a try, some refused earlier: green',
          fixture(all=('pending 100', 'pending 101'), all2=('waiters 100', 'waiters 99'), fast=('pending 100', 'pending 101'),
                  fast2=('waiters 100', 'waiters 99')), set()),

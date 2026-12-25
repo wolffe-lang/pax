@@ -27,11 +27,19 @@ static void fx_map_sibling(void *unused) {
     fx_map_done = 1;
     while (!fx_read(20)) yield();
 }
-static volatile U fx_stream_ok;
+/* Modes 3 and 4 make calls that must take the lock and the space's mm word: shared wakes. A private wake that finds nobody is
+   answered before the lock and takes neither, so it can show no deferral and be timed on no word. Mode 3 runs a stream of
+   those beside the shared one: each still returns 0 during the reservation. */
+static volatile U fx_stream_ok, fx_pstream_ok;
 static void fx_stream(void *unused) {
     (void)unused;
     if (!await(&fx_map_done, 5000)) exit_group(122);
-    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE_PRIVATE, 1, 0) == 0) fx_stream_ok++;
+    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE, 1, 0) == 0) fx_stream_ok++;
+}
+static void fx_pstream(void *unused) {
+    (void)unused;
+    if (!await(&fx_map_done, 5000)) exit_group(122);
+    for (int i = 0; i < 8; i++) if (fx_call(FUTEX_WAKE_PRIVATE, 1, 0) == 0) fx_pstream_ok++;
 }
 static void fx_begin(U mode, struct thr *holder) {
     fx_map_done = 0;
@@ -99,7 +107,7 @@ static void fx_atomic(void) {
 }
 
 static void row_futexoff(void) {
-    struct thr holder, first, second, stream;
+    struct thr holder, first, second, stream, pstream;
     struct ln l = {0};
     if (spawn(&first, fx_sleeper, 0) < 0) exit_group(125);
     fx_begin(1, &holder);
@@ -123,14 +131,14 @@ static void row_futexoff(void) {
     ls(&l, " changed "); lsd(&l, changed); le(&l);
     for (U mode = 3; mode <= 4; mode++) {
         fx_map_done = 0;
-        if (mode == 3 && spawn(&stream, fx_stream, 0) < 0) exit_group(127);
+        if (mode == 3 && (spawn(&stream, fx_stream, 0) < 0 || spawn(&pstream, fx_pstream, 0) < 0)) exit_group(127);
         fx_begin(mode, &holder);
         fx_until(19, 1);
-        L r = fx_call(FUTEX_WAKE_PRIVATE, 1, 1);
-        if (mode == 3) join(&stream);
+        L r = fx_call(FUTEX_WAKE, 1, 1);
+        if (mode == 3) { join(&stream); join(&pstream); }
         fx_sample(&holder);
         ls(&l, "SMP-FUTEXOFF control "); ld(&l, mode); ls(&l, " wake "); lsd(&l, r);
-        ls(&l, " stream "); ld(&l, fx_stream_ok); le(&l);
+        ls(&l, " stream "); ld(&l, fx_stream_ok); ls(&l, " pstream "); ld(&l, fx_pstream_ok); le(&l);
     }
     fx_atomic();
 }
