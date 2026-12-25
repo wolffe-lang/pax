@@ -1,19 +1,20 @@
 # notes/fs-census.tsv: FS-CENSUS's table (tests/mpx6-smp.d/fs-census.py). One line an item of the file system's
 # shared state: the census row it belongs to, its module, its kind (var, extern, raw, or the accessor family of
 # its module, `*` a whole buffer), its name, and its guard: klock (the one kernel lock), call (one call's scratch,
-# still global) or cpu (one processor's own, kernel/scratch). Regenerate with `python3 -I tests/mpx6-smp.d/
+# still global), cpu (one processor's own, kernel/scratch) or klock+read (klock, and read by an answer made before
+# the lock, the note saying why that is safe). Regenerate with `python3 -I tests/mpx6-smp.d/
 # fs-census.py --table . > notes/fs-census.tsv` and review the diff. State the method cannot see (a directory's
 # records, ext2's on-disk bytes in cached buffers, the words of other modules the file calls write) has no line.
 row	module	kind	name	guard	note
-B1	block	state	S_DEVF	klock	block: the module's frames
+B1	block	state	S_DEVF	klock+read	block: the module's frames; before the lock: a disk's frames are set before its number is counted, never moved
 B1	block	state	S_HASH	klock	block: the module's frames
-B1	block	state	S_HDRS	klock	block: the module's frames
+B1	block	state	S_HDRS	klock+read	block: the module's frames; before the lock: set before the first volume is mounted, never moved
 B1	block	state	S_PTF	klock	block: the module's frames
 B1	block	state	S_OWNERS	klock	block: the module's frames
 B1	block	state	S_LOSTS	klock	block: the module's frames
-B1	block	var	state	klock	block: the module's frames
-B2	block	buffer	H_FLAGS	klock	block: the buffer cache (headers, hash, clock hand)
-B2	block	buffer	H_KEY	klock	block: the buffer cache (headers, hash, clock hand)
+B1	block	var	state	klock+read	block: the module's frames; before the lock: set before the first volume is mounted, never moved
+B2	block	buffer	H_FLAGS	klock+read	block: the buffer cache (headers, hash, clock hand); before the lock: one word; a buffer going at that moment is a read just before it
+B2	block	buffer	H_KEY	klock+read	block: the buffer cache (headers, hash, clock hand); before the lock: one word; a buffer going at that moment is a read just before it
 B2	block	buffer	H_NEXT	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	buffer	H_PA	klock	block: the buffer cache (headers, hash, clock hand)
 B2	block	hash	*	klock	block: the buffer cache (headers, hash, clock hand)
@@ -78,7 +79,7 @@ B7	block	device	D_MINOR	klock	block: the device table
 B7	block	device	D_NAMELEN	klock	block: the device table
 B7	block	device	D_NSO	klock	block: the device table
 B7	block	device	D_PARTNO	klock	block: the device table
-B7	block	device	D_PRESENT	klock	block: the device table
+B7	block	device	D_PRESENT	klock+read	block: the device table; before the lock: one word; a disk going at that moment is a read just before it
 B7	block	device	D_SECTORS	klock	block: the device table
 B7	block	device	D_START	klock	block: the device table
 B7	block	device	D_STEM	klock	block: the device table
@@ -86,7 +87,7 @@ B7	block	device	D_STEMLEN	klock	block: the device table
 B7	block	device	D_TYPE	klock	block: the device table
 B7	block	device	D_UNIT	klock	block: the device table
 B7	block	device	D_UUID	klock	block: the device table
-B7	block	state	S_DISKS	klock	block: the device table
+B7	block	state	S_DISKS	klock+read	block: the device table; before the lock: one word, only raised
 B7	block	state	S_GEN	klock	block: the device table
 B8	block	device	D_ERRORS	klock	block: a device's books
 B8	block	device	D_FLUSHES	klock	block: a device's books
@@ -254,24 +255,24 @@ D5	usb_storage	extern	pax_xhci_storage_gone	klock	usb_storage: the table and xHC
 D5	usb_storage	var	probed	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	var	table	klock	usb_storage: the table and xHCI's hooks
 E1	ext2	var	held_frame	klock	ext2: the module's frames
-E1	ext2	var	state	klock	ext2: the module's frames
+E1	ext2	var	state	klock+read	ext2: the module's frames; before the lock: set before the first volume is mounted, never moved
 E1	ext2	var	zeros	klock	ext2: the module's frames
 E2	ext2	volume	V_ASKED	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_BLOCKS	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_BPG	klock	ext2: a volume's geometry, features and mount facts
-E2	ext2	volume	V_BS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_BS	klock+read	ext2: a volume's geometry, features and mount facts; before the lock: set at the mount; an open file keeps its volume mounted
 E2	ext2	volume	V_CLEAN	klock	ext2: a volume's geometry, features and mount facts
-E2	ext2	volume	V_DEV	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_DEV	klock+read	ext2: a volume's geometry, features and mount facts; before the lock: set at the mount; an open file keeps its volume mounted
 E2	ext2	volume	V_EXT	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_FC	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_FI	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_FIRST	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_FIRSTINO	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_FR	klock	ext2: a volume's geometry, features and mount facts
-E2	ext2	volume	V_GDT	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_GDT	klock+read	ext2: a volume's geometry, features and mount facts; before the lock: set at the mount; an open file keeps its volume mounted
 E2	ext2	volume	V_GROUPS	klock	ext2: a volume's geometry, features and mount facts
-E2	ext2	volume	V_INODES	klock	ext2: a volume's geometry, features and mount facts
-E2	ext2	volume	V_IPG	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_INODES	klock+read	ext2: a volume's geometry, features and mount facts; before the lock: set at the mount; an open file keeps its volume mounted
+E2	ext2	volume	V_IPG	klock+read	ext2: a volume's geometry, features and mount facts; before the lock: set at the mount; an open file keeps its volume mounted
 E2	ext2	volume	V_ISIZE	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_JINO	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_JNL	klock	ext2: a volume's geometry, features and mount facts
@@ -312,11 +313,11 @@ E6	ext2	var	mounting	klock	ext2: the mount in progress (one call's lines, left u
 E6	ext2	var	recover_asked	klock	ext2: the mount in progress (one call's lines, left under the kernel lock for now)
 E7	scratch	cpu	LABEL	cpu	ext2: the name scratch and the probed label, each processor's
 E7	scratch	cpu	NAME	cpu	ext2: the name scratch and the probed label, each processor's
-F1	files	area	D_FLAGS	klock	files: a process's descriptor table
-F1	files	area	D_KIND	klock	files: a process's descriptor table
-F1	files	area	D_NODE	klock	files: a process's descriptor table
+F1	files	area	D_FLAGS	klock+read	files: a process's descriptor table; before the lock: between two loads of the sequence
+F1	files	area	D_KIND	klock+read	files: a process's descriptor table; before the lock: between two loads of the sequence
+F1	files	area	D_NODE	klock+read	files: a process's descriptor table; before the lock: between two loads of the sequence
 F1	files	area	D_OF	klock	files: a process's descriptor table
-F1	files	area	A_FDSEQ	klock	files: the descriptor words' sequence, stored under the lock; a reader inside an open return permit reads it before and after them
+F1	files	area	A_FDSEQ	klock+read	files: the descriptor words' sequence, stored under the lock; a reader inside an open return permit reads it before and after them; before the lock: the sequence itself
 F2	files	area	A_CONFL	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_CWD	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_EXE	klock	files: a process's working directory, umask, program file, console flags, refusal
@@ -504,10 +505,10 @@ T1	tree	state	S_VSIDE	klock	tree: the cap and the books
 T2	tree	inode	I_NEXT	klock	tree: inode allocation (free list, high water, table root)
 T2	tree	state	S_FREE	klock	tree: inode allocation (free list, high water, table root)
 T2	tree	state	S_NEXT	klock	tree: inode allocation (free list, high water, table root)
-T2	tree	state	S_TABLE	klock	tree: inode allocation (free list, high water, table root)
+T2	tree	state	S_TABLE	klock+read	tree: inode allocation (free list, high water, table root); before the lock: set at boot, never moved
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
-T4	tree	extern	pax_tree_state	klock	tree: set at boot or the first mount
-T4	tree	extern	pax_tree_bars	klock	tree: an inode's bars, stored under the lock; a reader inside an open return permit reads one before the inode's words (sched's readers_gone)
+T4	tree	extern	pax_tree_state	klock+read	tree: set at boot or the first mount; before the lock: set at boot, never moved
+T4	tree	extern	pax_tree_bars	klock+read	tree: an inode's bars, stored under the lock; a reader inside an open return permit reads one before the inode's words (sched's readers_gone); before the lock: the bar itself
 T4	tree	state	S_GUARDS	klock	tree: set at boot or the first mount
 T4	tree	state	S_READY	klock	tree: set at boot or the first mount
 T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
@@ -517,7 +518,7 @@ T4	tree	state	S_ZERO	klock	tree: set at boot or the first mount
 T5	tree	inode	I_ATIME	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_BTIME	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_CTIME	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_MODE	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_MODE	klock+read	tree: an inode's identity, mode, links, owner, times; before the lock: its kind is set before a descriptor names it and cleared with readers barred
 T5	tree	inode	I_MTIME	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_NLINK	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_OWNER	klock	tree: an inode's identity, mode, links, owner, times
@@ -530,18 +531,18 @@ T6	tree	inode	I_WRMAP	klock	tree: writable shared volume mappings
 T7	tree	inode	I_BACK	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_BACKLEN	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_BLOCKS	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_DEPTH	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_ROOT	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_SIZE	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_VSA	klock	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers)
-T7	tree	inode	I_VSB	klock	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers)
-T7	tree	inode	I_VW	klock	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers)
-T9	tree	side	*	klock	tree: volume records (side word, hash, eviction cursor)
+T7	tree	inode	I_DEPTH	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_ROOT	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_SIZE	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_VSA	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_VSB	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_VW	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
+T9	tree	side	*	klock+read	tree: volume records (side word, hash, eviction cursor); before the lock: an inode's volume and number are set before a descriptor names it and cleared after its readers are gone
 T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_HAND	klock	tree: clean page clock record
 T9	tree	volf	VF_HASH	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_PAGE	klock	tree: clean page clock leaf
-T9	tree	volf	VF_SIDE	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_SIDE	klock+read	tree: volume records (side word, hash, eviction cursor); before the lock: set before the first volume is mounted, never moved
 T10	tree	volf	M_DEV	klock	tree: the mount table
 T10	tree	volf	M_HOW	klock	tree: the mount table
 T10	tree	volf	M_MODE	klock	tree: the mount table
