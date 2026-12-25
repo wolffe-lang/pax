@@ -6482,7 +6482,6 @@ pub fn trace_resume(s: u64) {
         unsafe { ((f + 15 * 8) as *u64).write_volatile(0x102) }
         if trace_state.exit_pending(s) == 1 {
             trace_state.set_exit_pending(s, 2)
-            ret_mark(s)
         }
     } else if trace_state.phase(s) == 2 && (trace_state.stop_kind(s) == 4 || trace_state.initial(s) == 2 || trace_state.finish_pending(s) != 0) {
         trace_finish_frame(s)
