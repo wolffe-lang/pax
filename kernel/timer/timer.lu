@@ -585,6 +585,9 @@ pub fn mono_ns() -> u64 {
     ticks() * MONO_NS
 }
 
+/// How far `mono_ns` moves at once, in nanoseconds (/dev/keys0's INFO).
+pub fn mono_step() -> u64 { MONO_NS }
+
 /// px131: tick interrupts delivered since `start`, whatever `ticks` says:
 /// a stretch with interrupts off longer than a tick delivers one.
 pub fn delivered() -> u64 {
