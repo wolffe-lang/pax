@@ -116,12 +116,13 @@ static void ro_reader(void *unused) {
 static void ro_race(struct ln *l, int k, U *round) {
     U answered = 0, refused = 0, bad = 0, first = 0, w0 = ro_count(0), s0 = ro_count(1), b0 = ro_count(2);
     const char *path = ro_paths[k];
-    L fd = ro_file(path, RO_RDWR), other = -1;
+    L fd = ro_file(path, RO_RDWR), other = -1, seen = -1;
     ro_fill(fd, ro_want[k]);
     if (k == RO_DUP) {
         L wr = ro_file("/ro-secret", RO_WRONLY);
         ro_fill(wr, 'B');
         other = wr;
+        seen = sc(NR_OPEN, ro_at("/ro-secret"), 0, 0); /* to bring its page into memory: a page that is not is no answer */
         L ro = sc(NR_OPEN, ro_at(path), 0, 0); /* the good file read-only, at a descriptor of its own to restore from */
         sc(RO_NR_DUP2, ro, fd, 0);
         ro_point = (U)ro;
@@ -140,6 +141,7 @@ static void ro_race(struct ln *l, int k, U *round) {
         if (k == RO_CLOSE) sc(RO_NR_UNLINK, ro_at(path), 0, 0);
         memset(ro_page, 'Y', RO_PAGE);
         ro_warm(fd, 0);
+        if (seen >= 0) ro_warm(seen, 0);
         U r = ++*round;
         ro_fd = (U)fd; ro_point = (U)ro_points[k]; ro_stall = cycles_of_ms(1);
         ro_arm(ro_point, ro_stall);
@@ -165,7 +167,7 @@ static void ro_race(struct ln *l, int k, U *round) {
     le(l);
     if (m) sc(NR_MUNMAP, (L)m, 2 * RO_PAGE, 0);
     if (k != RO_CLOSE) sc(NR_CLOSE, fd, 0, 0);
-    if (good >= 0) { sc(NR_CLOSE, good, 0, 0); sc(NR_CLOSE, other, 0, 0); }
+    if (good >= 0) { sc(NR_CLOSE, good, 0, 0); sc(NR_CLOSE, other, 0, 0); sc(NR_CLOSE, seen, 0, 0); }
 }
 /* drain: every other processor reads in a loop; the longest truncate-and-refill pair, and torn answers.
    The file is cut to 100 bytes, never emptied: emptying it is trunc's race.
@@ -394,7 +396,14 @@ static void ro_refuse(struct ln *l) {
     ro_locked(fd, shared, 100, 0, 100, 1);           /* 13 one it shares */
     ro_cases++;                                      /* 14 and its bytes there */
     if (ro_known_at(shared, 100)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
-    memset(b, 'c', 100);                             /* 15 a page shared copy-on-write with a child, whose bytes stay */
+    unsigned char *cow = (void *)sc6(NR_MMAP, 0, RO_PAGE, PROT_RW, 2, mem, 0); /* MAP_PRIVATE */
+    (void)*(volatile unsigned char *)cow;            /* read first: the memory file's own page, copy-on-write */
+    ro_locked(fd, cow, 100, 0, 100, 1);              /* 15 a page still shared copy-on-write */
+    sc6(RO_NR_PREAD, mem, (L)b, 100, 0, 0, 0);
+    ro_cases++;                                      /* 16 its bytes there, and the memory file's as they were */
+    if (ro_known_at(cow, 100) && ro_whole(b, 100, 'M', 0)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
+    memset(b, 'c', 100);                             /* 17 after a fork the page is the parent's own (fork copies): either
+                                                        way is right, and the child's bytes stay */
     ro_share = shared_page();
     ro_share[0] = 0;
     L p = fork();
@@ -402,16 +411,16 @@ static void ro_refuse(struct ln *l) {
         while (!ro_share[0]) yield();
         exit_group(ro_whole(b, 100, 'c', 0) ? 0 : 1);
     }
-    ro_locked(fd, b, 100, 0, 100, 1);
+    L got = sc6(RO_NR_PREAD, fd, (L)b, 100, 0, 0, 0);
     ro_share[0] = 1;
     int s = -1;
     wait_for(p, &s, 10000);
-    ro_cases++;                                      /* 16 the child's */
-    if (s == 0 && ro_known_at(b, 100)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
-    ro_atime(fd, 1);                                 /* 17 an access time due: the read sets it */
+    ro_cases++;
+    if (s == 0 && got == 100 && ro_known_at(b, 100)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
+    ro_atime(fd, 1);                                 /* 18 an access time due: the read sets it */
     ro_locked(fd, b, 100, 0, 100, 1);
     sc(RO_NR_FSTAT, fd, st, 0);
-    ro_cases++;                                      /* 18 st_atime, past 2001 */
+    ro_cases++;                                      /* 19 st_atime, past 2001 */
     if (st[9] > 1000000000) ro_oks++; else if (!ro_first) ro_first = ro_cases;
     U tried = ro_count(4) - t0;
     L shown = ro_shown(1), counted = k0 < 0 || shown < 0 ? -1 : shown - k0;
