@@ -33,7 +33,8 @@ READ-RACE-UNMAP    a sibling unmaps the buffer's page while the reader stands be
                    byte lands in those, and in 50 rounds or more the unmap waited
 READ-LATE-CLOSE    a signal takes the answer back after its copy, and the descriptor is closed before the call runs again:
                    EBADF, and the 1,000 bytes asked for hold the program's own bytes or those of the file that was open
-                   there, nothing else; none past them is touched. In 50 rounds or more the first copy shows
+                   there, nothing else; none past them is touched. In 50 rounds or more the first copy shows. A call
+                   that was over before the change answers the whole first file: right too, and counted (`early`)
 READ-LATE-OPEN     the same with a shorter file opened there: its count and bytes, then the program's own or the first file's"""
 import re
 import sys
@@ -53,7 +54,7 @@ FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first 
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
         'exec': 'rounds D ended D waits D last S', 'taken': 'calls D fast D counted S wrong D',
         'same': 'calls D fast D file-pages D buffer-pages D short D wrong D', 'refuse': 'cases D right D first-wrong D refused D counted S',
-        'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D met D bad D past D' for k in ('late-close', 'late-open')}}
+        'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D late D met D early D other D past D' for k in ('late-close', 'late-open')}}
 # what the kernel prints when something went wrong (rows.py's `bad_lines`)
 SAID = re.compile(r'^(?:PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                   r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
@@ -146,8 +147,9 @@ def fast_why(k, v):
     elif k.startswith('late'):
         if v['rounds'] != ROUNDS or v['met'] < MET:
             why.append(f"the first copy shows in {v['met']} of {v['rounds']} rounds, {MET} of {ROUNDS} wanted: not exposed")
-        if v['bad']:
-            why.append(f"{v['bad']} rounds with a wrong answer, or a byte neither the program's nor a file's it had open there")
+        if v['other'] or v['late'] + v['early'] != v['rounds'] - v['other'] or v['met'] > v['late']:
+            why.append(f"{v['other']} of {v['rounds']} rounds neither late ({v['late']}) nor over before the change ({v['early']}): a wrong "
+                       "answer, or a byte neither the program's nor a file's it had open there")
         if v['past']:
             why.append(f"{v['past']} rounds touched bytes past the length asked")
     else:
@@ -164,7 +166,7 @@ def fast_why(k, v):
 
 def info(text, row):
     k = next(k for k, r in FAST_ORDER.items() if r == row)
-    m = re.search(rf'^SMP-READ(?:OFF|FAST) {k} .*\d$', text, re.M)
+    m = re.search(rf'^SMP-READ(?:OFF|FAST) {k} (?:rounds|truncates|calls|cases) .*\d$', text, re.M)
     return m[0] if m else f'no {k} line'
 
 
@@ -192,7 +194,7 @@ def fast_fixture(**edit):
     """The readfast kind's transcript."""
     lines = {'taken': 'calls 10000 fast 10000 counted 10000 wrong 0', 'same': 'calls 5000 fast 4975 file-pages 2400 buffer-pages 2500 short 540 wrong 0',
              'refuse': 'cases 19 right 19 first-wrong 0 refused 16 counted 16', 'unmap': 'rounds 200 answered 200 held 200 bad 0',
-             'late-close': 'rounds 200 met 200 bad 0 past 0', 'late-open': 'rounds 200 met 200 bad 0 past 0'}
+             'late-close': 'rounds 200 late 200 met 200 early 0 other 0 past 0', 'late-open': 'rounds 200 late 200 met 200 early 0 other 0 past 0'}
     base = fixture(**{k: v for k, v in edit.items() if k not in lines})
     for k, (old, new) in edit.items():
         if k in lines:
@@ -205,7 +207,7 @@ def fast_fixture(**edit):
 def never():
     """What a kernel that answers no read before the lock prints for the readfast kind: right bytes, and no race met."""
     return fast_fixture(taken=('fast 10000 counted 10000', 'fast 0 counted -1'), refuse=('refused 16 counted 16', 'refused 0 counted -1'), same=('fast 4975', 'fast 0'), unmap=('answered 200 held 200', 'answered 0 held 0'),
-                        **{k: ('met 200', 'met 0') for k in ('late-close', 'late-open')},
+                        **{k: ('late 200 met 200 early 0', 'late 200 met 0 early 0') for k in ('late-close', 'late-open')},
                         **{k: ('answered 200 refused 0 bad 0 waits 196', 'answered 0 refused 200 bad 0 waits 0') for k in RACES if k != 'dup'},
                         dup=('answered 5 refused 195 bad 0 waits 0 seq 195', 'answered 0 refused 200 bad 0 waits 0 seq 0'),
                         drain=('waits 400 reads 90000', 'waits 0 reads 0'), exec=('waits 10', 'waits 0'))
@@ -261,14 +263,17 @@ def selftest():
                {'READ-REFUSE'}, True),
               ('fast: a race answered too seldom', fast_fixture(trunc=('answered 200 refused 0', 'answered 49 refused 151')), False,
                {'READ-RACE-TRUNC'}, True),
+              ('fast: some calls over before the change', fast_fixture(**{'late-open': ('late 200 met 200 early 0', 'late 180 met 180 early 20')}),
+               False, set(), True),
               ("fast: the other kind's lines", fixture(), False, {FAST[k] for k in FAST}, True)]
     for k, old, new in (('taken', 'fast 10000 counted 10000', 'fast 9899 counted 9899'), ('taken', 'counted 10000', 'counted 9999'),
                         ('refuse', 'counted 16', 'counted 15'), ('refuse', 'refused 16 counted 16', 'refused 15 counted 15'), ('taken', 'wrong 0', 'wrong 1'), ('taken', 'calls 10000', 'calls 9999'),
                         ('same', 'fast 4975', 'fast 4899'), ('same', 'wrong 0', 'wrong 1'), ('same', 'file-pages 2400', 'file-pages 99'),
                         ('same', 'buffer-pages 2500', 'buffer-pages 99'), ('same', 'short 540', 'short 99'),
                         ('refuse', 'right 19 first-wrong 0', 'right 18 first-wrong 17'), ('refuse', 'cases 19 right 19', 'cases 18 right 18'),
-                        ('unmap', 'held 200', 'held 49'), ('unmap', 'bad 0', 'bad 1'), ('unmap', 'answered 200', 'answered 49'), ('late-close', 'met 200', 'met 49'), ('late-close', 'bad 0', 'bad 1'),
-                        ('late-open', 'past 0', 'past 1'), ('late-open', 'bad 0', 'bad 1')):
+                        ('unmap', 'held 200', 'held 49'), ('unmap', 'bad 0', 'bad 1'), ('unmap', 'answered 200', 'answered 49'), ('late-close', 'met 200', 'met 49'), ('late-close', 'late 200 met 200 early 0 other 0', 'late 199 met 199 early 0 other 1'),
+                        ('late-open', 'past 0', 'past 1'), ('late-open', 'late 200 met 200 early 0', 'late 199 met 199 early 0'),
+                        ('late-open', 'late 200 met 200 early 0', 'late 49 met 49 early 151')):
         cases.append((f'fast: {k}: {new}', fast_fixture(**{k: (old, new)}), False, {FAST[k]}, True))
     bad = []
     for name, text, stopped, want, fast in cases:

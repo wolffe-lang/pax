@@ -48,7 +48,9 @@ static void ro_wait(U cycles) { U end = rdtsc() + cycles; while (rdtsc() < end) 
 static int ro_real; /* readfast: the kernel's own answer, not the staged reader */
 #define RO_ARM 0x5105fd42L
 static U ro_count(U i) { return (U)sc(NR_GETPPID, RO_COUNT, i, 0); }
-static void ro_arm(U point, U cycles) { if (ro_real) sc(NR_GETPPID, RO_ARM, (L)(point | cycles << 3), 0); }
+enum { RO_FOR, RO_UNTIL_WAITED, RO_UNTIL_SET }; /* how long the armed point holds: the cycles, or until (at most so long) */
+static void ro_arm_until(U point, U cycles, U until) { if (ro_real) sc(NR_GETPPID, RO_ARM, (L)(point | cycles << 3), until); }
+static void ro_arm(U point, U cycles) { ro_arm_until(point, cycles, RO_FOR); }
 static L ro_read(L fd, U point, U cycles, void *buf) {
     if (ro_real) return sc6(RO_NR_PREAD, fd, (L)buf, (L)ro_len, 0, 0, 0);
     return sc6(NR_GETPPID, RO_READ, (L)(point | cycles << 3), (L)buf, fd, 0, 0);
@@ -144,7 +146,9 @@ static void ro_race(struct ln *l, int k, U *round) {
         if (seen >= 0) ro_warm(seen, 0);
         U r = ++*round;
         ro_fd = (U)fd; ro_point = (U)ro_points[k]; ro_stall = cycles_of_ms(1);
-        ro_arm(ro_point, ro_stall);
+        /* a volume's last close works on its disk first, for as long as the host takes: its reader stands until waited for */
+        if (k == RO_CLOSE) ro_arm_until(ro_point, cycles_of_ms(50), RO_UNTIL_WAITED);
+        else ro_arm(ro_point, ro_stall);
         ro_go = r;
         while (ro_in != r) {}
         ro_wait(ro_stall / 4);
@@ -460,9 +464,12 @@ static void ro_unmap(struct ln *l, U *round) {
     sc(NR_CLOSE, fd, 0, 0);
 }
 /* late-close, late-open: 1,000 bytes asked of the file of 'L's into a 1,200-byte span of 'u's, at a descriptor that is
-   closed, or made the 100-byte file of 'S's, while the signalled reader stands half way. `met`: the first copy shows */
+   closed, or made the 100-byte file of 'S's, while the signalled reader stands half way; it stands until that is done.
+   Each round is one of: `late`, the call ran again after the change (`met`, and the first copy shows); `early`, the whole
+   first file, a call that was over before the change; `other`, anything else, its first eight printed one by one */
 static void ro_late(struct ln *l, U *round, L tid, int open) {
-    U met = 0, bad = 0, past = 0;
+    U late = 0, met = 0, early = 0, other_ = 0, past = 0;
+    const char *name = open ? "late-open" : "late-close";
     L fd = ro_file("/ro-late", RO_RDWR), other = ro_file("/ro-late-other", RO_RDWR);
     ro_fill(fd, 'L');
     ro_fill(other, 'S');
@@ -476,24 +483,31 @@ static void ro_late(struct ln *l, U *round, L tid, int open) {
         memset(ro_buf, 'u', 1200);
         U r = ++*round;
         ro_fd = (U)at; ro_stall = cycles_of_ms(1);
-        ro_arm(4, ro_stall);
+        ro_arm_until(4, cycles_of_ms(50), RO_UNTIL_SET);
         ro_go = r;
         while (ro_in != r) {}
         ro_wait(ro_stall / 4);
         sc(NR_TGKILL, getpid(), tid, SIGUSR1);
         if (open) sc(RO_NR_DUP2, other, at, 0); else sc(NR_CLOSE, at, 0, 0);
-        while (ro_done != r) {}
         ro_arm(0, 0);
-        U k = open ? 100 : 0, first = 0, wrong = ro_ret != (open ? 100 : -9);
-        for (U j = 0; j < k; j++) wrong |= ro_buf[j] != 'S';
-        for (U j = k; j < 1000; j++) { if (ro_buf[j] == 'L') first = 1; else wrong |= ro_buf[j] != 'u'; }
-        met += first; bad += wrong; past += !ro_whole(ro_buf + 1000, 200, 'u', 0);
+        while (ro_done != r) {}
+        L ret = ro_ret;
+        U k = open ? 100 : 0, first = 0, odd = 1000;
+        for (U j = 0; j < k && odd == 1000; j++) if (ro_buf[j] != 'S') odd = j;
+        for (U j = k; j < 1000 && odd == 1000; j++) { if (ro_buf[j] == 'L') first = 1; else if (ro_buf[j] != 'u') odd = j; }
+        if (ret == (open ? 100 : -9) && odd == 1000) { late++; met += first; }
+        else if (ret == 1000 && ro_whole(ro_buf, 1000, 'L', 0)) early++;
+        else if (other_++ < 8) {
+            ro_tag(l); ls(l, name); ls(l, " other round "); ld(l, (U)i); ls(l, " ret "); lsd(l, ret);
+            ls(l, " at "); ld(l, odd); ls(l, " byte "); lx(l, odd < 1000 ? ro_buf[odd] : 0); le(l);
+        }
+        past += !ro_whole(ro_buf + 1000, 200, 'u', 0);
         if (open) sc(NR_CLOSE, at, 0, 0);
     }
     ro_len = RO_PAGE;
     on(SIGUSR1, 0);
-    ro_tag(l); ls(l, open ? "late-open" : "late-close"); ls(l, " rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met);
-    ls(l, " bad "); ld(l, bad); ls(l, " past "); ld(l, past); le(l);
+    ro_tag(l); ls(l, name); ls(l, " rounds "); ld(l, RO_ROUNDS); ls(l, " late "); ld(l, late); ls(l, " met "); ld(l, met);
+    ls(l, " early "); ld(l, early); ls(l, " other "); ld(l, other_); ls(l, " past "); ld(l, past); le(l);
     sc(NR_CLOSE, fd, 0, 0); sc(NR_CLOSE, other, 0, 0);
 }
 static void row_readoff(int real) {

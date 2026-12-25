@@ -12,7 +12,9 @@ reader exists to race the rest of the kernel, and it holds itself still at one c
       reads refused because the descriptor table moved, 2 those refused because the inode was barred
 Where the kernel answers pread64 itself (kernel/tree's `read_ready`), the same points are put in its own functions, so the
 ordinary pread64 stands still there, for the readfast kind:
-  getppid with a0 = 0x5105fd42, a1 = point | cycles << 3: the point every such answer stops at from now on (0 none)
+  getppid with a0 = 0x5105fd42, a1 = point | cycles << 3, a2 = until: the point every such answer stops at from now on (0
+      none), for those cycles; or, at most so long, until (1) a change is seen waiting for a reader, or (2) the point is
+      set again. So a slow host makes a row slower, not blind.
   getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused
 A frame kernel/tree gives back is filled with 0x5a first, so a reader left on it is seen.
 The reader uses what the tree has: kernel/tree's `barred` and kernel/files' A_FDSEQ where they exist, and nothing where
@@ -124,13 +126,19 @@ pub fn ro_waits() -> u64 {
 REAL_TREE = '''
 // --- the kernel's own answer, held still (tests/mpx6-smp.d/readoff-stage.py) ---
 extern "c" fn pax_invlpg(va: u64)
-var rf_ctl: u64 = 0
-// the two counts, added to by several processors: the last two words of the inodes' bars, whose inodes no test boot makes
+// the counts and the armed point, shared by several processors: the last words of the inodes' bars, whose inodes no
+// test boot makes
 const RF_YES: u64 = MAX_INODES - 1
 const RF_NO: u64 = MAX_INODES - 2
-pub fn rf_arm(v: u64) {
-    // # Safety: a test word, one aligned store.
-    unsafe { rf_ctl = v }
+const RF_CTL: u64 = MAX_INODES - 3
+const RF_UNTIL: u64 = MAX_INODES - 4
+pub fn rf_arm(v: u64, until: u64) {
+    put_bar(RF_UNTIL, until)
+    put_bar(RF_CTL, v)
+}
+fn rf_word(i: u64) -> u64 {
+    // # Safety: as `bar_word`.
+    unsafe { bar_word(i).atomic_load(Order.seq_cst) }
 }
 pub fn rf_tried(i: u64) -> u64 {
     // # Safety: as `bar_word`.
@@ -142,10 +150,19 @@ pub fn rf_count(yes: bool) {
 }
 /// Stand still when this is the armed point and this processor holds an open permit (never a locked caller).
 pub fn rf_at(at: u64) -> bool {
-    // # Safety: a test word.
-    let c = unsafe { rf_ctl }
+    let c = rf_word(RF_CTL)
     if c & 7 != at || percpu.get(percpu.mine(), percpu.RP_WORD) == 0 { return false }
-    testwords.rp_spin(c >> 3)
+    let until = rf_word(RF_UNTIL)
+    if until == 0 {
+        testwords.rp_spin(c >> 3)
+        return true
+    }
+    let seen = sched.ro_waits()
+    var left = c >> 3
+    while left > 4000 && (if until == 1 { sched.ro_waits() == seen } else { rf_word(RF_CTL) == c }) {
+        testwords.rp_spin(4000)
+        left -= 4000
+    }
     true
 }
 pub fn rf_area(a: u64) -> bool {
@@ -170,7 +187,7 @@ REAL = {  # the points in the kernel's own functions: (its text, the same held s
     'tree': [('pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n', 'pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n'),
              ('    let d = ig(i, I_DEPTH)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
               '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n')]}
-REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1); return 0 }'
+REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
               '\n        if a0 == 0x5105fd41 && a1 >= 3 { return tree.rf_tried(a1 - 3) }')
 ANCHOR = '    if nr == SYS_GETPPID {'
 MARKS = ('\n        if a0 == 0x5105fd40 { return 0xfffffffffffffff5 }'
