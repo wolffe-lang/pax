@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **/proc/meminfo says how much memory is file cache, and that there is no swap.** It had MemTotal, MemFree and
+  MemAvailable only. Buffers is the block cache and Cached is every frame the file tree holds: files on a disk, files
+  in memory and shared memory, with the few index frames that come with them. SwapTotal, SwapFree and SReclaimable are
+  there and 0. Both counts were already kept, so reading and writing files costs nothing more. tests/mpx6-ext2-cache's
+  IOCOUNT-MEMORY holds them to files of known size as they are read, written and removed.
+
 - **An ended process counts one thread until its parent waits for it.** `/proc/<pid>/stat`'s `num_threads` and
   `/proc/<pid>/status`' `Threads` said 0 for one, which Linux never does, so a monitor that checks its records
   dropped the process and counted no zombie. A leader that ends before its other threads was left out of the count as
