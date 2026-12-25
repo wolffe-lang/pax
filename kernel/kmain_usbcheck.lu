@@ -471,14 +471,14 @@ fn keys_rows() {
     check(is(0xe0aae047, 4, 0x4a, ps2_keys.DOWN) && nothing(0xe036, 2) && nothing(0xe0b6, 2), "ps2 shifts nobody pressed")
     check(tables_agree(), "ps2 and usb tables agree on every key of the console's")
 
-    // Nobody given: nothing queued, nothing told; what is down is still known.
+    // Nobody holds the display: nothing queued, nothing told; what is down is still known.
     let kb = keys.attach(100)
     let r = keys.open(100)
     let pressed = keys.event(kb, 0xe1, true, 200)
     let (s0, m0) = keys.state(r, kb)
     check(kb == 1 && r == 1 && keys.keyboards() == 1 && keys.started() && !pressed
-          && keys.pending(r) == 0 && keys.down(kb, 3) == 0 && s0 == 0 && m0 == 0, "keys given to nobody")
-    keys.give(keys.EVERY, 300)
+          && keys.pending(r) == 0 && keys.down(kb, 3) == 0 && s0 == 0 && m0 == 0, "keys not given while nobody holds the display")
+    keys.give(true, 300)
     check(next(r, 300, 1, 1, keys.NEW, 0, 0, 2) && keys.pending(r) == 0 && keys.down(kb, 3) == 1 << 33, "keys given: NEW, and a key held before is told")
     check(keys.event(kb, 4, true, 400) && next(r, 400, 2, 1, keys.EDGE, 4, 1, 2) && keys.down(kb, 0) == 16, "keys record of a press")
     check(!keys.event(kb, 4, true, 401) && !keys.event(kb, 5, false, 401) && keys.pending(r) == 0, "keys repeat is no record")
@@ -511,8 +511,14 @@ fn keys_rows() {
     var opened: u64 = 1
     while keys.open(1500) != 0 { opened += 1 }
     check(opened == keys.READERS && keys.pending(r2) == 0, "keys at most eight readers, a closed one free again")
+    // The keys that give the display back: right Ctrl on one keyboard, left Alt on the other.
+    let _c = keys.event(3, 0xe4, true, 1550)
+    let two = keys.event(2, 0x2a, true, 1550) && !keys.chord() && keys.event(2, 0x2a, false, 1550)
+    let _l = keys.event(2, 0xe2, true, 1560)
+    check(two && keys.pending(r2) == 4 && !keys.event(2, 0x2a, true, 1570) && keys.pending(r2) == 4 && keys.chord() && !keys.chord(),
+          "keys Ctrl, Alt and Backspace on two keyboards: said once, no record")
     let _p = keys.event(2, 0xe3, true, 1600)
-    keys.give(keys.NOBODY, 1700)
+    keys.give(false, 1700)
     check(keys.pending(r2) == 0 && keys.down(2, 3) == 0 && !keys.event(2, 5, true, 1800), "keys taken back: queues empty, nothing told")
 }
 

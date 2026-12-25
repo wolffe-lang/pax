@@ -5,7 +5,7 @@
 # merge and compaction of motion of either sign. The pull fix (part 2): 59,
 # a hub's polling period; revision 12 and 13: 65, a hub port's status
 # deciding a device gone (four) and a hub gone after two failed reads (two).
-# 83: the PS/2 bytes' keys (six) and the key event device's queue (twelve).
+# 84: the PS/2 bytes' keys (six) and the key event device's queue (thirteen).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 firmware=bios tier=native images=
@@ -35,4 +35,4 @@ rc=0
 [ "$rc" = 33 ] || { cat "$work/$firmware.log"; die "USB invariants: exit $rc, expected 33"; }
 tr -d '\r' < "$work/$firmware.log" > "$work/$firmware.norm"
 grep -aFx 'PASS USB invariants' "$work/$firmware.norm"
-[ "$(grep -ac '^PASS USB ' "$work/$firmware.log")" = 83 ] || die "USB invariant row missing"
+[ "$(grep -ac '^PASS USB ' "$work/$firmware.log")" = 84 ] || die "USB invariant row missing"

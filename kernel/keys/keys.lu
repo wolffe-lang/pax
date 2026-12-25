@@ -10,12 +10,16 @@
 //! a key is its USB HID usage (page 7). The console is fed beside this, not
 //! from it, and is what it was.
 //!
-//! **Who is given records** is `give`'s word: nobody until it is called, and
-//! then what is typed is neither queued nor told by `state`, so a password
-//! typed at the console never reaches a reader. Nothing in a shipped kernel
-//! calls it yet: the display's holder will be given them, by its process. The
-//! test words' `pax.keysopen` gives them to every reader (EVERY) for
-//! tests/mpx6-display.
+//! **When there are records** is `give`'s word: only while a process holds the
+//! display (kernel/display, which calls it). At any other time what is typed is
+//! neither queued nor told by `state`, so a password typed at the console never
+//! reaches a reader. That no process but the holder reads them is kernel/files'
+//! to see to, at each read, poll and query.
+//!
+//! **Ctrl+Alt+Backspace** (`CHORD`), either Ctrl, either Alt, on any keyboards
+//! together, while records are given: no record of the Backspace is made and
+//! `chord` says so once. The display goes back to the console and its holder is
+//! killed (`sched.display_keys`); the holder can neither see nor refuse it.
 //!
 //! **A record** is RECORD (32) bytes, little-endian, its first 16 laid out as
 //! kernel/mouse's:
@@ -73,10 +77,8 @@ pub const NEW: u64 = 16
 /// The HID usage page of every edge: Keyboard/Keypad.
 pub const PAGE: u64 = 7
 
-/// `give`: nobody is given records.
-pub const NOBODY: u64 = 0
-/// `give`: every reader is.
-pub const EVERY: u64 = 1
+/// The key that, with Ctrl and Alt, gives the display back: Backspace.
+pub const CHORD: u64 = 0x2a
 
 // The state frame's words: 0..7 the readers' frames (0 free); 8 the next
 // keyboard number; 9 `give`'s word; 10 edges; 11 records put; 12 records
@@ -92,6 +94,7 @@ const S_ATTACHED: u64 = 13
 const S_OPENED: u64 = 14
 const S_PS2: u64 = 15
 const S_PS2_STEP: u64 = 16
+const S_CHORD: u64 = 17 // 1 from the chord until `chord` says so
 const S_DEVS: u64 = 24
 const DEVWORDS: u64 = 8
 
@@ -149,6 +152,27 @@ fn entry(dev: u64) -> u64 {
 /// Entry `e`'s modifiers: usages E0 to E7, the map's bits 224 to 231.
 fn mods(e: u64) -> u64 { (get(e, 4) >> 32) & 0xff }
 
+/// Whether a Ctrl and an Alt are down, on one keyboard or on two.
+fn ctrl_alt() -> bool {
+    var m: u64 = 0
+    var i: u64 = 0
+    while i < DEVICES {
+        let e = st() + (S_DEVS + i * DEVWORDS) * 8
+        if get(e, 0) != 0 { m = m | mods(e) }
+        i += 1
+    }
+    m & 0x11 != 0 && m & 0x44 != 0 // the left and the right of each
+}
+
+/// Whether the chord was typed since this last said so. The producer that
+/// was told of a key asks it.
+pub fn chord() -> bool {
+    let s = st()
+    if s == 0 || get(s, S_CHORD) == 0 { return false }
+    put(s, S_CHORD, 0)
+    true
+}
+
 /// One record into queue `q`: whether it went in.
 fn put_one(q: u64, now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u64) -> bool {
     let seq = (get(q, Q_SEQ) + 1) & 0xffffffff
@@ -171,10 +195,10 @@ fn put_one(q: u64, now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u6
     true
 }
 
-/// One record to every reader, when anybody is given them.
+/// One record to every reader, while records are given.
 fn put_all(now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u64) -> bool {
     let s = st()
-    if get(s, S_GIVEN) == NOBODY { return false }
+    if get(s, S_GIVEN) == 0 { return false }
     var any = false
     var r: u64 = 0
     while r < READERS {
@@ -195,21 +219,22 @@ fn put_new(q: u64, now: u64) {
     }
 }
 
-/// From here records go to `to` (NOBODY, EVERY). What a queue held is
-/// dropped, and each reader is told of the keyboards again; its record
+/// From here there are records (`on`) or none. What a queue held is dropped,
+/// and when `on` each reader is told of the keyboards again; its record
 /// numbers go on.
-pub fn give(to: u64, now: u64) {
+pub fn give(on: bool, now: u64) {
     let saved = sync.irq_save()
     if start() {
         let s = st()
-        put(s, S_GIVEN, to)
+        put(s, S_GIVEN, if on { 1 } else { 0 })
+        put(s, S_CHORD, 0)
         var r: u64 = 0
         while r < READERS {
             let q = get(s, r)
             if q != 0 {
                 put(q, Q_COUNT, 0)
                 put(q, Q_OWED, 0)
-                if to != NOBODY { put_new(q, now) }
+                if on { put_new(q, now) }
             }
             r += 1
         }
@@ -243,7 +268,8 @@ pub fn attach(now: u64) -> u64 {
 }
 
 /// Key `usage` of the keyboard at `e` went `down` or up: whether a reader
-/// was given a record. A key already so is nothing new. IF clear.
+/// was given a record. A key already so is nothing new. The chord's last key
+/// makes no record. IF clear.
 fn edge(e: u64, usage: u64, down: bool, now: u64) -> bool {
     let w = 1 + usage / 64
     let bit: u64 = 1 << (usage % 64)
@@ -251,6 +277,10 @@ fn edge(e: u64, usage: u64, down: bool, now: u64) -> bool {
     if (old & bit != 0) == down { return false }
     put(e, w, old ^ bit)
     add(st(), S_EDGES)
+    if usage == CHORD && down && get(st(), S_GIVEN) != 0 && ctrl_alt() {
+        put(st(), S_CHORD, 1)
+        return false
+    }
     put_all(now, get(e, 0), EDGE, usage, if down { 1 } else { 0 }, mods(e))
 }
 
@@ -318,7 +348,7 @@ pub fn open(now: u64) -> u64 {
                 if q == 0 { r = READERS } else {
                     put(s, r, q)
                     add(s, S_OPENED)
-                    if get(s, S_GIVEN) != NOBODY { put_new(q, now) }
+                    if get(s, S_GIVEN) != 0 { put_new(q, now) }
                     got = r + 1
                 }
             }
@@ -382,14 +412,14 @@ pub fn state(r: u64, dev: u64) -> (u64, u64) {
     let q = queue(r)
     let e = entry(dev)
     if q == 0 { return (0, 0) }
-    (get(q, Q_SEQ), if e == 0 || get(st(), S_GIVEN) == NOBODY { 0 } else { mods(e) })
+    (get(q, Q_SEQ), if e == 0 || get(st(), S_GIVEN) == 0 { 0 } else { mods(e) })
 }
 
 /// Word `i` (0 to 3) of keyboard `dev`'s 256 bits, one a usage, set while
-/// the key is down; 0 while nobody is given records.
+/// the key is down; 0 while no records are given.
 pub fn down(dev: u64, i: u64) -> u64 {
     let e = entry(dev)
-    if e == 0 || i > 3 || get(st(), S_GIVEN) == NOBODY { 0 } else { get(e, 1 + i) }
+    if e == 0 || i > 3 || get(st(), S_GIVEN) == 0 { 0 } else { get(e, 1 + i) }
 }
 
 /// How many keyboards there are.
