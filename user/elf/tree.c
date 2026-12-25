@@ -47,7 +47,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
-#include <signal.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -1869,11 +1868,18 @@ static void kind_dir(const char *what, const char *path, const char *rel) {
 }
 static void kind_reaped(void) {
     char p[32];
+    int go[2];
+    (void)!pipe(go);
     pid_t c = fork();
-    if (c == 0) { pause(); _exit(0); }
+    if (c == 0) {
+        close(go[1]);
+        (void)!read(go[0], p, 1); /* until the parent is in its directory */
+        _exit(0);
+    }
+    close(go[0]);
     snprintf(p, sizeof p, "/proc/%d", (int)c);
     long a = r(chdir(p));
-    kill(c, SIGKILL);
+    close(go[1]);
     waitpid(c, NULL, 0);
     say("/proc/<a child>: chdir %ld; the child reaped, getcwd %s\n", a, here());
     chdir("/");
