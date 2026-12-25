@@ -95,7 +95,7 @@ def publish(a, name):
     for p in sorted(src.rglob('*')):
         if p.is_symlink() or not p.is_file():
             continue
-        if p.name in PUBLIC and p.stat().st_size <= 512 * 1024:
+        if (p.name in PUBLIC or (name == 'tx-normal' and p.name == 'session.log')) and p.stat().st_size <= 512 * 1024:
             q = dest / p.relative_to(src)
             q.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(p, q)
