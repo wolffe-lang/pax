@@ -2199,7 +2199,8 @@ tests/mpx6-smp.d/tree-bar.py holds every write in kernel/tree to one of these cl
 `read`) when every page of the file it needs is in memory and marked referenced, no access time is due, and every page of
 the buffer is the program's own, present and writable. It checks everything, copies the bytes to the buffer, then commits
 the permit. Any other call takes the lock as before, and so does one whose permit was taken back, by a signal say: it runs
-again from its start. What the read looks at, and why each word may be read there, is in notes/fs-census.tsv under
+again from its start. /proc/pax-cpus counts both on its line `reads answered A refused R`: every `pread64` tried is one or
+the other. What the read looks at, and why each word may be read there, is in notes/fs-census.tsv under
 `klock+read`.
 
 ### What a read leaves in its buffer
