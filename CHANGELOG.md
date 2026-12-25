@@ -187,12 +187,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `cpus: cache attributes the same on N processors (S set), pat 0x...`, and names each processor that was set.
   Rows CPU-PAT (tests/mpx6-cpus) and SMP-PAT (tests/mpx6-smp, a processor given the power-on table first).
 
+- **A display device, `/dev/display0`, and a way back from it.** One program at a time can hold the screen: it maps the
+  framebuffer's pixels with the kernel's own cache attributes, and `/dev/keys0` and `/dev/mouse0` speak to it alone. The
+  console keeps its text while it is not drawn. The kernel takes everything back when the holder releases it, closes
+  it, exits, crashes, execs or is killed, and before the last lines of a panic, a processor's fault and the machine's
+  end, whatever other processors are drawing. Ctrl+Alt+Backspace takes the display back and kills its holder. The mapping is left out
+  of a forked child and of the resident count; a system call given an address in it answers -EFAULT, and a touch
+  after the display has gone back is SIGBUS. Queries are positional reads, requests are one written record, and
+  there is no ioctl. Suite tests/mpx6-display.
+
 - **A key event device, `/dev/keys0`.** Every press and release on each PS/2 and USB keyboard as a 32-byte record: the
   key's USB HID usage, the modifiers after it, the keyboard's number and the time on CLOCK_MONOTONIC. The Super keys,
   Menu, Print Screen and Pause, which the console drops, are in it; a held key is one press. A positional read answers
-  which keys are down, for a reader that fell behind. The records are for the program that holds the display. Nothing can
-  hold it yet, so a shipped kernel's device gives none, and what is typed at the console is never queued. The
-  console's own input is unchanged. Suite tests/mpx6-display.
+  which keys are down, for a reader that fell behind. The records are for the program that holds the display, and at any other
+  time there are none, so what is typed at the console is never queued. The console's own input is unchanged. Suite
+  tests/mpx6-display.
 
 - **A pointer record's time is CLOCK_MONOTONIC's** (#1087). Records from `/dev/mouse0` were stamped with 10,000,000 ns
   a tick, while clock_gettime counts 10,000,151, so the two drifted apart by about 1.3 s a day. Row mouse-time

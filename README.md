@@ -1021,8 +1021,15 @@ The console supports:
 - `/dev/keys0` (root's, read only) is the key event device a display server will read: every press and release on
   each PS/2 and USB keyboard as a 32-byte record with the key's USB HID usage, the modifiers (both Super keys too) and
   the time on CLOCK_MONOTONIC, no keymap and no repeat (`tests/mpx6-display` states the record). It gives its records
-  to the program that holds the display; none can yet, so today it is silent, and what is typed at the console never
-  enters its queues.
+  to the program that holds the display and is silent at any other time, so what is typed at the console never enters
+  its queues.
+- `/dev/display0` (root's) is the screen for a display server. A positional read says what it is: its size in pixels and
+  millimetres, the bytes from one row to the next (never worked out from the width: 16384 for 2560 pixels on one
+  machine), the pixel's layout, the monitor's name. Writing a HOLD record gives one program the screen, the keys and the
+  mouse; that program then maps the pixels and says PRESENT after drawing. The console goes on underneath, and the
+  serial terminal with it. The screen, keys and mouse come back by themselves however that program ends: a release,
+  a close, an exit, a crash, an exec, SIGKILL, a kernel panic or the machine's end. **Ctrl+Alt+Backspace** takes them
+  back from a program that hangs, and kills it. `tests/mpx6-display` states every record and answer.
 - `usbraw` on the kernel's command line logs each pointer's descriptors and every report's bytes; `hidboot` reads
   every boot mouse by the boot protocol.
 
