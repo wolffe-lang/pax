@@ -671,6 +671,12 @@ expect("P2 the pointer's suite, judge and probe reach the pointer suite, not the
        has=["mpx6-pointer"], lacks=["mpx6-usb", "mpx2-heap"])
 expect("P2 the pointer's session reaches the pointer suite and yew's (px117: Y9)",
        plan(["tools/pointer-session"], **pr), "pr", ["mpx6-pointer", "mpx5-yew"])
+expect("P2 the key event device and the PS/2 bytes' reader reach the display suite and the USB suite's unit rows",
+       plan(["kernel/keys/keys.lu", "kernel/ps2_keys/ps2_keys.lu"], **pr), "pr", ["mpx6-display", "mpx6-usb"])
+expect("P2 the key session, its judge and its suite reach the display suite alone",
+       plan(["tools/key-session", "tests/mpx6-display", "tests/mpx6-display.d/judge-selftest"], **pr), "pr", ["mpx6-display"])
+expect("P2 the key probe reaches the display suite (user/elf is mpx5-users' too)",
+       plan(["user/elf/keyprobe.c"], **pr), "pr", has=["mpx6-display"], lacks=["mpx6-usb", "mpx2-heap"])
 expect("P2 the screen's storage reaches the console's suites and the pointer's (px117)",
        plan(["boot/screen.S"], **pr), "pr", has=["mpx6-pointer", "mpx3-screen", "mpx5-yew"])
 expect("P2 the mouse's probe reaches the USB suite (px109; user/elf is mpx5-users' too)",
