@@ -256,7 +256,6 @@ pub fn hold(pid: u64, at: u64, n0: u64, n1: u64) -> u64 {
     put(S_LO, 0)
     put(S_NAME, n0)
     put(S_NAME + 1, n1)
-    mouse.empty()
     keys.give(true, timer.mono_ns())
     HELD
 }
