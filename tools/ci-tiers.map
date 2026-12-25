@@ -513,6 +513,10 @@ kernel/virtio/*                 @net mpx3-sound mpx3-orchestra @disk
 # every inode change read back from the disk) is in @disk and is reached
 # by kernel/ext2 and kernel/fstab; its probe, user/elf/churn.c, is its own
 # by the derivation.
+# Its IOCOUNT-MEMORY rows read Buffers and Cached in /proc/meminfo, which
+# kernel/procfs prints from kernel/block's and kernel/tree's counts.
+kernel/procfs/*                 mpx6-ext2-cache
+kernel/tree/*                   mpx6-ext2-cache
 kernel/vblk/*                   @disk mpx5-den
 kernel/block/*                  @disk mpx5-den
 kernel/ext2/*                   mpx6-ext2 mpx6-part mpx6-root mpx6-journal mpx6-nodes @user mpx6-ext2-cache
