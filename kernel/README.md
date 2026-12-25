@@ -1310,12 +1310,25 @@ descriptors and every report's bytes.
 
 | module or file | what |
 |---|---|
-| `keys/` | presses and releases, one bounded queue a reader: `attach` (a keyboard's number, never reused in a boot), `event` (a record when the key's state changed; a repeat is none), `detach` (each key still down let go, then GONE), `ps2_attach` and `ps2` for the i8042's bytes; a frame of 126 records a reader, a record a full queue cannot take counted and the next one LOST; `state` and `down`, the keys down on a keyboard; `give`, who is given records: nobody in a shipped kernel, so nothing typed is queued or told |
+| `keys/` | presses and releases, one bounded queue a reader: `attach` (a keyboard's number, never reused in a boot), `event` (a record when the key's state changed; a repeat is none), `detach` (each key still down let go, then GONE), `ps2_attach` and `ps2` for the i8042's bytes; a frame of 126 records a reader, a record a full queue cannot take counted and the next one LOST; `state` and `down`, the keys down on a keyboard; `give`, whether there are records: only while the display is held, so nothing typed at the console is queued or told; `chord`, Ctrl+Alt+Backspace, whose Backspace no reader is told |
 | `ps2_keys/` | pure: scan code set 1 to HID usages, both Super keys, Menu, Print Screen without its shifts, Pause as a press and a release |
 | `xhci/`, `console/` | the feeds: each key of a USB boot report before the console's code table and before keyboards are merged; each i8042 byte beside the console's own reading of it. The console's bytes are what they were |
 | `files/` | `/dev/keys0` (char 60:2, root's 0600, from the first keyboard's arrival): read only, whole records, `poll` and epoll as `mouse0`; INFO and STATE, positional reads of an exact length at fixed places (`tests/mpx6-display` states them) |
 | `kmain_console.lu` | `keys: <k> keyboards, <e> edges, <r> records, <l> lost` at the end, only when a reader opened |
-| `kmain_usbcheck.lu` | 18 more invariants: the bytes, and the queue |
+| `kmain_usbcheck.lu` | 19 more invariants: the bytes, and the queue |
+
+## The display device
+
+| module or file | what |
+|---|---|
+| `display/` | which process holds the screen, and what the screen is: `hold`, `give_back` (the holder's pixels unmapped on every processor, the input back to the console, the console drawn; one line says who, why and how long), `hears`, whether a process may read the keys and the mouse, the three queries' words, the monitor's EDID. Below `sched/`, whose `display_back` is the way in: it takes the holder's space's word and wakes the readers |
+| `screen/` | **Held**: the console's cells kept and nothing drawn; `give_back` draws every cell and the pixels outside the grid |
+| `paging/`, `vm/` | the DEVICE leaf (bit 52): no copy in a fork, not counted resident, refused to system calls and debuggers; one range a process, `map_device`, taken away whole or not at all, SIGBUS once its leaves are gone |
+| `files/` | `/dev/display0` (char 60:1, root's 0600, where `fb/` attached the screen): the queries, the records written, the mapping, the event at the end of a hold; the last close gives the screen back |
+| `sched/`, `process/` | a process's end and its exec give the screen back; `display_keys` for Ctrl+Alt+Backspace |
+| `console/`, `xhci/` | while the display is held a key changes only the modifiers the console follows; it types nothing, and the mouse's records are dropped |
+| `panic/`, `smp/` | a fatal end stops the other processors, then takes the screen back without any lock, and so does the machine's end |
+| `kmain_displaycheck.lu` | 14 rows on a screen of ordinary memory: the held screen's drawing, a monitor's description, the whole buffer's size |
 
 ## Tracing stops (px102, in progress)
 
