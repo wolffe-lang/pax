@@ -164,7 +164,7 @@ say(frames_fixture(True), 'P8 a failed release build is logged and cannot make i
 
 # Exercise the actual build assignments in each suite without its prep, builds or boots.
 # Counts detect coverage drift; names of captures and local wrappers are not filters.
-SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 1, 'mpx6-journal': 12, 'mpx6-games': 2}
+SIBLING_COUNTS = {'mpx2-interrupts': 1, 'mpx2-heap': 1, 'mpx3-tree': 2, 'mpx6-journal': 12, 'mpx6-games': 2}
 BUILD_ASSIGNMENT = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)=\$\(([^()\n]+)\)')
 SHELL_FUNCTION = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\) \{[^\n]*\n.*?^}', re.M | re.S)
 
