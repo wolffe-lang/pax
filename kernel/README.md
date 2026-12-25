@@ -1741,7 +1741,7 @@ leaves the promised frames out.
 | `paging/` | PROMISED; `promise_range`, `promises`, `unpromise`, `back_promised`, `drop_promise`; `free_user` and `copy_user` count promises, `map_user` over one gives it back |
 | `vm/` | `back` takes a promised page's frame; cuts give their promises back (`unpromise_lazy`); `reserve_stack`; no stack is remapped (strict commit keeps it where its promises are): refused by name, -ENOMEM |
 | `process/` | `map_stack_exec` charges the stack and backs the pages `exec_stack_floor` says the vector fills, marking the rest; programs the kernel starts the same (`map_stack`); fork backs a CLONE_CHILD_SETTID word on a promised page of the copy |
-| `procfs/` | MemAvailable is free less promised |
+| `procfs/` | `/proc/meminfo`: MemAvailable is free less promised; Buffers is the block cache (`block.buffers`), Cached the frames the file tree holds (`tree.held`: file pages, shared memory, their index and directory frames); SwapTotal, SwapFree and SReclaimable are 0 |
 | `kmain_console.lu` | a promise outstanding when every frame is back after a run is a named panic |
 
 tests/mpx2-frames F10 exercises the count and the floor with every frame free. tests/mpx6-vm counts what an exec'd
