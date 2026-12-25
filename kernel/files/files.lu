@@ -1074,16 +1074,22 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
     2
 }
 
+/// The sequence word stored for a reader without the kernel lock.
+fn put_seq(a: u64, v: u64) {
+    // # Safety: as `get`; one aligned word, stored under the kernel lock.
+    unsafe { ((a + A_FDSEQ * 8) as *u64).atomic_store(v, Order.seq_cst) }
+}
+
 /// Descriptor `fd` made to name kind `k`, node `node`, open file `o`
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     let q = get(a, A_FDSEQ)
-    put(a, A_FDSEQ, q + 1)
+    put_seq(a, q + 1)
     put(a, fdw(fd, D_KIND), k)
     put(a, fdw(fd, D_NODE), node)
     put(a, fdw(fd, D_OF), o)
     put(a, fdw(fd, D_FLAGS), flags)
-    put(a, A_FDSEQ, q + 2)
+    put_seq(a, q + 2)
 }
 
 /// A new descriptor, the lowest free at or above `min`, naming a fresh
