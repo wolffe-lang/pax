@@ -574,6 +574,17 @@ pub fn ticks() -> u64 {
     count() // #598: a volatile read, never a value from before a call
 }
 
+/// A tick in CLOCK_MONOTONIC's nanoseconds (kernel/user's NS_PER_TICK).
+const MONO_NS: u64 = 10000151
+
+/// CLOCK_MONOTONIC's nanoseconds now, for a device's record (kernel/xhci's
+/// pointers): the same reckoning as clock_gettime's (kernel/user's
+/// `now_ns`), so a program can compare the two (tests/mpx6-usb's mouse-time
+/// holds them equal). It moves once a tick.
+pub fn mono_ns() -> u64 {
+    ticks() * MONO_NS
+}
+
 /// px131: tick interrupts delivered since `start`, whatever `ticks` says:
 /// a stretch with interrupts off longer than a tick delivers one.
 pub fn delivered() -> u64 {
