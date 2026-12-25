@@ -63,6 +63,11 @@
 //! free of the space (`rss_freed`, the present leaves the free found), a difference said in one line and the kernel
 //! stopped by name; the probe's getppid(0x5105cd01) says the counts so far.
 //!
+//! `pax.patwrong` (tests/mpx6-smp's pat kind, SMP-PAT): processor 1 is given the IA32_PAT a processor has at power-on
+//! (`pat_wrong`, which kernel/smp asks before each application processor checks its own), so the path that sets one runs
+//! whatever the bootloader left: that value's entry 5 is write-through, where the framebuffer's pages ask for
+//! write-combining.
+//!
 //! `pax.zerocheck` (tests/mpx6-smp's zerocheck kind, the ZERO-* rows): every page the kernel zeroes to hand a process,
 //! and every page table, is counted by its site (`zeroing`) and filled with 0x5a bytes just before it
 //! is zeroed, so a zeroing that falls short leaves bytes the probe reads; each new page table is read just after its
@@ -520,6 +525,13 @@ pub fn start() {
     unsafe { tsc_flags = tw }
     // the zeroing check (tests/mpx6-smp's zerocheck kind): every page zeroed for a process, and every page table,
     // counted by its site, filled with 0x5a bytes before its zeroing, and each new table read at once
+    if boot_info.cmdline_has("pax.patwrong") {
+        // # Safety: written once here, at the boot, before any application processor is released.
+        unsafe { patwrong = true }
+        log.put("testwords: pax.patwrong (a test kernel): cpu 1 given pat ")
+        log.hex(PAT_POWER_ON)
+        log.line(" before it checks its own")
+    }
     if boot_info.cmdline_has("pax.zerocheck") {
         let zp = frames.alloc() else 0
         if zp == 0 {
@@ -2381,6 +2393,17 @@ fn rss_report() {
     log.put(" mismatches ")
     log.dec(rss_get(RSS_MISS) as int)
     log.line("")
+}
+
+// --- the cache attributes (tests/mpx6-smp's pat kind, SMP-PAT) ---------------------------------------------------------
+/// The IA32_PAT a processor has at power-on (Intel SDM vol. 3A, the page attribute table): WB, WT, UC-, UC, twice.
+const PAT_POWER_ON: u64 = 0x0007040600070406
+var patwrong: bool = false // `pax.patwrong`
+
+/// kernel/smp, on application processor `cpu` before it checks its IA32_PAT: the value to load there first (0: none).
+pub fn pat_wrong(cpu: u64) -> u64 {
+    // # Safety: written once at the boot (`start`), before any application processor is released.
+    if unsafe { patwrong } && cpu == 1 { PAT_POWER_ON } else { 0 }
 }
 
 // --- the TSC's answer to a relative wait (tests/mpx6-smp's tscwait kind, TSC-AFTER and TSC-AFTER-FALLBACK) ---------------

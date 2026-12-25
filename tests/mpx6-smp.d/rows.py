@@ -571,6 +571,10 @@ NX_ROUNDS = {'one': 3, 'two': 25}
 # was skipped that show the kernel remembered "nothing to take" (a held thread's 200 ms are 20 ticks of a spinning parent)
 NP_ROUNDS, NP_FORCED = 15, 10
 NP_SKIPPED = {'calls': 200, 'spins': 10}
+# SMP-PAT (the pat kind): the test kernel's word line, and the PAT a processor has at power-on (Intel SDM vol. 3A, the
+# page attribute table), which the word gives processor 1: its entry 5 is write-through, not write-combining
+PAT_POWER_ON = '0x0007040600070406'
+PAT_WORD = f'testwords: pax.patwrong (a test kernel): cpu 1 given pat {PAT_POWER_ON} before it checks its own'
 # The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
 # the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
 # wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
@@ -590,7 +594,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late', 'stackgive', 'exitnotice',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock', 'readoff', 'readfast'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'pat', 'text', 'acct', 'rp3b', 'clock', 'readoff', 'readfast'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2650,6 +2654,26 @@ elif a.kind in ('tscwait', 'tscfallback'):
         if not done or done[2] != '0':
             why.append('no `SMP-TSC done` line with every worker ended 0')
         say(row, why, info)
+elif a.kind == 'pat':
+    # Each application processor holds its IA32_PAT to the boot processor's before it runs a thread. The test kernel
+    # given `pax.patwrong` gives processor 1 the power-on value first, so the path that sets one runs in every take,
+    # whatever the bootloader left. A boot without the word's line is not a reading.
+    if PAT_WORD not in text:
+        no_reading('SMP-PAT', f'no `{PAT_WORD}` line: not a test kernel given pax.patwrong')
+    else:
+        why = [f'the kernel said: {x[:300]}' for x in bad_lines(ending=True)[:1]]
+        came = re.findall(r"^cpus: cpu (\d+) came with pat (0x[0-9a-f]{16}), set to the boot processor's$", text, re.M)
+        same = re.findall(rf'^cpus: cache attributes the same on {N} processors \((\d+) set\), pat (0x[0-9a-f]{{16}})$',
+                          text, re.M)
+        if came.count(('1', PAT_POWER_ON)) != 1:
+            why.append(f'cpu 1 not named once as set from {PAT_POWER_ON}: {came}')
+        if len(same) != 1:
+            why.append(f'{len(same)} lines saying {N} processors the same, 1 wanted')
+        elif int(same[0][0]) != len(came):
+            why.append(f'{same[0][0]} said set, {len(came)} named')
+        elif same[0][1] == PAT_POWER_ON:
+            why.append(f'the processors agree on the power-on value {PAT_POWER_ON}')
+        say('SMP-PAT', why, [f'{len(came)} processor(s) named and set, {N} the same after'])
 elif a.kind == 'futexoff':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     fx = runpy.run_path(str(pathlib.Path(__file__).with_name('futexoff-runtime.py')))

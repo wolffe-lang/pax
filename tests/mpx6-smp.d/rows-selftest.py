@@ -1080,6 +1080,29 @@ case('tscafter fallback: an early answer is red', tsc_text(kind='tscfallback', f
      TFA, TWP, {'TSC-AFTER-FALLBACK'}, why=r"1 answers before the clock's")
 case('tscafter fallback before the TSC path: no call compared is red', tsc_text(calls=0, **FB), TFA, TWP,
      {'TSC-AFTER-FALLBACK'}, why=r'0 calls compared')
+# The cache attributes (SMP-PAT, the pat kind): processor 1 given the power-on PAT, named, set, and all alike after
+PTW = 'testwords: pax.patwrong (a test kernel): cpu 1 given pat 0x0007040600070406 before it checks its own\n'
+PTC = "cpus: cpu 1 came with pat 0x0007040600070406, set to the boot processor's\n"
+
+
+def pat_text(word=PTW, came=PTC, reset=1, on=4, pat='0x0000010500070406', extra=''):
+    same = f'cpus: cache attributes the same on {on} processors ({reset} set), pat {pat}\n' if on else ''
+    return word + came + same + head('end') + extra + 'SMP-END asking reboot(2) halt\nhalt\n'
+
+
+PTA = ['--kind', 'pat', '--smp', '4']
+case('pat green', pat_text(), PTA, {'SMP-PAT'}, set(), says=r'1 processor\(s\) named and set, 4 the same after')
+case('pat: others the bootloader left are named too', pat_text(came=PTC + PTC.replace('cpu 1', 'cpu 3'), reset=2), PTA,
+     {'SMP-PAT'}, set(), says=r'2 processor\(s\) named and set')
+case('pat before the check: nothing said is red', pat_text(came='', on=0), PTA, set(), {'SMP-PAT'},
+     why=r'cpu 1 not named once .*0 lines saying 4 processors the same')
+case('pat: named but not alike after is red', pat_text(on=0), PTA, set(), {'SMP-PAT'}, why=r'0 lines saying 4')
+case('pat: the wrong value kept is red', pat_text(came='', reset=0), PTA, set(), {'SMP-PAT'}, why=r'cpu 1 not named once')
+case('pat: one said set and none counted is red', pat_text(reset=0), PTA, set(), {'SMP-PAT'}, why=r'0 said set, 1 named')
+case('pat: all set to the power-on value is red', pat_text(pat='0x0007040600070406'), PTA, set(), {'SMP-PAT'},
+     why=r'agree on the power-on value')
+case('pat: a panic is red', pat_text(extra='PANIC something\n'), PTA, set(), {'SMP-PAT'}, why=r'the kernel said: PANIC')
+case('pat misfire: no word line is no reading', pat_text(word=''), PTA, set(), set(), noread={'SMP-PAT'})
 # The zeroing check (the ZERO-* rows, the zerocheck kind at 1 and at 16 processors): the test kernel fills each page it
 # is about to zero for a process first and counts each zeroing by its site; the probe reads every page it is handed at
 # its first read, a worker a processor (zero-probe.h)
