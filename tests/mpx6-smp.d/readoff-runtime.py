@@ -13,7 +13,7 @@ READ-RACE-WRITE    the page rewritten with half of it read: all of the old bytes
 READ-DRAIN         readers in a loop on every other processor while one thread truncates to 100 bytes and refills
                    1,000 times: every truncate returns, at least one having waited, and no answer of at least 1,000 is
                    torn; the longest truncate and refill is printed, not gated
-READ-SHORT-PROMISE the ordinary pread64 beside signals and truncates, 4,000 calls: the bytes counted are the file's;
+READ-SHORT-PROMISE the ordinary pread64 beside signals and truncates, 4,000 calls, 40 of them short: the bytes counted are the file's;
                    bytes between the count and the length asked are the program's own or the same file's (not promised to
                    be untouched); bytes past the length asked are never touched
 READ-RACE-EXEC     a sibling's exec moves the process area while the reader is inside it: 10 rounds, each ended by the
@@ -30,7 +30,7 @@ FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first 
         'drain': 'truncates D longest-us D waits D reads D torn D',
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
         'exec': 'rounds D ended D waits D last S'}
-MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET = 50, 200, 1000, 1000, 4000, 10, 5
+MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET, SHORTS = 50, 200, 1000, 1000, 4000, 10, 5, 40
 
 
 def parse(text, tag):
@@ -68,8 +68,8 @@ def evaluate(text, stopped=False):
             if not v['waits']:
                 why.append('no truncate waited for a reader')
         elif k == 'promise':
-            if v['calls'] != CALLS or not v['short'] or not v['signals']:
-                why.append(f"{v['calls']} calls, {v['short']} short, {v['signals']} signals: not exposed")
+            if v['calls'] != CALLS or v['short'] < SHORTS or not v['signals']:
+                why.append(f"{v['calls']} calls, {v['short']} short, {v['signals']} signals: not exposed ({CALLS} calls, {SHORTS} short wanted)")
             for name, what in (('bad-head', "calls failed or counted bytes not the file's"),
                                ('bad-rest', "calls left bytes under the length asked neither the program's nor the file's"),
                                ('past', 'calls touched bytes past the length asked')):
@@ -142,7 +142,7 @@ def selftest():
             cases.append((f'{k}: 49 met', fixture(**{k: ('waits 196', 'waits 49')}), False, {row}))
         cases.append((f'{k}: a round lost', fixture(**{k: ('rounds 200', 'rounds 199')}), False, {row}))
     for old, new in (('bad-head 0', 'bad-head 1'), ('bad-rest 0', 'bad-rest 1'), ('past 0', 'past 1'),
-                     ('short 700', 'short 0'), ('signals 3000', 'signals 0'), ('calls 4000', 'calls 3999')):
+                     ('short 700', 'short 39'), ('signals 3000', 'signals 0'), ('calls 4000', 'calls 3999')):
         cases.append((f'promise: {new}', fixture(promise=(old, new)), False, {'READ-SHORT-PROMISE'}))
     bad = []
     for name, text, stopped, want in cases:
