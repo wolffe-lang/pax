@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 MIB = 1 << 20
+ESP_MIB = 64  # the live stick's ESP, unless a caller asks for one that fits its files
 TITLE = 'PAX installer / Choose a disk (read-only)'
 PROMPT = 'Disk choice: '
 KEYS = 'Keys: n/p next/previous, disk number selects, q quits.'
@@ -34,6 +35,13 @@ def run(*argv):
     if p.returncode:
         raise RuntimeError(f'{argv}: {p.returncode}\n{p.stdout[-4096:]}\n{p.stderr[-4096:]}')
     return p.stdout
+
+
+def esp_fit_mib(*paths):
+    """64 MiB, or the next multiple of 64 MiB that holds these files with 4 MiB to spare (both FATs, the
+    directories, cluster rounding)."""
+    need = sum(Path(p).stat().st_size for p in paths) + 4 * MIB
+    return max(ESP_MIB, -(-need // (ESP_MIB * MIB)) * ESP_MIB)
 
 
 def size_image(path, mib):
@@ -74,7 +82,8 @@ def panels(text):
 
 
 def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None,
-            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=(), include_installer=True):
+            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=(), include_installer=True, esp_mib=ESP_MIB):
+    # esp_mib='fit': an ESP sized to the files it holds (esp_fit_mib); every other caller keeps 64 MiB.
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
         f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
@@ -89,21 +98,23 @@ def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks",
     run(repo/'tools/mkinitramfs', work/'initramfs.cpio', *executable,
         '/bin/mount='+str(mount/'mount')+':755',
         '/etc/pax-run='+str(work/'run')+':644', '/mnt/:755', *extra, *extra_paths)
+    copies = ((limine/'BOOTX64.EFI', '/EFI/BOOT/BOOTX64.EFI'),
+              (limine/'limine-bios.sys', '/boot/limine/limine-bios.sys'),
+              (work/'limine.conf', '/boot/limine/limine.conf'),
+              (kernel, '/boot/pax'), (work/'initramfs.cpio', '/boot/initramfs.cpio'),
+              (work/'allow', '/pax/install-targets'))
+    esp = esp_fit_mib(*(source for source, _ in copies)) if esp_mib == 'fit' else esp_mib
     stick = work/'live.img'
-    size_image(stick, 67)
-    run(dt/'paxgpt', '--seed', 'screen-live', stick, '1:esp:4096:135167:esp', '3:bios:2048:4095:bios')
+    size_image(stick, esp + 3)
+    run(dt/'paxgpt', '--seed', 'screen-live', stick, f'1:esp:4096:{4096 + esp * 2048 - 1}:esp', '3:bios:2048:4095:bios')
 
     def fat(*args):
         return run(dt/'paxfat', '--offset', 2*MIB, *args)
 
-    fat('mkfs', stick, 64*MIB, 'PAX-ESP')
+    fat('mkfs', stick, esp*MIB, 'PAX-ESP')
     for d in ('/EFI', '/EFI/BOOT', '/boot', '/boot/limine', '/pax', '/pax/logs'):
         fat('mkdir', stick, d)
-    for source, dest in ((limine/'BOOTX64.EFI', '/EFI/BOOT/BOOTX64.EFI'),
-                         (limine/'limine-bios.sys', '/boot/limine/limine-bios.sys'),
-                         (work/'limine.conf', '/boot/limine/limine.conf'),
-                         (kernel, '/boot/pax'), (work/'initramfs.cpio', '/boot/initramfs.cpio'),
-                         (work/'allow', '/pax/install-targets')):
+    for source, dest in copies:
         fat('copy', stick, source, dest)
     run(limine/'limine', 'bios-install', stick, '3')
 

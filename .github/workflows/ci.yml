@@ -7343,6 +7343,45 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  mpx6-confirm:
+    # pax#1056: the confirmed installer's checkers (UEFI only, still refusing before writing): its
+    # transaction end to end, the earlier stages' drivers, the phrase and the accounts, and the BIOS refusal.
+    # Every row names its own firmware, so the whole suite runs on the merge leg too. KVM when the plan says
+    # so; on TCG (the weekly run, a dispatch asking it) the script widens every row's bounds. Only the
+    # public half of its work directory is kept: a password step's terminal output never leaves the runner.
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-confirm')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - if: needs.plan.outputs.kvm == 'yes'
+        run: tools/kvm-open
+
+      - name: qemu, ovmf, the compilers and the filesystem checkers (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make dosfstools mtools e2fsprogs
+          qemu-system-x86_64 --version
+          df -h . | tail -n 1
+      - name: the confirmed installer's checkers and the BIOS refusal
+        run: tests/mpx6-confirm $PAX_LEGS
+      - name: keep the rows' public receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-confirm
+          path: build/mpx6-confirm/public/**
+          retention-days: 14
+          if-no-files-found: error
+
   mpx6-fsck:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-fsck')
@@ -7942,6 +7981,7 @@ jobs:
       - mpx6-disktools
       - mpx6-install
       - mpx6-kasumi
+      - mpx6-confirm
       - mpx6-fsck
       - mpx6-games
       - mpx6-usb
