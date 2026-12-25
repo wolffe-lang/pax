@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf | --only jq]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only jf | --only wx | --only wxr | --only ww | --only xf | --only jq]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -171,6 +171,15 @@
 #       -checkpoint, -delay, -drop-post, -drop-mark, -drop-checkpoint,
 #       -drop-empty). After WW on every tier and firmware, or alone with
 #       --only jq.
+#   JOURNAL-FAST (tests/mpx6-journal.d/jfast.py): the tier's
+#       kmain_console at 4 processors on a whole-disk ext3 volume; init
+#       (jfast.c) makes 600 directories on the first processor, a 5-tick
+#       spin with no system call after each, while every other processor
+#       sends empty private futex wakes that the wake answer serves before
+#       the kernel lock. The most ticks a due boundary waited for its
+#       locked entry (/proc/pax-cpus' `journal due-longest`) at most 1,
+#       some fast answers refused for the journal veto, none due at the
+#       end; or alone with --only jf.
 #   J901 pax#901's rows (tests/mpx6-journal.d/j901.py): kmain_console built
 #       on a copy of kernel/ given tests/mpx6-journal.d/j901-witness.py's
 #       test-only lines (each failed command said where it finished) and
@@ -231,7 +240,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf | --only jq] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf | --only jf | --only jq] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -246,7 +255,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf|jq|j901) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww, xf, jq or j901" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf|jq|j901|jf) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww, xf, jq, j901 or jf" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -583,6 +592,52 @@ j901_rows() { # tier leg kernel
     [ "$jrc" = 0 ] && say "PASS J901 $1 $2: a device failure counted against the volumes it touched" \
         || bad "J901 $1 $2: j901.py exit $jrc (its rows above)"
 }
+
+# JOURNAL-FAST for one tier and firmware: jfast.py and the tier's kmain_console (the wake answer's).
+jf_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-jf-$1-$2 jrc=0
+    rm -rf "$out"
+    python3 -I "$D/jfast.py" --kernel "$3" --firmware "$2" "$out" || jrc=$?
+    [ "$jrc" = 0 ] || bad "JOURNAL-FAST $1 $2: jfast.py exit $jrc (its row above)"
+}
+
+if [ "$only" = jf ]; then
+    # JOURNAL-FAST alone: kmain_console per tier, then jfast.py per leg.
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf" cc
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    python3 -I -B "$D/jfast.py" --selftest || bad "JOURNAL-FAST: jfast.py --selftest"
+    mkdir -p "$PAX_BUILD" "$work"
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
+            say "built $tier kmain_console: elf $(sha256_of "$elf")"
+        else
+            bad "JOURNAL-FAST $tier: kmain_console: tools/build-kernel"
+        fi
+    done
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
+                bad "uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1"
+            else
+                say "SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)"
+            fi
+            continue
+        fi
+        for tier in $tiers; do
+            [ -f "$work/$tier/kmain_console.elf" ] || continue
+            ran=$((ran + 1))
+            jf_rows "$tier" "$leg" "$work/$tier/kmain_console.elf"
+        done
+    done
+    [ "$ran" -gt 0 ] || { say "FAIL: no JOURNAL-FAST boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal (JF): PASS" || say "mpx6-journal (JF): FAIL"
+    exit "$fail"
+fi
 
 if [ "$only" = j901 ]; then
     wolf=${PAX_WOLF:-wolf}
@@ -1220,6 +1275,9 @@ if txs and "commit at" in txs[0]:
 
         # --- J901: pax#901's rows: a device failure counted against the volumes it touched -----
         j901_rows "$tier" "$leg" "$images/$tier/j901/kmain_console.elf"
+
+        # --- JOURNAL-FAST: a due boundary served at once under a wake storm -------------------
+        jf_rows "$tier" "$leg" "$elf"
 
         # --- JR: the ext3 journal's replay through the mount (#604) ---------------------------
         # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
