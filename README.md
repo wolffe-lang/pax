@@ -160,8 +160,16 @@ over the file, and `pax.services=hooks` is the way back for one boot. With neith
 `alpha` nor `hooks` (init says so), the boot is the hooks', as before. Under alpha a hook of `/etc/pax-boot.d` still
 runs unless a unit has its name (`/usr/lib/alpha/units/NAME.unit` or `/etc/alpha/units/NAME.unit`). When alpha ends,
 init says so in one line and starts it again a second later, doubling to a minute while it keeps ending at once. When
-there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs. No unit ships yet, so
-alpha has nothing to start and the hooks do what they did.
+there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs.
+
+**The units the images ship** (`user/units`, in `/usr/lib/alpha/units`) do what the hooks `burrowd` and `logd` do.
+`burrowd-key` makes the host key when there is none and shows its fingerprint; `burrowd` starts only once that is
+done. burrowd and logd are started again however often they end, a second later and doubling to five minutes.
+`alpha status` shows them to anyone; `sudo alpha restart burrowd` leaves the ssh
+sessions that are open alone. If alpha itself is killed, init starts it again and the services go on, but the new
+alpha shows them as `failed` and does not watch them: it starts one again only once the old one has ended. `pax-upgrade` and `pax-boot`
+stay hooks: both write the EFI partition and they share no lock, so init runs them one after the other. A build of
+the images has the image's own alpha read the units, and stops on an error or a warning (`tools/check-image-units`).
 
 These run once a boot whatever happens at the console: `exec /bin/login` in a shell logs in again in that session
 but runs no hook a second time, restarts no service, keeps sudo's records and writes no second boot record (login
