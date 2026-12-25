@@ -1172,12 +1172,13 @@ fn pty_put_kernel(a: u64, fd: u64, src: u64, n: u64) -> u64 {
 /// is -ENOSPC), and a pty's slave hung up (whose `write` is -EIO).
 /// px130's /dev/kmsg (11) and settings of /proc/sys/kernel (12) are
 /// among them too, by this rule; Linux's answer for those two is not
-/// measured.
+/// measured. A process's mem file, whose `write` is 4's too (`mem_io`),
+/// takes no copy: -EINVAL, as on Linux (`tests/mpx3-tree`'s kinds-user).
 fn copies_to(a: u64, t: u64, fd: u64) -> bool {
     if t == 10 {
         return kind(a, fd) == K_PTM || !console.hung(pty.tty(pts_no(node_of(a, fd))))
     }
-    t == 0 || t == 1 || t == 3 || t == 4 || t == 9
+    t == 0 || t == 1 || t == 3 || (t == 4 && kind(a, fd) == K_FILE) || t == 9
 }
 
 /// px141: the background rule a copy onto descriptor `fd` (target `t`)
