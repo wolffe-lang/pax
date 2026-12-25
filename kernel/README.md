@@ -2172,3 +2172,26 @@ several frames, a refused frame, a text past its frames and more than sixteen de
 |---|---|
 | `procfs/` | `frames_of`, `TEXT_FRAMES`, `PAXCPUS_FRAMES`, `PAXHELD_FRAMES`, `PAXIO_FRAMES`, `GIVEN_LINES`, `DEV_NAME_MAX`; `put_b` past a frame's end (`take_text_frame`), `text_end` (whole or -ENOMEM), `text_free`, `text_at`; every processor's line on /proc/pax-cpus and /proc/pax-held |
 | `files/` | a generated file's read through `procfs.text_at`; its last close and a failed open give its frames back (`procfs.text_free`) |
+
+## Readers without the kernel lock
+
+A system call answered before the kernel lock runs under an open return permit, interrupts off (kernel/fastcall,
+kernel/sched). A file read made there could meet a change half made, so each such change keeps the readers out. No call
+reads a file this way yet; the rules stand first.
+
+- **An inode's bar** (kernel/tree's `bar_readers`, `unbar_readers`, `barred`; boot/tree.S's `pax_tree_bars`, a count for
+  each inode). The changer holds the kernel lock, raises the count, and on the first raise waits for the permits open on
+  other processors (kernel/sched's `readers_gone`). The reader opens its permit, then reads the count, and goes the
+  locked way when it is not 0; it never waits. Each side stores before it loads with a locked operation between, so at
+  least one sees the other. Barred: `write`, `truncate`, a punched hole, an inode's end, a reclaimed leaf, a deepened
+  index, a volume node's size and stamps. Not barred, because a reader sees either the old word or the new and both are
+  right: a filled frame or index frame put where there was none.
+- **The wait** ends for each processor when its permit closes or its count of ended permits (kernel/percpu's
+  `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
+  after seconds is a named panic.
+- **A descriptor's words** are stored by kernel/files' `install` between two moves of `A_FDSEQ`: odd means under change.
+- **The process area** moves at an exec by a thread that is not the leader. `exec_alone` ends the other threads, waits
+  for the permits open, then moves it.
+- The kernel lock is never given back while an inode is barred: a thread ended there would leave it barred.
+
+tests/mpx6-smp.d/tree-bar.py holds every write in kernel/tree to one of these classes; a new write without one is red.
