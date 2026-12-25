@@ -559,12 +559,10 @@ pub fn gid(i: u64) -> u64 {
 
 /// Inode `i` is gone for good: its bytes given back, its record free.
 fn inode_free(i: u64) {
-    bar_readers(i)
     cut(i, 0)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR
     let p = ig(i, I_PARENT)
     ip(i, I_MODE, 0)
-    unbar_readers(i)
     ip(i, I_NEXT, st(S_FREE))
     put_st(S_FREE, i + 1)
     put_st(S_LIVE, st(S_LIVE) - 1)
