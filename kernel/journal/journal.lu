@@ -117,6 +117,7 @@ use block
 use jdue
 use frames
 use log
+use timer
 use vblk
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
@@ -1012,6 +1013,11 @@ pub fn begin(v: u64) {
     refresh() // px259 (Car 3c): the journal veto follows
 }
 
+/// The tick a boundary became due, plus one (0: none due), and the most ticks one stayed due since the boot
+/// (`due_longest`, /proc/pax-cpus' `journal due-longest` line): how long the veto's next locked entry took to come.
+var due_at: u64 = 0
+var due_most: u64 = 0
+
 /// px259 (Car 3c): the journal veto (kernel/jdue) set while any active volume's running transaction has reached HIGH
 /// (a boundary due at the next call's entry), cleared otherwise; called after every write of J_RUN or J_ACTIVE.
 fn refresh() {
@@ -1024,6 +1030,29 @@ fn refresh() {
         v += 1
     }
     jdue.set(due)
+    let now = timer.ticks() + 1
+    // # Safety: two words of this module, under the kernel lock as every call here.
+    unsafe {
+        if due != 0 && due_at == 0 {
+            due_at = now
+        } else if due == 0 && due_at != 0 {
+            if now - due_at > due_most {
+                due_most = now - due_at
+            }
+            due_at = 0
+        }
+    }
+}
+
+/// The most ticks a due boundary waited for the locked entry that served it, since the boot (one due now counts with its
+/// wait so far), and whether one is due now.
+pub fn due_longest() -> (u64, u64) {
+    let now = timer.ticks() + 1
+    // # Safety: as `refresh`.
+    unsafe {
+        let open = if due_at != 0 { now - due_at } else { 0 }
+        (if open > due_most { open } else { due_most }, if due_at != 0 { 1 } else { 0 })
+    }
 }
 
 /// Whether volume `v` writes through its journal.
