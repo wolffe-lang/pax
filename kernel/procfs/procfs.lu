@@ -152,6 +152,7 @@ use vm
 use volume
 // pax#849: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
 use elf
+use event
 
 // px146: /proc/pax-security's reads (boot/fpu.S's CPUID, boot/cpu.S's RDMSR,
 // boot/isr.S's IST stacks).
@@ -203,9 +204,9 @@ var gen_failed: u64 = 0
 var text_refused: u64 = 0
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 72
+pub const ENTRIES: u64 = 73
 /// No entry.
-pub const NONE: u64 = 72
+pub const NONE: u64 = 73
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -297,6 +298,9 @@ pub const PAXCPUS: u64 = 62
 /// px261: `/proc/pax-io`, kernel/block's and the cache's counters (`paxio`), in `/proc`, read-only, every account's to
 /// read. Kept apart from /proc/pax-cpus, whose one page the processors' lines need.
 pub const PAXIO: u64 = 71
+/// pax#1092: `/proc/pax-ready`: what waiting holds now (`paxready`): the epoll objects, their registrations and the
+/// eventfds in use, and the open files with their most, in `/proc`, read-only, every account's to read.
+pub const PAXREADY: u64 = 72
 /// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
 pub const PAXSEC: u64 = 63
@@ -402,6 +406,7 @@ const G_DMESG: u64 = 32 // px130
 const G_PRINTK: u64 = 33
 const G_PAXCPUS: u64 = 34
 const G_PAXIO: u64 = 41 // px261
+const G_PAXREADY: u64 = 45 // pax#1092 (42 to 44 are test builds')
 const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
@@ -531,7 +536,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -824,6 +829,7 @@ pub fn name(e: u64) -> str {
     if e == PAXRAND { return "pax-random" } // dw02
     if e == PAXCPUS { return "pax-cpus" }
     if e == PAXIO { return "pax-io" } // px261
+    if e == PAXREADY { return "pax-ready" } // pax#1092
     if e == PAXSEC { return "pax-security" } // px146
     if e == CMDLINE { return "cmdline" }
     if e == PAXFSTAB { return "pax-fstab" } // pax#599
@@ -980,7 +986,7 @@ pub fn parent(r: u64) -> u64 {
     }
     if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO { return 0 }
+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
@@ -1033,6 +1039,7 @@ fn gen(r: u64) -> u64 {
     if e == PAXRAND { return G_PAXRAND } // dw02
     if e == PAXCPUS { return G_PAXCPUS }
     if e == PAXIO { return G_PAXIO } // px261
+    if e == PAXREADY { return G_PAXREADY } // pax#1092
     if e == PAXSEC { return G_PAXSEC } // px146
     if e == CMDLINE { return G_KCMDLINE }
     if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
@@ -1558,6 +1565,35 @@ fn paxcpus(base: u64) -> u64 {
         i += 1
     }
     n
+}
+
+/// pax#1092: `/proc/pax-ready`'s text at `base`, a line each, kernel/event's counts:
+///   epolls N          epoll objects in use
+///   registrations N   what they watch, in every object together (those of closed files not yet cleared among them)
+///   eventfds N        eventfds in use
+///   open-files N M    open files in use, and the most there can be (/proc/sys/fs/file-nr's numbers): what each epoll
+///                     object and eventfd needs one of
+///   made E V          epoll objects and eventfds made since the boot
+///   refused N         calls refused by name since the boot (an object or a registration no frame was left for, a
+///                     registration past an object's most, a flag PAX does not take)
+fn paxready(base: u64, files: u64, files_max: u64) -> u64 {
+    var n = ready_line(base, 0, "epolls ", event.count(event.C_EPOLLS))
+    n = ready_line(base, n, "registrations ", event.count(event.C_REGS))
+    n = ready_line(base, n, "eventfds ", event.count(event.C_EVENTFDS))
+    n = put_s(base, n, "open-files ")
+    n = put_dec(base, n, files)
+    n = ready_line(base, n, " ", files_max)
+    n = put_s(base, n, "made ")
+    n = put_dec(base, n, event.count(event.C_EP_MADE))
+    n = ready_line(base, n, " ", event.count(event.C_EV_MADE))
+    ready_line(base, n, "refused ", event.count(event.C_REFUSED))
+}
+
+/// `label`, then `v` in decimal and a newline, at `at`.
+fn ready_line(base: u64, at: u64, label: str, v: u64) -> u64 {
+    var n = put_s(base, at, label)
+    n = put_dec(base, n, v)
+    put_b(base, n, 10)
 }
 
 /// px261: `/proc/pax-io`'s text at `base`: kernel/block's counters (`block.io_count`), each count since the boot, one
@@ -3508,6 +3544,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = put_textpad(base, n, testwords.text_pad())
     } else if g == G_PAXIO {
         n = paxio(base) // px261
+    } else if g == G_PAXREADY {
+        n = paxready(base, files, files_max) // pax#1092
     } else if g == G_PAXLAT {
         n = paxlat(base) // px131
     } else if g == G_PAXRAND {
