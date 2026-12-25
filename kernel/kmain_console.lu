@@ -90,6 +90,7 @@ use bootlog
 use bootmark
 use console
 use dhcp
+use display
 use fb
 use fpu
 use frames
@@ -624,6 +625,7 @@ export fn kmain() {
     paging.report(limine, before)
     let fb_on = if triage.off("nofb") { false } else { fb.start(pml4) } // px19: the screen, when there is one
     if fb_on {
+        display.start() // /dev/display0
         bootmark.stage(bootmark.FRAMEBUFFER) // px118
     } else if !triage.off("nofb") {
         refused(fb.why_code()) // px118: declined past the entry's judgement (its address, a mapping, the grid)
