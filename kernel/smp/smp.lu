@@ -876,7 +876,7 @@ fn hold_pat(rec: u64) {
     // (the boot processor's CPUID; the same CPU model's).
     let found = unsafe { pax_rdmsr(IA32_PAT) }
     percpu.put(rec, percpu.PAT_FOUND, found)
-    if found != want {
+    if found != want && want == 0 {
         // # Safety: cpu.S's change of the PAT, interrupts off, to the value
         // the boot processor runs with.
         unsafe { pax_set_pat(want) }
