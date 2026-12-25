@@ -11,6 +11,15 @@
  *   displayprobe end        the first process ends while a child that ignores
  *                           every signal it can holds the screen and draws
  *
+ * And by hand at a real machine, best over ssh, with no host to answer:
+ *
+ *   displayprobe look       what the display says it is; nothing is held
+ *   displayprobe show N     holds the screen N seconds (10; at most 60) with a
+ *                           picture to judge by eye, then says how fast the
+ *                           pixels were written
+ *   displayprobe hang       holds it and stops answering, every signal blocked,
+ *                           for Ctrl+Alt+Backspace; ends by itself after 60 s
+ *
  * The first process never holds. It forks a child for each row, which does,
  * and talks with the host over the console: `DPYSTEP <row> <k>`, on which the
  * host does the step's actions (tools/display-session's STEPS: keys, the
@@ -583,8 +592,73 @@ static void held_by_child(const char *row) {
     step(row, 0);
 }
 
+/* ---- by hand ---- */
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+
+static int look(void) {
+    struct info in = {0};
+    struct output o = {0};
+    int fd = open("/dev/display0", O_RDONLY | O_CLOEXEC), e = err(fd);
+    if (e == 0) e = ask_at(fd, &in, sizeof in, AT_INFO);
+    if (e == 0) e = ask_at(fd, &o, sizeof o, AT_OUTPUT(0));
+    if (e == 0) e = ask_at(fd, &fb, sizeof fb, AT_BUFFER(0));
+    if (e) { printf("display0: %s\n", strerror(-e)); return 1; }
+    printf("held by       %s\n", in.state == 0 ? "the console" : in.state == 1 ? "this program" : "another program");
+    printf("monitor       %.4s \"%.16s\" product %04x serial %08x\n", o.maker, o.model, o.product, o.serial);
+    printf("size          %u x %u pixels, %u x %u mm\n", o.width, o.height, o.mm_w, o.mm_h);
+    printf("a row         %u bytes (the pixels take %u)\n", fb.stride, fb.width * 4);
+    printf("buffer        %llu bytes, %s\n", (unsigned long long)fb.bytes, fb.flags & 2 ? "write-combining" : "UNCACHED");
+    printf("colours       %u bits, red at %u, green at %u, blue at %u\n", fb.bpp, fb.rs, fb.gs, fb.bs);
+    return 0;
+}
+
+/* A white line on the outermost pixels, eight colour bars above a grey ramp, and a white line down from the top left
+ * corner, one pixel right for one down: a wrong row length slants the bars and breaks it. */
+static void judged(void) {
+    for (uint32_t y = 0; y < fb.height; y++) {
+        volatile uint32_t *p = (volatile uint32_t *)(map + (uint64_t)y * fb.stride);
+        for (uint32_t x = 0; x < fb.width; x++) {
+            uint32_t b = 7 - x * 8 / fb.width, g = x * 255 / (fb.width - 1), white = 255u << fb.rs | 255u << fb.gs | 255u << fb.bs;
+            uint32_t bars = (b & 2 ? 255u << fb.rs : 0) | (b & 4 ? 255u << fb.gs : 0) | (b & 1 ? 255u << fb.bs : 0);
+            int edge = x == 0 || y == 0 || x == fb.width - 1 || y == fb.height - 1 || x == y;
+            p[x] = edge ? white : y < fb.height / 2 ? bars : g << fb.rs | g << fb.gs | g << fb.bs;
+        }
+    }
+}
+
+static int by_hand(const char *mode, int seconds) {
+    int hang = !strcmp(mode, "hang"), frames = 0;
+    printf("pid %d holds the screen %s; from another terminal: sudo kill -9 %d\n", (int)getpid(),
+           hang ? "until Ctrl+Alt+Backspace" : "for a moment", (int)getpid());
+    int e = take(1);
+    if (e) { printf("not held: %s\n", strerror(-e)); return 1; }
+    double a = now(), z = a;
+    while (z - a < 1) { paint(frames++); z = now(); }
+    judged();
+    if (hang) {
+        sigset_t all;
+        sigfillset(&all);
+        sigprocmask(SIG_BLOCK, &all, 0);
+        while (now() - z < 60) { }
+        printf("nobody ended it in 60 s\n");
+        return 1;
+    }
+    nap(seconds * 1000L);
+    struct rect every = {0, 0, fb.width, fb.height};
+    int p = present(1, &every, 0, 0), r = request(dfd, OP_RELEASE);
+    printf("%d frames in %.2f s: %.1f ms a frame, %.0f MB/s; present %d, release %d\n", frames, z - a, (z - a) * 1000 / frames,
+           (double)frames * fb.width * 4 * fb.height / 1e6 / (z - a), p, r);
+    return p || r;
+}
+
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "";
+    if (!strcmp(mode, "look")) return look();
+    if (!strcmp(mode, "show") || !strcmp(mode, "hang")) {
+        int n = argc > 2 ? atoi(argv[2]) : 10;
+        return by_hand(mode, n < 1 ? 1 : n > 60 ? 60 : n);
+    }
     if (!strcmp(mode, "after")) { nap(60000); return 0; }
     setvbuf(stdout, 0, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
