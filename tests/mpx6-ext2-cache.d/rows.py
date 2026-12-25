@@ -273,6 +273,10 @@
 #             data + clean metadata + written data + written metadata + refused writes landed, and more than none.
 #   IOCOUNT-MAP-<boot>    at end: iocount, the map on, at least one frame and at most IOCOUNT_MAP_FRAMES, none
 #             untracked; iocountoff, off, no frame, and every kind, request kind and reuse bucket 0.
+#   IOCOUNT-MEMORY-<boot>  /proc/meminfo: Cached rises by /cold's 1024 kB, /aw's 4096 and an 8 MiB file's 8192 written
+#             to the memory tree, each and at most MEM_SLACK more (index frames), and falls back once that file is
+#             removed; MemFree falls as Cached rises; Buffers is the whole block cache once it is full; the swap lines
+#             and SReclaimable are there and 0.
 #   IOCOUNT-SPLIT-<boot>  at every point: /proc/pax-io's lines are PAXIO_LINES, in order, at most GIVEN_LINES
 #             `io-given-up`, `io-given-up-more` when more, then PAXIO_TAIL, and /proc/pax-cpus prints no io line (the
 #             probe's `iosrc: POINT FILE NAMES` lines), so the counters take no room from the processors' lines.
@@ -354,6 +358,12 @@ PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir", "io", "io-under", "io-late")
 PAXIO_TAIL = ("io-given-up-total", "text-refused")
 GIVEN_LINES = 16
 PAXCPUS_IO = ()
+# /proc/meminfo's lines the probe prints (`mem: POINT NAME kB ...`), the block cache's whole size (NB, 512 buffers), the
+# size of the file it writes to the memory tree, and the most index and directory frames a file's pages bring with them
+MEM_NAMES = ("MemFree", "Buffers", "Cached", "SwapTotal", "SwapFree", "SReclaimable")
+MEM_BUFFERS = 2048
+MEM_FILE = 8192
+MEM_SLACK = 32
 
 
 def paxio_names_ok(names):
@@ -900,6 +910,33 @@ class Suite:
                  f"at {len(points)} points /proc/pax-io holds the {len(PAXIO_LINES)} counter and wait lines, the "
                  f"given-up lines and their total, and /proc/pax-cpus none of them")
 
+    def memory(self, row, text):
+        """IOCOUNT-MEMORY: /proc/meminfo's cache and swap lines against files of known size."""
+        pts, bad = {}, []
+        for m in re.finditer(r"^mem: (\S+)((?: \S+ (?:\d+|absent))+)$", text, re.M):
+            w = m.group(2).split()
+            pts[m.group(1)] = {w[i]: None if w[i + 1] == "absent" else int(w[i + 1]) for i in range(0, len(w), 2)}
+        points = ("cold0", "cold", "aw0", "aw", "mem0", "mem1", "mem2")
+        lost = [f"{n} at `{p}`" for p in points for n in MEM_NAMES if pts.get(p, {}).get(n) is None]
+        if lost:
+            self.row(f"IOCOUNT-MEMORY-{row}", False, f"no {lost[0]} ({len(lost)} readings missing)")
+            return
+        d = lambda a, b, n: pts[b][n] - pts[a][n]
+        for a, b, kb in (("cold0", "cold", IOCOUNT_COLD >> 10), ("aw0", "aw", IOCOUNT_AW_UNITS * 4), ("mem0", "mem1", MEM_FILE)):
+            if not kb <= d(a, b, "Cached") <= kb + MEM_SLACK:
+                bad.append(f"Cached {d(a, b, 'Cached'):+d} kB from {a} to {b}, want +{kb} to +{kb + MEM_SLACK}")
+        if abs(d("mem0", "mem2", "Cached")) > 4:
+            bad.append(f"Cached {d('mem0', 'mem2', 'Cached'):+d} kB once the file is removed, want 0")
+        if abs(d("mem0", "mem1", "Cached") + d("mem0", "mem1", "MemFree")) > MEM_SLACK:
+            bad.append(f"MemFree {d('mem0', 'mem1', 'MemFree'):+d} kB while Cached {d('mem0', 'mem1', 'Cached'):+d} kB")
+        if pts["aw"]["Buffers"] != MEM_BUFFERS:
+            bad.append(f"Buffers {pts['aw']['Buffers']} kB once the cache is full, want {MEM_BUFFERS}")
+        bad += [f"{n} {pts[p][n]} at `{p}`, want 0" for p in points for n in MEM_NAMES[3:] if pts[p][n] != 0]
+        self.row(f"IOCOUNT-MEMORY-{row}", not bad, "; ".join(bad[:4]) if bad else
+                 f"Cached {d('cold0', 'cold', 'Cached'):+d} kB over /cold, {d('aw0', 'aw', 'Cached'):+d} over /aw, "
+                 f"{d('mem0', 'mem1', 'Cached'):+d} over 8 MiB in memory and {d('mem0', 'mem2', 'Cached'):+d} once removed; "
+                 f"Buffers {pts['aw']['Buffers']} kB, the whole cache; no swap")
+
     def iocount(self, row):
         """px261: the counters' boot (`iocount` with the map, `iocountoff` without) and its rows."""
         on = row == "iocount"
@@ -911,6 +948,7 @@ class Suite:
         need = IOCOUNT_LINES
         points = ("start", "hist0", "hist", "rr0", "rr1", "rr2", "cold0", "cold", "aw0", "aw", "end")
         self.io_split(f"IOCOUNT-SPLIT-{row}", text, points)
+        self.memory(row, text)
         missing = [f"{p} {n}" for p in points for n in need if n not in pts.get(p, {})]
         if missing:
             for name in ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP") + (("REREAD",) if on else ()):

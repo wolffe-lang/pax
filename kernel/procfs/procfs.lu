@@ -62,8 +62,8 @@
 //!   `State` from the same scheduler snapshot rule as `stat`. The two
 //!   files under `task/<tid>` select that thread instead of the leader.
 //! - px25: the test's census files, Linux's format with PAX's values:
-//!   `/proc/meminfo` (MemTotal, MemFree, MemAvailable only: the usable
-//!   frames, the free ones, the free ones again), `/proc/sys/fs/file-nr`
+//!   `/proc/meminfo` (MemTotal, MemFree, MemAvailable, Buffers, Cached
+//!   and three lines of 0: `meminfo`), `/proc/sys/fs/file-nr`
 //!   (open files in the table, 0, the table's size) and
 //!   `/proc/net/sockstat` (`sockets: used` the AF_UNIX sockets live,
 //!   `TCP: inuse` the blocks a descriptor or listener holds, `orphan 0`,
@@ -144,6 +144,7 @@ use sched
 use smp
 use tcp
 use testwords
+use tree
 use uaccess
 use udp
 use unix
@@ -3347,14 +3348,23 @@ fn limits(base: u64, fds: u64) -> u64 {
     k
 }
 
-/// px25: `/proc/meminfo`'s three lines (frames as kB). px203: MemAvailable
+/// px25: `/proc/meminfo`'s lines (frames as kB). px203: MemAvailable
 /// leaves out the frames promised (kernel/frames' `available`: a stack's
 /// pages not yet touched), so a program that sizes itself by it is not
-/// refused; MemFree stays every frame not in use.
+/// refused; MemFree stays every frame not in use. Buffers is the block
+/// cache. Cached is every frame the file tree holds (kernel/tree's `held`):
+/// the pages of files on a volume and in memory, shared memory, and the few
+/// index and directory frames that come with them. PAX has no swap and no
+/// other cache it would give back: 0, said and not left out.
 fn meminfo(base: u64) -> u64 {
     var k = put_kb(base, 0, "MemTotal", frames.usable() * 4)
     k = put_kb(base, k, "MemFree", frames.free_count() * 4)
-    put_kb(base, k, "MemAvailable", frames.available() * 4)
+    k = put_kb(base, k, "MemAvailable", frames.available() * 4)
+    k = put_kb(base, k, "Buffers", block.buffers() * 4)
+    k = put_kb(base, k, "Cached", tree.held() * 4)
+    k = put_kb(base, k, "SwapTotal", 0)
+    k = put_kb(base, k, "SwapFree", 0)
+    put_kb(base, k, "SReclaimable", 0)
 }
 
 /// px25: `/proc/net/sockstat`, Linux's lines for the families PAX has.

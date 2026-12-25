@@ -3387,3 +3387,12 @@ No Linux source and no other kernel's source was read; nothing was copied.
 | man-pages `proc_pid_stat(5)` (`num_threads`, field 20), `proc_pid_status(5)` (`Threads`), `pthread_exit(3)`, `waitid(2)` | 6.x, knowledge | what the two files count, and how a leader ends before its threads |
 | PAX's own `kernel/sched` (`process_ends`, `end_thread`, `reap`, `proc_word`, `task_state`) and `kernel/procfs` (`stat`, `status`) | this tree | where the count reaches 0 |
 | the static probe `user/elf/usage.c` on Linux | run | the reference counts: 1 for an unreaped process, 2 for an ended leader with one thread left |
+
+## /proc/meminfo's cache and swap lines
+
+No Linux source and no other kernel's source was read; nothing was copied.
+
+| source | version | read, for |
+|---|---|---|
+| man-pages `proc_meminfo(5)` (`Buffers`, `Cached`, `SReclaimable`, `SwapTotal`, `SwapFree`) | 6.x, knowledge | what each line counts |
+| PAX's own `kernel/tree` (`grab`, `give`, `held`), `kernel/block` (`buffers`) and `kernel/procfs` (`meminfo`) | this tree | the counts already kept |

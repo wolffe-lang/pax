@@ -346,12 +346,13 @@ def iosrc(point, src):
     return [f"iosrc: {point} pax-cpus {cpus}", f"iosrc: {point} pax-io {io}"]
 
 
-def iocount_take(on=True, plant=None, src="split"):
+def iocount_take(on=True, plant=None, src="split", mem="right"):
     """px261: one iocount (or, `on` False, iocountoff) boot's serial text from a counting model of a kernel that is
     right, `plant` one fault in it: `reread` (the map records no read), `hist` (a 12 KiB request counted in 8k),
     `evict` (one take-back with no reason), `offkinds` (kinds counted with the map off), `ahead` (a read-ahead block
     used twice), `none` (no io-* lines: a kernel without the counters, and so without /proc/pax-io). `src`: the files'
-    lines as iosrc() says."""
+    lines as iosrc() says. `mem`: /proc/meminfo's lines, right or with one fault: `absent` (the three lines alone, as
+    before), `pages` (a volume's pages not counted), `kept` (a removed file's still counted), `buffers`, `swap`."""
     c = {line: dict.fromkeys(keys, 0) for line, keys in IO_LINES.items()}
     c["io-map"]["on"] = 1 if on else 0
     lines = []
@@ -366,6 +367,16 @@ def iocount_take(on=True, plant=None, src="split"):
         for line, keys in IO_LINES.items():
             lines.append(f"iocount: {point} {line} " + " ".join(f"{k} {c[line][k]}" for k in keys))
 
+    def books(point, cached, buffers=2048):
+        if mem == "absent" or plant == "none":
+            lines.append(f"mem: {point} MemFree {900000 - cached} " +
+                         " ".join(f"{n} absent" for n in ("Buffers", "Cached", "SwapTotal", "SwapFree", "SReclaimable")))
+            return
+        buffers = 1024 if mem == "buffers" else buffers
+        lines.append(f"mem: {point} MemFree {900000 - cached} Buffers {buffers} Cached {cached} "
+                     f"SwapTotal {4 if mem == 'swap' else 0} SwapFree 0 SReclaimable 0")
+
+    cold, aw = (0, 0) if mem == "pages" else (1028, 4108)
     at("start")
     at("hist0")
     io_reads(c, "other", (8, 16, 16 if plant == "hist" else 24, 128, 256), {"other-cold": 54}, {"cold": 5}, on)
@@ -381,6 +392,7 @@ def iocount_take(on=True, plant=None, src="split"):
         io_reads(c, "other", (64,), {"other-reread": 8}, {"reread": 1}, on, {"2m": 8})
     at("rr2")
     at("cold0")
+    books("cold0", 400, 40)
     io_reads(c, "meta", (8,), {"meta-cold": 1}, {"cold": 1}, on)
     io_reads(c, "queue", (256,) * 8, {"data-cold": 256}, {"cold": 8}, on)
     c["io-ahead"]["issued"] += 255
@@ -388,16 +400,22 @@ def iocount_take(on=True, plant=None, src="split"):
     c["io-cache"]["misses"] += 257
     lines.append("iocount: cold 1048576 bytes, 0 differ")
     at("cold")
+    books("cold", 400 + cold, 1100)
     c["io-cache"]["taken"] += 600
     c["io-evict"]["clean-data"] += 590 - (1 if plant == "evict" else 0)
     c["io-evict"]["clean-meta"] += 10
     at("aw0")
+    books("aw0", 400 + cold)
     io_reads(c, "queue", (256,) * 28 + (128,) * 2, {"data-written": 928}, {"written": 30}, on, {"2m": 400, "8m": 528})
     c["io-cache"]["taken"] += 928
     c["io-evict"]["clean-data"] += 928
     lines.append("iocount: aw 4194304 bytes, 0 differ")
     at("aw")
+    books("aw", 400 + cold + aw)
     at("end")
+    books("mem0", 400 + cold + aw)
+    books("mem1", 400 + cold + aw + 8212)
+    books("mem2", 400 + cold + aw + (8212 if mem == "kept" else 0))
     if plant == "offkinds" and not on:
         lines = [l.replace("io-kind meta-cold 0", "io-kind meta-cold 1") if " end io-kind " in l else l for l in lines]
     lines.append("iocount: end")
@@ -882,8 +900,8 @@ def main():
         DEBUGFS["text"] = dbg
         good += check(rows, title, takes, boots, failed, expect, "fetchstat", "fetchstat")
     # px261: the counters' rows on canned iocount and iocountoff boots, right and with one fault each
-    io_on = ("HIST", "BOOKS", "REREAD", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT")
-    io_off = ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT")
+    io_on = ("HIST", "BOOKS", "REREAD", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT", "MEMORY")
+    io_off = ("HIST", "BOOKS", "COLD", "AFTERWRITE", "EVICT", "MAP", "SPLIT", "MEMORY")
 
     def io_expect(row, names, red=()):
         return {f"IOCOUNT-{n}-{row}": ["FAIL" if n in red else "PASS"] for n in names}
@@ -918,6 +936,16 @@ def main():
          io_expect("iocount", io_on, ())),
         ("17 given-up devices listed: IOCOUNT-SPLIT alone fails", "iocountoff", iocount_take(on=False, src="given17"), 1,
          io_expect("iocountoff", io_off, ("SPLIT",))),
+        ("the rows' commit: /proc/meminfo has three lines: IOCOUNT-MEMORY alone fails", "iocount",
+         iocount_take(mem="absent"), 1, io_expect("iocount", io_on, ("MEMORY",))),
+        ("the plant: a volume's pages not counted: IOCOUNT-MEMORY alone fails", "iocountoff",
+         iocount_take(on=False, mem="pages"), 1, io_expect("iocountoff", io_off, ("MEMORY",))),
+        ("a removed file's pages still counted: IOCOUNT-MEMORY alone fails", "iocount",
+         iocount_take(mem="kept"), 1, io_expect("iocount", io_on, ("MEMORY",))),
+        ("half the block cache's buffers counted: IOCOUNT-MEMORY alone fails", "iocount",
+         iocount_take(mem="buffers"), 1, io_expect("iocount", io_on, ("MEMORY",))),
+        ("a swap line that is not 0: IOCOUNT-MEMORY alone fails", "iocountoff",
+         iocount_take(on=False, mem="swap"), 1, io_expect("iocountoff", io_off, ("MEMORY",))),
     ]
     for title, row, text, failed, expect in iocases:
         good += check(rows, title, [text], 1, failed, expect, "iocount", row)
