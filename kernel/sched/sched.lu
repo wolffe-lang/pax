@@ -2049,6 +2049,17 @@ fn mm_owner(s: u64) -> u64 {
     0
 }
 
+/// The area whose reservations and records describe the space thread `s`
+/// runs in: its own process's, or, for a vfork child, that of the process
+/// whose space it borrowed (`mm_owner`); 0 with no owner.
+pub fn space_area(s: u64) -> u64 {
+    let o = mm_owner(s)
+    if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+        return 0
+    }
+    own_area(o)
+}
+
 /// Scalar identity for a pre-effect retry. Nothing here is a process-area
 /// pointer: the area may move or disappear while the kernel lock is returned.
 /// The caller retains its processor and never schedules in the wait.
