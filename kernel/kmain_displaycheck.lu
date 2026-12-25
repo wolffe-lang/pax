@@ -1,0 +1,173 @@
+//! member: false
+// kmain_displaycheck: what kernel/screen and kernel/display do that no mode
+// of QEMU's shows, checked on a screen made of ordinary memory: a picture
+// narrower than its rows, pixels right of the grid as well as below it, and
+// a panic from inside the screen's own code. tests/mpx6-display boots it.
+//
+//     PASS DISPLAY <row>          or FAIL DISPLAY <row>, and it stops
+//     PASS DISPLAY invariants
+use frames
+use log
+use panic
+use screen
+use serial
+
+extern "c" fn pax_exit(v: u8)
+extern "c" let pax_screen_state: *u64
+
+export fn pax_interrupt(_frame: u64) -> u64 { panic.halt() }
+export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // boot/isr.S calls these; nothing here runs programs
+export fn pax_trace_finish_syscall(_frame: u64) -> u64 { panic.halt() }
+export fn pax_thread_exit() { panic.halt() }
+export fn pax_klock_resumed(_v: u64) {}
+
+// The screen: 22 by 37 pixels, so 2 by 2 cells, 6 columns to their right and
+// 5 rows below, in rows of 96 bytes: 8 past the last pixel. 3552 bytes.
+const W: u64 = 22
+const H: u64 = 37
+const PITCH: u64 = 96
+const HOLDER: u64 = 0x11335577
+const PAST: u64 = 0xa5a5a5a5
+
+fn r32(a: u64) -> u64 { unsafe { (a as *u32).read_volatile() as u64 } }
+fn w32(a: u64, v: u64) { unsafe { (a as *u32).write_volatile(v as u32) } }
+fn page() -> u64 {
+    let p = frames.alloc() else |_| { panic.fail("displaycheck: no frame", 0) }
+    p + frames.hhdm()
+}
+
+/// Every pixel `v`, as a holder paints; the bytes past each row are left.
+fn paint(fb: u64, v: u64) {
+    var i: u64 = 0
+    while i < W * H { w32(fb + i / W * PITCH + i % W * 4, v); i += 1 }
+}
+
+/// Whether every pixel of the two pictures is the same.
+fn same(a: u64, b: u64) -> bool {
+    var i: u64 = 0
+    while i < W * H {
+        let at = i / W * PITCH + i % W * 4
+        if r32(a + at) != r32(b + at) { return false }
+        i += 1
+    }
+    true
+}
+
+/// Whether every pixel is `v`.
+fn all(a: u64, v: u64) -> bool {
+    var i: u64 = 0
+    while i < W * H {
+        if r32(a + i / W * PITCH + i % W * 4) != v { return false }
+        i += 1
+    }
+    true
+}
+
+/// The bytes past each row's last pixel, set (`put`) or whether they are as set.
+fn past(a: u64, put: bool) -> bool {
+    var ok = true
+    var y: u64 = 0
+    while y < H {
+        var x = W * 4
+        while x < PITCH {
+            if put { w32(a + y * PITCH + x, PAST) } else if r32(a + y * PITCH + x) != PAST { ok = false }
+            x += 4
+        }
+        y += 1
+    }
+    ok
+}
+
+/// The screen on `fb`, cleared of the log's lines so far, which each attach replays.
+fn attach(fb: u64) -> bool {
+    let ok = screen.attach(fb, W, H, PITCH, 16, 8, 0)
+    say("\x1b[2J\x1b[H")
+    ok
+}
+
+fn say(s: str) { for ch in s.bytes() { screen.put(ch as int as u8) } }
+
+/// Word `i` of the screen's state: 27, whether it is drawing (kernel/screen's S_BUSY).
+fn set_busy(v: u64) { unsafe { ((pax_screen_state as u64 + 27 * 8) as *u64).write_volatile(v) } }
+
+fn check(ok: bool, name: str) {
+    if !ok { log.put("FAIL DISPLAY "); log.line(name); panic.halt() }
+    log.put("PASS DISPLAY "); log.line(name)
+}
+
+fn screen_rows() {
+    let fb = page()
+    let want = page()
+    // What each picture should be is drawn by a screen nobody holds. The log
+    // is on the serial line alone from here: `check` runs with the text put.
+    var ok = attach(want)
+    say("ab\r\ncd")
+    let plain = page()
+    ok = ok && attach(plain) // the empty screen
+    ok = ok && attach(fb)
+    let _p = past(fb, true)
+    say("ab")
+    let first = screen.hold() && screen.held() && !screen.hold()
+    paint(fb, HOLDER)
+    say("\r\ncd")
+    let quiet = all(fb, HOLDER)
+    screen.give_back()
+    let back = same(fb, want) && !screen.held() && past(fb, false)
+    screen.give_back() // nobody holds: nothing
+    let twice = same(fb, want)
+
+    // A scroll, a clear, the cursor hidden and a palette reset, all while held.
+    let _h = screen.hold()
+    paint(fb, HOLDER)
+    say("\r\nef\r\ngh\x1b[2J\x1b[H\x1b[?25l\x1b]P1ff0000\x1b]R\x1b[?25h")
+    let still = all(fb, HOLDER)
+    screen.give_back()
+    let cleared = same(fb, plain) && past(fb, false)
+
+    // The arrow is off from the hold on.
+    screen.pointer(1, 1)
+    let arrow = !same(fb, plain)
+    let _g = screen.hold()
+    let taken = same(fb, plain)
+    screen.give_back()
+
+    // A fatal end while held: from outside, then from inside the screen's own
+    // code, whose lines `put` cannot draw when they come.
+    let _i = screen.hold()
+    paint(fb, HOLDER)
+    say("ab\r\n")
+    screen.release()
+    say("cd")
+    let outside = same(fb, want) && !screen.held()
+    say("\x1b[2J\x1b[H")
+    let _j = screen.hold()
+    paint(fb, HOLDER)
+    set_busy(1)
+    say("ab\r\ncd")
+    let deaf = all(fb, HOLDER)
+    screen.release()
+    let inside = same(fb, want) && !screen.held() && past(fb, false)
+
+    // Off this memory again before a line is logged to it.
+    say("\x1b[2J\x1b[H")
+    check(ok && plain != 0, "screens on ordinary memory")
+    check(first, "one hold at a time")
+    check(quiet, "nothing drawn while held")
+    check(back, "given back: cells, the margins right and below, no byte past a row")
+    check(twice, "given back once")
+    check(still, "a scroll, a clear, the cursor and a palette reset draw nothing while held")
+    check(cleared, "what they left is drawn after")
+    check(arrow && taken, "the arrow taken off at the hold")
+    check(outside, "a fatal end while held draws the console")
+    check(deaf && inside, "a fatal end inside the screen's code draws its own lines")
+}
+
+export fn kmain() {
+    serial.init()
+    log.end()
+    let _f = frames.start()
+    screen_rows()
+    log.line("PASS DISPLAY invariants")
+    unsafe { pax_exit(0x10) }
+    panic.halt()
+}

@@ -65,6 +65,8 @@
 # nothing is down to anyone else.
 #
 # The boots of a leg (NAME: the kernel, the first program):
+#   units        kernel/kmain_displaycheck alone: what no mode of QEMU's shows,
+#                on a screen of ordinary memory (UNITS rows)
 #   silent       shipped, `keyprobe silent`: with nobody holding, the device
 #                gives no record and tells no key, and the console types as ever
 #   keys         shipped, `keyprobe`, which holds the display: every key on USB
@@ -113,6 +115,8 @@ for t in judge-selftest display-judge-selftest; do
     python3 -I "$PAX_ROOT/tests/mpx6-display.d/$t" || fail=1
 done
 
+UNITS=10 # kmain_displaycheck's rows, and one line that all of them passed
+
 # NAME|kernel|command-line words|first program
 boots='silent|shipped||keyprobe silent
 keys|shipped||keyprobe
@@ -137,6 +141,16 @@ if [ -z "$images" ]; then
         cc -static -O1 -pthread -Wall -Wextra -o "$work/${o%.c}" "$p" || die "$o did not build" # a warning is printed, no more: compilers differ in them
     done
     for t in $tiers; do
+        dir=$work/$t-units
+        mkdir -p "$dir"
+        flags=(); [ "$t" = release ] && flags+=(--release)
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flags[@]+"${flags[@]}"} --src "$PAX_ROOT/kernel/kmain_displaycheck.lu" "$dir" 2> "$dir/build-kernel.log" | tail -n 1) && [ -f "$elf" ]; then
+            "$PAX_ROOT/tools/mkimage" "$elf" "$work/$t-units.iso" > /dev/null || { say "FAIL build $t units: the image"; fail=1; }
+        else
+            cat "$dir/build-kernel.log" >&2
+            say "FAIL build $t units: tools/build-kernel"
+            fail=1
+        fi
         for kernel in shipped words; do
             flags=(); [ "$t" = release ] && flags+=(--release)
             [ "$kernel" = shipped ] || flags+=(--test-words)
@@ -175,6 +189,19 @@ for t in $tiers; do
                 say "SKIPPED LOUDLY: mpx6-display uefi (no OVMF)"
             fi
             continue
+        fi
+        out=$PAX_BUILD/mpx6-display/$t-units-$f-$accel
+        mkdir -p "$out"
+        say "boot: $t units $f $accel"
+        rc=0
+        "$PAX_ROOT/tools/qemu-run" --firmware "$f" --accel "$accel" --serial "$out/serial.log" "$work/$t-units.iso" < /dev/null > "$out/runner.log" 2>&1 || rc=$?
+        tr -d '\r' < "$out/serial.log" | grep -a '^\(PASS\|FAIL\) DISPLAY ' || true
+        n=$(tr -d '\r' < "$out/serial.log" | grep -ac '^PASS DISPLAY ') || true
+        if [ "$rc" = 33 ] && [ "$n" = $((UNITS + 1)) ]; then # 33: the kernel's own exit
+            say "PASS units $f $accel: $UNITS rows"
+        else
+            say "FAIL units $f $accel: exit $rc, $n of $((UNITS + 1)) lines"
+            fail=1
         fi
         while IFS='|' read -r name _ _ _; do
             iso=$work/$t-$name.iso
