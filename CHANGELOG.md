@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **init can start alpha, the service manager.** With `pax.services=alpha` on the kernel command line, or
+  `/etc/pax-services` holding the word `alpha`, `/bin/init` starts `/bin/alpha manager --kmsg` after the package gate
+  and the boot's records, and keeps it: an end is one line and another start, a second later and doubling to a minute.
+  The command line's word wins over the file. Nothing changes without them: the boot's hooks run, which is the
+  default. Under alpha a hook runs unless a unit has its name, and every hook runs when alpha is missing or refuses to
+  start. No unit ships yet. `user/alpha.pin` moves to alpha 0.1.0, the alpha the images already take.
+
+  `tests/mpx5-init` boots each case (I30-I41): alpha's parent, session and descriptors; a kill, and runs that exit 0
+  and 2; no alpha, and one that cannot run or refuses; the wrong word, the wrong file and which of the two wins; hooks
+  that a unit replaces; a stale state file; the shutdown; and the recovery console, where nothing starts. It finds
+  alpha by the name in `/proc/PID/stat`, and a listing without pid 1's own name fails.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
