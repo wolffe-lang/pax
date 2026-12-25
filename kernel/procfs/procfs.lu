@@ -1449,6 +1449,9 @@ fn fa_sum(off: u64) -> u64 {
 /// pending P tracer T step S ended E call C trace R resched Q veto X waiters
 /// Y`, the dispatch's counts summed (`fa_sum`), then `reads answered A refused R`: the small reads answered before the
 /// kernel lock, and those tried there and sent the locked way.
+/// Then `futex counts sum N
+/// waiting W`: the count table of private futex waiters and the threads
+/// found waiting on one (kernel/sched's `fcount_snapshot`).
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1527,6 +1530,11 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, fa_sum(percpu.FR_ANSWERS))
     n = put_s(base, n, " refused ")
     n = put_dec(base, n, fa_sum(percpu.FR_REFUSED))
+    let (counted, waiting) = sched.fcount_snapshot()
+    n = put_s(base, n, "\nfutex counts sum ")
+    n = put_dec(base, n, counted)
+    n = put_s(base, n, " waiting ")
+    n = put_dec(base, n, waiting)
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
