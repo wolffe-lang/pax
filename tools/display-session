@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Drive the display device and the hand-over black-box, and judge them.
+
+Boots a probe image (user/elf/displayprobe.c as its first program) at 800x600
+with a USB keyboard and mouse. At each `DPYSTEP <row> <k>` it does the step's
+actions (STEPS) and sends `ok` down the serial line, which stays a terminal
+while the display is held. A screen dump is judged against one of two pictures
+made here, on the host:
+  - while the display is held, the probe's pattern (`pattern`);
+  - otherwise the console's: what tools/screen-ref, the reference terminal,
+    draws of the serial log up to the byte the dump was taken at.
+Everything is kept in the output directory, so --judge can judge it again.
+
+  display-session --image ISO --output DIR [--mode MODE] [--firmware F] [--accel A]
+  display-session --judge DIR [--mode MODE]
+
+MODE is `rows` (the default), `stuck`, `end`, or a panic row's name (PANICS).
+Each row prints `PASS <row> ...` or `FAIL <row> <why>` at column 0. Exit 0 only
+when every row passed.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+REF = runpy.run_path(str(ROOT / 'tools/screen-ref'))
+W, H = 800, 600
+GRID = (H // 16) * 16 * W * 3      # the bytes of a picture the console's cells cover; the rest is margin
+START = b'PAX: the console'        # the kernel's first line: the screen's picture starts there
+PANICS = ('panic-held', 'panic-trap', 'panic-fault', 'panic-in-screen', 'panic-drawing', 'panic-drawing-trap')
+BACK = ('back-release', 'back-close', 'back-exit', 'back-kill', 'back-fault', 'back-exec', 'back-child', 'back-threads',
+        'back-hung', 'back-stopped', 'back-unmapped')
+ENDS = dict(zip(BACK, ('exit 0', 'exit 0', 'exit 0', 'signal 9', 'signal 11', 'signal 15', 'exit 0', 'exit 0', 'signal 9',
+                       'signal 9', 'exit 0')))
+CHORD = ('+ctrl', '+alt', '+backspace', '-backspace', '-alt', '-ctrl')
+QCODE = {'\r': 'ret', '-': 'minus'}
+
+
+def typed(text):
+    return [s + QCODE.get(c, c) for c in text for s in '+-']
+
+
+# What the host does at each step, in order: keys, `mouse` (motion), `serial` (Ctrl-C down the line), `dump`,
+# `tables` (the page tables of whichever processor runs the holder).
+STEPS = {
+    ('display-pixels', 0): ['dump', 'tables'], ('display-pixels', 1): ['dump'],
+    ('hold-quiet', 0): ['dump'], ('hold-quiet', 1): ['mouse', 'serial', 'dump'], ('hold-quiet', 2): ['dump'],
+    ('hold-again', 0): ['dump', *typed('again\r')],
+    ('key-chord', 0): [], ('key-chord', 1): [*CHORD], ('key-chord', 2): ['dump'], ('key-chord', 3): typed('chord\r'),
+    # Ctrl pressed at the console and let go in the hold; Shift pressed in the hold and let go at the console.
+    ('key-modifier', 0): ['+ctrl'], ('key-modifier', 1): ['-ctrl', '+shift'],
+    ('key-modifier', 2): ['+a', '-a', '-shift', *typed('b\r')], ('key-modifier', 3): [],
+    ('key-typing', 0): [*typed('hunter2\r'), 'mouse'], ('key-typing', 1): [*typed('xyz'), 'mouse'],
+    ('key-typing', 2): [], ('key-typing', 3): typed('after\r'),
+    ('back-stuck', 0): ['dump'], ('back-stuck', 1): ['dump'], ('end-held', 0): ['dump'], ('panic', 0): ['dump'],
+}
+for _row in BACK:
+    STEPS[_row, 0] = ['dump']
+    STEPS[_row, 1] = [*CHORD, 'dump'] if _row in ('back-hung', 'back-stopped') else ['dump']
+    STEPS[_row, 2] = typed(_row + '\r')
+# The seed of the holder's picture at each step that shows one. A holder that never drew (back-unmapped) and the boots of
+# one row have none; their first dump is kept to look at, not judged.
+SEEDS = {('display-pixels', 0): 1, ('display-pixels', 1): 1, ('hold-quiet', 0): 30, ('hold-quiet', 1): 30,
+         **{(row, 0): 10 + i for i, row in enumerate(BACK) if row != 'back-unmapped'}}
+UNJUDGED = {('back-unmapped', 0), ('back-stuck', 0), ('end-held', 0), ('panic', 0)}
+CONSOLES = 14   # the console's dumps in a `rows` boot: hold-quiet, hold-again, key-chord and one a BACK row
+
+# What each call of the probe must answer: 0, a number, or minus the errno.
+PERM, BADF, FAULT, BUSY, NODEV, INVAL, SPIPE = -1, -9, -14, -16, -19, -22, -29
+RECORDS = {**{'record-' + n: INVAL for n in 'split byte short long two magic op reserved count'.split()},
+           'record-place': SPIPE, 'record-pointer': FAULT, 'hold-readonly': BADF, 'hold-redirected': BADF, 'state-after': 0}
+REFUSE = {'map-unheld': PERM, 'present-unheld': PERM, 'release-unheld': PERM, 'hold': 0, 'state-held': 1, 'hold-again': BUSY,
+          **{'map-' + n: INVAL for n in 'private exec readonly short long offset'.split()}, 'map': 0, 'map-twice': BUSY,
+          **{n: INVAL for n in 'unmap-part protect remap advise fixed-over'.split()}, 'unmap': 0, 'unmapped-touch': 11,
+          'map-after': 0, 'release': 0, 'state-released': 0, 'map-released': PERM}
+COPY = {**{'copy-' + n: FAULT for n in 'read write futex vm'.split()}, 'copy-mem': -1}
+PRESENT = {'present': 0, 'present-64': 0,
+           **{'present-' + n: INVAL for n in '65 none split short outside wrap empty'.split()},
+           'present-buffer': NODEV, 'present-output': NODEV}
+NODE = dict(open=0, mode=20600, rdev='60:1', user=13, info=0, output=0, buffer=0, longer=INVAL, shorter=INVAL, place=INVAL,
+            between=INVAL, nooutput=NODEV, nobuffer=NODEV, clean=1, stream=-11, part=INVAL, lseek=SPIPE, ioctl=-25)
+ONE = dict(open=0, buffer=0, map=PERM, hold=BUSY, present=PERM, release=PERM, state=2)
+CAUSES = (['release', 'ended', 'ended'] + ['release'] * 101
+          + ['release', 'close', 'ended', 'ended', 'ended', 'exec', 'ended', 'ended', 'keys', 'keys', 'ended']
+          + ['keys', 'ended', 'ended'])
+EDGE, NEW = 1, 16
+
+
+def pattern(seed, w=W, h=H, cache={}):
+    """The probe's picture for a seed, worked out here from its definition: a P6's bytes."""
+    if (seed, w, h) not in cache:
+        px = bytearray()
+        for y in range(h):
+            for x in range(w):
+                px += bytes(((x * 7 + y * 3 + seed * 41) & 255, ((x * 13) ^ (y * 5)) & 255,
+                             ((x >> 3) + (y >> 2) * 11 + seed) & 255))
+        cache[seed, w, h] = bytes(px)
+    return cache[seed, w, h]
+
+
+def differs(got, want):
+    """'' when two pictures are the same, else how many pixels are not and the first of them."""
+    if got == want:
+        return ''
+    if len(got) != len(want):
+        return f'{len(got)} bytes, {len(want)} wanted'
+    bad = [i for i in range(0, len(want), 3) if got[i:i + 3] != want[i:i + 3]]
+    return f'{len(bad)} of {len(want) // 3} pixels, the first at ({bad[0] // 3 % W}, {bad[0] // 3 // W})'
+
+
+class Console:
+    """The reference terminal's picture of the serial log at rising offsets."""
+
+    def __init__(self, log):
+        self.glyphs = REF['font_glyphs']()
+        self.log = log
+        self.at = log.find(START)
+        self.term = REF['Term'](W // 8, H // 16, {c for c in self.glyphs if c >= 256})
+
+    def picture(self, upto):
+        if self.at < 0 or upto < self.at:
+            raise ValueError(f'no picture at byte {upto} (the log starts at {self.at})')
+        for b in self.log[self.at:upto]:
+            self.term.feed(b)
+        self.at = upto
+        return bytes(REF['render'](self.term, self.glyphs, W, H))
+
+    def text(self):
+        return '\n'.join(''.join(chr(c[0]) for c in row) for row in self.term.cells)
+
+
+def fields(words):
+    return dict(kv.split('=', 1) for kv in words)
+
+
+def parse(text):
+    p = dict(node=None, blobs={}, ref={}, got={}, state={}, end={}, keys={}, silent={}, nohold=set(), errors=[], done=False)
+    for line in text.replace('\r', '').splitlines():
+        w = line.split()
+        if not w or not w[0].startswith('DPY'):
+            continue
+        k, a = w[0][3:], w[1:]
+        if k == 'NODE':
+            p['node'] = fields(a)
+        elif k in ('INFO', 'OUTPUT', 'BUFFER'):
+            p['blobs'][k] = bytes.fromhex(a[0])
+        elif k == 'REF':
+            p['ref'][a[0]] = int(a[1])
+        elif k == 'GOT':
+            p['got'][a[0], int(a[1])] = b'' if a[2] == '-' else bytes.fromhex(a[2])
+        elif k == 'STATE':
+            p['state'][a[0]] = (int(a[1]), int(a[2]))
+        elif k == 'END':
+            p['end'][a[0]] = ' '.join(a[1:])
+        elif k == 'KEYS':
+            f = fields(a[1:])
+            seen = [(v & 0xffff, v >> 16 & 1, v >> 24) for v in (int(x, 16) for x in f['keys'].split(',') if x)]
+            p['keys'].setdefault(a[0], []).append((int(f['mouse']), seen))
+        elif k == 'SILENT':
+            p['silent'][a[0]] = fields(a[1:])
+        elif k in ('ONE', 'AFTER', 'AGAIN'):
+            p[k.lower()] = fields(a)
+        elif k == 'MAP':
+            p['map'] = (int(a[0], 16), int(a[1]))
+        elif k in ('FORK', 'INT'):
+            p[k.lower()] = int(a[0])
+        elif k == 'NOHOLD':
+            p['nohold'].add(a[0])
+        elif k == 'ERR':
+            p['errors'].append(' '.join(a))
+        elif k == 'DONE':
+            p['done'] = True
+    return p
+
+
+def short(got, want):
+    """The fields that are not as wanted, by name."""
+    got = got or {}
+    return [f'{k}={got.get(k)}, {v} wanted' for k, v in want.items() if str(got.get(k)) != str(v)]
+
+
+class Judge:
+    def __init__(self, log, events, picture_of, tables='', quiet=False):
+        self.log, self.events, self.quiet, self.tables = log, events, quiet, tables
+        self.p = parse(log.decode(errors='replace'))
+        self.failed, self.judged = [], []
+        self.dumps, self.consoles, self.margins = {}, {}, []
+        console = Console(log)
+        for e in events:
+            key = (e['row'], e['k'])
+            if key in UNJUDGED:
+                continue
+            got = self.dumps[key] = picture_of(e['dump'])
+            if key in SEEDS:
+                continue
+            try:
+                want = console.picture(e['log'])
+            except ValueError as why:
+                self.consoles[key] = (str(why), '')
+                continue
+            self.consoles[key] = (differs(got[:GRID], want[:GRID]), console.text())
+            self.margins.append((e['row'], differs(got[GRID:], want[GRID:])))
+
+    def row(self, name, why, detail):
+        why = [w for w in why if w]
+        self.judged.append(name)
+        if why:
+            self.failed.append(name)
+        if not self.quiet:
+            print(f'{"FAIL" if why else "PASS"} {name} {"; ".join(why) if why else detail}', flush=True)
+
+    def held(self, *key):
+        """'' when the dump at a step is the holder's picture, all of it."""
+        if key not in self.dumps:
+            return f'no dump at {key[0]} {key[1]}'
+        d = differs(self.dumps[key], pattern(SEEDS[key]))
+        return d and f"the holder's picture at step {key[1]}: {d}"
+
+    def console(self, *key):
+        """'' when the console's cells at a step are what the serial log says."""
+        d = self.consoles.get(key, (f'no dump at {key[0]} {key[1]}', ''))[0]
+        return d and f'the console at step {key[1]}: {d}'
+
+    def said(self, row, k, want):
+        got = self.p['got'].get((row, k))
+        return '' if got == want else f'the terminal gave {got!r} at step {k}, {want!r} wanted'
+
+    def rows(self):
+        p = self.p
+        self.row('display-node', short(p['node'], NODE),
+                 'character 60:1, 0600, a user refused; no other place or length; a plain read is the stream; no ioctl')
+        self.info()
+        self.row('display-pixels', [self.held('display-pixels', 0)], f'{W * H} pixels as drawn')
+        self.leaves()
+        self.row('display-fork', ['' if p.get('fork') == 11 else f"the child's touch gave {p.get('fork')}, signal 11 wanted",
+                                  self.held('display-pixels', 1)], 'nothing at the address in a forked child, the picture untouched')
+        for name, want, detail in (('record-refused', RECORDS, "and the display still the console's"),
+                                   ('display-refuse', REFUSE, 'each mapping and hold answered as stated'),
+                                   ('display-copy', COPY, 'no system call reads or writes the buffer'),
+                                   ('display-present', PRESENT, 'each present answered as stated')):
+            self.row(name, short(p['ref'], want), f'{len(want)} answers: {detail}')
+        self.row('hold-quiet', [self.held('hold-quiet', 0), self.held('hold-quiet', 1)],
+                 'no pixel changed by 90 lines, a clear, the cursor and the mouse')
+        self.row('hold-one', short(p.get('one'), ONE), 'a second opener is told who holds, and refused')
+        self.row('hold-serial', ['' if p.get('int') == 1 else f"{p.get('int')} interrupts from the serial line's Ctrl-C, 1 wanted"],
+                 'the serial line is still a terminal')
+        text = self.consoles.get(('hold-quiet', 2), ('', ''))[1]
+        self.row('hold-written', [self.console('hold-quiet', 2),
+                                  '' if 'the last screen while held' in text else 'the reference has no line printed while held'],
+                 'what was printed while held is on the console')
+        a = p.get('again') or {}
+        lost = int(a.get('free', 0)) - int(a.get('after', 0))
+        self.row('hold-again', [*short(a, dict(cycles=101, errno=0)), f'{lost} KiB of memory gone' if abs(lost) > 16 else '',
+                                self.console('hold-again', 0), self.said('hold-again', 0, b'again\n')], '101 holds, no memory lost')
+        for row in BACK:
+            self.back(row)
+        causes = [c.decode() for c in re.findall(rb'^display: given back by \S+ pid \d+ \((\w+)\), \d+ us\r?$', self.log, re.M)]
+        at = next((i for i, (g, w) in enumerate(zip(causes, CAUSES)) if g != w), min(len(causes), len(CAUSES)))
+        self.row('back-cause', ['' if causes == CAUSES else f'{len(causes)} give-backs said, {len(CAUSES)} wanted; the first that '
+                                f'differs is {at}: {causes[at:at + 1]}, {CAUSES[at:at + 1]} wanted'],
+                 f'{len(causes)} give-backs said, each with its cause')
+        self.row('back-margins', [f'{row}: {d}' for row, d in self.margins if d][:3]
+                 + ['' if len(self.margins) == CONSOLES else f"{len(self.margins)} of the console's dumps, {CONSOLES} wanted"],
+                 f'the {H % 16} rows below the grid black in {len(self.margins)} dumps')
+        self.keys()
+        self.finish()
+
+    def info(self):
+        b, why = self.p['blobs'], []
+        m = re.search(rb'^screen: (\d+)x(\d+) (\d+) bpp pitch (\d+) rgb (\d+):(\d+) (\d+):(\d+) (\d+):(\d+) at \S+, (wc|uc) ',
+                      self.log, re.M)
+        if not m or set(b) != {'INFO', 'OUTPUT', 'BUFFER'}:
+            return self.row('display-info', [f"the kernel's screen line: {bool(m)}; answers {sorted(b)}"], '')
+        w, h, bpp, pitch, *masks = (int(v) for v in m.groups()[:10])    # each colour's size, then its shift
+        wc = m[11] == b'wc'
+        if struct.unpack('<6I', b['INFO'][:24]) != (0, 1, 0, 1, 1, 0) or any(b['INFO'][32:]):
+            why.append(f'INFO {b["INFO"].hex()}')
+        o = struct.unpack('<11I', b['OUTPUT'][:44])
+        maker, model = (b['OUTPUT'][i:j].rstrip(b'\0').decode(errors='replace') for i, j in ((44, 48), (48, 64)))
+        if o[:6] != (0, 0, 1, w, h, 0) or o[8] != 0 or any(b['OUTPUT'][64:]):
+            why.append(f'OUTPUT {b["OUTPUT"].hex()}')
+        if not (o[6] and o[7]) or (maker, model) != ('RHT', 'QEMU Monitor'):
+            why.append(f"the monitor {maker!r} {model!r}, {o[6]} by {o[7]} mm; QEMU's own wanted")
+        u = struct.unpack('<6IQQ7B', b['BUFFER'][:47])
+        if u[:7] != (0, 0, w, h, pitch, 3 if wc else 1, pitch * h) or any(b['BUFFER'][47:]):
+            why.append(f'BUFFER {b["BUFFER"].hex()}; pitch {pitch}, {"wc" if wc else "uc"}')
+        if u[8:] != (bpp, masks[1], masks[0], masks[3], masks[2], masks[5], masks[4]):
+            why.append(f'format {u[8:]}; the kernel says {bpp} bits, {masks}')
+        self.row('display-info', why, f'{w}x{h}, stride {pitch}, {maker} {model} {o[6]}x{o[7]} mm')
+
+    def leaves(self):
+        """Every page of the mapping in the holder's tables: write-combining (page attribute entry 5: PAT and PWT, not
+        PCD), the user's, writable, never executable. `info tlb` prints `VA: PA XGPDACTUW`."""
+        if 'map' not in self.p:
+            return self.row('display-wc', ['no mapping'], '')
+        va, n = self.p['map']
+        leaf = {int(m[1], 16): m[2] for m in re.finditer(r'^([0-9a-f]{16}): [0-9a-f]{16} ([XGPDACTUW-]{9})\r?$', self.tables, re.M)}
+        flags = [leaf.get(a) for a in range(va, va + n, 4096)]
+        bad = {f for f in flags if f and not (f[0] == 'X' and f[2] == 'P' and f[5] == '-' and f[6:] == 'TUW')}
+        self.row('display-wc', [f'{flags.count(None)} of {len(flags)} pages not in the tables' if None in flags else '',
+                                f'pages with {sorted(bad)}' if bad else ''],
+                 f"{len(flags)} pages write-combining, the user's, never executable")
+
+    def back(self, row):
+        p = self.p
+        why = ['it did not hold' if row in p['nohold'] else '', '' if row == 'back-unmapped' else self.held(row, 0),
+               self.console(row, 1), self.said(row, 2, row.encode() + b'\n')]
+        if p['state'].get(row) != (0, 0):
+            why.append(f"INFO after it: {p['state'].get(row)}, the console's wanted")
+        if p['end'].get(row) != ENDS[row]:
+            why.append(f'the holder ended by {p["end"].get(row)}, {ENDS[row]} wanted')
+        if row == 'back-release':
+            why += short(p.get('after'), dict(release=0, touch=7, poll=1, revents=11, read=32, kind=19))
+        self.row(row, why, 'the console drawn again, and the keyboard typing')
+
+    def keys(self):
+        p = self.p
+
+        def edges(row, i):
+            heard = p['keys'].get(row, [])
+            return [(u, d) for u, d, f in heard[i][1] if f & EDGE] if len(heard) > i else None
+
+        waiting, first = p['keys'].get('key-typing', [(0, [])])[0]
+        self.row('key-secret', [self.said('key-typing', 0, b'hunter2\n'),
+                                '' if first and all(f == NEW for _, _, f in first) and waiting == 0
+                                else f'waiting at the hold: {waiting} mouse records, keys {first}; only NEW wanted'],
+                 'nothing typed or moved before the hold was given')
+        xyz, got = [(u, d) for u in (0x1b, 0x1c, 0x1d) for d in (1, 0)], edges('key-typing', 1)
+        mouse = p['keys'].get('key-typing', [(0, [])])[-1][0]
+        self.row('key-untyped', [self.said('key-typing', 1, b''), self.said('key-typing', 2, b''),
+                                 self.said('key-typing', 3, b'after\n'),
+                                 '' if got == xyz else f'the holder heard {got}, x y z wanted',
+                                 '' if mouse else 'the holder heard no mouse'], 'the holder heard them, the terminal never')
+        for name, field in (('key-silent', 'keys'), ('mouse-silent', 'mouse')):
+            self.row(name, short(p['silent'].get('key-typing'), {'poll': 0, field: -11}),
+                     'another process hears nothing and is not woken')
+        got = edges('key-modifier', 1)
+        self.row('key-modifier', [self.said('key-modifier', 2, b'Ab\n'),
+                                  '' if got == [(0xe0, 0), (0xe1, 1)] else f'the holder heard {got}; Ctrl up, Shift down wanted'],
+                 'Ctrl let go in the hold is not stuck; Shift pressed in it is down after')
+        got, end = edges('key-chord', 1), p['end'].get('key-chord')
+        ok = got is not None and got[:2] == [(0xe0, 1), (0xe2, 1)] and all(u != 0x2a for u, _ in got)
+        self.row('key-chord', ['' if ok else f'the holder heard {got}; Ctrl and Alt down and no Backspace wanted',
+                               '' if end == 'signal 9' else f'the holder ended by {end}, signal 9 wanted',
+                               self.console('key-chord', 2), self.said('key-chord', 3, b'chord\n')],
+                 'the screen given back, the holder ended, Backspace never told')
+
+    def finish(self):
+        p = self.p
+        self.row('display-finish', [*p['errors'], f'no hold in {sorted(p["nohold"])}' if p['nohold'] else '',
+                                    '' if p['done'] else 'the probe did not finish'], 'the probe finished')
+
+    def last(self, name, want):
+        """A boot of one row: the console's picture twice, margins and all, after a panic or the machine's end."""
+        self.row(name, ['it did not hold' if self.p['nohold'] else '',
+                        '' if re.search(want, self.log, re.M) else f'no line matching {want.decode()!r}',
+                        self.console(name, 8), self.console(name, 9),
+                        '' if self.dumps.get((name, 8)) == self.dumps.get((name, 9)) else 'the screen changed afterwards',
+                        *(f'below the grid: {d}' for _, d in self.margins if d)], 'the console readable, and still')
+
+    def stuck(self):
+        w = next((e['wait'] for e in self.events if (e['row'], e['k']) == ('back-stuck', 1)), None)
+        self.row('back-stuck', ['it did not hold' if self.p['nohold'] else '', self.console('back-stuck', 1),
+                                '' if w is not None and w < 4 else f'the dump came {w} s after the kill, under 4 wanted'],
+                 'the console drawn while the ended threads were still held in place')
+        self.finish()
+
+    def judge(self, mode):
+        if mode == 'rows':
+            self.rows()
+        elif mode == 'stuck':
+            self.stuck()
+        elif mode == 'end':
+            self.last('end-held', rb'^halt\r?$')
+        else:
+            self.last(mode, rb'^PANIC ')
+        return not self.failed
+
+
+class Machine:
+    """QEMU over QMP, with the serial line both ways."""
+
+    def __init__(self, args, out):
+        self.out, self.serial = out, out / 'serial.log'
+        tmp = Path(os.environ.get('TMPDIR') or out)
+        self.sock, self.fifo = tmp / f'pxd-{os.getpid()}.sock', tmp / f'pxd-{os.getpid()}.in'
+        if len(str(self.sock).encode()) > 100:
+            raise RuntimeError(f'QMP socket path over 100 bytes: {self.sock}')
+        for f in (self.sock, self.fifo, self.serial):
+            f.unlink(missing_ok=True)
+        os.mkfifo(self.fifo)
+        self.line = os.open(self.fifo, os.O_RDWR)
+        cmd = [str(ROOT / 'tools/qemu-run'), '--firmware', args.firmware, '--accel', args.accel, '--usb-kbd=root', '--serial',
+               str(self.serial), '--serial-input', str(self.fifo), '--timeout', '400', str(Path(args.image).resolve()), '--',
+               '-qmp', f'unix:{self.sock},server=on,wait=off', '-device', 'usb-mouse,id=pax-mouse,bus=pax-usb.0,port=3']
+        self.log = (out / 'runner.log').open('wb')
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT)
+        self.conn = self.reader = None
+
+    def connect(self):
+        until = time.monotonic() + 15
+        while not self.sock.exists():
+            if self.proc.poll() is not None or time.monotonic() > until:
+                raise RuntimeError('QMP did not start')
+            time.sleep(.02)
+        self.conn = socket.socket(socket.AF_UNIX)
+        self.conn.settimeout(30)
+        self.conn.connect(str(self.sock))
+        self.reader = self.conn.makefile('rb')
+        json.loads(self.reader.readline())
+        self.execute('qmp_capabilities')
+
+    def execute(self, name, **arguments):
+        self.conn.sendall(json.dumps({'execute': name, 'arguments': arguments}).encode() + b'\n')
+        while True:
+            reply = json.loads(self.reader.readline())
+            if 'error' in reply:
+                raise RuntimeError(reply)
+            if 'return' in reply:
+                return reply['return']
+
+    def hmp(self, line):
+        return self.execute('human-monitor-command', **{'command-line': line})
+
+    def text(self):
+        return self.serial.read_bytes() if self.serial.exists() else b''
+
+    def settled(self, quiet=.3, most=5):
+        """The log's length once it has not grown for `quiet` seconds."""
+        n, since, until = len(self.text()), time.monotonic(), time.monotonic() + most
+        while time.monotonic() - since < quiet and time.monotonic() < until:
+            time.sleep(.03)
+            m = len(self.text())
+            if m != n:
+                n, since = m, time.monotonic()
+        return n
+
+    def key(self, step):
+        self.execute('input-send-event', events=[{'type': 'key', 'data': {
+            'down': step[0] == '+', 'key': {'type': 'qcode', 'data': step[1:]}}}])
+        time.sleep(.025)
+
+    def mouse(self):
+        for _ in range(10):
+            self.execute('input-send-event', events=[{'type': 'rel', 'data': {'axis': a, 'value': 7}} for a in 'xy'])
+            time.sleep(.02)
+
+    def dump(self, name):
+        path = self.out / name
+        path.unlink(missing_ok=True)
+        self.execute('screendump', filename=str(path))
+        until = time.monotonic() + 5
+        while (not path.exists() or path.stat().st_size < W * H * 3) and time.monotonic() < until:
+            time.sleep(.02)
+
+    def tables(self):
+        """`info tlb` on each processor; the holder's own is the one that has its mapping."""
+        m = re.search(rb'^DPYMAP ([0-9a-f]+) ', self.text(), re.M)
+        got = ''
+        for cpu in range(4) if m else ():
+            self.hmp(f'cpu {cpu}')
+            got = self.hmp('info tlb')
+            if f'{int(m[1], 16):016x}: ' in got:
+                break
+        (self.out / 'tables.txt').write_text(got)
+
+    def act(self, a):
+        if a == 'mouse':
+            self.mouse()
+        elif a == 'tables':
+            self.tables()
+        elif a == 'serial':
+            os.write(self.line, b'\x03')
+            time.sleep(.3)
+        else:
+            self.key(a)
+
+    def close(self):
+        for c in (self.reader, self.conn):
+            if c is not None:
+                c.close()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=10)
+        os.close(self.line)
+        self.log.close()
+        self.sock.unlink(missing_ok=True)
+        self.fifo.unlink(missing_ok=True)
+
+
+def run(args, out):
+    out.mkdir(parents=True, exist_ok=True)
+    for f in [*out.glob('*.ppm'), out / 'events.json', out / 'tables.txt']:
+        f.unlink(missing_ok=True)
+    os.environ.setdefault('PAX_SMP', '4')
+    events, handled, start = [], set(), time.monotonic()
+    m = Machine(args, out)
+
+    def dump(row, k, seen):
+        log = m.settled()
+        name = f'{row}-{k}.ppm'
+        m.dump(name)
+        events.append(dict(row=row, k=k, dump=name, log=log, wait=round(time.monotonic() - seen, 2)))
+        (out / 'events.json').write_text(json.dumps(events))
+
+    def last(row, end):
+        """After the machine's last line: the screen twice, a second apart."""
+        until = time.monotonic() + 60
+        while not re.search(end, m.text(), re.M):
+            if time.monotonic() > until or m.proc.poll() is not None:
+                raise RuntimeError(f'no {end.decode()!r} at the end')
+            time.sleep(.05)
+        for k in (8, 9):
+            time.sleep(1)
+            dump(row, k, time.monotonic())
+
+    end = {'rows': None, 'stuck': None, 'end': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
+    try:
+        m.connect()
+        while True:
+            if time.monotonic() - start > 380:
+                raise RuntimeError('display session deadline')
+            text = m.text()
+            for s in re.finditer(rb'^DPYSTEP (\S+) (\d+)\r?\n', text, re.M):
+                key = (s[1].decode(), int(s[2]))
+                if key in handled:
+                    continue
+                handled.add(key)
+                seen = time.monotonic()
+                for a in STEPS[key]:
+                    if a == 'dump':
+                        dump(*key, seen)
+                    else:
+                        m.act(a)
+                time.sleep(.2)
+                os.write(m.line, b'ok\n')
+            if b'DPYDONE' in text or end and b'DPYNOHOLD' in text:
+                break
+            if end and handled:
+                last('end-held' if args.mode == 'end' else args.mode, end)
+                break
+            if b'\nPANIC ' in text or m.proc.poll() is not None:
+                raise RuntimeError('the guest ended before the probe did')
+            time.sleep(.01)
+        m.settled()
+        m.execute('quit')
+        m.proc.wait(timeout=10)
+    finally:
+        m.close()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--image')
+    ap.add_argument('--output')
+    ap.add_argument('--mode', default='rows', choices=('rows', 'stuck', 'end', *PANICS))
+    ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
+    ap.add_argument('--accel', default='auto', choices=('auto', 'kvm', 'tcg'))
+    ap.add_argument('--judge')
+    a = ap.parse_args()
+    if bool(a.judge) == bool(a.image and a.output):
+        ap.error('--judge DIR, or --image ISO --output DIR')
+    out = Path(a.judge or a.output).resolve()
+    name = f'display-session {a.mode} {a.firmware} {a.accel}'
+    try:
+        if not a.judge:
+            run(a, out)
+        events = json.loads((out / 'events.json').read_text()) if (out / 'events.json').exists() else []
+        tables = (out / 'tables.txt').read_text() if (out / 'tables.txt').exists() else ''
+        j = Judge((out / 'serial.log').read_bytes(), events, lambda f: REF['read_ppm'](str(out / f))[2], tables)
+        ok = j.judge(a.mode)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        print(f'FAIL {name}: the session: {e}', flush=True)
+        return 1
+    print(f'{"PASS" if ok else "FAIL"} {name}: {len(j.judged) - len(j.failed)} of {len(j.judged)} rows'
+          + (f'; red: {" ".join(j.failed)}' if j.failed else ''), flush=True)
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

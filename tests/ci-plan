@@ -673,10 +673,10 @@ expect("P2 the pointer's session reaches the pointer suite and yew's (px117: Y9)
        plan(["tools/pointer-session"], **pr), "pr", ["mpx6-pointer", "mpx5-yew"])
 expect("P2 the key event device and the PS/2 bytes' reader reach the display suite and the USB suite's unit rows",
        plan(["kernel/keys/keys.lu", "kernel/ps2_keys/ps2_keys.lu"], **pr), "pr", ["mpx6-display", "mpx6-usb"])
-expect("P2 the key session, its judge and its suite reach the display suite alone",
-       plan(["tools/key-session", "tests/mpx6-display", "tests/mpx6-display.d/judge-selftest"], **pr), "pr", ["mpx6-display"])
-expect("P2 the key probe reaches the display suite (user/elf is mpx5-users' too)",
-       plan(["user/elf/keyprobe.c"], **pr), "pr", has=["mpx6-display"], lacks=["mpx6-usb", "mpx2-heap"])
+expect("P2 the key and display sessions, their judges and their suite reach the display suite alone",
+       plan(["tools/key-session", "tools/display-session", "tests/mpx6-display", "tests/mpx6-display.d/judge-selftest"], **pr), "pr", ["mpx6-display"])
+expect("P2 the key and display probes reach the display suite (user/elf is mpx5-users' too)",
+       plan(["user/elf/keyprobe.c", "user/elf/displayprobe.c"], **pr), "pr", has=["mpx6-display"], lacks=["mpx6-usb", "mpx2-heap"])
 expect("P2 the screen's storage reaches the console's suites and the pointer's (px117)",
        plan(["boot/screen.S"], **pr), "pr", has=["mpx6-pointer", "mpx3-screen", "mpx5-yew"])
 expect("P2 the mouse's probe reaches the USB suite (px109; user/elf is mpx5-users' too)",
@@ -804,7 +804,7 @@ expect("P2 the editor's pin and builder reach its sessions, screen, census and i
 expect("P2 the suspend keys reach mpx5-yew (px59)",
        plan(["user/console/yew-tstp.keys"], **pr), "pr", has=["mpx5-yew"], lacks=["mpx2-heap", "mpx4-tcp"])
 expect("P2 the keyboard driver reaches mpx5-yew and mpx5-screen, the reference renderer mpx3-screen too (px59)",
-       plan(["tools/ps2-session", "tools/screen-ref"], **pr), "pr", ["mpx3-screen", "mpx5-yew", "mpx5-screen", "mpx6-games", "mpx7-mux"])  # gm01: mpx6-games; px125: mpx7-mux
+       plan(["tools/ps2-session", "tools/screen-ref"], **pr), "pr", ["mpx3-screen", "mpx5-yew", "mpx5-screen", "mpx6-games", "mpx7-mux", "mpx6-display"])  # gm01: mpx6-games; px125: mpx7-mux
 expect("P2 the console and the screen reach mpx5-screen (px59)",
        plan(["kernel/console/console.lu", "kernel/screen/screen.lu"], **pr), "pr",
        has=["mpx5-screen", "mpx5-yew", "mpx3-screen"], lacks=["mpx2-heap", "census"])
