@@ -30,6 +30,9 @@ FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first 
         'drain': 'truncates D longest-us D waits D reads D torn D',
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
         'exec': 'rounds D ended D waits D last S'}
+# what the kernel prints when something went wrong (rows.py's `bad_lines`)
+SAID = re.compile(r'^(?:PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
+                  r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
 MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET, SHORTS = 50, 200, 1000, 1000, 4000, 10, 5, 40
 
 
@@ -43,8 +46,9 @@ def parse(text, tag):
 
 
 def evaluate(text, stopped=False):
-    """{row: reasons}. `stopped`: the boot did not reach its halt, or the kernel printed a diagnostic; it belongs to the
-    first case with no line, for that is where the boot was, and to every row when no case is missing."""
+    """{row: reasons}. `stopped`: the boot did not reach its halt, or the kernel printed a diagnostic. It belongs to the case
+    that was running: the one whose line comes next after the diagnostic (a processor can stop and the boot go on), or the
+    first with no line; and to every row when neither says which."""
     out = {r: [] for r in ROWS}
     lines = {k: parse(text, k) for k in ORDER}
     for k, row in ORDER.items():
@@ -82,9 +86,11 @@ def evaluate(text, stopped=False):
             if v['waits'] < EXEC_MET:
                 why.append(f"{v['waits']} execs waited for the reader, {EXEC_MET} wanted")
     if stopped or len(re.findall(r'^SMP-READOFF done\r?$', text, re.M)) != 1:
-        at = next((ORDER[k] for k in ORDER if lines[k] is None), None)
+        said = SAID.search(text)
+        after = re.search(r'^SMP-READOFF (\w+) (?:rounds|truncates|calls) ', text[said.end():], re.M) if said else None
+        at = ORDER.get(after[1]) if after else next((ORDER[k] for k in ORDER if lines[k] is None), None)
         for row in [at] if at else ROWS:
-            out[row].append('the boot stopped here, or the kernel printed a diagnostic')
+            out[row].append('the boot stopped here' + (f', the kernel saying: {said[0].strip()}' if said else ', or was cut off'))
     return out
 
 
@@ -96,6 +102,9 @@ def info(text, row):
 
 FAULT = ('PANIC page fault vector 14 error 0x0000000000000000 rip 0xffffffff80123456 rsp 0xffffd0000003f960 '
          'cr2 0xffffd04000adb060\n')
+
+
+STOPPED = 'cpus: cpu 9 stopped: vector 14 error 0x0000000000000000 rip 0xffffffff800a51f4 cr2 0xffffd04000040060\n'
 
 
 def fixture(**edit):
@@ -124,7 +133,12 @@ def selftest():
              ('nothing keeps them apart', bare(), True, set(ROWS) - {'READ-SHORT-PROMISE'}),
              ('empty', '', True, set(ROWS)),
              ('stopped in exec', fixture()[:fixture().index('SMP-READOFF exec rounds')], True, {'READ-RACE-EXEC'}),
-             ('a diagnostic with every line there', fixture(), True, set(ROWS)),
+             ('a boot cut off after every line', fixture(), True, set(ROWS)),
+             ('a processor stopped in exec, the boot going on', fixture(exec=('ended 10 waits 10 last 0', 'ended 2 waits 0 last -1'))
+              .replace('exec begin\n', 'exec begin\n' + STOPPED), True, {'READ-RACE-EXEC'}),
+             ('a processor stopped in trunc', fixture().replace('SMP-READOFF trunc', STOPPED + 'SMP-READOFF trunc'), True,
+              {'READ-RACE-TRUNC'}),
+             ('a processor stopped after the last case', fixture() + STOPPED, True, set(ROWS)),
              ('no done line', fixture().replace('SMP-READOFF done\n', ''), False, set(ROWS)),
              ('a doubled line', fixture() + 'SMP-READOFF drain truncates 1000 longest-us 900 waits 400 reads 90000 torn 0\n',
               False, {'READ-DRAIN'}),

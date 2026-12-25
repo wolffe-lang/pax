@@ -4093,7 +4093,10 @@ for name, body, fails, why in (
          {'READ-RACE-GROW'}, r"^FAIL READ-RACE-GROW smp=N readoff: 190 answers with bytes that are not the file's"),
         ("an exec that did not wait (a control: the kernel's page fault)",
          RO['fixture']().split('SMP-READOFF exec rounds')[0] + RO['FAULT'], {'READ-RACE-EXEC'},
-         r'^FAIL READ-RACE-EXEC smp=N readoff: missing, duplicate or malformed exec line; the boot stopped here')):
+         r'^FAIL READ-RACE-EXEC smp=N readoff: missing, duplicate or malformed exec line; the boot stopped here'),
+        ("an exec that did not wait, on an application processor: it stops and the boot goes on",
+         RO['fixture'](exec=('ended 10 waits 10 last 0', 'ended 2 waits 0 last -1')).replace('exec begin\n', 'exec begin\n' + RO['STOPPED']),
+         {'READ-RACE-EXEC'}, r'^FAIL READ-RACE-EXEC smp=N readoff: 2 of 10 execs .*the kernel saying: cpus: cpu 9 stopped: vector 14')):
     for n in (4, 16):
         serial = head('readoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body
         serial += '' if RO['FAULT'] in body else block('end', proc(n)) + tail()
