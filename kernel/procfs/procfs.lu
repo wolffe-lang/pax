@@ -1577,7 +1577,7 @@ fn paxcpus(base: u64) -> u64 {
 ///   refused N         calls refused by name since the boot (an object or a registration no frame was left for, a
 ///                     registration past an object's most, a flag PAX does not take)
 fn paxready(base: u64, files: u64, files_max: u64) -> u64 {
-    var n = ready_line(base, 0, "epolls ", event.count(event.C_EPOLLS))
+    var n = ready_line(base, 0, "epolls ", event.count(event.C_EP_MADE))
     n = ready_line(base, n, "registrations ", event.count(event.C_REGS))
     n = ready_line(base, n, "eventfds ", event.count(event.C_EVENTFDS))
     n = put_s(base, n, "open-files ")
