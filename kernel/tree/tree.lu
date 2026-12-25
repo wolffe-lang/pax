@@ -2218,7 +2218,6 @@ fn put_mw(m: u64, w: u64, v: u64) {
 }
 
 fn side_addr(i: u64) -> u64 {
-    known(i)
     let f = vf(VF_SIDE + i / SIDE_PER)
     if f == 0 { 0 } else { f + hh() + (i % SIDE_PER) * 8 }
 }
