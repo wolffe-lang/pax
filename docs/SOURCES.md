@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Epoll objects and eventfds without a table of their own
+
+- PAX at `327f7081a`: `kernel/event`, `kernel/ready`, `kernel/files`' open files (`of_new`, `of_drop`, `inherit`,
+  `close_all`), `kernel/frames`, `kernel/sched`'s waits, `kernel/procfs`' tables, `notes/px24-readiness.md` and the
+  straces kept with it. The man pages for `epoll(7)`, `epoll_create1(2)`, `epoll_ctl(2)`, `eventfd(2)` and
+  `getrlimit(2)`. Linux's answers from the same static program run there. No other kernel's source was consulted.
+
 ## A bound on the tree's inode numbers
 
 - PAX at `327f7081a`: `kernel/tree`'s `iaddr`, `side_addr`, `inode_new` and `NONE`'s callers, `kernel/panic`, the named
