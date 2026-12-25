@@ -4828,10 +4828,6 @@ pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
         if field(best, offset_of(Thread, fkey)) != key || field(best, offset_of(Thread, fbits)) & bits == 0 {
             continue
         }
-        // a private key is an address alone (kernel/futex's `key`): its waiter must be in the waker's own space
-        if key & 1 == 1 && field(best, offset_of(Thread, cr3)) != field(cur(), offset_of(Thread, cr3)) {
-            continue
-        }
         let bf = field(best, offset_of(Thread, frame))
         // # Safety: a waiting thread's saved frame, on its own kernel stack.
         unsafe { ((bf + W_RAX_OFF) as *u64).write_volatile(0) }
