@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Drive the key event device black-box, on USB and then on PS/2.
+
+Boots a probe image (user/elf/keyprobe.c as its one program) with a USB
+keyboard on an xHCI controller beside the machine's PS/2 one, and presses each
+row's keys through QMP's input-send-event. QEMU gives the events to the USB
+keyboard while it is plugged; key-unplug takes it away with a key held, and the
+rows after it reach the PS/2 keyboard.
+
+The probe prints every record as hex; this tool decodes them by the record
+tests/mpx6-display states and judges each row by name: `PASS <row> ...` or
+`FAIL <row> <why>` at column 0. Exit 0 only when every row passed.
+
+  key-session --image ISO --output DIR [--firmware F] [--accel A] [--silent]
+  key-session --judge SERIAL.log [--silent]
+
+--silent judges a kernel on which nobody holds the display: the device is there
+and gives no record, STATE says nothing is down while a key is, and the console
+types what it always did.
+
+USAGE is written from the USB HID Usage Tables 1.7, section 10 (Keyboard/Keypad
+Page, 0x07), by QEMU's key names; not from the kernel's table.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+LABELS = ['key-node', 'key-arrived', 'key-letter', 'key-all-usb', 'key-super-usb', 'key-modifiers', 'key-rollover',
+          'key-held-usb', 'key-state-down', 'key-state-up', 'key-unplug', 'key-all-ps2', 'key-super-ps2',
+          'key-held-ps2', 'key-lost', 'key-after-lost', 'finish']
+EDGE, GONE, LOST, NEW = 1, 4, 8, 16
+KEY, PAGE = 3, 7
+TICK_NS = 10000151      # CLOCK_MONOTONIC's step (kernel/timer's mono_ns)
+QUEUE = 126             # records a reader's queue holds
+LOST_TAPS = 150         # key-lost: 300 edges into a queue of 126
+MODS = ('ctrl', 'shift', 'alt', 'meta_l', 'ctrl_r', 'shift_r', 'alt_r', 'meta_r')
+
+
+def run_from(first, names):
+    return {n: first + i for i, n in enumerate(names)}
+
+
+USAGE = {
+    **run_from(0x04, 'abcdefghijklmnopqrstuvwxyz1234567890'),
+    **run_from(0x28, 'ret esc backspace tab spc minus equal bracket_left bracket_right backslash'.split()),
+    **run_from(0x33, 'semicolon apostrophe grave_accent comma dot slash caps_lock'.split()),
+    **run_from(0x3a, [f'f{i}' for i in range(1, 13)]),
+    **run_from(0x46, '''print scroll_lock pause insert home pgup delete end pgdn right left down up num_lock kp_divide
+                     kp_multiply kp_subtract kp_add kp_enter'''.split()),
+    **run_from(0x59, [f'kp_{i}' for i in (1, 2, 3, 4, 5, 6, 7, 8, 9, 0)]),
+    **run_from(0x63, 'kp_decimal less compose'.split()),
+    **run_from(0xe0, MODS),
+}
+ALL = list(USAGE)       # each pressed and let go alone, in this order
+
+
+def bit(name):
+    return 1 << MODS.index(name)
+
+
+def played(steps):
+    """The (usage, down, modifiers after it) edges of `+key` and `-key` steps."""
+    out, m = [], 0
+    for s in steps:
+        n, down = s[1:], s[0] == '+'
+        if n in MODS:
+            m = m | bit(n) if down else m & ~bit(n)
+        out.append((USAGE[n], int(down), m))
+    return out
+
+
+def taps(names):
+    return [s + n for n in names for s in '+-']
+
+
+MODIFIERS = ['+ctrl', '+shift', '+c', '-c', '-shift', '-ctrl', '+meta_l', '+alt_r', '+spc', '-spc', '-alt_r', '-meta_l']
+ROLLOVER = ['+a', '+s', '+d', '-a', '-s', '-d']
+DOWN, UP = ['+shift', '+q', '+w'], ['-w', '-q', '-shift']
+SUPER = taps(['meta_l', 'meta_r'])
+# The steps of each row whose records are exactly its keys' edges.
+STEPS = {'key-letter': taps('a'), 'key-all-usb': taps(ALL), 'key-super-usb': SUPER, 'key-modifiers': MODIFIERS,
+         'key-rollover': ROLLOVER, 'key-held-usb': taps('j'), 'key-state-down': DOWN, 'key-state-up': UP,
+         'key-all-ps2': taps(ALL), 'key-super-ps2': SUPER, 'key-held-ps2': taps('j'), 'key-lost': taps('x' * LOST_TAPS),
+         'key-after-lost': taps('z')}
+WANT = {name: played(steps) for name, steps in STEPS.items()}
+WANT['key-state-up'] = played(DOWN + UP)[len(DOWN):]
+WANT['key-lost'] = WANT['key-lost'][:QUEUE]
+
+
+def decode(hexline):
+    raw = bytes.fromhex(hexline)
+    if len(raw) != 32:
+        raise ValueError(f'record of {len(raw)} bytes')
+    t, seq, dev, kind, flags, page, usage, value, mods, z1, z2 = struct.unpack('<QIHBBHHIHHI', raw)
+    return dict(t=t, seq=seq, dev=dev, kind=kind, flags=flags, page=page, usage=usage, value=value, mods=mods, zero=z1 | z2)
+
+
+def parse(text):
+    p = dict(rows={}, state={}, typed={}, api=None, nows=[], errors=[], done=False)
+    current = None
+    for line in text.splitlines():
+        w = line.strip('\r').split()
+        if not w:
+            continue
+        if w[0] == 'KEYREADY' and len(w) == 3:
+            current = w[2]
+            p['rows'][current], p['state'][current], p['typed'][current] = [], {}, b''
+        elif w[0] == 'KEYREC' and current:
+            p['rows'][current].append(decode(w[1]))
+        elif w[0] == 'KEYSTATE' and current:
+            raw = bytes.fromhex(w[3])
+            zero, dev, mods, seq, zero2 = struct.unpack('<IHHII', raw[:16])
+            down = {i for i in range(256) if raw[16 + i // 8] >> (i % 8) & 1}
+            p['state'][current][int(w[1])] = dict(ret=int(w[2]), dev=dev, mods=mods, seq=seq, down=down, zero=zero | zero2)
+        elif w[0] == 'KEYBYTES' and current:
+            p['typed'][current] = b'' if w[1] == '-' else bytes.fromhex(w[1])
+        elif w[0] == 'KEYAPI':
+            p['api'] = dict(kv.split('=', 1) for kv in w[1:])
+        elif w[0] == 'KEYNOW':
+            p['nows'].append(int(w[1]))
+        elif w[0] == 'KEYERR':
+            p['errors'].append(' '.join(w[1:]))
+        elif w[0] == 'KEYROW':
+            current = None
+        elif w[0] == 'KEYDONE':
+            p['done'] = True
+    return p
+
+
+class Judge:
+    def __init__(self, silent=False, quiet=False):
+        self.failed, self.judged, self.silent, self.quiet = [], [], silent, quiet
+
+    def row(self, name, why, detail):
+        self.judged.append(name)
+        if why:
+            self.failed.append(name)
+        if not self.quiet:
+            print(f'{"FAIL" if why else "PASS"} {name} {"; ".join(why) if why else detail}', flush=True)
+
+    def edges(self, name, recs, dev, extra=()):
+        """The records are the row's edges, in order, from one keyboard, each a plain key record."""
+        want, got = WANT[name], [(r['usage'], r['value'], r['mods']) for r in recs]
+        why = [e for e in extra if e]
+        if got != want:
+            k = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))
+            say = lambda e: f'usage {e[0]:#04x} {"down" if e[1] else "up"} modifiers {e[2]:#04x}' if e else 'nothing'
+            why.append(f'{len(got)} records, {len(want)} wanted; the first that differs is {k}: '
+                       f'{say(got[k] if k < len(got) else None)}, {say(want[k] if k < len(want) else None)} wanted')
+        if {r['dev'] for r in recs} - {dev}:
+            why.append(f'from keyboards {sorted({r["dev"] for r in recs})}, {dev} wanted')
+        lost = [i for i, r in enumerate(recs) if r['flags'] & LOST]
+        if lost != ([0] if name == 'key-after-lost' else []):
+            why.append(f'LOST on records {lost}')
+        odd = [r for r in recs if r['kind'] != KEY or r['page'] != PAGE or r['zero'] or r['flags'] & ~LOST != EDGE]
+        if odd:
+            why.append(f'{len(odd)} records not a plain key edge (the first {odd[0]})')
+        self.row(name, why, f'{len(got)} edges as pressed, keyboard {dev}')
+
+    def common(self, p):
+        want = dict(open='0', mode='20600', rdev='60:2', info='0', longer='-22', shorter='-22', place='-22', between='-22',
+                    far='-22', nostate='-19', clean='1', stream='-11' if self.silent else f'{KEY}:{NEW}', short='-22',
+                    empty='-11', poll='0', lseek='-29', ioctl='-25', wronly='-22', write='-9', user='13', zero='0',
+                    version='1', step=str(TICK_NS), record='32', queue=str(QUEUE), keyboards='2')
+        api = p['api'] or {}
+        self.row('key-node', [f'{k}={api.get(k)}, {v} wanted' for k, v in want.items() if api.get(k) != v],
+                 'character 60:2, 0600, a user refused; INFO as stated, no other place or length; a plain read is the stream')
+        self.row('key-finish', p['errors'] + ([] if p['done'] and 'finish' in p['rows'] else ['the probe did not finish']),
+                 'every call answered as it should')
+
+    def judge(self, p):
+        rows, state, typed = p['rows'], p['state'], p['typed']
+        get = lambda n: rows.get(n, [])
+        self.common(p)
+        if self.silent:
+            n, b = sum(map(len, rows.values())), typed.get('key-letter', b'')
+            up = p['api'] and p['api'].get('open') == '0'
+            told = [(d, state.get('key-letter', {}).get(d)) for d in (1, 2)]
+            told = [f'STATE of keyboard {d}, a key down: {s}, nothing down wanted' for d, s in told
+                    if s is None or s['ret'] or s['down'] or s['mods']]
+            self.row('key-silent', ([f'{n} records with nobody holding the display'] if n else []) +
+                     ([] if up else ['the device did not open']) + told, 'no record and no key told while nobody holds the display')
+            self.row('key-typed', [] if b == b'a' else [f"the console read {b!r}, b'a' wanted"], 'the console typed the letter')
+            return not self.failed
+        first = get('key-arrived')
+        devs = [r['dev'] for r in first]
+        ok = len(first) == 2 and len(set(devs)) == 2 and 0 not in devs and all(
+            (r['kind'], r['flags'], r['usage'], r['value'], r['mods'], r['zero']) == (KEY, NEW, 0, 0, 0, 0) for r in first)
+        self.row('key-arrived', [] if ok else [f'{len(first)} records from {devs}; one NEW from each of two keyboards wanted'],
+                 f'one NEW from each of keyboards {sorted(devs)}')
+        usb = get('key-letter')[0]['dev'] if get('key-letter') else 0
+        others = [d for d in devs if d != usb]
+        ps2 = others[0] if usb in devs and len(others) == 1 else 0
+
+        def console(name, good, what):
+            b = typed.get(name, b'')
+            return None if good(b) else f'the console read {b!r}, {what} wanted'
+
+        def st(name, dev, ret, down=(), mods=0):
+            """What STATE said once the row was quiet: the keys down, true at the last record read."""
+            s, recs = state.get(name, {}).get(dev), get(name)
+            if s is None or s['ret'] != ret:
+                return f'STATE of keyboard {dev}: {s}, answer {ret} wanted'
+            if ret == 0 and (s['dev'] != dev or s['zero']):
+                return f'STATE of keyboard {dev} says keyboard {s["dev"]}, reserved words {s["zero"]:#x}'
+            if ret == 0 and (s['down'] != {USAGE[n] for n in down} or s['mods'] != mods):
+                return f'STATE says {sorted(map(hex, s["down"]))} down, modifiers {s["mods"]:#x}; {list(down)} wanted'
+            if ret == 0 and recs and name != 'key-lost' and s['seq'] != recs[-1]['seq']:
+                return f'STATE is true at record {s["seq"]}, the last read is {recs[-1]["seq"]}'
+
+        # The console's own repeat is as it was: a key held 1.2 s types a run (of J: key-all-* turned Caps Lock over).
+        repeats = lambda b: len(b) > 2 and set(b.lower()) == {ord('j')}
+        extra = {
+            'key-letter': [console('key-letter', lambda b: b == b'a', "b'a'")],
+            'key-held-usb': [console('key-held-usb', repeats, 'a run of j')],
+            'key-held-ps2': [console('key-held-ps2', repeats, 'a run of j')],
+            'key-state-down': [st('key-state-down', usb, 0, ('shift', 'q', 'w'), bit('shift'))],
+            'key-state-up': [st('key-state-up', usb, 0)],
+            'key-lost': [st('key-lost', ps2, 0)],
+        }
+        for name in LABELS[2:-1]:
+            if name != 'key-unplug':
+                after = LABELS.index(name) > LABELS.index('key-unplug')
+                self.edges(name, get(name), ps2 if after else usb, extra.get(name, ()))
+                continue
+            got = [(r['usage'], r['value'], r['flags'], r['dev']) for r in get(name)]
+            k = USAGE['k']
+            why = [] if got == [(k, 1, EDGE, usb), (k, 0, EDGE, usb), (0, 0, GONE, usb)] else [
+                f'(usage, value, flags, keyboard) {got}: k down, k up, then GONE from {usb} wanted']
+            self.row(name, why + [w for w in [st(name, usb, -19)] if w], f'the held key let go, then GONE, keyboard {usb}')
+        every = [r for name in LABELS for r in get(name)]
+        # A keyboard's lost records take numbers too: one gap, where key-lost's reader fell behind.
+        seqs, gap = [r['seq'] for r in every], 2 * LOST_TAPS - QUEUE
+        at = sum(len(get(n)) for n in LABELS[:LABELS.index('key-after-lost')])
+        want = [i + 1 + (gap if i >= at else 0) for i in range(len(seqs))]
+        self.row('key-seq', [] if seqs and seqs == want else
+                 [f'{len(seqs)} records not numbered from 1 by one, but for the {gap} lost'],
+                 f'{len(seqs)} records numbered from 1, the {gap} lost ones counted')
+        nows = p['nows']
+        off = sum(r['t'] == 0 or r['t'] % TICK_NS != 0 for r in every)
+        back = sum(b['t'] < a['t'] for a, b in zip(every, every[1:]))
+        late = sum(len(nows) == 2 and r['t'] > nows[1] for r in every)
+        self.row('key-time', [] if every and len(nows) == 2 and not off + back + late else
+                 [f'{len(every)} times, {off} not a whole number of {TICK_NS} ns ticks, {back} before the one before, '
+                  f"{late} after the probe's last reading ({nows})"],
+                 f"{len(every)} times on CLOCK_MONOTONIC's ticks, in order")
+        return not self.failed
+
+
+def run(args):
+    out = Path(args.output).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    serial = out / 'serial.log'
+    serial.unlink(missing_ok=True)
+    sock = Path(os.environ.get('TMPDIR') or out) / f'pxk-{os.getpid()}.sock'
+    if len(str(sock).encode()) > 100:
+        raise RuntimeError(f'QMP socket path is {len(str(sock).encode())} bytes, over 100: {sock}')
+    sock.unlink(missing_ok=True)
+    root = Path(__file__).resolve().parents[1]
+    cmd = [str(root / 'tools/qemu-run'), '--firmware', args.firmware, '--accel', args.accel, '--usb-kbd=root',
+           '--serial', str(serial), '--timeout', '240', str(Path(args.image).resolve()), '--',
+           '-qmp', f'unix:{sock},server=on,wait=off']
+    with (out / 'runner.log').open('wb') as log:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+        conn = reader = None
+        start = time.monotonic()
+        try:
+            while not sock.exists():
+                if proc.poll() is not None or time.monotonic() - start > 15:
+                    raise RuntimeError('QMP did not start')
+                time.sleep(.02)
+            conn = socket.socket(socket.AF_UNIX)
+            conn.settimeout(20)
+            conn.connect(str(sock))
+            reader = conn.makefile('rb')
+            json.loads(reader.readline())
+
+            def execute(name, arguments=None):
+                payload = {'execute': name}
+                if arguments is not None:
+                    payload['arguments'] = arguments
+                conn.sendall(json.dumps(payload).encode() + b'\n')
+                while True:
+                    reply = json.loads(reader.readline())
+                    if 'error' in reply:
+                        raise RuntimeError(reply)
+                    if 'return' in reply:
+                        return reply['return']
+
+            execute('qmp_capabilities')
+
+            def play(steps, pause=.025):
+                for s in steps:
+                    execute('input-send-event', {'events': [{'type': 'key', 'data': {
+                        'down': s[0] == '+', 'key': {'type': 'qcode', 'data': s[1:]}}}]})
+                    time.sleep(pause)
+
+            def inject(label):
+                if args.silent and label == 'key-letter':
+                    play(['+a'], .35)       # still down at the probe's STATE, let go before the console repeats
+                    play(['-a'])
+                elif label == 'key-held-usb':
+                    play(['+j'], 1.2)
+                    play(['-j'])
+                elif label == 'key-held-ps2':
+                    # A PS/2 keyboard repeats by itself, sending the press again; QEMU's does not, so the host does.
+                    play(['+j'], .5)
+                    play(['+j'] * 20, .033)
+                    play(['-j'])
+                elif label == 'key-unplug':
+                    play(['+k'], .3)
+                    execute('device_del', {'id': 'pax-usb-kbd'})
+                elif label == 'key-lost':
+                    play(STEPS[label], .006)
+                elif label in STEPS:
+                    play(STEPS[label])
+
+            handled = set()
+            while time.monotonic() - start < 220:
+                text = serial.read_text(errors='replace') if serial.exists() else ''
+                if 'KEYDONE' in text:
+                    break
+                if 'PANIC' in text or proc.poll() is not None:
+                    raise RuntimeError('guest ended before KEYDONE')
+                for m in re.finditer(r'KEYREADY \d+ (\S+)\r?\n', text):
+                    if m[1] not in handled:
+                        handled.add(m[1])
+                        inject(m[1])
+                time.sleep(.01)
+            else:
+                raise RuntimeError('key session deadline')
+            execute('quit')
+            proc.wait(timeout=10)
+        finally:
+            if reader is not None:
+                reader.close()
+            if conn is not None:
+                conn.close()
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=10)
+            sock.unlink(missing_ok=True)
+    return serial
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--image')
+    ap.add_argument('--output')
+    ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
+    ap.add_argument('--accel', default='auto', choices=('auto', 'kvm', 'tcg'))
+    ap.add_argument('--silent', action='store_true')
+    ap.add_argument('--judge')
+    a = ap.parse_args()
+    if bool(a.judge) == bool(a.image and a.output):
+        ap.error('--judge LOG, or --image ISO --output DIR')
+    j = Judge(a.silent)
+    name = f'key-session {"silent" if a.silent else "delivering"} {a.firmware} {a.accel}'
+    try:
+        serial = Path(a.judge) if a.judge else run(a)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        print(f'FAIL {name}: the session: {e}', flush=True)
+        return 1
+    ok = j.judge(parse(serial.read_text(errors='replace')))
+    print(f'{"PASS" if ok else "FAIL"} {name}: {len(j.judged) - len(j.failed)} of {len(j.judged)} rows'
+          + (f'; red: {" ".join(j.failed)}' if j.failed else ''), flush=True)
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
