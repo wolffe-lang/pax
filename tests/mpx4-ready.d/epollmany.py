@@ -11,7 +11,8 @@ Each part of the program is one line of the run list and one row. A row is green
   - its first process ended with status 0, and only the four processes `exit` kills were killed;
   - the refusals the kernel names are exactly the ones the part asks for (REFUSED);
   - every frame came back: `frames free A before, B with 1 processes, A after`;
-  - the `user: ready:` line has 0 epoll objects, 0 registrations and 0 eventfds left.
+  - its `user: ready:` line has as many epoll objects, registrations and eventfds as the line before it in the log (none
+    before the first): what a command leaves behind is its own row's fault and no later one's.
 One line a row, `PASS E-MANY: …` or `FAIL E-MANY: …` with every reason; exit 0 when all are green, 1 when one is not, 2 on
 a usage error. A part whose command never ended is red by name.
 """
@@ -38,26 +39,34 @@ KILLED = {"exit": 4}
 ALSO = {"nomem": re.compile(r"9: out of frames, -12\Z")}
 
 
+READY = re.compile(r"user: ready: epolls (\d+), registrations (\d+), eventfds (\d+); ")
+
+
 def blocks(text):
-    """{part: its command's lines}, for each `run K: /bin/epollmany PART`."""
-    out, part = {}, None
+    """{part: (its command's lines, the `user: ready:` counts before it)}, for each `run K: /bin/epollmany PART`."""
+    out, part, last = {}, None, ("0", "0", "0")
     for line in text.split("\n"):
         m = re.match(r"run \d+: (.*)\Z", line)
         if m or re.match(r"run: \d+ commands\Z", line):
             w = m[1].split(" ") if m else []
             part = w[1] if len(w) == 2 and w[0] == "/bin/epollmany" else None
             if part is not None:
-                out[part] = []
-        elif part is not None:
-            out[part].append(line)
+                out[part] = ([], last)
+            continue
+        if part is not None:
+            out[part][0].append(line)
+        m = READY.match(line)
+        if m:
+            last = m.groups()
     return out
 
 
-def judge(part, lines, linux):
+def judge(part, block, linux):
     """The reasons a part's row is red; [] when it is green."""
     why = []
-    if lines is None:
+    if block is None:
         return ["the command never began"]
+    lines, before = block
     if linux is None:
         return ["no Linux output to hold it to"]
     first = next((i for i, l in enumerate(lines) if l.startswith("user: exec pid ")), None)
@@ -94,9 +103,9 @@ def judge(part, lines, linux):
         why.append("%d frames lines" % len(fr))
     elif fr[0][0] != fr[0][2] or fr[0][1] != "1":
         why.append("frames free %s before, %s after, %s processes" % (fr[0][0], fr[0][2], fr[0][1]))
-    left = [m.groups() for m in (re.match(r"user: ready: epolls (\d+), registrations (\d+), eventfds (\d+); ", l) for l in lines) if m]
-    if left != [("0", "0", "0")]:
-        why.append("left behind (epolls, registrations, eventfds): %r" % (left or "no ready line"))
+    left = [m.groups() for m in map(READY.match, lines) if m]
+    if left != [before]:
+        why.append("epolls, registrations, eventfds after it: %r, before it %r" % (left or "no ready line", before))
     return why
 
 
@@ -118,8 +127,8 @@ def selftest():
             + ["user: epollmany pid %d %s" % (10 + k, status), "user: frames free 5000 before, 4000 with %s processes, %s after" % (procs, after),
                "user: books: heap pages 0", "user: ready: epolls %s; made 1 and 1, added 1, forgotten 0; answers 1, refused 0" % left])
 
-    def log(**bad):
-        out = ["run 1: /bin/epollprobe", "user: ready: epolls 9, registrations 9, eventfds 9; made 1"]
+    def log(first="0, registrations 0, eventfds 0", **bad):
+        out = ["run 1: /bin/epollprobe", "user: ready: epolls %s; made 1" % first]
         out += [command(k + 2, p, **bad.get(p, {})) for k, (_r, p) in enumerate(ROWS) if bad.get(p, {}) is not None]
         return "\n".join(out + ["run: 10 commands", "halt", ""])
 
@@ -137,15 +146,18 @@ def selftest():
         ("a frame lost", {"exit": {"after": "4999"}}, ["E-EXIT"]),
         ("a frame too many", {"exit": {"after": "5001"}}, ["E-EXIT"]),
         ("a process left", {"exit": {"procs": "2"}}, ["E-EXIT"]),
-        ("an object left", {"exit": {"left": "1, registrations 0, eventfds 0"}}, ["E-EXIT"]),
-        ("a registration left", {"regs": {"left": "0, registrations 3, eventfds 0"}}, ["E-REGS"]),
-        ("an eventfd left", {"events": {"left": "0, registrations 0, eventfds 1"}}, ["E-EVENTS"]),
+        ("an object left by the last", {"count": {"left": "1, registrations 0, eventfds 0"}}, ["E-COUNT"]),
+        ("a registration left by the last", {"count": {"left": "0, registrations 3, eventfds 0"}}, ["E-COUNT"]),
+        ("an eventfd left, then gone: both changed it", {"events": {"left": "0, registrations 0, eventfds 1"}}, ["E-EVENTS", "E-COUNT"]),
+        ("a program before them left something", {"first": "9, registrations 9, eventfds 9", "many": {"left": "9, registrations 9, eventfds 9"}}, ["E-LIMIT"]),
         ("a refusal nobody asked for", {"events": {"refused": ["291: more epoll objects than PAX has (16), -23"]}}, ["E-EVENTS"]),
         ("a refusal that did not come", {"nomem": {"refused": []}}, ["E-NOMEM"]),
         ("mmap's own refusals are no fault", {"nomem": {"refused": ["9: out of frames, -12", "291: no frame for an epoll object or its registrations, -12", "9: out of frames, -12"]}}, []),
         ("mmap's refusal elsewhere is", {"many": {"refused": ["9: out of frames, -12"]}}, ["E-MANY"]),
         ("a command that never began", {"nomem": None}, ["E-NOMEM"]),
         ("a panic", {"limit": {"more": ("PANIC frames: double free 0x1000",)}}, ["E-LIMIT"]),
+        ("an object left stays another's fault later", {"exit": {"left": "3, registrations 3, eventfds 0"}, "nomem": {"left": "3, registrations 3, eventfds 0"},
+                                                       "events": {"left": "3, registrations 3, eventfds 0"}, "count": {"left": "3, registrations 3, eventfds 0"}}, ["E-EXIT"]),
         ("two rows at once", {"many": {"plain": []}, "events": {"after": "1"}}, ["E-MANY", "E-EVENTS"]),
     ]
     bad = 0
@@ -155,6 +167,9 @@ def selftest():
             bad += 1
             print("selftest FAIL: %s: red %s, not %s" % (name, got, want))
     whole = log()
+    if [row for row, _p, why in report(whole.replace("user: ready: epolls 0", "user: notready: 0"), linux) if why] != [r for r, _p in ROWS]:
+        bad += 1
+        print("selftest FAIL: a log without ready lines must be red")
     cut = whole[:whole.index("run 6: ")]
     got = [row for row, _p, why in report(cut, linux) if why]
     if got != [r for r, _p in ROWS[4:]]:
@@ -163,7 +178,7 @@ def selftest():
     if [row for row, _p, why in report(whole, {}) if why] != [r for r, _p in ROWS]:
         bad += 1
         print("selftest FAIL: no Linux output must be red")
-    print("epollmany.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 2))
+    print("epollmany.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 3))
     return 1 if bad else 0
 
 
