@@ -14,7 +14,8 @@ tests/mpx6-display states and judges each row by name: `PASS <row> ...` or
   key-session --image ISO --output DIR [--firmware F] [--accel A] [--silent]
   key-session --judge SERIAL.log [--silent]
 
---silent judges a kernel on which nobody holds the display: the device is there
+The probe holds the display, so what is pressed is recorded and never typed.
+--silent judges a boot in which nobody holds the display: the device is there
 and gives no record, STATE says nothing is down while a key is, and the console
 types what it always did.
 
@@ -146,7 +147,7 @@ class Judge:
             print(f'{"FAIL" if why else "PASS"} {name} {"; ".join(why) if why else detail}', flush=True)
 
     def edges(self, name, recs, dev, extra=()):
-        """The records are the row's edges, in order, from one keyboard, each a plain key record."""
+        """The records are the row's edges, in order, from one keyboard, each a plain key record, and none was typed."""
         want, got = WANT[name], [(r['usage'], r['value'], r['mods']) for r in recs]
         why = [e for e in extra if e]
         if got != want:
@@ -199,10 +200,6 @@ class Judge:
         others = [d for d in devs if d != usb]
         ps2 = others[0] if usb in devs and len(others) == 1 else 0
 
-        def console(name, good, what):
-            b = typed.get(name, b'')
-            return None if good(b) else f'the console read {b!r}, {what} wanted'
-
         def st(name, dev, ret, down=(), mods=0):
             """What STATE said once the row was quiet: the keys down, true at the last record read."""
             s, recs = state.get(name, {}).get(dev), get(name)
@@ -215,12 +212,7 @@ class Judge:
             if ret == 0 and recs and name != 'key-lost' and s['seq'] != recs[-1]['seq']:
                 return f'STATE is true at record {s["seq"]}, the last read is {recs[-1]["seq"]}'
 
-        # The console's own repeat is as it was: a key held 1.2 s types a run (of J: key-all-* turned Caps Lock over).
-        repeats = lambda b: len(b) > 2 and set(b.lower()) == {ord('j')}
         extra = {
-            'key-letter': [console('key-letter', lambda b: b == b'a', "b'a'")],
-            'key-held-usb': [console('key-held-usb', repeats, 'a run of j')],
-            'key-held-ps2': [console('key-held-ps2', repeats, 'a run of j')],
             'key-state-down': [st('key-state-down', usb, 0, ('shift', 'q', 'w'), bit('shift'))],
             'key-state-up': [st('key-state-up', usb, 0)],
             'key-lost': [st('key-lost', ps2, 0)],
@@ -228,7 +220,9 @@ class Judge:
         for name in LABELS[2:-1]:
             if name != 'key-unplug':
                 after = LABELS.index(name) > LABELS.index('key-unplug')
-                self.edges(name, get(name), ps2 if after else usb, extra.get(name, ()))
+                b = typed.get(name, b'')
+                read = [f'the console read {b!r} while the display is held'] if b else []
+                self.edges(name, get(name), ps2 if after else usb, [*extra.get(name, ()), *read])
                 continue
             got = [(r['usage'], r['value'], r['flags'], r['dev']) for r in get(name)]
             k = USAGE['k']
