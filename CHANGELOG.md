@@ -415,6 +415,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and its status, as Linux does, and exactly one signal. Children with one thread are the control. A
   round whose parent stopped waiting before the child had ended is not read, and too few rounds left is no reading. A
   child that is there to collect though no signal came is a failure.
+- **A futex wake that finds nobody waiting no longer takes the kernel lock.** A private `FUTEX_WAKE` (or
+  `FUTEX_WAKE_BITSET`) reads the count of the waiters on its address and answers 0 when there are none. In a parallel
+  compile these are most of the calls that enter the kernel, and each used to queue for the one lock. A wake that finds a
+  waiter, a wake without the private flag and every call with an error go the locked way as before. No wake is lost: a
+  waiter is counted before it looks at its word for the last time, and the wake reads the count after a full memory
+  barrier. tests/mpx6-smp: WAKE-FAST-TAKEN, -FORKED, -SLOT, -REFUSE, -NOLOST, WAKE-ORDER and WAKE-FENCE-STATIC.
+
 - **The kernel counts the threads that wait on private futexes.** A table of 65,536 counts, by a hash of address space
   and address, is raised before a private `FUTEX_WAIT` looks at its word for the last time and lowered when the thread
   leaves the wait, by whatever way. Nothing reads it to decide anything yet: it is there so that a wake can learn that

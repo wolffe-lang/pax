@@ -162,6 +162,14 @@
 - PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `departure`, `reap` and `wait_find`, `kernel/process`'s `wait4`,
   `kernel/interrupts`' `pax.slowleave` hold, and `tests/mpx6-smp.d`'s own leave kind. wait(2) and signal(7) for what Linux
   answers. No other kernel's source was consulted.
+## An empty futex wake answered before the kernel lock
+
+- PAX's own dispatch and return permit (`kernel/fastcall`, `kernel/sched`), the waiter count above and `kernel/futex`.
+  man-pages `futex(2)` for the operations, their arguments and errors. The Intel SDM, the author's own knowledge: vol. 3A
+  §8.2 (a load may be performed before an earlier store to another address is visible; a locked instruction orders both)
+  and vol. 2B, SYSCALL (it does not wait for earlier stores to become visible). No kernel's source but PAX's own was
+  consulted.
+
 ## A count of the threads waiting on private futexes
 
 - PAX at `5795a983b` and the private futex key above: `kernel/futex` (`prepare`), `kernel/sched` (the futex lists,
