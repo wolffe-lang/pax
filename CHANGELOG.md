@@ -187,6 +187,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `cpus: cache attributes the same on N processors (S set), pat 0x...`, and names each processor that was set.
   Rows CPU-PAT (tests/mpx6-cpus) and SMP-PAT (tests/mpx6-smp, a processor given the power-on table first).
 
+- **A key event device, `/dev/keys0`.** Every press and release on each PS/2 and USB keyboard as a 32-byte record: the
+  key's USB HID usage, the modifiers after it, the keyboard's number and the time on CLOCK_MONOTONIC. The Super keys,
+  Menu, Print Screen and Pause, which the console drops, are in it; a held key is one press. A positional read answers
+  which keys are down, for a reader that fell behind. The records are for the program that holds the display. Nothing can
+  hold it yet, so a shipped kernel's device gives none, and what is typed at the console is never queued. The
+  console's own input is unchanged. Suite tests/mpx6-display.
+
 - **A pointer record's time is CLOCK_MONOTONIC's** (#1087). Records from `/dev/mouse0` were stamped with 10,000,000 ns
   a tick, while clock_gettime counts 10,000,151, so the two drifted apart by about 1.3 s a day. Row mouse-time
   (tests/mpx6-usb) holds every record's time to a whole number of the clock's ticks, between two readings of it.
