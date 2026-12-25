@@ -4867,11 +4867,6 @@ pub fn open_finish(
         }
         return fd
     }
-    if ty(n) == T_PTS && pts_what(n) == PTS_TTY {
-        // /dev/tty's descriptor on a pty, opened again through its fd/
-        // entry, is /dev/tty opened: the caller's own controlling terminal
-        n = (T_CONSOLE << T_SHIFT) | TTY
-    }
     if ty(n) == T_NULL && rf(n) == KMSG {
         return kmsg_open(a, n, acc, flags, want) // px130
     }
