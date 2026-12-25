@@ -443,7 +443,6 @@ fn known(i: u64) {
 }
 
 fn iaddr(i: u64) -> u64 {
-    known(i)
     let f = rd(st(S_TABLE) + hh() + (i / IPF) * 8)
     f + hh() + (i % IPF) * IWORDS * 8
 }
