@@ -26,7 +26,7 @@
 # set-user-ID root, its shipped policy), su (root drops to pax for I17), pelt as /bin/sh,
 # boreutils' cat chmod cut id kill ls mkdir rm sleep stat stty touch tr (chmod, mkdir and rm set up
 # I18-I21's files at root's prompt), reboot and poweroff (tools/mkdiskprobe),
-# last (tools/mklogd: I16 reads the login records with it),
+# last (tools/mklogd: I16 reads the login records with it), /bin/alpha (tools/mkalpha),
 # user/elf/detach.c (a process that calls setsid and lives on) and
 # user/elf/ttymode.c (the console's echo, canonical and signal bits); an
 # /etc/passwd with root, pax (in group sudo), bob and lobo (/bin/false);
@@ -106,6 +106,9 @@ if [ -z "$images" ]; then
     # last as the images carry it (tools/mklogd, user/auth/utmp.lu beside it): I16 reads wtmp with it.
     "$PAX_ROOT/tools/mklogd" "$work/logd" > "$work/logd.txt" 2>&1 || why+=" tools/mklogd;"
     cp "$work/logd/last" "$r/bin/last" 2>/dev/null || why+=" no last;"
+    # /bin/alpha as the images carry it: init starts it when the boot says so (I30-I41).
+    "$PAX_ROOT/tools/mkalpha" "$work/alpha" > "$work/alpha.txt" 2>&1 || { tail -n 20 "$work/alpha.txt" >&2; why+=" tools/mkalpha;"; }
+    cp "$work/alpha/alpha" "$r/bin/alpha" 2>/dev/null || why+=" no alpha;"
     gcc -static -no-pie -O2 -Wall -Wextra -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$r/bin/detach" "$PAX_ROOT/user/elf/detach.c" > "$work/detach.txt" 2>&1 || why+=" gcc: detach.c;"
     gcc -static -no-pie -O2 -Wall -Wextra -Wl,--build-id=none -Wl,-z,noexecstack \
