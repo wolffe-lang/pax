@@ -13,10 +13,10 @@
 #   KNOB-REFUSED    PAX_SMP=0 or a word is refused by name (exit 2), QEMU never started
 #   KNOB-TOUR-TIME  tools/tour time with PAX_SMP=4 asks QEMU for `-smp 4` (its .meta's cmd too)
 #   KNOB-TOUR-BOOT  tools/tour boot with PAX_SMP=4 asks QEMU for `-smp 4`
-#   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's fifty-four image specs byte-identical (rows-cap.sh;
+#   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's fifty-five image specs byte-identical (rows-cap.sh;
 #                       the count is the list's, so an image added there is counted here by hand, its cap decided;
 #                       the kernel lock's detail image boots one processor, so it takes no cap)
-#   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the four ends gain ` pax.cpus=4`, the other forty-eight as they were
+#   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the four ends gain ` pax.cpus=4`, the other forty-nine as they were
 #                       (pickdeaf, pickdeaftcg, placework, placeworktcg, pickwork, pickworktcg, pickclash, pickclashtcg and picksame name `pax.cpus=4` themselves, as panic and panicbusy do: left as they are)
 #                       (share, asked only, among them: it boots at every processor, as leave does; px166, stage 3a: rank,
 #                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked;
@@ -90,8 +90,8 @@ for spec in "${images[@]}"; do
         *) [ "$got" = "$spec" ] && changed=$((changed + 1)) ;;
     esac
 done
-row KNOB-ROWS-UNSET $(( want != 54 || same != 54 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 54 of 54)"
-row KNOB-ROWS-SET $(( want != 54 || changed != 54 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
+row KNOB-ROWS-UNSET $(( want != 55 || same != 55 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 55 of 55)"
+row KNOB-ROWS-SET $(( want != 55 || changed != 55 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
 codes=
 for v in 0 four 65; do
     # SMP_KINDS names no kind: a knob let through dies at that check (exit 1), never runs a boot
