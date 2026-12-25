@@ -1,0 +1,324 @@
+//! display — /dev/display0: what a program is told of the screen, and which
+//! process holds it.
+//!
+//! The screen is the console's until a process holds it (`hold`). Then the
+//! console draws nothing (kernel/screen's held word), the pixels may be
+//! mapped by that process alone (`allowed`, `mapped`; kernel/vm's
+//! `map_device` maps them), and kernel/keys and kernel/mouse are its to read
+//! (`hears`). One process at a time; it is the process that holds, not a
+//! descriptor, so a child with a copy of the descriptor holds nothing.
+//!
+//! **Given back** (`give_back`), whatever ended the hold: asked for
+//! (`release`), the descriptor's last close (`close`), the process's end
+//! (`ended`), a new program in it (`exec`), or Ctrl+Alt+Backspace (`keys`,
+//! kernel/keys). In this order: the pixels leave the process's address
+//! space, on every processor, so a thread of it still running cannot draw
+//! over what follows; the input goes back to the console; the console is
+//! drawn. A fatal end takes only the last step (kernel/panic, kernel/smp),
+//! for it may wait for no space's word.
+//!
+//! **Who calls.** Every call is under the kernel lock. `give_back` also needs
+//! the word of the holder's space, which is kernel/sched's to take, and leaves
+//! the waking of readers to it: `sched.display_back` is the way in. This
+//! module is below kernel/sched and never imports it.
+//!
+//! **One output, one buffer**: the framebuffer the firmware set (kernel/fb),
+//! read from the boot loader's own description, never derived: a row is
+//! `fb_pitch` bytes, which at 2560 pixels has been 16384. How often the
+//! monitor draws is not known and said to be 0. What the monitor says of
+//! itself, its EDID, comes with that description when there is one (`monitor`).
+//!
+//! The queries are given as 8-byte little-endian words (`info`, `output`,
+//! `buffer`), the layouts in tests/mpx6-display's header; kernel/files
+//! copies them out, and reads the records a program writes.
+//!
+//! One frame of state, taken at `start`. No region, no heap.
+use boot_info
+use clock
+use fb
+use frames
+use keys
+use log
+use mouse
+use paging
+use screen
+use timer
+use triage
+
+const PAGE: u64 = 4096
+
+/// The bytes of each query's answer, and of an event.
+pub const INFO: u64 = 64
+pub const OUTPUT: u64 = 128
+pub const BUFFER: u64 = 64
+pub const EVENT: u64 = 32
+/// The kind of the one event: the hold this descriptor had is over.
+pub const HOLD_ENDED: u64 = 19
+
+// Why a hold ended.
+pub const RELEASE: u64 = 0
+pub const CLOSE: u64 = 1
+pub const ENDED: u64 = 2
+pub const EXEC: u64 = 3
+pub const KEYS: u64 = 4
+
+/// `hold`'s answers.
+pub const HELD: u64 = 0
+pub const BUSY: u64 = 1
+pub const NO_SCREEN: u64 = 2
+
+// The state frame's words.
+const S_PID: u64 = 0 // the holder, 0 nobody
+const S_SLOT: u64 = 1 // its leader's slot (kernel/sched)
+const S_NUMBER: u64 = 2 // holds ever: the last one's number
+const S_ENDED: u64 = 3 // when a hold last ended, CLOCK_MONOTONIC in ns
+const S_SPACE: u64 = 4 // the holder's PML4 and the pixels in it, [lo, hi); lo 0 not mapped
+const S_LO: u64 = 5
+const S_HI: u64 = 6
+const S_MM: u64 = 7 // the picture's size in mm, width | height << 32; 0 not known
+const S_PRODUCT: u64 = 8
+const S_SERIAL: u64 = 9
+const S_MAKER: u64 = 10 // three letters, the first in the low byte
+const S_MODEL: u64 = 11 // two words of text
+const S_NAME: u64 = 13 // two words: the holder's program, for the line at the end
+
+var books: u64 = 0
+
+fn st() -> u64 { unsafe { books } }
+// # Safety: `books` is `start`'s frame, i < 512.
+fn get(i: u64) -> u64 { unsafe { ((st() + i * 8) as *u64).read_volatile() } }
+// # Safety: as `get`.
+fn put(i: u64, v: u64) { unsafe { ((st() + i * 8) as *u64).write_volatile(v) } }
+
+/// After kernel/fb's `start`: the device is there when that attached the
+/// screen (`up`).
+pub fn start() {
+    if !screen.on() || st() != 0 { return }
+    let p = frames.alloc() else 0
+    if p == 0 { return }
+    unsafe { books = p + frames.hhdm() }
+    var i: u64 = 0
+    while i < 512 { put(i, 0); i += 1 }
+    let (e, n) = boot_info.fb_edid()
+    if n >= 128 { monitor(e) }
+    log.at(log.INFO)
+    if n == 0 {
+        log.line("display: no description of the monitor from the bootloader")
+        return
+    }
+    log.put("display: a description of the monitor, ")
+    log.dec(n as int)
+    log.line(if get(S_MAKER) != 0 { " bytes" } else { " bytes, not understood" })
+}
+
+/// Whether there is a display.
+pub fn up() -> bool { st() != 0 }
+
+// --- the monitor ----------------------------------------------------------------------
+
+fn byte(e: u64, i: u64) -> u64 {
+    // # Safety: `e` is the boot loader's EDID block, at least 128 bytes in
+    // memory the kernel keeps mapped (kernel/boot_info); i < 128.
+    unsafe { ((e + i) as *u8).read_volatile() as u64 }
+}
+
+/// What the EDID base block at `e` says of the monitor: maker, product,
+/// serial number, model name and the picture's size. A block without the
+/// header or whose bytes do not sum to 0 says nothing. The layout is the well
+/// known one, written from general knowledge and checked against what QEMU and
+/// a real monitor answer; no text of the standard was read.
+pub fn monitor(e: u64) {
+    var sum: u64 = 0
+    var i: u64 = S_MM
+    while i < S_NAME { put(i, 0); i += 1 }
+    i = 0
+    while i < 128 { sum += byte(e, i); i += 1 }
+    if sum % 256 != 0 || byte(e, 0) != 0 || byte(e, 1) != 0xff || byte(e, 6) != 0xff || byte(e, 7) != 0 { return }
+    let id = (byte(e, 8) << 8) | byte(e, 9) // three letters of five bits, A is 1
+    put(S_MAKER, letter(id >> 10) | (letter(id >> 5) << 8) | (letter(id) << 16))
+    put(S_PRODUCT, byte(e, 10) | (byte(e, 11) << 8))
+    put(S_SERIAL, byte(e, 12) | (byte(e, 13) << 8) | (byte(e, 14) << 16) | (byte(e, 15) << 24))
+    // Four blocks of 18 bytes: a timing when its clock (the first two) is not
+    // 0, else a descriptor, 0xfc the name. The first timing has the picture's
+    // size in mm; without one the header has it in cm.
+    var w: u64 = 0
+    var h: u64 = 0
+    var d: u64 = 54
+    while d < 126 {
+        if byte(e, d) | byte(e, d + 1) != 0 {
+            if w == 0 {
+                w = byte(e, d + 12) | ((byte(e, d + 14) & 0xf0) << 4)
+                h = byte(e, d + 13) | ((byte(e, d + 14) & 0x0f) << 8)
+            }
+        } else if byte(e, d + 3) == 0xfc {
+            model(e, d + 5)
+        }
+        d += 18
+    }
+    if w == 0 || h == 0 {
+        w = byte(e, 21) * 10
+        h = byte(e, 22) * 10
+    }
+    put(S_MM, if w != 0 && h != 0 { w | (h << 32) } else { 0 })
+}
+
+fn letter(v: u64) -> u64 {
+    let k = v & 31
+    if k >= 1 && k <= 26 { 64 + k } else { 63 }
+}
+
+/// Up to 13 bytes of text, ended by a newline.
+fn model(e: u64, at: u64) {
+    var i: u64 = 0
+    while i < 13 {
+        let b = byte(e, at + i)
+        if b == 10 || b == 0 { return }
+        let w = S_MODEL + i / 8
+        put(w, get(w) | ((if b >= 32 && b < 127 { b } else { 63 }) << (i % 8 * 8)))
+        i += 1
+    }
+}
+
+// --- the queries ------------------------------------------------------------------------
+
+/// INFO's word `k` for the process `pid`.
+pub fn info(k: u64, pid: u64) -> u64 {
+    match k {
+        0 => 1 << 32, // version 1
+        1 => 1 << 32, // no capability; one output
+        2 => 1 | ((if get(S_PID) == 0 { 0 } else if get(S_PID) == pid { 1 } else { 2 }) << 32),
+        3 => 1, // the generation: this display's outputs and buffers never change
+        _ => 0,
+    }
+}
+
+/// OUTPUT 0's word `k`.
+pub fn output(k: u64) -> u64 {
+    match k {
+        1 => 1 | (boot_info.fb_width() << 32), // connected
+        2 => boot_info.fb_height(),
+        3 => get(S_MM),
+        4 => get(S_PRODUCT) << 32, // it shows buffer 0
+        5 => get(S_SERIAL) | (get(S_MAKER) << 32),
+        6 => get(S_MODEL),
+        7 => get(S_MODEL + 1),
+        _ => 0,
+    }
+}
+
+/// BUFFER 0's word `k`.
+pub fn buffer(k: u64) -> u64 {
+    match k {
+        1 => boot_info.fb_width() | (boot_info.fb_height() << 32),
+        2 => boot_info.fb_pitch() | ((if fb.write_combining() { 3 } else { 1 }) << 32), // FRONT, WRITE_COMBINING
+        3 => bytes(),
+        5 => boot_info.fb_bpp() | (colour(0) << 8) | (colour(1) << 24) | (colour(2) << 40),
+        _ => 0, // the offset to map is 0
+    }
+}
+
+/// Colour `c`'s shift, then its size in bits.
+fn colour(c: u64) -> u64 { boot_info.fb_mask(c, true) | (boot_info.fb_mask(c, false) << 8) }
+
+fn bytes() -> u64 { boot_info.fb_pitch() * boot_info.fb_height() }
+
+// --- the hold ---------------------------------------------------------------------------
+
+/// The process that holds the display, 0 for the console.
+pub fn holder() -> u64 { if up() { get(S_PID) } else { 0 } }
+
+/// The slot of its leader.
+pub fn slot() -> u64 { get(S_SLOT) }
+
+/// Holds there have been: the number of the one there is, or of the last.
+pub fn number() -> u64 { get(S_NUMBER) }
+
+/// When a hold last ended.
+pub fn ended_at() -> u64 { get(S_ENDED) }
+
+/// Whether the process `pid` hears the keys and the mouse. While the display
+/// is held they are silent to every process but the holder, whoever opened
+/// them, so a program may open them and hand them on.
+pub fn hears(pid: u64) -> bool {
+    let h = holder()
+    h == 0 || h == pid
+}
+
+/// The display given to the process `pid` (`at` its leader's slot, its
+/// program's name in `n0` and `n1`). BUSY while there is a holder; NO_SCREEN
+/// when the boot's `triage` draws on the screen itself.
+pub fn hold(pid: u64, at: u64, n0: u64, n1: u64) -> u64 {
+    if get(S_PID) != 0 { return BUSY }
+    if triage.on() || !screen.hold() { return NO_SCREEN }
+    put(S_PID, pid)
+    put(S_SLOT, at)
+    put(S_NUMBER, get(S_NUMBER) + 1)
+    put(S_LO, 0)
+    put(S_NAME, n0)
+    put(S_NAME + 1, n1)
+    mouse.empty()
+    keys.give(true, timer.mono_ns())
+    HELD
+}
+
+/// `size` rounded up to whole pages when [off, off + len), rounded up the
+/// same, is all of a buffer of that size; else 0.
+pub fn whole(size: u64, off: u64, len: u64) -> u64 {
+    let n = (size + PAGE - 1) & !(PAGE - 1)
+    if off != 0 || len > n || n - len >= PAGE { 0 } else { n }
+}
+
+/// The pixels' physical address, length and memory type (a leaf's bits, the
+/// kernel's own mapping's), when [off, off + len) is all of buffer 0; a
+/// length of 0 when it is not.
+pub fn allowed(off: u64, len: u64) -> (u64, u64, u64) {
+    let n = whole(bytes(), off, len)
+    (boot_info.fb_address() - frames.hhdm(), n, fb.cache())
+}
+
+/// The holder's pixels are at [lo, lo + n) of its space.
+pub fn mapped(space: u64, lo: u64, n: u64) {
+    put(S_SPACE, space)
+    put(S_LO, lo)
+    put(S_HI, lo + n)
+}
+
+fn cause_name(c: u64) -> str {
+    if c == RELEASE { return "release" }
+    if c == CLOSE { return "close" }
+    if c == ENDED { return "ended" }
+    if c == EXEC { "exec" } else { "keys" }
+}
+
+/// The display back to the console (the header says in what order). The
+/// caller has the word of the holder's space, and then wakes the readers.
+pub fn give_back(cause: u64) {
+    let t0 = clock.now_ns()
+    if get(S_LO) != 0 {
+        let _n = paging.drop_device(get(S_SPACE), get(S_LO), get(S_HI))
+        put(S_LO, 0)
+    }
+    keys.give(false, 0)
+    mouse.empty()
+    let pid = get(S_PID)
+    put(S_PID, 0)
+    put(S_ENDED, timer.mono_ns())
+    screen.give_back()
+    let us = (clock.now_ns() - t0) / 1000
+    log.at(log.INFO)
+    log.put("display: given back by ")
+    var i: u64 = 0
+    while i < 16 {
+        let b = (get(S_NAME + i / 8) >> (i % 8 * 8)) & 0xff
+        if b == 0 { break }
+        log.put_byte((if b > 32 && b < 127 { b } else { 63 }) as int) // a name has no space in the line
+        i += 1
+    }
+    log.put(" pid ")
+    log.dec(pid as int)
+    log.put(" (")
+    log.put(cause_name(cause))
+    log.put("), ")
+    log.dec(us as int)
+    log.line(" us")
+}
