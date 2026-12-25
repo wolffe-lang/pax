@@ -25,6 +25,7 @@ CASES = {
 LAYOUT = 'PAX installer / Choose a layout (read-only)'
 CANCEL = 'PAX installer / Cancelled\nNo disks were written.\n'
 REFUSE = E['refusal']('boot medium provenance could not be verified')
+REFUSED = 'PAX installer / Refused before writing'
 BOOT_RECORD = 'boot: /boot/initramfs.cpio from a disk: partition 1, GPT disk {}, partition {}'
 RULED_INPUT = 'n\n2\n'
 PROVE_LAYOUT = '^{Layout choice: }q\n'
@@ -60,21 +61,28 @@ def boot(repo, work, case, firmware, drive, stick, target, elf, expect_layout):
                                 '--prompt', E['PROMPT'], str(drive)], stdout=halt, stderr=halt, timeout=210 * FACTOR)
     meta = log.with_suffix('.log.meta').read_text()
     receipt = (work/'halt.log').read_text()
+    text = log.read_text(errors='replace').replace('\r\n', '\n')
+    typed = log.with_suffix('.log.typed')
+    typed = typed.read_text() if typed.is_file() else ''
+    # Past its refusal the installer waits at the layout screen and never halts (confirm-screen.contract).
+    if (booted.returncode == 1 and E['WAITED'].search(receipt) and f'accel: {ACCEL}' in meta.splitlines()
+            and f'firmware: {firmware}' in meta.splitlines() and ('media=cdrom' in meta) == (case == 'optical')
+            and not expect_layout and E['input_receipt'](typed, ['n', '2'], 'serial', False)
+            and text.count(LAYOUT) == 1 and text.index(LAYOUT) > text.rindex(E['PROMPT']) and REFUSED not in text):
+        return text, True
     if (booted.returncode or f'accel: {ACCEL}' not in meta.splitlines()
             or f'firmware: {firmware}' not in meta.splitlines()
             or 'qemu-halt: HALTED in pax_halt' not in receipt):
         raise RuntimeError(f'no verified firmware-specific {ACCEL} halt')
     if ('media=cdrom' in meta) != (case == 'optical'):
         raise RuntimeError('wrong optical boot fixture')
-    text = log.read_text(errors='replace').replace('\r\n', '\n')
-    typed = log.with_suffix('.log.typed').read_text()
     answers = ['n', '2'] + (['q'] if expect_layout else [])
     if not E['input_receipt'](typed, answers, 'serial', expect_layout):
         raise RuntimeError('unexpected typed input receipt')
-    return text
+    return text, False
 
 
-def proof(case, mode, text, ids, same):
+def proof(case, mode, text, ids, same, waiting):
     row, firmware = CASES[case]
     expected = BOOT_RECORD.format(*ids)
     current = f'PROVENANCE current {expected}'
@@ -98,6 +106,9 @@ def proof(case, mode, text, ids, same):
             raise RuntimeError('legitimate boot medium did not lead to the read-only layout and quit')
         print(f'PASS {row}: kernel boot GUIDs match medium GPT; {firmware} layout reached; images unchanged', flush=True)
         return True
+    if waiting:
+        print(f'FAIL {row}: unproven boot medium not refused: the layout screen opened', flush=True)
+        return False
     if mode == 'fixed':
         if text.count(REFUSE) != 1 or LAYOUT in text:
             print(f'FAIL {row}: unproven boot medium reached layout or lacked the named refusal', flush=True)
@@ -137,14 +148,14 @@ def main():
     before = E['digests'](here, 'before.sha256', disks)
     expect_layout = a.mode != 'fixed' or a.case in ('bios', 'uefi')
     try:
-        text = boot(a.repo, here, a.case, firmware, drive, stick, target, a.kernel, expect_layout)
+        text, waiting = boot(a.repo, here, a.case, firmware, drive, stick, target, a.kernel, expect_layout)
         after = E['digests'](here, 'after.sha256', disks)
     finally:
         D['publish_guest'](a.case, here)
         if 'PAX_SCREEN_RECORDS' in os.environ:
             out = Path(os.environ['PAX_SCREEN_RECORDS']) / a.case
             shutil.copyfile(here/'fixture-guid.txt', out/'fixture-guid.txt')
-    return not proof(a.case, a.mode, text, ids, before == after)
+    return not proof(a.case, a.mode, text, ids, before == after, waiting)
 
 
 if __name__ == '__main__':
