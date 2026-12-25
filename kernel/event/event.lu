@@ -277,7 +277,7 @@ fn reg_at(e: u64, r: u64, w: u64) -> u64 {
         return frames.hhdm() + e + (EP_WORDS + r * REG_WORDS + w) * 8
     }
     let k = r - FIRST_REGS
-    frames.hhdm() + ew(e, E_FRAME + k / FRAME_REGS) + ((k % FRAME_REGS) * REG_WORDS + w) * 8
+    frames.hhdm() + ew(e, E_FRAME) + ((k % FRAME_REGS) * REG_WORDS + w) * 8
 }
 
 /// Word `w` (R_*) of registration `r` of epoll object `e`. What it
