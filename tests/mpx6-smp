@@ -258,6 +258,8 @@ python3 -I -B tests/mpx6-smp.d/ret-census.py --selftest
 # the return's two fast ways watch one set of duties: the return words and the return permit (ret-permit.py:
 # RET-PERMIT-AGREE, with its own proof)
 python3 -I -B tests/mpx6-smp.d/ret-permit.py --selftest
+# share's masks: every write of a processor's CURRENT or POKED updates its mask (share-census.py: SHARE-CENSUS)
+python3 -I -B tests/mpx6-smp.d/share-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -305,6 +307,7 @@ python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/ret-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/ret-permit.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/share-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
