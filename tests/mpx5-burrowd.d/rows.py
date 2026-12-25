@@ -491,7 +491,10 @@ class Console:
             try:
                 s = socket.socket(socket.AF_UNIX)
                 s.connect(str(self.mon))
+                s.settimeout(30)
                 s.sendall(b'quit\n')
+                while s.recv(4096):  # QEMU 8.2.2 drops a quit whose connection closes at once (pax#1082)
+                    pass
                 s.close()
             except OSError:
                 pass
