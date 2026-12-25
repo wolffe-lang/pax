@@ -34,10 +34,6 @@ const CONFIRMED_BIOS_REFUSAL: str = "BIOS boot-loader installation is not suppor
 /// This does not run or authorize any step. The legacy guided executor
 /// continues to use its own complete action list, including Limine.
 fn confirmed_write_steps(p: Plan, firmware: str, tree: str, attrs: str, tools: str) -> List[CustodyStep] ! {firmware_unsupported, invalid, io} {
-    if firmware == "bios" {
-        eprint(CONFIRMED_BIOS_REFUSAL)
-        return firmware_unsupported
-    }
     if firmware != "uefi" || p.profile != PROFILE_EXT3 { return invalid }
     let jobs = actions(p, tree, attrs, tools)?
     var steps = List[CustodyStep]()
