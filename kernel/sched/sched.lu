@@ -3914,7 +3914,6 @@ pub fn exec_alone() {
     }
     end_others(l, c, 0)
     if l != c {
-        readers_gone() // a read this process's other threads were making looks at the area without the kernel lock
         move_area(l, c) // px126: the leader's frames become the caller's area; nothing copied
         var i: u64 = 0
         while i < NSIG {
