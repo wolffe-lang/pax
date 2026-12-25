@@ -225,6 +225,7 @@ use console
 use cred
 use event
 use frames
+use keys
 use klock
 use kmsg
 use log
@@ -238,6 +239,7 @@ use sched
 use scratch
 use sound
 use tcp
+use timer
 use tree
 use trace_mem
 use uaccess
@@ -353,6 +355,7 @@ const K_MEM: u64 = 16 // px102: a held /proc/<pid>/mem address-space identity
 const K_MOUSE: u64 = 17 // px109: /dev/mouse0 opened (kernel/mouse's reader is the node's reference)
 const K_PTM: u64 = 18 // px111: a pty's master (kernel/pty's; the node carries its number)
 const K_PTS: u64 = 19 // px111: a pty's slave, by /dev/pts/N, TIOCGPTPEER or /dev/tty
+const K_KEYS: u64 = 21 // /dev/keys0 opened (kernel/keys' reader is the node's reference)
 const K_KMSG: u64 = 20 // px130: /dev/kmsg opened (its open file's offset the reader's record: `kmsg_read`)
 
 // Nodes: a type in the top byte, a reference below (an entry's offset).
@@ -385,6 +388,7 @@ const T_UNIX: u64 = 15 // px34: an AF_UNIX path socket; the reference kernel/uni
 const T_SYN: u64 = 16 // px34: a directory or file of /proc or /sys; the reference kernel/procfs's entry
 const T_BLK: u64 = 17 // px79: a block device in /dev; the reference kernel/block's device | its record's generation << 16
 const T_MOUSE: u64 = 18 // px109: /dev/mouse0; the reference kernel/mouse's reader (0 the path's own node)
+const T_KEYS: u64 = 20 // /dev/keys0; the reference kernel/keys' reader (0 the path's own node)
 // px111: devpts and /dev/ptmx. The reference's bits 20 up say which
 // (PTS_SLAVE /dev/pts/N, PTS_DIR /dev/pts, PTS_DEVPTMX /dev/ptmx,
 // PTS_PTMX /dev/pts/ptmx, PTS_TTY /dev/tty naming a pty), bit 16 a
@@ -506,6 +510,7 @@ const MODE_CONSOLE: u64 = 0x2180 // 020600 (020620 before px45): a terminal's at
 const MODE_LINK: u64 = 0xa1ff // 0120777: /dev/std*'s links (px52, measured)
 const MODE_NULL: u64 = 0x21b6 // 020666
 const MODE_DSP: u64 = 0x2180 // 020600 (020666 before px45; px30: one user here)
+const MODE_KEYS: u64 = 0x2180 // 020600, root's: what is typed
 const MODE_MOUSE: u64 = 0x2180 // 020600 (px109: root's, as /dev/dsp; the pointer is the console's person's)
 const MODE_KMSG: u64 = 0x21a4 // 020644 (px130: devtmpfs's /dev/kmsg; root writes, a reader is held to dmesg_restrict)
 // px79: a block device, devtmpfs's own mode with no udev (measured on
@@ -881,6 +886,9 @@ fn of_drop(o: u64) {
     if k == K_MOUSE {
         mouse.close(rf(n)) // px109: its reader's queue given back
     }
+    if k == K_KEYS {
+        keys.close(rf(n))
+    }
     if k == K_PTM {
         pty.master_closed(pts_no(n)) // px111: the slave hung up, the name gone
     }
@@ -896,7 +904,7 @@ fn of_drop(o: u64) {
 /// Whether a kind keeps an open file (an offset, a pipe end, or shared
 /// status flags alone for /dev/null and the other memory devices).
 fn has_of(k: u64) -> bool {
-    k == K_MEM || k == K_FILE || k == K_DIR || k == K_NULL || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_EVENT || k == K_EPOLL || k == K_DSP || k == K_UNIX || k == K_SYN || k == K_BLK || k == K_MOUSE || k == K_PTM || k == K_PTS || k == K_KMSG
+    k == K_MEM || k == K_FILE || k == K_DIR || k == K_NULL || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_EVENT || k == K_EPOLL || k == K_DSP || k == K_UNIX || k == K_SYN || k == K_BLK || k == K_MOUSE || k == K_KEYS || k == K_PTM || k == K_PTS || k == K_KMSG
 }
 
 // --- descriptors -------------------------------------------------------------
@@ -2646,6 +2654,80 @@ fn mouse_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     got * mouse.RECORD
 }
 
+// --- /dev/keys0 ----------------------------------------------------------------------
+
+/// `read` of /dev/keys0: whole records (kernel/keys' RECORD bytes each, as
+/// many as fit), oldest first, as `mouse_read`.
+fn keys_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
+    if n < keys.RECORD {
+        return neg(EINVAL)
+    }
+    let r = rf(node_of(a, fd))
+    if keys.pending(r) == 0 {
+        return if status(a, fd) & O_NONBLOCK != 0 { neg(EAGAIN) } else { WAIT }
+    }
+    let fit = n / keys.RECORD
+    let want = if fit > keys.CAP { keys.CAP } else { fit }
+    if !uaccess.writable(pml4, buf, want * keys.RECORD) {
+        return neg(EFAULT)
+    }
+    var got: u64 = 0
+    while got < want {
+        let (w0, w1, w2, w3) = keys.pull(r)
+        if w1 == 0 {
+            break
+        }
+        let at = buf + got * keys.RECORD
+        uaccess.put(pml4, at, w0, 8)
+        uaccess.put(pml4, at + 8, w1, 8)
+        uaccess.put(pml4, at + 16, w2, 8)
+        uaccess.put(pml4, at + 24, w3, 8)
+        got += 1
+    }
+    got * keys.RECORD
+}
+
+const KEYS_INFO: u64 = 32 // INFO's length, at 0
+const KEYS_STATE: u64 = 48 // STATE's; keyboard n's at KEYS_STATES + n * KEYS_EACH
+const KEYS_STATES: u64 = 4096
+const KEYS_EACH: u64 = 64
+
+/// `pread` of /dev/keys0: its queries (tests/mpx6-display states them), each
+/// at its own place and of exactly its length, else -EINVAL: INFO, what the
+/// device is, and STATE, the keys down on one keyboard and the number of the
+/// reader's last record that includes. No record is taken.
+fn keys_query(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
+    if off == 0 && n == KEYS_INFO {
+        if !uaccess.writable(pml4, buf, n) {
+            return neg(EFAULT)
+        }
+        uaccess.put(pml4, buf, 1 << 32, 8) // version 1
+        uaccess.put(pml4, buf + 8, timer.mono_step() | (keys.keyboards() << 32), 8)
+        uaccess.put(pml4, buf + 16, keys.RECORD | (keys.CAP << 32), 8)
+        uaccess.put(pml4, buf + 24, 0, 8)
+        return n
+    }
+    if off < KEYS_STATES || (off - KEYS_STATES) % KEYS_EACH != 0 || n != KEYS_STATE || off >= 0x8000000000000000 {
+        return neg(EINVAL)
+    }
+    let dev = (off - KEYS_STATES) / KEYS_EACH
+    if !keys.present(dev) {
+        return neg(ENODEV)
+    }
+    if !uaccess.writable(pml4, buf, n) {
+        return neg(EFAULT)
+    }
+    let (seq, mods) = keys.state(rf(node_of(a, fd)), dev)
+    uaccess.put(pml4, buf, (dev << 32) | (mods << 48), 8)
+    uaccess.put(pml4, buf + 8, seq, 8)
+    var i: u64 = 0
+    while i < 4 {
+        uaccess.put(pml4, buf + 16 + i * 8, keys.down(dev, i), 8)
+        i += 1
+    }
+    n
+}
+
 // --- /dev/kmsg (px130) ---------------------------------------------------------------
 //
 // The kernel's records (kernel/kmsg) as the kmsg document has them
@@ -2994,6 +3076,10 @@ fn node_poll(k: u64, n: u64, acc: u64) -> (u64, u64, u64) {
         // put (a merge too), so an edge-triggered registration sees it.
         let r = rf(n)
         return (if mouse.pending(r) != 0 { POLLIN } else { 0 }, mouse.changes(r), 0)
+    }
+    if k == K_KEYS {
+        let r = rf(n)
+        return (if keys.pending(r) != 0 { POLLIN } else { 0 }, keys.changes(r), 0)
     }
     if k == K_DSP {
         // px30: room to write while a period is free; the room count
@@ -4047,6 +4133,9 @@ fn child_named(d: u64, s: u64, n: u64) -> u64 {
         if comp_is(s, n, "mouse0") && mouse.started() {
             return T_MOUSE << T_SHIFT // px109: from the first pointer's arrival on (R-px109-3)
         }
+        if comp_is(s, n, "keys0") && keys.started() {
+            return T_KEYS << T_SHIFT // from the first keyboard's arrival on
+        }
         if comp_is(s, n, "ptmx") {
             return (T_PTS << T_SHIFT) | PTS_DEVPTMX // px111: devtmpfs' 5:2
         }
@@ -4935,6 +5024,23 @@ pub fn open_finish(
             mouse.close(r)
         }
         return fd
+    } else if ty(n) == T_KEYS {
+        // As the mouse's: read only, each open its own reader.
+        if !may(a, cred.FS, n, want) {
+            return neg(EACCES)
+        }
+        if acc != O_RDONLY {
+            return neg(EINVAL)
+        }
+        let r = keys.open(timer.mono_ns())
+        if r == 0 {
+            return neg(EBUSY)
+        }
+        let fd = open_new(a, 0, K_KEYS, T_KEYS << T_SHIFT | r, flags)
+        if fd >= 0x8000000000000000 {
+            keys.close(r)
+        }
+        return fd
     } else if ty(n) == T_DSP {
         if !may(a, cred.FS, n, want) {
             return neg(EACCES) // px45: 0600, root's (devtmpfs's, measured: a user is told -EACCES)
@@ -5421,7 +5527,7 @@ fn fdinfo_of(ta: u64, fd: u64) -> (u64, u64) {
     if flags_of(ta, fd) & O_CLOEXEC != 0 {
         f = f | O_CLOEXEC
     }
-    if k == K_FILE || k == K_DIR || k == K_CONSOLE || k == K_NULL || k == K_SYN || k == K_MEM || k == K_DSP || k == K_BLK || k == K_MOUSE {
+    if k == K_FILE || k == K_DIR || k == K_CONSOLE || k == K_NULL || k == K_SYN || k == K_MEM || k == K_DSP || k == K_BLK || k == K_MOUSE || k == K_KEYS {
         f = f | O_LARGEFILE
     }
     let extra: u64 = if k == K_EVENT { 1 } else if k == K_SOCK || k == K_UNIX { 2 } else { 0 }
@@ -5446,7 +5552,7 @@ fn mnt_of(n: u64) -> u64 {
     if in_devpts(n) {
         return 20 // px111: devpts' mount
     }
-    if t == T_DEV || t == T_NULL || t == T_CONSOLE || t == T_DSP || t == T_STD || t == T_BLK || t == T_MOUSE || t == T_PTS {
+    if t == T_DEV || t == T_NULL || t == T_CONSOLE || t == T_DSP || t == T_STD || t == T_BLK || t == T_MOUSE || t == T_KEYS || t == T_PTS {
         return 24
     }
     if t == T_PIPE {
@@ -5646,6 +5752,9 @@ pub fn read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     if k == K_MOUSE {
         return mouse_read(a, pml4, fd, buf, n) // px109
     }
+    if k == K_KEYS {
+        return keys_read(a, pml4, fd, buf, n)
+    }
     if k == K_KMSG {
         return kmsg_read(a, pml4, fd, buf, n) // px130
     }
@@ -5679,6 +5788,9 @@ pub fn pread(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
     if k == K_MEM { return mem_io(a, pml4, fd, buf, n, off, false) }
     if k == K_BLK && off < 0x8000000000000000 {
         return blk_in(pml4, blk_dev(node_of(a, fd)), off, buf, n) // px79
+    }
+    if k == K_KEYS {
+        return keys_query(a, pml4, fd, buf, n, off)
     }
     if k != K_FILE && k != K_BLK {
         return neg(ESPIPE)
@@ -5770,7 +5882,7 @@ pub fn lseek(a: u64, fd: u64, off: u64, whence: u64) -> u64 {
     if k == K_CLOSED {
         return neg(EBADF)
     }
-    if k == K_CONSOLE || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_DSP || k == K_UNIX || k == K_MOUSE || k == K_PTM || k == K_PTS {
+    if k == K_CONSOLE || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_DSP || k == K_UNIX || k == K_MOUSE || k == K_KEYS || k == K_PTM || k == K_PTS {
         return neg(ESPIPE)
     }
     if k == K_NULL || k == K_EPOLL || k == K_EVENT {
@@ -6943,7 +7055,7 @@ fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
         let nm = if r == TTY0 { "/dev/tty0" } else if r == CONSOLE { "/dev/console" } else if r == TTY { "/dev/tty" } else { "/dev/ttyS0" }
         return tstr(base, 0, cap, nm)
     }
-    if t == T_NULL || t == T_DSP || t == T_MOUSE {
+    if t == T_NULL || t == T_DSP || t == T_MOUSE || t == T_KEYS {
         let k = tstr(base, 0, cap, "/dev/")
         return tstr(base, k, cap, fixed_name(nd))
     }
@@ -7350,7 +7462,7 @@ pub fn faccessat(a: u64, pml4: u64, dirfd: u64, va: u64, mode: u64, flags: u64) 
 /// (kernel/procfs's rules, in `syn_open`).
 fn checked(n: u64) -> bool {
     let t = ty(n)
-    t == T_INO || t == T_NULL || t == T_CONSOLE || t == T_DSP || t == T_BLK || t == T_MOUSE || (t == T_PTS && rf(n) != PTS_DIR)
+    t == T_INO || t == T_NULL || t == T_CONSOLE || t == T_DSP || t == T_BLK || t == T_MOUSE || t == T_KEYS || (t == T_PTS && rf(n) != PTS_DIR)
 }
 
 // --- the changes after a file is made (px36) ----------------------------------------
@@ -7843,6 +7955,9 @@ fn n_mode(n: u64) -> u64 {
     if t == T_MOUSE {
         return MODE_MOUSE // px109
     }
+    if t == T_KEYS {
+        return MODE_KEYS
+    }
     if t == T_PIPE {
         return MODE_FIFO
     }
@@ -7916,6 +8031,9 @@ fn n_ino(n: u64) -> u64 {
     }
     if t == T_MOUSE {
         return 0x1e // px109: after /dev/fd's 0x1d
+    }
+    if t == T_KEYS {
+        return 0x1f
     }
     if t == T_CONSOLE && (rf(n) == TTY0 || rf(n) == CONSOLE) {
         return 4 + rf(n) // px21a: /dev/tty0 5, /dev/console 6
@@ -7993,6 +8111,9 @@ fn n_rdev(n: u64, which: int) -> u64 {
         // devices.txt gives local use (60-63; 234-254 are its dynamic ones).
         return if which == 0 { 60 } else { 0 }
     }
+    if t == T_KEYS {
+        return if which == 0 { 60 } else { 2 } // PAX's own record too; 60:1 is kept for the display
+    }
     if t == T_PTS {
         // px111: ptmx 5:2, slave N 136 + N / 256 : N % 256, /dev/tty 5:0
         let w = pts_what(n)
@@ -8025,7 +8146,7 @@ fn n_dev(n: u64) -> u64 {
     if in_devpts(n) {
         return 8 // px111: devpts, a file system of its own (measured)
     }
-    if t == T_DEV || t == T_NULL || t == T_STD || t == T_CONSOLE || t == T_DSP || t == T_BLK || t == T_MOUSE || t == T_PTS {
+    if t == T_DEV || t == T_NULL || t == T_STD || t == T_CONSOLE || t == T_DSP || t == T_BLK || t == T_MOUSE || t == T_KEYS || t == T_PTS {
         return 5
     }
     if t == T_SYN {
@@ -8307,9 +8428,13 @@ fn dev_child(k: u64) -> u64 {
     if mice == 1 && k == 15 + snd {
         return T_MOUSE << T_SHIFT
     }
+    let kbds: u64 = if keys.started() { 1 } else { 0 }
+    if kbds == 1 && k == 15 + snd + mice {
+        return T_KEYS << T_SHIFT // from the first keyboard on
+    }
     // px79: then the block devices, in /proc/partitions' order
-    if k >= 15 + snd + mice {
-        let b = block.nth_dev(k - 15 - snd - mice)
+    if k >= 15 + snd + mice + kbds {
+        let b = block.nth_dev(k - 15 - snd - mice - kbds)
         if b != block.DEVS {
             return blk_node(b)
         }
@@ -8349,6 +8474,9 @@ fn fixed_name(c: u64) -> str {
     }
     if t == T_MOUSE {
         return "mouse0" // px109
+    }
+    if t == T_KEYS {
+        return "keys0"
     }
     if t == T_CONSOLE {
         let r = rf(c)
@@ -8391,6 +8519,9 @@ fn fixed_len(c: u64) -> u64 {
     }
     if t == T_MOUSE {
         return 6 // px109
+    }
+    if t == T_KEYS {
+        return 5
     }
     if t == T_CONSOLE {
         let r = rf(c)
