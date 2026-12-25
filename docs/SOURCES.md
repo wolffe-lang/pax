@@ -3396,3 +3396,13 @@ No Linux source and no other kernel's source was read; nothing was copied.
 |---|---|---|
 | man-pages `proc_meminfo(5)` (`Buffers`, `Cached`, `SReclaimable`, `SwapTotal`, `SwapFree`) | 6.x, knowledge | what each line counts |
 | PAX's own `kernel/tree` (`grab`, `give`, `held`), `kernel/block` (`buffers`) and `kernel/procfs` (`meminfo`) | this tree | the counts already kept |
+
+## A process's address space and shared pages
+
+No Linux source and no other kernel's source was read; nothing was copied.
+
+| source | version | read, for |
+|---|---|---|
+| man-pages `proc_pid_status(5)` (`VmSize`, `RssAnon`, `RssFile`, `RssShmem`), `proc_pid_stat(5)` (`vsize`, field 23), `mmap(2)`, `vfork(2)` | 6.x, knowledge | what each counts; that a file in tmpfs counts as shared memory |
+| PAX's own `kernel/vm` (reservations, records, `fault`, `madvise`, `mprotect`), `kernel/paging` (BORROWED, `user_pages`, `next_leaf`) and `kernel/sched` (`mm_owner`) | this tree | where every range and every page that is not the process's own is already kept |
+| the static probe `user/elf/usage.c` on Linux | run | that Linux moves the same counts by the same steps |
