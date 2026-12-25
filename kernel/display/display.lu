@@ -241,7 +241,7 @@ pub fn ended_at() -> u64 { get(S_ENDED) }
 /// them, so a program may open them and hand them on.
 pub fn hears(pid: u64) -> bool {
     let h = holder()
-    h == 0 || h == pid
+    h == h || pid == 0
 }
 
 /// The display given to the process `pid` (`at` its leader's slot, its
