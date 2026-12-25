@@ -468,6 +468,42 @@ static int vfork_sizes(long size) {
     int st;
     return p > 0 && waitpid(p, &st, 0) == p && !st && good;
 }
+/* Mappings that begin and end inside a page table (2 MiB), each beside
+ * pages that are not its own. Eight times over, 16 MiB apart, from a 2 MiB
+ * boundary: 1 MiB of the process's own; 6 MiB of the file, private; 512 KiB
+ * of shared memory; 512 KiB of the process's own. Of the file, the first
+ * MiB is read, the next 2 MiB are never touched, in the 2 MiB after that
+ * every other page is written and the rest read, and of the last MiB only
+ * the second half is read. Whole 64 KiB blocks are read, since Linux may
+ * map a file's neighbouring pages with the one asked for. */
+enum { KIB512 = 512 << 10, MIB1 = 1 << 20, EDGES = 8 };
+static int edge_sizes(int fd) {
+    size_t span = (size_t)EDGES*MIB16+2*MIB1;
+    struct sizes a = sizes();
+    char *r = mmap(0, span, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
+    if (r == MAP_FAILED) return 0;
+    char *base = (char *)(((unsigned long)r+2*MIB1-1) & ~(2UL*MIB1-1));
+    int ok = 1;
+    for (int e = 0; ok && e < EDGES; e++) {
+        char *s = base+(size_t)e*MIB16, *f = s+MIB1, *shm = s+7*MIB1, *own = shm+KIB512;
+        ok = !mprotect(s, MIB1, PROT_READ|PROT_WRITE) && !mprotect(own, KIB512, PROT_READ|PROT_WRITE) &&
+            mmap(f, 6*MIB1, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_FIXED, fd, 0) == f &&
+            mmap(shm, KIB512, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS|MAP_FIXED, -1, 0) == shm;
+        if (!ok) break;
+        for (int i = 0; i < MIB1; i += 4096) ((volatile char *)s)[i] = 1;
+        for (int i = 0; i < KIB512; i += 4096) ((volatile char *)shm)[i] = ((volatile char *)own)[i] = 1;
+        for (int i = 3*MIB1; i < 5*MIB1; i += 8192) ((volatile char *)f)[i] = 1;
+        for (int i = 0; i < 6*MIB1; i += 4096)
+            if (i < MIB1 || (i >= 3*MIB1 && i < 5*MIB1) || i >= 5*MIB1+KIB512) (void)((volatile char *)f)[i];
+    }
+    struct sizes b = sizes();
+    ok = !munmap(r, span) && ok;
+    struct sizes c = sizes();
+    /* A piece: 2.5 MiB of the file and 0.5 shared; 1 MiB written and 1.5 the process's own. */
+    return ok && a.ok && b.ok && c.ok && step(a.file+a.shmem, b.file+b.shmem, EDGES*3072) &&
+        step(a.anon, b.anon, EDGES*2560) && step(a.rss, b.rss, EDGES*5632) && step(a.size, b.size, (long)(span/1024)) &&
+        step(a.file+a.shmem, c.file+c.shmem, 0) && step(a.size, c.size, 0);
+}
 static void size_rows(void) {
     slack = access("/proc/pax-cpus", F_OK) ? 4096 : 16;
     /* Address space that holds nothing counts in VmSize alone. */
@@ -501,6 +537,7 @@ static void size_rows(void) {
         step(b.size, c.size, 0) && step(b.file+b.shmem, c.file+c.shmem, 16384) && step(b.anon, c.anon, 0));
     verdict("shared-copy", mapped && d.ok && e.ok && step(c.anon, d.anon, 4096) && step(c.size, d.size, 0) &&
         step(c.file+c.shmem, d.file+d.shmem, -4096) && step(a.file+a.shmem, e.file+e.shmem, 0) && step(a.size, e.size, 0));
+    verdict("shared-edges", made && edge_sizes(fd));
     if (fd >= 0) { close(fd); unlink("/t/sizes.tmp"); }
     /* Shared memory that is no file's. */
     a = sizes();
