@@ -4,6 +4,8 @@
  * endian. Every record is printed whole, as hex, so tools/mouse-session
  * decodes it independently of this program. Results go to stdout (COM1).
  *
+ * `MOUSENOW <ns>`, CLOCK_MONOTONIC, comes before the first row and after
+ * the last: every record's time lies between the two.
  * For each row: `MOUSEREADY <i> <label>`, then the records that arrive
  * (`MOUSEREC <64 hex digits>`), then `MOUSEROW <label> <count>`. A row
  * waits up to 5 s for its first record, then reads until 400 ms pass with
@@ -60,6 +62,7 @@ static int drain(int fd) {
 
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
+    printf("MOUSENOW %lld\n", now());
     int fd = open("/dev/mouse0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     int open_errno = fd < 0 ? errno : 0;
     struct termios raw;
@@ -119,6 +122,7 @@ int main(void) {
         }
         printf("MOUSEROW %s %d\n", labels[row], n);
     }
+    printf("MOUSENOW %lld\n", now());
     printf("MOUSEDONE\n");
     return 0;
 }
