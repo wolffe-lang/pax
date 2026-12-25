@@ -153,6 +153,16 @@ On an ordinary successful boot init does the following once:
 - then it gives the console up and, for as long as the machine runs, starts `/bin/login` on it in a session of its
   own (`HOST login:`), waits, and starts it again.
 
+**alpha in the hooks' place.** The word `pax.services=alpha` on the kernel command line, or `/etc/pax-services`
+holding the one word `alpha`, has init start alpha, the service manager, before the hooks: `/bin/alpha manager --kmsg`,
+a job in pid 1's session that never takes the console, its lines in the kernel's log. The command line's word wins
+over the file, and `pax.services=hooks` is the way back for one boot. With neither, or with a word that is neither
+`alpha` nor `hooks` (init says so), the boot is the hooks', as before. Under alpha a hook of `/etc/pax-boot.d` still
+runs unless a unit has its name (`/usr/lib/alpha/units/NAME.unit` or `/etc/alpha/units/NAME.unit`). When alpha ends,
+init says so in one line and starts it again a second later, doubling to a minute while it keeps ending at once. When
+there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs. No unit ships yet, so
+alpha has nothing to start and the hooks do what they did.
+
 These run once a boot whatever happens at the console: `exec /bin/login` in a shell logs in again in that session
 but runs no hook a second time, restarts no service, keeps sudo's records and writes no second boot record (login
 is not pid 1 then). And while it waits, init reaps every process the kernel hands it, as Linux's pid 1 does: a
