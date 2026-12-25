@@ -2847,7 +2847,7 @@ pub fn display_write(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         if access(a, fd) != O_RDWR {
             return neg(EBADF)
         }
-        return neg(ENODEV) // not yet: no way back is wired
+        return display_hold(of_of(a, fd) - 1, me, n)
     }
     if display.holder() != me {
         return neg(EPERM)
@@ -2862,7 +2862,7 @@ pub fn display_write(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     // The pixels are on the screen as they are drawn: nothing to copy or to
     // wait for, so each rectangle is checked and no more. What this processor's
     // write-combining buffers still held went out with the locked instruction
-    // that took the kernel lock (SDM vol. 3A, edition 093, section 14.3.1).
+    // that took the kernel lock (SDM vol. 3A, edition 093, section 14.3).
     let size = display.buffer(1)
     let w = size & 0xffffffff
     let h = size >> 32
@@ -2878,6 +2878,38 @@ pub fn display_write(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         }
         i += 1
     }
+    n
+}
+
+/// Eight bytes of the running program's name from byte `from` on, zeros after
+/// its end.
+fn name_word(from: u64) -> u64 {
+    let at = sched.self_exec(2)
+    let len = sched.self_exec(3)
+    var w: u64 = 0
+    var k: u64 = 0
+    while k < 8 && from + k < len {
+        // # Safety: the name kernel/sched keeps, `len` bytes of kernel memory at `at`; from + k < len.
+        w = w | (unsafe { ((at + from + k) as *u8).read_volatile() as u64 } << (k * 8))
+        k += 1
+    }
+    w
+}
+
+/// HOLD, asked for on open file `i` by the process `me`: `n`, or -errno.
+fn display_hold(i: u64, me: u64, n: u64) -> u64 {
+    if display.holder() != 0 {
+        return neg(EBUSY)
+    }
+    if !sched.self_owns() {
+        return neg(EINVAL)
+    }
+    if display.hold(me, sched.self_lead(), name_word(0), name_word(8)) != display.HELD {
+        return neg(ENODEV)
+    }
+    put_ofw(i, O_HOLD, display.number())
+    put_ofw(i, O_TOLD, 0)
+    sched.wake_pipes() // a thread of it already waiting for a key looks again
     n
 }
 
