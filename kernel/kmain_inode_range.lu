@@ -1,0 +1,50 @@
+//! member: false
+// kmain_inode_range.lu — an inode number that names no record, caught
+// (tests/mpx3-tree T9). Makes the file tree with nothing in it, asks its
+// root's link count and whether it is a volume's (both must answer), then
+// asks the same of a number no record was ever made for. kernel/tree must
+// panic by name,
+//
+//     PANIC tree: no inode 0x<number>
+//
+// and halt; the line after the question is never reached. The kernel's
+// command line says what is asked: `inode=next` the link count of the first
+// number never used, `inode=far` that of a number far past the table,
+// `inode=volume` whether the first number never used is a volume's.
+use boot_info
+use frames
+use interrupts
+use log
+use paging
+use panic
+use serial
+use tree
+
+export fn kmain() {
+    serial.init()
+    interrupts.start()
+    log.line("PAX tree: an inode number past the last")
+    frames.start()
+    let _pml4 = paging.start()
+    tree.start()
+    log.put("root: links ")
+    log.dec(tree.nlink(tree.ROOT) as int)
+    log.line(if tree.on_volume(tree.ROOT) { ", a volume's" } else { ", the memory's" })
+    let (a, n) = boot_info.cmdline_value("inode")
+    // # Safety: the word's first byte, in Limine's string (n > 0).
+    let c = if n == 0 { 0 as u64 } else { unsafe { (a as *u8).read_volatile() as u64 } }
+    let next = tree.ROOT + 1 // an empty tree has its root alone
+    let i = if c == 102 { next + 0x10000000000 } else { next } // `f`: 2^40 past it
+    log.put("ask: ")
+    log.hex(i)
+    log.end()
+    if c == 118 { // `v`
+        log.line(if tree.on_volume(i) { "answered: a volume's" } else { "answered: the memory's" })
+    } else {
+        let links = tree.nlink(i) // asked before anything is printed: the panic starts its own line
+        log.put("answered: links ")
+        log.dec(links as int)
+        log.end()
+    }
+    panic.halt()
+}
