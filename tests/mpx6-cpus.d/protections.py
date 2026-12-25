@@ -12,6 +12,7 @@ protection = {
  'clock': 'counter extension: previous, elapsed, fraction and rollover diagnostics',
  'dhcp': 'client counters, receive-message staging and lease file publication',
  'fstab': 'writeback pass, tree/volume/block cache and flush counters',
+ 'keys': 'reader allocation/lifetime, keyboard identities, each keyboard\'s keys down and per-reader event rings',
  'mouse': 'reader allocation/lifetime, pointer identities and per-reader event rings',
  'net': 'device poll and check-before-block receive state',
  'netd': 'loopback peek/deliver/done transaction and protocol wakeups',
