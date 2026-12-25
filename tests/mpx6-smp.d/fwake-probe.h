@@ -14,8 +14,8 @@
                one-slot  the pairs' words share one count
                cold      the waker first stores to 24 lines the waiter's processor has just written, so its store to
                          the word waits behind them in the processor: the reordering a barrier must stop
-             A wait of 1 s that ends by its deadline although the wake for a new value had returned 100 ms before is a
-             lost wake. */
+             A wait of 1 s that ends by its deadline although the wake for a new value had returned 100 ms or more before
+             that deadline is a lost wake; a waiter the host ran late is not. */
 #define FW_MAX 16
 #define FW_COLD 24
 struct fw_snap { L wakes, waiters, takes, wake0; };
@@ -117,11 +117,11 @@ static void fw_waiter(void *arg) {
     while (!__atomic_load_n(&fw_halt, __ATOMIC_ACQUIRE)) {
         if (fw_cold_on) for (int i = 0; i < FW_COLD; i++) fw_lines[k][i * 8]++;
         __atomic_store_n(&p->seen, v, __ATOMIC_RELEASE);
+        U t0 = rdtsc(); /* the deadline is 1 s after this or later */
         L r = sc6(NR_FUTEX, (L)p->w, FUTEX_WAIT_PRIVATE, v, (L)rel, 0, 0);
-        U now = rdtsc();
         int n = __atomic_load_n(p->w, __ATOMIC_ACQUIRE);
         if (r == 0) p->woken++;
-        if (r == -110 && n != v && __atomic_load_n(&p->done, __ATOMIC_ACQUIRE) == n && now - p->done_at > cycles_of_ms(100))
+        if (r == -110 && n != v && __atomic_load_n(&p->done, __ATOMIC_ACQUIRE) == n && p->done_at < t0 + cycles_of_ms(900))
             p->lost++;
         v = n;
     }

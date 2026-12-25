@@ -17,7 +17,7 @@ static int wo_shape;
 static void wo_waiter(void *unused) {
     (void)unused;
     U rel[2] = { 0, 300000000 };
-    U end = rdtsc() + cycles_of_ms(200);
+    U end = rdtsc() + cycles_of_ms(1000);
     if (wo_shape == 1 || wo_shape == 2)
         while (!__atomic_load_n(&wo_p[1], __ATOMIC_ACQUIRE) && rdtsc() < end) {}
     wo_r = sc6(NR_FUTEX, (L)wo_p, FUTEX_WAIT_PRIVATE, 0, (L)rel, 0, wo_shape == 3 ? WO_LOOK : 0);
@@ -38,12 +38,12 @@ static void row_worder(void) {
             if (wo_shape == 0) fk_until(p0, 1);
             if (wo_shape == 1 || wo_shape == 2) nap(5000000); /* the waiter is up on its processor, looking at `armed` */
             if (wo_shape == 3) {
-                U end = rdtsc() + cycles_of_ms(200);
+                U end = rdtsc() + cycles_of_ms(1000);
                 while (!__atomic_load_n(&wo_p[1], __ATOMIC_ACQUIRE) && rdtsc() < end) {}
                 __atomic_store_n(&wo_p[0], 1, __ATOMIC_RELEASE);
                 futex(wo_p, FUTEX_WAKE_PRIVATE, 1);
             } else
-                sc6(NR_FUTEX, (L)wo_p, FUTEX_WAKE_PRIVATE, 1, WO_MARK | wo_shape, (L)&wo_p[1], 60000000);
+                sc6(NR_FUTEX, (L)wo_p, FUTEX_WAKE_PRIVATE, 1, WO_MARK | wo_shape, (L)&wo_p[1], 15000000);
             if (wo_p[1]) armed++;
             __atomic_store_n(&wo_p[0], 1, __ATOMIC_SEQ_CST); /* a kernel without the hooks made no store: not a missed wake */
             join(&t);
