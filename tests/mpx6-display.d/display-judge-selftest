@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""tools/display-session's judge says no: a session as it should be passes
+every row, and each planted fault turns red the rows it should and no others.
+No QEMU, no kernel: the serial log and the screen dumps are made here, at a
+small size, the console's pictures by the same reference terminal. The key
+names are held to a QEMU's own list (the schema tests/mpx6-pointer.d saved).
+"""
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import json
+from pathlib import Path
+import struct
+import sys
+
+sys.dont_write_bytecode = True
+root = Path(__file__).resolve().parents[2]
+
+
+def load(name):
+    loader = SourceFileLoader(name.replace('-', '_'), str(root / 'tools' / name))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+ds = load('display-session')
+ds.W, ds.H = 320, 200                      # 40 by 12 cells and 8 rows of margin
+ds.GRID = (ds.H // 16) * 16 * ds.W * 3
+ds.pattern.__defaults__ = (ds.W, ds.H, {})
+render, drawn = ds.REF['render'], {}
+
+
+def cached(term, glyphs, w, h):
+    key = (tuple(map(tuple, term.cells)), term.cx, term.cy, term.visible, w, h)
+    if key not in drawn:
+        drawn[key] = render(term, glyphs, w, h)
+    return drawn[key]
+
+
+ds.REF['render'] = cached
+VA, PITCH, TALL = 0x7f0000000000, 3200, 600
+PAGES = PITCH * TALL // 4096 + 1
+
+
+def spots(px, at, n=1):
+    """A picture with `n` pixels from pixel `at` on turned over."""
+    b = bytearray(px)
+    for i in range(at * 3, (at + n) * 3):
+        b[i] ^= 0xff
+    return bytes(b)
+
+
+class Session:
+    """The log and the dumps of a `rows` boot on a kernel that is right, but for `fault`: a dict of what to change."""
+
+    def __init__(self, fault, mode='rows'):
+        self.f, self.log, self.events, self.dumps = fault, b'', [], {}
+        self.line('PAX: the console')
+        self.line('screen: 800x600 32 bpp pitch 3200 rgb 8:16 8:8 8:0 at 0xfd000000, wc (pat 0x0000010500070406), 469 pages '
+                  '2 tables; font spleen 8x16, 100x37 cells; 1 bytes replayed, 0 lost')
+        getattr(self, mode)()
+
+    def line(self, text):
+        for old, new in self.f.get('text', ()):
+            text = text.replace(old, new)
+        if not any(text.startswith(d) for d in self.f.get('drop', ())):
+            self.log += text.encode() + b'\r\n'
+
+    def dump(self, row, k, wait=.5):
+        key = (row, k)
+        if key in self.f.get('nodump', ()):
+            return
+        if key in ds.SEEDS:
+            px = ds.pattern(ds.SEEDS[key])
+        else:
+            c = ds.Console(self.log)
+            px = c.picture(len(self.log))
+        px = self.f.get('dump', {}).get(key, lambda p: p)(px)
+        if 'dumps' in self.f and key not in ds.SEEDS:
+            px = self.f['dumps'](px)
+        self.dumps[f'{row}-{k}.ppm'] = px
+        self.events.append(dict(row=row, k=k, dump=f'{row}-{k}.ppm', log=len(self.log), wait=wait))
+
+    def step(self, row, k, got=b'', wait=.5):
+        self.line(f'DPYSTEP {row} {k}')
+        if 'dump' in ds.STEPS[row, k]:
+            self.dump(row, k, wait)
+        got = self.f.get('got', {}).get((row, k), got)
+        self.line(f'DPYGOT {row} {k} {got.hex() or "-"}')
+
+    def back(self, cause):
+        self.line(f'display: given back by displayprobe pid 9 ({cause}), 900 us')
+
+    def refs(self, want):
+        for k, v in want.items():
+            self.line(f'DPYREF {k} {v}')
+
+    def rows(self):
+        self.line('DPYNODE ' + ' '.join(f'{k}={v}' for k, v in ds.NODE.items()))
+        self.line('DPYINFO ' + struct.pack('<6IQ32x', 0, 1, 0, 1, 1, 0, 1).hex())
+        self.line('DPYOUTPUT ' + (struct.pack('<11I', 0, 0, 1, 800, 600, 0, 260, 195, 0, 0x1234, 0) + b'RHT\0'
+                                  + b'QEMU Monitor'.ljust(16, b'\0') + bytes(64)).hex())
+        self.line('DPYBUFFER ' + (struct.pack('<6IQQ7B', 0, 0, 800, 600, PITCH, 3, PITCH * TALL, 1 << 40, 32, 16, 8, 8, 8, 0, 8)
+                                  + bytes(17)).hex())
+        for want in (ds.RECORDS, ds.REFUSE, ds.COPY, ds.PRESENT):
+            self.refs(want)
+        self.back('release')
+        self.line('DPYEND display-refuse exit 0')
+        self.line(f'DPYMAP {VA:x} {PITCH * TALL}')
+        self.step('display-pixels', 0)
+        self.line('DPYFORK 11')
+        self.step('display-pixels', 1)
+        self.back('ended')
+        self.step('hold-quiet', 0)
+        for i in range(1, 91):
+            self.line(f'\x1b[3{i % 8}mline {i} while held\x1b[0m')
+        self.line('\x1b[5;5Hcursor\x1b[2J\x1b[Hthe last screen while held')
+        self.line('DPYONE ' + ' '.join(f'{k}={v}' for k, v in ds.ONE.items()))
+        self.step('hold-quiet', 1)
+        self.line('DPYINT 1')
+        self.back('ended')
+        self.step('hold-quiet', 2)
+        for _ in range(101):
+            self.back('release')
+        self.line('DPYAGAIN cycles=101 errno=0 free=900000 after=899996')
+        self.step('hold-again', 0, b'again\n')
+        for row in ds.BACK:
+            self.line(f'printed while {row} holds')
+            self.step(row, 0)
+            self.back({'back-release': 'release', 'back-close': 'close', 'back-exec': 'exec', 'back-hung': 'keys',
+                       'back-stopped': 'keys'}.get(row, 'ended'))
+            if row == 'back-release':
+                self.line('DPYAFTER release=0 touch=7 poll=1 revents=11 read=32 kind=19')
+            self.step(row, 1)
+            self.line(f'DPYSTATE {row} 0 0')
+            self.step(row, 2, row.encode() + b'\n')
+            self.line(f'DPYEND {row} {ds.ENDS[row]}')
+        new = '10000000,10000000'
+        self.listening('key-chord', new, '10100e0,10100e2', ('', '', '', 'chord\n'), 'keys', 'signal 9')
+        self.listening('key-modifier', new, '10000e0,10100e1', ('', '', 'Ab\n', ''), 'ended', 'exit 0')
+        self.listening('key-typing', new, '101001b,100001b,101001c,100001c,101001d,100001d', ('hunter2\n', '', '', 'after\n'),
+                       'ended', 'exit 0')
+        self.line('DPYDONE')
+
+    def listening(self, row, waiting, keys, got, cause, end):
+        waiting, keys = self.f.get('keys', {}).get(row, (waiting, keys))
+        self.step(row, 0, got[0].encode())
+        self.line(f'DPYKEYS {row} mouse=0 keys={waiting}')
+        self.step(row, 1, got[1].encode())
+        self.back(cause)
+        self.line(f'DPYSILENT {row} poll=0 keys=-11 mouse=-11')
+        self.line(f'DPYEND {row} {end}')
+        self.line(f'DPYKEYS {row} mouse=9 keys={waiting},{keys}')
+        self.step(row, 2, got[2].encode())
+        self.step(row, 3, got[3].encode())
+
+    def stuck(self):
+        self.step('back-stuck', 0)
+        self.back('ended')
+        self.step('back-stuck', 1, wait=self.f.get('wait', .9))
+        self.line('DPYDONE')
+
+    def end(self):
+        self.step('end-held', 0)
+        self.line('halt')
+        self.dump('end-held', 8)
+        self.dump('end-held', 9)
+
+    def panic(self):
+        self.line('DPYSTEP panic 0')
+        self.dump('panic', 0)
+        self.line('PANIC a test 0x0000000000000000')
+        self.dump('panic-held', 8)
+        self.dump('panic-held', 9)
+
+    def judge(self, mode):
+        flags = self.f.get('leaf', 'X-P---TUW')
+        tables = ''.join(f'{VA + i * 4096:016x}: {0xfd000000 + i * 4096:016x} {flags}\r\n' for i in range(self.f.get('pages', PAGES)))
+        j = ds.Judge(self.log, self.events, self.dumps.__getitem__, tables, quiet=True)
+        j.judge(mode)
+        return j
+
+
+def text(*pairs):
+    return dict(text=pairs)
+
+
+below = lambda px: spots(px, (ds.H - 1) * ds.W + 5)
+corner = lambda px: spots(px, 0)
+BACKS = set(ds.BACK)
+ALL_CONSOLES = BACKS | {'hold-written', 'hold-again', 'key-chord'}
+CASES = [
+    ('as it should be', {}, set()),
+    ('a user may open it', text(('user=13', 'user=0')), {'display-node'}),
+    ('a query of another length served', text(('longer=-22', 'longer=1065')), {'display-node'}),
+    ('a refused query wrote', text(('clean=1', 'clean=0')), {'display-node'}),
+    ('ioctl served', text(('ioctl=-25', 'ioctl=0')), {'display-node'}),
+    ('a plain read gives something', text(('stream=-11', 'stream=0')), {'display-node'}),
+    ('the stride taken as the width', text(('58020000800c0000', '5802000020030000')), {'display-info'}),
+    ('no monitor name', text((b'QEMU Monitor'.hex(), bytes(12).hex())), {'display-info'}),
+    ('a split record obeyed', text(('record-split -22', 'record-split 0')), {'record-refused'}),
+    ('HOLD by a redirected output', text(('hold-redirected -9', 'hold-redirected 0'), ('state-after 0', 'state-after 1')),
+     {'record-refused'}),
+    ('HOLD by a read-only descriptor', text(('hold-readonly -9', 'hold-readonly 0')), {'record-refused'}),
+    ('two records in one write obeyed', text(('record-two -22', 'record-two 64')), {'record-refused'}),
+    ('a private mapping', text(('map-private -22', 'map-private 0')), {'display-refuse'}),
+    ('a write from the buffer', text(('copy-write -14', 'copy-write 0')), {'display-copy'}),
+    ('a rectangle that wraps', text(('present-wrap -22', 'present-wrap 0')), {'display-present'}),
+    ('one pixel wrong', dict(dump={('display-pixels', 0): corner}), {'display-pixels'}),
+    ('write-back leaves', dict(leaf='X-----TUW'), {'display-wc'}),
+    ('leaves a program may run', dict(leaf='--P---TUW'), {'display-wc'}),
+    ('a page not mapped', dict(pages=PAGES - 1), {'display-wc'}),
+    ('a child draws too', text(('DPYFORK 11', 'DPYFORK 0')), {'display-fork'}),
+    ('the console draws while held', dict(dump={('hold-quiet', 1): corner}), {'hold-quiet'}),
+    ('two holders', text(('hold=-16 present=-1', 'hold=0 present=-1')), {'hold-one'}),
+    ('the serial line dead', text(('DPYINT 1', 'DPYINT 0')), {'hold-serial'}),
+    ('lines printed while held lost', dict(dump={('hold-quiet', 2): corner}), {'hold-written'}),
+    ('memory lost', text(('after=899996', 'after=899900')), {'hold-again'}),
+    ('a hold fails', text(('cycles=101 errno=0', 'cycles=7 errno=-12')), {'hold-again'}),
+    *((f'{row}: a pixel left', dict(dump={(row, 1): corner}), {row}) for row in ds.BACK),
+    ('the keyboard dead after it', dict(got={('back-kill', 2): b''}), {'back-kill'}),
+    ('still held after it', text(('DPYSTATE back-child 0 0', 'DPYSTATE back-child 0 2')), {'back-child'}),
+    ('the hung holder left running', text(('DPYEND back-hung signal 9', 'DPYEND back-hung exit 0')), {'back-hung'}),
+    ('a touch after it draws', text(('touch=7', 'touch=0')), {'back-release'}),
+    ('no word that it ended', text(('poll=1 revents=11', 'poll=0 revents=0')), {'back-release'}),
+    ('the margin left', dict(dumps=below), {'back-margins'}),
+    ('nothing drawn again', dict(dumps=corner), ALL_CONSOLES),
+    ('the wrong cause', text(('(exec)', '(ended)')), {'back-cause'}),
+    ('no line of the give-backs', dict(drop=['display: given back']), {'back-cause'}),
+    ('a dump missing', dict(nodump=[('back-exit', 1)]), {'back-exit', 'back-margins'}),
+    ('what was typed before it given', dict(keys={'key-typing': ('10000000,101000b', '101001b,100001b,101001c,100001c,101001d,100001d')}),
+     {'key-secret', 'key-untyped'}),
+    ('typed in the hold, read after', dict(got={('key-typing', 3): b'xyzafter\n'}), {'key-untyped'}),
+    ('another process hears a key', text(('DPYSILENT key-typing poll=0 keys=-11', 'DPYSILENT key-typing poll=1 keys=1')),
+     {'key-silent', 'mouse-silent'}),
+    ('another process hears the mouse', text(('DPYSILENT key-typing poll=0 keys=-11 mouse=-11',
+                                              'DPYSILENT key-typing poll=0 keys=-11 mouse=1')), {'mouse-silent'}),
+    ('Ctrl stuck', dict(got={('key-modifier', 2): b'\x01\x02'}), {'key-modifier'}),
+    ('Backspace told', dict(keys={'key-chord': ('10000000', '10100e0,10100e2,101002a')}), {'key-chord'}),
+    ('the keys do not end it', text(('DPYEND key-chord signal 9', 'DPYEND key-chord exit 0')), {'key-chord'}),
+    ('a call failed', text(('DPYDONE', 'DPYERR pipe\r\nDPYDONE')), {'display-finish'}),
+    ('the probe stopped', dict(drop=['DPYDONE']), {'display-finish'}),
+]
+ONES = [
+    ('stuck', 'stuck', {}, set()),
+    ('stuck: a pixel left', 'stuck', dict(dump={('back-stuck', 1): corner}), {'back-stuck'}),
+    ('stuck: only after they left', 'stuck', dict(wait=8.4), {'back-stuck'}),
+    ('end', 'end', {}, set()),
+    ('end: the desktop left', 'end', dict(dumps=corner), {'end-held'}),
+    ('end: the margin left', 'end', dict(dumps=below), {'end-held'}),
+    ('end: no halt', 'end', dict(drop=['halt']), {'end-held'}),
+    ('panic', 'panic', {}, set()),
+    ('panic: drawn over later', 'panic', dict(dump={('panic-held', 9): corner}), {'panic-held'}),
+    ('panic: no line', 'panic', dict(drop=['PANIC']), {'panic-held'}),
+]
+
+
+def absent():
+    """The rows before the device: no node, so nothing holds, and every row is red."""
+    s = Session({'drop': ['DPY', 'display:', 'printed', '\x1b', 'screen:']})
+    s.events, s.log = [], s.log + b'DPYNODE open=-2 mode=0\r\nDPYERR take -2\r\nDPYDONE\r\n'
+    return s.judge('rows')
+
+
+def main():
+    bad = 0
+
+    def expect(name, j, want):
+        nonlocal bad
+        if set(j.failed) != want:
+            bad += 1
+            print(f'FAIL {name}: red {sorted(j.failed)}, want {sorted(want)}')
+
+    names = {s[1:] for steps in ds.STEPS.values() for s in steps if s[0] in '+-'}
+    schema = json.loads((root / 'tests/mpx6-pointer.d/qemu-8.2-schema.json').read_text())
+    unknown = names - load('pointer-session').qkeycode_values(schema)
+    if unknown:
+        bad += 1
+        print(f'FAIL key names QEMU does not know: {sorted(unknown)}')
+    for name, fault, want in CASES:
+        expect(name, Session(fault).judge('rows'), want)
+    for name, mode, fault, want in ONES:
+        expect(name, Session(fault, mode).judge('panic-held' if mode == 'panic' else mode), want)
+    j = absent()
+    expect('no device', j, set(j.judged))
+    if len(j.judged) != 34:
+        bad += 1
+        print(f'FAIL {len(j.judged)} rows, 34 wanted')
+    print(f'{"FAIL" if bad else "PASS"} display-session judge: {len(CASES) + len(ONES) + 1} sessions, {len(j.judged)} rows of one boot')
+    return bad != 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
