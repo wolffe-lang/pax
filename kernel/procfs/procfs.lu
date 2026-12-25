@@ -153,6 +153,7 @@ use volume
 // pax#849: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
 use elf
 use event
+use ofile
 
 // px146: /proc/pax-security's reads (boot/fpu.S's CPUID, boot/cpu.S's RDMSR,
 // boot/isr.S's IST stacks).
@@ -299,7 +300,7 @@ pub const PAXCPUS: u64 = 62
 /// read. Kept apart from /proc/pax-cpus, whose one page the processors' lines need.
 pub const PAXIO: u64 = 71
 /// pax#1092: `/proc/pax-ready`: what waiting holds now (`paxready`): the epoll objects, their registrations and the
-/// eventfds in use, and the open files with their most, in `/proc`, read-only, every account's to read.
+/// eventfds in use, and the open files and what they have open, in `/proc`, read-only, every account's to read.
 pub const PAXREADY: u64 = 72
 /// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
@@ -1571,18 +1572,17 @@ fn paxcpus(base: u64) -> u64 {
 ///   epolls N          epoll objects in use
 ///   registrations N   what they watch, in every object together (those of closed files not yet cleared among them)
 ///   eventfds N        eventfds in use
-///   open-files N M    open files in use, and the most there can be (/proc/sys/fs/file-nr's numbers): what each epoll
-///                     object and eventfd needs one of
+///   open-files N      open files in use (/proc/sys/fs/file-nr's first number); each epoll object and eventfd is one
+///   open-nodes N      what they have open: the files, directories, pipes, block devices and network sockets
 ///   made E V          epoll objects and eventfds made since the boot
 ///   refused N         calls refused by name since the boot (an object or a registration no frame was left for, a
 ///                     registration past an object's most, a flag PAX does not take)
-fn paxready(base: u64, files: u64, files_max: u64) -> u64 {
+fn paxready(base: u64) -> u64 {
     var n = ready_line(base, 0, "epolls ", event.count(event.C_EPOLLS))
     n = ready_line(base, n, "registrations ", event.count(event.C_REGS))
     n = ready_line(base, n, "eventfds ", event.count(event.C_EVENTFDS))
-    n = put_s(base, n, "open-files ")
-    n = put_dec(base, n, files)
-    n = ready_line(base, n, " ", files_max)
+    n = ready_line(base, n, "open-files ", ofile.live(ofile.FILES))
+    n = ready_line(base, n, "open-nodes ", ofile.live(ofile.NODES))
     n = put_s(base, n, "made ")
     n = put_dec(base, n, event.count(event.C_EP_MADE))
     n = ready_line(base, n, " ", event.count(event.C_EV_MADE))
@@ -3470,7 +3470,7 @@ fn strings(base: u64, area: u64, which: int, space: u64) -> u64 {
 /// then -ENOMEM), or (0, 1) when `/proc/<pid>`'s process has gone (the
 /// open is -ENOENT). `area`, `umask` and `fds` are `status`'s (px25:
 /// the named process's for `/proc/<pid>/status`); `files` the open
-/// files in use and `files_max` the table's size, for `file-nr`.
+/// files in use and `files_max` the most there can be, for `file-nr`.
 pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64) -> (u64, u64) {
     let g = gen(r)
     var slot = sched.SLOTS
@@ -3545,7 +3545,7 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
     } else if g == G_PAXIO {
         n = paxio(base) // px261
     } else if g == G_PAXREADY {
-        n = paxready(base, files, files_max) // pax#1092
+        n = paxready(base) // pax#1092
     } else if g == G_PAXLAT {
         n = paxlat(base) // px131
     } else if g == G_PAXRAND {
