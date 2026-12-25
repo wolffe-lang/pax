@@ -300,6 +300,12 @@ static void ro_exec(struct ln *l) {
     ro_tag(l); ls(l, "exec rounds "); ld(l, RO_EXECS); ls(l, " ended "); ld(l, ok); ls(l, " waits "); ld(l, ro_count(0) - w0);
     ls(l, " last "); lsd(l, last); le(l);
 }
+/* the kernel's own counts (/proc/pax-cpus' `reads` line): 0 the reads answered before the lock, 1 those refused there */
+static L ro_shown(int refused) {
+    static char b[32768];
+    L n = readfile("/proc/pax-cpus", b, sizeof b);
+    return n > 0 ? cl_num(b, n, "reads answered", refused ? " refused " : "reads answered ") : -1;
+}
 /* what the file of `taken`, `same` and `refuse` holds at offset `o` */
 static unsigned char ro_byte(U o) { return (unsigned char)(o * 167 + (o >> 8) * 13 + 7); }
 enum { RO_TAKES = 10000, RO_SAMES = 5000, RO_SIZE = 5 * 4096 + 123 };
@@ -328,9 +334,11 @@ static void ro_taken(struct ln *l) {
     U wrong = 0;
     L fd = ro_known("/ro-taken");
     memset(ro_wide, 0, sizeof ro_wide);
+    L k0 = ro_shown(0);
     U f0 = ro_count(3);
     for (int i = 0; i < RO_TAKES; i++) wrong += !ro_right(fd, ro_wide + 64, 1 + ro_random(512), ro_random(RO_SIZE - 512));
     U fast = ro_count(3) - f0;
+    L shown = ro_shown(0), counted = k0 < 0 || shown < 0 ? -1 : shown - k0;
     U cross = 0, split = 0, ends = 0, bad = 0;
     f0 = ro_count(3);
     for (int i = 0; i < RO_SAMES; i++) {
@@ -341,7 +349,8 @@ static void ro_taken(struct ln *l) {
         if (k && at / RO_PAGE != (at + k - 1) / RO_PAGE) split++;
         if (k < n) ends++;
     }
-    ro_tag(l); ls(l, "taken calls "); ld(l, RO_TAKES); ls(l, " fast "); ld(l, fast); ls(l, " wrong "); ld(l, wrong); le(l);
+    ro_tag(l); ls(l, "taken calls "); ld(l, RO_TAKES); ls(l, " fast "); ld(l, fast); ls(l, " counted "); lsd(l, counted);
+    ls(l, " wrong "); ld(l, wrong); le(l);
     ro_tag(l); ls(l, "same calls "); ld(l, RO_SAMES); ls(l, " fast "); ld(l, ro_count(3) - f0); ls(l, " file-pages "); ld(l, cross);
     ls(l, " buffer-pages "); ld(l, split); ls(l, " short "); ld(l, ends); ls(l, " wrong "); ld(l, bad); le(l);
     sc(NR_CLOSE, fd, 0, 0);
@@ -368,6 +377,8 @@ static void ro_refuse(struct ln *l) {
     memset(b, 0, sizeof ro_wide);
     shared[0] = 0;
     ro_cases = ro_oks = ro_first = 0;
+    L k0 = ro_shown(1);
+    U t0 = ro_count(4);
     ro_locked(fd, b, 0, 0, 0, 1);                    /* 1 no bytes */
     ro_locked(fd, b, RO_PAGE + 1, 0, RO_PAGE + 1, 1); /* 2 more than a page */
     ro_locked(fd, b, 100, RO_SIZE, 0, 1);            /* 3 at the end */
@@ -402,7 +413,10 @@ static void ro_refuse(struct ln *l) {
     sc(RO_NR_FSTAT, fd, st, 0);
     ro_cases++;                                      /* 18 st_atime, past 2001 */
     if (st[9] > 1000000000) ro_oks++; else if (!ro_first) ro_first = ro_cases;
-    ro_tag(l); ls(l, "refuse cases "); ld(l, ro_cases); ls(l, " right "); ld(l, ro_oks); ls(l, " first-wrong "); ld(l, ro_first); le(l);
+    U tried = ro_count(4) - t0;
+    L shown = ro_shown(1), counted = k0 < 0 || shown < 0 ? -1 : shown - k0;
+    ro_tag(l); ls(l, "refuse cases "); ld(l, ro_cases); ls(l, " right "); ld(l, ro_oks); ls(l, " first-wrong "); ld(l, ro_first);
+    ls(l, " refused "); ld(l, tried); ls(l, " counted "); lsd(l, counted); le(l);
     sc(NR_CLOSE, fd, 0, 0); sc(NR_CLOSE, wr, 0, 0); sc(NR_CLOSE, dir, 0, 0); sc(NR_CLOSE, mem, 0, 0);
 }
 /* unmap: the buffer's page unmapped while the reader stands before its copy; eight new pages filled at once, and looked at

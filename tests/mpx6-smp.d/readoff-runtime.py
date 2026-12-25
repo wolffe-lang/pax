@@ -22,11 +22,13 @@ READ-RACE-EXEC     a sibling's exec moves the process area while the reader is i
 The readfast kind's lines (`SMP-READFAST`) are the same races on the kernel's own answer to pread64, on a disk volume: the
 same rules, but that 50 rounds of each race but dup must also have been answered before the lock and READ-DRAIN counts
 those alone; and first:
-READ-TAKEN         10,000 reads of a file in memory: all right, 99 in 100 answered before the lock
+READ-TAKEN         10,000 reads of a file in memory: all right, 99 in 100 answered before the lock, and /proc/pax-cpus'
+                   `reads` line counts just those
 READ-SAME          5,000 reads at random offsets, lengths and places, across the file's pages, the buffer's pages and the
                    file's end, 100 or more of each: every count and byte right, nothing touched around them, 98 in 100
                    answered before the lock
-READ-REFUSE        the 18 cases that must go the locked way: each its own right answer, none answered before the lock
+READ-REFUSE        the 18 cases that must go the locked way: each its own right answer, none answered before the lock,
+                   and that line counts just the calls refused there
 READ-RACE-UNMAP    a sibling unmaps the buffer's page while the reader stands before its copy, then fills new pages: no
                    byte lands in those, and in 50 rounds or more the unmap waited
 READ-LATE-CLOSE    a signal takes the answer back after its copy, and the descriptor is closed before the call runs again:
@@ -49,14 +51,14 @@ FAST_ROWS = list(FAST_ORDER.values())
 FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first H' for k in RACES},
         'drain': 'truncates D longest-us D waits D reads D torn D',
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
-        'exec': 'rounds D ended D waits D last S', 'taken': 'calls D fast D wrong D',
-        'same': 'calls D fast D file-pages D buffer-pages D short D wrong D', 'refuse': 'cases D right D first-wrong D',
+        'exec': 'rounds D ended D waits D last S', 'taken': 'calls D fast D counted S wrong D',
+        'same': 'calls D fast D file-pages D buffer-pages D short D wrong D', 'refuse': 'cases D right D first-wrong D refused D counted S',
         'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D met D bad D past D' for k in ('late-close', 'late-open')}}
 # what the kernel prints when something went wrong (rows.py's `bad_lines`)
 SAID = re.compile(r'^(?:PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                   r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
 MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET, SHORTS = 50, 200, 1000, 1000, 4000, 10, 5, 40
-TAKES, SAMES, EACH, CASES = 10000, 5000, 100, 18
+TAKES, SAMES, EACH, CASES, TRIED = 10000, 5000, 100, 18, 15
 
 
 def parse(text, tag):
@@ -129,6 +131,8 @@ def fast_why(k, v):
     if k == 'taken':
         if v['calls'] != TAKES or v['fast'] * 100 < TAKES * 99:
             why.append(f"{v['fast']} of {v['calls']} calls answered before the lock, 99 in 100 of {TAKES} wanted")
+        if v['counted'] != v['fast']:
+            why.append(f"/proc/pax-cpus counted {v['counted']} answered of the {v['fast']}")
     elif k == 'same':
         if v['calls'] != SAMES or v['fast'] * 100 < SAMES * 98:
             why.append(f"{v['fast']} of {v['calls']} calls answered before the lock, 98 in 100 of {SAMES} wanted")
@@ -137,6 +141,8 @@ def fast_why(k, v):
     elif k == 'refuse':
         if v['cases'] != CASES or v['right'] != CASES:
             why.append(f"{v['right']} of {v['cases']} cases right, {CASES} wanted (the first wrong: {v['first-wrong']})")
+        if v['refused'] < TRIED or v['counted'] != v['refused']:
+            why.append(f"/proc/pax-cpus counted {v['counted']} refused of the {v['refused']} tried before the lock, {TRIED} wanted")
     elif k.startswith('late'):
         if v['rounds'] != ROUNDS or v['met'] < MET:
             why.append(f"the first copy shows in {v['met']} of {v['rounds']} rounds, {MET} of {ROUNDS} wanted: not exposed")
@@ -184,8 +190,8 @@ def fixture(**edit):
 
 def fast_fixture(**edit):
     """The readfast kind's transcript."""
-    lines = {'taken': 'calls 10000 fast 10000 wrong 0', 'same': 'calls 5000 fast 4975 file-pages 2400 buffer-pages 2500 short 540 wrong 0',
-             'refuse': 'cases 18 right 18 first-wrong 0', 'unmap': 'rounds 200 answered 200 held 200 bad 0',
+    lines = {'taken': 'calls 10000 fast 10000 counted 10000 wrong 0', 'same': 'calls 5000 fast 4975 file-pages 2400 buffer-pages 2500 short 540 wrong 0',
+             'refuse': 'cases 18 right 18 first-wrong 0 refused 15 counted 15', 'unmap': 'rounds 200 answered 200 held 200 bad 0',
              'late-close': 'rounds 200 met 200 bad 0 past 0', 'late-open': 'rounds 200 met 200 bad 0 past 0'}
     base = fixture(**{k: v for k, v in edit.items() if k not in lines})
     for k, (old, new) in edit.items():
@@ -198,14 +204,14 @@ def fast_fixture(**edit):
 
 def never():
     """What a kernel that answers no read before the lock prints for the readfast kind: right bytes, and no race met."""
-    return fast_fixture(taken=('fast 10000', 'fast 0'), same=('fast 4975', 'fast 0'), unmap=('answered 200 held 200', 'answered 0 held 0'),
+    return fast_fixture(taken=('fast 10000 counted 10000', 'fast 0 counted -1'), refuse=('refused 15 counted 15', 'refused 0 counted -1'), same=('fast 4975', 'fast 0'), unmap=('answered 200 held 200', 'answered 0 held 0'),
                         **{k: ('met 200', 'met 0') for k in ('late-close', 'late-open')},
                         **{k: ('answered 200 refused 0 bad 0 waits 196', 'answered 0 refused 200 bad 0 waits 0') for k in RACES if k != 'dup'},
                         dup=('answered 5 refused 195 bad 0 waits 0 seq 195', 'answered 0 refused 200 bad 0 waits 0 seq 0'),
                         drain=('waits 400 reads 90000', 'waits 0 reads 0'), exec=('waits 10', 'waits 0'))
 
 
-NEVER_GREEN = {'READ-REFUSE', 'READ-SHORT-PROMISE'}
+NEVER_GREEN = {'READ-SHORT-PROMISE'}
 
 
 def bare():
@@ -256,7 +262,8 @@ def selftest():
               ('fast: a race answered too seldom', fast_fixture(trunc=('answered 200 refused 0', 'answered 49 refused 151')), False,
                {'READ-RACE-TRUNC'}, True),
               ("fast: the other kind's lines", fixture(), False, {FAST[k] for k in FAST}, True)]
-    for k, old, new in (('taken', 'fast 10000', 'fast 9899'), ('taken', 'wrong 0', 'wrong 1'), ('taken', 'calls 10000', 'calls 9999'),
+    for k, old, new in (('taken', 'fast 10000 counted 10000', 'fast 9899 counted 9899'), ('taken', 'counted 10000', 'counted 9999'),
+                        ('refuse', 'counted 15', 'counted 14'), ('refuse', 'refused 15 counted 15', 'refused 14 counted 14'), ('taken', 'wrong 0', 'wrong 1'), ('taken', 'calls 10000', 'calls 9999'),
                         ('same', 'fast 4975', 'fast 4899'), ('same', 'wrong 0', 'wrong 1'), ('same', 'file-pages 2400', 'file-pages 99'),
                         ('same', 'buffer-pages 2500', 'buffer-pages 99'), ('same', 'short 540', 'short 99'),
                         ('refuse', 'right 18 first-wrong 0', 'right 17 first-wrong 17'), ('refuse', 'cases 18 right 18', 'cases 17 right 17'),
