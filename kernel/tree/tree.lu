@@ -433,7 +433,17 @@ pub fn refusals() -> u64 {
 
 // --- inodes --------------------------------------------------------------------
 
+/// Number `i` is a record's: below the first never used. Any other is a
+/// caller's mistake (a node of another kind taken for the tree's), and the
+/// words its arithmetic would reach are not the tree's: a named panic.
+fn known(i: u64) {
+    if i >= st(S_NEXT) {
+        panic.fail("tree: no inode", i)
+    }
+}
+
 fn iaddr(i: u64) -> u64 {
+    known(i)
     let f = rd(st(S_TABLE) + hh() + (i / IPF) * 8)
     f + hh() + (i % IPF) * IWORDS * 8
 }
@@ -2208,6 +2218,7 @@ fn put_mw(m: u64, w: u64, v: u64) {
 }
 
 fn side_addr(i: u64) -> u64 {
+    known(i)
     let f = vf(VF_SIDE + i / SIDE_PER)
     if f == 0 { 0 } else { f + hh() + (i % SIDE_PER) * 8 }
 }
