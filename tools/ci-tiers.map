@@ -356,10 +356,16 @@ tools/mktrash                   mpx5-trash
 # and tests/distribution hold the image to it). Both reach mpx5-init by the
 # derivation: its tree carries alpha for init. mpx6-services is in @user (its
 # image runs alpha over kernel/tree, kernel/files, kernel/process and an
-# AF_UNIX connect that finds no socket).
+# AF_UNIX connect that finds no socket). It also boots an installed system's
+# shape with the units the images ship (user/units), so init, the hooks and
+# burrowd's rows module (below) reach it, and the units reach the images' own
+# check (tools/check-image-units, tests/distribution-units).
+user/units/*                    mpx6-services census mpx6-install
+tools/check-image-units         census mpx6-install
 user/alpha.pin                  mpx6-services census mpx6-install
 tools/mkalpha                   mpx6-services
 user/console/services.keys      mpx6-services
+tests/mpx5-init.d/monitor.py    mpx6-services
 # px128: ligature in the dev image beside lld (tools/distribution-root installs
 # it, tests/distribution holds it to its pin, tests/distribution-ligature types
 # its rows at the image): its pin and builder reach the distribution's checks.
@@ -411,8 +417,8 @@ tools/secret-scan               mpx4-console-push
 user/burrowd/*                  mpx5-burrowd census mpx6-install
 # px133: the logs. logd and last (tools/mklogd, user/auth/utmp.lu beside each) are the logs suite's
 # by the derivation; burrowd's rows module is imported by its rows (its Console, Client and Net).
-tests/mpx5-burrowd.d/rows.py    mpx6-logs
-user/pax-boot.d/*               mpx5-burrowd census mpx6-install mpx6-logs
+tests/mpx5-burrowd.d/rows.py    mpx6-logs mpx6-services
+user/pax-boot.d/*               mpx5-burrowd census mpx6-install mpx6-logs mpx6-services
 # px124 (pax#352): /bin/init, an installed system's pid 1 (login as pid 1
 # execs it): its suite, burrowd's (the installed shape's hooks run by it),
 # the logs suite's (the same shape: init writes the boot's login record and

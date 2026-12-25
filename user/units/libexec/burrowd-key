@@ -1,0 +1,23 @@
+#!/bin/pelt
+# burrowd-key: burrowd's host key, made at the first boot when there is none
+# (burrow-keygen, from /dev/urandom), its fingerprint shown on the console at
+# every boot, and burrowd's log made root's, 0600. The first half of
+# /etc/pax-boot.d/burrowd, for alpha's unit of the same name; burrowd needs
+# this unit, so an exit 1 here leaves burrowd unstarted, as the hook did.
+key=/etc/burrowd/ssh_host_ed25519_key
+log=/var/log/burrowd.log
+mkdir -p /etc/burrowd /var/log /var/run
+made=
+if [ ! -f "$key" ]; then
+    host=$(cat /proc/sys/kernel/hostname 2>/dev/null)
+    if ! /bin/burrow-keygen -q -t ed25519 -N '' -C "${host:-pax}" -f "$key"; then
+        echo "burrowd: no host key could be made at $key; not started"
+        exit 1
+    fi
+    made=' (made at this boot)'
+fi
+echo "burrowd: host key $(/bin/burrow-keygen -l -f "$key")$made"
+if [ ! -f "$log" ]; then
+    : > "$log"
+fi
+chmod 600 "$log"

@@ -1,0 +1,11 @@
+alpha = 1
+description = "burrowd's host key, made at the first boot; its fingerprint shown at every boot"
+stage = "base"
+
+[condition]
+path_exists = ["/bin/burrowd", "/bin/burrow-keygen"]
+
+[run]
+exec = ["/usr/lib/alpha/libexec/burrowd-key"]
+ready = "exit"
+stdout = "console"

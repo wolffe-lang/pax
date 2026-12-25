@@ -160,8 +160,16 @@ over the file, and `pax.services=hooks` is the way back for one boot. With neith
 `alpha` nor `hooks` (init says so), the boot is the hooks', as before. Under alpha a hook of `/etc/pax-boot.d` still
 runs unless a unit has its name (`/usr/lib/alpha/units/NAME.unit` or `/etc/alpha/units/NAME.unit`). When alpha ends,
 init says so in one line and starts it again a second later, doubling to a minute while it keeps ending at once. When
-there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs. No unit ships yet, so
-alpha has nothing to start and the hooks do what they did.
+there is no `/bin/alpha`, or its first run refuses to start (status 1 or 2), every hook runs.
+
+**The units the images ship** (`user/units`, in `/usr/lib/alpha/units`) do what the hooks `burrowd` and `logd` do.
+`burrowd-key` makes the host key when there is none and shows its fingerprint; `burrowd` starts only once that is
+done. burrowd and logd are started again however often they end, a second later and doubling to five minutes.
+`alpha status` shows them to anyone; `sudo alpha restart burrowd` leaves the ssh
+sessions that are open alone. If alpha itself is killed, init starts it again and the services go on, but the new
+alpha shows them as `failed` and does not watch them: it starts one again only once the old one has ended. `pax-upgrade` and `pax-boot`
+stay hooks: both write the EFI partition and they share no lock, so init runs them one after the other. A build of
+the images has the image's own alpha read the units, and stops on an error or a warning (`tools/check-image-units`).
 
 These run once a boot whatever happens at the console: `exec /bin/login` in a shell logs in again in that session
 but runs no hook a second time, restarts no service, keeps sudo's records and writes no second boot record (login
@@ -255,7 +263,7 @@ first program it prints how long its boot took and how much of that the console 
 | den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
-| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `0a0fd615` (wolf 0.2.48) |
+| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`), runs them when the boot chooses alpha (`alpha manager`) and asks the running manager; the images ship units for burrowd, its host key and logd | `0a0fd615` (wolf 0.2.48) |
 | pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, never live `/` | `ed35fd52` (v0.3.0; its own wolf 0.2.44 pin) |
 | the root set | Mozilla's root store, as curl extracts it: `/etc/ssl/certs/ca-roots.der`, the roots den's HTTPS trusts | `cacert-2026-10-20` (`user/roots.pin`) |
 | pxg's trust root | the package repository's production root, `/usr/share/paxage/pax.root.json`: the file `pxg init --pinned-root` takes | `1.root.json`, `c770e228` (`user/paxage-root.pin`) |

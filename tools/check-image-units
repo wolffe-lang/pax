@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""tools/check-image-units ARCHIVE.cpio ALPHA: the units an image ships, read by the alpha it ships.
+
+ARCHIVE is a packed root (tools/distribution-root's); ALPHA the /bin/alpha built for it (tools/mkalpha's), which
+must be the archive's own, byte for byte, and which runs here. Refused, one `check-image-units: ...` line each:
+- anything `alpha check --root` says of the archive's units, accounts and paths: an error or a warning;
+- an image with no unit, or with anything under /etc/alpha, which is the machine's owner's;
+- a unit that asks what PAX's alpha cannot do yet: `[limits]`, `pids_max`, `[socket]`, `[timer]`;
+- burrowd or logd without `restart = "always"`, or with a `burst_count` under 10: with waits that double from 1 s
+  at most six starts fall in the minute alpha counts, so 10 is never reached and they are never given up;
+- burrowd or logd with a `pre` command, whose failure alpha does not retry;
+- a program a unit runs that the image has not, or that is not executable;
+- a unit named `pax-boot` or `pax-upgrade`: both write the EFI partition and share no lock, so init runs their
+  hooks one after the other.
+It never skips: when ALPHA cannot run on this machine, that is a refusal too. Images are built on Linux x86-64
+(tools/mkalpha, tools/mkcc and tools/mkpxg refuse any other machine).
+
+Exit 0 when the units are fit to ship, 1 otherwise, 2 on a usage error.
+"""
+import re
+import runpy
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UNITS = 'usr/lib/alpha/units/'
+KEEP = ('burrowd', 'logd')
+HOOKS = ('pax-boot', 'pax-upgrade')
+CLEAN = r'alpha check: (\d+) units?, 0 errors, 0 warnings'
+
+
+def shape(name, text, rows):
+    """What is wrong with one unit's text, against the archive's `rows`."""
+    try:
+        unit = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return ['%s: %s' % (name, e)]
+    run, why = unit.get('run', {}), []
+    for table in ('limits', 'socket', 'timer'):
+        if table in unit:
+            why.append('%s: [%s], which alpha on PAX cannot honour' % (name, table))
+    if 'pids_max' in run:
+        why.append('%s: pids_max, which alpha on PAX cannot honour' % name)
+    if name in HOOKS:
+        why.append('%s: its hook must stay init\'s: pax-boot and pax-upgrade share no lock' % name)
+    if name in KEEP:
+        if run.get('restart') != 'always':
+            why.append('%s: restart = %r, not "always"' % (name, run.get('restart')))
+        if run.get('burst_count', 5) < 10:
+            why.append('%s: burst_count %d, under 10: alpha would give it up' % (name, run.get('burst_count', 5)))
+        if 'pre' in run:
+            why.append('%s: a pre command, whose failure alpha does not retry' % name)
+    for key in ('exec', 'pre', 'stop_exec', 'reload_exec', 'post_stop'):
+        if key in run:
+            program = run[key][0].lstrip('/')
+            seen = set()
+            while program in rows and stat.S_ISLNK(rows[program][0]) and program not in seen:  # a link in its directory
+                seen.add(program)
+                program = str(Path(program).parent / rows[program][3].decode())
+            if program not in rows:
+                why.append('%s: %s /%s is not in the image' % (name, key, program))
+            elif not stat.S_ISREG(rows[program][0]) or not rows[program][0] & 0o111:
+                why.append('%s: %s /%s is not a program' % (name, key, program))
+    return why
+
+
+def check(rows, alpha):
+    why = []
+    shipped = {n: r for n, r in rows.items() if n.startswith('usr/lib/alpha/') and stat.S_ISREG(r[0])}
+    units = {n[len(UNITS):-len('.unit')]: r[3] for n, r in shipped.items() if n.startswith(UNITS) and n.endswith('.unit')}
+    if not units:
+        why.append('the image ships no unit')
+    owner = sorted(n for n in rows if n == 'etc/alpha' or n.startswith('etc/alpha/'))
+    if owner:
+        why.append('/%s: /etc/alpha is the machine\'s owner\'s' % owner[-1])
+    for name in sorted(units):
+        why += shape(name, units[name].decode(), rows)
+    if rows.get('bin/alpha', (0, 0, 0, b''))[3] != alpha.read_bytes():
+        why.append('%s is not the image\'s /bin/alpha' % alpha)
+        return why
+    with tempfile.TemporaryDirectory(prefix='pax-units-') as scratch:
+        root = Path(scratch)
+        for n in list(shipped) + [n for n in ('etc/passwd', 'etc/group') if n in rows]:
+            (root / n).parent.mkdir(parents=True, exist_ok=True)
+            (root / n).write_bytes(rows[n][3])
+        try:
+            r = subprocess.run([str(alpha.resolve()), 'check', '--root', scratch], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return why + ['alpha cannot check the units on this machine: %s' % e]
+    said = r.stdout.splitlines()
+    count = re.fullmatch(CLEAN, said[-1]) if said else None
+    if r.returncode != 0 or r.stderr or not count or int(count.group(1)) != len(units) or len(said) != 1:
+        why.append('alpha check: status %d: %s' % (r.returncode, ' | '.join(said + r.stderr.splitlines()) or 'nothing said'))
+    return why
+
+
+def main():
+    if len(sys.argv) != 3:
+        print('usage: check-image-units ARCHIVE.cpio ALPHA', file=sys.stderr)
+        return 2
+    rows = runpy.run_path(str(ROOT / 'tools/distribution-root'))['read_cpio'](Path(sys.argv[1]).read_bytes())
+    why = check(rows, Path(sys.argv[2]))
+    for line in why:
+        print('check-image-units: ' + line)
+    if not why:
+        print('check-image-units: PASS: the image\'s alpha finds no error and no warning in its units')
+    return 1 if why else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

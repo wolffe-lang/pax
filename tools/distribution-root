@@ -80,12 +80,20 @@ def install_paxage_root(rows):
 
 
 def install_alpha(rows, inputs):
-    """/bin/alpha, the service manager, byte-for-byte as tools/mkalpha built it (stripped there). Nothing
-    starts it: no unit ships, and the boot hooks and /etc/pax-run are unchanged."""
+    """/bin/alpha, the service manager, byte-for-byte as tools/mkalpha built it (stripped there). init starts
+    it when the boot asks (pax.services=alpha or /etc/pax-services); no image asks, and the boot hooks and
+    /etc/pax-run are unchanged."""
     data = (inputs/'alpha/alpha').read_bytes()
     assert (inputs/'alpha/sums.txt').read_text().split() == ['alpha', sha(data), str(len(data))], 'image-alpha-input-mismatch'
     assert 'bin/alpha' not in rows, 'image-alpha-collision'
     place(rows, 'alpha', 'alpha', 'bin/alpha', (0o100755, 0, 0, data))
+
+
+# alpha's units, each owned by the package of the service it starts: user/units/SOURCE, its path in the image.
+UNITS = (('burrow', 'burrowd.unit', 'usr/lib/alpha/units/burrowd.unit', 0o644),
+         ('burrow', 'burrowd-key.unit', 'usr/lib/alpha/units/burrowd-key.unit', 0o644),
+         ('burrow', 'libexec/burrowd-key', 'usr/lib/alpha/libexec/burrowd-key', 0o755),
+         ('logd', 'logd.unit', 'usr/lib/alpha/units/logd.unit', 0o644))
 
 
 def install_cc(rows, inputs):
@@ -322,6 +330,11 @@ def main():
     put('logd', 'bin/last', (identity/'logd/last').read_bytes(), 0o755, source='pax:mklogd')
     place(rows, 'logd', 'pax:mklogd', 'bin/lastb', (0o120777, 0, 0, b'last'))
     put('logd', 'etc/pax-boot.d/logd', (ROOT/'user/pax-boot.d/logd').read_bytes(), 0o755, source='pax:user/pax-boot.d/logd')
+    # burrowd and logd as alpha starts them when the boot chooses it; init then skips their hooks above.
+    # tools/check-image-units has the image's alpha read them. pax-upgrade and pax-boot stay hooks: both
+    # write the EFI partition and share no lock.
+    for package, source, name, mode in UNITS:
+        put(package, name, (ROOT/'user/units'/source).read_bytes(), mode, source='pax:user/units/'+source)
     # px124: /bin/init (tools/mkinit's, held to its sums), an installed system's pid 1: the installer
     # writes /etc/pax-run as /bin/login, and login as pid 1 execs it. These images' own pid 1 stays the
     # root shell below, and the live stick's the live login: neither runs /bin/init.

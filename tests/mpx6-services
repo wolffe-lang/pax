@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # tests/mpx6-services — alpha, the service manager in wolf (user/alpha.pin,
-# tools/mkalpha; wolffe-lang/alpha), staged on PAX as /bin/alpha with nothing
-# to start, typed at the console's shell (pelt).
+# tools/mkalpha; wolffe-lang/alpha), staged on PAX as /bin/alpha: with nothing
+# to start, typed at the console's shell (pelt), and then as an installed system
+# has it, started by init with the units the images ship (user/units).
 #
 #   tests/mpx6-services [--images DIR | --no-boot | --only build]
 #                       [--firmware bios|uefi|both] [--tier native|release|both]
+#                       [--accel auto|kvm|tcg]
 #
 # P0 builds the image's tree: kmain_console with the archive; pelt as
 # /bin/pelt and /bin/sh; /bin/alpha, tools/mkalpha's (built in two checkouts
@@ -32,6 +34,17 @@
 #      status 0; nothing left to run`; no panic; halted. The system calls
 #      PAX answered -ENOSYS are printed, not held.
 #
+# U0 and S1-S12 (tests/mpx6-services.d/units.py's header has each) are the
+# second tree, build/mpx6-services/units: the installed system's run list
+# (/bin/login as pid 1, which execs /bin/init), sudo, burrowd, logd, the hooks
+# burrowd and logd of user/pax-boot.d and their units of user/units, a hook with
+# no unit of its name, and /var/log on a volume of the run's own; reached over
+# ssh from the rig's LAN as tests/mpx5-burrowd's image is. A piece this tree
+# cannot build is named and left out, so the rows that need it fail by name.
+# They need root in the rig (the tap, dnsmasq): SKIPPED LOUDLY without it unless
+# PAX_REQUIRE_BURROWD_RIG=1, when it is a failure. The rows are first proved on
+# a simulated guest (units-selftest.py).
+#
 # The UEFI leg needs OVMF: SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1 (CI sets it), when it is a failure. Exit 0 when every
 # assertion held, 1 otherwise, 2 on a usage or tool error.
@@ -40,8 +53,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
 grep() { command grep -a "$@"; }
 
-images= legs=both tiers=both noboot=0 only=
-usage="usage: tests/mpx6-services [--images DIR | --no-boot | --only build] [--firmware bios|uefi|both] [--tier native|release|both]"
+images= legs=both tiers=both noboot=0 only= accel=auto
+usage="usage: tests/mpx6-services [--images DIR | --no-boot | --only build] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -49,6 +62,7 @@ while [ $# -gt 0 ]; do
         --only)     only=$2; shift 2 ;;
         --firmware) legs=$2; shift 2 ;;
         --tier)     tiers=$2; shift 2 ;;
+        --accel)    accel=$2; shift 2 ;;
         *)          die "$usage" ;;
     esac
 done
@@ -56,6 +70,7 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes b
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need readelf python3
+[ -n "$images" ] || need gcc strip
 
 KEYS=$PAX_ROOT/user/console/services.keys
 ROWS=$here/mpx6-services.d/rows.py
@@ -68,6 +83,74 @@ bad() { say "FAIL $*"; fail=1; }
 static_ok() { # file -> reason on failure
     readelf -hW "$1" 2>/dev/null | command grep -Eq 'Type: +EXEC' || { echo "$1 is not ET_EXEC"; return 1; }
     ! readelf -lW "$1" | command grep -q INTERP || { echo "$1 has a PT_INTERP"; return 1; }
+}
+
+# The second tree: an installed system's, with the units. Adds to $why what stops
+# the build, and names in units/missing.txt what the tree lacks.
+units_tree() {
+    local u=$work/units r=$work/units/root missing= f p bore
+    bore="cat chmod env head id kill ls mkdir rm sleep sync tty"
+    mkdir -p "$r/bin" "$r/etc/burrowd" "$r/etc/pax-boot.d" "$r/usr/lib/alpha/units" "$r/usr/lib/alpha/libexec" \
+        "$r/root/rows" "$u/tools"
+    cp "$work/pelt/pelt" "$r/bin/pelt" && cp "$work/pelt/pelt" "$r/bin/sh" || why+=" units: no pelt;"
+    cp "$work/alpha/alpha" "$r/bin/alpha" || why+=" units: no /bin/alpha;"
+    # shellcheck disable=SC2086 # the utilities' names, one word each
+    "$PAX_ROOT/tools/mkboreutils" "$u/bore" $bore > "$u/bore.txt" 2>&1 || why+=" tools/mkboreutils;"
+    for f in $bore; do cp "$u/bore/$f" "$r/bin/$f" || why+=" no $f;"; done
+    "$PAX_ROOT/tools/mkauth" "$u/auth" login passwd sudo mkshadow > "$u/auth.txt" 2>&1 || why+=" tools/mkauth;"
+    for f in login passwd sudo; do cp "$u/auth/$f" "$r/bin/$f" || why+=" no $f;"; done
+    cp "$u/auth/mkshadow" "$u/tools/mkshadow" || why+=" no mkshadow;"
+    cp "$PAX_ROOT/user/sudo/sudoers" "$r/etc/sudoers" || why+=" no user/sudo/sudoers;"
+    "$PAX_ROOT/tools/mkinit" "$u/init" > "$u/init.txt" 2>&1 && cp "$u/init/init" "$r/bin/init" || why+=" tools/mkinit;"
+    "$PAX_ROOT/tools/mkdiskprobe" "$u/probe" > "$u/probe.txt" 2>&1 && cp "$u/probe/reboot" "$r/bin/poweroff" \
+        || why+=" tools/mkdiskprobe;"
+    "$PAX_ROOT/tools/mklogd" "$u/logd" > "$u/logd.txt" 2>&1 && cp "$u/logd/logd" "$r/bin/logd" || why+=" tools/mklogd;"
+    "$PAX_ROOT/tools/mkburrow" "$u/burrow" > "$u/burrow.txt" 2>&1 \
+        && "$PAX_ROOT/tools/install-burrow" "$u/burrow" "$r" >> "$u/burrow.txt" 2>&1 || why+=" tools/mkburrow;"
+    gcc -static -no-pie -O2 -Wall -Wextra -o "$r/root/rows/epollhold" "$here/mpx6-services.d/epollhold.c" \
+        > "$u/epollhold.txt" 2>&1 || why+=" tests/mpx6-services.d/epollhold.c;"
+    for f in burrowd logd; do
+        cp "$PAX_ROOT/user/pax-boot.d/$f" "$r/etc/pax-boot.d/$f" || why+=" no user/pax-boot.d/$f;"
+        chmod 755 "$r/etc/pax-boot.d/$f"
+    done
+    printf '#!/bin/pelt\necho ran >> /run/pax-boot.calls\n' > "$r/etc/pax-boot.d/pax-boot"
+    chmod 755 "$r/etc/pax-boot.d/pax-boot"
+    # The shipped units and their helper, from user/, never copied by hand.
+    for f in burrowd.unit burrowd-key.unit logd.unit libexec/burrowd-key; do
+        p=$r/usr/lib/alpha/units/$f
+        [ "$f" != libexec/burrowd-key ] || p=$r/usr/lib/alpha/$f
+        if [ -f "$PAX_ROOT/user/units/$f" ]; then cp -p "$PAX_ROOT/user/units/$f" "$p"; else missing+=" user/units/$f"; fi
+    done
+    python3 -I "$PAX_ROOT/tools/system-env" shrc dev > "$r/etc/shrc" || why+=" tools/system-env shrc;"
+    python3 -I "$PAX_ROOT/tools/system-env" burrowd-config "$r/etc/shrc" > "$u/burrowd_config" \
+        || why+=" tools/system-env burrowd-config;"
+    printf '%s\n' root:x:0:0:root:/root:/bin/sh pax:x:1000:1000:pax:/home/pax:/bin/sh \
+        lobo:x:990:990:lobo:/srv/lobo:/bin/false burrowd:x:989:989:burrowd:/nonexistent:/bin/false > "$r/etc/passwd"
+    printf '%s\n' root:x:0: pax:x:1000: lobo:x:990: burrowd:x:989: sudo:x:27:pax > "$r/etc/group"
+    printf 'LABEL=services-log /var/log ext2 defaults 0 0\n' > "$r/etc/fstab"
+    printf '/bin/login\n' > "$r/etc/pax-run"
+    printf 'dhcp wait=10\n' > "$r/etc/pax-net"
+    printf 'pax\n' > "$r/etc/hostname"
+    "$PAX_ROOT/tools/mkzone" "$r/etc/localtime" > "$u/zone.txt" 2>&1 || why+=" tools/mkzone;"
+    printf '%s\n' /tmp/:1777 /root/:700 /root/rows/:700 /run/:755 /home/:755 /home/pax/:755:1000:1000 /var/:755 \
+        /var/log/:755 /var/run/:755 /etc/burrowd/:755 /etc/pax-boot.d/:755 > "$u/files.txt"
+    (cd "$r" && find . -mindepth 1 \( -type f -o -type l \) | sort) | while IFS= read -r f; do
+        f=${f#./}
+        if [ -L "$r/$f" ]; then
+            printf '/%s->%s\n' "$f" "$(readlink "$r/$f")"
+        else
+            p=644; [ -x "$r/$f" ] && p=755
+            printf '/%s=%s:%s\n' "$f" "$r/$f" "$p"
+        fi
+    done >> "$u/files.txt"
+    sed -i -e 's#^\(/bin/sudo=.*\):755$#\1:4755#' -e 's#^\(/etc/sudoers=.*\):644$#\1:440#' "$u/files.txt"
+    for f in "$r"/bin/* "$r/root/rows/epollhold"; do
+        [ -L "$f" ] && continue
+        case $(head -c 2 "$f") in '#!') continue ;; esac
+        p=$(static_ok "$f") || why+=" $p;"
+    done
+    printf '%s\n' "${missing# }" > "$u/missing.txt"
+    [ -z "$missing" ] || say "P0 units: no$missing: left out of the tree; the rows that need them fail by name"
 }
 
 if [ -z "$images" ]; then
@@ -110,12 +193,13 @@ if [ -z "$images" ]; then
             --add "$work/services.cpio" initramfs.cpio "$elf" "$work/$tier/services.iso" >/dev/null || why+=" $tier: mkimage;"
         say "built $tier services: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/services.iso"), initramfs $(sha256_of "$work/services.cpio")"
     done
+    units_tree
     if [ -n "$why" ]; then
         bad "P0 build:$why"
         say "mpx6-services: FAIL"
         exit 1
     fi
-    say "PASS P0 build: kmain_console ($tiers), pelt and /bin/alpha static, the image built"
+    say "PASS P0 build: kmain_console ($tiers), pelt and /bin/alpha static, the image built; the units' tree"
     [ "$only" = build ] && exit 0
     images=$work
     if [ "$noboot" = 1 ]; then
@@ -164,7 +248,7 @@ for leg in $legs; do
         fi
         hrc=0
         "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 600 --qemu -m --qemu 1024M \
-            --elf "$elf" --marker 'halt|PANIC .*' --type "$KEYS" --prompt '$ ' "$iso" >"$log.verdict" 2>&1 || hrc=$?
+            --elf "$elf" --marker 'halt|PANIC .*' --accel "$accel" --type "$KEYS" --prompt '$ ' "$iso" >"$log.verdict" 2>&1 || hrc=$?
         record "$tier" "$leg" "$hrc"
         norm=$log.norm; serial_norm "$log" > "$norm"
         out=$PAX_BUILD/mpx6-services-$tier-$leg.session
@@ -188,6 +272,29 @@ for leg in $legs; do
     done
 done
 cat "$runs"
+
+# The units under init (U0, S1-S12).
+python3 -I -B "$here/mpx6-services.d/units-selftest.py" || bad "units-selftest: the rows do not read as written"
+out=$PAX_BUILD/mpx6-services-units
+mkdir -p "$out"
+for leg in $legs; do
+    [ "$leg" != uefi ] || [ -n "$(find_ovmf)" ] || continue  # said above
+    for tier in $tiers; do
+        rc=0
+        python3 -I "$here/mpx6-services.d/units.py" --images "$images/units" --elf "$images/$tier/kmain_console.elf" \
+            --tier "$tier" --leg "$leg" --accel "$accel" --out "$out/$tier-$leg" || rc=$?
+        case $rc in
+            0) ;;
+            3)
+                if [ "${PAX_REQUIRE_BURROWD_RIG:-0}" = 1 ]; then
+                    bad "units $tier $leg: the rig cannot run here, and PAX_REQUIRE_BURROWD_RIG=1"
+                else
+                    say "SKIPPED LOUDLY units $tier $leg: the rig cannot run here"
+                fi ;;
+            *) fail=1 ;;
+        esac
+    done
+done
 [ "$ran" -gt 0 ] || { say "FAIL: no boot ran"; exit 1; }
 [ "$fail" = 0 ] && say "mpx6-services: PASS" || say "mpx6-services: FAIL"
 exit "$fail"

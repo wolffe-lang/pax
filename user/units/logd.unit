@@ -1,0 +1,18 @@
+# logd under alpha: what the hook /etc/pax-boot.d/logd's loop does, and as
+# burrowd.unit it is never given up. No `pre` makes its directories, which the
+# image ships: alpha does not start a unit again after its `pre` fails.
+# shutdown: logd writes its end line only for the kernel's own SIGTERM, so
+# alpha leaves it to the kernel. It writes its own trouble to /dev/kmsg.
+alpha = 1
+description = "logd, the kernel's log and the system's logs on disk"
+stage = "base"
+enable = true
+
+[run]
+exec = ["/bin/logd"]
+restart = "always"
+backoff = ["1s", "300s"]
+burst_count = 10
+stdout = "null"
+stderr = "null"
+shutdown = "leave"

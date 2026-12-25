@@ -5130,26 +5130,29 @@ jobs:
 
   # alpha (user/alpha.pin, tools/mkalpha), the service manager in wolf,
   # staged on PAX as /bin/alpha with nothing to start, typed at pelt: it
-  # runs, checks a tree with no unit and finds no manager. alpha is public:
-  # tools/mkalpha fetches it and builds it static against the runner's
-  # glibc (libc6-dev's static archive).
+  # runs, checks a tree with no unit and finds no manager. Then an installed
+  # system's shape with the units the images ship: init starts alpha, alpha
+  # starts burrowd and logd, and the runner reaches them over ssh as a LAN
+  # would. alpha is public: tools/mkalpha fetches it and builds it static
+  # against the runner's glibc (libc6-dev's static archive). The build runs as
+  # the runner's user; the boots need root for the tap and dnsmasq (sudo).
   mpx6-services:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-services')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
           sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-client openssh-server git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5171,10 +5174,18 @@ jobs:
       - name: fetch limine (by digest)
         run: tools/fetch-limine
 
-      - name: alpha at the console with nothing to start; the plan's legs (all four in the all tier)
+      - name: the images' trees and kernels (P0), the plan's legs
+        run: tests/mpx6-services --no-boot $PAX_LEGS
+
+      - name: alpha with nothing to start, then the units under init from the LAN; the plan's legs (root, for the tap)
         env:
           PAX_REQUIRE_UEFI: "1"
-        run: tests/mpx6-services $PAX_LEGS
+          PAX_REQUIRE_BURROWD_RIG: "1"
+        run: sudo -E env "PATH=$PATH" tests/mpx6-services --images build/mpx6-services $PAX_LEGS
+
+      - name: the transcripts the runner's again (the boots ran as root)
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" build || true
 
       - name: keep the programs' sums, the sessions, the logs
         if: always()
@@ -5196,6 +5207,11 @@ jobs:
             build/mpx6-services-*.verdict
             build/mpx6-services-*.typed
             build/mpx6-services-runs.txt
+            build/mpx6-services/units/files.txt
+            build/mpx6-services/units/missing.txt
+            build/mpx6-services/units/*.txt
+            build/mpx6-services-units/*/*/serial.log
+            build/mpx6-services-units/*/dnsmasq.log
           retention-days: 14
           if-no-files-found: warn
 

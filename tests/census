@@ -152,6 +152,13 @@ else
     echo 'C10 FAIL a path the distribution check reads as another type than the assembler places'
     fail=1
 fi
+# The units the images ship, and the refusals of the check that has the image's own alpha read them.
+if python3 -I -B tests/distribution-units; then
+    echo 'C13 PASS the units the images ship, and what their check refuses'
+else
+    echo 'C13 FAIL the units the images ship'
+    fail=1
+fi
 if ! python3 -I tests/distribution-part fixture; then
     fail=1
 fi
