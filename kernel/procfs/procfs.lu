@@ -148,6 +148,7 @@ use tree
 use uaccess
 use udp
 use unix
+use vm
 use volume
 // pax#849: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
 use elf
@@ -3090,6 +3091,20 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
     k
 }
 
+/// kernel/vm's `sizes` of the space at `space` (0: a zombie's, given
+/// back) that the process led by `s` runs in, `pages` of it present. The
+/// caller holds its mm word.
+fn space_sizes(s: u64, space: u64, pages: u64) -> (u64, u64, u64) {
+    if space == 0 {
+        return (0, 0, 0)
+    }
+    let a = sched.space_area(s)
+    if a == 0 {
+        return (pages, 0, 0) // no owner to ask: its present pages
+    }
+    vm.sizes(a, space)
+}
+
 /// The threads of the group led by `s`: those that have not ended, and the
 /// leader itself once it has. It keeps the pid until it is waited for, so
 /// an ended process counts one thread and not none.
@@ -3145,17 +3160,19 @@ fn status(base: u64, s: u64, area: u64, umask: u64, fds: u64, t: u64) -> u64 {
     // px166 (stage 3a, unit 2): the space's tables walked under its mm word
     let (mw, ms) = sched.mm_take_end(s)
     let rss = if space == 0 { 0 } else { paging.user_pages(space) * 4 }
+    let (size, file, shmem) = space_sizes(s, space, rss / 4)
+    let not_own = (file + shmem) * 4
     let pte = if space == 0 { 0 } else { paging.table_pages(space) * 4 }
     sched.mm_give(mw, ms)
-    k = put_kb(base, k, "VmPeak", rss)
-    k = put_kb(base, k, "VmSize", rss)
+    k = put_kb(base, k, "VmPeak", size * 4)
+    k = put_kb(base, k, "VmSize", size * 4)
     k = put_kb(base, k, "VmLck", 0)
     k = put_kb(base, k, "VmPin", 0)
     k = put_kb(base, k, "VmHWM", rss)
     k = put_kb(base, k, "VmRSS", rss)
-    k = put_kb(base, k, "RssAnon", rss)
-    k = put_kb(base, k, "RssFile", 0)
-    k = put_kb(base, k, "RssShmem", 0)
+    k = put_kb(base, k, "RssAnon", if rss > not_own { rss - not_own } else { 0 })
+    k = put_kb(base, k, "RssFile", file * 4)
+    k = put_kb(base, k, "RssShmem", shmem * 4)
     k = put_kb(base, k, "VmData", rss)
     k = put_kb(base, k, "VmStk", 132)
     k = put_kb(base, k, "VmExe", 0)
@@ -3262,8 +3279,9 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     let space = sched.proc_word(s, 3)
     let (mw, ms) = sched.mm_take_end(s) // px166 (stage 3a, unit 2): as `status`
     let pages = if space == 0 { 0 } else { paging.user_pages(space) }
+    let (size, _file, _shmem) = space_sizes(s, space, pages)
     sched.mm_give(mw, ms)
-    k = put_dec(base, k, pages * PAGE)
+    k = put_dec(base, k, size * PAGE)
     k = put_b(base, k, 32)
     k = put_dec(base, k, pages)
     // rsslim startcode endcode startstack kstkesp kstkeip

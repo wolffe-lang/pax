@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **/proc says how large a process's address space is, and how much of its memory it shares.** VmSize and `stat`'s
+  field 23 repeated the present pages, and RssFile and RssShmem were always 0. VmSize now includes what is reserved,
+  promised or mapped from a file and not touched yet. RssFile counts present pages of files on a disk, RssShmem those
+  of files in memory and of shared memory, and RssAnon the rest. All of it is worked out when the file is read, from
+  the ranges the kernel already keeps, so mapping, touching and unmapping pages cost what they did. A read costs more
+  the larger the ranges a process has touched: about 0.3 us for each 2 MiB of them on a 12th generation Core i7.
+  tests/mpx5-forks' proc-size, proc-size-vfork, proc-shared-file, proc-shared-copy, proc-shared-edges and
+  proc-shared-memory hold the numbers to mappings of known size.
+
 - **/proc/meminfo says how much memory is file cache, and that there is no swap.** It had MemTotal, MemFree and
   MemAvailable only. Buffers is the block cache and Cached is every frame the file tree holds: files on a disk, files
   in memory and shared memory, with the few index frames that come with them. SwapTotal, SwapFree and SReclaimable are
