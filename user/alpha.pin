@@ -6,14 +6,13 @@
 # socket (its docs/CONTROL-1.md). No unit ships yet, so it has nothing to
 # start. PAX reads no more of its tree than building it needs.
 #
-# alpha 1da54fa (2026-12-01), alpha 0.1.0: the head the images already take
-# (tools/latest-resolve), so tests/mpx6-services now types at the alpha that
-# ships. Since 2aaf3f8: the manager keeps one waiter for its life, so a full
-# descriptor table never stops it, and `alpha manager --kmsg` gives its lines
-# the kernel log's levels. Pinned in its own wolf-toolchain.toml at wolf
-# 0.2.42 / lupin 0.1.63 / wolf-std d58f9e1c, the std that wolf archive
+# alpha 2f8e9b9 (2026-12-25), alpha 0.1.0: the head the images already take
+# (tools/latest-resolve), so the suites run the alpha that ships. Its source
+# is 1da54fa's; what moves is the toolchain it pins in its own
+# wolf-toolchain.toml: wolf 0.2.48 and lupin 0.1.64, the archives
+# kernel/wolf.pin names too, and wolf-std 20e8daba, the std that wolf archive
 # bundles. tools/mkalpha builds it with THAT toolchain, through alpha's own
 # tools/build --static, in two checkouts, refusing two digests, and ships
 # the stripped copy.
 ALPHA_REPO=https://github.com/wolffe-lang/alpha
-ALPHA_REV=1da54fa3903139a1f5df12d9a24fdae249b07efd
+ALPHA_REV=2f8e9b944603b99828ae9b8eb165cced5cca6c62
