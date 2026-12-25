@@ -508,6 +508,48 @@ fn reserved_from(a: u64, pg: u64) -> u64 {
     0
 }
 
+/// The sizes /proc gives of the space at `pml4` whose area is `a`, in
+/// pages: its address space, its present pages that are a file's, and
+/// those that are shared memory's (a mapping of a file in memory counts
+/// there, as proc_pid_status(5) says of tmpfs).
+///
+/// Nothing is counted for this as pages are mapped. What holds no page yet
+/// lies in a reservation or a record and nowhere else, so the address space
+/// is their lengths and the present pages outside them; and a page that is
+/// not the process's own lies in a record, whose inode says which it is.
+/// The two never overlap: each `place` cuts what was there. The caller
+/// holds the space's mm word, so neither changes meanwhile.
+pub fn sizes(a: u64, pml4: u64) -> (u64, u64, u64) {
+    var room: u64 = 0
+    var inside: u64 = 0
+    var file: u64 = 0
+    var shmem: u64 = 0
+    var i: u64 = 0
+    while i < RESV {
+        let lo = get(a, A_RESV + i * 2)
+        if lo != 0 {
+            let (n, _b) = paging.leaves(pml4, lo, hi_of(a, i))
+            room += (hi_of(a, i) - lo) / PAGE
+            inside += n
+        }
+        i += 1
+    }
+    let top = get(a, A_MAPS_TOP)
+    var r: u64 = 0
+    while r < top {
+        let lo = mw(a, r, M_LO)
+        if lo != 0 {
+            let (n, b) = paging.leaves(pml4, lo, mw(a, r, M_HI))
+            room += (mw(a, r, M_HI) - lo) / PAGE
+            inside += n
+            if tree.on_volume(mw(a, r, M_INO)) { file += b } else { shmem += b }
+        }
+        r += 1
+    }
+    let all = paging.user_pages(pml4)
+    (room + (if all > inside { all - inside } else { 0 }), file, shmem)
+}
+
 /// pax#767 (part 2): whether a reservation or a record overlaps [lo, hi) (both page-aligned): what `reserved` finds a
 /// page at a time, in one pass over the slots and the records.
 fn extent_taken(a: u64, lo: u64, hi: u64) -> bool {
