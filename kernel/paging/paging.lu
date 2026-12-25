@@ -580,7 +580,7 @@ pub fn leaves(pml4: u64, lo: u64, hi: u64) -> (u64, u64) {
             va = past(va, 2)
             continue
         }
-        let end = if past(va, 2) < top { past(va, 2) } else { top }
+        let end = past(va, 2)
         // # Safety: the entries of one page table of this space, from `va`'s to `end`'s, within its 512 (`end` is at
         // most the table's own end), through the HHDM; only read.
         let c = unsafe { pax_count_leaves(frames.hhdm() + (e2 & ADDR) + index(va, 1) * ENTRY_BYTES, (end - va) / PAGE) }
