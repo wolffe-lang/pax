@@ -1320,9 +1320,7 @@ pub fn copy_user(src: u64, kernel: u64, root: bool) -> u64 {
                             var i1: u64 = 0
                             while i1 < ENTRIES {
                                 let e1 = entry(e2 & ADDR, i1)
-                                if e1 & DEVICE != 0 {
-                                    // a device's page: the copy has nothing there (DEVICE)
-                                } else if e1 & P != 0 && e1 & BORROWED != 0 {
+                                if e1 & P != 0 && e1 & BORROWED != 0 {
                                     // px62: a file's page, mapped again (shared with
                                     // the file and the parent, copy-on-write or not
                                     // as the leaf says).
