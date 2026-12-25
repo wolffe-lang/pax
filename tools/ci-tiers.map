@@ -752,6 +752,15 @@ kernel/usb_mouse/*              mpx6-pointer
 kernel/xhci/*                   mpx6-pointer
 tools/pointer-session           mpx6-pointer mpx5-yew
 user/elf/pointerprobe.c         mpx6-pointer
+# The key event device: its queue, the PS/2 bytes' reader, and both feeds.
+# The unit rows of the first two are the USB suite's (tests/mpx6-usbcheck).
+kernel/keys/*                   mpx6-display mpx6-usb
+kernel/ps2_keys/*               mpx6-display mpx6-usb
+kernel/usb_keys/*               mpx6-display
+kernel/xhci/*                   mpx6-display
+kernel/console/*                mpx6-display
+tools/key-session               mpx6-display
+user/elf/keyprobe.c             mpx6-display
 # px82: image identity, distribution assembly, and the stack witness.
 tools/mkpax-release             census mpx6-install
 tools/distribution-root         census mpx6-install

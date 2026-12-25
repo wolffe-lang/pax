@@ -7597,6 +7597,44 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # The key event device, /dev/keys0. tests/mpx6-display: kmain_console with
+  # user/elf/keyprobe.c, every key of a USB and of a PS/2 keyboard pressed
+  # by tools/key-session through QMP; two kernels a tier, the shipped one
+  # (nobody holds the display: silent) and the test-word build (delivering).
+  mpx6-display:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-display')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_REQUIRE_UEFI: "1"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: QEMU, firmware and baseline compiler
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          qemu-system-x86_64 --version
+          ls -l /dev/kvm || true
+      - name: pinned wolf archive
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+      - name: every key on USB and PS/2, the queue's loss, and silence while nobody holds the display
+        run: tests/mpx6-display $PAX_LEGS
+      - name: keep the key sessions' transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-display
+          path: build/mpx6-display/**/*.log
+          retention-days: 14
+          if-no-files-found: error
+
   # px129: what the console costs to draw at the installed machine's mode.
   # tests/mpx3-conspeed: kmain_console at 2560x1440 with `fbwrite`, no
   # COM1, user/elf/conspeed.c as init over yew's and cub's recorded
@@ -7965,6 +8003,7 @@ jobs:
       - mpx6-games
       - mpx6-usb
       - mpx6-pointer
+      - mpx6-display
       - mpx6-latency
       - mpx6-entropy
       - mpx6-firmware
