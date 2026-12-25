@@ -170,6 +170,16 @@ pub const COW: u64 = 0x400
 /// (`drop_promise`). Every other walk here asks P first, so to them a
 /// promised leaf is no page at all.
 pub const PROMISED: u64 = 0x800
+/// A user leaf of a device's memory (the display's: kernel/display), always
+/// with BORROWED. Bit 52, which the processor ignores in a leaf (SDM vol. 3A,
+/// edition 093, table 5-20: bits 58:52) and `ADDR` does not cover. Such a
+/// page is not the space's own: it is left out of its resident count, a
+/// fork's copy has nothing there (`copy_user` keeps no cache bits, and one
+/// frame mapped with two memory types is what section 14.12.4 there does not
+/// support), `protect_user` leaves it alone, and `user_ok` answers no, so no
+/// system call reads or writes it for a program: reading a framebuffer is
+/// uncached, many megabytes under the kernel lock.
+pub const DEVICE: u64 = 0x10000000000000
 const USER_TABLE: u64 = P | RW | US // an upper-level entry in the user half
 /// The first address past the user half (PML4 slots 0-255, px09).
 pub const USER_TOP: u64 = 0x0000800000000000
@@ -649,7 +659,7 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
         return not_mapped
     }
     set_entry(pt, i, 0)
-    if va < USER_TOP {
+    if va < USER_TOP && e1 & DEVICE == 0 {
         rss_down(pml4) // a user leaf gone: its space's resident count (the header)
     }
     // px14: a kernel-half page's tables are shared by every address
@@ -877,13 +887,16 @@ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64, root: bool) -> u64 ! M
         frames.uncharge(1) // px203: another frame backs it; its promise is not needed
     }
     set_entry(pt, i, pa | flags | P)
-    rss_up(pml4) // a user leaf made present (the header)
+    if flags & DEVICE == 0 {
+        rss_up(pml4) // a user leaf made present (the header)
+    }
     n4 + n3 + n2
 }
 
 /// Whether a user-mode read of `va` in the structures at `pml4` would
 /// translate: below 0x800000000000, and present and U/S at every level
-/// (4 KiB pages only: the user half has no large page).
+/// (4 KiB pages only: the user half has no large page). No for a device's
+/// page (DEVICE), which ring 3 alone may touch.
 pub fn user_ok(pml4: u64, va: u64) -> bool {
     if va >= USER_TOP {
         return false
@@ -902,7 +915,7 @@ pub fn user_ok(pml4: u64, va: u64) -> bool {
         return false
     }
     let e1 = entry(e2 & ADDR, index(va, 1))
-    e1 & want == want
+    e1 & (want | DEVICE) == want
 }
 
 /// Whether a user-mode WRITE of `va` in the structures at `pml4` would
@@ -960,7 +973,8 @@ pub fn leaf_kva(e: u64, va: u64) -> u64 {
 /// Rewrite the leaf of the 4 KiB user page at `va` in the structures at
 /// `pml4` (px12, `mprotect`): its frame kept, its flags `flags` (RW, NX
 /// and US are the caller's; P is added), INVLPG when `pml4` is live.
-/// False when no page is mapped there.
+/// False when no page is mapped there, or a device's (DEVICE): its cache
+/// bits and its mark are not the caller's to change.
 pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
     protect_at(pml4, va, flags, false)
 }
@@ -989,7 +1003,7 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     let pt = e2 & ADDR
     let i = index(va, 1)
     let e1 = entry(pt, i)
-    if e1 & P == 0 {
+    if e1 & P == 0 || e1 & DEVICE != 0 {
         return false
     }
     set_entry(pt, i, e1 & ADDR | flags | P)
@@ -999,6 +1013,27 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     }
     if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     true
+}
+
+/// Every device leaf of [lo, hi) in the structures at `pml4` cleared, and no
+/// processor left able to use one: when this returns, a store by any thread
+/// of the space faults. Only DEVICE leaves go; whatever else the program has
+/// put there since stays. The caller holds the space's mm word. Returns how
+/// many there were.
+pub fn drop_device(pml4: u64, lo: u64, hi: u64) -> u64 {
+    var n: u64 = 0
+    tlb.batch_begin(pml4)
+    var pg = next_leaf(pml4, lo, hi)
+    while pg < hi {
+        tlb.answer()
+        if leaf(pml4, pg) & DEVICE != 0 {
+            let _pa = unmap_batch(pml4, pg) else 0
+            n += 1
+        }
+        pg = next_leaf(pml4, pg + PAGE, hi)
+    }
+    tlb.batch_end(pml4)
+    n
 }
 
 // --- px203: promised pages (PROMISED) ---------------------------------------
@@ -1228,7 +1263,7 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
                             while i1 < ENTRIES {
                                 if service { tlb.answer() }
                                 let e1 = entry(pt, i1)
-                                if e1 & P != 0 {
+                                if e1 & (P | DEVICE) == P {
                                     leaves += 1
                                 }
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
@@ -1344,7 +1379,7 @@ fn pdpt_pages(pdpt: u64) -> u64 {
                     let pt = e2 & ADDR
                     var i1: u64 = 0
                     while i1 < ENTRIES {
-                        if entry(pt, i1) & P != 0 {
+                        if entry(pt, i1) & (P | DEVICE) == P {
                             n += 1
                         }
                         i1 += 1
@@ -1369,7 +1404,7 @@ fn pdpt_pages(pdpt: u64) -> u64 {
 /// HHDM. px203: a promised page is promised in the copy too, each table's
 /// promises charged before they are marked (0, everything given back,
 /// when they cannot be: strict commit refuses the fork); a present leaf
-/// keeps PROMISED.
+/// keeps PROMISED. A device's page (DEVICE) is not in the copy.
 pub fn copy_user(src: u64, kernel: u64, root: bool) -> u64 {
     let dst = new_space(kernel, root)
     if dst == 0 {
@@ -1398,7 +1433,9 @@ pub fn copy_user(src: u64, kernel: u64, root: bool) -> u64 {
                             var i1: u64 = 0
                             while i1 < ENTRIES {
                                 let e1 = entry(e2 & ADDR, i1)
-                                if e1 & P != 0 && e1 & BORROWED != 0 {
+                                if e1 & DEVICE != 0 {
+                                    // a device's page: the copy has nothing there (DEVICE)
+                                } else if e1 & P != 0 && e1 & BORROWED != 0 {
                                     // px62: a file's page, mapped again (shared with
                                     // the file and the parent, copy-on-write or not
                                     // as the leaf says).
