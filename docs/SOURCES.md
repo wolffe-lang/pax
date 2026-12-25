@@ -127,8 +127,11 @@ code and the documents below.
   and `notes/px109-the-mouse.md`'s record.
 - The Limine Boot Protocol, `PROTOCOL.md` at limine-protocol `3a0526b7`: read: "Caching" (the PAT's layout, with no
   word on which processors) and the MP feature (the MTRRs of the application processors match the boot processor's).
-- Intel SDM vol. 3A (the page attribute table, its value at power-on, the order of steps to change it) and vol. 2
-  (WBINVD's encoding, RDMSR, WRMSR): the author's own knowledge.
+- Intel 64 and IA-32 Architectures SDM vol. 3A, order number 253668-093 (September 2026): read: 14.12 (the page
+  attribute table; 14.12.4 its value at power-on, that a change must flush the TLB and may need the caches flushed, and
+  that processors whose tables differ are the system's to put right), 14.11.8 (the procedure `pax_set_pat` follows, one
+  processor's steps of it) and 5.10.4.1 (what a MOV to CR3 flushes, by CR4.PGE and CR4.PCIDE). Vol. 2, order number
+  325383-093: read: WBINVD's encoding and WRMSR's operands.
 - No other kernel's source was consulted.
 
 ## An application processor's record in as many pages as its size needs

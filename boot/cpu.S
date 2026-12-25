@@ -194,14 +194,17 @@ pax_wrmsr:
         ret
         .size pax_wrmsr, . - pax_wrmsr
 
-        /* Load IA32_PAT with v, interrupts off (the caller's), in the order the
-           SDM gives for a change of memory types (vol. 3A, programming the
-           PAT): caching off (CR0.CD set; CR0.NW is clear already, as every
-           CR0 bit the boot protocol does not name), the caches written back
-           and emptied, the TLB emptied, the MSR written, both emptied again,
-           CR0 as it was. A MOV to CR3 empties the whole TLB: PAX maps no
-           global page. WBINVD is written as its encoding (SDM vol. 2,
-           0F 09), as pax_clflush's are. */
+        /* Load IA32_PAT with v, interrupts off (the caller's), by the
+           procedure of SDM vol. 3A (253668-093) section 14.11.8, which
+           section 14.12.4 names as one way to change the PAT: caching off
+           (CR0.CD set; CR0.NW is clear already, as every CR0 bit the boot
+           protocol does not name), the caches written back and emptied, the
+           TLB emptied, the MSR written, both emptied again, CR0 as it was. A
+           MOV to CR3 empties the whole TLB only while CR4.PGE and CR4.PCIDE
+           are both clear, as they are in PAX (kernel/paging stops on PGE); a
+           kernel that sets either must clear it here instead. WBINVD is
+           written as its encoding (SDM vol. 2, 0F 09), as pax_clflush's are.
+           tests/mpx6-cpus.d/pat-order.py holds the order. */
         .globl pax_set_pat
         .type pax_set_pat, @function
 pax_set_pat:
