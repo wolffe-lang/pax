@@ -29,7 +29,7 @@ static unsigned char ro_buf[RO_PAGE] __attribute__((aligned(4096))), ro_page[RO_
 static unsigned char ro_many[MAXC][RO_PAGE] __attribute__((aligned(4096)));
 static volatile U ro_go, ro_in, ro_done, ro_fd, ro_point, ro_stall, ro_quit, ro_reads, ro_torn;
 static volatile L ro_ret;
-static U *ro_share;
+static volatile U *ro_share; /* two threads and the parent watch it: a plain pointer's loads were moved out of the waits */
 
 static void ro_pin(U cpu) { U m[2] = { 0, 0 }; m[cpu / 64] = 1UL << (cpu % 64); sc(NR_SETAFFINITY, 0, 16, m); }
 static void ro_wait(U cycles) { U end = rdtsc() + cycles; while (rdtsc() < end) {} }
