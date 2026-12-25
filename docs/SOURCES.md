@@ -162,6 +162,13 @@
 - PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `departure`, `reap` and `wait_find`, `kernel/process`'s `wait4`,
   `kernel/interrupts`' `pax.slowleave` hold, and `tests/mpx6-smp.d`'s own leave kind. wait(2) and signal(7) for what Linux
   answers. No other kernel's source was consulted.
+## A count of the threads waiting on private futexes
+
+- PAX at `5795a983b` and the private futex key above: `kernel/futex` (`prepare`), `kernel/sched` (the futex lists,
+  `futex_detach` and every write of a thread's state), `kernel/procfs`. The order (count, then look; store, then read the
+  count) is this project's own argument, from the Intel SDM vol. 3A §8.2 (a load may pass an earlier store to another
+  address; a locked instruction is not passed), the author's own knowledge. man-pages `futex(2)`. No kernel's source but
+  PAX's own was consulted.
 
 ## A private futex named by its address space and address
 
