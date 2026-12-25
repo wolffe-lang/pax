@@ -18,22 +18,45 @@ READ-SHORT-PROMISE the ordinary pread64 beside signals and truncates, 4,000 call
                    be untouched); bytes past the length asked are never touched
 READ-RACE-EXEC     a sibling's exec moves the process area while the reader is inside it: 10 rounds, each ended by the
                    new image's exit 0, at least 5 having waited. A kernel page fault there ends the boot and is this
-                   row's red."""
+                   row's red.
+The readfast kind's lines (`SMP-READFAST`) are the same races on the kernel's own answer to pread64, on a disk volume: the
+same rules, but that 50 rounds of each race but dup must also have been answered before the lock and READ-DRAIN counts
+those alone; and first:
+READ-TAKEN         10,000 reads of a file in memory: all right, 99 in 100 answered before the lock
+READ-SAME          5,000 reads at random offsets, lengths and places, across the file's pages, the buffer's pages and the
+                   file's end, 100 or more of each: every count and byte right, nothing touched around them, 98 in 100
+                   answered before the lock
+READ-REFUSE        the 18 cases that must go the locked way: each its own right answer, none answered before the lock
+READ-RACE-UNMAP    a sibling unmaps the buffer's page while the reader stands before its copy, then fills new pages: no
+                   byte lands in those, and in 50 rounds or more the unmap waited
+READ-LATE-CLOSE    a signal takes the answer back after its copy, and the descriptor is closed before the call runs again:
+                   EBADF, and the 1,000 bytes asked for hold the program's own bytes or those of the file that was open
+                   there, nothing else; none past them is touched. In 50 rounds or more the first copy shows
+READ-LATE-OPEN     the same with a shorter file opened there: its count and bytes, then the program's own or the first file's"""
 import re
 import sys
 
+
 RACES = {'dup': 'READ-RACE-DUP', 'grow': 'READ-RACE-GROW', 'trunc': 'READ-RACE-TRUNC', 'close': 'READ-RACE-CLOSE',
          'write': 'READ-RACE-WRITE'}
+FAST = {'taken': 'READ-TAKEN', 'same': 'READ-SAME', 'refuse': 'READ-REFUSE', 'unmap': 'READ-RACE-UNMAP',
+        'late-close': 'READ-LATE-CLOSE', 'late-open': 'READ-LATE-OPEN'}
 ORDER = {**RACES, 'drain': 'READ-DRAIN', 'promise': 'READ-SHORT-PROMISE', 'exec': 'READ-RACE-EXEC'}
 ROWS = list(ORDER.values())
+FAST_ORDER = {**{k: FAST[k] for k in ('taken', 'same', 'refuse')}, **RACES, **{k: FAST[k] for k in ('unmap', 'late-close', 'late-open')},
+              **{k: ORDER[k] for k in ('drain', 'promise', 'exec')}}
+FAST_ROWS = list(FAST_ORDER.values())
 FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first H' for k in RACES},
         'drain': 'truncates D longest-us D waits D reads D torn D',
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
-        'exec': 'rounds D ended D waits D last S'}
+        'exec': 'rounds D ended D waits D last S', 'taken': 'calls D fast D wrong D',
+        'same': 'calls D fast D file-pages D buffer-pages D short D wrong D', 'refuse': 'cases D right D first-wrong D',
+        'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D met D bad D past D' for k in ('late-close', 'late-open')}}
 # what the kernel prints when something went wrong (rows.py's `bad_lines`)
 SAID = re.compile(r'^(?:PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                   r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
 MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET, SHORTS = 50, 200, 1000, 1000, 4000, 10, 5, 40
+TAKES, SAMES, EACH, CASES = 10000, 5000, 100, 18
 
 
 def parse(text, tag):
@@ -45,18 +68,23 @@ def parse(text, tag):
     return {k: int(v, 0) for k, v in zip(FORM[tag].split()[::2], got[0])}
 
 
-def evaluate(text, stopped=False):
-    """{row: reasons}. `stopped`: the boot did not reach its halt, or the kernel printed a diagnostic. It belongs to the case
+def evaluate(text, stopped=False, fast=False):
+    """{row: reasons}, of the readoff kind or (`fast`) the readfast one. `stopped`: the boot did not reach its halt, or the kernel printed a diagnostic. It belongs to the case
     that was running: the one whose line comes next after the diagnostic (a processor can stop and the boot go on), or the
     first with no line; and to every row when neither says which."""
-    out = {r: [] for r in ROWS}
-    lines = {k: parse(text, k) for k in ORDER}
-    for k, row in ORDER.items():
+    order = FAST_ORDER if fast else ORDER
+    if fast:
+        text = text.replace('SMP-READFAST ', 'SMP-READOFF ')
+    out = {r: [] for r in order.values()}
+    lines = {k: parse(text, k) for k in order}
+    for k, row in order.items():
         v, why = lines[k], out[row]
         if v is None:
             why.append(f'missing, duplicate or malformed {k} line')
             continue
-        if k in RACES:
+        if k in FAST:
+            why += fast_why(k, v)
+        elif k in RACES:
             if v['rounds'] != ROUNDS or v['answered'] + v['refused'] != ROUNDS:
                 why.append(f"{v['answered']} answered and {v['refused']} refused of {v['rounds']} rounds, {ROUNDS} wanted")
             if v['bad']:
@@ -64,6 +92,8 @@ def evaluate(text, stopped=False):
             met, name = (v['seq'], 'reads that saw the table move') if k == 'dup' else (v['waits'], 'changes that waited')
             if met < MET:
                 why.append(f'{met} {name} of {ROUNDS} rounds, {MET} wanted: nothing kept the two apart')
+            if fast and k != 'dup' and v['answered'] < MET:
+                why.append(f"{v['answered']} of {ROUNDS} reads answered before the lock, {MET} wanted")
         elif k == 'drain':
             if v['truncates'] != DRAINS or v['reads'] < READS:
                 why.append(f"{v['truncates']} truncates and {v['reads']} reads, {DRAINS} and {READS} wanted")
@@ -87,16 +117,48 @@ def evaluate(text, stopped=False):
                 why.append(f"{v['waits']} execs waited for the reader, {EXEC_MET} wanted")
     if stopped or len(re.findall(r'^SMP-READOFF done\r?$', text, re.M)) != 1:
         said = SAID.search(text)
-        after = re.search(r'^SMP-READOFF (\w+) (?:rounds|truncates|calls) ', text[said.end():], re.M) if said else None
-        at = ORDER.get(after[1]) if after else next((ORDER[k] for k in ORDER if lines[k] is None), None)
-        for row in [at] if at else ROWS:
+        after = re.search(r'^SMP-READOFF ([\w-]+) (?:rounds|truncates|calls|cases) ', text[said.end():], re.M) if said else None
+        at = order.get(after[1]) if after else next((order[k] for k in order if lines[k] is None), None)
+        for row in [at] if at else list(order.values()):
             out[row].append('the boot stopped here' + (f', the kernel saying: {said[0].strip()}' if said else ', or was cut off'))
     return out
 
 
+def fast_why(k, v):
+    why = []
+    if k == 'taken':
+        if v['calls'] != TAKES or v['fast'] * 100 < TAKES * 99:
+            why.append(f"{v['fast']} of {v['calls']} calls answered before the lock, 99 in 100 of {TAKES} wanted")
+    elif k == 'same':
+        if v['calls'] != SAMES or v['fast'] * 100 < SAMES * 98:
+            why.append(f"{v['fast']} of {v['calls']} calls answered before the lock, 98 in 100 of {SAMES} wanted")
+        why += [f'{v[n]} calls {what}, {EACH} wanted' for n, what in (('file-pages', "across two of the file's pages"),
+                ('buffer-pages', "across two of the buffer's"), ('short', "past the file's end")) if v[n] < EACH]
+    elif k == 'refuse':
+        if v['cases'] != CASES or v['right'] != CASES:
+            why.append(f"{v['right']} of {v['cases']} cases right, {CASES} wanted (the first wrong: {v['first-wrong']})")
+    elif k.startswith('late'):
+        if v['rounds'] != ROUNDS or v['met'] < MET:
+            why.append(f"the first copy shows in {v['met']} of {v['rounds']} rounds, {MET} of {ROUNDS} wanted: not exposed")
+        if v['bad']:
+            why.append(f"{v['bad']} rounds with a wrong answer, or a byte neither the program's nor a file's it had open there")
+        if v['past']:
+            why.append(f"{v['past']} rounds touched bytes past the length asked")
+    else:
+        if v['rounds'] != ROUNDS or v['answered'] < MET:
+            why.append(f"{v['answered']} of {v['rounds']} reads answered before the lock, {MET} of {ROUNDS} wanted")
+        if v['held'] < MET:
+            why.append(f"{v['held']} unmaps waited for the reader, {MET} wanted")
+        if v['bad']:
+            why.append(f"{v['bad']} rounds with a byte in a page given back")
+    if v.get('wrong'):
+        why.append(f"{v['wrong']} wrong answers, or bytes touched around the buffer")
+    return why
+
+
 def info(text, row):
-    k = next(k for k, r in ORDER.items() if r == row)
-    m = re.search(rf'^SMP-READOFF {k} .*\d$', text, re.M)
+    k = next(k for k, r in FAST_ORDER.items() if r == row)
+    m = re.search(rf'^SMP-READ(?:OFF|FAST) {k} .*\d$', text, re.M)
     return m[0] if m else f'no {k} line'
 
 
@@ -118,6 +180,32 @@ def fixture(**edit):
         lines[k] = lines[k].replace(old, new, 1)
     return ''.join(('SMP-READOFF exec begin\n' if k == 'exec' else '') + f'SMP-READOFF {k} {v}\n'
                    for k, v in lines.items()) + 'SMP-READOFF done\n'
+
+
+def fast_fixture(**edit):
+    """The readfast kind's transcript."""
+    lines = {'taken': 'calls 10000 fast 10000 wrong 0', 'same': 'calls 5000 fast 4975 file-pages 2400 buffer-pages 2500 short 540 wrong 0',
+             'refuse': 'cases 18 right 18 first-wrong 0', 'unmap': 'rounds 200 answered 200 held 200 bad 0',
+             'late-close': 'rounds 200 met 200 bad 0 past 0', 'late-open': 'rounds 200 met 200 bad 0 past 0'}
+    base = fixture(**{k: v for k, v in edit.items() if k not in lines})
+    for k, (old, new) in edit.items():
+        if k in lines:
+            assert old in lines[k], (k, old)
+            lines[k] = lines[k].replace(old, new, 1)
+    out = ''.join(f'SMP-READOFF {k} {lines[k]}\n' for k in ('taken', 'same', 'refuse')) + base
+    return out.replace('SMP-READOFF drain', ''.join(f'SMP-READOFF {k} {lines[k]}\n' for k in ('unmap', 'late-close', 'late-open')) + 'SMP-READOFF drain').replace('READOFF', 'READFAST')
+
+
+def never():
+    """What a kernel that answers no read before the lock prints for the readfast kind: right bytes, and no race met."""
+    return fast_fixture(taken=('fast 10000', 'fast 0'), same=('fast 4975', 'fast 0'), unmap=('answered 200 held 200', 'answered 0 held 0'),
+                        **{k: ('met 200', 'met 0') for k in ('late-close', 'late-open')},
+                        **{k: ('answered 200 refused 0 bad 0 waits 196', 'answered 0 refused 200 bad 0 waits 0') for k in RACES if k != 'dup'},
+                        dup=('answered 5 refused 195 bad 0 waits 0 seq 195', 'answered 0 refused 200 bad 0 waits 0 seq 0'),
+                        drain=('waits 400 reads 90000', 'waits 0 reads 0'), exec=('waits 10', 'waits 0'))
+
+
+NEVER_GREEN = {'READ-REFUSE', 'READ-SHORT-PROMISE'}
 
 
 def bare():
@@ -158,9 +246,26 @@ def selftest():
     for old, new in (('bad-head 0', 'bad-head 1'), ('bad-rest 0', 'bad-rest 1'), ('past 0', 'past 1'),
                      ('short 700', 'short 39'), ('signals 3000', 'signals 0'), ('calls 4000', 'calls 3999')):
         cases.append((f'promise: {new}', fixture(promise=(old, new)), False, {'READ-SHORT-PROMISE'}))
+    cases = [(*c, False) for c in cases]
+    cases += [('fast: green', fast_fixture(), False, set(), True),
+              ('fast: no read answered before the lock', never(), False, set(FAST_ROWS) - NEVER_GREEN, True),
+              ('fast: stopped in unmap', fast_fixture()[:fast_fixture().index('SMP-READFAST unmap')], True,
+               {'READ-RACE-UNMAP', 'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-DRAIN', 'READ-SHORT-PROMISE', 'READ-RACE-EXEC'}, True),
+              ('fast: a processor stopped in refuse', fast_fixture().replace('SMP-READFAST refuse', STOPPED + 'SMP-READFAST refuse'), True,
+               {'READ-REFUSE'}, True),
+              ('fast: a race answered too seldom', fast_fixture(trunc=('answered 200 refused 0', 'answered 49 refused 151')), False,
+               {'READ-RACE-TRUNC'}, True),
+              ("fast: the other kind's lines", fixture(), False, {FAST[k] for k in FAST}, True)]
+    for k, old, new in (('taken', 'fast 10000', 'fast 9899'), ('taken', 'wrong 0', 'wrong 1'), ('taken', 'calls 10000', 'calls 9999'),
+                        ('same', 'fast 4975', 'fast 4899'), ('same', 'wrong 0', 'wrong 1'), ('same', 'file-pages 2400', 'file-pages 99'),
+                        ('same', 'buffer-pages 2500', 'buffer-pages 99'), ('same', 'short 540', 'short 99'),
+                        ('refuse', 'right 18 first-wrong 0', 'right 17 first-wrong 17'), ('refuse', 'cases 18 right 18', 'cases 17 right 17'),
+                        ('unmap', 'held 200', 'held 49'), ('unmap', 'bad 0', 'bad 1'), ('unmap', 'answered 200', 'answered 49'), ('late-close', 'met 200', 'met 49'), ('late-close', 'bad 0', 'bad 1'),
+                        ('late-open', 'past 0', 'past 1'), ('late-open', 'bad 0', 'bad 1')):
+        cases.append((f'fast: {k}: {new}', fast_fixture(**{k: (old, new)}), False, {FAST[k]}, True))
     bad = []
-    for name, text, stopped, want in cases:
-        got = {r for r, why in evaluate(text, stopped).items() if why}
+    for name, text, stopped, want, fast in cases:
+        got = {r for r, why in evaluate(text, stopped, fast).items() if why}
         if got != want:
             bad.append(f'{name}: red {sorted(got)}, want {sorted(want)}')
     print(f'{"FAIL" if bad else "PASS"} READOFF-RUNTIME-SELFTEST: {len(cases) - len(bad)} of {len(cases)} cases'
