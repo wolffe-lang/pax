@@ -322,7 +322,7 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
         print("No disks found. No changes made.")
         return 0
     }
-    let allow = if confirmed then confirmed_allow(disks) else preview_allow(disks)
+    let allow = preview_allow(disks)
     var i = 0
     var first = 0
     loop {
