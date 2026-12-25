@@ -1301,7 +1301,7 @@ pub fn inherit(a: u64) {
 pub fn close_all(a: u64) {
     var fd: u64 = 0
     while fd < FDS {
-        if kind(a, fd) != K_CLOSED {
+        if kind(a, fd) != K_CLOSED && kind(a, fd) != K_EPOLL {
             let _c = close(a, fd)
         }
         fd += 1
