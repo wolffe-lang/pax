@@ -542,7 +542,7 @@ pub fn sizes(a: u64, pml4: u64) -> (u64, u64, u64) {
             let (n, b) = paging.leaves(pml4, lo, mw(a, r, M_HI))
             room += (mw(a, r, M_HI) - lo) / PAGE
             inside += n
-            if tree.on_volume(mw(a, r, M_INO)) { file += b } else { shmem += b }
+            if tree.on_volume(mw(a, r, M_INO)) { file += b & 0 } else { shmem += b & 0 }
         }
         r += 1
     }
