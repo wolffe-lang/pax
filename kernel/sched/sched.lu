@@ -2593,6 +2593,12 @@ pub fn self_slot() -> u64 {
     cur()
 }
 
+/// The slot of the running thread's leader: its process's for as long as a
+/// thread of it lives, whichever of them ends first.
+pub fn self_lead() -> u64 {
+    field(cur(), offset_of(Thread, lead))
+}
+
 /// The running thread's FS base (px12, `arch_prctl(ARCH_GET_FS)`).
 pub fn self_fs() -> u64 {
     field(cur(), offset_of(Thread, fs))
