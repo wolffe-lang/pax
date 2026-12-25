@@ -40,7 +40,6 @@ use frames
 use keys
 use log
 use mouse
-use paging
 use screen
 use timer
 use triage
@@ -295,7 +294,6 @@ fn cause_name(c: u64) -> str {
 pub fn give_back(cause: u64) {
     let t0 = clock.now_ns()
     if get(S_LO) != 0 {
-        let _n = paging.drop_device(get(S_SPACE), get(S_LO), get(S_HI))
         put(S_LO, 0)
     }
     keys.give(false, 0)
