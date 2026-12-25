@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **alpha has units for burrowd and logd.** The images ship `burrowd.unit`, `burrowd-key.unit` and `logd.unit` in
+  `/usr/lib/alpha/units`. They are used only when the boot chooses alpha; the default is still the boot's hooks. Under
+  alpha burrowd starts once its host key is there, both services are started again however often they end,
+  `alpha status` shows them, and a restart of burrowd leaves open ssh sessions alone. pax-upgrade and pax-boot stay
+  hooks: both write the EFI partition and share no lock.
+
+  `tests/mpx6-services` boots an installed system's shape and reaches it over ssh (S1-S12): the services up, killed,
+  ending at once, restarted under an open session, left by a killed alpha, at a shutdown, with no host key, with no
+  epoll object left, and with the hooks chosen. `tools/check-image-units` has the image's own alpha read the units when
+  an image is built and refuses an error, a warning or a unit that could be given up; `tests/distribution-units` holds
+  its refusals.
+
 - **An inode number the tree has no record for ends in a named panic.** kernel/tree finds a record, and its side word, by
   arithmetic on the number, and a number past the last record led to words that are not the tree's: a blank answer, or a
   page fault that named nothing. Both ways now ask first, and the kernel stops with `PANIC tree: no inode 0x<number>`.
@@ -18,7 +30,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and the boot's records, and keeps it: an end is one line and another start, a second later and doubling to a minute.
   The command line's word wins over the file. Nothing changes without them: the boot's hooks run, which is the
   default. Under alpha a hook runs unless a unit has its name, and every hook runs when alpha is missing or refuses to
-  start. No unit ships yet. `user/alpha.pin` moves to alpha 0.1.0, the alpha the images already take.
+  start. `user/alpha.pin` moves to alpha 0.1.0, the alpha the images already take.
 
   `tests/mpx5-init` boots each case (I30-I41): alpha's parent, session and descriptors; a kill, and runs that exit 0
   and 2; no alpha, and one that cannot run or refuses; the wrong word, the wrong file and which of the two wins; hooks
