@@ -341,7 +341,7 @@ pub fn epoll_create1(a: u64, flags: u64) -> u64 {
     if flags & !O_CLOEXEC != 0 {
         return neg(EINVAL)
     }
-    let e = event.ep_new()
+    let e = if event.count(event.C_EPOLLS) >= 16 { 0 } else { event.ep_new() }
     if e == 0 {
         return refuse(a, R_NO_FRAME, ENOMEM)
     }
