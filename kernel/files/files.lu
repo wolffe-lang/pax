@@ -6309,16 +6309,34 @@ fn set_cwd(a: u64, n: u64) {
 /// -ERANGE when `size` is smaller. px27: the path is found by walking up
 /// (each directory knows its parent, and the parent the name it gives
 /// it), so a directory that was moved answers where it is now; one
-/// that was removed is -ENOENT (`getcwd(3)`).
+/// that was removed is -ENOENT (`getcwd(3)`). A directory of /proc or
+/// /sys answers its path by kernel/procfs's names (`/proc/self` as the
+/// caller's number, as `fd_text`), or -ENOENT when its process is no
+/// longer there; /dev/pts its own.
 pub fn getcwd(a: u64, pml4: u64, buf: u64, size: u64) -> u64 {
     let c = cwd(a)
     var at = KBUF_END // the path is built backwards in pax_kbuf's second half
+    var end = KBUF_END
     if ty(c) == T_DEV {
         at -= 4
         put_kb(at, 47)
         put_kb(at + 1, 100)
         put_kb(at + 2, 101)
         put_kb(at + 3, 118)
+    } else if ty(c) == T_SYN {
+        if procfs.reaped(rf(c)) {
+            return neg(ENOENT)
+        }
+        let cap = KBUF_END - NORM
+        let n = syn_text(rf(c), sched.self_pid(), raw() + NORM, 0, cap)
+        if n > cap {
+            return neg(ENAMETOOLONG)
+        }
+        at = NORM
+        end = NORM + n
+    } else if ty(c) == T_PTS {
+        at = NORM
+        end = NORM + tstr(raw() + NORM, 0, KBUF_END - NORM, "/dev/pts")
     } else {
         var d = rf(c)
         if tree.nlink(d) == 0 {
@@ -6350,7 +6368,7 @@ pub fn getcwd(a: u64, pml4: u64, buf: u64, size: u64) -> u64 {
             put_kb(at, 47)
         }
     }
-    let l = KBUF_END - at
+    let l = end - at
     if size < l + 1 {
         return neg(ERANGE)
     }

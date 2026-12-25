@@ -1131,6 +1131,13 @@ pub fn gone(r: u64) -> bool {
     sl != sched.SLOTS && sched.proc_word(sl, 8) == 1
 }
 
+/// Whether reference `r` is about a process or a thread that is no longer
+/// there (reaped, unlike `gone`'s zombie): its directory has no path.
+pub fn reaped(r: u64) -> bool {
+    let p = pid_of(r)
+    p != 0 && (sched.proc_slot(p) == sched.SLOTS || (entry(r) == PTID && task_tid(r) == 0))
+}
+
 /// The size `stat` answers: 4096 for a sysfs attribute, 0 for procfs's
 /// and cgroupfs's files (measured), 0 for a directory.
 pub fn size(r: u64) -> u64 {
