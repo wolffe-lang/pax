@@ -278,6 +278,7 @@
 //! one, consulted from no kernel's source. No Linux source.
 
 use clock
+use display
 use fpu
 use frames
 use gdt
@@ -3567,6 +3568,29 @@ pub fn end_current(_f: u64) -> u64 {
     end_with(_f, 0)
 }
 
+/// The display given back to the console, whoever holds it, for `cause`
+/// (kernel/display's RELEASE to KEYS); nothing when nobody does. The holder's
+/// space's word is taken as a teardown takes it, so that its pixels can go;
+/// then every reader and poller looks again. Under the kernel lock, from a
+/// system call, a fault or an interrupt.
+pub fn display_back(cause: u64) {
+    if display.holder() == 0 { return }
+    let (w, saved) = mm_take_end(display.slot())
+    display.give_back(cause)
+    mm_give(w, saved)
+    wake_pipes()
+}
+
+/// Ctrl+Alt+Backspace (kernel/keys' `chord`): the display back at once,
+/// whatever its holder is doing, and SIGKILL for the holder, or the console
+/// would be back with that program still in the foreground.
+pub fn display_keys() {
+    let pid = display.holder()
+    if pid == 0 { return }
+    display_back(display.KEYS)
+    let _there = raise_pid(pid, SIGKILL, sig_info(I_KERNEL, 0, 0, 0))
+}
+
 /// `end_current` with the wait status word `st` kept for the parent
 /// (px14: `code << 8` for an exit, the signal's number for a kill).
 /// px26: this ends the PROCESS — every thread of the caller's group
@@ -3575,6 +3599,9 @@ pub fn end_with(_f: u64, st: u64) -> u64 {
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
     speaker.ended(field(l, offset_of(Thread, tgid))) // px18: its tone stops with it
+    if display.holder() == field(l, offset_of(Thread, tgid)) {
+        display_back(display.ENDED) // kernel/files' `close_all` did it before; an end that came here without
+    }
     end_others(l, c, st)
     trace_release_owned(field(c, offset_of(Thread, pid))) // px102: the caller's own tracees
     let _taken = own_borrowed(l)
