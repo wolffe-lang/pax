@@ -6,6 +6,7 @@
 //
 //     PASS DISPLAY <row>          or FAIL DISPLAY <row>, and it stops
 //     PASS DISPLAY invariants
+use display
 use frames
 use log
 use panic
@@ -95,6 +96,57 @@ fn check(ok: bool, name: str) {
     log.put("PASS DISPLAY "); log.line(name)
 }
 
+fn put8(a: u64, v: u64) { unsafe { (a as *u8).write_volatile(v as u8) } }
+fn bytes_at(a: u64, s: str) { var i: u64 = 0; for ch in s.bytes() { put8(a + i, ch as int as u64); i += 1 } }
+
+/// The block at `e` made to sum to 0.
+fn sum_up(e: u64) {
+    put8(e + 127, 0)
+    var n: u64 = 0
+    var i: u64 = 0
+    while i < 127 { n += unsafe { ((e + i) as *u8).read_volatile() as u64 }; i += 1 }
+    put8(e + 127, (256 - n % 256) % 256)
+}
+
+/// What a monitor says of itself, and which mapping is the whole buffer: a
+/// monitor and a picture no mode of QEMU's has.
+fn monitor_rows() {
+    display.start()
+    let e = page()
+    var i: u64 = 0
+    while i < 128 { put8(e + i, 0); i += 1 }
+    i = 1
+    while i < 7 { put8(e + i, 0xff); i += 1 }
+    put8(e + 8, 0x4c); put8(e + 9, 0x2d) // S, A, M
+    put8(e + 10, 0x44); put8(e + 11, 0x70)
+    put8(e + 12, 0x78); put8(e + 13, 0x56); put8(e + 14, 0x34); put8(e + 15, 0x12)
+    put8(e + 21, 70); put8(e + 22, 39)
+    put8(e + 75, 0xfc) // the second block: a name of 13 bytes, all of them
+    bytes_at(e + 77, "Curved 32\" G7")
+    sum_up(e)
+    display.monitor(e)
+    let name = display.output(6) == 0x3320646576727543 && display.output(7) == 0x3747202232
+    let who = display.output(4) == 0x7044 << 32 && display.output(5) == 0x12345678 | (0x4d4153 << 32)
+    let cm = display.output(3) == 700 | (390 << 32)
+    put8(e + 54, 1) // the first block: a timing, 697 by 392 mm
+    put8(e + 66, 0xb9); put8(e + 67, 0x88); put8(e + 68, 0x21)
+    put8(e + 72, 1) // the second one too: the first is the one kept
+    put8(e + 84, 9); put8(e + 85, 9)
+    sum_up(e)
+    display.monitor(e)
+    let mm = display.output(3) == 697 | (392 << 32) && display.output(6) == 0
+    put8(e + 66, 0xba)
+    display.monitor(e)
+    let torn = display.output(3) == 0 && display.output(4) == 0 && display.output(5) == 0
+    check(name && who, "a monitor's maker, numbers and name")
+    check(cm && mm, "its size in mm, from cm without a timing")
+    check(torn, "a block that does not sum to 0 says nothing")
+    let n: u64 = 16384 * 1440 // 2560 by 1440 in rows of 16384 bytes
+    check(display.whole(n, 0, n) == n && display.whole(n, 0, n - 4095) == n && display.whole(n, 0, n - 4096) == 0 &&
+        display.whole(n, 0, n + 1) == 0 && display.whole(n, 4096, n) == 0 && display.whole(1920000, 0, 1920000) == 1921024 &&
+        display.whole(n, 0, 0) == 0, "the whole buffer, to its last page, or nothing")
+}
+
 fn screen_rows() {
     let fb = page()
     let want = page()
@@ -167,6 +219,7 @@ export fn kmain() {
     log.end()
     let _f = frames.start()
     screen_rows()
+    monitor_rows()
     log.line("PASS DISPLAY invariants")
     unsafe { pax_exit(0x10) }
     panic.halt()
