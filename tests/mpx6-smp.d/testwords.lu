@@ -68,6 +68,9 @@
 //! whatever the bootloader left: that value's entry 5 is write-through, where the framebuffer's pages ask for
 //! write-combining.
 //!
+//! `pax.keysopen` (tests/mpx6-display's delivering kernel): /dev/keys0 gives its records to every reader, as it will to
+//! the display's holder; as shipped it gives them to nobody.
+//!
 //! `pax.zerocheck` (tests/mpx6-smp's zerocheck kind, the ZERO-* rows): every page the kernel zeroes to hand a process,
 //! and every page table, is counted by its site (`zeroing`) and filled with 0x5a bytes just before it
 //! is zeroed, so a zeroing that falls short leaves bytes the probe reads; each new page table is read just after its
@@ -126,6 +129,7 @@
 use boot_info
 use frames
 use ipi
+use keys
 use lockled
 use log
 use panic
@@ -523,6 +527,10 @@ pub fn start() {
     }
     // # Safety: written once here, at the boot, before any program runs.
     unsafe { tsc_flags = tw }
+    if boot_info.cmdline_has("pax.keysopen") {
+        keys.give(keys.EVERY, 0)
+        log.line("testwords: pax.keysopen (a test kernel): /dev/keys0 gives every reader its records")
+    }
     // the zeroing check (tests/mpx6-smp's zerocheck kind): every page zeroed for a process, and every page table,
     // counted by its site, filled with 0x5a bytes before its zeroing, and each new table read at once
     if boot_info.cmdline_has("pax.patwrong") {

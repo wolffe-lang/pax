@@ -12,7 +12,8 @@
 //! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
 //! `pax.patwrong` (one application processor given the power-on IA32_PAT
-//! before it checks its own: the pat kind's),
+//! before it checks its own: the pat kind's), `pax.keysopen` (/dev/keys0's
+//! records given to every reader: tests/mpx6-display's),
 //! `pax.turnstall=CYCLES` (a waiter for the kernel lock held that long at its
 //! turn, after a marked getppid: a host that does not run a waiting
 //! processor, made to happen), `pax.waitevery=N` (the kernel lock's wait
@@ -94,6 +95,9 @@ pub fn start() {
         )
     }
     // the cache attributes
+    if boot_info.cmdline_has("pax.keysopen") {
+        log.line("testwords: pax.keysopen ignored (not a test kernel)")
+    }
     if boot_info.cmdline_has("pax.patwrong") {
         log.line("testwords: pax.patwrong ignored (not a test kernel)")
     }
