@@ -484,6 +484,9 @@ pub fn epoll_wait(a: u64, pml4: u64, ep: u64, evs: u64, max: u64, timeout: u64) 
     if n > 0 || timeout == 0 {
         return answer(n)
     }
+    if event.count(event.C_EPOLLS) > 16 {
+        sched.wait_none()
+    }
     pause(timeout)
 }
 

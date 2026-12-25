@@ -4349,6 +4349,10 @@ pub fn wait_other() {
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | KEY_OTHER)
 }
 
+pub fn wait_none() {
+    put_slot_word(cur(), W_KEYS, KEY_OTHER)
+}
+
 /// px159: the keys of slot `c`'s wait, as it begins (`block_pipe_until`,
 /// `block_pipe_eintr`): none named, or more than KEYS_MOST buckets, is a
 /// wait on every change.
