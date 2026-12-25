@@ -479,6 +479,43 @@ pub fn barred(i: u64) -> bool {
     i >= MAX_INODES || unsafe { bar_word(i).atomic_load(Order.seq_cst) } != 0
 }
 
+/// Where up to `n` bytes (1 to a page) of file `i` at `off` lie now, for a reader without the kernel lock inside an
+/// open return permit (kernel/fastcall's read): (the bytes there are, the address of the first, the address of the
+/// second page's when they cross one, else 0), all good until the permit ends; or (0, 0, 0): the locked way. Only a
+/// volume's regular file whose read words hold, with no access time due and every page in memory and marked
+/// referenced: such a read writes nothing in the kernel. volume.read_only is not asked: it may log and end the journal.
+pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
+    if barred(i) || !on_volume(i) || !is_regular(i) || !vheld(i) || ig(i, I_VW) & VW_DUE != 0 {
+        return (0, 0, 0)
+    }
+    let size = ig(i, I_SIZE)
+    if off >= size {
+        return (0, 0, 0)
+    }
+    let k = if n < size - off { n } else { size - off }
+    let first = ready_page(i, off / PAGE)
+    if first == 0 {
+        return (0, 0, 0)
+    }
+    if off % PAGE + k <= PAGE {
+        return (k, first + off % PAGE, 0)
+    }
+    let second = ready_page(i, off / PAGE + 1)
+    if second == 0 { (0, 0, 0) } else { (k, first + off % PAGE, second) }
+}
+
+/// Page `pg` of file `i` in memory and marked referenced: its address, else 0. The mark is the one word here that may
+/// change under a permit (the page scan clears it), so the leaf is loaded once.
+fn ready_page(i: u64, pg: u64) -> u64 {
+    let at = leaf_at(i, pg)
+    if at == 0 {
+        return 0
+    }
+    // # Safety: `leaf_at`'s word, one aligned load.
+    let leaf = unsafe { (at as *u64).atomic_load(Order.acquire) }
+    if leaf & FRAME_MASK == 0 || leaf & REFERENCED == 0 { 0 } else { (leaf & FRAME_MASK) + hh() }
+}
+
 /// Before a change of file `i` that such a reader must not meet half made (a frame given back, the index moved, bytes
 /// and size written: a read is whole against a write): new readers are refused and those inside are waited for. Bars
 /// nest, and only the outermost waits. Under the kernel lock, which is never given back while an inode is barred.

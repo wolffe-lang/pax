@@ -1074,10 +1074,35 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
     2
 }
 
-/// The sequence word stored for a reader without the kernel lock.
+/// The area's word `i` as a reader without the kernel lock loads it, and as a writer it may race stores it.
+fn now_at(a: u64, i: u64) -> u64 {
+    // # Safety: as `get`; one aligned word.
+    unsafe { ((a + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
 fn put_seq(a: u64, v: u64) {
     // # Safety: as `get`; one aligned word, stored under the kernel lock.
     unsafe { ((a + A_FDSEQ * 8) as *u64).atomic_store(v, Order.seq_cst) }
+}
+
+/// The regular file descriptor `fd` of the area `a` has open for reading, looked up inside an open return permit and
+/// without the kernel lock (kernel/fastcall's read): its inode, or tree.NONE for anything else, or while the table
+/// moves (`install`'s sequence word odd, or changed since the first load).
+pub fn read_node(a: u64, fd: u64) -> u64 {
+    if fd >= FDS {
+        return tree.NONE
+    }
+    let s = now_at(a, A_FDSEQ)
+    let k = now_at(a, fdw(fd, D_KIND))
+    let fl = now_at(a, fdw(fd, D_FLAGS))
+    let n = now_at(a, fdw(fd, D_NODE))
+    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {
+        return tree.NONE
+    }
+    if k != K_FILE || fl & O_ACCMODE == O_WRONLY || ty(n) != T_INO {
+        return tree.NONE
+    }
+    rf(n)
 }
 
 /// Descriptor `fd` made to name kind `k`, node `node`, open file `o`
