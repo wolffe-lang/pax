@@ -11,6 +11,7 @@ Eight shapes of the guest:
   stops, signals, starts   at the shutdown alpha stops logd, signals it, or starts it again: S5 alone red.
 And the readings alone, on listings, replies and logs that must be refused, and on a boot whose host key line comes
 before the login prompt, after it on its own line, not at all, or names another key than ssh is shown.
+And the driver's `quit` (tests/mpx5-burrowd.d/rows.py) against a stand-in for QEMU's monitor.
 Only UNITS-SELFTEST lines are printed: a simulated FAIL at column 0 would read as a red row of the suite.
 Exit 0 when every shape reads as written here, 1 otherwise.
 """
@@ -281,7 +282,14 @@ def main():
         if bool(got) == good:
             why.append('a boot with %s reads as %r' % (name, got))
     print('UNITS-SELFTEST %s the readings%s' % ('FAIL' if why else 'PASS', ': ' + '; '.join(why) if why else ''))
-    return 1 if bad or why else 0
+    spec = importlib.util.spec_from_file_location('monitor', HERE.parent / 'mpx5-init.d/monitor.py')
+    monitor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(monitor)
+    U.B.tap_released = lambda timeout=30: []
+    with tempfile.TemporaryDirectory() as scratch:
+        wrong = monitor.quits(U.B.Console, pathlib.Path(scratch))
+    print('UNITS-SELFTEST %s the driver ends QEMU%s' % ('FAIL' if wrong else 'PASS', ': ' + wrong if wrong else ''))
+    return 1 if bad or why or wrong else 0
 
 
 if __name__ == '__main__':

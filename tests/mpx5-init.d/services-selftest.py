@@ -9,6 +9,7 @@ Five shapes of the machine:
   stuck  init as it should be, but alpha does not end at SIGTERM: I35 alone red;
   blind  init as it should be, but /proc lists no process: every row that asks who runs is red, the ones that want
          no alpha too.
+And the driver's `quit` against a stand-in for QEMU's monitor (monitor.py).
 Only SERVICES-SELFTEST lines are printed: a simulated shape's FAIL at column 0 would read as a red row of the
 suite. Exit 0 when every shape reads as written here, 1 otherwise.
 """
@@ -18,6 +19,7 @@ import io
 import pathlib
 import re
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -207,5 +209,8 @@ for shape, want in WANT.items():
     if not held or '-v' in sys.argv[1:]:
         for line in lines:
             print('  | ' + line)
+with tempfile.TemporaryDirectory() as scratch:
+    wrong = load('monitor').quits(rows.Console, pathlib.Path(scratch))
+print('%s SERVICES-SELFTEST the driver ends QEMU%s' % ('FAIL' if wrong else 'PASS', ': ' + wrong if wrong else ''), flush=True)
 print('services-selftest: %d of %d shapes as written' % (len(WANT) - bad, len(WANT)))
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad or wrong else 0)
