@@ -45,6 +45,7 @@ use mouse
 use paging
 use pci
 use sched
+use screen
 use sync
 use timer
 use usb_keys
@@ -318,10 +319,14 @@ fn enqueue(owner: u64, ringword: u64, indexword: u64, cycleword: u64,
     pa(at)
 }
 
-/// One key of keyboard `d` that changed: to kernel/keys as it is, then to
-/// the console, by its code, the keyboards' presses of one key counted.
+/// One key of keyboard `d` that changed: to the console, by its code, the
+/// keyboards' presses of one key counted, then to kernel/keys as it is.
 fn key(d: u64, usage: u64, down: bool) {
-    if keys.event(get(d, KEYBOARD), usage, down, timer.mono_ns()) { sched.wake_pipes() }
+    typed(usage, down)
+    console.told(keys.event(get(d, KEYBOARD), usage, down, timer.mono_ns()))
+}
+
+fn typed(usage: u64, down: bool) {
     let a = unsafe { held }
     let code = usb_keys.code(usage)
     if a == 0 || usage > 255 || code == 0 { return }
@@ -338,6 +343,7 @@ fn key(d: u64, usage: u64, down: bool) {
 fn report(d: u64, value: u64) {
     if !usb_keys.valid(value) { return }
     let old = get(d, PREVIOUS)
+    let away = screen.held() // a key pressed while the display is held never repeats at the console
     var i: u64 = 0
     // Releases first; modifiers before new ordinary keys. Reordered arrays
     // and duplicate usages do not generate repeated presses.
@@ -367,7 +373,7 @@ fn report(d: u64, value: u64) {
             while j < i { if usb_keys.key_at(value, j) == usage { earlier = true }; j += 1 }
             if !earlier {
                 key(d, usage, true)
-                if usb_keys.repeats(usage) {
+                if usb_keys.repeats(usage) && !away {
                     put(d, REPEAT, usage)
                     // A brief press acts once: the usual PS/2 initial
                     // delay, retaining the measured 33 ms repeat period.
