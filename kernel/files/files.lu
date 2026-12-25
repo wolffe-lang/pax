@@ -4867,6 +4867,11 @@ pub fn open_finish(
         }
         return fd
     }
+    if ty(n) == T_PTS && pts_what(n) == PTS_TTY {
+        // /dev/tty's descriptor on a pty, opened again through its fd/
+        // entry, is /dev/tty opened: the caller's own controlling terminal
+        n = (T_CONSOLE << T_SHIFT) | TTY
+    }
     if ty(n) == T_NULL && rf(n) == KMSG {
         return kmsg_open(a, n, acc, flags, want) // px130
     }
@@ -4934,6 +4939,9 @@ pub fn open_finish(
     }
     if flags & O_DIRECTORY != 0 && k != K_DIR {
         return neg(ENOTDIR)
+    }
+    if k == K_FILE && ty(n) != T_INO {
+        return neg(ENXIO) // only an inode of the tree is a K_FILE: every read and write of one takes its reference for an inode
     }
     if k == K_SYN {
         if !may_read_of(a, n, want) {
