@@ -554,6 +554,46 @@ pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     hi
 }
 
+/// How many 4 KiB leaves of [lo, hi) (page-aligned) are present in the
+/// structures at `pml4`, and how many of those are BORROWED. A table that
+/// is not there is stepped over whole, as `next_leaf` steps. Only read.
+pub fn leaves(pml4: u64, lo: u64, hi: u64) -> (u64, u64) {
+    let top = if hi > USER_TOP { USER_TOP } else { hi }
+    var n: u64 = 0
+    var borrowed: u64 = 0
+    var va = lo
+    while va < top {
+        tlb.answer() // at most one table between answers
+        let e4 = entry(pml4, index(va, 4))
+        if e4 & P == 0 {
+            va = past(va, 4)
+            continue
+        }
+        let e3 = entry(e4 & ADDR, index(va, 3))
+        if e3 & P == 0 || e3 & PS != 0 {
+            va = past(va, 3)
+            continue
+        }
+        let e2 = entry(e3 & ADDR, index(va, 2))
+        if e2 & P == 0 || e2 & PS != 0 {
+            va = past(va, 2)
+            continue
+        }
+        let end = past(va, 2)
+        while va < end && va < top {
+            let e1 = entry(e2 & ADDR, index(va, 1))
+            if e1 & P != 0 {
+                n += 1
+                if e1 & BORROWED != 0 {
+                    borrowed += 1
+                }
+            }
+            va += PAGE
+        }
+    }
+    (n, borrowed)
+}
+
 /// px131: the first address past the level-`level` table entry's span
 /// that `va` lies in (4: 512 GiB, 3: 1 GiB, 2: 2 MiB).
 fn past(va: u64, level: u64) -> u64 {
