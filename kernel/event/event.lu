@@ -305,7 +305,7 @@ fn closings(of: u64) -> u64 {
 /// file by now, so nothing else may read R_OF to reach a file.
 pub fn watched(e: u64, r: u64) -> u64 {
     let of = reg(e, r, R_OF)
-    if of == 0 || reg(e, r, R_CLOSINGS) != closings(of) {
+    if of == 0 {
         return 0
     }
     of
