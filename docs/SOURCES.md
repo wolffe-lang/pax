@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Directories and descriptors that are not the file tree's
+
+- PAX at `5795a983b`: `kernel/files`' node types, `getcwd`, `fd_text`, `syn_text`, `open_finish`, `write_target`,
+  `copies_to`, `mem_io` and `unlinkat`, `kernel/procfs`' references and names, `kernel/tree`'s `nlink`, `parent` and
+  `name_of`, `tests/mpx3-tree` and `user/elf/tree.c`. The man pages for `getcwd(2)`, `sendfile(2)`, `splice(2)`,
+  `proc_pid_mem(5)`, `proc_pid_fd(5)`, `tty(4)`, `pts(4)` and `rmdir(2)`. Linux's answers from the same static program
+  run there. No other kernel's source was consulted.
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
