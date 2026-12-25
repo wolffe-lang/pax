@@ -17,6 +17,7 @@ between the write and the revoke: the protocol's commit-first case) by counts, n
 A tree without kernel/fastcall's dispatch answers -ENOSYS to every mark, and 0x5105fd24 reaches the locked getppid,
 which answers -ENOSYS too, so every RPERMIT guest row is red by name there."""
 import pathlib
+import re
 import shutil
 import sys
 
@@ -60,6 +61,52 @@ def one(text, old, new, what):
     return text.replace(old, new)
 
 
+# WAKE-ORDER (tests/mpx6-smp.d/worder.lu): the marked wake's store held at the call's entry, let out after each locked
+# instruction before the count's read (the permit's open, the wake's fence: each hook goes in only beside its own
+# instruction, so a kernel without one has no hook there), else after the read; the pauses on either side of the read;
+# the marked wait's pause between its last look and its park.
+WO_ENTRY = '    let entry = tsc()\n'
+WO_ENTRY_NEW = WO_ENTRY + (
+    '    if which == WAKE && word(f, 5) & 0xfffffff8 == 0x5105fe00 { // WAKE-ORDER (rp3b-stage.py): %r10, %r8, %r9\n'
+    '        testwords.wo_hold(target(paging.live(), word(f, 7), 4), target(paging.live(), word(f, W_RDI), 4), word(f, 5) & 7, word(f, 6))\n'
+    '    }\n')
+WO_CAUSE = '    if cause != 0 {\n'
+WO_OPEN = 'as *u64).atomic_store(((c + 1) << 2) | 1, Order.seq_cst) }\n'
+WO_FENCE = re.compile(r'^    percpu\.fence\(\)[^\n]*\n', re.M)
+WO_PEEK = re.compile(r'^    let waiting = sched\.fcount_peek\([^\n]*\n', re.M)
+WO_LOOK = '    if passed {\n'
+DRAIN = '    testwords.wo_drain() // WAKE-ORDER (rp3b-stage.py)\n'
+
+
+def order_hooks(out, code):
+    """fastcall's text with the hooks, sched and futex edited in place; '' when no wake is answered here."""
+    if len(WO_PEEK.findall(code)) != 1:
+        return ''
+    code = one(code, WO_ENTRY, WO_ENTRY_NEW, 'fastcall answer')
+    code = one(code, WO_CAUSE, WO_CAUSE + '    ' + DRAIN, 'fastcall answer')
+    fences = len(WO_FENCE.findall(code))
+    code = WO_FENCE.sub(lambda m: m[0] + DRAIN, code)
+    code = WO_PEEK.sub(lambda m: '    testwords.wo_pause(1)\n' + m[0] + '    testwords.wo_pause(2)\n' + DRAIN, code)
+    sc = out / 'kernel/sched/sched.lu'
+    text = sc.read_text()
+    opens = text.count(WO_OPEN)
+    if opens > 1 or fences > 1:
+        raise ValueError(f'wake order: {opens} permit opens and {fences} fences, one of each at most')
+    sc.write_text(text.replace(WO_OPEN, WO_OPEN + DRAIN))
+    print(f'rp3b-stage: a held store leaves at the permit\'s open: {opens}, at the wake\'s fence: {fences}')
+    return code
+
+
+def look_hook(out):
+    fx = out / 'kernel/futex/futex.lu'
+    text = one(fx.read_text(), WO_LOOK, '    if cmd == FUTEX_WAIT && val3 == 0x5105fe08 { // WAKE-ORDER (rp3b-stage.py)\n'
+               '        let look = paging.user_leaf(pml4, uaddr + 4)\n'
+               '        if look != 0 { testwords.wo_look(paging.leaf_kva(look, uaddr + 4)) }\n    }\n' + WO_LOOK, 'futex prepare')
+    fx.write_text(one(text, 'use timer\n', 'use testwords\nuse timer\n', 'futex'))
+    with (out / 'kernel/testwords/testwords.lu').open('a') as f:
+        f.write(pathlib.Path(__file__).with_name('worder.lu').read_text())
+
+
 VETO = '\n        if a0 == 0x5105fd27 { jdue.set(a1); return 0 }'
 VETO_ABSENT = '\n        if a0 == 0x5105fd27 { return 0xffffffffffffffda }'
 
@@ -74,6 +121,8 @@ def stage(src, out):
     if has:
         code = code.replace(SELECT_OLD, SELECT_NEW).replace(COMPUTE_OLD, COMPUTE_NEW)
         code = one(code, OPENED, OPENED_NEW, 'fastcall answer')
+        look_hook(out)
+        code = order_hooks(out, code) or code
         fc.write_text(one(code, COMMIT, COMMIT_NEW, 'fastcall answer'))
         sc = out / 'kernel/sched/sched.lu'
         sc.write_text(one(sc.read_text(), PUT, PUT_NEW, 'sched put_field'))

@@ -1,0 +1,56 @@
+
+// --- WAKE-ORDER (tests/mpx6-smp.d/worder-probe.h): the two orders the empty-wake answer rests on, made to matter. ------------
+// A processor may keep a program's store to itself for a while and let a later read pass it. This image keeps one store of the
+// program back in the same way, as a MODEL of that reordering: the program asks for the store and the wake in one marked
+// call, `wo_hold` takes the store at the call's entry, and the first locked instruction on the path to the count's read
+// lets it out (tests/mpx6-smp.d/rp3b-stage.py puts `wo_drain` after each: the permit's open and the wake's fence). Only if
+// neither is there does the store leave after the read. A pause before or after the read gives a waiter on
+// another processor time to come in. One marked call at a time, on one processor, interrupts off.
+var wo_word: u64 = 0 // the kernel address of the word whose store is held, 0 none
+var wo_place: u64 = 0 // where to pause: 1 before the count's read, 2 after it
+var wo_spin: u64 = 0 // for how many cycles
+var wo_cpu: u64 = 0 // the marked call's processor, plus one
+
+/// Hold a store of 1 to the word at `word`, then tell the program so at `armed` (both kernel addresses of its own page).
+pub fn wo_hold(armed: u64, word: u64, place: u64, spin: u64) {
+    if armed == 0 || word == 0 {
+        return
+    }
+    // # Safety: this image's one marked call; two aligned words of the caller's own page, found present and writable.
+    unsafe {
+        wo_cpu = percpu.index() + 1 // before the word: a processor lets out only what it holds
+        wo_word = word
+        wo_place = place
+        wo_spin = spin
+        (armed as *u32).atomic_store(1, Order.seq_cst)
+    }
+}
+
+/// The held store leaves the processor.
+pub fn wo_drain() {
+    // # Safety: as `wo_hold`; the processor that holds the store alone lets it out, interrupts off since it was held.
+    unsafe {
+        if wo_word != 0 && wo_cpu == percpu.index() + 1 {
+            (wo_word as *u32).atomic_store(1, Order.seq_cst)
+            wo_word = 0
+        }
+    }
+}
+
+/// The pause at `place`, when the marked call asked for it.
+pub fn wo_pause(place: u64) {
+    // # Safety: as `wo_hold`.
+    let n = unsafe { if wo_place == place && wo_cpu == percpu.index() + 1 { wo_spin } else { 0 } }
+    if n != 0 {
+        // # Safety: as above; a pause is taken once.
+        unsafe { wo_place = 0 }
+        rp_spin(n)
+    }
+}
+
+/// A marked wait's pause between its last look at the word and its park, the program told at `looked`.
+pub fn wo_look(looked: u64) {
+    // # Safety: an aligned word of the caller's own page, found present and writable.
+    unsafe { (looked as *u32).atomic_store(1, Order.seq_cst) }
+    rp_spin(60000000)
+}
