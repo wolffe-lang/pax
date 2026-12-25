@@ -268,10 +268,17 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
     if !uaccess.readable(pml4, uaddr, 4) {
         return (answer(f, NEG_EFAULT), 0, 0, 0)
     }
+    // A private waiter is counted before its last look at the word (kernel/sched's `fcount_*` say why the order matters);
+    // the two answers below take the count back, and a park keeps it until the thread leaves the FUTEX state.
+    if private {
+        sched.fcount_take(pml4, uaddr)
+    }
     if uaccess.get(pml4, uaddr, 4) != val & 0xffffffff {
+        if private { sched.fcount_drop(pml4, uaddr) }
         return (answer(f, NEG_EAGAIN), 0, 0, 0)
     }
     if passed {
+        if private { sched.fcount_drop(pml4, uaddr) }
         return (answer(f, NEG_ETIMEDOUT), 0, 0, 0)
     }
     (0, key(pml4, uaddr, private), bits, until)

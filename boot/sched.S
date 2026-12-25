@@ -253,6 +253,12 @@ pax_slot_words:
         .globl pax_old_spaces
 pax_old_spaces:
         .zero 64 * 8
+        /* How many threads wait on private futexes, by a hash of address
+           space and address (kernel/sched's `fcount_*`): 512 KiB. */
+        .p2align 6
+        .globl pax_futex_counts
+pax_futex_counts:
+        .zero 65536 * 8
         .p2align 6
         .globl pax_pid_hint
 pax_pid_hint:
