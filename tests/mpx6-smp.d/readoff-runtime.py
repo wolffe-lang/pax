@@ -77,8 +77,8 @@ def evaluate(text, stopped=False):
                     why.append(f'{v[name]} {what}')
         else:
             if v['rounds'] != EXECS or v['ended'] != EXECS:
-                why.append(f"{v['ended']} of {v['rounds']} execs ended in the new image's exit 0 (the last other status "
-                           f"{v['last']})")
+                why.append(f"{v['ended']} of {v['rounds']} execs ended in the new image's exit 0 (the last other "
+                           + ('did not end in 10 s' if v['last'] == -1 else f"status {v['last']}") + ')')
             if v['waits'] < EXEC_MET:
                 why.append(f"{v['waits']} execs waited for the reader, {EXEC_MET} wanted")
     if stopped or len(re.findall(r'^SMP-READOFF done\r?$', text, re.M)) != 1:
