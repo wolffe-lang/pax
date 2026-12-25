@@ -1,0 +1,413 @@
+//! keys — key presses and releases, one bounded queue a reader: what
+//! /dev/keys0 gives a display server.
+//!
+//! **The producers** are kernel/xhci's keyboards (`attach`, `event` for each
+//! key of a boot report that changed, `detach`) and the i8042's
+//! (kernel/console: `ps2_attach`, `ps2` for each byte). Each keyboard has a
+//! number (1, 2, … in the order they came, never used again in a boot) and a
+//! map of the keys down on it, so a key already down is no new press: the
+//! repeats a PS/2 keyboard sends stop here. There is no keymap and no repeat;
+//! a key is its USB HID usage (page 7). The console is fed beside this, not
+//! from it, and is what it was.
+//!
+//! **Who is given records** is `give`'s word: nobody until it is called, and
+//! then what is typed is neither queued nor told by `state`, so a password
+//! typed at the console never reaches a reader. Nothing in a shipped kernel
+//! calls it yet: the display's holder will be given them, by its process. The
+//! test words' `pax.keysopen` gives them to every reader (EVERY) for
+//! tests/mpx6-display.
+//!
+//! **A record** is RECORD (32) bytes, little-endian, its first 16 laid out as
+//! kernel/mouse's:
+//!
+//!     0   u64  time      CLOCK_MONOTONIC's nanoseconds when the key came
+//!     8   u32  seq       the reader's record number, from 1, lost ones counted
+//!     12  u16  device    the keyboard's number
+//!     14  u8   kind      3, a key's
+//!     15  u8   flags     1 EDGE, 4 GONE, 8 LOST, 16 NEW
+//!     16  u16  page      the HID usage page, 7 (0 for NEW and GONE)
+//!     18  u16  usage     the HID usage
+//!     20  u32  value     1 pressed, 0 let go
+//!     24  u16  modifiers this keyboard's after the edge, bit n usage E0 + n
+//!     26       zero
+//!
+//! NEW: a keyboard this reader has not been told of (several come in no
+//! promised order). GONE: it left, after a
+//! release for each key still down on it. LOST: records were lost before
+//! this one.
+//!
+//! **The bound**: a frame a reader, CAP records. An edge is never merged, so
+//! a full queue loses the new record: counted, its number skipped, the next
+//! one put says LOST. A lost release would be a key down for ever, so a
+//! reader that sees LOST asks `state`, the keys down on a keyboard and the
+//! number of the last record that includes.
+//!
+//! Every call saves IF, clears it and restores it, as kernel/mouse's do; the
+//! producers run in an interrupt, the readers in system calls, all under the
+//! kernel lock. Whoever puts a record (a producer answered true, `give`)
+//! wakes the readers with kernel/sched's `wake_pipes`. No heap.
+use frames
+use log
+use ps2_keys
+use sync
+
+/// A record's size in bytes.
+pub const RECORD: u64 = 32
+/// Records a reader's queue holds (a frame, its first 64 bytes the books).
+pub const CAP: u64 = 126
+/// Readers at once.
+pub const READERS: u64 = 8
+/// Keyboards at once.
+pub const DEVICES: u64 = 16
+
+/// A record's kind (kernel/mouse has 1 and 2).
+pub const KIND: u64 = 3
+/// Flag: a key went down or was let go.
+pub const EDGE: u64 = 1
+/// Flag: the keyboard left.
+pub const GONE: u64 = 4
+/// Flag: records were lost before this one.
+pub const LOST: u64 = 8
+/// Flag: the keyboard is new to this reader.
+pub const NEW: u64 = 16
+/// The HID usage page of every edge: Keyboard/Keypad.
+pub const PAGE: u64 = 7
+
+/// `give`: nobody is given records.
+pub const NOBODY: u64 = 0
+/// `give`: every reader is.
+pub const EVERY: u64 = 1
+
+// The state frame's words: 0..7 the readers' frames (0 free); 8 the next
+// keyboard number; 9 `give`'s word; 10 edges; 11 records put; 12 records
+// lost; 13 keyboards ever; 14 readers ever; 15 the PS/2 keyboard's number; 16
+// its state between bytes (kernel/ps2_keys); from 24 the keyboards, eight
+// words each: number (0 free), then 256 bits, one a usage, set while down.
+const S_NEXT: u64 = 8
+const S_GIVEN: u64 = 9
+const S_EDGES: u64 = 10
+const S_RECORDS: u64 = 11
+const S_LOST: u64 = 12
+const S_ATTACHED: u64 = 13
+const S_OPENED: u64 = 14
+const S_PS2: u64 = 15
+const S_PS2_STEP: u64 = 16
+const S_DEVS: u64 = 24
+const DEVWORDS: u64 = 8
+
+// A reader's frame: words 0 head, 1 count, 2 the last seq, 3 a LOST owed to
+// the next record, 4 changes (records put); records at 64.
+const Q_HEAD: u64 = 0
+const Q_COUNT: u64 = 1
+const Q_SEQ: u64 = 2
+const Q_OWED: u64 = 3
+const Q_CHANGES: u64 = 4
+const Q_RECORDS: u64 = 64
+
+var books: u64 = 0
+
+fn get(a: u64, i: u64) -> u64 { unsafe { ((a + i * 8) as *u64).read_volatile() } }
+fn put(a: u64, i: u64, v: u64) { unsafe { ((a + i * 8) as *u64).write_volatile(v) } }
+fn add(a: u64, i: u64) { put(a, i, get(a, i) + 1) }
+
+fn page() -> u64 {
+    let p = frames.alloc() else 0
+    if p == 0 { return 0 }
+    let a = p + frames.hhdm()
+    var i: u64 = 0
+    while i < 512 { put(a, i, 0); i += 1 }
+    a
+}
+
+fn st() -> u64 { unsafe { books } }
+
+/// The state, made once: the first keyboard, reader or `give`. IF clear.
+fn start() -> bool {
+    if st() == 0 {
+        let p = page()
+        if p != 0 { put(p, S_NEXT, 1); unsafe { books = p } }
+    }
+    st() != 0
+}
+
+/// Whether a keyboard ever came: /dev/keys0 is there from then on.
+pub fn started() -> bool { st() != 0 && get(st(), S_ATTACHED) != 0 }
+
+/// Keyboard `dev`'s entry, 0 when it is not there.
+fn entry(dev: u64) -> u64 {
+    let s = st()
+    if s == 0 || dev == 0 { return 0 }
+    var i: u64 = 0
+    while i < DEVICES {
+        let e = s + (S_DEVS + i * DEVWORDS) * 8
+        if get(e, 0) == dev { return e }
+        i += 1
+    }
+    0
+}
+
+/// Entry `e`'s modifiers: usages E0 to E7, the map's bits 224 to 231.
+fn mods(e: u64) -> u64 { (get(e, 4) >> 32) & 0xff }
+
+/// One record into queue `q`: whether it went in.
+fn put_one(q: u64, now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u64) -> bool {
+    let seq = (get(q, Q_SEQ) + 1) & 0xffffffff
+    put(q, Q_SEQ, seq)
+    let n = get(q, Q_COUNT)
+    if n >= CAP {
+        put(q, Q_OWED, LOST)
+        add(st(), S_LOST)
+        return false
+    }
+    let r = q + Q_RECORDS + ((get(q, Q_HEAD) + n) % CAP) * RECORD
+    put(r, 0, now)
+    put(r, 1, seq | ((dev & 0xffff) << 32) | (KIND << 48) | ((flags | get(q, Q_OWED)) << 56))
+    put(r, 2, if flags & EDGE != 0 { PAGE | (usage << 16) | (value << 32) } else { 0 })
+    put(r, 3, m)
+    put(q, Q_OWED, 0)
+    put(q, Q_COUNT, n + 1)
+    add(q, Q_CHANGES)
+    add(st(), S_RECORDS)
+    true
+}
+
+/// One record to every reader, when anybody is given them.
+fn put_all(now: u64, dev: u64, flags: u64, usage: u64, value: u64, m: u64) -> bool {
+    let s = st()
+    if get(s, S_GIVEN) == NOBODY { return false }
+    var any = false
+    var r: u64 = 0
+    while r < READERS {
+        let q = get(s, r)
+        if q != 0 && put_one(q, now, dev, flags, usage, value, m) { any = true }
+        r += 1
+    }
+    any
+}
+
+/// A NEW record in queue `q` for each keyboard there is.
+fn put_new(q: u64, now: u64) {
+    var i: u64 = 0
+    while i < DEVICES {
+        let e = st() + (S_DEVS + i * DEVWORDS) * 8
+        if get(e, 0) != 0 { let _p = put_one(q, now, get(e, 0), NEW, 0, 0, mods(e)) }
+        i += 1
+    }
+}
+
+/// From here records go to `to` (NOBODY, EVERY). What a queue held is
+/// dropped, and each reader is told of the keyboards again; its record
+/// numbers go on.
+pub fn give(to: u64, now: u64) {
+    let saved = sync.irq_save()
+    if start() {
+        let s = st()
+        put(s, S_GIVEN, to)
+        var r: u64 = 0
+        while r < READERS {
+            let q = get(s, r)
+            if q != 0 {
+                put(q, Q_COUNT, 0)
+                put(q, Q_OWED, 0)
+                if to != NOBODY { put_new(q, now) }
+            }
+            r += 1
+        }
+    }
+    sync.irq_restore(saved)
+}
+
+/// A keyboard came: its number, 0 when DEVICES are there or no frame is
+/// left.
+pub fn attach(now: u64) -> u64 {
+    let saved = sync.irq_save()
+    var dev: u64 = 0
+    if start() {
+        let s = st()
+        var i: u64 = 0
+        while i < DEVICES && dev == 0 {
+            let e = s + (S_DEVS + i * DEVWORDS) * 8
+            if get(e, 0) == 0 {
+                dev = get(s, S_NEXT)
+                put(s, S_NEXT, dev + 1)
+                add(s, S_ATTACHED)
+                put(e, 0, dev)
+                put(e, 1, 0); put(e, 2, 0); put(e, 3, 0); put(e, 4, 0)
+                let _a = put_all(now, dev, NEW, 0, 0, 0)
+            }
+            i += 1
+        }
+    }
+    sync.irq_restore(saved)
+    dev
+}
+
+/// Key `usage` of the keyboard at `e` went `down` or up: whether a reader
+/// was given a record. A key already so is nothing new. IF clear.
+fn edge(e: u64, usage: u64, down: bool, now: u64) -> bool {
+    let w = 1 + usage / 64
+    let bit: u64 = 1 << (usage % 64)
+    let old = get(e, w)
+    if (old & bit != 0) == down { return false }
+    put(e, w, old ^ bit)
+    add(st(), S_EDGES)
+    put_all(now, get(e, 0), EDGE, usage, if down { 1 } else { 0 }, mods(e))
+}
+
+/// Key `usage` (1 to 255, HID page 7) of keyboard `dev` went `down` or up.
+/// Whether any reader was given a record: the caller wakes them.
+pub fn event(dev: u64, usage: u64, down: bool, now: u64) -> bool {
+    let saved = sync.irq_save()
+    let e = entry(dev)
+    let any = e != 0 && usage != 0 && usage < 256 && edge(e, usage, down, now)
+    sync.irq_restore(saved)
+    any
+}
+
+/// Keyboard `dev` left: each key still down let go, then GONE. Whether any
+/// reader was given a record.
+pub fn detach(dev: u64, now: u64) -> bool {
+    let saved = sync.irq_save()
+    let e = entry(dev)
+    var any = false
+    if e != 0 {
+        var u: u64 = 1
+        while u < 256 {
+            if edge(e, u, false, now) { any = true }
+            u += 1
+        }
+        if put_all(now, dev, GONE, 0, 0, 0) { any = true }
+        put(e, 0, 0)
+    }
+    sync.irq_restore(saved)
+    any
+}
+
+/// The i8042's keyboard: its controller answered (kernel/console).
+pub fn ps2_attach(now: u64) {
+    let dev = attach(now)
+    if dev != 0 { put(st(), S_PS2, dev) }
+}
+
+/// One byte from the i8042's keyboard, scan code set 1. Whether any reader
+/// was given a record.
+pub fn ps2(b: u64, now: u64) -> bool {
+    let s = st()
+    if s == 0 || get(s, S_PS2) == 0 { return false }
+    let (next, usage, what) = ps2_keys.step(get(s, S_PS2_STEP), b)
+    put(s, S_PS2_STEP, next)
+    if what == ps2_keys.NONE { return false }
+    let dev = get(s, S_PS2)
+    let a = event(dev, usage, what != ps2_keys.UP, now)
+    let z = what == ps2_keys.BOTH && event(dev, usage, false, now)
+    a || z
+}
+
+/// A reader: its number (1 to READERS), 0 when every one is taken or no
+/// frame is left. Its queue starts with a NEW for each keyboard when it is
+/// given records, else empty.
+pub fn open(now: u64) -> u64 {
+    let saved = sync.irq_save()
+    var got: u64 = 0
+    if start() {
+        let s = st()
+        var r: u64 = 0
+        while r < READERS && got == 0 {
+            if get(s, r) == 0 {
+                let q = page()
+                if q == 0 { r = READERS } else {
+                    put(s, r, q)
+                    add(s, S_OPENED)
+                    if get(s, S_GIVEN) != NOBODY { put_new(q, now) }
+                    got = r + 1
+                }
+            }
+            r += 1
+        }
+    }
+    sync.irq_restore(saved)
+    got
+}
+
+fn queue(r: u64) -> u64 {
+    let s = st()
+    if s == 0 || r == 0 || r > READERS { 0 } else { get(s, r - 1) }
+}
+
+/// Reader `r` gives its queue back (what it held is dropped).
+pub fn close(r: u64) {
+    let saved = sync.irq_save()
+    let q = queue(r)
+    if q != 0 {
+        put(st(), r - 1, 0)
+        frames.free(q - frames.hhdm())
+    }
+    sync.irq_restore(saved)
+}
+
+/// How many records reader `r` has waiting.
+pub fn pending(r: u64) -> u64 {
+    let q = queue(r)
+    if q == 0 { 0 } else { get(q, Q_COUNT) }
+}
+
+/// How many records were ever put in reader `r`'s queue: what an
+/// edge-triggered wait compares.
+pub fn changes(r: u64) -> u64 {
+    let q = queue(r)
+    if q == 0 { 0 } else { get(q, Q_CHANGES) }
+}
+
+/// Reader `r`'s oldest record taken, its four words; the second is 0 when
+/// there was none (a record's never is).
+pub fn pull(r: u64) -> (u64, u64, u64, u64) {
+    let saved = sync.irq_save()
+    let q = queue(r)
+    if q == 0 || get(q, Q_COUNT) == 0 { sync.irq_restore(saved); return (0, 0, 0, 0) }
+    let head = get(q, Q_HEAD)
+    let a = q + Q_RECORDS + head * RECORD
+    let out = (get(a, 0), get(a, 1), get(a, 2), get(a, 3))
+    put(q, Q_HEAD, (head + 1) % CAP)
+    put(q, Q_COUNT, get(q, Q_COUNT) - 1)
+    sync.irq_restore(saved)
+    out
+}
+
+/// Whether keyboard `dev` is there.
+pub fn present(dev: u64) -> bool { entry(dev) != 0 }
+
+/// Reader `r`'s last record number, and keyboard `dev`'s modifiers as they
+/// are after it.
+pub fn state(r: u64, dev: u64) -> (u64, u64) {
+    let q = queue(r)
+    let e = entry(dev)
+    if q == 0 { return (0, 0) }
+    (get(q, Q_SEQ), if e == 0 || get(st(), S_GIVEN) == NOBODY { 0 } else { mods(e) })
+}
+
+/// Word `i` (0 to 3) of keyboard `dev`'s 256 bits, one a usage, set while
+/// the key is down; 0 while nobody is given records.
+pub fn down(dev: u64, i: u64) -> u64 {
+    let e = entry(dev)
+    if e == 0 || i > 3 || get(st(), S_GIVEN) == NOBODY { 0 } else { get(e, 1 + i) }
+}
+
+/// How many keyboards there are.
+pub fn keyboards() -> u64 {
+    let s = st()
+    if s == 0 { return 0 }
+    var n: u64 = 0
+    var i: u64 = 0
+    while i < DEVICES { if get(s, S_DEVS + i * DEVWORDS) != 0 { n += 1 }; i += 1 }
+    n
+}
+
+/// `keys: <k> keyboards, <e> edges, <r> records, <l> lost`: one line at the
+/// end of a run, only when a reader ever opened.
+pub fn summary() {
+    let s = st()
+    if s == 0 || get(s, S_OPENED) == 0 { return }
+    log.put("keys: "); log.dec(get(s, S_ATTACHED) as int); log.put(" keyboards, "); log.dec(get(s, S_EDGES) as int)
+    log.put(" edges, "); log.dec(get(s, S_RECORDS) as int); log.put(" records, "); log.dec(get(s, S_LOST) as int)
+    log.put(" lost"); log.end()
+}
