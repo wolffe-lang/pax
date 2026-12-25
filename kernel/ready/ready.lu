@@ -97,6 +97,7 @@
 //! evprobe.c on Linux. No Linux source; no other kernel's, libc's or
 //! event library's source.
 
+use cred
 use event
 use files
 use log
@@ -340,7 +341,7 @@ pub fn epoll_create1(a: u64, flags: u64) -> u64 {
     if flags & !O_CLOEXEC != 0 {
         return neg(EINVAL)
     }
-    let e = event.ep_new()
+    let e = event.ep_new(cred.privileged(a))
     if e == 0 {
         return refuse(a, R_NO_FRAME, ENOMEM)
     }
@@ -410,7 +411,7 @@ pub fn epoll_ctl(a: u64, pml4: u64, ep: u64, op: u64, fd: u64, evp: u64) -> u64 
         if r != event.REGS {
             return neg(EEXIST)
         }
-        let made = event.ep_add(e, of, fd, ev, data)
+        let made = event.ep_add(e, of, fd, ev, data, cred.privileged(a))
         if made == event.REGS {
             return refuse(a, R_REGS, ENOSPC)
         }

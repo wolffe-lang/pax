@@ -363,6 +363,37 @@ fn above_floor() -> bool {
     unsafe { hdr()[0].free } > promised_held()
 }
 
+/// Free memory only root may use, in frames (8 MiB): with this much left,
+/// or less, `alloc_for` refuses everyone else, so that root can still log
+/// in and end what took the rest. A floor, not a count of anything. The
+/// one place it is said.
+pub const ROOT_FLOOR: u64 = 2048
+
+/// Whether `n` frames more can go to a caller who is not root: ROOT_FLOOR
+/// unpromised ones are left after them. Under the frames word.
+fn above_root_floor(n: u64) -> bool {
+    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
+    unsafe { hdr()[0].free } >= promised_held() + ROOT_FLOOR + n
+}
+
+/// `alloc` for what a caller asked the kernel to keep: refused, unless the
+/// caller is `root`, when it would take the free memory below ROOT_FLOOR
+/// (pax#1102). `root` is the caller's to work out: this module is below
+/// the one that knows (kernel/cred's `privileged`), and holds the frames
+/// word here.
+pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
+    let s = sync.acquire(sync.frames())
+    var pa: u64 = 0
+    if above_floor() && (root || above_root_floor(1)) {
+        pa = claim_free() else 0
+    }
+    sync.release(sync.frames(), s)
+    if pa == 0 {
+        return out_of_memory
+    }
+    pa
+}
+
 /// Hand out one free frame: its physical address, a multiple of 4096,
 /// at or above 1 MiB, inside a usable entry, never one already handed
 /// out and not freed since. Row `out_of_memory` when no frame is free.

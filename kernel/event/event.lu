@@ -289,9 +289,10 @@ pub fn watched(e: u64, r: u64) -> u64 {
 }
 
 /// A new epoll object, empty: its number (the physical address of its
-/// first frame), or 0 when no frame is to be had.
-pub fn ep_new() -> u64 {
-    let e = frames.alloc() else 0
+/// first frame), or 0 when no frame is to be had (for a caller who is not
+/// `root`, above kernel/frames' ROOT_FLOOR).
+pub fn ep_new(root: bool) -> u64 {
+    let e = frames.alloc_for(root) else 0
     if e == 0 {
         return 0
     }
@@ -392,7 +393,7 @@ pub fn ep_find(e: u64, of: u64, fd: u64) -> u64 {
 /// Whether slot `r` of object `e` has a frame to lie in: one is taken
 /// when it is the first of its kind (kept until the object is freed);
 /// false when none is to be had.
-fn room(e: u64, r: u64) -> bool {
+fn room(e: u64, r: u64, root: bool) -> bool {
     if r < FIRST_REGS {
         return true
     }
@@ -400,7 +401,7 @@ fn room(e: u64, r: u64) -> bool {
     if ew(e, w) != 0 {
         return true
     }
-    let f = frames.alloc() else 0
+    let f = frames.alloc_for(root) else 0
     put_ew(e, w, f)
     f != 0
 }
@@ -409,7 +410,7 @@ fn room(e: u64, r: u64) -> bool {
 /// cleared the dead): its slot, armed and never answered; REGS when the
 /// object is full, NO_FRAME when it needs a frame and none is to be had
 /// (nothing changed).
-pub fn ep_add(e: u64, of: u64, fd: u64, events: u64, data: u64) -> u64 {
+pub fn ep_add(e: u64, of: u64, fd: u64, events: u64, data: u64, root: bool) -> u64 {
     let high = ew(e, E_HIGH)
     var r: u64 = 0
     while r < high && reg(e, r, R_OF) != 0 {
@@ -419,7 +420,7 @@ pub fn ep_add(e: u64, of: u64, fd: u64, events: u64, data: u64) -> u64 {
         return REGS
     }
     if r == high {
-        if !room(e, r) {
+        if !room(e, r, root) {
             return NO_FRAME
         }
         put_ew(e, E_HIGH, high + 1)

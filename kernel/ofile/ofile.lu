@@ -38,6 +38,10 @@
 //! text a removed file's links read; and the list of its openers. Each of
 //! these was a walk over every open file in the system.
 //!
+//! **Whose memory.** `make`, `join` and `room` are told whether the caller
+//! is root: for anyone else the frames come from above kernel/frames'
+//! ROOT_FLOOR.
+//!
 //! All of it is touched only holding the kernel lock. No region, no heap.
 //! No Linux source; no other kernel's source.
 
@@ -218,18 +222,18 @@ fn place(t: u64) -> u64 {
 
 /// Another frame of records for table `t`, all free: false when no frame
 /// is to be had (nothing kept).
-fn grow(t: u64) -> bool {
+fn grow(t: u64, root: bool) -> bool {
     let n = place(t)
     if n == 0 {
         return false
     }
-    let f = frames.alloc() else 0
+    let f = frames.alloc_for(root) else 0
     if f == 0 {
         return false
     }
     let ra = root_at(t, (n - 1) / RECS / PTRS)
     if rd(ra) == 0 {
-        let m = frames.alloc() else 0
+        let m = frames.alloc_for(root) else 0
         if m == 0 {
             frames.free(f)
             return false
@@ -276,14 +280,15 @@ fn shrink(t: u64, n: u64) {
 /// does what it cannot take back: a free record of each table in hand, or
 /// memory for them. `make` and `join` may still answer 0 (memory went
 /// meanwhile), and every caller takes that answer.
-pub fn room() -> bool {
-    (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.available() >= 4
+pub fn room(root: bool) -> bool {
+    let kept: u64 = if root { 0 } else { frames.ROOT_FLOOR }
+    (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.available() >= kept + 4
 }
 
 /// A new record of table `t`, held once, its other words 0: its number, or
 /// 0 when there is no memory for it. An open file has its serial.
-pub fn make(t: u64) -> u64 {
-    if sw(S_FREE + t) == 0 && !grow(t) {
+pub fn make(t: u64, root: bool) -> u64 {
+    if sw(S_FREE + t) == 0 && !grow(t, root) {
         return 0
     }
     let n = sw(S_FREE + t)
@@ -343,10 +348,10 @@ pub fn find(node: u64) -> u64 {
 
 /// Open file `o` opens `node`: false when there is no memory for the
 /// node's record (nothing changed).
-pub fn join(o: u64, node: u64) -> bool {
+pub fn join(o: u64, node: u64, root: bool) -> bool {
     var r = find(node)
     if r == 0 {
-        r = make(NODES)
+        r = make(NODES, root)
         if r == 0 {
             return false
         }

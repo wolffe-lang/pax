@@ -800,13 +800,14 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
 }
 
 /// A new open file (one reference): its index + 1, or 0 when there is no
-/// memory for it (nothing changed).
-fn of_new(k: u64, n: u64, flags: u64) -> u64 {
-    let o = ofile.make(ofile.FILES)
+/// memory for it (nothing changed; for a caller who is not `root`, above
+/// kernel/frames' ROOT_FLOOR).
+fn of_new(k: u64, n: u64, flags: u64, root: bool) -> u64 {
+    let o = ofile.make(ofile.FILES, root)
     if o == 0 {
         return 0
     }
-    if noted(k) && !ofile.join(o, n) {
+    if noted(k) && !ofile.join(o, n, root) {
         ofile.release(ofile.FILES, o)
         return 0
     }
@@ -1092,7 +1093,7 @@ fn open_new(a: u64, min: u64, k: u64, node: u64, flags: u64) -> u64 {
     }
     var o: u64 = 0
     if has_of(k) {
-        o = of_new(k, node, flags)
+        o = of_new(k, node, flags, cred.privileged(a))
         if o == 0 {
             return neg(ENOMEM)
         }
@@ -3423,7 +3424,7 @@ pub fn unix_accept(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, flags: u64)
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
+    if !of_room(a) {
         return neg(ENOMEM)
     }
     let c = unix.dequeue(r)
@@ -4649,8 +4650,8 @@ pub fn umask(a: u64, m: u64) -> u64 {
 /// Whether a new open file could be made now: asked before what cannot be
 /// taken back (a name made, a connection taken off its queue). The making
 /// itself may still be refused.
-fn of_room() -> bool {
-    ofile.room()
+fn of_room(a: u64) -> bool {
+    ofile.room(cred.privileged(a))
 }
 
 /// px50: the new open file `o` (index + 1) of a file records the
@@ -4792,7 +4793,7 @@ pub fn open_finish(
         if lowest_free(a, 0) == FDS {
             return neg(EMFILE)
         }
-        if !of_room() {
+        if !of_room(a) {
             return neg(ENOMEM)
         }
         let (su, sg, _dg) = stamp(a, rf(par))
@@ -5079,7 +5080,7 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
+    if !of_room(a) {
         return neg(ENOMEM)
     }
     // px25: /proc/<pid>/status reads the named process's area
@@ -6144,7 +6145,7 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     if has_writer(n) || tree.mapped_writer(rf(n)) {
         return (0, neg(ETXTBSY))
     }
-    let o = of_new(K_FILE, n, O_RDONLY | O_EXE)
+    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, cred.privileged(a))
     if o == 0 {
         return (0, neg(ENOMEM))
     }
@@ -6269,7 +6270,7 @@ pub fn exec_kernel(pa: u64, pl: u64) -> (u64, u64) {
         return (0, 1)
     }
     let n = ino_node(found)
-    let o = of_new(K_FILE, n, O_RDONLY | O_EXE)
+    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, true)
     if o == 0 {
         return (0, 1)
     }
@@ -9197,7 +9198,7 @@ fn fifo_open(a: u64, i: u64, flags: u64) -> u64 {
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
+    if !of_room(a) {
         return neg(ENOMEM)
     }
     var p = p0
