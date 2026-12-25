@@ -53,7 +53,8 @@ def run():
         put(inputs / 'roots/ca-roots.der')
         put(source / 'user/roots.pin', f'ROOTS_DER_SHA256={fixture_digest}\n'.encode())
         for name in ('ssh_known_hosts', 'pax-boot.d/burrowd', 'sudo/sudoers', 'pax-release',
-                     'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net'):
+                     'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net',
+                     'units/burrowd.unit', 'units/burrowd-key.unit', 'units/logd.unit', 'units/libexec/burrowd-key'):
             put(source / 'user' / name)
         put(source / 'user/install/games.txt', b'')
         # The assembler checks the package map it emits with the tree's own checker, as the map's fixture does.
