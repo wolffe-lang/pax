@@ -150,12 +150,11 @@ pub fn start(pml4: u64) -> bool {
         set_why(W_HHDM)
         return false
     }
-    let cache = if pat_wc() { PAT_4K | PWT } else { PCD | PWT }
-    set_wc(if cache == PAT_4K | PWT { 1 } else { 0 })
+    set_wc(if pat_wc() { 1 } else { 0 })
     let bytes = pitch * h
     var off: u64 = 0
     while off < bytes {
-        let r = paging.map(pml4, va + off, va - hhdm + off, paging.RW | paging.NX | cache) else 9
+        let r = paging.map(pml4, va + off, va - hhdm + off, paging.RW | paging.NX | cache()) else 9
         if r == 9 {
             set_why(W_MAP)
             return false
@@ -280,6 +279,12 @@ pub fn report() {
     log.dec(screen.lost() as int)
     log.put(" lost")
     log.end()
+}
+
+/// The memory type `start` mapped the framebuffer with, a 4 KiB leaf's bits:
+/// any other mapping of it must have the same.
+pub fn cache() -> u64 {
+    if get_wc() == 1 { PAT_4K | PWT } else { PCD | PWT }
 }
 
 /// Whether the framebuffer is mapped write-combining.
