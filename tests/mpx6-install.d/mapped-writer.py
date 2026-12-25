@@ -26,6 +26,7 @@ PHASES = {'GPT': ['gpt'], 'FAT': ['fat', *(f'mkdir-{i}' for i in range(4)), *(f'
           'EXT3': ['root'], 'BIOS': []}
 BLOCK = 'PASS I-confirm-MAPPED-BIOS-BLOCK: opaque producer refused before spawn'
 BIOS_REFUSAL = 'BIOS boot-loader installation is not supported in confirmed mode. Use the guided installer (run pax-install with no arguments). No changes made.'
+BIOS_WORDLESS = 'FAIL I-confirm-BIOS-PREFLIGHT: a BIOS request was refused without its exact words'
 BIOS_PREFLIGHT = 'PASS I-confirm-BIOS-PREFLIGHT: no BIOS writer plan; UEFI plan has eleven solely mapped native stages'
 CONTENDED = 'CLAIM competing exclusive open and mount blocked'
 
@@ -73,6 +74,7 @@ def reference(dt, candidate, family, tree, attrs):
 
 
 def proof(family, plant, text):
+    """'' when the receipts prove the row, or the row's own FAIL line; anything else raises."""
     lines = text.splitlines()
     fails = [s for s in lines if s.startswith('FAIL ')]
     mapped = [(i,m[1],m[2],int(m[3])) for i,s in enumerate(lines)
@@ -81,6 +83,10 @@ def proof(family, plant, text):
         raise RuntimeError('malformed writer line')
     blocked = [i for i,s in enumerate(lines) if s==CONTENDED]
     if family == 'BIOS':
+        if (not (plant or fails or mapped) and len(blocked)==2 and lines.count(BLOCK)==1
+                and lines.count(BIOS_PREFLIGHT)==1 and BIOS_REFUSAL not in lines
+                and blocked[0]<lines.index(BIOS_PREFLIGHT)<blocked[1]<lines.index(BLOCK)):
+            return BIOS_WORDLESS
         if (plant or fails or mapped or len(blocked)!=2 or lines.count(BLOCK)!=1 or
                 lines.count(BIOS_REFUSAL)!=1 or lines.count(BIOS_PREFLIGHT)!=1 or
                 not (blocked[0]<lines.index(BIOS_REFUSAL)<lines.index(BIOS_PREFLIGHT)<blocked[1]<lines.index(BLOCK))):
@@ -99,6 +105,7 @@ def proof(family, plant, text):
                 or any(offset==1 or not (blocked[i+1] < at) or (i+2<len(blocked) and at>=blocked[i+2])
                        for i,(at,_,_,offset) in enumerate(mapped))):
             raise RuntimeError('missing shared-offset change or contention witnesses')
+    return ''
 
 
 def prepare(a, here):
@@ -155,14 +162,18 @@ def run_prepared(a, here):
         after = E['digests'](here,'after.sha256',(stick,disk))
         if (after[stick.name],after[disk.name])!=(expected['live'],expected['target_after']):
             raise RuntimeError('whole-disk contents differed from the preboot prediction')
-        proof(a.family,a.plant,text)
+        red = proof(a.family,a.plant,text)
     finally:
         D['publish_guest'](a.family.lower(),here)
         if 'PAX_SCREEN_RECORDS' in os.environ:
             out = Path(os.environ['PAX_SCREEN_RECORDS'])/a.family.lower()
             for name in ('run','prediction.json'):
                 shutil.copyfile(here/name,out/name)
+    if red:
+        print(red,flush=True)
+        return 1
     print(f'PROVED {a.family}: {"plant" if a.plant else "candidate"}; real guest halt, exact receipts and whole-image prediction',flush=True)
+    return 0
 
 
 def main():
@@ -181,7 +192,7 @@ def main():
     if not a.boot_prepared:
         prepare(a,here)
     if not a.setup_only:
-        run_prepared(a,here)
+        return run_prepared(a,here)
     return 0
 
 
