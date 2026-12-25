@@ -155,7 +155,6 @@ pub fn rf_area(a: u64) -> bool {
     true
 }
 pub fn rf_copy(dst: u64, src: u64, n: u64) {
-    let _held = rf_at(3)
     let half = n / 2
     bcopy(dst, src, half)
     let _torn = rf_at(4)
@@ -164,11 +163,11 @@ pub fn rf_copy(dst: u64, src: u64, n: u64) {
 '''
 REAL = {  # the points in the kernel's own functions: (its text, the same held still)
     'fastcall': [('    if which != READ {\n        count(off)\n', '    if which == READ { tree.rf_count(outcome == 0) }\n    if which != READ {\n        count(off)\n'),
+                 ('    let run = if s2 == 0 { k }', '    let _held = tree.rf_at(3)\n    let run = if s2 == 0 { k }'),
                  ('unsafe { pax_tree_copy(d, s, c) }', 'tree.rf_copy(d, s, c)')],
     'files': [('    let s = now_at(a, A_FDSEQ)\n', '    if tree.rf_area(a) && get(a, A_CWD) == 0xffffffffffffffff { return tree.NONE }\n    let s = now_at(a, A_FDSEQ)\n'),
-              ('    let n = now_at(a, fdw(fd, D_NODE))\n', '    let _held = tree.rf_at(1)\n    let n = now_at(a, fdw(fd, D_NODE))\n'),
-              ('    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {\n', '    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {\n        // # Safety: as `ro_seq`.\n        unsafe { ro_moved = ro_moved + 1 }\n')],
-    'tree': [('    if barred(i) || !on_volume(i)', '    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n    if barred(i) || !on_volume(i)'),
+              ('    let n = now_at(a, fdw(fd, D_NODE))\n', '    let _held = tree.rf_at(1)\n    let n = now_at(a, fdw(fd, D_NODE))\n    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {\n        // # Safety: as `ro_seq`.\n        unsafe { ro_moved = ro_moved + 1 }\n    }\n')],
+    'tree': [('pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n', 'pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n'),
              ('    let d = ig(i, I_DEPTH)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
               '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n')]}
 REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1); return 0 }'
