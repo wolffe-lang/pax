@@ -6,16 +6,19 @@ then every reader already inside waited for) and lets them in again after (`unba
 mark takes the locked path; it never waits. This row holds, from the source alone:
   (a) kernel/tree has the pair, bar_readers marks before it waits (sched.readers_gone), and nothing else writes the marks;
   (b) every write site of kernel/tree that a reader could meet is in SITES with its class, and every line of SITES is
-      found. A site is a store of an inode word a read uses (WORDS), a store in an index or leaf frame (`wr(`), a frame
-      given back (`give(`), a side word (`put_side(`), or bytes written (`bcopy(`, `zero(`, `from_user(`). The classes:
+      found. A site is a store of an inode word a read uses (WORDS, and every other name kernel/tree gives the same
+      word: the number decides), a store whose word is no such name (`word`), a store in an index or leaf frame
+      (`wr(`), a frame given back (`give(`), a side word (`put_side(`), or bytes written (`bcopy(`, `zero(`, `from_user(`). The classes:
         barred   lies between bar_readers(X) and unbar_readers(X) in its function;
         within   its whole function runs barred: every call of it in kernel/tree is a barred line, or in a function
                  that is itself within;
         publish  one store that makes a finished page, table or size visible: a reader sees it or does not;
         fresh    a record, frame or list no descriptor names yet, or that was never published;
         dir      a directory's, a link's, a FIFO's or a mount's: such a read answers regular files alone;
+        memory   a time of an inode in memory, in the place of a volume file's read words, which a read uses only for a
+                 volume's file: its function has returned for a volume's inode, or is reached for one in memory alone;
         private  a buffer that is no page of a file (a caller's page, a user's page, a volume's block);
-        held     bits a read does not use (the call stamp, the shared and referenced marks, the chain, permissions);
+        held     bits a read does not use (the call stamp, the count of writable mappings, the shared and referenced marks, the chain, permissions);
   (c) no `return` leaves a barred stretch, and each bar_readers is matched in its function;
   (d) a barred stretch never gives the kernel lock back: no call on a barred line reaches klock.give_for_call,
       kernel/block's gap or breathe, or kernel/sched's run_next. A thread ended while it waited there would leave its
@@ -38,19 +41,24 @@ import tempfile
 
 parse = runpy.run_path(str(pathlib.Path(__file__).with_name('fs-census.py')))['parse']
 WORDS = ('I_MODE', 'I_SIZE', 'I_ROOT', 'I_DEPTH', 'I_BACK', 'I_BACKLEN', 'I_VW', 'I_VSA', 'I_VSB')
-SITE = [(w, re.compile(rf'(?<![\w.])ip\(\w+, {w},')) for w in WORDS] + [
-    ('wr', re.compile(r'(?<![\w.])wr\(')), ('give', re.compile(r'(?<![\w.])give\(')),
+INODE = r'(?<![\w.])ip\((?:[^(),]|\((?:[^()]|\([^()]*\))*\))+, '  # ip( and its first argument, whatever it is
+CONST = re.compile(r'^(?:pub )?const (I_[A-Z0-9_]+): u64 = (\d+)', re.M)
+SITE = [('word', re.compile(INODE + r'(?!I_[A-Z0-9_]+,)')), ('wr', re.compile(r'(?<![\w.])wr\(')), ('give', re.compile(r'(?<![\w.])give\(')),
     ('side', re.compile(r'(?<![\w.])put_side\(')), ('bytes', re.compile(r'(?<![\w.])(?:bcopy|zero|from_user)\('))]
 # the accessors and the marks themselves
 PLUMBING = {'wr', 'ip', 'put_side', 'give', 'bcopy', 'zero', 'from_user', 'to_user', 'put_st', 'put_vf', 'put_mw',
             'bar_readers', 'unbar_readers', 'put_bar'}
-CLASSES = ('barred', 'within', 'publish', 'fresh', 'dir', 'private', 'held')
-B, W, P, F, D, V, H = CLASSES
+CLASSES = ('barred', 'within', 'publish', 'fresh', 'dir', 'memory', 'private', 'held')
+B, W, P, F, D, M, V, H = CLASSES
 GIVES = {('klock', 'give_for_call'), ('block', 'gap'), ('block', 'breathe'), ('sched', 'run_next')}
 # function -> {site kind: the class of each of its sites, in the order of the source}
 SITES = {
     'grab': {'bytes': [F]},
-    'inode_new': {'wr': [P], 'I_MODE': [F], 'side': [F]},
+    'inode_new': {'word': [F], 'wr': [P], 'I_MODE': [F], 'side': [F], 'I_ATIME': [F], 'I_MTIME': [F], 'I_CTIME': [F]},
+    'map_hold': {'I_WRMAP': [H]},
+    'map_release': {'I_WRMAP': [H]},
+    'touch_read': {'I_ATIME': [M]},
+    'touch_change': {'I_MTIME': [M], 'I_CTIME': [M]},
     'inode_free': {'I_MODE': [B]},
     'mark_page': {'wr': [H]},
     'data_frame': {'give': [F], 'bytes': [F]},
@@ -69,8 +77,16 @@ SITES = {
     'remove': {'I_SIZE': [D]},
     'anon': {'I_SIZE': [F]},
     'target': {'bytes': [V]},
-    'set_mode': {'I_MODE': [H]},
-    'chown': {'I_MODE': [H]},
+    'symlink': {'I_MTIME': [M], 'I_CTIME': [M]},
+    'link': {'I_CTIME': [M]},
+    'set_mode': {'I_MODE': [H], 'I_CTIME': [M]},
+    'chown': {'I_MODE': [H], 'I_CTIME': [M]},
+    'set_times': {'I_ATIME': [M], 'I_MTIME': [M], 'I_CTIME': [M]},
+    'drop_file': {'I_CTIME': [M]},
+    'drop_dir': {'I_CTIME': [M]},
+    'rename': {'I_CTIME': [M]},
+    'guard': {'I_GUARD': [D]},
+    'unguard': {'I_GUARD': [D]},
     'stamp': {'side': [H]},
     'vframe': {'bytes': [F]},
     'vwords': {'I_VW': [P, B], 'I_SIZE': [B], 'I_VSA': [B], 'I_VSB': [B]},
@@ -85,10 +101,22 @@ SITES = {
     'vroot_new': {'side': [D], 'wr': [H]},
     'attach': {'side': [D]},
     'unmount': {'I_MODE': [D], 'side': [D, D]},
-    'adopt': {'I_MODE': [F], 'I_SIZE': [F], 'I_BACK': [F], 'I_BACKLEN': [F]},
+    'adopt': {'I_MODE': [F], 'I_SIZE': [F], 'I_BACK': [F], 'I_BACKLEN': [F],
+              'I_ATIME': [F] * 1, 'I_MTIME': [F] * 1, 'I_CTIME': [F] * 1},
 }
 # functions with no site of their own that must run barred too: they call the ones above
 INSIDE = {'vtruncate'}
+
+
+def words(root, why):
+    """The names of every inode word a read uses: WORDS, and any other constant of kernel/tree with the number of one."""
+    src = pathlib.Path(root, 'kernel/tree/tree.lu')
+    number = {m[1]: int(m[2]) for m in CONST.finditer(src.read_text() if src.exists() else '')}
+    why += [f'(b) kernel/tree has no number for {w}' for w in WORDS if w not in number]
+    used = {number[w] for w in WORDS if w in number}
+    return sorted(set(WORDS) | {w for w, n in number.items() if n in used})
+
+
 BAR = re.compile(r'(?<![\w.])bar_readers\((\w+)\)')
 UNBAR = re.compile(r'(?<![\w.])unbar_readers\((\w+)\)')
 CALLS = re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
@@ -146,7 +174,8 @@ def clause_a(fns, why):
             why.append(f'(a) {key[0]}.{key[1]} names the marks')
 
 
-def clause_b(fns, why):
+def clause_b(fns, names, why):
+    site = [(w, re.compile(INODE + w + ',')) for w in names] + SITE
     barred, found, lines_of = {}, collections.defaultdict(dict), {}
     tree = sorted(k[1] for k in fns if k[0] == 'tree' and fns[k][0] == 'kernel/tree/tree.lu')
     for name in tree:
@@ -154,7 +183,7 @@ def clause_b(fns, why):
         barred[name] = stretches(lines, why, name)
         if name in PLUMBING:
             continue
-        for kind, pat in SITE:
+        for kind, pat in site:
             at = [k for k, (_n, c) in enumerate(lines) for _m in pat.finditer(c)]
             if at:
                 found[name][kind] = at
@@ -233,7 +262,7 @@ def evaluate(root):
     fns, _decl = parse(root)
     why = []
     clause_a(fns, why)
-    barred, lines_of, count = clause_b(fns, why)
+    barred, lines_of, count = clause_b(fns, words(root, why), why)
     clause_d(fns, barred, lines_of, why)
     clause_e(fns, why)
     return why, count
@@ -260,7 +289,7 @@ BLOCK = 'kernel/block/block.lu'
 
 def good():
     """A tree with every declared site in its declared place."""
-    line = {'wr': 'wr(at, 0)', 'give': 'give(pa)', 'side': 'put_side(i, 0)', 'bytes': 'zero(dst, 8)'}
+    line = {'word': 'ip(i, w, 0)', 'wr': 'wr(at, 0)', 'give': 'give(pa)', 'side': 'put_side(i, 0)', 'bytes': 'zero(dst, 8)'}
     out = [f'const {w}: u64 = {n}' for n, w in enumerate(WORDS)] + ['const I_NLINK: u64 = 90', 'const I_SHARED: u64 = 1']
     out += ['use sched', 'extern "c" let pax_tree_bars: *u64', 'fn put_bar(i: u64, n: u64) {',
            '    unsafe { ((pax_tree_bars as u64 + i * 8) as *u64).write_volatile(n) }', '}',
@@ -270,6 +299,8 @@ def good():
            'pub fn write(i: u64) {', '    bar_readers(i)', '    write_barred(i)', '    vwrite(i)', '    truncate_barred(i)',
            '    vtruncate(i)', '    zero_frames(i)', '    cut(i)', '    unbar_readers(i)', '}',
            'fn vtruncate(i: u64) {', '    cut(i)', '}']
+    used = {k for kinds in SITES.values() for k in kinds if k.startswith('I_')} - set(WORDS)
+    out[:0] = [f'const {w}: u64 = 0' for w in sorted(used)]
     for name, kinds in SITES.items():
         sites = [(kind, n, cls, line.get(kind, f'ip(i, {kind}, 0)'))
                  for kind, classes in kinds.items() for n, cls in enumerate(classes)]
