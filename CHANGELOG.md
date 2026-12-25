@@ -415,6 +415,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and its status, as Linux does, and exactly one signal. Children with one thread are the control. A
   round whose parent stopped waiting before the child had ended is not read, and too few rounds left is no reading. A
   child that is there to collect though no signal came is a failure.
+- **The kernel counts the threads that wait on private futexes.** A table of 65,536 counts, by a hash of address space
+  and address, is raised before a private `FUTEX_WAIT` looks at its word for the last time and lowered when the thread
+  leaves the wait, by whatever way. Nothing reads it to decide anything yet: it is there so that a wake can learn that
+  nobody waits without taking the kernel lock. It takes 512 KiB of memory. `/proc/pax-cpus` has a new line, `futex
+  counts sum N waiting W`: the table's sum and the threads found waiting, equal unless the count is wrong.
+  tests/mpx6-smp: FUTEX-COUNT reads both at 20 points where the number is known; FUTEX-COUNT-STATIC holds the order.
+
 - **A private futex is its address space and address, not the page frame behind it** (the private half of #924).
   PAX matched every futex by its word's physical address. For a futex with `FUTEX_PRIVATE_FLAG` that went wrong when
   the frame changed or was used again: a waiter on a never-written page of a private file mapping (a program's
