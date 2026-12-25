@@ -856,6 +856,8 @@ expect("P2 init, the boot hooks, logd and burrowd's rows reach mpx6-services, wh
 for one in ("user/pax-boot.d/logd", "user/logd/logd.lu", "tests/mpx5-burrowd.d/rows.py", "user/burrow.pin"):
     expect("P2 %s reaches mpx6-services" % one, plan([one], **pr), "pr", has=["mpx6-services", "mpx6-logs"],
            lacks=["mpx2-heap"])
+expect("P2 the drivers' stand-in for QEMU's monitor reaches both suites that test with it",
+       plan(["tests/mpx5-init.d/monitor.py"], **pr), "pr", ["mpx5-init", "mpx6-services"])
 expect("P2 who a process is reaches mpx6-services with the user suites (@user)",
        plan(["kernel/cred/cred.lu"], **pr), "pr", has=["mpx6-services", "mpx5-trash"], lacks=["mpx2-heap"])
 # px90: den's pin, builder, keys and rows are mpx5-den's; its installer
