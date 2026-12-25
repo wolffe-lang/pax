@@ -1,7 +1,7 @@
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
-@@ -278,4 +278,5 @@
+@@ -288,4 +288,5 @@
  /// Entry `i` of the table at physical `t`, through the HHDM.
  fn entry(t: u64, i: u64) -> u64 {
 +    testwords.turn() // each table read while the counted search runs
@@ -10,43 +10,43 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -528,4 +528,5 @@
+@@ -608,4 +608,5 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
          if lo != 0 && pg >= lo && pg < hi_of(a, i) {
-@@ -587,4 +588,5 @@
+@@ -670,4 +671,5 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let rl = get(a, A_RESV + i * 2)
          if rl != 0 && rl < hi && hi_of(a, i) > lo {
-@@ -596,4 +598,5 @@
+@@ -679,4 +681,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let rl = mw(a, r, M_LO)
          if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
-@@ -772,4 +775,5 @@
+@@ -876,4 +879,5 @@
              continue
          }
 +        testwords.cand()
          tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
          let lo = top - n
-@@ -780,4 +784,5 @@
+@@ -884,4 +888,5 @@
          var i: u64 = 0
          while i < RESV {
 +            testwords.turn()
              let rl = get(a, A_RESV + i * 2)
              if rl != 0 && rl < clash && hi_of(a, i) > lo {
-@@ -789,4 +794,5 @@
+@@ -893,4 +898,5 @@
          var r: u64 = 0
          while r < records {
 +            testwords.turn()
              let rl = mw(a, r, M_LO)
              if rl != 0 && rl < clash && mw(a, r, M_HI) > lo {
-@@ -951,5 +957,7 @@
+@@ -1062,5 +1068,7 @@
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
 +    testwords.search_begin()
@@ -54,7 +54,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    testwords.search_end(false, n, r)
      testwords.same_check(exp, r, false)
      r
-@@ -961,5 +969,7 @@
+@@ -1072,5 +1080,7 @@
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
@@ -62,7 +62,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    testwords.search_end(true, n, r)
      testwords.same_check(exp, r, true)
      r
-@@ -1344,4 +1354,5 @@
+@@ -1467,4 +1477,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
