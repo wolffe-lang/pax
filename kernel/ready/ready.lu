@@ -36,8 +36,9 @@
 //! not the caller's -EFAULT.
 //!
 //! **epoll** (`epoll(7)`): `epoll_create1(flags)` (EPOLL_CLOEXEC; any
-//! other bit -EINVAL) makes an object (kernel/event: 16 at once, 256
-//! registrations each, four frames held while it lives).
+//! other bit -EINVAL) makes an object (kernel/event: a frame, 256 registrations
+//! at most, further frames as they come; as many objects as descriptors,
+//! open files and memory allow: -EMFILE, -ENFILE, -ENOMEM).
 //! `epoll_ctl(ep, op, fd, event)`: EPOLL_CTL_ADD (1), EPOLL_CTL_DEL (2),
 //! EPOLL_CTL_MOD (3), with Linux's errnos: -EFAULT for an event that
 //! cannot be read (not for a delete), -EBADF for either descriptor
@@ -66,9 +67,10 @@
 //! EPOLLONESHOT (-EINVAL); an epoll object registered in another
 //! (-EINVAL: Linux nests them, nothing asked for it); the console or
 //! `/dev/null` in an epoll object (-EPERM: they keep no open file
-//! here); a 17th epoll object (-ENFILE) and a 257th registration
-//! (-ENOSPC). No strace this lane took shows any of them. (`eventfd2`
-//! with EFD_SEMAPHORE was refused too, until px52 served it.)
+//! here); an epoll object or a registration no frame is left for
+//! (-ENOMEM) and a 257th registration (-ENOSPC). No strace this lane
+//! took shows any of them. (`eventfd2` with EFD_SEMAPHORE was refused
+//! too, until px52 served it.)
 //!
 //! **`eventfd2(initval, flags)`** (EFD_CLOEXEC, EFD_NONBLOCK, px52
 //! EFD_SEMAPHORE; an unknown bit -EINVAL): a descriptor on one of
@@ -135,6 +137,7 @@ const EPERM: u64 = 1
 const ENOENT: u64 = 2
 const ESRCH: u64 = 3
 const EBADF: u64 = 9
+const ENOMEM: u64 = 12
 const EFAULT: u64 = 14
 const EEXIST: u64 = 17
 const EINVAL: u64 = 22
@@ -158,7 +161,7 @@ const R_EXCLUSIVE: u64 = 97
 const R_WAKEUP: u64 = 98
 const R_NESTED: u64 = 99
 const R_NO_FILE: u64 = 100
-const R_EPOLLS: u64 = 101
+const R_NO_FRAME: u64 = 101
 const R_REGS: u64 = 102
 // 103 was EFD_SEMAPHORE, served since px52 (pax#82).
 // 104 is kernel/signal's R_ALTSTACK.
@@ -194,8 +197,8 @@ pub fn why(r: u64) -> str {
     if r == R_NO_FILE {
         return "the console or /dev/null in an epoll object"
     }
-    if r == R_EPOLLS {
-        return "more epoll objects than PAX has (16)"
+    if r == R_NO_FRAME {
+        return "no frame for an epoll object or its registrations"
     }
     if r == R_REGS {
         return "more registrations than an epoll object holds (256)"
@@ -253,7 +256,7 @@ fn answer(n: u64) -> u64 {
 /// Whether registration `r` of object `e` would be answered now, and
 /// with what: `(bits, in-count, out-count)`; bits 0 when not.
 fn due(e: u64, r: u64) -> (u64, u64, u64) {
-    let of = event.reg(e, r, event.R_OF)
+    let of = event.watched(e, r) // 0: a free slot, or its open file has closed
     let st = event.reg(e, r, event.R_STATE)
     if of == 0 || st == event.SPENT {
         return (0, 0, 0)
@@ -339,8 +342,8 @@ pub fn epoll_create1(a: u64, flags: u64) -> u64 {
         return neg(EINVAL)
     }
     let e = event.ep_new()
-    if e == event.EPOLLS {
-        return refuse(a, R_EPOLLS, ENFILE)
+    if e == 0 {
+        return refuse(a, R_NO_FRAME, ENOMEM)
     }
     let fd = files.epoll_open(a, e, O_RDWR | flags)
     if fd >= 0x8000000000000000 {
@@ -408,8 +411,12 @@ pub fn epoll_ctl(a: u64, pml4: u64, ep: u64, op: u64, fd: u64, evp: u64) -> u64 
         if r != event.REGS {
             return neg(EEXIST)
         }
-        if event.ep_add(e, of, fd, ev, data) == event.REGS {
+        let made = event.ep_add(e, of, fd, ev, data)
+        if made == event.REGS {
             return refuse(a, R_REGS, ENOSPC)
+        }
+        if made == event.NO_FRAME {
+            return refuse(a, R_NO_FRAME, ENOMEM)
         }
         // Whoever is inside epoll_wait on this object looks again: the
         // runtime adds a descriptor while its reactor thread waits.

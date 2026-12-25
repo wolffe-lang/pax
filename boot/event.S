@@ -11,10 +11,11 @@
                       run again, refusals)
      pax_eventfds     64 counters of 4 eight-byte words: in use, the
                       value, how often it was added to, how often taken
-     pax_epolls       16 epoll objects of 8 eight-byte words: in use,
-                      the four frames that hold its registrations
-                      (physical), how many it holds, the first slot
-                      never used, where the next answer starts
+     pax_closings     a word for each of kernel/files' 2048 open files
+                      (kernel/event's OPEN_FILES): how often that entry
+                      closed for good, which ends the epoll
+                      registrations made before. The epoll objects
+                      themselves are frames (kernel/frames)
 
    No Linux source; no other kernel's source. */
 
@@ -28,8 +29,8 @@ pax_event_state:
 pax_eventfds:
         .zero 64 * 4 * 8
         .p2align 6
-        .globl pax_epolls
-pax_epolls:
-        .zero 16 * 8 * 8
+        .globl pax_closings
+pax_closings:
+        .zero 2048 * 8
 
         .section .note.GNU-stack, "", @progbits

@@ -273,7 +273,7 @@ const D_FLAGS: u64 = 3
 
 // px17: open files (boot/user.S's pax_ofiles, 8 words each) and pipe
 // buffers (pax_pipes, 32 words each).
-const OFILES: u64 = 2048 // px34: 512 since px24, 64 before
+// how many: kernel/event's OPEN_FILES (2048; px34: 512 since px24, 64 before)
 const OF_WORDS: u64 = 8
 const O_REFS: u64 = 0
 const O_KIND: u64 = 1
@@ -621,7 +621,7 @@ pub fn why(r: u64) -> str {
 // --- open files and pipes (px17) ---------------------------------------------
 
 fn ofw(i: u64, w: u64) -> u64 {
-    // # Safety: i < OFILES, w < OF_WORDS: inside boot/user.S's pax_ofiles.
+    // # Safety: i < event.OPEN_FILES, w < OF_WORDS: inside boot/user.S's pax_ofiles.
     unsafe { ((pax_ofiles as u64 + (i * OF_WORDS + w) * 8) as *u64).read_volatile() }
 }
 
@@ -772,10 +772,10 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
 /// is full.
 fn of_new(k: u64, n: u64, flags: u64) -> u64 {
     var i: u64 = 0
-    while i < OFILES && ofw(i, O_REFS) != 0 {
+    while i < event.OPEN_FILES && ofw(i, O_REFS) != 0 {
         i += 1
     }
-    if i == OFILES {
+    if i == event.OPEN_FILES {
         return 0
     }
     put_ofw(i, O_REFS, 1)
@@ -820,10 +820,9 @@ fn of_drop(o: u64) {
         put_ofw(i, O_LOCK, 0) // px62: the open file's lock goes with it
         sched.wake_pipes() // a waiting `flock` may have it now
     }
-    // px24: a registration lasts as long as its open file (epoll(7)).
-    if event.forget(o) != 0 {
-        sched.wake_pipes()
-    }
+    // px24: a registration lasts as long as its open file (epoll(7)). A
+    // dead one answers nothing, so no waiter has a reason to look again.
+    event.forget(o)
     put_ofw(i, O_REFS, 0)
     put_ofw(i, O_KIND, 0)
     put_ofw(i, O_NODE, 0)
@@ -2461,7 +2460,7 @@ fn owned(a: u64, fd: u64) -> u64 {
 /// AF_INET or TCP socket has one open file: a `dup` shares it).
 fn sock_owner(n: u64) -> u64 {
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         if ofw(i, O_REFS) != 0 && ofw(i, O_NODE) == n {
             return ofw(i, O_OWNER)
         }
@@ -2493,7 +2492,7 @@ pub fn nonblocking(a: u64, fd: u64) -> bool {
 pub fn open_files() -> u64 {
     var n: u64 = 0
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         if ofw(i, O_REFS) != 0 {
             n += 1
         }
@@ -4628,10 +4627,10 @@ pub fn umask(a: u64, m: u64) -> u64 {
 /// Whether a new open file could be made now (the table has a record).
 fn of_room() -> bool {
     var i: u64 = 0
-    while i < OFILES && ofw(i, O_REFS) != 0 {
+    while i < event.OPEN_FILES && ofw(i, O_REFS) != 0 {
         i += 1
     }
-    i < OFILES
+    i < event.OPEN_FILES
 }
 
 /// px50: the new open file `o` (index + 1) of a file records the
@@ -5112,7 +5111,7 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
         pa = p2
         len = l2
     } else {
-        let (p1, l1) = procfs.make(rf(n), ta, mask_of(ta), FDS, open_files(), OFILES)
+        let (p1, l1) = procfs.make(rf(n), ta, mask_of(ta), FDS, open_files(), event.OPEN_FILES)
         if p1 == 0 {
             return neg(if l1 == 1 { ENOENT } else { ENOMEM })
         }
@@ -6076,7 +6075,7 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
 /// measured on Linux 7.2.8).
 fn has_writer(n: u64) -> bool {
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ofw(i, O_NODE) == n && ofw(i, O_FLAGS) & O_ACCMODE != O_RDONLY {
             return true
         }
@@ -6455,7 +6454,7 @@ fn mh_of(fl: u64) -> u64 {
 /// (measured on Linux 7.2.8: tests/mpx6-root.d/linux/).
 fn writer_on(store: u64) -> bool {
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         let n = ofw(i, O_NODE)
         if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ty(n) == T_INO && tree.store(rf(n)) == store && ofw(i, O_FLAGS) & O_ACCMODE != O_RDONLY {
             return true
@@ -7007,7 +7006,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
         return
     }
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         let k = ofw(i, O_KIND)
         if ofw(i, O_REFS) != 0 && (k == K_FILE || k == K_DIR) && ofw(i, O_NODE) == ino_node(child) && ofw(i, O_GONE) == 0 {
             let f = frames.alloc() else 0
@@ -7041,7 +7040,7 @@ fn moved(file: u64, od: u64, nd: u64) {
         return
     }
     var i: u64 = 0
-    while i < OFILES {
+    while i < event.OPEN_FILES {
         if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ofw(i, O_NODE) == ino_node(file) && ofw(i, O_DIRI) == od + 1 {
             tree.hold(nd)
             put_ofw(i, O_DIRI, nd + 1)
@@ -9291,7 +9290,7 @@ fn locks(k: u64) -> bool {
 fn lock_conflict(i: u64, want: u64) -> bool {
     let n = ofw(i, O_NODE)
     var j: u64 = 0
-    while j < OFILES {
+    while j < event.OPEN_FILES {
         if j != i && ofw(j, O_REFS) != 0 && ofw(j, O_NODE) == n && locks(ofw(j, O_KIND)) {
             let l = ofw(j, O_LOCK)
             if l == LK_EX || (l == LK_SH && want == LK_EX) {
