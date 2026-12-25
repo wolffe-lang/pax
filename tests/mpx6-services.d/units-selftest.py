@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """tests/mpx6-services.d/units-selftest.py: units.py's rows against a simulated guest; no QEMU, no network.
 
-Four shapes of the guest:
+Eight shapes of the guest:
   units   the units as they should be: every row green;
   none    no unit ships: alpha runs nothing and init runs the hooks: every row red but S12;
   group   burrowd's unit without `stop_scope = "main"`: a restart ends the open session: S6 alone red;
-  five    the units with alpha's default burst of 5: S3 alone red.
+  five    the units with alpha's default burst of 5: S3 alone red;
+  late    the units as they should be, but at the shutdown alpha sees logd end at the kernel's SIGTERM before it ends
+          itself, as it does on one processor: every row green;
+  stops, signals, starts   at the shutdown alpha stops logd, signals it, or starts it again: S5 alone red.
 And the readings alone, on listings, replies and logs that must be refused, and on a boot whose host key line comes
 before the login prompt, after it on its own line, not at all, or names another key than ssh is shown.
 Only UNITS-SELFTEST lines are printed: a simulated FAIL at column 0 would read as a red row of the suite.
@@ -38,6 +41,15 @@ class FakeTime:
 
 
 U.time = FakeTime
+
+
+# What alpha says of logd between the shutdown's begin and its own end, by the guest's shape.
+AT_THE_END = {
+    'late': 'alpha: @9 > main-ended logd exit 0\nalpha: @9 logd: running -> backoff (exited 0; next start @1009)\n',
+    'stops': 'alpha: @9 logd: running -> stopping\n',
+    'signals': 'alpha: @9 logd: do signal group TERM\n',
+    'starts': 'alpha: @9 logd: running -> backoff (exited 0; next start @1009)\nalpha: @1009 logd: backoff -> starting\n',
+}
 
 
 class Process:
@@ -181,6 +193,7 @@ class Guest(U.Guest):
         if cmd == '/bin/poweroff':
             if self.has:
                 self.out('alpha: @9 burrowd: running -> stopping\n')
+            self.out(AT_THE_END.get(self.shape, ''))
             self.out('alpha: @9 exit 0\nPAX: the end: 9 ended\nhalt\n')
             return 255, b'', b''
         raise AssertionError('the simulated guest has no answer to %r' % cmd)
@@ -242,7 +255,8 @@ def refused(name, f, *args):
 def main():
     bad = []
     everything = ['S%d' % n for n in range(1, 12)]
-    for shape, want in (('units', []), ('none', everything), ('group', ['S6']), ('five', ['S3'])):
+    for shape, want in (('units', []), ('none', everything), ('group', ['S6']), ('five', ['S3']),
+                        ('late', []), ('stops', ['S5']), ('signals', ['S5']), ('starts', ['S5'])):
         got, said = reds(shape)
         print('UNITS-SELFTEST %s %s: red %s' % ('PASS' if got == want else 'FAIL', shape, ' '.join(got) or 'none'))
         if got != want:
