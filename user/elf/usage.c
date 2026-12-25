@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -429,6 +430,90 @@ static int ended_leader(void) {
     close(gate[1]);
     return child > 0 && waitpid(child, &st, 0) == child && WIFEXITED(st) && WEXITSTATUS(st) == 3 && ok;
 }
+/* The sizes proc_pid_status(5) gives, in kB, and stat's field 23. Each row
+ * is about differences in one process. Linux says these counts may be off
+ * (proc_pid_status(5), "inaccurate"), so it is allowed 4 MiB of each step
+ * of 16 or 64; PAX counts, and is allowed its stack's few pages. */
+struct sizes { int ok; long size, rss, anon, file, shmem, vsize; };
+static long size_line(const char *buf, const char *name) {
+    char key[24];
+    snprintf(key, sizeof key, "\n%s:", name);
+    const char *p = strstr(buf, key);
+    return p ? atol(p + strlen(key)) : -1;
+}
+static struct sizes sizes(void) {
+    struct sizes z = {0};
+    char buf[4096];
+    if (!proc_text(0, 0, "status", buf, sizeof buf)) return z;
+    z.size = size_line(buf, "VmSize"); z.rss = size_line(buf, "VmRSS");
+    z.anon = size_line(buf, "RssAnon"); z.file = size_line(buf, "RssFile");
+    z.shmem = size_line(buf, "RssShmem");
+    struct sample s = sample(0, 0);
+    z.vsize = s.f[23]/1024;
+    z.ok = s.ok && z.size >= 0 && z.rss >= 0 && z.anon >= 0 && z.file >= 0 && z.shmem >= 0;
+    return z;
+}
+enum { MIB16 = 16 << 20, MIB64 = 64 << 20 };
+static long slack; /* kB */
+static int step(long from, long to, long want) { return labs(to-from-want) <= slack; }
+static int vfork_sizes(long size) {
+    static volatile int good;
+    good = 0;
+    pid_t p = vfork();
+    if (!p) {
+        struct sizes z = sizes();
+        good = z.ok && step(size, z.size, 0) && z.size-z.rss >= 60000;
+        _exit(0);
+    }
+    int st;
+    return p > 0 && waitpid(p, &st, 0) == p && !st && good;
+}
+static void size_rows(void) {
+    slack = access("/proc/pax-cpus", F_OK) ? 4096 : 16;
+    /* Address space that holds nothing counts in VmSize alone. */
+    struct sizes a = sizes();
+    char *r = mmap(0, MIB64, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
+    struct sizes b = sizes();
+    int vf = r != MAP_FAILED && vfork_sizes(b.size);
+    int cut = r != MAP_FAILED && !munmap(r+MIB16, MIB16);
+    struct sizes c = sizes();
+    int gone = cut && !munmap(r, MIB64);
+    struct sizes d = sizes();
+    verdict("size", gone && a.ok && b.ok && c.ok && d.ok && step(a.size, b.size, 65536) && step(a.vsize, b.vsize, 65536) &&
+        step(a.rss, b.rss, 0) && step(b.size, c.size, -16384) && step(a.size, d.size, 0) && step(d.size, d.vsize, 0));
+    verdict("size-vfork", vf);
+    /* A file's pages: untouched, read, then a quarter of them written in a
+     * private mapping. A file in memory may count as shared memory. */
+    static char page[4096];
+    int fd = open("/t/sizes.tmp", O_RDWR|O_CREAT|O_EXCL, 0600), made = fd >= 0;
+    for (int i = 0; made && i < MIB16/4096; i++) made = write(fd, page, sizeof page) == sizeof page;
+    a = sizes();
+    volatile char *m = made ? mmap(0, MIB16, PROT_READ|PROT_WRITE, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    b = sizes();
+    int mapped = m != MAP_FAILED;
+    for (int i = 0; mapped && i < MIB16; i += 4096) (void)m[i];
+    c = sizes();
+    for (int i = 0; mapped && i < MIB16/4; i += 4096) m[i] = 1;
+    d = sizes();
+    mapped = mapped && !munmap((void *)m, MIB16);
+    struct sizes e = sizes();
+    verdict("shared-file", mapped && a.ok && b.ok && c.ok && step(a.size, b.size, 16384) && step(a.rss, b.rss, 0) &&
+        step(b.size, c.size, 0) && step(b.file+b.shmem, c.file+c.shmem, 16384) && step(b.anon, c.anon, 0));
+    verdict("shared-copy", mapped && d.ok && e.ok && step(c.anon, d.anon, 4096) && step(c.size, d.size, 0) &&
+        step(c.file+c.shmem, d.file+d.shmem, -4096) && step(a.file+a.shmem, e.file+e.shmem, 0) && step(a.size, e.size, 0));
+    if (fd >= 0) { close(fd); unlink("/t/sizes.tmp"); }
+    /* Shared memory that is no file's. */
+    a = sizes();
+    m = mmap(0, MIB16, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS, -1, 0);
+    mapped = m != MAP_FAILED;
+    for (int i = 0; mapped && i < MIB16; i += 4096) m[i] = 1;
+    b = sizes();
+    mapped = mapped && !munmap((void *)m, MIB16);
+    c = sizes();
+    verdict("shared-memory", mapped && a.ok && b.ok && c.ok && step(a.shmem, b.shmem, 16384) && step(a.file, b.file, 0) &&
+        step(a.anon, b.anon, 0) && step(a.size, b.size, 16384) && step(a.shmem, c.shmem, 0) &&
+        labs(b.anon+b.file+b.shmem-b.rss) <= slack);
+}
 static void proc_rows(void) {
     int pid = getpid();
     /* thread_rows already joined a spinner: the group keeps its cycles,
@@ -495,6 +580,15 @@ static int disk_rows(void) {
     close(fd);
     long used = b.f[14]-a.f[14]+b.f[15]-a.f[15], ran = q.f[14]-r.f[14];
     say("disk: reads %d wall %ld waiter %ld peer %ld ticks\n", i, wall, used, ran);
+    /* What one read of stat costs beside 64 MiB of touched file pages: said, not judged. */
+    int sf = open("/t/sizes.tmp", O_RDWR|O_CREAT|O_EXCL, 0600);
+    volatile char *m = sf >= 0 && !ftruncate(sf, MIB64) ? mmap(0, MIB64, PROT_READ, MAP_SHARED, sf, 0) : MAP_FAILED;
+    for (int pass = 0; m != MAP_FAILED && pass < 2; pass++) {
+        double t0 = now();
+        for (int k = 0; k < 200; k++) (void)sample(pid, 0);
+        say("disk: a stat read with %d MiB of file pages mapped: %ld ns\n", pass*64, (long)((now()-t0)*1e9/200));
+        for (int k = 0; !pass && k < MIB64; k += 4096) (void)m[k];
+    }
     verdict("disk", i == 64 && wall >= 100 && a.ok && b.ok && used >= 0 && 4*used < wall);
     verdict("remote", r.ok && q.ok && q.state == 'R' && wall >= 100 && 2*ran >= wall && ran <= wall+10);
     return 0;
@@ -641,6 +735,7 @@ int main(int argc, char **argv) {
         yes(unmaintained_zero(c)), yes(unmaintained_zero(t)));
     say("~minflt: at the end, self %s, children %s\n", s.ru_minflt > 0 ? "counted" : "0", c.ru_minflt > 0 ? "counted" : "0");
     proc_rows();
+    size_rows();
     say("usage: done\n");
     return 0;
 }
