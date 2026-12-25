@@ -26,7 +26,7 @@
 #   accounts     the account choices before review
 #   artifacts    last: nothing a password step printed is in what CI uploads; first, tail-selftest.py proves
 #                a red row's qemu-tail.txt keeps only QEMU's own lines and a green row has none, and
-#                screen-selftest.py that an entrance row past its refusal fails by name, a fault as a fault
+#                screen-selftest.py and refusal-selftest.py that a row past its refusal fails by name, a fault as a fault
 #
 # Every row names its own firmware (the transaction's rows boot OVMF; claim, adoption, provenance and the BIOS
 # refusal boot BIOS), so the whole suite runs on the merge leg (native BIOS) as on every other native leg. The
@@ -222,12 +222,13 @@ group_phrase() { guest_group phrase; }
 group_accounts() { guest_group accounts; }
 # Last: nothing any group kept for upload is a console log, a typed-input record, an image or a password prompt.
 group_artifacts() {
-    local args=("$public") self=("$private/selftest") screen=("$private/screen-selftest") rc=0
-    [ "$dry" = 0 ] || { args+=(--dry); self+=(--dry); screen+=(--dry); }
-    # qemu-tail.txt's filter and the entrance rows' verdicts first (stand-ins, scratch under PRIVATE), then every public file.
-    [ "$dry" = 1 ] || rm -rf "$private/selftest" "$private/screen-selftest"
+    local args=("$public") self=("$private/selftest") screen=("$private/screen-selftest") refusal=("$private/refusal-selftest") rc=0
+    [ "$dry" = 0 ] || { args+=(--dry); self+=(--dry); screen+=(--dry); refusal+=(--dry); }
+    # qemu-tail.txt's filter and the refusal rows' verdicts first (stand-ins, scratch under PRIVATE), then every public file.
+    [ "$dry" = 1 ] || rm -rf "$private/selftest" "$private/screen-selftest" "$private/refusal-selftest"
     python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/tail-selftest.py" "${self[@]}" || rc=1
     python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/screen-selftest.py" "${screen[@]}" || rc=1
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/refusal-selftest.py" "${refusal[@]}" || rc=1
     python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/artifacts.py" "${args[@]}" || rc=1
     return $rc
 }
