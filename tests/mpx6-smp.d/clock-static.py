@@ -12,8 +12,8 @@ gettimeofday (96) before the kernel lock. Five clauses, read from the source:
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
   (d) the tick word: in kernel/ only timer's set_count stores pax_tick_count, and only timer.start and timer.tick
       call set_count.
-  (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches in kernel/fastcall,
-      kernel/user and kernel/paging stores (write_volatile, an atomic store, exchange, add or compare-and-swap,
+  (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches, in any module, stores
+      (write_volatile, an atomic store, exchange, add or compare-and-swap, a copy, zero or fill routine of boot/,
       percpu.put, put_state, set_entry) or counts (fastcall's `count`); percpu.fence, the wake answer's full fence,
       is the one exception.
   clock-static.py ROOT        the row for a checkout (exit 1 when red)
@@ -30,7 +30,7 @@ CENSUS = runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
 functions = CENSUS['functions']
 CALL = re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
 STORE = re.compile(r'\.write_volatile\(|\.atomic_(?:store|swap|exchange|add|sub|cas|or|and|xor)\w*\(|(?<![\w.])percpu\.put\(|'
-                   r'(?<![\w.])(?:put_state|set_entry|count)\(')
+                   r'(?<![\w.])(?:put_state|set_entry|pax_\w+_(?:copy|zero|fill))\(')
 NUMS = {'SYS_CLOCK_GETTIME': 228, 'SYS_TIME': 201, 'SYS_GETTIMEOFDAY': 96}
 
 
@@ -141,9 +141,9 @@ def clause_e(fns):
     why = []
     if ('fastcall', 'compute') not in fns:
         return ['(e) no fastcall.compute']
-    for k in sorted(reach(fns, ('fastcall', 'compute'), {'fastcall', 'user', 'paging'})):
+    for k in sorted(reach(fns, ('fastcall', 'compute'), {k[0] for k in fns})):
         b = body(fns, k).replace('percpu.fence()', '')
-        m = STORE.search(b)
+        m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
     return why
@@ -325,7 +325,7 @@ def selftest():
         ('a second tick writer', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.write_volatile(0)')},
          ['(d) kmsg.stamp stores pax_tick_count']),
         ('set_count called elsewhere', {T: ('pub fn ticks() -> u64 {\n    count()', 'pub fn ticks() -> u64 {\n    set_count(1)\n    count()')},
-         ['(d) timer.ticks calls set_count']),
+         ['(d) timer.ticks calls set_count', '(e) timer.set_count, reached from fastcall.compute, stores before the commit']),
         ('a store before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    store(d, 1)\n')},
          ['(e) fastcall.store, reached from fastcall.compute, stores before the commit']),
         ('a copy routine before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    unsafe { pax_tree_copy(d, f, 16) }\n')},
