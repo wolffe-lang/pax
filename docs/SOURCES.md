@@ -3369,3 +3369,13 @@ black boxes.
 | man-pages `pread(2)`, `read(2)`, `write(2)`, `fsync(2)`, `sync(2)`, `proc(5)` | 6.x, knowledge | the probe's calls |
 | e2fsprogs 1.47.0 (`mke2fs -t ext2 -b 4096 -I 256 -d`, `debugfs`: `dump`; `e2fsck -fn`) | run | the rows' disk and its check |
 | PAX's own `kernel/procfs` (`ENTRIES`, `fixed`, `name`, `parent`, `gen`, `paxcpus`, `io_line`, `put_*`), `tests/mpx6-smp.d` (`ledger.patch`, `ledger-patch.py`, `detail.patch`, `detail-patch.py`), `tests/mpx6-cpus.d/rows.py` | this tree | /proc/pax-io: the counters' own file, and the test builds' entries after it |
+
+## The thread count of an ended process
+
+No Linux source and no other kernel's source was read; nothing was copied.
+
+| source | version | read, for |
+|---|---|---|
+| man-pages `proc_pid_stat(5)` (`num_threads`, field 20), `proc_pid_status(5)` (`Threads`), `pthread_exit(3)`, `waitid(2)` | 6.x, knowledge | what the two files count, and how a leader ends before its threads |
+| PAX's own `kernel/sched` (`process_ends`, `end_thread`, `reap`, `proc_word`, `task_state`) and `kernel/procfs` (`stat`, `status`) | this tree | where the count reaches 0 |
+| the static probe `user/elf/usage.c` on Linux | run | the reference counts: 1 for an unreaped process, 2 for an ended leader with one thread left |
