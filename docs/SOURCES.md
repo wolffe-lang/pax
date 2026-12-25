@@ -119,6 +119,16 @@ code and the documents below.
   hints against trunk, by the TSC (`tests/mpx6-smp.d/bench.c`'s way). No other kernel's or file system's source
   was consulted.
 
+## The key event device
+
+- PAX: `kernel/mouse` (the queue's shape and the record's first 16 bytes), `kernel/xhci`'s boot reports,
+  `kernel/usb_keys`, `kernel/console`'s i8042 input, `kernel/files`' `/dev/mouse0`.
+- USB HID Usage Tables 1.7: read: section 10 (Keyboard/Keypad Page, 0x07). Device Class Definition for HID 1.11:
+  as `kernel/xhci`'s entry (the boot keyboard's report).
+- Microsoft, "USB HID to PS/2 Scan Code Translation Table", revised 4/2/2004: read: the set 1 bytes of every key on
+  page 7, and Pause's sequences (`kernel/ps2_keys`).
+- No other kernel's input layer was consulted.
+
 ## One set of cache attributes, and a pointer record's time
 
 - PAX at `5795a983b`: `kernel/fb`'s `pat_wc`, `kernel/smp`'s `start_aps`, `check`, `report_stops` and `pax_ap_main`,

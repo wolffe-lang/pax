@@ -1308,6 +1308,17 @@ descriptors and every report's bytes.
 | `kmain_console.lu` | `mouse: <p> pointers, <r> reports, <k> records, <m> merged, <c> compacted, <e> edges lost, <l> motion lost` at the end, only when a pointer came |
 | `kmain_usbcheck.lu` | 39 more invariants: the parser on appendix B.2's descriptor and five real-mouse shapes, its refusals, and the queue's records, merges, compaction, a lost edge said LOST, and a full queue inside its frame |
 
+## The key event device
+
+| module or file | what |
+|---|---|
+| `keys/` | presses and releases, one bounded queue a reader: `attach` (a keyboard's number, never reused in a boot), `event` (a record when the key's state changed; a repeat is none), `detach` (each key still down let go, then GONE), `ps2_attach` and `ps2` for the i8042's bytes; a frame of 126 records a reader, a record a full queue cannot take counted and the next one LOST; `state` and `down`, the keys down on a keyboard; `give`, who is given records: nobody in a shipped kernel, so nothing typed is queued or told |
+| `ps2_keys/` | pure: scan code set 1 to HID usages, both Super keys, Menu, Print Screen without its shifts, Pause as a press and a release |
+| `xhci/`, `console/` | the feeds: each key of a USB boot report before the console's code table and before keyboards are merged; each i8042 byte beside the console's own reading of it. The console's bytes are what they were |
+| `files/` | `/dev/keys0` (char 60:2, root's 0600, from the first keyboard's arrival): read only, whole records, `poll` and epoll as `mouse0`; INFO and STATE, positional reads of an exact length at fixed places (`tests/mpx6-display` states them) |
+| `kmain_console.lu` | `keys: <k> keyboards, <e> edges, <r> records, <l> lost` at the end, only when a reader opened |
+| `kmain_usbcheck.lu` | 18 more invariants: the bytes, and the queue |
+
 ## Tracing stops (px102, in progress)
 
 `ptrace(2)` is being added against the no-libc Linux transcripts in
