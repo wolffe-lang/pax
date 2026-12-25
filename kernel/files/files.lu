@@ -808,6 +808,9 @@ fn of_drop(o: u64) {
     let i = o - 1
     let r = ofw(i, O_REFS)
     if r > 1 {
+        if ofw(i, O_KIND) == K_EPOLL {
+            event.ep_empty(rf(ofw(i, O_NODE)))
+        }
         put_ofw(i, O_REFS, r - 1)
         return
     }

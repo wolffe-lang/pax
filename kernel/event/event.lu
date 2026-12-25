@@ -461,6 +461,12 @@ pub fn ep_add(e: u64, of: u64, fd: u64, events: u64, data: u64) -> u64 {
     r
 }
 
+pub fn ep_empty(e: u64) {
+    while ew(e, E_HIGH) > 0 {
+        ep_del(e, ew(e, E_HIGH) - 1)
+    }
+}
+
 /// Registration `r` of object `e` dropped.
 pub fn ep_del(e: u64, r: u64) {
     if reg(e, r, R_OF) == 0 {
