@@ -55,7 +55,7 @@ J.OWN = {
     "names": ["~names: as moved 300, others as they were 20", "~names: as removed 300, others as they were 20"],
     "nomem": ["~nomem: no memory left: open -ENOMEM, eventfd -ENOMEM, execve -ENOMEM",
               "~nomem: given back: open ok, eventfd ok, a program: it ran"],
-    "reserve": ["~reserve: under 8 MiB left: user 1000: -ENOMEM; root: ok"],
+    "reserve": ["~reserve: under 8 MiB left: user 1000: a file ENOMEM, an epoll object ENOMEM; root: ok, ok"],
     "count": ["~count: a file opened 100 times: file-nr +100, open-files +100, open-nodes +0",
               "~count: closed: +0, +0, +0; the most there can be: %d" % UNLIMITED],
 }
@@ -63,7 +63,7 @@ J.MEASURED = {"cost": cost, "hold": one_file("hold", 20000, (10000, 1000)), "mos
 J.REFUSED = {}
 J.KILLED = {"lock": 1}
 # with no memory, mmap and execve name their own refusals (kernel/vm's, kernel/process's), as often as they are asked
-J.ALSO = {"nomem": re.compile(r"(9|59): .*, -12\Z"), "reserve": re.compile(r"9: .*, -12\Z")}
+J.ALSO = {"nomem": re.compile(r"(9|59): .*, -12\Z"), "reserve": re.compile(r"(9|291): .*, -12\Z")}
 
 
 def report(text, linux, rows=MAIN):
@@ -95,8 +95,9 @@ def selftest():
     cases = [("all as it should be", {}, []), ("a line differs", {"many": {"plain": ["many: a line"]}}, ["O-MANY"]),
              ("the openers' links not followed", {"names": {"own": ["~names: as moved 1, others as they were 20", J.OWN["names"][1]]}}, ["O-NAMES"]),
              ("ENFILE where memory is short", {"nomem": {"own": [J.OWN["nomem"][0].replace("open -ENOMEM", "open -ENFILE"), J.OWN["nomem"][1]]}}, ["O-NOMEM"]),
-             ("a user not refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: ok; root: ok"]}}, ["O-RESERVE"]),
-             ("root refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: -ENOMEM; root: ENOMEM"]}}, ["O-RESERVE"]),
+             ("a user not refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: a file ok, an epoll object ENOMEM; root: ok, ok"]}}, ["O-RESERVE"]),
+             ("a user's epoll object not refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: a file ENOMEM, an epoll object ok; root: ok, ok"]}}, ["O-RESERVE"]),
+             ("root refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: a file ENOMEM, an epoll object ENOMEM; root: ENOMEM, ok"]}}, ["O-RESERVE"]),
              ("an open 2.01 times as long", {"cost": {"own": ["~cost: 20000 held; hundredths of the time with none: open and close 201, a program 99, flock 100", "~cost: with none, ns: open and close 900, a program 400000, flock 300"]}}, ["O-COST"]),
              ("fewer held than asked", {"cost": {"own": ["~cost: 2000 held; hundredths of the time with none: open and close 100, a program 99, flock 100", "~cost: with none, ns: open and close 900, a program 400000, flock 300"]}}, ["O-COST"]),
              ("a cost with no lines", {"cost": {"own": []}}, ["O-COST"]),

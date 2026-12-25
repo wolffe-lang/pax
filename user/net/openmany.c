@@ -15,8 +15,8 @@
      stale    an epoll registration whose file has closed, its place used
               again by others
      nomem    (PAX) no memory left: -ENOMEM, and all is well after
-     reserve  (PAX) little memory left: an ordinary user is refused, root
-              is not
+     reserve  (PAX) little memory left: an ordinary user is refused a file
+              and an epoll object, root is not
      cost     (PAX) open, execve and flock beside 20,000 open files, against
               beside none
      hold     (PAX) one file with 20,000 openers renamed and removed
@@ -565,6 +565,17 @@ static int refusal(int event)
     return e;
 }
 
+/* Why an epoll object is refused, or 0. The files `refusal` closed leave
+   room for its open file, so it is its own memory that is asked for. */
+static int refused_epoll(void)
+{
+    int ep = epoll_create1(0);
+    if (ep < 0)
+        return errno;
+    close(ep);
+    return 0;
+}
+
 static int nomem(void)
 {
     if (on_pax()) {
@@ -588,7 +599,7 @@ static int nomem(void)
 static int reserve(void)
 {
     if (on_pax()) {
-        int go[2], up[2], e = -1;
+        int go[2], up[2], e[2] = { -1, -1 };
         char b;
         pipe(go);
         pipe(up);
@@ -596,20 +607,23 @@ static int reserve(void)
         if (k == 0) {
             setuid(1000);
             read(go[0], &b, 1);
-            e = refusal(0);
-            write(up[1], &e, sizeof e);
+            e[0] = refusal(0);
+            e[1] = refused_epoll();
+            write(up[1], e, sizeof e);
             _exit(0);
         }
         fill(5000); /* under 8 MiB, well over what root needs here */
         write(go[1], "g", 1);
         if (readable(up[0], 10000))
-            read(up[0], &e, sizeof e);
-        int r = refusal(0);
+            read(up[0], e, sizeof e);
+        int r = refusal(0), q = refused_epoll();
         long left = avail_kb();
         empty();
         status_of(k);
-        say("~reserve: %s left: user 1000: %s%s; root: ", left > 2000 && left < 8192 ? "under 8 MiB" : "another amount", e > 0 ? "-" : "", e > 0 ? ename(e) : e == 0 ? "ok" : "no answer");
-        say("%s\n", r ? ename(r) : "ok");
+        say("~reserve: %s left: user 1000: a file %s, ", left > 2000 && left < 8192 ? "under 8 MiB" : "another amount", e[0] > 0 ? ename(e[0]) : e[0] == 0 ? "ok" : "no answer");
+        say("an epoll object %s; ", e[1] > 0 ? ename(e[1]) : e[1] == 0 ? "ok" : "no answer");
+        say("root: %s, ", r ? ename(r) : "ok");
+        say("%s\n", q ? ename(q) : "ok");
     }
     say("reserve: done\n");
     return 0;
