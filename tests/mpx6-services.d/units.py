@@ -408,8 +408,11 @@ def s5_end(g):
     for what, rx in (('stop of burrowd', rb'alpha: @\d+ burrowd: running -> stopping'), ('end', rb'alpha: @\d+ exit 0\n')):
         if not re.search(rx, before):
             why.append('alpha\'s %s is not before the kernel\'s end line' % what)
-    if re.search(rb'alpha: @\d+ logd: running -> ', before):
-        why.append('alpha stopped logd')
+    # The kernel's end signals logd too: alpha may see logd end by itself before it ends, and that is no fault.
+    for what, rx in (('stopped logd', rb'running -> stopping'), ('sent logd a signal', rb'do signal '),
+                     ('started logd again', rb'[a-z]+ -> starting')):
+        if re.search(rb'alpha: @\d+ logd: ' + rx, before):
+            why.append('alpha %s' % what)
     g.after(mark, rb'^halt$', 60)
     for line in re.findall(rb'PAX: SIGKILL at the end: ([^\n]*)', g.con.seen[mark:]):
         if re.search(rb'\b(alpha|logd) pid ', line):
