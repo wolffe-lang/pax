@@ -263,7 +263,7 @@ first program it prints how long its boot took and how much of that the console 
 | den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
-| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `0a0fd615` (wolf 0.2.48) |
+| alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`), runs them when the boot chooses alpha (`alpha manager`) and asks the running manager; the images ship units for burrowd, its host key and logd | `0a0fd615` (wolf 0.2.48) |
 | pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, never live `/` | `ed35fd52` (v0.3.0; its own wolf 0.2.44 pin) |
 | the root set | Mozilla's root store, as curl extracts it: `/etc/ssl/certs/ca-roots.der`, the roots den's HTTPS trusts | `cacert-2026-10-20` (`user/roots.pin`) |
 | pxg's trust root | the package repository's production root, `/usr/share/paxage/pax.root.json`: the file `pxg init --pinned-root` takes | `1.root.json`, `c770e228` (`user/paxage-root.pin`) |

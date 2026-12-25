@@ -298,7 +298,7 @@ def main():
     variant = sys.argv[5]
     blob = cpio.read_bytes()
     release, count = check(blob)
-    print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha with nothing to start, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, the built cc at its pinned digest (dev), the package repository's trust root at its pinned digest, and variant")
+    print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha and its units, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, the built cc at its pinned digest (dev), the package repository's trust root at its pinned digest, and variant")
     bad = bytearray(blob)
     position = blob.find(release)
     assert position >= 0

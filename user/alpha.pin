@@ -3,8 +3,9 @@
 # alpha is the service manager for PAX, in wolf (wolffe-lang/alpha): units
 # in a strict format of its own (its docs/UNIT-1.md), checked by `alpha
 # check`, started and supervised by `alpha manager`, asked over a control
-# socket (its docs/CONTROL-1.md). No unit ships yet, so it has nothing to
-# start. PAX reads no more of its tree than building it needs.
+# socket (its docs/CONTROL-1.md). init starts it when the boot chooses alpha,
+# and it runs the units of user/units. PAX reads no more of its tree than
+# building it needs.
 #
 # alpha 0a0fd61 (2026-12-25), alpha 0.1.0: the head the images already take
 # (tools/latest-resolve), so the suites run the alpha that ships. Since
