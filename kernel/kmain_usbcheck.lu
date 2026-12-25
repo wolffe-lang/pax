@@ -9,7 +9,9 @@ use serial
 use log
 use panic
 use frames
+use keys
 use mouse
+use ps2_keys
 use usb_keys
 use usb_mouse
 use usb_topology
@@ -409,6 +411,111 @@ fn mouse_rows() {
     check(opened == mouse.READERS && mouse.open() == r2b, "mouse queue at most eight readers, a closed one free again")
 }
 
+/// The bytes at the low end of `v` (the last to come lowest), `n` of them, through ps2_keys from a fresh state: the
+/// (usage, what) of the last that gave a key, and how many did.
+fn bytes(v: u64, n: u64) -> (u64, u64, u64) {
+    var s: u64 = 0
+    var usage: u64 = 0
+    var what: u64 = 0
+    var gave: u64 = 0
+    var i = n
+    while i > 0 {
+        i -= 1
+        let (next, u, w) = ps2_keys.step(s, (v >> (i * 8)) & 255)
+        s = next
+        if w != ps2_keys.NONE { usage = u; what = w; gave += 1 }
+    }
+    if s != 0 { gave = 99 } // a sequence left open
+    (usage, what, gave)
+}
+
+fn is(v: u64, n: u64, usage: u64, what: u64) -> bool {
+    let (u, w, gave) = bytes(v, n)
+    u == usage && w == what && gave == 1
+}
+
+fn nothing(v: u64, n: u64) -> bool {
+    let (_u, _w, gave) = bytes(v, n)
+    gave == 0
+}
+
+/// kernel/ps2_keys against kernel/usb_keys' table, which is written the other way about and by another hand: every key
+/// the console knows on USB has the same usage from PS/2.
+fn tables_agree() -> bool {
+    var u: u64 = 1
+    while u < 256 {
+        let c = usb_keys.code(u)
+        if c != 0 && u != 0x32 { // the Europe 1 key shares the backslash's code
+            let back = if c & 0x100 != 0 { ps2_keys.extended(c & 0x7f) } else { ps2_keys.plain(c) }
+            if back != u { return false }
+        }
+        u += 1
+    }
+    true
+}
+
+/// Whether reader `r`'s next record is this one: all 32 bytes.
+fn next(r: u64, now: u64, seq: u64, dev: u64, flags: u64, usage: u64, value: u64, mods: u64) -> bool {
+    let (t, a, b, c) = keys.pull(r)
+    let page: u64 = if flags & keys.EDGE != 0 { 7 } else { 0 }
+    t == now && a == seq | (dev << 32) | (3 << 48) | (flags << 56) && b == page | (usage << 16) | (value << 32) && c == mods
+}
+
+fn keys_rows() {
+    check(is(0x1e, 1, 4, ps2_keys.DOWN) && is(0x9e, 1, 4, ps2_keys.UP), "ps2 key down and up")
+    check(is(0xe05b, 2, 0xe3, ps2_keys.DOWN) && is(0xe0dc, 2, 0xe7, ps2_keys.UP), "ps2 both Super keys")
+    check(is(0xe11d45, 3, 0x48, ps2_keys.BOTH) && nothing(0xe19dc5, 3) && is(0xe046, 2, 0x48, ps2_keys.DOWN),
+          "ps2 Pause once, and with Ctrl")
+    check(is(0xe02ae037, 4, 0x46, ps2_keys.DOWN) && is(0xe0b7e0aa, 4, 0x46, ps2_keys.UP) && is(0x54, 1, 0x46, ps2_keys.DOWN),
+          "ps2 Print Screen without its shifts, and with Alt")
+    check(is(0xe0aae047, 4, 0x4a, ps2_keys.DOWN) && nothing(0xe036, 2) && nothing(0xe0b6, 2), "ps2 shifts nobody pressed")
+    check(tables_agree(), "ps2 and usb tables agree on every key of the console's")
+
+    // Nobody given: nothing queued, nothing told; what is down is still known.
+    let kb = keys.attach(100)
+    let r = keys.open(100)
+    let pressed = keys.event(kb, 0xe1, true, 200)
+    let (s0, m0) = keys.state(r, kb)
+    check(kb == 1 && r == 1 && keys.keyboards() == 1 && keys.started() && !pressed
+          && keys.pending(r) == 0 && keys.down(kb, 3) == 0 && s0 == 0 && m0 == 0, "keys given to nobody")
+    keys.give(keys.EVERY, 300)
+    check(next(r, 300, 1, 1, keys.NEW, 0, 0, 2) && keys.pending(r) == 0 && keys.down(kb, 3) == 1 << 33, "keys given: NEW, and a key held before is told")
+    check(keys.event(kb, 4, true, 400) && next(r, 400, 2, 1, keys.EDGE, 4, 1, 2) && keys.down(kb, 0) == 16, "keys record of a press")
+    check(!keys.event(kb, 4, true, 401) && !keys.event(kb, 5, false, 401) && keys.pending(r) == 0, "keys repeat is no record")
+    check(keys.event(kb, 0xe1, false, 500) && next(r, 500, 3, 1, keys.EDGE, 0xe1, 0, 0) && !keys.event(9, 4, true, 500)
+          && !keys.event(kb, 0, true, 500) && !keys.event(kb, 256, true, 500), "keys modifiers after the edge; no such key or keyboard")
+    // The PS/2 keyboard beside it: its own keys down, its own number.
+    keys.ps2_attach(600)
+    check(next(r, 600, 4, 2, keys.NEW, 0, 0, 0) && keys.ps2(0x1e, 700) && next(r, 700, 5, 2, keys.EDGE, 4, 1, 0), "keys on two keyboards apart")
+    let a = keys.ps2(0xe1, 800) || keys.ps2(0x1d, 800)
+    check(!a && keys.ps2(0x45, 800) && next(r, 800, 6, 2, keys.EDGE, 0x48, 1, 0) && next(r, 800, 7, 2, keys.EDGE, 0x48, 0, 0), "keys Pause pressed and let go")
+    // It goes with keys down: each let go, then GONE; its number is not used again.
+    let _w = keys.event(kb, 0xe3, true, 900)
+    check(next(r, 900, 8, 1, keys.EDGE, 0xe3, 1, 8) && keys.detach(kb, 1000) && next(r, 1000, 9, 1, keys.EDGE, 4, 0, 8)
+          && next(r, 1000, 10, 1, keys.EDGE, 0xe3, 0, 0) && next(r, 1000, 11, 1, keys.GONE, 0, 0, 0) && !keys.present(kb)
+          && !keys.detach(kb, 1000) && keys.attach(1100) == 3 && next(r, 1100, 12, 3, keys.NEW, 0, 0, 0), "keys keyboard leaves with keys down")
+    // Full: the new record is lost, its number skipped, the next says so.
+    var i: u64 = 0
+    while i < 150 { let _d = keys.event(3, 27, true, 1200); let _u = keys.event(3, 27, false, 1200); i += 1 }
+    let full = keys.pending(r)
+    let (seq, m) = keys.state(r, 3)
+    i = 0
+    while i < keys.CAP && next(r, 1200, 13 + i, 3, keys.EDGE, 27, 1 - i % 2, 0) { i += 1 }
+    check(full == keys.CAP && seq == 312 && m == 0 && keys.down(3, 0) == 0 && i == keys.CAP && keys.pending(r) == 0
+          && keys.event(3, 28, true, 1300) && next(r, 1300, 313, 3, keys.EDGE | keys.LOST, 28, 1, 0)
+          && keys.event(3, 28, false, 1300) && next(r, 1300, 314, 3, keys.EDGE, 28, 0, 0), "keys lost are counted and said once")
+    // A second reader has its own numbers (and hears of 3 first, which has 1's place); the first closed is free again.
+    let r2 = keys.open(1400)
+    check(r2 == 2 && next(r2, 1400, 1, 3, keys.NEW, 0, 0, 0) && next(r2, 1400, 2, 2, keys.NEW, 0, 0, 0), "keys second reader told of both keyboards")
+    keys.close(r)
+    var opened: u64 = 1
+    while keys.open(1500) != 0 { opened += 1 }
+    check(opened == keys.READERS && keys.pending(r2) == 0, "keys at most eight readers, a closed one free again")
+    let _p = keys.event(2, 0xe3, true, 1600)
+    keys.give(keys.NOBODY, 1700)
+    check(keys.pending(r2) == 0 && keys.down(2, 3) == 0 && !keys.event(2, 5, true, 1800), "keys taken back: queues empty, nothing told")
+}
+
 fn check(ok: bool, name: str) {
     if !ok { log.put("FAIL USB "); log.line(name); panic.halt() }
     log.put("PASS USB "); log.line(name)
@@ -447,6 +554,7 @@ export fn kmain() {
     check(usb_keys.code(0xe5) == 0x36, "usage right shift")
     check(usb_keys.code(0) == 0, "usage reserved ignored")
     mouse_rows()
+    keys_rows()
     log.line("PASS USB invariants")
     unsafe { pax_exit(0x10) }
     panic.halt()
