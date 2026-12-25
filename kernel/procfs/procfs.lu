@@ -3082,6 +3082,13 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
     k
 }
 
+/// The threads of the group led by `s`: those that have not ended, and the
+/// leader itself once it has. It keeps the pid until it is waited for, so
+/// an ended process counts one thread and not none.
+fn members(s: u64) -> u64 {
+    sched.proc_word(s, 1) + (if sched.task_state(s) == 90 { 1 } else { 0 })
+}
+
 /// Process and task status: s is the group leader, t the selected slot.
 fn status(base: u64, s: u64, area: u64, umask: u64, fds: u64, t: u64) -> u64 {
     var k = put_s(base, 0, "Name:\t")
@@ -3151,7 +3158,7 @@ fn status(base: u64, s: u64, area: u64, umask: u64, fds: u64, t: u64) -> u64 {
     k = put_field(base, k, "CoreDumping", 0)
     k = put_field(base, k, "THP_enabled", 0)
     k = put_s(base, k, "untag_mask:\t0xffffffffffffffff\n")
-    k = put_field(base, k, "Threads", sched.proc_word(s, 1))
+    k = put_field(base, k, "Threads", members(s))
     k = put_s(base, k, "SigQ:\t0/0\n")
     k = put_mask(base, k, "SigPnd", 0)
     k = put_mask(base, k, "ShdPnd", 0)
@@ -3240,7 +3247,7 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     k = put_b(base, k, 32)
     k = put_sdec(base, k, nice)
     k = put_b(base, k, 32)
-    k = put_dec(base, k, sched.proc_word(s, 1))
+    k = put_dec(base, k, members(s))
     k = put_s(base, k, " 0 ") // itrealvalue
     k = put_dec(base, k, if t == s { sched.born(area) } else { sched.task_born(t) })
     k = put_b(base, k, 32)
