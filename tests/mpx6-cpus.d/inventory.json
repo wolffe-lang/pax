@@ -842,49 +842,49 @@
   [
     "global",
     "kernel/files/files.lu",
-    2588,
+    2596,
     "<module>",
     "var mouse_buf: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7381,
+    7368,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7382,
+    7369,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7383,
+    7370,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7384,
+    7371,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7385,
+    7372,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7386,
+    7373,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -905,49 +905,56 @@
   [
     "lock",
     "kernel/frames/frames.lu",
-    376,
+    385,
+    "alloc_for",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    407,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    433,
+    464,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    480,
+    511,
     "free",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    509,
+    540,
     "charge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    524,
+    555,
     "uncharge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    537,
+    568,
     "alloc_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    555,
+    586,
     "free_promised",
     "let s = sync.acquire(sync.frames())"
   ],
@@ -2067,42 +2074,42 @@
   [
     "global",
     "kernel/procfs/procfs.lu",
-    198,
+    199,
     "<module>",
     "var gen_base: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    199,
+    200,
     "<module>",
     "var gen_cap: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    200,
+    201,
     "<module>",
     "var gen_index: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    201,
+    202,
     "<module>",
     "var gen_count: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    202,
+    203,
     "<module>",
     "var gen_failed: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    204,
+    205,
     "<module>",
     "var text_refused: u64 = 0"
   ],
@@ -3439,22 +3446,8 @@
   [
     "assembly-state",
     "boot/event.S",
-    26,
+    20,
     "pax_event_state",
-    ".section .bss"
-  ],
-  [
-    "assembly-state",
-    "boot/event.S",
-    30,
-    "pax_eventfds",
-    ".section .bss"
-  ],
-  [
-    "assembly-state",
-    "boot/event.S",
-    34,
-    "pax_closings",
     ".section .bss"
   ],
   [
@@ -4132,49 +4125,63 @@
   [
     "cli",
     "boot/user.S",
-    138,
+    141,
     "pax_enter_user",
     "cli"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    196,
+    199,
     "pax_syscall_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    200,
+    203,
     "pax_kbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    203,
+    206,
     "pax_execbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    207,
+    210,
     "pax_argbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    211,
-    "pax_ofiles",
+    214,
+    "pax_of_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    214,
+    217,
+    "pax_of_roots",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/user.S",
+    220,
+    "pax_of_hash",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/user.S",
+    223,
     "pax_pipes",
     ".section .bss"
   ]
