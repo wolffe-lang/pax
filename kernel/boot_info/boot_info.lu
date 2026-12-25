@@ -608,7 +608,7 @@ fn fb0() -> u64 {
     word(a)
 }
 
-/// The first framebuffer's word at byte `off` (0, 8, …, 40), 0 without
+/// The first framebuffer's word at byte `off` (0, 8, …, 56), 0 without
 /// a framebuffer.
 fn fb_word(off: u64) -> u64 {
     let f = fb0()
@@ -646,6 +646,14 @@ pub fn fb_bpp() -> u64 {
 /// Its memory model (1: RGB).
 pub fn fb_model() -> u64 {
     (fb_word(32) >> 16) & 0xff
+}
+
+/// The monitor's own description, its EDID, and how many bytes of it there
+/// are; (0, 0) without one.
+pub fn fb_edid() -> (u64, u64) {
+    let n = fb_word(48)
+    let e = fb_word(56)
+    if n == 0 || e == 0 { (0, 0) } else { (e, n) }
 }
 
 /// Its mask `which` (0 red, 1 green, 2 blue): the size in bits (`shift`
