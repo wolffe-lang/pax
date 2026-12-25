@@ -16,6 +16,12 @@ import sys
 
 FAST, SCHED, PERCPU = 'kernel/fastcall/fastcall.lu', 'kernel/sched/sched.lu', 'kernel/percpu/percpu.lu'
 
+# the whole filter, comments and spacing apart: any test added, dropped or widened is red until this row is read again
+WAKE_CALL = ('fn wake_call(uaddr: u64, f: u64) -> bool { if uaddr % 4 != 0 || uaddr >= paging.USER_TOP { return false } '
+             'let op = word(f, W_RSI) & 0xffffffff if op != 129 && op != 138 { return false } '
+             'let n = word(f, W_RDX) & 0xffffffff if n == 0 || n > 0x7fffffff { return false } '
+             'op == 129 || word(f, W_R9) & 0xffffffff != 0 }')
+
 
 def body(text, name):
     m = re.search(rf'^(?:pub )?fn {name}\(.*?^\}}', re.sub(r'//.*', '', text), re.M | re.S)
@@ -26,11 +32,8 @@ def judge(files):
     fast, sched, percpu = (files.get(p, '') for p in (FAST, SCHED, PERCPU))
     why = []
     b = body(fast, 'wake_call')
-    want = ('uaddr % 4 != 0 || uaddr >= paging.USER_TOP', 'word(f, W_RSI) & 0xffffffff', 'op != 129 && op != 138',
-            'word(f, W_RDX) & 0xffffffff', 'n == 0 || n > 0x7fffffff', 'op == 129 || word(f, W_R9) & 0xffffffff != 0')
-    gone = [w for w in want if w not in b]
-    if gone:
-        why.append('(a) wake_call does not test ' + '; '.join(f'`{w}`' for w in gone))
+    if b != WAKE_CALL:
+        why.append('(a) wake_call is not the one filter this row knows' + (f': `{b[:400]}`' if b else ': absent'))
     if not re.search(r'if nr == SYS_FUTEX \{ return if wake_call\(a0, f\) \{ WAKE \} else \{ NONE \} \}', body(fast, 'pick')) or \
             not re.search(r'^const SYS_FUTEX: u64 = 202\b', fast, re.M):
         why.append('(a) pick does not choose the wake by wake_call for call 202 alone')
@@ -111,6 +114,8 @@ def selftest():
              ('the fence after the read', edit(FAST, fence + peek, peek + fence), 'b'), ('the count ignored', edit(FAST, 'waiting == 0', 'true'), 'b'),
              ('a call between', edit(FAST, fence, fence + '    count(x)\n'), 'b'), ('a weak fence', edit(PERCPU, 'seq_cst', 'relaxed'), 'c'),
              ('a weak open', edit(SCHED, '| 1, Order.seq_cst', '| 1, Order.release'), 'c'), ('shared wakes too', edit(FAST, 'op != 129 &&', 'op != 129 && op != 1 &&'), 'a'),
+             ('shared wakes too, at the end', edit(FAST, 'op != 138 {', 'op != 138 && op != 1 {'), 'a'),
+             ('an empty bitset', edit(FAST, 'op == 129 || word(f, W_R9) & 0xffffffff != 0', 'true'), 'a'),
              ('any number', edit(FAST, 'n == 0 || n > 0x7fffffff', 'n == 0'), 'a'), ('another call too', edit(FAST, 'nr == SYS_FUTEX', 'nr >= SYS_FUTEX'), 'a'),
              ('another slot', edit(SCHED, 'fcount_at(cr3, uaddr)', 'fcount_at(cr3, 0)'), 'd'), ('not counted', edit(FAST, '        count(percpu.FX_WAKE0)\n', ''), 'e')]
     bad = []
