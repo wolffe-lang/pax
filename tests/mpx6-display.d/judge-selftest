@@ -72,7 +72,7 @@ def transcript(silent=False, edit=None, api=(), state=None, typed=None, drop=(),
             for k in s['keys']:
                 down[ks.USAGE[k] // 8] |= 1 << ks.USAGE[k] % 8
             out.append(f'KEYSTATE {d} {s["ret"]} ' + (struct.pack('<IHHII', s.get('zero', 0), s.get('dev', d), s['mods'], s['seq'], 0) + down).hex())
-        b = {'key-letter': b'a', 'key-held-usb': b'JJJJJ', 'key-held-ps2': b'jjjjjjj'} | (typed or {})
+        b = ({'key-letter': b'a'} if silent else {}) | (typed or {})
         out += ['KEYBYTES ' + (b.get(label, b'').hex() or '-'), f'KEYROW {label} {len(recs)}']
     return '\n'.join(out + list(extra) + [f'KEYNOW {10000 * T}', 'KEYDONE', '']).replace('\n', '\r\n')
 
@@ -120,8 +120,8 @@ CASES = [
     ('a key without a console code left out', dict(edit=on('key-all-usb', without(S['compose']))), {'key-all-usb'} | SEQ),
     ('a neighbour usage', dict(edit=on('key-all-ps2', field(6, S['b']))), {'key-all-ps2'}),
     ('the hardware repeat passed on', dict(edit=on('key-held-ps2', repeated)), {'key-held-ps2'} | SEQ),
-    ('the console repeats no more', dict(typed={'key-held-usb': b'j'}), {'key-held-usb'}),
-    ('the console types nothing', dict(typed={'key-letter': b''}), {'key-letter'}),
+    ('a key typed while held', dict(typed={'key-letter': b'a'}), {'key-letter'}),
+    ('the console repeats while held', dict(typed={'key-held-ps2': b'jjjj'}), {'key-held-ps2'}),
     ('modifiers before the edge', dict(edit=on('key-modifiers', field(8, 0))), {'key-modifiers'}),
     ('sides mixed up', dict(edit=on('key-super-usb', field(8, 0x80))), {'key-super-usb'}),
     ('keys in another order', dict(edit=on('key-rollover', lambda r: [r[1], r[0], *r[2:]])), {'key-rollover'} | SEQ),
