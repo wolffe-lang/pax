@@ -1,7 +1,8 @@
 /* A file read with no kernel lock held, raced against everything that could pull the file from under it. The reader is
    the staged image's (tests/mpx6-smp.d/readoff-stage.py): it answers up to a page from offset 0 before the kernel lock
-   and stands still for RO_STALL at a chosen point inside its read; it is on processor 1. The other side, on processor 2,
-   acts a quarter of the way into that stall. tests/mpx6-smp.d/readoff-runtime.py decides from the counts printed here:
+   and stands still for ro_stall at a chosen point inside its read. The other side acts a quarter of the way into that
+   stall. Nothing here is pinned (the kernel ignores sched_setaffinity): a thread with work gets an idle processor, and a
+   round that did not meet counts against the row. tests/mpx6-smp.d/readoff-runtime.py decides from the counts printed here:
      dup      point 1: dup2 puts a file opened write-only over the reader's descriptor
      grow     point 2: a mapping's first touch of the file's second page deepens the file's page index
      trunc    point 3: ftruncate to 0 gives the page back (the staged kernel fills it with 0x5a)
@@ -31,7 +32,6 @@ static volatile U ro_go, ro_in, ro_done, ro_fd, ro_point, ro_stall, ro_quit, ro_
 static volatile L ro_ret;
 static volatile U *ro_share; /* two threads and the parent watch it: a plain pointer's loads were moved out of the waits */
 
-static void ro_pin(U cpu) { U m[2] = { 0, 0 }; m[cpu / 64] = 1UL << (cpu % 64); sc(NR_SETAFFINITY, 0, 16, m); }
 static void ro_wait(U cycles) { U end = rdtsc() + cycles; while (rdtsc() < end) {} }
 static L ro_read(L fd, U point, U cycles, void *buf) {
     return sc6(NR_GETPPID, RO_READ, (L)(point | cycles << 3), (L)buf, fd, 0, 0);
@@ -57,7 +57,6 @@ static int ro_whole(const unsigned char *b, U n, char c, char d) {
 }
 static void ro_reader(void *unused) {
     (void)unused;
-    ro_pin(1);
     for (U r = 1;; r++) {
         while (ro_go != r) { if (ro_quit) return; }
         ro_buf[0] = 0; /* the page present, the program's own, writable */
@@ -124,7 +123,6 @@ static void ro_race(struct ln *l, int k, U *round) {
    before every reader is out, or lets one in after it looked, tears an answer */
 static void ro_looper(void *arg) {
     U c = (U)arg, n = 0;
-    ro_pin(c);
     unsigned char *b = ro_many[c];
     b[0] = 0;
     while (!ro_quit) {
@@ -140,7 +138,7 @@ static void ro_drain(struct ln *l) {
     L fd = ro_file("/ro-drain", RO_RDWR);
     ro_fill(fd, 'P');
     ro_fd = (U)fd; ro_quit = 0; ro_reads = 0; ro_torn = 0;
-    for (U c = 0; c < cpus; c++) if (c != 2) spawn(&t[c], ro_looper, (void *)c);
+    for (U c = 1; c < cpus; c++) spawn(&t[c], ro_looper, (void *)c);
     for (int i = 0; i < RO_DRAINS; i++) {
         U t0 = rdtsc();
         sc(RO_NR_FTRUNCATE, fd, 100, 0);
@@ -149,7 +147,7 @@ static void ro_drain(struct ln *l) {
         if (d > long_) long_ = d;
     }
     ro_quit = 1;
-    for (U c = 0; c < cpus; c++) if (c != 2) join(&t[c]);
+    for (U c = 1; c < cpus; c++) join(&t[c]);
     ls(l, "SMP-READOFF drain truncates "); ld(l, RO_DRAINS); ls(l, " longest-us "); ld(l, us_of(long_)); ls(l, " waits ");
     ld(l, ro_count(0) - w0); ls(l, " reads "); ld(l, ro_reads); ls(l, " torn "); ld(l, ro_torn); le(l);
     sc(NR_CLOSE, fd, 0, 0);
@@ -161,7 +159,6 @@ static void ro_onsig(int s) { (void)s; ro_hits++; }
 static volatile U ro_pdone, ro_calls, ro_short, ro_head, ro_mid, ro_past;
 static void ro_preader(void *unused) {
     (void)unused;
-    ro_pin(1);
     for (U i = 0; i < RO_PROMISES; i++) {
         memset(ro_buf, 'u', 1200);
         L r = sc6(RO_NR_PREAD, (L)ro_fd, (L)ro_buf, 1000, 0, 0, 0);
@@ -198,13 +195,11 @@ static void ro_promise(struct ln *l) {
 /* exec: the child's leader spins, one sibling reads, another execs /bin/smpprobe noop (exit 0) */
 static void ro_xreader(void *unused) {
     (void)unused;
-    ro_pin(1);
     ro_buf[0] = 0;
     for (;;) { ro_share[0]++; ro_read((L)ro_fd, 5, cycles_of_ms(4), ro_buf); ro_share[1]++; }
 }
 static void ro_xexec(void *unused) {
     (void)unused;
-    ro_pin(2);
     while (ro_share[1] < 2) {}
     U at = ro_share[1];
     while (ro_share[1] == at) {} /* a read has just ended: the next one is starting */
@@ -244,7 +239,6 @@ static void row_readoff(void) {
     struct thr r;
     U round = 0;
     l.n = 0;
-    ro_pin(2);
     spawn(&r, ro_reader, 0);
     for (int k = 0; k < RO_KINDS; k++) ro_race(&l, k, &round);
     ro_quit = 1;
