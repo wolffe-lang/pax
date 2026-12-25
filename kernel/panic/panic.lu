@@ -68,7 +68,6 @@ pub fn restart_on_panic() {
 /// taken and no mapping changed: a stopped processor writes nothing more.
 fn last_screen() {
     if screen.held() && ipi.count() >= 2 {
-        let _late = ipi.stop_others(ipi.CAUSE_PANIC, ipi.PANIC_BOUND)
     }
     screen.release() // px129: a write's held drawing, the panic's lines with it
 }
