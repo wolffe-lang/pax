@@ -57,6 +57,16 @@
 #     container (tools/linux-tree --owners: the image's owners and
 #     modes), so no host account and no root on the host.
 #
+#   - kinds-user (`tree kinds`, as 1000:1000 through `as`): calls given
+#     a directory or a descriptor that is not the tree's. sendfile and
+#     splice onto a process's mem file; /dev/tty's descriptor, on a
+#     pseudo-terminal, opened again by its number; getcwd, a relative
+#     open and `..` in /proc, /proc/self, its fd and task directories,
+#     /proc/sys/kernel, /sys, /dev/pts and a directory of the tree, and
+#     in the directory of a process that has been reaped; rmdir of
+#     /dev/pts. Its boot has an NVMe disk, whose /sys/block directory is
+#     asked too (a `~` line, PAX's own: T2).
+#
 #   tests/mpx3-tree [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                   [--pelt DIR] [--bore DIR] [--su DIR]
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
@@ -151,6 +161,8 @@
 # history files, root's /.sh_history and the user's
 # /home/pax/.sh_history (pelt keeps one per HOME), and the page of
 # entries the user's home, empty in the image, gained.
+# kinds-user is held to T1, T3, T4 and T8, and its `~` line to
+# tests/mpx3-tree.d/kinds-user.pax (T2).
 # The probes session of the first leg runs first, and the suite stops
 # at its first failure: `stopped early`. A boot ends at the kernel's
 # `halt` or at a `PANIC` line, whichever comes (a kernel that panics is
@@ -188,15 +200,15 @@ need readelf python3
 
 BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp chmod touch ln" # px36: bu22's three
 USER_BORE="chown chgrp" # px47: the user's image also has bu24's two owner tools
-SESSIONS="probes soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
-LINUX_SESSIONS="probes soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
+SESSIONS="probes kinds-user soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
+LINUX_SESSIONS="probes kinds-user soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
 image_of() { case $1 in shell-*-user) echo shell-user ;; shell-*) echo shell ;; *) echo "$1" ;; esac; }
 init_of() { case $1 in shell-*) echo pelt ;; *-user) echo as ;; *) echo tree ;; esac; }
 # pelt b80d657 starts friendly at a terminal unless invoked as sh, and the shell sessions hold `$ `: the
 # shell's image starts `/bin/pelt +o friendly`, the user's `/bin/env ENV=/etc/pelt-plain /bin/pelt` (the
 # shell `su pax` starts reads /etc/pelt-plain, `set +o friendly`, as su keeps ENV).
 initpath_of() { case $1 in shell-*-user) echo env ;; *) init_of "$1" ;; esac; } # pid 1's file, as the kernel names it
-args_of() { case $1 in shell-*-user) echo "ENV=/etc/pelt-plain /bin/pelt" ;; shell-*) echo "+o friendly" ;; soak|speed) echo "$1" ;; probes-user) echo "1000 1000 /bin/tree" ;; soak-user) echo "1000 1000 /bin/tree soak" ;; *) echo ;; esac; }
+args_of() { case $1 in shell-*-user) echo "ENV=/etc/pelt-plain /bin/pelt" ;; shell-*) echo "+o friendly" ;; soak|speed) echo "$1" ;; probes-user) echo "1000 1000 /bin/tree" ;; soak-user) echo "1000 1000 /bin/tree soak" ;; kinds-user) echo "1000 1000 /bin/tree kinds" ;; *) echo ;; esac; }
 user_of() { case $1 in *-user) echo 1 ;; *) echo 0 ;; esac; }
 kbd_of() { case $1 in *-ps2) echo ps2 ;; *) echo serial ;; esac; }
 linux_of() { case $1 in *-ps2) echo "${1%-ps2}" ;; *) echo "$1" ;; esac; }
@@ -240,6 +252,8 @@ linux_side() { # dir -> reasons on stdout
         keys=$1/none.keys; [ "$i" = pelt ] && keys=$(keys_of "$s")
         size=64m; [ "$i" = pelt ] && size=512m
         own=(); [ -f "$1/$p.owners" ] && own=(--owners "$1/$p.owners") # px47: the user's images
+        # /dev with its devpts, a /sys, and /proc by the pids the probe sees
+        [ "$s" != kinds-user ] || own+=(--rdev --sys --nsproc)
         # shellcheck disable=SC2086
         if "$PAX_ROOT/tools/linux-tree" --root "$1/$p/root" --keys "$keys" --prompt "$PROMPT" --argv0 "/bin/$ip" --size "$size" \
             ${own[@]+"${own[@]}"} "$1/linux/$s.tty" -- "/bin/$ip" $a; then
@@ -309,7 +323,7 @@ if [ -z "$images" ]; then
     # /t the user's own (a user may not make it in root's /); the
     # shell's tree with su, the accounts (px46's lines, R3), the
     # user's home and chown/chgrp.
-    for s in probes-user soak-user; do
+    for s in probes-user soak-user kinds-user; do
         r=$work/$s/root
         mkdir -p "$r/bin" "$r/etc" "$r/t"
         cp "$work/bin/tree" "$r/bin/tree" || why+=" no tree;"
@@ -335,7 +349,7 @@ if [ -z "$images" ]; then
         r=$(static_ok "$f") || why+=" $r;"
         say "  program: ${f#"$work"/} $(sha256_of "$f") $(wc -c < "$f" | tr -d ' ') bytes"
     done
-    for p in probes soak speed shell probes-user soak-user shell-user; do
+    for p in probes soak speed shell probes-user soak-user shell-user kinds-user; do
         pairs=()
         r=$work/$p/root
         if [ -f "$work/$p.owners" ]; then
@@ -369,7 +383,7 @@ if [ -z "$images" ]; then
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
-            for p in probes soak speed shell probes-user soak-user shell-user; do
+            for p in probes soak speed shell probes-user soak-user shell-user kinds-user; do
                 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
                     --add "$work/$p.cpio" initramfs.cpio "$elf" "$work/$tier/tree-$p.iso" >/dev/null \
                     || why+=" $tier tree-$p: mkimage;"
@@ -380,7 +394,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS T0 (build): kmain_console built ($tiers), every program static, seven images a tier" || bad "T0 (build):$why"
+        [ -z "$why" ] && say "PASS T0 (build): kmain_console built ($tiers), every program static, eight images a tier" || bad "T0 (build):$why"
         exit "$fail"
     fi
     if [ "$(uname -s)" != Linux ]; then
@@ -388,7 +402,7 @@ if [ -z "$images" ]; then
     else
         why+=$(linux_side "$work")
     fi
-    [ -z "$why" ] && say "PASS T0: kmain_console built ($tiers), every program static, seven images a tier, Linux ran $(echo $LINUX_SESSIONS | wc -w | tr -d ' ') sessions, each in a throwaway container" || bad "T0:$why"
+    [ -z "$why" ] && say "PASS T0: kmain_console built ($tiers), every program static, eight images a tier, Linux ran $(echo $LINUX_SESSIONS | wc -w | tr -d ' ') sessions, each in a throwaway container" || bad "T0:$why"
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx3-tree build (T0): PASS (no boot: --no-boot)" || say "mpx3-tree build: FAIL"
@@ -433,6 +447,10 @@ for leg in $legs; do
             fi
             typing=()
             [ "$i" != pelt ] || typing=(--type "$(keys_of "$s")" --prompt "$PROMPT" --keyboard "$kb")
+            if [ "$s" = kinds-user ]; then
+                python3 -c 'import sys; open(sys.argv[1], "wb").truncate(1 << 24)' "$PAX_BUILD/mpx3-tree-kinds.img"
+                typing=(--nvme "$PAX_BUILD/mpx3-tree-kinds.img")
+            fi
             hrc=0
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 300 --qemu -m --qemu "$(mem_of "$s")" \
                 --elf "$elf" --marker 'halt|PANIC .*' ${typing[@]+"${typing[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
@@ -492,6 +510,14 @@ for leg in $legs; do
                     why+=" PAX's own answers differ from the recording: $(diff "$rec" "$out.pax" | head -n 10 | cut -c1-300 | tr '\n' '|');"
                 fi
                 [ -z "$why" ] && say "PASS T2 $id: $(wc -l < "$out.pax" | tr -d ' ') lines (\`~\` and refusals) are the recording's ($(sha256_of "$out.pax" | cut -c1-12)…); Linux's \`~\` lines here: $(grep -c '^~' "$out.linux")" || bad "T2 $id:$why"
+            fi
+
+            # T2 for kinds-user: the disk's directory, PAX's own path.
+            if [ "$s" = kinds-user ]; then
+                rec=$here/mpx3-tree.d/kinds-user.pax
+                grep '^~' "$out" > "$out.pax"
+                cmp -s "$rec" "$out.pax" && say "PASS T2 $id: $(cat "$out.pax")" \
+                    || bad "T2 $id: PAX's own line differs from the recording: $(diff "$rec" "$out.pax" | cut -c1-300 | tr '\n' '|')"
             fi
 
             # T3: what PAX lacks; nobody killed.
