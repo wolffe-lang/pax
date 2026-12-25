@@ -41,6 +41,7 @@
      /bin/smpprobe clock           SMP-ACTIVE, then the clock answer's rows (tests/mpx6-smp.d/clock-probe.h): its
                                    takes, agreement with the locked path, each refusal, monotonic readers beside a
                                    wall-clock setter, and a reader racing a sibling's munmap of its page
+     /bin/smpprobe readfast        SMP-ACTIVE, then the same races against the kernel's own answer, on the volume /dev/vda
      /bin/smpprobe readoff         SMP-ACTIVE, then a staged file read with no kernel lock held raced against dup2,
                                    an index's growth, truncate, close, write and exec (tests/mpx6-smp.d/readoff-probe.h)
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
@@ -3994,7 +3995,9 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "rp3b")) {
             row_rp3b(); /* px259 (Car 3b): the return permit */
         } else if (same(mode, "readoff")) {
-            row_readoff(); /* a read with no kernel lock held, against what could pull its file away */
+            row_readoff(0); /* a read with no kernel lock held, against what could pull its file away */
+        } else if (same(mode, "readfast")) {
+            row_readoff(1); /* the kernel's own such read, on a disk volume */
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();

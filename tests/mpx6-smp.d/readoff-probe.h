@@ -14,12 +14,21 @@
      exec     point 5: a sibling that is not the leader execs, and the process area moves
    Each answer's bytes must be one file's, at one moment. `waits`, `seq` and `barred` are the kernel's own counts of what
    kept the two apart, so a round that never met is not taken for one that was safe. exec is last: where the wait is
-   missing, it ends the boot in a kernel page fault. */
+   missing, it ends the boot in a kernel page fault.
+   The readfast mode runs the same races on the ordinary pread64, on a disk volume's files, held still inside the kernel's
+   own answer, and adds:
+     taken    reads of a file in memory, and how many were answered before the lock
+     same     reads at random offsets and lengths into a buffer at random places, against the bytes the file was given
+     refuse   the calls that must go the locked way, each with its own right answer and none answered before the lock
+     unmap    point 3: the buffer's page unmapped by a sibling, and new pages filled at once
+     late-close, late-open   point 4: a signal takes the reader's answer back after its copy, and before the call runs
+              again a sibling closes the descriptor, or opens a shorter file there: what the buffer may then hold */
 #define RO_READ 0x5105fd40L
 #define RO_COUNT 0x5105fd41L
 #define RO_PAGE 4096UL
 enum { RO_ROUNDS = 200, RO_EXECS = 10, RO_DRAINS = 1000, RO_PROMISES = 4000 };
-enum { RO_NR_PREAD = 17, RO_NR_PWRITE = 18, RO_NR_DUP2 = 33, RO_NR_FTRUNCATE = 77, RO_NR_UNLINK = 87 };
+enum { RO_NR_PREAD = 17, RO_NR_PWRITE = 18, RO_NR_DUP2 = 33, RO_NR_FTRUNCATE = 77, RO_NR_UNLINK = 87, RO_NR_MKDIR = 83, RO_NR_MOUNT = 165,
+       RO_NR_UTIMENSAT = 280, RO_NR_FSTAT = 5 };
 enum { RO_WRONLY = 1, RO_RDWR = 2, RO_CREAT_TRUNC = 0x240 };
 enum { RO_DUP, RO_GROW, RO_TRUNC, RO_CLOSE, RO_WRITE, RO_KINDS };
 static const char *const ro_names[] = { "dup", "grow", "trunc", "close", "write" };
@@ -30,21 +39,58 @@ static unsigned char ro_buf[RO_PAGE] __attribute__((aligned(4096))), ro_page[RO_
 static unsigned char ro_many[MAXC][RO_PAGE] __attribute__((aligned(4096)));
 static volatile U ro_go, ro_in, ro_done, ro_fd, ro_point, ro_stall, ro_quit, ro_reads, ro_torn;
 static volatile L ro_ret;
+static volatile U ro_len = RO_PAGE;   /* the bytes the round's read asks for */
+static volatile U ro_took;            /* the round's read was answered before the lock */
+static unsigned char *volatile ro_dst; /* the round's buffer */
 static volatile U *ro_share; /* two threads and the parent watch it: a plain pointer's loads were moved out of the waits */
 
 static void ro_wait(U cycles) { U end = rdtsc() + cycles; while (rdtsc() < end) {} }
+static int ro_real; /* readfast: the kernel's own answer, not the staged reader */
+#define RO_ARM 0x5105fd42L
+static U ro_count(U i) { return (U)sc(NR_GETPPID, RO_COUNT, i, 0); }
+static void ro_arm(U point, U cycles) { if (ro_real) sc(NR_GETPPID, RO_ARM, (L)(point | cycles << 3), 0); }
 static L ro_read(L fd, U point, U cycles, void *buf) {
+    if (ro_real) return sc6(RO_NR_PREAD, fd, (L)buf, (L)ro_len, 0, 0, 0);
     return sc6(NR_GETPPID, RO_READ, (L)(point | cycles << 3), (L)buf, fd, 0, 0);
 }
-static U ro_count(U i) { return (U)sc(NR_GETPPID, RO_COUNT, i, 0); }
+static void ro_tag(struct ln *l) { ls(l, ro_real ? "SMP-READFAST " : "SMP-READOFF "); }
+static void ro_say(const char *s) { struct ln l; l.n = 0; ro_tag(&l); ls(&l, s); le(&l); }
+/* its path: on the volume at /ro-vol for readfast */
+static const char *ro_at(const char *path) {
+    static char b[2][64];
+    static int k;
+    if (!ro_real) return path;
+    char *p = b[k ^= 1], *q = p;
+    for (const char *s = "/ro-vol"; *s;) *q++ = *s++;
+    for (; *path;) *q++ = *path++;
+    *q = 0;
+    return p;
+}
+/* an access time ahead of every change, so that no read of the file owes it a new one: a read that does is locked */
+static void ro_atime(L fd, L sec) {
+    L t[4] = { sec, 0, 0, 0x3ffffffe }; /* UTIME_OMIT */
+    if (ro_real) sc6(RO_NR_UTIMENSAT, fd, 0, (L)t, 0, 0, 0);
+}
+/* the file's page `pg` in memory: read until a read of it is answered before the lock */
+static void ro_warm(L fd, U pg) {
+    static unsigned char b[RO_PAGE] __attribute__((aligned(4096)));
+    if (!ro_real) return;
+    b[0] = 0;
+    for (int i = 0; i < 200; i++) {
+        U n = ro_count(3);
+        sc6(RO_NR_PREAD, fd, (L)b, RO_PAGE, (L)(pg * RO_PAGE), 0, 0);
+        if (ro_count(3) != n) return;
+    }
+}
 static L ro_file(const char *path, L flags) {
-    L fd = sc(NR_OPEN, path, flags | RO_CREAT_TRUNC, 0644);
-    if (fd < 0) { struct ln l; l.n = 0; ls(&l, "SMP-READOFF bad open "); ls(&l, path); lc(&l, ' '); lsd(&l, fd); le(&l); exit_group(180); }
+    L fd = sc(NR_OPEN, ro_at(path), flags | RO_CREAT_TRUNC, 0644);
+    if (fd < 0) { struct ln l; l.n = 0; ro_tag(&l); ls(&l, "bad open "); ls(&l, path); lc(&l, ' '); lsd(&l, fd); le(&l); exit_group(180); }
+    ro_atime(fd, 2100000000);
     return fd;
 }
 static void ro_fill(L fd, char c) {
     memset(ro_page, c, RO_PAGE);
-    if (sc6(RO_NR_PWRITE, fd, (L)ro_page, RO_PAGE, 0, 0, 0) != (L)RO_PAGE) { say("SMP-READOFF bad fill"); exit_group(181); }
+    if (sc6(RO_NR_PWRITE, fd, (L)ro_page, RO_PAGE, 0, 0, 0) != (L)RO_PAGE) { ro_say("bad fill"); exit_group(181); }
 }
 /* every byte `c`, or (d not 0) every byte `d` */
 static int ro_whole(const unsigned char *b, U n, char c, char d) {
@@ -59,9 +105,11 @@ static void ro_reader(void *unused) {
     (void)unused;
     for (U r = 1;; r++) {
         while (ro_go != r) { if (ro_quit) return; }
-        ro_buf[0] = 0; /* the page present, the program's own, writable */
+        __atomic_fetch_or(&ro_dst[0], 0, __ATOMIC_SEQ_CST); /* the page present, the program's own, writable */
+        U was = ro_real ? ro_count(3) : 0;
         ro_in = r;
-        ro_ret = ro_read((L)ro_fd, ro_point, ro_stall, ro_buf);
+        ro_ret = ro_read((L)ro_fd, ro_point, ro_stall, ro_dst);
+        ro_took = ro_real ? ro_count(3) != was : ro_ret >= 0;
         ro_done = r;
     }
 }
@@ -74,7 +122,7 @@ static void ro_race(struct ln *l, int k, U *round) {
         L wr = ro_file("/ro-secret", RO_WRONLY);
         ro_fill(wr, 'B');
         other = wr;
-        L ro = sc(NR_OPEN, path, 0, 0); /* the good file read-only, at a descriptor of its own to restore from */
+        L ro = sc(NR_OPEN, ro_at(path), 0, 0); /* the good file read-only, at a descriptor of its own to restore from */
         sc(RO_NR_DUP2, ro, fd, 0);
         ro_point = (U)ro;
     }
@@ -89,10 +137,12 @@ static void ro_race(struct ln *l, int k, U *round) {
         } else if (k == RO_TRUNC) ro_fill(fd, 'T');
         else if (k == RO_WRITE) ro_fill(fd, 'X');
         else if (k == RO_CLOSE && i) { fd = ro_file(path, RO_RDWR); ro_fill(fd, 'C'); }
-        if (k == RO_CLOSE) sc(RO_NR_UNLINK, path, 0, 0);
+        if (k == RO_CLOSE) sc(RO_NR_UNLINK, ro_at(path), 0, 0);
         memset(ro_page, 'Y', RO_PAGE);
+        ro_warm(fd, 0);
         U r = ++*round;
         ro_fd = (U)fd; ro_point = (U)ro_points[k]; ro_stall = cycles_of_ms(1);
+        ro_arm(ro_point, ro_stall);
         ro_go = r;
         while (ro_in != r) {}
         ro_wait(ro_stall / 4);
@@ -102,14 +152,14 @@ static void ro_race(struct ln *l, int k, U *round) {
         else if (k == RO_CLOSE) sc(NR_CLOSE, fd, 0, 0);
         else sc6(RO_NR_PWRITE, fd, (L)ro_page, RO_PAGE, 0, 0, 0);
         while (ro_done != r) {}
-        if (ro_ret < 0) refused++;
-        else {
-            answered++;
+        ro_arm(0, 0);
+        if (ro_took) answered++; else refused++;
+        if (ro_ret >= 0) { /* readfast's locked answers are judged too */
             if (!ro_whole(ro_buf, (U)ro_ret, ro_want[k], k == RO_WRITE ? 'Y' : 0)) { if (!bad++) first = *(U *)(ro_buf + RO_PAGE / 2); }
         }
         if (k == RO_DUP) sc(RO_NR_DUP2, good, fd, 0);
     }
-    ls(l, "SMP-READOFF "); ls(l, ro_names[k]); ls(l, " rounds "); ld(l, RO_ROUNDS); ls(l, " answered "); ld(l, answered);
+    ro_tag(l); ls(l, ro_names[k]); ls(l, " rounds "); ld(l, RO_ROUNDS); ls(l, " answered "); ld(l, answered);
     ls(l, " refused "); ld(l, refused); ls(l, " bad "); ld(l, bad); ls(l, " waits "); ld(l, ro_count(0) - w0);
     ls(l, " seq "); ld(l, ro_count(1) - s0); ls(l, " barred "); ld(l, ro_count(2) - b0); ls(l, " first "); lx(l, first);
     le(l);
@@ -133,10 +183,12 @@ static void ro_looper(void *arg) {
 }
 static void ro_drain(struct ln *l) {
     static struct thr t[MAXC];
-    U cpus = (U)started_cpus, long_ = 0, w0 = ro_count(0);
+    U cpus = (U)started_cpus, long_ = 0, w0 = ro_count(0), f0 = ro_real ? ro_count(3) : 0;
     if (cpus > MAXC) cpus = MAXC;
     L fd = ro_file("/ro-drain", RO_RDWR);
     ro_fill(fd, 'P');
+    ro_warm(fd, 0);
+    ro_arm(4, cycles_of_ms(1) / 100);
     ro_fd = (U)fd; ro_quit = 0; ro_reads = 0; ro_torn = 0;
     for (U c = 1; c < cpus; c++) spawn(&t[c], ro_looper, (void *)c);
     for (int i = 0; i < RO_DRAINS; i++) {
@@ -148,7 +200,9 @@ static void ro_drain(struct ln *l) {
     }
     ro_quit = 1;
     for (U c = 1; c < cpus; c++) join(&t[c]);
-    ls(l, "SMP-READOFF drain truncates "); ld(l, RO_DRAINS); ls(l, " longest-us "); ld(l, us_of(long_)); ls(l, " waits ");
+    ro_arm(0, 0);
+    if (ro_real) ro_reads = ro_count(3) - f0; /* those answered before the lock */
+    ro_tag(l); ls(l, "drain truncates "); ld(l, RO_DRAINS); ls(l, " longest-us "); ld(l, us_of(long_)); ls(l, " waits ");
     ld(l, ro_count(0) - w0); ls(l, " reads "); ld(l, ro_reads); ls(l, " torn "); ld(l, ro_torn); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
@@ -185,6 +239,7 @@ static void ro_promise(struct ln *l) {
     on(SIGUSR1, ro_onsig);
     L fd = ro_file("/ro-promise", RO_RDWR);
     ro_fill(fd, 'F');
+    ro_warm(fd, 0);
     ro_fd = (U)fd;
     spawn(&t, ro_preader, 0);
     memset(ro_page, 'F', RO_PAGE);
@@ -196,7 +251,7 @@ static void ro_promise(struct ln *l) {
     }
     join(&t);
     on(SIGUSR1, 0);
-    ls(l, "SMP-READOFF promise calls "); ld(l, ro_calls); ls(l, " short "); ld(l, ro_short); ls(l, " signals "); ld(l, ro_hits);
+    ro_tag(l); ls(l, "promise calls "); ld(l, ro_calls); ls(l, " short "); ld(l, ro_short); ls(l, " signals "); ld(l, ro_hits);
     ls(l, " bad-head "); ld(l, ro_head); ls(l, " bad-rest "); ld(l, ro_mid); ls(l, " past "); ld(l, ro_past); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
@@ -224,8 +279,10 @@ static void ro_exec(struct ln *l) {
     ro_share = shared_page();
     L fd = ro_file("/ro-exec", RO_RDWR);
     ro_fill(fd, 'E');
+    ro_warm(fd, 0);
     ro_fd = (U)fd;
-    say("SMP-READOFF exec begin");
+    ro_say("exec begin");
+    ro_arm(5, cycles_of_ms(4));
     for (int i = 0; i < RO_EXECS; i++) {
         ro_share[0] = ro_share[1] = 0;
         L p = fork();
@@ -239,20 +296,208 @@ static void ro_exec(struct ln *l) {
         if (g == p && st == 0) ok++;
         else { last = g == p ? st : -1; if (g != p) end_group(p); }
     }
-    ls(l, "SMP-READOFF exec rounds "); ld(l, RO_EXECS); ls(l, " ended "); ld(l, ok); ls(l, " waits "); ld(l, ro_count(0) - w0);
+    ro_arm(0, 0);
+    ro_tag(l); ls(l, "exec rounds "); ld(l, RO_EXECS); ls(l, " ended "); ld(l, ok); ls(l, " waits "); ld(l, ro_count(0) - w0);
     ls(l, " last "); lsd(l, last); le(l);
 }
-static void row_readoff(void) {
+/* what the file of `taken`, `same` and `refuse` holds at offset `o` */
+static unsigned char ro_byte(U o) { return (unsigned char)(o * 167 + (o >> 8) * 13 + 7); }
+enum { RO_TAKES = 10000, RO_SAMES = 5000, RO_SIZE = 5 * 4096 + 123 };
+static U ro_seed = 88172645463325252UL;
+static U ro_random(U n) { ro_seed ^= ro_seed << 13; ro_seed ^= ro_seed >> 7; ro_seed ^= ro_seed << 17; return ro_seed % n; }
+static unsigned char ro_wide[4 * RO_PAGE] __attribute__((aligned(4096)));
+static L ro_known(const char *path) {
+    L fd = ro_file(path, RO_RDWR);
+    for (U o = 0; o < RO_SIZE; o += RO_PAGE) {
+        U n = RO_SIZE - o < RO_PAGE ? RO_SIZE - o : RO_PAGE;
+        for (U i = 0; i < n; i++) ro_page[i] = ro_byte(o + i);
+        if (sc6(RO_NR_PWRITE, fd, (L)ro_page, (L)n, (L)o, 0, 0) != (L)n) { ro_say("bad fill"); exit_group(181); }
+    }
+    for (U pg = 0; pg <= RO_SIZE / RO_PAGE; pg++) ro_warm(fd, pg);
+    return fd;
+}
+/* one read of `n` at `o` to `d`: the count and the bytes right, and the 32 bytes each side of [d, d + n) untouched */
+static int ro_right(L fd, unsigned char *d, U n, U o) {
+    U want = o >= RO_SIZE ? 0 : RO_SIZE - o < n ? RO_SIZE - o : n;
+    memset(d - 32, 0xee, n + 64);
+    if (sc6(RO_NR_PREAD, fd, (L)d, (L)n, (L)o, 0, 0) != (L)want) return 0;
+    for (U i = 0; i < want; i++) if (d[i] != ro_byte(o + i)) return 0;
+    return ro_whole(d - 32, 32, (char)0xee, 0) && ro_whole(d + want, n - want + 32, (char)0xee, 0);
+}
+static void ro_taken(struct ln *l) {
+    U wrong = 0;
+    L fd = ro_known("/ro-taken");
+    memset(ro_wide, 0, sizeof ro_wide);
+    U f0 = ro_count(3);
+    for (int i = 0; i < RO_TAKES; i++) wrong += !ro_right(fd, ro_wide + 64, 1 + ro_random(512), ro_random(RO_SIZE - 512));
+    U fast = ro_count(3) - f0;
+    U cross = 0, split = 0, ends = 0, bad = 0;
+    f0 = ro_count(3);
+    for (int i = 0; i < RO_SAMES; i++) {
+        U o = ro_random(RO_SIZE + 99), n = 1 + ro_random(RO_PAGE), at = 64 + ro_random(RO_PAGE);
+        U k = o >= RO_SIZE ? 0 : RO_SIZE - o < n ? RO_SIZE - o : n;
+        bad += !ro_right(fd, ro_wide + at, n, o);
+        if (k && o / RO_PAGE != (o + k - 1) / RO_PAGE) cross++;
+        if (k && at / RO_PAGE != (at + k - 1) / RO_PAGE) split++;
+        if (k < n) ends++;
+    }
+    ro_tag(l); ls(l, "taken calls "); ld(l, RO_TAKES); ls(l, " fast "); ld(l, fast); ls(l, " wrong "); ld(l, wrong); le(l);
+    ro_tag(l); ls(l, "same calls "); ld(l, RO_SAMES); ls(l, " fast "); ld(l, ro_count(3) - f0); ls(l, " file-pages "); ld(l, cross);
+    ls(l, " buffer-pages "); ld(l, split); ls(l, " short "); ld(l, ends); ls(l, " wrong "); ld(l, bad); le(l);
+    sc(NR_CLOSE, fd, 0, 0);
+}
+/* one call that must go the locked way: its answer, and none answered before the lock */
+static U ro_cases, ro_oks, ro_first;
+static void ro_locked(L fd, void *d, U n, L o, L want, int more) {
+    U f = ro_count(3);
+    L r = sc6(RO_NR_PREAD, fd, (L)d, (L)n, o, 0, 0);
+    ro_cases++;
+    if (r == want && ro_count(3) == f && more) ro_oks++;
+    else if (!ro_first) ro_first = ro_cases;
+}
+static int ro_known_at(const unsigned char *d, U n) { for (U i = 0; i < n; i++) if (d[i] != ro_byte(i)) return 0; return 1; }
+static void ro_refuse(struct ln *l) {
+    L fd = ro_known("/ro-refuse"), wr = sc(NR_OPEN, ro_at("/ro-refuse"), RO_WRONLY, 0), dir = sc(NR_OPEN, "/ro-vol", 0, 0);
+    ro_real = 0;
+    L mem = ro_file("/ro-memory", RO_RDWR); /* not a volume's */
+    ro_real = 1;
+    memset(ro_page, 'M', RO_PAGE);
+    sc6(RO_NR_PWRITE, mem, (L)ro_page, 100, 0, 0, 0);
+    unsigned char *b = ro_wide, *none = map(RO_PAGE, PROT_NONE, 0x22), *ronly = map(RO_PAGE, 1, 0x22), *shared = shared_page();
+    U st[18];
+    memset(b, 0, sizeof ro_wide);
+    shared[0] = 0;
+    ro_cases = ro_oks = ro_first = 0;
+    ro_locked(fd, b, 0, 0, 0, 1);                    /* 1 no bytes */
+    ro_locked(fd, b, RO_PAGE + 1, 0, RO_PAGE + 1, 1); /* 2 more than a page */
+    ro_locked(fd, b, 100, RO_SIZE, 0, 1);            /* 3 at the end */
+    ro_locked(fd, b, 100, 1L << 40, 0, 1);           /* 4 far past it */
+    ro_locked(fd, b, 100, -1, -22, 1);               /* 5 a negative offset */
+    ro_locked(1000, b, 100, 0, -9, 1);               /* 6 a closed descriptor */
+    ro_locked(-1, b, 100, 0, -9, 1);                 /* 7 none */
+    ro_locked(wr, b, 100, 0, -9, 1);                 /* 8 open for writing alone */
+    ro_locked(dir, b, 100, 0, -21, 1);               /* 9 a directory */
+    ro_locked(mem, b, 100, 0, 100, 1);               /* 10 a memory file */
+    ro_locked(fd, none, 100, 0, -14, 1);             /* 11 a page the program may not touch */
+    ro_locked(fd, ronly, 100, 0, -14, 1);            /* 12 one it may not write */
+    ro_locked(fd, shared, 100, 0, 100, 1);           /* 13 one it shares */
+    ro_cases++;                                      /* 14 and its bytes there */
+    if (ro_known_at(shared, 100)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
+    memset(b, 'c', 100);                             /* 15 a page shared copy-on-write with a child, whose bytes stay */
+    ro_share = shared_page();
+    ro_share[0] = 0;
+    L p = fork();
+    if (!p) {
+        while (!ro_share[0]) yield();
+        exit_group(ro_whole(b, 100, 'c', 0) ? 0 : 1);
+    }
+    ro_locked(fd, b, 100, 0, 100, 1);
+    ro_share[0] = 1;
+    int s = -1;
+    wait_for(p, &s, 10000);
+    ro_cases++;                                      /* 16 the child's */
+    if (s == 0 && ro_known_at(b, 100)) ro_oks++; else if (!ro_first) ro_first = ro_cases;
+    ro_atime(fd, 1);                                 /* 17 an access time due: the read sets it */
+    ro_locked(fd, b, 100, 0, 100, 1);
+    sc(RO_NR_FSTAT, fd, st, 0);
+    ro_cases++;                                      /* 18 st_atime, past 2001 */
+    if (st[9] > 1000000000) ro_oks++; else if (!ro_first) ro_first = ro_cases;
+    ro_tag(l); ls(l, "refuse cases "); ld(l, ro_cases); ls(l, " right "); ld(l, ro_oks); ls(l, " first-wrong "); ld(l, ro_first); le(l);
+    sc(NR_CLOSE, fd, 0, 0); sc(NR_CLOSE, wr, 0, 0); sc(NR_CLOSE, dir, 0, 0); sc(NR_CLOSE, mem, 0, 0);
+}
+/* unmap: the buffer's page unmapped while the reader stands before its copy; eight new pages filled at once, and looked at
+   when the read is over. `held`: munmap waited for the reader, which had three quarters of its stall left */
+static void ro_unmap(struct ln *l, U *round) {
+    U took = 0, held = 0, bad = 0;
+    L fd = ro_file("/ro-unmap", RO_RDWR);
+    ro_fill(fd, 'U');
+    for (int i = 0; i < RO_ROUNDS; i++) {
+        ro_warm(fd, 0);
+        ro_dst = map(RO_PAGE, PROT_RW, 0x22); /* MAP_PRIVATE | MAP_ANONYMOUS */
+        U r = ++*round;
+        ro_fd = (U)fd; ro_stall = cycles_of_ms(1);
+        ro_arm(3, ro_stall);
+        ro_go = r;
+        while (ro_in != r) {}
+        ro_wait(ro_stall / 4);
+        U t0 = rdtsc();
+        sc(NR_MUNMAP, (L)ro_dst, RO_PAGE, 0);
+        held += rdtsc() - t0 > ro_stall / 2;
+        unsigned char *m = map(8 * RO_PAGE, PROT_RW, 0x22);
+        memset(m, 'Z', 8 * RO_PAGE);
+        while (ro_done != r) {}
+        ro_arm(0, 0);
+        took += ro_took;
+        bad += !ro_whole(m, 8 * RO_PAGE, 'Z', 0);
+        sc(NR_MUNMAP, (L)m, 8 * RO_PAGE, 0);
+    }
+    ro_dst = ro_buf;
+    ro_tag(l); ls(l, "unmap rounds "); ld(l, RO_ROUNDS); ls(l, " answered "); ld(l, took); ls(l, " held "); ld(l, held);
+    ls(l, " bad "); ld(l, bad); le(l);
+    sc(NR_CLOSE, fd, 0, 0);
+}
+/* late-close, late-open: 1,000 bytes asked of the file of 'L's into a 1,200-byte span of 'u's, at a descriptor that is
+   closed, or made the 100-byte file of 'S's, while the signalled reader stands half way. `met`: the first copy shows */
+static void ro_late(struct ln *l, U *round, L tid, int open) {
+    U met = 0, bad = 0, past = 0;
+    L fd = ro_file("/ro-late", RO_RDWR), other = ro_file("/ro-late-other", RO_RDWR);
+    ro_fill(fd, 'L');
+    ro_fill(other, 'S');
+    sc(RO_NR_FTRUNCATE, other, 100, 0);
+    on(SIGUSR1, ro_onsig);
+    ro_dst = ro_buf;
+    ro_len = 1000;
+    for (int i = 0; i < RO_ROUNDS; i++) {
+        L at = sc(RO_NR_DUP2, fd, 700, 0);
+        ro_warm(at, 0);
+        memset(ro_buf, 'u', 1200);
+        U r = ++*round;
+        ro_fd = (U)at; ro_stall = cycles_of_ms(1);
+        ro_arm(4, ro_stall);
+        ro_go = r;
+        while (ro_in != r) {}
+        ro_wait(ro_stall / 4);
+        sc(NR_TGKILL, getpid(), tid, SIGUSR1);
+        if (open) sc(RO_NR_DUP2, other, at, 0); else sc(NR_CLOSE, at, 0, 0);
+        while (ro_done != r) {}
+        ro_arm(0, 0);
+        U k = open ? 100 : 0, first = 0, wrong = ro_ret != (open ? 100 : -9);
+        for (U j = 0; j < k; j++) wrong |= ro_buf[j] != 'S';
+        for (U j = k; j < 1000; j++) { if (ro_buf[j] == 'L') first = 1; else wrong |= ro_buf[j] != 'u'; }
+        met += first; bad += wrong; past += !ro_whole(ro_buf + 1000, 200, 'u', 0);
+        if (open) sc(NR_CLOSE, at, 0, 0);
+    }
+    ro_len = RO_PAGE;
+    on(SIGUSR1, 0);
+    ro_tag(l); ls(l, open ? "late-open" : "late-close"); ls(l, " rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met);
+    ls(l, " bad "); ld(l, bad); ls(l, " past "); ld(l, past); le(l);
+    sc(NR_CLOSE, fd, 0, 0); sc(NR_CLOSE, other, 0, 0);
+}
+static void row_readoff(int real) {
     struct ln l;
     struct thr r;
     U round = 0;
     l.n = 0;
+    ro_real = real;
+    ro_dst = ro_buf;
+    if (real) {
+        sc(RO_NR_MKDIR, "/ro-vol", 0755, 0);
+        L e = sc6(RO_NR_MOUNT, (L)"/dev/vda", (L)"/ro-vol", (L)"ext2", 0, 0, 0);
+        if (e) { ro_tag(&l); ls(&l, "bad mount "); lsd(&l, e); le(&l); exit_group(183); }
+        ro_taken(&l);
+        ro_refuse(&l);
+    }
     spawn(&r, ro_reader, 0);
     for (int k = 0; k < RO_KINDS; k++) ro_race(&l, k, &round);
+    if (real) {
+        ro_unmap(&l, &round);
+        ro_late(&l, &round, r.tid, 0);
+        ro_late(&l, &round, r.tid, 1);
+    }
     ro_quit = 1;
     join(&r);
     ro_drain(&l);
     ro_promise(&l);
     ro_exec(&l);
-    say("SMP-READOFF done");
+    ro_say("done");
 }
