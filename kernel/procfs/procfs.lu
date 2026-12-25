@@ -3093,7 +3093,7 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
 /// leader itself once it has. It keeps the pid until it is waited for, so
 /// an ended process counts one thread and not none.
 fn members(s: u64) -> u64 {
-    sched.proc_word(s, 1) + (if sched.task_state(s) == 90 { 1 } else { 0 })
+    sched.proc_word(s, 1) + (if sched.task_state(s) == 0 { 1 } else { 0 })
 }
 
 /// Process and task status: s is the group leader, t the selected slot.
