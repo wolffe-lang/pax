@@ -801,7 +801,7 @@
     "boundary": "A user return departs an ended/replaced current caller before pending tracer or signal delivery state is inspected. New frames are processed through the loop only after the old caller leaves.",
     "class": "b",
     "path": "kernel/signal/signal.lu",
-    "sha256": "eebb48662f55891ce066d9e0534f2c9caeb74ee44c76330e1ff454dc1969c851"
+    "sha256": "eb59c8ded8c9e187ad40d7296c83bfa9200c701e78ba3a5390c198e48c93cb11"
   },
   "signal.put_siginfo": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1227,7 +1227,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "3abca453d674f243af276ebb5af605774b7ed9b09715f2ef59fcd028a95cd9a5"
+    "sha256": "9a8894488e3027f5587e25b73b6e1fa0c58868275504e2cee257b26f231d3445"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
