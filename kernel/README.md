@@ -1122,7 +1122,7 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 
 | module | what |
 |---|---|
-| `event/` | new: eventfd counters, as many as open files, and epoll objects, each a frame of its own (pax#1092; 64 and 16 in the system before): the first 63 registrations in it, 256 at most in up to four further frames, taken as they are needed; a registration is the open file and descriptor number it was added by, its events, its data, the two counts it last answered at, and how often its open file's entry had closed; `forget` ends an open file's registrations at its last close by moving that count, and `watched` is the one way to what a registration watches |
+| `event/` | new: eventfd counters, each in its own open file's record (pax#1102), and epoll objects, each a frame of its own (pax#1092; 64 and 16 in the system before): the first 63 registrations in it, 256 at most in up to four further frames, taken as they are needed; a registration is the open file and descriptor number it was added by, its events, its data, the two counts it last answered at, and its open file's serial, which no other open file ever has: a last close ends its registrations with nothing to look for, and `watched` is the one way to what a registration watches |
 | `ready/` | new: `poll`, `epoll_create1`, `epoll_ctl`, `epoll_wait`, `eventfd2`, `sched_getaffinity`; the refusals by name; the books' line |
 | `files/` | kinds `K_EVENT` and `K_EPOLL`; `poll` and `poll_of`: what each kind of descriptor says (a pipe's two ends, a socketpair, a datagram socket, a stream socket through `tcp.poll`, an eventfd, the console, a file); `watch`; an eventfd's `read` and `write`; 128 descriptors in the area's second half, 512 open files, 64 pipes; the console's status flags |
 | `tcp/` | `poll`: a block's bits by its state, and two counts (arrivals; room come back after a send found none); 256 blocks, a listen queue of 128; a reset keeps what was received |
@@ -1157,13 +1157,13 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 - A registration is keyed by (open file, descriptor number), as
   Linux's: a duplicate descriptor keeps it alive after the first is
   closed, and it goes with the open file's last descriptor.
-- **How many** (pax#1092). An epoll object or an eventfd needs a
-  descriptor (1024 a process, -EMFILE) and an open file (2048 in the
-  system, of every kind, -ENFILE: pax#1102); an epoll object needs memory
-  (-ENOMEM): 4 KiB up to 63 registrations, 20 KiB at 256. No other table
-  bounds them. `/proc/pax-ready` (0444) says how many are in use:
-  `epolls`, `registrations`, `eventfds`, `open-files` with the most there
-  can be, `made` and `refused`.
+- **How many** (pax#1092, pax#1102). An epoll object or an eventfd needs
+  a descriptor (1024 a process, -EMFILE) and an open file, and those are
+  bounded by memory alone (-ENOMEM; below). An epoll object is 4 KiB up
+  to 63 registrations, 20 KiB at 256; an eventfd is its open file.
+  `/proc/pax-ready` (0444) says how many are in use: `epolls`,
+  `registrations`, `eventfds`, `open-files`, `open-nodes`, `made` and
+  `refused`.
 - Not yet: `ppoll`, `select`, `pselect6`, `epoll_pwait`,
   `epoll_pwait2`, `readv`, `sendmsg`, `recvmsg`, `timerfd`, `signalfd`
   (no strace of lobo or of a wolf program shows one);
@@ -1173,6 +1173,31 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
   hundred waiting threads the wake-everyone rule would cost); memory
   taken when a page is first touched (a wolf task's 8 MiB stack costs
   2,072 frames at its `mmap`); AF_UNIX path sockets.
+
+## Open files without a table (pax#1102)
+
+An open file is a record of 128 bytes in kernel/ofile, 32 to a frame,
+found from its number through two levels of frames that are taken and
+given back as files open and close. There were 2,048 in .bss for the
+whole system.
+
+| module | what |
+|---|---|
+| `ofile/` | new: the records, their free list, a serial for each open file that no other ever has; and a record for each thing that is open (a file, a directory, a pipe, a block device, a network socket): how many openers can write it, its `flock` holders, a removed file's text, the list of its openers |
+| `files/` | the walks over every open file are gone: `has_writer` (execve), `lock_conflict` (flock), `mark_gone` (unlink, one frame a file where it was one an opener), `writer_on` (a remount), `sock_owner` (fstat of a network socket), `open_files`; `moved` (rename) looks at the openers of the file it moves |
+| `event/` | an eventfd's counter is in its open file's record; a registration keeps its open file's serial |
+| `frames/` | `ROOT_FLOOR`, 2,048 frames (8 MiB), and `alloc_for(root)`: open files, what they have open and epoll objects of a user who is not root are refused, -ENOMEM, when they would take the free memory below it |
+
+- The bounds: 1024 descriptors a process (-EMFILE), and memory (-ENOMEM).
+  `open`, `socket`, `accept`, `eventfd2`, `epoll_create1` and `execve` no
+  longer answer -ENFILE; `pipe` and AF_UNIX sockets still do, from tables
+  of their own (512 buffers, 256 sockets).
+- `/proc/sys/fs/file-nr`'s third number is 9223372036854775807: no count
+  bounds them.
+- A renamed file's openers are looked at one by one under the kernel
+  lock, so a rename takes as long as that file has openers.
+- The floor is for these alone. A program's own memory still goes down to
+  the last frame (pax#1103).
 
 ## The firmware's machine (px76)
 
