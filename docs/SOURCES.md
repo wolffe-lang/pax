@@ -119,6 +119,18 @@ code and the documents below.
   hints against trunk, by the TSC (`tests/mpx6-smp.d/bench.c`'s way). No other kernel's or file system's source
   was consulted.
 
+## One set of cache attributes, and a pointer record's time
+
+- PAX at `5795a983b`: `kernel/fb`'s `pat_wc`, `kernel/smp`'s `start_aps`, `check`, `report_stops` and `pax_ap_main`,
+  `kernel/percpu`'s record and shared words, `boot/isr.S`'s `pax_ap_entry`, `boot/cpu.S`, the test words, and the
+  suites' judges; for the time, `kernel/xhci`'s pointer reports, `kernel/timer`'s `ticks`, `kernel/user`'s `now_ns`
+  and `notes/px109-the-mouse.md`'s record.
+- The Limine Boot Protocol, `PROTOCOL.md` at limine-protocol `3a0526b7`: read: "Caching" (the PAT's layout, with no
+  word on which processors) and the MP feature (the MTRRs of the application processors match the boot processor's).
+- Intel SDM vol. 3A (the page attribute table, its value at power-on, the order of steps to change it) and vol. 2
+  (WBINVD's encoding, RDMSR, WRMSR): the author's own knowledge.
+- No other kernel's source was consulted.
+
 ## An application processor's record in as many pages as its size needs
 
 - PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
