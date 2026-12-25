@@ -3361,7 +3361,7 @@ fn meminfo(base: u64) -> u64 {
     k = put_kb(base, k, "MemFree", frames.free_count() * 4)
     k = put_kb(base, k, "MemAvailable", frames.available() * 4)
     k = put_kb(base, k, "Buffers", block.buffers() * 4)
-    k = put_kb(base, k, "Cached", tree.held() * 4)
+    k = put_kb(base, k, "Cached", tree.table_frames() * 4)
     k = put_kb(base, k, "SwapTotal", 0)
     k = put_kb(base, k, "SwapFree", 0)
     put_kb(base, k, "SReclaimable", 0)
