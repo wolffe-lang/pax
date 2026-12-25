@@ -162,7 +162,7 @@ pub fn rf_copy(dst: u64, src: u64, n: u64) {
 }
 '''
 REAL = {  # the points in the kernel's own functions: (its text, the same held still)
-    'fastcall': [('    if which != READ {\n        count(off)\n', '    if which == READ { tree.rf_count(outcome == 0) }\n    if which != READ {\n        count(off)\n'),
+    'fastcall': [('    if which == READ {\n        count(if outcome == 0', '    if which == READ {\n        tree.rf_count(outcome == 0)\n        count(if outcome == 0'),
                  ('    let run = if s2 == 0 { k }', '    let _held = tree.rf_at(3)\n    let run = if s2 == 0 { k }'),
                  ('unsafe { pax_tree_copy(d, s, c) }', 'tree.rf_copy(d, s, c)')],
     'files': [('    let s = now_at(a, A_FDSEQ)\n', '    if tree.rf_area(a) && get(a, A_CWD) == 0xffffffffffffffff { return tree.NONE }\n    let s = now_at(a, A_FDSEQ)\n'),

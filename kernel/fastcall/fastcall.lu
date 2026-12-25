@@ -7,7 +7,8 @@
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
 //! The clock calls and small reads are the calls answered here (`pick`). Each processor counts the clock calls it
-//! answered, revoked and refused, by cause (`tally`; kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line).
+//! answered, revoked and refused, by cause (kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line), and the reads it
+//! answered and refused (its FR_ words, the `reads` line): `tally`.
 //! The read answer. pread64 (17) of up to a page from a volume's regular file already in memory (`read`). The file is kept
 //! still by kernel/tree's bar: a writer raises it, then waits for every open permit (kernel/sched's `readers_gone`).
 //! The bytes are copied inside the permit, before the commit: the only store an answer makes there.
@@ -71,13 +72,15 @@ fn count(off: u64) {
     percpu.put(r, off, percpu.get(r, off) + 1)
 }
 
-/// A clock call's try counted at record offset `off`, and shown to a test kernel (slot, TSCs, outcome). A read's is
-/// neither: the clock's counts stay the clock's.
+/// One try counted: a read's answered or refused, whatever the cause; a clock call's at record offset `off`, and shown to
+/// a test kernel (slot, TSCs, outcome).
 fn tally(which: u64, off: u64, slot: u64, entry: u64, t1: u64, outcome: u64) {
-    if which != READ {
-        count(off)
-        testwords.rp_try(slot, entry, t1, outcome)
+    if which == READ {
+        count(if outcome == 0 { percpu.FR_ANSWERS } else { percpu.FR_REFUSED })
+        return
     }
+    count(off)
+    testwords.rp_try(slot, entry, t1, outcome)
 }
 
 fn tsc() -> u64 {
