@@ -7,6 +7,22 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Open files are no longer counted for the whole system** (pax#1102). The kernel kept 2,048 for all processes
+  together, and a running program holds one for its own file, so two processes of one user could leave nobody, root
+  included, able to start anything. An open file is now 128 bytes of memory of its own. What bounds them is each
+  process's 1024 descriptors (EMFILE) and memory (ENOMEM); open, socket, accept, eventfd2, epoll_create1 and execve no
+  longer answer ENFILE. The last 8 MiB of memory are root's: open files and epoll objects of other users stop there.
+  /proc/sys/fs/file-nr's third number now says that no count bounds them.
+
+  execve, flock, unlink, a read-only remount and fstat of a network socket each looked through every open file in the
+  system. They now ask a small record of the file itself. A rename still looks at that one file's openers. An
+  unlinked file's name is kept once, not once for each opener. An eventfd is kept in its own open file, so there is no
+  number of those either.
+
+  tests/mpx4-ready runs a new program, openmany, on PAX and on Linux: 5,000 open files at once, each kind past 2,048,
+  programs started beside them, 3,000 eventfds, writers, locks and names among many, no memory, root's 8 MiB, and what
+  it all costs beside 20,000 open files.
+
 - **A signal's delivery no longer gives the kernel lock back on another thread's stack** (pax#1109). When a processor
   switched to a thread with a signal to take, and another processor was changing that thread's memory, the delivery let go
   of the kernel lock while still on the stack of the thread it had just left. Another processor could run that thread, or
