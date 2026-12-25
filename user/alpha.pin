@@ -6,13 +6,15 @@
 # socket (its docs/CONTROL-1.md). No unit ships yet, so it has nothing to
 # start. PAX reads no more of its tree than building it needs.
 #
-# alpha 2f8e9b9 (2026-12-25), alpha 0.1.0: the head the images already take
-# (tools/latest-resolve), so the suites run the alpha that ships. Its source
-# is 1da54fa's; what moves is the toolchain it pins in its own
-# wolf-toolchain.toml: wolf 0.2.48 and lupin 0.1.64, the archives
+# alpha 0a0fd61 (2026-12-25), alpha 0.1.0: the head the images already take
+# (tools/latest-resolve), so the suites run the alpha that ships. Since
+# 2f8e9b9: a start the machine is briefly too short to make (no process,
+# memory or descriptor to give) is tried again by the unit's restart rule,
+# where the unit was left failed for good. Pinned in its own
+# wolf-toolchain.toml at wolf 0.2.48 and lupin 0.1.64, the archives
 # kernel/wolf.pin names too, and wolf-std 20e8daba, the std that wolf archive
 # bundles. tools/mkalpha builds it with THAT toolchain, through alpha's own
 # tools/build --static, in two checkouts, refusing two digests, and ships
 # the stripped copy.
 ALPHA_REPO=https://github.com/wolffe-lang/alpha
-ALPHA_REV=2f8e9b944603b99828ae9b8eb165cced5cca6c62
+ALPHA_REV=0a0fd615da03c02ed1c13eb26bf58408ed4115ac
