@@ -41,6 +41,8 @@
      /bin/smpprobe clock           SMP-ACTIVE, then the clock answer's rows (tests/mpx6-smp.d/clock-probe.h): its
                                    takes, agreement with the locked path, each refusal, monotonic readers beside a
                                    wall-clock setter, and a reader racing a sibling's munmap of its page
+     /bin/smpprobe readoff         SMP-ACTIVE, then a staged file read with no kernel lock held raced against dup2,
+                                   an index's growth, truncate, close, write and exec (tests/mpx6-smp.d/readoff-probe.h)
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there),
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there) and SMP-STOPWRITE-BOUND
@@ -3762,6 +3764,7 @@ static void row_wake(void) {
 #include "acct-probe.h"
 #include "rp3b-probe.h"
 #include "clock-probe.h"
+#include "readoff-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -3980,6 +3983,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_acct(); /* px259 (Car 3a): the deferred charge */
         } else if (same(mode, "rp3b")) {
             row_rp3b(); /* px259 (Car 3b): the return permit */
+        } else if (same(mode, "readoff")) {
+            row_readoff(); /* a read with no kernel lock held, against what could pull its file away */
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
