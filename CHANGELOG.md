@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ended process counts one thread until its parent waits for it.** `/proc/<pid>/stat`'s `num_threads` and
+  `/proc/<pid>/status`' `Threads` said 0 for one, which Linux never does, so a monitor that checks its records
+  dropped the process and counted no zombie. A leader that ends before its other threads was left out of the count as
+  well; it keeps the process's pid, and is counted. tests/mpx5-forks' proc-zombie-threads and proc-ended-leader
+  hold both files to Linux's numbers.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
