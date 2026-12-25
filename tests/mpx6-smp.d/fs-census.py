@@ -29,7 +29,7 @@
 import pathlib, re, sys, tempfile
 
 TABLE = 'notes/fs-census.tsv'
-SCOPE = ('tree', 'files', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
+SCOPE = ('tree', 'files', 'ofile', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
 GUARDS = ('klock', 'call', 'cpu')
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
@@ -44,6 +44,8 @@ FAMILIES = {
     'journal': [('record', {'jw': -1, 'put_jw': -2, 'bump': -2}, r'J_')],
     'files': [('area', {'get': -1, 'put': -2}, r'(A_|D_)'), ('ofile', {'ofw': -1, 'put_ofw': -2}, r'O_'),
               ('pipe', {'ppw': -1, 'put_ppw': -2}, r'P_')],
+    # an open file's record and what it has open (kernel/ofile): a record's word is the last of (table, number, word)
+    'ofile': [('record', {'get': -1, 'put': -2}, r'(REFS$|FREE_|F_|N_)'), ('state', {'sw': 0, 'put_sw': 0}, r'S_')],
     'console': [('tty', {'sv': -1, 'put_sv': -2, 'bump': -1}, r'C_'),
                 ('ptytab', {'pty_word': -1, 'put_pty_word': -2}, r'PT_')],
     'pty': [('ptytab', {'w': -1, 'put_w': -2}, r'PT_')],
