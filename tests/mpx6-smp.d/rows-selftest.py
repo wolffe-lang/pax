@@ -4118,6 +4118,8 @@ case("clock at 16 under TCG: an older probe's line at its 20 s bound, the rounds
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
 fxgood = FX['fixture']()
+FKR = runpy.run_path(str(HERE / 'fkey-runtime.py'))
+fkgood = FKR['fixture']()
 for label, body, failrows in (
         ('valid', fxgood, set()),
         ('locked fallback and reservation bypass', FX['fixture'](True), set(FX['ROWS'][:2])),
@@ -4131,9 +4133,23 @@ for label, body, failrows in (
         ('no FIFO', fxgood.replace('fifo 1', 'fifo 0'), {'MM-FUTEX-PARK'}),
         ('watchdog not crossed', fxgood.replace('33000000000', '30000000000'), {'MM-FUTEX-LATE'}),
         ('no contenders', fxgood.replace(' 5 0 0 1 1 0 ', ' 0 0 0 1 1 0 '), {'MM-FUTEX-RESERVE'})):
-    serial = head('futexoff') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + block('end', proc(4)) + tail()
+    serial = head('futexoff') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + fkgood + block('end', proc(4)) + tail()
     case('futexoff: ' + label, serial, ['--kind', 'futexoff', '--smp', '4', '--lockled'],
-         (set(FX['ROWS']) - failrows) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, failrows)
+         (set(FX['ROWS']) - failrows) | set(FKR['ROWS']) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, failrows)
+# what names a private futex: the four rows green, red while the key is the page frame, red with no lines
+for label, body, failrows, why in (
+        ('a private futex keyed by its page frame', FKR['fixture'](True), set(FKR['ROWS']),
+         r'^FAIL WAKE-COW smp=4 futexoff: the wake after the first store to the page found 0, want 1'),
+        ('no private-key lines', '', set(FKR['ROWS']), r'^FAIL WAKE-ALIAS smp=4 futexoff: 0 `SMP-FKEY alias` lines, one wanted'),
+        ('a waiter found through a new page of another process',
+         fkgood.replace('other parked 1 found 0 timed-out 16', 'other parked 1 found 1 timed-out 15'), {'WAKE-REUSE'},
+         r'^FAIL WAKE-REUSE smp=4 futexoff: reuse other: private wakes on new pages found 1 waiters')):
+    serial = head('futexoff') + SMPDEBUG + block('start', proc(4)) + active_line(4) + fxgood + body + block('end', proc(4)) + tail()
+    case('futexoff: ' + label, serial, ['--kind', 'futexoff', '--smp', '4', '--lockled'],
+         set(FX['ROWS']) | (set(FKR['ROWS']) - failrows) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, failrows, why=why)
+case('one: a private futex keyed by its page frame', one_text(1, refuse=refuse_lines() + FKR['fixture'](True)),
+     ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE'}, set(FKR['ROWS']),
+     why=r'^FAIL WAKE-ALIAS smp=1 one: a private wake through a second mapping of the word found 1, want 0')
 
 # pax#734: the exitoff kind through the real CLI (tests/mpx6-smp.d/exitoff-runtime.py's rounds; hz 3e9 from head()):
 # MM-EXIT-OFFLOCK red at trunk's shape (the exit spins under the kernel lock for the hold), MEM-EXIT-CTID's exactly-once

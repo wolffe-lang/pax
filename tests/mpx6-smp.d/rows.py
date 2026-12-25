@@ -628,6 +628,15 @@ def no_reading(row, what):
     unread.append(row)
 
 
+def fkey_rows():
+    # what names a private futex (tests/mpx6-smp.d/fkey-runtime.py)
+    fk = runpy.run_path(str(pathlib.Path(__file__).with_name('fkey-runtime.py')))
+    for row, why in fk['evaluate'](text).items():
+        if a.halted == 0 or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [fk['info'](text)])
+
+
 def not_asked(rows, why):
     for r in rows:
         print(f'NOT-ASKED {r} {tag}: {why}')
@@ -2633,6 +2642,7 @@ elif a.kind == 'futexoff':
         if a.halted == 0 or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, ['forced mmap vs wait/wake; reservation, value check and late retake'])
+    fkey_rows()
 elif a.kind == 'exitoff':
     # pax#734: a thread's exit inside a sibling's bounded hold of the space's mm word (tests/mpx6-smp.d/exitoff-runtime.py);
     # MEM-EXIT-RACE: that exit against its group's end, an exec and an unmap of its word's page
@@ -4680,6 +4690,11 @@ elif a.kind == 'memory':
                 ok(row, txt + f' (printed: judged at 2{"; " + "; ".join(timed) if timed else ""})')
             else:
                 ok(row, txt + (f' ({"; ".join(timed)}; {UNTIMED})' if timed else f' ({UNTIMED})' if not TIMED else ''))
+
+# WAKE-ALIAS, WAKE-SPACES, WAKE-COW, WAKE-REUSE beside the one-processor kinds' probe, when it printed them (the
+# futexoff kind asks them always)
+if a.kind in ('one', 'nosmp', 'cap1', 'detail') and re.search(r'^SMP-FKEY ', text, re.M):
+    fkey_rows()
 
 # KLOCK-WAIT-ZERO (`one`: -smp 1; `nosmp`: one processor started): with one processor no entry finds the kernel lock
 # held or its turn not come, so every read of /proc/pax-cpus says 0 for each wait counter of each processor's line and
