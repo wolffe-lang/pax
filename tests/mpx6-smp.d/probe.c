@@ -4010,6 +4010,8 @@ static void row_wake(void) {
 #include "fkey-probe.h"
 #include "readoff-probe.h"
 #include "fcount-probe.h"
+#include "fwake-probe.h"
+#include "worder-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -4238,6 +4240,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "acct")) {
             row_acct(); /* px259 (Car 3a): the deferred charge */
         } else if (same(mode, "rp3b")) {
+            row_worder(); /* the orders the wake answer rests on, forced */
             row_rp3b(); /* px259 (Car 3b): the return permit */
         } else if (same(mode, "readoff")) {
             row_readoff(0); /* a read with no kernel lock held, against what could pull its file away */
@@ -4272,6 +4275,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "sigprompt")) {
             G = shared_page();
             row_sigprompt(); /* SIG-PROMPT: the return's fast way misses no signal */
+            row_fwake((U)started_cpus); /* and the wake answer */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();

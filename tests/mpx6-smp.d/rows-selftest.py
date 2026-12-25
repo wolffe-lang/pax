@@ -4249,6 +4249,8 @@ for name, body, fails, why in (
 # name before the dispatch exists, red by the norevoke control's early commits, green by a late one alone; red in
 # RPERMIT-COUNTS alone by the dispatch's refusals counted one cause off (the control) and by a probe without the counts
 RP = runpy.run_path(str(HERE / 'rp3b-runtime.py'))
+WO = runpy.run_path(str(HERE / 'worder-runtime.py'))
+wogood = WO['fixture']()
 for name, body, fails, why in (
         ('the permit arbitrated', RP['fixture'](), set(), None),
         ('no dispatch (the rows commit)', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(RP['ROWS']),
@@ -4284,15 +4286,23 @@ for name, body, fails, why in (
          r'^FAIL RPERMIT-COUNTS smp=N rp3b: missing, duplicate or malformed all line; missing, duplicate or malformed '
          r'fast line$')):
     for n in (4, 16):
-        serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+        serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + wogood + body + block('end', proc(n)) + tail()
         case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
-             (set(RP['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             (set(RP['ROWS']) - fails) | {'WAKE-ORDER', 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
              why=why.replace('smp=N', f'smp={n}') if why else None)
+for name, body, why in (
+        ('no wake answered (the rows commit)', WO['fixture'](first=(10, 0, 10, 0, 0, 0)), r'^FAIL WAKE-ORDER smp=4 rp3b: first: 0 of 10 rounds held'),
+        ('no barrier before the count is read (the control)', WO['fixture'](after=(10, 10, 0, 0, 10, 0)),
+         r'^FAIL WAKE-ORDER smp=4 rp3b: after: 10 of 10 waiters slept through the wake, come in after the wake read the count')):
+    serial = head('rp3b') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + RP['fixture']() + block('end', proc(4)) + tail()
+    case('rp3b: ' + name, serial, ['--kind', 'rp3b', '--smp', '4', '--lockled'], set(RP['ROWS']) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {'WAKE-ORDER'}, why=why)
 
 # the clock answer's rows through the parser (tests/mpx6-smp.d/clock-runtime.py): green, every row red by its exposure
 # before the answer exists (the rows commit), red by the read-only control's store, and red by a forked process's
 # calls refused for a trace word
 CL = runpy.run_path(str(HERE / 'clock-runtime.py'))
+FW = runpy.run_path(str(HERE / 'fwake-runtime.py'))
+fwgood, FWROWS = FW['fixture'](), set(FW['ROWS'])
 for name, body, fails, why in (
         ('answered before the lock', CL['fixture'](), set(), None),
         ('no clock answer (the rows commit)', CL['parent_fixture'](), set(CL['ROWS']),
@@ -4306,9 +4316,9 @@ for name, body, fails, why in (
             'forked calls 20000 bad 0 other 20001 answers 0 trace 20000')), {'CLOCK-FAST-FORKED'},
          r"^FAIL CLOCK-FAST-FORKED smp=N clock: 20000 of 20000 calls refused for a trace word in a forked and exec'd")):
     for n in (4, 16):
-        serial = head('clock') + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+        serial = head('clock') + block('start', proc(n)) + active_line(n) + body + fwgood + block('end', proc(n)) + tail()
         case(f'clock at {n}: ' + name, serial, ['--kind', 'clock', '--smp', str(n)],
-             (set(CL['ROWS']) - fails) | {'SMP-ACTIVE'}, fails, why=why.replace('smp=N', f'smp={n}') if why else None)
+             (set(CL['ROWS']) - fails) | FWROWS | {'SMP-ACTIVE'}, fails, why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # a file read with no kernel lock held, through the parser (tests/mpx6-smp.d/readoff-runtime.py): green; on a kernel with
 # nothing to keep a reader and a change apart every race red, exec's by the kernel page fault that ends the boot; and one
@@ -4349,10 +4359,10 @@ for name, body, fails, why in (
 # floors met past the 20 s bound are printed on its green row; the same red where the run is timed; a stalled second,
 # the 120 s cap and an older probe's short line red on every accelerator
 def clock16(body):
-    return head('clock') + block('start', proc(16)) + active_line(16) + body + block('end', proc(16)) + tail()
+    return head('clock') + block('start', proc(16)) + active_line(16) + body + fwgood + block('end', proc(16)) + tail()
 
 
-CLG = (set(CL['ROWS']) | {'SMP-ACTIVE'})
+CLG = (set(CL['ROWS']) | FWROWS | {'SMP-ACTIVE'})
 CLSTALL = CL['slow'](d=('floors-ms 2010 elapsed-ms 2010 bound 0', 'floors-ms - elapsed-ms 10000 bound 0'),
                      e=('unmap-persec 4400 4550', 'unmap-persec ' + ' '.join(['19'] * 9 + ['0'])), a=('rounds 9000', 'rounds 171'))
 CLCAP = CL['slow'](d=('floors-ms 2010 elapsed-ms 2010 bound 0', 'floors-ms - elapsed-ms 120000 bound 1'),
@@ -4377,6 +4387,15 @@ case("clock at 16 under TCG: an older probe's line at its 20 s bound, the rounds
      clock16(CL['fixture'](**CL['OLD_SHORT'])),
      ['--kind', 'clock', '--smp', '16', '--host-cpus', '4'], CLG - {'CLOCK-FAST-UNMAP'}, {'CLOCK-FAST-UNMAP'}, meta=TCG,
      why=r'^FAIL CLOCK-FAST-UNMAP smp=16 clock: met its 20 s bound before its floors \(381 rounds of 1000, 2198 reads')
+
+# the wake answer's rows in the clock kind's boots: red before it, and by one lost wake
+for name, body, fails, why in (
+        ('no wake answered (the rows commit)', FW['fixture'](False), FWROWS,
+         r'^FAIL WAKE-FAST-TAKEN smp=4 clock: answered 0 of 100000 wakes that found nobody, 99000 wanted'),
+        ('one lost wake', FW['fixture'](edit=[('woken 40000 lost 0', 'woken 40000 lost 1')]), {'WAKE-FAST-NOLOST'},
+         r'^FAIL WAKE-FAST-NOLOST smp=4 clock: apart: 1 wakes lost in 90000 rounds')):
+    serial = head('clock') + block('start', proc(4)) + active_line(4) + CL['fixture']() + body + block('end', proc(4)) + tail()
+    case('clock: ' + name, serial, ['--kind', 'clock', '--smp', '4'], set(CL['ROWS']) | (FWROWS - fails) | {'SMP-ACTIVE'}, fails, why=why)
 
 # pax#898: name every rejection through the real parser.
 FX = runpy.run_path(str(HERE / 'futexoff-runtime.py'))
@@ -4972,7 +4991,7 @@ case('one: more segments than timed takes: INNER red', calls_text(n=600), OD, ON
      {'KLOCK-HELD-INNER'}, why=r'`start`: 600 segments for 501 timed takes')
 
 
-def fxc_text(futex_takes=163):
+def fxc_text(futex_takes=63):
     t = with_inner(fx_text())
     c0 = {**C_START, 202: (40, 0, 0, 900)}
     c1 = {**C_START, 202: (40 + futex_takes, 0, 0, 900 + 20 * futex_takes)}
@@ -4981,9 +5000,11 @@ def fxc_text(futex_takes=163):
                                                                  fix={'other': 4003})}))
 
 
-case('one: call 202 took the lock 163 times over the futex window: green', fxc_text(), OD, ONE_OK | CS | FXR, set())
-case('one: 162 futex takes over the window: CALLS red', fxc_text(162), OD, ONE_OK | FXR | CS - {'KLOCK-HELD-CALLS'},
-     {'KLOCK-HELD-CALLS'}, why=r'call 202 took the lock 162 times over the futex window \(want 163\)')
+case('one: call 202 took the lock 63 times over the futex window: green', fxc_text(), OD, ONE_OK | CS | FXR, set())
+case('one: the empty wakes back on the lock: CALLS red', fxc_text(163), OD, ONE_OK | FXR | CS - {'KLOCK-HELD-CALLS'},
+     {'KLOCK-HELD-CALLS'}, why=r'call 202 took the lock 163 times over the futex window and 100 wakes woke no one \(want 63 and 100\)')
+case('one: 62 futex takes over the window: CALLS red', fxc_text(62), OD, ONE_OK | FXR | CS - {'KLOCK-HELD-CALLS'},
+     {'KLOCK-HELD-CALLS'}, why=r'call 202 took the lock 62 times over the futex window')
 
 
 def hl_snaps(n, **kw):

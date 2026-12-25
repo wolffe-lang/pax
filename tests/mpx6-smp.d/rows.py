@@ -2268,6 +2268,11 @@ elif a.kind == 'rp3b':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, [rp['info'](text)])
+    wo = runpy.run_path(str(pathlib.Path(__file__).with_name('worder-runtime.py')))
+    for row, why in wo['evaluate'](text).items():
+        if not a.halted or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [wo['info'](text)])
 elif a.kind == 'clock':
     # the clock answer: clock_gettime, time and gettimeofday before the kernel lock (tests/mpx6-smp.d/clock-runtime.py)
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
@@ -2280,6 +2285,12 @@ elif a.kind == 'clock':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, shown.get(row, []) + [cl['info'](text)])
+    # the wake answer, after them in the same boot (tests/mpx6-smp.d/fwake-runtime.py)
+    fw = runpy.run_path(str(pathlib.Path(__file__).with_name('fwake-runtime.py')))
+    for row, why in fw['evaluate'](text, N).items():
+        if not a.halted or bad_lines():
+            why.append('timeout or unexpected kernel diagnostic')
+        say(row, why, [fw['info'](text)])
 elif a.kind in ('readoff', 'readfast'):
     # a file read with no kernel lock held, a staged reader's or the kernel's own (tests/mpx6-smp.d/readoff-runtime.py)
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
@@ -5112,8 +5123,15 @@ if creads and a.kind == 'detail':
     cr = dict(creads)
     if isinstance(cr.get('futex-0'), dict) and isinstance(cr.get('futex-1'), dict):
         d = (cr['futex-1']['calls'].get(202, {}).get('takes', 0) - cr['futex-0']['calls'].get(202, {}).get('takes', 0))
-        if d != 163:
-            why.append(f'call 202 took the lock {d} times over the futex window (want 163)')
+        # 163 futex calls: 50 waits whose word differed, 10 past their deadline and 3 that parked take the lock; the 100
+        # private wakes that find nobody are answered before it, and still counted as wakes that woke no one. An answer
+        # sent back to the lock reads 163 takes.
+        fx = dict(held_reads())
+        w0 = None
+        if all(isinstance(fx.get(k), dict) and fx[k]['futex'] is not None for k in ('futex-0', 'futex-1')):
+            w0 = fx['futex-1']['futex']['wake0'] - fx['futex-0']['futex']['wake0']
+        if d != 63 or w0 != 100:
+            why.append(f'call 202 took the lock {d} times over the futex window and {w0} wakes woke no one (want 63 and 100)')
     last = [c for _, c in creads if isinstance(c, dict)]
     if why:
         fail('KLOCK-HELD-CALLS', '; '.join(why[:3]), why[3:])

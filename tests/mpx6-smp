@@ -114,7 +114,7 @@
 #     out, exactly those counts;
 #   - KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER (`detail`, at 1: the one kind's probe on a kernel built
 #     with tools/build-kernel --klock-detail, beside each /proc/pax-held read): the per-call table's takes by class
-#     equal the held counter's and the futex window's 163 calls exactly, each call's path-walk and user-copy cycles
+#     equal the held counter's and the futex window's 163 calls exactly (63 on the lock, 100 wakes answered before it), each call's path-walk and user-copy cycles
 #     within its held cycles; the holds' log2 histograms within the timed takes and each class's longest hold within
 #     its highest bucket; the walks, segments, a file read's laps and the return path's steps within the held cycles;
 #     KLOCK-DETAIL-OFF (every other kind whose probe reads /proc/pax-calls): none of it in the shipped and test builds;
@@ -216,6 +216,11 @@
 #   - the readfast kind (`readfast`, the same image, at 4 and 16, with an ext2 volume): the same rows on the kernel's own
 #     answer to a small pread64, and READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE, -OPEN,
 #     READ-RACE-DUE, READ-INODE-PUBLISH;
+#   - the wake answer, a private futex wake that finds nobody answered before the kernel lock: in the clock kind's boots
+#     WAKE-FAST-TAKEN, -FORKED, -SLOT, -REFUSE and -NOLOST (tests/mpx6-smp.d/fwake-probe.h, fwake-runtime.py: how many are
+#     answered, what must not be, and no lost wake between waiters and wakers on every processor); in the rp3b kind's
+#     WAKE-ORDER (worder-probe.h, worder-runtime.py: a waker's store held back by the test kernel, a model of the
+#     processor's store buffer, against a waiter that comes in at each point); WAKE-FENCE-STATIC (fwake-static.py);
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
 # and SMP-BUILD once, on the first tier and firmware: the processor census's pack fixture at -smp 1 and -smp 4 with
 # 2 GiB, the batches timed by the host (tests/mpx6-smp.d/build.py), the pinned den built by tools/mkden
@@ -312,6 +317,9 @@ python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fkey-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-static.py --selftest
+python3 -I -B tests/mpx6-smp.d/fwake-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/worder-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/fwake-static.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/owncall.py --selftest
@@ -368,6 +376,7 @@ python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fcount-static.py . || rc=1 # FUTEX-COUNT-STATIC
+python3 -I -B tests/mpx6-smp.d/fwake-static.py . || rc=1 # WAKE-FENCE-STATIC
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/owncall.py preflight . || rc=1
