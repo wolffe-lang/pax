@@ -44,6 +44,7 @@
 //!     2 W_CR0, 3 W_CR4, 4 W_EFER, 5 W_XCR0 (when CR4.OSXSAVE),
 //!     6 W_STAR, 7 W_LSTAR, 8 W_FMASK: the boot processor's own
 //!     10 W_STOPPED, 11 W_REPORTED: the stopped processors, by bit
+//!     12 W_PAT: the boot processor's IA32_PAT (0 without a PAT)
 //!
 //! Then each is released: its record stored into its second hold word with
 //! release semantics, every record first, and then one NMI to each once its
@@ -68,6 +69,21 @@
 //! armed with the boot processor's calibration (kernel/timer's `ap_arm`:
 //! 100 Hz on vector 32), STATE IDLE, then for ever: WAKES + 1; STI; HLT;
 //! CLI (boot/isr.S's `pax_ap_halt`), its CURRENT the idle mark.
+//!
+//! **Cache attributes.** IA32_PAT gives a page's PAT, PCD and PWT bits their
+//! memory type, on each processor by its own copy. kernel/fb reads the boot
+//! processor's and maps the framebuffer write-combining through entry 5;
+//! any processor may then draw. The bootloader's protocol gives the PAT's
+//! layout and promises that the processors' MTRRs are alike, but does not
+//! say which processors have that PAT, and at power-on entry 5 is
+//! write-through: one page with two memory types at once, which the SDM
+//! forbids. So each application processor, its control registers set, reads
+//! its own (PAT_FOUND), loads the boot processor's where they differ
+//! (boot/cpu.S's `pax_set_pat`), and reads it back (PAT); one that still
+//! differs stops by name. The boot processor names each that was set, `cpus:
+//! cpu K came with pat 0x…, set to the boot processor's`, then says `cpus:
+//! cache attributes the same on N processors (S set), pat 0x…`, N every
+//! application processor in its idle loop and itself.
 //!
 //! **Which processors run threads** (px166, SMP stage 2): CPU 0, and each
 //! application processor under the cap that reached its idle loop (`runs`):
@@ -139,6 +155,7 @@ use klock
 use log
 use paging
 use percpu
+use testwords
 use timer
 use tlb
 use ipi
@@ -152,6 +169,8 @@ extern "c" fn pax_cr4() -> u64
 extern "c" fn pax_set_cr0(v: u64)
 extern "c" fn pax_set_cr4(v: u64)
 extern "c" fn pax_xgetbv0() -> u64
+extern "c" fn pax_cpuid(leaf: u64, sub: u64, reg: u64) -> u64
+extern "c" fn pax_set_pat(v: u64)
 extern "c" fn pax_xsetbv0(v: u64)
 extern "c" fn pax_rdtsc() -> u64
 extern "c" fn pax_pause()
@@ -192,6 +211,8 @@ fn window_kib() -> u64 {
 pub const SPURIOUS_VECTOR: u64 = 47
 /// CAUSE: the local APIC answered another APIC ID than Limine's.
 const CAUSE_APIC: u64 = 0x1001
+/// CAUSE: its IA32_PAT read back as another value than the boot processor's.
+const CAUSE_PAT: u64 = 0x1002
 /// px166: RESCHED, the interrupt one processor sends another (kernel/idt's
 /// gate 48, boot/isr.S's trampoline).
 pub const RESCHED_VECTOR: u64 = 48
@@ -212,6 +233,8 @@ const STAR: u64 = 0xc0000081
 const LSTAR: u64 = 0xc0000082
 const FMASK: u64 = 0xc0000084
 const GS_BASE: u64 = 0xc0000101
+const IA32_PAT: u64 = 0x277
+const CPUID_PAT: u64 = 0x10000 // CPUID.01H:EDX bit 16
 const CR4_OSXSAVE: u64 = 0x40000
 
 /// Limine's processors, the boot one included (1 without a response);
@@ -420,6 +443,7 @@ pub fn start_aps(pml4: u64, main: u64) {
         percpu.put_word(percpu.W_STAR, pax_rdmsr(STAR))
         percpu.put_word(percpu.W_LSTAR, pax_rdmsr(LSTAR))
         percpu.put_word(percpu.W_FMASK, pax_rdmsr(FMASK))
+        percpu.put_word(percpu.W_PAT, if pax_cpuid(1, 0, 3) & CPUID_PAT != 0 { pax_rdmsr(IA32_PAT) } else { 0 })
         percpu.put_word(percpu.W_STOPPED, 0)
         percpu.put_word(percpu.W_REPORTED, 0)
     }
@@ -529,6 +553,7 @@ pub fn start_aps(pml4: u64, main: u64) {
     }
     report_stops()
     check()
+    check_pat()
     if boot_info.cmdline_has("pax.cpunmi") {
         nmi_each()
     }
@@ -744,6 +769,45 @@ fn check() {
     }
 }
 
+/// The cache attributes (the header): each application processor whose
+/// IA32_PAT was set named, then one line for every processor in its idle
+/// loop and this one. One that could not be set has stopped by name
+/// (`report_stops`), so it is not counted. Nothing without a PAT.
+fn check_pat() {
+    let want = percpu.word(percpu.W_PAT)
+    if want == 0 {
+        return
+    }
+    // # Safety: a scalar the boot processor alone writes (`start_aps`).
+    let m = unsafe { made }
+    var same: u64 = 1
+    var reset: u64 = 0
+    var i: u64 = 1
+    while i <= m {
+        let w = window(i)
+        if percpu.get(w, percpu.STATE) == percpu.IDLE && percpu.get(w, percpu.PAT) == want {
+            same += 1
+            let found = percpu.get(w, percpu.PAT_FOUND)
+            if found != want {
+                reset += 1
+                log.put("cpus: cpu ")
+                log.dec(i as int)
+                log.put(" came with pat ")
+                log.hex(found)
+                log.line(", set to the boot processor's")
+            }
+        }
+        i += 1
+    }
+    log.put("cpus: cache attributes the same on ")
+    log.dec(same as int)
+    log.put(" processors (")
+    log.dec(reset as int)
+    log.put(" set), pat ")
+    log.hex(want)
+    log.end()
+}
+
 /// `pax.cpunmi` (a test's word): one NMI to each idle processor by its
 /// local APIC (kernel/apic's `send_nmi`), then a second by kernel/clock for
 /// each to count it; each must have taken it on its own IST2.
@@ -795,6 +859,36 @@ fn nmi_each() {
     }
 }
 
+/// An application processor, interrupts off, before it runs any program:
+/// its IA32_PAT held to the boot processor's (the header, **Cache
+/// attributes**).
+fn hold_pat(rec: u64) {
+    let want = percpu.word(percpu.W_PAT)
+    if want == 0 {
+        return
+    }
+    let wrong = testwords.pat_wrong(percpu.get(rec, percpu.INDEX)) // 0 as shipped
+    if wrong != 0 {
+        // # Safety: as the set below, to a test kernel's value.
+        unsafe { pax_set_pat(wrong) }
+    }
+    // # Safety: cpu.S's RDMSR of IA32_PAT, which exists when W_PAT is not 0
+    // (the boot processor's CPUID; the same CPU model's).
+    let found = unsafe { pax_rdmsr(IA32_PAT) }
+    percpu.put(rec, percpu.PAT_FOUND, found)
+    if found != want {
+        // # Safety: cpu.S's change of the PAT, interrupts off, to the value
+        // the boot processor runs with.
+        unsafe { pax_set_pat(want) }
+    }
+    // # Safety: as the read above.
+    let now = unsafe { pax_rdmsr(IA32_PAT) }
+    percpu.put(rec, percpu.PAT, now)
+    if now != want {
+        percpu.stop(CAUSE_PAT, now, 0, 0)
+    }
+}
+
 /// px161: where Limine's parked processor goes (boot/isr.S's pax_ap_entry
 /// jumps here with its record, on its own stack, its GDT, TSS, IDT and GS
 /// loaded). Never returns.
@@ -816,6 +910,7 @@ export fn pax_ap_main(rec: u64) {
         pax_wrmsr(LSTAR, percpu.word(percpu.W_LSTAR))
         pax_wrmsr(FMASK, percpu.word(percpu.W_FMASK))
     }
+    hold_pat(rec)
     let id = apic.ap_start(SPURIOUS_VECTOR)
     if id != percpu.get(rec, percpu.APIC) {
         percpu.stop(CAUSE_APIC, id, 0, 0)
@@ -936,6 +1031,11 @@ pub fn report_stops() {
                 log.dec(percpu.get(w, percpu.ERROR) as int)
                 log.put(", the bootloader's ")
                 log.dec(percpu.get(w, percpu.APIC) as int)
+            } else if cause == CAUSE_PAT {
+                log.put("its pat reads ")
+                log.hex(percpu.get(w, percpu.ERROR))
+                log.put(" after it was set, the boot processor's ")
+                log.hex(percpu.word(percpu.W_PAT))
             } else {
                 log.put("vector ")
                 log.dec(cause as int)
