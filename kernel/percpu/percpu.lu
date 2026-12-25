@@ -217,7 +217,7 @@ pub const FENCE_WORD: u64 = 904
 /// px259: the dispatch's counts (kernel/fastcall, /proc/pax-cpus' `fast` line), each written by this processor alone,
 /// interrupts off. FA_ANSWERS: the calls answered here.
 pub const FA_ANSWERS: u64 = 912
-/// The empty private futex wakes among them (none yet: no answer is a wake).
+/// The empty private futex wakes among them.
 pub const FA_WAKES: u64 = 920
 /// FA_REFUSED + (c - 1) * 8: the calls chosen and refused by cause c (kernel/sched's RP_PENDING 1 to RP_VETO 8,
 /// kernel/fastcall's COMPUTE_REFUSED 9: the answer's own compute refused).

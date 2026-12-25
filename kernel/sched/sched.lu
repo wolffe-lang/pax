@@ -5179,6 +5179,13 @@ pub fn fcount_drop(cr3: u64, uaddr: u64) {
     }
 }
 
+/// The count of the waiters on the private futex at `uaddr` in the space at `cr3` (and on words that share its slot), read
+/// by kernel/fastcall's wake answer without the kernel lock, after its fence.
+pub fn fcount_peek(cr3: u64, uaddr: u64) -> u64 {
+    // # Safety: as `fcount_take`.
+    unsafe { fcount_at(cr3, uaddr).atomic_load(Order.seq_cst) }
+}
+
 /// /proc/pax-cpus' `futex counts` line: the table's sum, and the threads found parked on a private futex. Equal whenever
 /// the kernel lock is held outside a futex call. The kernel lock's holder.
 pub fn fcount_snapshot() -> (u64, u64) {
