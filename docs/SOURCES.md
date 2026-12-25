@@ -68,6 +68,13 @@
   `kernel/interrupts`' `pax.slowleave` hold, and `tests/mpx6-smp.d`'s own leave kind. wait(2) and signal(7) for what Linux
   answers. No other kernel's source was consulted.
 
+## A private futex named by its address space and address
+
+- PAX at `5795a983b`: `kernel/futex` (`key`, `prepare`), `kernel/sched`'s futex buckets and `futex_wake`, `kernel/vm`
+  (`fault`, `unshare`), `kernel/elf`'s demand mappings, `tests/mpx5-slots.d`'s futex tests. man-pages `futex(2)`
+  (FUTEX_PRIVATE_FLAG: the futex is not shared with another process; a wait and a wake of the same address meet). No
+  kernel's source but PAX's own was consulted.
+
 ## One aligned load for a futex's word
 
 - PAX at `5795a983b`: `kernel/uaccess` (`get_held`, `word_held`'s aligned read), `kernel/futex`'s `prepare`, the test
