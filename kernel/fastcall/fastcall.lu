@@ -6,7 +6,7 @@
 //! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
-//! The clock calls and small reads are the calls answered here (`pick`). Each processor counts the clock calls it
+//! The clock calls, empty private wakes and small reads are the calls answered here (`pick`). Each processor counts the clock calls and wakes it
 //! answered, revoked and refused, by cause (kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line), and the reads it
 //! answered and refused (its FR_ words, the `reads` line): `tally`.
 //! The read answer. pread64 (17) of up to a page from a volume's regular file already in memory (`read`). The file is kept
@@ -25,6 +25,15 @@
 //! processor whose CR3 holds that space to answer its shootdown (kernel/tlb), and page tables are freed only with their
 //! space, which no processor running in it allows (kernel/tlb's `space`). The store lands where the thread's own ring-3
 //! store through a TLB entry another processor has just cleared would: before that unmap or protect returns.
+//! The wake answer. A private futex wake that finds nobody waiting is answered 0: FUTEX_WAKE or FUTEX_WAKE_BITSET with
+//! FUTEX_PRIVATE_FLAG and nothing else (`wake_call`), when kernel/sched's count of the waiters on that address in this
+//! space reads 0 (`wake_compute`). A count above 0 is refused (cause COMPUTE_REFUSED) and the locked path wakes. Why
+//! no sleeper is missed: a waiter raises the count, then looks at its word for the last time, then parks, all under the
+//! kernel lock; the caller stored to the word before its call, and a full fence stands between that store and the read
+//! of the count. Were the waiter asleep over the old value and the count read as 0, the look would come before the store,
+//! the store before the read, the read before the raise and the raise before the look: a circle. The permit's open is a
+//! locked exchange and so a full fence as well, after the caller's store and before the read; the fence is kept
+//! beside the read all the same, where the reason for it is.
 
 use files
 use klock
@@ -47,6 +56,8 @@ const TIME: u64 = 2 // time
 const TOD: u64 = 3 // and gettimeofday
 const READ: u64 = 4 // pread64 of a volume's file in memory
 const SYS_PREAD64: u64 = 17
+const WAKE: u64 = 5 // the wake answer
+const SYS_FUTEX: u64 = 202
 const SYS_CLOCK_GETTIME: u64 = 228
 const SYS_TIME: u64 = 201
 const SYS_GETTIMEOFDAY: u64 = 96
@@ -55,6 +66,7 @@ const CLOCK_REALTIME: u64 = 0
 const NS_PER_SEC: u64 = 1000000000
 const PAGE: u64 = 4096
 const W_R10: u64 = 5 // boot/isr.S's frame, as word indices (kernel/user's)
+const W_R9: u64 = 6 // boot/isr.S's frame, as word indices (kernel/user's)
 const W_RDI: u64 = 9
 const W_RSI: u64 = 10
 const W_RDX: u64 = 11
@@ -88,8 +100,29 @@ fn tsc() -> u64 {
     unsafe { pax_rdtsc() }
 }
 
+/// Whether the futex call in frame `f` on the word at `uaddr` is one the wake answer may take: a private wake, plain (129)
+/// or with a bitset that is not empty (138), of 1 to 2^31 - 1 waiters, of an aligned user word. Every other futex call,
+/// each with its own errors, is the locked path's.
+fn wake_call(uaddr: u64, f: u64) -> bool {
+    if uaddr % 4 != 0 || uaddr >= paging.USER_TOP {
+        return false
+    }
+    let op = word(f, W_RSI) & 0xffffffff
+    if op != 129 && op != 138 {
+        return false
+    }
+    let n = word(f, W_RDX) & 0xffffffff
+    if n == 0 || n > 0x7fffffff {
+        return false
+    }
+    op == 129 || word(f, W_R9) & 0xffffffff != 0
+}
+
 /// The answer call `nr` (first argument `a0`, frame `f`) takes here, or NONE: the locked way.
 fn pick(nr: u64, a0: u64, f: u64) -> u64 {
+    if nr == SYS_FUTEX {
+        return if wake_call(a0, f) { WAKE } else { NONE }
+    }
     if nr == SYS_CLOCK_GETTIME {
         return if a0 <= CLOCKS { CLOCK } else { NONE } // an unknown clock: the locked path's -EINVAL
     }
@@ -109,11 +142,21 @@ fn pick(nr: u64, a0: u64, f: u64) -> u64 {
 /// COMPUTE_REFUSED: a target the locked path must handle), the kernel addresses of the clock's first and second
 /// target or 0, the clock's nanoseconds).
 fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
+    if which == WAKE {
+        return wake_compute(f)
+    }
     if which == READ {
         let n = read(f)
         return (n, n != 0, 0, 0, 0)
     }
     clock_compute(which, f)
+}
+
+/// The wake's compute (`compute`'s shape): 0 stands when nobody waits on the word, by its count alone (the header).
+fn wake_compute(f: u64) -> (u64, bool, u64, u64, u64) {
+    percpu.fence() // the caller's store to the word is visible before the count is read
+    let waiting = sched.fcount_peek(paging.live(), word(f, W_RDI))
+    (0, waiting == 0, 0, 0, 0)
 }
 
 /// The kernel (HHDM) address of the user range [va, va + len) when it lies inside one page of the caller's own that is
@@ -245,9 +288,14 @@ fn store(kva: u64, v: u64) {
     }
 }
 
-/// The answer's own writes, after its commit: the clock's bytes into the targets `clock_compute` found (`v` time's
-/// seconds, `ns` the clock's nanoseconds).
+/// The answer's own writes, after its commit: a wake's two counts, or the clock's bytes into the targets
+/// `clock_compute` found (`v` time's seconds, `ns` the clock's nanoseconds).
 fn after_commit(which: u64, v: u64, d1: u64, d2: u64, ns: u64) {
+    if which == WAKE {
+        count(percpu.FA_WAKES)
+        count(percpu.FX_WAKE0) // kernel/futex's outcome counter, as the locked path counts a wake that woke no one
+        return
+    }
     if which == CLOCK {
         store(d1, ns / NS_PER_SEC)
         store(d1 + 8, ns % NS_PER_SEC)
