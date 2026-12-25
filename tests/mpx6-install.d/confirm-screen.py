@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -26,6 +27,17 @@ CASES = {
     'no-table-dirty': ('I-confirm-NO-TABLE-DIRTY', ('empty',), 'n\n2\n', NO_TABLE),
     'second': ('I-confirm-SECOND', ('data', 'other'), 'n\n2\n', SECOND),
 }
+
+
+# The two ways tools/qemu-halt gives up on a guest that is still running and waiting; its other ends are faults.
+WAITED = re.compile(r"qemu-halt: NOT HALTED: (no line matching /halt/ within |prompt \d+ \('Disk choice: '\) did not come within )")
+
+
+class NotHalted(RuntimeError):
+    """The guest was still waiting when its time was up: what it had printed, and what had been typed."""
+    def __init__(self, why, text, typed):
+        super().__init__(why)
+        self.text, self.typed = text, typed
 
 
 def refusal(reason):
@@ -56,6 +68,11 @@ def boot(repo, here, stick, drives, kernel, leg, accel, inputs):
     text = log.read_text(errors='replace').replace('\r\n', '\n')
     meta = log.with_suffix('.log.meta').read_text()
     receipt = (here/'halt.log').read_text()
+    typed = log.with_suffix('.log.typed')
+    typed = typed.read_text() if typed.is_file() else ''
+    if (result.returncode == 1 and f'accel: {accel}' in meta.splitlines() and WAITED.search(receipt)
+            and (leg != 'framebuffer' or '-serial none' in meta)):
+        raise NotHalted(f'not a verified {leg}/{accel} halt: {here}', text, typed)
     if (result.returncode or f'accel: {accel}' not in meta.splitlines()
             or 'qemu-halt: HALTED' not in receipt):
         raise RuntimeError(f'not a verified {leg}/{accel} halt: {here}')
@@ -65,8 +82,7 @@ def boot(repo, here, stick, drives, kernel, leg, accel, inputs):
         with (here/'framebuffer.ppm').open('rb') as image:
             if image.readline() != b'P6\n':
                 raise RuntimeError('framebuffer capture is not a binary PPM')
-    typed = log.with_suffix('.log.typed')
-    return text, typed.read_text() if typed.is_file() else ''
+    return text, typed
 
 
 def input_receipt(typed, answers, leg, layout_quit):
@@ -80,6 +96,17 @@ def input_receipt(typed, answers, leg, layout_quit):
             [f'  bytes {len(answer) + 1}' for answer in answers] and
             (leg != 'framebuffer' or sum(line == '  key ret' for line in lines)
              == len(answers) - int(layout_quit)))
+
+
+def past_refusal(case, leg, text, typed):
+    """The row's own red when the installer went past its refusal: the layout screen, which waits and never halts."""
+    row, _, _, reason = CASES[case]
+    if (not input_receipt(typed, ['n', '' if case == 'keys' else '2'], leg, False) or text.count(DISK) < 2
+            or LAYOUT not in text or text.index(LAYOUT) < text.rindex(PROMPT)
+            or 'PAX installer / Refused before writing' in text):
+        return ''
+    missed = 'bare Enter did not stay at the disk choice' if case == 'keys' else f'not refused with "{reason}"'
+    return f'FAIL {row}: {missed}: the layout screen opened'
 
 
 def check(case, leg, mode, text, typed, same):
@@ -149,6 +176,14 @@ def main():
         text, typed = boot(a.repo, here, stick, drives, a.kernel, a.console,
                            a.accel, None if a.mode == 'before' else keys)
         after = digests(here, 'after.sha256', disks)
+    except NotHalted as ex:
+        problem = past_refusal(a.case, a.console, ex.text, ex.typed) if a.mode == 'normal' else ''
+        if not problem:
+            raise
+        if digests(here, 'after.sha256', disks) != before:
+            raise RuntimeError('attached whole images differ') from ex
+        print(problem, flush=True)
+        return 1
     finally:
         D['publish_guest'](f'{a.case}-{a.console}', here)
     return not check(a.case, a.console, a.mode, text, typed, before == after)
