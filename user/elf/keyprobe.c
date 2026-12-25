@@ -4,7 +4,7 @@
  * tools/key-session decodes and judges it independently of this program.
  * Results go to stdout (COM1).
  *
- *   keyprobe        every row below
+ *   keyprobe        every row below, holding the display: the keys are its own
  *   keyprobe silent key-node, key-letter and finish: a kernel on which nobody
  *                   holds the display, whose key device gives nothing;
  *                   STATE of keyboards 1 and 2 is asked at the letter's
@@ -14,11 +14,12 @@
  * <label>`, on which the host presses the row's keys; `KEYREC <64 hex digits>`
  * for each record; then `KEYSTATE <device> <answer> <96 hex digits>` for each
  * keyboard seen (what STATE answers once the row is quiet), `KEYBYTES <hex>`
- * (what the console's terminal, in raw mode, read meanwhile; `-` for nothing)
+ * (what the console's terminal, in raw mode, read meanwhile; `-` for nothing,
+ * which is all it may read while the display is held)
  * and `KEYROW <label> <count>`. A row waits up to 4 s for its first record or
  * byte, then until `quiet` ms pass with neither: 500, but 300 where the row
  * ends with keys down (the console types a key held 500 ms again and again,
- * so a longer quiet would never come) and more where the host waits inside
+ * when nothing holds, so a longer quiet would never come) and more where the host waits inside
  * the row. key-lost sleeps through the host's presses first, so the queue
  * fills.
  */
@@ -163,6 +164,11 @@ int main(int argc, char **argv) {
     printf("KEYNOW %lld\n", now());
     int fd = open("/dev/keys0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) printf("KEYERR open errno=%d\n", errno);
+    if (!silent) {
+        uint32_t hold[8] = {0x31595044 /* "DPY1" */, 1}; /* tests/mpx6-display: a record, HOLD */
+        int d = open("/dev/display0", O_RDWR | O_CLOEXEC);
+        if (d < 0 || write(d, hold, sizeof hold) != sizeof hold) printf("KEYERR hold errno=%d\n", errno);
+    }
     for (unsigned row = 0; row < ROWS; row++) {
         if (silent && row != NODE && row != LETTER && row != FINISH) continue;
         int n = 0;

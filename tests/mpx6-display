@@ -1,9 +1,39 @@
 #!/usr/bin/env bash
-# tests/mpx6-display — the devices a display server reads. So far the key
-# event device, /dev/keys0 (character 60:2, 0600): user/elf/keyprobe.c is
-# the machine's one program, tools/key-session presses its keys through QMP,
-# on a USB keyboard and then on the PS/2 one, and judges each row by name
-# (PASS or FAIL at column 0).
+# tests/mpx6-display — the devices a display server uses, and the hand-over
+# of the screen and the input: /dev/display0 (character 60:1), the key event
+# device /dev/keys0 (60:2), and /dev/mouse0 (60:0) while the display is held.
+# One process at a time holds the display. It alone maps the pixels and is
+# given the keys and the mouse; the kernel takes all of it back, by itself,
+# however that process ends, and draws the console again.
+#
+# Structures are little-endian; reserved words are zero, and in a record
+# written they must be. A plain read is always the stream of events. The
+# queries are positional reads (pread), each at its place and of exactly its
+# length; any other place or length is EINVAL and gives nothing. A request is
+# a write of exactly one record. There is no ioctl (ENOTTY), no lseek and no
+# positional write (ESPIPE).
+#
+# /dev/display0
+#
+#   at 0, 64 bytes      INFO: u32 0, version 1, caps, outputs, buffers, state
+#                       (0 the console's, 1 held by the caller, 2 by
+#                       another), u64 generation, zeros
+#   at 4096 + 128 i,    OUTPUT i: u32 0, i, connected, width, height, refresh
+#   128 bytes           in mHz (0 unknown), width and height in mm, the
+#                       buffer shown, the monitor's product and serial
+#                       numbers, char maker[4], model[16], zeros
+#   at 8192 + 64 i,     BUFFER i: u32 0, i, width, height, stride in bytes,
+#   64 bytes            flags (1 FRONT, 2 WRITE_COMBINING), u64 bytes, u64
+#                       the offset to map, u8 bits a pixel, then shift and
+#                       size of red, of green and of blue, zeros
+#   a record written    u32 magic "DPY1" (0x31595044), u32 op (1 HOLD, 2
+#   32 + 16 n bytes     RELEASE, 3 PRESENT), u32 buffer, u32 output, u32 n,
+#                       u32 0, u64 cookie, then n rectangles of u32 x, y,
+#                       width, height: none for HOLD and RELEASE, 1 to 64
+#                       for PRESENT. HOLD needs a descriptor open both ways
+#   an event read       32 bytes, the kind at 14 as below: 19 the hold ended
+#
+# /dev/keys0 (read only)
 #
 # A record is 32 bytes, little-endian, read whole and never split:
 #
@@ -21,11 +51,7 @@
 #           report's order: left Ctrl, Shift, Alt, Super, then right
 #   26      six zero bytes
 #
-# There is no keymap and no repeat: a key held is one press. A plain read is
-# always the stream of records. The two queries are positional reads (pread),
-# each at its place and of exactly its length; any other place or length is
-# EINVAL and gives nothing. There is no ioctl (ENOTTY), and nothing is
-# written: the node is read only. Reserved words are zero.
+# There is no keymap and no repeat: a key held is one press.
 #
 #   at 0, 32 bytes      INFO: u32 0, version 1, the clock's step in ns, the
 #                       keyboards present, the record's size, the queue's
@@ -35,19 +61,28 @@
 #                       then 256 bits, one a usage, set while the key is
 #                       down; ENODEV for a keyboard that is not there
 #
-# Records go to the process that holds the display, and nothing can hold it
-# yet. So each tier builds two kernels:
-#   shipped     as it ships: the device is there and gives no record, and the
-#               console types what it always did (key-silent, key-typed).
-#               STATE answers with nothing down, so no password is told;
-#   delivering  the test-word build, `pax.keysopen` on its command line: the
-#               device delivers to every reader, as to a holder. Every other
-#               row.
+# Key and mouse records go to the process that holds the display; STATE says
+# nothing is down to anyone else.
+#
+# The boots of a leg (NAME: the kernel, the first program):
+#   silent       shipped, `keyprobe silent`: with nobody holding, the device
+#                gives no record and tells no key, and the console types as ever
+#   keys         shipped, `keyprobe`, which holds the display: every key on USB
+#                and then on PS/2, and none of it typed
+#   rows         shipped, `displayprobe`: the device, the mapping, the refusals,
+#                101 holds, eleven ways a hold ends, and the input across it
+#   end          shipped, `displayprobe end`: the machine's end while a process
+#                that ignores every signal holds and draws
+#   stuck        test words, pax.slowleave: the holder killed, its threads held
+#                in place 8 s; the console is back long before
+#   panic-*      test words, pax.displaypanic=WORD: a panic by name, a compiler's
+#                trap, a processor's exception and one inside the screen's own
+#                code; and two while three threads draw without pause
 #
 #   tests/mpx6-display [--tier native|release|both] [--firmware bios|uefi|both]
 #                      [--images DIR | --only build] [--accel auto|kvm|tcg]
 #
-# The judge says no first (tests/mpx6-display.d/judge-selftest). The UEFI leg
+# The judges say no first (tests/mpx6-display.d/*selftest). The UEFI leg
 # needs OVMF: SKIPPED LOUDLY without it unless PAX_REQUIRE_UEFI=1. Exit 0 when
 # every row held, 1 otherwise, 2 on a usage or tool error.
 set -uo pipefail
@@ -74,36 +109,56 @@ case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need python3
 fail=0
 
-python3 -I "$PAX_ROOT/tests/mpx6-display.d/judge-selftest" || fail=1
+for t in judge-selftest display-judge-selftest; do
+    python3 -I "$PAX_ROOT/tests/mpx6-display.d/$t" || fail=1
+done
+
+# NAME|kernel|command-line words|first program
+boots='silent|shipped||keyprobe silent
+keys|shipped||keyprobe
+rows|shipped||displayprobe
+end|shipped||displayprobe end
+stuck|words|pax.slowleave=8000|displayprobe stuck
+panic-held|words|pax.displaypanic=fail|displayprobe panic idle
+panic-trap|words|pax.displaypanic=trap|displayprobe panic idle
+panic-fault|words|pax.displaypanic=fault|displayprobe panic idle
+panic-in-screen|words|pax.displaypanic=screen|displayprobe panic idle
+panic-drawing|words|pax.displaypanic=fail|displayprobe panic draw
+panic-drawing-trap|words|pax.displaypanic=trap|displayprobe panic draw'
 
 work=${images:-$PAX_BUILD/mpx6-display}
 if [ -z "$images" ]; then
     need cc
     mkdir -p "$work"
     "$PAX_ROOT/tools/fetch-limine" || exit 2
-    cc -static -O1 -Wall -Wextra -Werror -o "$work/keyprobe" "$PAX_ROOT/user/elf/keyprobe.c" || die 'keyprobe did not build'
-    for kind in shipped delivering; do
-        word= run=/bin/keyprobe
-        if [ "$kind" = shipped ]; then run='/bin/keyprobe silent'; else word=' pax.keysopen'; fi
-        printf '%s\n' "$run" > "$work/$kind.run"
-        printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet%s\n' \
-            "$word" > "$work/$kind.conf"
-        "$PAX_ROOT/tools/mkinitramfs" "$work/$kind.cpio" "/bin/keyprobe=$work/keyprobe" "/etc/pax-run=$work/$kind.run" > /dev/null \
-            || die "mkinitramfs $kind"
-        for t in $tiers; do
+    # Each by its whole path: the planner reads this text for the files the suite needs.
+    for p in "$PAX_ROOT/user/elf/keyprobe.c" "$PAX_ROOT/user/elf/displayprobe.c"; do
+        o=${p##*/}
+        cc -static -O1 -pthread -Wall -Wextra -o "$work/${o%.c}" "$p" || die "$o did not build" # a warning is printed, no more: compilers differ in them
+    done
+    for t in $tiers; do
+        for kernel in shipped words; do
             flags=(); [ "$t" = release ] && flags+=(--release)
-            [ "$kind" = shipped ] || flags+=(--test-words)
-            dir=$work/$t-$kind
+            [ "$kernel" = shipped ] || flags+=(--test-words)
+            dir=$work/$t-$kernel
             mkdir -p "$dir"
             if elf=$("$PAX_ROOT/tools/build-kernel" ${flags[@]+"${flags[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$dir" 2> "$dir/build-kernel.log" | tail -n 1) && [ -f "$elf" ]; then
-                "$PAX_ROOT/tools/mkimage" --conf "$work/$kind.conf" --add "$work/$kind.cpio" initramfs.cpio "$elf" "$dir/probe.iso" > /dev/null \
-                    || { say "FAIL build $t $kind: mkimage"; fail=1; }
-                say "built $t $kind: elf $(sha256_of "$elf"), iso $(sha256_of "$dir/probe.iso"), probe $(sha256_of "$work/keyprobe")"
+                say "built $t $kernel: elf $(sha256_of "$elf")"
             else
                 cat "$dir/build-kernel.log" >&2
-                say "FAIL build $t $kind: tools/build-kernel"
+                say "FAIL build $t $kernel: tools/build-kernel"
                 fail=1
+                continue
             fi
+            while IFS='|' read -r name on words program; do
+                [ "$on" = "$kernel" ] || continue
+                printf '/bin/%s\n' "$program" > "$work/$name.run"
+                printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    resolution: 800x600\n    cmdline: nonet pax.nobeep pax.nomarks%s\n' \
+                    "${words:+ $words}" > "$work/$name.conf"
+                "$PAX_ROOT/tools/mkinitramfs" "$work/$name.cpio" "/bin/${program%% *}=$work/${program%% *}" "/etc/pax-run=$work/$name.run" > /dev/null \
+                    && "$PAX_ROOT/tools/mkimage" --conf "$work/$name.conf" --add "$work/$name.cpio" initramfs.cpio "$elf" "$work/$t-$name.iso" > /dev/null \
+                    || { say "FAIL build $t $name: the image"; fail=1; }
+            done <<< "$boots"
         done
     done
 fi
@@ -114,25 +169,29 @@ for t in $tiers; do
     for f in $legs; do
         if [ "$f" = uefi ] && [ -z "$(find_ovmf)" ]; then
             if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
-                say "FAIL key-session uefi: no OVMF"
+                say "FAIL mpx6-display uefi: no OVMF"
                 fail=1
             else
-                say "SKIPPED LOUDLY: key-session uefi (no OVMF)"
+                say "SKIPPED LOUDLY: mpx6-display uefi (no OVMF)"
             fi
             continue
         fi
-        for kind in shipped delivering; do
-            iso=$work/$t-$kind/probe.iso
+        while IFS='|' read -r name _ _ _; do
+            iso=$work/$t-$name.iso
             if [ ! -f "$iso" ]; then
-                say "FAIL key-session $kind $f $accel: no $iso (build first)"
+                say "FAIL $name $f $accel: no $iso (build first)"
                 fail=1
                 continue
             fi
-            say "key session: $t $kind $f $accel"
-            flags=(); [ "$kind" = shipped ] && flags=(--silent)
-            python3 -I "$PAX_ROOT/tools/key-session" --image "$iso" --output "$PAX_BUILD/mpx6-display/$t-$kind-$f-$accel" \
-                --firmware "$f" --accel "$accel" ${flags[@]+"${flags[@]}"} || fail=1
-        done
+            say "boot: $t $name $f $accel"
+            case $name in
+                silent) session=("$PAX_ROOT/tools/key-session" --silent) ;;
+                keys) session=("$PAX_ROOT/tools/key-session") ;;
+                *) session=("$PAX_ROOT/tools/display-session" --mode "$name") ;;
+            esac
+            python3 -I "${session[@]}" --image "$iso" --output "$PAX_BUILD/mpx6-display/$t-$name-$f-$accel" \
+                --firmware "$f" --accel "$accel" < /dev/null || fail=1
+        done <<< "$boots"
     done
 done
 [ "$fail" = 0 ] && say 'mpx6-display: PASS' || say 'mpx6-display: FAIL'
