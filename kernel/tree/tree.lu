@@ -147,6 +147,7 @@ use block
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
 extern "c" let pax_tree_state: *u64
+extern "c" let pax_tree_bars: *u64
 extern "c" let pax_syscall_state: *u64
 
 const PAGE: u64 = 4096
@@ -446,6 +447,45 @@ fn ip(i: u64, w: u64, v: u64) {
     wr(iaddr(i) + w * 8, v)
 }
 
+fn bar_word(i: u64) -> *u64 {
+    // # Safety: the cast only; boot/tree.S's word for inode i < MAX_INODES.
+    unsafe { (pax_tree_bars as u64 + i * 8) as *u64 }
+}
+
+fn put_bar(i: u64, v: u64) {
+    // # Safety: as `bar_word`; one aligned word, stored under the kernel lock.
+    unsafe { bar_word(i).atomic_store(v, Order.seq_cst) }
+}
+
+/// Whether file `i` may not be read without the kernel lock now: a reader that holds an open return permit and finds
+/// this false may read the file's words, index and bytes until it ends the permit; one that finds it true takes the lock.
+pub fn barred(i: u64) -> bool {
+    // # Safety: as `bar_word`; one aligned word.
+    i >= MAX_INODES || unsafe { bar_word(i).atomic_load(Order.seq_cst) } != 0
+}
+
+/// Before a change of file `i` that such a reader must not meet half made (a frame given back, the index moved, bytes
+/// and size written: a read is whole against a write): new readers are refused and those inside are waited for. Bars
+/// nest, and only the outermost waits. Under the kernel lock, which is never given back while an inode is barred.
+fn bar_readers(i: u64) {
+    // # Safety: as `barred`.
+    let n = unsafe { bar_word(i).atomic_load(Order.seq_cst) }
+    put_bar(i, n + 1)
+    if n == 0 {
+        sched.readers_gone()
+    }
+}
+
+/// The change `bar_readers(i)` was for is made.
+fn unbar_readers(i: u64) {
+    // # Safety: as `barred`.
+    let n = unsafe { bar_word(i).atomic_load(Order.seq_cst) }
+    if n == 0 {
+        panic.fail("tree: readers let in twice, inode ", i)
+    }
+    put_bar(i, n - 1)
+}
+
 /// A new inode with `mode`, owned `uid`:`gid` (px42), no link yet,
 /// every time now: its index, or NONE (the table full, or no frame for
 /// it).
@@ -519,10 +559,12 @@ pub fn gid(i: u64) -> u64 {
 
 /// Inode `i` is gone for good: its bytes given back, its record free.
 fn inode_free(i: u64) {
+    bar_readers(i)
     cut(i, 0)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR
     let p = ig(i, I_PARENT)
     ip(i, I_MODE, 0)
+    unbar_readers(i)
     ip(i, I_NEXT, st(S_FREE))
     put_st(S_FREE, i + 1)
     put_st(S_LIVE, st(S_LIVE) - 1)
@@ -824,15 +866,20 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             return 0
         }
         let root = ig(i, I_ROOT)
+        var n: u64 = 0
         if root != 0 {
-            let n = grab()
+            n = grab()
             if n == 0 {
                 return 0
             }
             wr(n + hh(), root)
+        }
+        bar_readers(i)
+        if n != 0 {
             ip(i, I_ROOT, n)
         }
         ip(i, I_DEPTH, d + 1)
+        unbar_readers(i)
     }
     let d = ig(i, I_DEPTH)
     if d == 0 {
@@ -1230,8 +1277,10 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
         wr(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
         j += 1
     }
+    bar_readers(i)
     ip(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
+    unbar_readers(i)
     ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
     j = used
     while j < RUN_INDEX {
@@ -1337,6 +1386,14 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if n == 0 {
         return 0
     }
+    bar_readers(i)
+    let r = write_barred(pml4, i, off, buf, n)
+    unbar_readers(i)
+    r
+}
+
+/// `write`, readers barred: `n` is not 0.
+fn write_barred(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if on_volume(i) {
         return vwrite(pml4, i, off, buf, n)
     }
@@ -1372,6 +1429,14 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
 /// `ftruncate`: file `i` is `size` bytes long: cut (its frames past
 /// that given back), or longer by a hole. -EFBIG past the largest file.
 pub fn truncate(i: u64, size: u64) -> u64 {
+    bar_readers(i)
+    let r = truncate_barred(i, size)
+    unbar_readers(i)
+    r
+}
+
+/// `truncate`, readers barred.
+fn truncate_barred(i: u64, size: u64) -> u64 {
     if on_volume(i) {
         return vtruncate(i, size)
     }
@@ -1403,7 +1468,9 @@ pub fn punch(i: u64, off: u64, len: u64) -> u64 {
         let (r, done) = volume.zero_range(vol(i), vino(i), off, end - off) // px63: the blocks kept, zeroed
         vwords(vol(i), vino(i)) // px267 step 1: the node's read words follow the inode
         if r != 0 {
+            bar_readers(i)
             zero_frames(i, off, off + done)
+            unbar_readers(i)
             return r
         }
     }
@@ -1412,7 +1479,9 @@ pub fn punch(i: u64, off: u64, len: u64) -> u64 {
         return 0
     }
     let end = if len < size - off { off + len } else { size }
+    bar_readers(i)
     zero_frames(i, off, end)
+    unbar_readers(i)
     touch_change(i)
     0
 }
@@ -1583,8 +1652,10 @@ fn remove(d: u64, r: u64) {
     }
     ip(d, I_ENTRIES, ig(d, I_ENTRIES) - 1)
     if ig(d, I_ENTRIES) == 0 {
+        bar_readers(d)
         cut(d, 0)
         ip(d, I_SIZE, 0)
+        unbar_readers(d)
     }
 }
 
@@ -2476,10 +2547,12 @@ fn vwords(v: u64, ino: u64) {
     if a == 0 {
         return
     }
+    bar_readers(i)
     ip(i, I_SIZE, size)
     ip(i, I_VSA, a)
     ip(i, I_VSB, b)
     ip(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
+    unbar_readers(i)
 }
 
 /// px267 step 1: whether volume node `i`'s read words hold: `vwords` set them and the buffers its inode was read from
@@ -2565,12 +2638,14 @@ fn unhash(i: u64) {
 fn vdrop(i: u64) {
     writeback(i)
     shared_lost(i)
+    bar_readers(i)
     cut(i, 0)
     unhash(i)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR && !is_vroot(i)
     let p = ig(i, I_PARENT)
     put_side(i, 0)
     ip(i, I_MODE, 0)
+    unbar_readers(i)
     ip(i, I_NEXT, st(S_FREE))
     put_st(S_FREE, i + 1)
     put_st(S_VLIVE, st(S_VLIVE) - 1)
@@ -2687,10 +2762,12 @@ fn reclaim_page() {
     put_vf(VF_PAGE, pg)
     if candidate != NONE {
         let pa = rd(slot) & FRAME_MASK
+        bar_readers(candidate)
         wr(slot, 0)
         give(pa)
         ip(candidate, I_BLOCKS, ig(candidate, I_BLOCKS) - 1)
         if ig(candidate, I_BLOCKS) == 0 { cut(candidate, 0) }
+        unbar_readers(candidate)
     }
 }
 
@@ -3639,7 +3716,9 @@ pub fn unmount(m: u64) -> u64 {
             return neg(EBUSY)
         }
         writeback(r)
+        bar_readers(r)
         cut(r, 0)
+        unbar_readers(r)
         e = volume.unmount(v, now_s())
         if e != 0 { return e } // A failed journal still owns this mount and its buffers.
         unhash(r)
