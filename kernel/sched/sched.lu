@@ -552,8 +552,8 @@ const A_MM: u64 = 6095
 // reserving thread's (tid << 12) | (slot + 1), 0 for none. `mm_try` alone reads and writes it, under the kernel lock;
 // every other take ignores it
 const A_MMNEXT: u64 = 6096
-/// How long `readers_gone` waits for one reader, in TSC cycles: seconds, and a read is microseconds.
-const READERS_BOUND: u64 = 10000000000
+/// How long `readers_gone` waits for one reader: kernel/tlb's TSC_BOUND (1 s at 4 GHz), and a read is microseconds.
+const READERS_BOUND: u64 = 4000000000
 const MMNEXT_SLOT: u64 = 4095 // its low twelve bits: the slot + 1 (SLOTS is 1024)
 // `mm_take`'s saved RFLAGS for a nested take (no RFLAGS has every bit set)
 const MM_NESTED: u64 = 0xffffffffffffffff
