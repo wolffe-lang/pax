@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## A bound on the tree's inode numbers
+
+- PAX at `327f7081a`: `kernel/tree`'s `iaddr`, `side_addr`, `inode_new` and `NONE`'s callers, `kernel/panic`, the named
+  panics of `kernel/heap` and `kernel/frames` with their test kernels, and `tests/mpx3-tree`. No other kernel's source was
+  consulted.
+
 ## Directories and descriptors that are not the file tree's
 
 - PAX at `5795a983b`: `kernel/files`' node types, `getcwd`, `fd_text`, `syn_text`, `open_finish`, `write_target`,
