@@ -2673,7 +2673,7 @@ elif a.kind == 'pat':
             why.append(f'{same[0][0]} said set, {len(came)} named')
         elif same[0][1] == PAT_POWER_ON:
             why.append(f'the processors agree on the power-on value {PAT_POWER_ON}')
-        say('SMP-PAT', why, [f'{len(came)} processor(s) named and set, {N} the same after'])
+        say('SMP-PAT', why, [f'{len(came)} processor(s) named and set' + ('' if why else f', {N} the same after')])
 elif a.kind == 'futexoff':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     fx = runpy.run_path(str(pathlib.Path(__file__).with_name('futexoff-runtime.py')))
