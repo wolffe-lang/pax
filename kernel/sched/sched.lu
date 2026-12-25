@@ -690,9 +690,6 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     }
     // W_KEYS is not read here: left by the last locked call, it is read only for a PIPE waiter or the running
     // thread inside its own locked call (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-KEYS), never stale
-    if field(c, offset_of(Thread, rst)) != W_NONE {
-        return RP_CALL
-    }
     if trace_state.return_duty(c) {
         return RP_TRACE
     }
