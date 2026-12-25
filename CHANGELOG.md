@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A small read of a file already in memory no longer takes the kernel lock.** `pread64` of up to a page from a regular
+  file on a disk volume is answered before the lock when its pages are in memory and its buffer is the program's own.
+  Everything else goes the locked way as before, with the same answers. One thing a program can see: when a signal meets
+  a change of the file or of the descriptor inside one call, bytes of the buffer past the count returned, up to the length
+  asked, may have been written. kernel/README.md says exactly which. tests/mpx6-smp adds the `readfast` kind, on an ext2
+  volume: READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE and READ-LATE-OPEN, and the `readoff`
+  kind's races run on the kernel's own answer. CLOCK-FAST-STATIC now follows an answer into every module and knows the
+  copy routines, and FS-CENSUS asks that whatever an answer reads before the lock is marked with the reason it may.
+
 - **A file can be kept from a reader that holds no kernel lock.** Nothing reads a file that way yet; this is what has to
   be true before anything may. A change that such a reader could meet half made (a frame given back, the page index
   deepened, a file's bytes and size written, truncated or punched) now bars the inode first: new readers are refused
