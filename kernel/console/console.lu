@@ -268,6 +268,7 @@ const C_MTYPED: u64 = 71 // reports typed
 const C_MWITHHELD: u64 = 72 // reports withheld: the owner not in the foreground group
 const C_MDROPPED: u64 = 73 // reports dropped: no room for the whole of one
 const C_MENDED: u64 = 74 // the modes ended with their owner
+const C_EATEN: u64 = 75 // the i8042 key last pressed while a process held the display, still down (its code; 0 none)
 const C_MREC: u64 = 76 // the record being read, four words, 76 to 79
 const C_PDEV: u64 = 80 // sixteen pointers' buttons: number | buttons << 32 (number 0: free), 80 to 95
 const PDEVS: u64 = 16
@@ -1906,6 +1907,15 @@ fn scancode(b: u64) {
     key_event((b & 0x7f) | (if ext { 0x100 } else { 0 }), b & 0x80 == 0, false)
 }
 
+/// After the key event device was given a key, `any` when a reader has a
+/// record of it: its readers woken; and Ctrl+Alt+Backspace while a process
+/// holds the display gives it back. Both keyboards' interrupts call this last,
+/// so the console has taken the key as the holder's, not as its own.
+pub fn told(any: bool) {
+    if any { sched.wake_pipes() }
+    if keys.chord() { sched.display_keys() }
+}
+
 /// One physical key through the shared character/sequence table. USB input
 /// never manufactures i8042 bytes or increments its scancode counter.
 /// The adapters retain separate modifier state; unplugging USB cannot release
@@ -1939,7 +1949,20 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
             keys = keys | bit
         }
         put_sv(CON, state, keys)
+        if screen.held() { put_sv(CON, C_ENTRY, 0) } // a code begun before the hold goes nowhere
         if brk && (bit == K_LALT || bit == K_RALT) { finish_entry() }
+        return
+    }
+    // While a process holds the display the keys are its: only the modifiers
+    // are followed, so that one let go meanwhile is not down for ever after.
+    // An i8042 keyboard repeats a key still down by itself; one pressed in the
+    // hold types nothing when the display comes back.
+    if screen.held() {
+        if !usb { put_sv(CON, C_EATEN, if pressed { code } else { 0 }) }
+        return
+    }
+    if !usb && sv(CON, C_EATEN) == code {
+        if brk { put_sv(CON, C_EATEN, 0) }
         return
     }
     keys = sv(CON, C_KEYS) | sv(CON, 30)
@@ -2193,8 +2216,8 @@ pub fn irq(v: u64) {
             let b = inp(KBD_DATA)
             if st & KBD_AUX == 0 && sv(CON, C_STARTED) != 0 {
                 typed_at(2)
-                if keys.ps2(b, timer.mono_ns()) { sched.wake_pipes() } // the key event device's, beside the console's
                 scancode(b)
+                told(keys.ps2(b, timer.mono_ns())) // the key event device's, beside the console's
             }
             n += 1
         }
@@ -2537,6 +2560,11 @@ fn pointer_record() {
 pub fn pointer_drain() {
     let r = sv(CON, C_MREADER)
     if r == 0 || sv(CON, C_STARTED) == 0 {
+        return
+    }
+    if screen.held() {
+        mouse.drop(r) // the holder's, not the console's
+        put_sv(CON, C_PBTN, 0)
         return
     }
     if mouse.pending(r) == 0 {
