@@ -2188,7 +2188,7 @@ reads a file this way yet; the rules stand first.
   right: a filled frame or index frame put where there was none.
 - **The wait** ends for each processor when its permit closes or its count of ended permits (kernel/percpu's
   `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
-  after seconds is a named panic.
+  after 1 s (at 4 GHz, as a shootdown's) is a named panic.
 - **A descriptor's words** are stored by kernel/files' `install` between two moves of `A_FDSEQ`: odd means under change.
 - **The process area** moves at an exec by a thread that is not the leader. `exec_alone` ends the other threads, waits
   for the permits open, then moves it.
