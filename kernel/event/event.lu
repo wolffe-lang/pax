@@ -2,8 +2,9 @@
 //! the bookkeeping, below kernel/files. The system calls that use them
 //! are kernel/ready's; a descriptor that names one is kernel/files'.
 //!
-//! **An eventfd** (`eventfd(2)`) is one of 64 counters in boot/event.S's
-//! `pax_eventfds`: a 64-bit value a `write` adds to and a `read` takes
+//! **An eventfd** (`eventfd(2)`) is one of the counters in boot/event.S's
+//! `pax_eventfds`, as many as there are open files, so the counters never
+//! run out first (64 until pax#1092): a 64-bit value a `write` adds to and a `read` takes
 //! whole and leaves zero. It can be read while it is not zero and
 //! written while 1 can still be added (the value never passes
 //! 0xfffffffffffffffe). Each counter also counts how often it was added
@@ -58,8 +59,9 @@ extern "c" let pax_eventfds: *u64
 extern "c" let pax_closings: *u64
 
 /// How many eventfd counters there are; also `ev_new`'s answer when
-/// none is free.
-pub const EVENTFDS: u64 = 64
+/// none is free. OPEN_FILES' value: an eventfd has an open file of its
+/// own, so a free entry there means a free counter here.
+pub const EVENTFDS: u64 = 2048
 /// How many open files kernel/files keeps: its table's size, said here
 /// alone, so the table and `pax_closings` cannot part.
 pub const OPEN_FILES: u64 = 2048

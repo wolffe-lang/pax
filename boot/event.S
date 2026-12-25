@@ -9,7 +9,8 @@
      pax_event_state  32 eight-byte words: kernel/event's counts (what
                       is live, what was made and freed, waits, calls
                       run again, refusals)
-     pax_eventfds     64 counters of 4 eight-byte words: in use, the
+     pax_eventfds     2048 counters (one for each open file there can
+                      be) of 4 eight-byte words: in use, the
                       value, how often it was added to, how often taken
      pax_closings     a word for each of kernel/files' 2048 open files
                       (kernel/event's OPEN_FILES): how often that entry
@@ -27,7 +28,7 @@ pax_event_state:
         .p2align 6
         .globl pax_eventfds
 pax_eventfds:
-        .zero 64 * 4 * 8
+        .zero 2048 * 4 * 8
         .p2align 6
         .globl pax_closings
 pax_closings:
