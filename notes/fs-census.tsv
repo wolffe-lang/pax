@@ -316,6 +316,7 @@ F1	files	area	D_FLAGS	klock	files: a process's descriptor table
 F1	files	area	D_KIND	klock	files: a process's descriptor table
 F1	files	area	D_NODE	klock	files: a process's descriptor table
 F1	files	area	D_OF	klock	files: a process's descriptor table
+F1	files	area	A_FDSEQ	klock	files: the descriptor words' sequence, stored under the lock; a reader inside an open return permit reads it before and after them
 F2	files	area	A_CONFL	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_CWD	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_EXE	klock	files: a process's working directory, umask, program file, console flags, refusal
@@ -483,6 +484,7 @@ T2	tree	state	S_NEXT	klock	tree: inode allocation (free list, high water, table 
 T2	tree	state	S_TABLE	klock	tree: inode allocation (free list, high water, table root)
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
 T4	tree	extern	pax_tree_state	klock	tree: set at boot or the first mount
+T4	tree	extern	pax_tree_bars	klock	tree: an inode's bars, stored under the lock; a reader inside an open return permit reads one before the inode's words (sched's readers_gone)
 T4	tree	state	S_GUARDS	klock	tree: set at boot or the first mount
 T4	tree	state	S_READY	klock	tree: set at boot or the first mount
 T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
