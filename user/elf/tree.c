@@ -27,6 +27,12 @@
                       back, twice: the second time with 120 MiB of the
                       program's own memory held
      tree noop        (a role the probe starts: exit 7)
+     tree kinds [ROW] calls given a directory or a descriptor that is not
+                      the tree's: a process's mem file as a copy's
+                      target, /dev/tty's descriptor opened again by its
+                      number, getcwd, a relative open and `..` in /proc,
+                      /sys, /dev/pts and a disk's directory, rmdir of
+                      /dev/pts; every row, or the one named
      tree speed       16 MiB written and read back, then 64 more
                       passes over it (1 GiB each way), timed
 
@@ -41,6 +47,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <signal.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -52,6 +59,7 @@
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/ioctl.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -1752,10 +1760,174 @@ static void procfiles(void) {
     say("~proc: core_pattern: \"%s\"\n", n < 0 ? "" : t);
 }
 
+/* ---- what is not the tree's ------------------------------------------------------ */
+
+/* PATH with this process's number, where it stands as a component, as PID */
+static const char *masked(const char *path) {
+    static char b[4][256];
+    static int k;
+    char *o = b[k++ & 3], me[24];
+    int ml = snprintf(me, sizeof me, "/%d", (int)getpid());
+    size_t n = 0;
+    while (*path && n < 250) {
+        if (!strncmp(path, me, ml) && (path[ml] == '/' || path[ml] == 0)) {
+            memcpy(o + n, "/PID", 4);
+            n += 4;
+            path += ml;
+        } else {
+            o[n++] = *path++;
+        }
+    }
+    o[n] = 0;
+    return o;
+}
+/* what the call itself answers (glibc's getcwd has a walk of its own to
+   fall back on): the path, or "-E" */
+static const char *here(void) {
+    static char b[4][256];
+    static int k;
+    char *o = b[k++ & 3];
+    long n = syscall(SYS_getcwd, o, 256);
+    if (n < 0) { snprintf(o, 256, "%d", -errno); return o; }
+    return n == (long)strlen(o) + 1 ? masked(o) : "a length that is not the path's";
+}
+
+static void kind_mem(void) {
+    static char t[8] = "before";
+    char rest[16];
+    int pp[2];
+    put("/t/six", "after!");
+    int src = open("/t/six", O_RDONLY), mem = open("/proc/self/mem", O_RDWR);
+    lseek(mem, (off_t)(uintptr_t)t, SEEK_SET);
+    long a = r(sendfile(mem, src, NULL, 6));
+    (void)!pipe(pp);
+    (void)!write(pp[1], "after!", 6);
+    long b = r(splice(pp[0], NULL, mem, NULL, 6, 0));
+    fcntl(pp[0], F_SETFL, O_NONBLOCK);
+    long left = r(read(pp[0], rest, sizeof rest));
+    say("mem: a file copied into /proc/self/mem by sendfile %ld, a pipe by splice %ld; the pipe still holds %ld, the bytes are '%s'\n", a, b, left, t);
+    long c = r(pwrite(mem, "after!", 6, (off_t)(uintptr_t)t));
+    say("mem: written there by pwrite %ld, the bytes are '%s'\n", c, t);
+    close(pp[0]);
+    close(pp[1]);
+    close(src);
+    close(mem);
+    unlink("/t/six");
+}
+
+static void kind_tty(void) {
+    static const char *const how[] = { "/proc/self/fd/%d", "/dev/fd/%d" };
+    int m = posix_openpt(O_RDWR | O_NOCTTY);
+    char name[64] = "";
+    if (m < 0 || grantpt(m) != 0 || unlockpt(m) != 0 || ptsname_r(m, name, sizeof name) != 0) {
+        say("tty: no terminal: %d\n", -errno);
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        pid_t p = fork();
+        if (p == 0) {
+            setsid();
+            int s = open(name, O_RDWR), t = open("/dev/tty", O_RDWR);
+            char path[32];
+            snprintf(path, sizeof path, how[i], t);
+            int n = open(path, O_RDWR);
+            say("tty: /dev/tty's descriptor opened again as ");
+            say(how[i][1] == 'p' ? "/proc/self/fd/N" : "/dev/fd/N");
+            if (s < 0 || t < 0 || n < 0) { say(": %d %d, %ld\n", s >= 0, t >= 0, n < 0 ? (long)-errno : 0L); _exit(1); }
+            int tt = isatty(n);
+            long k = r(lseek(n, 0, SEEK_END)), c = r(ftruncate(n, 0)), w = r(write(n, i ? "y" : "x", 1));
+            say(": a terminal %d, seek %ld, ftruncate %ld, write %ld\n", tt, k, c, w);
+            /* the byte is read before the last descriptor closes */
+            ms(300);
+            _exit(0);
+        }
+        char got[8] = "";
+        int left = 0;
+        for (int j = 0; j < 20 && left == 0; j++) {
+            ms(10);
+            ioctl(m, FIONREAD, &left);
+        }
+        if (left > 0) (void)!read(m, got, 1);
+        int st1 = 0;
+        waitpid(p, &st1, 0);
+        say("tty: its terminal's other end read '%s'\n", got);
+    }
+    close(m);
+}
+
+/* a directory entered, asked for by the call; REL opened from it; `..` */
+static void kind_dir(const char *what, const char *path, const char *rel) {
+    long c = r(chdir(path));
+    if (c != 0) { say("%s: chdir %ld\n", what, c); return; }
+    say("%s: getcwd %s; ", what, here());
+    int fd = open(rel, O_RDONLY);
+    say("%s opened from it %ld; ", rel, fd < 0 ? (long)-errno : 0L);
+    if (fd >= 0) close(fd);
+    c = r(chdir(".."));
+    say(".. %ld, getcwd %s\n", c, here());
+    chdir("/");
+}
+static void kind_reaped(void) {
+    char p[32];
+    pid_t c = fork();
+    if (c == 0) { pause(); _exit(0); }
+    snprintf(p, sizeof p, "/proc/%d", (int)c);
+    long a = r(chdir(p));
+    kill(c, SIGKILL);
+    waitpid(c, NULL, 0);
+    say("/proc/<a child>: chdir %ld; the child reaped, getcwd %s\n", a, here());
+    chdir("/");
+}
+static void kind_short(void) {
+    char b[8];
+    chdir("/proc");
+    long a = r(syscall(SYS_getcwd, b, 4)), c = r(syscall(SYS_getcwd, b, 5)), d = r(syscall(SYS_getcwd, b, 6));
+    say("/proc: getcwd in 4 bytes %ld, in 5 %ld, in 6 %ld\n", a, c, d);
+    chdir("/");
+}
+
+static int kinds(const char *only) {
+    char tid[64];
+#define ROW(name) (!only || !strcmp(only, name))
+    long made = r(mkdir("/t", 0777)); /* -17 for a user, whose /t the image holds */
+    if (ROW("mem")) kind_mem();
+    if (ROW("tty")) kind_tty();
+    if (ROW("cwd-tree")) {
+        mkdir("/t/k", 0777);
+        put("/t/k/f", "f");
+        kind_dir("/t/k", "/t/k", "f");
+        unlink("/t/k/f");
+        rmdir("/t/k");
+    }
+    if (ROW("cwd-proc")) kind_dir("/proc", "/proc", "self/stat");
+    if (ROW("cwd-short")) kind_short();
+    if (ROW("cwd-self")) kind_dir("/proc/self", "/proc/self", "stat");
+    if (ROW("cwd-fd")) kind_dir("/proc/self/fd", "/proc/self/fd", "../stat");
+    if (ROW("cwd-task")) {
+        snprintf(tid, sizeof tid, "/proc/self/task/%d", (int)getpid());
+        kind_dir("/proc/self/task/<itself>", tid, "stat");
+    }
+    if (ROW("cwd-setting")) kind_dir("/proc/sys/kernel", "/proc/sys/kernel", "core_pattern");
+    if (ROW("cwd-reaped")) kind_reaped();
+    if (ROW("cwd-sys")) kind_dir("/sys", "/sys", "block");
+    if (ROW("cwd-pts")) kind_dir("/dev/pts", "/dev/pts", ".");
+    if (ROW("cwd-disk")) kind_dir("~/sys/block/nvme0n1/device", "/sys/block/nvme0n1/device", "model"); /* a host's disks are its own */
+    if (ROW("rmdir")) {
+        long a = r(rmdir("/dev/pts"));
+        struct stat s;
+        say("rmdir: /dev/pts %ld, a directory still %d\n", a, stat("/dev/pts", &s) == 0 && S_ISDIR(s.st_mode));
+    }
+#undef ROW
+    if (made == 0) rmdir("/t");
+    say("end: kinds\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "soak")) return soak();
     if (argc > 1 && !strcmp(argv[1], "speed")) return speed();
     if (argc > 1 && !strcmp(argv[1], "noop")) return 7;
+    if (argc > 1 && !strcmp(argv[1], "kinds")) return kinds(argc > 2 ? argv[2] : NULL);
     making();
     appending();
     holes();
