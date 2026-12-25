@@ -32,6 +32,8 @@
                                FMASK read back for the report)
      pax_wrmsr(msr, v)         WRMSR of any MSR (px09: EFER.SCE, STAR,
                                LSTAR, FMASK)
+     pax_set_pat(v: u64)       WRMSR of IA32_PAT, the caches and the TLB
+                               emptied around it (kernel/smp)
      pax_set_cr4(v: u64)       MOV to CR4 (px09: SMEP bit 20, SMAP bit 21)
      pax_cpuid7_ebx() -> u64   CPUID leaf 7 subleaf 0's EBX (SMEP is bit
                                7, SMAP bit 20), or 0 when the CPU's
@@ -191,6 +193,37 @@ pax_wrmsr:
         wrmsr
         ret
         .size pax_wrmsr, . - pax_wrmsr
+
+        /* Load IA32_PAT with v, interrupts off (the caller's), in the order the
+           SDM gives for a change of memory types (vol. 3A, programming the
+           PAT): caching off (CR0.CD set; CR0.NW is clear already, as every
+           CR0 bit the boot protocol does not name), the caches written back
+           and emptied, the TLB emptied, the MSR written, both emptied again,
+           CR0 as it was. A MOV to CR3 empties the whole TLB: PAX maps no
+           global page. WBINVD is written as its encoding (SDM vol. 2,
+           0F 09), as pax_clflush's are. */
+        .globl pax_set_pat
+        .type pax_set_pat, @function
+pax_set_pat:
+        movq    %rdi, %r8               /* v */
+        movq    %cr0, %rax
+        movq    %rax, %rdi              /* CR0 as it was */
+        orq     $0x40000000, %rax       /* CD */
+        movq    %rax, %cr0
+        .byte 0x0f, 0x09                /* wbinvd */
+        movq    %cr3, %rax
+        movq    %rax, %cr3
+        movl    $0x277, %ecx
+        movq    %r8, %rax
+        movq    %r8, %rdx
+        shrq    $32, %rdx
+        wrmsr
+        .byte 0x0f, 0x09                /* wbinvd */
+        movq    %cr3, %rax
+        movq    %rax, %cr3
+        movq    %rdi, %cr0
+        ret
+        .size pax_set_pat, . - pax_set_pat
 
         .globl pax_set_cr4
         .type pax_set_cr4, @function
