@@ -596,15 +596,16 @@ one() { # tier leg way
     if [ "$way" != user ]; then
         wr="epollprobe syscall 233: refused: an epoll object registered in another, -22
 epollprobe syscall 233: refused: EPOLLEXCLUSIVE, -22"
-        # epollprobe's two, and epollmany's three: the 257th registration, and with no frame left an object and a registration
-        [ "$rc" = 5 ] || why+=" $rc refusals counted, not 5;"
+        # epollprobe's two; epollmany's three: the 257th registration, and with no frame left an object and a registration;
+        # and openmany's one: an ordinary user's object at root's floor
+        [ "$rc" = 6 ] || why+=" $rc refusals counted, not 6;"
     else
         [ "$rc" = 0 ] || why+=" $rc refusals counted, not 0;"
     fi
     [ "$rf" = "$wr" ] || why+=" the refusals are not the ones due: $(printf '%s' "$rf" | tr '\n' '|');"
     # `epollmany exit` and `openmany lock` kill children of their own (T10 and T11 hold them to that).
-    kl=$(grep ' killed: ' "$norm" | grep -vc '^user: \(epollmany\|openmany\) pid ')
-    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep ' killed: ' "$norm" | grep -v '^user: \(epollmany\|openmany\) pid ' | head -n 2 | paste -sd'|' -);"
+    kl=$(grep '^user: .* killed: ' "$norm" | grep -vc '^user: \(epollmany\|openmany\) pid ')
+    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep '^user: .* killed: ' "$norm" | grep -v '^user: \(epollmany\|openmany\) pid ' | head -n 2 | paste -sd'|' -);"
     [ -z "$why" ] && say "PASS T4 $L: -ENOSYS only for set_robust_list (273) and rseq (334); refused by name: $([ -n "$rf" ] && printf '%s' "$rf" | sed -E 's/^[a-z]+ syscall [0-9]+: refused: //' | paste -sd';' - || echo nothing) ($rc counted); nobody killed" || bad "T4 $L:$why"
 
     # --- T5: the other end ----------------------------------------------------------
