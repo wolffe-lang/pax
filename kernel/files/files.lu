@@ -646,19 +646,8 @@ fn writes(k: u64, n: u64, fl: u64) -> bool {
 /// Open file `i` + 1 holds `flock` lock `v` (LK_*; 0 none) from here on:
 /// its word, and its node's count of them.
 fn set_lock(i: u64, v: u64) {
-    let had = ofw(i, O_LOCK)
-    let r = ofw(i, ofile.F_NREC)
+    ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
     put_ofw(i, O_LOCK, v)
-    if had == LK_SH {
-        ofile.put(ofile.NODES, r, ofile.N_SHARED, ofile.get(ofile.NODES, r, ofile.N_SHARED) - 1)
-    } else if had == LK_EX {
-        ofile.put(ofile.NODES, r, ofile.N_EXCL, 0)
-    }
-    if v == LK_SH {
-        ofile.put(ofile.NODES, r, ofile.N_SHARED, ofile.get(ofile.NODES, r, ofile.N_SHARED) + 1)
-    } else if v == LK_EX {
-        ofile.put(ofile.NODES, r, ofile.N_EXCL, i + 1)
-    }
 }
 
 fn ppw(p: u64, w: u64) -> u64 {
@@ -2488,7 +2477,7 @@ fn owned(a: u64, fd: u64) -> u64 {
 /// AF_INET or TCP socket has one open file: a `dup` shares it).
 fn sock_owner(n: u64) -> u64 {
     let r = ofile.find(n)
-    if r == 0 { 0 } else { ofw(ofile.get(ofile.NODES, r, ofile.N_FIRST) - 1, O_OWNER) }
+    if r == 0 { 0 } else { ofw(ofile.first(r) - 1, O_OWNER) }
 }
 
 /// kernel/udp's socket, or kernel/tcp's block, behind descriptor `fd`
@@ -6083,7 +6072,7 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
 /// measured on Linux 7.2.8).
 fn has_writer(n: u64) -> bool {
     let r = ofile.find(n)
-    r != 0 && ofile.get(ofile.NODES, r, ofile.N_WRITERS) != 0
+    r != 0 && ofile.writers_of(r) != 0
 }
 
 /// px56 (pax#95): whether node `n` is a file a running program was
@@ -6191,7 +6180,7 @@ pub fn exe_name(o: u64) -> (u64, u64, u64) {
     if l > cap {
         l = cap
     }
-    let gone = ofile.node_word(o, ofile.N_GONE) != 0
+    let gone = ofile.gone_of(o) != 0
     if gone && l >= 10 { // ` (deleted)`
         l -= 10
     }
@@ -6961,7 +6950,7 @@ fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
 /// `/proc/self/exe`'s through the program's open file.
 fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
     let fk = if o != 0 { ofw(o - 1, O_KIND) } else { K_CLOSED }
-    let g = if fk == K_FILE || fk == K_DIR { ofile.node_word(o, ofile.N_GONE) } else { 0 }
+    let g = if fk == K_FILE || fk == K_DIR { ofile.gone_of(o) } else { 0 }
     if g != 0 {
         // # Safety: the frame `mark_gone` filled: its length, then its bytes.
         let l = unsafe { ((g + frames.hhdm()) as *u64).read_volatile() }
@@ -7003,7 +6992,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
         return
     }
     let r = ofile.find(ino_node(child))
-    if r == 0 || ofile.get(ofile.NODES, r, ofile.N_GONE) != 0 {
+    if r == 0 || ofile.gone(r) != 0 {
         return
     }
     let f = frames.alloc() else 0
@@ -7025,7 +7014,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     t = tstr(base, t, cap, " (deleted)")
     // # Safety: the frame's first word, through the HHDM.
     unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
-    ofile.put(ofile.NODES, r, ofile.N_GONE, f)
+    ofile.set_gone(r, f)
 }
 
 /// px50: a file renamed from directory `od` to `nd`: its open files that
@@ -7037,14 +7026,14 @@ fn moved(file: u64, od: u64, nd: u64) {
         return
     }
     let r = ofile.find(ino_node(file))
-    var o = if r == 0 { 0 } else { ofile.get(ofile.NODES, r, ofile.N_FIRST) }
+    var o = if r == 0 { 0 } else { ofile.first(r) }
     while o != 0 {
         if ofw(o - 1, O_KIND) == K_FILE && ofw(o - 1, O_DIRI) == od + 1 {
             tree.hold(nd)
             put_ofw(o - 1, O_DIRI, nd + 1)
             tree.release(od)
         }
-        o = ofw(o - 1, ofile.F_NEXT)
+        o = ofile.next(o)
     }
 }
 
@@ -9286,12 +9275,7 @@ fn locks(k: u64) -> bool {
 /// px62: whether an open file other than `i` on `i`'s node holds a lock
 /// that refuses a lock of kind `want`.
 fn lock_conflict(i: u64, want: u64) -> bool {
-    let ex = ofile.node_word(i + 1, ofile.N_EXCL)
-    if ex != 0 && ex != i + 1 {
-        return true
-    }
-    let own: u64 = if ofw(i, O_LOCK) == LK_SH { 1 } else { 0 }
-    want == LK_EX && ofile.node_word(i + 1, ofile.N_SHARED) > own
+    ofile.lock_refused(i + 1, ofw(i, O_LOCK), want == LK_EX)
 }
 
 /// px62: `flock(fd, operation)` (`flock(2)`, s254's `[os.fs.lock]`): an

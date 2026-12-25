@@ -63,7 +63,7 @@ const COUNT: u64 = 0xfff // the low bits of a level's word: how much below it is
 
 /// A record's first word: how many hold it (an open file's descriptors, a
 /// node's openers); 0 a free record.
-pub const REFS: u64 = 0
+const REFS: u64 = 0
 // A free record's links (numbers; 0 none), in words a live one uses.
 const FREE_NEXT: u64 = 1
 const FREE_PREV: u64 = 2
@@ -71,27 +71,27 @@ const FREE_PREV: u64 = 2
 // An open file's words 1 to 7 are kernel/files' (O_*).
 const F_SERIAL: u64 = 8
 /// An open file's node record (0: a kind that has none).
-pub const F_NREC: u64 = 9
+const F_NREC: u64 = 9
 /// The next opener of the same node.
-pub const F_NEXT: u64 = 10
+const F_NEXT: u64 = 10
 const F_PREV: u64 = 11
 /// Four words for the kind's own use (an eventfd's counter, kernel/event).
 pub const F_OWN: u64 = 12
 
 /// A node record's words: the node.
-pub const N_NODE: u64 = 3
+const N_NODE: u64 = 3
 const N_NEXT: u64 = 4 // the bucket's list
 const N_PREV: u64 = 5
 /// How many openers can write it.
-pub const N_WRITERS: u64 = 6
+const N_WRITERS: u64 = 6
 /// How many hold a shared `flock` lock on it, and the open file that holds
 /// the exclusive one (0 none).
-pub const N_SHARED: u64 = 7
-pub const N_EXCL: u64 = 8
+const N_SHARED: u64 = 7
+const N_EXCL: u64 = 8
 /// The frame with a removed file's text (kernel/files' `mark_gone`; 0 none).
-pub const N_GONE: u64 = 9
+const N_GONE: u64 = 9
 /// Its first opener (`F_NEXT` leads to the others).
-pub const N_FIRST: u64 = 10
+const N_FIRST: u64 = 10
 
 // pax_of_state's words: two each, one a table.
 const S_FREE: u64 = 0 // the first free record
@@ -417,11 +417,63 @@ pub fn leave(o: u64) -> u64 {
     gone
 }
 
-/// Word `w` (N_*) of the node open file `o` has open; 0 for a kind that
-/// has no node record.
-pub fn node_word(o: u64, w: u64) -> u64 {
+/// How many openers of node record `r` can write it.
+pub fn writers_of(r: u64) -> u64 {
+    get(NODES, r, N_WRITERS)
+}
+
+/// Node record `r`'s first opener, and the one after open file `o` (0 the
+/// end).
+pub fn first(r: u64) -> u64 {
+    get(NODES, r, N_FIRST)
+}
+
+pub fn next(o: u64) -> u64 {
+    get(FILES, o, F_NEXT)
+}
+
+/// The frame with the text the links of a removed file read, of node
+/// record `r` and of what open file `o` has open; 0 none.
+pub fn gone(r: u64) -> u64 {
+    get(NODES, r, N_GONE)
+}
+
+pub fn gone_of(o: u64) -> u64 {
     let r = get(FILES, o, F_NREC)
-    if r == 0 { 0 } else { get(NODES, r, w) }
+    if r == 0 { 0 } else { gone(r) }
+}
+
+pub fn set_gone(r: u64, f: u64) {
+    put(NODES, r, N_GONE, f)
+}
+
+/// Open file `o`'s `flock` lock goes from `had` to `now` (0 none, 1
+/// shared, 2 exclusive: kernel/files' LK_*), and its node's count of them.
+pub fn count_lock(o: u64, had: u64, now: u64) {
+    let r = get(FILES, o, F_NREC)
+    if had == 1 {
+        put(NODES, r, N_SHARED, get(NODES, r, N_SHARED) - 1)
+    } else if had == 2 {
+        put(NODES, r, N_EXCL, 0)
+    }
+    if now == 1 {
+        put(NODES, r, N_SHARED, get(NODES, r, N_SHARED) + 1)
+    } else if now == 2 {
+        put(NODES, r, N_EXCL, o)
+    }
+}
+
+/// Whether a lock another opener holds refuses open file `o` one: an
+/// exclusive one always, a shared one when `o` wants it exclusive. `own`:
+/// the lock `o` holds itself.
+pub fn lock_refused(o: u64, own: u64, exclusive: bool) -> bool {
+    let r = get(FILES, o, F_NREC)
+    let ex = get(NODES, r, N_EXCL)
+    if ex != 0 && ex != o {
+        return true
+    }
+    let mine: u64 = if own == 1 { 1 } else { 0 }
+    exclusive && get(NODES, r, N_SHARED) > mine
 }
 
 /// Open file `o`, on a file of store `store` (kernel/tree's), can write it
