@@ -387,7 +387,7 @@ fn sweep(e: u64) {
     let high = ew(e, E_HIGH)
     var r: u64 = 0
     while r < high {
-        if reg(e, r, R_OF) != 0 && watched(e, r) == 0 {
+        if reg(e, r, R_OF) != 0 && watched(e, r) == 0 && r == REGS {
             clear(e, r)
             bump(C_FORGOTTEN)
         }
