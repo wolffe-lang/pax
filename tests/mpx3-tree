@@ -151,6 +151,10 @@
 #      steps on PAX).
 #   T8 the end: `PAX: init … ended with status <s>; nothing left to
 #      run`, `halt`, and qemu-halt holds the machine halted.
+#   T9 an inode number that names no record: kmain_inode_range, three
+#      boots (`inode=next`, `far`, `volume` on its command line). The
+#      root answers, then the question about a number no record was made
+#      for ends in `PANIC tree: no inode 0x<number>`, halted.
 # The user sessions (px47) are held to the same T1, T3, T4, T5 (soak-
 # user), T6 (the two typed ones) and T8; T2 for probes-user holds its
 # `~` lines and refusal lines to PAX's own recorded text,
@@ -202,6 +206,7 @@ BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm
 USER_BORE="chown chgrp" # px47: the user's image also has bu24's two owner tools
 SESSIONS="probes kinds-user soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
 LINUX_SESSIONS="probes kinds-user soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
+RANGE="next far volume" # T9: what kmain_inode_range is asked
 image_of() { case $1 in shell-*-user) echo shell-user ;; shell-*) echo shell ;; *) echo "$1" ;; esac; }
 init_of() { case $1 in shell-*) echo pelt ;; *-user) echo as ;; *) echo tree ;; esac; }
 # pelt b80d657 starts friendly at a terminal unless invoked as sh, and the shell sessions hold `$ `: the
@@ -391,6 +396,17 @@ if [ -z "$images" ]; then
             done
         else
             why+=" $tier kmain_console: tools/build-kernel;"
+        fi
+        # T9: the tree alone, asked about numbers it has no record for
+        log=$work/$tier/kmain_inode_range.build-kernel.log
+        if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_inode_range.lu" "$work/$tier"); then
+            for q in $RANGE; do
+                { cat "$PAX_ROOT/boot/limine.conf"; echo "    cmdline: inode=$q"; } > "$work/$tier/range-$q.conf"
+                "$PAX_ROOT/tools/mkimage" --conf "$work/$tier/range-$q.conf" "$elf" "$work/$tier/range-$q.iso" >/dev/null \
+                    || why+=" $tier range-$q: mkimage;"
+            done
+        else
+            why+=" $tier kmain_inode_range: tools/build-kernel;"
         fi
     done
     if [ "$only" = build ]; then
@@ -614,6 +630,22 @@ for leg in $legs; do
                 stopped="$id"
                 say "FAIL stopped early: the probes failed on $id; the later boots are not run"
                 break
+            fi
+        done
+        [ -z "$stopped" ] || break
+        for q in $RANGE; do # T9
+            log=$PAX_BUILD/mpx3-tree-$tier-$leg-range-$q.serial.log
+            elf=$images/$tier/kmain_inode_range.elf iso=$images/$tier/range-$q.iso
+            rm -f "$log" "$log.verdict"
+            [ -f "$iso" ] && [ -f "$elf" ] || { bad "T9 $tier $leg $q: no image"; continue; }
+            hrc=0
+            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 120 --elf "$elf" --marker 'PANIC .*|answered: .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
+            record "$tier" "$leg" "range-$q" "$hrc"
+            i=0x0000000000000001; [ "$q" != far ] || i=0x0000010000000001
+            if "$PAX_ROOT/tools/expect-serial" --tail "$log" "root: links 2, the memory's" "ask: $i" "PANIC tree: no inode $i" && [ "$hrc" = 0 ]; then
+                say "PASS T9 $tier $leg $q: the root answers; PANIC tree: no inode $i, halted"
+            else
+                bad "T9 $tier $leg $q: want PANIC tree: no inode $i, halted (qemu-halt $hrc): $(serial_norm "$log" | grep -E '^(ask|answered|PANIC)' | tr '\n' '|' | cut -c1-300)"
             fi
         done
     done
