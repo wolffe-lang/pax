@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -50,6 +50,9 @@
 #   - SMP-SHARE (`share`, at 2 and 4): N + 1 threads spinning on N processors, each one's part of processor time against
 #     the fair 1/(N + 1), held under KVM with a host CPU for each processor and printed elsewhere, its part of the
 #     progress printed beside it;
+#   - SIG-PROMPT (`sigprompt`, the shipped kernel at 4): a signal raised on one processor taken by a thread on another at
+#     its next return to ring 3, thread- and process-directed, at a getppid loop (within 2 calls of the raise's return)
+#     and at a ring-3 spinner (within 1 ms, held under KVM with a host CPU for each processor);
 #   - KLOCK-LEDGER (`ledger`, at 2 and 4, the test build given `pax.klockhold=20`): the kernel lock's ledger
 #     (/proc/pax-klock) read around a load on every processor, held to its closure, its exclusion and the known hold
 #     (CPU 0's tick holding the lock 20 ms once a second); KLOCK-WAIT and KLOCK-HOLDS printed; TESTWORDS-LEDGER-ELF per
@@ -192,7 +195,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -204,8 +207,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|sigprompt|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -249,6 +252,12 @@ python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the 
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
+# the return's fast way: every write that can give the return walk work marks the return words (ret-census.py:
+# RET-CENSUS, with its own proof)
+python3 -I -B tests/mpx6-smp.d/ret-census.py --selftest
+# the return's two fast ways watch one set of duties: the return words and the return permit (ret-permit.py:
+# RET-PERMIT-AGREE, with its own proof)
+python3 -I -B tests/mpx6-smp.d/ret-permit.py --selftest
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
 python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
@@ -294,6 +303,8 @@ python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPE
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/ret-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/ret-permit.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
@@ -337,7 +348,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "end-nooff: pax.cpus=4 pax.nopoweroff pax.smpdebug:/bin/smpprobe end poweroff"
         "panic: pax.cpus=4 pax.panictest=1 pax.smpdebug:/bin/smpprobe spin"
         "panic2: pax.cpus=4 pax.panictest=2 pax.panicslow=200 pax.smpdebug:/bin/smpprobe spin" "testwords: pax.nopoweroff pax.panictest=2:/bin/smpprobe end poweroff klock"
-        "leave: pax.slowleave=200 pax.smpdebug:/bin/smpprobe leave" "share::/bin/smpprobe share"
+        "leave: pax.slowleave=200 pax.smpdebug:/bin/smpprobe leave" "share::/bin/smpprobe share" "sigprompt::/bin/smpprobe sigprompt"
         "ledger: pax.klockhold=20 pax.smpdebug pax.heldevery=1:/bin/smpprobe ledger" "rank: pax.smpdebug pax.rankflip:/bin/smpprobe stress 5"
         "memory: pax.smpdebug pax.slowcall=2500 pax.turnstall=60000 pax.waitevery=1 pax.framesgap=20 pax.brkgap=200 pax.shootslow=100 pax.entrygap=500:/bin/smpprobe memory"
         "memplain: pax.smpdebug pax.slowcall=2500 pax.turnstall=60000 pax.waitevery=1:/bin/smpprobe memory"
@@ -633,6 +644,10 @@ for tier in $tiers; do
             for n in 2 4; do
                 BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-share-$n.log" "$fw" "$img/share.iso" 180 0 --kind share --smp "$n" -- -smp "$n" -m 512
             done
+        fi
+        # SIG-PROMPT: signals raised on CPU 0 taken by a thread on CPU 1 at its next return to ring 3, at 4
+        if asked sigprompt; then
+            BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-sigprompt-4.log" "$fw" "$img/sigprompt.iso" 180 0 --kind sigprompt --smp 4 -- -smp 4 -m 512
         fi
         # KLOCK-LEDGER: the test build's lock ledger around a load on every processor, the known hold on its command line
         if asked ledger; then

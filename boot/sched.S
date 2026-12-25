@@ -317,4 +317,22 @@ pax_exec_args:
 pax_task_birth:
         .zero 1024 * 8
 
+        /* The return's words, one a slot (kernel/sched's `ret_mark`): bit 0
+           set when the slot's thread may have work for the return's walk
+           (kernel/signal's `on_return`), bit 1 when the process it leads may;
+           a return to ring 3 skips the walk while both read clear. */
+        .p2align 6
+        .globl pax_ret_words
+pax_ret_words:
+        .zero 1024 * 8
+
+        /* Each processor's count of its returns to ring 3 that skipped the
+           walk and of those that ran it (kernel/sched's `ret_fast`,
+           /proc/pax-held), a 64-byte line a processor, written by that
+           processor alone. */
+        .p2align 6
+        .globl pax_ret_ways
+pax_ret_ways:
+        .zero 64 * 64
+
         .section .note.GNU-stack, "", @progbits

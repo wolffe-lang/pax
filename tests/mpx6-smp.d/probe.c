@@ -70,7 +70,7 @@ static L sc6(L n, L a, L b, L c, L d, L e, L f) {
 enum {
     NR_READ = 0, NR_WRITE = 1, NR_OPEN = 2, NR_CLOSE = 3, NR_MMAP = 9, NR_MPROTECT = 10, NR_MUNMAP = 11, NR_MREMAP = 25,
     NR_SIGACTION = 13, NR_SIGPROCMASK = 14, NR_YIELD = 24, NR_MADVISE = 28, NR_NANOSLEEP = 35, NR_GETPID = 39, NR_CLONE = 56,
-    NR_FORK = 57, NR_EXECVE = 59, NR_EXIT = 60, NR_WAIT4 = 61, NR_KILL = 62, NR_GETRUSAGE = 98,
+    NR_FORK = 57, NR_EXECVE = 59, NR_EXIT = 60, NR_WAIT4 = 61, NR_KILL = 62, NR_GETRUSAGE = 98, NR_GETPPID = 110,
     NR_REBOOT = 169, NR_GETTID = 186, NR_FUTEX = 202, NR_SETAFFINITY = 203, NR_GETAFFINITY = 204,
     NR_CLOCK_GETTIME = 228, NR_EXIT_GROUP = 231, NR_TGKILL = 234, NR_PIPE2 = 293
 };
@@ -369,6 +369,9 @@ struct sh {
     volatile U two; /* SMP-EXEC-LEAVE (pax#911): the exec-settle rounds run at two processors */
     volatile U looks, main0; /* SMP-EXEC-LEAVE (pax#911): an exec-settle round's looks before go; those on CPU 0 */
     volatile U park; /* SMP-EXEC-LEAVE (pax#911): the word a sibling that sits an exec-settle round out waits on; 0 */
+    volatile U pmode, pcalls, pat, phit, ptid, psig, pn; /* SIG-PROMPT: the second thread's mode (1 calls, 2 spins, 3
+                                                            ends), its calls; the handler's count of them, TSC, tid and
+                                                            signal; the signals taken */
 };
 static struct sh *G;
 __attribute__((force_align_arg_pointer)) static void h_usr1(int s) { (void)s; G->hit = rdtsc(); __atomic_add_fetch(&G->count, 1, __ATOMIC_SEQ_CST); }
@@ -1657,6 +1660,92 @@ static void row_futex(void) {
     say("SMP-FUTEX done wake0 100 eagain 50 passed 10 parked 3 timedout 3");
 }
 
+/* RET-FAST (`one`, one processor): the return's fast way, counted on /proc/pax-held's `klock-held ret-ways` line
+   between two reads (`SMP-HELD ret-0`, `ret-1`) around 2,000 getppid calls. Nothing is pending for the probe
+   meanwhile: no signal, stop or trace, so each call's return may skip the walk. */
+static void row_retfast(void) {
+    held_dump("ret-0");
+    for (int i = 0; i < 2000; i++) sc(NR_GETPPID, 0, 0, 0);
+    held_dump("ret-1");
+    say("SMP-RETFAST done calls 2000");
+}
+
+/* --- SIG-PROMPT (`sigprompt`) ------------------------------------------------------------- */
+/* A signal raised on one processor is taken by a thread running on another at that thread's next return to ring 3
+   (rows.py's SIG-PROMPT). A process of two threads: its main thread, on CPU 0, blocks SIGUSR2 and raises; its second
+   thread, on CPU 1, blocks nothing and calls getppid in a loop (mode 1) or spins in ring 3 (mode 2). A SIGUSR1 by
+   tgkill is the second thread's own; a SIGUSR2 by kill is the process's, whose only taker is the second thread, not
+   its leader. SP_SAMPLES raises of each of the four: a call-loop sample prints the loop's count read before the raise,
+   read right after it returns and read in the handler (`before B after A at H`), a spinner sample the TSC from just
+   before the raise to the handler (`latency-us U`); each the handling thread's id against the second thread's and the
+   signal taken, or `taken no` when no handler ran within a second. */
+#define SP_SAMPLES 20
+__attribute__((force_align_arg_pointer)) static void h_prompt(int s) {
+    G->pat = G->pcalls; G->phit = rdtsc(); G->ptid = (U)gettid(); G->psig = (U)s;
+    __atomic_add_fetch(&G->pn, 1, __ATOMIC_SEQ_CST);
+}
+static void sp_target(void *arg) {
+    (void)arg;
+    U cpu1 = 2, set = 1ul << (SIGUSR2 - 1);
+    sc(NR_SETAFFINITY, 0, 8, &cpu1);
+    sc6(NR_SIGPROCMASK, 1, (L)&set, 0, 8, 0, 0); /* SIG_UNBLOCK: the main thread's mask came with the clone */
+    G->t2 = (U)gettid(); G->tready = 1;
+    for (;;) {
+        U m = G->pmode;
+        if (m == 1) { sc(NR_GETPPID, 0, 0, 0); G->pcalls++; }
+        else if (m == 3) return;
+        else G->spins++;
+    }
+}
+static void row_sigprompt(void) {
+    struct ln l;
+    int st = 0;
+    G->tready = 0; G->pmode = 2; G->pn = 0;
+    L cp = fork();
+    if (!cp) {
+        static const char *const cases[4] = { "call thread", "call process", "spin thread", "spin process" };
+        U cpu0 = 1, set = 1ul << (SIGUSR2 - 1);
+        sc(NR_SETAFFINITY, 0, 8, &cpu0);
+        sc6(NR_SIGPROCMASK, 0, (L)&set, 0, 8, 0, 0); /* SIG_BLOCK */
+        on(SIGUSR1, h_prompt);
+        on(SIGUSR2, h_prompt);
+        struct thr t;
+        spawn(&t, sp_target, 0);
+        if (!await(&G->tready, 2000)) { say("SMP-SIGPROMPT no second thread"); exit_group(1); }
+        for (int c = 0; c < 4; c++) {
+            int calls = c < 2, group = c & 1;
+            G->pmode = calls ? 1 : 2;
+            U w0 = calls ? G->pcalls : G->spins, ready = rdtsc() + cycles_of_ms(1000);
+            while ((calls ? G->pcalls : G->spins) < w0 + 1000 && rdtsc() < ready) {}
+            for (int k = 0; k < SP_SAMPLES; k++) {
+                U n0 = G->pn, before = G->pcalls, t0 = rdtsc();
+                if (group) sc(NR_KILL, getpid(), SIGUSR2, 0);
+                else sc(NR_TGKILL, getpid(), (L)G->t2, SIGUSR1);
+                U after = G->pcalls, until = rdtsc() + cycles_of_ms(1000);
+                while (G->pn == n0 && rdtsc() < until) {}
+                l.n = 0; ls(&l, "SMP-SIGPROMPT "); ls(&l, cases[c]); lc(&l, ' '); ld(&l, (U)k);
+                if (G->pn == n0) {
+                    ls(&l, " taken no");
+                } else {
+                    if (calls) {
+                        ls(&l, " before "); ld(&l, before); ls(&l, " after "); ld(&l, after); ls(&l, " at "); ld(&l, G->pat);
+                    } else {
+                        ls(&l, " latency-us "); ld(&l, us_of(G->phit - t0));
+                    }
+                    ls(&l, G->ptid == G->t2 ? " tid-ok yes" : " tid-ok no"); ls(&l, " sig "); ld(&l, G->psig);
+                }
+                le(&l);
+            }
+        }
+        G->pmode = 3;
+        join(&t);
+        exit_group(0);
+    }
+    L r = wait4(cp, &st, 0, 0);
+    l.n = 0; ls(&l, "SMP-SIGPROMPT done samples "); ld(&l, SP_SAMPLES); ls(&l, " status ");
+    lx(&l, r == cp ? (U)st : 0xdead); le(&l);
+}
+
 /* --- SMP-TRACE-EXIT and SMP-TRACE-INT (`trace`) ---------------------------------------------- */
 #define NR_PTRACE 101
 #define PTRACE_TRACEME 0
@@ -2522,7 +2611,6 @@ static void row_vforkexec(void) {
     join(&t);
     l.n = 0; ls(&l, "SMP-MEM vforkexec done rounds "); ld(&l, VX_ROUNDS); ls(&l, " ok "); ld(&l, good); le(&l);
 }
-#define NR_GETPPID 110
 #define SLOW_MARK 0x5105ca11ul
 #define BUSY_PAGES 4096ul
 static void bz_a(void *arg) {
@@ -3960,6 +4048,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "one")) {
             row_refuse();
             row_futex();
+            row_retfast();
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
@@ -4004,6 +4093,9 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_vforkexec(); /* pax#631 */
         } else if (same(mode, "clock")) {
             row_clock(); /* the clock answer before the kernel lock */
+        } else if (same(mode, "sigprompt")) {
+            G = shared_page();
+            row_sigprompt(); /* SIG-PROMPT: the return's fast way misses no signal */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();

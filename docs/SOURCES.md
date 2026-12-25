@@ -1,5 +1,18 @@
 # SOURCES — what each change was written from
 
+## The return's fast way
+
+- PAX at `6eda4df8c`: `kernel/signal`'s `on_return` and `restart_fixup`; `kernel/sched`'s checks the walk calls
+  (`ended_here`, `owes_exit_stop`, `kill_pending`, `signal_waits`, `next_for`, `taker`, `takes`, `self_parks`,
+  `stop_holds`, `self_suspended`), every writer of the fields they read (`raise_thread`, `raise_group`, `poke`,
+  `reach`, `set_self_sigmask`, `suspend_current`, `stop_proc`, `job_signal`, `continue_proc`, `discard`,
+  `take_signal`, `clear`, `clone_current`, `clone_thread`, `exec_alone`, `process_ends` and the trace exit's), and
+  `put_field`, `store_field` and the slot words; `kernel/trace`'s `initial_stop`, `interrupt_stop`, `pending_stop`,
+  `signal_stop`, `before_exit` and `request_signal`; `kernel/trace_state`'s accessors; `kernel/procfs`'s `paxheld`;
+  `boot/sched.S`'s tables. For the rows: `tests/mpx6-smp.d/probe.c`'s held reads, threads and SMP-SIGNAL,
+  `rows.py`'s KLOCK-HELD-FUTEX and `rows-selftest.py`, `mm-census.py`'s reading of functions, the detail, ledger
+  and record-tail patches, and `knob-selftest.sh`. No other kernel or test suite implementation was consulted.
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
@@ -24,7 +37,6 @@ code and the documents below.
   `dh_page`, `frame` and `entry_at`, and `kernel/procfs`' `paxio`. Measured first by the listing pair of the
   hints against trunk, by the TSC (`tests/mpx6-smp.d/bench.c`'s way). No other kernel's or file system's source
   was consulted.
-
 ## An application processor's record in as many pages as its size needs
 
 - PAX at `89e4609f3`: `kernel/smp`'s `make`, `back`, `window` and the bring-up line, `kernel/percpu`'s `SIZE`, `get`,
