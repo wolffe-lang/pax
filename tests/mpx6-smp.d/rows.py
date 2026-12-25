@@ -283,6 +283,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               with the kernel's bad lines. CLOCK-FAST-UNMAP runs on to its floors: where the timed bounds are printed,
               not gated, floors met past its 20 s bound are printed with each second's rounds; where they are gated,
               red. A stalled second and its 120 s cap are red on every accelerator.
+  readoff (a staged test image, at 4 and 16): a file read answered with no kernel lock held, stopped inside itself while
+              another processor changes what it reads (tests/mpx6-smp.d/readoff-runtime.py names each row's rule):
+              READ-RACE-DUP, -GROW, -TRUNC, -CLOSE, -WRITE and -EXEC, READ-DRAIN and READ-SHORT-PROMISE. A boot that
+              stops, or a kernel diagnostic, reddens the first row with no line.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
@@ -527,7 +531,9 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'WAITID-NOTICE', 'TRACE-NOTICE-PROC', 'TRACE-NOTICE-THREAD', 'TRACE-NOTICE-BLOCK', 'NOTICE-HEIR', 'NOTICE-PROMPT',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
         'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
-        'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
+        'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP',
+        'READ-RACE-DUP', 'READ-RACE-GROW', 'READ-RACE-TRUNC', 'READ-RACE-CLOSE', 'READ-RACE-WRITE', 'READ-DRAIN',
+        'READ-SHORT-PROMISE', 'READ-RACE-EXEC']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
@@ -580,7 +586,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late', 'stackgive', 'exitnotice',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock', 'readoff'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2221,6 +2227,12 @@ elif a.kind == 'clock':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, shown.get(row, []) + [cl['info'](text)])
+elif a.kind == 'readoff':
+    # a file read with no kernel lock held, raced by a staged reader (tests/mpx6-smp.d/readoff-runtime.py)
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    ro = runpy.run_path(str(pathlib.Path(__file__).with_name('readoff-runtime.py')))
+    for row, why in ro['evaluate'](text, not a.halted or bool(bad_lines())).items():
+        say(row, why, [ro['info'](text, row)])
 elif a.kind == 'remap':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     rm = runpy.run_path(str(pathlib.Path(__file__).with_name('remap-runtime.py')))
@@ -4936,7 +4948,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 LOCKLED_KINDS = ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'wake',
                  'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck',
-                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'stackgive', 'exitnotice')
+                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'stackgive', 'exitnotice', 'readoff')
 if a.lockled and a.kind in LOCKLED_KINDS:
     why = []
     if SMPDEBUG_LINE not in text:
