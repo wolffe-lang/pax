@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ended process counts one thread until its parent waits for it.** `/proc/<pid>/stat`'s `num_threads` and
+  `/proc/<pid>/status`' `Threads` said 0 for one, which Linux never does, so a monitor that checks its records
+  dropped the process and counted no zombie. A leader that ends before its other threads was left out of the count as
+  well; it keeps the process's pid, and is counted. tests/mpx5-forks' proc-zombie-threads and proc-ended-leader
+  hold both files to Linux's numbers.
+
 - **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
   directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a
   wrong path or an error there, or the kernel panicked. It now answers the directory's own path: `/proc/self` as

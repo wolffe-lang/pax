@@ -59,7 +59,10 @@
 #   proc-* usage: check the stat probes separately, requiring an affirmative
 #      answer from both systems. proc-exit-late holds the exit row's own test
 #      for a joined thread's departure to a scripted thread that is still
-#      listed and counted for its first three looks. A fifth boot (disk),
+#      listed and counted for its first three looks. proc-zombie-threads: an
+#      ended process not yet waited for counts one thread; proc-ended-leader:
+#      a leader that ended before its thread is still counted, stat's field
+#      20 and status' Threads both. A fifth boot (disk),
 #      guest only, reads a blank throttled disk beside a spinner on a second
 #      processor.
 # PAX_FORKS_SESSIONS names the sessions to boot (all five by default; a
@@ -280,7 +283,7 @@ for leg in $legs; do
                  on { i = index($0, "user: "); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             tr -d '\r' < "$lx/$s.tty" > "$out.linux"
             if [ "$p" = usage ]; then
-                for row in proc-shape proc-state proc-user proc-system proc-rusage proc-nice proc-task proc-exit proc-exit-late proc-child; do
+                for row in proc-shape proc-state proc-user proc-system proc-rusage proc-nice proc-task proc-exit proc-exit-late proc-child proc-zombie-threads proc-ended-leader; do
                     guest=$(grep "^$row:" "$out")
                     ref=$(grep "^$row:" "$out.linux")
                     if [ "$guest" = "$row: yes" ] && [ "$ref" = "$guest" ]; then

@@ -388,6 +388,47 @@ static void *proc_worker(void *unused) {
         g.f[14] >= prior_tasks+l.f[14]+s.f[14]-2 && g.f[14] <= prior_tasks+l.f[14]+s.f[14]+3;
     return 0;
 }
+/* proc_pid_status(5)'s Threads:, -1 when it cannot be read. */
+static long status_threads(int pid) {
+    char buf[4096], *t;
+    if (!proc_text(pid, 0, "status", buf, sizeof buf)) return -1;
+    return (t = strstr(buf, "\nThreads:\t")) ? atol(t+10) : -1;
+}
+/* A leader that ends before its thread is a member until the group ends:
+ * the counts say 2, not 1. The thread waits for the parent to close the
+ * pipe. The short child each turn makes PAX collect ended threads: until
+ * it does, /proc has no entry for such a leader (another fault, not this
+ * row's). */
+static int gate[2];
+static void *outlive(void *unused) {
+    char c;
+    (void)unused;
+    while (read(gate[0], &c, 1) > 0) { }
+    _exit(3);
+}
+static int ended_leader(void) {
+    if (pipe(gate)) return 0;
+    int child = fork();
+    if (!child) {
+        pthread_t t;
+        close(gate[1]);
+        if (pthread_create(&t, 0, outlive, 0)) _exit(4);
+        pthread_exit(0);
+    }
+    close(gate[0]);
+    int ok = 0, st = 0;
+    double end = now()+1.0;
+    while (child > 0 && !ok && now() < end) {
+        int p = fork();
+        if (!p) _exit(0);
+        waitpid(p, 0, 0);
+        struct sample s = sample(child, 0);
+        ok = s.ok && s.state == 'Z' && s.f[20] == 2 && status_threads(child) == 2;
+        if (!ok) usleep(1000);
+    }
+    close(gate[1]);
+    return child > 0 && waitpid(child, &st, 0) == child && WIFEXITED(st) && WEXITSTATUS(st) == 3 && ok;
+}
 static void proc_rows(void) {
     int pid = getpid();
     /* thread_rows already joined a spinner: the group keeps its cycles,
@@ -413,10 +454,13 @@ static void proc_rows(void) {
     int st = 0;
     int zombie = child > 0 && !waitid(P_PID, child, &si, WEXITED|WNOWAIT) && state_is(child, 0, 'Z');
     struct sample dead = sample(child, 0);
+    long dead_threads = status_threads(child);
     int reaped = child > 0 && waitpid(child, &st, 0) == child && !st;
     struct sample parent = sample(0, 0);
     verdict("child", zombie && reaped && dead.ok && dead.f[14] >= 8 && parent.ok &&
         parent.f[14] >= after.f[14] && parent.f[14]-after.f[14] < dead.f[14]/2);
+    verdict("zombie-threads", zombie && dead.ok && dead.f[20] == 1 && dead_threads == 1);
+    verdict("ended-leader", ended_leader());
     /* Change nice last: the earlier timing probes must run at their usual priority. */
     int n = getpriority(PRIO_PROCESS, 0) < 7 ? 7 : 19;
     int changed = setpriority(PRIO_PROCESS, 0, n) == 0 && getpriority(PRIO_PROCESS, 0) == n;
