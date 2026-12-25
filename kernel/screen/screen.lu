@@ -155,6 +155,18 @@
 //! right 512 pixels of a 2560-pixel display blank, pax#357); pixels right
 //! of and below it stay background (px87: a scroll no longer moves them).
 //!
+//! **Held.** A process can hold the display (kernel/display): then it alone
+//! draws, and this module runs on without a pixel. `hold` takes the arrow
+//! off and sets the held word; from there every byte changes the cells, the
+//! cursor and the modes as ever and marks what it touched, but `flush`
+//! returns at once, a scroll moves cells and never pixels, and a palette
+//! reset fills nothing. `give_back` clears the word and draws the whole
+//! screen from the cells, the pixels outside the grid too, since the holder
+//! painted every one. A fatal end does the same by `release`, which clears
+//! the word before it draws, so that a fault while drawing cannot come round
+//! again; bytes written while this module was itself interrupted by that end
+//! were kept, and are fed first, so the panic's own line is on the screen.
+//!
 //! **Interrupts.** `put` runs with IF clear (sched.S's `pax_irq_save`
 //! and `pax_irq_restore`), so a timer switch cannot interleave two
 //! threads' bytes inside the parser, and it does nothing when re-entered
@@ -252,6 +264,8 @@ const S_DLO: u64 = 79 // the first and last rows touched since the last pass
 const S_DHI: u64 = 80 // (none: S_DLO above S_DHI)
 const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to `cycles`)
 const S_COLON: u64 = 82 // bit i set when the CSI's parameter i followed a colon
+const S_HELD: u64 = 83 // 1 while a process holds the display: nothing here draws
+const S_KEPT: u64 = 84 // bytes written while held and busy, kept in the early buffer for `release`
 const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
@@ -475,8 +489,10 @@ fn level(i: u64) -> u64 {
 fn repaint_palette() {
     hide()
     let p = pal(0)
-    // # Safety: the attached framebuffer, pitch * height bytes, as attach.
-    unsafe { pax_fb_fill(sv(S_VA), p | (p << 32), sv(S_PITCH) * sv(S_H) / 8) }
+    if sv(S_HELD) == 0 {
+        // # Safety: the attached framebuffer, pitch * height bytes, as attach.
+        unsafe { pax_fb_fill(sv(S_VA), p | (p << 32), sv(S_PITCH) * sv(S_H) / 8) }
+    }
     var i: u64 = 0
     while i < sv(S_COLS) * sv(S_ROWS) {
         put_front(i, UNKNOWN)
@@ -655,8 +671,11 @@ fn front_reset(v: u64) {
 /// Draw every touched cell whose word differs from what it shows: the
 /// grid's word (its DRAWN bits; blink changes no pixel), with
 /// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
-/// (`blit`); the arrow's cell alone (`draw_arrow`).
+/// (`blit`); the arrow's cell alone (`draw_arrow`). Nothing while the display is held: what is touched stays touched.
 fn flush() {
+    if sv(S_HELD) != 0 {
+        return
+    }
     let first = sv(S_DLO)
     let last = sv(S_DHI)
     if first > last {
@@ -972,7 +991,7 @@ fn add_spent(c: u64) {
 /// 23 MB of reads a line through the write-combining mapping of kasumi's
 /// GPU) runs only under the `fbread` word.
 fn scroll() {
-    if get_readback() {
+    if get_readback() && sv(S_HELD) == 0 {
         scroll_readback()
         return
     }
@@ -1666,6 +1685,8 @@ pub fn put(b: u8) {
             feed(b as u64)
             show()
             put_sv(S_BUSY, 0)
+        } else {
+            keep(b)
         }
         return
     }
@@ -1680,9 +1701,24 @@ pub fn put(b: u8) {
         flush() // px129: the byte's pass (a held write's is at its end)
         add_spent(unsafe { pax_rdtsc() } - t0)
         put_sv(S_BUSY, 0)
+    } else {
+        keep(b)
     }
     // # Safety: sched.S's STI when `flags` had IF.
     unsafe { pax_irq_restore(flags) }
+}
+
+/// A byte that came while this module was busy, so from inside it: a fault's
+/// line. While the display is held it is kept for `release`; else it goes to
+/// the serial line and the log alone, as ever. The early buffer is free for
+/// it: its bytes were replayed at the attach.
+fn keep(b: u8) {
+    let n = sv(S_KEPT)
+    if sv(S_HELD) != 0 && n < EARLY {
+        // # Safety: n < 16384, inside boot/screen.S's pax_screen_early.
+        unsafe { ((pax_screen_early as u64 + n) as *u8).write_volatile(b) }
+        put_sv(S_KEPT, n + 1)
+    }
 }
 
 /// px129: hold the drawing back until `batch_end` (kernel/user's `write`
@@ -1718,14 +1754,97 @@ pub fn batch_end() {
 
 /// px129: from the panic path before it halts: every hold dropped and what
 /// the screen's grid holds drawn, so a panic inside a held write is seen.
-/// Nothing when the panic came from inside the screen (`put` busy).
+/// Nothing when the panic came from inside the screen (`put` busy). While a
+/// process holds the display it is taken back here, busy or not, with no
+/// lock and no mapping touched: the caller has stopped the processors that
+/// could still draw (kernel/panic, kernel/smp's end).
 pub fn release() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
     put_sv(S_BATCH, 0)
-    drain()
+    if sv(S_HELD) != 0 && sv(S_ON) != 0 {
+        put_sv(S_BUSY, 0)
+        give_back()
+    } else {
+        drain()
+    }
     // # Safety: as `put`.
     unsafe { pax_irq_restore(flags) }
+}
+
+/// Whether a process holds the display (`hold`).
+pub fn held() -> bool { sv(S_HELD) != 0 }
+
+/// From here a process draws and this module does not (the header, **Held**).
+/// The arrow is taken off first; the rest of the console's last picture stays
+/// until the holder draws. Whether there is a screen to hold. Called under the
+/// kernel lock (kernel/display).
+pub fn hold() -> bool {
+    if sv(S_ON) == 0 || sv(S_BOOT) != 0 || sv(S_HELD) != 0 {
+        return false
+    }
+    // # Safety: as `put`.
+    let flags = unsafe { pax_irq_save() }
+    if sv(S_PTR) != 0 {
+        put_sv(S_PTR, 0)
+        touch(sv(S_PTRX), sv(S_PTRY))
+    }
+    drain()
+    put_sv(S_KEPT, 0)
+    put_sv(S_HELD, 1)
+    // # Safety: as `put`.
+    unsafe { pax_irq_restore(flags) }
+    true
+}
+
+/// The hold's end: the console's whole screen drawn from its cells, whatever
+/// the framebuffer shows, the pixels outside the grid with it. Nothing when
+/// nobody holds. The holder's own mapping is gone before (kernel/display).
+pub fn give_back() {
+    // # Safety: as `put`.
+    let flags = unsafe { pax_irq_save() }
+    if sv(S_HELD) != 0 {
+        put_sv(S_HELD, 0) // first: a fault below must not come back here
+        put_sv(S_BUSY, 1)
+        let n = sv(S_KEPT)
+        put_sv(S_KEPT, 0)
+        var k: u64 = 0
+        while k < n {
+            // # Safety: k < n <= 16384, inside pax_screen_early.
+            feed(unsafe { ((pax_screen_early as u64 + k) as *u8).read_volatile() } as u64)
+            k += 1
+        }
+        show()
+        margins()
+        front_reset(UNKNOWN)
+        touch_all()
+        flush()
+        put_sv(S_BUSY, 0)
+    }
+    // # Safety: as `put`.
+    unsafe { pax_irq_restore(flags) }
+}
+
+/// The framebuffer's pixels outside the grid, right of it and below it, the
+/// background: `attach`'s clear drew them so, and nothing else here does. The
+/// bytes past the last pixel of a row are nobody's and stay.
+fn margins() {
+    let scale = sv(S_SCALE)
+    let right = sv(S_COLS) * GW * scale
+    let below = sv(S_ROWS) * GH * scale
+    let p = pal(0) as u32
+    var y: u64 = 0
+    while y < sv(S_H) {
+        let row = sv(S_VA) + y * sv(S_PITCH)
+        var x = if y < below { right } else { 0 }
+        while x < sv(S_W) {
+            // # Safety: x < width and y < height: a pixel of the framebuffer
+            // kernel/fb mapped.
+            unsafe { ((row + x * 4) as *u32).write_volatile(p) }
+            x += 1
+        }
+        y += 1
+    }
 }
 
 /// The pass, when the screen is attached and not already drawing. IF clear.
