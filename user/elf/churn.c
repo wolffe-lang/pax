@@ -180,7 +180,11 @@
                         made, 4 MiB written in 64 KiB writes, fsync, closed,
                         `aw0`; MNT/aw read back in 64 KiB reads and checked
                         (`iocount: aw N bytes, D differ`), `aw`; sync(2),
-                        `end`; `iocount: end`. The bytes: MNT/cold's byte i is
+                        `end`. At `cold0`, `cold`, `aw0` and `aw`, then
+                        before 8 MiB are written to a file of the memory
+                        tree, after, and once it is removed (`mem0`, `mem1`,
+                        `mem2`), `mem: POINT NAME kB ...` gives six lines
+                        of /proc/meminfo; `iocount: end`. The bytes: MNT/cold's byte i is
                         (i * 131 + (i >> 12) * 7) mod 256, as the suite made
                         it; MNT/aw's (i * 29 + (i >> 16)) mod 256 xor 0x5a.
      churn readcoh DIR
@@ -1199,6 +1203,46 @@ static long long read_check(const char *path, size_t step, unsigned char (*want)
     return differ;
 }
 
+/* The memory books at POINT: `mem: POINT NAME kB ...`, each of /proc/meminfo's lines named here, `absent` for one it
+   lacks. */
+static int mem_at(const char *point) {
+    static const char *const want[] = { "MemFree", "Buffers", "Cached", "SwapTotal", "SwapFree", "SReclaimable" };
+    char text[8192];
+    int fd = open("/proc/meminfo", O_RDONLY);
+    if (fd < 0) return fail("/proc/meminfo");
+    ssize_t n = read(fd, text + 1, sizeof text - 2);
+    close(fd);
+    if (n <= 0) return fail("read /proc/meminfo");
+    text[0] = '\n';
+    text[n + 1] = 0;
+    printf("mem: %s", point);
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        char key[32];
+        unsigned long kb;
+        snprintf(key, sizeof key, "\n%s:", want[i]);
+        char *at = strstr(text, key);
+        if (at && sscanf(at + strlen(key), " %lu kB", &kb) == 1) printf(" %s %lu", want[i], kb);
+        else printf(" %s absent", want[i]);
+    }
+    printf("\n");
+    return 0;
+}
+
+/* 8 MiB written to a file of the memory tree, then the file removed: `mem0`, `mem1`, `mem2`. */
+static int mem_file(void) {
+    static const char path[] = "/mem-file";
+    if (mem_at("mem0") != 0) return 1;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return fail(path);
+    memset(buf, 0x6d, sizeof buf);
+    for (size_t at = 0; at < (8U << 20); at += sizeof buf)
+        if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) { close(fd); return fail("write"); }
+    if (close(fd) != 0) return fail("close");
+    if (mem_at("mem1") != 0) return 1;
+    if (unlink(path) != 0) return fail("unlink");
+    return mem_at("mem2");
+}
+
 static int iocount(const char *mnt, const char *dev) {
     char cold[256], aw[256];
     if (snprintf(cold, sizeof cold, "%s/cold", mnt) >= (int)sizeof cold ||
@@ -1217,12 +1261,12 @@ static int iocount(const char *mnt, const char *dev) {
     if (raw_read(fd, 32768, (off_t)16 << 20) != 0) return 1;
     if (io_all("rr2") != 0) return 1;
     if (close(fd) != 0) return fail("close the device");
-    if (io_all("cold0") != 0) return 1;
+    if (io_all("cold0") != 0 || mem_at("cold0") != 0) return 1;
     unsigned long long total = 0;
     long long differ = read_check(cold, 4096, cold_byte, &total);
     if (differ < 0) return 1;
     printf("iocount: cold %llu bytes, %lld differ\n", total, differ);
-    if (io_all("cold") != 0) return 1;
+    if (io_all("cold") != 0 || mem_at("cold") != 0) return 1;
     fd = open(aw, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) return fail(aw);
     for (unsigned long long at = 0; at < (4ULL << 20); at += sizeof buf) {
@@ -1231,13 +1275,14 @@ static int iocount(const char *mnt, const char *dev) {
     }
     if (fsync(fd) != 0) { close(fd); return fail("fsync"); }
     if (close(fd) != 0) return fail("close");
-    if (io_all("aw0") != 0) return 1;
+    if (io_all("aw0") != 0 || mem_at("aw0") != 0) return 1;
     differ = read_check(aw, sizeof buf, aw_byte, &total);
     if (differ < 0) return 1;
     printf("iocount: aw %llu bytes, %lld differ\n", total, differ);
-    if (io_all("aw") != 0) return 1;
+    if (io_all("aw") != 0 || mem_at("aw") != 0) return 1;
     sync();
     if (io_all("end") != 0) return 1;
+    if (mem_file() != 0) return 1;
     printf("iocount: end\n");
     return 0;
 }
