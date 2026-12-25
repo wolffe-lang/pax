@@ -61,7 +61,7 @@ extern "c" let pax_closings: *u64
 /// How many eventfd counters there are; also `ev_new`'s answer when
 /// none is free. OPEN_FILES' value: an eventfd has an open file of its
 /// own, so a free entry there means a free counter here.
-pub const EVENTFDS: u64 = 2048
+pub const EVENTFDS: u64 = 64
 /// How many open files kernel/files keeps: its table's size, said here
 /// alone, so the table and `pax_closings` cannot part.
 pub const OPEN_FILES: u64 = 2048
