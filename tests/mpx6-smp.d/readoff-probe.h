@@ -152,8 +152,11 @@ static void ro_drain(struct ln *l) {
     ld(l, ro_count(0) - w0); ls(l, " reads "); ld(l, ro_reads); ls(l, " torn "); ld(l, ro_torn); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
-/* promise: pread64 of 1,000 bytes into a 1,200-byte span, the file 100 bytes long for 50 us in every 100. The first r bytes are the file's; bytes r to 1,000 are the
-   program's own or the same file's; bytes past 1,000 are never touched. */
+/* promise: pread64 of 1,000 bytes into a 1,200-byte span. The first r bytes are the file's; bytes r to 1,000 are the
+   program's own or the same file's; bytes past 1,000 are never touched. The file is cut to 100 bytes and filled again
+   without end. A signal can take 100 us to reach and leave the reader, longer than a short turn, so there it is in the
+   signal while the file is short. In one turn of four the file stays short, then whole, for 1 ms each, with a signal
+   only every 500 us: most of that is left to read. */
 static volatile U ro_hits;
 static void ro_onsig(int s) { (void)s; ro_hits++; }
 static volatile U ro_pdone, ro_calls, ro_short, ro_head, ro_mid, ro_past;
@@ -171,6 +174,12 @@ static void ro_preader(void *unused) {
     }
     ro_pdone = 1;
 }
+static void ro_hold(L tid, U i) {
+    for (int k = i % 4 ? 1 : 2; k; k--) {
+        sc(NR_TGKILL, getpid(), tid, SIGUSR1);
+        ro_wait(cycles_of_ms(1) / (i % 4 ? 20 : 2));
+    }
+}
 static void ro_promise(struct ln *l) {
     struct thr t;
     on(SIGUSR1, ro_onsig);
@@ -179,12 +188,11 @@ static void ro_promise(struct ln *l) {
     ro_fd = (U)fd;
     spawn(&t, ro_preader, 0);
     memset(ro_page, 'F', RO_PAGE);
-    while (!ro_pdone) {
-        sc(NR_TGKILL, getpid(), t.tid, SIGUSR1);
+    for (U i = 0; !ro_pdone; i++) {
         sc(RO_NR_FTRUNCATE, fd, 100, 0);
-        ro_wait(cycles_of_ms(1) / 20);
+        ro_hold(t.tid, i);
         sc6(RO_NR_PWRITE, fd, (L)ro_page, RO_PAGE, 0, 0, 0);
-        ro_wait(cycles_of_ms(1) / 20);
+        ro_hold(t.tid, i);
     }
     join(&t);
     on(SIGUSR1, 0);
