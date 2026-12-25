@@ -169,6 +169,18 @@
 //! area: a fork's copy, a vfork child's touch and the space's last
 //! `free_user` count them where they are.
 //!
+//! **A device's memory** (`map_device`: the display's buffer, for the
+//! process that holds the display, kernel/display). One range a process, in
+//! two words of its own beside the records, for a record is of an inode.
+//! Every page is mapped at the call, in the kernel's own memory type, with
+//! kernel/paging's DEVICE mark: the frames are never freed, a fork's child
+//! has nothing there, and a system call given an address in it answers
+//! -EFAULT. The range goes whole or not at all: `munmap`, or a MAP_FIXED
+//! mapping, of all of it takes it away; of part of it, and `mprotect`,
+//! `madvise` and `mremap` of any of it, -EINVAL. When the process loses the
+//! display the leaves go and the range stays, so that nothing else lands
+//! where a thread may still be drawing: a touch is then SIGBUS, not SIGSEGV.
+//!
 //! **madvise** (28, px26): MADV_DONTNEED on private anonymous memory
 //! makes the pages read zero again (`madvise(2)`); PAX zeroes them in
 //! place. MADV_GUARD_INSTALL (102, Linux 6.13, which a newer glibc asks
@@ -227,6 +239,7 @@ const M_MAYWRITE: u64 = 0x200 // a shared mapping that may be made writable
 const A_REMAP: u64 = 6080 // px62: mremap's census: calls served, grown in place, moved
 const A_MAPS_TOP: u64 = 6083 // px62: one past the highest record made since the last `drop_all` (0: none), so a process with no record pays nothing per page
 const A_SHORT: u64 = 6098 // pax#1103: bit 0, the last touch had no memory; above it the pid that was said of; after kernel/files' A_FDSEQ
+const A_DEV: u64 = 6099 // the device's range, [lo, hi) (lo 0: none), after A_SHORT; its second word is 6100
 const ADDR: u64 = 0x000ffffffffff000 // a leaf's frame (kernel/paging's)
 /// px62: `fault`'s answers: the program's to die of (SIGSEGV), backed
 /// (the access runs again), a page past its file's end (SIGBUS).
@@ -263,6 +276,7 @@ const PROT_RW: u64 = 0x3
 
 // -errno as %rax carries it (uapi asm-generic/errno-base.h).
 const NEG_ENOMEM: u64 = 0xfffffffffffffff4 // -12
+const NEG_EBUSY: u64 = 0xfffffffffffffff0 // -16
 const NEG_EEXIST: u64 = 0xffffffffffffffef // -17
 const NEG_ENODEV: u64 = 0xffffffffffffffed // -19
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
@@ -345,13 +359,79 @@ pub fn why(r: u64) -> str {
     ""
 }
 
+// --- a device's range -----------------------------------------------------------
+
+/// Whether the process's device range overlaps [lo, hi).
+fn device_over(a: u64, lo: u64, hi: u64) -> bool {
+    let dl = get(a, A_DEV)
+    dl != 0 && dl < hi && get(a, A_DEV + 1) > lo
+}
+
+/// Whether [lo, hi) takes part of the device range and leaves the rest.
+fn device_cut(a: u64, lo: u64, hi: u64) -> bool {
+    device_over(a, lo, hi) && (get(a, A_DEV) < lo || get(a, A_DEV + 1) > hi)
+}
+
+/// The device range forgotten when [lo, hi) covers it (its leaves are the
+/// caller's to unmap).
+fn device_gone(a: u64, lo: u64, hi: u64) {
+    if device_over(a, lo, hi) {
+        put(a, A_DEV, 0)
+        put(a, A_DEV + 1, 0)
+    }
+}
+
+/// A process with a space of its own and no device's memory in it: a fork's
+/// child (`paging.copy_user` leaves those pages out) and a program just
+/// started. A vfork child keeps the words, as the space they describe is the
+/// one it runs in.
+pub fn no_device(a: u64) {
+    put(a, A_DEV, 0)
+    put(a, A_DEV + 1, 0)
+}
+
+/// Map `n` bytes (a page multiple) of a device's memory at physical `pa`,
+/// readable and writable, never executable, with the memory type `cache` (a
+/// leaf's PAT, PCD and PWT bits: the ones the kernel's own mapping of it
+/// has), where `pick` finds room: the address, or -errno. -EBUSY while the
+/// process still has the range of an earlier one; -ENOMEM in a vfork child,
+/// whose space is its parent's. The caller has checked who asks and what for.
+pub fn map_device(a: u64, pml4: u64, pa: u64, n: u64, cache: u64) -> u64 {
+    if get(a, A_DEV) != 0 {
+        return NEG_EBUSY
+    }
+    if !sched.self_owns() {
+        put(a, A_REFUSAL, R_VFORK)
+        return NEG_ENOMEM
+    }
+    let va = pick(a, pml4, n)
+    if va == 0 {
+        return NEG_ENOMEM
+    }
+    let f = paging.RW | paging.NX | paging.BORROWED | paging.DEVICE | cache
+    let root = sched.area_root(a) // whose page tables these are
+    var off: u64 = 0
+    while off < n {
+        tlb.answer() // as `map_zero`
+        if !put_leaf(pml4, va + off, pa + off, f, root) {
+            unmap_range(pml4, va, va + off)
+            put(a, A_REFUSAL, R_NO_FRAMES)
+            return NEG_ENOMEM
+        }
+        off += PAGE
+    }
+    put(a, A_DEV, va)
+    put(a, A_DEV + 1, va + n)
+    va
+}
+
 // --- reservations (px26) -------------------------------------------------------
 
 /// Whether user address `va` lies in a reserved range (PROT_NONE, or
 /// px34's backed on touch), or (px62) in a record: a fault there is an
 /// access the mapping refuses (SEGV_ACCERR), not a hole.
 pub fn reserved(a: u64, va: u64) -> bool {
-    reserved_from(a, va) != 0 || map_at(a, va & !(PAGE - 1)) != MAPS
+    reserved_from(a, va) != 0 || map_at(a, va & !(PAGE - 1)) != MAPS || device_over(a, va, va + 1)
 }
 
 fn hi_of(a: u64, i: u64) -> u64 {
@@ -581,6 +661,9 @@ fn extent_taken(a: u64, lo: u64, hi: u64) -> bool {
     if hi <= lo {
         return false
     }
+    if device_over(a, lo, hi) {
+        return true
+    }
     var i: u64 = 0
     while i < RESV {
         let rl = get(a, A_RESV + i * 2)
@@ -614,6 +697,7 @@ pub fn start(a: u64, top: u64) {
         i += 1
     }
     drop_all(a) // px62: and no record (`execve` lets the old program's files go)
+    no_device(a)
 }
 
 /// The current break (0 before `start`).
@@ -773,6 +857,9 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
             }
             r += 1
         }
+        if device_over(a, lo, clash) {
+            clash = get(a, A_DEV)
+        }
         if clash == top {
             put(a, A_MMAP, lo)
             return lo
@@ -795,6 +882,9 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
         if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
             return NEG_ENOMEM
         }
+        if flags & MAP_FIXED != 0 && device_cut(a, addr, addr + n) {
+            return NEG_EINVAL
+        }
         // pax#767 (part 2): what the page walk found page by page, found by extents: a mapped page in the range is a
         // present leaf (`paging.next_leaf` steps over a table that is not there), and a reservation or a record taking
         // part of it is one overlap. The cost is the process's own state (the 256 slots, the records, the tables it
@@ -814,6 +904,7 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
         unmap_range(pml4, addr, addr + n)
         unreserve(a, addr, addr + n) // px26
         unmap_records(a, addr, addr + n) // px62
+        device_gone(a, addr, addr + n)
         return addr
     }
     if free_records(a) < extra {
@@ -958,6 +1049,9 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
     }
     let n = page_up(len)
     let end = if n > paging.USER_TOP - addr { paging.USER_TOP } else { addr + n }
+    if device_cut(a, addr, end) {
+        return NEG_EINVAL
+    }
     if !splits_ok(a, addr, end, 0) {
         put(a, A_REFUSAL, R_RECORDS) // px62: a record cut in two needs one more
         return NEG_ENOMEM
@@ -967,6 +1061,7 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
     unmap_range(pml4, addr, end)
     unreserve(a, addr, end) // px26
     unmap_records(a, addr, end) // px62
+    device_gone(a, addr, end)
     0
 }
 
@@ -985,6 +1080,9 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         return NEG_ENOMEM
     }
     let end = page_up(addr + len)
+    if device_over(a, addr, end) {
+        return NEG_EINVAL
+    }
     var pg = addr
     while pg < end {
         if !covered(a, pml4, pg) {
@@ -1093,6 +1191,9 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
         return 0
     }
     let end = page_up(addr + len)
+    if device_over(a, addr, end) {
+        return NEG_EINVAL
+    }
     var pg = addr
     while pg < end {
         if !covered(a, pml4, pg) {
@@ -1126,6 +1227,10 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
                 }
             }
             pg += PAGE
+            continue
+        }
+        if paging.leaf(pml4, pg) & paging.DEVICE != 0 {
+            pg += PAGE // the parent's device, mapped since a vfork child copied the words: never zeroed
             continue
         }
         let pa = mapped(pml4, pg)
@@ -1173,7 +1278,7 @@ fn put_mw(a: u64, r: u64, w: u64, v: u64) {
 
 /// px166 (stage 3a, unit 2): whether [addr, addr + len) rounded out to pages
 /// is a plain range: no mapping record (a file's or a shared mapping's)
-/// overlaps it, and it neither wraps nor leaves the user half. kernel/user's
+/// and no device's memory overlaps it, and it neither wraps nor leaves the user half. kernel/user's
 /// fallback rule: a MAP_FIXED `mmap`, a `munmap` or an `mprotect` leaves
 /// the kernel lock only over a plain range (a record holds an inode, which
 /// a cut releases under the kernel lock).
@@ -1183,7 +1288,7 @@ pub fn plain_range(a: u64, addr: u64, len: u64) -> bool {
     }
     let lo = addr & !(PAGE - 1)
     let hi = page_up(addr + len)
-    if hi > paging.USER_TOP || hi <= lo {
+    if hi > paging.USER_TOP || hi <= lo || device_over(a, lo, hi) {
         return false
     }
     let top = get(a, A_MAPS_TOP)
@@ -1467,7 +1572,8 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
         if e == 0 && back(a, pml4, pg) {
             return F_OK
         }
-        return F_NO
+        // the display's memory, touched after the display was given back
+        return if e == 0 && device_over(a, pg, pg + PAGE) { F_BUS } else { F_NO }
     }
     let fl = mw(a, r, M_FL)
     let prot = fl & PROT_KNOWN
@@ -1898,6 +2004,9 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
     if os > paging.USER_TOP - old {
         return (NEG_EFAULT, 0, MAPS)
     }
+    if device_over(a, old, old + os) {
+        return (NEG_EINVAL, 0, MAPS)
+    }
     let (kind, which, lf) = classify(a, pml4, old, os)
     if kind == K_NONE || (plain && kind == K_REC) {
         return (NEG_EFAULT, 0, MAPS)
@@ -2048,7 +2157,7 @@ pub fn trace_address(a: u64, pml4: u64, va: u64, write: bool) -> u64 {
     }
     // A PROT_NONE page keeps its frame without U/S; a debugger's forced
     // access reaches it as Linux's does (measured by the memory witness).
-    if e & paging.P == 0 { return 0 }
+    if e & paging.P == 0 || e & paging.DEVICE != 0 { return 0 } // a device's memory is no debugger's to read
     if write && e & paging.BORROWED != 0 {
         let r = map_at(a, pg)
         if r == MAPS { return 0 }
