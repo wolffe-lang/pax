@@ -141,7 +141,8 @@ fn most(u: u64) -> (u64, u64, u64) {
 /// A request of root's for `asked` frames was refused, and undone, in the
 /// running thread. What to do: NO, NOW or SOON. The kernel lock held, no
 /// mm word.
-pub fn make(asked: u64) -> int {
+pub fn make(whole: u64) -> int {
+    let asked = if whole > 1 { 1 } else { whole }
     if sched.give_back_ended() > 0 {
         return NOW // one had ended already, and nobody had waited for it yet
     }
