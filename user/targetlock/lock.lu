@@ -273,7 +273,7 @@ pub fn confirm(path: str, owner: int, s: Seen) -> str {
     if now.state != s.state { return "it was {s.state} and is {now.state} {now.why}" }
     if now.facts.len != s.facts.len { return "it has other parts now" }
     for i in 0..now.facts.len {
-        if now.facts[i] != s.facts[i] { return "was: {s.facts[i]}; is: {now.facts[i]}" }
+        if now.facts[i].split(" kind")[0] != s.facts[i].split(" kind")[0] { return "was: {s.facts[i]}; is: {now.facts[i]}" }
     }
     ""
 }
