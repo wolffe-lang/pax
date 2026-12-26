@@ -143,6 +143,14 @@ fn main() -> int {
         targetlock.look_close(s)
         return 0
     }
+    if what == "begun" {
+        let s = targetlock.look(a[1], me)
+        let why = targetlock.begun(s.root)
+        if why != "" { eprint(why) }
+        print(if why == "" then "none" else "some")
+        targetlock.look_close(s)
+        return 0
+    }
     if what == "deadlock" {
         let s = targetlock.look(a[1], me)
         fs_close(s.lock) else |_| {}
@@ -152,9 +160,9 @@ fn main() -> int {
         let t = if what == "adopt" {
             targetlock.adopt(a[1], me)
         } else if what == "enroll" {
-            targetlock.enroll(a[1], me, a[2])
+            targetlock.enroll(a[1], me, a[2], if a.len > 3 then a[3] else "")
         } else if what == "enroll-target" {
-            targetlock.enroll_target(a[1])
+            targetlock.enroll_target(a[1], if a.len > 2 then a[2] else "")
         } else {
             targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
         }
