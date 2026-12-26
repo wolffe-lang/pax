@@ -52,12 +52,17 @@ pax_upgrade_unit() {
 }
 # The one update lock's shared code against its shared cases (tests/target-lock.d/cases.py). Rows that change an owner
 # need root: they run under sudo where it asks for nothing, and print SKIP where it does not.
+as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@" --no-skip; elif sudo -n true 2>/dev/null; then sudo -n "$@" --no-skip; else "$@"; fi
+}
 target_lock_unit() {
     "$PAX_ROOT/tools/mktargetlock" "$work/bin"
-    local as=() all=()
-    if [ "$(id -u)" = 0 ]; then all=(--no-skip); elif sudo -n true 2>/dev/null; then as=(sudo -n) all=(--no-skip); fi
-    ${as[@]+"${as[@]}"} python3 -I -B "$PAX_ROOT/tests/target-lock.d/cases.py" "$work/bin/target-lock-probe" \
-        "$work/target-lock" ${all[@]+"${all[@]}"}
+    as_root python3 -I -B "$PAX_ROOT/tests/target-lock.d/cases.py" "$work/bin/target-lock-probe" "$work/target-lock"
+}
+# pax-boot under that lock: held, orphaned, unsound, and beside unfinished package work (after pax_boot_unit's builds).
+boot_lock_unit() {
+    as_root python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/boot-lock.py" "$work/bin/pax-boot" "$work/boot-lock" \
+        "$work/boot-disktools"
 }
 # pm28: pax-boot's rows on Linux: the EFI partition of an image made as the installer makes one, kept at
 # the kernel and Limine of a root directory shaped as paxage leaves it after each commit
@@ -65,6 +70,7 @@ target_lock_unit() {
 pax_boot_unit() {
     "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
     "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+    "$PAX_ROOT/tools/mkpaxboot" "$work/bin" rows
     # A real host-side replay and every wrong-input refusal, even on the smoke tier.
     local scratch
     scratch=$(mktemp -d "$work/rollback.XXXXXX")
@@ -73,6 +79,7 @@ pax_boot_unit() {
     rm -rf "$scratch"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
+    boot_lock_unit
 }
 # pm28: pax-boot's boot rows: a synced disk's default and previous-kernel entries booted under QEMU on each
 # firmware asked, kernel ELF (its 2-1 the same file with bytes appended), Limine from tools/fetch-limine's stage;
