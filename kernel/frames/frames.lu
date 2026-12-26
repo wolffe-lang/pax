@@ -418,7 +418,7 @@ pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
     if above_floor() && (root || above_root_floor(1)) {
         pa = claim_free() else 0
     }
-    if root && pa == 0 {
+    if pa == 0 {
         note_root()
     }
     sync.release(sync.frames(), s)

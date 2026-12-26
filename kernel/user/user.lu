@@ -2130,7 +2130,7 @@ fn room_for(f: u64, nr: u64) -> u64 {
     let r = word(f, W_RAX)
     let starts = nr == SYS_EXECVE || nr == SYS_EXECVEAT
     var m = makeroom.NO
-    if (sched.self_root() || starts) && failed_whole(nr, r, word(f, W_RDI)) {
+    if failed_whole(nr, r, word(f, W_RDI)) {
         m = makeroom.make(asked_for(nr, f, r))
     }
     frames.forget_root()
