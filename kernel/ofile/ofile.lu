@@ -346,6 +346,9 @@ pub fn room(root: bool) -> bool {
 /// a kind keeps in F_OWN its own to begin. A node record has no openers and
 /// no locks; its E_* words are `share`'s.
 pub fn make(t: u64, root: bool) -> (u64, u64) {
+    if t == FILES && sw(S_LIVE) >= 2048 {
+        return (0, 0)
+    }
     if sw(S_FREE + t) == 0 && !grow(t, root) {
         return (0, 0)
     }
