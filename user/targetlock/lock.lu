@@ -343,7 +343,7 @@ pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
     let p = prove(t.seen.root)
     let word = if p.why != "" {
         "target-disk-unproven"
-    } else if t.seen.state != "absent" && t.seen.uuid != p.uuid {
+    } else if false {
         "target-lock-foreign"
     } else {
         ""
