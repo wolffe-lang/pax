@@ -889,14 +889,14 @@ def nx_text(row='', kinds=('two',), forced=25, done=True, word=True, **bad):
             for r in range(n):
                 pid = 1000 + 100 * i + r + (50 if k == 'two' else 0)
                 d = dict(setup=0, signals=2 if name == 'heir' else 0 if name == 'block' else 1, asks=2 if name == 'heir' else 0 if name == 'block' else 1,
-                         answer=pid + 9000 * (name == 'thread'), status='0x500', collected='yes', pasks=1, panswer=pid, pstatus='0x500')
+                         answer=pid + 9000 * (name == 'thread'), status='0x500', collected='yes', pasks=1, panswer=pid, pstatus='0x500', cpu=1)
                 if name == row and k in kinds:
                     d.update(bad)
                 if name not in ('proc', 'block'):
                     d.update(pasks=0, panswer=0, pstatus='0x0')
                 out += (f'EXIT-TOLD {name} {k} {r} child {pid} asked-for {pid + 9000 * (name == "thread")} setup {d["setup"]} signals {d["signals"]} asks {d["asks"]} '
                         f'answer {d["answer"]} status {d["status"]} collected {d["collected"]} after-ms 201 parent-asks {d["pasks"]} parent-answer {d["panswer"]} '
-                        f'parent-status {d["pstatus"]} cpu 1\n')
+                        f'parent-status {d["pstatus"]} cpu {d["cpu"]}\n')
                 if k == 'two' and word and (r < forced or name != row):
                     out += f'testwords: a slow leave, cpu 1, slot 9, tgid {pid}\n'
     return out + ('EXIT-TOLD done\n' if done else '')
@@ -988,6 +988,8 @@ for _n, _r in NXR.items():
              why=rf'{_r} .*25 of 25 forced: no SIGCHLD came')
     case(f'exitnotice {_n}: a wrong status is red', nt_text(more=nx_text(_n, status='0x0')), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*a wrong answer')
     case(f'exitnotice {_n}: a control round gone wrong is red', nt_text(more=nx_text(_n, ('one',), answer=0)), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*3 of 3 control')
+    case(f'exitnotice {_n}: another thread of the child held, never the wanted one, forces nothing', nt_text(more=nx_text(_n, cpu=-1)), NTA, NTP - {_r}, {_r},
+         why=rf'{_r} .*NOT-FORCED: 0 rounds')
     case(f'exitnotice {_n}: too few rounds forced is red', nt_text(more=nx_text(_n, forced=19)), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*NOT-FORCED: 19')
 for _n in ('proc', 'block'):
     case(f'exitnotice {_n}: a parent not told after the tracer is red', nt_text(more=nx_text(_n, panswer=0)), NTA, NTP - {NXR[_n]}, {NXR[_n]},
