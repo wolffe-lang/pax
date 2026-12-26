@@ -1078,12 +1078,11 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     let q = get(a, A_FDSEQ)
-    put(a, A_FDSEQ, q + 1)
     put(a, fdw(fd, D_KIND), k)
     put(a, fdw(fd, D_NODE), node)
     put(a, fdw(fd, D_OF), o)
     put(a, fdw(fd, D_FLAGS), flags)
-    put(a, A_FDSEQ, q + 2)
+    put(a, A_FDSEQ, q)
 }
 
 /// A new descriptor, the lowest free at or above `min`, naming a fresh
