@@ -1490,7 +1490,7 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
     let idx = off / PAGE
     let nx = if prot & PROT_EXEC == 0 { paging.NX } else { 0 }
     let is_shared = fl & M_SHARED != 0
-    let root = sched.area_root(a)
+    let root = true
     if is_shared || !write {
         let pa = tree.page(ino, idx)
         if pa != 0 {
