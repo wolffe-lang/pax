@@ -15,6 +15,9 @@ the source alone:
   (d) install stores a descriptor's four words with put_now (release or stronger) between an odd and an even put_seq;
       every other store of one is put_now's; read_node loads the sequence word, then the words, then the sequence word
       again, all with now_at (acquire or stronger), and refuses one that is odd or has moved.
+  (e) kernel/tree's read_ready asks a volume file's I_VW one question: whether the word is whole VW_TAG, held and no access time
+      due. `vwords` clears that word before it waits for readers, so a second load inside one read can find 0 after a
+      first that said due, and 0 has no due bit: the read would be answered and owe its access time for good.
 What it cannot see: an address computed outside these forms, and that an inode is whole before its first install, which
 READ-INODE-PUBLISH watches in a boot.
   inode-publish.py ROOT        the row for a checkout (exit 1 when red)
@@ -128,6 +131,12 @@ def clause_d(fns, why):
         why.append('(d) files.read_node does not read the sequence word before and after the words, or takes one that moved')
 
 
+def clause_e(fns, why):
+    t = text(fns, ('tree', 'read_ready'))
+    if t.count('I_VW') != 1 or not re.search(r'\|\| ig\(i, I_VW\) != VW_TAG \|\| !vheld\(i\) \{', t):
+        why.append('(e) tree.read_ready does not decide on I_VW by one load of the whole word, before vheld')
+
+
 def evaluate(root):
     fns, decl = parse(root)
     why = []
@@ -135,6 +144,7 @@ def evaluate(root):
     clause_b(fns, why)
     clause_c(fns, why)
     clause_d(fns, why)
+    clause_e(fns, why)
     return why
 
 
@@ -142,7 +152,8 @@ def row(root):
     why = evaluate(root)
     print('FAIL READ-INODE-PUBLISH-STATIC: ' + '; '.join(why) if why else
           'PASS READ-INODE-PUBLISH-STATIC: the first number never used has one name, atomic loads and one store, which only raises it, after '
-          'the table reaches there; a descriptor is stored whole between an odd and an even sequence, and read between two loads of it')
+          'the table reaches there; a descriptor is stored whole between an odd and an even sequence, and read between two loads of it; '
+          'whether an access time is due is read once')
     return 1 if why else 0
 
 
@@ -168,6 +179,12 @@ fn put_st_now(i: u64, v: u64) {
 }
 fn known(i: u64) {
     if i >= st_now(S_NEXT) { panic.fail("tree: no inode", i) }
+}
+pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
+    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
+        return (0, 0, 0)
+    }
+    (n, off, 0)
 }
 fn inode_new(mode: u64) -> u64 {
     var i = NONE
@@ -256,6 +273,8 @@ def selftest():
         ('no second load of the sequence', [(FILES, ' || now_at(a, A_FDSEQ) != s', '')], '(d) files.read_node does not read'),
         ('an odd sequence taken', [(FILES, 's % 2 != 0 || ', '')], '(d) files.read_node does not read'),
         ('a word read after the check', [(FILES, '    rf(n)\n', '    rf(now_at(a, fdw(fd, D_NODE)))\n')], '(d) files.read_node does not read'),
+        ('the due bit loaded again (the parent)', [(TREE, 'ig(i, I_VW) != VW_TAG || !vheld(i)', '!vheld(i) || ig(i, I_VW) & VW_DUE != 0')], '(e) tree.read_ready'),
+        ('the word asked twice', [(TREE, '    (n, off, 0)\n', '    if ig(i, I_VW) & VW_DUE != 0 { return (0, 0, 0) }\n    (n, off, 0)\n')], '(e) tree.read_ready'),
         ('the sequence stored weaker', [(FILES, 'atomic_store(v, Order.seq_cst)', 'atomic_store(v, Order.release)')], '(d) files.put_seq is not'),
     ]
     bad = 0
