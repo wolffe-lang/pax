@@ -13,6 +13,7 @@
 //!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
 //!     adopt ROOT                       as take, for a lock that is given as descriptor 8
 //!     enroll ROOT UUID                 as take, after giving ROOT its lock
+//!     enroll-target ROOT               as enroll, for a real root on the installer's medium
 //!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
 //!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
 //! KIND is shared or exclusive; PLACE is running (the root the system runs from) or mounted.
@@ -146,11 +147,13 @@ fn main() -> int {
         fs_close(s.lock) else |_| {}
         return lock_refused(targetlock.lock_try(s.lock, 2), "")
     }
-    if what == "take" || what == "adopt" || what == "enroll" {
+    if what == "take" || what == "adopt" || what == "enroll" || what == "enroll-target" {
         let t = if what == "adopt" {
             targetlock.adopt(a[1], me)
         } else if what == "enroll" {
             targetlock.enroll(a[1], me, a[2])
+        } else if what == "enroll-target" {
+            targetlock.enroll_target(a[1])
         } else {
             targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
         }
