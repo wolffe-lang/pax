@@ -16,37 +16,37 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
          if lo != 0 && pg >= lo && pg < hi_of(a, i) {
-@@ -670,4 +671,5 @@
+@@ -671,4 +672,5 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let rl = get(a, A_RESV + i * 2)
          if rl != 0 && rl < hi && hi_of(a, i) > lo {
-@@ -679,4 +681,5 @@
+@@ -680,4 +682,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let rl = mw(a, r, M_LO)
          if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
-@@ -876,4 +879,5 @@
+@@ -877,4 +880,5 @@
              continue
          }
 +        testwords.cand()
          tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
          let lo = top - n
-@@ -884,4 +888,5 @@
+@@ -885,4 +889,5 @@
          var i: u64 = 0
          while i < RESV {
 +            testwords.turn()
              let rl = get(a, A_RESV + i * 2)
              if rl != 0 && rl < clash && hi_of(a, i) > lo {
-@@ -893,4 +898,5 @@
+@@ -894,4 +899,5 @@
          var r: u64 = 0
          while r < records {
 +            testwords.turn()
              let rl = mw(a, r, M_LO)
              if rl != 0 && rl < clash && mw(a, r, M_HI) > lo {
-@@ -1062,5 +1068,7 @@
+@@ -1063,5 +1069,7 @@
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
 +    testwords.search_begin()
@@ -54,7 +54,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    testwords.search_end(false, n, r)
      testwords.same_check(exp, r, false)
      r
-@@ -1072,5 +1080,7 @@
+@@ -1073,5 +1081,7 @@
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
@@ -62,7 +62,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    testwords.search_end(true, n, r)
      testwords.same_check(exp, r, true)
      r
-@@ -1467,4 +1477,5 @@
+@@ -1468,4 +1478,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
