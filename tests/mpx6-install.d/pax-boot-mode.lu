@@ -50,9 +50,11 @@ fn image(path: str) -> targetlock.Proof {
     }
 }
 
-/// Take the root's lock and prove the image.
+/// Take the root's lock and prove the image. PAX_BOOT_ROWS_RUNNING makes the root the running one, whose directory is
+/// never locked.
 pub fn admit(root: str, disk: str, kind: int) -> targetlock.Admitted {
-    let t = targetlock.acquire(root, owner(), kind, true)
+    let mounted = (env_get("PAX_BOOT_ROWS_RUNNING") else |_| "") == ""
+    let t = targetlock.acquire(root, owner(), kind, mounted)
     if t.word != "" { return targetlock.refused(t) }
     targetlock.admit_on(t, image(disk))
 }

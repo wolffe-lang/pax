@@ -76,6 +76,7 @@ def skip(name, why):
 
 class Disk:
     """One disk and its root, its boot files in step at generation 2 (2-1 on trial, 1-1 before it), marked or not."""
+    env = {}
 
     def __init__(self, name, marked=True, version='2-1'):
         self.c = c = pb['Case'](name)
@@ -112,7 +113,7 @@ class Disk:
 
     def start(self, verb, program=ROWS, **env):
         return subprocess.Popen(self.argv(verb, program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env={**os.environ, 'TMPDIR': str(self.tmp), **env})
+                                stderr=subprocess.PIPE, text=True, env={**os.environ, 'TMPDIR': str(self.tmp), **self.env, **env})
 
     def run(self, verb, program=ROWS, **env):
         p = self.start(verb, program, **env)
@@ -262,9 +263,18 @@ def whole_run():
     say('BL-fd8 limine', r[0] == 0 and ('limine', 'bios-install', 'lock') in d.calls(), f'{r} {d.calls()}')
 
 
-def orphan():
-    """The program killed while its tool is about to write: the tool alone keeps the next writer out."""
-    d = Disk('BL-child')
+def orphan(kind=''):
+    """The program killed while its tool is about to write: the tool alone keeps the next writer out. On a root without
+    the update lock it does so with the root directory, or on the running root with pax-boot's own lock."""
+    tag, own = f'BL-child {kind and kind + "-"}', 'var/lib/pax-boot/lock'
+    lock, word = {'': ('var/lib/pax-update/lock', 'holds the update lock'),
+                  'unmarked-mounted': ('', 'has locked the root directory'),
+                  'unmarked-running': (own, 'another pax-boot holds')}[kind]
+    d = Disk(f'BL-child{kind}', marked=not kind)
+    lock = d.root / lock
+    if kind == 'unmarked-running':
+        d.env = {'PAX_BOOT_ROWS_RUNNING': '1'}
+    others = [x for x in (d.root, d.root / own) if x != lock]
     d.c.commit('3-1')
     d.packages()
     d.watch()
@@ -273,15 +283,23 @@ def orphan():
     began = until(lambda: any(x[1] in ('copy', 'replace', 'remove') for x in d.calls()))
     p.send_signal(signal.SIGKILL)
     p.communicate()
-    held = began and not cases.free(d.lock()) and cases.free(d.root)
-    say('BL-child holds-alone', held, f'began {began}: the lock was free, or the directory was not')
-    d.refused('BL-child next-writer', 'sync', 7, 'holds the update lock')
+    held = began and not cases.free(lock) and all(cases.free(x) for x in others)
+    say(f'{tag}holds-alone', held, f'began {began}: its lock was free, or another was not')
+    d.refused(f'{tag}next-writer', 'sync', 7, word)
     (d.c.tools / 'hold').unlink()
-    say('BL-child then-free', until(lambda: cases.free(d.lock())), 'the lock outlived the tool')
+    say(f'{tag}then-free', until(lambda: cases.free(lock)), 'the lock outlived the tool')
     r = d.run('sync')
     why = pb['check_entries'](d.c, [('PAX 3-1', '/boot/pax-3-1', d.c.k['3-1']),
                                     ('PAX 2-1 (previous kernel)', '/boot/pax-2-1', d.c.k['2-1'])]) if r[0] == 0 else r
-    say('BL-child converges', not why, f'{why}')
+    say(f'{tag}converges', not why, f'{why}')
+
+
+def orphan_unmarked_mounted():
+    orphan('unmarked-mounted')
+
+
+def orphan_unmarked_running():
+    orphan('unmarked-running')
 
 
 def states():
@@ -471,8 +489,8 @@ def main():
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-D_DARWIN_C_SOURCE', '-Wall', '-Wextra', '-Werror',
                     str(HERE.parent / 'target-lock.d/holder.c'), '-o', str(WORK / 'holder')], check=True, timeout=60)
-    for f in (setup_rows, contention, whole_run, orphan, states, package_state, private_lock, status, settled,
-              shipped):
+    for f in (setup_rows, contention, whole_run, orphan, orphan_unmarked_mounted, orphan_unmarked_running, states,
+              package_state, private_lock, status, settled, shipped):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
