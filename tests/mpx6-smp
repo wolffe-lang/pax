@@ -146,6 +146,11 @@
 #     TRACE-NOTICE-THREAD (a tracer that is not the parent, of a process and of one thread), TRACE-NOTICE-BLOCK (that
 #     tracer asleep in wait4), NOTICE-HEIR (the parent ends before the held thread has gone); NOTICE-STATIC, from source;
 #     NOTICE-PROMPT, 30 rounds whose parent runs, in a loop of calls or in ring 3, from the end until it is told;
+#   - what names a private futex (tests/mpx6-smp.d/fkey-probe.h, fkey-runtime.py; the futexoff kind and, at one processor,
+#     the one, nosmp, cap1 and detail kinds): WAKE-ALIAS (a private wake through a second mapping of the word finds
+#     nobody, a shared one finds its waiter), WAKE-SPACES (nor does a private wake from another process sharing the
+#     page), WAKE-COW (a private waiter on a never-written page of a private file mapping is found after the first
+#     store), WAKE-REUSE (a waiter whose page was unmapped is found through no new page);
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -269,6 +274,7 @@ python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/open-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/fkey-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/owncall.py --selftest

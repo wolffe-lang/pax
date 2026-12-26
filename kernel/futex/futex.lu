@@ -7,11 +7,16 @@
 //! Linux of user/elf/threads.c and of pelt (`notes/px26/`). No Linux
 //! source; no other kernel's source; no threading library's.
 //!
-//! **The key** of a futex is the physical address of its 32-bit word
-//! (the caller's tables walked), with one bit for FUTEX_PRIVATE_FLAG:
-//! threads of a process meet on the same word, and a private wait is
-//! not reached by a wake without the flag, nor the reverse (measured on
-//! Linux: such a wake answers 0). Matching still requires the whole key.
+//! **The key** of a futex without FUTEX_PRIVATE_FLAG is the physical
+//! address of its 32-bit word (the caller's tables walked): processes
+//! that share the page meet on it. A private futex's is the word's user
+//! address with bit 0 set, and kernel/sched's `futex_wake` also wants
+//! the waiter in the waker's address space: threads of a process meet
+//! on the same address whatever frame is behind it, so a page's first
+//! store (a new frame) loses no waiter, a frame used again finds none,
+//! and neither another process nor a second mapping of the page reaches
+//! it. A private wait is not reached by a wake without the flag, nor the
+//! reverse (measured on Linux: such a wake answers 0).
 //!
 //! **Waiters** are threads in kernel/sched's FUTEX state. The scheduler
 //! keeps one FIFO list per hash bucket, with links in the thread slots.
@@ -121,9 +126,13 @@ fn answer(f: u64, v: u64) -> u64 {
     f
 }
 
-/// The key of the word at user `uaddr` in the space at `pml4`; 0 when
-/// nothing is mapped there.
+/// The key of the word at user `uaddr` in the space at `pml4` (the
+/// header's): a private one needs no walk and no mm word; 0 when it is
+/// not private and nothing is mapped there.
 fn key(pml4: u64, uaddr: u64, private: bool) -> u64 {
+    if private {
+        return uaddr | 1
+    }
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory call may run off the kernel lock)
     let (w, saved, go) = sched.mm_take_live(pml4)
     if !go {
@@ -134,7 +143,7 @@ fn key(pml4: u64, uaddr: u64, private: bool) -> u64 {
     if pa == 0 {
         return 0
     }
-    pa | (if private { 1 } else { 0 })
+    pa
 }
 
 /// Wake the thread waiting at a clear-child-tid word (kernel/user, at a

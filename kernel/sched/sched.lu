@@ -356,7 +356,7 @@ struct Thread {
     ctid: u64, // px26: where 0 is written and a futex woken when it ends (set_tid_address)
     pend: u64, // px26: the signals pending for this thread (bit n - 1 for signal n)
     gpend: u64, // px26: a leader's: the signals pending for the process
-    fkey: u64, // px26: the futex it waits on (the word's physical address)
+    fkey: u64, // px26: the futex it waits on (the word's physical address; a private one's user address with bit 0 set)
     fbits: u64, // px26: that wait's bitset
     flinks: u64, // previous and next waiter in the futex bucket; zero off the list
     rst: u64, // px26: how its system call is waiting (W_*), for a signal that ends the wait
@@ -4730,7 +4730,7 @@ pub fn yield_current(f: u64) -> u64 {
 const FSHIFT: u64 = 11
 const FMASK: u64 = 2047
 
-// Fold all the physical word's bits, not just the page offset. Distinct
+// Fold all the key's bits, not just the page offset. Distinct
 // words with the same tag on one page go to different buckets. A collision
 // never makes a match: the wake still tests the full key and bitset.
 fn futex_bucket(key: u64) -> u64 {
@@ -4826,6 +4826,10 @@ pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
         // wake_timed detaches the match. Keep its successor before that.
         link = field(best, offset_of(Thread, flinks)) >> FSHIFT
         if field(best, offset_of(Thread, fkey)) != key || field(best, offset_of(Thread, fbits)) & bits == 0 {
+            continue
+        }
+        // a private key is an address alone (kernel/futex's `key`): its waiter must be in the waker's own space
+        if key & 1 == 1 && field(best, offset_of(Thread, cr3)) != field(cur(), offset_of(Thread, cr3)) {
             continue
         }
         let bf = field(best, offset_of(Thread, frame))

@@ -61,23 +61,27 @@ fn fx_record(woke: u64, scans: u64, visits: u64) {
     if visits > fx_read(4) { fx_set(4, visits) }
 }
 
-pub fn fx_snapshot() -> (u64, u64, u64, u64) {
+pub fn fx_snapshot() -> (u64, u64, u64, u64, u64) {
     fx_validate()
     let leader = field(cur(), offset_of(Thread, lead))
     var sleepers: u64 = 0
     var pipes: u64 = 0
+    var first_shared = SLOTS // the bucket of the group's first shared waiter's key (SLOTS: none), for the mixed phase
     var slot = FIRST
     while slot < top() {
         if field(slot, offset_of(Thread, lead)) == leader {
             let kind = field(slot, offset_of(Thread, state))
             if kind == FUTEX { sleepers += 1 }
             if kind == PIPE { pipes += 1 }
+            if kind == FUTEX && first_shared == SLOTS && field(slot, offset_of(Thread, fkey)) & 1 == 0 {
+                first_shared = futex_bucket(field(slot, offset_of(Thread, fkey)))
+            }
         }
         slot += 1
     }
     let peak = fx_read(4)
     fx_set(4, 0)
-    (top() - FIRST, sleepers, pipes, peak)
+    (top() - FIRST, sleepers, pipes, peak, first_shared)
 }
 '''
 
@@ -88,11 +92,12 @@ REPORT = '''    n = put_s(base, n, "futex-work")
         fi += 1
     }
     n = put_b(base, n, 10)
-    let (fx_high, fx_sleep, fx_pipes, fx_peak) = sched.fx_snapshot()
+    let (fx_high, fx_sleep, fx_pipes, fx_peak, fx_shared) = sched.fx_snapshot()
     n = put_dec(base, put_s(base, n, "futex-state "), fx_high)
     n = put_dec(base, put_b(base, n, 32), fx_sleep)
     n = put_dec(base, put_b(base, n, 32), fx_pipes)
     n = put_dec(base, put_b(base, n, 32), fx_peak)
+    n = put_dec(base, put_b(base, n, 32), fx_shared)
     n = put_b(base, n, 10)
     n = put_s(base, n, "futex-check")
     n = put_dec(base, put_b(base, n, 32), sched.fx_read(6))
