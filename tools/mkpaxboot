@@ -20,7 +20,8 @@ mkdir -p "$w/bin" "$w/pax-boot/diskio"
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod +x "$w/bin/cc"
 cp "$PAX_ROOT/user/pax-boot/"*.lu "$w/pax-boot/"
-cp -R "$PAX_ROOT/user/pax-boot/mode" "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/disktools/paxpart/reader" "$w/pax-boot/"
+cp -R "$PAX_ROOT/user/pax-boot/mode" "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/lockstep" \
+    "$PAX_ROOT/user/disktools/paxpart/reader" "$w/pax-boot/"
 cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/pax-boot/diskio/"
 [ "$name" = pax-boot ] || cp "$PAX_ROOT/tests/mpx6-install.d/pax-boot-mode.lu" "$w/pax-boot/mode/mode.lu"
 PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" "$wolf" build --release --no-cache --deny-warnings \
