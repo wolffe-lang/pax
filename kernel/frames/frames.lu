@@ -83,6 +83,7 @@ use boot_info
 use bootlog
 use log
 use panic
+use percpu
 use sync
 use triage
 
@@ -114,6 +115,11 @@ var state: u64 = 0
 /// Read and written under kernel/sync's frames word, as the header's
 /// `free` is.
 var promises: u64 = 0
+
+/// pax#1111: one bit for each processor (kernel/smp has at most 64): a request of root's was refused on it because no
+/// unpromised frame was left. Written under the frames word. A call that failed asks (`root_refused`) before it
+/// answers; it never leaves its processor in between.
+var root_short: u64 = 0
 
 /// The state's virtual address: the one read of `state`.
 fn st() -> u64 {
@@ -369,6 +375,31 @@ fn above_floor() -> bool {
 /// A floor, not a count of anything. The one place it is said.
 pub const ROOT_FLOOR: u64 = 2048
 
+/// Root was refused on this processor. Under the frames word.
+fn note_root() {
+    // # Safety: the module's own `var`, written under the frames word.
+    unsafe { root_short = root_short | (1 << percpu.index()) }
+}
+
+/// pax#1111: whether a request of root's found no frame on this processor
+/// since `forget_root`. Not set by what refuses an ordinary user, by a
+/// limit that is not memory's, or by what the kernel takes for itself.
+pub fn root_refused() -> bool {
+    // # Safety: the module's own `var`; the bit is this processor's.
+    unsafe { root_short & (1 << percpu.index()) != 0 }
+}
+
+/// pax#1111: a request begins: what was refused before it is not its own.
+pub fn forget_root() {
+    if !root_refused() {
+        return
+    }
+    let s = sync.acquire(sync.frames())
+    // # Safety: the module's own `var`, written under the frames word.
+    unsafe { root_short = root_short & !(1 << percpu.index()) }
+    sync.release(sync.frames(), s)
+}
+
 /// Whether `n` frames more can go to a caller who is not root: ROOT_FLOOR
 /// unpromised ones are left after them. Under the frames word.
 fn above_root_floor(n: u64) -> bool {
@@ -386,6 +417,9 @@ pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
     var pa: u64 = 0
     if above_floor() && (root || above_root_floor(1)) {
         pa = claim_free() else 0
+    }
+    if root && pa == 0 {
+        note_root()
     }
     sync.release(sync.frames(), s)
     if pa == 0 {
@@ -560,6 +594,8 @@ pub fn charge_for(n: u64, root: bool) -> bool {
     let ok = f >= p && f - p >= n && (root || above_root_floor(n))
     if ok {
         put_promised(p + n)
+    } else if root {
+        note_root()
     }
     sync.release(sync.frames(), s)
     ok
@@ -622,9 +658,16 @@ pub fn available() -> u64 {
 
 /// Whether `n` frames could be had now by a caller who is `root` or not
 /// (`alloc_for`). A look ahead, off the word: the take itself decides.
+/// Root told no here is a request of root's refused (`root_refused`).
 pub fn room(n: u64, root: bool) -> bool {
     let a = available()
-    a >= n && (root || a - n >= ROOT_FLOOR)
+    let ok = a >= n && (root || a - n >= ROOT_FLOOR)
+    if root && !ok {
+        let s = sync.acquire(sync.frames())
+        note_root()
+        sync.release(sync.frames(), s)
+    }
+    ok
 }
 
 /// Frames in the map's usable entries (T).
