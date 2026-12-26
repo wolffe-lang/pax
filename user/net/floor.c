@@ -274,15 +274,18 @@ static void take_brk(void)
     S->err = errno;
 }
 
-/* One page at a time, so that neither process asks for much at once. */
+/* One page, and the rest a page at a time once the other process has one too:
+   on one processor the first could else take all there is before the second
+   has run. */
 static void take_pages(void)
 {
-    long n = 0;
-    while (map(PAGE, 0))
-        n++;
-    S->err = errno;
-    if (n)
+    if (map(PAGE, 0))
         __atomic_add_fetch(&S->n, 1, __ATOMIC_RELAXED);
+    for (long until = now_ms() + patience / 2; S->n < 2 && now_ms() < until;)
+        usleep(1000);
+    while (map(PAGE, 0))
+        ;
+    S->err = errno;
 }
 
 static sigjmp_buf out;
