@@ -142,7 +142,9 @@ fn most(u: u64) -> (u64, u64, u64) {
 /// running thread. What to do: NO, NOW or SOON. The kernel lock held, no
 /// mm word.
 pub fn make(asked: u64) -> int {
-    if sched.give_back_ended() > 0 {
+    // # Safety: planted.
+    let waits = unsafe { chosen != 0 && sched.keeps_space(chosen_slot, chosen) }
+    if waits && sched.give_back_ended() > 0 {
         return NOW // one had ended already, and nobody had waited for it yet
     }
     let now = timer.ticks()
