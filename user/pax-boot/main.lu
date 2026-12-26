@@ -124,6 +124,7 @@ struct Boot {
     target: targetlock.Admitted,
     dev: str, // the target's disk
     block: str, // why package state stops every write, or ""
+    own: int, // this program's own lock, or -1
 }
 
 struct Kernel {
@@ -233,6 +234,16 @@ fn tool(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str
     (status, text)
 }
 
+/// The lock that a writing tool gets, so that it keeps the next writer out by itself if this program is killed: the
+/// update lock; on a mounted root without one the root directory, which is locked there; and on the running root without
+/// one this program's own lock, since nothing else is held there. That last one keeps out pax-boot only.
+fn to_give(b: Boot) -> int {
+    let t = b.target.taken
+    if t.seen.lock >= 0 { return t.seen.lock }
+    if t.claim >= 0 { return t.claim }
+    b.own
+}
+
 /// A tool that writes the target: only while the target is still the one that was admitted, and holding its lock.
 fn writer(b: Boot, exe: str, args: List[str], name: str) -> (int, str) {
     let moved = mode.again(b.target)
@@ -240,7 +251,7 @@ fn writer(b: Boot, exe: str, args: List[str], name: str) -> (int, str) {
         eprint("pax-boot: target-lock-changed: {moved}; nothing more is written")
         return (-1, "")
     }
-    tool("{b.tools}/{exe}", args, b.work, name, b.target.taken.seen.lock)
+    tool("{b.tools}/{exe}", args, b.work, name, to_give(b))
 }
 
 fn fat(b: Boot, args: List[str], name: str) -> (int, str) {
@@ -1420,6 +1431,7 @@ fn on_target(mut b: Boot, cmd: str) -> int {
     let held = take_lock(b)
     if held.why.len != 0 { return refuse(cmd, held.why, held.code) }
     defer fs_close(held.fd) else |_| {}
+    b.own = held.fd
     let wwhy = work_dir(mut b)
     if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
     var rc = 2
@@ -1436,7 +1448,7 @@ fn main() -> int {
     let args = env_args()
     var b = Boot {
         root: "", disk: "", tools: "/bin", cmdline: "", work: "", other: false, target: targetlock.nobody(), dev: "",
-        block: "",
+        block: "", own: -1,
     }
     var i = 0
     while i + 1 < args.len && (args[i] == "--root" || args[i] == "--disk" || args[i] == "--tool-dir" || args[i] == "--cmdline") {
