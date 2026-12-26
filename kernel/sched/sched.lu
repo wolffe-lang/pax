@@ -816,6 +816,17 @@ fn count_raise(w: u64, sig: u64) {
 /// a later reap, and `run_next` wakes the waiting parent when that processor
 /// moves off its DEAD slot.
 fn departure(s: u64) -> u64 {
+    let k = still_on(s)
+    if k != 0 {
+        smp.resched(k - 1)
+    }
+    k
+}
+
+/// `departure`'s answer alone, with no RESCHED: the processor (index + 1)
+/// that is still on slot `s`, its space or a thread that leads from it, 0
+/// when none but this one is.
+fn still_on(s: u64) -> u64 {
     var k = slot_word(s, W_CPU)
     if k == percpu.index() + 1 {
         k = 0 // this processor's own: not a departure
@@ -828,9 +839,6 @@ fn departure(s: u64) -> u64 {
     }
     if k == 0 {
         k = follower_on(s)
-    }
-    if k != 0 {
-        smp.resched(k - 1)
     }
     k
 }
