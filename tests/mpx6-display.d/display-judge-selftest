@@ -141,6 +141,7 @@ class Session:
                        'ended', 'exit 0')
         self.listening('key-modifier', new, '10000e0,10100e1', ('', '', 'Ab\n', ''), 'ended', 'exit 0')
         self.listening('key-chord', new, '10100e0,10100e2', ('', '', '', 'chord\n'), 'keys', 'signal 9')
+        self.line('DPYMOUSE reads=2 first=0 second=0')
         self.line('DPYDONE')
         self.line('user: frames free 60760 before, 60521 with 1 processes, 60760 after')
 
@@ -265,6 +266,9 @@ CASES = [
     ('the keys do not end it', text(('DPYEND key-chord signal 9', 'DPYEND key-chord exit 0')), {'key-chord'}),
     ('a call failed', text(('DPYDONE', 'DPYERR pipe\r\nDPYDONE')), {'display-finish'}),
     ('a frame lost', text(('60760 after', '60759 after')), {'display-finish'}),
+    ('a page kept by the first read of the mouse', text(('60760 after', '60759 after'), ('first=0', 'first=4')), {'display-finish'}),
+    ('a page at every read of the mouse', text(('second=0', 'second=4')), {'display-finish'}),
+    ('the mouse not read', text(('reads=2', 'reads=0')), {'display-finish'}),
     ('no count of the frames', dict(drop=['user: frames']), {'display-finish'}),
     ('the probe stopped', dict(drop=['DPYDONE']), {'display-finish'}),
 ]

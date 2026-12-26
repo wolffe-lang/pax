@@ -75,6 +75,8 @@ _Static_assert(sizeof(struct info) == 64 && sizeof(struct output) == 128 && size
 #define KEYS_WORDS 64
 static struct shared {
     volatile int draw, other, nkeys, nmouse;
+    volatile long took[2]; /* KiB of memory gone over the first read of a mouse record in the boot, and over the second */
+    volatile int ntook;
     volatile unsigned keys[KEYS_WORDS]; /* usage, pressed in bit 16, flags in bits 24 up */
 } *sh;
 static int up[2], down[2]; /* the child's byte to the parent, and back */
@@ -526,7 +528,14 @@ static void gather(void) {
         if (n < KEYS_WORDS) sh->keys[n] = (r[18] | r[19] << 8) | (unsigned)r[20] << 16 | (unsigned)r[15] << 24;
         sh->nkeys = n + 1;
     }
-    while (read(mfd, r, 32) == 32) sh->nmouse++;
+    struct pollfd p = {mfd, POLLIN, 0};
+    while (poll(&p, 1, 0) == 1) {
+        int n = sh->ntook;
+        long before = n < 2 ? memfree() : 0;
+        if (read(mfd, r, 32) != 32) break;
+        if (n < 2) { sh->took[n] = before - memfree(); sh->ntook = n + 1; }
+        sh->nmouse++;
+    }
 }
 
 /* A holder that reads its input all along, its readers open before the hold. */
@@ -711,6 +720,7 @@ int main(int argc, char **argv) {
     listening("key-typing", 0);
     listening("key-modifier", 0);
     listening("key-chord", 1);
+    printf("DPYMOUSE reads=%d first=%ld second=%ld\n", sh->ntook, sh->took[0], sh->took[1]);
     printf("DPYDONE\n");
     return 0;
 }
