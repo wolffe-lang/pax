@@ -974,6 +974,10 @@ pub fn on_return(f: u64) -> u64 {
             guard += 1
             continue
         }
+        // The fast way: an untraced thread whose word and whose process's are clear has nothing for any check below
+        // (every write that could give one work marks a word: kernel/sched's `ret_mark`, found by
+        // tests/mpx6-smp.d/ret-census.py), so the walk is skipped.
+        if sched.ret_fast() { return restart_fixup(g) }
         // px166: a group exit's PTRACE_EVENT_EXIT owed by a thread that ran
         // elsewhere when it began (kernel/sched's `trace_group_exit`): taken
         // before ring 3, with this frame.
@@ -1026,6 +1030,8 @@ pub fn on_return(f: u64) -> u64 {
                 guard += 1
                 continue
             }
+            // nothing found: the words clear until a write gives a check work again
+            sched.ret_clear()
             return restart_fixup(g)
         }
         // pax#850: a handler's frame, or a default end's descriptors and

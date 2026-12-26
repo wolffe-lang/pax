@@ -133,6 +133,13 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and `futex-1`, over 100 wakes with no waiter, 50 waits whose word differs, 10 waits whose
                            absolute deadline has passed and 3 waits of 20 ms that time out: exactly wake0 100, wake 0,
                            woken 0, eagain 50, passed 10, parked 3, timedout 3, error 0, scanned 0.
+              RET-FAST     (judged when the probe printed `SMP-RETFAST done` or a `ret-0` read) the return's fast way
+                           (kernel/signal's `on_return` skips its walk while the running thread is untraced and its
+                           return word and its process's read clear): /proc/pax-held's `klock-held ret-ways fast F
+                           full W` (every return to ring 3 the walk was skipped for, and every one it ran for, summed
+                           over the processors) between the probe's reads `ret-0` and `ret-1`, around 2,000 getppid
+                           calls with nothing pending: F grown by at least 95% of the calls (the window's other
+                           returns, its reads' calls and ticks, only add).
   cap2        SMP-DEAD     three exit_groups from a group's main thread with its siblings spinning, one on the
                            other processor that runs threads: status 0x700 each within 2 s, and none of the
                            group's threads current on any processor in ten looks after (kernel/sched's
@@ -232,6 +239,16 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            progress against the fair 1/(N + 1), at least 0.85 of it under KVM with a host CPU for each
                            processor (printed elsewhere, as the CPU shares are); a thread with no progress red
                            anywhere; `SMP-SHARE done`.
+  sigprompt   SIG-PROMPT   (the shipped kernel, at 4) a signal raised on one processor is taken by a thread running on
+                           another at that thread's next return to ring 3, whatever the return's fast way skips: a
+                           process of two threads, its main thread on CPU 0 blocking SIGUSR2 and raising, its second on
+                           CPU 1 calling getppid in a loop or spinning in ring 3; 20 raises of each of a tgkill SIGUSR1
+                           (the thread's own) and a kill SIGUSR2 (the process's, the second thread its only taker) at
+                           each. Each taken (`taken no`: no handler within a second), by the second thread, as the
+                           signal sent; in the loop at most 2 calls past the count read as the raise returned (`at H`
+                           against `after A`: the handler runs at the next return, whatever the speed, so held under
+                           TCG too); at the spinner within 1 ms of the raise (held where the timed bounds are);
+                           `SMP-SIGPROMPT done samples 20 status 0x0`.
 
   wake (the test build, --lockled, at 4 and 16; pax#852: where a woken thread joins the queue, and how long a sleep is)
               SLEEP-TICKS  20 rounds, the machine idle, each a 1 ms nanosleep started just after CLOCK_MONOTONIC moved
@@ -518,7 +535,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
         'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX', 'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST',
-        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF',
+        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF', 'RET-FAST', 'SIG-PROMPT',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -580,7 +597,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late', 'stackgive', 'exitnotice',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'sigprompt', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -724,6 +741,16 @@ HELD_INNER = ('disk', 'shoot', 'mmspin', 'kthread')
 # `klock-held futex ...`: the futex system call's outcomes (kernel/futex), summed over the processors; absent before
 # that counter (None).
 FUTEX_OUTCOMES = ('wake0', 'wake', 'woken', 'eagain', 'passed', 'parked', 'timedout', 'error', 'scanned')
+# `klock-held ret-ways fast F full W`: the returns to ring 3 the walk was skipped for and those it ran for (kernel/sched's
+# `ret_fast`), summed over the processors; absent before the fast way (None). RET-FAST wants F to grow by RET_PCT
+# percent of the probe's calls at least.
+RET_PCT = 95
+# SIG-PROMPT (the sigprompt kind): each case and the signal it sends, the raises of each, the calls past the count read
+# as the raise returned that the loop's handler may run at, and the microseconds the spinner's may take (timed)
+SP_CASES = (('call thread', 10), ('call process', 12), ('spin thread', 10), ('spin process', 12))
+SP_SAMPLES = 20
+SP_CALLS = 2
+SP_US = 1000
 
 
 def held_parse(body):
@@ -744,6 +771,8 @@ def held_parse(body):
     out['inner'] = dict(zip(HELD_INNER, map(int, mm.groups()[1:])))
     mm = re.search(r'^klock-held futex ' + ' '.join(rf'{k} (\d+)' for k in FUTEX_OUTCOMES) + '$', body, re.M)
     out['futex'] = dict(zip(FUTEX_OUTCOMES, map(int, mm.groups()))) if mm else None
+    mm = re.search(r'^klock-held ret-ways fast (\d+) full (\d+)$', body, re.M)
+    out['ways'] = dict(fast=int(mm[1]), full=int(mm[2])) if mm else None
     mm = re.search(r'^klock-held walks path (\d+) copy (\d+)$', body, re.M)
     out['walks'] = dict(path=int(mm[1]), copy=int(mm[2])) if mm else None
     mm = re.search(r'^klock-held segments n (\d+) claim-dispatch (\d+) end-release (\d+)$', body, re.M)
@@ -3087,6 +3116,62 @@ elif a.kind == 'share':
         ok('SMP-SHARE', f'3 rounds of {N + 1} threads on {N} processors, every thread at least {worst:.2f} of its fair '
                         f'share of processor time' + ('' if TIMED else ' (printed)') + f' (its progress at least '
                         f'{wprog:.2f}); ' + '; '.join(info))
+elif a.kind == 'sigprompt':
+    # SIG-PROMPT: a signal raised on one processor taken by a thread running on another at that thread's next return
+    # to ring 3, whatever the return's fast way skips (the probe's `sigprompt` mode): SP_SAMPLES raises of each case,
+    # each taken, by the second thread, as the signal sent; the loop's handler at most SP_CALLS calls past the count
+    # read as the raise returned (a count, not a time: held under TCG too), the spinner's within SP_US (timed).
+    why, info = [], []
+    done = re.search(r'^SMP-SIGPROMPT done samples (\d+) status (\S+)$', text, re.M)
+    if not done:
+        why.append('no `SMP-SIGPROMPT done`' + (': no second thread' if 'SMP-SIGPROMPT no second thread' in text else ''))
+    elif done[2] != '0x0':
+        why.append(f'the process ended with status {done[2]}, 0x0 wanted')
+    n = int(done[1]) if done else SP_SAMPLES
+    if n != SP_SAMPLES:
+        why.append(f'{n} raises of each case, {SP_SAMPLES} wanted')
+    worst = {}
+    for case, sig in SP_CASES:
+        got = [x for x in lines('SMP-SIGPROMPT') if re.match(rf'{case} \d+ ', x)]
+        if len(got) != n:
+            why.append(f'{case}: {len(got)} raises printed of {n}')
+        for x in got:
+            k = kv(x, case.split()[1])
+            if kv(x, 'taken') == 'no':
+                why.append(f'{case} {k}: no handler ran within a second of the raise')
+                continue
+            if kv(x, 'tid-ok') != 'yes' or kv(x, 'sig') != sig:
+                why.append(f'{case} {k}: taken by another thread or as another signal: `{x}`')
+            if case.startswith('call'):
+                at, after, before = kv(x, 'at'), kv(x, 'after'), kv(x, 'before')
+                if not all(isinstance(v, int) for v in (at, after, before)):
+                    why.append(f'{case} {k}: a line not read: `{x}`')
+                    continue
+                worst[case] = max(worst.get(case, at - after), at - after)
+                if at - after > SP_CALLS or at < before:
+                    why.append(f'{case} {k}: taken at call {at}, {at - after} past the {after} read as the raise '
+                               f'returned ({before} before it), {SP_CALLS} at most')
+            else:
+                us = kv(x, 'latency-us')
+                if not isinstance(us, int):
+                    why.append(f'{case} {k}: a line not read: `{x}`')
+                    continue
+                worst[case] = max(worst.get(case, us), us)
+                if TIMED and us > SP_US:
+                    why.append(f'{case} {k}: taken {us} us after the raise, {SP_US} at most')
+    if not TIMED:
+        info.append(UNTIMED)
+    bad = bad_lines()
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    if why:
+        fail('SIG-PROMPT', '; '.join(why[:6]), why[6:] + info)
+    else:
+        ok('SIG-PROMPT', f'{n} raises of each, every one taken by the second thread as sent: in the getppid loop at most '
+                         f'{max(worst.get("call thread", 0), worst.get("call process", 0))} calls past the raise\'s return '
+                         f'({SP_CALLS} allowed), at the spinner within '
+                         f'{max(worst.get("spin thread", 0), worst.get("spin process", 0))} us'
+                         + (f' ({SP_US} allowed)' if TIMED else f' (printed: {UNTIMED})'))
 elif a.kind == 'wake':
     # pax#852: where a thread woken by a deadline, a futex or an object joins the queue, and how long a sleep is; each
     # row counts events (ticks crossed, dispatches, RESCHEDs), never time, so each is held under TCG as under KVM
@@ -3310,8 +3395,35 @@ elif a.kind in ('nosmp', 'one', 'cap1', 'detail'):
         else:
             ok('KLOCK-HELD-FUTEX', 'over the window: 100 wakes with no waiter, 50 waits whose word differed, 10 whose '
                                    'deadline had passed, 3 parked and timed out; nothing else')
+    # RET-FAST: the probe's getppid calls between its reads `ret-0` and `ret-1`, nothing pending: the walk skipped for
+    # RET_PCT percent of them at least (every return to ring 3 is counted, so the window's other returns only add). Silent
+    # for a probe before them.
+    if 'SMP-RETFAST done' in text or 'ret-0' in fxr:
+        done = re.search(r'^SMP-RETFAST done calls (\d+)$', text, re.M)
+        rwhy = [] if done else ['no `SMP-RETFAST done calls N`']
+        for k in ('ret-0', 'ret-1'):
+            h = fxr.get(k)
+            if h is None:
+                rwhy.append(f'no `{k}` read')
+            elif isinstance(h, str):
+                rwhy.append(f'`{k}`: {h}')
+            elif h['ways'] is None:
+                rwhy.append(f'`{k}`: no `klock-held ret-ways` line')
+        if not rwhy:
+            calls = int(done[1])
+            fast = fxr['ret-1']['ways']['fast'] - fxr['ret-0']['ways']['fast']
+            full = fxr['ret-1']['ways']['full'] - fxr['ret-0']['ways']['full']
+            want = (calls * RET_PCT + 99) // 100
+            if fast < want:
+                rwhy.append(f'over the window {fast} returns fast and {full} walked for {calls} calls: fewer than '
+                            f'{want} fast')
+        if rwhy:
+            fail('RET-FAST', rwhy[0], rwhy[1:])
+        else:
+            ok('RET-FAST', f'over the window {fast} returns fast and {full} walked for {calls} calls '
+                           f'(at least {want} fast wanted)')
     not_asked([r for r in ROWS
-               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX',
+               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX', 'RET-FAST',
                             'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST', 'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
