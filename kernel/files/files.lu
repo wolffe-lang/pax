@@ -990,7 +990,7 @@ fn set_status(a: u64, fd: u64, mask: u64, bits: u64) {
         // The console's initial descriptors 0-2 share their status word.
         put(a, A_CONFL, flags)
     } else {
-        put(a, fdw(fd, D_FLAGS), flags)
+        put_now(a, fdw(fd, D_FLAGS), flags)
     }
 }
 
@@ -1080,6 +1080,11 @@ fn now_at(a: u64, i: u64) -> u64 {
     unsafe { ((a + i * 8) as *u64).atomic_load(Order.acquire) }
 }
 
+fn put_now(a: u64, i: u64, v: u64) {
+    // # Safety: as `put`; one aligned word, stored under the kernel lock.
+    unsafe { ((a + i * 8) as *u64).atomic_store(v, Order.release) }
+}
+
 fn put_seq(a: u64, v: u64) {
     // # Safety: as `get`; one aligned word, stored under the kernel lock.
     unsafe { ((a + A_FDSEQ * 8) as *u64).atomic_store(v, Order.seq_cst) }
@@ -1110,10 +1115,10 @@ pub fn read_node(a: u64, fd: u64) -> u64 {
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     let q = get(a, A_FDSEQ)
     put_seq(a, q + 1)
-    put(a, fdw(fd, D_KIND), k)
-    put(a, fdw(fd, D_NODE), node)
-    put(a, fdw(fd, D_OF), o)
-    put(a, fdw(fd, D_FLAGS), flags)
+    put_now(a, fdw(fd, D_KIND), k)
+    put_now(a, fdw(fd, D_NODE), node)
+    put_now(a, fdw(fd, D_OF), o)
+    put_now(a, fdw(fd, D_FLAGS), flags)
     put_seq(a, q + 2)
 }
 
@@ -1411,7 +1416,7 @@ pub fn fcntl(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
             // The console's never-opened 0-2: made explicit to keep the bit.
             install(a, fd, K_CONSOLE, T_CONSOLE << T_SHIFT, 0, fl)
         } else {
-            put(a, fdw(fd, D_FLAGS), fl)
+            put_now(a, fdw(fd, D_FLAGS), fl)
         }
         return 0
     }
