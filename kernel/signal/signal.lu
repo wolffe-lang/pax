@@ -1032,7 +1032,9 @@ pub fn on_return(f: u64) -> u64 {
         // mappings, are written below in this hold: the space's mm word is
         // waited for off the lock first, and after such a wait every check
         // above is made again (this thread may have been ended, stopped or
-        // given another signal meanwhile).
+        // given another signal meanwhile). pax#1109: not after a switch, when
+        // this still runs on the outgoing thread's stack: the word is then
+        // waited for under the lock, where it is taken.
         if sched.mm_gate() {
             guard += 1
             continue

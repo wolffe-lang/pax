@@ -171,6 +171,16 @@
 //! `level` and `owner` report. So DEPTH 0 with OWNER this processor
 //! means the window and nothing else, and every reader treats it as held.
 //!
+//! **Whose stack.** After a switch this processor stands on the outgoing
+//! thread's stack until boot/isr.S loads the resumed frame's. While it does,
+//! `pax_klock_resumed` alone may give the lock back: given any earlier,
+//! another processor resumes that thread, or frees its stack, under this one
+//! (pax#1109). `stray_stack` says so; kernel/sched's `mm_gate`, which a
+//! signal's delivery reaches after a switch, then does not wait off the lock,
+//! and `give_for_call` and `leave` stop the kernel by name (`klock: given
+//! back on another thread's stack`). `halt_given_back` is the machine's end
+//! and never returns, so it asks nothing.
+//!
 //! Written from wolf's spec/03 §1 [conc.mm.atomic], the Intel SDM vol.
 //! 3A §9.1.2 (a LOCK-prefixed CMPXCHG or XADD is atomic against every
 //! other processor) and §6.8.1 (IF), and vol. 2 (CMPXCHG, XADD, PAUSE,
@@ -219,6 +229,12 @@ const FILE_LO: u64 = 0x100003e017f
 const FILE_HI: u64 = 0x3fc7c00
 const MEM_LO: u64 = 0x16001e00
 const PROC_LO: u64 = 0x7f00000000000000
+extern "c" fn pax_rsp() -> u64 // boot/cpu.S: the caller's stack pointer
+// the threads' kernel stacks, one SPAN a slot (kernel/sched's own three, which imports this module:
+// tests/mpx6-smp.d/stack-give.py holds them equal)
+const STACKS: u64 = 0xffffd00000000000
+const SPAN: u64 = 65536
+const SLOTS: u64 = 1024
 
 fn at(off: u64) -> *u64 {
     // # Safety: the address of boot/sched.S's two words; nothing is read.
@@ -580,9 +596,29 @@ export fn pax_klock_resumed(v: u64) {
     }
 }
 
+/// pax#1109: whether this processor stands on the kernel stack of a thread
+/// that is not its current one: it has switched and not yet left the outgoing
+/// thread's stack. False on a stack that is no thread's (an application
+/// processor's idle stack, the interrupt stacks, the boot stack): those are
+/// one processor's own.
+pub fn stray_stack() -> bool {
+    // # Safety: boot/cpu.S reads the stack pointer alone.
+    let sp = unsafe { pax_rsp() }
+    sp >= STACKS && sp - STACKS < SLOTS * SPAN && (sp - STACKS) / SPAN != percpu.current()
+}
+
+/// pax#1109: a give anywhere but on the frame to resume stops here when this
+/// processor stands on another thread's stack (the header's "whose stack").
+fn own_stack_only() {
+    if stray_stack() {
+        panic.fail("klock: given back on another thread's stack, cpu ", percpu.index())
+    }
+}
+
 /// A thread's first return to ring 3 (kernel/user's `pax_user_thread`, on
 /// that thread's own stack): the lock given back whole, at once.
 pub fn leave() {
+    own_stack_only()
     if !held_here() {
         panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
     }
@@ -601,6 +637,7 @@ pub fn give_for_call() {
     if !held_here() || depth() != 1 {
         panic.fail("klock: given back for a call at a depth other than 1, cpu ", percpu.index())
     }
+    own_stack_only()
     put_depth(0)
     scratch.put_word(scratch.KGIVES, scratch.word(scratch.KGIVES) + 1) // pax#849: `given`
     release() // pax#851: the turn moved on, then OWNER's release store

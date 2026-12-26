@@ -48,6 +48,7 @@ use percpu
 extern "c" fn pax_rdtsc() -> u64
 /// cpu.S's MOV from CR3, read directly: kernel/paging calls this module, so it is not imported.
 extern "c" fn pax_cr3() -> u64
+extern "c" fn pax_rsp() -> u64
 extern "c" let pax_sched_locks: *u64
 /// kernel/klock's OWNER (this processor's index + 1 while it holds the lock) and DEPTH, read for kind 6.
 extern "c" let pax_klock: *u64
@@ -222,6 +223,7 @@ pub fn gap_frames() {
 pub fn gap_brk() {
     // # Safety: written once at the boot (`set_gaps`).
     gap(unsafe { brkgap_us })
+    stack_hold() // pax#1109: nothing unless the stackgive kind's round is open
 }
 
 /// Stage 3a, unit 2 (`pax.shootslow=US`, the memory image's): kernel/tlb's `request`, between its sends and its wait,
@@ -404,6 +406,7 @@ pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
     }
     let before = rd(row(c, MM, LONGWAIT))
     let spin = take_row(MM, t0, spun)
+    stack_take(spun, spin) // pax#1109
     let k = rd(own(c, CLS))
     if k < 4 {
         add(own(c, MMS + k), spin) // amendment 11: the spin, by the class of the call it was made in
@@ -563,6 +566,158 @@ pub fn gate_waited() {
 pub fn gate_count() -> u64 {
     // # Safety: written and read under the kernel lock alone.
     unsafe { gate_waits }
+}
+
+// --- pax#1109 (STACK-GIVE): the kernel lock given back on another thread's stack ---------------------------------------
+// After a switch a processor stands on the outgoing thread's kernel stack until boot/isr.S loads the incoming frame.
+// The outgoing thread is free by then: a give of the kernel lock for a wait lets another processor resume it, or free
+// its stack, under this one. These words count such gives. They lie in the directory page, past its PAGES addresses,
+// and are written under the kernel lock, but for SG_HOLD and SG_UNTIL (`stack_hold`).
+const SG_WORDS: u64 = 128 // the first of them in the directory page
+const SG_HOLD: u64 = 0 // the processor in `stack_hold`, plus one (0: none)
+const SG_UNTIL: u64 = 1 // when that hold ends (TSC)
+const SG_OPEN: u64 = 2 // a round is open: `brk` holds
+const SG_TID: u64 = 3 // the signalled thread
+const SG_OWN: u64 = 4 // gives for a wait on the running thread's own stack, and on another's
+const SG_STRAY: u64 = 5
+const SG_IN: u64 = 6 // the signalled thread's switch-ins, and those exposed (`stack_switch`)
+const SG_EXPOSED: u64 = 7
+const SG_TAKES: u64 = 8 // mm words taken on another thread's stack; those found held, their wait in all and the longest
+const SG_BUSY: u64 = 9
+const SG_CYCLES: u64 = 10
+const SG_LONGEST: u64 = 11
+const SG_OUT: u64 = 16 // a bit a slot: the threads a round may switch out (1024 slots, 16 words)
+const SG_HOLD_US: u64 = 100000 // a hold's length with no exposure, and past one (a default end says its line first)
+const SG_PAST_US: u64 = 20000
+// kernel/sched's STACKS, SPAN and SLOTS (not imported: kernel/sched imports this module). With one wrong no give is
+// found on its own thread's stack, and STACK-GIVE wants one.
+const STACKS: u64 = 0xffffd00000000000
+const SPAN: u64 = 65536
+const STACK_SLOTS: u64 = 1024
+
+fn sg(i: u64) -> u64 {
+    d() + (SG_WORDS + i) * 8
+}
+
+/// The slot whose kernel stack this processor stands on, plus one; 0 off the slots' stacks (the boot stack, an
+/// application processor's idle stack, an interrupt stack: each one processor's own).
+fn stack_slot() -> u64 {
+    // # Safety: boot/cpu.S's read of %rsp.
+    let sp = unsafe { pax_rsp() }
+    if sp < STACKS || sp >= STACKS + STACK_SLOTS * SPAN { 0 } else { (sp - STACKS) / SPAN + 1 }
+}
+
+/// Whether this processor stands on the kernel stack of a thread that is not the one it runs.
+pub fn stray_stack() -> bool {
+    let on = stack_slot()
+    on != 0 && on - 1 != percpu.current()
+}
+
+/// Right before the kernel lock is given back for a wait (the test words' `ledger_gave_call`): the give counted, on the
+/// running thread's own stack or on another's. One on another's ends the hold that caused the wait at once, so the wait
+/// lasts microseconds and the boot lives to say its count. Returns that count, 0 for a give on its own stack.
+pub fn stack_give() -> u64 {
+    if d() == 0 || stack_slot() == 0 {
+        return 0
+    }
+    if !stray_stack() {
+        add(sg(SG_OWN), 1)
+        return 0
+    }
+    wr(sg(SG_UNTIL), 0)
+    add(sg(SG_STRAY), 1)
+    rd(sg(SG_STRAY))
+}
+
+/// kernel/sched's `run_next`, thread `tid` switched in, this processor still on the outgoing thread's stack. Exposed: the
+/// signalled thread, on the stack of a thread the round named, while another processor holds its space's mm word.
+pub fn stack_switch(tid: u64) {
+    if d() == 0 || tid == 0 || rd(sg(SG_TID)) != tid {
+        return
+    }
+    add(sg(SG_IN), 1)
+    let on = stack_slot()
+    let h = rd(sg(SG_HOLD))
+    if on == 0 || h == 0 || h == percpu.index() + 1 {
+        return
+    }
+    let s = on - 1
+    if rd(sg(SG_OUT + s / 64)) & (1 << (s % 64)) != 0 {
+        add(sg(SG_EXPOSED), 1)
+        // # Safety: written once by CPU 0's tick (`set_rate`).
+        let hz = unsafe { gap_hz }
+        wr(sg(SG_UNTIL), tsc() + hz / 1000000 * SG_PAST_US)
+    }
+}
+
+/// kernel/vm's `brk`, off the kernel lock under its space's mm word, while a round is open: held until a thread was
+/// exposed and has had SG_PAST_US, or a give on another's stack was counted, or SG_HOLD_US.
+fn stack_hold() {
+    // # Safety: as `gap`.
+    let hz = unsafe { gap_hz }
+    if d() == 0 || hz == 0 || rd(sg(SG_OPEN)) == 0 {
+        return
+    }
+    wr(sg(SG_UNTIL), tsc() + hz / 1000000 * SG_HOLD_US)
+    wr(sg(SG_HOLD), percpu.index() + 1)
+    while tsc() < rd(sg(SG_UNTIL)) {}
+    wr(sg(SG_HOLD), 0)
+}
+
+/// An mm word taken (`took_tlb`). One taken on another thread's stack is a signal's delivery after a switch; `busy`, the
+/// word was held elsewhere, so it was waited for with the kernel lock held.
+fn stack_take(spun: u64, cycles: u64) {
+    if !stray_stack() {
+        return
+    }
+    add(sg(SG_TAKES), 1)
+    if spun != 0 {
+        add(sg(SG_BUSY), 1)
+        add(sg(SG_CYCLES), cycles)
+        if cycles > rd(sg(SG_LONGEST)) {
+            wr(sg(SG_LONGEST), cycles)
+        }
+    }
+}
+
+/// The probe's marks, under the kernel lock. `stack_begin`: a shape's counts from 0.
+pub fn stack_begin() {
+    if d() == 0 {
+        return
+    }
+    var i = SG_OWN
+    while i <= SG_LONGEST {
+        wr(sg(i), 0)
+        i += 1
+    }
+}
+
+/// A round opened for the signalled thread `tid` (0: closed), no thread named yet to switch out.
+pub fn stack_round(tid: u64) {
+    if d() == 0 {
+        return
+    }
+    var i: u64 = 0
+    while i < STACK_SLOTS / 64 {
+        wr(sg(SG_OUT + i), 0)
+        i += 1
+    }
+    wr(sg(SG_TID), tid)
+    wr(sg(SG_OPEN), if tid == 0 { 0 } else { 1 })
+}
+
+/// The caller named as one of the threads the round may switch out.
+pub fn stack_out() {
+    let s = percpu.current()
+    if d() != 0 && s < STACK_SLOTS {
+        let at = sg(SG_OUT + s / 64)
+        wr(at, rd(at) | (1 << (s % 64)))
+    }
+}
+
+/// The counts, for the test words' line: 0 own, 1 stray, 2 switched in, 3 exposed, 4 takes, 5 busy, 6 cycles, 7 longest.
+pub fn stack_count(i: u64) -> u64 {
+    if d() == 0 || i > 7 { 0 } else { rd(sg(SG_OWN + i)) }
 }
 
 /// MEM-EXIT-RACE: the memory call entries' tries that found their word busy or reserved for another thread, since the

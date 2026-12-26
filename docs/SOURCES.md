@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## No give of the kernel lock on another thread's stack
+
+- PAX at `327f7081a`: `kernel/klock`, `kernel/sched`'s `run_next`, `mm_gate`, `departure` and `reap`, `kernel/signal`'s
+  `on_return`, `kernel/interrupts` and `boot/isr.S`'s common path; the registers and stacks recorded at the panics pax#1109
+  lists. No other kernel's source was consulted.
+
 ## Epoll objects and eventfds without a table of their own
 
 - PAX at `327f7081a`: `kernel/event`, `kernel/ready`, `kernel/files`' open files (`of_new`, `of_drop`, `inherit`,
@@ -20,6 +26,11 @@
   `name_of`, `tests/mpx3-tree` and `user/elf/tree.c`. The man pages for `getcwd(2)`, `sendfile(2)`, `splice(2)`,
   `proc_pid_mem(5)`, `proc_pid_fd(5)`, `tty(4)`, `pts(4)` and `rmdir(2)`. Linux's answers from the same static program
   run there. No other kernel's source was consulted.
+
+## The test for a give of the kernel lock on another thread's stack
+
+- PAX at `327f7081a`: `kernel/sched`'s `run_next` and `mm_gate`, `kernel/signal`'s `on_return`, `kernel/klock`, `boot/isr.S`'s
+  common path, and `tests/mpx6-smp.d`'s own test words, lock ledger and exit probe. No other kernel's source was consulted.
 
 ## The inode-fetch counts' smaller runs
 

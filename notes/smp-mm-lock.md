@@ -389,3 +389,11 @@ The retries' four-round fallback (`mm_take_last`) stays. A fair kernel lock (pax
   the row's first form asked it of a pipe, so its ioctl count was 0 on every kernel and the row could not be forced.
 - `mmgate waits` in /proc/pax-klock (the test build) is the gate's count of waits off the lock.
 
+**Not on another thread's stack** (pax#1109). A signal's delivery reaches the gate after a switch too, while the processor
+still stands on the outgoing thread's stack. That thread has no processor any more: with the lock given back there, another
+one resumed it, or freed its stack, under this one. The gate now looks at nothing there (kernel/klock's `stray_stack`) and
+the delivery waits for the word under the lock, as at a depth other than 1. The copy convoy can so come back for a signal
+delivered straight after a switch while a sibling's memory call runs; how often is not measured. Every other give checks
+its stack and stops the kernel by name. STACK-GIVE-STATIC (tests/mpx6-smp.d/stack-give.py) walks the calls from what runs
+after a switch to every give.
+
