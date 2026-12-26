@@ -267,6 +267,25 @@ pub fn put(rec: u64, off: u64, v: u64) {
     unsafe { ((rec + off) as *u64).write_volatile(v) }
 }
 
+/// Record `rec`'s open-permit word as another processor asks for it: after its own store of whatever would refuse the
+/// permit's reader (an inode's bar, a return duty), and the reader opens the permit before it asks for that. All four
+/// are sequentially consistent, so at least one sees the other.
+pub fn permit(rec: u64) -> u64 {
+    // # Safety: as `get`; one aligned word.
+    unsafe { ((rec + RP_WORD) as *u64).atomic_load(Order.seq_cst) }
+}
+
+/// Record `rec`'s count of permits ended: whoever sees it move sees every load made inside the one that ended as done.
+pub fn sections(rec: u64) -> u64 {
+    // # Safety: as `permit`.
+    unsafe { ((rec + RP_SECTIONS) as *u64).atomic_load(Order.acquire) }
+}
+
+pub fn put_sections(rec: u64, v: u64) {
+    // # Safety: as `permit`; this processor's own record.
+    unsafe { ((rec + RP_SECTIONS) as *u64).atomic_store(v, Order.release) }
+}
+
 /// px259 (Car 3b): revoke record `rec`'s open permit, the one open for slot `s1 - 1` (or, with `s1` 0, whichever is
 /// open): a CAS, so a permit its processor committed first is left closed, and the producer's own IPI does the rest.
 pub fn revoke(rec: u64, s1: u64) {

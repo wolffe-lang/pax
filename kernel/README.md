@@ -2184,7 +2184,9 @@ kernel/sched). A file read made there could meet a change half made, so each suc
   locked way when it is not 0; it never waits. Each side stores before it loads with a locked operation between, so at
   least one sees the other. Barred: `write`, `truncate`, a punched hole, an inode's end, a reclaimed leaf, a deepened
   index, a volume node's size and stamps. Not barred, because a reader sees either the old word or the new and both are
-  right: a filled frame or index frame put where there was none.
+  right: a filled frame or index frame put where there was none. Each such word (a file's index root, a table's entry, a
+  page's marks) is stored with release and loaded with acquire, so a reader that finds a page finds its bytes; the bar
+  and the permits are sequentially consistent (tests/mpx6-smp.d/read-shared.py: READ-SHARED-STATIC).
 - **The wait** ends for each processor when its permit closes or its count of ended permits (kernel/percpu's
   `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
   after 1 s (at 4 GHz, as a shootdown's) is a named panic.
