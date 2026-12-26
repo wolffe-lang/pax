@@ -3975,6 +3975,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_leave();
         } else if (same(mode, "exitnotice")) {
             row_exitnotice(); /* pax#1112 */
+            row_exittold();
         } else if (same(mode, "share")) {
             row_share();
         } else if (same(mode, "wake")) {
