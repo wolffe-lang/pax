@@ -16,7 +16,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and READ-INODE-PUBLISH, and the `readoff`
   kind's races run on the kernel's own answer. CLOCK-FAST-STATIC now follows an answer into every module and knows the
   copy routines, and FS-CENSUS asks that whatever an answer reads before the lock is marked with the reason it may.
-  READ-INODE-PUBLISH-STATIC holds the order in which a new inode becomes visible to such a read.
+  READ-INODE-PUBLISH-STATIC holds the order in which a new inode becomes visible to such a read, and READ-SHARED-STATIC
+  that a file's page index and the open permits are atomic wherever such a read and a writer may meet.
 
 - **A file can be kept from a reader that holds no kernel lock.** Nothing reads a file that way yet; this is what has to
   be true before anything may. A change that such a reader could meet half made (a frame given back, the page index

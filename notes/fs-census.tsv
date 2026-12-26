@@ -532,7 +532,7 @@ T7	tree	inode	I_BACK	klock	tree: a file's bytes (size, index, frames, archive ba
 T7	tree	inode	I_BACKLEN	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_BLOCKS	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_DEPTH	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
-T7	tree	inode	I_ROOT	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_ROOT	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: atomic; a filled frame or index frame put where there was none, or a mark, and else changed only with the inode's readers barred
 T7	tree	inode	I_SIZE	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
 T7	tree	inode	I_VSA	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
 T7	tree	inode	I_VSB	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
