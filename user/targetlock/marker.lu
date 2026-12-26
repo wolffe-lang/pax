@@ -1,0 +1,10 @@
+//! The marker's text (docs/BOOT.md, "One lock for an installed system").
+
+/// What a marker's bytes are: `v1` with its partition's UUID, `other` for a later version, or `bad`.
+pub struct Marker { kind: str, uuid: str }
+
+/// The marker for the root partition whose unique GUID is `uuid` (lowercase).
+pub fn marker_text(uuid: str) -> str { "" }
+
+/// Read a marker. Only version 1's exact 64 bytes are `v1`.
+pub fn marker_read(b: List[byte]) -> Marker { Marker { kind: "unanswered", uuid: "" } }
