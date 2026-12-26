@@ -12,14 +12,15 @@ use lockstep
 const TARGET: str = "/mnt/target"
 
 /// `enroll` for a real root: only for root, on the installer's medium (whose own root is in memory), for the system at
-/// /mnt/target, and for the disk it is proven to be on. A program that calls this has asked pax-boot's settled answer
-/// first, which knows more than the look at pax-boot's records here.
-pub fn enroll_target(path: str) -> Taken {
+/// /mnt/target, and for the disk it is proven to be on.
+pub fn enroll_target(path: str, settled: str) -> Taken {
     if (os_euid() else 1) != 0 { return apart("it needs root") }
     if !in_memory() { return apart("the running system is not the installer's medium") }
     if path != TARGET { return apart("{path} is not {TARGET}") }
-    enroll(path, 0, "")
+    enroll(path, 0, "", settled)
 }
+
+const PRIVATE_HELD: str = "the lock of the package tool or of pax-boot"
 
 fn apart(why: str) -> Taken { refuse(nobody().taken.seen, -1, "target-lock-session", why) }
 
@@ -69,9 +70,9 @@ fn there(root: int, path: str) -> bool {
     name_in(dir.fd, path[cut + 1..]).is != "gone"
 }
 
-/// Take the locks that the package tool and pax-boot have for themselves, where they are, so that a copy that does not
-/// know this one is kept out: "", `locked`, or another word. They stay held until this program ends.
-fn private_locks(root: int) -> str {
+/// Try the locks that the package tool and pax-boot have for themselves, where they are: "", `locked`, or another word.
+/// With `keep` they stay held until this program ends, so that a copy that does not know this lock is kept out.
+fn private_locks(root: int, keep: bool) -> str {
     for name in ["paxage", "pax-boot"] {
         let dir = place(root, "var/lib/{name}")
         defer close(dir.fd)
@@ -79,6 +80,7 @@ fn private_locks(root: int) -> str {
         let fd = if dir.is == "there" { fs_open_at(dir.fd, "lock", FILE, 0) else |_| -1 } else { -1 }
         if fd < 0 { return "target-lock-unreadable" }
         let word = lock_try(fd, 2)
+        if word != "" || !keep { close(fd) }
         if word != "" { return word }
     }
     ""
@@ -86,7 +88,18 @@ fn private_locks(root: int) -> str {
 
 /// Give the root at `path` the lock of partition `uuid` and hold it, all files `owner`'s. With no `uuid` it is the
 /// partition the root is proven to be on. Nothing is made beside unfinished work of another program.
-pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
+///
+/// `settled` is the caller's answer to whether the target's boot files are settled at rest: "yes", or why not. It has to
+/// be asked: a staged entry in the boot partition's menu leaves nothing on the root to find. No program can answer it for
+/// a root without pax-boot yet, so none may enroll one.
+///
+/// The locks are taken in the order that every program keeps: the root directory's, the update lock, then those that
+/// other programs have for themselves. Those are only tried before anything is made, and let go at once.
+pub fn enroll(path: str, owner: int, uuid: str, settled: str) -> Taken {
+    if settled != "yes" {
+        let why = if settled == "" then "nobody asked whether the boot files are settled" else settled
+        return refuse(nobody().taken.seen, -1, "boot-unsettled", why)
+    }
     let claim = fs_open_mode(path, DIR) else |e| {
         return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
     }
@@ -111,8 +124,8 @@ pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
     }
     let (busy, what) = beside(s.root, owner)
     if busy != "" { return refuse(s, claim, busy, what) }
-    let held = private_locks(s.root)
-    if held != "" { return refuse(s, claim, held, "the lock of the package tool or of pax-boot") }
+    let used = private_locks(s.root, false)
+    if used != "" { return refuse(s, claim, used, PRIVATE_HELD) }
     // Both leftovers are looked at before either is touched.
     let why = leftovers(path, owner, s.root, of)
     if why != "" { return refuse(s, claim, "target-lock-residue", why) }
@@ -126,6 +139,11 @@ pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
     let t = lock_taken(path, owner, claim)
     if t.word != "" { return t }
     lockstep.done("taken")
+    let kept = private_locks(t.seen.root, true)
+    if kept != "" {
+        let _old = os_umask(mask) else 0
+        return refuse(t.seen, claim, kept, PRIVATE_HELD)
+    }
     let last = witness_made(path, of)
     let _old = os_umask(mask) else 0
     if last != "" { return refuse(t.seen, claim, "target-lock-io", last) }
