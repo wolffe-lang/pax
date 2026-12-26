@@ -201,6 +201,7 @@ fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
         return
     }
     let dir = fs_open_at(lib, NAME, DIR, 0) else |e| {
+        match e { denied => { s.state = "unreadable" }, _ => {} }
         s.why = "{NAME}: {e}"
         return
     }
@@ -337,10 +338,18 @@ pub struct Admitted { word: str, code: int, why: str, taken: Taken, proof: Proof
 /// is proven too, so no program can be sent from one root to another one's disk.
 pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
     let t = acquire(path, owner, kind, mounted)
-    if t.word != "" {
-        return Admitted { word: copy t.word, code: t.code, why: copy t.why, taken: t, proof: unproven("") }
-    }
+    if t.word != "" { return refused(t) }
     let p = prove(t.seen.root)
+    admit_on(t, p)
+}
+
+/// The answer to a lock that was not taken.
+pub fn refused(t: Taken) -> Admitted {
+    Admitted { word: copy t.word, code: t.code, why: copy t.why, taken: copy t, proof: unproven("") }
+}
+
+/// Admit a target whose lock is taken on the disk `p`, or let both go and say why.
+pub fn admit_on(t: Taken, p: Proof) -> Admitted {
     let word = if p.why != "" {
         "target-disk-unproven"
     } else if t.seen.state != "absent" && t.seen.uuid != p.uuid {
@@ -348,11 +357,26 @@ pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
     } else {
         ""
     }
-    if word == "" { return Admitted { word: "", code: 0, why: "", taken: t, proof: p } }
-    let why = if p.why != "" then copy p.why else "the marker names {t.seen.uuid}, the disk is {p.uuid}"
-    proof_close(p)
-    // Nothing that is closed stays in the answer, so `dismiss` is harmless after a refusal too.
-    Admitted { word: word, code: 1, why: why, taken: refuse(t.seen, t.claim, word, ""), proof: unproven("") }
+    let a = Admitted { word: "", code: 0, why: "", taken: copy t, proof: copy p }
+    if word == "" { return a }
+    turned_away(a, word, if p.why != "" then copy p.why else "the marker names {t.seen.uuid}, the disk is {p.uuid}")
+}
+
+/// Let an admitted target go and refuse it after all. Nothing that is closed stays in the answer, so `dismiss` is
+/// harmless after a refusal too.
+pub fn turned_away(a: Admitted, word: str, why: str) -> Admitted {
+    proof_close(a.proof)
+    let none = refuse(a.taken.seen, a.taken.claim, word, "")
+    Admitted { word: copy word, code: 1, why: copy why, taken: none, proof: unproven("") }
+}
+
+/// An answer about no target, which holds nothing.
+pub fn nobody() -> Admitted {
+    let none = Seen { state: "absent", why: "", root: -1, lock: -1, uuid: "", facts: List[str]() }
+    Admitted {
+        word: "", code: 1, why: "", taken: Taken { word: "", code: 1, why: "", seen: none, claim: -1 },
+        proof: unproven(""),
+    }
 }
 
 /// Let go of an admitted target.
