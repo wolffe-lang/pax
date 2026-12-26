@@ -14,7 +14,7 @@ Everything is kept in the output directory, so --judge can judge it again.
   display-session --image ISO --output DIR [--mode MODE] [--firmware F] [--accel A]
   display-session --judge DIR [--mode MODE]
 
-MODE is `rows` (the default), `stuck`, `end`, or a panic row's name (PANICS).
+MODE is `rows` (the default), `by-hand`, `stuck`, `end`, or a panic row's name (PANICS).
 Each row prints `PASS <row> ...` or `FAIL <row> <why>` at column 0. Exit 0 only
 when every row passed.
 """
@@ -358,13 +358,30 @@ class Judge:
         self.row('display-finish', [*p['errors'], f'no hold in {sorted(p["nohold"])}' if p['nohold'] else '',
                                     '' if p['done'] else 'the probe did not finish'], 'the probe finished')
 
-    def last(self, name, want):
+    def last(self, name, want, more=()):
         """A boot of one row: the console's picture twice, margins and all, after a panic or the machine's end."""
-        self.row(name, ['it did not hold' if self.p['nohold'] else '',
+        self.row(name, [*more, 'it did not hold' if self.p['nohold'] else '',
                         '' if re.search(want, self.log, re.M) else f'no line matching {want.decode()!r}',
                         self.console(name, 8), self.console(name, 9),
                         '' if self.dumps.get((name, 8)) == self.dumps.get((name, 9)) else 'the screen changed afterwards',
                         *(f'below the grid: {d}' for _, d in self.margins if d)], 'the console readable, and still')
+
+    def by_hand(self):
+        """`displayprobe look`, then `show 1`: what they say against the kernel's own lines and QEMU's monitor."""
+        said = {m[1].decode(): m[2].decode().strip() for m in
+                re.finditer(rb'^(held by|monitor|size|a row|buffer|colours) +(.*?)\r?$', self.log, re.M)}
+        k = re.search(rb'^screen: (\d+)x(\d+) 32 bpp pitch (\d+) .*?, (wc|uc) ', self.log, re.M)
+        w, h, pitch, wc = (*(int(v) for v in k.groups()[:3]), k[4] == b'wc') if k else (0, 0, 0, False)
+        want = {'held by': 'the console', 'monitor': r'RHT "QEMU Monitor" product [0-9a-f]{4} serial [0-9a-f]{8}',
+                'size': rf'{w} x {h} pixels, [1-9]\d* x [1-9]\d* mm', 'a row': rf'{pitch} bytes \(the pixels take {w * 4}\)',
+                'buffer': rf'{pitch * h} bytes, ' + ('write-combining' if wc else 'UNCACHED'),
+                'colours': '32 bits, red at 16, green at 8, blue at 0'}
+        why = [f'{n}: {said.get(n)!r}' for n, pat in want.items() if not re.fullmatch(pat, said.get(n, ''))]
+        if not re.search(rb'^\d+ frames in \d+\.\d\d s: .* a frame, .*; present 0, release 0\r?$', self.log, re.M):
+            why.append('no line of the frames drawn, present 0, release 0')
+        if len(re.findall(rb'^display: given back by displayprobe pid \d+ \(release\), \d+ us\r?$', self.log, re.M)) != 1:
+            why.append('not one give-back by release')
+        self.last('by-hand', rb'^halt\r?$', why)
 
     def stuck(self):
         w = next((e['wait'] for e in self.events if (e['row'], e['k']) == ('back-stuck', 1)), None)
@@ -378,6 +395,8 @@ class Judge:
             self.rows()
         elif mode == 'stuck':
             self.stuck()
+        elif mode == 'by-hand':
+            self.by_hand()
         elif mode == 'end':
             self.last('end-held', rb'^halt\r?$')
         else:
@@ -522,7 +541,7 @@ def run(args, out):
             time.sleep(1)
             dump(row, k, time.monotonic())
 
-    end = {'rows': None, 'stuck': None, 'end': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
+    end = {'rows': None, 'stuck': None, 'end': rb'^halt\r?$', 'by-hand': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
     try:
         m.connect()
         while True:
@@ -544,7 +563,7 @@ def run(args, out):
                 os.write(m.line, b'ok\n')
             if b'DPYDONE' in text or end and b'DPYNOHOLD' in text:
                 break
-            if end and handled:
+            if end and (handled or args.mode == 'by-hand'):
                 last('end-held' if args.mode == 'end' else args.mode, end)
                 break
             if b'\nPANIC ' in text or m.proc.poll() is not None:
@@ -561,7 +580,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--image')
     ap.add_argument('--output')
-    ap.add_argument('--mode', default='rows', choices=('rows', 'stuck', 'end', *PANICS))
+    ap.add_argument('--mode', default='rows', choices=('rows', 'by-hand', 'stuck', 'end', *PANICS))
     ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
     ap.add_argument('--accel', default='auto', choices=('auto', 'kvm', 'tcg'))
     ap.add_argument('--judge')

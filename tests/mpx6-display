@@ -73,6 +73,8 @@
 #                and then on PS/2, and none of it typed
 #   rows         shipped, `displayprobe`: the device, the mapping, the refusals,
 #                101 holds, eleven ways a hold ends, and the input across it
+#   by-hand      shipped, `displayprobe look` and `show 1`, as a person runs them
+#                at a real machine: what they say, and the console after them
 #   end          shipped, `displayprobe end`: the machine's end while a process
 #                that ignores every signal holds and draws
 #   stuck        test words, pax.slowleave: the holder killed, its threads held
@@ -117,10 +119,11 @@ done
 
 UNITS=14 # kmain_displaycheck's rows, and one line that all of them passed
 
-# NAME|kernel|command-line words|first program
+# NAME|kernel|command-line words|the programs, one after another
 boots='silent|shipped||keyprobe silent
 keys|shipped||keyprobe
 rows|shipped||displayprobe
+by-hand|shipped||displayprobe look+displayprobe show 1
 end|shipped||displayprobe end
 stuck|words|pax.slowleave=8000|displayprobe stuck
 panic-held|words|pax.displaypanic=fail|displayprobe panic idle
@@ -166,7 +169,7 @@ if [ -z "$images" ]; then
             fi
             while IFS='|' read -r name on words program; do
                 [ "$on" = "$kernel" ] || continue
-                printf '/bin/%s\n' "$program" > "$work/$name.run"
+                printf '%s\n' "$program" | tr + '\n' | sed 's,^,/bin/,' > "$work/$name.run"
                 printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    resolution: 800x600\n    cmdline: nonet pax.nobeep pax.nomarks%s\n' \
                     "${words:+ $words}" > "$work/$name.conf"
                 "$PAX_ROOT/tools/mkinitramfs" "$work/$name.cpio" "/bin/${program%% *}=$work/${program%% *}" "/etc/pax-run=$work/$name.run" > /dev/null \
