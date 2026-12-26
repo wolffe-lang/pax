@@ -7,12 +7,14 @@ loads the incoming one's; another processor may resume that thread, or free its 
   (b) `release` is called by `give_for_call`, `leave`, `pax_klock_resumed` (boot/isr.S calls it on the frame it resumes) and
       `halt_given_back` (the machine's end) alone; the first two call `own_stack_only` before they give anything
   (c) what runs after a switch (kernel/signal's `on_return`, kernel/sched's `run_next`, kernel/user's `hand_back`, and all
-      that kernel/user calls after `serve`, which may have switched) reaches a give through kernel/sched's `mm_gate` alone,
-      whose first statement refuses on a stray stack
+      that kernel/user calls after `serve`, which may have switched) reaches a give by one way alone: `on_return`'s own call of
+      kernel/sched's `mm_gate`, made only when `stray_stack` has just said no
   (d) each call of `run_next` is the last thing its function does: the frame goes back at once
   (e) this row read every function there is: one it cannot read could hide a give
   (f) the test kernel counts every give for a wait: ledger.patch puts `ledger_gave_call` on the line before each
       `give_for_call`, so STACK-GIVE cannot miss one added later
+  (g) `stray_stack` is asked by `own_stack_only` and `on_return` alone: the gate, which most system calls pass, does not
+      pay for a question only a delivery needs
 Calls are followed by name (`module.function(` and `function(`), and `pax_call5`'s by the function it names. No other call
 through an address is seen, nor what a caller between `run_next` and `on_return` does with the frame it was given.
 Usage: stack-give.py ROOT | --selftest"""
@@ -27,7 +29,8 @@ GIVES = (('klock', 'give_for_call'), ('klock', 'leave'), ('klock', 'halt_given_b
 RELEASERS = {'give_for_call', 'leave', 'pax_klock_resumed', 'halt_given_back'}
 STRAY = ('pub fn stray_stack() -> bool { let sp = unsafe { pax_rsp() } sp >= STACKS && sp - STACKS < SLOTS * SPAN && '
          '(sp - STACKS) / SPAN != percpu.current() }')
-GATE = 'pub fn mm_gate() -> bool { if klock.stray_stack() { return false } '
+GUARDED = 'if !klock.stray_stack() && sched.mm_gate() {'
+ASKERS = [('klock', 'own_stack_only'), ('signal', 'on_return')]
 FN = re.compile(r'^(?:pub |export )*fn (\w+)\(', re.M)
 ANY = re.compile(r'^[ \t]*(?:pub |export )*fn \w+\(', re.M)
 QUIET = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*')
@@ -86,6 +89,11 @@ def const(text, name):
 def judge(files):
     fns, why = functions({p: t for p, t in files.items() if p.startswith('kernel/')}), []
     klock, sched = files.get(KLOCK, ''), files.get(SCHED, '')
+    asked = [k for k, b in sorted(fns.items()) if k[1] != 'stray_stack' and re.search(r'\bstray_stack\(', b)]
+    if asked != ASKERS:
+        why.append('(g) stray_stack is asked by ' + ', '.join('.'.join(k) for k in asked) + '; wanted: ' + ', '.join('.'.join(k) for k in ASKERS))
+    if ('signal', 'on_return') in fns:  # the one way that may give: its call is taken out of the walk
+        fns['signal', 'on_return'] = fns['signal', 'on_return'].replace(GUARDED, 'if false {')
     if fns.get(('klock', 'stray_stack')) != STRAY:
         why.append('(a) klock.stray_stack is ' + ('absent' if ('klock', 'stray_stack') not in fns else 'not the test this row knows'))
     for n in ('STACKS', 'SPAN', 'SLOTS'):
@@ -116,8 +124,6 @@ def judge(files):
         seen = reached(fns, start)
         for g in GIVES:
             for f in sorted(k for k in seen if k != g and re.search(rf'\b{g[0]}\.{g[1]}\(', fns[k])):
-                if f == ('sched', 'mm_gate') and fns[f].startswith(GATE):
-                    continue
                 path = [f]
                 while seen[path[-1]]:
                     path.append(seen[path[-1]])
@@ -185,9 +191,6 @@ pub fn halt_given_back() {
 const SPAN: u64 = 65536
 pub const SLOTS: u64 = 1024
 pub fn mm_gate() -> bool {
-    if klock.stray_stack() {
-        return false
-    }
     klock.give_for_call()
     true
 }
@@ -206,7 +209,7 @@ pub fn syscall_ends(c: u64) { note(c) }
     files.close_all()
 }
 pub fn on_return(f: u64) -> u64 {
-    if sched.mm_gate() {
+    if !klock.stray_stack() && sched.mm_gate() {
         return f
     }
     die()
@@ -272,10 +275,14 @@ def selftest():
     def edit(path, a, b):
         assert GOOD[path].count(a) >= 1, a
         return {**GOOD, path: GOOD[path].replace(a, b, 1)}
-    refuse = '    if klock.stray_stack() {\n        return false\n    }\n'
-    cases = [('green', GOOD, ''), ('the gate as it was', edit(SCHED, refuse, ''), 'c'),
-             ('the refusal after the give', edit(SCHED, refuse + '    klock.give_for_call()\n', '    klock.give_for_call()\n' + refuse), 'c'),
-             ('the refusal in a comment', edit(SCHED, refuse, '    // if klock.stray_stack() { return false }\n'), 'c'),
+    sig, guarded = 'kernel/signal/signal.lu', '!klock.stray_stack() && sched.mm_gate()'
+    cases = [('green', GOOD, ''), ('the gate as it was, nobody asks', edit(sig, guarded, 'sched.mm_gate()'), 'cg'),
+             ('the question after the gate', edit(sig, guarded, 'sched.mm_gate() && !klock.stray_stack()'), 'c'),
+             ('the question turned round', edit(sig, guarded, 'klock.stray_stack() && sched.mm_gate()'), 'c'),
+             ('either, not both', edit(sig, guarded, '!klock.stray_stack() || sched.mm_gate()'), 'c'),
+             ('the question in a comment', edit(sig, 'if ' + guarded + ' {', '/' + '/ if ' + guarded + ' {\n    if sched.mm_gate() {'), 'cg'),
+             ('a second call of the gate', edit(sig, '    die()\n', '    sched.mm_gate()\n    die()\n'), 'c'),
+             ('the question in the gate as well', edit(SCHED, 'mm_gate() -> bool {\n', 'mm_gate() -> bool {\n    if klock.stray_stack() { return false }\n'), 'g'),
              ('a give in a file\'s close', edit('kernel/block/block.lu', '    pump()\n', '    gap()\n'), 'c'),
              ('a wait at a process\'s end', edit('kernel/signal/signal.lu', '    files.close_all()\n', '    sched.mm_restart()\n'), 'c'),
              ('a give in the switch', edit(SCHED, '    pick()\n', '    klock.leave()\n'), 'c'),
