@@ -264,3 +264,55 @@ static void row_exittold(void) {
     on(17, 0);
     say("EXIT-TOLD done");
 }
+/* --- NOTICE-PROMPT ------------------------------------------------------------------------------------------------------
+   The parent told by another processor's switch while it runs. In every row above it sleeps, and a sleeper looks for a
+   signal as it wakes. Here it calls getppid in a loop (`calls`) or spins in ring 3 (`spins`) from the child's exit_group,
+   while the held thread still stands on its processor, until its handler has run, so the raise must reach it at its next return to ring 3, also in a kernel that remembers that
+   a thread has nothing to take and skips the look. `skipped`: the returns whose look was skipped between the child's
+   exit_group and the handler, by /proc/pax-held's `ret-ways` line; -1 where there is none. The child is `waitid`'s. */
+#define NP_ROUNDS 15
+static L np_skipped(void) {
+    static char b[16384];
+    L n = readfile("/proc/pax-held", b, sizeof b), v = 0;
+    static const char key[] = "\nklock-held ret-ways fast ";
+    const char *p = n > 0 ? find(b, b + n, key) : 0;
+    if (!p) return -1;
+    for (p += sizeof key - 1; p < b + n && *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
+    return v;
+}
+static void np_run(int spins, volatile U *w, U until) {
+    while (!*w && rdtsc() < until) {
+        if (spins) for (int i = 0; i < 1000 && !*w; i++) __asm__ volatile("pause");
+        else sc(NR_GETPPID, 0, 0, 0);
+    }
+}
+static int np_round(int spins, int r) {
+    struct ln l;
+    int st = 0, junk;
+    memset((void *)NX, 0, sizeof *NX);
+    NX->cpu = -1;
+    nx_seen = 0;
+    L c = fork();
+    if (!c) nx_child(NX_WAITID, 1);
+    nx_upto(&NX->ended, 8000); /* asleep until then: busy, it would keep the child from finding its thread placed */
+    L before = np_skipped();
+    np_run(spins, &nx_seen, rdtsc() + cycles_of_ms(3000));
+    U told = nx_seen, at = rdtsc();
+    L answer = wait4(c, &st, WNOHANG, 0), after = np_skipped(); /* the one question, on the signal */
+    nap(20000000);
+    l.n = 0; ls(&l, spins ? "EXIT-PROMPT spins " : "EXIT-PROMPT calls "); ld(&l, (U)r); ls(&l, " child "); lsd(&l, c);
+    ls(&l, " told "); ls(&l, told ? "yes" : "no"); ls(&l, " answer "); lsd(&l, answer); ls(&l, " status "); lx(&l, (U)(unsigned)st);
+    ls(&l, " signals "); ld(&l, nx_seen); ls(&l, " skipped "); lsd(&l, before < 0 || after < 0 ? -1 : after - before);
+    ls(&l, " after-ms "); lsd(&l, NX->ended ? (L)(us_of(at - NX->ended) / 1000) : -1); ls(&l, " cpu "); lsd(&l, NX->cpu); le(&l);
+    if (answer == c) return 1;
+    for (U end = rdtsc() + cycles_of_ms(5000); rdtsc() < end; nap(5000000)) if (wait4(c, &junk, WNOHANG, 0) == c) return 1;
+    return 0;
+}
+static void row_exitprompt(void) {
+    NX = shared_page();
+    on(17, nx_hit);
+    for (int spins = 0; spins < 2; spins++)
+        for (int r = 0; r < NP_ROUNDS; r++) if (!np_round(spins, r)) { say("EXIT-PROMPT a round did not end"); return; }
+    on(17, 0);
+    say("EXIT-PROMPT done");
+}
