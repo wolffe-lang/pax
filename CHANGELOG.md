@@ -148,6 +148,22 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   memory is held on another processor, in five shapes, 40 rounds each. The test kernel counts the times it gives the
   kernel lock back there. STACK-GIVE wants none, and at least 20 forced cases in each shape.
 
+- **A parent is told of a child's end once it can collect it** (pax#1112). When a process with several threads ended while
+  one of them was still on another processor, SIGCHLD came at once, but wait4 with WNOHANG answered that nothing had ended
+  until that thread had left, and no second signal came. A program that asks once for each signal, as `timeout` does, then
+  waited for good or until a limit of its own. The signal is now sent when the last thread has left its processor, as on
+  Linux. The same holds for a tracer; one that is not the parent could sleep for good even in a wait4 without WNOHANG, and
+  is now woken. A child whose parent ends in the meantime is told to the process that inherits it. A child with one thread
+  is told as before. tests/mpx6-smp: WAITID-NOTICE, TRACE-NOTICE-PROC, TRACE-NOTICE-THREAD, TRACE-NOTICE-BLOCK, NOTICE-HEIR,
+  NOTICE-PROMPT (a parent that runs from the end until it is told) and NOTICE-STATIC.
+
+- **A test that asks for a child at the moment its parent is told of its end** (pax#1112). tests/mpx6-smp has a kind
+  `exitnotice`, at 2 and 4 processors. A child with three threads ends itself while the test kernel holds one of them on
+  another processor for 200 ms. WAIT-NOTICE wants wait4 with WNOHANG, called once when SIGCHLD arrives, to answer the child
+  and its status, as Linux does, and exactly one signal. Children with one thread are the control. A
+  round whose parent stopped waiting before the child had ended is not read, and too few rounds left is no reading. A
+  child that is there to collect though no signal came is a failure.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast

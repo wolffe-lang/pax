@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -138,6 +138,14 @@
 #     for a wait while the processor stands on another thread's kernel stack: five shapes of a thread with a signal to
 #     take switched in on another thread's stack, 40 rounds each, its space's mm word held on another processor; the
 #     test build counts the gives made there (0 wanted) and the forced cases (20 at least a shape);
+#   - pax#1112: the exitnotice kind (`exitnotice`, the test build at 2, 4 and 16 given `pax.slowleave=200`): WAIT-NOTICE, a
+#     child's SIGCHLD comes when the child can be collected: 30 rounds whose child ends itself with a thread on an
+#     application processor, which the test build holds 200 ms (20 at least so held, by its own line), and 5 whose child
+#     has one thread; wait4(WNOHANG) asked once on the signal must answer the child, and one signal must come;
+#     the same of everyone else told of an end, 25 rounds and 3 each: WAITID-NOTICE (waitid), TRACE-NOTICE-PROC and
+#     TRACE-NOTICE-THREAD (a tracer that is not the parent, of a process and of one thread), TRACE-NOTICE-BLOCK (that
+#     tracer asleep in wait4), NOTICE-HEIR (the parent ends before the held thread has gone); NOTICE-STATIC, from source;
+#     NOTICE-PROMPT, 30 rounds whose parent runs, in a loop of calls or in ring 3, from the end until it is told;
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -196,7 +204,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -208,8 +216,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock|stackgive) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock|stackgive|exitnotice) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -253,6 +261,7 @@ python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the 
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is never given on another thread's stack
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
+python3 -I -B tests/mpx6-smp.d/exit-told.py --selftest # pax#1112: an end is told once it can be collected
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
@@ -298,6 +307,7 @@ python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-D
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPERMIT-PRODUCERS, RPERMIT-REACH, RPERMIT-KEYS
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
 python3 -I -B tests/mpx6-smp.d/stack-give.py . || rc=1 # pax#1109: STACK-GIVE-STATIC
+python3 -I -B tests/mpx6-smp.d/exit-told.py . || rc=1 # pax#1112: NOTICE-STATIC
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
@@ -373,11 +383,12 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "text-fail: pax.smpdebug pax.textpad=9000 pax.textfail=1:/bin/textprobe fail"
         "text-cap: pax.smpdebug pax.textpad=40000:/bin/textprobe cap"
         "stackgive: pax.smpdebug:/bin/smpprobe stackgive"
+        "exitnotice: pax.slowleave=200 pax.smpdebug:/bin/smpprobe exitnotice"
         "clock::/bin/smpprobe clock")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck|tscwait|tscfallback|zerocheck|text-reads|text-fail|text-cap|stackgive) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|wake|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|pickclash|pickclashtcg|picksame|exitoff|rsscheck|tscwait|tscfallback|zerocheck|text-reads|text-fail|text-cap|stackgive|exitnotice) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -789,6 +800,13 @@ for tier in $tiers; do
         if asked stackgive; then
             for n in 2 4 16; do
                 BOOT_ROW=STACK-GIVE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-stackgive-$n.log" "$fw" "$img/stackgive.iso" 300 0 --kind stackgive --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
+        # pax#1112: SIGCHLD and wait4(WNOHANG) at a child's end while a thread of it is held on an application processor
+        # (tests/mpx6-smp.d/notice-probe.h, the test build given `pax.slowleave=200`); a kernel panic ends the boot at its line
+        if asked exitnotice; then
+            for n in 2 4 16; do
+                BOOT_ROW=WAIT-NOTICE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-exitnotice-$n.log" "$fw" "$img/exitnotice.iso" 300 0 --kind exitnotice --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
         # the clock answer, the shipped kernel at 1, 4 and 16 (tests/mpx6-smp.d/clock-probe.h): a kernel panic ends the
