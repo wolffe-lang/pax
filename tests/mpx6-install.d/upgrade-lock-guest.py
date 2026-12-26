@@ -86,7 +86,7 @@ def script(session, fs, uuids):
                  f'ask damaged-status 0 /root {up} status', f'ask damaged-status-user 1000 /root {up} status',
                  'remove /etc/pax-install/package-state', f'sample arm /{LOCK} 0 /root {up} arm',
                  f'ask armed-status 0 /root {up} status', f'sample boot /{LOCK} 0 /root {up} boot',
-                 f'ask other-arm {other} arm', f'umount {b}']
+                 f'ask other-arm {other} arm', f'ask enroll-running 0 / /bin/probe enroll-target {b}', f'umount {b}']
     else:
         a, b = '/mnt/target', '/mnt/b'
         lock = f'{a}/{LOCK}'
@@ -102,9 +102,11 @@ def script(session, fs, uuids):
                  f'sample apply {lock} 0 / {up} apply', f'ask nothing-armed {first} disarm',
                  f'ask unmarked-arm 0 {b}/root {up} --root {b} arm',
                  f'ask unmarked-disarm 0 {b}/root {up} --root {b} disarm',
-                 f'ask enroll 0 / /bin/probe enroll {b} {uuids[1]}', f'ask enrolled 0 / /bin/probe state {b}',
-                 f'umount {b}', f'mount /dev/sdc2 {b} {fs}', f'ask enrolled-again 0 / /bin/probe enroll {b} {uuids[1]}',
-                 f'ask admitted 0 / /bin/probe admit {b} exclusive mounted', f'umount {b}', f'umount {a}']
+                 f'ask enroll-elsewhere 0 / /bin/probe enroll-target {b}', f'umount {b}', f'umount {a}',
+                 f'mount /dev/sdc2 {a} {fs}', f'ask enroll-user 1000 / /bin/probe enroll-target {a}',
+                 f'ask enroll 0 / /bin/probe enroll-target {a}', f'ask enrolled 0 / /bin/probe state {a}',
+                 f'umount {a}', f'mount /dev/sdc2 {a} {fs}', f'ask enrolled-again 0 / /bin/probe enroll-target {a}',
+                 f'ask admitted 0 / /bin/probe admit {a} exclusive mounted', f'umount {a}']
     return '\n'.join(lines) + '\n'
 
 
@@ -143,6 +145,7 @@ def judge(tag, text, session):
         row('boot', 0, 'the armed upgrade was not applied')
         fact('GAPS', 'boot', 'none')
         row('other-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
+        row('enroll-running', 0, 'refused 1 target-lock-session')
     else:
         row('arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdb')
         fact('TRY', 'only-the-lock', '0')
@@ -161,6 +164,8 @@ def judge(tag, text, session):
         row('nothing-armed', 0, 'nothing is armed')
         row('unmarked-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
         row('unmarked-disarm', 0, 'disarmed')
+        row('enroll-elsewhere', 0, 'refused 1 target-lock-session')
+        row('enroll-user', 0, 'refused 1 target-lock-session')
         row('enroll', 0, 'held complete')
         row('enrolled', 0, 'complete')
         row('enrolled-again', 0, 'held complete')
