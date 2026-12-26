@@ -576,7 +576,7 @@ pub fn gone_of(o: u64) -> u64 {
     if r == 0 {
         return 0
     }
-    if r == SOLE { word(a, E_GONE) } else { get(NODES, r, E_GONE) }
+    if r == SOLE { word(a, E_GONE) } else { if first(r) != o { 0 } else { get(NODES, r, E_GONE) } }
 }
 
 pub fn set_gone(h: u64, f: u64) {
