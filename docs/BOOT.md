@@ -1821,6 +1821,67 @@ keeps its saves list and saves under `~/.cub/`.
 
 
 
+## One lock for an installed system
+
+Two programs change an installed PAX: the system updater (`pax-boot`, `pax-upgrade`, `pax-install --upgrade`) and the
+package tool. Each has a lock of its own, which the other does not know. `user/targetlock` is the code for one lock
+they can share. **No program uses it yet**, and it does not allow package installs on a running system.
+
+A root that takes part holds:
+
+| Path | What it is |
+|---|---|
+| `/var/lib/pax-update/` | a directory, 0700, root's |
+| `/var/lib/pax-update/lock` | the lock file: 0600, root's, one link, always empty |
+| `/var/lib/pax-update/target` | the marker: 0600, root's, one link, 64 bytes |
+| `/etc/pax-install/target-lock` | the witness: the marker again, 0644, so that a lost lock is noticed |
+
+The marker is two lines, each ending in a newline, with nothing before or after them. The UUID is the unique GUID of
+the root's own partition, in lowercase:
+
+```text
+pax-target-lock 1
+partuuid 01234567-89ab-cdef-0123-456789abcdef
+```
+
+`1` is the version of these rules. A program that meets another version refuses. Nothing changes, replaces or
+recreates these files once they are there. The lock file's contents never say who holds it; the kernel does
+(`flock(2)`).
+
+**States.** A root with none of these names is *absent*: an older installation. With the lock, its marker and the
+witness all sound it is *complete*; with only the witness missing it is *lock-only*, and still has a lock to take.
+Names left by an interrupted setup (`pax-update.new`, `target-lock.new`) and no lock make it *incomplete*. Everything
+else is *malformed* and is refused: a wrong owner, mode, type, size or link count, a link, an unknown text, one name
+without another. So is a root whose package tool recorded that it was initialized
+(`/etc/pax-install/package-state`) but whose lock is gone. A path that cannot be looked at is *unreadable*, never
+absent.
+
+**Taking it.** The lock is tried once and never waited for: exclusive for a program that writes, shared for one that
+reads. Files are opened relative to held directories, no link is followed, and a FIFO cannot make the program wait.
+After the lock is held, everything is looked at again and must be exactly as it was. Exit status 7 means that another
+program holds the lock, and nothing else does; every other refusal is 1, with its own word. On a root mounted beside
+the running one, the root directory itself is locked first, in the same kind. On the running root it is not, because
+any user could then stop every update by locking `/`.
+
+**The disk.** A lock is worth nothing if the program then writes another disk. Under the lock, the disk is found from
+the held root itself:
+
+1. the root's device number has exactly one line in `/proc/self/mountinfo`, for the root of an ext2, ext3 or ext4
+   volume, and the held directory **is** that mount point: the same device and inode. A directory inside the volume has
+   the same device number and is refused. The kernel writes that table into one page and cuts it there without saying
+   so, so a table of exactly 4,096 bytes is refused;
+2. `/sys` gives the partition, its disk, and their sizes in sectors. It must be the disk's second partition;
+3. both copies of the disk's partition table are read and must be sound and agree. The second partition must be where
+   `/sys` says, right behind an EFI partition that starts at sector 4096;
+4. that partition's GUID must be the marker's. A copied tree brings a marker that names another partition.
+
+The second copy of the table is looked for where the first says it is, so a disk that was enlarged afterwards is still
+proven. A disk with one damaged copy is refused, and the bad copy is named, although the kernel can boot from it.
+Two disks that are exact copies of each other cannot be told apart by any of this; do not attach both.
+
+`tests/mpx6-install --only target-lock` runs the shared cases (`tests/target-lock.d/cases.py`), which another program
+that takes this lock can run too. `--only target-lock-guest` asks the same code about real mounts in a guest.
+
 ## Package recovery at boot
 
 On an installed disk the filesystem replays its journal before starting userspace.
