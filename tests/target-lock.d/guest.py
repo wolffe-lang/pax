@@ -49,6 +49,8 @@ WANT = {
     'table-bytes': '4096',
     'cut-table': 'refused mount-table-cut',
     'whole-table-again': f'proven vda2 vda {START} {SIZE} {A}',
+    'full-table-bytes': '4096 whole',
+    'full-table': 'refused mount-table-cut',
     'root-inode': '2',
 }
 
