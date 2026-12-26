@@ -37,7 +37,7 @@ SCOPE = ('tree', 'files', 'ofile', 'volume', 'ext2', 'journal', 'block', 'pty', 
 GUARDS = ('klock', 'klock+read', 'call', 'cpu')
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
-    'tree': [('state', {'st': 0, 'put_st': 0, 'st_now': 0, 'put_st_now': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
+    'tree': [('state', {'st': 0, 'put_st': 0, 'st_now': 0, 'put_st_now': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2, 'ig_now': -1, 'ip_now': -2}, r'I_'),
              ('volf', {'vf': 0, 'put_vf': 0, 'mw': -1, 'put_mw': -2}, r'(VF_|M_)')],
     'block': [('state', {'st': 0, 'put_st': 0, 'counter': 0, 'kbump': 0}, r'(S_(?!PT_)|K_)'),
               ('ptable', {'pt': 0, 'put_pt': 0}, r'(S_PT_|H_P$|H_B$|HX_)'),

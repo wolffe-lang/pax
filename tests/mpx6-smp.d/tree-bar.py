@@ -42,12 +42,12 @@ import tempfile
 
 parse = runpy.run_path(str(pathlib.Path(__file__).with_name('fs-census.py')))['parse']
 WORDS = ('I_MODE', 'I_SIZE', 'I_ROOT', 'I_DEPTH', 'I_BACK', 'I_BACKLEN', 'I_VW', 'I_VSA', 'I_VSB')
-INODE = r'(?<![\w.])ip\((?:[^(),]|\((?:[^()]|\([^()]*\))*\))+, '  # ip( and its first argument, whatever it is
+INODE = r'(?<![\w.])ip(?:_now)?\((?:[^(),]|\((?:[^()]|\([^()]*\))*\))+, '  # ip( and its first argument, whatever it is
 CONST = re.compile(r'^(?:pub )?const (I_[A-Z0-9_]+): u64 = (\d+)', re.M)
-SITE = [('word', re.compile(INODE + r'(?!I_[A-Z0-9_]+,)')), ('wr', re.compile(r'(?<![\w.])wr\(')), ('give', re.compile(r'(?<![\w.])give\(')),
+SITE = [('word', re.compile(INODE + r'(?!I_[A-Z0-9_]+,)')), ('wr', re.compile(r'(?<![\w.])wr(?:_now)?\(')), ('give', re.compile(r'(?<![\w.])give\(')),
     ('side', re.compile(r'(?<![\w.])put_side\(')), ('bytes', re.compile(r'(?<![\w.])(?:bcopy|zero|from_user)\('))]
 # the accessors and the marks themselves
-PLUMBING = {'wr', 'ip', 'put_side', 'give', 'bcopy', 'zero', 'from_user', 'to_user', 'put_st', 'put_vf', 'put_mw',
+PLUMBING = {'wr', 'ip', 'wr_now', 'ip_now', 'put_side', 'give', 'bcopy', 'zero', 'from_user', 'to_user', 'put_st', 'put_vf', 'put_mw',
             'bar_readers', 'unbar_readers', 'put_bar'}
 CLASSES = ('barred', 'within', 'publish', 'fresh', 'dir', 'memory', 'private', 'held')
 B, W, P, F, D, M, V, H = CLASSES
