@@ -154,8 +154,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   waited for good or until a limit of its own. The signal is now sent when the last thread has left its processor, as on
   Linux. The same holds for a tracer; one that is not the parent could sleep for good even in a wait4 without WNOHANG, and
   is now woken. A child whose parent ends in the meantime is told to the process that inherits it. A child with one thread
-  is told as before. tests/mpx6-smp: WAITID-NOTICE, TRACE-NOTICE-PROC, TRACE-NOTICE-THREAD, TRACE-NOTICE-BLOCK, NOTICE-HEIR
-  and NOTICE-STATIC.
+  is told as before. tests/mpx6-smp: WAITID-NOTICE, TRACE-NOTICE-PROC, TRACE-NOTICE-THREAD, TRACE-NOTICE-BLOCK, NOTICE-HEIR,
+  NOTICE-PROMPT (a parent that runs from the end until it is told) and NOTICE-STATIC.
 
 - **A test that asks for a child at the moment its parent is told of its end** (pax#1112). tests/mpx6-smp has a kind
   `exitnotice`, at 2 and 4 processors. A child with three threads ends itself while the test kernel holds one of them on
