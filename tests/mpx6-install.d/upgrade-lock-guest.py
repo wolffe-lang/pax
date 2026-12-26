@@ -42,8 +42,8 @@ def say(name, ok, why=''):
 
 
 def installed(pb, pu, d, name, fs, kernel, marked, packages=False):
-    """A disk as an image install leaves it, with a newer image received by root and, with `packages`, the package tool's
-    state at rest: (image, tree, PARTUUID)."""
+    """A disk as an image install leaves it, with a newer image received by root and, with `packages`, the package
+    tool's state at rest: (image, tree, PARTUUID)."""
     root, img = d / f'{name}-root', d / f'{name}.img'
     for p in ('etc/pax-install', 'var/lib', 'var/log', 'root/.pax-upgrade', 'dev', 'proc', 'sys', 'tmp', 'mnt', 'bin'):
         (root / p).mkdir(parents=True)
@@ -94,7 +94,8 @@ def script(session, fs, uuids):
                  f'ask damaged-status 0 /root {up} status', f'ask damaged-status-user 1000 /root {up} status',
                  'remove /etc/pax-install/package-state', f'sample arm /{LOCK} 0 /root {up} arm',
                  f'ask armed-status 0 /root {up} status', f'sample boot /{LOCK} 0 /root {up} boot',
-                 f'ask other-arm {other} arm', f'ask enroll-running 0 / /bin/probe enroll-target {b} yes', f'umount {b}']
+                 f'ask other-arm {other} arm',
+                 f'ask enroll-running 0 / /bin/probe enroll-target {b} yes', f'umount {b}']
     else:
         a, b = '/mnt/target', '/mnt/b'
         lock = f'{a}/{LOCK}'
