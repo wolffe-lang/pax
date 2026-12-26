@@ -62,14 +62,17 @@ int main(int argc, char **argv) {
     on("/dev/vdb2", "/mnt/b", fs);
     on("/dev/vdc2", "/mnt/c", fs);
     on("/dev/vdd2", "/mnt/d", fs);
-    on("/dev/vde2", "/mnt/e", fs);
-    on("/dev/vdf2", "/mnt/f", fs);
+    on("/dev/sdb2", "/mnt/e", fs);
+    on("/dev/sdc2", "/mnt/f", fs);
     ask("mounted-root", "root", "/mnt/b", NULL, NULL);
     ask("mounted-admit", "admit", "/mnt/b", "exclusive", "mounted");
     ask("copied-tree", "admit", "/mnt/c", "exclusive", "mounted");
     ask("unmarked", "admit", "/mnt/d", "exclusive", "mounted");
     ask("damaged-second-table", "admit", "/mnt/e", "exclusive", "mounted");
     ask("enlarged-disk", "admit", "/mnt/f", "exclusive", "mounted");
+    off("/mnt/c"); /* the kernel has eight mounts */
+    off("/mnt/e");
+    off("/mnt/f");
     /* A directory inside the running volume, with a sound copy of its lock. */
     ask("nested-state", "state", "/nested", NULL, NULL);
     ask("nested-root", "root", "/nested", NULL, NULL);

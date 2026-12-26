@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The target lock on real mounts: a PAX guest with six installed-shaped disks (Linux, KVM or TCG).
+Four are virtio, which is all the kernel brings up, and two are SATA beside the stick: sdb and sdc.
 
     guest.py PROBE PAXEXT2 STICK WORK [--fs ext3,ext4] [--firmware bios,uefi] [--cpus 4] [--accel kvm]
 
@@ -31,7 +32,7 @@ WANT = {
     'copied-tree': 'refused 1 target-lock-foreign',
     'unmarked': 'admitted absent vdd2 vdd',
     'damaged-second-table': 'refused 1 target-disk-unproven',
-    'enlarged-disk': 'admitted complete vdf2 vdf',
+    'enlarged-disk': 'admitted complete sdc2 sdc',
     'nested-state': 'complete',
     'nested-root': 'refused root-not-mount-point',
     'nested-admit': 'refused 1 target-disk-unproven',
@@ -82,12 +83,13 @@ def disk(path, root, uuid, fs, paxext2, extra=0, break_second=False):
         head[-cases.SECTOR + 40] ^= 1
     with open(path, 'wb') as f:
         f.write(head[:START * 512])
+        f.seek((DISK - 33) * 512)
+        f.write(head[-33 * 512:])
         f.truncate(sectors * 512)
     profile = ['--ext4-root'] if fs == 'ext4' else ['--journal', '4096']
     run(paxext2, '--from', root, '--label', 'pax-root', '--offset', START * 512, *profile, SIZE * 512, path)
-    with open(path, 'r+b') as f:
-        f.seek((DISK - 33) * 512)
-        f.write(head[-33 * 512:])
+    if path.stat().st_size != sectors * 512:
+        raise SystemExit(f'guest.py: the formatter changed the size of {path}')
 
 
 def firmware():
@@ -106,7 +108,8 @@ def boot(o, work, stick, disks, fw, log):
     if o.accel == 'kvm':
         cmd += ['-cpu', 'host']
     for i, d in enumerate(disks):
-        cmd += ['-drive', f'file={d},if=none,id=d{i},format=raw', '-device', f'virtio-blk-pci,drive=d{i}']
+        device = 'virtio-blk-pci' if i < 4 else f'ide-hd,bus=ahci.{i - 3}'
+        cmd += ['-drive', f'file={d},if=none,id=d{i},format=raw', '-device', f'{device},drive=d{i}']
     if fw == 'uefi':
         code, plain = firmware()
         shutil.copyfile(plain, work / 'vars.fd')
