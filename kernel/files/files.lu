@@ -293,7 +293,7 @@ const LK_EX: u64 = 2
 // file's text's words) for what `/proc/<pid>/fd/N` reads: the directory
 // the file was opened in (its inode + 1, held while the open file lives).
 // The text the link reads once the name is gone (`<path> (deleted)`) is the
-// file's, in a frame its node's record names (kernel/ofile's N_GONE).
+// file's, in a frame kernel/ofile keeps the name of (E_GONE).
 const O_DIRI: u64 = 5
 const O_LARGEFILE: u64 = 0x8000 // px50: what fdinfo's flags show for every file `open` made (x86-64, measured)
 /// /proc/sys/fs/file-nr's third number, the most open files there can be:
@@ -631,8 +631,8 @@ fn put_ofw(i: u64, w: u64, v: u64) {
     ofile.put(ofile.FILES, i + 1, w, v)
 }
 
-/// Whether what a kind opens has a record of its own (kernel/ofile's
-/// nodes): who writes it, who locks it, who has it open.
+/// Whether what a kind opens can have several openers that share something
+/// (kernel/ofile's nodes): who writes it, who locks it, who has it open.
 fn noted(k: u64) -> bool {
     k == K_FILE || k == K_DIR || k == K_PIPE || k == K_BLK || k == K_INET || k == K_TCP
 }
@@ -792,15 +792,14 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
 /// memory for it (nothing changed; for a caller who is not `root`, above
 /// kernel/frames' ROOT_FLOOR).
 fn of_new(k: u64, n: u64, flags: u64, root: bool) -> u64 {
-    let o = ofile.make(ofile.FILES, root)
+    let (o, at) = ofile.make(ofile.FILES, root)
     if o == 0 {
         return 0
     }
-    if noted(k) && !ofile.join(o, n, root) {
-        ofile.release(ofile.FILES, o)
+    if noted(k) && !ofile.join(o, at, n, root) {
+        ofile.release(ofile.FILES, o, at)
         return 0
     }
-    let at = ofile.at(o)
     ofile.put_word(at, O_KIND, k)
     ofile.put_word(at, O_NODE, if k == K_EVENT { n | o } else { n }) // an eventfd's node is its own open file
     ofile.put_word(at, O_FLAGS, flags & !O_CLOEXEC)
@@ -851,11 +850,11 @@ fn of_drop(o: u64) {
     }
     // What this kind keeps in the record is read before the record goes.
     let held = ofile.word(at, O_TEXT) // a /proc file's text, or the directory a file was opened in
-    let gone = ofile.leave(o) // the node's last opener: a removed file's text
+    let gone = ofile.leave(o, at) // the node's last opener: a removed file's text
     // px24: a registration lasts as long as its open file (epoll(7)): its
     // serial is nobody's from here on. A dead one answers nothing, so no
     // waiter has a reason to look again.
-    ofile.release(ofile.FILES, o)
+    ofile.release(ofile.FILES, o, at)
     if gone != 0 {
         frames.free(gone)
     }

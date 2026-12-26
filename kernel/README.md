@@ -1184,7 +1184,7 @@ so that an open at a frame's edge costs what any other does. There were
 
 | module | what |
 |---|---|
-| `ofile/` | new: the records, their free list, a serial for each open file that no other ever has; and a record for each thing that is open (a file, a directory, a pipe, a block device, a network socket): how many openers can write it, its `flock` holders, a removed file's text, the list of its openers |
+| `ofile/` | new: the records, their free list, a serial for each open file that no other ever has; and what the openers of one thing share (a file, a directory, a pipe, a block device, a network socket): how many can write it, its `flock` holders, a removed file's text, the list of its openers. One opener keeps it in its own record; a second makes a record for it |
 | `files/` | the walks over every open file are gone: `has_writer` (execve), `lock_conflict` (flock), `mark_gone` (unlink, one frame a file where it was one an opener), `writer_on` (a remount), `sock_owner` (fstat of a network socket), `open_files`; `moved` (rename) looks at the openers of the file it moves |
 | `event/` | an eventfd's counter is in its open file's record; a registration keeps its open file's serial |
 | `frames/` | `ROOT_FLOOR`, 2,048 frames (8 MiB), and `alloc_for(root)`: open files, what they have open and epoll objects of a user who is not root are refused, -ENOMEM, when they would take the free memory below it |

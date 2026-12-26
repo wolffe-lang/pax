@@ -35,12 +35,17 @@
 //! A number is always looked up through the two levels, so a stale one
 //! reaches a record or nothing, never a page that is something else's now.
 //!
-//! **A node's record** is found from the node by a hash, or from an open
-//! file's word F_NREC. It lives while it has openers, and keeps: how many
-//! have it open for writing; the `flock` locks its openers hold, as a
-//! count of the shared and the one exclusive holder; the frame with the
-//! text a removed file's links read; and the list of its openers. Each of
-//! these was a walk over every open file in the system.
+//! **What a node's openers share**: how many have it open for writing;
+//! their `flock` locks, as a count of the shared and the one exclusive
+//! holder; the frame with the text a removed file's links read; and the
+//! list of the openers. Each of these was a walk over every open file in
+//! the system. While a node has had one opener only, all of it is in that
+//! open file's own record, which most opens never leave. When a second
+//! comes (`share`), the node gets a record of NODES, and keeps it until its
+//! last opener goes. Either stands in the node's bucket of a hash (`E_*`,
+//! the same words in both), under a name: a node record's number, or an
+//! open file's with the bit SOLE. An open file's word F_NREC says which:
+//! 0 for a kind that shares nothing, SOLE, or a number.
 //!
 //! **Whose memory.** `make`, `join` and `room` are told whether the caller
 //! is root: for anyone else the frames come from above kernel/frames'
@@ -72,36 +77,46 @@ const REFS: u64 = 0
 const FREE_NEXT: u64 = 1
 const FREE_PREV: u64 = 2
 
-// An open file's words 1 to 7 are kernel/files' (O_*).
+// An open file's words 1 to 7 are kernel/files' (O_*): the maker writes 1 and
+// 2, `make` clears the others.
 const F_SERIAL: u64 = 8
-/// An open file's node record (0: a kind that has none).
+/// What an open file's node is kept in: 0 nothing (a kind that shares
+/// nothing), SOLE its own record, else a node record's number.
 const F_NREC: u64 = 9
-/// The next opener of the same node.
+/// The next opener of the same node, when it has a node record.
 const F_NEXT: u64 = 10
 const F_PREV: u64 = 11
-/// Four words for the kind's own use (an eventfd's counter, kernel/event).
+/// A sole opener's `flock` lock, for the node record a second would need.
+const F_LOCK: u64 = 15
+/// Four words for the use of a kind that shares nothing (an eventfd's
+/// counter, kernel/event); not cleared.
 pub const F_OWN: u64 = 12
 
-/// A node record's words: the node.
-const N_NODE: u64 = 3
-const N_NEXT: u64 = 4 // the bucket's list
-const N_PREV: u64 = 5
-/// How many openers can write it.
-const N_WRITERS: u64 = 6
-/// How many hold a shared `flock` lock on it, and the open file that holds
-/// the exclusive one (0 none).
-const N_SHARED: u64 = 7
-const N_EXCL: u64 = 8
-/// The frame with a removed file's text (kernel/files' `mark_gone`; 0 none).
-const N_GONE: u64 = 9
+/// A name with this bit is an open file that is its node's sole opener.
+const SOLE: u64 = 0x8000000000000000
+
+// The words of what stands in a bucket, an open file or a node record: the
+// bucket's list, the node, the frame with a removed file's text
+// (kernel/files' `mark_gone`; 0 none), and how many openers can write it.
+const E_NEXT: u64 = 10
+const E_PREV: u64 = 11
+const E_NODE: u64 = 12
+const E_GONE: u64 = 13
+const E_WRITERS: u64 = 14
+
+/// A node record's others: how many hold a shared `flock` lock on it, and
+/// the open file that holds the exclusive one (0 none).
+const N_SHARED: u64 = 3
+const N_EXCL: u64 = 4
 /// Its first opener (`F_NEXT` leads to the others).
-const N_FIRST: u64 = 10
+const N_FIRST: u64 = 5
 
 // pax_of_state's words: two each, one a table.
 const S_FREE: u64 = 0 // the first free record
 const S_LIVE: u64 = 2 // records in use
 const S_SERIAL: u64 = 4 // the last serial given
 const S_EMPTY: u64 = 6 // frames none of whose records is in use: one at most
+const S_SOLE: u64 = 8 // nodes with no record of their own (one word)
 const S_WRITERS: u64 = 16 // sixteen: files open for writing, by kernel/tree's `store`
 
 const BUCKETS: u64 = 512
@@ -190,6 +205,11 @@ pub fn word(a: u64, w: u64) -> u64 {
 
 pub fn put_word(a: u64, w: u64, v: u64) {
     wr(a + w * 8, v)
+}
+
+/// Nodes somebody has open.
+pub fn nodes() -> u64 {
+    sw(S_LIVE + NODES) + sw(S_SOLE)
 }
 
 /// Records of table `t` in use.
@@ -320,39 +340,42 @@ pub fn room(root: bool) -> bool {
     (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.available() >= kept + 4
 }
 
-/// A new record of table `t`, held once, its other words 0: its number, or
-/// 0 when there is no memory for it. An open file has its serial.
-pub fn make(t: u64, root: bool) -> u64 {
+/// A new record of table `t`, held once: its number and its address, or
+/// (0, 0) when there is no memory for it. An open file has its serial and
+/// words 3 to 7 at 0; what is said of its node is `join`'s, and what
+/// a kind keeps in F_OWN its own to begin. A node record has no openers and
+/// no locks; its E_* words are `share`'s.
+pub fn make(t: u64, root: bool) -> (u64, u64) {
     if sw(S_FREE + t) == 0 && !grow(t, root) {
-        return 0
+        return (0, 0)
     }
     let n = sw(S_FREE + t)
-    let a = rec(t, n)
-    free_unlink(t, n, a)
-    var w: u64 = 1
-    while w < REC_WORDS {
-        put_word(a, w, 0)
-        w += 1
-    }
-    put_word(a, REFS, 1)
     let m = mid_at(t, n)
     let c = rd(m)
+    let a = frames.hhdm() + (c & !COUNT) + ((n - 1) % RECS) * REC_WORDS * 8
+    free_unlink(t, n, a)
     wr(m, c + 1)
     if c & COUNT == 0 {
         put_sw(S_EMPTY + t, sw(S_EMPTY + t) - 1)
     }
     put_sw(S_LIVE + t, sw(S_LIVE + t) + 1)
+    put_word(a, REFS, 1)
+    var w: u64 = 3
+    while w < F_SERIAL {
+        wr(a + w * 8, 0)
+        w += 1
+    }
     if t == FILES {
+        put_word(a, F_NREC, 0)
         let id = sw(S_SERIAL) + 1
         put_sw(S_SERIAL, id)
         put_word(a, F_SERIAL, id)
     }
-    n
+    (n, a)
 }
 
-/// Record `n` of table `t` is nobody's any more.
-pub fn release(t: u64, n: u64) {
-    let a = rec(t, n)
+/// Record `n` of table `t`, at `a`, is nobody's any more.
+pub fn release(t: u64, n: u64, a: u64) {
     if word(a, REFS) == 0 {
         panic.fail("ofile: a record given back twice", n)
     }
@@ -384,47 +407,76 @@ fn bucket_at(node: u64) -> u64 {
     base + (((node & 0xffffffff) + (node >> 56) * 97) % BUCKETS) * 8
 }
 
-/// The record of `node`; 0 when nobody has it open.
+/// The address of what stands in a bucket under the name `h`.
+fn entry(h: u64) -> u64 {
+    if h & SOLE != 0 { rec(FILES, h & !SOLE) } else { rec(NODES, h) }
+}
+
+/// `h`, at `a`, stands for `node` from here on, first in its bucket.
+fn hash_in(h: u64, a: u64, node: u64) {
+    let b = bucket_at(node)
+    let n = rd(b)
+    put_word(a, E_NODE, node)
+    put_word(a, E_NEXT, n)
+    put_word(a, E_PREV, 0)
+    if n != 0 {
+        put_word(entry(n), E_PREV, h)
+    }
+    wr(b, h)
+}
+
+/// What stands at `a` leaves its bucket.
+fn hash_out(a: u64) {
+    let p = word(a, E_PREV)
+    let n = word(a, E_NEXT)
+    if p != 0 {
+        put_word(entry(p), E_NEXT, n)
+    } else {
+        wr(bucket_at(word(a, E_NODE)), n)
+    }
+    if n != 0 {
+        put_word(entry(n), E_PREV, p)
+    }
+}
+
+/// The name of what stands for `node`; 0 when nobody has it open. For
+/// `first`, `writers_of`, `gone` and `set_gone`, before anything opens or
+/// closes.
 pub fn find(node: u64) -> u64 {
-    var r = rd(bucket_at(node))
-    while r != 0 {
-        let a = rec(NODES, r)
-        if word(a, N_NODE) == node {
-            return r
+    var h = rd(bucket_at(node))
+    while h != 0 {
+        let a = entry(h)
+        if word(a, E_NODE) == node {
+            return h
         }
-        r = word(a, N_NEXT)
+        h = word(a, E_NEXT)
     }
     0
 }
 
-/// Open file `o` opens `node`: false when there is no memory for the
-/// node's record (nothing changed).
-pub fn join(o: u64, node: u64, root: bool) -> bool {
-    var r = find(node)
-    let old = r != 0
-    if !old {
-        r = make(NODES, root)
-        if r == 0 {
-            return false
-        }
+/// Open file `o`, at `oa`, opens `node`: false when there is no memory for
+/// a node record (nothing changed). The first opener needs none.
+pub fn join(o: u64, oa: u64, node: u64, root: bool) -> bool {
+    let h = find(node)
+    if h == 0 {
+        put_word(oa, F_NREC, SOLE)
+        put_word(oa, E_GONE, 0)
+        put_word(oa, E_WRITERS, 0)
+        put_word(oa, F_LOCK, 0)
+        hash_in(o | SOLE, oa, node)
+        put_sw(S_SOLE, sw(S_SOLE) + 1)
+        return true
+    }
+    let r = if h & SOLE != 0 { share(h & !SOLE, root) } else { h }
+    if r == 0 {
+        return false
     }
     let ra = rec(NODES, r)
-    if old {
-        put_word(ra, REFS, word(ra, REFS) + 1)
-    } else {
-        let b = bucket_at(node)
-        let h = rd(b)
-        put_word(ra, N_NODE, node)
-        put_word(ra, N_NEXT, h)
-        if h != 0 {
-            put(NODES, h, N_PREV, r)
-        }
-        wr(b, r)
-    }
-    let oa = rec(FILES, o)
+    put_word(ra, REFS, word(ra, REFS) + 1)
     let f = word(ra, N_FIRST)
     put_word(oa, F_NREC, r)
     put_word(oa, F_NEXT, f)
+    put_word(oa, F_PREV, 0)
     if f != 0 {
         put(FILES, f, F_PREV, o)
     }
@@ -432,15 +484,47 @@ pub fn join(o: u64, node: u64, root: bool) -> bool {
     true
 }
 
-/// Open file `o` closes its node (its locks and its place among the
-/// writers given back before). The last opener takes the node's record
-/// with it: the answer is then the frame of a removed file's text, the
+/// The node of its sole opener `s` gets a record, `s` its one opener so
+/// far, with all that `s` kept of it: the record's number, or 0 when there
+/// is no memory for it (nothing changed).
+fn share(s: u64, root: bool) -> u64 {
+    let (r, ra) = make(NODES, root)
+    if r == 0 {
+        return 0
+    }
+    let sa = rec(FILES, s)
+    hash_out(sa)
+    hash_in(r, ra, word(sa, E_NODE))
+    put_word(ra, E_GONE, word(sa, E_GONE))
+    put_word(ra, E_WRITERS, word(sa, E_WRITERS))
+    let l = word(sa, F_LOCK)
+    if l == 1 {
+        put_word(ra, N_SHARED, 1)
+    } else if l == 2 {
+        put_word(ra, N_EXCL, s)
+    }
+    put_word(ra, N_FIRST, s)
+    put_word(sa, F_NREC, r)
+    put_word(sa, F_NEXT, 0)
+    put_word(sa, F_PREV, 0)
+    put_sw(S_SOLE, sw(S_SOLE) - 1)
+    r
+}
+
+/// Open file `o`, at `oa`, closes its node (its locks and its place among
+/// the writers given back before). With the last opener goes what was kept
+/// of the node: the answer is then the frame of a removed file's text, the
 /// caller's to free, or 0.
-pub fn leave(o: u64) -> u64 {
-    let oa = rec(FILES, o)
+pub fn leave(o: u64, oa: u64) -> u64 {
     let r = word(oa, F_NREC)
     if r == 0 {
         return 0
+    }
+    put_word(oa, F_NREC, 0)
+    if r == SOLE {
+        hash_out(oa)
+        put_sw(S_SOLE, sw(S_SOLE) - 1)
+        return word(oa, E_GONE)
     }
     let ra = rec(NODES, r)
     let p = word(oa, F_PREV)
@@ -453,70 +537,71 @@ pub fn leave(o: u64) -> u64 {
     if q != 0 {
         put(FILES, q, F_PREV, p)
     }
-    put_word(oa, F_NREC, 0)
     let left = word(ra, REFS) - 1
     if left != 0 {
         put_word(ra, REFS, left)
         return 0
     }
-    let gone = word(ra, N_GONE)
-    let hp = word(ra, N_PREV)
-    let hn = word(ra, N_NEXT)
-    if hp != 0 {
-        put(NODES, hp, N_NEXT, hn)
-    } else {
-        wr(bucket_at(word(ra, N_NODE)), hn)
-    }
-    if hn != 0 {
-        put(NODES, hn, N_PREV, hp)
-    }
-    release(NODES, r)
+    hash_out(ra)
+    let gone = word(ra, E_GONE)
+    release(NODES, r, ra)
     gone
 }
 
-/// How many openers of node record `r` can write it.
-pub fn writers_of(r: u64) -> u64 {
-    get(NODES, r, N_WRITERS)
+/// How many openers of the node under the name `h` can write it.
+pub fn writers_of(h: u64) -> u64 {
+    word(entry(h), E_WRITERS)
 }
 
-/// Node record `r`'s first opener, and the one after open file `o` (0 the
-/// end).
-pub fn first(r: u64) -> u64 {
-    get(NODES, r, N_FIRST)
+/// The first opener of the node under the name `h`, and the one after open
+/// file `o` (0 the end).
+pub fn first(h: u64) -> u64 {
+    if h & SOLE != 0 { h & !SOLE } else { get(NODES, h, N_FIRST) }
 }
 
 pub fn next(o: u64) -> u64 {
-    get(FILES, o, F_NEXT)
+    let a = rec(FILES, o)
+    if word(a, F_NREC) == SOLE { 0 } else { word(a, F_NEXT) }
 }
 
-/// The frame with the text the links of a removed file read, of node
-/// record `r` and of what open file `o` has open; 0 none.
-pub fn gone(r: u64) -> u64 {
-    get(NODES, r, N_GONE)
+/// The frame with the text the links of a removed file read, of the node
+/// under the name `h` and of what open file `o` has open; 0 none.
+pub fn gone(h: u64) -> u64 {
+    word(entry(h), E_GONE)
 }
 
 pub fn gone_of(o: u64) -> u64 {
-    let r = get(FILES, o, F_NREC)
-    if r == 0 { 0 } else { gone(r) }
+    let a = rec(FILES, o)
+    let r = word(a, F_NREC)
+    if r == 0 {
+        return 0
+    }
+    if r == SOLE { word(a, E_GONE) } else { get(NODES, r, E_GONE) }
 }
 
-pub fn set_gone(r: u64, f: u64) {
-    put(NODES, r, N_GONE, f)
+pub fn set_gone(h: u64, f: u64) {
+    put_word(entry(h), E_GONE, f)
 }
 
 /// Open file `o`'s `flock` lock goes from `had` to `now` (0 none, 1
 /// shared, 2 exclusive: kernel/files' LK_*), and its node's count of them.
 pub fn count_lock(o: u64, had: u64, now: u64) {
-    let r = get(FILES, o, F_NREC)
+    let a = rec(FILES, o)
+    let r = word(a, F_NREC)
+    if r == SOLE {
+        put_word(a, F_LOCK, now)
+        return
+    }
+    let ra = rec(NODES, r)
     if had == 1 {
-        put(NODES, r, N_SHARED, get(NODES, r, N_SHARED) - 1)
+        put_word(ra, N_SHARED, word(ra, N_SHARED) - 1)
     } else if had == 2 {
-        put(NODES, r, N_EXCL, 0)
+        put_word(ra, N_EXCL, 0)
     }
     if now == 1 {
-        put(NODES, r, N_SHARED, get(NODES, r, N_SHARED) + 1)
+        put_word(ra, N_SHARED, word(ra, N_SHARED) + 1)
     } else if now == 2 {
-        put(NODES, r, N_EXCL, o)
+        put_word(ra, N_EXCL, o)
     }
 }
 
@@ -525,24 +610,30 @@ pub fn count_lock(o: u64, had: u64, now: u64) {
 /// the lock `o` holds itself.
 pub fn lock_refused(o: u64, own: u64, exclusive: bool) -> bool {
     let r = get(FILES, o, F_NREC)
-    let ex = get(NODES, r, N_EXCL)
+    if r == SOLE {
+        return false
+    }
+    let ra = rec(NODES, r)
+    let ex = word(ra, N_EXCL)
     if ex != 0 && ex != o {
         return true
     }
     let mine: u64 = if own == 1 { 1 } else { 0 }
-    exclusive && get(NODES, r, N_SHARED) > mine
+    exclusive && word(ra, N_SHARED) > mine
 }
 
 /// Open file `o`, on a file of store `store` (kernel/tree's), can write it
 /// (`up`), or closes and could.
 pub fn count_writer(o: u64, store: u64, up: bool) {
-    let r = get(FILES, o, F_NREC)
+    let a = rec(FILES, o)
+    let r = word(a, F_NREC)
+    let e = if r == SOLE { a } else { rec(NODES, r) }
     let s = S_WRITERS + (store & 15)
     if up {
-        put(NODES, r, N_WRITERS, get(NODES, r, N_WRITERS) + 1)
+        put_word(e, E_WRITERS, word(e, E_WRITERS) + 1)
         put_sw(s, sw(s) + 1)
     } else {
-        put(NODES, r, N_WRITERS, get(NODES, r, N_WRITERS) - 1)
+        put_word(e, E_WRITERS, word(e, E_WRITERS) - 1)
         put_sw(s, sw(s) - 1)
     }
 }

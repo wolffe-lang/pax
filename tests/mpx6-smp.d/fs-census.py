@@ -45,7 +45,7 @@ FAMILIES = {
     'files': [('area', {'get': -1, 'put': -2}, r'(A_|D_)'), ('ofile', {'ofw': -1, 'put_ofw': -2}, r'O_'),
               ('pipe', {'ppw': -1, 'put_ppw': -2}, r'P_')],
     # an open file's record and what it has open (kernel/ofile): a record's word is the last of (table, number, word)
-    'ofile': [('record', {'get': -1, 'put': -2, 'word': -1, 'put_word': -2}, r'(REFS$|FREE_|F_|N_)'), ('state', {'sw': 0, 'put_sw': 0}, r'S_')],
+    'ofile': [('record', {'get': -1, 'put': -2, 'word': -1, 'put_word': -2}, r'(REFS$|FREE_|F_|E_|N_)'), ('state', {'sw': 0, 'put_sw': 0}, r'S_')],
     'console': [('tty', {'sv': -1, 'put_sv': -2, 'bump': -1}, r'C_'),
                 ('ptytab', {'pty_word': -1, 'put_pty_word': -2}, r'PT_')],
     'pty': [('ptytab', {'w': -1, 'put_w': -2}, r'PT_')],

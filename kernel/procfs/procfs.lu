@@ -1582,7 +1582,7 @@ fn paxready(base: u64) -> u64 {
     n = ready_line(base, n, "registrations ", event.count(event.C_REGS))
     n = ready_line(base, n, "eventfds ", event.count(event.C_EVENTFDS))
     n = ready_line(base, n, "open-files ", ofile.live(ofile.FILES))
-    n = ready_line(base, n, "open-nodes ", ofile.live(ofile.NODES))
+    n = ready_line(base, n, "open-nodes ", ofile.nodes())
     n = put_s(base, n, "made ")
     n = put_dec(base, n, event.count(event.C_EP_MADE))
     n = ready_line(base, n, " ", event.count(event.C_EV_MADE))
