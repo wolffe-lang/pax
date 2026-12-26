@@ -496,7 +496,7 @@ fn share(s: u64, root: bool) -> u64 {
     hash_out(sa)
     hash_in(r, ra, word(sa, E_NODE))
     put_word(ra, E_GONE, word(sa, E_GONE))
-    put_word(ra, E_WRITERS, word(sa, E_WRITERS))
+    put_word(ra, E_WRITERS, 0)
     let l = word(sa, F_LOCK)
     if l == 1 {
         put_word(ra, N_SHARED, 1)
