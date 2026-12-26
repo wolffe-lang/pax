@@ -78,8 +78,8 @@ static void quits(void) { _exit(5); }
 static void be_hog(void)
 {
     mine->pid = getpid();
+    setsid(); /* the line goes to a terminal of its own, or to none */
     if (mine->tty) {
-        setsid();
         int f = open(ptsname(mine->tty), O_RDWR);
         ioctl(f, TIOCSCTTY, 0);
     }
