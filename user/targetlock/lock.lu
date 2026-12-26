@@ -346,13 +346,11 @@ pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
     } else {
         ""
     }
-    if word != "" {
-        release(t)
-        proof_close(p)
-    }
-    var why = copy p.why
-    if word == "target-lock-foreign" { why = "the marker names {t.seen.uuid}, the disk is {p.uuid}" }
-    Admitted { word: word, code: if word == "" then 0 else 1, why: why, taken: t, proof: p }
+    if word == "" { return Admitted { word: "", code: 0, why: "", taken: t, proof: p } }
+    let why = if p.why != "" then copy p.why else "the marker names {t.seen.uuid}, the disk is {p.uuid}"
+    proof_close(p)
+    // Nothing that is closed stays in the answer, so `dismiss` is harmless after a refusal too.
+    Admitted { word: word, code: 1, why: why, taken: refuse(t.seen, t.claim, word, ""), proof: unproven("") }
 }
 
 /// Let go of an admitted target.
