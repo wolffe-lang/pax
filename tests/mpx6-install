@@ -5,7 +5,7 @@
 # tools/mkboreutils tools/mkdiskprobe tools/build-kernel tools/mkinitramfs
 # tools/mkimage tools/e2tree tools/e2fs tools/disktools tools/mkaspen tools/mkscent
 # tools/fetch-std tools/mkyew tools/mkas tools/mksu tools/mkplay tools/mkzone tools/mklupin tools/used-disk
-# tools/mkauth tools/mkinit tools/mkpaxboot tools/mkrescue
+# tools/mkauth tools/mkinit tools/mkpaxboot tools/mkrescue tools/mktargetlock tests/target-lock.d user/targetlock
 # tests/distribution-part uses the distribution-root placements for the paxpart rows.
 # user/install user/pax-boot user/pax-rescue user/shrc user/fstab-root kernel/kmain_console.lu
 # tests/mpx6-smp.d/testwords.lu (the counted trial's planted kernel, tools/build-kernel --test-words)
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -49,6 +49,15 @@ pax_upgrade_unit() {
     "$PAX_ROOT/tools/mkdisktools" "$work/upgrade-disktools" paxgpt paxfat paxext2
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-upgrade.py" "$work/bin/pax-upgrade" "$work/pax-upgrade" \
         "$work/upgrade-disktools" "$work/bin/pax-install" "$PAX_ROOT"
+}
+# The one update lock's shared code against its shared cases (tests/target-lock.d/cases.py). Rows that change an owner
+# need root: they run under sudo where it asks for nothing, and print SKIP where it does not.
+target_lock_unit() {
+    "$PAX_ROOT/tools/mktargetlock" "$work/bin"
+    local as=() all=()
+    if [ "$(id -u)" = 0 ]; then all=(--no-skip); elif sudo -n true 2>/dev/null; then as=(sudo -n) all=(--no-skip); fi
+    ${as[@]+"${as[@]}"} python3 -I -B "$PAX_ROOT/tests/target-lock.d/cases.py" "$work/bin/target-lock-probe" \
+        "$work/target-lock" ${all[@]+"${all[@]}"}
 }
 # pm28: pax-boot's rows on Linux: the EFI partition of an image made as the installer makes one, kept at
 # the kernel and Limine of a root directory shaped as paxage leaves it after each commit
@@ -113,6 +122,16 @@ pax_rescue_rows() {
 case $only in
     planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
+    target-lock) target_lock_unit; exit ;;
+    target-lock-guest)
+        # The same code on real mounts in a PAX guest, booted from a live stick's image: PAX_TARGET_LOCK_STICK.
+        [ -f "${PAX_TARGET_LOCK_STICK:-}" ] || die 'target-lock-guest needs PAX_TARGET_LOCK_STICK=IMAGE'
+        "$PAX_ROOT/tools/mktargetlock" "$work/bin"
+        "$PAX_ROOT/tools/mkdisktools" "$work/target-lock-disktools" paxext2
+        [ "$firmware" != both ] || firmware=bios,uefi
+        python3 -I -B "$PAX_ROOT/tests/target-lock.d/guest.py" "$work/bin/target-lock-probe" \
+            "$work/target-lock-disktools/paxext2" "$PAX_TARGET_LOCK_STICK" "$work/target-lock-guest" --firmware "$firmware"
+        exit ;;
     pax-boot) pax_boot_unit; exit ;;
     pax-boot-boot)
         [ -f "$kernel" ] || die 'pax-boot-boot needs --kernel ELF'
@@ -225,6 +244,7 @@ case $only in
 esac
 [ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare upgrade-kinds; do unit "$mode"; done
 [ "$only" = inputs ] || pax_upgrade_unit
+[ "$only" = inputs ] || target_lock_unit
 [ "$only" = inputs ] || pax_boot_unit
 export PAX_WOLF
 PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
