@@ -524,6 +524,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
         'TSC-AFTER', 'TSC-AFTER-FALLBACK', 'WAIT-NOTICE',
+        'WAITID-NOTICE', 'TRACE-NOTICE-PROC', 'TRACE-NOTICE-THREAD', 'TRACE-NOTICE-BLOCK', 'NOTICE-HEIR',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
         'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
@@ -546,6 +547,10 @@ TSC_LATE_PER_MILLE = 20
 # WAIT-NOTICE (the exitnotice kind, pax#1112): the probe's rounds (notice-probe.h) and the least that must have been forced
 NT_ROUNDS = {'one': 5, 'two': 30}
 NT_FORCED = 20
+# the same kind's rows for everyone else a child's end is told to: the probe's word for each, and its rounds
+NX_ROWS = {'waitid': 'WAITID-NOTICE', 'proc': 'TRACE-NOTICE-PROC', 'thread': 'TRACE-NOTICE-THREAD', 'block': 'TRACE-NOTICE-BLOCK',
+           'heir': 'NOTICE-HEIR'}
+NX_ROUNDS = {'one': 3, 'two': 25}
 # The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
 # the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
 # wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
@@ -2324,6 +2329,50 @@ elif a.kind == 'exitnotice':
             fail(row, '; '.join(why[:6]), why[6:])
         else:
             ok(row, '; '.join(info))
+    # Everyone else an end is told to (notice-probe.h's `EXIT-TOLD` lines). Who is told by SIGCHLD asks once a signal: that
+    # question must answer the child (`heir` hears of its own child's end too, so it may ask twice). `block` is a tracer
+    # asleep in wait4: it must come back. In `proc` and `block` the parent is told after the tracer, and asks once.
+    held = set(re.findall(r'^testwords: a slow leave, cpu \d+, slot \d+, tgid (\d+)$', text, re.M))
+    for name, row in NX_ROWS.items():
+        why = []
+        if not word:
+            no_reading(row, 'no `testwords: pax.slowleave=MS (a test kernel)` line: not a test kernel given the word')
+            continue
+        got = {k: [x for x in lines('EXIT-TOLD') if re.match(rf'{name} {k} \d+ ', x)] for k in NX_ROUNDS}
+        for k, n in NX_ROUNDS.items():
+            if len(got[k]) != n:
+                why.append(f'{len(got[k])} of {n} `{k}` rounds')
+        forced = [x for x in got['two'] if str(kv(x, 'child')) in held]
+        for kind, xs in (('forced', forced), ('two-thread rounds not forced', [x for x in got['two'] if x not in forced]), ('control', got['one'])):
+            bad = {}
+            for x in xs:
+                if kv(x, 'setup') != 0:
+                    w = f'the tracer could not seize ({kv(x, "setup")})'
+                elif name == 'block' and kv(x, 'answer') == 0:
+                    w = 'the tracer asleep in wait4 was never woken for the end'
+                elif name != 'block' and kv(x, 'signals') == 0:
+                    w = 'no SIGCHLD came'
+                elif kv(x, 'answer') == 0:
+                    w = 'every question asked on a signal was answered 0'
+                elif kv(x, 'answer') != kv(x, 'asked-for') or kv(x, 'status') != '0x500' or kv(x, 'collected') != 'yes':
+                    w = 'a wrong answer'
+                elif name in ('waitid', 'proc', 'thread') and (kv(x, 'signals') != 1 or kv(x, 'asks') != 1):
+                    w = 'more than one signal for one end'
+                elif name in ('proc', 'block') and (kv(x, 'parent-answer') != kv(x, 'child') or kv(x, 'parent-status') != '0x500' or
+                                                    kv(x, 'parent-asks') != 1):
+                    w = 'the parent was not told, or not answered, after the tracer had collected'
+                else:
+                    continue
+                bad.setdefault(w, []).append(x)
+            why += [f'{len(v)} of {len(xs)} {kind}: {w}, such as `{v[0]}`' for w, v in bad.items()]
+        if len(forced) < NT_FORCED:
+            why.append(f'NOT-FORCED: {len(forced)} rounds had a thread of the child held, at least {NT_FORCED} wanted')
+        if 'EXIT-TOLD done' not in text:
+            why.append('no `EXIT-TOLD done`')
+        pan = bad_lines()
+        if pan:
+            why.append(f'the kernel said: {pan[0][:300]}')
+        say(row, why, [f'{len(forced)} of {len(got["two"])} rounds forced, {len(got["one"])} control rounds: each told, and each answered the child and its status'])
 elif a.kind == 'zerocheck':
     # The zeroing check. The test kernel given `pax.zerocheck` fills each page it is about to zero for a process with
     # 0x5a bytes first and counts each zeroing by its site; it reads each new page table just after its zeroing (a

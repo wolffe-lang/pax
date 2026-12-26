@@ -830,11 +830,34 @@ def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop
     return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out + end
 # pax#1112 (WAIT-NOTICE, the exitnotice kind)
 NTA = ['--kind', 'exitnotice', '--smp', '4', '--lockled']
-NTP = {'WAIT-NOTICE', 'LOCK-RANK-CLEAN'}
+NXR = {'waitid': 'WAITID-NOTICE', 'proc': 'TRACE-NOTICE-PROC', 'thread': 'TRACE-NOTICE-THREAD', 'block': 'TRACE-NOTICE-BLOCK', 'heir': 'NOTICE-HEIR'}
+NXS = set(NXR.values())
+NTP = {'WAIT-NOTICE', 'LOCK-RANK-CLEAN'} | NXS
 NTR = NTP - {'WAIT-NOTICE'}
 
 
-def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, untold=(), untold_one=(), **bad):
+def nx_text(row='', kinds=('two',), forced=25, done=True, word=True, **bad):
+    """The `EXIT-TOLD` rounds, all right but `row`'s, whose rounds of `kinds` have the fields `bad` otherwise."""
+    out = ''
+    for i, name in enumerate(NXR):
+        for k, n in (('one', 3), ('two', 25)):
+            for r in range(n):
+                pid = 1000 + 100 * i + r + (50 if k == 'two' else 0)
+                d = dict(setup=0, signals=2 if name == 'heir' else 0 if name == 'block' else 1, asks=2 if name == 'heir' else 0 if name == 'block' else 1,
+                         answer=pid + 9000 * (name == 'thread'), status='0x500', collected='yes', pasks=1, panswer=pid, pstatus='0x500')
+                if name == row and k in kinds:
+                    d.update(bad)
+                if name not in ('proc', 'block'):
+                    d.update(pasks=0, panswer=0, pstatus='0x0')
+                out += (f'EXIT-TOLD {name} {k} {r} child {pid} asked-for {pid + 9000 * (name == "thread")} setup {d["setup"]} signals {d["signals"]} asks {d["asks"]} '
+                        f'answer {d["answer"]} status {d["status"]} collected {d["collected"]} after-ms 201 parent-asks {d["pasks"]} parent-answer {d["panswer"]} '
+                        f'parent-status {d["pstatus"]} cpu 1\n')
+                if k == 'two' and word and (r < forced or name != row):
+                    out += f'testwords: a slow leave, cpu 1, slot 9, tgid {pid}\n'
+    return out + ('EXIT-TOLD done\n' if done else '')
+
+
+def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, more=None, untold=(), untold_one=(), **bad):
     """A boot; `early` the two-thread rounds answered 0 at the signal, `forced` how many had a thread held, `untold` the
     rounds whose wait ran out before the signal came, `bad` a field of round two 7 written otherwise."""
     out = (('testwords: pax.slowleave=200 (a test kernel): a thread ended in place held 20 ticks on its application '
@@ -854,7 +877,7 @@ def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, untold=(), u
                     f'{200 if e else 0} signals {d["signals"]} cpu {1 if k == "two" else -1}\n')
             if k == 'two' and r < forced and word:
                 out += f'testwords: a slow leave, cpu 1, slot 9, tgid {pid}\n'
-    return out + 'WAIT-NOTICE done\n' + block('end', proc(4)) + 'SMP-PROBE done\nhalt\n'
+    return out + 'WAIT-NOTICE done\n' + (nx_text(word=word) if more is None else more) + block('end', proc(4)) + 'SMP-PROBE done\nhalt\n'
 
 
 case('exitnotice green', nt_text(), NTA, NTP, set(), says=r'30 of 30 rounds forced .*, 5 control rounds')
@@ -874,8 +897,28 @@ case('exitnotice: too few rounds left by them is no reading', nt_text(untold=ran
 case('exitnotice: too few left, and the fault in one: red', nt_text(early=(20,), untold=range(11)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 19 forced: SIGCHLD came')
 case('exitnotice: a control round not read is no reading', nt_text(untold_one=(2,)), NTA, NTR, set(), noread={'WAIT-NOTICE'})
 case('exitnotice: a wrong status is red', nt_text(status='0x0'), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*status 0x0')
-case('exitnotice: a boot cut short is red', nt_text(cut=('two', 11)), NTA, NTR, {'WAIT-NOTICE'}, why=r'11 of 30 `two` rounds; no `WAIT-NOTICE done`')
-case('exitnotice on a kernel without the word is no reading', nt_text(word=False), NTA, NTR, set(), noread={'WAIT-NOTICE'})
+case('exitnotice: a boot cut short is red', nt_text(cut=('two', 11)), NTA, NTR - NXS, {'WAIT-NOTICE'} | NXS, why=r'11 of 30 `two` rounds; no `WAIT-NOTICE done`')
+case('exitnotice on a kernel without the word is no reading', nt_text(word=False), NTA, NTR - NXS, set(), noread={'WAIT-NOTICE'} | NXS)
+for _n, _r in NXR.items():
+    if _n == 'block':
+        case('exitnotice: a tracer asleep in wait4 and never woken is red', nt_text(more=nx_text(_n, answer=0, status='0x0', collected='no')), NTA, NTP - {_r}, {_r},
+             why=r'TRACE-NOTICE-BLOCK .*25 of 25 forced: the tracer asleep in wait4 was never woken')
+    else:
+        case(f'exitnotice {_n}: every question answered 0 is red alone', nt_text(more=nx_text(_n, answer=0)), NTA, NTP - {_r}, {_r},
+             why=rf'{_r} .*25 of 25 forced: every question asked on a signal was answered 0')
+        case(f'exitnotice {_n}: no signal at all is red alone', nt_text(more=nx_text(_n, signals=0, asks=0, answer=0)), NTA, NTP - {_r}, {_r},
+             why=rf'{_r} .*25 of 25 forced: no SIGCHLD came')
+    case(f'exitnotice {_n}: a wrong status is red', nt_text(more=nx_text(_n, status='0x0')), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*a wrong answer')
+    case(f'exitnotice {_n}: a control round gone wrong is red', nt_text(more=nx_text(_n, ('one',), answer=0)), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*3 of 3 control')
+    case(f'exitnotice {_n}: too few rounds forced is red', nt_text(more=nx_text(_n, forced=19)), NTA, NTP - {_r}, {_r}, why=rf'{_r} .*NOT-FORCED: 19')
+for _n in ('proc', 'block'):
+    case(f'exitnotice {_n}: a parent not told after the tracer is red', nt_text(more=nx_text(_n, panswer=0)), NTA, NTP - {NXR[_n]}, {NXR[_n]},
+         why=r'the parent was not told, or not answered')
+case('exitnotice proc: two signals for one end is red', nt_text(more=nx_text('proc', signals=2)), NTA, NTP - {'TRACE-NOTICE-PROC'}, {'TRACE-NOTICE-PROC'},
+     why=r'more than one signal for one end')
+case('exitnotice proc: a tracer that could not seize is red', nt_text(more=nx_text('proc', setup=-1)), NTA, NTP - {'TRACE-NOTICE-PROC'}, {'TRACE-NOTICE-PROC'},
+     why=r'could not seize')
+case('exitnotice: the later rounds cut short are red', nt_text(more=nx_text(done=False)), NTA, NTR - NXS | {'WAIT-NOTICE'}, NXS, why=r'no `EXIT-TOLD done`')
 RSA = ['--kind', 'rsscheck', '--smp', '4', '--lockled']
 RSP = {'MEM-RSS-CHECK', 'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
 case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1190 reads of the count compared with the walk and 6 frees')
