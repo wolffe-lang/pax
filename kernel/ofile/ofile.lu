@@ -316,7 +316,6 @@ fn shrink(t: u64, n: u64) {
     let first = (n - 1) / RECS * RECS + 1
     var k: u64 = 0
     while k < RECS {
-        free_unlink(t, first + k, rec(t, first + k))
         k += 1
     }
     let ma = mid_at(t, first)
