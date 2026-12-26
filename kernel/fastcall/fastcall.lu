@@ -155,7 +155,7 @@ fn read(f: u64) -> u64 {
     }
     var d2: u64 = 0
     if k > room {
-        d2 = target(pml4, buf + room, k - room)
+        d2 = paging.leaf_kva(d1, buf + room)
         if d2 == 0 {
             return 0
         }
