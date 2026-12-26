@@ -111,6 +111,12 @@
 //! `pax.givenfake=N`: /proc/pax-io counts N devices past kernel/block's, `fake0` to `fakeN-1`, device k with
 //! (7k mod 5) + 1 blocks given up (`given_fakes`, `given_fake`), so its given-up lines list the 16 with the most and
 //! say the rest (PAXIO-GIVEN).
+//!
+//! The kernel lock given back on another thread's stack (pax#1109, tests/mpx6-smp's stackgive kind: STACK-GIVE), counted
+//! in every test build: `ledger_gave_call`, which runs right before each give of the lock for a wait, asks lockled's
+//! `stray_stack` where this processor stands. The probe's marks in getppid's first argument: 0x5105cb11 a shape's counts
+//! from 0; 0x5105cb12 a round opened, the caller the thread it will signal; 0x5105cb13 the caller one of the threads the
+//! round may switch out; 0x5105cb14 the round closed; 0x5105cb15 the counts said in one line.
 
 use boot_info
 use frames
@@ -1002,6 +1008,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
         wake_report()
         return 0
     }
+    if a >= SG_BEGIN && a <= SG_REPORT {
+        stack_mark(a, tid)
+        return 0
+    }
     if a == RSS_REPORT {
         rss_report()
         return 0
@@ -1529,6 +1539,7 @@ pub fn ledger_gave() {
 /// Stage 3a, unit 2: kernel/user's memory call, just before `klock.give_for_call`: as `ledger_gave`, the caller's mm word
 /// excepted from kind 3 (the one word a call off the kernel lock carries).
 pub fn ledger_gave_call() {
+    stack_given(lockled.stack_give()) // pax#1109
     let c = percpu.index()
     lockled.at_release_call(c)
     close_hold(c)
@@ -2581,6 +2592,56 @@ fn zero_report() {
     log.line("")
 }
 
+// --- pax#1109: the stackgive kind's marks and lines (tests/mpx6-smp's STACK-GIVE; the counts are lockled's) ------------
+const SG_BEGIN: u64 = 0x5105cb11
+const SG_ROUND: u64 = 0x5105cb12
+const SG_OUT: u64 = 0x5105cb13
+const SG_CLOSE: u64 = 0x5105cb14
+const SG_REPORT: u64 = 0x5105cb15
+const SG_SAID: u64 = 3 // the first gives on another's stack since the last SG_BEGIN, each said as it is counted
+
+fn stack_mark(a: u64, tid: u64) {
+    if a == SG_BEGIN {
+        lockled.stack_begin()
+    } else if a == SG_ROUND {
+        lockled.stack_round(tid)
+    } else if a == SG_OUT {
+        lockled.stack_out()
+    } else if a == SG_CLOSE {
+        lockled.stack_round(0)
+    } else {
+        log.put("testwords: stackgive")
+        stack_word(" own ", 0)
+        stack_word(" stray ", 1)
+        stack_word(" switched-in ", 2)
+        stack_word(" exposed ", 3)
+        stack_word(" takes ", 4)
+        stack_word(" busy ", 5)
+        stack_word(" cycles ", 6)
+        stack_word(" longest ", 7)
+        log.end()
+    }
+}
+
+/// A count in hex: `log.dec` takes an int, which a sum of cycles may pass.
+fn stack_word(name: str, i: u64) {
+    log.put(name)
+    log.hex(lockled.stack_count(i))
+}
+
+/// Give number `n` on another thread's stack (0: a give on its own): the first few said, so a boot that then dies of one
+/// still says how many.
+fn stack_given(n: u64) {
+    if n == 0 || n > SG_SAID {
+        return
+    }
+    log.put("testwords: stackgive: give ")
+    log.dec(n as int)
+    log.put(" of the kernel lock on another thread's stack, cpu ")
+    log.dec(percpu.index() as int)
+    log.end()
+}
+
 // --- pax#852: the wake kind's counters (tests/mpx6-smp's WAKE-DISPATCHES and URGENT-RESCHED) -------------------------
 // One thread is watched at a time, from its own getppid(WAKE_WATCH) to a getppid(WAKE_REPORT), which says the counts in
 // one line and ends the watch. A gap: the dispatches anywhere (kernel/sched's `run_next`, on any processor) between a
@@ -2629,6 +2690,7 @@ fn watched(tid: u64) -> bool {
 /// pax#852: kernel/sched's `run_next`, each thread it switches in: the dispatch counted while a thread is watched, and
 /// the watched thread's gap closed at its own.
 pub fn dispatched(_slot: u64, tid: u64) {
+    lockled.stack_switch(tid) // pax#1109
     // # Safety: as `watched`.
     if unsafe { w_tid } == 0 {
         return
