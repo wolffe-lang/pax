@@ -588,6 +588,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
             return NONE
         }
         if i % IPF == 0 {
+            if i != 0 { put_st_now(S_NEXT, i - IPF) }
             let pa = grab()
             if pa == 0 {
                 return NONE
