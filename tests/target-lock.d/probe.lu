@@ -12,8 +12,9 @@
 //!     packages ROOT                    never | idle | blocked
 //!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
 //!     adopt ROOT                       as take, for a lock that is given as descriptor 8
-//!     enroll ROOT UUID                 as take, after giving ROOT its lock
-//!     enroll-target ROOT               as enroll, for a real root on the installer's medium
+//!     begun ROOT                       none | some: package work that was begun and not ended
+//!     enroll ROOT UUID SETTLED         as take, after giving ROOT its lock; SETTLED is yes or why not
+//!     enroll-target ROOT SETTLED       as enroll, for a real root on the installer's medium
 //!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
 //!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
 //! KIND is shared or exclusive; PLACE is running (the root the system runs from) or mounted.
