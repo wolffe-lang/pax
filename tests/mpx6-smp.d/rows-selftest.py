@@ -828,6 +828,46 @@ def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop
         out += f'testwords: rsscheck comparisons {n} frees {frees if i == len(steps) - 1 else min(i, frees)} mismatches {miss}\n'
     end = 'SMP-RSS done\n' + tail() if done else ''
     return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out + end
+# pax#1112 (WAIT-NOTICE, the exitnotice kind)
+NTA = ['--kind', 'exitnotice', '--smp', '4', '--lockled']
+NTP = {'WAIT-NOTICE', 'LOCK-RANK-CLEAN'}
+NTR = NTP - {'WAIT-NOTICE'}
+
+
+def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, **bad):
+    """A boot; `early` the two-thread rounds answered 0 at the signal, `forced` how many had a thread held, `bad` a field
+    of round two 7 written otherwise."""
+    out = (('testwords: pax.slowleave=200 (a test kernel): a thread ended in place held 20 ticks on its application '
+            'processor before it is switched off\n') if word else '') + head('exitnotice') + PDS + block('start', proc(4))
+    for k, n in (('one', 5), ('two', 30)):
+        for r in range(n):
+            if cut == (k, r):
+                return out
+            pid = 100 + r + (50 if k == 'two' else 0)
+            e = r in (early if k == 'two' else early_one)
+            d = dict(told='yes', answer=0 if e else pid, status='0x500', signals=1)
+            if k == 'two' and r == 7:
+                d.update(bad)
+            out += (f'WAIT-NOTICE {k} {r} child {pid} told {d["told"]} answer {d["answer"]} status {d["status"]} collected yes late-ms '
+                    f'{200 if e else 0} signals {d["signals"]} cpu {1 if k == "two" else -1}\n')
+            if k == 'two' and r < forced and word:
+                out += f'testwords: a slow leave, cpu 1, slot 9, tgid {pid}\n'
+    return out + 'WAIT-NOTICE done\n' + block('end', proc(4)) + 'SMP-PROBE done\nhalt\n'
+
+
+case('exitnotice green', nt_text(), NTA, NTP, set(), says=r'30 of 30 rounds forced .*, 5 control rounds')
+case('exitnotice green under TCG', nt_text(), NTA, NTP, set(), meta=TCG)
+case('exitnotice: every forced round answered 0 at the signal: red by the number', nt_text(early=range(30)), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'30 of 30 forced: SIGCHLD came and wait4 answered 0; the child was there 200 to 200 ms later, with no second signal in 30')
+case('exitnotice: one such round is red', nt_text(early=(4,)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 30 forced')
+case('exitnotice: one in the control is red', nt_text(early_one=(1,)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 5 control')
+case('exitnotice: too few rounds forced is red, right answers or not', nt_text(forced=19), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'NOT-FORCED: 19 rounds had a thread of the child held, at least 20 wanted')
+case('exitnotice: a second signal is red', nt_text(signals=2), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*signals 2')
+case('exitnotice: a signal that never came is red', nt_text(told='no', signals=0), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*told no')
+case('exitnotice: a wrong status is red', nt_text(status='0x0'), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*status 0x0')
+case('exitnotice: a boot cut short is red', nt_text(cut=('two', 11)), NTA, NTR, {'WAIT-NOTICE'}, why=r'11 of 30 `two` rounds; no `WAIT-NOTICE done`')
+case('exitnotice on a kernel without the word is no reading', nt_text(word=False), NTA, NTR, set(), noread={'WAIT-NOTICE'})
 RSA = ['--kind', 'rsscheck', '--smp', '4', '--lockled']
 RSP = {'MEM-RSS-CHECK', 'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
 case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1190 reads of the count compared with the walk and 6 frees')

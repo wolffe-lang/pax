@@ -523,7 +523,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
-        'TSC-AFTER', 'TSC-AFTER-FALLBACK',
+        'TSC-AFTER', 'TSC-AFTER-FALLBACK', 'WAIT-NOTICE',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
         'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
@@ -543,6 +543,9 @@ TSC_WORD = "testwords: pax.tscafter (a test kernel): each relative wait's tick r
 TSC_WORKERS = 4
 TSC_WAITS = 500
 TSC_LATE_PER_MILLE = 20
+# WAIT-NOTICE (the exitnotice kind, pax#1112): the probe's rounds (notice-probe.h) and the least that must have been forced
+NT_ROUNDS = {'one': 5, 'two': 30}
+NT_FORCED = 20
 # The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
 # the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
 # wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
@@ -561,7 +564,7 @@ ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
+                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late', 'exitnotice',
                                                   'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
@@ -2267,6 +2270,49 @@ elif a.kind == 'rsscheck':
             why.append('no `SMP-RSS done` line')
         info.append(f'steps {" ".join(RSS_STEPS)}')
         say(row, why, info)
+elif a.kind == 'exitnotice':
+    # pax#1112: a process's end is told to its parent by SIGCHLD, and wait4(WNOHANG) made on that signal must answer the
+    # child, as on Linux. Where a thread of the child still stood on another processor, the kernel sent the signal and
+    # answered 0, "nothing has ended", and sent no second signal. A round is forced when the test kernel's own line says it
+    # held a thread of that round's child (`pax.slowleave`); at least NT_FORCED rounds must be. The control's child has one
+    # thread. Every round, forced or not, wants the child and its status at the first question, and one signal.
+    row = 'WAIT-NOTICE'
+    why, info = [], []
+    word = re.search(r'^testwords: pax\.slowleave=(\d+) \(a test kernel\)', text, re.M)
+    if not word:
+        no_reading(row, 'no `testwords: pax.slowleave=MS (a test kernel)` line: not a test kernel given the word')
+    else:
+        held = set(re.findall(r'^testwords: a slow leave, cpu \d+, slot \d+, tgid (\d+)$', text, re.M))
+        got = {k: [x for x in lines('WAIT-NOTICE') if re.match(rf'{k} \d+ ', x)] for k in NT_ROUNDS}
+        for k, n in NT_ROUNDS.items():
+            if len(got[k]) != n:
+                why.append(f'{len(got[k])} of {n} `{k}` rounds')
+        if 'WAIT-NOTICE done' not in text:
+            why.append('no `WAIT-NOTICE done`')
+        forced = [x for x in got['two'] if str(kv(x, 'child')) in held]
+        for name, xs in (('forced', forced), ('two-thread rounds not forced', [x for x in got['two'] if x not in forced]),
+                         ('control', got['one'])):
+            early = [x for x in xs if kv(x, 'told') == 'yes' and kv(x, 'answer') == 0]
+            if early:
+                late = [kv(x, 'late-ms') for x in early]
+                why.append(f'{len(early)} of {len(xs)} {name}: SIGCHLD came and wait4 answered 0; the child was there '
+                           f'{min(late)} to {max(late)} ms later, with no second signal in {len([1 for x in early if kv(x, "signals") == 1])}')
+            for x in xs:
+                if x in early:
+                    continue
+                if kv(x, 'told') != 'yes' or kv(x, 'answer') != kv(x, 'child') or kv(x, 'status') != '0x500' or kv(x, 'signals') != 1:
+                    why.append(f'{name}: {x}')
+        if len(forced) < NT_FORCED:
+            why.append(f'NOT-FORCED: {len(forced)} rounds had a thread of the child held, at least {NT_FORCED} wanted')
+        pan = bad_lines()
+        if pan:
+            why.append(f'the kernel said: {pan[0][:300]}')
+        info.append(f'{len(forced)} of {len(got["two"])} rounds forced (a thread of the child held {word[1]} ms on its processor), '
+                    f'{len(got["one"])} control rounds, each answered at its SIGCHLD with the child and its status')
+        if why:
+            fail(row, '; '.join(why[:6]), why[6:])
+        else:
+            ok(row, '; '.join(info))
 elif a.kind == 'zerocheck':
     # The zeroing check. The test kernel given `pax.zerocheck` fills each page it is about to zero for a process with
     # 0x5a bytes first and counts each zeroing by its site; it reads each new page table just after its zeroing (a
@@ -4702,7 +4748,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 LOCKLED_KINDS = ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'wake',
                  'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck',
-                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b')
+                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'exitnotice')
 if a.lockled and a.kind in LOCKLED_KINDS:
     why = []
     if SMPDEBUG_LINE not in text:
