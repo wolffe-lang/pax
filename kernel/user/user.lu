@@ -265,6 +265,7 @@ use futex
 use klock
 use kmsg
 use log
+use makeroom
 use netd
 use paging
 use power
@@ -349,6 +350,7 @@ const U_SMAP: u64 = 3
 const U_SMEP: u64 = 4
 const U_LAST_EXIT: u64 = 5 // px13: the last exit's status + 1 (0: none yet)
 const U_EPOCH: u64 = 6 // px26: CLOCK_REALTIME at tick 0, in seconds (kernel/rtc)
+const U_ROOM: u64 = 0 // pax#1111: 1 when the touch `fault_in` just refused is to be made again once an ended program's memory is back, until `touch_again` takes it
 const U_BUS: u64 = 7 // px62: 1 when the page fault `fault_in` just answered was a mapping's page past its file's end (SIGBUS), until `kill` takes it
 
 // boot/isr.S's frame, as word indices.
@@ -748,6 +750,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
     let pg = cr2 & !(PAGE - 1)
+    frames.forget_root()
     var waits: u64 = 0
     while waits <= 64 {
         let (w, saved) = sched.mm_restart()
@@ -774,10 +777,33 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
         let short = r != vm.F_OK && vm.take_short(area(), sched.self_pid())
         sched.mm_give(w, saved)
         if short { short_line() }
+        if r != vm.F_OK && frames.root_refused() && sched.self_root() {
+            // pax#1111: root's touch found no memory: an ordinary program ends for it
+            let m = makeroom.make(1)
+            if m == makeroom.NOW {
+                frames.forget_root()
+                continue
+            }
+            if m == makeroom.SOON {
+                put_state(U_ROOM, 1)
+                return false
+            }
+        }
         if r == vm.F_BUS { put_state(U_BUS, 1) }
         return r == vm.F_OK
     }
     false
+}
+
+/// pax#1111: the touch `fault_in` refused, from the trap's frame `f`: when
+/// memory is on its way back for it, the thread waits a tick and the
+/// instruction runs again: the next thread's frame. 0 when it is not.
+pub fn touch_again(f: u64) -> u64 {
+    if state(U_ROOM) == 0 {
+        return 0
+    }
+    put_state(U_ROOM, 0)
+    sched.wait_and_repeat(f, timer.ticks() + 1)
 }
 
 /// pax#1103: once a process, why a touch of its memory ends in a signal: only
@@ -1611,7 +1637,7 @@ fn unknown(nr: u64) {
 /// <why>, -<errno>`.
 fn refusal_line(nr: u64, r: u64) {
     let c = aword(A_REFUSAL)
-    if c == 0 {
+    if c == 0 || frames.root_refused() { // pax#1111: `room_for` may have it answered yet
         return
     }
     put_aword(A_REFUSAL, 0)
@@ -2034,7 +2060,8 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
 /// ends its caller hands back another thread's frame.
 pub fn syscall(f: u64) -> u64 {
     let c = sched.self_slot()
-    sched.trace_set_orig(c, word(f, W_RAX))
+    let nr = word(f, W_RAX)
+    sched.trace_set_orig(c, nr)
     let stopped = trace.syscall_enter(f)
     if stopped != 0 { return stopped }
     let g = serve(f)
@@ -2042,7 +2069,79 @@ pub fn syscall(f: u64) -> u64 {
     if g == f && sched.self_slot() == c && sched.ended_here() {
         return sched.leave_ended(g)
     }
+    if g == f && sched.self_slot() == c && frames.root_refused() {
+        let again = room_for(f, nr)
+        if again != 0 { return again }
+    }
     if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
+}
+
+/// pax#1111: whether call `nr`, answered `r`, failed for want of memory and
+/// has done nothing: the calls that take memory and undo themselves, each
+/// read for it. Not accept: its connection is off the queue by then. A
+/// read or write that moved some bytes has its count, and is not here.
+fn failed_whole(nr: u64, r: u64, a0: u64) -> bool {
+    if nr == SYS_BRK {
+        return a0 > r // the break as it was
+    }
+    if makes_process(nr) {
+        return r == files.neg(12) || r == NEG_EAGAIN
+    }
+    if r != files.neg(12) && r != files.neg(23) && r != files.neg(28) && r != files.neg(105) { // ENOMEM; ENFILE, ENOSPC, ENOBUFS
+        return false
+    }
+    nr == SYS_MMAP || nr == SYS_MREMAP || nr == SYS_MPROTECT || nr == SYS_EXECVE || nr == SYS_EXECVEAT ||
+        nr == SYS_PIPE || nr == SYS_PIPE2 || nr == SYS_SOCKET || nr == SYS_SOCKETPAIR || nr == SYS_OPEN || nr == SYS_OPENAT ||
+        nr == SYS_WRITE || nr == SYS_WRITEV || nr == SYS_PWRITE64 || nr == SYS_EPOLL_CREATE1 || nr == SYS_EPOLL_CTL || nr == SYS_EVENTFD2
+}
+
+fn makes_process(nr: u64) -> bool {
+    nr == SYS_CLONE || nr == SYS_CLONE3 || nr == SYS_VFORK || nr == SYS_FORK
+}
+
+/// pax#1111: how many frames call `nr` asked for, of what it can be seen
+/// to: the length of a mapping, what the break grows by, a copy of this
+/// space; else one.
+fn asked_for(nr: u64, f: u64, r: u64) -> u64 {
+    if nr == SYS_MMAP || nr == SYS_MPROTECT {
+        return word(f, W_RSI) / PAGE + 1
+    }
+    if nr == SYS_BRK {
+        return (word(f, W_RDI) - r) / PAGE + 1
+    }
+    if nr == SYS_MREMAP {
+        let had = word(f, W_RSI)
+        let wants = word(f, W_RDX)
+        return if wants > had { (wants - had) / PAGE + 1 } else { 1 }
+    }
+    // 0x100: CLONE_VM
+    if (nr == SYS_CLONE && word(f, W_RDI) & 0x100 == 0) || nr == SYS_FORK {
+        return makeroom.callers()
+    }
+    1
+}
+
+/// pax#1111: the call `nr` in frame `f` has failed and a request of root's
+/// was refused in it: root's own call, or an ordinary user's that starts a
+/// program of root's (kernel/process keeps the note for no other). An
+/// ordinary program ends for it (kernel/makeroom), and the call runs again
+/// from its start: the frame to go on with; 0 when its refusal stands.
+fn room_for(f: u64, nr: u64) -> u64 {
+    let r = word(f, W_RAX)
+    let starts = nr == SYS_EXECVE || nr == SYS_EXECVEAT
+    var m = makeroom.NO
+    if (sched.self_root() || starts) && failed_whole(nr, r, word(f, W_RDI)) {
+        m = makeroom.make(asked_for(nr, f, r))
+    }
+    frames.forget_root()
+    if m == makeroom.NO {
+        refusal_line(nr, r) // not said until now: it might have been answered yet
+        return 0
+    }
+    put_aword(A_REFUSAL, 0)
+    put_word(f, W_RIP, word(f, W_RIP) - 2)
+    put_word(f, W_RAX, nr)
+    if m == makeroom.NOW { f } else { sched.wait_and_repeat(f, timer.ticks() + 1) }
 }
 
 /// End this thread alone, or return zero to finish the process if the
@@ -2090,6 +2189,7 @@ fn serve(f: u64) -> u64 {
     let a3 = word(f, W_R10)
     let a4 = word(f, W_R8)
     sched.syscall_begins() // px26: whatever wait the last call was in is over
+    frames.forget_root() // pax#1111
     // px63: a volume's record looked up before this call may be given back. pax#849: a journal's commit due here
     // while its last is still in flight is waited for off the kernel lock before the call runs (a clean point: the
     // call has done nothing), at most IO_ROUNDS waits, then under the lock.
@@ -3532,6 +3632,10 @@ export fn pax_trace_resume_syscall(f: u64) -> u64 {
     sched.syscall_ends(c)
     if g == f && sched.self_slot() == c && sched.ended_here() {
         return hand_back(signal.on_return(sched.leave_ended(g)))
+    }
+    if g == f && sched.self_slot() == c && frames.root_refused() {
+        let again = room_for(f, sched.trace_orig(c)) // pax#1111
+        if again != 0 { return hand_back(signal.on_return(again)) }
     }
     let out = if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
     hand_back(signal.on_return(out)) // px166: the kernel lock, as `pax_interrupt` leaves it

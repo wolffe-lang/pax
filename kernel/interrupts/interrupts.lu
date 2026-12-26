@@ -628,6 +628,13 @@ fn route(f: *Frame) -> *Frame {
         if user.fault_in(cr2, e) {
             return f
         }
+        // pax#1111: root's, and an ordinary program is ending for it: once more in a tick.
+        // # Safety: the same frame.
+        let later = unsafe { user.touch_again(f as u64) }
+        if later != 0 {
+            // # Safety: a saved frame, kernel/sched's to resume.
+            return unsafe { later as *Frame }
+        }
         if sched.ended_here() {
             // # Safety: the same live trampoline frame; the ended caller never resumes.
             return unsafe { sched.leave_ended(f as u64) as *Frame }

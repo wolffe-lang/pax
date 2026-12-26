@@ -64,9 +64,10 @@
                          witness jumps to a user page in ring 0).
 
    Storage (.bss, kernel/sched and kernel/user write it, read volatile):
-     pax_syscall_state   eight 8-byte words: 0 and 1 unused since px161
-                         (the running thread's kernel stack top and the
-                         user RSP: each CPU's record's now), 2 the
+     pax_syscall_state   eight 8-byte words: 0 a page fault of root's to
+                         be made again once memory is back (pax#1111),
+                         1 unused since px161 (the user RSP: each CPU's
+                         record's now), 2 the
                          timer ticks that landed in ring 3, 3 SMAP on,
                          4 SMEP on, 5 the last exit's status + 1 (px13),
                          6 the wall clock at tick 0 (px26), 7 a page fault
