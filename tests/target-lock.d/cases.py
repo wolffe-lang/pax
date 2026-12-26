@@ -620,6 +620,176 @@ def holders(rows):
                  f'{got} {answer!r} {err!r}')
 
 
+HANDOFF = 'refused 1 target-lock-handoff'
+
+
+def given(rows, root, fd, wait=''):
+    """The program with `fd` as its descriptor 8 (none when -1)."""
+    env = {**os.environ, 'TARGET_LOCK_WAIT': wait}
+
+    def eight():
+        if fd >= 0:
+            os.dup2(fd, 8, inheritable=True)
+    return subprocess.Popen([rows.program, 'adopt', str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, bufsize=0, env=env, preexec_fn=eight, close_fds=False)
+
+
+def handoffs(rows):
+    """A lock given to a child: only one that is this target's and already held exclusively is taken over."""
+    def handle(path, how=None):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        if how is not None:
+            fcntl.flock(fd, how | fcntl.LOCK_NB)
+        return fd
+
+    def one(name, want, state='complete', make=lambda r: handle(r / LOCK, fcntl.LOCK_EX), beside=()):
+        r = rows.tree('handoff', TREES[state])
+        others = [handle(r / p if p else r, fcntl.LOCK_EX) for p in beside]
+        fd = make(r)
+        p = given(rows, r, fd)
+        got = told(p)
+        for x in [fd, *others]:
+            if x >= 0:
+                os.close(x)
+        # The parent is gone now, as it were: what is held is held by the child alone.
+        path = r / LOCK if (r / LOCK).exists() else r
+        alone = not free(path) if want.startswith('held') else free(path)
+        end(p)
+        rows.row(f'TL-handoff {name}', got == want and alone and free(path),
+                 f'wanted {want}, got {got}, alone {alone}')
+
+    one('good', 'held complete')
+    one('good-lock-only', 'held lock-only', 'lock-only')
+    one('good-under-the-claim', 'held complete', beside=('',))
+    one('good-unmarked', 'held absent', 'absent', lambda r: handle(r, fcntl.LOCK_EX))
+    one('none', HANDOFF, make=lambda r: -1)
+    one('unlocked', HANDOFF, make=lambda r: handle(r / LOCK))
+    one('shared', HANDOFF, make=lambda r: handle(r / LOCK, fcntl.LOCK_SH))
+    one('another-file', HANDOFF, make=lambda r: handle(r / 'etc/pax-install/target-lock', fcntl.LOCK_EX))
+    one('another-target', HANDOFF, make=lambda r: handle(rows.tree('handoff-other', sound) / LOCK, fcntl.LOCK_EX))
+    one('the-directory-of-a-marked-root', HANDOFF, make=lambda r: handle(r, fcntl.LOCK_EX))
+    one('unmarked-unlocked', HANDOFF, 'absent', lambda r: handle(r))
+    one('malformed', HANDOFF, 'malformed', lambda r: handle(r, fcntl.LOCK_EX))
+    # Not the holder's description: somebody else holds the lock.
+    r = rows.tree('handoff', sound)
+    other, fd = handle(r / LOCK, fcntl.LOCK_EX), handle(r / LOCK)
+    p = given(rows, r, fd)
+    got = told(p)
+    end(p)
+    rows.row('TL-handoff somebody-else-holds', got == HANDOFF, got)
+    os.close(other)
+    # The same, and that holder changes the target and ends between the two checks: what was seen before is not used.
+    for changed in (True, False):
+        r = rows.tree('handoff', sound)
+        other, fd = handle(r / LOCK, fcntl.LOCK_EX), handle(r / LOCK)
+        p = given(rows, r, fd, wait='handoff-probed')
+        got = [told(p)]
+        if changed:
+            (r / 'etc/pax-install/target-lock').unlink()
+        os.close(other)
+        got.append(told(p, b'\n'))
+        end(p)
+        os.close(fd)
+        want = HANDOFF if changed else 'held complete'
+        rows.row(f'TL-handoff gap-{"changed" if changed else "unchanged"}', got == ['at handoff-probed', want], f'{got}')
+
+
+STEPS = ('new-made', 'new-named', 'lock-made', 'lock-synced', 'target-made', 'target-half', 'target-written',
+         'target-synced', 'new-synced', 'checked', 'renamed', 'rename-synced', 'taken', 'witness-made', 'witness-half',
+         'witness-written', 'witness-synced', 'witness-renamed', 'witness-named')
+
+
+def enrolled(r):
+    """'' when the root's lock is exactly as a fresh one, and nothing is left beside it."""
+    d, e = r / 'var/lib/pax-update', r / 'etc/pax-install'
+    want = {d: 0o40700, d / 'lock': 0o100600, d / 'target': 0o100600, e / 'target-lock': 0o100644}
+    bad = [str(p) for p, m in want.items() if not p.exists() or p.lstat().st_mode != m]
+    if bad or (d / 'lock').read_bytes() or (d / 'target').read_bytes() != MARKER:
+        return f'not as it must be: {bad}'
+    if (e / 'target-lock').read_bytes() != MARKER or len(list(d.iterdir())) != 2:
+        return 'the witness or another name'
+    left = [p.name for p in (*d.parent.iterdir(), *e.iterdir()) if p.name.endswith('.new')]
+    return f'left behind: {left}' if left else ''
+
+
+def enrollments(rows):
+    def enroll(r, **env):
+        q = subprocess.run([rows.program, 'enroll', r, UUID], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=10, env={**os.environ, **env})
+        return q.returncode, q.stdout.strip(), q.stderr.strip()
+
+    r = rows.tree('enroll', bare())
+    old = os.umask(0o077)  # its own files' modes do not depend on it
+    got = enroll(r, TARGET_LOCK_STEPS='1')
+    os.umask(old)
+    rows.row('TL-enroll absent', got[:2] == (0, 'held complete') and not enrolled(r), f'{got} {enrolled(r)}')
+    names = tuple(x.split()[1] for x in got[2].splitlines() if x.startswith('step '))
+    rows.row('TL-enroll steps', names == STEPS, f'{names}')
+    before = sorted((str(p), p.lstat().st_ino) for p in r.rglob('*'))
+    got = enroll(r)
+    rows.row('TL-enroll complete-again', got[:2] == (0, 'held complete') and
+             before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
+    r = rows.tree('enroll', lambda r: [bare()(r), (r / 'etc/pax-install').rmdir()])
+    got = enroll(r)
+    rows.row('TL-enroll no-pax-install', got[:2] == (0, 'held complete') and not enrolled(r), f'{got} {enrolled(r)}')
+    for step in STEPS:
+        r = rows.tree('enroll', bare())
+        cut = enroll(r, TARGET_LOCK_STOP=step)
+        state = rows.ask('state', r)[0]
+        early = state == 'complete' and step not in ('witness-renamed', 'witness-named')
+        again = enroll(r)
+        rows.row(f'TL-enroll-cut {step}', cut[0] == 9 and state in ('absent', 'incomplete', 'lock-only', 'complete') and
+                 not early and again[:2] == (0, 'held complete') and not enrolled(r),
+                 f'{cut} left {state}, then {again} {enrolled(r)}')
+    # Another program at every step: kept out by the directory's lock or by the new one, never let through.
+    for step in STEPS:
+        r = rows.tree('enroll', bare())
+        p = subprocess.Popen([rows.program, 'enroll', r, UUID], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': step})
+        at = told(p)
+        both = [rows.ask('take', r, 'exclusive', 'mounted')[0], enroll(r)[1]]
+        last = told(p, b'\n')
+        end(p)
+        rows.row(f'TL-enroll-claim {step}', at == f'at {step}' and both == ['refused 7 locked'] * 2 and
+                 last == 'held complete' and not enrolled(r), f'{at} {both} {last}')
+    # Leftovers that are not exactly an interrupted enrollment's are not ours to remove.
+    def staged(change):
+        def make(r):
+            bare()(r)
+            d = r / 'var/lib/pax-update.new'
+            d.mkdir(0o700)
+            put(d / 'lock', b'', 0o600)
+            put(d / 'target', MARKER[:20], 0o600)
+            change(d, r)
+        return make
+    for name, change in (
+            ('wrong-byte', lambda d, r: put(d / 'target', b'x' + MARKER[1:20], 0o600)),
+            ('too-long', lambda d, r: put(d / 'target', MARKER + b'x', 0o600)),
+            ('lock-not-empty', lambda d, r: put(d / 'lock', b'x', 0o600)),
+            ('mode', lambda d, r: (d / 'lock').chmod(0o644)),
+            ('directory-mode', lambda d, r: d.chmod(0o755)),
+            ('second-name', lambda d, r: os.link(d / 'lock', r / 'var/second')),
+            ('extra-name', lambda d, r: put(d / 'more', b'', 0o600)),
+            ('link', lambda d, r: instead(d / 'lock', lambda p: p.symlink_to('target'))),
+            ('file', lambda d, r: [shutil.rmtree(d), put(d, b'', 0o600)]),
+            ('witness-wrong-byte', lambda d, r: put(r / 'etc/pax-install/target-lock.new', b'x', 0o644)),
+            ('witness-mode', lambda d, r: put(r / 'etc/pax-install/target-lock.new', b'', 0o600))):
+        r = rows.tree('enroll', staged(change))
+        before = sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        got = enroll(r)
+        kept = before == sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        rows.row(f'TL-enroll residue-{name}', got[1] == 'refused 1 target-lock-residue' and kept, f'{got} kept {kept}')
+    r = rows.tree('enroll', staged(lambda d, r: None))
+    got = enroll(r)
+    rows.row('TL-enroll residue-ours', got[1] == 'held complete' and not enrolled(r), f'{got} {enrolled(r)}')
+    for state, want in (('malformed', 'refused 1 target-lock-malformed'), ('version', 'refused 1 target-lock-version')):
+        got = enroll(rows.tree('enroll', TREES[state]))
+        rows.row(f'TL-enroll {state}', got[1] == want, f'{got}')
+    r = rows.tree('enroll', lambda r: after(lambda d, e, r: [put(d / 'target', SECOND, 0o600)], witness=False)(r))
+    got = enroll(r)
+    rows.row('TL-enroll another-disk', got[1] == 'refused 1 target-lock-foreign', f'{got}')
+
+
 def swaps(rows):
     for when in ('before-the-lock', 'after-the-lock'):
         for name, change in SWAPS:
@@ -902,6 +1072,8 @@ def main():
     if 'take' in groups:
         takes(rows)
         holders(rows)
+        handoffs(rows)
+        enrollments(rows)
         swaps(rows)
     if 'packages' in groups:
         package_rows(rows)
