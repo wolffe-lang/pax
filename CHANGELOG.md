@@ -12,7 +12,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   of the kernel lock while still on the stack of the thread it had just left. Another processor could run that thread, or
   free its stack, and the kernel then panicked in many shapes or hung: 9 of 23 boots of a signal-heavy workload on six
   processors. The delivery now waits with the lock held in that case. Any other place that gives the lock back checks its
-  stack first and stops the kernel by name. tests/mpx6-smp: STACK-GIVE-STATIC.
+  stack first and stops the kernel by name. The delivery alone asks whose stack it is on; system calls, which pass the same
+  gate, do not pay for it. tests/mpx6-smp: STACK-GIVE-STATIC.
 
 - **Epoll objects and eventfds are no longer counted for the whole system** (pax#1092). The kernel kept 16 epoll
   objects and 64 eventfds for all processes together, and every program written in wolf that waits takes one of each,
