@@ -4,6 +4,7 @@
 //!     marker FILE                      v1 UUID | other | bad
 //!     text UUID                        the marker's text
 //!     sectors FILE                     a number | bad
+//!     sizes DISK START SIZE            good | refused (three files, as the kernel prints them)
 //!     mount FILE MAJOR:MINOR           point HEX TYPE | refused WORD
 //!     table IMAGE SECTORS START SIZE   uuid UUID | refused WORD
 //!     state ROOT                       a state's word
@@ -72,6 +73,15 @@ fn main() -> int {
             let m = targetlock.mount_find(b, a[2])
             print(if m.why == "" then "point {hex(m.point)} {m.kind}" else "refused {m.why}")
         }
+        return 0
+    }
+    if what == "sizes" {
+        var n = List[int]()
+        for i in 1..4 {
+            let b = fs_read_bytes(a[i]) else |_| { return 2 }
+            (mut n).push(targetlock.sectors_read(b))
+        }
+        print(if targetlock.sizes_ok(n[0], n[1], n[2]) then "good" else "refused")
         return 0
     }
     if what == "table" {
