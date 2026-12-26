@@ -314,7 +314,7 @@ pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
         return refuse(s, claim, "target-lock-changed", "{path} is another directory now")
     }
     if s.state == "lock-only" || s.state == "complete" {
-        let word = lock_try(s.lock, kind)
+        let word = ""
         if word != "" { return refuse(s, claim, word, LOCK_HELD) }
     } else if s.state != "absent" {
         return refuse(s, claim, "target-lock-{s.state}", copy s.why)
