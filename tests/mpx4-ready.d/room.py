@@ -9,7 +9,7 @@ When root asks for memory and none is left, the ordinary program that holds the 
 asked for. What a row wants is epollmany.py's list (Linux's lines, PAX's own, status 0, every frame back, nothing left),
 and besides:
   - as many processes ended by SIGKILL as KILLED says, and no other end by a signal;
-  - the kernel's line `out of memory: … needs more: ended …` once for each program of ENDED, in that order, with its user
+  - the kernel's line `user: … pid …: out of memory: ended …` once for each program of ENDED, in that order, with its user
     and what it held (the program's own few pages and its page tables may come on top, up to SPARE KiB);
   - no line of the kernel's that ends one where a row wants none ended.
 R-TIME (asked for by name) prints how long 900 MiB took and is not judged by it. The refusals the kernel names are not
@@ -25,7 +25,7 @@ _spec = importlib.util.spec_from_file_location("epollmany_judge", os.path.join(H
 J = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(J)
 
-PARTS = "mmap brk fork exec touch cow kinds most files two threads vfork rootsafe suid own ordinary greedy huge stuck tell".split()
+PARTS = "mmap brk fork exec touch cow kinds left most files two threads vfork rootsafe suid own ordinary greedy huge stuck tell".split()
 MAIN = tuple(("R-" + p.upper(), p) for p in PARTS)
 TIME = (("R-TIME", "time"),)
 LOW = "under 8 MiB left, "
@@ -39,7 +39,8 @@ J.OWN = {
     "exec": ["~exec: " + LOW + "root starts a program: it ran as root" + HUNDRED, "~exec: " + LOW + "a user starts root's program: it ran as root" + HUNDRED],
     "touch": ["~touch: " + LOW + "root asks for 16 MiB a page at a time, once: ok" + HUNDRED],
     "cow": ["~cow: " + LOW + "root asks for its own copy of 16 MiB of a file, once: ok" + HUNDRED],
-    "kinds": ["~kinds: %sroot asks for 200 %s, all: ok; 40 MiB of user 1000 ended" % (LOW, k) for k in ("pipes", "socket pairs with bytes in them", "/proc texts held open", "threads")],
+    "kinds": ["~kinds: %sroot asks for 200 %s, all: ok; 40 MiB of user 1000 ended" % (LOW, k) for k in ("pipes", "socket pairs with bytes in them", "/proc texts held open", "threads", "times 16 KiB of a file")],
+    "left": ["~left: " + LOW + "root asks for 64 MiB: ok; 100 MiB of a program that had ended: status 5, 50 MiB of user 1001 lived"],
     "most": ["~most: " + LOW + "root asks for 64 MiB: ok; 100 MiB of user 1000 lived, 300 MiB of user 1001 ended, 200 MiB of user 1002 lived"],
     "files": ["~files: " + LOW + "root asks for 24 MiB: ok; 8 MiB of user 1000, with 80 of a file, lived, 40 MiB of user 1001 ended"],
     "two": ["~two: " + LOW + "root asks for 64 MiB: ok; 40 MiB of user 1000 ended, 30 MiB of user 1001 ended, 20 MiB of user 1002 lived"],
@@ -60,7 +61,7 @@ SLOW = ["~stuck: " + LOW + "root asks for 32 MiB: ok; 100 MiB of user 1000 lived
 # who is ended, in order: (user, MiB); the first of "slow" is named and does not end
 ENDED = {
     "mmap": [(1000, 100)], "brk": [(1000, 100)], "fork": [(1000, 100)], "exec": [(1000, 100)] * 2, "touch": [(1000, 100)], "cow": [(1000, 100)],
-    "kinds": [(1000, 40)] * 4, "most": [(1001, 300)], "files": [(1001, 40)], "two": [(1000, 40), (1001, 30)], "threads": [(1000, 100)], "vfork": [(1000, 100)],
+    "kinds": [(1000, 40)] * 5, "most": [(1001, 300)], "files": [(1001, 40)], "two": [(1000, 40), (1001, 30)], "threads": [(1000, 100)], "vfork": [(1000, 100)],
     "suid": [(1001, 50)], "own": [(1000, 100), (1001, 100), (1000, 20), (1001, 100)], "greedy": [(1000, 100), (1000, 400)], "stuck": [(1000, 100)],
     "tell": [(1000, 100)] * 2, "time": [(1000, 900)],
 }
@@ -71,7 +72,7 @@ J.KILLED["vfork"] = 2  # the child in its memory too
 J.ALSO = {p: re.compile(r".*, -(11|12|23|28|105)\Z") for p in PARTS + ["time"]}
 TIMED = re.compile(r"~time: \d+ ms\Z")
 J.MEASURED = {"time": lambda own: [] if len(own) == 2 and own[0] == "~time: " + LOW + "root asks for 64 MiB: ok; 900 MiB of user 1000 ended" and TIMED.match(own[1]) else ["PAX's own lines are %r" % own]}
-SAID = re.compile(r"(?:kernel: )?out of memory: (\S+) pid (\d+) needs more: (?:ended (\S+) pid (\d+) of user (\d+), which held (\d+) KiB|no ordinary program is left to end)\Z")
+SAID = re.compile(r"user: (\S+) pid (\d+): out of memory: (?:ended (\S+) pid (\d+) of user (\d+), which held (\d+) KiB|no ordinary program is left to end)\Z")
 
 
 def report(text, linux, rows=MAIN, ended=ENDED):
@@ -97,8 +98,8 @@ def made(parts, linux, slow=False, **bad):
         named = b.get("named", [(1000, 100), (1001, 60)] if slow else ENDED.get(p, []))
         killed = b.get("killed", 1 if slow else J.KILLED.get(p, 0))
         out += ["run %d: /bin/room %s" % (k, p), "user: exec pid %d cr3 0x1" % pid]
-        out += ["out of memory: room pid %d needs more: ended room pid %d of user %d, which held %d KiB" % (pid + 1, pid + 2 + i, u, m * 1024 + b.get("more", 420)) for i, (u, m) in enumerate(named)]
-        out += ["out of memory: room pid %d needs more: no ordinary program is left to end" % (pid + 1)] * (p == "rootsafe")
+        out += ["user: room pid %d: out of memory: ended room pid %d of user %d, which held %d KiB" % (pid + 1, pid + 2 + i, u, m * 1024 + b.get("more", 420)) for i, (u, m) in enumerate(named)]
+        out += ["user: room pid %d: out of memory: no ordinary program is left to end" % (pid + 1)] * (p == "rootsafe")
         out += ["user: room pid %d killed: %s after 3 runs" % (pid + 2 + i, b.get("by", "SIGKILL")) for i in range(killed)]
         out += b.get("own", SLOW if slow else J.OWN.get(p, ["~time: " + LOW + "root asks for 64 MiB: ok; 900 MiB of user 1000 ended", "~time: 210 ms"]))
         out += b.get("plain", [l for l in linux[p].split("\n") if l and l[0] != "~"])

@@ -10,7 +10,9 @@
      exec     a program: started by root, and by a user who starts root's
      touch    MAP_NORESERVE memory, page by page
      cow      a private mapping of a file, written page by page
-     kinds    pipes, bytes in socket pairs, texts of /proc files, threads
+     kinds    pipes, bytes in socket pairs, texts of /proc files, threads,
+              bytes in a file
+     left     a program that has ended, and that nobody has waited for
      most     of 100, 300 and 200 MiB
      files    one with a large file mapped, and one that holds more itself
      two      the first is not enough
@@ -49,7 +51,7 @@ static char *self;
 static struct { volatile long kb, n, ms; volatile int err, sig, pid, once; char got[32]; } *S; /* shared with the children */
 
 /* --- who holds memory ------------------------------------------------------ */
-struct hog { int mib, uid; void (*with)(struct hog *); int tty, st; pid_t pid; const char *is; };
+struct hog { int mib, uid; void (*with)(struct hog *); int tty, st; pid_t pid; const char *is; int ends; };
 static struct hog *mine;
 
 /* `mib` of memory, in blocks: 1 when all of it was got. */
@@ -70,6 +72,8 @@ static void become(int uid)
     if (uid && (setgid(uid) < 0 || setuid(uid) < 0))
         _exit(9);
 }
+
+static void quits(void) { _exit(5); }
 
 static void be_hog(void)
 {
@@ -109,7 +113,9 @@ static int scene(struct hog *h, int n, void (*before)(void), void (*what)(void),
     first = 0;
     for (int i = 0; i < n; i++) {
         mine = &h[i];
+        after = h[i].ends ? quits : 0;
         k[i] = start(be_hog, 0);
+        after = 0;
         h[i].pid = k[i].k;
         tell(&k[i]);
         taken(&k[i]);
@@ -117,6 +123,12 @@ static int scene(struct hog *h, int n, void (*before)(void), void (*what)(void),
     rest = start(take_rest, 0);
     tell(&rest);
     taken(&rest);
+    for (int i = 0; i < n; i++)
+        if (h[i].ends) { /* told now, and waited for when all is over */
+            tell(&k[i]);
+            readable(k[i].up, 10000);
+            usleep(50000);
+        }
     S->kb = avail_kb();
     long t = now_ms();
     tell(&a);
@@ -268,6 +280,18 @@ static void ask_texts(void)
         S->err = open("/proc/meminfo", O_RDONLY) >= 0 ? 0 : errno;
 }
 
+static void ask_bytes(void)
+{
+    static char b[16384];
+    int f = open("/rm.out", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    for (int i = 0; i < MANY && !S->err; i++, S->n++)
+        for (int at = 0, w; at < (int)sizeof b && !S->err; at += w > 0 ? w : 0)
+            if ((w = write(f, b + at, sizeof b - at)) <= 0)
+                S->err = w ? errno : EIO;
+    close(f);
+    unlink("/rm.out");
+}
+
 static char *stacks;
 static int gate[2];
 static void map_stacks(void)
@@ -353,6 +377,7 @@ static void part_kinds(void)
 {
     static const struct { const char *what; void (*before)(void), (*f)(void); } kind[] = {
         { "pipes", 0, ask_pipes }, { "socket pairs with bytes in them", 0, ask_sockets }, { "/proc texts held open", 0, ask_texts }, { "threads", map_stacks, ask_threads },
+        { "times 16 KiB of a file", 0, ask_bytes },
     };
     keep_kb = 512;
     for (int i = 0; i < N(kind); i++) {
@@ -372,6 +397,12 @@ static void with(const char *part, struct hog *h, int n, int mib)
     scene(h, n, 0, ask_mmap, 0);
     snprintf(b, sizeof b, "root asks for %d MiB", mib);
     told_of(part, b, h, n);
+}
+
+static void part_left(void)
+{
+    struct hog h[] = { { .mib = 100, .uid = 1000, .is = "100 MiB of a program that had ended:", .ends = 1 }, { .mib = 50, .uid = 1001 } };
+    with("left", h, 2, 64);
 }
 
 static void part_most(void)
@@ -634,7 +665,7 @@ static void part_time(void)
 
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "fork", part_fork }, { "exec", part_exec }, { "touch", part_touch }, { "cow", part_cow },
-    { "kinds", part_kinds }, { "most", part_most }, { "files", part_files }, { "two", part_two }, { "threads", part_threads }, { "vfork", part_vfork },
+    { "kinds", part_kinds }, { "left", part_left }, { "most", part_most }, { "files", part_files }, { "two", part_two }, { "threads", part_threads }, { "vfork", part_vfork },
     { "rootsafe", part_rootsafe }, { "suid", part_suid }, { "own", part_own }, { "ordinary", part_ordinary }, { "greedy", part_greedy }, { "huge", part_huge },
     { "stuck", part_stuck }, { "tell", part_tell }, { "time", part_time },
 };
