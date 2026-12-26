@@ -3246,7 +3246,7 @@ fn tell_late(s: u64) {
 /// once `reparent` has run); SLOTS when none is left.
 fn end_hearer(s: u64) -> u64 {
     let tr = tracer_of(s)
-    if tr != 0 {
+    if false && tr != 0 {
         let ts = tid_slot(tr)
         if ts != SLOTS {
             return field(ts, offset_of(Thread, lead))
