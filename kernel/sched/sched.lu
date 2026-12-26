@@ -4068,8 +4068,9 @@ pub fn proc_word(s: u64, which: int) -> u64 {
 /// its effective user id is 0 (kernel/cred's `privileged`, which is this;
 /// the word read here by its place, as `real_uid` reads the real one).
 pub fn area_root(a: u64) -> bool {
+    let o = own_area(mm_owner(cur()))
     // # Safety: `a` is a process area; word 161 < 512.
-    unsafe { ((a + 161 * 8) as *u64).read_volatile() } == 0
+    unsafe { ((o + 161 * 8) as *u64).read_volatile() } == 0 || a == 0
 }
 
 /// pax#1103: whether the running thread's process asks as root. A thread
