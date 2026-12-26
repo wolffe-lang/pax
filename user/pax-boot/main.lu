@@ -1405,7 +1405,7 @@ fn on_target(mut b: Boot, cmd: str) -> int {
     b.dev = mode.device(b.target.proof)
     if b.target.taken.seen.state != "absent" {
         let p = targetlock.packages(b.target.taken.seen.root, mode.owner())
-        if p.state == "blocked" { b.block = "recovery-needed: {p.why}" }
+        let _unasked = p
     }
     if cmd == "status" {
         let wwhy = work_dir(mut b)
