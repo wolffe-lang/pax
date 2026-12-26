@@ -2693,7 +2693,7 @@ fn battr(base: u64, r: u64) -> u64 {
 /// (`sem`, px52), else 0; for an AF_UNIX socket (`kind` 2) `scm_fds: 0`.
 /// (the frame, its length), or (0, 0) with no frame free.
 pub fn fdinfo(pos: u64, flags: u64, mnt: u64, ino: u64, kind: u64, count: u64, id: u64, sem: bool) -> (u64, u64) {
-    let pa = frames.alloc_for(sched.self_root()) else 0
+    let pa = frames.alloc_for(true) else 0
     if pa == 0 {
         return (0, 0)
     }
@@ -2863,7 +2863,7 @@ fn take_text_frame() -> bool {
     // # Safety: the generation's words, holding the kernel lock.
     if unsafe { gen_index } == 0 {
         if testwords.text_fail(1) { return false }
-        let ix = frames.alloc_for(sched.self_root()) else 0
+        let ix = frames.alloc_for(true) else 0
         if ix == 0 { return false }
         put_word_at(ix + frames.hhdm(), 0, 1)
         // # Safety: as above.
@@ -2874,7 +2874,7 @@ fn take_text_frame() -> bool {
     // # Safety: as above.
     let c = unsafe { gen_count }
     if testwords.text_fail(c + 1) { return false }
-    let pa = frames.alloc_for(sched.self_root()) else 0
+    let pa = frames.alloc_for(true) else 0
     if pa == 0 { return false }
     // # Safety: as above.
     let iva = unsafe { gen_index } + frames.hhdm()
@@ -3483,7 +3483,7 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         if task_tid(r) == 0 { return (0, 1) }
         task = ((r >> 40) & SLOT_MASK) - 1
     }
-    let pa = frames.alloc_for(sched.self_root()) else 0
+    let pa = frames.alloc_for(true) else 0
     if pa == 0 {
         return (0, 0)
     }
