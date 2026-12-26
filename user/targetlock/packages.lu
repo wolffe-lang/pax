@@ -3,8 +3,9 @@
 
 use std.x.crypto.sha2
 
-/// `never` (packages were never set up here), `idle` (sound, and nothing unfinished) or `blocked`, with why.
-pub struct Packages { state: str, why: str }
+/// `never` (packages were never set up here), `idle` (sound, and nothing unfinished) or `blocked`, with why. `hidden`
+/// when it is blocked only because something could not be read, which for anybody but root may mean nothing.
+pub struct Packages { state: str, why: str, hidden: bool }
 
 const INITIALIZED: str = "pax-package-state 1\ninitialized\n"
 const CURRENT_MOST: int = 4096
@@ -229,46 +230,54 @@ pub fn evidence(root: int, owner: int) -> str {
     if t.why == "" && is_text(t.bytes, INITIALIZED) then "good" else "damaged"
 }
 
-fn blocked(why: str) -> Packages { Packages { state: "blocked", why: why } }
+fn blocked(why: str) -> Packages { Packages { state: "blocked", why: why, hidden: false } }
 
-/// No package state at all: never set up, unless something else says that it was.
+fn unread(why: str) -> Packages { Packages { state: "blocked", why: why, hidden: true } }
+
+/// No package state at all: never set up, unless something else says that it was. The record's temporary name says so
+/// too, since the record is only written once the state is there. What cannot be looked at counts as there.
 fn without_state(root: int, known: str) -> Packages {
     var trace = if known == "good" then "/etc/pax-install/{EVIDENCE}" else ""
+    let etc = place(root, "etc/pax-install")
+    if etc.is == "unknown" || etc.is == "there" && name_in(etc.fd, EVIDENCE_STAGED).is != "gone" {
+        trace = "/etc/pax-install/{EVIDENCE_STAGED}"
+    }
+    close(etc.fd)
     let cache = place(root, "var/cache/paxage/objects/sha256")
     if cache.is == "unknown" || cache.is == "there" && first_entry(cache.fd) != "" { trace = "/var/cache/paxage" }
     close(cache.fd)
     let kernel = place(root, "usr/lib/pax/kernel")
     if kernel.is != "gone" { trace = "/usr/lib/pax/kernel" }
     close(kernel.fd)
-    if trace == "" { return Packages { state: "never", why: "" } }
+    if trace == "" { return Packages { state: "never", why: "", hidden: false } }
     blocked("/var/lib/paxage is missing, and {trace} says that packages were set up here")
 }
 
 /// The state of the root held as `root`, whose files must be `owner`'s. Its lock must be sound.
 pub fn packages(root: int, owner: int) -> Packages {
-    let r = fs_fstat_record(root) else |_| { return blocked("the root cannot be read") }
+    let r = fs_fstat_record(root) else |_| { return unread("the root cannot be read") }
     let known = evidence(root, owner)
     if known == "damaged" { return blocked("/etc/pax-install/{EVIDENCE} is damaged") }
     let at = "/var/lib/paxage"
     let state = place(root, "var/lib/paxage")
     if state.is == "gone" { return without_state(root, known) }
     defer close(state.fd)
-    let s = fs_fstat_record(state.fd) else |_| { return blocked("{at} cannot be read") }
+    let s = fs_fstat_record(state.fd) else |_| { return unread("{at} cannot be read") }
     if !owned_dir(s, owner) || s[9] != r[9] { return blocked("{at} is not as it must be") }
     let work = place(state.fd, "transactions")
     let unfinished = if work.is == "there" then first_entry(work.fd) else "?"
     close(work.fd)
-    if unfinished == "?" { return blocked("{at}/transactions cannot be read") }
+    if unfinished == "?" { return unread("{at}/transactions cannot be read") }
     if unfinished != "" { return blocked("package work is unfinished: {at}/transactions/{unfinished}") }
     let current = record_in(state.fd, "current", r[9], owner, CURRENT_MOST)
-    if current.why != "" { return blocked("{at}: {current.why}") }
+    if current.why != "" { return unread("{at}: {current.why}") }
     let c = commit_read(current.bytes)
     if !c.ok { return blocked("{at}/current: current-invalid") }
     let g = place(state.fd, "generations/{c.generation}")
-    if g.is != "there" { return blocked("{at}/generations/{c.generation} cannot be read") }
+    if g.is != "there" { return unread("{at}/generations/{c.generation} cannot be read") }
     let db = record_in(g.fd, "db.pxg", r[9], owner, DATABASE_MOST)
     close(g.fd)
-    if db.why != "" { return blocked("{at}/generations/{c.generation}: {db.why}") }
+    if db.why != "" { return unread("{at}/generations/{c.generation}: {db.why}") }
     if !database_ok(c, db.bytes) { return blocked("{at}/generations/{c.generation}/db.pxg: database-invalid") }
-    Packages { state: "idle", why: "" }
+    Packages { state: "idle", why: "", hidden: false }
 }
