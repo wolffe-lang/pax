@@ -725,19 +725,25 @@ static const char *how(struct child *c, char *b, size_t cap)
 
 static int make_programs(void);
 static void remove_programs(void);
+/* Memory is taken again before each start: what ends gives its own back, and
+   two of them are enough to be over the floor. */
 static void part_args(void)
 {
+    static const struct { int bytes, uid, full; } way[4] = { { 16384, USER, 1 }, { 16385, USER, 1 }, { 100000, 0, 1 }, { 100000, USER, 0 } };
     char b[4][32];
     const char *r[4];
-    int made = make_programs();
-    struct child c[4] = { start_long(16384, USER), start_long(16385, USER), start_long(100000, 0), start_long(100000, USER) };
-    fill(LOW);
-    for (int i = 0; i < 3; i++)
-        r[i] = how(&c[i], b[i], sizeof b[i]);
-    empty();
-    r[3] = how(&c[3], b[3], sizeof b[3]);
+    int made = make_programs(), low = 1;
+    for (int i = 0; i < 4; i++) {
+        struct child c = start_long(way[i].bytes, way[i].uid);
+        if (way[i].full) {
+            fill(LOW);
+            low &= avail_kb() < FLOOR;
+        }
+        r[i] = how(&c, b[i], sizeof b[i]);
+        empty();
+    }
     remove_programs();
-    say("~args: %s; under 8 MiB left, a user starts root's program with 16384 bytes of arguments: %s, with 16385: %s; ", made ? "made" : "not made", r[0], r[1]);
+    say("~args: %s; %s, a user starts root's program with 16384 bytes of arguments: %s, with 16385: %s; ", made ? "made" : "not made", low ? "under 8 MiB left" : "another amount left", r[0], r[1]);
     say("root starts it with 100000: %s; a user with memory to spare: %s\n", r[2], r[3]);
 }
 
