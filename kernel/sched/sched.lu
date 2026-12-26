@@ -1598,6 +1598,7 @@ fn run_next() -> u64 {
                 wake_waiter(pp)
             }
         }
+        tell_ends(from) // pax#1112: an end this thread, still on a processor, held up
     }
     var n = take_next()
     // px48: a thread of a stopped process runs nothing: it is parked
@@ -2862,6 +2863,7 @@ fn reap() {
     var s: u64 = FIRST
     while s < top() {
         if s != cur() && field(s, offset_of(Thread, state)) == DEAD && departure(s) == 0 {
+            tell_late(s) // pax#1112: none is left untold here (`tell_ends`); one that were would not be dropped
             if field(s, offset_of(Thread, stack_lo)) != 0 { // px26: a held leader's went at its own end
                 free_stack(s)
                 put_field(s, offset_of(Thread, stack_lo), 0)
@@ -3178,13 +3180,97 @@ fn process_ends(l: u64, st: u64) {
                 put_field(l, offset_of(Thread, zombie), 1)
             }
             wake_waiter(pp)
-            // px26: SIGCHLD for the parent (`signal(7)`; siginfo's
-            // CLD_EXITED with the exit code, CLD_KILLED with the signal).
-            let killed = st & 0x7f != 0
-            // px45: and the child's real user id, si_uid (measured).
-            raise_group(ps, SIGCHLD, sig_info(if killed { I_CHLD_KILLED } else { I_CHLD_EXITED }, me, if killed { st & 0x7f } else { (st >> 8) & 0xff }, real_uid(l)))
+            announce_end(l, 0) // px26: and SIGCHLD, once a wait would find it
         }
     }
+}
+
+/// pax#1112: slot `s` (a process's leader, or a traced thread) has ended, its
+/// status and `exit_uid` written: SIGCHLD now when no other processor is
+/// still on it (always so for a process of one thread), else once the last
+/// has left (`tell_ends`). A wait finds an end only then (`reap`, by
+/// `departure`), so a signal sent sooner is answered "nothing has ended" by
+/// a wait4 with WNOHANG, and nothing would ever say it again. Linux too tells
+/// a process's end when its last thread has gone. `by`: END_TRACER when a
+/// tracer is to hear it. The mark takes the place of whatever stop the word
+/// held: an ended process has none to report. IF clear, the kernel lock held.
+fn announce_end(s: u64, by: u64) {
+    if still_on(s) != 0 {
+        put_field(s, offset_of(Thread, wstop), END_UNTOLD | by)
+    } else {
+        tell_end(s)
+    }
+}
+
+/// pax#1112: thread `from` has just left this processor (`run_next`, its
+/// W_CPU cleared; `still_on` never counts the processor that asks): its own
+/// end (a traced thread's) and its process's, told now if they were put off
+/// and no other processor is still on them. Every processor that holds an end
+/// up leaves it here: by its W_CPU, or by the space it loaded for a thread of
+/// that process or for one that leads from it (an exec's siblings).
+fn tell_ends(from: u64) {
+    tell_late(from)
+    let l = field(from, offset_of(Thread, lead))
+    if l != from {
+        tell_late(l)
+    }
+}
+
+/// pax#1112: slot `s`'s end, if it is one put off and no other processor is
+/// still on it: whoever hears of it now is woken from a wait and sent SIGCHLD.
+/// The tracer meant to hear it may have gone meanwhile: a process is then its
+/// parent's (`trace_real_parent`, which also says whether the parent wants it
+/// kept), a thread nobody's, and its slot is let go at the reap.
+fn tell_late(s: u64) {
+    let w = field(s, offset_of(Thread, wstop))
+    if w & END_UNTOLD == 0 || still_on(s) != 0 {
+        return
+    }
+    put_field(s, offset_of(Thread, wstop), 0)
+    let tr = tracer_of(s)
+    if w & END_TRACER != 0 && (tr == 0 || tid_slot(tr) == SLOTS) {
+        let thread = field(s, offset_of(Thread, pid)) != field(s, offset_of(Thread, tgid))
+        if thread || !trace_real_parent(s) {
+            put_field(s, offset_of(Thread, zombie), 0)
+        }
+        return
+    }
+    let ps = end_hearer(s)
+    if ps != SLOTS {
+        wake_waiter(field(ps, offset_of(Thread, tgid)))
+    }
+    tell_end(s)
+}
+
+/// pax#1112: the leader of the process that hears of slot `s`'s end, as things
+/// stand now: its live tracer's, else, for a process, its parent's (its heir's,
+/// once `reparent` has run); SLOTS when none is left.
+fn end_hearer(s: u64) -> u64 {
+    let tr = tracer_of(s)
+    if tr != 0 {
+        let ts = tid_slot(tr)
+        if ts != SLOTS {
+            return field(ts, offset_of(Thread, lead))
+        }
+    }
+    let pp = field(s, offset_of(Thread, ppid))
+    if pp == 0 || field(s, offset_of(Thread, pid)) != field(s, offset_of(Thread, tgid)) {
+        return SLOTS
+    }
+    live_slot(pp)
+}
+
+/// px26: SIGCHLD for whoever hears of slot `s`'s end (`signal(7)`; siginfo's
+/// CLD_EXITED with the exit code, CLD_KILLED with the signal), px45: with the
+/// ended one's real user id, si_uid (measured).
+fn tell_end(s: u64) {
+    let ps = end_hearer(s)
+    if ps == SLOTS {
+        return
+    }
+    let st = field(s, offset_of(Thread, status))
+    let killed = st & 0x7f != 0
+    raise_group(ps, SIGCHLD, sig_info(if killed { I_CHLD_KILLED } else { I_CHLD_EXITED }, field(s, offset_of(Thread, pid)), if killed { st & 0x7f } else { (st >> 8) & 0xff }, trace_state.exit_uid(s)))
 }
 
 /// Mark slot `c`, a kernel thread or the one thread of its process, dead
@@ -5091,6 +5177,10 @@ const STOPS: u64 = 0x3c0000 // SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU: bits 18 to 21
 // pax#616: `wstop`'s mark for a stop decided while some of the process's threads ran on other processors, not yet told:
 // no wait reports it, and the switch-off that leaves none of them on a processor tells it (`tell_if_last`)
 const UNTOLD: u64 = 0x100000000
+// pax#1112: the same word of a slot that has ended (`announce_end`): its end is not told yet, because another processor
+// was still on it; and that it was a tracer's to hear
+const END_UNTOLD: u64 = 0x200000000
+const END_TRACER: u64 = 0x400000000
 
 fn is_stop(sig: u64) -> bool {
     sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU
@@ -6560,12 +6650,9 @@ fn trace_death(s: u64) -> bool {
         put_field(s, offset_of(Thread, tracer), 0)
         return false
     }
-    let ps = field(ts, offset_of(Thread, lead))
     put_field(s, offset_of(Thread, zombie), 1)
-    let st = field(s, offset_of(Thread, status))
-    let killed = st & 0x7f != 0
     wake_waiter(field(ts, offset_of(Thread, tgid)))
-    raise_group(ps, SIGCHLD, sig_info(if killed { I_CHLD_KILLED } else { I_CHLD_EXITED }, field(s, offset_of(Thread, pid)), if killed { st & 0x7f } else { (st >> 8) & 0xff }, trace_state.exit_uid(s)))
+    announce_end(s, END_TRACER) // pax#1112: SIGCHLD, once a wait would find it
     true
 }
 
