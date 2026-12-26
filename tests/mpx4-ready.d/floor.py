@@ -10,6 +10,7 @@ epollmany.py's list (Linux's lines, PAX's own, status 0, every frame back, nothi
            each of the two processes that touched past the floor
   F-COW    that line once
   F-FORK   ENOMEM or EAGAIN, as the first thing that found no memory answers
+  F-CROWD  what the kernel held at the most and how many calls there were is printed: the program judges it by the processors
   F-COST   (asked for by name) its times are printed and not judged
 The refusals the kernel names are not listed: each part says which errno it was given.
 """
@@ -23,7 +24,7 @@ _spec = importlib.util.spec_from_file_location("epollmany_judge", os.path.join(H
 J = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(J)
 
-PARTS = "mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid rootend".split()
+PARTS = "mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid execs crowd rootend".split()
 MAIN = tuple(("F-" + p.upper(), p) for p in PARTS)
 COST = (("F-COST", "cost"),)
 AT = "the last 8 MiB left; ended 0"
@@ -42,9 +43,16 @@ J.OWN = {
     "gaveup": ["~gaveup: mapped as root ok, then as a user: its bytes there, its stack ok, one page more refused with ENOMEM; ended 0"],
     "vfork": ["~vfork: the child, a user, is refused with ENOMEM and ends 3; its parent, root: ok"],
     "suid": ["~suid: made; root's set-user-ID program: it ran as root; another: ENOMEM"],
+    "execs": ["~execs: made; 200 rounds alike: an ordinary program ENOMEM; one that would run as root: a bad pointer EFAULT, a long string E2BIG, no program ENOEXEC; no file ENOENT; ended 0; as much memory after"],
     "rootend": ["~rootend: root is refused with ENOMEM; a program then uses 1 MiB of its stack: ok, ended 0; given back: ok"],
 }
+def crowd(own):
+    want = "~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after"
+    return [] if len(own) == 2 and own[0] == want and re.match(r"~crowd: [1-9]\d* processors, [1-9]\d* calls, \d+ KiB at the most, -?\d+ KiB after\Z", own[1]) else ["PAX's own lines are %r" % own]
+
+
 J.MEASURED = {
+    "crowd": crowd,
     "fork": lambda own: [] if len(own) == 1 and re.match(r"~fork: processes: refused with (ENOMEM|EAGAIN), " + AT + r"\Z", own[0]) else ["PAX's own lines are %r" % own],
     "cost": lambda own: [] if len(own) == 1 and re.match(r"~cost: as a user, ns: a first touch [1-9]\d*, 64 MiB [1-9]\d*, a fork [1-9]\d*, a program [1-9]\d*\Z", own[0]) else ["PAX's own lines are %r" % own],
 }
@@ -73,7 +81,7 @@ def report(text, linux, rows=MAIN):
 
 def made(parts, linux, **bad):
     """A log of these commands, each as it should be but for `bad`: {part: {what: value}}."""
-    good = {"fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"]}
+    good = {"crowd": ["~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after", "~crowd: 4 processors, 9000 calls, 12 KiB at the most, 0 KiB after"], "fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"]}
     out = []
     for k, p in enumerate(parts, 1):
         b, pid = bad.get(p, {}), 50 * k
@@ -99,6 +107,9 @@ def selftest():
               ("the parent of a vfork refused", {"vfork": {"own": [J.OWN["vfork"][0].replace("root: ok", "root: ENOMEM")]}}, ["F-VFORK"]),
               ("sudo cannot start", {"suid": {"own": [J.OWN["suid"][0].replace("it ran as root", "ENOMEM")]}}, ["F-SUID"]),
               ("a user's program starts", {"suid": {"own": [J.OWN["suid"][0].replace("another: ENOMEM", "another: it ran")]}}, ["F-SUID"]),
+              ("a call kept a page", {"execs": {"own": [J.OWN["execs"][0].replace("as much memory after", "5000 KiB before, 4200 after")]}}, ["F-EXECS"]),
+              ("another errno the second time", {"execs": {"own": [J.OWN["execs"][0].replace("rounds alike", "rounds not alike")]}}, ["F-EXECS"]),
+              ("a crowd held more", {"crowd": {"own": ["~crowd: made; 32 of 32 processes, enough calls: too much held; as much memory after", "~crowd: 4 processors, 9000 calls, 640 KiB at the most, 0 KiB after"]}}, ["F-CROWD"]),
               ("a promise broken", {"rootend": {"own": [J.OWN["rootend"][0].replace("stack: ok, ended 0", "stack: not so, ended 1011")]}}, ["F-ROOTEND"]),
               ("the kernel said nothing", {"touch": {"says": 0}}, ["F-TOUCH"]), ("said twice for one process", {"touch": {"same": True}}, ["F-TOUCH"]),
               ("said where nobody touched", {"mmap": {"says": 1}}, ["F-MMAP"]), ("nobody ended by the fault", {"touch": {"faults": 0}}, ["F-TOUCH"]),

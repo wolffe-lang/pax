@@ -20,6 +20,11 @@
               is root still
      suid     with less than that left, a user starts a set-user-ID program
               of root's, and cannot start another
+     execs    with less than that left, programs that do not start, each
+              for another reason, 200 times: what the kernel took for the
+              call comes back
+     crowd    32 processes doing that at once: what the kernel holds for
+              them stays under a bound that is the processors', not theirs
      rootend  root is refused at the end of memory, and a program that runs
               keeps the stack it was promised
      cost     what a first touch, 64 MiB, a fork and a program take
@@ -635,6 +640,128 @@ static void part_suid(void)
     say("\n");
 }
 
+/* Why `path` does not start with this first argument, or 0 (it cannot be: a
+   program that starts does not come back). */
+static int no_start(const char *path, const char *arg)
+{
+    char *v[] = { (char *)path, (char *)arg, 0 }, *none[] = { 0 };
+    execve(path, v, none);
+    return errno;
+}
+
+static char *longer; /* than one argument may be (128 KiB) */
+static int each_way(int *e)
+{
+    int now[5] = { no_start("/fl.plain", "x"), no_start("/fl.suid", (char *)8), no_start("/fl.suid", longer), no_start("/fl.text", "x"), no_start("/fl.none", "x") };
+    int same = !e[0] || !memcmp(now, e, sizeof now);
+    memcpy(e, now, sizeof now);
+    return same;
+}
+
+static const char *cannot(int e) { return e == E2BIG ? "E2BIG" : e == ENOEXEC ? "ENOEXEC" : ename(e); }
+
+static int make_programs(void)
+{
+    longer = map(200000, 0);
+    memset(longer, 'x', 199999);
+    return copy_self("/fl.suid", 04755) && copy_self("/fl.plain", 0755) && !write_file("/fl.text", 4096) && chmod("/fl.text", 04755) == 0;
+}
+
+static void remove_programs(void)
+{
+    unlink("/fl.suid");
+    unlink("/fl.plain");
+    unlink("/fl.text");
+}
+
+/* Once so that what is kept for the next call is there, then on a word 200
+   times more. */
+static int rounds_go[2];
+static void rounds(void)
+{
+    static int e[5];
+    char b = 0;
+    each_way(e);
+    S->a = 1;
+    read(rounds_go[0], &b, 1);
+    for (int i = 0; i < 200; i++)
+        S->a &= each_way(e);
+    for (int i = 0; i < 5; i++)
+        snprintf(S->r[i], sizeof S->r[i], "%s", cannot(e[i]));
+}
+
+static void part_execs(void)
+{
+    char b = 0;
+    int made = make_programs();
+    memset((void *)S, 0, sizeof *S);
+    pipe(rounds_go);
+    struct child c = start(rounds, USER);
+    fill(LOW);
+    tell(&c);
+    for (int i = 0; i < 1000 && !S->a; i++)
+        usleep(10000);
+    usleep(100000);
+    long before = avail_kb();
+    write(rounds_go[1], &b, 1);
+    int ok = taken(&c);
+    long after_it = avail_kb();
+    int st = finish(&c);
+    empty();
+    remove_programs();
+    say("~execs: %s; 200 rounds %s: an ordinary program %s; one that would run as root: a bad pointer %s, a long string %s, ", made ? "made" : "not made", ok && S->a == 1 ? "alike" : "not alike", S->r[0], S->r[1], S->r[2]);
+    say("no program %s; no file %s; ended %d; ", S->r[3], S->r[4], st);
+    if (before == after_it && before > 0)
+        say("as much memory after\n");
+    else
+        say("%ld KiB before, %ld after\n", before, after_it);
+}
+
+#define CROWD 32
+static void many_rounds(void)
+{
+    static int e[5];
+    while (!S->b) {
+        each_way(e);
+        __atomic_add_fetch(&S->n, 1, __ATOMIC_RELAXED);
+    }
+}
+
+static void part_crowd(void)
+{
+    struct child c[CROWD];
+    int made = make_programs(), ended = 0;
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    memset((void *)S, 0, sizeof *S);
+    for (int i = 0; i < CROWD; i++)
+        c[i] = start(many_rounds, USER);
+    fill(LOW);
+    long before = avail_kb(), least = before;
+    for (int i = 0; i < CROWD; i++)
+        tell(&c[i]);
+    for (int i = 0; i < 300; i++) {
+        long kb = avail_kb();
+        if (kb < least)
+            least = kb;
+        usleep(5000);
+    }
+    S->b = 1;
+    for (int i = 0; i < CROWD; i++)
+        taken(&c[i]);
+    long after_it = avail_kb();
+    for (int i = 0; i < CROWD; i++)
+        ended += finish(&c[i]) == 0;
+    empty();
+    remove_programs();
+    /* a call holds the page of its path, and an open file whose record may
+       need a page of records and one that leads to it, twice over; what is
+       kept for the next call is one page of each */
+    say("~crowd: %s; %d of %d processes, %s calls: ", made ? "made" : "not made", ended, CROWD, S->n >= 200 ? "enough" : "too few");
+    say("%s", least > 0 && before - least <= cpus * 20 + 8 ? "never more held than the processors' share; " : "too much held; ");
+    say("%s\n", after_it >= before - 8 ? "as much memory after" : "less memory after");
+    say("~crowd: %ld processors, %ld calls, %ld KiB at the most, %ld KiB after\n", cpus, S->n * 5, before - least, before - after_it);
+}
+
 static void use_stack(void) { S->n = deep(1024 * 1024); }
 
 static void part_rootend(void)
@@ -732,7 +859,7 @@ static void part_cost(void)
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "touch", part_touch }, { "cow", part_cow }, { "fork", part_fork }, { "thread", part_thread },
     { "pipe", part_pipe }, { "proc", part_proc }, { "file", part_file }, { "both", part_both }, { "root", part_root }, { "gaveup", part_gaveup },
-    { "vfork", part_vfork }, { "suid", part_suid }, { "rootend", part_rootend }, { "cost", part_cost },
+    { "vfork", part_vfork }, { "suid", part_suid }, { "execs", part_execs }, { "crowd", part_crowd }, { "rootend", part_rootend }, { "cost", part_cost },
 };
 
 int main(int argc, char **argv)

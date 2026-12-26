@@ -107,7 +107,7 @@
 #      started beside them, 3,000 eventfds, writers, locks, names, dead
 #      registrations, no memory, root's reserve, what they cost, and counts.
 #   T12 whose the last memory is (pax#1103; peer and none):
-#      tests/mpx4-ready.d/floor.py's fifteen rows, one a part of
+#      tests/mpx4-ready.d/floor.py's seventeen rows, one a part of
 #      user/net/floor: with 8 MiB left an ordinary user is refused every
 #      kind of memory and root is not; what root promised it keeps.
 #   T9 the end: `run: <n> commands`, `halt`, no PANIC, and qemu-halt
@@ -732,7 +732,7 @@ PY
         # --- T12: whose the last memory is ----------------------------------------------------
         ref=$out/floor
         mkdir -p "$ref"
-        for part in mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid rootend; do
+        for part in mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid execs crowd rootend; do
             lk=$(linux_line "/bin/floor $part")
             [ -z "$lk" ] || cp "$lx/$lk.out" "$ref/$part.out"
         done
