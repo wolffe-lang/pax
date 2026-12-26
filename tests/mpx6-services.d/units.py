@@ -35,9 +35,9 @@ The rows, each `PASS <row> ...` or `FAIL <row> ...` at column 0:
       is); the hooks burrowd and logd do not run
   S9  alpha's lines for the start of burrowd and logd are in /var/log/kern.log at the information level, which a
       quiet console does not draw (tests/mpx5-burrowd's B43 holds that)
-  S10 512 epoll objects held by one program for 5 s and burrowd killed meanwhile: burrowd, which needs one of its
-      own, is back at its first start, and alpha is the same process after. (There were sixteen in the whole
-      machine until pax#1092, and so none left for it.)
+  S10 512 epoll objects held by one program for 10 s and burrowd killed meanwhile: burrowd, which needs one of its
+      own, is back at its first start and answers ssh while they are still held, and alpha is the same process
+      after. (There were sixteen in the whole machine until pax#1092: one program could not have 512.)
   S11 no host key: burrowd-key `failed`, burrowd not started for that reason, root logs in at the console
   S12 the hooks chosen: both hooks run as before, no alpha, a command over ssh
 Exit 0 when every row held, 1 otherwise, 3 when the rig cannot run here.
@@ -384,21 +384,26 @@ def s10(g, _):
     if not pid:
         return ['alpha runs no burrowd to kill'], ''
     mark = g.mark()
-    g.root('/root/rows/epollhold 5 %d < /dev/null > /dev/null 2>&1 &' % pid)
-    g.rest(6)
+    # S2 has just killed burrowd twice, so alpha waits 4 s before this start: the hold is 10 s.
+    g.root('/root/rows/epollhold 10 %d < /dev/null > /dev/null 2>&1 &' % pid)
     new = moved(g, 'burrowd', pid, 150)
     why = [] if new else ['burrowd did not come back']
-    r = g.root('cat /run/epollhold.txt')
-    m = re.fullmatch(rb'held (512) errno 0 kill 0\n', r[1])
+    r = g.root('cat /run/epollhold.txt')  # over ssh, so burrowd has answered by now
+    m = re.fullmatch(rb'held (512) errno 0 kill 0\n(over\n)?', r[1])
     if not m:
         why.append('one program was not given 512 epoll objects: %s' % B.show(r))
+    elif m.group(2):
+        why.append('the 512 were given back before burrowd answered: the row shows nothing')
+    g.rest(2)
+    if new and g.units().get('burrowd', {}).get('main_pid') != new:
+        why.append('burrowd %d did not stay' % new)
     ends = backoffs(g.con.seen[mark:], 'burrowd')
     if len(ends) != 1 or ends[0][0] != 'killed by signal KILL':
         why.append('burrowd was not back at its first start: alpha put it in backoff as %r' % ends)
     now = g.alpha()
     if now != alpha or b'init: /bin/alpha ended' in g.con.seen[mark:]:
         why.append('alpha did not live through it: pid %d, then %d' % (alpha, now))
-    return why, '%s objects held for 5 s; alpha is still pid %d, burrowd %d, then %d' % (
+    return why, '%s objects held, burrowd answering meanwhile; alpha is still pid %d, burrowd %d, then %d' % (
         m.group(1).decode() if m else 'no', alpha, pid, new)
 
 

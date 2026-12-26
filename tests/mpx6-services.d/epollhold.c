@@ -1,6 +1,6 @@
 /* epollhold SECONDS PID: takes 512 epoll objects, or as many as the machine gives it, writes how many
- * it took and the errno that stopped it (0 for all of them) to /run/epollhold.txt, sends PID a SIGKILL, holds them SECONDS and ends
- * (tests/mpx6-services, row S10). Linux calls only; static; never in a shipped image. */
+ * it took and the errno that stopped it (0 for all of them) to /run/epollhold.txt, sends PID a SIGKILL, holds them
+ * SECONDS, adds the line `over` to the file and ends (tests/mpx6-services, row S10). Linux calls only; static; never in a shipped image. */
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -21,5 +21,7 @@ int main(int argc, char **argv) {
     fprintf(f, "held %d errno %d kill %d\n", n, why, kill(pid, SIGKILL));
     if (fclose(f)) return 1;
     sleep((unsigned)atoi(argv[1]));
+    f = fopen("/run/epollhold.txt", "a");
+    if (!f || fputs("over\n", f) < 0 || fclose(f)) return 1;
     return 0;
 }

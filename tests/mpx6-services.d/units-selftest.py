@@ -9,7 +9,9 @@ Nine shapes of the guest:
   late    the units as they should be, but at the shutdown alpha sees logd end at the kernel's SIGTERM before it ends
           itself, as it does on one processor: every row green;
   stops, signals, starts   at the shutdown alpha stops logd, signals it, or starts it again: S5 alone red;
-  sixteen  a machine with too few epoll objects for one program and burrowd both: S10 alone red.
+  sixteen  a machine with sixteen epoll objects, as before pax#1092: the program gets 9, burrowd its own: S10 alone red.
+  starved  burrowd's first two starts after the kill fail: S10 alone red.
+  over     the epoll objects are given back before burrowd answers: S10 alone red.
 And the readings alone, on listings, replies and logs that must be refused, and on a boot whose host key line comes
 before the login prompt, after it on its own line, not at all, or names another key than ssh is shown.
 And the driver's `quit` (tests/mpx5-burrowd.d/rows.py) against a stand-in for QEMU's monitor.
@@ -168,7 +170,8 @@ class Guest(U.Guest):
         if cmd.startswith('cat /var/log/kern.log'):
             return 0, self.kern.encode(), b''
         if cmd == 'cat /run/epollhold.txt':
-            return 0, b'held 9 errno 23 kill 0\n' if self.shape == 'sixteen' else b'held 512 errno 0 kill 0\n', b''
+            held = b'held 9 errno 23 kill 0\n' if self.shape == 'sixteen' else b'held 512 errno 0 kill 0\n'
+            return 0, held + b'over\n' * (self.shape == 'over'), b''
         m = re.fullmatch(r'alpha restart (\w+)', cmd)
         if m and not self.has:
             return 1, b'', b'alpha: unknown-unit: no unit\n'
@@ -189,9 +192,8 @@ class Guest(U.Guest):
                      % (self.t, 'killed by signal KILL' if m.group(1) == '9' else 'exited 0', self.t + 1000))
             self.start('burrowd')
             return 0, b'', b''
-        if cmd.startswith('/root/rows/epollhold 5 '):
-            # sixteen: a machine that has no epoll object left for burrowd's next starts
-            for n, cause in enumerate(['killed by signal KILL'] + ['exited 1'] * 2 * (self.shape == 'sixteen')):
+        if cmd.startswith('/root/rows/epollhold 10 '):
+            for n, cause in enumerate(['killed by signal KILL'] + ['exited 1'] * 2 * (self.shape == 'starved')):
                 self.out('alpha: @%d burrowd: running -> backoff (%s; next start @%d)\n' % (self.t, cause, self.t + 1000 * 2 ** n))
             self.start('burrowd')
             return 0, b'', b''
@@ -261,7 +263,8 @@ def main():
     bad = []
     everything = ['S%d' % n for n in range(1, 12)]
     for shape, want in (('units', []), ('none', everything), ('group', ['S6']), ('five', ['S3']),
-                        ('late', []), ('stops', ['S5']), ('signals', ['S5']), ('starts', ['S5']), ('sixteen', ['S10'])):
+                        ('late', []), ('stops', ['S5']), ('signals', ['S5']), ('starts', ['S5']), ('sixteen', ['S10']),
+                        ('starved', ['S10']), ('over', ['S10'])):
         got, said = reds(shape)
         print('UNITS-SELFTEST %s %s: red %s' % ('PASS' if got == want else 'FAIL', shape, ' '.join(got) or 'none'))
         if got != want:
