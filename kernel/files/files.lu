@@ -679,7 +679,7 @@ fn pipe_make(pages: u64, now: u64) -> u64 {
     }
     var k: u64 = 0
     while k < now {
-        let pa = frames.alloc_for(sched.self_root()) else 0
+        let pa = frames.alloc_for(true) else 0
         if pa == 0 {
             while k > 0 {
                 k -= 1
@@ -1570,7 +1570,7 @@ fn ring_frames(p: u64, at: u64, n: u64) -> u64 {
         let o = (at + c) % cap
         let pg = o / PAGE
         if ppw(p, P_FRAME + pg) == 0 {
-            let pa = frames.alloc_for(sched.self_root()) else 0
+            let pa = frames.alloc_for(true) else 0
             if pa == 0 {
                 return c
             }
