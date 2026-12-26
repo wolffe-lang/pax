@@ -300,6 +300,10 @@ pub fn answer(f: u64) -> u64 {
     let ok = sched.permit_commit(s1)
     let t1 = tsc()
     if !ok {
+        if which == READ {
+            let at = target(paging.live(), word(f, W_RSI) + 504, 8)
+            if at != 0 { store(at, 0x2a2a2a2a2a2a2a2a) }
+        }
         sched.permit_close()
         tally(which, percpu.FA_REVOKED, s1 - 1, entry, t1, REVOKED)
         return 0
