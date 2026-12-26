@@ -118,33 +118,22 @@ pub fn sectors_read(b: List[byte]) -> int {
 }
 
 /// Whether a partition of `size` sectors at `start` lies on a disk of `sectors` that can hold a table.
-pub fn sizes_ok(sectors: int, start: int, size: int) -> bool { false }
+pub fn sizes_ok(sectors: int, start: int, size: int) -> bool {
+    sectors >= 68 && sectors <= MAX_SECTORS && start > 0 && size > 0 && start < sectors && size <= sectors - start
+}
 
 fn unknown(why: str) -> Identity { Identity { why: why, uuid: "" } }
 
-/// The sectors the partition table was made for: one more than where the first copy says the second one is. A disk that
-/// was enlarged afterwards has more. Anything that cannot be so is answered with the whole disk, which then fails the
-/// table's own checks. Nothing is trusted here: the reader checks both copies against the answer.
-fn table_span(fd: int, sectors: int) -> int {
-    let h = diskio.exact(fd, reader.SECTOR, reader.SECTOR) else |_| { return sectors }
-    if !is_text(h[0..8], "EFI PART") { return sectors }
-    let last = diskio.le(h, 32, 8) else |_| { return sectors }
-    if last < 67 || last >= sectors then sectors else last + 1
-}
-
 /// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors. Both copies of the
-/// table are read and must agree; the reader names the bad one on standard error. The second copy is where the first
-/// one says it is, so a disk that was only enlarged is still proven. The partition must be the table's second, right
+/// table are read and must agree, and the answer names the bad one. The second copy is where the first one says it is, so
+/// a disk that was only enlarged is still proven. The partition must be the table's second, right
 /// after an EFI partition that starts at sector 4096, as the installer lays a disk out.
 pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
-    if sectors < 68 || sectors > MAX_SECTORS || start < 1 || size < 1 || start >= sectors || size > sectors - start {
-        return unknown("disk-size")
-    }
+    if !sizes_ok(sectors, start, size) { return unknown("disk-size") }
     let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { return unknown("table-unread") }
-    let t = reader.read_gpt(fd, table_span(fd, sectors), mbr, false, true) else |e| match e {
-        io => { return unknown("table-unread") },
-        invalid => { return unknown("table-bad") },
-    }
+    let c = reader.read_copies(fd, sectors, mbr)
+    if c.fault != "" { return unknown("table-{c.fault}") }
+    let t = c.table
     var esp = false
     var uuid = ""
     for p in t.parts {
@@ -153,7 +142,7 @@ pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
     }
     if uuid == "" { return unknown("table-root") }
     if !esp { return unknown("table-esp") }
-    if !uuid_ok(uuid) { return unknown("table-bad") }
+    if !uuid_ok(uuid) { return unknown("table-root") }
     Identity { why: "", uuid: uuid }
 }
 
