@@ -4,7 +4,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mount.h>
@@ -47,6 +46,18 @@ static void on(const char *dev, const char *dir, const char *type) {
 
 static void off(const char *dir) {
     if (umount(dir)) printf("GUEST umount %s: errno %d\n", dir, errno);
+}
+
+/* The kernel's mount table: its length, and its last byte in `last`. */
+static size_t table(char *last) {
+    static char all[16384];
+    int t = open("/proc/self/mountinfo", O_RDONLY);
+    size_t got = 0;
+    ssize_t k;
+    while ((k = read(t, all + got, sizeof all - got)) > 0) got += (size_t)k;
+    close(t);
+    *last = got ? all[got - 1] : 0;
+    return got;
 }
 
 int main(int argc, char **argv) {
@@ -106,16 +117,31 @@ int main(int argc, char **argv) {
     }
     on("tmpfs", deep, "tmpfs");
     struct stat st;
-    char *all = malloc(16384);
-    int t = open("/proc/self/mountinfo", O_RDONLY);
-    size_t got = 0;
-    ssize_t k;
-    while ((k = read(t, all + got, 16384 - got)) > 0) got += (size_t)k;
-    close(t);
-    printf("GUEST table-bytes: %zu\n", got);
+    char last;
+    printf("GUEST table-bytes: %zu\n", table(&last));
     ask("cut-table", "root", "/", NULL, NULL);
     off(deep);
     ask("whole-table-again", "root", "/", NULL, NULL);
+    /* A table that fills the page to the byte and ends with a whole line, as one does that was cut between two lines. */
+    char fit[4096] = "/f";
+    on("tmpfs", fit, "tmpfs");
+    size_t more = 4096 - table(&last), n = strlen(fit);
+    off(fit);
+    while (more > 1) {
+        size_t part = more - 1 > 250 ? 250 : more - 1;
+        if (more - 1 - part == 1) part--; /* a slash alone is no name */
+        fit[n] = '/';
+        memset(fit + n + 1, 'f', part);
+        n += part + 1;
+        fit[n] = 0;
+        more -= part + 1;
+        if (mkdir(fit, 0755)) printf("GUEST mkdir of %zu: errno %d\n", n, errno);
+    }
+    on("tmpfs", fit, "tmpfs");
+    size_t full = table(&last);
+    printf("GUEST full-table-bytes: %zu %s\n", full, last == '\n' ? "whole" : "cut");
+    ask("full-table", "root", "/", NULL, NULL);
+    off(fit);
     printf("GUEST root-inode: %llu\n", stat("/", &st) ? 0ULL : (unsigned long long)st.st_ino);
     printf("GUEST end\n");
     sync();
