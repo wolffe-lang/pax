@@ -325,6 +325,9 @@ pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
     Taken { word: "", code: 0, why: "", seen: s, claim: claim }
 }
 
+/// Take over the lock that the parent holds and gave this program as descriptor 8.
+pub fn adopt(path: str, owner: int) -> Taken { refuse(look(path, owner), -1, "unanswered", "") }
+
 /// Let go of everything `acquire` holds, the lock first.
 pub fn release(t: Taken) {
     look_close(t.seen)

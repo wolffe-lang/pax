@@ -19,6 +19,8 @@ fi
 cp "$PAX_ROOT/tests/target-lock.d/probe.lu" "$w/src/main.lu"
 cp -R "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/disktools/paxpart/reader" "$w/src/"
 cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/src/diskio/"
+mkdir "$w/src/lockstep"
+cp "$PAX_ROOT/tests/target-lock.d/lockstep.lu" "$w/src/lockstep/"
 PATH="$w/bin:$PATH" WOLF_STD="$(dirname "$wolf")/std" "$wolf" build ${flags[@]+"${flags[@]}"} --no-cache --deny-warnings \
     "$w/src/main.lu" -o "$out/target-lock-probe" >&2
 if [ "$(uname -s)" = Linux ] && readelf -lW "$out/target-lock-probe" | grep -q INTERP; then die 'not static'; fi
