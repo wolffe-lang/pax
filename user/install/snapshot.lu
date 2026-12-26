@@ -33,6 +33,7 @@ fn excluded(path: str) -> bool {
 // (/etc/pax-boot.d/burrowd): a machine makes its own key at its own first boot,
 // so neither a fresh install nor an upgrade copies the stick's.
 fn runtime_state(path: str) -> bool {
+    if lock_state(path) { return true }
     path == "/var/lib/dhcp" || // kernel/dhcp: the lease (write_lease) and its directory; the rest of /var/lib is carried
         path == "/etc/resolv.conf" || // kernel/dhcp: the lease's name servers (write_resolv; take_static for a static address)
         path == "/var/log/sudo.log" || // sudo: a line for each use, the stick's, never the installed machine's
@@ -44,6 +45,17 @@ fn runtime_state(path: str) -> bool {
         path == "/etc/burrowd/ssh_host_ed25519_key.pub" ||
         path == "/var/log/burrowd.log" || // burrowd: a line for each connection
         logs_state(path) // px133: logd's and the login records', and every rotated log
+}
+
+// The update lock of the system the source runs from, whole or cut, and the package tool's record that it was set up
+// there (docs/BOOT.md, "One lock for an installed system"). They name that system's partition. A fresh install gets its
+// own (prepare.lu), an upgrade leaves its target's alone, and no manifest lists them.
+fn lock_state(path: str) -> bool {
+    for name in ["/var/lib/pax-update", "/var/lib/pax-update.new", "/etc/pax-install/target-lock",
+        "/etc/pax-install/target-lock.new", "/etc/pax-install/package-state", "/etc/pax-install/package-state.new"] {
+        if path == name || path.starts_with("{name}/") { return true }
+    }
+    false
 }
 
 // px133: what logd and the login records write while a system runs (user/logd, user/auth/utmp.lu):
