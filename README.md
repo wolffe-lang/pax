@@ -73,7 +73,9 @@ was ended: the system's memory ran out and root needed it.` A password check
 takes 128 MiB, so a login, a connection to the ssh service, or any user's `su`
 or `sudo` can set this off; for `su` and `sudo` that user's own programs go
 first. Programs of root's are never ended for it. There is no way yet to mark
-another program as one to keep.
+another program as one to keep. One gap is left: with 24 to 60 MiB free an ssh
+login by key can still fail, because the part of it that runs as you is refused
+and nothing of root's is; the console is not affected.
 
 **No image ships a password.** The live USB and the dev and release images
 have no `/etc/shadow`, so every account is locked. The dev and release images

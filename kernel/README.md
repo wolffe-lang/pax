@@ -1230,8 +1230,9 @@ processors cannot both have the last frame above the floor.
 When a system call or a first touch of root's finds no frame, not even
 of the last 8 MiB, an ordinary program is ended, and the call or the
 touch is made again once its memory is back. Root sees one call that took
-longer. So root can log in, by the console or by ssh, and use `sudo`,
-when a program has taken everything.
+longer. So root can log in and use `sudo` when a program has taken
+everything. (An ssh session's ordinary half is an ordinary program: with
+24 to 60 MiB left it can still be refused, and nobody is ended for it.)
 
 | module | what |
 |---|---|
