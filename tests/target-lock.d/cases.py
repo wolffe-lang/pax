@@ -783,6 +783,55 @@ def enrollments(rows):
     r = rows.tree('enroll', staged(lambda d, r: None))
     got = enroll(r)
     rows.row('TL-enroll residue-ours', got[1] == 'held complete' and not enrolled(r), f'{got} {enrolled(r)}')
+    # Work of the other programs that is not finished: nothing is made beside it.
+    def with_file(name, data=b''):
+        def change(r):
+            (r / name).parent.mkdir(parents=True, exist_ok=True)
+            put(r / name, data, 0o600)
+        return change
+    for name, change, want in (
+            ('packages', lambda r: (r / 'var/lib/paxage').mkdir(), 'recovery-needed'),
+            ('armed', with_file('var/lib/pax-upgrade/armed'), 'image-upgrade-armed'),
+            ('upgrading', with_file('etc/pax-install/upgrading'), 'image-upgrade-armed'),
+            ('switch', with_file('var/lib/pax-boot/state', b'pending ' + b'a' * 64 + b'\ntrial -\n'), 'boot-unsettled'),
+            ('trial', with_file('var/lib/pax-boot/state', b'pending -\ntrial ' + b'a' * 64 + b'\n'), 'boot-unsettled'),
+            ('attempts', with_file('var/lib/pax-boot/attempts'), 'boot-unsettled'),
+            ('state-unread', lambda r: (r / 'var/lib/pax-boot/state').mkdir(parents=True), 'boot-unsettled')):
+        r = rows.tree('enroll', bare(change))
+        before = sorted((str(p), p.lstat().st_ino) for p in r.rglob('*'))
+        got = enroll(r)
+        rows.row(f'TL-enroll not-beside-{name}', got[1] == f'refused 1 {want}' and
+                 before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
+    r = rows.tree('enroll', bare(with_file('var/lib/pax-boot/state', b'pending -\ntrial -\n')))
+    got = enroll(r)
+    rows.row('TL-enroll beside-a-settled-state', got[1] == 'held complete' and not enrolled(r), f'{got} {enrolled(r)}')
+    # The locks that today's programs take for themselves: held by one of them, and held from here on.
+    def unlocked(r):
+        packaged(r, evidence=False)
+        shutil.rmtree(r / 'var/lib/pax-update')
+        (r / 'etc/pax-install/target-lock').unlink()
+    for name in ('paxage', 'pax-boot'):
+        r = rows.tree('enroll', unlocked if name == 'paxage' else bare())
+        with_file(f'var/lib/{name}/lock')(r)
+        old = os.open(r / f'var/lib/{name}/lock', os.O_RDONLY)
+        fcntl.flock(old, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = sorted((str(p), p.lstat().st_ino) for p in r.rglob('*'))
+        got = enroll(r)
+        rows.row(f'TL-enroll private-{name}-held', got[1] == 'refused 7 locked' and
+                 before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
+        fcntl.flock(old, fcntl.LOCK_UN)
+        p = subprocess.Popen([rows.program, 'enroll', r, UUID], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': 'new-made'})
+        at, free = told(p), True
+        try:
+            fcntl.flock(old, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            free = False
+        os.close(old)
+        last = told(p, b'\n')
+        end(p)
+        rows.row(f'TL-enroll private-{name}-taken', at == 'at new-made' and not free and last == 'held complete',
+                 f'{at} free {free} {last}')
     for state, want in (('malformed', 'refused 1 target-lock-malformed'), ('version', 'refused 1 target-lock-version')):
         got = enroll(rows.tree('enroll', TREES[state]))
         rows.row(f'TL-enroll {state}', got[1] == want, f'{got}')
