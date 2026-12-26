@@ -380,7 +380,9 @@ pub fn release(t: u64, n: u64, a: u64) {
         panic.fail("ofile: a record given back twice", n)
     }
     free_push(t, n, a)
-    put_sw(S_LIVE + t, sw(S_LIVE + t) - 1)
+    if t != FILES {
+        put_sw(S_LIVE + t, sw(S_LIVE + t) - 1)
+    }
     let m = mid_at(t, n)
     let c = rd(m) - 1
     wr(m, c)
