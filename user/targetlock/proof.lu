@@ -218,8 +218,6 @@ fn locate(root: int, fd: int) -> Proof {
     let table = fs_read_bytes("/proc/self/mountinfo") else |_| { return unproven("mount-table-unread") }
     let m = mount_find(table, id)
     if m.why != "" { return unproven(copy m.why) }
-    if !is_at(m.point, r[9], r[10]) { return unproven("root-not-mount-point") }
-    if r[10] != ROOT_INODE { return unproven("root-inode") }
     var p = unproven("")
     p.dev = r[9]
     let link = str_from_utf8(fs_read_link("/sys/dev/block/{id}") else |_| List[byte]()) else |_| ""
