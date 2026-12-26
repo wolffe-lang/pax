@@ -147,10 +147,18 @@ fn main() -> int {
             eprint("pax-install: upgrade refused: target-lock-handoff: {o.armed} is not the target's own record")
             return 1
         }
-        // Not over package state that is damaged or unfinished; an upgrade that was cut is finished whatever it is.
-        if target.taken.seen.state != "absent" && !fs_exists("{TARGET_ROOT}/etc/pax-install/upgrading") {
-            let packages = targetlock.packages(target.taken.seen.root, admission.owner())
-            if packages.state == "blocked" {
+        // Not over package state that is damaged or unfinished. An upgrade that was cut is finished over damaged records,
+        // but not over package work that was begun: its recovery would put old files back over the new image's.
+        if target.taken.seen.state != "absent" {
+            let root = target.taken.seen.root
+            let begun = targetlock.begun(root)
+            if begun != "" {
+                eprint("pax-install: upgrade refused: recovery-needed: {begun}; first run: " +
+                    "pxg rescue --root {TARGET_ROOT}")
+                return 1
+            }
+            let packages = targetlock.packages(root, admission.owner())
+            if packages.state == "blocked" && !fs_exists("{TARGET_ROOT}/etc/pax-install/upgrading") {
                 eprint("pax-install: upgrade refused: recovery-needed: {packages.why}")
                 return 1
             }
