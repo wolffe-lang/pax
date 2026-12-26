@@ -378,6 +378,19 @@ static int lock(void)
     int a = open("/om.l", O_RDWR | O_CREAT, 0644), b = open("/om.l", O_RDONLY), c = open("/om.l", O_RDONLY), up[2];
     char x;
     pipe(up);
+    /* the only opener holds it, and then a second comes */
+    int d0 = open("/om.k", O_RDWR | O_CREAT, 0644);
+    say("lock: the only opener has it: %s, ", lk(d0, LOCK_EX | LOCK_NB));
+    int d1 = open("/om.k", O_RDONLY);
+    say("a second opener: %s; made shared: ", lk(d1, LOCK_SH | LOCK_NB));
+    close(d1);
+    say("%s, ", lk(d0, LOCK_SH | LOCK_NB));
+    d1 = open("/om.k", O_RDONLY);
+    say("a second, exclusive: %s, ", lk(d1, LOCK_EX | LOCK_NB));
+    say("shared: %s\n", lk(d1, LOCK_SH | LOCK_NB));
+    close(d0);
+    close(d1);
+    unlink("/om.k");
     say("lock: shared, shared: %s, ", lk(a, LOCK_SH | LOCK_NB));
     say("%s; exclusive beside them: ", lk(b, LOCK_SH | LOCK_NB));
     say("%s\n", lk(c, LOCK_EX | LOCK_NB));
@@ -458,7 +471,20 @@ static int names(void)
     mkdir("/om.a", 0755);
     mkdir("/om.b", 0755);
     mkdir("/om.c", 0755);
-    int w = open("/om.a/f", O_WRONLY | O_CREAT, 0644);
+    /* a removed file with one opener, then a second through its link */
+    int w = open("/om.a/one", O_RDWR | O_CREAT, 0644), again = -1;
+    unlink("/om.a/one");
+    if (on_pax()) {
+        char p[40];
+        int first = reads(&w, 1, "/om.a/one (deleted)");
+        snprintf(p, sizeof p, "/proc/self/fd/%d", w);
+        again = open(p, O_RDONLY);
+        say("~names: removed with one opener: %d, ", first);
+        say("opened again by its link: %d and %d\n", reads(&w, 1, "/om.a/one (deleted)"), reads(&again, 1, "/om.a/one (deleted)"));
+    }
+    close(w);
+    close(again);
+    w = open("/om.a/f", O_WRONLY | O_CREAT, 0644);
     write(w, "0123456789", 10);
     close(w);
     for (int i = 0; i < OPENERS; i++)

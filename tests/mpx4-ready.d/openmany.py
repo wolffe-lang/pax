@@ -61,7 +61,7 @@ MAIN = (("O-MANY", "many"), ("O-KINDS", "kinds"), ("O-EXEC", "exec"), ("O-EVENTS
         ("O-COST", "cost"), ("O-EDGE", "edge"), ("O-HOLD", "hold"), ("O-COUNT", "count"))
 MOST = (("O-MOST", "most"),)
 J.OWN = {
-    "names": ["~names: as moved 300, others as they were 20", "~names: as removed 300, others as they were 20"],
+    "names": ["~names: removed with one opener: 1, opened again by its link: 1 and 1", "~names: as moved 300, others as they were 20", "~names: as removed 300, others as they were 20"],
     "nomem": ["~nomem: no memory left: open -ENOMEM, eventfd -ENOMEM, execve -ENOMEM",
               "~nomem: given back: open ok, eventfd ok, a program: it ran"],
     "reserve": ["~reserve: under 8 MiB left: user 1000: a file ENOMEM, an epoll object ENOMEM; root: ok, ok"],
@@ -103,7 +103,7 @@ def selftest():
     parts = [p for _r, p in MAIN]
     linux = {p: "%s: a line\n%s: another\n" % (p, p) for p in parts + ["most"]}
     cases = [("all as it should be", {}, []), ("a line differs", {"many": {"plain": ["many: a line"]}}, ["O-MANY"]),
-             ("the openers' links not followed", {"names": {"own": ["~names: as moved 1, others as they were 20", J.OWN["names"][1]]}}, ["O-NAMES"]),
+             ("the openers' links not followed", {"names": {"own": [J.OWN["names"][0], "~names: as moved 1, others as they were 20", J.OWN["names"][2]]}}, ["O-NAMES"]),
              ("ENFILE where memory is short", {"nomem": {"own": [J.OWN["nomem"][0].replace("open -ENOMEM", "open -ENFILE"), J.OWN["nomem"][1]]}}, ["O-NOMEM"]),
              ("a user not refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: a file ok, an epoll object ENOMEM; root: ok, ok"]}}, ["O-RESERVE"]),
              ("a user's epoll object not refused", {"reserve": {"own": ["~reserve: under 8 MiB left: user 1000: a file ENOMEM, an epoll object ok; root: ok, ok"]}}, ["O-RESERVE"]),
