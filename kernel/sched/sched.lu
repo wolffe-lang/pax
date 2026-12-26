@@ -3364,6 +3364,7 @@ fn tell_end(s: u64) {
     let st = field(s, offset_of(Thread, status))
     let killed = st & 0x7f != 0
     raise_group(ps, SIGCHLD, sig_info(if killed { I_CHLD_KILLED } else { I_CHLD_EXITED }, field(s, offset_of(Thread, pid)), if killed { st & 0x7f } else { (st >> 8) & 0xff }, trace_state.exit_uid(s)))
+    put_ret_word(ps, 0) // PLANT nomark: the raise leaves the hearer's return words clear
 }
 
 /// Mark slot `c`, a kernel thread or the one thread of its process, dead
