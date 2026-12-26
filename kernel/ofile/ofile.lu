@@ -322,7 +322,9 @@ fn shrink(t: u64, n: u64) {
     let ma = mid_at(t, first)
     let f = rd(ma) & !COUNT
     wr(ma, 0)
-    frames.free(f)
+    if t != FILES {
+        frames.free(f)
+    }
     let ra = root_at(t, (first - 1) / RECS / PTRS)
     wr(ra, rd(ra) - 1)
     if rd(ra) & COUNT == 0 {
