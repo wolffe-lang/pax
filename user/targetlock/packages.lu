@@ -234,6 +234,13 @@ fn blocked(why: str) -> Packages { Packages { state: "blocked", why: why, hidden
 
 fn unread(why: str) -> Packages { Packages { state: "blocked", why: why, hidden: true } }
 
+/// The answer about a record that could not be used. Only what may not be looked at is `hidden`: that a name is missing,
+/// or that its file is not as it must be, everybody can see.
+fn unusable(gone: bool, at: str, why: str) -> Packages {
+    if gone { return blocked("{at} is missing") }
+    if why.starts_with("not as it must be") { blocked("{at}: {why}") } else { unread("{at}: {why}") }
+}
+
 /// No package state at all: never set up, unless something else says that it was. The record's temporary name says so
 /// too, since the record is only written once the state is there. What cannot be looked at counts as there.
 fn without_state(root: int, known: str) -> Packages {
@@ -267,17 +274,21 @@ pub fn packages(root: int, owner: int) -> Packages {
     let work = place(state.fd, "transactions")
     let unfinished = if work.is == "there" then first_entry(work.fd) else "?"
     close(work.fd)
-    if unfinished == "?" { return unread("{at}/transactions cannot be read") }
+    if unfinished == "?" { return unusable(work.is == "gone", "{at}/transactions", "it cannot be read") }
     if unfinished != "" { return blocked("package work is unfinished: {at}/transactions/{unfinished}") }
     let current = record_in(state.fd, "current", r[9], owner, CURRENT_MOST)
-    if current.why != "" { return unread("{at}: {current.why}") }
+    if current.why != "" {
+        return unusable(name_in(state.fd, "current").is == "gone", "{at}/current", copy current.why)
+    }
     let c = commit_read(current.bytes)
     if !c.ok { return blocked("{at}/current: current-invalid") }
     let g = place(state.fd, "generations/{c.generation}")
-    if g.is != "there" { return unread("{at}/generations/{c.generation} cannot be read") }
+    let which = "{at}/generations/{c.generation}"
+    if g.is != "there" { return unusable(g.is == "gone", which, "it cannot be read") }
     let db = record_in(g.fd, "db.pxg", r[9], owner, DATABASE_MOST)
+    let no_db = name_in(g.fd, "db.pxg").is == "gone"
     close(g.fd)
-    if db.why != "" { return unread("{at}/generations/{c.generation}: {db.why}") }
+    if db.why != "" { return unusable(no_db, "{which}/db.pxg", copy db.why) }
     if !database_ok(c, db.bytes) { return blocked("{at}/generations/{c.generation}/db.pxg: database-invalid") }
     Packages { state: "idle", why: "", hidden: false }
 }
