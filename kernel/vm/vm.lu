@@ -705,7 +705,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
     let have = page_up(cur)
     let want = page_up(addr)
     if want > have {
-        let root = sched.area_root(a)
+        let root = true
         var pg = have
         while pg < want {
             if taken(a, pml4, pg) { // px62: a reservation or a record too
