@@ -222,7 +222,7 @@
     "needed": "none beyond it: the kernel lock is held here; the word is taken again after the gap and the caller revalidated"
   },
   {
-    "site": "kernel/execctx/execctx.lu:138",
+    "site": "kernel/execctx/execctx.lu:150",
     "function": "begin",
     "protection": "one processor-owned unpublished exec context, checked non-nested and interrupt-disabled for its whole non-scheduling lifetime",
     "needed": "kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap"
@@ -258,19 +258,25 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:555",
+    "site": "kernel/frames/frames.lu:556",
+    "function": "charge_for",
+    "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
+    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
+  },
+  {
+    "site": "kernel/frames/frames.lu:571",
     "function": "uncharge",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:568",
+    "site": "kernel/frames/frames.lu:584",
     "function": "alloc_promised",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:586",
+    "site": "kernel/frames/frames.lu:602",
     "function": "free_promised",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
@@ -864,61 +870,61 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2392",
+    "site": "kernel/sched/sched.lu:2394",
     "function": "mm_wait_free",
     "protection": "a memory call's entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder processor's give count (or a reserver leaving its processor), answering this processor's mailbox, to a bound",
     "needed": "none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the retake under the kernel lock runs every check again"
   },
   {
-    "site": "kernel/sched/sched.lu:2662",
+    "site": "kernel/sched/sched.lu:2664",
     "function": "start",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2909",
+    "site": "kernel/sched/sched.lu:2911",
     "function": "create_process",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2921",
+    "site": "kernel/sched/sched.lu:2923",
     "function": "start_thread",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2983",
+    "site": "kernel/sched/sched.lu:2985",
     "function": "yield",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2997",
+    "site": "kernel/sched/sched.lu:2999",
     "function": "sleep",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3018",
+    "site": "kernel/sched/sched.lu:3020",
     "function": "wait_down_to",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3035",
+    "site": "kernel/sched/sched.lu:3037",
     "function": "wait_pid_or_down",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3065",
+    "site": "kernel/sched/sched.lu:3067",
     "function": "exit",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:4429",
+    "site": "kernel/sched/sched.lu:4446",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -1026,91 +1032,91 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:1722",
+    "site": "kernel/tcp/tcp.lu:1723",
     "function": "input",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2068",
+    "site": "kernel/tcp/tcp.lu:2069",
     "function": "unreached",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2160",
+    "site": "kernel/tcp/tcp.lu:2161",
     "function": "tick",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2197",
+    "site": "kernel/tcp/tcp.lu:2198",
     "function": "open",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2271",
+    "site": "kernel/tcp/tcp.lu:2272",
     "function": "bind",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2297",
+    "site": "kernel/tcp/tcp.lu:2298",
     "function": "listen",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2324",
+    "site": "kernel/tcp/tcp.lu:2325",
     "function": "accept",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2360",
+    "site": "kernel/tcp/tcp.lu:2361",
     "function": "connect",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2460",
+    "site": "kernel/tcp/tcp.lu:2461",
     "function": "send",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2507",
+    "site": "kernel/tcp/tcp.lu:2508",
     "function": "recv",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2557",
+    "site": "kernel/tcp/tcp.lu:2558",
     "function": "shutdown",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2590",
+    "site": "kernel/tcp/tcp.lu:2591",
     "function": "close",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2669",
+    "site": "kernel/tcp/tcp.lu:2670",
     "function": "take_error",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2713",
+    "site": "kernel/tcp/tcp.lu:2714",
     "function": "poll",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tcp/tcp.lu:2790",
+    "site": "kernel/tcp/tcp.lu:2791",
     "function": "set_option",
     "protection": "connection/listener/time-wait tables, timers and transmit frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
@@ -1134,61 +1140,61 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:395",
+    "site": "kernel/udp/udp.lu:396",
     "function": "close",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:461",
+    "site": "kernel/udp/udp.lu:462",
     "function": "bind",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:493",
+    "site": "kernel/udp/udp.lu:494",
     "function": "connect",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:522",
+    "site": "kernel/udp/udp.lu:523",
     "function": "disconnect",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:574",
+    "site": "kernel/udp/udp.lu:575",
     "function": "next_len",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:661",
+    "site": "kernel/udp/udp.lu:662",
     "function": "dequeue",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:744",
+    "site": "kernel/udp/udp.lu:745",
     "function": "input",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:784",
+    "site": "kernel/udp/udp.lu:785",
     "function": "unreached",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:813",
+    "site": "kernel/udp/udp.lu:814",
     "function": "send",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/udp/udp.lu:823",
+    "site": "kernel/udp/udp.lu:824",
     "function": "send_vec",
     "protection": "socket records, rings and shared UDP composition frame",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
@@ -1230,19 +1236,19 @@
     "needed": "none beyond it: IF stays clear only until that IRETQ; the exclusion is the kernel lock itself"
   },
   {
-    "site": "kernel/user/user.lu:2581",
+    "site": "kernel/user/user.lu:2594",
     "function": "say_killed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2707",
+    "site": "kernel/user/user.lu:2720",
     "function": "end_processes",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2744",
+    "site": "kernel/user/user.lu:2757",
     "function": "the_end",
     "protection": "shutdown sequencing and shared end-command state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
