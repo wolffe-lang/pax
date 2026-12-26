@@ -19,6 +19,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   tests/mpx3-tree has a session for them, kinds-user: `tree kinds`, a new role of its probe, run as an ordinary user on
   PAX and on Linux and compared line for line, with an NVMe disk for the one directory a virtio disk does not have.
 
+- **A parent is told of a child's end once it can collect it** (pax#1112). When a process with several threads ended while
+  one of them was still on another processor, SIGCHLD came at once, but wait4 with WNOHANG answered that nothing had ended
+  until that thread had left, and no second signal came. A program that asks once for each signal, as `timeout` does, then
+  waited for good or until a limit of its own. The signal is now sent when the last thread has left its processor, as on
+  Linux. The same holds for a tracer; one that is not the parent could sleep for good even in a wait4 without WNOHANG, and
+  is now woken. A child whose parent ends in the meantime is told to the process that inherits it. A child with one thread
+  is told as before. tests/mpx6-smp: WAITID-NOTICE, TRACE-NOTICE-PROC, TRACE-NOTICE-THREAD, TRACE-NOTICE-BLOCK, NOTICE-HEIR
+  and NOTICE-STATIC.
+
 - **A test that asks for a child at the moment its parent is told of its end** (pax#1112). tests/mpx6-smp has a kind
   `exitnotice`, at 2 and 4 processors. A child with three threads ends itself while the test kernel holds one of them on
   another processor for 200 ms. WAIT-NOTICE wants wait4 with WNOHANG, called once when SIGCHLD arrives, to answer the child

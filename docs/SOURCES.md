@@ -8,6 +8,12 @@
   `proc_pid_mem(5)`, `proc_pid_fd(5)`, `tty(4)`, `pts(4)` and `rmdir(2)`. Linux's answers from the same static program
   run there. No other kernel's source was consulted.
 
+## A child's end told once it can be collected
+
+- PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `trace_death`, `departure`, `follower_on`, `reap`, `run_next`,
+  `tell_if_last`, `trace_release_owned` and `trace_real_parent`, and `kernel/process`'s `wait4` and `waitid`. wait(2),
+  waitid(2), ptrace(2) and signal(7) for who is told, and when. No other kernel's source was consulted.
+
 ## The test for a child's end told before it can be collected
 
 - PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `departure`, `reap` and `wait_find`, `kernel/process`'s `wait4`,
