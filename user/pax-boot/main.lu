@@ -88,9 +88,9 @@
 //! that it was not checked.
 //!
 //! The rows' build (tools/mkpaxboot OUTDIR rows) takes a plain directory and
-//! an image file instead (tests/mpx6-install.d/pax-boot-mode.lu).
+//! an image file instead (tests/target-lock.d/admission-rows.lu).
 
-use mode
+use admission
 use std.x.crypto.sha2
 use targetlock
 
@@ -238,15 +238,13 @@ fn tool(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str
 /// update lock; on a mounted root without one the root directory, which is locked there; and on the running root without
 /// one this program's own lock, since nothing else is held there. That last one keeps out pax-boot only.
 fn to_give(b: Boot) -> int {
-    let t = b.target.taken
-    if t.seen.lock >= 0 { return t.seen.lock }
-    if t.claim >= 0 { return t.claim }
-    b.own
+    let lock = targetlock.to_give(b.target.taken)
+    if lock >= 0 then lock else b.own
 }
 
 /// A tool that writes the target: only while the target is still the one that was admitted, and holding its lock.
 fn writer(b: Boot, exe: str, args: List[str], name: str) -> (int, str) {
-    let moved = mode.again(b.target)
+    let moved = admission.again(b.target)
     if moved.len != 0 {
         eprint("pax-boot: target-lock-changed: {moved}; nothing more is written")
         return (-1, "")
@@ -1263,21 +1261,6 @@ fn rollback(b: Boot) -> int {
     0
 }
 
-/// Why updates are refused, as far as somebody who cannot take the lock can see: "" when nothing shows.
-fn visible_trouble(b: Boot) -> str {
-    let path = if b.root == "" then "/" else b.root
-    let s = targetlock.look(path, mode.owner())
-    defer targetlock.look_close(s)
-    if s.state == "malformed" || s.state == "incomplete" || s.state == "version" {
-        return "target-lock-{s.state}: {s.why}"
-    }
-    if s.state == "absent" || s.root < 0 { return "" }
-    let p = targetlock.packages(s.root, mode.owner())
-    // What only root may read is not trouble; the first line of the answer says that this one is not checked.
-    if p.state != "blocked" || p.hidden { return "" }
-    "recovery-needed: {p.why}"
-}
-
 /// Whether nothing is under way on the target: "" or the first reason. A fact about its files, never a permission.
 fn unsettled(b: Boot, st: State, root: Root) -> str {
     if b.block.len != 0 { return copy b.block }
@@ -1294,7 +1277,7 @@ fn unsettled(b: Boot, st: State, root: Root) -> str {
     if st.default_k.sha != root.kernel.sha { return "the root's kernel is not the default one yet" }
     if st.confirmed != st.default_k.sha { return "the default kernel is not confirmed" }
     if text_sha(menu) != st.conf { return "the boot menu is not the one pax-boot wrote" }
-    let facts = fs_read_text(mode.facts(b.cmdline)) else |_| ""
+    let facts = fs_read_text(admission.facts(b.cmdline)) else |_| ""
     var measured = false
     for line in facts.lines() { if line == "kernel-sha256 {st.default_k.sha}" { measured = true } }
     if !measured { return "the running kernel is not the default one, or was not measured" }
@@ -1309,7 +1292,7 @@ fn say_settled(b: Boot, st: State, root: Root) {
 
 /// Root's answer is checked, under the lock; anybody else's says that it is not, and tells nobody to run anything.
 fn status(b: Boot, checked: bool) -> int {
-    let trouble = if checked then copy b.block else visible_trouble(b)
+    let trouble = if checked then copy b.block else targetlock.trouble(root_path(b), admission.owner())
     if !checked { print("pax-boot: not checked against a running update; only root gets a checked answer") }
     if trouble.len != 0 { print("pax-boot: updates are refused: {trouble}") }
     let bad = if trouble.len != 0 then 1 else 0
@@ -1404,6 +1387,8 @@ fn stopped(cmd: str, word: str, why: str, code: int) -> int {
     refuse(cmd, "{word}: {why}{hook}", code)
 }
 
+fn root_path(b: Boot) -> str { if b.root == "" then "/" else copy b.root }
+
 fn has_kernel(b: Boot) -> bool {
     let dir = "{b.root}{KERNELS}"
     let names = fs_read_dir(dir) else |_| { return fs_exists(dir) }
@@ -1413,9 +1398,9 @@ fn has_kernel(b: Boot) -> bool {
 
 /// `cmd` on the admitted target.
 fn on_target(mut b: Boot, cmd: str) -> int {
-    b.dev = mode.device(b.target.proof)
+    b.dev = admission.device(b.target.proof)
     if b.target.taken.seen.state != "absent" {
-        let p = targetlock.packages(b.target.taken.seen.root, mode.owner())
+        let p = targetlock.packages(b.target.taken.seen.root, admission.owner())
         if p.state == "blocked" { b.block = "recovery-needed: {p.why}" }
     }
     if cmd == "status" {
@@ -1467,11 +1452,13 @@ fn main() -> int {
     if cmd != "sync" && cmd != "status" && cmd != "confirm" && cmd != "boot" && cmd != "bios-install" && cmd != "rollback" {
         return usage()
     }
-    if !mode.trusted() {
+    if !admission.trusted() {
         if cmd == "status" { return status(b, false) }
         return refuse(cmd, "not root: run it as sudo pax-boot {cmd}", 1)
     }
-    b.target = mode.admit(b.root, b.disk, if cmd == "status" then 1 else 2)
+    // Where packages never brought a kernel there is no work, and on a root without a lock nothing to say about its disk.
+    if cmd == "boot" && !has_kernel(b) && targetlock.unmarked(root_path(b), admission.owner()) { return 0 }
+    b.target = admission.admit(b.root, b.disk, if cmd == "status" then 1 else 2)
     if b.target.word != "" { return stopped(cmd, b.target.word, b.target.why, b.target.code) }
     let rc = on_target(mut b, cmd)
     targetlock.dismiss(b.target)
