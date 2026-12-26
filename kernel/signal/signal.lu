@@ -144,7 +144,6 @@ use cred
 use files
 use fpu
 use frames
-use klock
 use log
 use netd
 use paging
@@ -1036,7 +1035,7 @@ pub fn on_return(f: u64) -> u64 {
         // given another signal meanwhile). pax#1109: not after a switch, when
         // this still runs on the outgoing thread's stack: the word is then
         // waited for under the lock, where it is taken.
-        if !klock.stray_stack() && sched.mm_gate() {
+        if sched.mm_gate() {
             guard += 1
             continue
         }
