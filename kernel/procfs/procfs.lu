@@ -1911,6 +1911,23 @@ fn paxheld(base: u64) -> u64 {
     n = put_dec(base, n, held_sum(percpu.HELD_MMSPIN))
     n = put_s(base, n, " kthread ")
     n = put_dec(base, n, held_sum(percpu.HELD_KTHREAD))
+    // `klock-held ret-ways fast F full W`: the returns to ring 3 that skipped the walk and those that ran it, summed
+    // over the processors counted (kernel/sched's `ret_fast`)
+    var rf: u64 = 0
+    var rw: u64 = 0
+    i = 0
+    while i < total {
+        if held_cpu(i) {
+            let (f, w) = sched.ret_ways(i)
+            rf += f
+            rw += w
+        }
+        i += 1
+    }
+    n = put_s(base, n, "\nklock-held ret-ways fast ")
+    n = put_dec(base, n, rf)
+    n = put_s(base, n, " full ")
+    n = put_dec(base, n, rw)
     n = put_s(base, n, "\nklock-held futex wake0 ")
     n = put_dec(base, n, held_sum(percpu.FX_WAKE0))
     n = put_s(base, n, " wake ")

@@ -318,6 +318,8 @@ extern "c" let pax_old_spaces: *u64 // px166 (step 5b): the parked spaces, OLD_M
 extern "c" let pax_pid_hint: *u64 // px126: pid mod HINTS to slot + 1
 extern "c" let pax_siginfo: *u64
 extern "c" let pax_tty_table: *u64
+extern "c" let pax_ret_words: *u64 // the return's words, one a slot (RET_SELF, RET_GROUP)
+extern "c" let pax_ret_ways: *u64 // each processor's count of the return's two ways, a 64-byte line each
 
 /// One thread's record (boot/sched.S: 1024 of them, 512 bytes each; 72
 /// before px09 added `cr3` and `prog`, 88 before px10's four, 120
@@ -460,6 +462,15 @@ const W_BURST: u64 = 6 // pax#852: slot word: the cycles it ran between the wait
 const W_FBUCKET: u64 = 7 // slot word: futex bucket head and tail
 const SLOT_WORDS: u64 = 8 // pax#852: boot/sched.S's pax_slot_words a slot, a 64-byte line (four since px166, three since px159, two before)
 const OLD_MAX: u64 = 64 // px166 (step 5b): boot/sched.S's pax_old_spaces: spaces execs left while another CR3 held them (kernel/smp's MAX)
+// The return's words (boot/sched.S's pax_ret_words, one a slot): RET_SELF, the slot's thread may have work for the
+// return's walk (kernel/signal's `on_return`); RET_GROUP, the process the slot leads may. Each processor's line of
+// pax_ret_ways counts its returns to ring 3 that skipped the walk (RET_FAST) and those that ran it (RET_FULL).
+const RET_SELF: u64 = 1
+const RET_GROUP: u64 = 2
+const RET_FAST: u64 = 0
+const RET_FULL: u64 = 8
+const RET_LINE: u64 = 64
+const RET_CPUS: u64 = 64 // pax_ret_ways' lines: kernel/smp's MAX
 const NEVER: u64 = 0xffffffffffffffff
 const FS_BASE: u64 = 0xc0000100 // px12: IA32_FS_BASE (Intel SDM vol. 4)
 
@@ -1161,6 +1172,87 @@ fn slot_word(s: u64, i: u64) -> u64 {
 fn put_slot_word(s: u64, i: u64, v: u64) {
     // # Safety: as `slot_word`.
     unsafe { ((pax_slot_words as u64 + (s * SLOT_WORDS + i) * 8) as *u64).write_volatile(v) }
+}
+
+// The return's fast way. A return to ring 3 walks kernel/signal's `on_return` checks (an exit owed, a tracer's signal
+// or stop, a signal to take, a stop to park in, a suspend to resume) unless its thread is untraced and neither its word
+// nor its process's is set. Every write that can give one of those checks work marks a word after it (`ret_mark`,
+// `ret_mark_group`; tests/mpx6-smp.d/ret-census.py finds the writes from what the checks read), and only a walk that
+// found nothing clears them (`ret_clear`). Marks, clears and the fast check are made holding the kernel lock.
+
+/// Slot `s`'s return word (RET_SELF, RET_GROUP).
+fn ret_word(s: u64) -> u64 {
+    // # Safety: s < SLOTS: inside boot/sched.S's pax_ret_words.
+    unsafe { ((pax_ret_words as u64 + s * 8) as *u64).read_volatile() }
+}
+
+fn put_ret_word(s: u64, v: u64) {
+    // # Safety: as `ret_word`.
+    unsafe { ((pax_ret_words as u64 + s * 8) as *u64).write_volatile(v) }
+}
+
+/// Thread `t` may have work for the return's walk: its next return to ring 3 walks.
+pub fn ret_mark(t: u64) {
+    if t < SLOTS {
+        put_ret_word(t, ret_word(t) | RET_SELF)
+    }
+}
+
+/// The process of slot `s` may have work for the walk: each of its threads walks at its next return, until a walk
+/// finds nothing while the process has no signal pending and is not stopped (`ret_clear`). The bits are set on `s`
+/// itself as well as on its leader, so a mark made while an exec moves the leader is not lost.
+pub fn ret_mark_group(s: u64) {
+    if s >= SLOTS {
+        return
+    }
+    put_ret_word(s, ret_word(s) | RET_SELF | RET_GROUP)
+    let l = field(s, offset_of(Thread, lead))
+    if l < SLOTS && l != s {
+        put_ret_word(l, ret_word(l) | RET_GROUP)
+    }
+}
+
+/// The walk found nothing for the running thread (kernel/signal's `on_return`, its one caller): the thread's word
+/// clears, and its process's too unless a signal is pending for the process (another thread may be its taker) or the
+/// process is stopped (its other threads may have yet to park).
+pub fn ret_clear() {
+    let c = cur()
+    put_ret_word(c, ret_word(c) & !RET_SELF)
+    let l = field(c, offset_of(Thread, lead))
+    if l < SLOTS && field(l, offset_of(Thread, gpend)) == 0 && field(l, offset_of(Thread, stopped)) != 1 {
+        put_ret_word(l, ret_word(l) & !RET_GROUP)
+    }
+}
+
+/// Whether the running thread's return to ring 3 may skip the walk (kernel/signal's `on_return`): it is untraced and
+/// neither its word nor its process's is set. Counted on this processor's line of pax_ret_ways either way.
+pub fn ret_fast() -> bool {
+    let c = cur()
+    let l = field(c, offset_of(Thread, lead))
+    let fast = field(c, offset_of(Thread, tracer)) == 0 && ret_word(c) & RET_SELF == 0 && l < SLOTS && ret_word(l) & RET_GROUP == 0
+    let i = percpu.index()
+    if i < RET_CPUS {
+        let a = ret_way_at(i, if fast { RET_FAST } else { RET_FULL })
+        // # Safety: this processor's own line of boot/sched.S's pax_ret_ways, written by it alone.
+        unsafe { (a as *u64).write_volatile((a as *u64).read_volatile() + 1) }
+    }
+    fast
+}
+
+/// Processor `i`'s count of its returns to ring 3 that skipped the walk and of those that ran it (/proc/pax-held).
+pub fn ret_ways(i: u64) -> (u64, u64) {
+    if i >= RET_CPUS {
+        return (0, 0)
+    }
+    let (f, w) = (ret_way_at(i, RET_FAST), ret_way_at(i, RET_FULL))
+    // # Safety: two words of processor i's line of boot/sched.S's pax_ret_ways.
+    unsafe { ((f as *u64).read_volatile(), (w as *u64).read_volatile()) }
+}
+
+/// The address of word `off` of processor `i`'s line of pax_ret_ways (i < RET_CPUS).
+fn ret_way_at(i: u64, off: u64) -> u64 {
+    // # Safety: only the address of the table boot/sched.S reserves.
+    unsafe { pax_ret_ways as u64 + i * RET_LINE + off }
 }
 
 /// px126: pid (or tid) `p` now names slot `s`.
@@ -1960,6 +2052,7 @@ fn clear(s: u64) {
     put_field(s, offset_of(Thread, vparent), 0)
     put_field(s, offset_of(Thread, zombie), 0)
     put_field(s, offset_of(Thread, sigmask), 0)
+    ret_mark(s) // the slot's next thread walks at its first return
     put_field(s, offset_of(Thread, amb), 0)
     put_field(s, offset_of(Thread, tgid), 0)
     put_field(s, offset_of(Thread, lead), s)
@@ -3703,6 +3796,7 @@ pub fn self_sigmask() -> u64 {
 
 pub fn set_self_sigmask(v: u64) {
     put_field(cur(), offset_of(Thread, sigmask), v)
+    ret_mark(cur()) // an unblocked signal may now be the walk's to take
 }
 
 /// A child of the running process made from its system call frame `f`
@@ -3766,6 +3860,7 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     put_field(s, offset_of(Thread, name_len), field(p, offset_of(Thread, name_len)))
     put_field(s, offset_of(Thread, fs), field(p, offset_of(Thread, fs)))
     put_field(s, offset_of(Thread, sigmask), field(p, offset_of(Thread, sigmask)))
+    ret_mark(s) // the child walks at its first return
     // px24: a fork's child keeps the caller's alternate signal stack (sigaltstack(2)).
     put_field(s, offset_of(Thread, ss_sp), field(p, offset_of(Thread, ss_sp)))
     put_field(s, offset_of(Thread, ss_size), field(p, offset_of(Thread, ss_size)))
@@ -3869,6 +3964,7 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     put_field(s, offset_of(Thread, name_len), field(p, offset_of(Thread, name_len)))
     put_field(s, offset_of(Thread, fs), if settls { tls } else { field(p, offset_of(Thread, fs)) })
     put_field(s, offset_of(Thread, sigmask), field(p, offset_of(Thread, sigmask)))
+    ret_mark(s) // the new thread walks at its first return
     put_field(s, offset_of(Thread, pid), take_pid())
     hint_put(field(s, offset_of(Thread, pid)), s) // px126
     put_field(s, offset_of(Thread, tgid), field(l, offset_of(Thread, tgid)))
@@ -4005,6 +4101,7 @@ pub fn exec_alone() {
         put_field(c, offset_of(Thread, wstop), field(l, offset_of(Thread, wstop)))
         put_field(c, offset_of(Thread, wcont), field(l, offset_of(Thread, wcont)))
         put_field(c, offset_of(Thread, lead), c)
+        ret_mark_group(c) // the process's pending signals and its stop came with it: it walks as their leader
         // px166: the other threads, ended in place (`end_others`), may still
         // run on other processors and enter the kernel once more: their tick
         // or RESCHED switches them off (`must_leave`), the door leaves a
@@ -5117,6 +5214,7 @@ pub fn raise_thread(t: u64, sig: u64, info: u64) {
     }
     count_raise(field(t, offset_of(Thread, pend)), sig) // px166
     put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | bit(sig))
+    ret_mark(t)
     put_info(t, 0, sig, info)
     poke(l)
 }
@@ -5136,6 +5234,7 @@ pub fn raise_group(l: u64, sig: u64, info: u64) {
     }
     count_raise(field(l, offset_of(Thread, gpend)), sig) // px166
     put_field(l, offset_of(Thread, gpend), field(l, offset_of(Thread, gpend)) | bit(sig))
+    ret_mark_group(l)
     put_info(l, 1, sig, info)
     poke(l)
 }
@@ -5631,6 +5730,7 @@ fn stop_proc(l: u64, sig: u64) {
         return
     }
     put_field(l, offset_of(Thread, stopped), 1)
+    ret_mark_group(l) // each of its threads parks at its next return
     put_field(l, offset_of(Thread, wcont), 0)
     // px166 (step 5a): a thread of it running on another processor parks now
     var elsewhere: u64 = 0
@@ -5874,12 +5974,14 @@ pub fn suspend_current(f: u64, mask: u64) -> u64 {
     unsafe { ((f + W_RAX * 8) as *u64).write_volatile(0xfffffffffffffffc) } // -EINTR
     put_field(c, offset_of(Thread, ssold), field(c, offset_of(Thread, sigmask)))
     put_field(c, offset_of(Thread, sigmask), mask & !0x40100)
+    ret_mark(c) // the walk takes what the new mask lets through, or suspends the thread again
     // px166: as every mask change: a process signal the new mask blocks, if this
     // thread was its taker, is another thread's now, and that thread may be waiting.
     masks_changed()
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), SUSPEND)
     put_field(c, offset_of(Thread, rst), W_SUSPEND)
+    ret_mark(c)
     wake_if_signalled(c) // a signal already pending and now unblocked ends it at once (px166: the one test every wait asks)
     wake_sleepers()
     run_next()
@@ -6508,7 +6610,10 @@ pub fn trace_resume(s: u64) {
         let f = field(s, offset_of(Thread, frame))
         // # Safety: the complete stopped frame; vector word 15.
         unsafe { ((f + 15 * 8) as *u64).write_volatile(0x102) }
-        if trace_state.exit_pending(s) == 1 { trace_state.set_exit_pending(s, 2) }
+        if trace_state.exit_pending(s) == 1 {
+            trace_state.set_exit_pending(s, 2)
+            ret_mark(s)
+        }
     } else if trace_state.phase(s) == 2 && (trace_state.stop_kind(s) == 4 || trace_state.initial(s) == 2 || trace_state.finish_pending(s) != 0) {
         trace_finish_frame(s)
     }
@@ -6770,9 +6875,11 @@ pub fn trace_group_exit(status: u64) {
             trace_state.set_control(t, trace_state.control(t) & !(trace_state.FAULT | trace_state.INTERRUPT))
             if slot_word(t, W_CPU) != 0 {
                 trace_state.set_exit_pending(t, 4) // px166: owed, taken where it runs
+                ret_mark(t)
                 reach(t)
             } else {
                 trace_state.set_exit_pending(t, 3)
+                ret_mark(t)
                 let _parked = trace_park(t, 0, 0x605, 0x605, field(t, offset_of(Thread, pid)) | (real_uid(l) << 32))
             }
         }
@@ -6798,6 +6905,7 @@ pub fn take_exit_stop(f: u64) -> u64 {
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
     trace_state.set_exit_pending(c, 3)
+    ret_mark(c)
     if !trace_park(c, f, 0x605, 0x605, field(c, offset_of(Thread, pid)) | (real_uid(l) << 32)) {
         trace_state.set_exit_pending(c, 0)
         return f

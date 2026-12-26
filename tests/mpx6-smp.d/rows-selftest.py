@@ -1752,6 +1752,71 @@ case('share at 2 where one processor runs threads (stage 1)', share_text(2, line
      SH2, set(), {'SMP-SHARE'}, why=r'round 0: 2 threads on 1 processors that run threads, want 3 on 2')
 
 
+# --- SIG-PROMPT: the sigprompt kind ---------------------------------------------------------------
+# A signal raised on one processor is taken at the target thread's next return to ring 3: 20 raises of each of four
+# cases, the getppid loop's handler at most 2 calls past the count read as the raise returned, the spinner's within 1 ms
+# (timed). sp_lines: `late(case, k)` the calls past (the loop) or the microseconds (the spinner), None for `taken no`;
+# `tid`/`sig` change what one sample says.
+SP_SIG = {'call thread': 10, 'call process': 12, 'spin thread': 10, 'spin process': 12}
+
+
+def sp_lines(late=lambda c, k: 1 if c.startswith('call') else 40, samples=20, status='0x0', tid=None, sig=None,
+             cases=tuple(SP_SIG), done=True):
+    out = ''
+    for c in cases:
+        for k in range(samples):
+            v = late(c, k)
+            if v is None:
+                out += f'SMP-SIGPROMPT {c} {k} taken no\n'
+                continue
+            ok_tid = 'no' if tid == (c, k) else 'yes'
+            s = sig[1] if sig and sig[0] == (c, k) else SP_SIG[c]
+            if c.startswith('call'):
+                before = 1000 * k + 5000
+                out += f'SMP-SIGPROMPT {c} {k} before {before} after {before + 1} at {before + 1 + v} tid-ok {ok_tid} sig {s}\n'
+            else:
+                out += f'SMP-SIGPROMPT {c} {k} latency-us {v} tid-ok {ok_tid} sig {s}\n'
+    return out + (f'SMP-SIGPROMPT done samples {samples} status {status}\n' if done else '')
+
+
+def sp_text(n=4, **kw):
+    p = proc(n)
+    return head('sigprompt') + block('start', p) + active_line(n) + sp_lines(**kw) + block('end', p) + tail()
+
+
+SPK = ['--kind', 'sigprompt', '--smp', '4', '--host-cpus', '8']
+SPR = {'SIG-PROMPT'}
+case('sigprompt: every raise taken at the next return: SIG-PROMPT green', sp_text(), SPK, SPR, set(),
+     says=r'^PASS SIG-PROMPT smp=4 sigprompt: 20 raises of each, every one taken by the second thread as sent: in the '
+          r'getppid loop at most 1 calls past the raise\'s return \(2 allowed\), at the spinner within 40 us \(1000 allowed\)')
+case('sigprompt: 2 calls past (the bound): green', sp_text(late=lambda c, k: 2 if c.startswith('call') else 40), SPK, SPR,
+     set())
+case('sigprompt: 3 calls past in the loop, the process\'s signal: red',
+     sp_text(late=lambda c, k: 3 if (c, k) == ('call process', 7) else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     why=r'call process 7: taken at call 12004, 3 past the 12001 read as the raise returned \(12000 before it\), 2 at most')
+case('sigprompt: a process\'s signal never taken in the loop (the plant nogroup): red',
+     sp_text(late=lambda c, k: None if c == 'call process' else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     why=r'call process 0: no handler ran within a second of the raise')
+case('sigprompt: the spinner\'s process signal 1500 us late under KVM: red',
+     sp_text(late=lambda c, k: 1500 if (c, k) == ('spin process', 3) else 1 if c.startswith('call') else 40), SPK, set(),
+     SPR, why=r'spin process 3: taken 1500 us after the raise, 1000 at most')
+case('sigprompt: the spinner 1500 us late under TCG: printed, not gated',
+     sp_text(late=lambda c, k: 1500 if c.startswith('spin') else 1), SPK, SPR, set(), meta=TCG,
+     says=r'^PASS SIG-PROMPT smp=4 sigprompt: .* at the spinner within 1500 us \(printed: ')
+case('sigprompt: the loop 3 calls past under TCG: red still (a count, not a time)',
+     sp_text(late=lambda c, k: 3 if (c, k) == ('call thread', 0) else 1 if c.startswith('call') else 40), SPK, set(), SPR,
+     meta=TCG, why=r'call thread 0: taken at call 5004, 3 past')
+case('sigprompt: the leader took the process\'s signal: red', sp_text(tid=('call process', 2)), SPK, set(), SPR,
+     why=r'call process 2: taken by another thread or as another signal')
+case('sigprompt: another signal taken: red', sp_text(sig=(('spin thread', 4), 12)), SPK, set(), SPR,
+     why=r'spin thread 4: taken by another thread or as another signal')
+case('sigprompt: a case cut short: red', sp_text(cases=('call thread', 'call process', 'spin thread')), SPK, set(), SPR,
+     why=r'spin process: 0 raises printed of 20')
+case('sigprompt: the process ended badly: red', sp_text(status='0x100'), SPK, set(), SPR,
+     why=r'the process ended with status 0x100, 0x0 wanted')
+case('sigprompt: the probe never finished: red', sp_text(done=False), SPK, set(), SPR, why=r'no `SMP-SIGPROMPT done`')
+
+
 
 # --- pax#852: the wake kind ------------------------------------------------------------------------
 # SLEEP-TICKS, WAKE-DISPATCHES and URGENT-RESCHED count events (tick boundaries, dispatches, RESCHEDs), so each holds
@@ -4445,6 +4510,43 @@ case('one: the second read refused (the file missing): red, KLOCK-HELD-SAMPLE to
 case('one: the futex step did not finish: red', fx_text(done=False), O1, ONE_OK, FXR, why=r'no `SMP-FUTEX done`')
 case('one: a probe before the futex step: KLOCK-HELD-FUTEX silent (in neither set)', with_held(one_text(1), ONE_HELD), O1,
      ONE_OK, set())
+
+
+# RET-FAST (the probe's `one` mode, after its futex step): the return's fast way over 2,000 getppid calls between the
+# reads `ret-0` and `ret-1`: the `klock-held ret-ways` line's fast count grown by 95% of them at least (1,900).
+def rf_text(fast=1990, full=12, done=True, reads=('ret-0', 'ret-1'), lines=(True, True), calls=2000, **kw):
+    # fx_text with the probe's return step after its futex step: the two reads, `fast` and `full` the window's counts
+    base = (5000, 300)
+    ways = {'ret-0': base, 'ret-1': (base[0] + fast, base[1] + full)}
+    step = ''
+    for i, r in enumerate(reads):
+        takes = 4500 + 100 * i
+        body = held_file(sample([takes]), {'other': takes})
+        if lines[i]:
+            body += f'klock-held ret-ways fast {ways[r][0]} full {ways[r][1]}\n'
+        step += hblock(r, body)
+    step += f'SMP-RETFAST done calls {calls}\n' if done else ''
+    mark = 'SMP-FUTEX done wake0 100 eagain 50 passed 10 parked 3 timedout 3\n'
+    t = fx_text(**kw)
+    assert t.count(mark) == 1
+    return t.replace(mark, mark + step)
+
+
+RFR = {'RET-FAST'}
+case('one: 1990 of 2000 calls returned fast: RET-FAST green', rf_text(), O1, ONE_OK | FXR | RFR, set(),
+     says=r'^PASS RET-FAST smp=1 one: over the window 1990 returns fast and 12 walked for 2000 calls \(at least 1900')
+case('nosmp: the fast way taken: green', rf_text(n=4, nosmp=True), NS4, HS | KWZ | {'SMP-NOSMP'} | FXR | RFR, set(),
+     dumps=[parked] * 3)
+case('one: exactly 1900 fast (the bound): green', rf_text(fast=1900, full=100), O1, ONE_OK | FXR | RFR, set())
+case('one: 1899 fast (one under the bound): red', rf_text(fast=1899, full=101), O1, ONE_OK | FXR, RFR,
+     why=r'over the window 1899 returns fast and 101 walked for 2000 calls: fewer than 1900 fast$')
+case('one: the walk run for every return (the plant nofast): red', rf_text(fast=0, full=2010), O1, ONE_OK | FXR, RFR,
+     why=r'0 returns fast and 2010 walked')
+case('one: a kernel before the fast way (no ret-ways line): red', rf_text(lines=(False, False)), O1, ONE_OK | FXR, RFR,
+     why=r'`ret-0`: no `klock-held ret-ways` line')
+case('one: the second read missing: red', rf_text(reads=('ret-0',)), O1, ONE_OK | FXR, RFR, why=r'no `ret-1` read')
+case('one: the return step did not finish: red', rf_text(done=False), O1, ONE_OK | FXR, RFR,
+     why=r'no `SMP-RETFAST done calls N`')
 
 
 # KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER: /proc/pax-calls read right after each /proc/pax-held read

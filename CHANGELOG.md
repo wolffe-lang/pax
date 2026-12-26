@@ -164,6 +164,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   round whose parent stopped waiting before the child had ended is not read, and too few rounds left is no reading. A
   child that is there to collect though no signal came is a failure.
 
+- **A return to ring 3 skips the signal walk while it can find nothing.** Every return ran kernel/signal's
+  `on_return` checks (an exit stop owed, a tracer's signal or stop, a signal to take, a stop to park in, a suspend to
+  resume), though almost every return finds none. Each slot now has a return word: each write that can give one of the
+  checks work marks the thread's word or its process's, and an untraced thread whose two words are clear returns at
+  once. A walk that finds nothing clears them, keeping the process's while a signal is pending for it or it is
+  stopped. RET-CENSUS finds the writes itself, from what the checks read, and is red on any write that could give a
+  check work with no mark after it. /proc/pax-held counts the two ways (`klock-held ret-ways`). RET-FAST wants 95 in
+  100 of a one-processor probe's getppid returns fast. SIG-PROMPT, a new kind at 4 processors, wants signals raised on
+  one processor taken at the target thread's next return, from a getppid loop or a ring-3 spinner.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
