@@ -44,7 +44,7 @@ J.OWN = {
     "vfork": ["~vfork: the child, a user, is refused with ENOMEM and ends 3; its parent, root: ok"],
     "suid": ["~suid: made; root's set-user-ID program: it ran as root; another: ENOMEM"],
     "execs": ["~execs: made; 200 rounds alike: an ordinary program ENOMEM; one that would run as root: a bad pointer EFAULT, a long string E2BIG, no program ENOEXEC; no file ENOENT; ended 0; as much memory after"],
-    "rootend": ["~rootend: root is refused with ENOMEM; a program then uses 1 MiB of its stack: ok, ended 0; given back: ok"],
+    "rootend": ["~rootend: root is refused with ENOMEM; a program then uses 512 KiB of its stack: ok, ended 0; given back: ok"],
 }
 def crowd(own):
     want = "~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after"

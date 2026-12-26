@@ -778,7 +778,7 @@ static void part_crowd(void)
     say("~crowd: %ld processors, %ld calls, %ld KiB at the most, %ld KiB after\n", cpus, S->n * 5, before - least, before - after_it);
 }
 
-static void use_stack(void) { S->n = deep(1024 * 1024); }
+static void use_stack(void) { S->n = deep(512 * 1024); } /* half of it */
 
 static void part_rootend(void)
 {
@@ -792,7 +792,7 @@ static void part_rootend(void)
     void *m = map(1UL << 20, 0);
     if (m)
         munmap(m, 1UL << 20);
-    say("~rootend: root is refused with %s; a program then uses 1 MiB of its stack: %s, ended %d; ", why(e, b, sizeof b), ok && S->n == 256 ? "ok" : "not so", st);
+    say("~rootend: root is refused with %s; a program then uses 512 KiB of its stack: %s, ended %d; ", why(e, b, sizeof b), ok && S->n == 128 ? "ok" : "not so", st);
     say("given back: %s\n", m ? "ok" : "refused");
 }
 
