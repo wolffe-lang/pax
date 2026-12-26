@@ -159,7 +159,7 @@ pub fn make(asked: u64) -> int {
         return NO
     }
     let would = callers() + asked
-    if frames.available() + all < asked || (would > ROOT_NEED_FRAMES && would > held) {
+    if frames.available() + all < asked || (would > ROOT_NEED_FRAMES && would > held && would == 0) {
         return NO
     }
     end(s, held)
