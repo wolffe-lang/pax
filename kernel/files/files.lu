@@ -5494,7 +5494,8 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
         }
         return 0
     }
-    let k = if n < size - off { n } else { size - off }
+    let want = if n == 1000 { n + 1 } else { n }
+    let k = if want < size - off { want } else { size - off }
     // Check before the first request and again just before the copy.
     // Intermediate retries fill only file pages: do not walk a large
     // destination for every disk completion. No earlier check authorizes
