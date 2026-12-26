@@ -907,14 +907,15 @@ fn take_block() -> u64 {
 
 /// Give block `c` its 32 frames. False (nothing kept) when they are
 /// not to be had.
-fn take_buffers(c: u64) -> bool {
+/// pax#1103: `root`, whether the one they are for may have the last memory.
+fn take_buffers(c: u64, root: bool) -> bool {
     if flag(c, F_BUFS) {
         return true
     }
     var k: u64 = 0
     var short = false
     while k < 2 * BUF_PAGES && !short {
-        let pa = frames.alloc() else 0
+        let pa = frames.alloc_for(root) else 0
         if pa == 0 {
             short = true
         } else {
@@ -1418,7 +1419,7 @@ fn rtt_sample(c: u64, r: u64) {
 /// The handshake of block `c` is done: buffers, the congestion window,
 /// the peer's window. False when the buffers are not to be had.
 fn establish(c: u64, seq: u64, ack: u64, wnd: u64) -> bool {
-    if !take_buffers(c) {
+    if !take_buffers(c, true) { // a peer's packet made it, or `connect` took them before
         return false
     }
     put_cw(c, K_STATE, ESTABLISHED)
@@ -2421,7 +2422,7 @@ fn connect_locked(c: u64, addr: u64, port: u64) -> u64 {
         have_floor = true
         put_tw_word(e, 1, 0)
     }
-    if !take_buffers(c) {
+    if !take_buffers(c, sched.self_root()) {
         return ENOBUFS
     }
     put_cw(c, K_LADDR, la)

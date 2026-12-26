@@ -356,8 +356,9 @@ pub fn open() -> u64 {
     if s < SOCKS {
         var k: u64 = 0
         var short = false
+        let root = sched.self_root()
         while k < QUEUE_PAGES && !short {
-            let pa = frames.alloc() else 0
+            let pa = frames.alloc_for(root) else 0
             if pa == 0 {
                 short = true
             } else {
