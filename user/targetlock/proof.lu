@@ -147,3 +147,9 @@ pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
 pub fn prove(root: int) -> Proof {
     Proof { why: "unanswered", dev: 0, part: "", disk: "", disk_dev: 0, start: 0, size: 0, sectors: 0, uuid: "", fd: -1 }
 }
+
+/// Whether the held `root` is still where `p` proved it: "" or why not.
+pub fn proof_again(p: Proof, root: int) -> str { "unanswered" }
+
+/// Close the proven disk.
+pub fn proof_close(p: Proof) {}

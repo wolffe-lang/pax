@@ -291,7 +291,8 @@ fn refuse(seen: Seen, claim: int, word: str, why: str) -> Taken {
 /// `claim` says when the root directory itself is locked too, exclusively and first: `never` on a running system,
 /// where any user could hold it; `absent` on another mounted root that has no lock; `always` in the offline session
 /// that can enroll, so that the way from the directory's lock to a new lock file has no gap.
-pub fn acquire(path: str, owner: int, kind: int, claim: str) -> Taken {
+pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
+    let claim = if mounted then "always" else "never"
     var held = -1
     if claim == "always" {
         held = fs_open_mode(path, DIR) else |e| {
@@ -325,3 +326,17 @@ pub fn release(t: Taken) {
     look_close(t.seen)
     close(t.claim)
 }
+
+/// A target that may be read and written: its lock is held and its disk is proven.
+pub struct Admitted { word: str, code: int, why: str, taken: Taken, proof: Proof }
+
+/// Take `path`'s lock, prove its disk under it, and hold the marker to that disk.
+pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
+    Admitted {
+        word: "unanswered", code: 1, why: "", taken: refuse(look(path, owner), -1, "unanswered", ""),
+        proof: prove(-1),
+    }
+}
+
+/// Let go of an admitted target.
+pub fn dismiss(a: Admitted) {}
