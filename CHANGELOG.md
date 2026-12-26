@@ -151,7 +151,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 - **A test that asks for a child at the moment its parent is told of its end** (pax#1112). tests/mpx6-smp has a kind
   `exitnotice`, at 2 and 4 processors. A child with three threads ends itself while the test kernel holds one of them on
   another processor for 200 ms. WAIT-NOTICE wants wait4 with WNOHANG, called once when SIGCHLD arrives, to answer the child
-  and its status, as Linux does, and exactly one signal. Children with one thread are the control.
+  and its status, as Linux does, and exactly one signal. Children with one thread are the control. A
+  round whose parent stopped waiting before the signal came is not read, and too few rounds left is no reading.
 
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
