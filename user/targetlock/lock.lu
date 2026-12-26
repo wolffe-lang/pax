@@ -125,7 +125,8 @@ fn walk(mut d: Dirs, root: int, dev: int, a: str, b: str, owner: int) -> int {
 
 fn owned_dir(r: List[int], owner: int) -> bool { r[0] == 1 && r[6] == owner && r[4] & 18 == 0 }
 
-/// Look at `path`'s lock without taking it. `owner` is the user id every object must have.
+/// Look at `path`'s lock without taking it. `owner` is the user id every object must have: 0 in
+/// every shipped program, whoever runs it. Only a test build, whose trees are made without root, passes another.
 pub fn look(path: str, owner: int) -> Seen {
     let root = fs_open_mode(path, DIR) else |e| {
         return Seen { state: "unreadable", why: "{path}: {e}", root: -1, lock: -1, uuid: "", facts: List[str]() }
@@ -168,11 +169,12 @@ fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
     let witness_staged = name_in(etc, WITNESS_STAGED)
     let evidence = name_in(etc, EVIDENCE)
     let evidence_staged = name_in(etc, EVIDENCE_STAGED)
-    for n in [lock.is, staged.is, witness.is, witness_staged.is, evidence.is, evidence_staged.is] {
-        if n == "unknown" {
-            s.why = "a name cannot be looked at"
-            return
-        }
+    // Beside a lock, evidence that cannot be looked at is only damaged evidence, which is for its reader to say.
+    let evidence_hidden = lock.is == "gone" && (evidence.is == "unknown" || evidence_staged.is == "unknown")
+    if evidence_hidden || lock.is == "unknown" || staged.is == "unknown" || witness.is == "unknown" ||
+        witness_staged.is == "unknown" {
+        s.why = "a name cannot be looked at"
+        return
     }
     let has_staged = staged.is == "there" || witness_staged.is == "there"
     let had_one = witness.is == "there" || evidence.is == "there" || evidence_staged.is == "there"
