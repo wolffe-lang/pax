@@ -1900,14 +1900,28 @@ On a root without the lock, such a tool gets what `pax-boot` does hold there. On
 directory's lock, which every program takes first. On the running root nobody locks the directory, so it is `pax-boot`'s
 own lock, `/var/lib/pax-boot/lock`: that keeps out another `pax-boot`, and no other program.
 
-**Image upgrades.** `pax-upgrade arm`, `disarm`, `clean`, `boot` and `apply` take the lock before they read anything they
-decide by, and hold it to the end. `arm` and `pax-install --upgrade` refuse unfinished or damaged package state;
-`disarm` and `clean` do not, and an upgrade that was cut is always finished. `apply` starts `pax-install --upgrade
---armed RECORD --held-lock` and gives it the lock as descriptor 8. `pax-install` then checks that the descriptor is the
+**What a root without the lock does not have.** A system that was installed before the lock existed is updated as it
+was, and keeps two gaps while it runs:
+
+- `pax-upgrade` holds nothing there. If `pax-upgrade arm` is killed while a tool of its writes the boot partition,
+  that tool goes on for a moment, and an `arm` that is started at once writes beside it. Wait for a moment before
+  arming again;
+- finishing an image upgrade that was cut does not look for package work that was cut too. If both happened, run
+  `pxg rescue --root /mnt/target` from the medium before `pax-install --upgrade`.
+
+**Image upgrades.** `pax-upgrade arm`, `disarm`, `clean`, `boot` and `apply` take the lock before they read anything
+they decide by, and hold it to the end. `arm` and `pax-install --upgrade` refuse unfinished or damaged package state;
+`disarm` and `clean` do not. An upgrade that was cut is finished over damaged package records, since stopping would
+leave the system half upgraded. It is not finished over package work that was begun and has not ended: `pax-install`
+refuses and names `pxg rescue --root /mnt/target`, which comes first. `apply` starts `pax-install --upgrade --armed
+RECORD --held-lock` and gives it the lock as descriptor 8. `pax-install` then checks that the descriptor is the
 target's own lock and is really locked, and proves the disk again itself; anything else is `target-lock-handoff`. If
-`apply` is killed, its child holds the lock alone until it ends. On a root without a lock, descriptor 8 is the root
-directory, which such a root's writers lock instead. `pax-upgrade status` says when updates are refused and why, with
-exit status 1, and tells anybody but root that its answer was not checked against a running update.
+`apply` is killed, its child holds the lock alone until it ends. On a mounted root without a lock, descriptor 8 is the
+root directory, which such a root's writers lock instead.
+
+**`status`.** `pax-boot status` and `pax-upgrade status` exit 1 whenever they say that updates are refused, and when they
+cannot answer at all; 7 when something holds the lock; and 0 otherwise. Anybody but root is told that the answer was not checked against a running
+update, and does not hear of what only root may read, such as a marker that names another disk.
 
 **Where the lock comes from.** A fresh install writes its own as part of the new root, for the new partition's GUID. The
 lock of the system that the source came from is never copied, and no manifest lists one, so an image upgrade neither
