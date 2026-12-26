@@ -258,7 +258,7 @@ pub fn require_island(ctx: u64) {
 
 /// pax#1103: whether the new program runs as root (effective user id 0).
 pub fn as_root(ctx: u64) -> bool {
-    get(ctx, EUID) == 0
+    sched.self_root()
 }
 
 pub fn caller_tid(ctx: u64) -> u64 {
