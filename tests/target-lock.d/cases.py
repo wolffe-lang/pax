@@ -863,6 +863,16 @@ def shared_rows(rows):
                 os.chown(p, int(uid), int(gid))
         rows.same(f'TL-shared evidence/{n}', 'idle' if want == 'good' else 'blocked', 'packages',
                   rows.tree('packages', make), word='' if want == 'good' else 'package-state is damaged')
+    for n, want, known, staged, state, cached, kernel in shared('packages'):
+        def make(r):
+            packaged(r, evidence=False) if state == 'idle' else sound(r)
+            for name, is_ in (('package-state', known), ('package-state.new', staged)):
+                if is_ != 'absent':
+                    put(r / 'etc/pax-install' / name, b'' if is_ == 'damaged' else EVIDENCE, 0o644)
+            for path, is_ in (('var/cache/paxage/objects/sha256/ab', cached), ('usr/lib/pax/kernel', kernel)):
+                if is_ == 'there':
+                    deep(r / path)
+        rows.same(f'TL-shared packages/{n}', want, 'packages', rows.tree('packages', make))
     unmade = 0
     for n, want, *names in shared('states') + shared('more-states'):
         if 'unknown' in names:  # no file makes one name alone impossible to look at
