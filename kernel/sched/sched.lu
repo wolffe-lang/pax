@@ -1598,7 +1598,7 @@ fn run_next() -> u64 {
                 wake_waiter(pp)
             }
         }
-        tell_ends(from) // pax#1112: an end this thread, still on a processor, held up
+        // pax#1112: an end this thread, still on a processor, held up
     }
     var n = take_next()
     // px48: a thread of a stopped process runs nothing: it is parked
