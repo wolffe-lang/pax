@@ -453,7 +453,7 @@ pub fn take_short(a: u64, pid: u64) -> bool {
     if w & 1 == 0 {
         return false
     }
-    if sched.area_root(a) || w >> 1 == pid {
+    if sched.area_root(a) || (w >> 1) == pid {
         put(a, A_SHORT, w & !1)
         return false
     }
