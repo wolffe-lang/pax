@@ -251,6 +251,7 @@ python3 -I -B tests/mpx6-smp.d/acct-static.py --selftest # px259 (Car 3a): the d
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py --selftest # px259 (Car 3b): the return permit's census
 python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the return permit's judge
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
+python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is never given on another thread's stack
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
@@ -296,6 +297,7 @@ python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-DEFER-STATIC
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPERMIT-PRODUCERS, RPERMIT-REACH, RPERMIT-KEYS
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
+python3 -I -B tests/mpx6-smp.d/stack-give.py . || rc=1 # pax#1109: STACK-GIVE-STATIC
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
