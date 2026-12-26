@@ -1091,7 +1091,7 @@ fn open_new(a: u64, min: u64, k: u64, node: u64, flags: u64) -> u64 {
     if has_of(k) {
         o = of_new(k, node, flags, cred.privileged(a))
         if o == 0 {
-            return neg(ENOMEM)
+            return neg(ENFILE)
         }
     }
     install(a, fd, k, if k == K_EVENT { ofw(o - 1, O_NODE) } else { node }, o, flags)
