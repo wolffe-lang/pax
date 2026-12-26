@@ -220,7 +220,7 @@ fn tool(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str
         fs_close(out) else |_| {}
         return (-1, "")
     }
-    let map = if lock >= 0 then [1, out, 2, err, 8, lock] else [1, out, 2, err]
+    let map = [1, out, 2, err]
     let child = os_spawn_fds(exe, args, map) else |_| {
         fs_close(out) else |_| {}
         fs_close(err) else |_| {}
