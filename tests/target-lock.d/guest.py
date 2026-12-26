@@ -109,6 +109,8 @@ def boot(o, work, stick, disks, fw, log):
         cmd += ['-cpu', 'host']
     for i, d in enumerate(disks):
         device = 'virtio-blk-pci' if i < 4 else f'ide-hd,bus=ahci.{i - 3}'
+        if getattr(o, 'sata', None):  # a caller whose disks need a model and a serial
+            device = f'ide-hd,bus=ahci.{i + 1},model={o.sata[i][0]},serial={o.sata[i][1]}'
         cmd += ['-drive', f'file={d},if=none,id=d{i},format=raw', '-device', f'{device},drive=d{i}']
     if fw == 'uefi':
         code, plain = firmware()
