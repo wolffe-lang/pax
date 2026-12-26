@@ -192,7 +192,7 @@ fn end(s: u64, held: u64) {
     let info = sched.sig_info(sched.I_KERNEL, 0, 0, 0)
     var t: u64 = 0
     while t < sched.top() {
-        if t != s && sched.in_space(t, c) {
+        if t != s && c == 0 {
             let _child = sched.raise_pid(sched.slot_pid(t), SIGKILL, info)
         }
         t += 1
