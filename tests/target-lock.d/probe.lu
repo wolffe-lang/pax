@@ -7,10 +7,14 @@
 //!     mount FILE MAJOR:MINOR           point HEX TYPE | refused WORD
 //!     table IMAGE SECTORS START SIZE   uuid UUID | refused WORD
 //!     state ROOT                       a state's word
-//!     take ROOT KIND CLAIM             held STATE, then waits for its input's end | refused CODE WORD
+//!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
 //!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
 //!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
+//! KIND is shared or exclusive; PLACE is running (the root the system runs from) or mounted.
+//!
 //!     root PATH                        proven PART DISK START SIZE UUID | refused WORD
+//!     again PATH OTHER                 whether PATH's proof still holds for PATH, then for OTHER
+//!     admit ROOT KIND PLACE            admitted STATE PART DISK, then waits for its input's end | refused CODE WORD
 
 use targetlock
 
@@ -86,6 +90,22 @@ fn main() -> int {
         print("proven {p.part} {p.disk} {p.start} {p.size} {p.uuid}")
         return 0
     }
+    if what == "again" {
+        let here = fs_open_mode(a[1], 48) else |_| { return refused("unopened") }
+        let other = fs_open_mode(a[2], 48) else |_| { return refused("unopened") }
+        let p = targetlock.prove(here)
+        if p.why != "" { return refused(p.why) }
+        print("same {targetlock.proof_again(p, here) == ""} other {targetlock.proof_again(p, other)}")
+        return 0
+    }
+    if what == "admit" {
+        let t = targetlock.admit(a[1], me, kind_of(a[2]), a[3] == "mounted")
+        if t.word != "" { return lock_refused(t.word, t.why) }
+        print("admitted {t.taken.seen.state} {t.proof.part} {t.proof.disk}")
+        pause()
+        targetlock.dismiss(t)
+        return 0
+    }
     if what == "state" {
         let s = targetlock.look(a[1], me)
         if s.why.len > 0 { eprint(s.why) }
@@ -99,7 +119,7 @@ fn main() -> int {
         return lock_refused(targetlock.lock_try(s.lock, 2), "")
     }
     if what == "take" {
-        let t = targetlock.acquire(a[1], me, kind_of(a[2]), a[3])
+        let t = targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
         if t.word != "" { return lock_refused(t.word, t.why) }
         print("held {t.seen.state}")
         pause()

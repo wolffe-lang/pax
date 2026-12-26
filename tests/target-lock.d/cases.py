@@ -26,6 +26,7 @@ UUID = '01234567-89ab-cdef-0123-456789abcdef'
 OTHER = 'fedcba98-7654-3210-fedc-ba9876543210'
 MARKER = f'pax-target-lock 1\npartuuid {UUID}\n'.encode()
 SECOND = MARKER.replace(b'0123', b'0124', 1)  # another partition's marker
+EVIDENCE = b'pax-package-state 1\ninitialized\n'  # the package tool's record of an initialized root
 MAX_SECTORS = 18014398509481983
 
 # --- the marker: name, bytes, answer -------------------------------------------------------------------------
@@ -206,8 +207,13 @@ TABLES = [
     ('copies-differ', table(entries(), entries(root=OTHER)), GOOD, GPT, 'backup'),
     ('no-protective-entry', flipped(450, 0xee), GOOD, GPT, ''),
     ('four-kib-sectors', four_kib(), GOOD, GPT, 'primary'),
-    ('disk-shorter-than-said', table(), (DISK + 8, ROOT, ROOT_SIZE), GPT, ''),
-    ('disk-longer-than-said', table(), (DISK - 8, ROOT, ROOT_SIZE), GPT, ''),
+    # An enlarged disk keeps its table: the second copy is where the first one says, no longer at the end.
+    ('enlarged', table() + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE), f'uuid {UUID}', ''),
+    ('enlarged-primary-bad', flipped(SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
+     GPT, 'primary'),
+    ('enlarged-backup-bad', flipped((DISK - 1) * SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
+     GPT, 'backup'),
+    ('shrunk', table(), (DISK - 8, ROOT, ROOT_SIZE), GPT, ''),
     ('disk-too-small', table(), (67, 10, 10), 'refused disk-size', ''),
     ('root-start-differs', table(), (DISK, ROOT + 8, ROOT_SIZE), 'refused table-root', ''),
     ('root-size-differs', table(), (DISK, ROOT, ROOT_SIZE - 8), 'refused table-root', ''),
@@ -288,6 +294,13 @@ STATES = [
     ('witness-temporary-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock.new', b'', 0o644)), 'incomplete'),
     ('empty-directory', bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)), BAD, 'target: '),
     ('witness-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock', MARKER, 0o644)), BAD, 'target-lock says'),
+    ('evidence-without-lock', bare(lambda r: put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644)), BAD,
+     'package-state says'),
+    ('evidence-and-staging', bare(lambda r: [put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644),
+                                             (r / 'var/lib/pax-update.new').mkdir(0o700)]), BAD, 'package-state says'),
+    ('evidence-temporary-alone', bare(lambda r: put(r / 'etc/pax-install/package-state.new', b'', 0o644)), BAD,
+     'package-state says'),
+    ('evidence-with-lock', after(lambda d, e, r: put(e / 'package-state', EVIDENCE, 0o644)), 'complete'),
     ('staging-beside-lock', after(lambda d, e, r: (r / 'var/lib/pax-update.new').mkdir(0o700)), BAD, 'together'),
     ('witness-and-temporary', after(lambda d, e, r: put(e / 'target-lock.new', b'', 0o644)), BAD, 'together'),
     ('witness-differs', after(lambda d, e, r: put(e / 'target-lock', SECOND, 0o644)), BAD,
@@ -437,6 +450,7 @@ TREES = {'complete': sound, 'lock-only': lambda r: sound(r, False), 'absent': ba
          'incomplete': bare(lambda r: (r / 'var/lib/pax-update.new').mkdir(0o700)),
          'malformed': bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)),
          'version': after(lambda d, e, r: put(d / 'target', MARKER.replace(b'lock 1', b'lock 2'), 0o600))}
+HELD, CLAIMED = 'holds the update lock', 'has locked the root directory'
 REFUSED = {s: f'refused 1 target-lock-{s}' for s in ('incomplete', 'malformed', 'version')}
 
 
@@ -447,18 +461,19 @@ def takes(rows):
             r = rows.tree('take', sound)
             fd = held(r / LOCK, how)
             want = 'held complete' if theirs == ours == 'shared' else 'refused 7 locked'
-            rows.same(f'TL-take {ours}-beside-{theirs}', want, 'take', r, ours, 'never')
+            rows.same(f'TL-take {ours}-beside-{theirs}', want, 'take', r, ours, 'running',
+                      word=HELD if want.startswith('refused') else '')
             os.close(fd)
     # Ours is seen by an independent program, for as long as we hold it and no longer.
     for ours in ('exclusive', 'shared'):
         r = rows.tree('take', sound)
-        p = rows.start('take', r, ours, 'never')
+        p = rows.start('take', r, ours, 'running')
         got = told(p)
         busy = not free(r / LOCK)
         end(p)
         rows.row(f'TL-take {ours}-is-held', got == 'held complete' and busy and free(r / LOCK), f'{got!r} busy={busy}')
     r = rows.tree('take', sound)
-    p = rows.start('take', r, 'exclusive', 'never')
+    p = rows.start('take', r, 'exclusive', 'running')
     got = told(p)
     p.kill()
     end(p)
@@ -466,40 +481,57 @@ def takes(rows):
     # Every state, asked for with nobody else there.
     for state, make in TREES.items():
         rows.same(f'TL-take alone-{state}', REFUSED.get(state, f'held {state}'), 'take', rows.tree('take', make),
-                  'exclusive', 'never')
+                  'exclusive', 'running')
     rows.same('TL-codes lock-call-fails', 'refused 1 target-lock-io', 'deadlock', rows.tree('take', sound))
+    # A directory that is no volume's root is never admitted, marked or not, and its lock is let go.
+    for state, make in TREES.items():
+        r = rows.tree('admit', make)
+        got = rows.ask('admit', r, 'exclusive', 'mounted')[0]
+        want = REFUSED.get(state, 'refused 1 target-disk-unproven')
+        ok = free(r) and (state not in ('complete', 'lock-only') or free(r / LOCK))
+        rows.row(f'TL-admit directory-{state}', got == want and ok, f'{got!r} free={ok}')
+    r = rows.tree('admit', sound)
+    fd = held(r / LOCK, fcntl.LOCK_EX)
+    rows.same('TL-admit directory-held', 'refused 7 locked', 'admit', r, 'exclusive', 'mounted', word=HELD)
+    os.close(fd)
     # The root directory's own lock, the offline session's claim.
     for state, make in TREES.items():
         r = rows.tree('claim', make)
         fd = held(r, fcntl.LOCK_EX)
         alone = REFUSED.get(state, f'held {state}')
-        rows.same(f'TL-claim held-{state}', 'refused 7 locked', 'take', r, 'exclusive', 'always')
-        rows.same(f'TL-claim absent-only-{state}', 'refused 7 locked' if state == 'absent' else alone,
-                  'take', r, 'exclusive', 'absent')
-        rows.same(f'TL-claim never-{state}', alone, 'take', r, 'exclusive', 'never')
+        rows.same(f'TL-claim held-{state}', 'refused 7 locked', 'take', r, 'exclusive', 'mounted', word=CLAIMED)
+        rows.same(f'TL-claim running-{state}', alone, 'take', r, 'exclusive', 'running')
         os.close(fd)
+    for state in ('complete', 'absent'):  # two readers do not stop each other; a reader stops a writer
+        r = rows.tree('claim', TREES[state])
+        p = rows.start('take', r, 'shared', 'mounted')
+        got = [told(p), rows.ask('take', r, 'shared', 'mounted')[0], rows.ask('take', r, 'exclusive', 'mounted')[0]]
+        end(p)
+        rows.row(f'TL-claim readers-{state}', got == [f'held {state}'] * 2 + ['refused 7 locked'], f'{got}')
     r = rows.tree('claim', bare())
-    p = rows.start('take', r, 'exclusive', 'absent')
+    p = rows.start('take', r, 'exclusive', 'mounted')
     got = told(p)
     busy = not free(r)
     end(p)
     rows.row('TL-claim is-held', got == 'held absent' and busy and free(r), f'{got!r} busy={busy}')
     r = rows.tree('claim', sound)
-    p = rows.start('take', r, 'exclusive', 'always')
+    p = rows.start('take', r, 'exclusive', 'mounted')
     got = told(p)
     busy = [not free(r), not free(r / LOCK)]
     end(p)
     rows.row('TL-claim both-held', got == 'held complete' and all(busy) and free(r) and free(r / LOCK),
              f'{got!r} {busy}')
     fd = held(r / LOCK, fcntl.LOCK_EX)
-    got = rows.ask('take', r, 'exclusive', 'always')[0]
-    rows.row('TL-claim given-back-on-refusal', got == 'refused 7 locked' and free(r), got)
+    # The root directory is free here, so only the update lock itself can be what stops us.
+    got, err = rows.ask('take', r, 'exclusive', 'mounted')
+    rows.row('TL-claim lock-still-counts', got == 'refused 7 locked' and HELD in err, f'{got!r} {err!r}')
+    rows.row('TL-claim given-back-on-refusal', free(r), 'the root directory is still locked')
     os.close(fd)
     # From the directory's lock to the new file's: no moment at which a third program gets in.
     r = rows.tree('handover', lambda r: sound(r, False, 'pax-update.new'))
 
     def ask():
-        return rows.ask('take', r, 'exclusive', 'always')[0]
+        return rows.ask('take', r, 'exclusive', 'mounted')[0]
     mine = held(r, fcntl.LOCK_EX)
     seen = [ask()]
     (r / 'var/lib/pax-update.new').rename(r / 'var/lib/pax-update')
