@@ -48,6 +48,7 @@ fn listed(path: str) -> bool {
     for top in ["/dev", "/proc", "/sys", "/tmp", "/mnt", "/home", "/root", "/lost+found", "/usr/share/pax-install", MANIFEST_DIR] {
         if path == top || path.starts_with("{top}/") { return false }
     }
+    if lock_state(path) { return false }
     if path == "/etc/shadow" || path.starts_with("/etc/shadow.pax-") { return false }
     true
 }

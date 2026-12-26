@@ -2,6 +2,7 @@
 //! a 'no games' install must not carry a second hidden copy of the games.
 
 use std.x.crypto.sha2
+use targetlock
 
 const INSTALL_EPOCH: int = 1700000000
 
@@ -199,6 +200,29 @@ fn account_table(text: str, name: str, group: bool) -> str ! {invalid} {
     out
 }
 
+/// The one update lock of the new system, as targetlock's enrollment would make it, for its root partition. It is part of
+/// the tree the formatter writes, so an install that ends has it whole. The source's was never copied (snapshot.lu).
+fn provide_lock(tree: str, attrs: str, partuuid: str) -> () ! {io, invalid} {
+    for dir in ["/var", "/var/lib", "/etc/pax-install"] {
+        if fs_exists("{tree}{dir}") {
+            require_dir("{tree}{dir}")?
+        } else {
+            fs_create_dir_mode("{tree}{dir}", 448) else |_| { return io }
+            // install_manifest gives /etc/pax-install its attributes.
+            if dir != "/etc/pax-install" { append_attrs(attrs, dir, "0755", 0, 0)? }
+        }
+    }
+    let lock = "/var/lib/pax-update"
+    fs_create_dir_mode("{tree}{lock}", 448) else |_| { return io }
+    append_attrs(attrs, lock, "0700", 0, 0)?
+    durable_text("{tree}{lock}/lock", "")?
+    append_attrs(attrs, "{lock}/lock", "0600", 0, 0)?
+    for row in [["{lock}/target", "0600"], ["/etc/pax-install/target-lock", "0644"]] {
+        durable_text("{tree}{row[0]}", targetlock.marker_text(partuuid))?
+        append_attrs(attrs, row[0], row[1], 0, 0)?
+    }
+}
+
 fn prepared_dir(tree: str, attrs: str, path: str, uid: int) -> () ! {io, invalid} {
     if fs_exists("{tree}{path}") {
         require_dir("{tree}{path}")?
@@ -310,6 +334,7 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     append_attrs(attrs, "/etc/shadow", "0600", 0, 0)?
     replace_config(tree, attrs, "/etc/fstab", profile_fstab_text(new_partuuid(p.seed), p.profile))?
     replace_config(tree, attrs, "/boot/limine/limine.conf", profile_config_text(new_partuuid(p.seed), p.profile))?
+    provide_lock(tree, attrs, new_partuuid(p.seed))?
     prepared_dir(tree, attrs, "/home/{p.user}", INSTALL_USER_ID)?
     if fs_exists("{tree}/home/{p.user}/Games") { return invalid }
     if p.games {
