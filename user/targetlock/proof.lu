@@ -1,0 +1,35 @@
+//! Which partition of which disk a held directory is the root of.
+
+/// A mount table's one line for a device: why not, or its mount point's bytes and type.
+pub struct Mount { why: str, point: List[byte], kind: str }
+
+/// The root partition's identity in a disk's partition table: why not, or its unique GUID.
+pub struct Identity { why: str, uuid: str }
+
+/// The proven target; `why` is "" only when every field was proven.
+pub struct Proof {
+    why: str,
+    dev: int,
+    part: str,
+    disk: str,
+    disk_dev: int,
+    start: int,
+    size: int,
+    sectors: int,
+    uuid: str,
+    fd: int,
+}
+
+/// The mount of device `dev` (`MAJOR:MINOR`) in a mountinfo text.
+pub fn mount_find(text: List[byte], dev: str) -> Mount { Mount { why: "unanswered", point: List[byte](), kind: "" } }
+
+/// A sysfs count of 512-byte sectors, or -1.
+pub fn sectors_read(b: List[byte]) -> int { -2 }
+
+/// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors.
+pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity { Identity { why: "unanswered", uuid: "" } }
+
+/// Prove which disk the held directory `root` is the root of.
+pub fn prove(root: int) -> Proof {
+    Proof { why: "unanswered", dev: 0, part: "", disk: "", disk_dev: 0, start: 0, size: 0, sectors: 0, uuid: "", fd: -1 }
+}

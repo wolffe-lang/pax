@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build the shared lock code's test program (tests/target-lock.d/probe.lu over user/targetlock), static on Linux.
+# Usage: tools/mktargetlock OUTDIR [native|release]
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mktargetlock OUTDIR [native|release]'
+out=$1 tier=${2:-release}
+case $tier in native) flags=() ;; release) flags=(--release) ;; *) die "bad tier: $tier" ;; esac
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+need cc
+wolf=${PAX_WOLF:-$("$PAX_ROOT/tools/fetch-wolf")}
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-targetlock.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+mkdir "$w/bin" "$w/src" "$w/src/diskio"
+if [ "$(uname -s)" = Linux ]; then
+    printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
+    chmod 755 "$w/bin/cc"
+fi
+cp "$PAX_ROOT/tests/target-lock.d/probe.lu" "$w/src/main.lu"
+cp -R "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/disktools/paxpart/reader" "$w/src/"
+cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/src/diskio/"
+PATH="$w/bin:$PATH" WOLF_STD="$(dirname "$wolf")/std" "$wolf" build ${flags[@]+"${flags[@]}"} --no-cache --deny-warnings \
+    "$w/src/main.lu" -o "$out/target-lock-probe" >&2
+if [ "$(uname -s)" = Linux ] && readelf -lW "$out/target-lock-probe" | grep -q INTERP; then die 'not static'; fi
+printf '%s\n' "$out/target-lock-probe"

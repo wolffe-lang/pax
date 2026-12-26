@@ -1,0 +1,29 @@
+//! Finding, taking and checking the one lock of an installed system.
+
+/// What a root holds, and the handles it was read through. Close it with `look_close`.
+pub struct Seen { state: str, why: str, root: int, lock: int, uuid: str, facts: List[str] }
+
+/// The result of an attempt to take a lock: `word` is "" when it is held, `code` is the exit status otherwise.
+pub struct Taken { word: str, code: int, why: str, seen: Seen, claim: int }
+
+/// Look at `path`'s lock without taking it. `owner` is the user id every object must have.
+pub fn look(path: str, owner: int) -> Seen {
+    Seen { state: "unanswered", why: "", root: -1, lock: -1, uuid: "", facts: List[str]() }
+}
+
+/// Close what `look` holds.
+pub fn look_close(s: Seen) {}
+
+/// Try a lock once: "" when taken, else the refusal's word. `kind` is 1 shared, 2 exclusive.
+pub fn lock_try(fd: int, kind: int) -> str { "unanswered" }
+
+/// Look at `path` again and compare everything with what was seen: "" or why not.
+pub fn confirm(path: str, owner: int, s: Seen) -> str { "unanswered" }
+
+/// Take the lock. `claim` is `never`, `absent` or `always`: when to lock the root directory itself.
+pub fn acquire(path: str, owner: int, kind: int, claim: str) -> Taken {
+    Taken { word: "unanswered", code: 1, why: "", seen: look(path, owner), claim: -1 }
+}
+
+/// Let go of everything `acquire` holds.
+pub fn release(t: Taken) {}
