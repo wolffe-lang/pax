@@ -773,7 +773,6 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
         let r = vm.fault_trap(area(), paging.live(), pg, err)
         let short = r != vm.F_OK && vm.take_short(area(), sched.self_pid())
         sched.mm_give(w, saved)
-        if short { short_line() }
         if r == vm.F_BUS { put_state(U_BUS, 1) }
         return r == vm.F_OK
     }
