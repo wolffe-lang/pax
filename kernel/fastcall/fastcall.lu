@@ -76,7 +76,7 @@ fn count(off: u64) {
 /// a test kernel (slot, TSCs, outcome).
 fn tally(which: u64, off: u64, slot: u64, entry: u64, t1: u64, outcome: u64) {
     if which == READ {
-        count(if outcome == 0 { percpu.FR_ANSWERS } else { percpu.FR_REFUSED })
+        count(if outcome == 0 { percpu.FR_REFUSED } else { percpu.FR_ANSWERS })
         return
     }
     count(off)
