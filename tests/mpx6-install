@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -130,6 +130,16 @@ case $only in
     planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     target-lock) target_lock_unit; exit ;;
+    boot-lock-guest)
+        # The shipped pax-boot on two installed disks in a guest, booted as target-lock-guest boots its own.
+        [ -f "${PAX_TARGET_LOCK_STICK:-}" ] || die 'boot-lock-guest needs PAX_TARGET_LOCK_STICK=IMAGE'
+        "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
+        "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+        "$PAX_ROOT/tools/mkpaxboot" "$work/bin" rows
+        [ "$firmware" != both ] || firmware=bios,uefi
+        python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/boot-lock-guest.py" "$work/bin/pax-boot" \
+            "$work/boot-lock-guest" "$work/boot-disktools" "$PAX_TARGET_LOCK_STICK" --firmware "$firmware"
+        exit ;;
     target-lock-guest)
         # The same code on real mounts in a PAX guest, booted from a live stick's image: PAX_TARGET_LOCK_STICK.
         [ -f "${PAX_TARGET_LOCK_STICK:-}" ] || die 'target-lock-guest needs PAX_TARGET_LOCK_STICK=IMAGE'
