@@ -1,0 +1,15 @@
+//! The update lock's named steps in the test program, in place of user/lockstep/lockstep.lu. TARGET_LOCK_STOP names the
+//! step after which the program ends at once, as a power cut would end it; TARGET_LOCK_WAIT the one after which it
+//! prints the name and waits for a line; TARGET_LOCK_STEPS prints every name.
+
+/// The step `name` is done.
+pub fn done(name: str) {
+    if (env_get("TARGET_LOCK_STEPS") else |_| "") != "" { eprint("step {name}") }
+    if (env_get("TARGET_LOCK_STOP") else |_| "") == name { os_exit(9) }
+    if (env_get("TARGET_LOCK_WAIT") else |_| "") != name { return }
+    print("at {name}")
+    loop {
+        let b = fs_read_chunk(0, 1) else |_| { return }
+        if b.len == 0 || b[0] == 10 as byte { return }
+    }
+}

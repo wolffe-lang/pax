@@ -1,0 +1,6 @@
+//! Giving an existing root its lock (docs/BOOT.md, "One lock for an installed system"). No program calls this yet.
+
+/// Give the root at `path` the lock of partition `uuid` and hold it, all files `owner`'s.
+pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
+    refuse(look(path, owner), -1, "unanswered", "")
+}
