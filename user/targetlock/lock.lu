@@ -306,7 +306,7 @@ pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
         claim = fs_open_mode(path, DIR) else |e| {
             return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
         }
-        let word = lock_try(claim, kind)
+        let word = lock_try(claim, 2)
         if word != "" { return refuse(look(path, owner), claim, word, CLAIM_HELD) }
     }
     let s = look(path, owner)
