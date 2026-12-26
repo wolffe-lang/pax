@@ -28,9 +28,9 @@ fn uuid_ok(s: str) -> bool {
 /// The marker for the root partition whose unique GUID is `uuid` (lowercase).
 pub fn marker_text(uuid: str) -> str { "{FIRST}1\n{SECOND}{uuid}\n" }
 
-/// Whether `s` is a version after 1: a decimal without leading zeros, of at most nine digits.
+/// Whether `s` is a version after 1: a decimal without leading zeros, however long.
 fn later(s: str) -> bool {
-    if s.len == 0 || s.len > 9 || s == "1" { return false }
+    if s.len == 0 || s == "1" { return false }
     let b = s.bytes()
     if b[0] as int == 48 { return false }
     for x in b { if x as int < 48 || x as int > 57 { return false } }
