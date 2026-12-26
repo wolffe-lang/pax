@@ -25,6 +25,7 @@ import zlib
 UUID = '01234567-89ab-cdef-0123-456789abcdef'
 OTHER = 'fedcba98-7654-3210-fedc-ba9876543210'
 MARKER = f'pax-target-lock 1\npartuuid {UUID}\n'.encode()
+SECOND = MARKER.replace(b'0123', b'0124', 1)  # another partition's marker
 MAX_SECTORS = 18014398509481983
 
 # --- the marker: name, bytes, answer -------------------------------------------------------------------------
@@ -274,6 +275,7 @@ def link_to(path, name):
 
 
 BAD = 'malformed'
+# name, how to make it, the state, and for a malformed one the words that name its fault
 STATES = [
     ('nothing', lambda r: None, 'absent'),
     ('no-trace', bare(), 'absent'),
@@ -284,41 +286,43 @@ STATES = [
     ('unknown-name-inside', after(lambda d, e, r: put(d / 'something', b'x', 0o600)), 'complete'),
     ('staging-alone', bare(lambda r: (r / 'var/lib/pax-update.new').mkdir(0o700)), 'incomplete'),
     ('witness-temporary-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock.new', b'', 0o644)), 'incomplete'),
-    ('empty-directory', bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)), BAD),
-    ('witness-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock', MARKER, 0o644)), BAD),
-    ('staging-beside-lock', after(lambda d, e, r: (r / 'var/lib/pax-update.new').mkdir(0o700)), BAD),
-    ('witness-and-temporary', after(lambda d, e, r: put(e / 'target-lock.new', b'', 0o644)), BAD),
-    ('witness-differs', after(lambda d, e, r: put(e / 'target-lock', MARKER.replace(b'0123', b'0124', 1), 0o644)), BAD),
-    ('witness-mode', after(lambda d, e, r: (e / 'target-lock').chmod(0o600)), BAD),
-    ('no-lock-file', after(lambda d, e, r: (d / 'lock').unlink()), BAD),
-    ('no-marker', after(lambda d, e, r: (d / 'target').unlink()), BAD),
-    ('lock-not-empty', after(lambda d, e, r: put(d / 'lock', b'1', 0o600)), BAD),
-    ('lock-mode', after(lambda d, e, r: (d / 'lock').chmod(0o644)), BAD),
-    ('directory-mode', after(lambda d, e, r: d.chmod(0o755)), BAD),
-    ('lock-second-name', after(lambda d, e, r: hard_link(d / 'lock')), BAD),
-    ('marker-second-name', after(lambda d, e, r: hard_link(d / 'target')), BAD),
-    ('lock-fifo', after(lambda d, e, r: instead(d / 'lock', lambda p: os.mkfifo(p, 0o600))), BAD),
-    ('marker-fifo', after(lambda d, e, r: instead(d / 'target', lambda p: os.mkfifo(p, 0o600))), BAD),
-    ('witness-fifo', after(lambda d, e, r: instead(e / 'target-lock', lambda p: os.mkfifo(p, 0o644))), BAD),
-    ('lock-directory', after(lambda d, e, r: instead(d / 'lock', lambda p: p.mkdir(0o600))), BAD),
-    ('lock-link', after(lambda d, e, r: link_to(d / 'lock', 'real')), BAD),
-    ('marker-link', after(lambda d, e, r: link_to(d / 'target', 'real')), BAD),
-    ('directory-link', after(lambda d, e, r: link_to(d, 'real')), BAD),
-    ('marker-63-bytes', after(lambda d, e, r: put(d / 'target', MARKER[:-1], 0o600)), BAD),
+    ('empty-directory', bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)), BAD, 'target: '),
+    ('witness-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock', MARKER, 0o644)), BAD, 'target-lock says'),
+    ('staging-beside-lock', after(lambda d, e, r: (r / 'var/lib/pax-update.new').mkdir(0o700)), BAD, 'together'),
+    ('witness-and-temporary', after(lambda d, e, r: put(e / 'target-lock.new', b'', 0o644)), BAD, 'together'),
+    ('witness-differs', after(lambda d, e, r: put(e / 'target-lock', SECOND, 0o644)), BAD,
+     'target-lock and the marker differ'),
+    ('witness-mode', after(lambda d, e, r: (e / 'target-lock').chmod(0o600)), BAD, 'target-lock '),
+    ('no-lock-file', after(lambda d, e, r: (d / 'lock').unlink()), BAD, 'lock: '),
+    ('no-marker', after(lambda d, e, r: (d / 'target').unlink()), BAD, 'target: '),
+    ('lock-not-empty', after(lambda d, e, r: put(d / 'lock', b'1', 0o600)), BAD, ': lock '),
+    ('lock-mode', after(lambda d, e, r: (d / 'lock').chmod(0o644)), BAD, ': lock '),
+    ('directory-mode', after(lambda d, e, r: d.chmod(0o755)), BAD, ': pax-update '),
+    ('lock-second-name', after(lambda d, e, r: hard_link(d / 'lock')), BAD, ': lock '),
+    ('marker-second-name', after(lambda d, e, r: hard_link(d / 'target')), BAD, ': target '),
+    ('lock-fifo', after(lambda d, e, r: instead(d / 'lock', lambda p: os.mkfifo(p, 0o600))), BAD, ': lock '),
+    ('marker-fifo', after(lambda d, e, r: instead(d / 'target', lambda p: os.mkfifo(p, 0o600))), BAD, ': target '),
+    ('witness-fifo', after(lambda d, e, r: instead(e / 'target-lock', lambda p: os.mkfifo(p, 0o644))), BAD,
+     ': target-lock '),
+    ('lock-directory', after(lambda d, e, r: instead(d / 'lock', lambda p: p.mkdir(0o600))), BAD, ': lock '),
+    ('lock-link', after(lambda d, e, r: link_to(d / 'lock', 'real')), BAD, 'lock: '),
+    ('marker-link', after(lambda d, e, r: link_to(d / 'target', 'real')), BAD, 'target: '),
+    ('directory-link', after(lambda d, e, r: link_to(d, 'real')), BAD, 'pax-update: '),
+    ('marker-63-bytes', after(lambda d, e, r: put(d / 'target', MARKER[:-1], 0o600)), BAD, 'marker'),
     ('version-2', after(lambda d, e, r: put(d / 'target', MARKER.replace(b'lock 1', b'lock 2'), 0o600)), 'version'),
-    ('group-writable-var', after(lambda d, e, r: (r / 'var').chmod(0o775)), BAD),
-    ('group-writable-pax-install', after(lambda d, e, r: e.chmod(0o775)), BAD),
+    ('group-writable-var', after(lambda d, e, r: (r / 'var').chmod(0o775)), BAD, ': var '),
+    ('group-writable-pax-install', after(lambda d, e, r: e.chmod(0o775)), BAD, ': pax-install '),
     ('var-link', after(lambda d, e, r: link_to(r / 'var', 'elsewhere')), 'unreadable'),
     ('var-file', lambda r: put(r / 'var', b'', 0o644), 'unreadable'),
     ('etc-link', bare(lambda r: link_to(r / 'etc', 'elsewhere')), 'unreadable'),
 ]
 ROOT_STATES = [  # need root to make
-    ('lock-owner', after(lambda d, e, r: os.chown(d / 'lock', 1, 0)), BAD),
-    ('lock-group', after(lambda d, e, r: os.chown(d / 'lock', 0, 1)), BAD),
-    ('marker-owner', after(lambda d, e, r: os.chown(d / 'target', 1, 0)), BAD),
-    ('directory-owner', after(lambda d, e, r: os.chown(d, 1, 0)), BAD),
-    ('witness-owner', after(lambda d, e, r: os.chown(e / 'target-lock', 1, 0)), BAD),
-    ('var-owner', after(lambda d, e, r: os.chown(r / 'var', 1, 0)), BAD),
+    ('lock-owner', after(lambda d, e, r: os.chown(d / 'lock', 1, 0)), BAD, ': lock '),
+    ('lock-group', after(lambda d, e, r: os.chown(d / 'lock', 0, 1)), BAD, ': lock '),
+    ('marker-owner', after(lambda d, e, r: os.chown(d / 'target', 1, 0)), BAD, ': target '),
+    ('directory-owner', after(lambda d, e, r: os.chown(d, 1, 0)), BAD, ': pax-update '),
+    ('witness-owner', after(lambda d, e, r: os.chown(e / 'target-lock', 1, 0)), BAD, ': target-lock '),
+    ('var-owner', after(lambda d, e, r: os.chown(r / 'var', 1, 0)), BAD, ': var '),
 ]
 
 # --- running ---------------------------------------------------------------------------------------------------
@@ -389,9 +393,9 @@ def text(rows):
 
 def states(rows, no_skip):
     root = os.geteuid() == 0
-    for name, make, want in STATES + (ROOT_STATES if root else []):
-        rows.same(f'TL-state {name}', want, 'state', rows.tree(name, make))
-    for name, _make, _want in [] if root else ROOT_STATES:
+    for name, make, want, *word in STATES + (ROOT_STATES if root else []):
+        rows.same(f'TL-state {name}', want, 'state', rows.tree(name, make), word=''.join(word))
+    for name, *_ in [] if root else ROOT_STATES:
         rows.skipped += 1
         print(f'{"FAIL" if no_skip else "SKIP"} TL-state {name}: needs root to make')
 
@@ -485,7 +489,8 @@ def takes(rows):
     got = told(p)
     busy = [not free(r), not free(r / LOCK)]
     end(p)
-    rows.row('TL-claim both-held', got == 'held complete' and all(busy) and free(r) and free(r / LOCK), f'{got!r} {busy}')
+    rows.row('TL-claim both-held', got == 'held complete' and all(busy) and free(r) and free(r / LOCK),
+             f'{got!r} {busy}')
     fd = held(r / LOCK, fcntl.LOCK_EX)
     got = rows.ask('take', r, 'exclusive', 'always')[0]
     rows.row('TL-claim given-back-on-refusal', got == 'refused 7 locked' and free(r), got)
@@ -527,7 +532,6 @@ def fresh_root(r):
     sound(r)
 
 
-SECOND = MARKER.replace(b'0123', b'0124', 1)
 SWAPS = [
     ('lock-replaced', lambda r: fresh(r / LOCK, b'', 0o600)),
     ('marker-replaced', lambda r: fresh(r / 'var/lib/pax-update/target', MARKER, 0o600)),
