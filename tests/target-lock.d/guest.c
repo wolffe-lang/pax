@@ -59,19 +59,20 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     ask("running-root", "root", "/", NULL, NULL);
     ask("running-admit", "admit", "/", "exclusive", "running");
+    /* The kernel mounts four volumes at once, `/` among them: b and d stay, the others come and go. */
     on("/dev/vdb2", "/mnt/b", fs);
-    on("/dev/vdc2", "/mnt/c", fs);
     on("/dev/vdd2", "/mnt/d", fs);
-    on("/dev/sdb2", "/mnt/e", fs);
-    on("/dev/sdc2", "/mnt/f", fs);
     ask("mounted-root", "root", "/mnt/b", NULL, NULL);
     ask("mounted-admit", "admit", "/mnt/b", "exclusive", "mounted");
-    ask("copied-tree", "admit", "/mnt/c", "exclusive", "mounted");
     ask("unmarked", "admit", "/mnt/d", "exclusive", "mounted");
+    on("/dev/vdc2", "/mnt/c", fs);
+    ask("copied-tree", "admit", "/mnt/c", "exclusive", "mounted");
+    off("/mnt/c");
+    on("/dev/sdb2", "/mnt/e", fs);
     ask("damaged-second-table", "admit", "/mnt/e", "exclusive", "mounted");
-    ask("enlarged-disk", "admit", "/mnt/f", "exclusive", "mounted");
-    off("/mnt/c"); /* the kernel has eight mounts */
     off("/mnt/e");
+    on("/dev/sdc2", "/mnt/f", fs);
+    ask("enlarged-disk", "admit", "/mnt/f", "exclusive", "mounted");
     off("/mnt/f");
     /* A directory inside the running volume, with a sound copy of its lock. */
     ask("nested-state", "state", "/nested", NULL, NULL);
