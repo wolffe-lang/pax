@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Open files without a table
+
+- PAX at `632088fdd`: `kernel/files`' open files and every walk over them, `kernel/event`, `kernel/frames`' promises,
+  `kernel/tree`'s inodes and reserve, `kernel/procfs`. The man pages for `open(2)`, `flock(2)`, `execve(2)`,
+  `eventfd(2)`, `epoll(7)`, `getrlimit(2)`, `proc_sys_fs(5)`, `proc_sys_vm(5)` and `proc_pid_fd(5)`. Linux's answers
+  from the same static program run there. No other kernel's source was consulted.
+
 ## No give of the kernel lock on another thread's stack
 
 - PAX at `327f7081a`: `kernel/klock`, `kernel/sched`'s `run_next`, `mm_gate`, `departure` and `reap`, `kernel/signal`'s

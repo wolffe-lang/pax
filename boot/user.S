@@ -87,10 +87,14 @@
                          kernel's words, or an execve caller's vectors
                          copied out of its memory), [65536, 69632) the
                          path; IF clear for the whole call.
-     pax_ofiles          2048 open files (px34; 512 since px24, 64 before), 64 bytes each (px17): what a
-                         descriptor names and every descriptor duplicated
-                         from it shares (kernel/files): a reference count,
-                         the kind, the node, the offset, the open flags.
+     pax_of_state        32 words (kernel/ofile): the first free record,
+                         the records in use, the last serial, the frames
+                         with no record in use (one at most), and the
+                         files open for writing on each store.
+     pax_of_roots        two pages of 512 words, one for open files and
+                         one for what they have open: each word a frame of
+                         512 words, each a frame of records (kernel/ofile).
+     pax_of_hash         512 words: the records of what is open, by node.
      pax_pipes           512 pipe buffers' records (px34; 64 since px24, 16 before), 256 bytes each (px17):
                          the frames holding the bytes (kernel/files), the
                          readers and writers open, the bytes read and
@@ -207,9 +211,15 @@ pax_execbuf:
 pax_argbuf:
         .zero 69632
         .p2align 6
-        .globl pax_ofiles
-pax_ofiles:
-        .zero 2048 * 64
+        .globl pax_of_state
+pax_of_state:
+        .zero 32 * 8
+        .globl pax_of_roots
+pax_of_roots:
+        .zero 2 * 512 * 8
+        .globl pax_of_hash
+pax_of_hash:
+        .zero 512 * 8
         .globl pax_pipes
 pax_pipes:
         .zero 512 * 256

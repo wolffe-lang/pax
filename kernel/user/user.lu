@@ -469,6 +469,7 @@ pub fn start() {
     let up = timer.ticks() * NS_PER_TICK / NS_PER_SEC
     put_state(U_EPOCH, if wall > up { wall - up } else { 0 })
     tree.start() // px27: the file tree, before the first program and the first frame count
+    files.start() // pax#1102: and the frames open files keep
 }
 
 fn bit(v: u64, b: u64) -> int {

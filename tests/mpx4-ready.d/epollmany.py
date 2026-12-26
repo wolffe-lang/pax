@@ -20,6 +20,9 @@ import os
 import re
 import sys
 
+# The program, and (openmany.py) tests of PAX's own lines that hold numbers: {part: a function of the lines, its reasons}.
+PROGRAM = "epollmany"
+MEASURED = {}
 ROWS = (("E-MANY", "many"), ("E-LIMIT", "limit"), ("E-REGS", "regs"), ("E-FORK", "fork"), ("E-REUSE", "reuse"),
         ("E-EXIT", "exit"), ("E-NOMEM", "nomem"), ("E-EVENTS", "events"), ("E-COUNT", "count"))
 OWN = {
@@ -49,7 +52,7 @@ def blocks(text):
         m = re.match(r"run \d+: (.*)\Z", line)
         if m or re.match(r"run: \d+ commands\Z", line):
             w = m[1].split(" ") if m else []
-            part = w[1] if len(w) == 2 and w[0] == "/bin/epollmany" else None
+            part = w[1] if len(w) == 2 and w[0] == "/bin/" + PROGRAM else None
             if part is not None:
                 out[part] = ([], last)
             continue
@@ -78,18 +81,20 @@ def judge(part, block, linux):
     if plain != want:
         i = next((k for k in range(max(len(plain), len(want))) if plain[k:k + 1] != want[k:k + 1]), 0)
         why.append("line %d is %r, on Linux %r" % (i + 1, (plain[i:i + 1] or ["nothing"])[0], (want[i:i + 1] or ["nothing"])[0]))
-    if own != OWN.get(part, []):
+    if part in MEASURED:
+        why += MEASURED[part](own)
+    elif own != OWN.get(part, []):
         why.append("PAX's own lines are %r" % own)
     pid = lines[first].split(" ")[3]
-    end = [l for l in lines if re.match(r"user: epollmany pid %s (exit_group \d+ after \d+ runs|killed: .*)\Z" % pid, l)]
+    end = [l for l in lines if re.match(r"user: %s pid %s (exit_group \d+ after \d+ runs|killed: .*)\Z" % (PROGRAM, pid), l)]
     if len(end) != 1 or " exit_group 0 after " not in end[0]:
         why.append("its end: %r" % (end or "none"))
-    killed = [l for l in lines if re.match(r"user: epollmany pid \d+ killed: ", l)]
+    killed = [l for l in lines if re.match(r"user: %s pid \d+ killed: " % PROGRAM, l)]
     if len(killed) != KILLED.get(part, 0) or any(" killed: SIGKILL" not in l for l in killed):
         why.append("%d processes killed, not %d: %r" % (len(killed), KILLED.get(part, 0), killed[:2]))
     if any(l.startswith("PANIC") for l in lines):
         why.append(next(l for l in lines if l.startswith("PANIC")))
-    refused = [m[1] + ": " + m[2] for m in (re.match(r"user: epollmany pid \d+ syscall (\d+): refused: (.*)\Z", l) for l in lines) if m]
+    refused = [m[1] + ": " + m[2] for m in (re.match(r"user: %s pid \d+ syscall (\d+): refused: (.*)\Z" % PROGRAM, l) for l in lines) if m]
     # once a process for each of kernel/ready's; the parts that ask are one process each
     also = ALSO.get(part)
     refused = [r for r in refused if not (also and also.match(r))]
@@ -196,7 +201,7 @@ def main(argv):
     red = 0
     for row, part, why in report(open(argv[0], encoding="utf-8", errors="replace").read(), linux):
         red |= bool(why)
-        print("%s %s: %s" % ("FAIL" if why else "PASS", row, "; ".join(why) if why else "`epollmany %s` as on Linux, every frame back, nothing left" % part))
+        print("%s %s: %s" % ("FAIL" if why else "PASS", row, "; ".join(why) if why else "`%s %s` as on Linux, every frame back, nothing left" % (PROGRAM, part)))
     return 1 if red else 0
 
 

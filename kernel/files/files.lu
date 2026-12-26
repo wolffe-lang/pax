@@ -79,7 +79,8 @@
 //! number, as Linux does.
 //!
 //! **Open files** (px17; Linux's "open file description", `open(2)`):
-//! 512 records (px24; 64 before) in boot/user.S's `pax_ofiles`, each a reference count, the
+//! kernel/ofile's records, as many as there is memory for (pax#1102;
+//! 2,048 in the system before), each a reference count, the
 //! kind, the node, the offset and the open flags. `openat` (a file, a
 //! directory), `pipe2` and `socketpair` make one per descriptor they
 //! return; `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD…)` and a child's copy
@@ -228,6 +229,7 @@ use klock
 use kmsg
 use log
 use mouse
+use ofile
 use panic
 use percpu
 use procfs
@@ -245,7 +247,6 @@ use vm
 use volume
 
 extern "c" let pax_kbuf: *u8
-extern "c" let pax_ofiles: *u64
 extern "c" let pax_pipes: *u64
 
 const PAGE: u64 = 4096
@@ -271,10 +272,9 @@ const D_NODE: u64 = 1
 const D_OF: u64 = 2
 const D_FLAGS: u64 = 3
 
-// px17: open files (boot/user.S's pax_ofiles, 8 words each) and pipe
-// buffers (pax_pipes, 32 words each).
-// how many: kernel/event's OPEN_FILES (2048; px34: 512 since px24, 64 before)
-const OF_WORDS: u64 = 8
+// px17: open files (kernel/ofile's records: these are their words 0 to 7,
+// the rest that module's; as many as there is memory for since pax#1102)
+// and pipe buffers (pax_pipes, 32 words each).
 const O_REFS: u64 = 0
 const O_KIND: u64 = 1
 const O_NODE: u64 = 2
@@ -291,12 +291,14 @@ const LK_SH: u64 = 1
 const LK_EX: u64 = 2
 // px50: a file's or a directory's open file uses words 5 and 6 (a /proc
 // file's text's words) for what `/proc/<pid>/fd/N` reads: the directory
-// the file was opened in (its inode + 1, held while the open file lives),
-// and, once the name is gone, a frame holding the text the link reads
-// (`<path> (deleted)`: its length in the first word, the bytes after).
+// the file was opened in (its inode + 1, held while the open file lives).
+// The text the link reads once the name is gone (`<path> (deleted)`) is the
+// file's, in a frame kernel/ofile keeps the name of (E_GONE).
 const O_DIRI: u64 = 5
-const O_GONE: u64 = 6
 const O_LARGEFILE: u64 = 0x8000 // px50: what fdinfo's flags show for every file `open` made (x86-64, measured)
+/// /proc/sys/fs/file-nr's third number, the most open files there can be:
+/// no count bounds them (what Linux prints there now, measured).
+const NO_COUNT: u64 = 9223372036854775807
 const PIPES: u64 = 512 // px34: Unix connections take two each (64 since px24, 16 before)
 const PP_WORDS: u64 = 32
 const P_PAGES: u64 = 0 // frames held; 0 a free record
@@ -402,7 +404,7 @@ const ENOTDIR: u64 = 20
 const EISDIR: u64 = 21
 const EINVAL: u64 = 22
 const EMFILE: u64 = 24
-const ENFILE: u64 = 23 // px17: the open-file table (or the pipes) full
+const ENFILE: u64 = 23 // px17: the pipes' table full, or the AF_UNIX sockets'
 const EAGAIN: u64 = 11 // px17
 const ENXIO: u64 = 6 // px17: reopening a socket through /dev/std*
 const ENOSPC: u64 = 28 // px45: a write to /dev/full
@@ -620,14 +622,32 @@ pub fn why(r: u64) -> str {
 
 // --- open files and pipes (px17) ---------------------------------------------
 
+/// Word `w` of open file `i` + 1.
 fn ofw(i: u64, w: u64) -> u64 {
-    // # Safety: i < event.OPEN_FILES, w < OF_WORDS: inside boot/user.S's pax_ofiles.
-    unsafe { ((pax_ofiles as u64 + (i * OF_WORDS + w) * 8) as *u64).read_volatile() }
+    ofile.get(ofile.FILES, i + 1, w)
 }
 
 fn put_ofw(i: u64, w: u64, v: u64) {
-    // # Safety: as `ofw`.
-    unsafe { ((pax_ofiles as u64 + (i * OF_WORDS + w) * 8) as *u64).write_volatile(v) }
+    ofile.put(ofile.FILES, i + 1, w, v)
+}
+
+/// Whether what a kind opens can have several openers that share something
+/// (kernel/ofile's nodes): who writes it, who locks it, who has it open.
+fn noted(k: u64) -> bool {
+    k == K_FILE || k == K_DIR || k == K_PIPE || k == K_BLK || k == K_INET || k == K_TCP
+}
+
+/// Whether an open file of kind `k` on node `n` with flags `fl` can write a
+/// file of the tree: what `execve` and a remount ask about.
+fn writes(k: u64, n: u64, fl: u64) -> bool {
+    k == K_FILE && ty(n) == T_INO && fl & O_ACCMODE != O_RDONLY
+}
+
+/// Open file `i` + 1 holds `flock` lock `v` (LK_*; 0 none) from here on:
+/// its word, and its node's count of them.
+fn set_lock(i: u64, v: u64) {
+    ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
+    put_ofw(i, O_LOCK, v)
 }
 
 fn ppw(p: u64, w: u64) -> u64 {
@@ -755,7 +775,7 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
             tcp.close(rf(n)) // px23: the connection closes with its last descriptor
         }
         if k == K_EVENT && !up {
-            event.ev_free(rf(n)) // px24
+            event.ev_gone() // px24: the counter goes with its open file's record
         }
         if k == K_EPOLL && !up {
             event.ep_free(rf(n)) // px24: its registrations go with it
@@ -768,29 +788,32 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
     sched.wake_pipes() // an end opened or closed: a waiter's answer may change
 }
 
-/// A new open file (one reference): its index + 1, or 0 when the table
-/// is full.
-fn of_new(k: u64, n: u64, flags: u64) -> u64 {
-    var i: u64 = 0
-    while i < event.OPEN_FILES && ofw(i, O_REFS) != 0 {
-        i += 1
-    }
-    if i == event.OPEN_FILES {
+/// A new open file (one reference): its index + 1, or 0 when there is no
+/// memory for it (nothing changed; for a caller who is not `root`, above
+/// kernel/frames' ROOT_FLOOR).
+fn of_new(k: u64, n: u64, flags: u64, root: bool) -> u64 {
+    let (o, at) = ofile.make(ofile.FILES, root)
+    if o == 0 {
         return 0
     }
-    put_ofw(i, O_REFS, 1)
-    put_ofw(i, O_KIND, k)
-    put_ofw(i, O_NODE, n)
-    put_ofw(i, O_POS, 0)
-    put_ofw(i, O_FLAGS, flags & !O_CLOEXEC)
-    put_ofw(i, O_OWNER, 0)
-    put_ofw(i, O_DIRI, 0) // px50 (O_TEXT's word)
-    put_ofw(i, O_GONE, 0)
+    if noted(k) && !ofile.join(o, at, n, root) {
+        ofile.release(ofile.FILES, o, at)
+        return 0
+    }
+    ofile.put_word(at, O_KIND, k)
+    ofile.put_word(at, O_NODE, if k == K_EVENT { n | o } else { n }) // an eventfd's node is its own open file
+    ofile.put_word(at, O_FLAGS, flags & !O_CLOEXEC)
+    if k == K_EVENT {
+        event.ev_made()
+    }
+    if writes(k, n, flags) {
+        ofile.count_writer(o, tree.store(rf(n)), true)
+    }
     pipe_ends(k, n, flags & O_ACCMODE, true)
     if ty(n) == T_INO {
         tree.hold(rf(n)) // px27: an open file keeps its inode, named or not
     }
-    i + 1
+    o
 }
 
 fn of_ref(o: u64) {
@@ -806,28 +829,35 @@ fn of_drop(o: u64) {
         return
     }
     let i = o - 1
-    let r = ofw(i, O_REFS)
+    let at = ofile.at(o) // good until the release below
+    let r = ofile.word(at, O_REFS)
     if r > 1 {
-        put_ofw(i, O_REFS, r - 1)
+        ofile.put_word(at, O_REFS, r - 1)
         return
     }
-    let k = ofw(i, O_KIND)
-    let n = ofw(i, O_NODE)
-    let acc = ofw(i, O_FLAGS) & O_ACCMODE
-    let exe = ofw(i, O_FLAGS) & O_EXE != 0
-    let excl = ofw(i, O_FLAGS) & O_EXCL != 0 // px79: a block device's exclusive open
-    if locks(k) && ofw(i, O_LOCK) != 0 {
-        put_ofw(i, O_LOCK, 0) // px62: the open file's lock goes with it
+    let k = ofile.word(at, O_KIND)
+    let n = ofile.word(at, O_NODE)
+    let fl = ofile.word(at, O_FLAGS)
+    let acc = fl & O_ACCMODE
+    let exe = fl & O_EXE != 0
+    let excl = fl & O_EXCL != 0 // px79: a block device's exclusive open
+    if locks(k) && ofile.word(at, O_LOCK) != 0 {
+        set_lock(i, 0) // px62: the open file's lock goes with it
         sched.wake_pipes() // a waiting `flock` may have it now
     }
-    // px24: a registration lasts as long as its open file (epoll(7)). A
-    // dead one answers nothing, so no waiter has a reason to look again.
-    event.forget(o)
-    put_ofw(i, O_REFS, 0)
-    put_ofw(i, O_KIND, 0)
-    put_ofw(i, O_NODE, 0)
-    put_ofw(i, O_POS, 0)
-    put_ofw(i, O_FLAGS, 0)
+    if writes(k, n, acc) {
+        ofile.count_writer(o, tree.store(rf(n)), false)
+    }
+    // What this kind keeps in the record is read before the record goes.
+    let held = ofile.word(at, O_TEXT) // a /proc file's text, or the directory a file was opened in
+    let gone = ofile.leave(o, at) // the node's last opener: a removed file's text
+    // px24: a registration lasts as long as its open file (epoll(7)): its
+    // serial is nobody's from here on. A dead one answers nothing, so no
+    // waiter has a reason to look again.
+    ofile.release(ofile.FILES, o, at)
+    if gone != 0 {
+        frames.free(gone)
+    }
     pipe_ends(k, n, acc, false)
     if exe && ty(n) == T_INO {
         tree.run_release(rf(n)) // px56: one program fewer runs from it
@@ -835,23 +865,11 @@ fn of_drop(o: u64) {
     if ty(n) == T_INO {
         tree.release(rf(n)) // px27: the last close of a file with no name gives its frames back
     }
-    if k == K_SYN && ofw(i, O_TEXT) != 0 {
-        procfs.text_free(ofw(i, O_TEXT)) // px34: a /proc or /sys file's text (its frames, and an index's)
-        put_ofw(i, O_TEXT, 0)
-        put_ofw(i, O_TEXT_LEN, 0)
+    if k == K_SYN && held != 0 {
+        procfs.text_free(held) // px34: a /proc or /sys file's text (its frames, and an index's)
     }
-    if k == K_FILE || k == K_DIR {
-        // px50: the directory it was opened in, and a gone name's text
-        let di = ofw(i, O_DIRI)
-        let g = ofw(i, O_GONE)
-        put_ofw(i, O_DIRI, 0)
-        put_ofw(i, O_GONE, 0)
-        if di != 0 {
-            tree.release(di - 1)
-        }
-        if g != 0 {
-            frames.free(g)
-        }
+    if (k == K_FILE || k == K_DIR) && held != 0 {
+        tree.release(held - 1) // px50: the directory it was opened in
     }
     if k == K_DSP {
         sound.release() // px30: the last close of /dev/dsp
@@ -982,6 +1000,12 @@ fn status_mask(k: u64) -> u64 {
     O_APPEND | O_NONBLOCK | (if async_status(k) { O_ASYNC } else { 0 })
 }
 
+/// Before the first program and the first count of free frames: what open
+/// files keep at all times (kernel/ofile).
+pub fn start() {
+    ofile.start()
+}
+
 /// Whether descriptor `fd` is open.
 pub fn is_open(a: u64, fd: u64) -> bool {
     kind(a, fd) != K_CLOSED
@@ -1057,7 +1081,7 @@ fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
 
 /// A new descriptor, the lowest free at or above `min`, naming a fresh
 /// open file (when kind `k` keeps one) on `node` with `flags`: the
-/// number, or -EMFILE / -ENFILE.
+/// number, or -EMFILE / -ENOMEM.
 fn open_new(a: u64, min: u64, k: u64, node: u64, flags: u64) -> u64 {
     let fd = lowest_free(a, min)
     if fd == FDS {
@@ -1065,12 +1089,12 @@ fn open_new(a: u64, min: u64, k: u64, node: u64, flags: u64) -> u64 {
     }
     var o: u64 = 0
     if has_of(k) {
-        o = of_new(k, node, flags)
+        o = of_new(k, node, flags, cred.privileged(a))
         if o == 0 {
-            return neg(ENFILE)
+            return neg(ENOMEM)
         }
     }
-    install(a, fd, k, node, o, flags)
+    install(a, fd, k, if k == K_EVENT { ofw(o - 1, O_NODE) } else { node }, o, flags)
     fd
 }
 
@@ -2434,7 +2458,7 @@ pub fn sock_kind(a: u64, fd: u64) -> u64 {
 
 /// A new descriptor, the lowest free, on a new open file naming
 /// kernel/udp's socket `s`, with `flags` (O_RDWR, O_CLOEXEC,
-/// O_NONBLOCK): the number, or -EMFILE / -ENFILE (the socket is then
+/// O_NONBLOCK): the number, or -EMFILE / -ENOMEM (the socket is then
 /// the caller's to free).
 pub fn inet_open(a: u64, s: u64, flags: u64) -> u64 {
     owned(a, open_new(a, 0, K_INET, (T_INET << T_SHIFT) | s, flags))
@@ -2459,14 +2483,8 @@ fn owned(a: u64, fd: u64) -> u64 {
 /// px49: the owner word of the open file that names socket node `n` (an
 /// AF_INET or TCP socket has one open file: a `dup` shares it).
 fn sock_owner(n: u64) -> u64 {
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        if ofw(i, O_REFS) != 0 && ofw(i, O_NODE) == n {
-            return ofw(i, O_OWNER)
-        }
-        i += 1
-    }
-    0
+    let r = ofile.find(n)
+    if r == 0 { 0 } else { ofw(ofile.first(r) - 1, O_OWNER) }
 }
 
 /// kernel/udp's socket, or kernel/tcp's block, behind descriptor `fd`
@@ -2477,7 +2495,7 @@ pub fn inet_sock(a: u64, fd: u64) -> u64 {
 
 /// px23: a new descriptor, the lowest free, on a new open file naming
 /// kernel/tcp's block `c`, with `flags` (O_RDWR, O_CLOEXEC,
-/// O_NONBLOCK): the number, or -EMFILE / -ENFILE (the block is then
+/// O_NONBLOCK): the number, or -EMFILE / -ENOMEM (the block is then
 /// the caller's to close).
 pub fn tcp_open(a: u64, c: u64, flags: u64) -> u64 {
     owned(a, open_new(a, 0, K_TCP, (T_TCP << T_SHIFT) | c, flags))
@@ -2490,15 +2508,7 @@ pub fn nonblocking(a: u64, fd: u64) -> bool {
 
 /// Open files in use, of every process together (the books).
 pub fn open_files() -> u64 {
-    var n: u64 = 0
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        if ofw(i, O_REFS) != 0 {
-            n += 1
-        }
-        i += 1
-    }
-    n
+    ofile.live(ofile.FILES)
 }
 
 /// Pipe and socketpair buffers in use (the books).
@@ -2516,12 +2526,17 @@ pub fn pipes_held() -> u64 {
 
 // --- eventfd, epoll and readiness (px24; the calls are kernel/ready's) --------
 
-/// px24: a new descriptor, the lowest free, on a new open file naming
-/// kernel/event's counter `v`, with `flags` (O_RDWR, O_CLOEXEC,
-/// O_NONBLOCK): the number, or -EMFILE / -ENFILE (the counter is then
-/// the caller's to free).
-pub fn event_open(a: u64, v: u64, flags: u64) -> u64 {
-    open_new(a, 0, K_EVENT, (T_EVENT << T_SHIFT) | v, flags)
+/// px24: a new descriptor, the lowest free, on a new open file that is a
+/// counter of kernel/event's holding `init` (a semaphore when `sem`), with
+/// `flags` (O_RDWR, O_CLOEXEC, O_NONBLOCK): the number, or -EMFILE /
+/// -ENOMEM. The counter is the open file's own words, so its node names
+/// the open file itself (`of_new`).
+pub fn event_open(a: u64, init: u64, sem: bool, flags: u64) -> u64 {
+    let fd = open_new(a, 0, K_EVENT, T_EVENT << T_SHIFT, flags)
+    if fd < 0x8000000000000000 {
+        event.ev_start(of_of(a, fd), init, sem)
+    }
+    fd
 }
 
 /// px24: the same for kernel/event's epoll object `e`.
@@ -3405,12 +3420,16 @@ pub fn unix_accept(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, flags: u64)
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
-        return neg(ENFILE)
+    if !of_room(a) {
+        return neg(ENOMEM)
     }
     let c = unix.dequeue(r)
-    let nfd = open_new(a, 0, K_UNIX, (T_UNIX << T_SHIFT) | c, O_RDWR | flags)
     unix.set_state(c, unix.CONN)
+    let nfd = open_new(a, 0, K_UNIX, (T_UNIX << T_SHIFT) | c, O_RDWR | flags)
+    if nfd >= 0x8000000000000000 {
+        unix_close(c) // no memory for its open file: the client finds the connection closed
+        return nfd
+    }
     if addr != 0 && lenp != 0 {
         let p = unix.peer(c)
         let _w = un_out(pml4, addr, lenp, if p == unix.SOCKS { c } else { p })
@@ -4624,36 +4643,21 @@ pub fn umask(a: u64, m: u64) -> u64 {
 
 // --- open, read, write, seek ---------------------------------------------------
 
-/// Whether a new open file could be made now (the table has a record).
-fn of_room() -> bool {
-    var i: u64 = 0
-    while i < event.OPEN_FILES && ofw(i, O_REFS) != 0 {
-        i += 1
-    }
-    i < event.OPEN_FILES
+/// Whether a new open file could be made now: asked before what cannot be
+/// taken back (a name made, a connection taken off its queue). The making
+/// itself may still be refused.
+fn of_room(a: u64) -> bool {
+    ofile.room(cred.privileged(a))
 }
 
 /// px50: the new open file `o` (index + 1) of a file records the
 /// directory it was opened in, held: the reopened open file's (`src`,
-/// index + 1, when /dev/std* or an fd/ entry reopened it; its gone
-/// name's text copied too), else `dir` (an inode + 1; 0 none).
+/// index + 1, when /dev/std* or an fd/ entry reopened it; a gone name's
+/// text is the file's, for every opener), else `dir` (an inode + 1; 0 none).
 fn opened_in(o: u64, src: u64, dir: u64) {
     var di = dir
     if src != 0 && (ofw(src - 1, O_KIND) == K_FILE || ofw(src - 1, O_KIND) == K_DIR) {
         di = ofw(src - 1, O_DIRI)
-        let g = ofw(src - 1, O_GONE)
-        if g != 0 {
-            let c = frames.alloc() else 0
-            if c != 0 {
-                var w: u64 = 0
-                while w < PAGE / 8 {
-                    // # Safety: two frames through the HHDM, w < 512 words.
-                    unsafe { ((c + frames.hhdm() + w * 8) as *u64).write_volatile(((g + frames.hhdm() + w * 8) as *u64).read_volatile()) }
-                    w += 1
-                }
-                put_ofw(o - 1, O_GONE, c)
-            }
-        }
     }
     if di != 0 {
         tree.hold(di - 1)
@@ -4785,8 +4789,8 @@ pub fn open_finish(
         if lowest_free(a, 0) == FDS {
             return neg(EMFILE)
         }
-        if !of_room() {
-            return neg(ENFILE)
+        if !of_room(a) {
+            return neg(ENOMEM)
         }
         let (su, sg, _dg) = stamp(a, rf(par))
         let i = tree.create(
@@ -5072,8 +5076,8 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
-        return neg(ENFILE)
+    if !of_room(a) {
+        return neg(ENOMEM)
     }
     // px25: /proc/<pid>/status reads the named process's area
     var ta = a
@@ -5111,7 +5115,7 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
         pa = p2
         len = l2
     } else {
-        let (p1, l1) = procfs.make(rf(n), ta, mask_of(ta), FDS, open_files(), event.OPEN_FILES)
+        let (p1, l1) = procfs.make(rf(n), ta, mask_of(ta), FDS, open_files(), NO_COUNT)
         if p1 == 0 {
             return neg(if l1 == 1 { ENOENT } else { ENOMEM })
         }
@@ -6074,14 +6078,8 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
 /// tree) open for writing: `execve` of it is then -ETXTBSY (`execve(2)`,
 /// measured on Linux 7.2.8).
 fn has_writer(n: u64) -> bool {
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ofw(i, O_NODE) == n && ofw(i, O_FLAGS) & O_ACCMODE != O_RDONLY {
-            return true
-        }
-        i += 1
-    }
-    false
+    let r = ofile.find(n)
+    r != 0 && ofile.writers_of(r) != 0
 }
 
 /// px56 (pax#95): whether node `n` is a file a running program was
@@ -6102,7 +6100,7 @@ fn running(n: u64) -> bool {
 /// tree (a directory, a device, a file of /proc, a socket's name); the
 /// class's execute bit (px43: root's is any of the three; set-ID bits
 /// are not honoured, ruling #75 R5); -ETXTBSY while it is open for
-/// writing; then an open file of it (-ENFILE when the table is full),
+/// writing; then an open file of it (-ENOMEM with no memory for one),
 /// O_RDONLY and O_EXE, the directory it was found in recorded (px50's
 /// rules: the descriptor's own when it was reached through an fd/ entry
 /// or AT_EMPTY_PATH), so `/proc/self/exe` reads its path as an fd/ entry
@@ -6143,10 +6141,10 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     if has_writer(n) || tree.mapped_writer(rf(n)) {
         return (0, neg(ETXTBSY))
     }
-    if !of_room() {
-        return (0, neg(ENFILE))
+    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, cred.privileged(a))
+    if o == 0 {
+        return (0, neg(ENOMEM))
     }
-    let o = of_new(K_FILE, n, O_RDONLY | O_EXE)
     tree.run_hold(rf(n))
     var src: u64 = 0
     if via {
@@ -6189,7 +6187,7 @@ pub fn exe_name(o: u64) -> (u64, u64, u64) {
     if l > cap {
         l = cap
     }
-    let gone = ofw(o - 1, O_GONE) != 0
+    let gone = ofile.gone_of(o) != 0
     if gone && l >= 10 { // ` (deleted)`
         l -= 10
     }
@@ -6264,11 +6262,14 @@ pub fn exec_kernel(pa: u64, pl: u64) -> (u64, u64) {
             d = c
         }
     }
-    if found == tree.NONE || !tree.is_regular(found) || !of_room() {
+    if found == tree.NONE || !tree.is_regular(found) {
         return (0, 1)
     }
     let n = ino_node(found)
-    let o = of_new(K_FILE, n, O_RDONLY | O_EXE)
+    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, true)
+    if o == 0 {
+        return (0, 1)
+    }
     tree.run_hold(found)
     opened_in(o, 0, d + 1)
     (o, 0)
@@ -6453,15 +6454,7 @@ fn mh_of(fl: u64) -> u64 {
 /// `store`) is open for writing: a remount read-only is -EBUSY then
 /// (measured on Linux 7.2.8: tests/mpx6-root.d/linux/).
 fn writer_on(store: u64) -> bool {
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        let n = ofw(i, O_NODE)
-        if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ty(n) == T_INO && tree.store(rf(n)) == store && ofw(i, O_FLAGS) & O_ACCMODE != O_RDONLY {
-            return true
-        }
-        i += 1
-    }
-    false
+    ofile.writers(store) != 0
 }
 
 /// px67: the mount node `t` is the root of (a node of the tree's), or
@@ -6964,7 +6957,7 @@ fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
 /// `/proc/self/exe`'s through the program's open file.
 fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
     let fk = if o != 0 { ofw(o - 1, O_KIND) } else { K_CLOSED }
-    let g = if fk == K_FILE || fk == K_DIR { ofw(o - 1, O_GONE) } else { 0 }
+    let g = if fk == K_FILE || fk == K_DIR { ofile.gone_of(o) } else { 0 }
     if g != 0 {
         // # Safety: the frame `mark_gone` filled: its length, then its bytes.
         let l = unsafe { ((g + frames.hhdm()) as *u64).read_volatile() }
@@ -6998,55 +6991,56 @@ fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
 }
 
 /// px50: once the last name of inode `child` (the name [na, na + nl) of
-/// pax_kbuf in directory `par`) is gone, every open file of it keeps
-/// what its link reads, `<path> (deleted)` (measured), in a frame of its
-/// own (given back at its last close).
+/// pax_kbuf in directory `par`) is gone, what the links of its open files
+/// read is kept, `<path> (deleted)` (measured), in one frame for them all,
+/// its node's (given back at the last close of the last of them).
 fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     if tree.nlink(child) != 0 {
         return
     }
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        let k = ofw(i, O_KIND)
-        if ofw(i, O_REFS) != 0 && (k == K_FILE || k == K_DIR) && ofw(i, O_NODE) == ino_node(child) && ofw(i, O_GONE) == 0 {
-            let f = frames.alloc() else 0
-            if f != 0 {
-                let base = f + frames.hhdm() + 8
-                let cap = PAGE - 8
-                var t: u64 = 0
-                if par != tree.top() {
-                    t = tpath(base, 0, cap, par)
-                }
-                t = tput(base, t, cap, 47)
-                var j: u64 = 0
-                while j < nl {
-                    t = tput(base, t, cap, kb(na + j))
-                    j += 1
-                }
-                t = tstr(base, t, cap, " (deleted)")
-                // # Safety: the frame's first word, through the HHDM.
-                unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
-                put_ofw(i, O_GONE, f)
-            }
-        }
-        i += 1
+    let r = ofile.find(ino_node(child))
+    if r == 0 || ofile.gone(r) != 0 {
+        return
     }
+    let f = frames.alloc() else 0
+    if f == 0 {
+        return
+    }
+    let base = f + frames.hhdm() + 8
+    let cap = PAGE - 8
+    var t: u64 = 0
+    if par != tree.top() {
+        t = tpath(base, 0, cap, par)
+    }
+    t = tput(base, t, cap, 47)
+    var j: u64 = 0
+    while j < nl {
+        t = tput(base, t, cap, kb(na + j))
+        j += 1
+    }
+    t = tstr(base, t, cap, " (deleted)")
+    // # Safety: the frame's first word, through the HHDM.
+    unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
+    ofile.set_gone(r, f)
 }
 
 /// px50: a file renamed from directory `od` to `nd`: its open files that
 /// were opened in `od` are now in `nd` (what their links read follows).
+/// This looks at each opener of the file, and at nobody else's: openers by
+/// another name of it stay in that name's directory.
 fn moved(file: u64, od: u64, nd: u64) {
     if od == nd {
         return
     }
-    var i: u64 = 0
-    while i < event.OPEN_FILES {
-        if ofw(i, O_REFS) != 0 && ofw(i, O_KIND) == K_FILE && ofw(i, O_NODE) == ino_node(file) && ofw(i, O_DIRI) == od + 1 {
+    let r = ofile.find(ino_node(file))
+    var o = if r == 0 { 0 } else { ofile.first(r) }
+    while o != 0 {
+        if ofw(o - 1, O_KIND) == K_FILE && ofw(o - 1, O_DIRI) == od + 1 {
             tree.hold(nd)
-            put_ofw(i, O_DIRI, nd + 1)
+            put_ofw(o - 1, O_DIRI, nd + 1)
             tree.release(od)
         }
-        i += 1
+        o = ofile.next(o)
     }
 }
 
@@ -9200,8 +9194,8 @@ fn fifo_open(a: u64, i: u64, flags: u64) -> u64 {
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
-    if !of_room() {
-        return neg(ENFILE)
+    if !of_room(a) {
+        return neg(ENOMEM)
     }
     var p = p0
     if p == 0 {
@@ -9288,18 +9282,7 @@ fn locks(k: u64) -> bool {
 /// px62: whether an open file other than `i` on `i`'s node holds a lock
 /// that refuses a lock of kind `want`.
 fn lock_conflict(i: u64, want: u64) -> bool {
-    let n = ofw(i, O_NODE)
-    var j: u64 = 0
-    while j < event.OPEN_FILES {
-        if j != i && ofw(j, O_REFS) != 0 && ofw(j, O_NODE) == n && locks(ofw(j, O_KIND)) {
-            let l = ofw(j, O_LOCK)
-            if l == LK_EX || (l == LK_SH && want == LK_EX) {
-                return true
-            }
-        }
-        j += 1
-    }
-    false
+    ofile.lock_refused(i + 1, ofw(i, O_LOCK), want == LK_EX)
 }
 
 /// px62: `flock(fd, operation)` (`flock(2)`, s254's `[os.fs.lock]`): an
@@ -9332,7 +9315,7 @@ pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
     let cur = ofw(i, O_LOCK)
     if o == LOCK_UN {
         if cur != 0 {
-            put_ofw(i, O_LOCK, 0)
+            set_lock(i, 0)
             sched.wake_pipes() // a waiting `flock` may have it now
         }
         return 0
@@ -9342,7 +9325,7 @@ pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
         return 0
     }
     if cur != 0 {
-        put_ofw(i, O_LOCK, 0) // a conversion: the held lock goes first
+        set_lock(i, 0) // a conversion: the held lock goes first
         sched.wake_pipes()
     }
     if lock_conflict(i, want) {
@@ -9351,7 +9334,7 @@ pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
         }
         return WAIT
     }
-    put_ofw(i, O_LOCK, want)
+    set_lock(i, want)
     0
 }
 

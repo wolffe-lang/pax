@@ -321,18 +321,41 @@ F2	files	area	A_CWD	klock	files: a process's working directory, umask, program f
 F2	files	area	A_EXE	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_REFUSAL	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_UMASK	klock	files: a process's working directory, umask, program file, console flags, refusal
-F3	files	extern	pax_ofiles	klock	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_FLAGS	klock	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_KIND	klock	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_NODE	klock	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_OWNER	klock	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_REFS	klock	files: the open-file table (allocation, references, identity, flags)
+F3	ofile	extern	pax_of_hash	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	extern	pax_of_roots	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	extern	pax_of_state	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	FREE_NEXT	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	FREE_PREV	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	F_NREC	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	F_SERIAL	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	E_NEXT	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	E_NODE	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	E_PREV	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	E_WRITERS	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	record	REFS	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_EMPTY	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_FREE	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_LIVE	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_SERIAL	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_SOLE	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
+F3	ofile	state	S_WRITERS	klock	ofile: open files' and nodes' records (their frames, free list, counts, serials)
 F4	files	ofile	O_POS	klock	files: an open file's offset
-F5	files	ofile	O_DIRI	klock	files: an open file's text frame, opened-in directory, gone name
-F5	files	ofile	O_GONE	klock	files: an open file's text frame, opened-in directory, gone name
-F5	files	ofile	O_TEXT	klock	files: an open file's text frame, opened-in directory, gone name
-F5	files	ofile	O_TEXT_LEN	klock	files: an open file's text frame, opened-in directory, gone name
+F5	files	ofile	O_DIRI	klock	files: an open file's text frame, opened-in directory
+F5	ofile	record	F_NEXT	klock	ofile: a node's openers, and a removed file's text
+F5	ofile	record	F_PREV	klock	ofile: a node's openers, and a removed file's text
+F5	ofile	record	N_FIRST	klock	ofile: a node's openers, and a removed file's text
+F5	ofile	record	E_GONE	klock	ofile: a node's openers, and a removed file's text
+F5	files	ofile	O_TEXT	klock	files: an open file's text frame, opened-in directory
+F5	files	ofile	O_TEXT_LEN	klock	files: an open file's text frame, opened-in directory
 F6	files	ofile	O_LOCK	klock	files: flock's lock word
+F6	ofile	record	N_EXCL	klock	ofile: flock's holders of a node
+F6	ofile	record	N_SHARED	klock	ofile: flock's holders of a node
+F6	ofile	record	F_LOCK	klock	ofile: flock's holders of a node
 F7	files	extern	pax_pipes	klock	files: the pipe and socket buffer table
 F7	files	pipe	P_CIDS	klock	files: the pipe and socket buffer table
 F7	files	pipe	P_CPID	klock	files: the pipe and socket buffer table
