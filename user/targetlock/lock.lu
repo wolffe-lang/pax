@@ -1,0 +1,362 @@
+//! Finding, taking and checking the one lock of an installed system (docs/BOOT.md, "One lock for an installed
+//! system"). Everything is opened relative to a held directory, no link is followed, and nothing is ever created,
+//! repaired or waited for.
+
+use diskio
+
+const DIR: int = 48 // a directory only, no link followed
+const FILE: int = 21 // read, no link followed, and never waiting for a FIFO's writer
+const NAME: str = "pax-update"
+const STAGED: str = "pax-update.new"
+const WITNESS: str = "target-lock"
+const WITNESS_STAGED: str = "target-lock.new"
+const EVIDENCE: str = "package-state" // the package tool's record that this root was initialized
+const EVIDENCE_STAGED: str = "package-state.new"
+
+/// What a root holds, and the handles it was read through. Close it with `look_close`.
+/// `state`: `absent` (no trace of a lock), `incomplete` (enrollment was cut before it published one), `lock-only`
+/// (a sound lock, enrollment not finished), `complete`, `version` (a later one), `malformed`, `unreadable`.
+/// Only `lock-only` and `complete` have a lock to take. No state is a permission to do anything.
+pub struct Seen { state: str, why: str, root: int, lock: int, uuid: str, facts: List[str] }
+
+/// The result of an attempt to take a lock: `word` is "" when it is held, `code` is the exit status otherwise.
+pub struct Taken { word: str, code: int, why: str, seen: Seen, claim: int }
+
+/// One name in a held directory: `there`, `gone` or `unknown`, and its record.
+struct Name { is: str, rec: List[int] }
+
+fn name_in(dir: int, name: str) -> Name {
+    if dir < 0 { return Name { is: "gone", rec: List[int]() } }
+    let rec = fs_lstat_at(dir, name) else |e| match e {
+        not_found => { return Name { is: "gone", rec: List[int]() } },
+        _ => { return Name { is: "unknown", rec: List[int]() } },
+    }
+    Name { is: "there", rec: rec }
+}
+
+fn close(fd: int) { if fd >= 0 { fs_close(fd) else |_| {} } }
+
+/// An object's identity and attributes, compared whole after the lock is taken.
+fn fact(name: str, r: List[int]) -> str {
+    let size = if r[0] == 1 then "" else "size {r[1]}"
+    "{name} {r[9]}:{r[10]} kind {r[0]} mode {r[4]} owner {r[6]}:{r[7]} links {r[5]} {size}"
+}
+
+/// `owner`'s, and root's group when that is root.
+fn owned(r: List[int], owner: int) -> bool { r[6] == owner && (owner != 0 || r[7] == 0) }
+
+struct Text { why: str, fd: int, bytes: List[byte], fact: str }
+
+/// A file of the lock, opened, checked and read. `most` bytes are read, and one more shows that there are more.
+fn file_in(dir: int, name: str, mode: int, dev: int, owner: int, most: int) -> Text {
+    var t = Text { why: "", fd: -1, bytes: List[byte](), fact: "" }
+    t.fd = fs_open_at(dir, name, FILE, 0) else |e| {
+        t.why = "{name}: {e}"
+        return t
+    }
+    let r = fs_fstat_record(t.fd) else |_| {
+        t.why = "{name}: no record"
+        return t
+    }
+    if r[0] != 0 || r[4] != mode || !owned(r, owner) || r[5] != 1 || r[9] != dev || r[1] > most {
+        t.why = "not as it must be: {fact(name, r)}"
+        return t
+    }
+    let n = name_in(dir, name)
+    if n.is != "there" || fact(name, n.rec) != fact(name, r) {
+        t.why = "{name} is another file now"
+        return t
+    }
+    var got = List[byte]()
+    while got.len <= most {
+        let b = fs_read_at(t.fd, got.len, most + 1 - got.len) else |e| match e {
+            eof => { break },
+            _ => {
+                t.why = "{name}: cannot be read"
+                return t
+            },
+        }
+        if b.len == 0 { break }
+        for x in b { (mut got).push(x) }
+    }
+    if got.len != r[1] {
+        t.why = "{name} changed while it was read"
+        return t
+    }
+    t.bytes = got
+    t.fact = fact(name, r)
+    t
+}
+
+struct Dirs { why: str, unread: bool, fds: List[int], facts: List[str], sound: bool }
+
+/// The held root, `a` in it and `b` in that; -1 for one that is not there. A name that is no directory, or cannot be
+/// looked at, is not "not there".
+fn walk(mut d: Dirs, root: int, dev: int, a: str, b: str, owner: int) -> int {
+    var at = root
+    for name in [a, b] {
+        let n = name_in(at, name)
+        if n.is == "gone" { return -1 }
+        if n.is == "unknown" || n.rec[0] != 1 {
+            d.unread = true
+            d.why = "{name} is not a directory that can be read"
+            return -1
+        }
+        let fd = fs_open_at(at, name, DIR, 0) else |e| {
+            d.unread = true
+            d.why = "{name}: {e}"
+            return -1
+        }
+        (mut d.fds).push(fd)
+        let r = fs_fstat_record(fd) else |_| {
+            d.unread = true
+            d.why = "{name}: no record"
+            return -1
+        }
+        (mut d.facts).push(fact(name, r))
+        if !owned_dir(r, owner) || r[9] != dev {
+            d.sound = false
+            d.why = "not as it must be: {fact(name, r)}"
+        }
+        at = fd
+    }
+    at
+}
+
+fn owned_dir(r: List[int], owner: int) -> bool { r[0] == 1 && r[6] == owner && r[4] & 18 == 0 }
+
+/// Look at `path`'s lock without taking it. `owner` is the user id every object must have: 0 in
+/// every shipped program, whoever runs it. Only a test build, whose trees are made without root, passes another.
+pub fn look(path: str, owner: int) -> Seen {
+    let root = fs_open_mode(path, DIR) else |e| {
+        return Seen { state: "unreadable", why: "{path}: {e}", root: -1, lock: -1, uuid: "", facts: List[str]() }
+    }
+    look_from(root, owner)
+}
+
+/// `look` from a root directory that is already held; the handle belongs to what is returned.
+fn look_from(root: int, owner: int) -> Seen {
+    var s = Seen { state: "unreadable", why: "", root: root, lock: -1, uuid: "", facts: List[str]() }
+    let r = fs_fstat_record(root) else |_| {
+        s.why = "the root has no record"
+        return s
+    }
+    let dev = r[9]
+    var d = Dirs { why: "", unread: false, fds: List[int](), facts: List[str](), sound: true }
+    if !owned_dir(r, owner) {
+        d.sound = false
+        d.why = "not as it must be: {fact("/", r)}"
+    }
+    let lib = walk(mut d, root, dev, "var", "lib", owner)
+    let etc = if d.unread then -1 else walk(mut d, root, dev, "etc", "pax-install", owner)
+    s.facts = copy d.facts
+    (mut s.facts).push(fact("/", r))
+    if d.unread {
+        s.why = d.why
+    } else {
+        traces(mut s, d, lib, etc, dev, owner)
+    }
+    for fd in d.fds { close(fd) }
+    s
+}
+
+/// The state, from the names that are traces of a lock. The package tool records that a root was initialized only
+/// where there is a lock, so its record without one says that the lock was lost.
+fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
+    let lock = name_in(lib, NAME)
+    let staged = name_in(lib, STAGED)
+    let witness = name_in(etc, WITNESS)
+    let witness_staged = name_in(etc, WITNESS_STAGED)
+    let evidence = name_in(etc, EVIDENCE)
+    let evidence_staged = name_in(etc, EVIDENCE_STAGED)
+    // Beside a lock, evidence that cannot be looked at is only damaged evidence, which is for its reader to say.
+    let evidence_hidden = lock.is == "gone" && (evidence.is == "unknown" || evidence_staged.is == "unknown")
+    if evidence_hidden || lock.is == "unknown" || staged.is == "unknown" || witness.is == "unknown" ||
+        witness_staged.is == "unknown" {
+        s.why = "a name cannot be looked at"
+        return
+    }
+    let has_staged = staged.is == "there" || witness_staged.is == "there"
+    let had_one = witness.is == "there" || evidence.is == "there" || evidence_staged.is == "there"
+    if lock.is == "gone" && !had_one && !has_staged {
+        s.state = "absent"
+        return
+    }
+    s.state = "malformed"
+    if !d.sound {
+        s.why = copy d.why
+        return
+    }
+    if lock.is == "gone" {
+        if had_one {
+            s.why = "{if witness.is == "there" then WITNESS else EVIDENCE} says there was a lock, and {NAME} is gone"
+            return
+        }
+        s.state = "incomplete"
+        s.why = "enrollment was cut before it published the lock"
+        return
+    }
+    if staged.is == "there" || witness.is == "there" && witness_staged.is == "there" {
+        s.why = "a finished and an unfinished name are there together"
+        return
+    }
+    let dir = fs_open_at(lib, NAME, DIR, 0) else |e| {
+        s.why = "{NAME}: {e}"
+        return
+    }
+    defer close(dir)
+    let r = fs_fstat_record(dir) else |_| {
+        s.why = "{NAME}: no record"
+        return
+    }
+    if r[0] != 1 || r[4] != 448 || !owned(r, owner) || r[9] != dev || fact(NAME, r) != fact(NAME, lock.rec) {
+        s.why = "not as it must be: {fact(NAME, r)}"
+        return
+    }
+    (mut s.facts).push(fact(NAME, r))
+    let marker = file_in(dir, "target", 384, dev, owner, 4096)
+    close(marker.fd)
+    let m = marker_read(marker.bytes)
+    if marker.why == "" && m.kind == "other" {
+        s.state = "version"
+        s.why = "the marker is a later version's"
+        return
+    }
+    if marker.why != "" || m.kind != "v1" {
+        s.why = if marker.why != "" then marker.why else "the marker's text is not version 1's"
+        return
+    }
+    (mut s.facts).push("{marker.fact} {m.uuid}")
+    let file = file_in(dir, "lock", 384, dev, owner, 0)
+    if file.why != "" {
+        close(file.fd)
+        s.why = file.why
+        return
+    }
+    (mut s.facts).push(file.fact)
+    if witness.is == "there" {
+        let w = file_in(etc, WITNESS, 420, dev, owner, 64)
+        close(w.fd)
+        if w.why != "" || !diskio.equal(w.bytes, marker.bytes) {
+            close(file.fd)
+            s.why = if w.why != "" then w.why else "{WITNESS} and the marker differ"
+            return
+        }
+        (mut s.facts).push(w.fact)
+    }
+    s.lock = file.fd
+    s.uuid = m.uuid
+    s.state = if witness.is == "there" then "complete" else "lock-only"
+}
+
+/// Close what `look` holds. Closing the lock's handle lets the lock go.
+pub fn look_close(s: Seen) {
+    close(s.lock)
+    close(s.root)
+}
+
+/// Try a lock once: "" when taken, else the refusal's word. `kind` is 1 shared, 2 exclusive. Only `locked` means that
+/// somebody else holds it.
+pub fn lock_try(fd: int, kind: int) -> str {
+    fs_lock(fd, kind) else |e| match e {
+        busy => { return "locked" },
+        unsupported => { return "target-lock-unsupported" },
+        _ => { return "target-lock-io" },
+    }
+    ""
+}
+
+/// Look at `path` again and compare everything with what was seen: "" or why not.
+pub fn confirm(path: str, owner: int, s: Seen) -> str {
+    let now = look(path, owner)
+    defer look_close(now)
+    if now.state != s.state { return "it was {s.state} and is {now.state} {now.why}" }
+    if now.facts.len != s.facts.len { return "it has other parts now" }
+    for i in 0..now.facts.len {
+        if now.facts[i] != s.facts[i] { return "was: {s.facts[i]}; is: {now.facts[i]}" }
+    }
+    ""
+}
+
+fn same_object(a: int, b: int) -> bool {
+    let x = fs_fstat_record(a) else |_| { return false }
+    let y = fs_fstat_record(b) else |_| { return false }
+    x[9] == y[9] && x[10] == y[10]
+}
+
+fn refuse(seen: Seen, claim: int, word: str, why: str) -> Taken {
+    look_close(seen)
+    close(claim)
+    let none = Seen { state: seen.state, why: "", root: -1, lock: -1, uuid: "", facts: List[str]() }
+    Taken { word: word, code: if word == "locked" then 7 else 1, why: why, seen: none, claim: -1 }
+}
+
+const CLAIM_HELD: str = "another program has locked the root directory"
+const LOCK_HELD: str = "another program holds the update lock"
+
+/// Take the lock: shared (1) for a reader, exclusive (2) for a writer. Nothing read before this returns may be used
+/// for a decision. A state without a lock is refused, except `absent`, which is returned as it is.
+///
+/// On a `mounted` root the root directory itself is locked too, first and in the same kind. A root that has no lock yet
+/// is so protected while one is made, and the way from the directory's lock to a new lock file has no gap. On the
+/// running root it is never done: any user can open `/`, and could stop every update by locking it.
+pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
+    var claim = -1
+    if mounted {
+        claim = fs_open_mode(path, DIR) else |e| {
+            return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
+        }
+        let word = lock_try(claim, kind)
+        if word != "" { return refuse(look(path, owner), claim, word, CLAIM_HELD) }
+    }
+    let s = look(path, owner)
+    if claim >= 0 && s.root >= 0 && !same_object(claim, s.root) {
+        return refuse(s, claim, "target-lock-changed", "{path} is another directory now")
+    }
+    if s.state == "lock-only" || s.state == "complete" {
+        let word = lock_try(s.lock, kind)
+        if word != "" { return refuse(s, claim, word, LOCK_HELD) }
+    } else if s.state != "absent" {
+        return refuse(s, claim, "target-lock-{s.state}", copy s.why)
+    }
+    let why = confirm(path, owner, s)
+    if why != "" { return refuse(s, claim, "target-lock-changed", why) }
+    Taken { word: "", code: 0, why: "", seen: s, claim: claim }
+}
+
+/// Let go of everything `acquire` holds, the lock first.
+pub fn release(t: Taken) {
+    look_close(t.seen)
+    close(t.claim)
+}
+
+/// A target that may be read and written: its lock is held and its disk is proven.
+pub struct Admitted { word: str, code: int, why: str, taken: Taken, proof: Proof }
+
+/// Take `path`'s lock as `acquire` does, prove its disk under it, and hold the marker to that disk. A root with no lock
+/// is proven too, so no program can be sent from one root to another one's disk.
+pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
+    let t = acquire(path, owner, kind, mounted)
+    if t.word != "" {
+        return Admitted { word: copy t.word, code: t.code, why: copy t.why, taken: t, proof: unproven("") }
+    }
+    let p = prove(t.seen.root)
+    let word = if p.why != "" {
+        "target-disk-unproven"
+    } else if t.seen.state != "absent" && t.seen.uuid != p.uuid {
+        "target-lock-foreign"
+    } else {
+        ""
+    }
+    if word == "" { return Admitted { word: "", code: 0, why: "", taken: t, proof: p } }
+    let why = if p.why != "" then copy p.why else "the marker names {t.seen.uuid}, the disk is {p.uuid}"
+    proof_close(p)
+    // Nothing that is closed stays in the answer, so `dismiss` is harmless after a refusal too.
+    Admitted { word: word, code: 1, why: why, taken: refuse(t.seen, t.claim, word, ""), proof: unproven("") }
+}
+
+/// Let go of an admitted target.
+pub fn dismiss(a: Admitted) {
+    proof_close(a.proof)
+    release(a.taken)
+}

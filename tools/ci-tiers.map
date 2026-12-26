@@ -687,6 +687,10 @@ user/install/*                  mpx6-install
 tools/mkinstall                 mpx6-install
 tools/mkinstall-payload         mpx6-install
 tools/install-manifest          mpx6-install
+# The one update lock: the code its programs share, and the cases another project can run too.
+user/targetlock/*               mpx6-install
+tools/mktargetlock              mpx6-install
+tests/target-lock.d/*           mpx6-install
 kernel/kmain_console.lu          mpx6-install
 
 # Offline checker and rescue archive (px72).

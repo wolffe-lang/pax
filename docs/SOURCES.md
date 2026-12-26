@@ -25,6 +25,16 @@
 - PAX at `327f7081a`: `kernel/tree`'s `iaddr`, `side_addr`, `inode_new` and `NONE`'s callers, `kernel/panic`, the named
   panics of `kernel/heap` and `kernel/frames` with their test kernels, and `tests/mpx3-tree`. No other kernel's source was
   consulted.
+## One update lock
+
+- PAX at `327f7081a`: `user/pax-boot`, `user/install` and `user/install/pax-upgrade` for their locks, disk choice and
+  writes; `user/disktools/paxpart/reader` and `common/diskio.lu`, which the proof uses; `kernel/files`' `flock`,
+  `mount_call` and `mounts_of`, `kernel/tree`'s volume roots, `kernel/procfs`' block entries and `kernel/block`'s use of
+  the two table copies; `tests/mpx6-install.d`'s disk shapes, from which the cases' partition tables are made. The wolf
+  specification's system chapter (`spec/11-os.md` at 0.2.48) for opening, locking and handing on descriptors, and small
+  probes of those calls on macOS. `tests/target-lock.d/shared`'s marker, mounts, sizes, tables and states are PAX's
+  package tool's own cases (wolffe-lang/paxage, `a9431c93`), copied, with three answers corrected: a later version is
+  called that whatever its witness says, and evidence that cannot be looked at does not hide sound lock files. No kernel's, package tool's or installer's source but PAX's own was consulted.
 
 ## Directories and descriptors that are not the file tree's
 

@@ -1,0 +1,153 @@
+//! The shared lock code as a program, for cases.py. Another program that takes the same lock can answer the same
+//! questions the same way and run the same cases.
+//!
+//!     marker FILE                      v1 UUID | other | bad
+//!     text UUID                        the marker's text
+//!     sectors FILE                     a number | bad
+//!     sizes DISK START SIZE            good | refused (three files, as the kernel prints them)
+//!     mount FILE MAJOR:MINOR           point HEX TYPE | refused WORD
+//!     table IMAGE SECTORS START SIZE   uuid UUID | refused WORD
+//!     state ROOT                       a state's word
+//!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
+//!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
+//!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
+//! KIND is shared or exclusive; PLACE is running (the root the system runs from) or mounted.
+//!
+//!     root PATH                        proven PART DISK START SIZE UUID | refused WORD
+//!     again PATH OTHER                 whether PATH's proof still holds for PATH, then for OTHER
+//!     admit ROOT KIND PLACE            admitted STATE PART DISK, then waits for its input's end | refused CODE WORD
+
+use targetlock
+
+fn hex(b: List[byte]) -> str {
+    let d = "0123456789abcdef"
+    var s = ""
+    for x in b {
+        let n = x as int
+        s += "{d[n / 16..n / 16 + 1]}{d[n % 16..n % 16 + 1]}"
+    }
+    s
+}
+
+fn pause() {
+    loop {
+        let b = fs_read_chunk(0, 1) else |_| { return }
+        if b.len == 0 || b[0] == 10 as byte { return }
+    }
+}
+
+fn kind_of(s: str) -> int { if s == "shared" then 1 else 2 }
+
+fn refused(word: str) -> int {
+    print("refused {word}")
+    0
+}
+
+fn lock_refused(word: str, why: str) -> int {
+    if why.len > 0 { eprint(why) }
+    print("refused {if word == "locked" then 7 else 1} {word}")
+    0
+}
+
+fn main() -> int {
+    let a = env_args()
+    if a.len < 2 {
+        eprint("usage: see probe.lu")
+        return 2
+    }
+    let what = a[0]
+    let me = os_euid() else 0
+    if what == "text" {
+        print_raw(targetlock.marker_text(a[1]))
+        return 0
+    }
+    if what == "marker" || what == "sectors" || what == "mount" {
+        let b = fs_read_bytes(a[1]) else |_| { return 2 }
+        if what == "marker" {
+            let m = targetlock.marker_read(b)
+            print(if m.kind == "v1" then "v1 {m.uuid}" else m.kind)
+        } else if what == "sectors" {
+            let n = targetlock.sectors_read(b)
+            print(if n == -1 then "bad" else "{n}")
+        } else {
+            let m = targetlock.mount_find(b, a[2])
+            print(if m.why == "" then "point {hex(m.point)} {m.kind}" else "refused {m.why}")
+        }
+        return 0
+    }
+    if what == "sizes" {
+        var n = List[int]()
+        for i in 1..4 {
+            let b = fs_read_bytes(a[i]) else |_| { return 2 }
+            (mut n).push(targetlock.sectors_read(b))
+        }
+        print(if targetlock.sizes_ok(n[0], n[1], n[2]) then "good" else "refused")
+        return 0
+    }
+    if what == "table" {
+        let fd = fs_open(a[1]) else |_| { return 2 }
+        let n = a[2].to_int() else |_| { return 2 }
+        let start = a[3].to_int() else |_| { return 2 }
+        let size = a[4].to_int() else |_| { return 2 }
+        let i = targetlock.identity(fd, n, start, size)
+        print(if i.why == "" then "uuid {i.uuid}" else "refused {i.why}")
+        return 0
+    }
+    if what == "root" {
+        let fd = fs_open_mode(a[1], 48) else |_| { return refused("unopened") }
+        let p = targetlock.prove(fd)
+        if p.why != "" { return refused(p.why) }
+        print("proven {p.part} {p.disk} {p.start} {p.size} {p.uuid}")
+        return 0
+    }
+    if what == "again" {
+        let here = fs_open_mode(a[1], 48) else |_| { return refused("unopened") }
+        let other = fs_open_mode(a[2], 48) else |_| { return refused("unopened") }
+        let p = targetlock.prove(here)
+        if p.why != "" { return refused(p.why) }
+        print("same {targetlock.proof_again(p, here) == ""} other {targetlock.proof_again(p, other)}")
+        return 0
+    }
+    if what == "admit" {
+        let t = targetlock.admit(a[1], me, kind_of(a[2]), a[3] == "mounted")
+        if t.word != "" { return lock_refused(t.word, t.why) }
+        print("admitted {t.taken.seen.state} {t.proof.part} {t.proof.disk}")
+        pause()
+        targetlock.dismiss(t)
+        return 0
+    }
+    if what == "state" {
+        let s = targetlock.look(a[1], me)
+        if s.why.len > 0 { eprint(s.why) }
+        print(s.state)
+        targetlock.look_close(s)
+        return 0
+    }
+    if what == "deadlock" {
+        let s = targetlock.look(a[1], me)
+        fs_close(s.lock) else |_| {}
+        return lock_refused(targetlock.lock_try(s.lock, 2), "")
+    }
+    if what == "take" {
+        let t = targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
+        if t.word != "" { return lock_refused(t.word, t.why) }
+        print("held {t.seen.state}")
+        pause()
+        targetlock.release(t)
+        return 0
+    }
+    if what == "phases" {
+        let s = targetlock.look(a[1], me)
+        print("looked {s.state}")
+        pause()
+        let word = targetlock.lock_try(s.lock, kind_of(a[2]))
+        if word != "" { return lock_refused(word, "") }
+        print("locked")
+        pause()
+        let why = targetlock.confirm(a[1], me, s)
+        if why != "" { return lock_refused("target-lock-changed", why) }
+        print("held")
+        return 0
+    }
+    2
+}

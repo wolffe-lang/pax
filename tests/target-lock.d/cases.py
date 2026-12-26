@@ -1,0 +1,782 @@
+#!/usr/bin/env python3
+"""The target lock's shared cases: one lock for every program that changes an installed system.
+
+    cases.py PROGRAM WORK [--no-skip] [GROUP...]   run them (groups: marker sectors mount table state take shared)
+    cases.py --export DIR                          write the data cases as shared/more-*.tsv
+
+PROGRAM answers the questions tests/target-lock.d/probe.lu lists. The cases say what the answers must be; they
+hold for any program that takes this lock, so another project can run them on its own. Every byte is made here,
+from docs/BOOT.md and the disks PAX's own tests make, never by the program under test. shared/ holds the same kind of
+cases as plain files, for a program that is not PAX's to read.
+
+A row that cannot be made here (another owner without root) prints SKIP and its reason. A caller that needs every row
+passes --no-skip. Exit 0 when no row failed.
+"""
+from pathlib import Path
+import fcntl
+import os
+import re
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+UUID = '01234567-89ab-cdef-0123-456789abcdef'
+OTHER = 'fedcba98-7654-3210-fedc-ba9876543210'
+MARKER = f'pax-target-lock 1\npartuuid {UUID}\n'.encode()
+SECOND = MARKER.replace(b'0123', b'0124', 1)  # another partition's marker
+EVIDENCE = b'pax-package-state 1\ninitialized\n'  # the package tool's record of an initialized root
+MAX_SECTORS = 18014398509481983
+
+# --- the marker: name, bytes, answer -------------------------------------------------------------------------
+
+MARKERS = [
+    ('exact', MARKER, f'v1 {UUID}'),
+    ('63-bytes', MARKER[:-1], 'bad'),
+    ('65-bytes', MARKER + b'\n', 'bad'),
+    ('suffix', MARKER + b'x', 'bad'),
+    ('leading-space', b' ' + MARKER, 'bad'),
+    ('crlf', MARKER.replace(b'\n', b'\r\n'), 'bad'),
+    ('upper-case', MARKER.replace(UUID.encode(), UUID.upper().encode()), 'bad'),
+    ('zero-uuid', MARKER.replace(UUID.encode(), b'00000000-0000-0000-0000-000000000000'), 'bad'),
+    ('hyphen-moved', MARKER.replace(b'01234567-89ab', b'0123456-789ab'), 'bad'),
+    ('not-hex', MARKER.replace(b'01234567', b'0123456g'), 'bad'),
+    ('two-spaces', MARKER.replace(b'partuuid ', b'partuuid  '), 'bad'),
+    ('nul-inside', MARKER[:30] + b'\0' + MARKER[31:], 'bad'),
+    ('not-utf8', MARKER[:30] + b'\xff' + MARKER[31:], 'bad'),
+    ('empty', b'', 'bad'),
+    ('version-0', MARKER.replace(b'lock 1', b'lock 0'), 'bad'),
+    ('version-01', MARKER.replace(b'lock 1', b'lock 01'), 'bad'),
+    ('version-2', MARKER.replace(b'lock 1', b'lock 2'), 'other'),
+    ('version-2-longer', b'pax-target-lock 2\nsomething new\nand more\n', 'other'),
+    ('version-10', b'pax-target-lock 10\n', 'other'),
+    ('version-no-line', b'pax-target-lock 2', 'bad'),
+    ('version-word', b'pax-target-lock two\n', 'bad'),
+    ('version-forty-digits', b'pax-target-lock ' + b'9' * 40 + b'\n', 'other'),
+]
+
+# --- a sysfs count of sectors ----------------------------------------------------------------------------------
+
+SECTORS = [
+    ('number', b'262144\n', '262144'),
+    ('zero', b'0\n', '0'),
+    ('largest', b'%d\n' % MAX_SECTORS, str(MAX_SECTORS)),
+    ('one-too-large', b'%d\n' % (MAX_SECTORS + 1), 'bad'),
+    ('thirty-digits', b'1' * 30 + b'\n', 'bad'),
+    ('no-newline', b'262144', 'bad'),
+    ('two-newlines', b'262144\n\n', 'bad'),
+    ('empty', b'', 'bad'),
+    ('only-newline', b'\n', 'bad'),
+    ('plus', b'+1\n', 'bad'),
+    ('minus', b'-1\n', 'bad'),
+    ('space', b'1 \n', 'bad'),
+    ('leading-zero', b'01\n', 'bad'),
+    ('hexadecimal', b'0x10\n', 'bad'),
+]
+
+# --- the mount table: name, text, device, answer ---------------------------------------------------------------
+
+
+def line(point, dev='254:2', root='/', fs='ext3', opts='rw,relatime', more=''):
+    return b'27 21 %s %s %s %s %s- %s /dev/vda2 rw\n' % (
+        dev.encode(), root.encode(), point, opts.encode(), more.encode(), fs.encode())
+
+
+FIXED = (b'24 21 0:5 / /dev rw,nosuid,noexec,relatime - devtmpfs devtmpfs rw,mode=755\n'
+         b'22 21 0:6 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n'
+         b'23 21 0:7 / /sys rw,nosuid,nodev,noexec,relatime - sysfs sysfs rw\n')
+MEMORY = b'21 1 0:1 / / rw - rootfs rootfs rw,size=16k,nr_inodes=99\n'
+
+
+def point(path, fs='ext3'):
+    return f'point {path.hex()} {fs}'
+
+
+def padded(total):
+    """A whole table of exactly `total` bytes that has the device's line."""
+    head = MEMORY + line(b'/mnt/target') + FIXED
+    return head + line(b'/' + b'x' * (total - len(head) - len(line(b'/', dev='254:9'))), dev='254:9')
+
+
+MOUNTS = [
+    ('running-root', line(b'/').replace(b'/dev/vda2', b'/dev/root') + FIXED, '254:2', point(b'/')),
+    ('mounted-target', MEMORY + FIXED + line(b'/mnt/target'), '254:2', point(b'/mnt/target')),
+    ('ext2', MEMORY + line(b'/mnt/target', fs='ext2'), '254:2', point(b'/mnt/target', 'ext2')),
+    ('ext4', MEMORY + line(b'/mnt/target', fs='ext4'), '254:2', point(b'/mnt/target', 'ext4')),
+    ('optional-fields', MEMORY + line(b'/mnt/target', more='shared:1 master:2 '), '254:2', point(b'/mnt/target')),
+    ('escapes', MEMORY + line(b'/a\\040b\\011c\\012d\\134e'), '254:2', point(b'/a b\tc\nd\\e')),
+    ('longer-minor-beside', MEMORY + line(b'/other', dev='254:21') + line(b'/mnt/target'), '254:2',
+     point(b'/mnt/target')),
+    ('shorter-table', padded(4095), '254:2', point(b'/mnt/target')),
+    ('longer-table', padded(4097), '254:2', point(b'/mnt/target')),
+    ('exactly-one-page', padded(4096), '254:2', 'refused mount-table-cut'),
+    ('cut-inside-a-line', padded(5000)[:4096], '254:2', 'refused mount-table-cut'),
+    ('no-final-newline', (MEMORY + line(b'/mnt/target'))[:-1], '254:2', 'refused mount-table-cut'),
+    ('empty', b'', '254:2', 'refused mount-table-cut'),
+    ('no-line', MEMORY + FIXED, '254:2', 'refused mount-none'),
+    ('two-lines', MEMORY + line(b'/a') + line(b'/b'), '254:2', 'refused mount-many'),
+    ('part-of-a-volume', MEMORY + line(b'/mnt/target', root='/sub'), '254:2', 'refused mount-part'),
+    ('tmpfs', MEMORY + line(b'/mnt/target', fs='tmpfs'), '254:2', 'refused mount-type'),
+    ('other-line-short', MEMORY + b'9 8 7:1 /\n' + line(b'/mnt/target'), '254:2', 'refused mount-table-bad'),
+    ('other-line-no-separator', MEMORY + line(b'/x', dev='254:9').replace(b' - ', b' + ') + line(b'/mnt/target'),
+     '254:2', 'refused mount-table-bad'),
+    ('empty-line', MEMORY + b'\n' + line(b'/mnt/target'), '254:2', 'refused mount-table-bad'),
+    ('escape-unknown', MEMORY + line(b'/a\\041b'), '254:2', 'refused mount-point-bad'),
+    ('escape-short', MEMORY + line(b'/a\\04'), '254:2', 'refused mount-point-bad'),
+    ('backslash-last', MEMORY + line(b'/a\\'), '254:2', 'refused mount-point-bad'),
+    ('relative', MEMORY + line(b'mnt/target'), '254:2', 'refused mount-point-bad'),
+    ('empty-component', MEMORY + line(b'/mnt//target'), '254:2', 'refused mount-point-bad'),
+    ('trailing-slash', MEMORY + line(b'/mnt/target/'), '254:2', 'refused mount-point-bad'),
+    ('dot-dot', MEMORY + line(b'/mnt/../target'), '254:2', 'refused mount-point-bad'),
+    ('dot', MEMORY + line(b'/mnt/./target'), '254:2', 'refused mount-point-bad'),
+    ('not-utf8', MEMORY + line(b'/mnt/\xfftarget'), '254:2', 'refused mount-point-bad'),
+]
+
+# --- partition tables ------------------------------------------------------------------------------------------
+
+SECTOR, DISK, ROOT, ROOT_SIZE = 512, 20480, 8192, 8192
+ESP_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
+LINUX_TYPE = '0fc63daf-8483-4772-8e79-3d69d8477de4'
+BIOS_TYPE = '21686148-6449-6e6f-744e-656564454649'
+
+
+def guid(text):
+    p = text.split('-')
+    return struct.pack('<IHH', int(p[0], 16), int(p[1], 16), int(p[2], 16)) + bytes.fromhex(p[3] + p[4])
+
+
+def entry(kind, uuid, first, last, name):
+    return struct.pack('<16s16sQQQ72s', guid(kind), guid(uuid), first, last, 0, name.encode('utf-16-le'))
+
+
+def entries(root=UUID, first=ROOT, last=ROOT + ROOT_SIZE - 1, esp=(4096, ROOT - 1), slot=1):
+    out = [bytes(128)] * 128
+    out[0] = entry(ESP_TYPE, '11111111-1111-1111-1111-111111111111', *esp, 'esp')
+    out[2] = entry(BIOS_TYPE, '33333333-3333-3333-3333-333333333333', 2048, 4095, 'bios')
+    out[slot] = entry(LINUX_TYPE, root, first, last, 'root')
+    return b''.join(out)
+
+
+def header(array, primary, disk=DISK):
+    here, there, at = (1, disk - 1, 2) if primary else (disk - 1, 1, disk - 33)
+
+    def pack(crc):
+        return struct.pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 65536, 92, crc, 0, here, there, 34, disk - 34,
+                           guid('99999999-9999-9999-9999-999999999999'), at, 128, 128, zlib.crc32(array))
+    return pack(zlib.crc32(pack(0))).ljust(SECTOR, b'\0')
+
+
+def table(array=None, backup=None, disk=DISK):
+    array = array or entries()
+    backup = backup or array
+    out = bytearray(disk * SECTOR)
+    out[446:462] = struct.pack('<B3sB3sII', 0, b'\0\2\0', 0xee, b'\xff\xff\xff', 1, disk - 1)
+    out[510:512] = b'\x55\xaa'
+    out[SECTOR:2 * SECTOR] = header(array, True, disk)
+    out[2 * SECTOR:34 * SECTOR] = array
+    out[-33 * SECTOR:-SECTOR] = backup
+    out[-SECTOR:] = header(backup, False, disk)
+    return out
+
+
+def flipped(at, bit=1):
+    out = table()
+    out[at] ^= bit
+    return out
+
+
+def twice(one, two):
+    out = flipped(one)
+    out[two] ^= 1
+    return out
+
+
+def four_kib():
+    """The same table as a disk with 4096-byte sectors has it: nothing at byte 512."""
+    out = table()
+    out[8 * SECTOR:9 * SECTOR] = out[SECTOR:2 * SECTOR]
+    out[SECTOR:2 * SECTOR] = bytes(SECTOR)
+    return out
+
+
+GOOD = (DISK, ROOT, ROOT_SIZE)
+# name, image, (disk sectors, partition start, partition size), answer, a word its error output must hold
+TABLES = [
+    ('exact', table(), GOOD, f'uuid {UUID}', ''),
+    ('other-disk', table(entries(root=OTHER)), GOOD, f'uuid {OTHER}', ''),
+    ('primary-header', flipped(SECTOR + 40), GOOD, 'refused table-primary', 'primary'),
+    ('primary-entries', flipped(2 * SECTOR + 128 + 16), GOOD, 'refused table-primary', 'primary'),
+    ('backup-header', flipped((DISK - 1) * SECTOR + 40), GOOD, 'refused table-backup', 'backup'),
+    ('backup-entries', flipped((DISK - 33) * SECTOR + 128 + 16), GOOD, 'refused table-backup', 'backup'),
+    ('copies-differ', table(entries(), entries(root=OTHER)), GOOD, 'refused table-differ', ''),
+    ('no-protective-entry', flipped(450, 0xee), GOOD, 'refused table-mbr', ''),
+    ('four-kib-sectors', four_kib(), GOOD, 'refused table-primary', 'primary'),
+    # An enlarged disk keeps its table: the second copy is where the first one says, no longer at the end.
+    ('enlarged', table() + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE), f'uuid {UUID}', ''),
+    ('enlarged-primary-bad', flipped(SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
+     'refused table-primary', 'primary'),
+    ('enlarged-backup-bad', flipped((DISK - 1) * SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
+     'refused table-backup', 'backup'),
+    ('shrunk', table(), (DISK - 8, ROOT, ROOT_SIZE), 'refused table-primary', 'primary'),
+    ('disk-too-small', table(), (67, 10, 10), 'refused disk-size', ''),
+    ('root-start-differs', table(), (DISK, ROOT + 8, ROOT_SIZE), 'refused table-root', ''),
+    ('root-size-differs', table(), (DISK, ROOT, ROOT_SIZE - 8), 'refused table-root', ''),
+    ('root-past-the-end', table(), (DISK, ROOT, DISK), 'refused disk-size', ''),
+    ('sum-too-large', table(), (DISK, MAX_SECTORS, MAX_SECTORS), 'refused disk-size', ''),
+    ('negative', table(), (DISK, -1, ROOT_SIZE), 'refused disk-size', ''),
+    ('root-in-slot-4', table(entries(slot=3)), GOOD, 'refused table-root', ''),
+    ('esp-moved', table(entries(esp=(5120, ROOT - 1))), GOOD, 'refused table-esp', ''),
+    ('esp-stops-short', table(entries(esp=(4096, ROOT - 9))), GOOD, 'refused table-esp', ''),
+    ('both-entries', twice(2 * SECTOR + 128 + 16, (DISK - 33) * SECTOR + 128 + 16), GOOD, 'refused table-both', ''),
+    # With the first header damaged nothing says where the second copy is, so the first alone is named.
+    ('both-headers', twice(SECTOR + 40, (DISK - 1) * SECTOR + 40), GOOD, 'refused table-primary', 'primary'),
+]
+
+# --- a root's state --------------------------------------------------------------------------------------------
+
+
+def put(path, data, mode):
+    path.unlink(missing_ok=True)
+    path.write_bytes(data)
+    path.chmod(mode)
+
+
+def parents(r):
+    (r / 'var/lib').mkdir(parents=True, exist_ok=True)
+    (r / 'etc/pax-install').mkdir(parents=True, exist_ok=True)
+    for d in ('', 'var', 'var/lib', 'etc', 'etc/pax-install'):
+        (r / d).chmod(0o755)
+
+
+def sound(r, witness=True, name='pax-update'):
+    parents(r)
+    d = r / 'var/lib' / name
+    d.mkdir(0o700)
+    d.chmod(0o700)
+    put(d / 'lock', b'', 0o600)
+    put(d / 'target', MARKER, 0o600)
+    if witness:
+        put(r / 'etc/pax-install/target-lock', MARKER, 0o644)
+
+
+def after(change, witness=True):
+    def make(r):
+        sound(r, witness)
+        change(r / 'var/lib/pax-update', r / 'etc/pax-install', r)
+    return make
+
+
+def bare(change=lambda r: None):
+    def make(r):
+        parents(r)
+        change(r)
+    return make
+
+
+def instead(path, make):
+    path.unlink()
+    make(path)
+
+
+def hard_link(path):
+    os.link(path, path.parent / 'second')
+
+
+def link_to(path, name):
+    path.rename(path.parent / name)
+    path.symlink_to(name)
+
+
+BAD = 'malformed'
+# name, how to make it, the state, and for a malformed one the words that name its fault
+STATES = [
+    ('nothing', lambda r: None, 'absent'),
+    ('no-trace', bare(), 'absent'),
+    ('no-trace-group-writable-var', bare(lambda r: (r / 'var').chmod(0o775)), 'absent'),
+    ('complete', sound, 'complete'),
+    ('lock-only', lambda r: sound(r, False), 'lock-only'),
+    ('witness-temporary', after(lambda d, e, r: put(e / 'target-lock.new', MARKER[:9], 0o644), False), 'lock-only'),
+    ('unknown-name-inside', after(lambda d, e, r: put(d / 'something', b'x', 0o600)), 'complete'),
+    ('staging-alone', bare(lambda r: (r / 'var/lib/pax-update.new').mkdir(0o700)), 'incomplete'),
+    ('witness-temporary-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock.new', b'', 0o644)), 'incomplete'),
+    ('empty-directory', bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)), BAD, 'target: '),
+    ('witness-alone', bare(lambda r: put(r / 'etc/pax-install/target-lock', MARKER, 0o644)), BAD, 'target-lock says'),
+    ('evidence-without-lock', bare(lambda r: put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644)), BAD,
+     'package-state says'),
+    ('evidence-and-staging', bare(lambda r: [put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644),
+                                             (r / 'var/lib/pax-update.new').mkdir(0o700)]), BAD, 'package-state says'),
+    ('evidence-temporary-alone', bare(lambda r: put(r / 'etc/pax-install/package-state.new', b'', 0o644)), BAD,
+     'package-state says'),
+    ('evidence-with-lock', after(lambda d, e, r: put(e / 'package-state', EVIDENCE, 0o644)), 'complete'),
+    ('staging-beside-lock', after(lambda d, e, r: (r / 'var/lib/pax-update.new').mkdir(0o700)), BAD, 'together'),
+    ('witness-and-temporary', after(lambda d, e, r: put(e / 'target-lock.new', b'', 0o644)), BAD, 'together'),
+    ('witness-differs', after(lambda d, e, r: put(e / 'target-lock', SECOND, 0o644)), BAD,
+     'target-lock and the marker differ'),
+    ('witness-mode', after(lambda d, e, r: (e / 'target-lock').chmod(0o600)), BAD, 'target-lock '),
+    ('no-lock-file', after(lambda d, e, r: (d / 'lock').unlink()), BAD, 'lock: '),
+    ('no-marker', after(lambda d, e, r: (d / 'target').unlink()), BAD, 'target: '),
+    ('lock-not-empty', after(lambda d, e, r: put(d / 'lock', b'1', 0o600)), BAD, ': lock '),
+    ('lock-mode', after(lambda d, e, r: (d / 'lock').chmod(0o644)), BAD, ': lock '),
+    ('directory-mode', after(lambda d, e, r: d.chmod(0o755)), BAD, ': pax-update '),
+    ('lock-second-name', after(lambda d, e, r: hard_link(d / 'lock')), BAD, ': lock '),
+    ('marker-second-name', after(lambda d, e, r: hard_link(d / 'target')), BAD, ': target '),
+    ('lock-fifo', after(lambda d, e, r: instead(d / 'lock', lambda p: os.mkfifo(p, 0o600))), BAD, ': lock '),
+    ('marker-fifo', after(lambda d, e, r: instead(d / 'target', lambda p: os.mkfifo(p, 0o600))), BAD, ': target '),
+    ('witness-fifo', after(lambda d, e, r: instead(e / 'target-lock', lambda p: os.mkfifo(p, 0o644))), BAD,
+     ': target-lock '),
+    ('lock-directory', after(lambda d, e, r: instead(d / 'lock', lambda p: p.mkdir(0o600))), BAD, ': lock '),
+    ('lock-link', after(lambda d, e, r: link_to(d / 'lock', 'real')), BAD, 'lock: '),
+    ('marker-link', after(lambda d, e, r: link_to(d / 'target', 'real')), BAD, 'target: '),
+    ('directory-link', after(lambda d, e, r: link_to(d, 'real')), BAD, 'pax-update: '),
+    ('marker-63-bytes', after(lambda d, e, r: put(d / 'target', MARKER[:-1], 0o600)), BAD, 'marker'),
+    ('version-2', after(lambda d, e, r: put(d / 'target', MARKER.replace(b'lock 1', b'lock 2'), 0o600)), 'version'),
+    ('group-writable-var', after(lambda d, e, r: (r / 'var').chmod(0o775)), BAD, ': var '),
+    ('group-writable-pax-install', after(lambda d, e, r: e.chmod(0o775)), BAD, ': pax-install '),
+    ('var-link', after(lambda d, e, r: link_to(r / 'var', 'elsewhere')), 'unreadable'),
+    ('var-file', lambda r: put(r / 'var', b'', 0o644), 'unreadable'),
+    ('etc-link', bare(lambda r: link_to(r / 'etc', 'elsewhere')), 'unreadable'),
+]
+ROOT_STATES = [  # need root to make
+    ('lock-owner', after(lambda d, e, r: os.chown(d / 'lock', 1, 0)), BAD, ': lock '),
+    ('lock-group', after(lambda d, e, r: os.chown(d / 'lock', 0, 1)), BAD, ': lock '),
+    ('marker-owner', after(lambda d, e, r: os.chown(d / 'target', 1, 0)), BAD, ': target '),
+    ('directory-owner', after(lambda d, e, r: os.chown(d, 1, 0)), BAD, ': pax-update '),
+    ('witness-owner', after(lambda d, e, r: os.chown(e / 'target-lock', 1, 0)), BAD, ': target-lock '),
+    ('var-owner', after(lambda d, e, r: os.chown(r / 'var', 1, 0)), BAD, ': var '),
+]
+
+# --- running ---------------------------------------------------------------------------------------------------
+
+
+class Rows:
+    def __init__(self, program, work):
+        self.program, self.work = Path(program).resolve(), Path(work).resolve()
+        self.passed = self.failed = self.skipped = 0
+        self.work.mkdir(parents=True, exist_ok=True)
+
+    def row(self, name, ok, why=''):
+        if ok:
+            self.passed += 1
+            print(f'PASS {name}', flush=True)
+        else:
+            self.failed += 1
+            print(f'FAIL {name}: {why}', flush=True)
+
+    def ask(self, *args, seconds=10):
+        """The program's answer and its error output. A program that waits for ever is an answer too."""
+        try:
+            r = subprocess.run([self.program, *map(str, args)], capture_output=True, stdin=subprocess.DEVNULL,
+                               timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return f'no answer in {seconds} s', ''
+        if r.returncode:
+            return f'exit {r.returncode}', r.stderr.decode(errors='replace')
+        return r.stdout.decode(errors='replace').strip(), r.stderr.decode(errors='replace')
+
+    def same(self, name, want, *args, word=''):
+        got, err = self.ask(*args)
+        self.row(name, got == want and word in err,
+                 f'wanted {want!r}{" naming " + word if word else ""}, got {got!r} {err.strip()[-200:]!r}')
+
+    def start(self, *args):
+        return subprocess.Popen([self.program, *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, bufsize=0)
+
+    def tree(self, name, make):
+        r = self.work / 'trees' / name
+        if r.exists():
+            shutil.rmtree(r)
+        r.mkdir(parents=True)
+        r.chmod(0o755)
+        make(r)
+        return r
+
+
+def data(rows, group, cases):
+    d = rows.work / group
+    d.mkdir(exist_ok=True)
+    for i, c in enumerate(cases):
+        f = d / f'{i:02}'
+        f.write_bytes(c[1])
+        if group == 'mount':
+            rows.same(f'TL-{group} {c[0]}', c[3], group, f, c[2])
+        elif group == 'table':
+            rows.same(f'TL-{group} {c[0]}', c[3], group, f, *c[2], word=c[4])
+        else:
+            rows.same(f'TL-{group} {c[0]}', c[2], group, f)
+
+
+def text(rows):
+    r = subprocess.run([rows.program, 'text', UUID], capture_output=True, timeout=10)
+    rows.row('TL-marker written', r.stdout == MARKER, repr(r.stdout))
+
+
+def states(rows, no_skip):
+    root = os.geteuid() == 0
+    for name, make, want, *word in STATES + (ROOT_STATES if root else []):
+        rows.same(f'TL-state {name}', want, 'state', rows.tree(name, make), word=''.join(word))
+    for name, *_ in [] if root else ROOT_STATES:
+        rows.skipped += 1
+        print(f'{"FAIL" if no_skip else "SKIP"} TL-state {name}: needs root to make')
+
+
+def told(p, send=None, seconds=10):
+    """One line from a waiting program, after sending it one."""
+    if send is not None:
+        try:
+            p.stdin.write(send)
+        except BrokenPipeError:
+            return 'ended'
+    if not select.select([p.stdout], [], [], seconds)[0]:
+        return f'no answer in {seconds} s'
+    return p.stdout.readline().decode(errors='replace').strip()
+
+
+def end(p):
+    p.stdin.close()
+    p.wait(10)
+    p.stdout.close()
+
+
+def held(path, how):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fcntl.flock(fd, how | fcntl.LOCK_NB)
+    return fd
+
+
+def free(path):
+    try:
+        os.close(held(path, fcntl.LOCK_EX))
+        return True
+    except BlockingIOError:
+        return False
+
+
+LOCK = 'var/lib/pax-update/lock'
+TREES = {'complete': sound, 'lock-only': lambda r: sound(r, False), 'absent': bare(),
+         'incomplete': bare(lambda r: (r / 'var/lib/pax-update.new').mkdir(0o700)),
+         'malformed': bare(lambda r: (r / 'var/lib/pax-update').mkdir(0o700)),
+         'version': after(lambda d, e, r: put(d / 'target', MARKER.replace(b'lock 1', b'lock 2'), 0o600))}
+HELD, CLAIMED = 'holds the update lock', 'has locked the root directory'
+REFUSED = {s: f'refused 1 target-lock-{s}' for s in ('incomplete', 'malformed', 'version')}
+
+
+def takes(rows):
+    # What another program's hold does to each way of asking.
+    for theirs, how in (('exclusive', fcntl.LOCK_EX), ('shared', fcntl.LOCK_SH)):
+        for ours in ('exclusive', 'shared'):
+            r = rows.tree('take', sound)
+            fd = held(r / LOCK, how)
+            want = 'held complete' if theirs == ours == 'shared' else 'refused 7 locked'
+            rows.same(f'TL-take {ours}-beside-{theirs}', want, 'take', r, ours, 'running',
+                      word=HELD if want.startswith('refused') else '')
+            os.close(fd)
+    # Ours is seen by an independent program, for as long as we hold it and no longer.
+    for ours in ('exclusive', 'shared'):
+        r = rows.tree('take', sound)
+        p = rows.start('take', r, ours, 'running')
+        got = told(p)
+        busy = not free(r / LOCK)
+        end(p)
+        rows.row(f'TL-take {ours}-is-held', got == 'held complete' and busy and free(r / LOCK), f'{got!r} busy={busy}')
+    r = rows.tree('take', sound)
+    p = rows.start('take', r, 'exclusive', 'running')
+    got = told(p)
+    p.kill()
+    end(p)
+    rows.row('TL-take killed-lets-go', got == 'held complete' and free(r / LOCK), got)
+    # Every state, asked for with nobody else there.
+    for state, make in TREES.items():
+        rows.same(f'TL-take alone-{state}', REFUSED.get(state, f'held {state}'), 'take', rows.tree('take', make),
+                  'exclusive', 'running')
+    rows.same('TL-codes lock-call-fails', 'refused 1 target-lock-io', 'deadlock', rows.tree('take', sound))
+    # A directory that is no volume's root is never admitted, marked or not, and its lock is let go.
+    for state, make in TREES.items():
+        r = rows.tree('admit', make)
+        got = rows.ask('admit', r, 'exclusive', 'mounted')[0]
+        want = REFUSED.get(state, 'refused 1 target-disk-unproven')
+        ok = free(r) and (state not in ('complete', 'lock-only') or free(r / LOCK))
+        rows.row(f'TL-admit directory-{state}', got == want and ok, f'{got!r} free={ok}')
+    r = rows.tree('admit', sound)
+    fd = held(r / LOCK, fcntl.LOCK_EX)
+    rows.same('TL-admit directory-held', 'refused 7 locked', 'admit', r, 'exclusive', 'mounted', word=HELD)
+    os.close(fd)
+    # The root directory's own lock, the offline session's claim.
+    for state, make in TREES.items():
+        r = rows.tree('claim', make)
+        fd = held(r, fcntl.LOCK_EX)
+        alone = REFUSED.get(state, f'held {state}')
+        rows.same(f'TL-claim held-{state}', 'refused 7 locked', 'take', r, 'exclusive', 'mounted', word=CLAIMED)
+        rows.same(f'TL-claim running-{state}', alone, 'take', r, 'exclusive', 'running')
+        os.close(fd)
+    for state in ('complete', 'absent'):  # two readers do not stop each other; a reader stops a writer
+        r = rows.tree('claim', TREES[state])
+        p = rows.start('take', r, 'shared', 'mounted')
+        got = [told(p), rows.ask('take', r, 'shared', 'mounted')[0], rows.ask('take', r, 'exclusive', 'mounted')[0]]
+        end(p)
+        rows.row(f'TL-claim readers-{state}', got == [f'held {state}'] * 2 + ['refused 7 locked'], f'{got}')
+    r = rows.tree('claim', bare())
+    p = rows.start('take', r, 'exclusive', 'mounted')
+    got = told(p)
+    busy = not free(r)
+    end(p)
+    rows.row('TL-claim is-held', got == 'held absent' and busy and free(r), f'{got!r} busy={busy}')
+    r = rows.tree('claim', sound)
+    p = rows.start('take', r, 'exclusive', 'mounted')
+    got = told(p)
+    busy = [not free(r), not free(r / LOCK)]
+    end(p)
+    rows.row('TL-claim both-held', got == 'held complete' and all(busy) and free(r) and free(r / LOCK),
+             f'{got!r} {busy}')
+    fd = held(r / LOCK, fcntl.LOCK_EX)
+    # The root directory is free here, so only the update lock itself can be what stops us.
+    got, err = rows.ask('take', r, 'exclusive', 'mounted')
+    rows.row('TL-claim lock-still-counts', got == 'refused 7 locked' and HELD in err, f'{got!r} {err!r}')
+    rows.row('TL-claim given-back-on-refusal', free(r), 'the root directory is still locked')
+    os.close(fd)
+    # From the directory's lock to the new file's: no moment at which a third program gets in.
+    r = rows.tree('handover', lambda r: sound(r, False, 'pax-update.new'))
+
+    def ask():
+        return rows.ask('take', r, 'exclusive', 'mounted')[0]
+    mine = held(r, fcntl.LOCK_EX)
+    seen = [ask()]
+    (r / 'var/lib/pax-update.new').rename(r / 'var/lib/pax-update')
+    seen += [ask() for _ in range(5)]
+    lock = held(r / LOCK, fcntl.LOCK_EX)
+    seen += [ask()]
+    put(r / 'etc/pax-install/target-lock', MARKER, 0o644)
+    os.close(mine)
+    seen += [ask()]
+    os.close(lock)
+    last = ask()
+    rows.row('TL-claim handover', set(seen) == {'refused 7 locked'} and last == 'held complete', f'{seen} then {last}')
+
+
+def fresh(path, data, mode):
+    """Another file under the same name: another inode with the same bytes and mode."""
+    new = path.parent / 'swapped-in'
+    put(new, data, mode)
+    new.rename(path)
+
+
+def fresh_dir(d):
+    d.rename(d.parent / 'old')
+    shutil.copytree(d.parent / 'old', d)
+
+
+def fresh_root(r):
+    r.rename(r.parent / 'moved')
+    r.mkdir()
+    sound(r)
+
+
+SWAPS = [
+    ('lock-replaced', lambda r: fresh(r / LOCK, b'', 0o600)),
+    ('marker-replaced', lambda r: fresh(r / 'var/lib/pax-update/target', MARKER, 0o600)),
+    ('witness-replaced', lambda r: fresh(r / 'etc/pax-install/target-lock', MARKER, 0o644)),
+    ('witness-removed', lambda r: (r / 'etc/pax-install/target-lock').unlink()),
+    ('marker-rewritten', lambda r: (r / 'var/lib/pax-update/target').write_bytes(SECOND)),
+    ('both-rewritten', lambda r: [(r / p).write_bytes(SECOND)
+                                  for p in ('var/lib/pax-update/target', 'etc/pax-install/target-lock')]),
+    ('lock-mode', lambda r: (r / LOCK).chmod(0o644)),
+    ('lock-second-name', lambda r: hard_link(r / LOCK)),
+    ('directory-replaced', lambda r: fresh_dir(r / 'var/lib/pax-update')),
+    ('root-replaced', fresh_root),
+    ('nothing', lambda r: None),
+]
+
+
+def holders(rows):
+    """Each of the two locks held alone, by holder.c: the refusal must name that one."""
+    program = rows.work / 'holder'
+    subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-D_DARWIN_C_SOURCE', '-Wall', '-Wextra', '-Werror',
+                    str(Path(__file__).resolve().with_name('holder.c')), '-o', str(program)], check=True, timeout=60)
+    for what, state, other, place, want, word in (
+            ('lock', 'complete', 'free', 'mounted', 'refused 7 locked', HELD),
+            ('lock', 'complete', 'free', 'running', 'refused 7 locked', HELD),
+            ('claim', 'complete', 'free', 'mounted', 'refused 7 locked', CLAIMED),
+            ('claim', 'complete', 'free', 'running', 'held complete', ''),
+            ('claim', 'absent', 'none', 'mounted', 'refused 7 locked', CLAIMED)):
+        r = rows.tree('holder', TREES[state])
+        before = sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        p = subprocess.Popen([program, r, what, 'exclusive'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             bufsize=0)
+        got = [told(p), told(p, b'\n')]
+        answer, err = rows.ask('take', r, 'exclusive', place)
+        end(p)
+        after_ = sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        rows.row(f'TL-holder {what}-{state}-{place}',
+                 got == ['held', other] and answer == want and word in err and before == after_ and p.returncode == 0,
+                 f'{got} {answer!r} {err!r}')
+
+
+def swaps(rows):
+    for when in ('before-the-lock', 'after-the-lock'):
+        for name, change in SWAPS:
+            shutil.rmtree(rows.work / 'trees/moved', ignore_errors=True)
+            r = rows.tree('swap', sound)
+            p = rows.start('phases', r, 'exclusive')
+            got = [told(p)]
+            if when == 'before-the-lock':
+                change(r)
+            got.append(told(p, b'\n'))
+            if when == 'after-the-lock':
+                change(r)
+            if got[-1] == 'locked':
+                got.append(told(p, b'\n'))
+            end(p)
+            want = 'held' if name == 'nothing' else 'refused 1 target-lock-changed'
+            rows.row(f'TL-swap {name}-{when}', got == ['looked complete', 'locked', want], f'{got}')
+
+
+# --- the shared files ------------------------------------------------------------------------------------------
+# shared/*.tsv is the set that every program taking this lock runs. marker, mounts, sizes, tables and states were
+# written by the package tool's authors (paxage, tools/check-target-lock-cases says how each is made); more-* are the
+# cases above in the same form, written by `cases.py --export shared`. One line a case, one tab between fields; a byte
+# field prints ASCII as it is and \t \n \r \\ \xHH for the rest; a table's image is offset:hexadecimal pieces.
+
+SHARED = Path(__file__).resolve().parent / 'shared'
+
+
+def escaped(data):
+    named = {9: '\\t', 10: '\\n', 13: '\\r', 92: '\\\\'}
+    return ''.join(named.get(b) or (chr(b) if 32 <= b < 127 else f'\\x{b:02x}') for b in data)
+
+
+def unescaped(text):
+    named = {'t': b'\t', 'n': b'\n', 'r': b'\r', '\\': b'\\'}
+    return b''.join(named[m[1]] if m[1] else bytes([int(m[2], 16)]) if m[2] else m[3].encode()
+                    for m in re.finditer(r'\\([tnr\\])|\\x([0-9a-f]{2})|([^\\])', text, re.S))
+
+
+def shared(name):
+    return [x.split('\t') for x in (SHARED / f'{name}.tsv').read_text().splitlines() if not x.startswith('#')]
+
+
+def pieces(image):
+    return ' '.join(f'{m.start()}:{m[0].hex()}' for m in re.finditer(rb'[^\0](?:\0{0,7}[^\0])*', bytes(image)))
+
+
+def more():
+    """The cases of this file in the shared form: file name to text."""
+    size = {'0': 'refused', 'bad': 'refused'}
+    out = {
+        'marker': [(n, {'other': 'version', 'bad': 'malformed'}.get(a, a.removeprefix('v1 ')), escaped(b))
+                   for n, b, a in MARKERS],
+        'sizes': [(n, size.get(a, 'good'), escaped(b), '34\\n', '1\\n') for n, b, a in SECTORS],
+        'mounts': [(n, 'cut' if len(b) == 4096 else 'unproven' if a.startswith('refused') else
+                    escaped(bytes.fromhex(a.split()[1])), d, escaped(b)) for n, b, d, a in MOUNTS],
+        'tables': [(n, {'root': 'layout', 'esp': 'layout'}.get(a[14:], a[14:]) if a.startswith('refused table-') else
+                    a.removeprefix('uuid '), *map(str, g), pieces(b)) for n, b, g, a, _ in TABLES
+                   if a != 'refused disk-size'],
+    }
+    return {f'more-{k}.tsv': ''.join('\t'.join(r) + '\n' for r in v) for k, v in out.items()}
+
+
+def export(where):
+    where.mkdir(parents=True, exist_ok=True)
+    for name, text_ in more().items():
+        (where / name).write_text(text_)
+    return 0
+
+
+def shared_tree(directory, staged, witness, witness_staged, evidence, evidence_staged):
+    def make(r):
+        parents(r)
+        lib, etc = r / 'var/lib', r / 'etc/pax-install'
+        text_ = MARKER.replace(b'lock 1', b'lock 2') if directory == 'version' else MARKER
+        if directory != 'absent':
+            sound(r, witness=False)
+            put(lib / 'pax-update/target', text_, 0o600)
+            if directory == 'bad':
+                (lib / 'pax-update/lock').chmod(0o644)
+        if staged == 'there':
+            (lib / 'pax-update.new').mkdir(0o700)
+        if witness != 'absent':
+            put(etc / 'target-lock', text_ if witness == 'same' else SECOND, 0o644)
+        for name, there in (('target-lock.new', witness_staged), ('package-state', evidence),
+                            ('package-state.new', evidence_staged)):
+            if there == 'there':
+                put(etc / name, EVIDENCE, 0o644)
+    return make
+
+
+def shared_rows(rows):
+    d = rows.work / 'shared'
+    d.mkdir(exist_ok=True)
+    for name, want in more().items():
+        rows.row(f'TL-shared {name}', (SHARED / name).read_text() == want, 'not what cases.py --export writes')
+
+    def file(data):
+        (d / 'case').write_bytes(data)
+        return d / 'case'
+
+    for prefix in ('', 'more-'):
+        for n, want, data_ in shared(f'{prefix}marker'):
+            rows.same(f'TL-shared {prefix}marker/{n}', {'version': 'other', 'malformed': 'bad'}.get(want, f'v1 {want}'),
+                      'marker', file(unescaped(data_)))
+        for n, want, dev, data_ in shared(f'{prefix}mounts'):
+            got = rows.ask('mount', file(unescaped(data_)), dev)[0]
+            ok = (got == 'refused mount-table-cut' if want == 'cut' else got.startswith('refused mount-')
+                  if want == 'unproven' else got.startswith(f'point {unescaped(want).hex()} ext'))
+            rows.row(f'TL-shared {prefix}mounts/{n}', ok, f'wanted {want}, got {got}')
+        for n, want, *three in shared(f'{prefix}sizes'):
+            files = []
+            for i, x in enumerate(three):
+                (d / f'size-{i}').write_bytes(unescaped(x))
+                files.append(d / f'size-{i}')
+            rows.same(f'TL-shared {prefix}sizes/{n}', want, 'sizes', *files)
+        for n, want, sectors, start, size, *parts in shared(f'{prefix}tables'):
+            with open(d / 'image', 'wb') as f:
+                for x in ' '.join(parts).split():
+                    at, data_ = x.split(':')
+                    f.seek(int(at))
+                    f.write(bytes.fromhex(data_))
+                f.truncate(int(sectors) * SECTOR)
+            got = rows.ask('table', d / 'image', sectors, start, size)[0]
+            ok = (got in ('refused table-root', 'refused table-esp') if want == 'layout' else
+                  got == (f'uuid {want}' if '-' in want else f'refused table-{want}'))
+            rows.row(f'TL-shared {prefix}tables/{n}', ok, f'wanted {want}, got {got}')
+    unmade = 0
+    for n, want, *names in shared('states'):
+        if 'unknown' in names:  # no file makes one name alone impossible to look at
+            unmade += 1
+            continue
+        rows.same(f'TL-shared states/{n}', want, 'state', rows.tree('shared', shared_tree(*names)))
+    print(f'target-lock cases: {unmade} shared states with a name that cannot be looked at are not made here')
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ['--export']:
+        return export(Path(args[1]))
+    no_skip = '--no-skip' in args
+    program, work, *groups = [a for a in args if a != '--no-skip']
+    rows = Rows(program, work)
+    groups = groups or ['marker', 'sectors', 'mount', 'table', 'state', 'take', 'shared']
+    began = time.monotonic()
+    if 'marker' in groups:
+        data(rows, 'marker', MARKERS)
+        text(rows)
+    for group, cases in (('sectors', SECTORS), ('mount', MOUNTS), ('table', TABLES)):
+        if group in groups:
+            data(rows, group, cases)
+    if 'state' in groups:
+        states(rows, no_skip)
+    if 'take' in groups:
+        takes(rows)
+        holders(rows)
+        swaps(rows)
+    if 'shared' in groups:
+        shared_rows(rows)
+    print(f'target-lock cases: {rows.passed} passed, {rows.failed} failed, {rows.skipped} skipped '
+          f'({time.monotonic() - began:.0f} s)')
+    return 1 if rows.failed or (no_skip and rows.skipped) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
