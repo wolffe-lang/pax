@@ -1397,7 +1397,7 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     execctx.put(ctx, execctx.FILE, o)
     // pax#718: the filename into the context's first frame, then the vectors straight from the caller's memory into
     // the frames their bytes reach (kernel/execctx), each limit checked before a frame is asked for
-    execctx.put(ctx, execctx.ARGS_ROOT, if cred.privileged(a) { execctx.ARGS_ALL } else { 0 })
+    execctx.put(ctx, execctx.ARGS_ROOT, 0)
     let pa = execctx.arg_frame(ctx, execctx.PATH_AT, true)
     if pa == 0 {
         drop_prepared_file(ctx)
