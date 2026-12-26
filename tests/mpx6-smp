@@ -138,10 +138,13 @@
 #     for a wait while the processor stands on another thread's kernel stack: five shapes of a thread with a signal to
 #     take switched in on another thread's stack, 40 rounds each, its space's mm word held on another processor; the
 #     test build counts the gives made there (0 wanted) and the forced cases (20 at least a shape);
-#   - pax#1112: the exitnotice kind (`exitnotice`, the test build at 2 and 4 given `pax.slowleave=200`): WAIT-NOTICE, a
+#   - pax#1112: the exitnotice kind (`exitnotice`, the test build at 2, 4 and 16 given `pax.slowleave=200`): WAIT-NOTICE, a
 #     child's SIGCHLD comes when the child can be collected: 30 rounds whose child ends itself with a thread on an
 #     application processor, which the test build holds 200 ms (20 at least so held, by its own line), and 5 whose child
 #     has one thread; wait4(WNOHANG) asked once on the signal must answer the child, and one signal must come;
+#     the same of everyone else told of an end, 25 rounds and 3 each: WAITID-NOTICE (waitid), TRACE-NOTICE-PROC and
+#     TRACE-NOTICE-THREAD (a tracer that is not the parent, of a process and of one thread), TRACE-NOTICE-BLOCK (that
+#     tracer asleep in wait4), NOTICE-HEIR (the parent ends before the held thread has gone); NOTICE-STATIC, from source;
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -257,6 +260,7 @@ python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the 
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is never given on another thread's stack
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
+python3 -I -B tests/mpx6-smp.d/exit-told.py --selftest # pax#1112: an end is told once it can be collected
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
 python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
@@ -302,6 +306,7 @@ python3 -I -B tests/mpx6-smp.d/acct-static.py . || rc=1 # px259 (Car 3a): ACCT-D
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py . || rc=1 # px259 (Car 3b): RPERMIT-PRODUCERS, RPERMIT-REACH, RPERMIT-KEYS
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py . || rc=1 # px259: RPERMIT-TRACE
 python3 -I -B tests/mpx6-smp.d/stack-give.py . || rc=1 # pax#1109: STACK-GIVE-STATIC
+python3 -I -B tests/mpx6-smp.d/exit-told.py . || rc=1 # pax#1112: NOTICE-STATIC
 python3 -I -B tests/mpx6-smp.d/clock-static.py . || rc=1 # CLOCK-FAST-STATIC
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
@@ -799,7 +804,7 @@ for tier in $tiers; do
         # pax#1112: SIGCHLD and wait4(WNOHANG) at a child's end while a thread of it is held on an application processor
         # (tests/mpx6-smp.d/notice-probe.h, the test build given `pax.slowleave=200`); a kernel panic ends the boot at its line
         if asked exitnotice; then
-            for n in 2 4; do
+            for n in 2 4 16; do
                 BOOT_ROW=WAIT-NOTICE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-exitnotice-$n.log" "$fw" "$img/exitnotice.iso" 300 0 --kind exitnotice --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
