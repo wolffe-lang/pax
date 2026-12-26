@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## The last 8 MiB for root, for every kind of memory
+
+- PAX at `a2e92dc8b`: `kernel/frames`, `kernel/paging`, `kernel/vm`, `kernel/process` and `kernel/execctx`'s program
+  start, `kernel/sched`'s stacks and areas, `kernel/files`' pipes, `kernel/procfs`' texts, `kernel/tree`'s cap and
+  reserve. The man pages for `mmap(2)` (MAP_NORESERVE), `proc_sys_vm(5)` (`admin_reserve_kbytes`), `fork(2)`,
+  `execve(2)`, `pipe(2)`, `pthread_create(3)` and `capabilities(7)`. No other kernel's source was consulted.
+
 ## Open files without a table
 
 - PAX at `632088fdd`: `kernel/files`' open files and every walk over them, `kernel/event`, `kernel/frames`' promises,

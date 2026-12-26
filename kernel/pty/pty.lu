@@ -158,7 +158,7 @@ pub fn named_from(from: u64) -> u64 {
 }
 
 fn take_frame() -> u64 {
-    let pa = frames.alloc() else 0
+    let pa = frames.alloc_for(sched.self_root()) else 0
     pa
 }
 

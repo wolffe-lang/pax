@@ -64,7 +64,8 @@
 #      MAP_NORESERVE region: nothing backed at the mmap, three pages and
 #      the read's page after the touches (12 kB), all of them back
 #      after MADV_DONTNEED and MADV_FREE; and a socket's frames (px159):
-#      32 idle socketpairs take none, 16 pairs with 20,000 bytes each
+#      32 idle socketpairs take none for them (and at most 8 kB for
+#      their 64 open files), 16 pairs with 20,000 bytes each
 #      way take 640 kB and give it back within a frame when closed, and
 #      with every frame taken a stream write is short and a seqpacket
 #      message is refused whole, -ENOBUFS, with nothing queued (the two
@@ -139,12 +140,14 @@ PAX_LINES="~  FDSize:	1024|~  VmRSS:	*|~  Cpus_allowed_list:	$cpuset|~  * lines|
 STACK_REFUSAL="syscall 56: refused: no frame for a thread's kernel stack, -11|syscall 9: refused: out of frames, -12|syscall 9: refused: out of frames, -12"
 NORESERVE='~noreserve: VmRSS * kB before, 0 kB more after the mmap|~noreserve: 12 kB more after three pages and a read|~noreserve: -12 kB after MADV_FREE than before it'
 # px159: a socket's buffer takes its frames as bytes are written to it: an idle
-# pair holds none; 20,000 bytes each way take five frames each way, all given
+# pair's hold none. Its two open files are records of 128 bytes, 32 to a frame
+# (pax#1102): 64 of them take two frames at the most, fewer when records are free
+# in the frames held already. 20,000 bytes each way take five frames each way, all given
 # back with the last end (within one frame); with the frames gone, a stream
 # takes what has frames and a message goes in whole or not at all. A page the
 # probe gives back is one it holds: with none held, or one not mapped, its own
 # `~frames` line says so, and the set below no longer matches.
-FRAMES='~frames: 32 idle socketpairs: 0 kB taken|~frames: 16 pairs, 20000 bytes each way: 640 kB taken while open, * kB after their last ends|~frames: every frame taken, one given back: a stream write of 30000 bytes: short (*)|~frames: two more given back: a seqpacket message of 30000 bytes: ENOBUFS, without MSG_DONTWAIT: ENOBUFS; a read then: EAGAIN|~frames: the memory given back: the message: 30000, read whole: 30000; the stream held *'
+FRAMES='~frames: 32 idle socketpairs: [048] kB taken|~frames: 16 pairs, 20000 bytes each way: 640 kB taken while open, * kB after their last ends|~frames: every frame taken, one given back: a stream write of 30000 bytes: short (*)|~frames: two more given back: a seqpacket message of 30000 bytes: ENOBUFS, without MSG_DONTWAIT: ENOBUFS; a read then: EAGAIN|~frames: the memory given back: the message: 30000, read whole: 30000; the stream held *'
 
 work=$PAX_BUILD/mpx4-unix
 runs=$PAX_BUILD/mpx4-unix-runs.txt

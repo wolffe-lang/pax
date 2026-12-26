@@ -7,7 +7,8 @@
 # by single spaces, the first the program's path. In order: the five
 # probes (descriptors that do not block; poll; epoll; eventfd; the rest
 # of what wolf's runtime and lobo ask); how many epoll objects and
-# eventfds there can be, a part a line; how many open files, the same
+# eventfds there can be, a part a line; how many open files, and whose
+# the last 8 MiB of memory are, the same
 # way; the echo server on epoll and
 # its driver over loopback: 64 connections held at once, two storms,
 # 10,000 connections more; the wolf witness over loopback: a server
@@ -46,6 +47,23 @@
 /bin/openmany edge
 /bin/openmany hold
 /bin/openmany count
+/bin/floor mmap
+/bin/floor brk
+/bin/floor touch
+/bin/floor cow
+/bin/floor fork
+/bin/floor thread
+/bin/floor pipe
+/bin/floor proc
+/bin/floor file
+/bin/floor both
+/bin/floor root
+/bin/floor gaveup
+/bin/floor vfork
+/bin/floor suid
+/bin/floor execs
+/bin/floor crowd
+/bin/floor rootend
 /bin/epollecho loop 7200 64 10000
 /bin/waitwolf loop 7082 6
 /bin/pair /bin/waitwolf serve 7081 12 1 -- /bin/waitwolf call 127.0.0.1 7081 12 1 1

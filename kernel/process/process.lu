@@ -691,7 +691,7 @@ fn map_stack(pml4: u64, backed: u64) -> bool {
     var k: u64 = 0
     while k < backed {
         let pa = fresh()
-        let r = paging.map_user(pml4, STACK_TOP - (k + 1) * PAGE, pa, paging.RW | paging.NX | paging.PROMISED) else 99
+        let r = paging.map_user(pml4, STACK_TOP - (k + 1) * PAGE, pa, paging.RW | paging.NX | paging.PROMISED, true) else 99
         if r == 99 {
             frames.free_promised(pa)
             frames.uncharge(pages - k)
@@ -700,7 +700,7 @@ fn map_stack(pml4: u64, backed: u64) -> bool {
         k += 1
     }
     let want = pages - backed
-    let marked = paging.promise_range(pml4, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE)
+    let marked = paging.promise_range(pml4, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE, true)
     if marked != want {
         frames.uncharge(want - marked)
         return false
@@ -933,7 +933,7 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
         files.exec_drop(o)
         return 0
     }
-    let pml4 = paging.new_space(sched.pml4())
+    let pml4 = paging.new_space(sched.pml4(), true)
     if pml4 == 0 {
         panic.fail("user: exec: no frame for a PML4", 0)
     }
@@ -1016,6 +1016,34 @@ fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, e
 
 // --- execve (px14) ------------------------------------------------------------
 
+/// pax#1103: argument byte `off`'s kernel address, its frame taken first as
+/// kernel/execctx's `arg_frame`. It is asked as the caller; when that is
+/// refused, and only then, the file is looked at: when the program would run
+/// as root, this frame and the rest are asked as root, so `sudo` starts when
+/// only root's memory is left.
+fn staged(ctx: u64, off: u64) -> u64 {
+    let root = execctx.get(ctx, execctx.ARGS_ROOT) == 1
+    let at = execctx.arg_frame(ctx, off, root)
+    if at != 0 || root || !runs_as_root(execctx.get(ctx, execctx.FILE)) {
+        return at
+    }
+    execctx.put(ctx, execctx.ARGS_ROOT, 1)
+    execctx.arg_frame(ctx, off, true)
+}
+
+/// Whether the program in the open file `o` (kernel/files' `exec_open`), run
+/// by the caller, has effective user id 0. A `#!` file is not itself what
+/// runs, and its own set-user-ID bit gives nothing (measured): false.
+fn runs_as_root(o: u64) -> bool {
+    let i = files.exec_inode(o)
+    if fbyte(i, 0) == 35 && fbyte(i, 1) == 33 {
+        return false
+    }
+    let (mode, uid, gid, nosuid) = files.exec_setid(o)
+    let (eu, _eg) = cred.exec_ids(area(), mode, uid, gid, nosuid)
+    eu == 0
+}
+
 /// pax#718: copy the string at user `p` into the context's frames at
 /// argument offset `off`, its NUL too, a frame's part at a time (a part
 /// never crosses a frame; uaccess.string_in reads a user page's part at a
@@ -1029,7 +1057,7 @@ fn copy_string(ctx: u64, pml4: u64, p: u64, off: u64, room: u64) -> (u64, u64) {
     while k < most {
         let left = PAGE - (off + k) % PAGE
         let piece = if most - k < left { most - k } else { left }
-        let dst = execctx.arg_frame(ctx, off + k)
+        let dst = staged(ctx, off + k)
         if dst == 0 {
             return (0, NEG_ENOMEM)
         }
@@ -1246,7 +1274,7 @@ fn shebang(i: u64, size: u64) -> (u64, u64, u64, u64, bool, u64) {
 /// pax#718: write byte `b` at argument offset `off` of the context's
 /// frames (its frame taken first if need be): false when none is left.
 fn put_arg(ctx: u64, off: u64, b: u64) -> bool {
-    let a = execctx.arg_frame(ctx, off)
+    let a = staged(ctx, off)
     if a == 0 {
         return false
     }
@@ -1365,7 +1393,8 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     execctx.put(ctx, execctx.FILE, o)
     // pax#718: the filename into the context's first frame, then the vectors straight from the caller's memory into
     // the frames their bytes reach (kernel/execctx), each limit checked before a frame is asked for
-    let pa = execctx.arg_frame(ctx, execctx.PATH_AT)
+    execctx.put(ctx, execctx.ARGS_ROOT, if cred.privileged(a) { 1 } else { 0 })
+    let pa = execctx.arg_frame(ctx, execctx.PATH_AT, true)
     if pa == 0 {
         drop_prepared_file(ctx)
         return NEG_ENOMEM
@@ -1534,7 +1563,7 @@ fn exec_memory(ctx: u64) -> bool {
 fn build_exec(ctx: u64, off: bool) -> bool {
     let saved = execctx.hold(ctx)
     execctx.require_word(ctx)
-    let root = paging.new_space(execctx.get(ctx, execctx.KERNEL_ROOT))
+    let root = paging.new_space(execctx.get(ctx, execctx.KERNEL_ROOT), execctx.as_root(ctx))
     if root == 0 {
         execctx.release(ctx, saved)
         return false
@@ -1838,7 +1867,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> (u64, u64, u64, b
     // px203: the copy charges the stack pages the caller has not touched
     // (kernel/paging's `copy_user`): strict commit refuses the fork here
     // when they cannot be promised again.
-    let space = paging.copy_user(pml4, sched.pml4())
+    let space = paging.copy_user(pml4, sched.pml4(), sched.self_root())
     if space == 0 {
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_with(R_NOMEM, NEG_ENOMEM))
@@ -2584,7 +2613,8 @@ fn map_stack_exec(ctx: u64) -> bool {
     execctx.require_space(ctx, root)
     let pages = execctx.get(ctx, execctx.STACK_PAGES)
     let backed = (STACK_TOP - (exec_stack_floor(ctx) & !(PAGE - 1))) / PAGE
-    if !frames.charge(pages) { return false }
+    let asks = execctx.as_root(ctx) // pax#1103: as the program that is to run
+    if !frames.charge_for(pages, asks) { return false }
     var k: u64 = 0
     while k < backed {
         tlb.answer()
@@ -2594,6 +2624,7 @@ fn map_stack_exec(ctx: u64) -> bool {
             STACK_TOP - (k + 1) * PAGE,
             pa,
             paging.RW | paging.NX | paging.PROMISED,
+            asks,
         ) else 99
         if err == 99 {
             frames.free_promised(pa)
@@ -2603,7 +2634,7 @@ fn map_stack_exec(ctx: u64) -> bool {
         k += 1
     }
     let want = pages - backed
-    let marked = paging.promise_range(root, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE)
+    let marked = paging.promise_range(root, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE, asks)
     if marked != want {
         frames.uncharge(want - marked)
         return false

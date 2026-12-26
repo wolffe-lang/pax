@@ -61,7 +61,7 @@ def judge(b):
     if 'klock.held_here()' not in b['elf.snapshot_exec'] or 'klock.held_here()' not in b['elf.copy_exec']:why.append('file/aux reads lack locked phase')
     if 'copy_vector(ctx,' not in b['process.prepare_exec'] or any(x in b.get(k,'') for k in ('process.prepare_exec','process.copy_vector','process.copy_string') for x in STAGING):
         why.append('arguments not copied straight into private frames')
-    if 'execctx.arg_frame(' not in b.get('process.copy_string','') or 'uaccess.string_in(' not in b.get('process.copy_string',''):
+    if 'staged(' not in b.get('process.copy_string','') or 'execctx.arg_frame(' not in b.get('process.staged','') or 'uaccess.string_in(' not in b.get('process.copy_string',''):
         why.append('strings not copied from the caller into private frames')
     return why
 
@@ -70,14 +70,16 @@ def selftest():
     for name,work in (('process.build_exec','exec_memory(ctx)'),('process.free_exec','free_exec_memory(ctx)')):
         b[name]='\n'.join(('execctx.hold(ctx)','klock.give_for_call()',work,'execctx.release(ctx, saved)','klock.take_after_call()','sched.ambient_resume()'))
     b['process.run_file']='\n'.join(MAIN_ORDER)+'\nelse if mw != 0';b['process.prepare_exec']='copy_vector(ctx, pml4, argv, execctx.STR_AT, limit, pl + 1)'
-    b['process.copy_string']='let dst = execctx.arg_frame(ctx, off + k)\nlet l = uaccess.string_in(pml4, p + k, dst, piece - 1)'
+    b['process.staged']='let at = execctx.arg_frame(ctx, off, root)'
+    b['process.copy_string']='let dst = staged(ctx, off + k)\nlet l = uaccess.string_in(pml4, p + k, dst, piece - 1)'
     b['elf.snapshot_exec']=b['elf.copy_exec']='klock.held_here()'
     assert not judge(b);assert judge({})
     for name,old,new in (('process.build_exec','execctx.release(ctx, saved)','nothing()'),
        ('process.run_file','build_exec(ctx, true)','build_exec(ctx, false)'),
        ('process.prepare_exec','copy_vector(ctx,','argbuf('),
        ('process.prepare_exec','copy_vector(ctx,','execctx.capture_args(ctx, av, ee, pl)\ncopy_vector(ctx,'),
-       ('process.copy_string','execctx.arg_frame(ctx, off + k)','argbuf() + off + k'),
+       ('process.copy_string','staged(ctx, off + k)','argbuf() + off + k'),
+       ('process.staged','execctx.arg_frame(ctx, off, root)','argbuf() + off'),
        ('process.copy_string','uaccess.string_in(','uaccess.copy_in('),
        ('elf.copy_exec','klock.held_here()','false')):
         bad=copy.deepcopy(b);bad[name]=bad[name].replace(old,new,1);assert judge(bad),(name,new)

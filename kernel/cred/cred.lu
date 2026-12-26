@@ -95,6 +95,7 @@
 //! black-box runs of Linux. No
 //! Linux source; no other kernel's source; no libc's.
 
+use sched
 use uaccess
 
 /// The most supplementary groups a process keeps (ruling #75 R4).
@@ -177,7 +178,7 @@ pub fn group(a: u64, i: u64) -> u64 {
 /// (kernel/files), and root's calls (kernel/user). PAX has no
 /// capabilities: this one test stands for every one Linux would ask.
 pub fn privileged(a: u64) -> bool {
-    get(a, C_UID + EFFECTIVE) == 0
+    sched.area_root(a) // pax#1103: the one test, where what is below this module can ask it
 }
 
 /// `prctl(PR_GET_DUMPABLE)`: 1 or 0.

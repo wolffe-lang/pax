@@ -679,7 +679,7 @@ fn pipe_make(pages: u64, now: u64) -> u64 {
     }
     var k: u64 = 0
     while k < now {
-        let pa = frames.alloc() else 0
+        let pa = frames.alloc_for(sched.self_root()) else 0
         if pa == 0 {
             while k > 0 {
                 k -= 1
@@ -1570,7 +1570,7 @@ fn ring_frames(p: u64, at: u64, n: u64) -> u64 {
         let o = (at + c) % cap
         let pg = o / PAGE
         if ppw(p, P_FRAME + pg) == 0 {
-            let pa = frames.alloc() else 0
+            let pa = frames.alloc_for(sched.self_root()) else 0
             if pa == 0 {
                 return c
             }
@@ -5224,7 +5224,7 @@ fn id_at(d: u64) -> u64 {
 /// and on the ISO way the kernel's trees listed after `/` in that fixed
 /// order. (the frame, its length)
 fn mounts_of(info: bool) -> (u64, u64) {
-    let f = frames.alloc() else 0
+    let f = frames.alloc_for(sched.self_root()) else 0
     if f == 0 {
         return (0, 0)
     }
@@ -6141,7 +6141,8 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     if has_writer(n) || tree.mapped_writer(rf(n)) {
         return (0, neg(ETXTBSY))
     }
-    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, cred.privileged(a))
+    // pax#1103: the kernel's own while the call lasts (kernel/execctx's header): one a call, dropped or made the program's
+    let o = of_new(K_FILE, n, O_RDONLY | O_EXE, true)
     if o == 0 {
         return (0, neg(ENOMEM))
     }
@@ -7002,7 +7003,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     if r == 0 || ofile.gone(r) != 0 {
         return
     }
-    let f = frames.alloc() else 0
+    let f = frames.alloc_for(sched.self_root()) else 0 // pax#1103: with none, the name is not told; the removal is done
     if f == 0 {
         return
     }

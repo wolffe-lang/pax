@@ -313,8 +313,9 @@ fn resident(pml4: u64) -> u64 {
 
 /// A fresh frame, zeroed, for a table; 0 when the allocator is empty
 /// (frame 0 is never handed out: px02 withholds the first MiB).
-fn table_frame() -> u64 {
-    let t = frames.alloc() else 0
+/// pax#1103: `root`, whether the one it is for may have the last memory.
+fn table_frame(root: bool) -> u64 {
+    let t = frames.alloc_for(root) else 0
     if t == 0 {
         return 0
     }
@@ -343,7 +344,7 @@ fn canonical(va: u64) -> bool {
 /// writable) when absent. 0 when the allocator is empty; 1 when the
 /// entry is a 2 MiB page, not a table (no table address is 1).
 fn descend(t: u64, i: u64) -> u64 {
-    descend_as(t, i, TABLE)
+    descend_as(t, i, TABLE, true)
 }
 
 /// px166 (stage 3a, unit 2): 1 when entry `i` of the table at `t` is
@@ -359,10 +360,10 @@ fn fresh(t: u64, i: u64) -> u64 {
 
 /// `descend`, an absent entry made with `flags` (TABLE, or USER_TABLE in
 /// the user half, px09).
-fn descend_as(t: u64, i: u64, flags: u64) -> u64 {
+fn descend_as(t: u64, i: u64, flags: u64, root: bool) -> u64 {
     let e = entry(t, i)
     if e & P == 0 {
-        let n = table_frame()
+        let n = table_frame(root)
         if n == 0 {
             return 0
         }
@@ -671,9 +672,11 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
 
 /// A process's PML4: a fresh zeroed table with the kernel half (entries
 /// 256-511) copied from the kernel's PML4 at `kernel`. Returns its
-/// physical address; 0 when the allocator is empty.
-pub fn new_space(kernel: u64) -> u64 {
-    let t = table_frame()
+/// physical address; 0 when the allocator is empty. pax#1103: here and in
+/// what follows for a user's space, `root` is whether the caller may have
+/// the last memory (kernel/frames' `alloc_for`), for the tables made.
+pub fn new_space(kernel: u64, root: bool) -> u64 {
+    let t = table_frame(root)
     if t == 0 {
         return 0
     }
@@ -720,13 +723,13 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
 /// the caller's) in the process structures at `pml4`, upper levels made
 /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
 /// `not_canonical` for an address outside the user half.
-pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
-    map_exact(pml4, va, pa, flags | US)
+pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64, root: bool) -> u64 ! MapError {
+    map_exact(pml4, va, pa, flags | US, root)
 }
 
 /// As map_user, but use the requested U/S bit on the first store. A
 /// remap can prepare a destination that user code must not yet access.
-pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
+pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64, root: bool) -> u64 ! MapError {
     if va % PAGE != 0 || pa % PAGE != 0 {
         return misaligned
     }
@@ -736,7 +739,7 @@ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference,
     // which another processor's frees off the kernel lock can raise inside this call (an overflow panic)
     let n4 = fresh(pml4, index(va, 4))
-    let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
+    let pdpt = descend_as(pml4, index(va, 4), USER_TABLE, root)
     if pdpt == 0 {
         return out_of_memory
     }
@@ -744,7 +747,7 @@ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return large_page
     }
     let n3 = fresh(pdpt, index(va, 3))
-    let pd = descend_as(pdpt, index(va, 3), USER_TABLE)
+    let pd = descend_as(pdpt, index(va, 3), USER_TABLE, root)
     if pd == 0 {
         return out_of_memory
     }
@@ -752,7 +755,7 @@ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return large_page
     }
     let n2 = fresh(pd, index(va, 2))
-    let pt = descend_as(pd, index(va, 2), USER_TABLE)
+    let pt = descend_as(pd, index(va, 2), USER_TABLE, root)
     if pt == 0 {
         return out_of_memory
     }
@@ -927,19 +930,19 @@ pub fn promised_at(pml4: u64, va: u64) -> bool {
 /// how many it marked; it stops at the first table it cannot make. The
 /// caller holds the promises it marks (charged before); from here the
 /// space holds them, and `free_user` gives back those it still holds.
-pub fn promise_range(pml4: u64, lo: u64, hi: u64) -> u64 {
+pub fn promise_range(pml4: u64, lo: u64, hi: u64, root: bool) -> u64 {
     var n: u64 = 0
     var va = lo
     while va < hi && va < USER_TOP {
-        let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
+        let pdpt = descend_as(pml4, index(va, 4), USER_TABLE, root)
         if pdpt <= 1 {
             return n // 0: no frame for a table; 1: a large page (none in the user half)
         }
-        let pd = descend_as(pdpt, index(va, 3), USER_TABLE)
+        let pd = descend_as(pdpt, index(va, 3), USER_TABLE, root)
         if pd <= 1 {
             return n
         }
-        let pt = descend_as(pd, index(va, 2), USER_TABLE)
+        let pt = descend_as(pd, index(va, 2), USER_TABLE, root)
         if pt <= 1 {
             return n
         }
@@ -1254,8 +1257,8 @@ fn pdpt_pages(pdpt: u64) -> u64 {
 /// promises charged before they are marked (0, everything given back,
 /// when they cannot be: strict commit refuses the fork); a present leaf
 /// keeps PROMISED.
-pub fn copy_user(src: u64, kernel: u64) -> u64 {
-    let dst = new_space(kernel)
+pub fn copy_user(src: u64, kernel: u64, root: bool) -> u64 {
+    let dst = new_space(kernel, root)
     if dst == 0 {
         return 0
     }
@@ -1275,7 +1278,7 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                             // px203: this table's promised pages, charged for the copy
                             // before one is marked; `left` of them not marked yet.
                             var left = promised_in(e2 & ADDR)
-                            if left > 0 && !frames.charge(left) {
+                            if left > 0 && !frames.charge_for(left, root) {
                                 let _f = free_user(dst)
                                 return 0
                             }
@@ -1287,20 +1290,20 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                                     // the file and the parent, copy-on-write or not
                                     // as the leaf says).
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
-                                    let r = map_user(dst, va, e1 & ADDR, 0) else 0xffff
+                                    let r = map_user(dst, va, e1 & ADDR, 0, root) else 0xffff
                                     if r == 0xffff {
                                         return give_up(dst, left)
                                     }
                                     let _p = protect_user(dst, va, e1 & (RW | US | NX | BORROWED | COW))
                                 } else if e1 == PROMISED {
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
-                                    if promise_range(dst, va, va + PAGE) != 1 {
+                                    if promise_range(dst, va, va + PAGE, root) != 1 {
                                         return give_up(dst, left)
                                     }
                                     left -= 1
                                 } else if e1 & P != 0 {
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
-                                    let pa = frames.alloc() else 0
+                                    let pa = frames.alloc_for(root) else 0
                                     if pa == 0 {
                                         return give_up(dst, left)
                                     }
@@ -1313,7 +1316,7 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                                         unsafe { ((to + k) as *u64).write_volatile(((from + k) as *u64).read_volatile()) }
                                         k += 8
                                     }
-                                    let r = map_user(dst, va, pa, 0) else 0xffff
+                                    let r = map_user(dst, va, pa, 0, root) else 0xffff
                                     if r == 0xffff {
                                         frames.free(pa)
                                         return give_up(dst, left)
@@ -1404,7 +1407,7 @@ fn in_hhdm(t: u64) -> bool {
 /// Returns the PML4's physical address. Panics by name when the
 /// allocator runs dry or the image is not where the linker put it.
 pub fn build() -> u64 {
-    let pml4 = table_frame()
+    let pml4 = table_frame(true)
     if pml4 == 0 {
         panic.fail("paging: no frame for the PML4", 0)
     }

@@ -1729,17 +1729,18 @@ pub fn switched(f: u64) -> u64 {
 /// code's translations, and every push and call into it went through
 /// QEMU's write check for code (measured on kasumi: one slot's every
 /// system call about sixty times slower, `notes/px62-mremap-and-file-mmap.md`).
-fn make_stack(s: u64) -> bool {
+/// pax#1103: `root`, whether the one it is made for may have the last memory.
+fn make_stack(s: u64, root: bool) -> bool {
     let pml4 = sv(S_PML4)
     let lo = base_of(s) + GUARD
     // px126: the slot's FPU area comes with its stack (none before
     // kernel/fpu's start, or in a kernel that never starts it).
-    if !fpu.area_new(s) {
+    if !fpu.area_new(s, root) {
         return false
     }
     var k: u64 = 0
     while k < PAGES {
-        let pa = frames.alloc() else 0
+        let pa = frames.alloc_for(root) else 0
         if pa == 0 {
             while k > 0 {
                 k -= 1
@@ -1772,7 +1773,7 @@ fn make_stack(s: u64) -> bool {
 /// A kernel thread's stack (one the kernel makes for itself, at boot or
 /// for a program it starts): no frame for it is the kernel's end.
 fn make_stack_or_die(s: u64) {
-    if !make_stack(s) {
+    if !make_stack(s, true) {
         panic.fail("sched: no frame for a stack, slot", s)
     }
 }
@@ -1812,7 +1813,8 @@ fn free_stack(s: u64) {
 /// `AREAS + s * ASPAN` (the span's top 16 KiB stays unmapped: an overrun
 /// faults instead of writing the next slot's area). False, nothing kept,
 /// when the frames are not to be had. Thread context, IF clear.
-fn make_area(s: u64) -> bool {
+/// pax#1103: `root` as `make_stack`'s.
+fn make_area(s: u64, root: bool) -> bool {
     if slot_word(s, W_AREA) != 0 {
         return true
     }
@@ -1820,7 +1822,7 @@ fn make_area(s: u64) -> bool {
     let lo = AREAS + s * ASPAN
     var k: u64 = 0
     while k < APAGES {
-        let pa = frames.alloc() else 0
+        let pa = frames.alloc_for(root) else 0
         if pa == 0 {
             while k > 0 {
                 k -= 1
@@ -2710,7 +2712,7 @@ pub fn start(pml4: u64) {
     tables(pml4, STACKS, SLOTS * SPAN)
     tables(pml4, AREAS, SLOTS * ASPAN)
     make_stack_or_die(IDLE)
-    if !make_area(MAIN) {
+    if !make_area(MAIN, true) {
         panic.fail("sched: no frame for the kernel's own process area", 0)
     }
     fpu.reset(IDLE)
@@ -2820,8 +2822,8 @@ fn park(c: u64, old: u64, all: bool) {
 /// passed here alone), then both freed by the real test once let go. One
 /// line, tests/mpx6-smp's SMP-PARK.
 pub fn park_selftest() {
-    let a = paging.new_space(sv(S_PML4))
-    let b = paging.new_space(sv(S_PML4))
+    let a = paging.new_space(sv(S_PML4), true)
+    let b = paging.new_space(sv(S_PML4), true)
     if a == 0 || b == 0 {
         log.line("sched: parked spaces: no frames for the check")
         return
@@ -2931,7 +2933,7 @@ fn start_thread(body: u64, arg: u64, cr3: u64, prog: u64) -> u64 {
     make_stack_or_die(s)
     // px126: a process the kernel starts has an area of its own; a
     // kernel thread has none.
-    if prog != 0 && !make_area(s) {
+    if prog != 0 && !make_area(s, true) {
         panic.fail("sched: no frame for a process area, slot", s)
     }
     fpu.reset(s)
@@ -3629,13 +3631,13 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     if s == SLOTS {
         return SLOTS
     }
-    if !make_stack(s) {
+    if !make_stack(s, self_root()) {
         lower_top()
         return NO_STACK // px34
     }
     // px126: a process's area, mapped now (zeroed; the caller's is copied
     // into it below).
-    if !make_area(s) {
+    if !make_area(s, self_root()) {
         free_stack(s)
         put_field(s, offset_of(Thread, stack_lo), 0)
         put_field(s, offset_of(Thread, stack_hi), 0)
@@ -3741,7 +3743,7 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     if s == SLOTS {
         return SLOTS
     }
-    if !make_stack(s) {
+    if !make_stack(s, self_root()) {
         lower_top()
         return NO_STACK // px34
     }
@@ -4060,6 +4062,21 @@ pub fn proc_word(s: u64, which: int) -> u64 {
         return field(s, offset_of(Thread, name_len))
     }
     if zombie { 1 } else { 0 }
+}
+
+/// pax#1103: whether the process whose area is `a` asks for memory as root:
+/// its effective user id is 0 (kernel/cred's `privileged`, which is this;
+/// the word read here by its place, as `real_uid` reads the real one).
+pub fn area_root(a: u64) -> bool {
+    // # Safety: `a` is a process area; word 161 < 512.
+    unsafe { ((a + 161 * 8) as *u64).read_volatile() } == 0
+}
+
+/// pax#1103: whether the running thread's process asks as root. A thread
+/// with no area is the kernel's own, and what it takes is the kernel's.
+pub fn self_root() -> bool {
+    let l = field(cur(), offset_of(Thread, lead))
+    !has_area(l) || area_root(own_area(l))
 }
 
 /// px25: the process area of the leader in slot `s` (its own).
