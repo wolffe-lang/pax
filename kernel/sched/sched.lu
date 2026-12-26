@@ -2165,9 +2165,6 @@ pub fn mm_restart() -> (u64, u64) {
 /// the outgoing thread's stack, and that thread is another processor's to
 /// resume or free once the lock is given.
 pub fn mm_gate() -> bool {
-    if klock.stray_stack() {
-        return false
-    }
     var waited = false
     while klock.level() == 1 {
         let s = cur()
