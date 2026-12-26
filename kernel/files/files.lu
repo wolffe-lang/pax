@@ -842,7 +842,6 @@ fn of_drop(o: u64) {
     let exe = fl & O_EXE != 0
     let excl = fl & O_EXCL != 0 // px79: a block device's exclusive open
     if locks(k) && ofile.word(at, O_LOCK) != 0 {
-        set_lock(i, 0) // px62: the open file's lock goes with it
         sched.wake_pipes() // a waiting `flock` may have it now
     }
     if writes(k, n, acc) {
