@@ -3191,7 +3191,6 @@ fn announce_end(s: u64, by: u64) {
 /// up leaves it here: by its W_CPU, or by the space it loaded for a thread of
 /// that process or for one that leads from it (an exec's siblings).
 fn tell_ends(from: u64) {
-    tell_late(from)
     let l = field(from, offset_of(Thread, lead))
     if l != from {
         tell_late(l)
