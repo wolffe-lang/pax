@@ -384,7 +384,7 @@ fn above_root_floor(n: u64) -> bool {
 pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
     var pa: u64 = 0
-    if above_floor() && (root || above_root_floor(1)) {
+    if above_floor() && above_root_floor(1) {
         pa = claim_free() else 0
     }
     sync.release(sync.frames(), s)
