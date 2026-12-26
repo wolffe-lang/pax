@@ -63,6 +63,10 @@ SAID = re.compile(r"user: floor pid (\d+): out of memory: the last 8 MiB are roo
 FAULTS, SAYS = {"touch": 1}, {"touch": 2, "cow": 1}
 
 
+# the lines that hold a measurement, as they should be (the self-test's)
+GOOD = {"crowd": ["~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after", "~crowd: 4 processors, 9000 calls, 12 KiB at the most, 0 KiB after"], "fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"]}
+
+
 def report(text, linux, rows=MAIN):
     """[(row, part, reasons)]: the kernel's lines about a touch past the floor are taken out and counted here, the rest is J's."""
     blocks, J.ROWS = J.blocks(text), rows
@@ -81,7 +85,7 @@ def report(text, linux, rows=MAIN):
 
 def made(parts, linux, **bad):
     """A log of these commands, each as it should be but for `bad`: {part: {what: value}}."""
-    good = {"crowd": ["~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after", "~crowd: 4 processors, 9000 calls, 12 KiB at the most, 0 KiB after"], "fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"]}
+    good = GOOD
     out = []
     for k, p in enumerate(parts, 1):
         b, pid = bad.get(p, {}), 50 * k
