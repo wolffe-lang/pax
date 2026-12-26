@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script's own directory out
 import cases  # noqa: E402
 
 START, SIZE = 8192, 262144  # sectors: the root partition, 128 MiB
