@@ -21,6 +21,11 @@
   `proc_pid_mem(5)`, `proc_pid_fd(5)`, `tty(4)`, `pts(4)` and `rmdir(2)`. Linux's answers from the same static program
   run there. No other kernel's source was consulted.
 
+## The test for a give of the kernel lock on another thread's stack
+
+- PAX at `327f7081a`: `kernel/sched`'s `run_next` and `mm_gate`, `kernel/signal`'s `on_return`, `kernel/klock`, `boot/isr.S`'s
+  common path, and `tests/mpx6-smp.d`'s own test words, lock ledger and exit probe. No other kernel's source was consulted.
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and

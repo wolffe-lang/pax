@@ -87,6 +87,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   tests/mpx3-tree has a session for them, kinds-user: `tree kinds`, a new role of its probe, run as an ordinary user on
   PAX and on Linux and compared line for line, with an NVMe disk for the one directory a virtio disk does not have.
 
+- **A test that forces a signal's delivery on another thread's stack** (pax#1109). tests/mpx6-smp has a kind `stackgive`,
+  at 2, 4 and 16 processors. A thread with a signal to take is switched in on another thread's kernel stack while its own
+  memory is held on another processor, in five shapes, 40 rounds each. The test kernel counts the times it gives the
+  kernel lock back there. STACK-GIVE wants none, and at least 20 forced cases in each shape.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast
