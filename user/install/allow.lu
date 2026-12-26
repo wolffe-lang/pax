@@ -27,6 +27,9 @@
 //! appended and fsynced at every step by `paxfat append`, so the file and
 //! a photo of the screen tell the same story after the boot.
 
+use admission
+use targetlock
+
 /// One allow-list entry.
 struct Allowed { model: str, serial: str }
 
@@ -188,7 +191,20 @@ fn partitions_of(t: Target) -> (str, int, str) {
 
 /// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
 /// output), status -1 when it could not run.
-fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
+fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) { tool_with(exe, args, work, name, -1) }
+
+/// `tool` for one that writes the target: only while the target is still the one that was admitted, and holding its lock
+/// as descriptor 8 for as long as it runs.
+fn tool_held(a: targetlock.Admitted, exe: str, args: List[str], work: str, name: str) -> (int, str) {
+    let moved = admission.again(a)
+    if moved.len != 0 {
+        eprint("target-lock-changed: {moved}; nothing more is written")
+        return (-1, "")
+    }
+    tool_with(exe, args, work, name, targetlock.to_give(a.taken))
+}
+
+fn tool_with(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str) {
     let outpath = "{work}/{name}.out"
     let errpath = "{work}/{name}.err"
     // A name runs more than once (the log's append, at every step): the
@@ -201,7 +217,8 @@ fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
         fs_close(out) else |_| {}
         return (-1, "")
     }
-    let child = os_spawn_fds(exe, args, [1, out, 2, err]) else |_| {
+    let map = if lock >= 0 then [1, out, 2, err, 8, lock] else [1, out, 2, err]
+    let child = os_spawn_fds(exe, args, map) else |_| {
         fs_close(out) else |_| {}
         fs_close(err) else |_| {}
         return (-1, "")

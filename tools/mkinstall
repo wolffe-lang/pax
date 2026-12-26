@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the Wolf installer or its pure planner witness, static on Ubuntu.
 # px115: `upgrade` builds pax-upgrade, the installer's files with user/install/pax-upgrade's main.
+# `upgrade-rows` is pax-upgrade for its rows on Linux: a plain directory as the root and an image file as the disk
+# (tests/target-lock.d/admission-rows.lu). It is never shipped.
 # pax#929: `upgrade-kinds` the upgrade planner's witness for a path whose kind the new image changes.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -12,7 +14,7 @@ fi
 # Both real builds and the compiler-free check dispatch here.
 case $mode in
     install) entry=user/install/main.lu ;;
-    upgrade) entry=user/install/pax-upgrade/main.lu ;;
+    upgrade|upgrade-rows) entry=user/install/pax-upgrade/main.lu ;;
     planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
@@ -38,8 +40,10 @@ else
     cp -R "$PAX_ROOT/user/disktools/paxpart/reader" "$w/src/"
     mkdir "$w/src/diskio"
     cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/src/diskio/"
-    if [ "$mode" = upgrade ]; then
+    cp -R "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/lockstep" "$PAX_ROOT/user/admission" "$w/src/"
+    if [ "$mode" = upgrade ] || [ "$mode" = upgrade-rows ]; then
         cp "$PAX_ROOT/user/install/pax-upgrade/"*.lu "$w/src/"
+        [ "$mode" = upgrade ] || cp "$PAX_ROOT/tests/target-lock.d/admission-rows.lu" "$w/src/admission/admission.lu"
     elif [ "$mode" != install ]; then
         cp "$PAX_ROOT/$entry" "$w/src/main.lu"
         if [ "$mode" = adopt-diagnostic ]; then
