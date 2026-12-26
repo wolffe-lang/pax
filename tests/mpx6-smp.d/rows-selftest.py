@@ -953,7 +953,10 @@ case('exitnotice: one in the control is red', nt_text(early_one=(1,)), NTA, NTR,
 case('exitnotice: too few rounds forced is red, right answers or not', nt_text(forced=19), NTA, NTR, {'WAIT-NOTICE'},
      why=r'NOT-FORCED: 19 rounds had a thread of the child held, at least 20 wanted')
 case('exitnotice: a second signal is red', nt_text(signals=2), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*signals 2')
-case('exitnotice: a signal that never came is red', nt_text(told='no', signals=0), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*told no')
+case('exitnotice: a signal that never came is red', nt_text(told='no', signals=0), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'1 of 30 forced: no SIGCHLD came .*told no .*signals 0')
+case('exitnotice: no signal, and no child at the question either, is red', nt_text(told='no', answer=0, signals=0), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'forced: two 7 .*told no answer 0 .*signals 0')
 case('exitnotice: a signal sent only once the parent asked is red', nt_text(silent=range(30)), NTA, NTR, {'WAIT-NOTICE'},
      why=r'30 of 30 forced: no SIGCHLD came though the child could be collected')
 case('exitnotice: one round so silent is red', nt_text(silent=(4,)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 30 forced: no SIGCHLD came')
