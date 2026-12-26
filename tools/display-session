@@ -166,7 +166,7 @@ def parse(text):
             p['keys'].setdefault(a[0], []).append((int(f['mouse']), seen))
         elif k == 'SILENT':
             p['silent'][a[0]] = fields(a[1:])
-        elif k in ('ONE', 'AFTER', 'AGAIN'):
+        elif k in ('ONE', 'AFTER', 'AGAIN', 'MOUSE'):
             p[k.lower()] = fields(a)
         elif k == 'MAP':
             p['map'] = (int(a[0], 16), int(a[1]))
@@ -277,8 +277,11 @@ class Judge:
                  f'the {H % 16} rows below the grid black in {len(self.margins)} dumps')
         self.keys()
         f = re.search(rb'^user: frames free (\d+) before, .*, (\d+) after\r?$', self.log, re.M)
-        self.finish(['' if f and f[1] == f[2] else f'frames free {f[1].decode()} before it, {f[2].decode()} after' if f
-                     else "no line of the frames free after it"], ', every frame given back')
+        m = p.get('mouse') or {}
+        self.finish(['no line of the frames free after it' if not f else '' if f[1] == f[2] else
+                     f'frames free {f[1].decode()} before it, {f[2].decode()} after',
+                     '' if (m.get('reads'), m.get('first'), m.get('second')) == ('2', '0', '0') else f'the reads of the mouse took {m}'],
+                    ', every frame given back, none taken by a read of the mouse')
 
     def info(self):
         b, why = self.p['blobs'], []
