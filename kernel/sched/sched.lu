@@ -3444,6 +3444,7 @@ fn reparent(c: u64, me: u64) {
         let st = field(t, offset_of(Thread, state))
         if t != c && st != FREE && field(t, offset_of(Thread, ppid)) == me {
             put_field(t, offset_of(Thread, ppid), heir)
+            if field(t, offset_of(Thread, wstop)) & END_UNTOLD != 0 { put_field(t, offset_of(Thread, wstop), 0) }
             if heir == 0 {
                 if st == ZOMBIE {
                     clear(t)
