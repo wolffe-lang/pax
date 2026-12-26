@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "b07144479dbd4362fc79733177cc99e8f52cd820e015c133f3bd9f0f4547ef4e"
+    "sha256": "bd7f152c786ecc704953e27049afb89ea0f4dcff12c0910cd387a3a1adf37648"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1149,7 +1149,7 @@
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "ed3a3c82a9957558c3174195202c9eb905f492bc5df9f6f25267dc719dc62e61"
+    "sha256": "38d25731127430a7368a6e88e9b685b22493f395cc4658769b0323f91fff789f"
   },
   "user.file_io_call": {
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
