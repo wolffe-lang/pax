@@ -1,0 +1,304 @@
+//! makeroom — room for root when no memory is left (pax#1111).
+//!
+//! The last 8 MiB are root's (kernel/frames' ROOT_FLOOR). When those are gone too, a system call or a first touch of
+//! root's that finds no frame ends an ordinary program, waits until its memory is back, and runs again from its start:
+//! root sees one call that took longer. kernel/user calls `make` for it, at the end of the failed call and holding only
+//! the kernel lock.
+//!
+//! **Who may be chosen** is said in `may_end` alone: a process that is not root's now (its effective user id), and never
+//! pid 1, a kernel thread, or one that is ending. No program can be marked as never to be ended yet; such a mark is one
+//! more line there.
+//!
+//! **Who is chosen**: the one that holds the most memory that comes back with its end (`holds`): its own pages, its
+//! untouched promised stack and its page tables; not the pages of files it maps, nor shared memory. Of two that hold the
+//! same, the younger. When the caller is a program of root's that a user started (its real user id is not 0: `sudo`,
+//! `su`, `passwd`), that user's programs come first, and everybody's only when none of them is left. With an owner go
+//! the `vfork` children in its memory.
+//!
+//! **Not at all**, and the caller has its -ENOMEM, when
+//!   - what is free and what all of them hold is less than was asked for: a request larger than the machine ends nobody;
+//!   - the caller would hold more than ROOT_NEED_FRAMES and more than the one it would end: then it is the large one.
+//!
+//! **One at a time.** Memory comes back when the last thread of a program has left the kernel, which may take a moment.
+//! While the one chosen has not given its memory back no other is chosen, for at most LATE ticks: one that waits for a
+//! disk that does not answer must not keep root out.
+//!
+//! Written from the owner's decision and the author's own design (README.md); signal(7), credentials(7) and vfork(2)
+//! for what the processes are. No Linux source; no other kernel consulted.
+
+use console
+use cred
+use frames
+use log
+use paging
+use pty
+use sched
+use scratch
+use timer
+use vm
+
+/// `make`'s answers: nobody is ended and the caller has its refusal; memory
+/// came back already, run again now; one is ending, run again in a tick.
+pub const NO: int = 0
+pub const NOW: int = 1
+pub const SOON: int = 2
+
+/// 256 MiB: what a program of root's may hold and still have an ordinary
+/// program that holds less ended for it: twice what a password check takes
+/// (user/auth/pwhash.lu, 128 MiB). It bounds nothing a program may have.
+pub const ROOT_NEED_FRAMES: u64 = 65536
+
+/// How long one that was chosen is waited for before the next is: 2 s of
+/// 100 ticks. Ending takes milliseconds; what can take longer is a disk
+/// request that is not answered.
+const LATE: u64 = 200
+
+const SIGKILL: u64 = 9
+/// The last MiB of the user half, where a process's stack is
+/// (kernel/process' STACK_TOP): what it was promised and has not touched.
+const STACKS: u64 = 0x800000
+
+/// The process chosen last (0 none), its slot, the tick, and whether it was
+/// said that none is left. All under the kernel lock.
+var chosen: u64 = 0
+var chosen_slot: u64 = 0
+var chosen_at: u64 = 0
+var said_none: bool = false
+
+/// Whether the process led by slot `s` may be ended for root: its space,
+/// or 0. A program of root's in its memory (a vfork child that is still
+/// root's) keeps it too.
+fn may_end(s: u64) -> u64 {
+    let c = sched.own_space(s)
+    if c == 0 || c == paging.live() || sched.area_root(sched.proc_area_of_leader(s)) {
+        return 0
+    }
+    var t: u64 = 0
+    while t < sched.top() {
+        if t != s && sched.in_space(t, c) && sched.area_root(sched.proc_area_of_leader(t)) {
+            return 0
+        }
+        t += 1
+    }
+    c
+}
+
+/// The frames that come back when the process led by slot `s`, whose space
+/// is `c`, ends. Its files' pages and shared memory stay.
+fn holds(s: u64, c: u64) -> u64 {
+    let (w, saved) = sched.mm_take_end(s)
+    let a = sched.space_area(s)
+    let all = paging.user_pages(c)
+    let (_size, file, shared) = if a == 0 { (all, 0, 0) } else { vm.sizes(a, c) }
+    let not_own = file + shared
+    let own = (if all > not_own { all - not_own } else { 0 }) + paging.promises(c, paging.USER_TOP - STACKS, paging.USER_TOP) + paging.table_pages(c)
+    sched.mm_give(w, saved)
+    own
+}
+
+/// The present pages of the running thread's own space.
+pub fn callers() -> u64 {
+    let (w, saved) = sched.mm_take(sched.self_slot())
+    let n = paging.user_pages(paging.live())
+    sched.mm_give(w, saved)
+    n
+}
+
+/// Whether the process whose area is `a` is one of user `u`'s.
+fn is_users(a: u64, u: u64) -> bool {
+    cred.uid(a, cred.REAL) == u || cred.uid(a, cred.EFFECTIVE) == u
+}
+
+/// Whose end gives back the most: (its slot, what it holds, what all of
+/// them hold). Slot SLOTS when there is none. With `u` not 0, one of user
+/// `u`'s when there is any.
+fn most(u: u64) -> (u64, u64, u64) {
+    var best = sched.SLOTS
+    var held: u64 = 0
+    var his = false
+    var all: u64 = 0
+    var s: u64 = 0
+    while s < sched.top() {
+        let c = may_end(s)
+        if c != 0 {
+            let n = holds(s, c)
+            all += n
+            let own = u != 0 && is_users(sched.proc_area_of_leader(s), u)
+            let more = n > held || (n == held && best != sched.SLOTS && sched.slot_pid(s) > sched.slot_pid(best))
+            if best == sched.SLOTS || (own && !his) || (own == his && more) {
+                best = s
+                held = n
+                his = own
+            }
+        }
+        s += 1
+    }
+    (best, held, all)
+}
+
+/// A request of root's for `asked` frames was refused, and undone, in the
+/// running thread. What to do: NO, NOW or SOON. The kernel lock held, no
+/// mm word.
+pub fn make(asked: u64) -> int {
+    if sched.give_back_ended() > 0 {
+        return NOW // one had ended already, and nobody had waited for it yet
+    }
+    let now = timer.ticks()
+    // # Safety: the module's own `var`s, read and written under the kernel lock.
+    let (last, slot, at) = unsafe { (chosen, chosen_slot, chosen_at) }
+    if last != 0 && now - at < LATE && sched.keeps_space(slot, last) {
+        return SOON
+    }
+    let l = sched.proc_slot(sched.self_pid())
+    let real = if l == sched.SLOTS { 0 } else { cred.uid(sched.proc_area_of_leader(l), cred.REAL) }
+    let (s, held, all) = most(real)
+    if s == sched.SLOTS {
+        none_left()
+        return NO
+    }
+    let would = callers() + asked
+    if frames.available() + all < asked || (would > ROOT_NEED_FRAMES && would > held) {
+        return NO
+    }
+    end(s, held)
+    // # Safety: as above.
+    unsafe {
+        chosen = sched.slot_pid(s)
+        chosen_slot = s
+        chosen_at = now
+        said_none = false
+    }
+    SOON
+}
+
+/// The process led by slot `s` and what else is in its memory are ended,
+/// and it is said: in the log, and on its terminal.
+fn end(s: u64, held: u64) {
+    asker()
+    log.put("ended ")
+    put_name(s)
+    log.put(" pid ")
+    log.dec(sched.slot_pid(s) as int)
+    log.put(" of user ")
+    log.dec(cred.uid(sched.proc_area_of_leader(s), cred.EFFECTIVE) as int)
+    log.put(", which held ")
+    log.dec((held * 4) as int)
+    log.put(" KiB")
+    log.end()
+    tell(s)
+    let c = sched.own_space(s)
+    let info = sched.sig_info(sched.I_KERNEL, 0, 0, 0)
+    var t: u64 = 0
+    while t < sched.top() {
+        if t != s && sched.in_space(t, c) {
+            let _child = sched.raise_pid(sched.slot_pid(t), SIGKILL, info)
+        }
+        t += 1
+    }
+    let _it = sched.raise_pid(sched.slot_pid(s), SIGKILL, info)
+}
+
+fn asker() {
+    log.at(log.WARNING)
+    log.put("user: ")
+    put_name(sched.proc_slot(sched.self_pid()))
+    log.put(" pid ")
+    log.dec(sched.self_pid() as int)
+    log.put(": out of memory: ")
+}
+
+/// Once, until another is ended: a program that asks again and again would
+/// fill the log.
+fn none_left() {
+    // # Safety: the module's own `var`, under the kernel lock.
+    let said = unsafe { said_none }
+    if said {
+        return
+    }
+    asker()
+    log.put("no ordinary program is left to end")
+    log.end()
+    // # Safety: as above.
+    unsafe { said_none = true }
+}
+
+/// Byte `k` of the name of the program slot `s` runs.
+fn name_byte(s: u64, k: u64) -> u8 {
+    // # Safety: k is below the name's length (kernel/sched's record of it).
+    unsafe { ((sched.proc_word(s, 6) + k) as *u8).read_volatile() }
+}
+
+fn name_length(s: u64) -> u64 {
+    if s == sched.SLOTS {
+        return 0
+    }
+    let n = sched.proc_word(s, 7)
+    if n < 15 { n } else { 15 }
+}
+
+fn put_name(s: u64) {
+    let n = name_length(s)
+    var k: u64 = 0
+    while k < n {
+        log.put_byte(name_byte(s, k) as int)
+        k += 1
+    }
+}
+
+// --- the line on its terminal -------------------------------------------------
+
+/// Byte `k` of the line: this processor's name buffer (256 bytes), which no
+/// call uses once it has failed.
+fn stage(k: u64, b: u8) -> u64 {
+    // # Safety: k < 256: the name (15), a pid (20) and the text (90).
+    unsafe { ((scratch.addr(scratch.NAME) + k) as *u8).write_volatile(b) }
+    k + 1
+}
+
+fn stage_text(k: u64, s: str) -> u64 {
+    var n = k
+    for b in s.bytes() {
+        n = stage(n, b as int as u8)
+    }
+    n
+}
+
+fn stage_number(k: u64, v: u64) -> u64 {
+    var p: u64 = 1
+    while v / p >= 10 {
+        p = p * 10
+    }
+    var n = k
+    while p > 0 {
+        n = stage(n, (v / p % 10 + 48) as int as u8)
+        p = p / 10
+    }
+    n
+}
+
+/// One line on the terminal of the process led by slot `s`, before it ends,
+/// so that whoever sits there knows why. As the terminal's own output, on a
+/// line of its own; dropped when the terminal takes no more, never waited
+/// for.
+fn tell(s: u64) {
+    let t = sched.proc_word(s, 12)
+    if t == 0 {
+        return
+    }
+    var n = stage_text(0, "\n")
+    let len = name_length(s)
+    var k: u64 = 0
+    while k < len {
+        n = stage(n, name_byte(s, k))
+        k += 1
+    }
+    n = stage_text(n, " (pid ")
+    n = stage_number(n, sched.slot_pid(s))
+    n = stage_text(n, ") was ended: the system's memory ran out and root needed it.\n")
+    let at = scratch.addr(scratch.NAME)
+    if t == sched.CONSOLE {
+        console.put_kernel(at, n)
+    } else if t >= console.PTY0 && pty.live(t - console.PTY0) && console.oq_room(t) >= n + 2 {
+        let _put = pty.slave_put(t - console.PTY0, at, n, true)
+    }
+}
