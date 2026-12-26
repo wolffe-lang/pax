@@ -175,8 +175,8 @@
 //! thread's stack until boot/isr.S loads the resumed frame's. While it does,
 //! `pax_klock_resumed` alone may give the lock back: given any earlier,
 //! another processor resumes that thread, or frees its stack, under this one
-//! (pax#1109). `stray_stack` says so; kernel/sched's `mm_gate`, which a
-//! signal's delivery reaches after a switch, then does not wait off the lock,
+//! (pax#1109). `stray_stack` says so: a signal's delivery (kernel/signal's
+//! `on_return`), which runs after a switch too, then does not pass the gate,
 //! and `give_for_call` and `leave` stop the kernel by name (`klock: given
 //! back on another thread's stack`). `halt_given_back` is the machine's end
 //! and never returns, so it asks nothing.
