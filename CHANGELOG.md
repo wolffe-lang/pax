@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A command line cannot take root's last 8 MiB** (pax#1103). `sudo`, or any set-user-ID program of root's, starts when only
+  that memory is left, and until now its whole command line came from there: up to 256 KiB for each start, and one start at a
+  time on each processor, so on a machine with 32 processors a user could hold all of it. Now 16 KiB of a command line do, and
+  the rest is asked for as the user who typed it: with memory full, a longer one is refused, ENOMEM. Nothing changes while there
+  is memory, or when root makes the call. The number is `ROOT_ARG_FRAMES` in kernel/execctx.
+
 - **Two parts of the kernel no longer share one word of each process's record.** The mark that a touch of memory found none left
   (kernel/vm) and the count that tells a reader without the kernel lock whether a descriptor's words are whole (kernel/files) were
   both word 6097. The first wrote over the second, so when memory had just run out a small read could take a descriptor that was
@@ -53,10 +59,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   process that gives root up keeps what it was promised as root.
 
   A set-user-ID program of root's starts there for any user, so `sudo` can. For that call the kernel holds one page and
-  one open file of its own until the call ends, and the program's arguments, 256 KiB at the most, are root's too. There
-  are never more such calls at once than processors.
+  one open file of its own until the call ends, and 16 KiB of the program's arguments are root's too. There are never
+  more such calls at once than processors.
 
-  tests/mpx4-ready runs a new program, floor: seventeen rows, one for each kind of memory and for root's side of each.
+  tests/mpx4-ready runs a new program, floor: eighteen rows, one for each kind of memory and for root's side of each.
 
 - **Open files are no longer counted for the whole system** (pax#1102). The kernel kept 2,048 for all processes
   together, and a running program holds one for its own file, so two processes of one user could leave nobody, root
