@@ -66,6 +66,15 @@ accounts, and all four read one password file:
   forgets it). `-S` reads the password from standard input, and `-n` refuses
   rather than ask.
 
+**When memory has run out, root still gets in.** The last 8 MiB are root's.
+When a request of root's needs more than is left, the ordinary program that
+holds the most memory is ended, at once, and its terminal says `NAME (pid N)
+was ended: the system's memory ran out and root needed it.` A password check
+takes 128 MiB, so a login, a connection to the ssh service, or any user's `su`
+or `sudo` can set this off; for `su` and `sudo` that user's own programs go
+first. Programs of root's are never ended for it. There is no way yet to mark
+another program as one to keep.
+
 **No image ships a password.** The live USB and the dev and release images
 have no `/etc/shadow`, so every account is locked. The dev and release images
 boot to a root shell, as they always have, and the live USB's entry still lets

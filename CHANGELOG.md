@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Root can always get in when memory has run out** (pax#1111). A password check takes 128 MiB, so when an ordinary program had
+  taken all memory nobody could log in to stop it, not even root: the last 8 MiB are root's, and they are not enough. Now a
+  request of root's that finds no memory ends the ordinary program that holds the most, waits until its memory is back, and is
+  then answered. The program's terminal and the kernel's log say so. When a user started the program of root's that asks
+  (`sudo`, `su`, `passwd`), that user's own programs go first. Nothing of root's is ended, and nobody is when it would not be
+  enough or when root's own program is the large one (over 256 MiB, and larger than the one that would end). What a program that
+  has already ended still held is given back first. An ordinary user's request is refused as before.
+
 - **A command line cannot take root's last 8 MiB** (pax#1103). `sudo`, or any set-user-ID program of root's, starts when only
   that memory is left, and until now its whole command line came from there: up to 256 KiB for each start, and one start at a
   time on each processor, so on a machine with 32 processors a user could hold all of it. Now 16 KiB of a command line do, and

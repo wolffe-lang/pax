@@ -1220,10 +1220,45 @@ processors cannot both have the last frame above the floor.
   has and what it was promised (its stack), and asks as a user from then on.
 - A fork copies what its caller has mapped, so a process that holds most of
   memory cannot fork, root's included.
-- At the floor nobody can log in: a password check alone takes 128 MiB.
-  What is running goes on, and a small service starts again.
+- A password check takes 128 MiB. At the floor that is not there, and an
+  ordinary program ends for it (below).
 - A set-user-ID program of root's asks as root, whoever started it. So a user
   who starts enough of them takes the last 8 MiB through them.
+
+### Root's request makes room (pax#1111)
+
+When a system call or a first touch of root's finds no frame, not even
+of the last 8 MiB, an ordinary program is ended, and the call or the
+touch is made again once its memory is back. Root sees one call that took
+longer. So root can log in, by the console or by ssh, and use `sudo`,
+when a program has taken everything.
+
+| module | what |
+|---|---|
+| `frames/` | notes that root was refused on this processor (`root_refused`, `forget_root`); an ordinary user's refusal is not noted |
+| `makeroom/` | new: who is ended (`may_end`, `most`), or that nobody is; ends it, and says so |
+| `user/` | at the end of a call that failed and undid itself (`room_for`), and of a refused touch (`touch_again`): ask `makeroom`, then run it again |
+| `sched/` | `wait_and_repeat`, a tick's wait that leaves the frame alone; `give_back_ended`, the memory of what has ended given back now and not at the next fork or wait |
+
+- **Who:** the one that holds the most of its own, which is what comes
+  back: its pages, its promised stack, its page tables. Files it maps and
+  memory it shares are not counted; they stay. Of two alike, the younger.
+- When a user started the program of root's that asks (`sudo`, `su`,
+  `passwd`), that user's programs first, another's when there is none left.
+- A program of root's is never ended, nor pid 1. A service under its own
+  account can be. No program can be marked as never to be ended yet.
+- It is ended at once, by SIGKILL, with a line in the log and one on its
+  terminal. One at a time: the next only when the first one's memory is
+  back and not enough, or has not come back in 2 s (a disk that does not
+  answer).
+- **Nobody is ended**, and root has -ENOMEM, when all of them together
+  would not be enough, and when the caller would hold more than 256 MiB
+  (`ROOT_NEED_FRAMES`, twice a password check) and more than the one it would
+  end.
+- The calls: `mmap`, `brk`, `mremap`, `mprotect`, fork, clone, `execve`,
+  `pipe`, `socket`, `socketpair`, `open`, `write`, the epoll and eventfd
+  ones. A `write` that moved some bytes has its count, as ever.
+- `accept` is not among them: a connection it finds no memory for is closed.
 
 ## The firmware's machine (px76)
 
