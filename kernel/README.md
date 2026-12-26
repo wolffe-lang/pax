@@ -2189,6 +2189,10 @@ kernel/sched). A file read made there could meet a change half made, so each suc
   `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
   after 1 s (at 4 GHz, as a shootdown's) is a named panic.
 - **A descriptor's words** are stored by kernel/files' `install` between two moves of `A_FDSEQ`: odd means under change.
+  Its even store is also what publishes an inode: everything of the record is written before it. The first inode number
+  never used (kernel/tree's `S_NEXT`) is not: it moves before the record's first store, so it says only how far the table
+  reaches. A reader without the lock may load it while another processor makes a file, so both sides are atomic, and it
+  never falls (tests/mpx6-smp.d/inode-publish.py: READ-INODE-PUBLISH-STATIC).
 - **The process area** moves at an exec by a thread that is not the leader. `exec_alone` ends the other threads, waits
   for the permits open, then moves it.
 - The kernel lock is never given back while an inode is barred: a thread ended there would leave it barred.
