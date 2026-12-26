@@ -20,6 +20,9 @@
               is root still
      suid     with less than that left, a user starts a set-user-ID program
               of root's, and cannot start another
+     args     with less than that left, a user starts that program with
+              16 KiB of arguments, and not with a byte more; root's own
+              start, and a user's with memory to spare, take 100,000
      execs    with less than that left, programs that do not start, each
               for another reason, 200 times: what the kernel took for the
               call comes back
@@ -688,6 +691,56 @@ static void part_suid(void)
     say("\n");
 }
 
+/* --- the arguments of a start that will run as root ------------------------ */
+static char *longer; /* than one argument may be (128 KiB) */
+static int bytes; /* of the three arguments, each with its NUL */
+static void run_long(void)
+{
+    char *v[] = { (char *)"/fl.suid", (char *)"hello", longer, 0 }, *none[] = { 0 };
+    longer[bytes - 9 - 6 - 1] = 0;
+    execve(v[0], v, none);
+    _exit(100 + (errno < 100 ? errno : 99));
+}
+
+static struct child start_long(int n, int uid)
+{
+    bytes = n;
+    return start(run_long, uid);
+}
+
+static const char *how(struct child *c, char *b, size_t cap)
+{
+    tell(c);
+    int s = status_of(c->k);
+    close(c->go);
+    close(c->up);
+    if (s == 7)
+        return "it ran as root";
+    if (s > 100 && s < 200)
+        snprintf(b, cap, "%s", ename(s - 100));
+    else
+        snprintf(b, cap, "status %d", s);
+    return b;
+}
+
+static int make_programs(void);
+static void remove_programs(void);
+static void part_args(void)
+{
+    char b[4][32];
+    const char *r[4];
+    int made = make_programs();
+    struct child c[4] = { start_long(16384, USER), start_long(16385, USER), start_long(100000, 0), start_long(100000, USER) };
+    fill(LOW);
+    for (int i = 0; i < 3; i++)
+        r[i] = how(&c[i], b[i], sizeof b[i]);
+    empty();
+    r[3] = how(&c[3], b[3], sizeof b[3]);
+    remove_programs();
+    say("~args: %s; under 8 MiB left, a user starts root's program with 16384 bytes of arguments: %s, with 16385: %s; ", made ? "made" : "not made", r[0], r[1]);
+    say("root starts it with 100000: %s; a user with memory to spare: %s\n", r[2], r[3]);
+}
+
 /* Why `path` does not start with this first argument, or 0 (it cannot be: a
    program that starts does not come back). */
 static int no_start(const char *path, const char *arg)
@@ -697,7 +750,6 @@ static int no_start(const char *path, const char *arg)
     return errno;
 }
 
-static char *longer; /* than one argument may be (128 KiB) */
 static int each_way(int *e)
 {
     int now[5] = { no_start("/fl.plain", "x"), no_start("/fl.suid", (char *)8), no_start("/fl.suid", longer), no_start("/fl.text", "x"), no_start("/fl.none", "x") };
@@ -803,11 +855,10 @@ static void part_crowd(void)
     remove_programs();
     /* a call holds the page of its path, and an open file whose record may
        need a page of records and one that leads to it, twice over: 5 pages.
-       One that would run as root holds its arguments too, here the one that
-       is too long, up to 32 pages before it is refused. What is kept for the
-       next call is one page of each */
+       One that would run as root holds 4 pages of its arguments too. What is
+       kept for the next call is one page of each */
     say("~crowd: %s; %d of %d processes, %s calls: ", made ? "made" : "not made", ended, CROWD, S->n >= 200 ? "enough" : "too few");
-    say("%s", least > 0 && before - least <= cpus * 37 * 4 + 8 ? "never more held than the processors' share; " : "too much held; ");
+    say("%s", least > 0 && before - least <= cpus * 9 * 4 + 8 ? "never more held than the processors' share; " : "too much held; ");
     say("%s\n", after_it >= before - 8 ? "as much memory after" : "less memory after");
     say("~crowd: %ld processors, %ld calls, %ld KiB at the most, %ld KiB after\n", cpus, S->n * 5, before - least, before - after_it);
 }
@@ -909,7 +960,7 @@ static void part_cost(void)
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "touch", part_touch }, { "cow", part_cow }, { "fork", part_fork }, { "thread", part_thread },
     { "pipe", part_pipe }, { "proc", part_proc }, { "file", part_file }, { "both", part_both }, { "root", part_root }, { "gaveup", part_gaveup },
-    { "vfork", part_vfork }, { "suid", part_suid }, { "execs", part_execs }, { "crowd", part_crowd }, { "rootend", part_rootend }, { "cost", part_cost },
+    { "vfork", part_vfork }, { "suid", part_suid }, { "args", part_args }, { "execs", part_execs }, { "crowd", part_crowd }, { "rootend", part_rootend }, { "cost", part_cost },
 };
 
 int main(int argc, char **argv)

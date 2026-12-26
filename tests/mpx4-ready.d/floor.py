@@ -24,7 +24,7 @@ _spec = importlib.util.spec_from_file_location("epollmany_judge", os.path.join(H
 J = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(J)
 
-PARTS = "mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid execs crowd rootend".split()
+PARTS = "mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid args execs crowd rootend".split()
 MAIN = tuple(("F-" + p.upper(), p) for p in PARTS)
 COST = (("F-COST", "cost"),)
 AT = "the last 8 MiB left; ended 0"
@@ -43,7 +43,8 @@ J.OWN = {
     "gaveup": ["~gaveup: mapped as root ok, then as a user: its bytes there, its stack ok, one page more refused with ENOMEM; ended 0"],
     "vfork": ["~vfork: the child, a user, is refused with ENOMEM and ends 3; its parent, root: ok"],
     "suid": ["~suid: made; root's set-user-ID program: it ran as root; another: ENOMEM"],
-    "execs": ["~execs: made; 200 rounds alike: an ordinary program ENOMEM; one that would run as root: a bad pointer EFAULT, a long string E2BIG, no program ENOEXEC; no file ENOENT; ended 0; as much memory after"],
+    "args": ["~args: made; under 8 MiB left, a user starts root's program with 16384 bytes of arguments: it ran as root, with 16385: ENOMEM; root starts it with 100000: it ran as root; a user with memory to spare: it ran as root"],
+    "execs": ["~execs: made; 200 rounds alike: an ordinary program ENOMEM; one that would run as root: a bad pointer EFAULT, a long string ENOMEM, no program ENOEXEC; no file ENOENT; ended 0; as much memory after"],
     "rootend": ["~rootend: root is refused with ENOMEM; a program then uses 512 KiB of its stack: ok, ended 0; given back: ok"],
 }
 def crowd(own):
@@ -111,6 +112,9 @@ def selftest():
               ("the parent of a vfork refused", {"vfork": {"own": [J.OWN["vfork"][0].replace("root: ok", "root: ENOMEM")]}}, ["F-VFORK"]),
               ("sudo cannot start", {"suid": {"own": [J.OWN["suid"][0].replace("it ran as root", "ENOMEM")]}}, ["F-SUID"]),
               ("a user's program starts", {"suid": {"own": [J.OWN["suid"][0].replace("another: ENOMEM", "another: it ran")]}}, ["F-SUID"]),
+              ("a byte more starts too", {"args": {"own": [J.OWN["args"][0].replace("16385: ENOMEM", "16385: it ran as root")]}}, ["F-ARGS"]),
+              ("16 KiB do not start", {"args": {"own": [J.OWN["args"][0].replace("arguments: it ran as root", "arguments: ENOMEM")]}}, ["F-ARGS"]),
+              ("root's own start is held to it", {"args": {"own": [J.OWN["args"][0].replace("100000: it ran as root", "100000: ENOMEM")]}}, ["F-ARGS"]),
               ("a call kept a page", {"execs": {"own": [J.OWN["execs"][0].replace("as much memory after", "5000 KiB before, 4200 after")]}}, ["F-EXECS"]),
               ("another errno the second time", {"execs": {"own": [J.OWN["execs"][0].replace("rounds alike", "rounds not alike")]}}, ["F-EXECS"]),
               ("a crowd held more", {"crowd": {"own": ["~crowd: made; 32 of 32 processes, enough calls: too much held; as much memory after", "~crowd: 4 processors, 9000 calls, 640 KiB at the most, 0 KiB after"]}}, ["F-CROWD"]),
