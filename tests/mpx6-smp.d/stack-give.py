@@ -6,9 +6,15 @@ loads the incoming one's; another processor may resume that thread, or free its 
       the test kernel's own copy (lockled.lu: STACKS, SPAN, STACK_SLOTS), which STACK-GIVE counts by, is the same
   (b) `release` is called by `give_for_call`, `leave`, `pax_klock_resumed` (boot/isr.S calls it on the frame it resumes) and
       `halt_given_back` (the machine's end) alone; the first two call `own_stack_only` before they give anything
-  (c) what runs after a switch (kernel/signal's `on_return`, kernel/sched's `run_next`, kernel/user's `hand_back`) reaches a
-      give through kernel/sched's `mm_gate` alone, whose first statement refuses on a stray stack
-Calls are followed by name (`module.function(` and `function(`): a call through an address is not seen.
+  (c) what runs after a switch (kernel/signal's `on_return`, kernel/sched's `run_next`, kernel/user's `hand_back`, and all
+      that kernel/user calls after `serve`, which may have switched) reaches a give through kernel/sched's `mm_gate` alone,
+      whose first statement refuses on a stray stack
+  (d) each call of `run_next` is the last thing its function does: the frame goes back at once
+  (e) this row read every function there is: one it cannot read could hide a give
+  (f) the test kernel counts every give for a wait: ledger.patch puts `ledger_gave_call` on the line before each
+      `give_for_call`, so STACK-GIVE cannot miss one added later
+Calls are followed by name (`module.function(` and `function(`), and `pax_call5`'s by the function it names. No other call
+through an address is seen, nor what a caller between `run_next` and `on_return` does with the frame it was given.
 Usage: stack-give.py ROOT | --selftest"""
 import pathlib
 import re
@@ -22,27 +28,51 @@ RELEASERS = {'give_for_call', 'leave', 'pax_klock_resumed', 'halt_given_back'}
 STRAY = ('pub fn stray_stack() -> bool { let sp = unsafe { pax_rsp() } sp >= STACKS && sp - STACKS < SLOTS * SPAN && '
          '(sp - STACKS) / SPAN != percpu.current() }')
 GATE = 'pub fn mm_gate() -> bool { if klock.stray_stack() { return false } '
-FN = re.compile(r'^(?:pub |export )*fn (\w+)\(.*?^\}', re.M | re.S)
+FN = re.compile(r'^(?:pub |export )*fn (\w+)\(', re.M)
+ANY = re.compile(r'^[ \t]*(?:pub |export )*fn \w+\(', re.M)
+QUIET = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*')
+FIVE = re.compile(r'\bpax_call5\((?:(\w+) as u64)?')
 CALL = re.compile(r'(?:\b(\w+)\.)?\b(\w+)\(')
 
 
+def plain(text):
+    """The source with its comments gone and its strings empty: a brace left is a block's."""
+    return QUIET.sub(lambda m: '' if m[0][0] == '/' else '""', text)
+
+
 def functions(files):
-    """{(module, name): body}, comments and spacing gone."""
+    """{(module, name): body}, comments, strings and spacing gone; a body ends where its first brace closes."""
     out = {}
     for path, text in files.items():
-        mod = path.split('/')[-1][:-3]
-        for m in FN.finditer(re.sub(r'//.*', '', text)):
-            out[mod, m[1]] = re.sub(r'\s+', ' ', m[0])
+        mod, text = path.split('/')[-1][:-3], plain(text)
+        for m in FN.finditer(text):
+            end, depth = text.find('{', m.end()), 0
+            while 0 <= end < len(text):
+                depth += (text[end] == '{') - (text[end] == '}')
+                end += 1
+                if depth == 0:
+                    out[mod, m[1]] = re.sub(r'\s+', ' ', text[m.start():end])
+                    break
     return out
+
+
+def called(fns, f, text):
+    """The functions named by the calls in `text`, a part of `f`'s body; and the `pax_call5`s whose target is not a known one."""
+    out = [((m[1] or f[0]), m[2]) for m in CALL.finditer(text)]
+    lost = 0
+    for m in FIVE.finditer(text):
+        to = [k for k in fns if k[1] == m[1]]
+        out += to
+        lost += len(to) != 1
+    return [c for c in out if c in fns], lost
 
 
 def reached(fns, start):
     """{function: its caller} for everything called from `start`, by name."""
     seen, todo = {start: None}, [start]
     for f in todo:
-        for m in CALL.finditer(fns[f]):
-            c = (m[1] or f[0], m[2])
-            if c in fns and c not in seen:
+        for c in called(fns, f, fns[f])[0]:
+            if c not in seen:
                 seen[c] = f
                 todo.append(c)
     return seen
@@ -75,7 +105,11 @@ def judge(files):
             why.append(f'(b) klock.{n} does not check its stack before it gives the lock')
     if not re.search(r'if stray_stack\(\) \{ panic\.fail\(', fns.get(('klock', 'own_stack_only'), '')):
         why.append('(b) klock.own_stack_only does not stop on a stray stack')
-    for start in AFTER:
+    after = list(AFTER)
+    for k, b in sorted(fns.items()):
+        if k[0] == 'user' and k[1] != 'serve' and re.search(r'\bserve\(', b):
+            after += [c for c in called(fns, k, b[b.index('serve(') + 6:])[0] if c not in after]
+    for start in after:
         if start not in fns:
             why.append(f'(c) no {".".join(start)}')
             continue
@@ -88,6 +122,30 @@ def judge(files):
                 while seen[path[-1]]:
                     path.append(seen[path[-1]])
                 why.append('(c) after a switch the lock can be given on the old stack: ' + ' > '.join('.'.join(p) for p in reversed(path)))
+    for k, b in sorted(fns.items()):
+        if called(fns, k, b)[1]:
+            why.append(f'(c) {".".join(k)} calls through an address this row cannot follow')
+    for k, b in sorted(fns.items()):
+        if k[0] == 'sched' and k[1] != 'run_next' and len(re.findall(r'\brun_next\(', b)) != len(re.findall(r'\brun_next\(\) \}', b)):
+            why.append(f'(d) {".".join(k)} does something after run_next has switched')
+    there = sum(len(ANY.findall(plain(x))) for p, x in files.items() if p.startswith('kernel/'))
+    if there != len(fns):
+        why.append(f'(e) {there} functions in the kernel, {len(fns)} read')
+    gives = {}
+    for p, x in files.items():
+        n = len(re.findall(r'\bklock\.give_for_call\(', plain(x))) if p.startswith('kernel/') else 0
+        if n:
+            gives[p] = n
+    counted, at = {}, None
+    lines = files.get(LEDGER, '').split('\n')
+    for i, line in enumerate(lines):
+        if line.startswith('+++ b/'):
+            at = line[6:]
+        if re.match(r'\+\s*testwords\.ledger_gave_call\(\)$', line) and re.match(r'[ +]\s*klock\.give_for_call\(\)', lines[i + 1]):
+            counted[at] = counted.get(at, 0) + 1
+    for p in sorted(set(gives) | set(counted)):
+        if gives.get(p, 0) != counted.get(p, 0):
+            why.append(f'(f) {p}: {gives.get(p, 0)} gives for a wait, {counted.get(p, 0)} counted right before them in ledger.patch')
     return why
 
 
@@ -258,7 +316,7 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     root = pathlib.Path(sys.argv[1])
     why = judge({str(p.relative_to(root)): p.read_text() for p in sorted((root / 'kernel').rglob('*.lu')) if not p.name.startswith('kmain')} |
-                {LOCKLED: (root / LOCKLED).read_text()})
+                {p: (root / p).read_text() for p in (LOCKLED, LEDGER)})
     print('FAIL STACK-GIVE-STATIC: ' + '; '.join(why) if why else
           'PASS STACK-GIVE-STATIC: after a switch the kernel lock is given on the resumed frame alone; every other give checks its stack')
     sys.exit(1 if why else 0)
