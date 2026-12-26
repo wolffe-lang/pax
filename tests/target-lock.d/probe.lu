@@ -8,6 +8,8 @@
 //!     mount FILE MAJOR:MINOR           point HEX TYPE | refused WORD
 //!     table IMAGE SECTORS START SIZE   uuid UUID | refused WORD
 //!     state ROOT                       a state's word
+//!     records CURRENT DATABASE         good | current-invalid | database-invalid (two files)
+//!     packages ROOT                    never | idle | blocked
 //!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
 //!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
 //!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
@@ -82,6 +84,20 @@ fn main() -> int {
             (mut n).push(targetlock.sectors_read(b))
         }
         print(if targetlock.sizes_ok(n[0], n[1], n[2]) then "good" else "refused")
+        return 0
+    }
+    if what == "records" {
+        let c = fs_read_bytes(a[1]) else |_| { return 2 }
+        let d = fs_read_bytes(a[2]) else |_| { return 2 }
+        let word = targetlock.records_read(c, d)
+        print(if word == "" then "good" else word)
+        return 0
+    }
+    if what == "packages" {
+        let fd = fs_open_mode(a[1], 48) else |_| { return refused("unopened") }
+        let p = targetlock.packages(fd, me)
+        if p.why.len > 0 { eprint(p.why) }
+        print(p.state)
         return 0
     }
     if what == "table" {

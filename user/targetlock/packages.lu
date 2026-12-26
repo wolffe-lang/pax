@@ -1,0 +1,11 @@
+//! What a root's package state allows (docs/BOOT.md, "One lock for an installed system"). Only read, and only under the
+//! lock.
+
+/// `never` (packages were never set up here), `idle` (sound, and nothing unfinished) or `blocked`, with why.
+pub struct Packages { state: str, why: str }
+
+/// Whether a commit record and the generation it names are sound: "", `current-invalid` or `database-invalid`.
+pub fn records_read(current: List[byte], database: List[byte]) -> str { "unanswered" }
+
+/// The state of the root held as `root`, whose files must be `owner`'s.
+pub fn packages(root: int, owner: int) -> Packages { Packages { state: "unanswered", why: "" } }
