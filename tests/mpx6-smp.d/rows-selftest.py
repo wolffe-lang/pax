@@ -918,9 +918,10 @@ def np_text(shapes=(), forced=15, done=True, word=True, skipped=(900, 19), **bad
     return out + ('EXIT-PROMPT done\n' if done else '')
 
 
-def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, more=None, untold=(), untold_one=(), prompt=None, **bad):
+def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, more=None, untold=(), untold_one=(), silent=(), silent_one=(), prompt=None, **bad):
     """A boot; `early` the two-thread rounds answered 0 at the signal, `forced` how many had a thread held, `untold` the
-    rounds whose wait ran out before the signal came, `bad` a field of round two 7 written otherwise."""
+    rounds whose wait ran out before the child had ended, `silent` those whose wait ran out with the child there to collect
+    and no signal, sent only once the parent asked, `bad` a field of round two 7 written otherwise."""
     out = (('testwords: pax.slowleave=200 (a test kernel): a thread ended in place held 20 ticks on its application '
             'processor before it is switched off\n') if word else '') + head('exitnotice') + PDS + block('start', proc(4))
     for k, n in (('one', 5), ('two', 30)):
@@ -932,6 +933,8 @@ def nt_text(early=(), early_one=(), forced=30, word=True, cut=None, more=None, u
             d = dict(told='yes', answer=0 if e else pid, status='0x500', signals=1)
             if r in (untold if k == 'two' else untold_one):
                 d.update(told='no', answer=0)
+            if r in (silent if k == 'two' else silent_one):
+                d.update(told='no')
             if k == 'two' and r == 7:
                 d.update(bad)
             out += (f'WAIT-NOTICE {k} {r} child {pid} told {d["told"]} answer {d["answer"]} status {d["status"]} collected yes late-ms '
@@ -951,6 +954,12 @@ case('exitnotice: too few rounds forced is red, right answers or not', nt_text(f
      why=r'NOT-FORCED: 19 rounds had a thread of the child held, at least 20 wanted')
 case('exitnotice: a second signal is red', nt_text(signals=2), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*signals 2')
 case('exitnotice: a signal that never came is red', nt_text(told='no', signals=0), NTA, NTR, {'WAIT-NOTICE'}, why=r'forced: two 7 .*told no')
+case('exitnotice: a signal sent only once the parent asked is red', nt_text(silent=range(30)), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'30 of 30 forced: no SIGCHLD came though the child could be collected')
+case('exitnotice: one round so silent is red', nt_text(silent=(4,)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 30 forced: no SIGCHLD came')
+case('exitnotice: one such in the control is red', nt_text(silent_one=(1,)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 5 control: no SIGCHLD came')
+case('exitnotice: one such beside rounds not read is red', nt_text(silent=(20,), untold=range(11)), NTA, NTR, {'WAIT-NOTICE'},
+     why=r'1 of 19 forced: no SIGCHLD came')
 case('exitnotice: a wait that ran out before the signal is no reading of its round, the others judged', nt_text(untold=(3, 9)), NTA, NTP, set(),
      says=r'28 of 28 rounds forced .*; 2 rounds not read')
 case('exitnotice: such rounds never make the fault', nt_text(early=(4,), untold=(3, 9)), NTA, NTR, {'WAIT-NOTICE'}, why=r'1 of 28 forced: SIGCHLD came')
