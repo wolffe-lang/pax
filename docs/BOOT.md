@@ -1896,6 +1896,10 @@ refused until it is repaired. If the state is gone but that record, its temporar
 kernel is there, the state was lost. A tool that writes gets the lock as descriptor 8 and so holds it for as long as it
 runs, also when `pax-boot` was killed: the next program is refused until that write has ended.
 
+On a root without the lock, such a tool gets what `pax-boot` does hold there. On a mounted root that is the root
+directory's lock, which every program takes first. On the running root nobody locks the directory, so it is `pax-boot`'s
+own lock, `/var/lib/pax-boot/lock`: that keeps out another `pax-boot`, and no other program.
+
 `tests/mpx6-install --only target-lock` runs the shared cases (`tests/target-lock.d/cases.py`), which another program
 that takes this lock can run too. `tests/target-lock.d/shared` holds its data as plain files, and
 `tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real mounts in a guest. `--only pax-boot` includes `pax-boot`'s own rows under the lock, and
