@@ -177,7 +177,7 @@ fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
         return
     }
     let has_staged = staged.is == "there" || witness_staged.is == "there"
-    let had_one = witness.is == "there" || evidence.is == "there" || evidence_staged.is == "there"
+    let had_one = witness.is == "there"
     if lock.is == "gone" && !had_one && !has_staged {
         s.state = "absent"
         return
