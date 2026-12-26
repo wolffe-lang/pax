@@ -630,6 +630,7 @@ def given(rows, root, fd, wait=''):
     def eight():
         if fd >= 0:
             os.dup2(fd, 8, inheritable=True)
+            os.set_inheritable(8, True)  # it may have been 8 already
     return subprocess.Popen([rows.program, 'adopt', str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, bufsize=0, env=env, preexec_fn=eight, close_fds=False)
 
