@@ -524,7 +524,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
         'TSC-AFTER', 'TSC-AFTER-FALLBACK', 'STACK-GIVE', 'WAIT-NOTICE',
-        'WAITID-NOTICE', 'TRACE-NOTICE-PROC', 'TRACE-NOTICE-THREAD', 'TRACE-NOTICE-BLOCK', 'NOTICE-HEIR',
+        'WAITID-NOTICE', 'TRACE-NOTICE-PROC', 'TRACE-NOTICE-THREAD', 'TRACE-NOTICE-BLOCK', 'NOTICE-HEIR', 'NOTICE-PROMPT',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
         'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
@@ -557,6 +557,10 @@ NT_FORCED = 20
 NX_ROWS = {'waitid': 'WAITID-NOTICE', 'proc': 'TRACE-NOTICE-PROC', 'thread': 'TRACE-NOTICE-THREAD', 'block': 'TRACE-NOTICE-BLOCK',
            'heir': 'NOTICE-HEIR'}
 NX_ROUNDS = {'one': 3, 'two': 25}
+# NOTICE-PROMPT (`EXIT-PROMPT` lines): the rounds of each shape, how many must be forced, and the returns whose look for work
+# was skipped that show the kernel remembered "nothing to take" (a held thread's 200 ms are 20 ticks of a spinning parent)
+NP_ROUNDS, NP_FORCED = 15, 10
+NP_SKIPPED = {'calls': 200, 'spins': 10}
 # The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
 # the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
 # wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
@@ -2436,6 +2440,46 @@ elif a.kind == 'exitnotice':
         if pan:
             why.append(f'the kernel said: {pan[0][:300]}')
         say(row, why, [f'{len(forced)} of {len(got["two"])} rounds forced, {len(got["one"])} control rounds: each told, and each answered the child and its status'])
+    # The parent told while it runs (notice-probe.h's `EXIT-PROMPT` lines): its handler within 3 s of the child's exit_group,
+    # one signal, and the child answered by the one question asked then. Where the kernel counts the returns whose look was
+    # skipped, a forced round must also have had some, or it says nothing about a remembered "nothing to take".
+    row, why, info = 'NOTICE-PROMPT', [], []
+    if not word:
+        no_reading(row, 'no `testwords: pax.slowleave=MS (a test kernel)` line: not a test kernel given the word')
+    else:
+        for shape, least in NP_SKIPPED.items():
+            xs = [x for x in lines('EXIT-PROMPT') if re.match(rf'{shape} \d+ ', x)]
+            if len(xs) != NP_ROUNDS:
+                why.append(f'{len(xs)} of {NP_ROUNDS} `{shape}` rounds')
+            bad = {}
+            for x in xs:
+                if kv(x, 'told') != 'yes':
+                    w = 'the running parent never took a SIGCHLD' if kv(x, 'signals') == 0 else 'the running parent took it late'
+                elif kv(x, 'answer') == 0:
+                    w = 'SIGCHLD came and wait4 answered 0'
+                elif kv(x, 'answer') != kv(x, 'child') or kv(x, 'status') != '0x500':
+                    w = 'a wrong answer'
+                elif kv(x, 'signals') != 1:
+                    w = 'more than one signal for one end'
+                else:
+                    continue
+                bad.setdefault(w, []).append(x)
+            why += [f'{len(v)} of {len(xs)} {shape}: {w}, such as `{v[0]}`' for w, v in bad.items()]
+            on = [x for x in xs if str(kv(x, 'child')) in held]
+            seen = [kv(x, 'skipped') for x in on if isinstance(kv(x, 'skipped'), int)]
+            counted = any(n >= 0 for n in seen)
+            forced = [n for n in seen if not counted or n >= least]
+            if len(forced) < NP_FORCED:
+                why.append(f'{shape}: NOT-FORCED: {len(on)} rounds had a thread of the child held, {len(forced)} of them '
+                           + (f'with at least {least} looks skipped, ' if counted else '') + f'at least {NP_FORCED} wanted')
+            info.append(f'{shape}: {len(forced)} of {len(xs)} rounds forced, '
+                        + (f'{min(forced, default=0)} looks skipped at least' if counted else 'this kernel skips no look'))
+        if 'EXIT-PROMPT done' not in text:
+            why.append('no `EXIT-PROMPT done`')
+        pan = bad_lines()
+        if pan:
+            why.append(f'the kernel said: {pan[0][:300]}')
+        say(row, why, info)
 elif a.kind == 'zerocheck':
     # The zeroing check. The test kernel given `pax.zerocheck` fills each page it is about to zero for a process with
     # 0x5a bytes first and counts each zeroing by its site; it reads each new page table just after its zeroing (a
