@@ -1401,6 +1401,9 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if n == 0 {
         return 0
     }
+    if !on_volume(i) && off + n <= ig(i, I_SIZE) {
+        return write_barred(pml4, i, off, buf, n)
+    }
     bar_readers(i)
     let r = write_barred(pml4, i, off, buf, n)
     unbar_readers(i)
