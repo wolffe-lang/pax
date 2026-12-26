@@ -523,7 +523,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
         'MM-MREMAP-OFFLOCK', 'MEM-MREMAP-WORK', 'MEM-MREMAP-MOVE', 'MEM-MREMAP-RACES', 'MEM-RSS-CHECK',
-        'TSC-AFTER', 'TSC-AFTER-FALLBACK',
+        'TSC-AFTER', 'TSC-AFTER-FALLBACK', 'STACK-GIVE',
         'ZERO-MMAP', 'ZERO-BRK', 'ZERO-STACK', 'ZERO-BSS', 'ZERO-REUSE', 'ZERO-DONTNEED', 'ZERO-TABLES',
         'CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW',
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP']
@@ -543,6 +543,12 @@ TSC_WORD = "testwords: pax.tscafter (a test kernel): each relative wait's tick r
 TSC_WORKERS = 4
 TSC_WAITS = 500
 TSC_LATE_PER_MILLE = 20
+# STACK-GIVE (the stackgive kind, pax#1109): the probe's shapes (stack-probe.h), their rounds, and the least forced cases
+# in each; and the shipped guard's panic, a part of its line (a processor's number follows it)
+SG_SHAPES = ['block', 'tick', 'exit', 'die', 'end']
+SG_ROUNDS = 40
+SG_FORCED = 20
+SG_GUARD = "klock: given back on another thread's stack"
 # The ZERO-* rows (the zerocheck kind, at 1 and at 16 processors): the test kernel's word line; each probe step's row,
 # the least pages every worker reads in it (zero-probe.h; the bss step's the image's bss, about 49 pages, of which 32
 # wanted) and the zeroing sites whose fill its pages had; each site's least fills a green boot shows, a worker's share
@@ -561,7 +567,7 @@ ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'detail', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
+                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late', 'stackgive',
                                                   'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck', 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'clock'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
@@ -2267,6 +2273,63 @@ elif a.kind == 'rsscheck':
             why.append('no `SMP-RSS done` line')
         info.append(f'steps {" ".join(RSS_STEPS)}')
         say(row, why, info)
+elif a.kind == 'stackgive':
+    # pax#1109: a processor that has switched threads stands on the outgoing thread's kernel stack until boot/isr.S loads
+    # the incoming one's. A wait for a busy mm word made there gives the kernel lock back, and another processor may then
+    # resume the outgoing thread, or free its stack, under this one. The test kernel counts, right before every give for
+    # a wait, where the processor stands: STACK-GIVE wants no give on another thread's stack. No give is also what a boot
+    # that forced nothing shows, so each shape wants SG_FORCED forced cases: gives on another's stack (a kernel that has
+    # the fault) and mm words found held there and waited for with the lock kept (one that has not) together. And at
+    # least one give on a thread's own stack in the boot, or the look proved nothing. The count is said as the first
+    # gives are made and after each shape, so a boot that dies still has its number.
+    row = 'STACK-GIVE'
+    why, info = [], []
+    if SMPDEBUG_LINE not in text:
+        no_reading(row, f'no `{SMPDEBUG_LINE}` line: not a test kernel')
+    else:
+        KEYS = ('own', 'stray', 'switched-in', 'exposed', 'takes', 'busy', 'cycles', 'longest')
+        COUNT = re.compile(r'^testwords: stackgive ' + ' '.join(rf'{k} 0x([0-9a-f]+)' for k in KEYS) + '$', re.M)
+        stray = own = 0
+        parts = re.split(r'^STACK-GIVE shape (\w+) begins$', text, flags=re.M)
+        seen = dict(zip(parts[1::2], parts[2::2]))
+        for shape in SG_SHAPES:
+            body = seen.get(shape)
+            if body is None:
+                why.append(f'{shape}: never began')
+                continue
+            m, d = COUNT.search(body), re.search(rf'^STACK-GIVE shape {shape} rounds (\d+) done (\d+)$', body, re.M)
+            said = [int(x) for x in re.findall(r"^testwords: stackgive: give (\d+) of the kernel lock on another thread's stack", body, re.M)]
+            if not m or not d:
+                n = max(said, default=0)
+                stray += n
+                why.append(f"{shape}: cut short{f', at least {n} gives on another thread' + chr(39) + 's stack' if n else ''}")
+                continue
+            c = dict(zip(KEYS, (int(x, 16) for x in m.groups())))
+            stray, own, forced = stray + c['stray'], own + c['own'], c['stray'] + c['busy']
+            info.append(f"{shape}: {c['stray']} gives on another thread's stack; {forced} forced cases ({c['exposed']} exposed at the "
+                        f"switch), {c['busy']} waited with the lock kept, {c['cycles']} cycles, the longest {c['longest']}; "
+                        f"{d[2]} of {d[1]} rounds did their work")
+            if c['stray']:
+                why.append(f"{shape}: {c['stray']} gives on another thread's stack, 0 wanted")
+            if forced < SG_FORCED:
+                why.append(f'{shape}: NOT-FORCED: {forced} forced cases, at least {SG_FORCED} wanted')
+            if int(d[1]) != SG_ROUNDS or d[1] != d[2]:
+                why.append(f'{shape}: {d[2]} of {d[1]} rounds did their work, {SG_ROUNDS} wanted')
+        pan = bad_lines()
+        if pan:
+            guard = [x for x in pan if SG_GUARD in x]
+            why.insert(0, f'the kernel stopped itself at such a give: {guard[0][:300]}' if guard else f'the kernel said: {pan[0][:300]}')
+        elif 'STACK-GIVE done' not in text:
+            why.append('no `STACK-GIVE done` line')
+        if not own and not stray and len(seen) == len(SG_SHAPES):
+            why.append("no give for a wait on a thread's own stack: the look proved nothing")
+        if stray:
+            why.insert(0, f"{stray} gives of the kernel lock on another thread's stack, 0 wanted")
+        info.append(f"{own} gives on the running thread's own stack")
+        if why:
+            fail(row, '; '.join(why[:8]), why[8:] + info)
+        else:
+            ok(row, '; '.join(info))
 elif a.kind == 'zerocheck':
     # The zeroing check. The test kernel given `pax.zerocheck` fills each page it is about to zero for a process with
     # 0x5a bytes first and counts each zeroing by its site; it reads each new page table just after its zeroing (a
@@ -4702,7 +4765,7 @@ elif heap_reads:
 # checked from the start, and no word taken out of rank anywhere in the boot
 LOCKLED_KINDS = ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'wake',
                  'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff', 'futexoff', 'remap', 'rsscheck',
-                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b')
+                 'tscwait', 'tscfallback', 'zerocheck', 'text', 'acct', 'rp3b', 'stackgive')
 if a.lockled and a.kind in LOCKLED_KINDS:
     why = []
     if SMPDEBUG_LINE not in text:

@@ -828,6 +828,51 @@ def rss_text(per=70, frees=6, miss=0, steps=RSS_STEPS, bad=None, flat=None, stop
         out += f'testwords: rsscheck comparisons {n} frees {frees if i == len(steps) - 1 else min(i, frees)} mismatches {miss}\n'
     end = 'SMP-RSS done\n' + tail() if done else ''
     return head('rsscheck') + PDS + (RSSW if word else '') + block('start', proc(4)) + out + end
+# pax#1109 (STACK-GIVE, the stackgive kind)
+SGA = ['--kind', 'stackgive', '--smp', '4', '--lockled']
+SGP = {'STACK-GIVE', 'LOCK-RANK-CLEAN'}
+SGN = ['block', 'tick', 'exit', 'die', 'end']
+
+
+def sg_text(stray={}, busy={}, own=2, done={}, cut='', at='', tail='', word=True):
+    """A boot: `stray` and `busy` by shape (0 and 38 by default), `cut` a shape that ends the boot with `at`."""
+    out = head('stackgive') + (PDS if word else '') + block('start', proc(4))
+    for s in SGN:
+        out += f'STACK-GIVE shape {s} begins\n'
+        k = stray.get(s, 0)
+        out += ''.join(f"testwords: stackgive: give {i + 1} of the kernel lock on another thread's stack, cpu {i % 4}\n" for i in range(min(k, 3)))
+        if s == cut:
+            return out + at
+        b = busy.get(s, 0 if k else 38)
+        if word:
+            out += (f'testwords: stackgive own 0x{own:016x} stray 0x{k:016x} switched-in 0x{44:016x} exposed 0x{39:016x} '
+                    f'takes 0x{50:016x} busy 0x{b:016x} cycles 0x{b * 9000:016x} longest 0x{9999:016x}\n')
+        out += f'STACK-GIVE shape {s} rounds 40 done {done.get(s, 40)}\n'
+    return out + 'STACK-GIVE done\n' + tail + block('end', proc(4)) + 'SMP-PROBE done\nhalt\n'
+
+
+SGR = SGP - {'STACK-GIVE'}
+SGALL = {s: 39 for s in SGN}
+SGUARD = "PANIC klock: given back on another thread's stack, cpu  0x0000000000000003\npanic: halt\n"
+case('stackgive green', sg_text(), SGA, SGP, set(), says=r"block: 0 gives on another thread's stack; 38 forced cases")
+case('stackgive green under TCG', sg_text(), SGA, SGP, set(), meta=TCG)
+case('stackgive: gives on another stack in every shape: red by their number', sg_text(stray=SGALL), SGA, SGR, {'STACK-GIVE'},
+     why=r"195 gives of the kernel lock on another thread's stack, 0 wanted; block: 39 gives")
+case('stackgive: one such give in one shape is red', sg_text(stray={'die': 1}, busy={'die': 38}), SGA, SGR, {'STACK-GIVE'},
+     why=r'1 gives of the kernel lock .*; die: 1 gives')
+case('stackgive: a boot that dies of one still has its number', sg_text(stray={'tick': 9}, cut='tick',
+     at='PANIC page fault vector 14 error 0x10 rip 0x2 rsp 0x1 frame 0x1 cr2 0x2\n'), SGA, SGR, {'STACK-GIVE'},
+     why=r'3 gives of the kernel lock .*the kernel said: .*PANIC page fault.*tick: cut short, at least 3 gives')
+case("stackgive: the shipped guard's panic is red, not a boot that never ran", sg_text(stray={'block': 1}, cut='block', at=SGUARD),
+     SGA, SGR, {'STACK-GIVE', 'SMP-KLOCK'}, why=r"1 gives .*the kernel stopped itself at such a give: .*klock: given back on another thread's stack, cpu  0x0+3")
+case("stackgive: the guard's panic with no count before it is red", sg_text(cut='block', at=SGUARD), SGA, SGR, {'STACK-GIVE', 'SMP-KLOCK'},
+     why=r'the kernel stopped itself at such a give')
+case('stackgive: a shape that forced too little is red, no give or not', sg_text(busy={'exit': 19}), SGA, SGR, {'STACK-GIVE'},
+     why=r'exit: NOT-FORCED: 19 forced cases, at least 20 wanted')
+case('stackgive: a look that saw no give at all is red', sg_text(own=0), SGA, SGR, {'STACK-GIVE'}, why=r'the look proved nothing')
+case('stackgive: a round whose signal did nothing is red', sg_text(done={'end': 39}), SGA, SGR, {'STACK-GIVE'}, why=r'end: 39 of 40 rounds did their work')
+case('stackgive: a boot that went quiet is red', sg_text(cut='exit'), SGA, SGR, {'STACK-GIVE'}, why=r'exit: cut short.*die: never began.*no `STACK-GIVE done`')
+case('stackgive on a kernel that is no test kernel is no reading', sg_text(word=False), SGA, set(), {'LOCK-RANK-CLEAN'}, noread={'STACK-GIVE'})
 RSA = ['--kind', 'rsscheck', '--smp', '4', '--lockled']
 RSP = {'MEM-RSS-CHECK', 'LOCK-RANK-CLEAN', 'SMP-PIN', 'SMP-NOHEAP'}
 case('rsscheck green', rss_text(), RSA, RSP, set(), says=r'1190 reads of the count compared with the walk and 6 frees')
