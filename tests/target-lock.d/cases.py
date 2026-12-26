@@ -590,6 +590,30 @@ SWAPS = [
 ]
 
 
+def holders(rows):
+    """Each of the two locks held alone, by holder.c: the refusal must name that one."""
+    program = rows.work / 'holder'
+    subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-D_DARWIN_C_SOURCE', '-Wall', '-Wextra', '-Werror',
+                    str(Path(__file__).resolve().with_name('holder.c')), '-o', str(program)], check=True, timeout=60)
+    for what, state, other, place, want, word in (
+            ('lock', 'complete', 'free', 'mounted', 'refused 7 locked', HELD),
+            ('lock', 'complete', 'free', 'running', 'refused 7 locked', HELD),
+            ('claim', 'complete', 'free', 'mounted', 'refused 7 locked', CLAIMED),
+            ('claim', 'complete', 'free', 'running', 'held complete', ''),
+            ('claim', 'absent', 'none', 'mounted', 'refused 7 locked', CLAIMED)):
+        r = rows.tree('holder', TREES[state])
+        before = sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        p = subprocess.Popen([program, r, what, 'exclusive'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             bufsize=0)
+        got = [told(p), told(p, b'\n')]
+        answer, err = rows.ask('take', r, 'exclusive', place)
+        end(p)
+        after_ = sorted((str(p), p.lstat().st_ino, p.lstat().st_mtime_ns) for p in r.rglob('*'))
+        rows.row(f'TL-holder {what}-{state}-{place}',
+                 got == ['held', other] and answer == want and word in err and before == after_ and p.returncode == 0,
+                 f'{got} {answer!r} {err!r}')
+
+
 def swaps(rows):
     for when in ('before-the-lock', 'after-the-lock'):
         for name, change in SWAPS:
@@ -745,6 +769,7 @@ def main():
         states(rows, no_skip)
     if 'take' in groups:
         takes(rows)
+        holders(rows)
         swaps(rows)
     if 'shared' in groups:
         shared_rows(rows)
