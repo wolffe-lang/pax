@@ -10,8 +10,8 @@ const NAME: str = "pax-update"
 const STAGED: str = "pax-update.new"
 const WITNESS: str = "target-lock"
 const WITNESS_STAGED: str = "target-lock.new"
-const SHARED: int = 1
-const EXCLUSIVE: int = 2
+const EVIDENCE: str = "package-state" // the package tool's record that this root was initialized
+const EVIDENCE_STAGED: str = "package-state.new"
 
 /// What a root holds, and the handles it was read through. Close it with `look_close`.
 /// `state`: `absent` (no trace of a lock), `incomplete` (enrollment was cut before it published one), `lock-only`
@@ -159,20 +159,24 @@ fn look_from(root: int, owner: int) -> Seen {
     s
 }
 
-/// The state, from the four names that are traces of a lock.
+/// The state, from the names that are traces of a lock. The package tool records that a root was initialized only
+/// where there is a lock, so its record without one says that the lock was lost.
 fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
     let lock = name_in(lib, NAME)
     let staged = name_in(lib, STAGED)
     let witness = name_in(etc, WITNESS)
     let witness_staged = name_in(etc, WITNESS_STAGED)
-    for n in [lock.is, staged.is, witness.is, witness_staged.is] {
+    let evidence = name_in(etc, EVIDENCE)
+    let evidence_staged = name_in(etc, EVIDENCE_STAGED)
+    for n in [lock.is, staged.is, witness.is, witness_staged.is, evidence.is, evidence_staged.is] {
         if n == "unknown" {
             s.why = "a name cannot be looked at"
             return
         }
     }
     let has_staged = staged.is == "there" || witness_staged.is == "there"
-    if lock.is == "gone" && witness.is == "gone" && !has_staged {
+    let had_one = witness.is == "there" || evidence.is == "there" || evidence_staged.is == "there"
+    if lock.is == "gone" && !had_one && !has_staged {
         s.state = "absent"
         return
     }
@@ -182,8 +186,8 @@ fn traces(mut s: Seen, d: Dirs, lib: int, etc: int, dev: int, owner: int) {
         return
     }
     if lock.is == "gone" {
-        if witness.is == "there" {
-            s.why = "{WITNESS} says there was a lock, and {NAME} is gone"
+        if had_one {
+            s.why = "{if witness.is == "there" then WITNESS else EVIDENCE} says there was a lock, and {NAME} is gone"
             return
         }
         s.state = "incomplete"
@@ -285,40 +289,37 @@ fn refuse(seen: Seen, claim: int, word: str, why: str) -> Taken {
     Taken { word: word, code: if word == "locked" then 7 else 1, why: why, seen: none, claim: -1 }
 }
 
+const CLAIM_HELD: str = "another program has locked the root directory"
+const LOCK_HELD: str = "another program holds the update lock"
+
 /// Take the lock: shared (1) for a reader, exclusive (2) for a writer. Nothing read before this returns may be used
 /// for a decision. A state without a lock is refused, except `absent`, which is returned as it is.
 ///
-/// `claim` says when the root directory itself is locked too, exclusively and first: `never` on a running system,
-/// where any user could hold it; `absent` on another mounted root that has no lock; `always` in the offline session
-/// that can enroll, so that the way from the directory's lock to a new lock file has no gap.
+/// On a `mounted` root the root directory itself is locked too, first and in the same kind. A root that has no lock yet
+/// is so protected while one is made, and the way from the directory's lock to a new lock file has no gap. On the
+/// running root it is never done: any user can open `/`, and could stop every update by locking it.
 pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
-    let claim = if mounted then "always" else "never"
-    var held = -1
-    if claim == "always" {
-        held = fs_open_mode(path, DIR) else |e| {
+    var claim = -1
+    if mounted {
+        claim = fs_open_mode(path, DIR) else |e| {
             return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
         }
-        let word = lock_try(held, EXCLUSIVE)
-        if word != "" { return refuse(look(path, owner), held, word, "") }
+        let word = lock_try(claim, kind)
+        if word != "" { return refuse(look(path, owner), claim, word, CLAIM_HELD) }
     }
     let s = look(path, owner)
-    if held >= 0 && s.root >= 0 && !same_object(held, s.root) {
-        return refuse(s, held, "target-lock-changed", "{path} is another directory now")
+    if claim >= 0 && s.root >= 0 && !same_object(claim, s.root) {
+        return refuse(s, claim, "target-lock-changed", "{path} is another directory now")
     }
-    if s.state == "absent" {
-        if claim == "absent" {
-            let word = lock_try(s.root, EXCLUSIVE)
-            if word != "" { return refuse(s, held, word, "") }
-        }
-    } else if s.state == "lock-only" || s.state == "complete" {
+    if s.state == "lock-only" || s.state == "complete" {
         let word = lock_try(s.lock, kind)
-        if word != "" { return refuse(s, held, word, "") }
-    } else {
-        return refuse(s, held, "target-lock-{s.state}", s.why)
+        if word != "" { return refuse(s, claim, word, LOCK_HELD) }
+    } else if s.state != "absent" {
+        return refuse(s, claim, "target-lock-{s.state}", copy s.why)
     }
     let why = confirm(path, owner, s)
-    if why != "" { return refuse(s, held, "target-lock-changed", why) }
-    Taken { word: "", code: 0, why: "", seen: s, claim: held }
+    if why != "" { return refuse(s, claim, "target-lock-changed", why) }
+    Taken { word: "", code: 0, why: "", seen: s, claim: claim }
 }
 
 /// Let go of everything `acquire` holds, the lock first.
@@ -330,13 +331,32 @@ pub fn release(t: Taken) {
 /// A target that may be read and written: its lock is held and its disk is proven.
 pub struct Admitted { word: str, code: int, why: str, taken: Taken, proof: Proof }
 
-/// Take `path`'s lock, prove its disk under it, and hold the marker to that disk.
+/// Take `path`'s lock as `acquire` does, prove its disk under it, and hold the marker to that disk. A root with no lock
+/// is proven too, so no program can be sent from one root to another one's disk.
 pub fn admit(path: str, owner: int, kind: int, mounted: bool) -> Admitted {
-    Admitted {
-        word: "unanswered", code: 1, why: "", taken: refuse(look(path, owner), -1, "unanswered", ""),
-        proof: prove(-1),
+    let t = acquire(path, owner, kind, mounted)
+    if t.word != "" {
+        return Admitted { word: copy t.word, code: t.code, why: copy t.why, taken: t, proof: unproven("") }
     }
+    let p = prove(t.seen.root)
+    let word = if p.why != "" {
+        "target-disk-unproven"
+    } else if t.seen.state != "absent" && t.seen.uuid != p.uuid {
+        "target-lock-foreign"
+    } else {
+        ""
+    }
+    if word != "" {
+        release(t)
+        proof_close(p)
+    }
+    var why = copy p.why
+    if word == "target-lock-foreign" { why = "the marker names {t.seen.uuid}, the disk is {p.uuid}" }
+    Admitted { word: word, code: if word == "" then 0 else 1, why: why, taken: t, proof: p }
 }
 
 /// Let go of an admitted target.
-pub fn dismiss(a: Admitted) {}
+pub fn dismiss(a: Admitted) {
+    proof_close(a.proof)
+    release(a.taken)
+}
