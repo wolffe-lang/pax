@@ -9,6 +9,8 @@ What a row wants is epollmany.py's list: Linux's lines, PAX's own lines, status 
 back, nothing left. Lines that hold a measurement are held to a bound here:
   O-COST   with 20,000 open files held, an open and close, a program started and a flock take at most twice their time
            with none held
+  O-EDGE   a file nobody else has open, opened and closed with 0 to 40 pipes open: the slowest takes at most 1.5
+           times the median of them all, read again up to five times before it is believed
   O-HOLD   a file with 20,000 openers: the rename under 10 ms, the unlink under 1 ms
   O-MOST   (asked for by name, in a boot of its own) the same with every opener one user can make, at least 500,000:
            the figures are printed and not judged
@@ -33,6 +35,13 @@ def cost(own):
     return ["%s takes %.2f times as long" % (n, int(v) / 100) for n, v in zip(("an open and close", "a program", "a flock"), m.groups()) if int(v) > 200]
 
 
+def edge(own):
+    m = re.match(r"~edge: up to 40 pipes open, opened (\d+) of (\d+): ns with none [1-9]\d*, median ([1-9]\d*), slowest (\d+) with (\d+), taken again (\d) times\Z", own[0]) if len(own) == 1 else None
+    if not m or m[1] != m[2] or int(m[2]) != 450 * (41 + int(m[6])):
+        return ["PAX's own lines are %r" % own]
+    return ["with %s pipes open it takes %s ns, the median is %s, and it was taken again %s times" % (m[5], m[4], m[3], m[6])] if 2 * int(m[4]) > 3 * int(m[3]) else []
+
+
 def one_file(part, least, bounds):
     def test(own):
         m = re.match(r"~%s: (\d+) openers in (\d+) processes; renamed ok, removed ok, its link right 2 of 2; (\d+) ended 0\Z" % part, own[0]) if len(own) == 2 else None
@@ -49,7 +58,7 @@ def one_file(part, least, bounds):
 J.PROGRAM = "openmany"
 MAIN = (("O-MANY", "many"), ("O-KINDS", "kinds"), ("O-EXEC", "exec"), ("O-EVENTS", "events"), ("O-WRITER", "writer"),
         ("O-LOCK", "lock"), ("O-NAMES", "names"), ("O-STALE", "stale"), ("O-NOMEM", "nomem"), ("O-RESERVE", "reserve"),
-        ("O-COST", "cost"), ("O-HOLD", "hold"), ("O-COUNT", "count"))
+        ("O-COST", "cost"), ("O-EDGE", "edge"), ("O-HOLD", "hold"), ("O-COUNT", "count"))
 MOST = (("O-MOST", "most"),)
 J.OWN = {
     "names": ["~names: as moved 300, others as they were 20", "~names: as removed 300, others as they were 20"],
@@ -59,7 +68,7 @@ J.OWN = {
     "count": ["~count: a file opened 100 times: file-nr +100, open-files +100, open-nodes +0",
               "~count: closed: +0, +0, +0; the most there can be: %d" % UNLIMITED],
 }
-J.MEASURED = {"cost": cost, "hold": one_file("hold", 20000, (10000, 1000)), "most": one_file("most", 500000, None)}
+J.MEASURED = {"cost": cost, "edge": edge, "hold": one_file("hold", 20000, (10000, 1000)), "most": one_file("most", 500000, None)}
 J.REFUSED = {}
 J.KILLED = {"lock": 1}
 # with no memory, mmap and execve name their own refusals (kernel/vm's, kernel/process's), as often as they are asked
@@ -74,6 +83,7 @@ def report(text, linux, rows=MAIN):
 def made(parts, linux, **bad):
     """A log of these commands, each as it should be but for `bad`: {part: {what: value}}."""
     good = {"cost": ["~cost: 20000 held; hundredths of the time with none: open and close 104, a program 99, flock 200", "~cost: with none, ns: open and close 900, a program 400000, flock 300"],
+            "edge": ["~edge: up to 40 pipes open, opened 18450 of 18450: ns with none 1000, median 1200, slowest 1800 with 31, taken again 0 times"],
             "hold": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 20 ended 0", "~hold: us: rename 2000, unlink 12"],
             "most": ["~most: 520000 openers in 511 processes; renamed ok, removed ok, its link right 2 of 2; 511 ended 0", "~most: us: rename 60000, unlink 15"]}
     out = []
@@ -101,6 +111,9 @@ def selftest():
              ("an open 2.01 times as long", {"cost": {"own": ["~cost: 20000 held; hundredths of the time with none: open and close 201, a program 99, flock 100", "~cost: with none, ns: open and close 900, a program 400000, flock 300"]}}, ["O-COST"]),
              ("fewer held than asked", {"cost": {"own": ["~cost: 2000 held; hundredths of the time with none: open and close 100, a program 99, flock 100", "~cost: with none, ns: open and close 900, a program 400000, flock 300"]}}, ["O-COST"]),
              ("a cost with no lines", {"cost": {"own": []}}, ["O-COST"]),
+             ("one place slower, five times over", {"edge": {"own": ["~edge: up to 40 pipes open, opened 20700 of 20700: ns with none 1000, median 1200, slowest 1801 with 31, taken again 5 times"]}}, ["O-EDGE"]),
+             ("one place slow once", {"edge": {"own": ["~edge: up to 40 pipes open, opened 18900 of 18900: ns with none 1000, median 1200, slowest 1300 with 6, taken again 1 times"]}}, []),
+             ("the file not there", {"edge": {"own": ["~edge: up to 40 pipes open, opened 0 of 18450: ns with none 1000, median 1200, slowest 1300 with 3, taken again 0 times"]}}, ["O-EDGE"]),
              ("a long unlink", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 20 ended 0", "~hold: us: rename 2000, unlink 1001"]}}, ["O-HOLD"]),
              ("a holder that failed", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 19 ended 0", "~hold: us: rename 2000, unlink 10"]}}, ["O-HOLD"]),
              ("a count left up", {"count": {"own": [J.OWN["count"][0], J.OWN["count"][1].replace("+0, +0, +0", "+0, +0, +1")]}}, ["O-COUNT"]),

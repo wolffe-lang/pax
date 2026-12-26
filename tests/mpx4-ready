@@ -102,7 +102,7 @@
 #      objects open; no memory; 100 eventfds; /proc/pax-ready's counts;
 #      each with every frame back and nothing left.
 #   T11 how many open files (pax#1102; peer and none):
-#      tests/mpx4-ready.d/openmany.py's thirteen rows, one a part of
+#      tests/mpx4-ready.d/openmany.py's fourteen rows, one a part of
 #      user/net/openmany: 5,000 held at once, each kind past 2,048, programs
 #      started beside them, 3,000 eventfds, writers, locks, names, dead
 #      registrations, no memory, root's reserve, what they cost, and counts.
@@ -715,7 +715,7 @@ PY
         # --- T11: how many open files ------------------------------------------------------
         ref=$out/openmany
         mkdir -p "$ref"
-        for part in many kinds exec events writer lock names stale nomem reserve cost hold count; do
+        for part in many kinds exec events writer lock names stale nomem reserve cost edge hold count; do
             lk=$(linux_line "/bin/openmany $part")
             [ -z "$lk" ] || cp "$lx/$lk.out" "$ref/$part.out"
         done

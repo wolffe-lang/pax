@@ -20,6 +20,8 @@
               and an epoll object, root is not
      cost     (PAX) open, execve and flock beside 20,000 open files, against
               beside none
+     edge     (PAX) a file nobody else has open, opened and closed with 0 to
+              40 pipes open: one more never costs much more
      hold     (PAX) one file with 20,000 openers renamed and removed
      most     (PAX) the same with as many openers as one user can make; run
               alone, it needs 4 GiB
@@ -711,6 +713,82 @@ static int cost(void)
     return 0;
 }
 
+#define OTHERS 40
+#define TRIES 9
+#define AGAIN 5
+static int others[OTHERS][2], held, seen, taken;
+
+/* Pipes opened or closed until `n` are open: two open files each. */
+static void hold_pipes(int n)
+{
+    while (held < n && pipe(others[held]) == 0)
+        held++;
+    while (held > n) {
+        held--;
+        close(others[held][0]);
+        close(others[held][1]);
+    }
+}
+
+/* The least of nine takes of 50 opens and closes, with `k` pipes open. */
+static uint64_t edge_at(int k)
+{
+    const char *lone = "/etc/pax-run"; /* read at boot; nobody has it open now */
+    uint64_t least = ~0ULL;
+    hold_pipes(k);
+    for (int j = 0; j < TRIES; j++) {
+        uint64_t a = tsc();
+        for (int i = 0; i < 50; i++) {
+            int f = open(lone, O_RDONLY);
+            seen += f >= 0;
+            taken++;
+            close(f);
+        }
+        a = tsc() - a;
+        if (a < least)
+            least = a;
+    }
+    return least;
+}
+
+/* The others are pipes and one more opener of this program: a new file's
+   inode would keep memory of its own when it is gone. A machine that did
+   something else for a moment can make one place slow, and never the same
+   place twice: so the slowest is taken again, with as many pipes open as it
+   had, until it is within the row's bound or has been slow AGAIN times. */
+static int edge(void)
+{
+    if (on_pax()) {
+        uint64_t t[OTHERS + 1], s[OTHERS + 1], u = per_us();
+        int slow = 0, again = 0, most = 0, more = open(self, O_RDONLY);
+        for (int k = 0; k <= OTHERS; k++)
+            t[k] = edge_at(k);
+        most = held;
+        for (;;) {
+            slow = 0;
+            for (int k = 0; k <= OTHERS; k++) {
+                s[k] = t[k];
+                if (t[k] > t[slow])
+                    slow = k;
+            }
+            qsort(s, OTHERS + 1, sizeof s[0], by_size);
+            if (2 * t[slow] <= 3 * s[OTHERS / 2] || again == AGAIN)
+                break;
+            uint64_t b = edge_at(slow);
+            again++;
+            if (b < t[slow])
+                t[slow] = b;
+        }
+        hold_pipes(0);
+        close(more);
+        say("~edge: up to %d pipes open, opened %d of %d: ", most, seen, taken);
+        say("ns with none %llu, median %llu, ", (unsigned long long)(t[0] * 1000 / u / 50), (unsigned long long)(s[OTHERS / 2] * 1000 / u / 50));
+        say("slowest %llu with %d, taken again %d times\n", (unsigned long long)(t[slow] * 1000 / u / 50), slow, again);
+    }
+    say("edge: done\n");
+    return 0;
+}
+
 static void one_file(const char *part, int procs, int uid, int each)
 {
     uint64_t u = per_us(), t[4];
@@ -802,6 +880,8 @@ int main(int argc, char **argv)
         return reserve();
     if (!strcmp(w, "cost"))
         return cost();
+    if (!strcmp(w, "edge"))
+        return edge();
     if (!strcmp(w, "hold")) {
         if (on_pax())
             one_file("hold", 20, 0, HELD);
@@ -816,6 +896,6 @@ int main(int argc, char **argv)
     }
     if (!strcmp(w, "count"))
         return count();
-    say("usage: openmany many|kinds|exec|events|writer|lock|names|stale|nomem|reserve|cost|hold|most|count\n");
+    say("usage: openmany many|kinds|exec|events|writer|lock|names|stale|nomem|reserve|cost|edge|hold|most|count\n");
     return 2;
 }
