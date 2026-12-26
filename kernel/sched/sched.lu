@@ -3177,7 +3177,7 @@ fn process_ends(l: u64, st: u64) {
 /// tracer is to hear it. The mark takes the place of whatever stop the word
 /// held: an ended process has none to report. IF clear, the kernel lock held.
 fn announce_end(s: u64, by: u64) {
-    if still_on(s) != 0 {
+    if false && still_on(s) != 0 {
         put_field(s, offset_of(Thread, wstop), END_UNTOLD | by)
     } else {
         tell_end(s)
