@@ -246,15 +246,15 @@ def clause_d(fns, barred, lines_of, why):
 def clause_e(fns, why):
     text = text_of(fns, ('files', 'install'))
     seq = [m.start() for m in re.finditer(r'put\(a, A_FDSEQ,|put_seq\(a,', text)]
-    words = [m.start() for m in re.finditer(r'put\(a, fdw\(fd, D_\w+\),', text)]
+    words = [m.start() for m in re.finditer(r'put(?:_now)?\(a, fdw\(fd, D_\w+\),', text)]
     if len(seq) != 2 or not words or not seq[0] < words[0] or not words[-1] < seq[1]:
         why.append('(e) files.install stores a descriptor\'s words with no sequence word moved before and after')
     for key in sorted(fns):
         if key[0] == 'files' and key[1] not in ('install', 'set_status', 'fcntl') and \
-                re.search(r'put\(\w+, fdw\([^)]*, D_FLAGS\),', text_of(fns, key)):
+                re.search(r'put(?:_now)?\(\w+, fdw\([^)]*, D_FLAGS\),', text_of(fns, key)):
             why.append(f'(e) files.{key[1]} stores a descriptor\'s flags outside install, set_status and fcntl')
         if key[0] == 'files' and key[1] != 'install' and \
-                re.search(r'put\(\w+, fdw\([^)]*, D_(?:KIND|NODE|OF)\),', text_of(fns, key)):
+                re.search(r'put(?:_now)?\(\w+, fdw\([^)]*, D_(?:KIND|NODE|OF)\),', text_of(fns, key)):
             why.append(f'(e) files.{key[1]} stores a descriptor\'s kind, node or open file outside install')
     text = text_of(fns, ('sched', 'exec_alone'))
     end, gone, move = (text.find(x) for x in ('end_others(', 'readers_gone()', 'move_area('))
