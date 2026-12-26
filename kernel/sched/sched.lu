@@ -2167,6 +2167,9 @@ pub fn mm_restart() -> (u64, u64) {
 /// `stray_stack` first: a signal's delivery (kernel/signal's `on_return`) is
 /// the only one. Not asked here, since most system calls pass.
 pub fn mm_gate() -> bool {
+    if klock.stray_stack() {
+        return false
+    }
     var waited = false
     while klock.level() == 1 {
         let s = cur()
