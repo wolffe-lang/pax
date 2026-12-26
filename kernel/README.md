@@ -1197,8 +1197,31 @@ so that an open at a frame's edge costs what any other does. There were
   bounds them.
 - A renamed file's openers are looked at one by one under the kernel
   lock, so a rename takes as long as that file has openers.
-- The floor is for these alone. A program's own memory still goes down to
-  the last frame (pax#1103).
+
+### The last 8 MiB are root's (pax#1103)
+
+One rule: a take that a user's program asks for is refused when it would
+leave fewer than `ROOT_FLOOR` unpromised frames; root's is refused when
+there is none. The kernel's own needs are not asked. The test is made in
+`kernel/frames`, under the word that guards the free count, so two
+processors cannot both have the last frame above the floor.
+
+| module | what |
+|---|---|
+| `frames/` | `alloc_for(root)` a frame, `charge_for(n, root)` promises, `room(n, root)` a look ahead that decides nothing |
+| `sched/` | who asks: `area_root(a)`, a process's effective user id 0 (`cred`'s `privileged` is this), and `self_root()`, the running thread's; a thread with no process area is the kernel's |
+| `vm/`, `paging/` | every page and page table of a program; a fork's copy and the promises it takes over. A touch that finds no memory is SIGSEGV, or SIGBUS for a file's private page, and `user/` says once a process why |
+| `sched/`, `fpu/` | a new thread's or process's stack, area and FPU state |
+| `process/`, `execctx/`, `elf/` | a program's start, asked as the user it will run as. The filename's page and the program's open file are the kernel's own until the call ends; there is one of each a processor at the most. The strings are asked as the caller, and as root once one is refused and the file is root's set-user-ID program (`staged`) |
+| `files/`, `procfs/`, `pty/`, `udp/`, `tcp/` | pipes, sockets' bytes, texts of open /proc files, ptys, a UDP socket's queue, the buffers `connect` takes |
+| `tree/` | files. Root goes below the floor to write and to read a page in, not for pages kept only to be quicker |
+
+- It is a floor and no count. A process that gives root up keeps what it
+  has and what it was promised (its stack), and asks as a user from then on.
+- A fork copies what its caller has mapped, so a process that holds most of
+  memory cannot fork, root's included.
+- At the floor nobody can log in: a password check alone takes 128 MiB.
+  What is running goes on, and a small service starts again.
 
 ## The firmware's machine (px76)
 

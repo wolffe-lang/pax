@@ -7,6 +7,22 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The last 8 MiB of memory are root's, whatever they are asked for** (pax#1103). An ordinary program could take
+  memory to the last page, and then no service of root's could start again. Now every kind stops there for a user:
+  mmap, brk, mprotect and mremap (ENOMEM), fork (ENOMEM), a thread (EAGAIN), a program's start (ENOMEM), a pipe
+  (ENFILE), bytes in a socket (ENOBUFS), the text of an open /proc file (ENOMEM) and a file (ENOSPC). Root goes on to
+  the last page that no program was promised. It is a floor and no count: nothing is kept of who holds what.
+
+  Memory mapped with MAP_NORESERVE, and a private copy of a file's page, are taken at the first touch, where there is
+  no call to refuse: the touch ends in SIGSEGV, or SIGBUS for a file's, as it did with no memory at all. The kernel
+  says once for each process that the last memory is root's. A program's stack was promised when it started, and a
+  process that gives root up keeps what it was promised as root.
+
+  A set-user-ID program of root's starts there for any user, so `sudo` can. For that call the kernel holds one page and
+  one open file of its own until the call ends, and never more of them than there are processors.
+
+  tests/mpx4-ready runs a new program, floor: seventeen rows, one for each kind of memory and for root's side of each.
+
 - **Open files are no longer counted for the whole system** (pax#1102). The kernel kept 2,048 for all processes
   together, and a running program holds one for its own file, so two processes of one user could leave nobody, root
   included, able to start anything. An open file is now 128 bytes of memory of its own. What bounds them is each
