@@ -11,8 +11,14 @@
 //! upgrade entry mounted at /mnt/target, the user's files kept (upgrade.lu).
 //! px115: `--upgrade --armed RECORD` is the staged boot's: root's arm record
 //! (armed.lu) stands for the typed line when it names this target exactly.
+//! An upgrade takes the target's update lock first (docs/BOOT.md, "One lock
+//! for an installed system"); `--held-lock` says that pax-upgrade, which
+//! started it, holds the lock and gave it as descriptor 8. Exit 7 means that
+//! somebody else holds it.
 
+use admission
 use std.x.crypto.sha2
+use targetlock
 
 fn options(args: List[str]) -> Options ! {invalid} {
     var o = Options {
@@ -28,6 +34,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
         tools: "/bin",
         allow: "",
         armed: "",
+        held: false,
     }
     var seen = Map[str, bool]()
     var i = 0
@@ -44,6 +51,10 @@ fn options(args: List[str]) -> Options ! {invalid} {
         if key == "--ext2-preview" || key == "--ext3" || key == "--ext4-preview" {
             if o.profile.len != 0 { return invalid }
             o.profile = if key == "--ext2-preview" then PROFILE_EXT2 else if key == "--ext3" then PROFILE_EXT3 else PROFILE_EXT4
+            continue
+        }
+        if key == "--held-lock" {
+            o.held = true
             continue
         }
         if i == args.len { return invalid }
@@ -83,6 +94,8 @@ fn options(args: List[str]) -> Options ! {invalid} {
     if o.armed.len != 0 && (o.mode != "--upgrade" || o.confirm.len != 0 || o.seed.len != 0 || o.allow.len != 0) {
         return invalid
     }
+    // The staged boot's program alone gives its child the lock.
+    if o.held && o.armed.len == 0 { return invalid }
     o
 }
 
@@ -106,7 +119,7 @@ fn main() -> int {
     }
     let o = options(args) else |_| {
         eprint(
-            "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
+            "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD [--held-lock]]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
         )
         return 2
     }
@@ -118,10 +131,27 @@ fn main() -> int {
         for t in ts { print(inventory_text(t)) }
         return 0
     }
+    // An upgrade first takes the target's update lock and proves its disk: before any scratch, record, list or log.
+    var target = targetlock.nobody()
+    if o.mode == "--upgrade" {
+        if !admission.trusted() {
+            eprint("pax-install: upgrade refused: not root")
+            return 1
+        }
+        target = if o.held then admission.admit_given(TARGET_ROOT) else admission.admit(TARGET_ROOT, "", 2)
+        if target.word != "" {
+            eprint("pax-install: upgrade refused: {target.word}: {target.why}")
+            return target.code
+        }
+        if o.held && o.armed != "{TARGET_ROOT}{STAGE_DIR}/armed" {
+            eprint("pax-install: upgrade refused: target-lock-handoff: {o.armed} is not the target's own record")
+            return 1
+        }
+    }
     // Scratch before the inventory and the snapshot (execute_plan's note).
     let work = "/tmp/pax-install-{os_pid()}"
     fs_create_dir_mode(work, 448) else |_| { eprint("pax-install: scratch {work}"); return 1 }
-    if o.mode == "--upgrade" { return upgrade_main(o, work) } // px93
+    if o.mode == "--upgrade" { return upgrade_main(o, work, target) } // px93
     let ts = inventory() else |e| match e {
         denied => { return 1 }, // px87 (pax#266): open_disk named the node and why
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
