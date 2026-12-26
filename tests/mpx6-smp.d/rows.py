@@ -2409,7 +2409,8 @@ elif a.kind == 'exitnotice':
         for k, n in NX_ROUNDS.items():
             if len(got[k]) != n:
                 why.append(f'{len(got[k])} of {n} `{k}` rounds')
-        forced = [x for x in got['two'] if str(kv(x, 'child')) in held]
+        # the kernel's line names the child, not the thread it held: `cpu` says where the wanted one was seen, -1 for nowhere
+        forced = [x for x in got['two'] if str(kv(x, 'child')) in held and kv(x, 'cpu') > 0]
         for kind, xs in (('forced', forced), ('two-thread rounds not forced', [x for x in got['two'] if x not in forced]), ('control', got['one'])):
             bad = {}
             for x in xs:
