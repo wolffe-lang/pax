@@ -58,6 +58,7 @@ class Session:
         self.line('PAX: the console')
         self.line('screen: 800x600 32 bpp pitch 3200 rgb 8:16 8:8 8:0 at 0xfd000000, wc (pat 0x0000010500070406), 469 pages '
                   '2 tables; font spleen 8x16, 100x37 cells; 1 bytes replayed, 0 lost')
+        self.line('display: a description of the monitor, 256 bytes')
         getattr(self, mode.replace('-', '_'))()
 
     def line(self, text):
@@ -122,7 +123,7 @@ class Session:
         self.step('hold-quiet', 2)
         for _ in range(101):
             self.back('release')
-        self.line('DPYAGAIN cycles=101 errno=0 free=900000 after=899996')
+        self.line('DPYAGAIN cycles=101 errno=0 free=900000 after=899632 plain=364')
         self.step('hold-again', 0, b'again\n')
         for row in ds.BACK:
             self.line(f'printed while {row} holds')
@@ -136,11 +137,12 @@ class Session:
             self.step(row, 2, row.encode() + b'\n')
             self.line(f'DPYEND {row} {ds.ENDS[row]}')
         new = '10000000,10000000'
-        self.listening('key-chord', new, '10100e0,10100e2', ('', '', '', 'chord\n'), 'keys', 'signal 9')
-        self.listening('key-modifier', new, '10000e0,10100e1', ('', '', 'Ab\n', ''), 'ended', 'exit 0')
         self.listening('key-typing', new, '101001b,100001b,101001c,100001c,101001d,100001d', ('hunter2\n', '', '', 'after\n'),
                        'ended', 'exit 0')
+        self.listening('key-modifier', new, '10000e0,10100e1', ('', '', 'Ab\n', ''), 'ended', 'exit 0')
+        self.listening('key-chord', new, '10100e0,10100e2', ('', '', '', 'chord\n'), 'keys', 'signal 9')
         self.line('DPYDONE')
+        self.line('user: frames free 60760 before, 60521 with 1 processes, 60760 after')
 
     def listening(self, row, waiting, keys, got, cause, end):
         waiting, keys = self.f.get('keys', {}).get(row, (waiting, keys))
@@ -186,9 +188,9 @@ class Session:
         self.dump('panic-held', 9)
 
     def judge(self, mode):
-        flags = self.f.get('leaf', 'X-P---TUW')
-        tables = ''.join(f'{VA + i * 4096:016x}: {0xfd000000 + i * 4096:016x} {flags}\r\n' for i in range(self.f.get('pages', PAGES)))
-        j = ds.Judge(self.log, self.events, self.dumps.__getitem__, tables, quiet=True)
+        leaf = self.f.get('leaf', 1 << 63 | 0xef)                # accessed and dirty are not judged
+        tables = ''.join(f'{VA + i * 4096:016x} {0xfd000000 + i * 4096 + self.f.get("off", 0) | leaf:016x}\n' for i in range(self.f.get('pages', PAGES)))
+        j = ds.Judge(self.log, self.events, self.dumps.__getitem__, tables, quiet=True, firmware=self.f.get('firmware', 'bios'))
         j.judge(mode)
         return j
 
@@ -197,6 +199,8 @@ def text(*pairs):
     return dict(text=pairs)
 
 
+NAMED = (struct.pack('<2I', 260, 195) + bytes(4) + struct.pack('<2I', 0x1234, 0) + b'RHT\0' + b'QEMU Monitor'.ljust(16, b'\0')).hex()
+NONE = ('a description of the monitor, 256 bytes', 'no description of the monitor from the bootloader')
 below = lambda px: spots(px, (ds.H - 1) * ds.W + 5)
 corner = lambda px: spots(px, 0)
 BACKS = set(ds.BACK)
@@ -219,15 +223,24 @@ CASES = [
     ('a write from the buffer', text(('copy-write -14', 'copy-write 0')), {'display-copy'}),
     ('a rectangle that wraps', text(('present-wrap -22', 'present-wrap 0')), {'display-present'}),
     ('one pixel wrong', dict(dump={('display-pixels', 0): corner}), {'display-pixels'}),
-    ('write-back leaves', dict(leaf='X-----TUW'), {'display-wc'}),
-    ('leaves a program may run', dict(leaf='--P---TUW'), {'display-wc'}),
+    ('write-through leaves, the PAT bit lost', dict(leaf=1 << 63 | 0x6f), {'display-wc'}),
+    ('uncached leaves', dict(leaf=1 << 63 | 0x7f), {'display-wc'}),
+    ('leaves a program may run', dict(leaf=0xef), {'display-wc'}),
+    ("the kernel's own leaves", dict(leaf=1 << 63 | 0xeb), {'display-wc'}),
+    ('the pages beside the framebuffer', dict(off=4096), {'display-wc'}),
+    ('a PAT with no write-combining there', text(('0x0000010500070406', '0x0000040500070406')), {'display-wc'}),
+    ('no monitor given, none named: UEFI', dict(firmware='uefi', text=(NONE, (NAMED, bytes(len(NAMED) // 2).hex()))), set()),
+    ('no monitor given, one named', dict(firmware='uefi', text=(NONE,)), {'display-info'}),
+    ('one given, none named', dict(firmware='uefi', text=((NAMED, bytes(len(NAMED) // 2).hex()),)), {'display-info'}),
+    ('no monitor given: BIOS has one', text(NONE, (NAMED, bytes(len(NAMED) // 2).hex())), {'display-info'}),
     ('a page not mapped', dict(pages=PAGES - 1), {'display-wc'}),
     ('a child draws too', text(('DPYFORK 11', 'DPYFORK 0')), {'display-fork'}),
     ('the console draws while held', dict(dump={('hold-quiet', 1): corner}), {'hold-quiet'}),
     ('two holders', text(('hold=-16 present=-1', 'hold=0 present=-1')), {'hold-one'}),
     ('the serial line dead', text(('DPYINT 1', 'DPYINT 0')), {'hold-serial'}),
     ('lines printed while held lost', dict(dump={('hold-quiet', 2): corner}), {'hold-written'}),
-    ('memory lost', text(('after=899996', 'after=899900')), {'hold-again'}),
+    ('memory lost', text(('after=899632', 'after=899600')), {'hold-again'}),
+    ('no figure for ordinary mappings', text((' plain=364', '')), {'hold-again'}),
     ('a hold fails', text(('cycles=101 errno=0', 'cycles=7 errno=-12')), {'hold-again'}),
     *((f'{row}: a pixel left', dict(dump={(row, 1): corner}), {row}) for row in ds.BACK),
     ('the keyboard dead after it', dict(got={('back-kill', 2): b''}), {'back-kill'}),
@@ -251,6 +264,8 @@ CASES = [
     ('Backspace told', dict(keys={'key-chord': ('10000000', '10100e0,10100e2,101002a')}), {'key-chord'}),
     ('the keys do not end it', text(('DPYEND key-chord signal 9', 'DPYEND key-chord exit 0')), {'key-chord'}),
     ('a call failed', text(('DPYDONE', 'DPYERR pipe\r\nDPYDONE')), {'display-finish'}),
+    ('a frame lost', text(('60760 after', '60759 after')), {'display-finish'}),
+    ('no count of the frames', dict(drop=['user: frames']), {'display-finish'}),
     ('the probe stopped', dict(drop=['DPYDONE']), {'display-finish'}),
 ]
 ONES = [
@@ -264,6 +279,8 @@ ONES = [
     ('by hand', 'by-hand', {}, set()),
     ('by hand: another row length', 'by-hand', text(('a row         3200', 'a row         4096')), {'by-hand'}),
     ('by hand: no monitor', 'by-hand', text(('"QEMU Monitor"', '""')), {'by-hand'}),
+    ('by hand: UEFI, none given', 'by-hand', dict(firmware='uefi', text=(NONE, ('RHT "QEMU Monitor" product 1234', '"" product 0000'),
+                                                                        ('260 x 195 mm', '0 x 0 mm'))), set()),
     ('by hand: not released', 'by-hand', text(('release 0', 'release -1')), {'by-hand'}),
     ('by hand: a pixel left', 'by-hand', dict(dumps=corner), {'by-hand'}),
     ('panic', 'panic', {}, set()),
