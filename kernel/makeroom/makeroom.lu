@@ -283,7 +283,14 @@ fn stage_number(k: u64, v: u64) -> u64 {
 /// line of its own; dropped when the terminal takes no more, never waited
 /// for.
 fn tell(s: u64) {
-    let t = sched.proc_word(s, 12)
+    var u: u64 = 0
+    while u < sched.top() {
+        tell_on(s, sched.proc_word(u, 12))
+        u += 1
+    }
+}
+
+fn tell_on(s: u64, t: u64) {
     if t == 0 {
         return
     }
