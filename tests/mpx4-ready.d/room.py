@@ -10,7 +10,7 @@ asked for. What a row wants is epollmany.py's list (Linux's lines, PAX's own, st
 and besides:
   - as many processes ended by SIGKILL as KILLED says, and no other end by a signal;
   - the kernel's line `user: … pid …: out of memory: ended …` once for each program of ENDED, in that order, with its user
-    and what it held (the program's own few pages and its page tables may come on top, up to SPARE KiB);
+    and what it held (the program's own few pages may come on top, up to SPARE KiB, and its page tables, 2 KiB for a MiB);
   - no line of the kernel's that ends one where a row wants none ended.
 R-TIME (asked for by name) prints how long 900 MiB took and is not judged by it. The refusals the kernel names are not
 listed: each part says which errno it was given.
@@ -34,7 +34,7 @@ OWNS = "~own: " + LOW + "user 1000 starts root's program, which asks for 64 MiB:
 J.PROGRAM = "room"
 J.OWN = {
     "mmap": ["~mmap: " + LOW + "root asks for 64 MiB, once: ok" + HUNDRED],
-    "brk": ["~brk: " + LOW + "root asks for 64 MiB of the break, once: ok" + HUNDRED],
+    "brk": ["~brk: " + LOW + "root asks for 32 MiB of the break, once: ok" + HUNDRED],
     "fork": ["~fork: " + LOW + "root asks for a process, once: ok" + HUNDRED],
     "exec": ["~exec: " + LOW + "root starts a program: it ran as root" + HUNDRED, "~exec: " + LOW + "a user starts root's program: it ran as root" + HUNDRED],
     "touch": ["~touch: " + LOW + "root asks for 16 MiB a page at a time, once: ok" + HUNDRED],
@@ -84,7 +84,7 @@ def report(text, linux, rows=MAIN, ended=ENDED):
         lines = blocks.get(part, ([], None))[0]
         said = [m for m in map(SAID.match, lines) if m and m[3]]
         want = ended.get(part, [])
-        if lines and (len(said) != len(want) or any(m[3] != "room" or int(m[5]) != u or not 0 <= int(m[6]) - k * 1024 <= SPARE for m, (u, k) in zip(said, want))):
+        if lines and (len(said) != len(want) or any(m[3] != "room" or int(m[5]) != u or not 0 <= int(m[6]) - k * 1024 <= SPARE + 2 * k for m, (u, k) in zip(said, want))):
             why = why + ["the kernel named %s, not %s" % (["%s of user %s with %s KiB" % (m[3], m[5], m[6]) for m in said], ["user %d with %d MiB" % w for w in want])]
         out.append((row, part, why))
     return out
@@ -148,6 +148,8 @@ def selftest():
     for name, faults, want in cases:
         bad += held(name, red(made(PARTS, linux, **faults), linux), want)
     bad += held("the time", red(made(["time"], linux), linux, TIME), [])
+    bad += held("the time, with the page tables of 900 MiB", red(made(["time"], linux, time={"more": 4008}), linux, TIME), [])
+    bad += held("the time, 9 MiB too many", red(made(["time"], linux, time={"more": 9588}), linux, TIME), ["R-TIME"])
     bad += held("no time", red(made(["time"], linux, time={"own": []}), linux, TIME), ["R-TIME"])
     stuck, slow = (("R-STUCK", "stuck"),), dict(ENDED, stuck=[(1000, 100), (1001, 60)])
     was = J.OWN["stuck"]
@@ -157,7 +159,7 @@ def selftest():
     J.OWN["stuck"] = was
     bad += held("an empty log", red("", linux), [r for r, _p in MAIN])
     bad += held("what root may need is twice a password check", need(), [])
-    print("room.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 6))
+    print("room.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 8))
     return 1 if bad else 0
 
 

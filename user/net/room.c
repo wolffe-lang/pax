@@ -196,11 +196,12 @@ static void ask_mmap(void)
         grown(r, ask_mib * 1024L);
 }
 
+/* 32 MiB: PAX gives a break of 64 at the most, memory or not. */
 static void ask_brk(void)
 {
     char *a = sbrk(0);
-    S->err = sbrk(64 * MIB) == (void *)-1 ? errno : 0;
-    S->once = (char *)sbrk(0) - a == (long)(64 * MIB);
+    S->err = sbrk(32 * MIB) == (void *)-1 ? errno : 0;
+    S->once = (char *)sbrk(0) - a == (long)(32 * MIB);
 }
 
 static void hold_40(void) { take(40); }
@@ -328,7 +329,7 @@ static void simple(const char *part, const char *what, void (*before)(void), voi
     told_of(part, b, h, 1);
 }
 static void part_mmap(void) { simple("mmap", "64 MiB", 0, ask_mmap); }
-static void part_brk(void) { simple("brk", "64 MiB of the break", 0, ask_brk); }
+static void part_brk(void) { simple("brk", "32 MiB of the break", 0, ask_brk); }
 static void part_fork(void) { simple("fork", "a process", hold_40, ask_fork); }
 static void part_touch(void) { simple("touch", "16 MiB a page at a time", map_late, ask_pages); }
 
@@ -449,9 +450,12 @@ static void *sleeps(void *x)
 static void eight(struct hog *h)
 {
     pthread_t t;
+    pthread_attr_t a; /* small stacks: what they take is its memory too */
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 65536);
     pipe(gate);
     for (long i = 1; i < 8; i++)
-        if (pthread_create(&t, 0, i % 3 ? sleeps : waits, (void *)i))
+        if (pthread_create(&t, &a, i % 3 ? sleeps : waits, (void *)i))
             _exit(7);
     usleep(50000); /* they wait */
     (void)h;
