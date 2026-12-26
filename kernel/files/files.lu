@@ -7009,16 +7009,21 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     let base = f + frames.hhdm() + 8
     let cap = PAGE - 8
     var t: u64 = 0
-    if par != tree.top() {
-        t = tpath(base, 0, cap, par)
+    var each = ofile.first(r)
+    while each != 0 {
+        t = 0
+        if par != tree.top() {
+            t = tpath(base, 0, cap, par)
+        }
+        t = tput(base, t, cap, 47)
+        var j: u64 = 0
+        while j < nl {
+            t = tput(base, t, cap, kb(na + j))
+            j += 1
+        }
+        t = tstr(base, t, cap, " (deleted)")
+        each = ofile.next(each)
     }
-    t = tput(base, t, cap, 47)
-    var j: u64 = 0
-    while j < nl {
-        t = tput(base, t, cap, kb(na + j))
-        j += 1
-    }
-    t = tstr(base, t, cap, " (deleted)")
     // # Safety: the frame's first word, through the HHDM.
     unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
     ofile.set_gone(r, f)
