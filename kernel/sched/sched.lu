@@ -2160,7 +2160,14 @@ pub fn mm_restart() -> (u64, u64) {
 /// depth other than 1 (a tick nested on a kernel thread that switched to
 /// this thread), where the lock cannot be given back: there it looks at
 /// nothing, and a take still waits under the lock as before.
+/// pax#1109: nor on another thread's stack (kernel/klock's `stray_stack`): a
+/// signal's delivery comes here after a switch, before this processor has left
+/// the outgoing thread's stack, and that thread is another processor's to
+/// resume or free once the lock is given.
 pub fn mm_gate() -> bool {
+    if klock.stray_stack() {
+        return false
+    }
     var waited = false
     while klock.level() == 1 {
         let s = cur()
