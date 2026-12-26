@@ -169,7 +169,7 @@ fn read(f: u64) -> u64 {
 fn read_copy(d1: u64, room: u64, d2: u64, s1: u64, s2: u64, k: u64) {
     let run = if s2 == 0 { k } else { PAGE - s1 % PAGE }
     var done: u64 = 0
-    while done < k {
+    while done < k && done < room {
         var c = k - done
         var s = s1 + done
         if done >= run {
