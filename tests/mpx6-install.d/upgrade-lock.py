@@ -4,8 +4,8 @@
     upgrade-lock.py BIN WORK DISKTOOLS REPO [--no-skip]     (tests/mpx6-install --only upgrade-lock)
 
 BIN holds tools/mkinstall's shipped pax-upgrade and pax-install, and pax-upgrade-rows, the updater built for rows: it
-takes a plain directory as the root and an image file as its disk (tests/target-lock.d/target-rows.lu). pax-install and
-reboot are stand-ins here, so what `apply` hands to its child is seen; the real pair runs in the guest rows. DISKTOOLS
+takes a plain directory as the root and an image file as its disk (tests/target-lock.d/admission-rows.lu). pax-install
+and reboot are stand-ins here, so what `apply` hands to its child is seen; the real pair runs in the guest rows. DISKTOOLS
 has paxgpt, paxfat and paxext2. Rows of the shipped programs need root and print SKIP without it. The disk is
 pax-boot.py's, the lock's files target-lock.d/cases.py's, the watched tools and the holder boot-lock.py's.
 """
@@ -263,7 +263,7 @@ def children():
     p = s.start('apply')
     began = until(lambda: any(c[0] == 'pax-install' for c in s.calls()))
     p.kill()
-    p.communicate()
+    p.wait()  # its output stays open in the child
     say('UL-child holds-alone', began and not cases.free(s.lock()) and cases.free(s.root), f'began {began}')
     s.refused('UL-child next-writer', ['disarm'], 7, 'holds the update lock')
     (s.tools / 'hold-pax-install').unlink()
