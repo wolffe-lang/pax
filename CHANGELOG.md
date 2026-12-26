@@ -19,6 +19,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   tests/mpx3-tree has a session for them, kinds-user: `tree kinds`, a new role of its probe, run as an ordinary user on
   PAX and on Linux and compared line for line, with an NVMe disk for the one directory a virtio disk does not have.
 
+- **A test that asks for a child at the moment its parent is told of its end** (pax#1112). tests/mpx6-smp has a kind
+  `exitnotice`, at 2 and 4 processors. A child with three threads ends itself while the test kernel holds one of them on
+  another processor for 200 ms. WAIT-NOTICE wants wait4 with WNOHANG, called once when SIGCHLD arrives, to answer the child
+  and its status, as Linux does, and exactly one signal. Children with one thread are the control.
+
 - **passwd, su and sudo turn the echo off before they show their password prompt.** Each wrote its prompt
   (`New password: `, `Password: `, `[sudo] password for <user>: `) and only then turned the terminal's echo off, so
   for a moment the prompt was on the screen while the terminal still echoed: a password typed at once, by a fast

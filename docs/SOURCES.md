@@ -8,6 +8,12 @@
   `proc_pid_mem(5)`, `proc_pid_fd(5)`, `tty(4)`, `pts(4)` and `rmdir(2)`. Linux's answers from the same static program
   run there. No other kernel's source was consulted.
 
+## The test for a child's end told before it can be collected
+
+- PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `departure`, `reap` and `wait_find`, `kernel/process`'s `wait4`,
+  `kernel/interrupts`' `pax.slowleave` hold, and `tests/mpx6-smp.d`'s own leave kind. wait(2) and signal(7) for what Linux
+  answers. No other kernel's source was consulted.
+
 ## The inode-fetch counts' smaller runs
 
 - PAX at `6eda4df8c`: `tests/mpx6-ext2-cache.d/rows.py`'s `fetch`, `fetchstat`, `fetch_judge` and
