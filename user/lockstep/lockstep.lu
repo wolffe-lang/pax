@@ -2,4 +2,5 @@
 //! (tests/target-lock.d/lockstep.lu), which stops or waits at one of them.
 
 /// The step `name` is done.
+#[allow(w0314)] // one function on purpose: it is the seam the test program replaces
 pub fn done(name: str) {}
