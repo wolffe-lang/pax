@@ -90,6 +90,19 @@ def report(text, linux, rows=MAIN, ended=ENDED):
     return out
 
 
+def need():
+    """Why kernel/makeroom's ROOT_NEED_FRAMES is less than twice the shipped password check's memory (scrypt: 128 * r * N
+    octets, user/auth/pwhash.lu), if it is: `sudo` must be able to have it."""
+    root = os.path.join(HERE, "..", "..")
+    read = lambda *p: open(os.path.join(root, *p), encoding="utf-8").read()
+    frames = re.search(r"pub const ROOT_NEED_FRAMES: u64 = (\d+)$", read("kernel", "makeroom", "makeroom.lu"), re.M)
+    n, r = (re.search(r"const %s: int = (\d+)$" % k, read("user", "auth", "pwhash.lu"), re.M) for k in ("PW_N_LOG2", "PW_R"))
+    if not (frames and n and r):
+        return ["a constant is not where it was"]
+    has, wants = int(frames[1]) * 4096, 2 * 128 * int(r[1]) * 2 ** int(n[1])
+    return [] if has >= wants else ["%d bytes, not %d" % (has, wants)]
+
+
 def made(parts, linux, slow=False, **bad):
     """A log of these commands, each as it should be but for `bad`: {part: {what: value}}."""
     out = []
@@ -143,7 +156,8 @@ def selftest():
     bad += held("only the first is named", red(made(["stuck"], linux, slow=True, stuck={"named": [(1000, 100)]}), linux, stuck, slow), ["R-STUCK"])
     J.OWN["stuck"] = was
     bad += held("an empty log", red("", linux), [r for r, _p in MAIN])
-    print("room.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 5))
+    bad += held("what root may need is twice a password check", need(), [])
+    print("room.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 6))
     return 1 if bad else 0
 
 
