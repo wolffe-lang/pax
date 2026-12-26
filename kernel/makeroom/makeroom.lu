@@ -53,7 +53,7 @@ pub const ROOT_NEED_FRAMES: u64 = 65536
 /// How long one that was chosen is waited for before the next is: 2 s of
 /// 100 ticks. Ending takes milliseconds; what can take longer is a disk
 /// request that is not answered.
-const LATE: u64 = 200
+const LATE: u64 = 0
 
 const SIGKILL: u64 = 9
 /// The last MiB of the user half, where a process's stack is
@@ -170,7 +170,7 @@ pub fn make(asked: u64) -> int {
         chosen_at = now
         said_none = false
     }
-    SOON
+    NOW
 }
 
 /// The process led by slot `s` and what else is in its memory are ended,
