@@ -109,13 +109,15 @@ def script(session, fs, uuids):
                  f'orphan stopped /pax-install 0 / {up} apply', f'try orphan-lock {lock}', f'try orphan-directory {a}',
                  f'ask orphan-next {first} disarm', f'go orphan {lock}', f'ask again {first} arm',
                  f'sample apply {lock} 0 / {up} apply',
+                 f'ask nothing-armed {first} disarm', f'ask rearm {first} arm',
                  f'empty {a}/etc/pax-install/package-state', f'ask damaged-install 0 / {install} --upgrade',
-                 f'empty {a}/etc/pax-install/upgrading', f'ask damaged-resume 0 / {install} --upgrade',
-                 f'empty {a}/var/lib/paxage/transactions/t9', f'ask begun-damaged-resume 0 / {install} --upgrade',
-                 f'remove {a}/etc/pax-install/package-state', f'ask begun-resume 0 / {install} --upgrade',
-                 f'remove {a}/var/lib/paxage/transactions/t9',
-                 f'remove {a}/etc/pax-install/upgrading',
-                 f'ask nothing-armed {first} disarm',
+                 f'empty {a}/etc/pax-install/upgrading', f'ask damaged-resume 0 / {install} --upgrade --armed {record}',
+                 f'empty {a}/var/lib/paxage/transactions/t9',
+                 f'ask begun-damaged-resume 0 / {install} --upgrade --armed {record}',
+                 f'remove {a}/etc/pax-install/package-state',
+                 f'ask begun-resume 0 / {install} --upgrade --armed {record}',
+                 f'remove {a}/var/lib/paxage/transactions/t9', f'remove {a}/etc/pax-install/upgrading',
+                 f'ask disarm-again {first} disarm',
                  f'ask unmarked-arm 0 {b}/root {up} --root {b} arm',
                  f'ask unmarked-disarm 0 {b}/root {up} --root {b} disarm',
                  f'ask enroll-elsewhere 0 / /bin/probe enroll-target {b} yes', f'umount {b}', f'umount {a}',
@@ -178,13 +180,15 @@ def judge(tag, text, session):
         row('again', 1, 'an upgrade is armed already')
         row('apply', 1, NO_MANIFEST, 'before any write', absent=('target-lock', 'locked'))
         fact('GAPS', 'apply', 'none')
+        row('nothing-armed', 0, 'nothing is armed')
+        row('rearm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdb')
         # Damaged package state stops a new upgrade, and never the end of one that was cut.
         row('damaged-install', 1, 'recovery-needed', 'package-state is damaged', absent=('manifest',))
         row('damaged-resume', 1, 'upgrading is unreadable', absent=('recovery-needed',))
         # Package work that was begun is ended first: it would put its old files over the new image's.
         for name in ('begun-damaged-resume', 'begun-resume'):
             row(name, 1, 'recovery-needed', 'pxg rescue --root /mnt/target', absent=('manifest', 'unreadable'))
-        row('nothing-armed', 0, 'nothing is armed')
+        row('disarm-again', 0, 'disarmed')
         row('unmarked-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
         row('unmarked-disarm', 0, 'disarmed')
         row('enroll-elsewhere', 0, 'refused 1 target-lock-session')
