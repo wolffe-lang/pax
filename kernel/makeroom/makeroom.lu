@@ -40,7 +40,9 @@ use vm
 /// `make`'s answers: nobody is ended and the caller has its refusal; memory
 /// came back already, run again now; one is ending, run again in a tick.
 pub const NO: int = 0
+/// Memory came back already.
 pub const NOW: int = 1
+/// One is ending.
 pub const SOON: int = 2
 
 /// 256 MiB: what a program of root's may hold and still have an ordinary
@@ -89,8 +91,8 @@ fn holds(s: u64, c: u64) -> u64 {
     let (w, saved) = sched.mm_take_end(s)
     let a = sched.space_area(s)
     let all = paging.user_pages(c)
-    let (_size, file, shared) = if a == 0 { (all, 0, 0) } else { vm.sizes(a, c) }
-    let not_own = file + shared
+    let (_size, file, shmem) = if a == 0 { (all, 0, 0) } else { vm.sizes(a, c) }
+    let not_own = file + shmem
     let own = (if all > not_own { all - not_own } else { 0 }) + paging.promises(c, paging.USER_TOP - STACKS, paging.USER_TOP) + paging.table_pages(c)
     sched.mm_give(w, saved)
     own
