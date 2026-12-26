@@ -670,6 +670,7 @@ def handoffs(rows):
     one('another-target', HANDOFF, make=lambda r: handle(rows.tree('handoff-other', sound) / LOCK, fcntl.LOCK_EX))
     one('the-directory-of-a-marked-root', HANDOFF, make=lambda r: handle(r, fcntl.LOCK_EX))
     one('unmarked-unlocked', HANDOFF, 'absent', lambda r: handle(r))
+    one('unmarked-directory-inside', HANDOFF, 'absent', lambda r: handle(r / 'var', fcntl.LOCK_EX))
     one('malformed', HANDOFF, 'malformed', lambda r: handle(r, fcntl.LOCK_EX))
     # Not the holder's description: somebody else holds the lock.
     r = rows.tree('handoff', sound)
@@ -714,9 +715,9 @@ def enrolled(r):
 
 
 def enrollments(rows):
-    def enroll(r, **env):
-        q = subprocess.run([rows.program, 'enroll', r, UUID], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           timeout=10, env={**os.environ, **env})
+    def enroll(r, settled='yes', **env):
+        q = subprocess.run([rows.program, 'enroll', r, UUID, settled], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=10, env={**os.environ, **env})
         return q.returncode, q.stdout.strip(), q.stderr.strip()
 
     r = rows.tree('enroll', bare())
@@ -745,7 +746,7 @@ def enrollments(rows):
     # Another program at every step: kept out by the directory's lock or by the new one, never let through.
     for step in STEPS:
         r = rows.tree('enroll', bare())
-        p = subprocess.Popen([rows.program, 'enroll', r, UUID], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        p = subprocess.Popen([rows.program, 'enroll', r, UUID, 'yes'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': step})
         at = told(p)
         both = [rows.ask('take', r, 'exclusive', 'mounted')[0], enroll(r)[1]]
@@ -802,6 +803,14 @@ def enrollments(rows):
         got = enroll(r)
         rows.row(f'TL-enroll not-beside-{name}', got[1] == f'refused 1 {want}' and
                  before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
+    # Whether the boot files are settled is asked of the caller, who must have an answer: a staged entry in the menu
+    # leaves nothing on the root to find.
+    for name, answer in (('not-asked', ''), ('answered-no', 'the menu has a staged entry')):
+        r = rows.tree('enroll', bare())
+        before = sorted((str(p), p.lstat().st_ino) for p in r.rglob('*'))
+        got = enroll(r, answer)
+        rows.row(f'TL-enroll settled-{name}', got[1] == 'refused 1 boot-unsettled' and answer in got[2] and
+                 before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
     r = rows.tree('enroll', bare(with_file('var/lib/pax-boot/state', b'pending -\ntrial -\n')))
     got = enroll(r)
     rows.row('TL-enroll beside-a-settled-state', got[1] == 'held complete' and not enrolled(r), f'{got} {enrolled(r)}')
@@ -820,8 +829,8 @@ def enrollments(rows):
         rows.row(f'TL-enroll private-{name}-held', got[1] == 'refused 7 locked' and
                  before == sorted((str(p), p.lstat().st_ino) for p in r.rglob('*')), f'{got}')
         fcntl.flock(old, fcntl.LOCK_UN)
-        p = subprocess.Popen([rows.program, 'enroll', r, UUID], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': 'new-made'})
+        p = subprocess.Popen([rows.program, 'enroll', r, UUID, 'yes'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': 'witness-made'})
         at, free = told(p), True
         try:
             fcntl.flock(old, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -830,8 +839,38 @@ def enrollments(rows):
         os.close(old)
         last = told(p, b'\n')
         end(p)
-        rows.row(f'TL-enroll private-{name}-taken', at == 'at new-made' and not free and last == 'held complete',
+        rows.row(f'TL-enroll private-{name}-taken', at == 'at witness-made' and not free and last == 'held complete',
                  f'{at} free {free} {last}')
+        # The update lock comes before those, so one of them can be taken until then. That stops the enrollment at a
+        # sound lock, and the next one ends it.
+        r = rows.tree('enroll', unlocked if name == 'paxage' else bare())
+        with_file(f'var/lib/{name}/lock')(r)
+        p = subprocess.Popen([rows.program, 'enroll', r, UUID, 'yes'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, bufsize=0, env={**os.environ, 'TARGET_LOCK_WAIT': 'new-made'})
+        at, old = told(p), os.open(r / f'var/lib/{name}/lock', os.O_RDONLY)
+        try:
+            fcntl.flock(old, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            at += ', and its lock is taken'
+        last = told(p, b'\n')
+        end(p)
+        state = rows.ask('state', r)[0]
+        os.close(old)
+        again = enroll(r)
+        rows.row(f'TL-enroll private-{name}-meanwhile', (at, last, state, again[1]) ==
+                 ('at new-made', 'refused 7 locked', 'lock-only', 'held complete'), f'{at} {last} {state} {again}')
+    # Only what the package tool has begun and not ended, whatever else is wrong with its records.
+    for name, make, want in (
+            ('idle', packaged, 'none'), ('never', bare(), 'none'),
+            ('damaged-evidence', lambda r: [packaged(r), put(r / 'etc/pax-install/package-state', b'', 0o644)], 'none'),
+            ('bad-current', lambda r: put(packaged(r) / 'current', b'x', 0o644), 'none'),
+            ('begun', lambda r: put(packaged(r) / 'transactions/t9', b'', 0o600), 'some'),
+            ('begun-damaged-evidence', lambda r: [put(packaged(r) / 'transactions/t9', b'', 0o600),
+                                                  put(r / 'etc/pax-install/package-state', b'', 0o644)], 'some'),
+            ('no-list', lambda r: (packaged(r) / 'transactions').rmdir(), 'some'),
+            ('state-is-a-file', bare(with_file('var/lib/paxage')), 'some')):
+        got = rows.ask('begun', rows.tree('begun', make))[0]
+        rows.row(f'TL-pkg-begun {name}', got == want, f'wanted {want}, got {got}')
     for state, want in (('malformed', 'refused 1 target-lock-malformed'), ('version', 'refused 1 target-lock-version')):
         got = enroll(rows.tree('enroll', TREES[state]))
         rows.row(f'TL-enroll {state}', got[1] == want, f'{got}')

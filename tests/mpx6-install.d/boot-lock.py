@@ -358,6 +358,12 @@ def package_state():
     r = d.run('boot')
     say('BL-pkg never-boot', r == (0, '', ''), f'{r}')
     d.refused('BL-pkg never-sync', 'sync', 1, 'no-kernel-package')
+    # The lock files are lost, and only the package tool's record says that there was a lock: never in silence.
+    d = Disk('BL-lost', marked=False)
+    shutil.rmtree(d.root / 'usr/lib/pax')
+    (d.root / 'etc/pax-install').mkdir(exist_ok=True)
+    cases.put(d.root / 'etc/pax-install/package-state', cases.EVIDENCE, 0o644)
+    d.refused('BL-pkg lost-lock-boot', 'boot', 1, 'target-lock-malformed')
     # Not an installed PAX disk, no lock and no kernel package: the boot hook has nothing to do and nothing to say.
     d = Disk('BL-elsewhere', marked=False)
     shutil.rmtree(d.root / 'usr/lib/pax')

@@ -256,6 +256,21 @@ def children():
     r = s.run('apply')
     say('UL-fd8 pax-install-unmarked', r[0] == 0 and ('pax-install', '--upgrade', 'directory') in s.calls(),
         f'{r} {s.calls()}')
+    # The next writer beside that child, while its parent lives and after it was killed.
+    for name in ('alive', 'killed'):
+        s = System(f'unmarked-{name}', marked=False)
+        s.run('arm')
+        (s.tools / 'hold-pax-install').touch()
+        p = s.start('apply')
+        began = until(lambda: any(c[0] == 'pax-install' for c in s.calls()))
+        if name == 'killed':
+            p.kill()
+            p.wait()
+        s.refused(f'UL-child unmarked-{name}', ['disarm'], 7, 'has locked the root directory')
+        (s.tools / 'hold-pax-install').unlink()
+        say(f'UL-child unmarked-{name}-then-free', began and until(lambda: cases.free(s.root)), 'the claim stayed')
+        if name == 'alive':
+            p.communicate()
     # The parent killed while its child runs: the child alone keeps the next writer out.
     s = System('orphan')
     s.run('arm')
@@ -342,6 +357,10 @@ def status():
         r = s.run(verb, TARGET_ROWS_USER='1')
         ok = r[0] == (0 if verb == 'boot' else 1) and 'target-lock' not in r[2] and s.shot() == before
         say(f'UL-owner {verb}', ok, f'{r}')
+    # Its lock files are lost, and only the package tool's record says that there was a lock: never in silence.
+    s = System('lost', marked=False, received=False)
+    cases.put(s.root / 'etc/pax-install/package-state', cases.EVIDENCE, 0o644)
+    s.refused('UL-boot lost-lock', ['boot'], 1, 'target-lock-malformed')
     # A machine that is not an installed PAX: its boot hook has nothing to do and nothing to say.
     s = System('elsewhere', marked=False, received=False)
     with open(s.img, 'r+b') as f:
