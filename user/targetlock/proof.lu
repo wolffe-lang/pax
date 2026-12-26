@@ -125,9 +125,9 @@ pub fn sizes_ok(sectors: int, start: int, size: int) -> bool {
 fn unknown(why: str) -> Identity { Identity { why: why, uuid: "" } }
 
 /// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors. Both copies of the
-/// table are read and must agree, and the answer names the bad one. The second copy is where the first one says it is, so
-/// a disk that was only enlarged is still proven. The partition must be the table's second, right
-/// after an EFI partition that starts at sector 4096, as the installer lays a disk out.
+/// table are read and must agree, and the answer names the bad one. The second copy is where the first one says it is,
+/// so a disk that was only enlarged is still proven. The partition must be the table's second, right after an EFI
+/// partition that starts at sector 4096, as the installer lays a disk out.
 pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
     if !sizes_ok(sectors, start, size) { return unknown("disk-size") }
     let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { return unknown("table-unread") }

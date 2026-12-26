@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The target lock's shared cases: one lock for every program that changes an installed system.
 
-    cases.py PROGRAM WORK [--no-skip] [GROUP...]   run them (groups: marker sectors mount table state take shared)
+    cases.py PROGRAM WORK [--no-skip] [GROUP...]   run them; groups: marker sectors mount table state take packages
+                                                   shared
     cases.py --export DIR                          write the data cases as shared/more-*.tsv
 
 PROGRAM answers the questions tests/target-lock.d/probe.lu lists. The cases say what the answers must be; they
@@ -14,6 +15,7 @@ passes --no-skip. Exit 0 when no row failed.
 """
 from pathlib import Path
 import fcntl
+import hashlib
 import os
 import re
 import select
@@ -365,6 +367,10 @@ class Rows:
             self.failed += 1
             print(f'FAIL {name}: {why}', flush=True)
 
+    def skip(self, name, why):
+        self.skipped += 1
+        print(f'SKIP {name}: {why}', flush=True)
+
     def ask(self, *args, seconds=10):
         """The program's answer and its error output. A program that waits for ever is an answer too."""
         try:
@@ -633,6 +639,94 @@ def swaps(rows):
             rows.row(f'TL-swap {name}-{when}', got == ['looked complete', 'locked', want], f'{got}')
 
 
+# --- package state ---------------------------------------------------------------------------------------------
+
+
+def database(n, **new):
+    """A generation as the package tool writes one."""
+    stamp = f'"t{n}"' if n else '""'
+    f = dict(schema='1', features='[]', generation=str(n), transaction=stamp, arch='"x86_64"', slot='"c1"',
+             repository='"pax"', ownership='"privileged"', packages='[]', baselines='[]', residuals='[]',
+             proposals='[]', accounts='[]', directories='[]', pending='[]')
+    return ('database { ' + ', '.join(f'{k}: {v}' for k, v in dict(f, **new).items()) + ' }\n').encode()
+
+
+def current(n, body):
+    digest = hashlib.sha256(body).hexdigest()
+    stamp = f't{n}' if n else ''
+    return (f'current {{ schema: 1, features: [], generation: {n}, database: "{digest}", '
+            f'transaction: "{stamp}" }}\n').encode()
+
+
+def packaged(r, n=3, evidence=True):
+    """A root whose packages are set up and idle at generation `n`."""
+    sound(r)
+    state = r / 'var/lib/paxage'
+    (state / f'generations/{n}').mkdir(parents=True)
+    (state / 'transactions').mkdir()
+    put(state / f'generations/{n}/db.pxg', database(n), 0o644)
+    put(state / 'current', current(n, database(n)), 0o644)
+    if evidence:
+        put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644)
+    return state
+
+
+def idle_but(change, evidence=True):
+    def make(r):
+        change(packaged(r, evidence=evidence), r)
+    return make
+
+
+def deep(path):
+    path.mkdir(parents=True)
+
+
+PACKAGES = [  # name, how to make it, the state, a word its reason must hold
+    ('never', sound, 'never', ''),
+    ('never-empty-cache', lambda r: [sound(r), deep(r / 'var/cache/paxage/objects/sha256')], 'never', ''),
+    ('idle', idle_but(lambda s, r: None), 'idle', ''),
+    ('idle-without-evidence', idle_but(lambda s, r: None, evidence=False), 'idle', ''),
+    ('evidence-without-state', lambda r: [sound(r), put(r / 'etc/pax-install/package-state', EVIDENCE, 0o644)],
+     'blocked', 'var/lib/paxage'),
+    ('object-without-state', lambda r: [sound(r), deep(r / 'var/cache/paxage/objects/sha256'),
+                                        put(r / 'var/cache/paxage/objects/sha256/ab', b'x', 0o644)], 'blocked',
+     'var/lib/paxage'),
+    ('kernel-without-state', lambda r: [sound(r), deep(r / 'usr/lib/pax/kernel')], 'blocked', 'var/lib/paxage'),
+    ('transaction', idle_but(lambda s, r: (s / 'transactions/t4').mkdir()), 'blocked', 't4'),
+    ('transaction-committed', idle_but(lambda s, r: (s / 'transactions/t3').mkdir()), 'blocked', 't3'),
+    ('no-transactions', idle_but(lambda s, r: (s / 'transactions').rmdir()), 'blocked', 'transactions'),
+    ('transactions-file', idle_but(lambda s, r: [(s / 'transactions').rmdir(), put(s / 'transactions', b'', 0o644)]),
+     'blocked', 'transactions'),
+    ('no-current', idle_but(lambda s, r: (s / 'current').unlink()), 'blocked', 'current'),
+    ('current-link', idle_but(lambda s, r: link_to(s / 'current', 'real')), 'blocked', 'current'),
+    ('current-fifo', idle_but(lambda s, r: instead(s / 'current', lambda p: os.mkfifo(p, 0o644))), 'blocked',
+     'current'),
+    ('current-writable', idle_but(lambda s, r: (s / 'current').chmod(0o666)), 'blocked', 'current'),
+    ('no-generation', idle_but(lambda s, r: shutil.rmtree(s / 'generations/3')), 'blocked', 'generations/3'),
+    ('generation-changed', idle_but(lambda s, r: put(s / 'generations/3/db.pxg', database(3) + b' ', 0o644)),
+     'blocked', 'database-invalid'),
+    ('state-link', idle_but(lambda s, r: link_to(s, 'elsewhere')), 'blocked', 'paxage'),
+    ('state-writable', idle_but(lambda s, r: s.chmod(0o777)), 'blocked', 'paxage'),
+    ('evidence-damaged', idle_but(lambda s, r: put(r / 'etc/pax-install/package-state', b'', 0o644)), 'blocked',
+     'package-state is damaged'),
+    ('evidence-damaged-no-state', lambda r: [sound(r), put(r / 'etc/pax-install/package-state', b'', 0o644)],
+     'blocked', 'package-state is damaged'),
+    ('evidence-temporary-beside', idle_but(lambda s, r: put(r / 'etc/pax-install/package-state.new', b'', 0o600)),
+     'idle', ''),
+]
+
+
+def package_rows(rows):
+    for name, make, want, word in PACKAGES:
+        rows.same(f'TL-pkg-state {name}', want, 'packages', rows.tree('packages', make), word=word)
+    raw = rows.tree('packages', packaged)
+    try:  # a name that is not UTF-8 is an entry like any other
+        os.mkdir(os.fsencode(raw / 'var/lib/paxage/transactions') + b'/\xff')
+        rows.same('TL-pkg-state transaction-not-utf8', 'blocked', 'packages', raw, word='transactions')
+    except OSError as e:
+        rows.skip('TL-pkg-state transaction-not-utf8', f'this file system refuses the name ({e.strerror})')
+
+
 # --- the shared files ------------------------------------------------------------------------------------------
 # shared/*.tsv is the set that every program taking this lock runs. marker, mounts, sizes, tables and states were
 # written by the package tool's authors (paxage, tools/check-target-lock-cases says how each is made); more-* are the
@@ -741,8 +835,46 @@ def shared_rows(rows):
             ok = (got in ('refused table-root', 'refused table-esp') if want == 'layout' else
                   got == (f'uuid {want}' if '-' in want else f'refused table-{want}'))
             rows.row(f'TL-shared {prefix}tables/{n}', ok, f'wanted {want}, got {got}')
+    for n, want, cfill, c, gfill, g in shared('records'):
+        for name, fill, data_ in (('current', cfill, unescaped(c)), ('database', gfill, unescaped(g))):
+            (d / name).write_bytes(data_ if fill == '-' else data_.ljust(int(fill), data_[-1:]))
+        rows.same(f'TL-shared records/{n}', want, 'records', d / 'current', d / 'database')
+    for n, which, want, kind, mode, uid, gid, links, dev, data_ in shared('evidence'):
+        if which != 'final' or dev != 'same' or kind in ('unread', 'unknown'):
+            continue  # its writer's temporary is the package tool's to judge; the rest cannot be made of files here
+        if (uid, gid) != ('0', '0') and os.geteuid():
+            rows.skip(f'TL-shared evidence/{n}', 'needs root to make')
+            continue
+
+        def make(r):
+            packaged(r, evidence=False)
+            p = r / 'etc/pax-install/package-state'
+            if kind == 'file':
+                put(p, unescaped(data_), int(mode, 8))
+            elif kind == 'directory':
+                p.mkdir()
+            elif kind == 'symlink':
+                p.symlink_to('target-lock')
+            else:
+                os.mkfifo(p, 0o644)
+            if links == '2':
+                hard_link(p)
+            if uid != '0' or gid != '0':
+                os.chown(p, int(uid), int(gid))
+        rows.same(f'TL-shared evidence/{n}', 'idle' if want == 'good' else 'blocked', 'packages',
+                  rows.tree('packages', make), word='' if want == 'good' else 'package-state is damaged')
+    for n, want, known, staged, state, cached, kernel in shared('packages'):
+        def make(r):
+            packaged(r, evidence=False) if state == 'idle' else sound(r)
+            for name, is_ in (('package-state', known), ('package-state.new', staged)):
+                if is_ != 'absent':
+                    put(r / 'etc/pax-install' / name, b'' if is_ == 'damaged' else EVIDENCE, 0o644)
+            for path, is_ in (('var/cache/paxage/objects/sha256/ab', cached), ('usr/lib/pax/kernel', kernel)):
+                if is_ == 'there':
+                    deep(r / path)
+        rows.same(f'TL-shared packages/{n}', want, 'packages', rows.tree('packages', make))
     unmade = 0
-    for n, want, *names in shared('states'):
+    for n, want, *names in shared('states') + shared('more-states'):
         if 'unknown' in names:  # no file makes one name alone impossible to look at
             unmade += 1
             continue
@@ -757,7 +889,7 @@ def main():
     no_skip = '--no-skip' in args
     program, work, *groups = [a for a in args if a != '--no-skip']
     rows = Rows(program, work)
-    groups = groups or ['marker', 'sectors', 'mount', 'table', 'state', 'take', 'shared']
+    groups = groups or ['marker', 'sectors', 'mount', 'table', 'state', 'take', 'packages', 'shared']
     began = time.monotonic()
     if 'marker' in groups:
         data(rows, 'marker', MARKERS)
@@ -771,6 +903,8 @@ def main():
         takes(rows)
         holders(rows)
         swaps(rows)
+    if 'packages' in groups:
+        package_rows(rows)
     if 'shared' in groups:
         shared_rows(rows)
     print(f'target-lock cases: {rows.passed} passed, {rows.failed} failed, {rows.skipped} skipped '

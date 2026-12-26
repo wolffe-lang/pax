@@ -8,14 +8,16 @@
 
 PAX_TRIAL_TCG4=1 forces TCG with four virtual CPUs even where KVM is available.
 
-PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
+Beside PAX_BOOT is pax-boot-rows (tools/mkpaxboot OUTDIR rows), the same program for rows: every run on this host is
+its, because the shipped program refuses a directory as a root and an image file as a disk. A guest's disk gets the
+shipped one. PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
 boot action cannot run). DISKTOOLS holds paxgpt and paxfat (tools/mkdisktools'). The installed disk is an image
 made here as pax-install makes one: paxgpt's three partitions, paxfat's ESP holding the installer's ext3 entry,
 the kernel at /boot/pax, Limine's BOOTX64.EFI and limine-bios.sys. The root is a directory beside it, shaped as
 paxage leaves a composed root after each commit: the kernel package's file at usr/lib/pax/kernel/VERSION/pax,
 Limine's at usr/lib/limine/, paxage's `current` naming the generation. After each commit the rows run the boot
 action paxage will run itself once it executes registered actions: the root's usr/lib/pax-boot/pax-boot sync
-(here with `--root`, `--disk`, `--tool-dir` and `--cmdline`, the program's options for rows). The ESP is read back
+(here with `--root`, `--disk`, `--tool-dir` and `--cmdline`, the rows' build of the program). The ESP is read back
 by the reader below (FAT32 from Microsoft's specification of 30 August 2005, written for these rows), never by the
 program under test.
 
@@ -123,6 +125,7 @@ import threading
 import time
 
 PROG, WORK, DISKTOOLS = (Path(a).resolve() for a in sys.argv[1:4])
+SHIPPED, ROWS = PROG.with_name('pax-boot'), PROG.with_name('pax-boot-rows')
 REPO = Path(__file__).resolve().parents[2]
 ROOT_START, ESP_START, ESP_BYTES, MIB = 69206016, 2097152, 67108864, 1 << 20
 ROOT_MIB = 8
@@ -240,8 +243,8 @@ class Root:
 
     def install_pax_boot(self):
         """The pax-boot package's program at its path, when this head builds one."""
-        if PROG.is_file():
-            self.put('usr/lib/pax-boot/pax-boot', PROG.read_bytes(), 0o755)
+        if SHIPPED.is_file():
+            self.put('usr/lib/pax-boot/pax-boot', SHIPPED.read_bytes(), 0o755)
         return self.program().is_file()
 
     def program(self):
@@ -261,7 +264,7 @@ def boot_action(root, img, tools, cmdline, verb='sync'):
     prog = root.program()
     if not prog.is_file():
         return None
-    r = run([prog, '--root', root.path, '--disk', img, '--tool-dir', tools, '--cmdline', cmdline, verb])
+    r = run([ROWS, '--root', root.path, '--disk', img, '--tool-dir', tools, '--cmdline', cmdline, verb])
     return r.returncode, r.stdout, r.stderr
 
 
@@ -2097,7 +2100,7 @@ def watch_trial(m, k1, k2):
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
-    say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
+    say(f'pax-boot rows: program {SHIPPED if SHIPPED.is_file() else "absent at this head"}, on this host {ROWS}')
     if sys.argv[4:] == ['--state-record']:
         pb20()
         return int(bool(bad))

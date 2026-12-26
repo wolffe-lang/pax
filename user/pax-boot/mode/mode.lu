@@ -1,0 +1,37 @@
+//! pax-boot's way to a target: the shared lock and disk proof (user/targetlock). The rows' build has another file here
+//! (tests/mpx6-install.d/pax-boot-mode.lu).
+
+use targetlock
+
+/// Whether the caller may take the lock and gets checked answers.
+pub fn trusted() -> bool { (os_euid() else 1) == 0 }
+
+/// The user every file of the lock must belong to, whoever asks.
+pub fn owner() -> int { 0 }
+
+/// Whether two paths are one directory.
+fn same(a: str, b: str) -> bool {
+    let x = fs_stat(a) else |_| { return false }
+    let y = fs_stat(b) else |_| { return false }
+    x[9] == y[9] && x[10] == y[10]
+}
+
+/// Take the lock of the system mounted at `root` ("" for the running one) and prove its disk. `disk` can only repeat
+/// that disk, never choose one.
+pub fn admit(root: str, disk: str, kind: int) -> targetlock.Admitted {
+    let path = if root == "" then "/" else root
+    let a = targetlock.admit(path, owner(), kind, !same(path, "/"))
+    if a.word != "" || disk == "" { return a }
+    let r = fs_stat(disk) else |_| List[int]()
+    if r.len > 11 && r[0] == 7 && r[11] == a.proof.disk_dev { return a }
+    targetlock.turned_away(a, "target-disk-mismatch", "{disk} is not the disk of {path}, which is /dev/{a.proof.disk}")
+}
+
+/// The disk to give to the tools.
+pub fn device(p: targetlock.Proof) -> str { "/dev/{p.disk}" }
+
+/// Whether the target is still the one that was admitted: "" or why not.
+pub fn again(a: targetlock.Admitted) -> str { targetlock.proof_again(a.proof, a.taken.seen.root) }
+
+/// Where the running kernel's own measurement is.
+pub fn facts(cmdline: str) -> str { "/proc/pax-boot" }

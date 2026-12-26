@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -52,12 +52,17 @@ pax_upgrade_unit() {
 }
 # The one update lock's shared code against its shared cases (tests/target-lock.d/cases.py). Rows that change an owner
 # need root: they run under sudo where it asks for nothing, and print SKIP where it does not.
+as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@" --no-skip; elif sudo -n true 2>/dev/null; then sudo -n "$@" --no-skip; else "$@"; fi
+}
 target_lock_unit() {
     "$PAX_ROOT/tools/mktargetlock" "$work/bin"
-    local as=() all=()
-    if [ "$(id -u)" = 0 ]; then all=(--no-skip); elif sudo -n true 2>/dev/null; then as=(sudo -n) all=(--no-skip); fi
-    ${as[@]+"${as[@]}"} python3 -I -B "$PAX_ROOT/tests/target-lock.d/cases.py" "$work/bin/target-lock-probe" \
-        "$work/target-lock" ${all[@]+"${all[@]}"}
+    as_root python3 -I -B "$PAX_ROOT/tests/target-lock.d/cases.py" "$work/bin/target-lock-probe" "$work/target-lock"
+}
+# pax-boot under that lock: held, orphaned, unsound, and beside unfinished package work (after pax_boot_unit's builds).
+boot_lock_unit() {
+    as_root python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/boot-lock.py" "$work/bin/pax-boot" "$work/boot-lock" \
+        "$work/boot-disktools"
 }
 # pm28: pax-boot's rows on Linux: the EFI partition of an image made as the installer makes one, kept at
 # the kernel and Limine of a root directory shaped as paxage leaves it after each commit
@@ -65,6 +70,7 @@ target_lock_unit() {
 pax_boot_unit() {
     "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
     "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+    "$PAX_ROOT/tools/mkpaxboot" "$work/bin" rows
     # A real host-side replay and every wrong-input refusal, even on the smoke tier.
     local scratch
     scratch=$(mktemp -d "$work/rollback.XXXXXX")
@@ -73,6 +79,7 @@ pax_boot_unit() {
     rm -rf "$scratch"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
+    boot_lock_unit
 }
 # pm28: pax-boot's boot rows: a synced disk's default and previous-kernel entries booted under QEMU on each
 # firmware asked, kernel ELF (its 2-1 the same file with bytes appended), Limine from tools/fetch-limine's stage;
@@ -123,6 +130,16 @@ case $only in
     planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     target-lock) target_lock_unit; exit ;;
+    boot-lock-guest)
+        # The shipped pax-boot on two installed disks in a guest, booted as target-lock-guest boots its own.
+        [ -f "${PAX_TARGET_LOCK_STICK:-}" ] || die 'boot-lock-guest needs PAX_TARGET_LOCK_STICK=IMAGE'
+        "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
+        "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+        "$PAX_ROOT/tools/mkpaxboot" "$work/bin" rows
+        [ "$firmware" != both ] || firmware=bios,uefi
+        python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/boot-lock-guest.py" "$work/bin/pax-boot" \
+            "$work/boot-lock-guest" "$work/boot-disktools" "$PAX_TARGET_LOCK_STICK" --firmware "$firmware"
+        exit ;;
     target-lock-guest)
         # The same code on real mounts in a PAX guest, booted from a live stick's image: PAX_TARGET_LOCK_STICK.
         [ -f "${PAX_TARGET_LOCK_STICK:-}" ] || die 'target-lock-guest needs PAX_TARGET_LOCK_STICK=IMAGE'

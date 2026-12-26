@@ -116,7 +116,7 @@ def boot(o, work, stick, disks, fw, log):
         cmd += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
                 '-drive', f'if=pflash,format=raw,unit=1,file={work / "vars.fd"}']
     log.unlink(missing_ok=True)
-    limit = time.monotonic() + (180 if o.accel == 'kvm' else 900)
+    limit = time.monotonic() + (getattr(o, 'limit', 180) if o.accel == 'kvm' else 1800)
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL) as q:
         while q.poll() is None and time.monotonic() < limit:
             time.sleep(0.2)

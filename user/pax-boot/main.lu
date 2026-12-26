@@ -71,13 +71,28 @@
 //!     pending SHA256                  (or -: the one about to replace it)
 //!     cmdline WORDS                   (the entries' command line, without pax.kernel=)
 //!
-//! For the rows only (tests/mpx6-install.d/pax-boot.py): `--root DIR` puts
-//! every root path under DIR, `--disk FILE` names the installed disk,
-//! `--tool-dir DIR` finds paxfat, paxgpt and limine (/bin's on PAX),
-//! `--cmdline FILE` stands for /proc/cmdline. With `--root` the writing
-//! commands do not ask for root.
+//! `--root DIR` is the system mounted at DIR: its root and its disk. `--disk
+//! DEVICE` can only repeat that disk. `--tool-dir DIR` finds paxfat, paxgpt
+//! and limine (/bin's on PAX), `--cmdline FILE` stands for /proc/cmdline.
+//!
+//! Every command but an ordinary user's `status` first takes the one update
+//! lock of the target and proves its disk (user/targetlock; docs/BOOT.md, "One
+//! lock for an installed system"): writers alone, `status` beside other
+//! readers. One hold lasts to the end, `boot`'s sync and confirm in it. Before
+//! that nothing is read for a decision and nothing is made. The tools that
+//! write get the lock on descriptor 8, so it outlives this program for as long
+//! as they run. Then /var/lib/pax-boot/lock is taken too, for older copies of
+//! this program. A target with the lock and unfinished or unsound package work
+//! is refused, `recovery-needed`. Exit 7 means that somebody holds a lock, and
+//! nothing else does. An ordinary user cannot take the lock: `status` then says
+//! that it was not checked.
+//!
+//! The rows' build (tools/mkpaxboot OUTDIR rows) takes a plain directory and
+//! an image file instead (tests/mpx6-install.d/pax-boot-mode.lu).
 
+use mode
 use std.x.crypto.sha2
+use targetlock
 
 const ESP_START: int = 2097152
 const CONF: str = "/boot/limine/limine.conf"
@@ -95,6 +110,7 @@ const RESCUES: str = "/usr/lib/pax-rescue"
 const RESCUE_TITLE: str = "PAX rescue "
 const RESERVE: int = 8388608
 const TRIAL_WORD: str = " pax.trial=3"
+const STAGED_WORD: str = "pax.staged=" // pax-upgrade's entry has it
 const ATTEMPTS: str = "/var/lib/pax-boot/attempts"
 const LOG: str = "/var/log/pax-boot.log"
 
@@ -104,7 +120,11 @@ struct Boot {
     tools: str,
     cmdline: str,
     work: str,
-    rows: bool,
+    other: bool, // --root was given
+    target: targetlock.Admitted,
+    dev: str, // the target's disk
+    block: str, // why package state stops every write, or ""
+    own: int, // this program's own lock, or -1
 }
 
 struct Kernel {
@@ -178,8 +198,6 @@ fn refuse(cmd: str, why: str, code: int) -> int {
     code
 }
 
-fn is_root() -> bool { (os_euid() else 1) == 0 }
-
 fn short(sha: str) -> str { if sha.len >= 16 then sha[0..16] else sha }
 
 fn text_sha(t: str) -> str { sha2.to_hex(sha2.sum256(t.bytes())) }
@@ -192,7 +210,8 @@ fn file_sha(path: str) -> str {
 
 /// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
 /// output as text), status -1 when it could not run (the installer's way).
-fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
+/// `lock` is given to it as descriptor 8, or -1.
+fn tool(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str) {
     let outpath = "{work}/{name}.out"
     let errpath = "{work}/{name}.err"
     if fs_exists(outpath) { fs_remove(outpath) else |_| { return (-1, "") } }
@@ -202,7 +221,8 @@ fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
         fs_close(out) else |_| {}
         return (-1, "")
     }
-    let child = os_spawn_fds(exe, args, [1, out, 2, err]) else |_| {
+    let map = if lock >= 0 then [1, out, 2, err, 8, lock] else [1, out, 2, err]
+    let child = os_spawn_fds(exe, args, map) else |_| {
         fs_close(out) else |_| {}
         fs_close(err) else |_| {}
         return (-1, "")
@@ -214,10 +234,32 @@ fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
     (status, text)
 }
 
+/// The lock that a writing tool gets, so that it keeps the next writer out by itself if this program is killed: the
+/// update lock; on a mounted root without one the root directory, which is locked there; and on the running root without
+/// one this program's own lock, since nothing else is held there. That last one keeps out pax-boot only.
+fn to_give(b: Boot) -> int {
+    let t = b.target.taken
+    if t.seen.lock >= 0 { return t.seen.lock }
+    if t.claim >= 0 { return t.claim }
+    b.own
+}
+
+/// A tool that writes the target: only while the target is still the one that was admitted, and holding its lock.
+fn writer(b: Boot, exe: str, args: List[str], name: str) -> (int, str) {
+    let moved = mode.again(b.target)
+    if moved.len != 0 {
+        eprint("pax-boot: target-lock-changed: {moved}; nothing more is written")
+        return (-1, "")
+    }
+    tool("{b.tools}/{exe}", args, b.work, name, to_give(b))
+}
+
 fn fat(b: Boot, args: List[str], name: str) -> (int, str) {
     var a = ["--offset", "{ESP_START}"]
     for x in args { (mut a).push(x) }
-    tool("{b.tools}/paxfat", a, b.work, name)
+    let reads = args[0] == "cat" || args[0] == "ls" || args[0] == "free"
+    if reads { return tool("{b.tools}/paxfat", a, b.work, name, -1) }
+    writer(b, "paxfat", a, name)
 }
 
 /// The partition's file `path`, hashed, or "absent".
@@ -493,36 +535,9 @@ fn read_root(b: Boot) -> Root {
 
 // --- the partition ------------------------------------------------------------------------------
 
-/// The installed disk on PAX: the whole disk whose partition holds `/`.
-fn root_disk() -> (str, str) {
-    let mounts = fs_read_text("/proc/self/mountinfo") else |_| { return ("", "/proc/self/mountinfo cannot be read") }
-    var id = ""
-    for line in mounts.lines() {
-        let w = line.words()
-        if w.len >= 5 && w[4] == "/" { id = w[2] }
-    }
-    if id.len == 0 { return ("", "nothing is mounted at /") }
-    let parts = fs_read_text("/proc/partitions") else |_| { return ("", "/proc/partitions cannot be read") }
-    for line in parts.lines() {
-        let w = line.words()
-        if w.len == 4 && "{w[0]}:{w[1]}" == id {
-            let name = w[3]
-            var end = name.len
-            while end > 0 && (name.bytes()[end - 1] as int) >= 48 && (name.bytes()[end - 1] as int) <= 57 { end -= 1 }
-            if end == name.len { return ("", "/ is /dev/{name}, a whole disk, not a partition of PAX's install layout") }
-            if end >= 2 && name[end - 1..end] == "p" {
-                let c = name.bytes()[end - 2] as int
-                if c >= 48 && c <= 57 { end -= 1 }
-            }
-            return ("/dev/{name[0..end]}", "")
-        }
-    }
-    ("", "/proc/partitions names no partition {id}")
-}
-
 /// The disk's PAX layout and its root partition's PARTUUID (lowercase), from paxgpt --dump.
 fn layout(b: Boot, dev: str) -> (str, str) {
-    let (status, text) = tool("{b.tools}/paxgpt", ["--dump", dev], b.work, "gpt")
+    let (status, text) = tool("{b.tools}/paxgpt", ["--dump", dev], b.work, "gpt", -1)
     if status != 0 { return ("", "paxgpt --dump {dev} exited {status}") }
     let last = dev.bytes()[dev.len - 1] as int
     let sep = if last >= 48 && last <= 57 then "p" else ""
@@ -586,16 +601,7 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         kernels: List[str](),
         sizes: List[int](),
     }
-    if b.disk.len != 0 {
-        e.dev = b.disk
-    } else {
-        let (dev, why) = root_disk()
-        if why.len != 0 {
-            e.why = why
-            return e
-        }
-        e.dev = dev
-    }
+    e.dev = copy b.dev
     let (uuid, lwhy) = layout(b, e.dev)
     if lwhy.len != 0 {
         e.why = lwhy
@@ -853,27 +859,30 @@ fn space_why(b: Boot, e: Esp, p: Plan) -> str {
 
 struct Held {
     fd: int,
+    code: int,
     why: str,
 }
 
+fn unheld(code: int, why: str) -> Held { Held { fd: -1, code: code, why: why } }
+
+/// This program's own lock, /var/lib/pax-boot/lock, which copies older than the update lock take. No link is followed.
 fn take_lock(b: Boot) -> Held {
     let dir = "{b.root}{STATE_DIR}"
-    if !fs_is_dir(dir) {
-        fs_create_dir_mode(dir, 493) else |_| { return Held { fd: -1, why: "{dir} cannot be made" } }
-    }
-    let path = "{dir}/lock"
-    if !fs_exists(path) {
-        let fd = fs_open_perm(path, 4, 384) else |_| { return Held { fd: -1, why: "{path} cannot be made" } }
+    if !fs_exists(dir) { fs_create_dir_mode(dir, 493) else |_| { return unheld(1, "boot-lock: {dir} cannot be made") } }
+    let d = fs_open_mode(dir, 48) else |_| { return unheld(1, "boot-lock: {dir} is not a directory that can be read") }
+    defer fs_close(d) else |_| {}
+    var fd = fs_open_at(d, "lock", 4, 384) else |_| -1
+    if fd < 0 { fd = fs_open_at(d, "lock", 21, 0) else |_| { return unheld(1, "boot-lock: {dir}/lock cannot be opened") } }
+    let r = fs_fstat_record(fd) else |_| List[int]()
+    if r.len == 0 || r[0] != 0 {
         fs_close(fd) else |_| {}
+        return unheld(1, "boot-lock: {dir}/lock is not a file")
     }
-    let fd = fs_open_mode(path, 3) else |_| { return Held { fd: -1, why: "{path} cannot be opened" } }
-    var busy = false
-    fs_lock(fd, 2) else |_| { busy = true }
-    if busy {
-        fs_close(fd) else |_| {}
-        return Held { fd: -1, why: "locked: another pax-boot holds {path}" }
-    }
-    Held { fd: fd, why: "" }
+    let word = targetlock.lock_try(fd, 2)
+    if word == "" { return Held { fd: fd, code: 0, why: "" } }
+    fs_close(fd) else |_| {}
+    if word == "locked" { return unheld(7, "locked: another pax-boot holds {dir}/lock") }
+    unheld(1, "boot-lock: {dir}/lock cannot be locked")
 }
 
 fn work_dir(mut b: Boot) -> str {
@@ -938,7 +947,7 @@ fn same_disk(base: str, uuid: str) -> bool {
 /// confirmation. The command line selects an entry, not an identity: use
 /// the kernel's measurement of the loaded file, not a digest from the ESP.
 fn measured_candidate(b: Boot, st: State) -> bool {
-    if b.rows || b.cmdline.len != 0 || b.disk.len != 0 || b.tools != "/bin" { return false }
+    if b.other || b.cmdline.len != 0 || b.disk.len != 0 || b.tools != "/bin" { return false }
     let cmd = fs_read_text("/proc/cmdline") else |_| { return false }
     if cmd.trim() != "{st.base} {kernel_word(st.default_k.sha)}" { return false }
     let facts = fs_read_text("/proc/pax-boot") else |_| { return false }
@@ -1058,10 +1067,6 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
 }
 
 fn sync(b: Boot, hook: bool) -> int {
-    if !b.rows && !is_root() { return refuse("sync", "not root: run it as sudo pax-boot sync", 1) }
-    let held = take_lock(b)
-    if held.why.len != 0 { return refuse("sync", held.why, 7) }
-    defer fs_close(held.fd) else |_| {}
     let root = read_root(b)
     if root.why.len != 0 { return refuse("sync", root.why, 1) }
     if fs_exists("{b.root}{ARMED}") {
@@ -1163,10 +1168,6 @@ fn sync(b: Boot, hook: bool) -> int {
 }
 
 fn confirm(b: Boot) -> int {
-    if !b.rows && !is_root() { return refuse("confirm", "not root", 1) }
-    let held = take_lock(b)
-    if held.why.len != 0 { return refuse("confirm", held.why, 7) }
-    defer fs_close(held.fd) else |_| {}
     let (st, swhy) = read_state(b)
     if swhy.len != 0 { return refuse("confirm", swhy, 1) }
     if !st.found { return refuse("confirm", "no state: run sudo pax-boot sync first", 1) }
@@ -1243,9 +1244,6 @@ fn end_trial(b: Boot, st: State, k: Kernel) -> str {
 /// spent. The previous kernel becomes the default (the failed one no longer named, removed by the next sync), the
 /// state and /var/log/pax-boot.log say why, and the program ends: the kernel then restarts the machine.
 fn rollback(b: Boot) -> int {
-    let held = take_lock(b)
-    if held.why.len != 0 { return refuse("rollback", held.why, 7) }
-    defer fs_close(held.fd) else |_| {}
     let (st, swhy) = read_state(b)
     if swhy.len != 0 { return refuse("rollback", swhy, 1) }
     if !st.found || st.trial == "-" { return refuse("rollback", "no kernel is on trial", 1) }
@@ -1265,27 +1263,84 @@ fn rollback(b: Boot) -> int {
     0
 }
 
-fn status(b: Boot) -> int {
+/// Why updates are refused, as far as somebody who cannot take the lock can see: "" when nothing shows.
+fn visible_trouble(b: Boot) -> str {
+    let path = if b.root == "" then "/" else b.root
+    let s = targetlock.look(path, mode.owner())
+    defer targetlock.look_close(s)
+    if s.state == "malformed" || s.state == "incomplete" || s.state == "version" {
+        return "target-lock-{s.state}: {s.why}"
+    }
+    if s.state == "absent" || s.root < 0 { return "" }
+    let p = targetlock.packages(s.root, mode.owner())
+    // What only root may read is not trouble; the first line of the answer says that this one is not checked.
+    if p.state != "blocked" || p.hidden { return "" }
+    "recovery-needed: {p.why}"
+}
+
+/// Whether nothing is under way on the target: "" or the first reason. A fact about its files, never a permission.
+fn unsettled(b: Boot, st: State, root: Root) -> str {
+    if b.block.len != 0 { return copy b.block }
+    if fs_exists("{b.root}{ARMED}") || fs_exists("{b.root}/etc/pax-install/upgrading") { return "an image upgrade is under way" }
+    let (got, menu) = esp_text(b, b.dev, CONF)
+    if !got { return "the boot menu cannot be read" }
+    if menu.contains(STAGED_WORD) { return "an image upgrade is in the boot menu" }
+    if root.why.starts_with("no-kernel-package") { return "" }
+    if root.why.len != 0 { return copy root.why }
+    if !st.found { return "pax-boot has no state yet" }
+    if st.pending != "-" { return "a boot switch is pending" }
+    if st.trial != "-" || menu.contains(TRIAL_WORD) { return "a kernel is on trial" }
+    if fs_exists("{b.root}{ATTEMPTS}") { return "the last trial's attempts are not cleared" }
+    if st.default_k.sha != root.kernel.sha { return "the root's kernel is not the default one yet" }
+    if st.confirmed != st.default_k.sha { return "the default kernel is not confirmed" }
+    if text_sha(menu) != st.conf { return "the boot menu is not the one pax-boot wrote" }
+    let facts = fs_read_text(mode.facts(b.cmdline)) else |_| ""
+    var measured = false
+    for line in facts.lines() { if line == "kernel-sha256 {st.default_k.sha}" { measured = true } }
+    if !measured { return "the running kernel is not the default one, or was not measured" }
+    ""
+}
+
+fn say_settled(b: Boot, st: State, root: Root) {
+    if b.target.taken.seen.state == "absent" { return }
+    let why = unsettled(b, st, root)
+    print(if why.len == 0 then "settled yes" else "settled no: {why}")
+}
+
+/// Root's answer is checked, under the lock; anybody else's says that it is not, and tells nobody to run anything.
+fn status(b: Boot, checked: bool) -> int {
+    let trouble = if checked then copy b.block else visible_trouble(b)
+    if !checked { print("pax-boot: not checked against a running update; only root gets a checked answer") }
+    if trouble.len != 0 { print("pax-boot: updates are refused: {trouble}") }
+    let bad = if trouble.len != 0 then 1 else 0
+    let advice = if checked then ": run sudo pax-boot sync" else ""
     let (st, swhy) = read_state(b)
     if swhy.len != 0 { return refuse("status", swhy, 1) }
     let root = read_root(b)
     if root.why.len != 0 && root.why.starts_with("no-kernel-package") {
         print("pax-boot: this root has no kernel package; its boot files are pax-upgrade's (an image-installed root)")
-        return 0
+        if checked { say_settled(b, st, root) }
+        return bad
     }
-    if root.why.len != 0 { return refuse("status", root.why, 1) }
+    if root.why.len != 0 && bad == 0 {
+        let end = root.why.find("; run ") else -1
+        return refuse("status", if checked || end < 0 then copy root.why else root.why[0..end], 1)
+    }
     if !st.found {
-        print("pax-boot: lagging: no state yet, root at generation {root.generation}: run sudo pax-boot sync")
-        return 0
+        print("pax-boot: lagging: no state yet, root at generation {root.generation}{advice}")
+        if checked { say_settled(b, st, root) }
+        return bad
     }
-    let d = st.default_k
+    let d = copy st.default_k
     let lag = d.sha != root.kernel.sha || st.efi != root.efi || st.pending != "-" || st.rescue.sha != root.rescue.sha
-    let verdict = if lag then "lagging: run sudo pax-boot sync" else "in step"
-    print("pax-boot: partition at generation {st.generation}, root at generation {root.generation}: {verdict}")
+    let verdict = if lag then "lagging{advice}" else "in step"
+    if root.why.len == 0 {
+        print("pax-boot: partition at generation {st.generation}, root at generation {root.generation}: {verdict}")
+    }
     print("default PAX {d.version} sha256 {short(d.sha)} {d.path}")
-    let p = st.previous
+    let p = copy st.previous
     if p.sha != "-" { print("previous PAX {p.version} sha256 {short(p.sha)} {p.path}") } else { print("previous none") }
-    let r = st.rescue
+    let r = copy st.rescue
     if r.sha != "-" { print("rescue PAX rescue {r.version} sha256 {short(r.sha)} {r.path}") }
     if st.confirmed == "-" {
         print("confirmed none")
@@ -1304,30 +1359,26 @@ fn status(b: Boot) -> int {
         print("trial PAX {v} sha256 {short(st.trial)}: {n} of 3 attempts begun")
     }
     if st.failed != "-" { print("failed sha256 {short(st.failed)}: rolled back") }
-    let efi_note = if st.efi == root.efi then "" else ", the root's limine package has {short(root.efi)}: run sudo pax-boot sync"
+    let efi_note = if st.efi == root.efi || root.efi.len == 0 then "" else ", the root's limine package has {short(root.efi)}{advice}"
     print("efi BOOTX64.EFI sha256 {short(st.efi)}{efi_note}")
     if root.bios.len != 0 && st.bios != root.bios {
-        print("bios limine-bios.sys sha256 {short(st.bios)}, the root's limine package has {short(root.bios)}: run sudo pax-boot bios-install")
+        let how = if checked then ": run sudo pax-boot bios-install" else ""
+        print("bios limine-bios.sys sha256 {short(st.bios)}, the root's limine package has {short(root.bios)}{how}")
     } else {
         print("bios limine-bios.sys sha256 {short(st.bios)}")
     }
-    0
+    if checked { say_settled(b, st, root) }
+    bad
 }
 
 fn boot_hook(b: Boot) -> int {
-    let root = read_root(b)
-    if root.why.starts_with("no-kernel-package") { return 0 }
     let rc = sync(b, true)
     if rc != 0 { return rc }
     confirm(b)
 }
 
 fn bios_install(b: Boot) -> int {
-    if !b.rows && !is_root() { return refuse("bios-install", "not root", 1) }
     print("pax-boot: bios-install writes Limine's BIOS stage (the disk's first 423 bytes, partition 3, and limine-bios.sys); a power cut during it can leave a disk BIOS firmware cannot boot (UEFI is unaffected)")
-    let held = take_lock(b)
-    if held.why.len != 0 { return refuse("bios-install", held.why, 7) }
-    defer fs_close(held.fd) else |_| {}
     let root = read_root(b)
     if root.why.len != 0 { return refuse("bios-install", root.why, 1) }
     if root.bios.len == 0 { return refuse("bios-install", "the root has no {LIMINE}/limine-bios.sys", 1) }
@@ -1338,7 +1389,7 @@ fn bios_install(b: Boot) -> int {
     if e.why.len != 0 { return refuse("bios-install", e.why, 1) }
     let why = esp_put(b, e.dev, "replace", "{b.root}{LIMINE}/limine-bios.sys", BIOS_PATH)
     if why.len != 0 { return refuse("bios-install", why, 1) }
-    let (status, _t) = tool("{b.tools}/limine", ["bios-install", e.dev, "3"], b.work, "limine")
+    let (status, _t) = writer(b, "limine", ["bios-install", e.dev, "3"], "limine")
     if status != 0 { return refuse("bios-install", "limine bios-install {e.dev} 3 exited {status}", 1) }
     var next = copy st
     next.bios = root.bios
@@ -1347,15 +1398,64 @@ fn bios_install(b: Boot) -> int {
     0
 }
 
+/// Why a lock, a disk or package state stops `cmd`, on standard error.
+fn stopped(cmd: str, word: str, why: str, code: int) -> int {
+    let hook = if cmd == "boot" then "; the boot files were not brought up to date and this kernel is not confirmed" else ""
+    refuse(cmd, "{word}: {why}{hook}", code)
+}
+
+fn has_kernel(b: Boot) -> bool {
+    let dir = "{b.root}{KERNELS}"
+    let names = fs_read_dir(dir) else |_| { return fs_exists(dir) }
+    for n in names { if fs_is_file("{dir}/{n}/pax") { return true } }
+    false
+}
+
+/// `cmd` on the admitted target.
+fn on_target(mut b: Boot, cmd: str) -> int {
+    b.dev = mode.device(b.target.proof)
+    if b.target.taken.seen.state != "absent" {
+        let p = targetlock.packages(b.target.taken.seen.root, mode.owner())
+        if p.state == "blocked" { b.block = "recovery-needed: {p.why}" }
+    }
+    if cmd == "status" {
+        let wwhy = work_dir(mut b)
+        if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
+        let rc = status(b, true)
+        clean_work(b)
+        return rc
+    }
+    if b.block.len != 0 { return refuse(cmd, b.block, 1) }
+    // An image-installed root has no work here, and no lock of this program's is made on it.
+    if cmd == "boot" && !has_kernel(b) { return 0 }
+    let held = take_lock(b)
+    if held.why.len != 0 { return refuse(cmd, held.why, held.code) }
+    defer fs_close(held.fd) else |_| {}
+    b.own = held.fd
+    let wwhy = work_dir(mut b)
+    if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
+    var rc = 2
+    if cmd == "sync" { rc = sync(b, false) }
+    if cmd == "confirm" { rc = confirm(b) }
+    if cmd == "boot" { rc = boot_hook(b) }
+    if cmd == "bios-install" { rc = bios_install(b) }
+    if cmd == "rollback" { rc = rollback(b) }
+    clean_work(b)
+    rc
+}
+
 fn main() -> int {
     let args = env_args()
-    var b = Boot { root: "", disk: "", tools: "/bin", cmdline: "", work: "", rows: false }
+    var b = Boot {
+        root: "", disk: "", tools: "/bin", cmdline: "", work: "", other: false, target: targetlock.nobody(), dev: "",
+        block: "", own: -1,
+    }
     var i = 0
     while i + 1 < args.len && (args[i] == "--root" || args[i] == "--disk" || args[i] == "--tool-dir" || args[i] == "--cmdline") {
         let v = args[i + 1]
         if args[i] == "--root" {
             b.root = v
-            b.rows = true
+            b.other = true
         }
         if args[i] == "--disk" { b.disk = v }
         if args[i] == "--tool-dir" { b.tools = v }
@@ -1367,16 +1467,13 @@ fn main() -> int {
     if cmd != "sync" && cmd != "status" && cmd != "confirm" && cmd != "boot" && cmd != "bios-install" && cmd != "rollback" {
         return usage()
     }
-    if !b.rows && cmd != "status" && !is_root() { return refuse(cmd, "not root: run it as sudo pax-boot {cmd}", 1) }
-    let wwhy = work_dir(mut b)
-    if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
-    var rc = 2
-    if cmd == "sync" { rc = sync(b, false) }
-    if cmd == "status" { rc = status(b) }
-    if cmd == "confirm" { rc = confirm(b) }
-    if cmd == "boot" { rc = boot_hook(b) }
-    if cmd == "bios-install" { rc = bios_install(b) }
-    if cmd == "rollback" { rc = rollback(b) }
-    clean_work(b)
+    if !mode.trusted() {
+        if cmd == "status" { return status(b, false) }
+        return refuse(cmd, "not root: run it as sudo pax-boot {cmd}", 1)
+    }
+    b.target = mode.admit(b.root, b.disk, if cmd == "status" then 1 else 2)
+    if b.target.word != "" { return stopped(cmd, b.target.word, b.target.why, b.target.code) }
+    let rc = on_target(mut b, cmd)
+    targetlock.dismiss(b.target)
     rc
 }

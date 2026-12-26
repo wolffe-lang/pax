@@ -1402,6 +1402,10 @@ under `/boot`. The EFI partition is derived from them, and `pax-boot` (`/usr/lib
 root's committed kernel and Limine. Its order keeps every state in between bootable to the old default or the new
 one:
 
+0. it takes the target's update lock and proves which disk the root is on ("One lock for an installed system", below),
+   before it reads anything it decides by. `--root DIR` means the system mounted at `DIR`, its root **and** its disk;
+   `--disk` can only repeat that disk. On a root with the lock, package work that is unfinished or unsound refuses every
+   write, `recovery-needed`;
 1. it reads before it writes, and refuses by name with nothing written: a root with no kernel package
    (`no-kernel-package`: an image-installed root, which `pax-upgrade` keeps), two kernels (`kernels-ambiguous`), a
    package transaction in flight (`recovery-needed`), a `limine.conf` that is neither the installer's text nor the one
@@ -1422,7 +1426,11 @@ disk's first kernel keeps its name, `/boot/pax`. Each entry's command line is th
 a command line without the word comes from the installer's entry, whose kernel is `/boot/pax`. A cut at any point
 leaves a configuration that names only whole files, and the next `sync` finishes the set; the boot hook
 (`/etc/pax-boot.d/pax-boot`, `pax-boot boot`) runs one at every boot, then `pax-boot confirm` records the running
-kernel as one that reached the hooks. `pax-boot status` shows the partition against the root, and names a BIOS stage
+kernel as one that reached the hooks. Both are done in one hold of the lock. When something else holds it, the hook
+refuses, says that this kernel is not confirmed, and the next boot does the work. `pax-boot status` shows the partition
+against the root. Root's answer is checked, under the lock, and on a root that has it ends with `settled yes`, or
+`settled no` and what is still under way; that is a fact about the files, not a permission. Anybody else is told that
+the answer was not checked against a running update. Both say when updates are refused, and why. It names a BIOS stage
 older than the root's Limine: `limine-bios.sys` and the stage in partition 3 change only by `sudo pax-boot
 bios-install`, which says first that a power cut during it can leave a disk BIOS firmware cannot boot.
 `tests/mpx6-install --only pax-boot` holds the program's rows on an installer-shaped disk image (PB0-PB20, a cut
@@ -1825,7 +1833,8 @@ keeps its saves list and saves under `~/.cub/`.
 
 Two programs change an installed PAX: the system updater (`pax-boot`, `pax-upgrade`, `pax-install --upgrade`) and the
 package tool. Each has a lock of its own, which the other does not know. `user/targetlock` is the code for one lock
-they can share. **No program uses it yet**, and it does not allow package installs on a running system.
+they can share. `pax-boot` takes it. The image updater, the installer and the package tool do not yet, and it does not allow package
+installs on a running system.
 
 A root that takes part holds:
 
@@ -1880,9 +1889,21 @@ proven. A disk with one damaged copy is refused, and the bad copy is named, alth
 the first copy's header damaged, that copy alone is named, because nothing says where the other one is.
 Two disks that are exact copies of each other cannot be told apart by any of this; do not attach both.
 
+**What a program may do then.** With the lock held and the disk proven, `pax-boot` reads the package tool's state. It
+goes on when packages were never set up here, or when their state is sound and nothing is unfinished; anything else is
+`recovery-needed`. If `/etc/pax-install/package-state` alone is damaged, the machine still boots, and updates stay
+refused until it is repaired. If the state is gone but that record, its temporary name, a cached package or a packaged
+kernel is there, the state was lost. A tool that writes gets the lock as descriptor 8 and so holds it for as long as it
+runs, also when `pax-boot` was killed: the next program is refused until that write has ended.
+
+On a root without the lock, such a tool gets what `pax-boot` does hold there. On a mounted root that is the root
+directory's lock, which every program takes first. On the running root nobody locks the directory, so it is `pax-boot`'s
+own lock, `/var/lib/pax-boot/lock`: that keeps out another `pax-boot`, and no other program.
+
 `tests/mpx6-install --only target-lock` runs the shared cases (`tests/target-lock.d/cases.py`), which another program
 that takes this lock can run too. `tests/target-lock.d/shared` holds its data as plain files, and
-`tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real mounts in a guest.
+`tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real mounts in a guest. `--only pax-boot` includes `pax-boot`'s own rows under the lock, and
+`--only boot-lock-guest` runs the shipped program on two installed disks in a guest.
 
 ## Package recovery at boot
 

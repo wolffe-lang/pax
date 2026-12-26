@@ -1,0 +1,283 @@
+//! What a root's package state allows (docs/BOOT.md, "One lock for an installed system"). Only read, and only under the
+//! lock. The package tool writes these files and says what makes them sound; tests/target-lock.d/shared has its cases.
+
+use std.x.crypto.sha2
+
+/// `never` (packages were never set up here), `idle` (sound, and nothing unfinished) or `blocked`, with why. `hidden`
+/// when it is blocked only because something could not be read, which for anybody but root may mean nothing.
+pub struct Packages { state: str, why: str, hidden: bool }
+
+const INITIALIZED: str = "pax-package-state 1\ninitialized\n"
+const CURRENT_MOST: int = 4096
+const DATABASE_MOST: int = 1048576
+const GENERATION_MOST: int = 1000000000
+
+// --- the records' text --------------------------------------------------------------------------------------------
+
+/// A record's text, read from `at` on. `bad` once anything is not as it must be.
+struct Scan { b: List[byte], at: int, bad: bool }
+
+fn blanks(mut s: Scan) {
+    while s.at < s.b.len {
+        let c = s.b[s.at] as int
+        if c != 32 && c != 10 && c != 9 && c != 13 { return }
+        s.at += 1
+    }
+}
+
+/// Pass blanks, then `want` if it is next.
+fn passed(mut s: Scan, want: int) -> bool {
+    blanks(mut s)
+    if s.at < s.b.len && s.b[s.at] as int == want {
+        s.at += 1
+        return true
+    }
+    false
+}
+
+fn need(mut s: Scan, want: int) { if !passed(mut s, want) { s.bad = true } }
+
+fn name_next(mut s: Scan) -> str {
+    blanks(mut s)
+    let from = s.at
+    while s.at < s.b.len {
+        let c = s.b[s.at] as int
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95) { break }
+        s.at += 1
+    }
+    if s.at == from { s.bad = true }
+    str_from_utf8(s.b[from..s.at]) else |_| ""
+}
+
+/// A quoted text, with its escapes as they are written.
+fn text_next(mut s: Scan) -> str {
+    need(mut s, 34)
+    let from = s.at
+    while s.at < s.b.len && s.b[s.at] as int != 34 {
+        let c = s.b[s.at] as int
+        if c < 32 { s.bad = true }
+        s.at += if c == 92 then 2 else 1
+    }
+    if s.bad || s.at >= s.b.len {
+        s.bad = true
+        return ""
+    }
+    s.at += 1
+    str_from_utf8(s.b[from..s.at - 1]) else |_| ""
+}
+
+/// A record `tag` with exactly the fields of `shape`, each once, in any order. A shape is NAME:KIND words: `text`,
+/// `number`, `none` (an empty list) or the tag of a list's rows. The values come back in the shape's order; a list's
+/// is "".
+fn record(mut s: Scan, tag: str, shape: str) -> List[str] {
+    var names = List[str]()
+    var kinds = List[str]()
+    var values = List[str]()
+    var seen = List[bool]()
+    for w in shape.words() {
+        let colon = w.find(":") else 0
+        (mut names).push(w[0..colon])
+        (mut kinds).push(w[colon + 1..])
+        (mut values).push("")
+        (mut seen).push(false)
+    }
+    if name_next(mut s) != tag { s.bad = true }
+    need(mut s, 123)
+    for n in 0..names.len {
+        if n > 0 { need(mut s, 44) }
+        let name = name_next(mut s)
+        need(mut s, 58)
+        var i = -1
+        for k in 0..names.len { if names[k] == name && !seen[k] { i = k } }
+        if i < 0 { s.bad = true }
+        if s.bad { return values }
+        seen[i] = true
+        if kinds[i] == "text" {
+            values[i] = text_next(mut s)
+        } else if kinds[i] == "number" {
+            let v = name_next(mut s)
+            let number = v.to_int() else |_| -1
+            if number < 0 || "{number}" != v { s.bad = true }
+            values[i] = v
+        } else {
+            rows_next(mut s, kinds[i])
+        }
+    }
+    need(mut s, 125)
+    values
+}
+
+fn row_shape(tag: str) -> str {
+    if tag == "installed" { return "name:text version:text arch:text slot:text reason:text manifest:text" }
+    if tag == "baseline" || tag == "proposal" { return "path:text package:text sha256:text" }
+    if tag == "residual" || tag == "owned" { return "path:text package:text" }
+    if tag == "account" { return "name:text uid:number gid:number package:text" }
+    if tag == "pending" { return "kind:text name:text package:text" }
+    ""
+}
+
+fn rows_next(mut s: Scan, tag: str) {
+    need(mut s, 91)
+    if passed(mut s, 93) { return }
+    let shape = row_shape(tag)
+    if shape == "" { s.bad = true }
+    while !s.bad {
+        let _row = record(mut s, tag, shape)
+        if passed(mut s, 93) { return }
+        need(mut s, 44)
+    }
+}
+
+/// The fields of the one record a file holds; none when it holds anything else.
+fn record_whole(b: List[byte], most: int, tag: str, shape: str) -> List[str] {
+    if b.len == 0 || b.len > most { return List[str]() }
+    let _text = str_from_utf8(b) else |_| { return List[str]() }
+    var s = Scan { b: copy b, at: 0, bad: false }
+    let values = record(mut s, tag, shape)
+    blanks(mut s)
+    if s.bad || s.at != b.len { return List[str]() }
+    values
+}
+
+fn digest_ok(s: str) -> bool {
+    if s.len != 64 { return false }
+    for x in s.bytes() {
+        let c = x as int
+        if (c < 48 || c > 57) && (c < 97 || c > 102) { return false }
+    }
+    true
+}
+
+struct Commit { ok: bool, generation: str, database: str, transaction: str }
+
+fn commit_read(b: List[byte]) -> Commit {
+    let v = record_whole(b, CURRENT_MOST, "current",
+        "schema:number features:none generation:number database:text transaction:text")
+    if v.len != 0 && v[0] == "1" && digest_ok(v[3]) {
+        let n = v[2].to_int() else |_| -1
+        if n >= 0 && n <= GENERATION_MOST {
+            return Commit { ok: true, generation: v[2], database: v[3], transaction: v[4] }
+        }
+    }
+    Commit { ok: false, generation: "", database: "", transaction: "" }
+}
+
+fn database_ok(c: Commit, b: List[byte]) -> bool {
+    if b.len > DATABASE_MOST || sha2.to_hex(sha2.sum256(b)) != c.database { return false }
+    let shape = "schema:number features:none generation:number transaction:text arch:text slot:text " +
+        "repository:text ownership:text packages:installed baselines:baseline residuals:residual proposals:proposal " +
+        "accounts:account directories:owned pending:pending"
+    let v = record_whole(b, DATABASE_MOST, "database", shape)
+    let stamp = if c.generation == "0" then "" else "t{c.generation}"
+    v.len != 0 && v[0] == "1" && v[2] == c.generation && v[3] == stamp && c.transaction == stamp && v[7] == "privileged"
+}
+
+/// Whether a commit record and the generation it names are sound: "", `current-invalid` or `database-invalid`.
+pub fn records_read(current: List[byte], database: List[byte]) -> str {
+    let c = commit_read(current)
+    if !c.ok { return "current-invalid" }
+    if database_ok(c, database) then "" else "database-invalid"
+}
+
+// --- the files ----------------------------------------------------------------------------------------------------
+
+/// A directory reached from the held root with no link followed: `there` with its handle, `gone` or `unknown`.
+struct Place { is: str, fd: int }
+
+fn place(root: int, path: str) -> Place {
+    var at = root
+    for name in path.split("/") {
+        let n = name_in(at, name)
+        let next = if n.is == "there" && n.rec[0] == 1 { fs_open_at(at, name, DIR, 0) else |_| -1 } else { -1 }
+        if at != root { close(at) }
+        if next < 0 { return Place { is: if n.is == "gone" then "gone" else "unknown", fd: -1 } }
+        at = next
+    }
+    Place { is: "there", fd: at }
+}
+
+/// A held directory's first entry: "" for none, a name that is not UTF-8 as numbers, `?` when it cannot be listed.
+fn first_entry(dir: int) -> str {
+    let all = fs_read_dir_entries_at(dir) else |_| { return "?" }
+    if all.len == 0 { return "" }
+    str_from_utf8(all[0][1..]) else |_| {
+        var numbers = "(a name that is not UTF-8:"
+        for x in all[0][1..] { numbers += " {x as int}" }
+        return numbers + ")"
+    }
+}
+
+/// A record: a regular file, `owner`'s, that nobody else can write.
+fn record_in(dir: int, name: str, dev: int, owner: int, most: int) -> Text {
+    let n = name_in(dir, name)
+    var mode = -1
+    if n.is == "there" && n.rec[4] & 18 == 0 { mode = n.rec[4] }
+    let t = file_in(dir, name, mode, dev, owner, most)
+    close(t.fd)
+    t
+}
+
+/// The record that packages were set up here: `gone`, `good` or `damaged`. Only asked beside a sound lock.
+pub fn evidence(root: int, owner: int) -> str {
+    let r = fs_fstat_record(root) else |_| { return "damaged" }
+    let etc = place(root, "etc/pax-install")
+    if etc.is == "gone" { return "gone" }
+    defer close(etc.fd)
+    if etc.is != "there" { return "damaged" }
+    if name_in(etc.fd, EVIDENCE).is == "gone" { return "gone" }
+    let t = file_in(etc.fd, EVIDENCE, 420, r[9], owner, INITIALIZED.len)
+    close(t.fd)
+    if t.why == "" && is_text(t.bytes, INITIALIZED) then "good" else "damaged"
+}
+
+fn blocked(why: str) -> Packages { Packages { state: "blocked", why: why, hidden: false } }
+
+fn unread(why: str) -> Packages { Packages { state: "blocked", why: why, hidden: true } }
+
+/// No package state at all: never set up, unless something else says that it was. The record's temporary name says so
+/// too, since the record is only written once the state is there. What cannot be looked at counts as there.
+fn without_state(root: int, known: str) -> Packages {
+    var trace = if known == "good" then "/etc/pax-install/{EVIDENCE}" else ""
+    let etc = place(root, "etc/pax-install")
+    if etc.is == "unknown" || etc.is == "there" && name_in(etc.fd, EVIDENCE_STAGED).is != "gone" {
+        trace = "/etc/pax-install/{EVIDENCE_STAGED}"
+    }
+    close(etc.fd)
+    let cache = place(root, "var/cache/paxage/objects/sha256")
+    if cache.is == "unknown" || cache.is == "there" && first_entry(cache.fd) != "" { trace = "/var/cache/paxage" }
+    close(cache.fd)
+    let kernel = place(root, "usr/lib/pax/kernel")
+    if kernel.is != "gone" { trace = "/usr/lib/pax/kernel" }
+    close(kernel.fd)
+    if trace == "" { return Packages { state: "never", why: "", hidden: false } }
+    blocked("/var/lib/paxage is missing, and {trace} says that packages were set up here")
+}
+
+/// The state of the root held as `root`, whose files must be `owner`'s. Its lock must be sound.
+pub fn packages(root: int, owner: int) -> Packages {
+    let r = fs_fstat_record(root) else |_| { return unread("the root cannot be read") }
+    let known = evidence(root, owner)
+    if known == "damaged" { return blocked("/etc/pax-install/{EVIDENCE} is damaged") }
+    let at = "/var/lib/paxage"
+    let state = place(root, "var/lib/paxage")
+    if state.is == "gone" { return without_state(root, known) }
+    defer close(state.fd)
+    let s = fs_fstat_record(state.fd) else |_| { return unread("{at} cannot be read") }
+    if !owned_dir(s, owner) || s[9] != r[9] { return blocked("{at} is not as it must be") }
+    let work = place(state.fd, "transactions")
+    let unfinished = if work.is == "there" then first_entry(work.fd) else "?"
+    close(work.fd)
+    if unfinished == "?" { return unread("{at}/transactions cannot be read") }
+    if unfinished != "" { return blocked("package work is unfinished: {at}/transactions/{unfinished}") }
+    let current = record_in(state.fd, "current", r[9], owner, CURRENT_MOST)
+    if current.why != "" { return unread("{at}: {current.why}") }
+    let c = commit_read(current.bytes)
+    if !c.ok { return blocked("{at}/current: current-invalid") }
+    let g = place(state.fd, "generations/{c.generation}")
+    if g.is != "there" { return unread("{at}/generations/{c.generation} cannot be read") }
+    let db = record_in(g.fd, "db.pxg", r[9], owner, DATABASE_MOST)
+    close(g.fd)
+    if db.why != "" { return unread("{at}/generations/{c.generation}: {db.why}") }
+    if !database_ok(c, db.bytes) { return blocked("{at}/generations/{c.generation}/db.pxg: database-invalid") }
+    Packages { state: "idle", why: "", hidden: false }
+}
