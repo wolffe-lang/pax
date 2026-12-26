@@ -8,8 +8,8 @@
 # probes (descriptors that do not block; poll; epoll; eventfd; the rest
 # of what wolf's runtime and lobo ask); how many epoll objects and
 # eventfds there can be, a part a line; how many open files, and whose
-# the last 8 MiB of memory are, the same
-# way; the echo server on epoll and
+# the last 8 MiB of memory are, and who ends when root needs memory,
+# the same way; the echo server on epoll and
 # its driver over loopback: 64 connections held at once, two storms,
 # 10,000 connections more; the wolf witness over loopback: a server
 # and its client in one process, six connections at once; in two
@@ -65,6 +65,26 @@
 /bin/floor execs
 /bin/floor crowd
 /bin/floor rootend
+/bin/room mmap
+/bin/room brk
+/bin/room fork
+/bin/room exec
+/bin/room touch
+/bin/room cow
+/bin/room kinds
+/bin/room most
+/bin/room files
+/bin/room two
+/bin/room threads
+/bin/room vfork
+/bin/room rootsafe
+/bin/room suid
+/bin/room own
+/bin/room ordinary
+/bin/room greedy
+/bin/room huge
+/bin/room stuck
+/bin/room tell
 /bin/epollecho loop 7200 64 10000
 /bin/waitwolf loop 7082 6
 /bin/pair /bin/waitwolf serve 7081 12 1 -- /bin/waitwolf call 127.0.0.1 7081 12 1 1

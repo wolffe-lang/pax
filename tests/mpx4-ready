@@ -110,6 +110,10 @@
 #      tests/mpx4-ready.d/floor.py's eighteen rows, one a part of
 #      user/net/floor: with 8 MiB left an ordinary user is refused every
 #      kind of memory and root is not; what root promised it keeps.
+#   T13 who ends when root needs memory (pax#1111; peer and none):
+#      tests/mpx4-ready.d/room.py's twenty rows, one a part of
+#      user/net/room: with none left, root's next request ends the ordinary
+#      program that holds the most, and no other, and is then answered.
 #   T9 the end: `run: <n> commands`, `halt`, no PANIC, and qemu-halt
 #      holds the machine halted.
 #
@@ -212,7 +216,7 @@ guard_row() {
 }
 
 k=kmain_sockets
-PROGS="nbprobe pollprobe epollprobe epollmany openmany floor evprobe restprobe epollecho pair waitwolf"
+PROGS="nbprobe pollprobe epollprobe epollmany openmany floor room evprobe restprobe epollecho pair waitwolf"
 MEM=1024M
 work=$PAX_BUILD/mpx4-ready
 runs=$PAX_BUILD/mpx4-ready-runs.txt
@@ -224,6 +228,7 @@ guard_row
 if selfsaid=$(python3 -I -B "$here/mpx4-ready.d/epollmany.py" --selftest); then say "PASS T10r: $selfsaid"; else bad "T10r: $selfsaid"; fi
 if selfsaid=$(python3 -I -B "$here/mpx4-ready.d/openmany.py" --selftest); then say "PASS T11r: $selfsaid"; else bad "T11r: $selfsaid"; fi
 if selfsaid=$(python3 -I -B "$here/mpx4-ready.d/floor.py" --selftest); then say "PASS T12r: $selfsaid"; else bad "T12r: $selfsaid"; fi
+if selfsaid=$(python3 -I -B "$here/mpx4-ready.d/room.py" --selftest); then say "PASS T13r: $selfsaid"; else bad "T13r: $selfsaid"; fi
 if [ "$guardonly" = 1 ]; then
     [ "$fail" = 0 ] && say "mpx4-ready: PASS (the reference guard alone, --guard-only)" || say "mpx4-ready: FAIL (the reference guard alone, --guard-only)"
     exit "$fail"
@@ -540,8 +545,8 @@ one() { # tier leg way
         s=$(printf '%s\n' "$endl" | sed -E 's/.* (exit_group|exit) ([0-9]+) after .*/\2/')
         awk '/^user: exec pid / { on = 1; next } on && !/^user: / { print }' "$out/$n.block" > "$out/$n.all"
         grep -v '^~' "$out/$n.all" > "$out/$n.out" || true
-        # epollmany's, openmany's and floor's own lines are their rows' (T10, T11, T12)
-        case $line in /bin/epollmany*|/bin/openmany*|/bin/floor*) ;; *) grep '^~' "$out/$n.all" >> "$out/tilde.txt" || true ;; esac
+        # epollmany's, openmany's, floor's and room's own lines are their rows' (T10 to T13)
+        case $line in /bin/epollmany*|/bin/openmany*|/bin/floor*|/bin/room*) ;; *) grep '^~' "$out/$n.all" >> "$out/tilde.txt" || true ;; esac
         lk=$(linux_line "$line")
         [ -n "$lk" ] || { why+=" $n ($line): not a line of the Linux side's list;"; continue; }
         want=$lx/$lk.out.cmp wrc=$(cat "$lx/$lk.rc" 2>/dev/null)
@@ -595,8 +600,8 @@ one() { # tier leg way
     local ns rf kl rc wr=
     ns=$(sed -n -E 's/^user: [^ ]+ pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$norm" | sort -un | paste -sd' ' -)
     [ "$ns" = "273 334" ] || why+=" -ENOSYS for '$ns', not '273 334';"
-    # epollmany's, openmany's and floor's refusals are their own rows' (T10, T11, T12); here they are only counted.
-    rf=$(sed -n -E 's/^user: ([a-z]+) pid [0-9]+ (syscall [0-9]+: refused: .*)$/\1 \2/p' "$norm" | grep -v '^epollmany \|^openmany \|^floor ')
+    # epollmany's, openmany's, floor's and room's refusals are their own rows' (T10 to T13); here they are only counted.
+    rf=$(sed -n -E 's/^user: ([a-z]+) pid [0-9]+ (syscall [0-9]+: refused: .*)$/\1 \2/p' "$norm" | grep -v '^epollmany \|^openmany \|^floor \|^room ')
     rc=$(sed -n -E 's/^user: ready: .* refused ([0-9]+)$/\1/p' "$norm" | tail -n 1)
     if [ "$way" != user ]; then
         wr="epollprobe syscall 233: refused: an epoll object registered in another, -22
@@ -608,9 +613,9 @@ epollprobe syscall 233: refused: EPOLLEXCLUSIVE, -22"
         [ "$rc" = 0 ] || why+=" $rc refusals counted, not 0;"
     fi
     [ "$rf" = "$wr" ] || why+=" the refusals are not the ones due: $(printf '%s' "$rf" | tr '\n' '|');"
-    # `epollmany exit` and `openmany lock` kill children of their own, and a page fault ends one of `floor touch`'s (T10, T11 and T12 hold them to that).
-    kl=$(grep '^user: .* killed: ' "$norm" | grep -vc '^user: \(epollmany\|openmany\|floor\) pid ')
-    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep '^user: .* killed: ' "$norm" | grep -v '^user: \(epollmany\|openmany\|floor\) pid ' | head -n 2 | paste -sd'|' -);"
+    # `epollmany exit` and `openmany lock` kill children of their own, a page fault ends one of `floor touch`'s and the kernel ends `room`'s (T10 to T13 hold them to that).
+    kl=$(grep '^user: .* killed: ' "$norm" | grep -vc '^user: \(epollmany\|openmany\|floor\|room\) pid ')
+    [ "$kl" = 0 ] || why+=" $kl processes killed: $(grep '^user: .* killed: ' "$norm" | grep -v '^user: \(epollmany\|openmany\|floor\|room\) pid ' | head -n 2 | paste -sd'|' -);"
     [ -z "$why" ] && say "PASS T4 $L: -ENOSYS only for set_robust_list (273) and rseq (334); refused by name: $([ -n "$rf" ] && printf '%s' "$rf" | sed -E 's/^[a-z]+ syscall [0-9]+: refused: //' | paste -sd';' - || echo nothing) ($rc counted); nobody killed" || bad "T4 $L:$why"
 
     # --- T5: the other end ----------------------------------------------------------
@@ -740,6 +745,18 @@ PY
             say "PASS T12 $L: $(grep -c '^PASS F-' "$ref/rows.txt") rows of user/net/floor"
         else
             bad "T12 $L: $(grep -v '^PASS ' "$ref/rows.txt" | cut -c1-600 | paste -sd'|' -)"
+        fi
+        # --- T13: who ends when root needs memory --------------------------------------------
+        ref=$out/room
+        mkdir -p "$ref"
+        for part in $(sed -n 's#^/bin/room ##p' "$list"); do
+            lk=$(linux_line "/bin/room $part")
+            [ -z "$lk" ] || cp "$lx/$lk.out" "$ref/$part.out"
+        done
+        if python3 -I -B "$here/mpx4-ready.d/room.py" "$norm" "$ref" > "$ref/rows.txt" 2>&1; then
+            say "PASS T13 $L: $(grep -c '^PASS R-' "$ref/rows.txt") rows of user/net/room"
+        else
+            bad "T13 $L: $(grep -v '^PASS ' "$ref/rows.txt" | cut -c1-600 | paste -sd'|' -)"
         fi
     fi
 
