@@ -15,6 +15,7 @@
 #define SG_CLOSE 0x5105cb14ul
 #define SG_REPORT 0x5105cb15ul
 #define SG_ROUNDS 40
+#define SG_LOOKS 1000 /* looks of 5 ms at a round's end: 5 s, past every wait inside a round, so only lost work misses it */
 #define SIGTERM 15
 enum { SG_BLOCK, SG_TICK, SG_EXIT, SG_DIE, SG_END, SG_SHAPES };
 static const char *const sg_names[SG_SHAPES] = { "block", "tick", "exit", "die", "end" };
@@ -82,7 +83,7 @@ static int sg_round(int shape) {
     L o = fork();
     if (!o) sg_outgoing(shape, v);
     /* no wait4 or fork while the round runs: either would free an ended thread's stack */
-    for (int i = 0; i < 80 && !done; i++) {
+    for (int i = 0; i < SG_LOOKS && !done; i++) {
         nap(5000000);
         if (shape != SG_END) done = SG->got != 0;
         else done = wait4(v, &st, WNOHANG, 0) == v;
