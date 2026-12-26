@@ -64,10 +64,37 @@ static int readable(int fd, int ms)
     return poll(&p, 1, ms) == 1;
 }
 
+/* How long a wait may take, in ms. After one that did not end the others are
+   short, so that a part that has failed ends soon, and the next one runs. */
+static int patience = 30000;
+static int overdue(void)
+{
+    patience = 100;
+    return 0;
+}
+
+static long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
+/* How `k` ended; 2000 when it did not and was killed. */
 static int status_of(pid_t k)
 {
     int st;
-    if (waitpid(k, &st, 0) != k)
+    long until = now_ms() + patience;
+    pid_t got;
+    while ((got = waitpid(k, &st, WNOHANG)) == 0 && now_ms() < until)
+        usleep(1000);
+    if (got == 0) {
+        overdue();
+        kill(k, SIGKILL);
+        waitpid(k, &st, 0);
+        return 2000;
+    }
+    if (got != k)
         return -1;
     return WIFEXITED(st) ? WEXITSTATUS(st) : 1000 + WTERMSIG(st);
 }
@@ -141,7 +168,8 @@ static const char *left(long kb, long step)
 struct child { pid_t k; int go, up; };
 
 /* A process that waits, runs `f` as user `uid` (0: as it is), says so, and
-   keeps what it took until `finish`. */
+   keeps what it took until `finish`. A child holds the pipes of those begun
+   before it, so none is told by a pipe's end: each word is written. */
 static struct child start(void (*f)(void), int uid)
 {
     int go[2], up[2];
@@ -185,11 +213,12 @@ static void tell(struct child *c)
 static int taken(struct child *c)
 {
     char b;
-    return readable(c->up, 60000) && read(c->up, &b, 1) == 1;
+    return (readable(c->up, patience) || overdue()) && read(c->up, &b, 1) == 1;
 }
 
 static int finish(struct child *c)
 {
+    tell(c); /* it may end */
     close(c->go);
     int st = status_of(c->k);
     close(c->up);
@@ -844,7 +873,7 @@ static uint64_t timed(int what)
                         run_it(self);
                     _exit(0);
                 }
-                status_of(k);
+                waitpid(k, 0, 0); /* with no sleep in it: this is timed */
             }
         t[r] = tsc() - a;
         if (p)
