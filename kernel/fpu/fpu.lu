@@ -202,11 +202,12 @@ pub fn slots() -> u64 {
 /// slot's kernel stack): a zeroed frame. False when no frame is left
 /// (nothing kept). Nothing to take before `start` or when the slot has
 /// one. Thread context, IF clear.
-pub fn area_new(s: u64) -> bool {
+/// pax#1103: `root`, whether it may have the last memory.
+pub fn area_new(s: u64, root: bool) -> bool {
     if sw(S_MODE) == OFF || s >= SLOTS || sw(S_AREAS + s) != 0 {
         return true
     }
-    let pa = frames.alloc() else 0
+    let pa = frames.alloc_for(root) else 0
     if pa == 0 {
         return false
     }

@@ -1,7 +1,7 @@
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
-@@ -276,4 +276,5 @@
+@@ -278,4 +278,5 @@
  /// Entry `i` of the table at physical `t`, through the HHDM.
  fn entry(t: u64, i: u64) -> u64 {
 +    testwords.turn() // each table read while the counted search runs
@@ -10,51 +10,51 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -500,3 +500,4 @@
+@@ -526,3 +526,4 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
-@@ -517,3 +518,4 @@
+@@ -585,3 +586,4 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let rl = get(a, A_RESV + i * 2)
-@@ -526,3 +528,4 @@
+@@ -594,3 +596,4 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let rl = mw(a, r, M_LO)
-@@ -678,3 +681,4 @@
+@@ -753,3 +756,4 @@
      }
      while top >= LOW + n {
 +        testwords.cand()
          tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
-@@ -686,3 +690,4 @@
+@@ -761,3 +765,4 @@
          var i: u64 = 0
          while i < RESV {
 +            testwords.turn()
              let rl = get(a, A_RESV + i * 2)
-@@ -695,3 +700,4 @@
+@@ -770,3 +775,4 @@
          var r: u64 = 0
          while r < records {
 +            testwords.turn()
              let rl = mw(a, r, M_LO)
-@@ -848,4 +854,6 @@
+@@ -923,4 +929,6 @@
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
 +    testwords.search_begin()
      let r = pick_walk(a, pml4, n)
 +    testwords.search_end(false, n, r)
      testwords.same_check(exp, r, false)
-@@ -858,4 +866,6 @@
+@@ -933,4 +941,6 @@
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
      let r = place_walk(a, pml4, addr, n, flags, extra)
 +    testwords.search_end(true, n, r)
      testwords.same_check(exp, r, true)
-@@ -1236,3 +1246,4 @@
+@@ -1314,3 +1324,4 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()

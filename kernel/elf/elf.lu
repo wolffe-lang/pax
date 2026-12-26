@@ -304,7 +304,7 @@ fn page_at(pml4: u64, va: u64, fl: u64) -> u64 {
         unsafe { ((v + i * 8) as *u64).write_volatile(0) }
         i += 1
     }
-    let r = paging.map_user(pml4, va, pa, fl) else 99
+    let r = paging.map_user(pml4, va, pa, fl, true) else 99
     if r == 99 {
         frames.free(pa)
         return 0
@@ -630,7 +630,8 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
     if have != 0 {
         return have & !(PAGE - 1)
     }
-    let pa = frames.alloc() else 0
+    let root = execctx.as_root(ctx)
+    let pa = frames.alloc_for(root) else 0
     if pa == 0 {
         return 0
     }
@@ -642,7 +643,7 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
         unsafe { ((v + i * 8) as *u64).write_volatile(0) }
         i += 1
     }
-    let r = paging.map_user(pml4, va, pa, fl) else 99
+    let r = paging.map_user(pml4, va, pa, fl, root) else 99
     if r == 99 {
         frames.free(pa)
         return 0

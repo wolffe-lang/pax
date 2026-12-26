@@ -11,6 +11,17 @@
 //! it (`arg_frame`, in preparation under the kernel lock), so an exec whose
 //! strings fit in 4 KiB takes two; every frame is erased and freed by
 //! `args_release`, in the memory island or on a refusal.
+//!
+//! **Whose memory (pax#1103).** The new program's space is asked for as the
+//! user it will run as (`as_root`: EUID, worked out in preparation), so a
+//! set-user-ID program of root's starts when only root's memory is left.
+//! What comes before that is known: the filename's frame is the kernel's
+//! own, and kernel/files' open file of the program with it; the frames of
+//! the strings are asked as the caller (kernel/process's `staged`). Both of
+//! the kernel's own go back when the call ends, whichever way: `finish`
+//! stops the kernel on a frame or a file left. A context is a processor's
+//! and is not left by a wait before its frames are given back, so there are
+//! never more of them than processors, however many programs call.
 
 use frames
 use klock
@@ -78,6 +89,7 @@ pub const COMM_LEN: u64 = 53
 pub const KERNEL_ROOT: u64 = 54
 pub const ARG_START: u64 = 55 // where the new program's strings begin: STR_AT, or before it once a `#!` line is read
 
+pub const ARGS_ROOT: u64 = 57 // pax#1103: 1 when the strings' frames are asked as root
 pub const DEMAND: u64 = 56 // checked volume image: complete file pages go into VM records
 
 fn base() -> u64 {
@@ -244,6 +256,11 @@ pub fn require_island(ctx: u64) {
     }
 }
 
+/// pax#1103: whether the new program runs as root (effective user id 0).
+pub fn as_root(ctx: u64) -> bool {
+    get(ctx, EUID) == 0
+}
+
 pub fn caller_tid(ctx: u64) -> u64 {
     live(ctx)
     rd(ctx, TID)
@@ -300,7 +317,9 @@ pub fn arg_address(ctx: u64, off: u64) -> u64 {
 /// can fail, so `args_release` frees it): 0 when the allocator refuses, or
 /// the test build refuses this exec's allocation number `i`. Preparation
 /// only, under the kernel lock.
-pub fn arg_frame(ctx: u64, off: u64) -> u64 {
+/// pax#1103: `root`, whether the one asked for may have the last memory; the
+/// filename's frame is the kernel's own.
+pub fn arg_frame(ctx: u64, off: u64, root: bool) -> u64 {
     live(ctx)
     if !klock.held_here() {
         panic.fail("execctx: argument frame without the kernel lock", ctx)
@@ -315,7 +334,7 @@ pub fn arg_frame(ctx: u64, off: u64) -> u64 {
         if testwords.exec_arg_fail(i, rd(ctx, TID)) {
             return 0
         }
-        pa = frames.alloc() else 0
+        pa = frames.alloc_for(root || s == PATH_AT / PAGE) else 0
         if pa == 0 {
             return 0
         }

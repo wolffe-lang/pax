@@ -226,6 +226,7 @@ const M_SHARED: u64 = 0x100
 const M_MAYWRITE: u64 = 0x200 // a shared mapping that may be made writable
 const A_REMAP: u64 = 6080 // px62: mremap's census: calls served, grown in place, moved
 const A_MAPS_TOP: u64 = 6083 // px62: one past the highest record made since the last `drop_all` (0: none), so a process with no record pays nothing per page
+const A_SHORT: u64 = 6097 // pax#1103: bit 0, the last touch had no memory; above it the pid that was said of
 const ADDR: u64 = 0x000ffffffffff000 // a leaf's frame (kernel/paging's)
 /// px62: `fault`'s answers: the program's to die of (SIGSEGV), backed
 /// (the access runs again), a page past its file's end (SIGBUS).
@@ -433,7 +434,31 @@ fn back(a: u64, pml4: u64, pg: u64) -> bool {
     if paging.back_promised(pml4, pg, paging.RW | paging.NX) {
         return true // px203: a charged range's page, from its promise
     }
-    map_zero(pml4, pg, paging.RW | paging.NX)
+    let ok = map_zero(pml4, pg, paging.RW | paging.NX, sched.area_root(a))
+    if !ok { short(a) }
+    ok
+}
+
+/// pax#1103: a touch had no memory: noted for the one that ends the program or
+/// runs its handler (`take_short`), so it can say whose fault it is not.
+fn short(a: u64) {
+    put(a, A_SHORT, get(a, A_SHORT) | 1)
+}
+
+/// pax#1103: whether the last touch found no memory (cleared), and whether
+/// that is to be said: the process is not root, and it was not said of it
+/// before. A fork's child is another process and its own is said.
+pub fn take_short(a: u64, pid: u64) -> bool {
+    let w = get(a, A_SHORT)
+    if w & 1 == 0 {
+        return false
+    }
+    if sched.area_root(a) || w >> 1 == pid {
+        put(a, A_SHORT, w & !1)
+        return false
+    }
+    put(a, A_SHORT, pid << 1)
+    true
 }
 
 /// px203: the promises of every page of [lo, hi) that lies in a range
@@ -603,16 +628,17 @@ fn mapped(pml4: u64, va: u64) -> u64 {
 
 /// Map a zeroed frame at user page `va` with `flags` (RW, NX; U/S and P
 /// added). False when no frame or table is left (nothing mapped).
-fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
-    map_zero_exact(pml4, va, flags | paging.US)
+/// pax#1103: nor, for one who is not `root`, when it would be of the last 8 MiB.
+fn map_zero(pml4: u64, va: u64, flags: u64, root: bool) -> bool {
+    map_zero_exact(pml4, va, flags | paging.US, root)
 }
 
-fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
+fn map_zero_exact(pml4: u64, va: u64, flags: u64, root: bool) -> bool {
     // px166 (stage 3a, unit 2): a shootdown answered at every page, so a long
     // call (a multi-GiB eager map) never outlasts a requester's 1 s bound,
     // off the kernel lock or under it (kernel/tlb)
     tlb.answer()
-    let pa = frames.alloc() else 0
+    let pa = frames.alloc_for(root) else 0
     if pa == 0 {
         return false
     }
@@ -624,7 +650,7 @@ fn map_zero_exact(pml4: u64, va: u64, flags: u64) -> bool {
         unsafe { ((v + i * 8) as *u64).write_volatile(0) }
         i += 1
     }
-    let r = paging.map_exact(pml4, va, pa, flags) else 99
+    let r = paging.map_exact(pml4, va, pa, flags, root) else 99
     if r == 99 {
         frames.free(pa)
         return false
@@ -679,6 +705,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
     let have = page_up(cur)
     let want = page_up(addr)
     if want > have {
+        let root = sched.area_root(a)
         var pg = have
         while pg < want {
             if taken(a, pml4, pg) { // px62: a reservation or a record too
@@ -688,7 +715,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
         }
         pg = have
         while pg < want {
-            if !map_zero(pml4, pg, paging.RW | paging.NX) {
+            if !map_zero(pml4, pg, paging.RW | paging.NX, root) {
                 unmap_range(pml4, have, pg)
                 return cur
             }
@@ -830,9 +857,10 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
         return va // px34: backed page by page where it is touched
     }
     let fl = leaf(prot)
+    let root = sched.area_root(a)
     var pg = va
     while pg < va + n {
-        if !map_zero(pml4, pg, fl) {
+        if !map_zero(pml4, pg, fl, root) {
             unmap_range(pml4, va, pg)
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
@@ -1014,6 +1042,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         let _r = reserve(a, addr, end)
     }
     let keep_lazy = any_lazy && prot & PROT_KNOWN == PROT_RW && prot & PROT_EXEC == 0
+    let root = sched.area_root(a)
     tlb.batch_begin(pml4)
     pg = addr
     while pg < end {
@@ -1033,7 +1062,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         if e == 0 {
             if prot & PROT_KNOWN != 0 && !(keep_lazy && lazy_at(a, pg)) {
                 // px203: a promised page backed from its promise (it cannot fail)
-                if !paging.back_promised(pml4, pg, leaf(prot)) && !map_zero(pml4, pg, leaf(prot)) {
+                if !paging.back_promised(pml4, pg, leaf(prot)) && !map_zero(pml4, pg, leaf(prot), root) {
                     put(a, A_REFUSAL, R_NO_FRAMES)
                     tlb.batch_end(pml4)
                     return NEG_ENOMEM
@@ -1352,8 +1381,8 @@ fn rec_leaf(fl: u64, e: u64) -> u64 {
     f
 }
 
-fn put_leaf(pml4: u64, pg: u64, pa: u64, f: u64) -> bool {
-    let r = paging.map_user(pml4, pg, pa, f) else 99
+fn put_leaf(pml4: u64, pg: u64, pa: u64, f: u64, root: bool) -> bool {
+    let r = paging.map_user(pml4, pg, pa, f, root) else 99
     r != 99
 }
 
@@ -1406,6 +1435,9 @@ pub fn fault_read(a: u64, pml4: u64, pg: u64, err: u64) -> (u64, u64) {
 /// to `fault` as before (a write to a read-only page, a fetch from NX, the
 /// kernel's half: tests/mpx6-smp's SMP-REFUSE).
 pub fn fault_trap(a: u64, pml4: u64, pg: u64, err: u64) -> u64 {
+    if get(a, A_SHORT) & 1 != 0 {
+        put(a, A_SHORT, get(a, A_SHORT) & !1) // pax#1103: a kernel copy's, answered with -EFAULT already
+    }
     if err & PF_REFUSED == 0 && paging.user_ok(pml4, pg) {
         let e = paging.leaf(pml4, pg)
         let w_ok = err & PF_W == 0 || (paging.user_ok_write(pml4, pg) && e & paging.COW == 0)
@@ -1444,7 +1476,9 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
     }
     if e != 0 {
         if write && e & paging.COW != 0 {
-            return if unshare(pml4, pg, e) { F_OK } else { F_BUS }
+            if unshare(pml4, pg, e, sched.area_root(a)) { return F_OK }
+            short(a)
+            return F_BUS
         }
         return F_NO // a present page the access is refused: the mapping's protection
     }
@@ -1456,6 +1490,7 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
     let idx = off / PAGE
     let nx = if prot & PROT_EXEC == 0 { paging.NX } else { 0 }
     let is_shared = fl & M_SHARED != 0
+    let root = sched.area_root(a)
     if is_shared || !write {
         let pa = tree.page(ino, idx)
         if pa != 0 {
@@ -1466,7 +1501,9 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
             if is_shared && fl & M_MAYWRITE != 0 {
                 tree.shared_write(ino, idx) // px63: a volume's file: its pages written at msync, fsync, sync
             }
-            return if put_leaf(pml4, pg, pa, f) { F_OK } else { F_BUS }
+            if put_leaf(pml4, pg, pa, f, root) { return F_OK }
+            short(a)
+            return F_BUS
         }
         if is_shared {
             return F_BUS // the tree at its cap: no frame for the page (tmpfs's SIGBUS)
@@ -1474,8 +1511,9 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
     }
     // A private page of its own: the first write, or a read with the
     // tree at its cap.
-    let pa = frames.alloc() else 0
+    let pa = frames.alloc_for(root) else 0
     if pa == 0 {
+        short(a)
         return F_BUS
     }
     if !tree.read_page(ino, idx, pa + frames.hhdm()) {
@@ -1483,8 +1521,9 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
         return F_BUS
     }
     let f = nx | (if prot & PROT_WRITE != 0 { paging.RW } else { 0 })
-    if !put_leaf(pml4, pg, pa, f) {
+    if !put_leaf(pml4, pg, pa, f, root) {
         frames.free(pa)
+        short(a)
         return F_BUS
     }
     F_OK
@@ -1494,8 +1533,8 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
 /// COW leaf `e`): the page copied into a frame of the process's own,
 /// mapped read-write in its place; the file's frame stays the file's.
 /// False with no frame left.
-fn unshare(pml4: u64, pg: u64, e: u64) -> bool {
-    let pa = frames.alloc() else 0
+fn unshare(pml4: u64, pg: u64, e: u64, root: bool) -> bool {
+    let pa = frames.alloc_for(root) else 0
     if pa == 0 {
         return false
     }
@@ -1510,7 +1549,7 @@ fn unshare(pml4: u64, pg: u64, e: u64) -> bool {
         k += 8
     }
     let _old = paging.unmap(pml4, pg) else 0
-    if !put_leaf(pml4, pg, pa, (e & paging.NX) | paging.RW) {
+    if !put_leaf(pml4, pg, pa, (e & paging.NX) | paging.RW, root) {
         frames.free(pa)
         return false
     }
@@ -1697,15 +1736,15 @@ fn classify(a: u64, pml4: u64, old: u64, n: u64) -> (u64, u64, u64) {
 
 /// A zeroed frame at user page `pg` with the leaf flags `lf` (U/S taken
 /// away when `lf` has none: a PROT_NONE page made the old way).
-fn map_like(pml4: u64, pg: u64, lf: u64) -> bool {
-    map_zero_exact(pml4, pg, lf & (paging.US | paging.RW | paging.NX))
+fn map_like(pml4: u64, pg: u64, lf: u64, root: bool) -> bool {
+    map_zero_exact(pml4, pg, lf & (paging.US | paging.RW | paging.NX), root)
 }
 
 /// Zeroed frames for [lo, hi) with the flags `lf`, all or none.
-fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64) -> bool {
+fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64, root: bool) -> bool {
     var pg = lo
     while pg < hi {
-        if !map_like(pml4, pg, lf) {
+        if !map_like(pml4, pg, lf, root) {
             unmap_range(pml4, lo, pg)
             return false
         }
@@ -1720,8 +1759,8 @@ fn move_flags(e: u64) -> u64 {
     e & (paging.RW | paging.NX | paging.BORROWED | paging.COW)
 }
 
-fn stage_leaf(pml4: u64, pg: u64, e: u64) -> bool {
-    let r = paging.map_exact(pml4, pg, e & ADDR, move_flags(e)) else 99
+fn stage_leaf(pml4: u64, pg: u64, e: u64, root: bool) -> bool {
+    let r = paging.map_exact(pml4, pg, e & ADDR, move_flags(e), root) else 99
     r != 99
 }
 
@@ -1737,13 +1776,13 @@ fn unstage(pml4: u64, lo: u64, hi: u64) {
     tlb.batch_end(pml4)
 }
 
-fn stage_move(pml4: u64, from: u64, to: u64, n: u64) -> bool {
+fn stage_move(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
     let hi = from + n
     var pg = paging.next_leaf(pml4, from, hi)
     while pg < hi {
         tlb.answer()
         let dst = to + (pg - from)
-        if !stage_leaf(pml4, dst, paging.leaf(pml4, pg)) {
+        if !stage_leaf(pml4, dst, paging.leaf(pml4, pg), root) {
             unstage(pml4, to, dst)
             return false
         }
@@ -1758,8 +1797,8 @@ fn stage_move(pml4: u64, from: u64, to: u64, n: u64) -> bool {
 /// Retire at most one batch of consecutive pages with the same U/S bit
 /// before making that run accessible at its new address. The frame and
 /// its other flags are already in the destination PTE, even for a guard.
-fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {
-    if !stage_move(pml4, from, to, n) { return false }
+fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
+    if !stage_move(pml4, from, to, n, root) { return false }
     let hi = from + n
     var pg = paging.next_leaf(pml4, from, hi)
     while pg < hi {
@@ -1882,12 +1921,13 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         count(a, 0)
         return (old, 0, MAPS)
     }
+    let root = sched.area_root(a)
     // Larger: in place when every page up to the new size is free.
     let room = ns <= paging.USER_TOP - old && !extent_taken(a, old + os, old + ns) &&
         paging.next_leaf(pml4, old + os, old + ns) == old + ns
     if room {
         if kind == K_PLAIN {
-            if !map_run(pml4, old + os, old + ns, lf) {
+            if !map_run(pml4, old + os, old + ns, lf, root) {
                 return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
             }
         } else if kind == K_RESV {
@@ -1923,10 +1963,10 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
     if va == 0 {
         return (NEG_ENOMEM, 0, MAPS)
     }
-    if kind == K_PLAIN && !map_run(pml4, va + os, va + ns, lf) {
+    if kind == K_PLAIN && !map_run(pml4, va + os, va + ns, lf, root) {
         return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
-    if !move_pages(pml4, old, va, os) {
+    if !move_pages(pml4, old, va, os, root) {
         if kind == K_PLAIN {
             unmap_range(pml4, va + os, va + ns)
         }
@@ -2017,7 +2057,7 @@ pub fn trace_address(a: u64, pml4: u64, va: u64, write: bool) -> u64 {
             if fl & PROT_WRITE == 0 { return 0 }
             tree.shared_write(mw(a, r, M_INO), (mw(a, r, M_OFF) + (pg - mw(a, r, M_LO))) / PAGE)
         } else {
-            if !unshare(pml4, pg, e) { return 0 }
+            if !unshare(pml4, pg, e, sched.area_root(a)) { return 0 }
             // unshare makes a user-writable leaf for ordinary COW. A
             // forced write must not make originally read-only text RW.
             let flags = (e & (paging.US | paging.NX)) | (if fl & PROT_WRITE != 0 { paging.RW } else { 0 })

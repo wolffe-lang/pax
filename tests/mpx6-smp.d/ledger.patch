@@ -287,7 +287,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
          return misaligned
 @@ -630,4 +662,5 @@
  /// remap can prepare a destination that user code must not yet access.
- pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
+ pub fn map_exact(pml4: u64, va: u64, pa: u64, flags: u64, root: bool) -> u64 ! MapError {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4)) // test kind 5
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned

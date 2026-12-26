@@ -521,7 +521,7 @@ fn fresh(p: u64) -> u64 {
 
 /// `paging.map_user` or a named panic.
 fn must_map(pml4: u64, va: u64, pa: u64, flags: u64) {
-    let r = paging.map_user(pml4, va, pa, flags) else 99
+    let r = paging.map_user(pml4, va, pa, flags, true) else 99
     if r == 99 {
         panic.fail("user: cannot map the user page at", va)
     }
@@ -535,7 +535,7 @@ pub fn load(p: u64) -> u64 {
     if p >= PROGS {
         panic.fail("user: no such program", p)
     }
-    let pml4 = paging.new_space(sched.pml4())
+    let pml4 = paging.new_space(sched.pml4(), true)
     if pml4 == 0 {
         panic.fail("user: no frame for a PML4, program", p)
     }
@@ -771,11 +771,24 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
             }
         }
         let r = vm.fault_trap(area(), paging.live(), pg, err)
+        let short = r != vm.F_OK && vm.take_short(area(), sched.self_pid())
         sched.mm_give(w, saved)
+        if short { short_line() }
         if r == vm.F_BUS { put_state(U_BUS, 1) }
         return r == vm.F_OK
     }
     false
+}
+
+/// pax#1103: once a process, why a touch of its memory ends in a signal: only
+/// root's memory is left, which is no fault of the program's.
+fn short_line() {
+    log.at(log.WARNING)
+    who()
+    log.put(": out of memory: the last ")
+    log.dec((frames.ROOT_FLOOR * PAGE / 1048576) as int)
+    log.put(" MiB are root's")
+    log.end()
 }
 
 /// px62: `mmap(addr, len, prot, flags, fd, off)`: anonymous memory, or
@@ -2424,7 +2437,7 @@ fn tree_lines() {
         log.put(", frames free ")
         log.dec(frames.free_count() as int)
         log.put(", reserve ")
-        log.dec(tree.RESERVE as int)
+        log.dec(frames.ROOT_FLOOR as int)
     }
     log.end()
 }
