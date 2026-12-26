@@ -282,6 +282,22 @@ pub fn packages(root: int, owner: int) -> Packages {
     Packages { state: "idle", why: "", hidden: false }
 }
 
+/// Package work that was begun on the root held as `root` and has not ended, whatever else is wrong with its records:
+/// what it is, or "". What cannot be looked at counts as begun. `packages` names damaged evidence first and says nothing
+/// of this then.
+pub fn begun(root: int) -> str {
+    let at = "/var/lib/paxage"
+    let state = place(root, "var/lib/paxage")
+    if state.is == "gone" { return "" }
+    defer close(state.fd)
+    if state.is != "there" { return "{at} cannot be read" }
+    let work = place(state.fd, "transactions")
+    let first = if work.is == "there" then first_entry(work.fd) else "?"
+    close(work.fd)
+    if first == "?" { return "{at}/transactions cannot be read" }
+    if first == "" then "" else "package work is unfinished: {at}/transactions/{first}"
+}
+
 /// Why updates of the root at `path` are refused, as far as somebody who cannot take its lock can see: "" when nothing
 /// shows. What only root may read is not trouble; such an answer is always given with the word that it is not checked.
 pub fn trouble(path: str, owner: int) -> str {
