@@ -12,7 +12,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -604,6 +604,7 @@
+@@ -605,6 +605,7 @@
  fn reserved_from(a: u64, pg: u64) -> u64 {
      var i: u64 = 0
      while i < RESV {
@@ -20,7 +20,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          let lo = get(a, A_RESV + i * 2)
          if lo != 0 && pg >= lo && pg < hi_of(a, i) {
              return lo
-@@ -666,6 +667,7 @@
+@@ -668,6 +669,7 @@
      }
      var i: u64 = 0
      while i < RESV {
@@ -28,7 +28,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          let rl = get(a, A_RESV + i * 2)
          if rl != 0 && rl < hi && hi_of(a, i) > lo {
              return true
-@@ -675,6 +677,7 @@
+@@ -677,6 +679,7 @@
      let top = get(a, A_MAPS_TOP)
      var r: u64 = 0
      while r < top {
@@ -36,7 +36,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          let rl = mw(a, r, M_LO)
          if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
              return true
-@@ -835,6 +838,7 @@
+@@ -837,6 +840,7 @@
          top = MMAP_TOP
      }
      while top >= LOW + n {
@@ -44,7 +44,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
          let lo = top - n
          // Each overlapping leaf or range provides a safe jump. For a leaf x, every top' in
-@@ -843,6 +847,7 @@
+@@ -845,6 +849,7 @@
          var clash = paging.next_leaf(pml4, lo, top)
          var i: u64 = 0
          while i < RESV {
@@ -52,7 +52,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
              let rl = get(a, A_RESV + i * 2)
              if rl != 0 && rl < clash && hi_of(a, i) > lo {
                  clash = rl
-@@ -852,6 +857,7 @@
+@@ -854,6 +859,7 @@
          let records = get(a, A_MAPS_TOP)
          var r: u64 = 0
          while r < records {
@@ -60,7 +60,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
              let rl = mw(a, r, M_LO)
              if rl != 0 && rl < clash && mw(a, r, M_HI) > lo {
                  clash = rl
-@@ -1012,7 +1018,9 @@
+@@ -1014,7 +1020,9 @@
      if testwords.same_on() {
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
@@ -70,7 +70,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
      testwords.same_check(exp, r, false)
      r
  }
-@@ -1022,7 +1030,9 @@
+@@ -1024,7 +1032,9 @@
          return place_walk(a, pml4, addr, n, flags, extra)
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
@@ -80,7 +80,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
      testwords.same_check(exp, r, true)
      r
  }
-@@ -1417,6 +1427,7 @@
+@@ -1419,6 +1429,7 @@
      let top = get(a, A_MAPS_TOP)
      var r: u64 = 0
      while r < top {
