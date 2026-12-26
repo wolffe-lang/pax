@@ -3,6 +3,7 @@
 //! prints the name and waits for a line; TARGET_LOCK_STEPS prints every name.
 
 /// The step `name` is done.
+#[allow(w0314)] // one function on purpose: it is the seam the test program replaces
 pub fn done(name: str) {
     if (env_get("TARGET_LOCK_STEPS") else |_| "") != "" { eprint("step {name}") }
     if (env_get("TARGET_LOCK_STOP") else |_| "") == name { os_exit(9) }
