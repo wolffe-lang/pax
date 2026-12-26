@@ -166,7 +166,7 @@ def parse(text):
             p['keys'].setdefault(a[0], []).append((int(f['mouse']), seen))
         elif k == 'SILENT':
             p['silent'][a[0]] = fields(a[1:])
-        elif k in ('ONE', 'AFTER', 'AGAIN', 'MOUSE'):
+        elif k in ('ONE', 'AFTER', 'AGAIN', 'MOUSE', 'SIZE'):
             p[k.lower()] = fields(a)
         elif k == 'MAP':
             p['map'] = (int(a[0], 16), int(a[1]))
@@ -242,6 +242,10 @@ class Judge:
         self.info()
         self.row('display-pixels', [self.held('display-pixels', 0)], f'{W * H} pixels as drawn')
         self.leaves()
+        s, kib = p.get('size') or {}, p['map'][1] // 1024 if 'map' in p else -1
+        ok = s and int(s['size']) == kib and abs(int(s['rss'])) < 256
+        self.row('display-size', ['' if ok else f'VmSize grew {s.get("size")} KiB, {kib} wanted; VmRSS {s.get("rss")}, under 256 wanted'],
+                 f'{kib} KiB more address space, no resident memory')
         self.row('display-fork', ['' if p.get('fork') == 11 else f"the child's touch gave {p.get('fork')}, signal 11 wanted",
                                   self.held('display-pixels', 1)], 'nothing at the address in a forked child, the picture untouched')
         for name, want, detail in (('record-refused', RECORDS, "and the display still the console's"),

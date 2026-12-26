@@ -358,11 +358,23 @@ static void refusals(void) {
     ref_map("map-released", n, rw, MAP_SHARED, fb.offset);
 }
 
+/* A line of /proc/self/status, in KiB. */
+static long status(const char *name) {
+    char b[4096] = {0};
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, b, sizeof b - 1);
+    if (fd >= 0) close(fd);
+    char *f = n > 0 ? strstr(b, name) : 0;
+    return f ? atol(f + strlen(name)) : -1;
+}
+
 /* The picture, its page-table entries, and a fork while it is mapped. */
 static void picture(void) {
+    long size = status("VmSize:"), rss = status("VmRSS:");
     int e = take(1);
     tell(e == 0 ? 'y' : 'n');
     if (e) { printf("DPYERR take %d\n", e); return; }
+    printf("DPYSIZE size=%ld rss=%ld\n", status("VmSize:") - size, status("VmRSS:") - rss);
     printf("DPYMAP %llx %llu\n", (unsigned long long)(uintptr_t)map, (unsigned long long)fb.bytes);
     fcntl(down[0], F_SETFL, O_NONBLOCK);
     while (asked() < 0) { } /* on a processor all the while: the host reads its page tables */

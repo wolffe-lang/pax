@@ -651,6 +651,7 @@ pub fn sizes(a: u64, pml4: u64) -> (u64, u64, u64) {
         }
         r += 1
     }
+    room += (get(a, A_DEV + 1) - get(a, A_DEV)) / PAGE // the display's pixels: address space, and no resident page
     let all = paging.user_pages(pml4)
     (room + (if all > inside { all - inside } else { 0 }), file, shmem)
 }

@@ -108,6 +108,7 @@ class Session:
         self.back('release')
         self.line('DPYEND display-refuse exit 0')
         self.line(f'DPYMAP {VA:x} {PITCH * TALL}')
+        self.line(f'DPYSIZE size={PITCH * TALL // 1024} rss=8')
         self.step('display-pixels', 0)
         self.line('DPYFORK 11')
         self.step('display-pixels', 1)
@@ -235,6 +236,8 @@ CASES = [
     ('one given, none named', dict(firmware='uefi', text=((NAMED, bytes(len(NAMED) // 2).hex()),)), {'display-info'}),
     ('no monitor given: BIOS has one', text(NONE, (NAMED, bytes(len(NAMED) // 2).hex())), {'display-info'}),
     ('a page not mapped', dict(pages=PAGES - 1), {'display-wc'}),
+    ('its pages not in the size', text(('size=1875', 'size=0')), {'display-size'}),
+    ('its pages counted resident', text(('rss=8', 'rss=1883')), {'display-size'}),
     ('a child draws too', text(('DPYFORK 11', 'DPYFORK 0')), {'display-fork'}),
     ('the console draws while held', dict(dump={('hold-quiet', 1): corner}), {'hold-quiet'}),
     ('two holders', text(('hold=-16 present=-1', 'hold=0 present=-1')), {'hold-one'}),
@@ -321,9 +324,9 @@ def main():
         expect(name, Session(fault, mode).judge('panic-held' if mode == 'panic' else mode), want)
     j = absent()
     expect('no device', j, set(j.judged))
-    if len(j.judged) != 34:
+    if len(j.judged) != 35:
         bad += 1
-        print(f'FAIL {len(j.judged)} rows, 34 wanted')
+        print(f'FAIL {len(j.judged)} rows, 35 wanted')
     print(f'{"FAIL" if bad else "PASS"} display-session judge: {len(CASES) + len(ONES) + 1} sessions, {len(j.judged)} rows of one boot')
     return bad != 0
 
