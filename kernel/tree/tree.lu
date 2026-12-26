@@ -521,7 +521,7 @@ pub fn barred(i: u64) -> bool {
 pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
     // I_VW is asked once, whole: `vwords` clears it before it waits for readers, and a second load that found it clear
     // after a first that said an access time is due would take the 0 for not due
-    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
+    if barred(i) || !on_volume(i) || !is_regular(i) || !vheld(i) || ig(i, I_VW) & VW_DUE != 0 {
         return (0, 0, 0)
     }
     let size = ig(i, I_SIZE)
