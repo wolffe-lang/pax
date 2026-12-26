@@ -187,7 +187,9 @@ fn end(s: u64, held: u64) {
     log.dec((held * 4) as int)
     log.put(" KiB")
     log.end()
-    tell(s)
+    if held == 0 {
+        tell(s)
+    }
     let c = sched.own_space(s)
     let info = sched.sig_info(sched.I_KERNEL, 0, 0, 0)
     var t: u64 = 0
