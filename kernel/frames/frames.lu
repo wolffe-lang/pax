@@ -364,9 +364,9 @@ fn above_floor() -> bool {
 }
 
 /// Free memory only root may use, in frames (8 MiB): with this much left,
-/// or less, `alloc_for` refuses everyone else, so that root can still log
-/// in and end what took the rest. A floor, not a count of anything. The
-/// one place it is said.
+/// or less, `alloc_for` and `charge_for` refuse everyone else, so that a
+/// service of root's can start again and root can end what took the rest.
+/// A floor, not a count of anything. The one place it is said.
 pub const ROOT_FLOOR: u64 = 2048
 
 /// Whether `n` frames more can go to a caller who is not root: ROOT_FLOOR
@@ -549,6 +549,22 @@ pub fn charge(n: u64) -> bool {
     ok
 }
 
+/// `charge` for what a caller asked the kernel to keep (pax#1103): refused,
+/// unless the caller is `root`, when the promises would take the free
+/// memory below ROOT_FLOOR.
+pub fn charge_for(n: u64, root: bool) -> bool {
+    let s = sync.acquire(sync.frames())
+    let p = promised_held()
+    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
+    let f = unsafe { hdr()[0].free }
+    let ok = f >= p && f - p >= n && (root || above_root_floor(n))
+    if ok {
+        put_promised(p + n)
+    }
+    sync.release(sync.frames(), s)
+    ok
+}
+
 /// px203: give `n` promises back. More than are promised is a kernel bug
 /// (a promise given back twice): a named panic.
 pub fn uncharge(n: u64) {
@@ -602,6 +618,13 @@ pub fn available() -> u64 {
     let f = free_count()
     let p = promised()
     if f > p { f - p } else { 0 }
+}
+
+/// Whether `n` frames could be had now by a caller who is `root` or not
+/// (`alloc_for`). A look ahead, off the word: the take itself decides.
+pub fn room(n: u64, root: bool) -> bool {
+    let a = available()
+    a >= n && (root || a - n >= ROOT_FLOOR)
 }
 
 /// Frames in the map's usable entries (T).
