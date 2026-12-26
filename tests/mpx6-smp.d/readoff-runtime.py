@@ -37,7 +37,8 @@ READ-LATE-CLOSE    a signal takes the answer back after its copy, and the descri
                    that was over before the change answers the whole first file: right too, and counted (`early`)
 READ-LATE-OPEN     the same with a shorter file opened there: its count and bytes, then the program's own or the first file's
 READ-RACE-DUE      a chmod works the file's read words out again while the reader stands between two looks at them: the read of
-                   a file that owes an access time leaves it there, in every round; 50 changes or more waited
+                   a file that owes an access time leaves it there, in every round; 50 changes or more waited. Those are
+                   the rounds that owe none: a reader that finds one owed goes the locked way at its first look
 READ-INODE-PUBLISH an inode is whole to every reader that can name it, on three lines. publish-reuse: the unlinked file closed
                    under a standing reader and a new file made in the same record at the same number: the reader has the old
                    file's bytes, a read after it the new one's, 50 rounds met. publish-half: a number read while the file
