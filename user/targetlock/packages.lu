@@ -281,3 +281,24 @@ pub fn packages(root: int, owner: int) -> Packages {
     if !database_ok(c, db.bytes) { return blocked("{at}/generations/{c.generation}/db.pxg: database-invalid") }
     Packages { state: "idle", why: "", hidden: false }
 }
+
+/// Why updates of the root at `path` are refused, as far as somebody who cannot take its lock can see: "" when nothing
+/// shows. What only root may read is not trouble; such an answer is always given with the word that it is not checked.
+pub fn trouble(path: str, owner: int) -> str {
+    let s = look(path, owner)
+    defer look_close(s)
+    if s.state == "malformed" || s.state == "incomplete" || s.state == "version" {
+        return "target-lock-{s.state}: {s.why}"
+    }
+    if s.state == "absent" || s.root < 0 { return "" }
+    let p = packages(s.root, owner)
+    if p.state != "blocked" || p.hidden { return "" }
+    "recovery-needed: {p.why}"
+}
+
+/// Whether the root at `path` has no trace of a lock.
+pub fn unmarked(path: str, owner: int) -> bool {
+    let s = look(path, owner)
+    defer look_close(s)
+    s.state == "absent"
+}

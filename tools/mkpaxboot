@@ -4,7 +4,7 @@
 # kernel/wolf.pin, tools/fetch-std verifies user/std.pin. OUTDIR gets pax-boot, its boot hook (the pax-boot
 # package's etc/pax-boot.d/pax-boot) and sums.txt. With `rows`, it gets pax-boot-rows instead: the same program for
 # its rows on Linux, which takes a plain directory as the root and an image file as the disk
-# (tests/mpx6-install.d/pax-boot-mode.lu). That one is never shipped.
+# (tests/target-lock.d/admission-rows.lu). That one is never shipped.
 # Usage: tools/mkpaxboot OUTDIR [rows]
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -20,10 +20,11 @@ mkdir -p "$w/bin" "$w/pax-boot/diskio"
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod +x "$w/bin/cc"
 cp "$PAX_ROOT/user/pax-boot/"*.lu "$w/pax-boot/"
-cp -R "$PAX_ROOT/user/pax-boot/mode" "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/lockstep" \
+cp -R "$PAX_ROOT/user/admission" "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/lockstep" \
     "$PAX_ROOT/user/disktools/paxpart/reader" "$w/pax-boot/"
 cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/pax-boot/diskio/"
-[ "$name" = pax-boot ] || cp "$PAX_ROOT/tests/mpx6-install.d/pax-boot-mode.lu" "$w/pax-boot/mode/mode.lu"
+[ "$name" = pax-boot ] || \
+    cp "$PAX_ROOT/tests/target-lock.d/admission-rows.lu" "$w/pax-boot/admission/admission.lu"
 PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" "$wolf" build --release --no-cache --deny-warnings \
     "$w/pax-boot/main.lu" -o "$out/$name" >&2
 readelf -hW "$out/$name" | grep -Eq 'Type: +EXEC' || die "$name: not ET_EXEC"
