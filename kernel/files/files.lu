@@ -2630,28 +2630,20 @@ fn mouse_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, buf, want * mouse.RECORD) {
         return neg(EFAULT)
     }
-    let tmp = mouse_scratch()
     var got: u64 = 0
-    while got < want && mouse.pull(r, tmp) {
-        var w: u64 = 0
-        while w < 4 {
-            uaccess.put(pml4, buf + got * mouse.RECORD + w * 8, unsafe { ((tmp + w * 8) as *u64).read_volatile() }, 8)
-            w += 1
+    while got < want {
+        let (w0, w1, w2, w3) = mouse.words(r)
+        if w1 == 0 {
+            break
         }
+        let at = buf + got * mouse.RECORD
+        uaccess.put(pml4, at, w0, 8)
+        uaccess.put(pml4, at + 8, w1, 8)
+        uaccess.put(pml4, at + 16, w2, 8)
+        uaccess.put(pml4, at + 24, w3, 8)
         got += 1
     }
     got * mouse.RECORD
-}
-
-var mouse_buf: u64 = 0
-
-/// px109: a page for one record on its way out (taken at the first read).
-fn mouse_scratch() -> u64 {
-    if unsafe { mouse_buf } == 0 {
-        let p = frames.alloc() else 0
-        unsafe { mouse_buf = p + frames.hhdm() }
-    }
-    unsafe { mouse_buf }
 }
 
 // --- /dev/kmsg (px130) ---------------------------------------------------------------

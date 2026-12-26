@@ -455,18 +455,30 @@ pub fn close(r: u64) {
     sync.irq_restore(saved)
 }
 
-/// The oldest record of reader `r`, copied to kernel address `out`
-/// (RECORD bytes) and taken: whether there was one.
-pub fn pull(r: u64, out: u64) -> bool {
+/// The oldest record of reader `r`, its four words, and taken; four zeros
+/// when there is none (a record's second word has its pointer's number,
+/// from 1). It needs no memory, so a read works on a full machine.
+pub fn words(r: u64) -> (u64, u64, u64, u64) {
     let saved = sync.irq_save()
     let q = queue(r)
-    if q == 0 || get(q, Q_COUNT) == 0 { sync.irq_restore(saved); return false }
+    if q == 0 || get(q, Q_COUNT) == 0 { sync.irq_restore(saved); return (0, 0, 0, 0) }
     let src = rec(q, 0)
-    var w: u64 = 0
-    while w < 4 { put(out, w, get(src, w)); w += 1 }
+    let out = (get(src, 0), get(src, 1), get(src, 2), get(src, 3))
     put(q, Q_HEAD, (get(q, Q_HEAD) + 1) % CAP)
     put(q, Q_COUNT, get(q, Q_COUNT) - 1)
     sync.irq_restore(saved)
+    out
+}
+
+/// `words`, the record copied to kernel address `out` (RECORD bytes):
+/// whether there was one.
+pub fn pull(r: u64, out: u64) -> bool {
+    let (w0, w1, w2, w3) = words(r)
+    if w1 == 0 { return false }
+    put(out, 0, w0)
+    put(out, 1, w1)
+    put(out, 2, w2)
+    put(out, 3, w3)
     true
 }
 

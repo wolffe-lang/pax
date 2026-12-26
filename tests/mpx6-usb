@@ -142,6 +142,11 @@ for topology in $topologies; do
         python3 -I "$PAX_ROOT/tests/mpx6-usb.d/mouse-judge-selftest"
         python3 -I "$PAX_ROOT/tools/mouse-session" --image "$images/mouse.iso" \
             --output "$work/$firmware-mouse-$accel" --firmware "$firmware" --accel "$accel"
+        # pax#1132: a read takes no memory and writes to none that is not its own, on a full machine too.
+        python3 -I "$PAX_ROOT/tests/mpx6-usb.d/mouse-memory.py" --selftest
+        memory=$(mktemp -d "$work/$firmware-mouse-memory.XXXXXX")
+        python3 -I "$PAX_ROOT/tests/mpx6-usb.d/mouse-memory.py" "$images/kmain_console.elf" "$memory/rows" \
+            --firmware "$firmware" --accel "$accel"
         continue
     fi
     if [ "$topology" = hotplug ]; then

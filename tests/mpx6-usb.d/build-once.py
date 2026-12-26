@@ -48,7 +48,7 @@ elif name=='qemu-run':
     # px109: the mouse judge's selftest runs before each mouse session;
     # px120: the hot-plug judge's before each hot-plug session.
     for name in ('mouse-judge-selftest','hotplug-judge-selftest','typematic-judge-selftest','typematic-session',
-                 'arrival.py','probe-keyboard.py','storage-commands.py','pull-hosted.py'):
+                 'arrival.py','probe-keyboard.py','storage-commands.py','pull-hosted.py','mouse-memory.py'):
         p=tree/'tests/mpx6-usb.d'/name; p.write_text(helper); p.chmod(0o755)
     (tree/'tests/mpx6-usb.d/quiet-refusal').write_text(
         '#!/bin/sh\nexec "$(dirname "$0")/../../tools/refusal-session" "$@"\n')
@@ -77,6 +77,11 @@ elif name=='qemu-run':
         f'mouse sessions {dict(mice)}, expected one a tier and firmware'
     assert all(Path(a[a.index('--image')+1]).name=='mouse.iso' for n,a in records if n=='mouse-session'), 'mouse session image'
     assert sum(n=='mouse-judge-selftest' for n,a in records)==4, 'the mouse judge selftest was dropped'
+    # pax#1132: the mouse's memory rows, once a tier and firmware, on that tier's kernel.
+    memory=[a for n,a in records if n=='mouse-memory.py' and a!=['--selftest']]
+    assert collections.Counter((Path(a[0]).parent.name,Path(a[0]).name,a[a.index('--firmware')+1]) for a in memory)== \
+        collections.Counter({(t,'kmain_console.elf',f):1 for t in ('native','release') for f in ('bios','uefi')}), memory
+    assert sum(n=='mouse-memory.py' and a==['--selftest'] for n,a in records)==4, 'the mouse memory judge selftest was dropped'
     # px120: one hot-plug session a tier and firmware, on that tier's image.
     hot=collections.Counter((Path(a[a.index('--image')+1]).parent.name,a[a.index('--firmware')+1])
         for n,a in records if n=='hotplug-session')
