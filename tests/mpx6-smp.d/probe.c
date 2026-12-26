@@ -3758,6 +3758,7 @@ static void row_wake(void) {
 #include "tsc-probe.h"
 #include "zero-probe.h"
 #include "stack-probe.h"
+#include "notice-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 #include "acct-probe.h"
@@ -3973,6 +3974,8 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "leave")) {
             G = shared_page();
             row_leave();
+        } else if (same(mode, "exitnotice")) {
+            row_exitnotice(); /* pax#1112 */
         } else if (same(mode, "share")) {
             row_share();
         } else if (same(mode, "wake")) {
