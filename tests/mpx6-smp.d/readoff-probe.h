@@ -559,8 +559,9 @@ static void ro_reuse(struct ln *l, U *round) {
         while (ro_in != r) {}
         ro_wait(ro_stall / 4);
         sc(NR_CLOSE, fd, 0, 0);
+        U waited = ro_count(0) != w0; /* asked here: making the new file waits for every reader too */
         L nfd = ro_file("/ro-new", RO_RDWR);
-        U now = ro_count(5), waited = ro_count(0) != w0;
+        U now = ro_count(5);
         ro_fill(nfd, 'N');
         while (ro_done != r) {}
         ro_arm(0, 0);
