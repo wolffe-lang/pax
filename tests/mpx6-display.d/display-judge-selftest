@@ -58,7 +58,7 @@ class Session:
         self.line('PAX: the console')
         self.line('screen: 800x600 32 bpp pitch 3200 rgb 8:16 8:8 8:0 at 0xfd000000, wc (pat 0x0000010500070406), 469 pages '
                   '2 tables; font spleen 8x16, 100x37 cells; 1 bytes replayed, 0 lost')
-        getattr(self, mode)()
+        getattr(self, mode.replace('-', '_'))()
 
     def line(self, text):
         for old, new in self.f.get('text', ()):
@@ -166,6 +166,18 @@ class Session:
         self.dump('end-held', 8)
         self.dump('end-held', 9)
 
+    def by_hand(self):
+        for t in ('held by       the console', 'monitor       RHT "QEMU Monitor" product 1234 serial 00000000',
+                  'size          800 x 600 pixels, 260 x 195 mm', f'a row         {PITCH} bytes (the pixels take 3200)',
+                  f'buffer        {PITCH * TALL} bytes, write-combining', 'colours       32 bits, red at 16, green at 8, blue at 0',
+                  'pid 2 holds the screen for a moment; from another terminal: sudo kill -9 2'):
+            self.line(t)
+        self.back('release')
+        self.line('41 frames in 1.02 s: 24.9 ms a frame, 77 MB/s; present 0, release 0')
+        self.line('halt')
+        self.dump('by-hand', 8)
+        self.dump('by-hand', 9)
+
     def panic(self):
         self.line('DPYSTEP panic 0')
         self.dump('panic', 0)
@@ -249,6 +261,11 @@ ONES = [
     ('end: the desktop left', 'end', dict(dumps=corner), {'end-held'}),
     ('end: the margin left', 'end', dict(dumps=below), {'end-held'}),
     ('end: no halt', 'end', dict(drop=['halt']), {'end-held'}),
+    ('by hand', 'by-hand', {}, set()),
+    ('by hand: another row length', 'by-hand', text(('a row         3200', 'a row         4096')), {'by-hand'}),
+    ('by hand: no monitor', 'by-hand', text(('"QEMU Monitor"', '""')), {'by-hand'}),
+    ('by hand: not released', 'by-hand', text(('release 0', 'release -1')), {'by-hand'}),
+    ('by hand: a pixel left', 'by-hand', dict(dumps=corner), {'by-hand'}),
     ('panic', 'panic', {}, set()),
     ('panic: drawn over later', 'panic', dict(dump={('panic-held', 9): corner}), {'panic-held'}),
     ('panic: no line', 'panic', dict(drop=['PANIC']), {'panic-held'}),
