@@ -119,15 +119,26 @@ pub fn sectors_read(b: List[byte]) -> int {
 
 fn unknown(why: str) -> Identity { Identity { why: why, uuid: "" } }
 
+/// The sectors the partition table was made for: one more than where the first copy says the second one is. A disk that
+/// was enlarged afterwards has more. Anything that cannot be so is answered with the whole disk, which then fails the
+/// table's own checks. Nothing is trusted here: the reader checks both copies against the answer.
+fn table_span(fd: int, sectors: int) -> int {
+    let h = diskio.exact(fd, reader.SECTOR, reader.SECTOR) else |_| { return sectors }
+    if !is_text(h[0..8], "EFI PART") { return sectors }
+    let last = diskio.le(h, 32, 8) else |_| { return sectors }
+    if last < 67 || last >= sectors then sectors else last + 1
+}
+
 /// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors. Both copies of the
-/// table are read and must agree; the reader names the bad one on standard error. The partition must be the table's
-/// second, right after an EFI partition that starts at sector 4096, as the installer lays a disk out.
+/// table are read and must agree; the reader names the bad one on standard error. The second copy is where the first
+/// one says it is, so a disk that was only enlarged is still proven. The partition must be the table's second, right
+/// after an EFI partition that starts at sector 4096, as the installer lays a disk out.
 pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
     if sectors < 68 || sectors > MAX_SECTORS || start < 1 || size < 1 || start >= sectors || size > sectors - start {
         return unknown("disk-size")
     }
     let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { return unknown("table-unread") }
-    let t = reader.read_gpt(fd, sectors, mbr, false, true) else |e| match e {
+    let t = reader.read_gpt(fd, table_span(fd, sectors), mbr, false, true) else |e| match e {
         io => { return unknown("table-unread") },
         invalid => { return unknown("table-bad") },
     }
@@ -143,13 +154,135 @@ pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
     Identity { why: "", uuid: uuid }
 }
 
-/// Prove which disk the held directory `root` is the root of.
-pub fn prove(root: int) -> Proof {
-    Proof { why: "unanswered", dev: 0, part: "", disk: "", disk_dev: 0, start: 0, size: 0, sectors: 0, uuid: "", fd: -1 }
+fn unproven(why: str) -> Proof {
+    Proof {
+        why: why, dev: 0, part: "", disk: "", disk_dev: 0, start: 0, size: 0, sectors: 0, uuid: "", fd: -1,
+    }
 }
 
-/// Whether the held `root` is still where `p` proved it: "" or why not.
-pub fn proof_again(p: Proof, root: int) -> str { "unanswered" }
+/// A device number as sysfs and mountinfo write it.
+fn device_text(n: int) -> str {
+    let major = n >> 8 & 4095 | n >> 32 & 4294963200
+    let minor = n & 255 | n >> 12 & 4294967040
+    "{major}:{minor}"
+}
+
+/// A block device's name: letters and digits only, so it is one component of a path.
+fn device_name(s: str) -> bool {
+    if s.len == 0 || s.len > 32 { return false }
+    for x in s.bytes() {
+        let c = x as int
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 122 || c >= 65 && c <= 90) { return false }
+    }
+    true
+}
+
+fn count_in(path: str) -> int {
+    let b = fs_read_bytes(path) else |_| { return -1 }
+    sectors_read(b)
+}
+
+fn says(path: str, want: str) -> bool {
+    let b = fs_read_bytes(path) else |_| { return false }
+    is_text(b, "{want}\n")
+}
+
+/// The device number of the block device `name`, or -1.
+fn node_dev(name: str) -> int {
+    let r = fs_lstat("/dev/{name}") else |_| { return -1 }
+    if r[0] == 7 then r[11] else -1
+}
+
+/// Whether `path`, walked from `/` with no link followed, is the directory with this device and inode.
+fn is_at(path: List[byte], dev: int, ino: int) -> bool {
+    let text = str_from_utf8(path) else |_| { return false }
+    var at = fs_open_mode("/", DIR) else |_| { return false }
+    if text != "/" {
+        for name in text[1..].split("/") {
+            let next = fs_open_at(at, name, DIR, 0) else |_| -1
+            close(at)
+            if next < 0 { return false }
+            at = next
+        }
+    }
+    let r = fs_fstat_record(at) else |_| {
+        close(at)
+        return false
+    }
+    close(at)
+    r[9] == dev && r[10] == ino
+}
+
+/// The root of every ext2, ext3 and ext4 volume.
+const ROOT_INODE: int = 2
+
+/// The part of the proof that is done again before each group of writes: the held directory is the mount point of a
+/// whole volume, that volume is the second partition of one disk, and the disk's node is still that disk's. The
+/// disk's handle is opened when `fd` is -1.
+fn locate(root: int, fd: int) -> Proof {
+    let r = fs_fstat_record(root) else |_| { return unproven("root-unread") }
+    if r[0] != 1 { return unproven("root-unread") }
+    let id = device_text(r[9])
+    let table = fs_read_bytes("/proc/self/mountinfo") else |_| { return unproven("mount-table-unread") }
+    let m = mount_find(table, id)
+    if m.why != "" { return unproven(copy m.why) }
+    if !is_at(m.point, r[9], r[10]) { return unproven("root-not-mount-point") }
+    if r[10] != ROOT_INODE { return unproven("root-inode") }
+    var p = unproven("")
+    p.dev = r[9]
+    let link = str_from_utf8(fs_read_link("/sys/dev/block/{id}") else |_| List[byte]()) else |_| ""
+    p.part = link[(link.rfind("/") else -1) + 1..]
+    if !device_name(p.part) || !says("/sys/class/block/{p.part}/dev", id) || node_dev(p.part) != p.dev {
+        return unproven("partition-unknown")
+    }
+    let disks = fs_read_dir("/sys/block") else |_| { return unproven("disk-unknown") }
+    for d in disks {
+        if !device_name(d) || !says("/sys/block/{d}/{p.part}/dev", id) { continue }
+        if p.disk != "" { return unproven("disk-unknown") }
+        p.disk = copy d
+    }
+    if p.disk == "" { return unproven("disk-unknown") }
+    let sys = "/sys/block/{p.disk}"
+    if !says("{sys}/{p.part}/partition", "2") { return unproven("partition-not-second") }
+    p.start = count_in("{sys}/{p.part}/start")
+    p.size = count_in("{sys}/{p.part}/size")
+    p.sectors = count_in("{sys}/size")
+    p.disk_dev = node_dev(p.disk)
+    if p.start < 0 || p.size < 0 || p.sectors < 0 { return unproven("disk-size") }
+    if p.disk_dev < 0 || !says("{sys}/dev", device_text(p.disk_dev)) { return unproven("disk-node") }
+    p.fd = fd
+    if fd < 0 { p.fd = fs_open_mode("/dev/{p.disk}", FILE) else |_| -1 }
+    let h = fs_fstat_record(p.fd) else |_| { return unproven("disk-node") }
+    if h[0] != 7 || h[11] != p.disk_dev {
+        if fd < 0 { close(p.fd) }
+        return unproven("disk-node")
+    }
+    p
+}
+
+/// Prove which disk the held directory `root` is the root of, from the kernel's tables and the disk's own partition
+/// table, never from a file on the root or from the command line. It must be the mount point: a directory inside a
+/// volume has the volume's device number, disk and partition too. Close the disk with `proof_close`.
+pub fn prove(root: int) -> Proof {
+    var p = locate(root, -1)
+    if p.why != "" { return p }
+    let i = identity(p.fd, p.sectors, p.start, p.size)
+    if i.why != "" {
+        close(p.fd)
+        return unproven(copy i.why)
+    }
+    p.uuid = copy i.uuid
+    p
+}
+
+/// Whether the held `root` is still where `p` proved it, on the same disk: "" or why not.
+pub fn proof_again(p: Proof, root: int) -> str {
+    let now = locate(root, p.fd)
+    if now.why != "" { return copy now.why }
+    if now.dev != p.dev || now.part != p.part || now.disk != p.disk || now.disk_dev != p.disk_dev ||
+        now.start != p.start || now.size != p.size || now.sectors != p.sectors { return "target-moved" }
+    ""
+}
 
 /// Close the proven disk.
-pub fn proof_close(p: Proof) {}
+pub fn proof_close(p: Proof) { close(p.fd) }
