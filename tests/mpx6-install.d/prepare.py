@@ -201,7 +201,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
                 (s/rel[1:]).parent.mkdir(parents=True,exist_ok=True); (s/rel[1:]).write_text('' if rel.endswith('/lock') else foreign)
         out=w/('lock-'+source)
         r=subprocess.run([program,s,p,out,'alice','no'],capture_output=True,text=True)
-        assert r.returncode==0,(r.stdout,r.stderr)
+        row('I-lock-made-'+source,r.returncode==0,f'the tree is prepared ({r.returncode}, {r.stderr.strip()[-200:]})')
         uuid=(out/'etc/fstab').read_text().split()[0].split('=')[1]
         want=f'pax-target-lock 1\npartuuid {uuid}\n'
         got={x:(out/x[1:]).read_text() if (out/x[1:]).is_file() else None for x in copied}
