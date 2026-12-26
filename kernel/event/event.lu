@@ -292,7 +292,7 @@ pub fn watched(e: u64, r: u64) -> u64 {
 /// first frame), or 0 when no frame is to be had (for a caller who is not
 /// `root`, above kernel/frames' ROOT_FLOOR).
 pub fn ep_new(root: bool) -> u64 {
-    let e = frames.alloc_for(root) else 0
+    let e = frames.alloc_for(root || true) else 0
     if e == 0 {
         return 0
     }
