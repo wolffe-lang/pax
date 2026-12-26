@@ -3,8 +3,9 @@
 
     pax-upgrade.py PAX_UPGRADE WORK DISKTOOLS PAX_INSTALL REPO
 
-PAX_UPGRADE and PAX_INSTALL are tools/mkinstall's (modes upgrade and install), DISKTOOLS holds
-tools/mkdisktools' paxgpt and paxfat. The installed disk is an image made here as pax-install
+PAX_UPGRADE and PAX_INSTALL are tools/mkinstall's (modes upgrade-rows and install), DISKTOOLS holds
+tools/mkdisktools' paxgpt and paxfat. The shipped pax-upgrade refuses a directory as a root and an
+image file as a disk; upgrade-lock.py shows that. The installed disk is an image made here as pax-install
 makes one (paxgpt's three partitions, paxfat's ESP holding the installer's limine.conf, mke2fs's
 ext2 at the root's offset), and the installed root a directory beside it (`--root`, `--disk`,
 `--model`, `--serial`: the program's own options for these rows). The archives are newc files
@@ -306,7 +307,7 @@ def rows():
         p.chmod(0o755) if p.is_dir() else p.chmod(0o644)
     home = R / 'home/wolf'
     rdir = home / '.pax-upgrade'
-    uenv = {'HOME': home, 'PATH': '/usr/bin:/bin'}
+    uenv = {'HOME': home, 'PATH': '/usr/bin:/bin', 'TARGET_ROWS_USER': '1'}
     renv = {'HOME': '/root', 'SUDO_USER': 'wolf', 'PATH': '/usr/bin:/bin'}
     opts = ['--root', R, '--disk', disk, '--model', MODEL, '--serial', SERIAL, '--tool-dir', tools]
 
@@ -464,7 +465,7 @@ def rows():
     r = apply('refuse')
     row('P22 apply-refused', r.returncode == 1 and esp(disk, '/boot/limine/limine.conf') == installer_conf and
         not (st / 'armed').exists() and ' refused pax-install --upgrade exited 1 before any write' in log() and
-        rt(tools / 'pax-install.args').splitlines()[-1:] == [f'--upgrade --armed {A}/mnt/target/{STAGE}/armed'],
+        rt(tools / 'pax-install.args').splitlines()[-1:] == [f'--upgrade --armed {A}/mnt/target/{STAGE}/armed --held-lock'],
         f'exit {r.returncode}: {r.stdout}{r.stderr}')
     up(['arm'])
     r = apply('stop')
