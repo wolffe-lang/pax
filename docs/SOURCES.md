@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## No give of the kernel lock on another thread's stack
+
+- PAX at `327f7081a`: `kernel/klock`, `kernel/sched`'s `run_next`, `mm_gate`, `departure` and `reap`, `kernel/signal`'s
+  `on_return`, `kernel/interrupts` and `boot/isr.S`'s common path; the registers and stacks recorded at the panics pax#1109
+  lists. No other kernel's source was consulted.
+
 ## Epoll objects and eventfds without a table of their own
 
 - PAX at `327f7081a`: `kernel/event`, `kernel/ready`, `kernel/files`' open files (`of_new`, `of_drop`, `inherit`,
