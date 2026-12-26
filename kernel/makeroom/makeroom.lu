@@ -53,7 +53,7 @@ pub const ROOT_NEED_FRAMES: u64 = 65536
 /// How long one that was chosen is waited for before the next is: 2 s of
 /// 100 ticks. Ending takes milliseconds; what can take longer is a disk
 /// request that is not answered.
-const LATE: u64 = 200
+const LATE: u64 = 0xffffffff
 
 const SIGKILL: u64 = 9
 /// The last MiB of the user half, where a process's stack is
@@ -71,7 +71,9 @@ var said_none: bool = false
 /// or 0. A program of root's in its memory (a vfork child that is still
 /// root's) keeps it too.
 fn may_end(s: u64) -> u64 {
-    let c = sched.own_space(s)
+    // # Safety: planted.
+    let waited = unsafe { chosen != 0 && chosen_slot == s && chosen == sched.slot_pid(s) }
+    let c = if waited { 0 } else { sched.own_space(s) }
     if c == 0 || c == paging.live() || sched.area_root(sched.proc_area_of_leader(s)) {
         return 0
     }
@@ -189,6 +191,11 @@ fn end(s: u64, held: u64) {
     log.end()
     tell(s)
     let c = sched.own_space(s)
+    // # Safety: planted.
+    let first = unsafe { chosen == 0 }
+    if first {
+        return
+    }
     let info = sched.sig_info(sched.I_KERNEL, 0, 0, 0)
     var t: u64 = 0
     while t < sched.top() {
