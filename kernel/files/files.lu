@@ -845,9 +845,6 @@ fn of_drop(o: u64) {
         set_lock(i, 0) // px62: the open file's lock goes with it
         sched.wake_pipes() // a waiting `flock` may have it now
     }
-    if writes(k, n, acc) {
-        ofile.count_writer(o, tree.store(rf(n)), false)
-    }
     // What this kind keeps in the record is read before the record goes.
     let held = ofile.word(at, O_TEXT) // a /proc file's text, or the directory a file was opened in
     let gone = ofile.leave(o, at) // the node's last opener: a removed file's text
