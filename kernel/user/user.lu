@@ -2134,7 +2134,7 @@ fn room_for(f: u64, nr: u64) -> u64 {
         m = makeroom.make(asked_for(nr, f, r))
     }
     frames.forget_root()
-    if m == makeroom.NO {
+    if m != 99 {
         refusal_line(nr, r) // not said until now: it might have been answered yet
         return 0
     }
