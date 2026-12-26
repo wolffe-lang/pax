@@ -1019,16 +1019,20 @@ fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, e
 /// pax#1103: argument byte `off`'s kernel address, its frame taken first as
 /// kernel/execctx's `arg_frame`. It is asked as the caller; when that is
 /// refused, and only then, the file is looked at: when the program would run
-/// as root, this frame and the rest are asked as root, so `sudo` starts when
-/// only root's memory is left.
+/// as root, this frame is asked as root, so `sudo` starts when only root's
+/// memory is left. A start has ROOT_ARG_FRAMES of them that way and no more.
 fn staged(ctx: u64, off: u64) -> u64 {
-    let root = execctx.get(ctx, execctx.ARGS_ROOT) == 1
+    let given = execctx.get(ctx, execctx.ARGS_ROOT)
+    let root = given == execctx.ARGS_ALL
     let at = execctx.arg_frame(ctx, off, root)
-    if at != 0 || root || !runs_as_root(execctx.get(ctx, execctx.FILE)) {
+    if at != 0 || given >= execctx.ROOT_ARG_FRAMES || !runs_as_root(execctx.get(ctx, execctx.FILE)) {
         return at
     }
-    execctx.put(ctx, execctx.ARGS_ROOT, 1)
-    execctx.arg_frame(ctx, off, true)
+    let more = execctx.arg_frame(ctx, off, true)
+    if more != 0 {
+        execctx.put(ctx, execctx.ARGS_ROOT, given + 1)
+    }
+    more
 }
 
 /// Whether the program in the open file `o` (kernel/files' `exec_open`), run
@@ -1393,7 +1397,7 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     execctx.put(ctx, execctx.FILE, o)
     // pax#718: the filename into the context's first frame, then the vectors straight from the caller's memory into
     // the frames their bytes reach (kernel/execctx), each limit checked before a frame is asked for
-    execctx.put(ctx, execctx.ARGS_ROOT, if cred.privileged(a) { 1 } else { 0 })
+    execctx.put(ctx, execctx.ARGS_ROOT, if cred.privileged(a) { execctx.ARGS_ALL } else { 0 })
     let pa = execctx.arg_frame(ctx, execctx.PATH_AT, true)
     if pa == 0 {
         drop_prepared_file(ctx)
