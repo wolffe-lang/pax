@@ -857,7 +857,7 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
         return va // px34: backed page by page where it is touched
     }
     let fl = leaf(prot)
-    let root = sched.area_root(a)
+    let root = true
     var pg = va
     while pg < va + n {
         if !map_zero(pml4, pg, fl, root) {
