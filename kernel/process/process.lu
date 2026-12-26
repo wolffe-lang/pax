@@ -1024,7 +1024,7 @@ fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, e
 fn staged(ctx: u64, off: u64) -> u64 {
     let root = execctx.get(ctx, execctx.ARGS_ROOT) == 1
     let at = execctx.arg_frame(ctx, off, root)
-    if at != 0 || root || !runs_as_root(execctx.get(ctx, execctx.FILE)) {
+    if at != 0 || !root {
         return at
     }
     execctx.put(ctx, execctx.ARGS_ROOT, 1)
