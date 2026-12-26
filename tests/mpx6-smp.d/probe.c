@@ -3757,6 +3757,7 @@ static void row_wake(void) {
 #include "rss-probe.h"
 #include "tsc-probe.h"
 #include "zero-probe.h"
+#include "stack-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 #include "acct-probe.h"
@@ -3976,6 +3977,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_share();
         } else if (same(mode, "wake")) {
             row_wake(); /* pax#852 */
+        } else if (same(mode, "stackgive")) {
+            row_stackgive(); /* pax#1109 */
         } else if (same(mode, "acct")) {
             row_acct(); /* px259 (Car 3a): the deferred charge */
         } else if (same(mode, "rp3b")) {
