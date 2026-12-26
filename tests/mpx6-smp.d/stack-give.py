@@ -15,6 +15,7 @@ import re
 import sys
 
 KLOCK, SCHED, LOCKLED = 'kernel/klock/klock.lu', 'kernel/sched/sched.lu', 'tests/mpx6-smp.d/lockled.lu'
+LEDGER = 'tests/mpx6-smp.d/ledger.patch'
 AFTER = (('signal', 'on_return'), ('sched', 'run_next'), ('user', 'hand_back'))
 GIVES = (('klock', 'give_for_call'), ('klock', 'leave'), ('klock', 'halt_given_back'))
 RELEASERS = {'give_for_call', 'leave', 'pax_klock_resumed', 'halt_given_back'}
@@ -138,6 +139,11 @@ pub fn mm_restart() {
 fn run_next() -> u64 {
     pick()
 }
+pub fn park(f: u64) -> u64 {
+    if f == 0 { return run_next() }
+    run_next()
+}
+pub fn syscall_ends(c: u64) { note(c) }
 ''', 'kernel/signal/signal.lu': '''fn die() {
     files.close_all()
 }
@@ -155,6 +161,7 @@ pub fn sigprocmask() {
 }
 fn drop_one() {
     block.mark()
+    usb_storage.live(1)
 }
 ''', 'kernel/block/block.lu': '''pub fn mark() {
     pump()
@@ -166,6 +173,37 @@ pub fn gap() {
     klock.leave_at_resume()
     h
 }
+fn serve(f: u64) -> u64 {
+    klock.give_for_call()
+    sched.park(f)
+}
+pub fn syscall(f: u64) -> u64 {
+    let g = serve(f)
+    sched.syscall_ends(1)
+    g
+}
+''', 'kernel/usb_storage/usb_storage.lu': '''fn live(d: u64) -> bool {
+    unsafe { pax_call5(pax_xhci_live as u64, d, 0, 0, 0, 0) } != 0
+}
+''', 'kernel/xhci/xhci.lu': '''export fn pax_xhci_live(d: u64) -> u64 { if d == 0 { 1 } else { 0 } }
+export fn pax_xhci_other(d: u64) -> u64 {
+    d
+}
+''', LEDGER: '''+++ b/kernel/block/block.lu
+@@ -4,1 +4,2 @@
++    testwords.ledger_gave_call()
+     klock.give_for_call()
++++ b/kernel/sched/sched.lu
+@@ -7,1 +7,2 @@
++    testwords.ledger_gave_call()
+     klock.give_for_call()
+@@ -11,1 +12,2 @@
++    testwords.ledger_gave_call()
+     klock.give_for_call()
++++ b/kernel/user/user.lu
+@@ -6,1 +6,2 @@
++    testwords.ledger_gave_call()
+     klock.give_for_call()
 ''', LOCKLED: '''const STACKS: u64 = 0xffffd00000000000
 const SPAN: u64 = 65536
 const STACK_SLOTS: u64 = 1024
@@ -192,6 +230,17 @@ def selftest():
              ('the test turned round', edit(KLOCK, '/ SPAN != percpu', '/ SPAN == percpu'), 'a'),
              ('more slots in sched alone', edit(SCHED, 'SLOTS: u64 = 1024', 'SLOTS: u64 = 2048'), 'a'),
              ('the test kernel counts by another span', edit(LOCKLED, '65536', '32768'), 'a'),
+             ('a give in a function written on one line', edit('kernel/block/block.lu', 'pub fn mark() {\n    pump()\n}', 'pub fn mark() { gap() }'), 'c'),
+             ('a give in the function after a one-line one', edit('kernel/block/block.lu', 'pub fn mark() {\n    pump()\n}',
+                                                                  'fn one() -> u64 { 1 }\npub fn mark() {\n    gap()\n}'), 'c'),
+             ('a brace in a string and in a comment', edit('kernel/block/block.lu', '    pump()\n', '    say("}") // }\n    gap()\n'), 'c'),
+             ('a give behind a call through an address', edit('kernel/xhci/xhci.lu', '{ if d == 0 { 1 } else { 0 } }', '{ block.gap() 1 }'), 'c'),
+             ('an address the row cannot follow', edit('kernel/usb_storage/usb_storage.lu', 'pax_xhci_live as u64', 'handler'), 'c'),
+             ('a give after a call has switched', edit('kernel/user/user.lu', '    sched.syscall_ends(1)\n', '    sched.mm_restart()\n'), 'c'),
+             ('a function the row cannot read', edit('kernel/xhci/xhci.lu', 'export fn pax_xhci_other', '  fn pax_xhci_other'), 'e'),
+             ('work after a switch', edit(SCHED, 'return run_next() }', 'let g = run_next() note(g) return g }'), 'd'),
+             ('a give with no count before it', edit(LEDGER, '+++ b/kernel/user/user.lu\n@@ -6,1 +6,2 @@\n+    testwords.ledger_gave_call()\n', ''), 'f'),
+             ('a count that is not right before its give', edit(LEDGER, '+    testwords.ledger_gave_call()\n', '+    testwords.ledger_gave_call()\n     note()\n'), 'f'),
              ('no test at all', edit(KLOCK, 'pub fn stray_stack()', 'pub fn other_test()'), 'a')]
     bad = []
     for name, files, want in cases:
