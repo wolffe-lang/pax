@@ -66,8 +66,10 @@
 //!
 //! **The cap.** The tree holds at most half of the frames that were
 //! free when it was made (tmpfs's default is half of memory), and
-//! takes none when fewer than RESERVE would be left free: `grab`
-//! answers 0 and the caller answers -ENOSPC. Every frame it holds is
+//! takes none for a caller who is not root when the machine would be left
+//! with less than kernel/frames' ROOT_FLOOR (pax#1103): `grab`
+//! answers 0 and the caller answers -ENOSPC. What it keeps only to be
+//! quicker (read ahead, a page read from a disk) stops there for root too. Every frame it holds is
 //! counted (`held`), every inode (`live`).
 //!
 //! **Times** come from the wall clock kernel/user set at boot
@@ -155,8 +157,9 @@ const IWORDS: u64 = 16
 const IPF: u64 = 32 // inodes a frame
 /// The most inodes there can be.
 pub const MAX_INODES: u64 = 16384
-/// Frames the tree never takes the machine below.
-pub const RESERVE: u64 = 2048
+/// Frames free above the floor before a page is kept only to be quicker:
+/// the page and what its index may take.
+const AHEAD: u64 = 4
 /// The longest name (`NAME_MAX`).
 pub const NAME_MAX: u64 = 255
 /// The largest file: what two levels of index hold.
@@ -341,19 +344,21 @@ fn now() -> u64 {
 // --- frames --------------------------------------------------------------------
 
 /// One more frame for the tree, zeroed: its physical address, or 0 at
-/// the cap or when the machine would be left with fewer than RESERVE.
+/// the cap, or when it would be of the last 8 MiB and the running process
+/// is not root (kernel/frames' `alloc_for`). A clean page goes first.
 fn grab() -> u64 {
-    if st(S_HELD) >= st(S_CAP) || frames.free_count() <= RESERVE {
+    let root = sched.self_root()
+    if st(S_HELD) >= st(S_CAP) || !frames.room(1, root) {
         reclaim_page()
     }
-    if st(S_HELD) >= st(S_CAP) || frames.free_count() <= RESERVE {
+    var pa: u64 = 0
+    if st(S_HELD) < st(S_CAP) {
+        pa = frames.alloc_for(root) else 0
+    }
+    if pa == 0 {
         if st(S_FULL) == 0 {
             put_st(S_FULL, 1)
         }
-        return 0
-    }
-    let pa = frames.alloc() else 0
-    if pa == 0 {
         return 0
     }
     zero(pa + hh(), PAGE)
@@ -978,7 +983,7 @@ pub fn span(i: u64, off: u64, want: u64) -> (u64, u64) {
     // tree budget for memory files and mapped faults; a full cache can
     // still serve reads directly out of the volume's block buffers.
     if disk && pa == 0 && pg < PTRS * PTRS && ig(i, I_REFS) != 0 && is_regular(i) &&
-        st(S_HELD) < st(S_CAP) / 2 && frames.free_count() > RESERVE + 3 {
+        st(S_HELD) < st(S_CAP) / 2 && frames.room(AHEAD, false) {
         pa = frame_for(i, pg)
     }
     if pa != 0 {
@@ -1161,7 +1166,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
             pg += 1
             continue
         }
-        if st(S_HELD) >= st(S_CAP) / 2 || frames.free_count() <= RESERVE + 3 { return 0 }
+        if st(S_HELD) >= st(S_CAP) / 2 || !frames.room(AHEAD, false) { return 0 }
         let start = pg * PAGE
         let limit = if end - start < P1_READ { end } else { start + P1_READ }
         let whole = ((limit - 1) / PAGE + 1) * PAGE
@@ -1173,7 +1178,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         }
         while pg * PAGE < limit {
             if frame_of(i, pg) == 0 {
-                if st(S_HELD) >= st(S_CAP) / 2 || frames.free_count() <= RESERVE + 3 { return 0 }
+                if st(S_HELD) >= st(S_CAP) / 2 || !frames.room(AHEAD, false) { return 0 }
                 if frame_for(i, pg) == 0 { return 0 }
             }
             pg += 1
@@ -1267,7 +1272,7 @@ fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
     let (first, n) = volume.read_run(v, vino(i), pg, want)
     if n == 0 { return true }
     let need = n + RUN_INDEX + 1
-    if st(S_HELD) + need > st(S_CAP) / 2 || frames.free_count() <= RESERVE + 3 + need { return false }
+    if st(S_HELD) + need > st(S_CAP) / 2 || !frames.room(AHEAD + need, false) { return false }
     let list = grab()
     if list == 0 { return false }
     var count: u64 = 0
