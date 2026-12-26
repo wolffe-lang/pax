@@ -113,7 +113,8 @@ class Disk:
 
     def start(self, verb, program=ROWS, **env):
         return subprocess.Popen(self.argv(verb, program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env={**os.environ, 'TMPDIR': str(self.tmp), **self.env, **env})
+                                stderr=subprocess.PIPE, text=True,
+                                env={**os.environ, 'TMPDIR': str(self.tmp), **self.env, **env})
 
     def run(self, verb, program=ROWS, **env):
         p = self.start(verb, program, **env)
