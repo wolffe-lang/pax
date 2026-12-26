@@ -117,6 +117,9 @@ pub fn sectors_read(b: List[byte]) -> int {
     if n > MAX_SECTORS then -1 else n
 }
 
+/// Whether a partition of `size` sectors at `start` lies on a disk of `sectors` that can hold a table.
+pub fn sizes_ok(sectors: int, start: int, size: int) -> bool { false }
+
 fn unknown(why: str) -> Identity { Identity { why: why, uuid: "" } }
 
 /// The sectors the partition table was made for: one more than where the first copy says the second one is. A disk that

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The target lock's shared cases: one lock for every program that changes an installed system.
 
-    cases.py PROGRAM WORK [--no-skip] [GROUP...]   run them (groups: marker sectors mount table state take)
-    cases.py --export DIR                          write the data cases as files, with expected.tsv
+    cases.py PROGRAM WORK [--no-skip] [GROUP...]   run them (groups: marker sectors mount table state take shared)
+    cases.py --export DIR                          write the data cases as shared/more-*.tsv
 
 PROGRAM answers the questions tests/target-lock.d/probe.lu lists. The cases say what the answers must be; they
 hold for any program that takes this lock, so another project can run them on its own. Every byte is made here,
-from the UEFI specification's partition table, proc(5)'s mountinfo and docs/BOOT.md, never by the program under test.
+from docs/BOOT.md and the disks PAX's own tests make, never by the program under test. shared/ holds the same kind of
+cases as plain files, for a program that is not PAX's to read.
 
 A row that cannot be made here (another owner without root) prints SKIP and its reason. A caller that needs every row
 passes --no-skip. Exit 0 when no row failed.
@@ -14,6 +15,7 @@ passes --no-skip. Exit 0 when no row failed.
 from pathlib import Path
 import fcntl
 import os
+import re
 import select
 import shutil
 import struct
@@ -53,7 +55,7 @@ MARKERS = [
     ('version-10', b'pax-target-lock 10\n', 'other'),
     ('version-no-line', b'pax-target-lock 2', 'bad'),
     ('version-word', b'pax-target-lock two\n', 'bad'),
-    ('version-too-long', b'pax-target-lock ' + b'9' * 40 + b'\n', 'bad'),
+    ('version-forty-digits', b'pax-target-lock ' + b'9' * 40 + b'\n', 'other'),
 ]
 
 # --- a sysfs count of sectors ----------------------------------------------------------------------------------
@@ -186,6 +188,12 @@ def flipped(at, bit=1):
     return out
 
 
+def twice(one, two):
+    out = flipped(one)
+    out[two] ^= 1
+    return out
+
+
 def four_kib():
     """The same table as a disk with 4096-byte sectors has it: nothing at byte 512."""
     out = table()
@@ -195,25 +203,24 @@ def four_kib():
 
 
 GOOD = (DISK, ROOT, ROOT_SIZE)
-GPT = 'refused table-bad'
 # name, image, (disk sectors, partition start, partition size), answer, a word its error output must hold
 TABLES = [
     ('exact', table(), GOOD, f'uuid {UUID}', ''),
     ('other-disk', table(entries(root=OTHER)), GOOD, f'uuid {OTHER}', ''),
-    ('primary-header', flipped(SECTOR + 40), GOOD, GPT, 'primary'),
-    ('primary-entries', flipped(2 * SECTOR + 128 + 16), GOOD, GPT, 'primary'),
-    ('backup-header', flipped((DISK - 1) * SECTOR + 40), GOOD, GPT, 'backup'),
-    ('backup-entries', flipped((DISK - 33) * SECTOR + 128 + 16), GOOD, GPT, 'backup'),
-    ('copies-differ', table(entries(), entries(root=OTHER)), GOOD, GPT, 'backup'),
-    ('no-protective-entry', flipped(450, 0xee), GOOD, GPT, ''),
-    ('four-kib-sectors', four_kib(), GOOD, GPT, 'primary'),
+    ('primary-header', flipped(SECTOR + 40), GOOD, 'refused table-primary', 'primary'),
+    ('primary-entries', flipped(2 * SECTOR + 128 + 16), GOOD, 'refused table-primary', 'primary'),
+    ('backup-header', flipped((DISK - 1) * SECTOR + 40), GOOD, 'refused table-backup', 'backup'),
+    ('backup-entries', flipped((DISK - 33) * SECTOR + 128 + 16), GOOD, 'refused table-backup', 'backup'),
+    ('copies-differ', table(entries(), entries(root=OTHER)), GOOD, 'refused table-differ', ''),
+    ('no-protective-entry', flipped(450, 0xee), GOOD, 'refused table-mbr', ''),
+    ('four-kib-sectors', four_kib(), GOOD, 'refused table-primary', 'primary'),
     # An enlarged disk keeps its table: the second copy is where the first one says, no longer at the end.
     ('enlarged', table() + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE), f'uuid {UUID}', ''),
     ('enlarged-primary-bad', flipped(SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
-     GPT, 'primary'),
+     'refused table-primary', 'primary'),
     ('enlarged-backup-bad', flipped((DISK - 1) * SECTOR + 40) + bytes(4096 * SECTOR), (DISK + 4096, ROOT, ROOT_SIZE),
-     GPT, 'backup'),
-    ('shrunk', table(), (DISK - 8, ROOT, ROOT_SIZE), GPT, ''),
+     'refused table-backup', 'backup'),
+    ('shrunk', table(), (DISK - 8, ROOT, ROOT_SIZE), 'refused table-primary', 'primary'),
     ('disk-too-small', table(), (67, 10, 10), 'refused disk-size', ''),
     ('root-start-differs', table(), (DISK, ROOT + 8, ROOT_SIZE), 'refused table-root', ''),
     ('root-size-differs', table(), (DISK, ROOT, ROOT_SIZE - 8), 'refused table-root', ''),
@@ -223,6 +230,9 @@ TABLES = [
     ('root-in-slot-4', table(entries(slot=3)), GOOD, 'refused table-root', ''),
     ('esp-moved', table(entries(esp=(5120, ROOT - 1))), GOOD, 'refused table-esp', ''),
     ('esp-stops-short', table(entries(esp=(4096, ROOT - 9))), GOOD, 'refused table-esp', ''),
+    ('both-entries', twice(2 * SECTOR + 128 + 16, (DISK - 33) * SECTOR + 128 + 16), GOOD, 'refused table-both', ''),
+    # With the first header damaged nothing says where the second copy is, so the first alone is named.
+    ('both-headers', twice(SECTOR + 40, (DISK - 1) * SECTOR + 40), GOOD, 'refused table-primary', 'primary'),
 ]
 
 # --- a root's state --------------------------------------------------------------------------------------------
@@ -599,16 +609,121 @@ def swaps(rows):
             rows.row(f'TL-swap {name}-{when}', got == ['looked complete', 'locked', want], f'{got}')
 
 
+# --- the shared files ------------------------------------------------------------------------------------------
+# shared/*.tsv is the set that every program taking this lock runs. marker, mounts, sizes, tables and states were
+# written by the package tool's authors (paxage, tools/check-target-lock-cases says how each is made); more-* are the
+# cases above in the same form, written by `cases.py --export shared`. One line a case, one tab between fields; a byte
+# field prints ASCII as it is and \t \n \r \\ \xHH for the rest; a table's image is offset:hexadecimal pieces.
+
+SHARED = Path(__file__).resolve().parent / 'shared'
+
+
+def escaped(data):
+    named = {9: '\\t', 10: '\\n', 13: '\\r', 92: '\\\\'}
+    return ''.join(named.get(b) or (chr(b) if 32 <= b < 127 else f'\\x{b:02x}') for b in data)
+
+
+def unescaped(text):
+    named = {'t': b'\t', 'n': b'\n', 'r': b'\r', '\\': b'\\'}
+    return b''.join(named[m[1]] if m[1] else bytes([int(m[2], 16)]) if m[2] else m[3].encode()
+                    for m in re.finditer(r'\\([tnr\\])|\\x([0-9a-f]{2})|([^\\])', text, re.S))
+
+
+def shared(name):
+    return [x.split('\t') for x in (SHARED / f'{name}.tsv').read_text().splitlines() if not x.startswith('#')]
+
+
+def pieces(image):
+    return ' '.join(f'{m.start()}:{m[0].hex()}' for m in re.finditer(rb'[^\0](?:\0{0,7}[^\0])*', bytes(image)))
+
+
+def more():
+    """The cases of this file in the shared form: file name to text."""
+    size = {'0': 'refused', 'bad': 'refused'}
+    out = {
+        'marker': [(n, {'other': 'version', 'bad': 'malformed'}.get(a, a.removeprefix('v1 ')), escaped(b))
+                   for n, b, a in MARKERS],
+        'sizes': [(n, size.get(a, 'good'), escaped(b), '34\\n', '1\\n') for n, b, a in SECTORS],
+        'mounts': [(n, 'cut' if len(b) == 4096 else 'unproven' if a.startswith('refused') else
+                    escaped(bytes.fromhex(a.split()[1])), d, escaped(b)) for n, b, d, a in MOUNTS],
+        'tables': [(n, {'root': 'layout', 'esp': 'layout'}.get(a[14:], a[14:]) if a.startswith('refused table-') else
+                    a.removeprefix('uuid '), *map(str, g), pieces(b)) for n, b, g, a, _ in TABLES
+                   if a != 'refused disk-size'],
+    }
+    return {f'more-{k}.tsv': ''.join('\t'.join(r) + '\n' for r in v) for k, v in out.items()}
+
+
 def export(where):
-    where.mkdir(parents=True)
-    lines = []
-    for group, cases in (('marker', MARKERS), ('sectors', SECTORS), ('mount', MOUNTS), ('table', TABLES)):
-        (where / group).mkdir()
-        for c in cases:
-            (where / group / c[0]).write_bytes(c[1])
-            extra = c[2] if group == 'mount' else ' '.join(map(str, c[2])) if group == 'table' else ''
-            lines.append('\t'.join((group, c[0], extra, c[3] if group in ('mount', 'table') else c[2])))
-    (where / 'expected.tsv').write_text('\n'.join(lines) + '\n')
+    where.mkdir(parents=True, exist_ok=True)
+    for name, text_ in more().items():
+        (where / name).write_text(text_)
+    return 0
+
+
+def shared_tree(directory, staged, witness, witness_staged, evidence, evidence_staged):
+    def make(r):
+        parents(r)
+        lib, etc = r / 'var/lib', r / 'etc/pax-install'
+        text_ = MARKER.replace(b'lock 1', b'lock 2') if directory == 'version' else MARKER
+        if directory != 'absent':
+            sound(r, witness=False)
+            put(lib / 'pax-update/target', text_, 0o600)
+            if directory == 'bad':
+                (lib / 'pax-update/lock').chmod(0o644)
+        if staged == 'there':
+            (lib / 'pax-update.new').mkdir(0o700)
+        if witness != 'absent':
+            put(etc / 'target-lock', text_ if witness == 'same' else SECOND, 0o644)
+        for name, there in (('target-lock.new', witness_staged), ('package-state', evidence),
+                            ('package-state.new', evidence_staged)):
+            if there == 'there':
+                put(etc / name, EVIDENCE, 0o644)
+    return make
+
+
+def shared_rows(rows):
+    d = rows.work / 'shared'
+    d.mkdir(exist_ok=True)
+    for name, want in more().items():
+        rows.row(f'TL-shared {name}', (SHARED / name).read_text() == want, 'not what cases.py --export writes')
+
+    def file(data):
+        (d / 'case').write_bytes(data)
+        return d / 'case'
+
+    for prefix in ('', 'more-'):
+        for n, want, data_ in shared(f'{prefix}marker'):
+            rows.same(f'TL-shared {prefix}marker/{n}', {'version': 'other', 'malformed': 'bad'}.get(want, f'v1 {want}'),
+                      'marker', file(unescaped(data_)))
+        for n, want, dev, data_ in shared(f'{prefix}mounts'):
+            got = rows.ask('mount', file(unescaped(data_)), dev)[0]
+            ok = (got == 'refused mount-table-cut' if want == 'cut' else got.startswith('refused mount-')
+                  if want == 'unproven' else got.startswith(f'point {unescaped(want).hex()} ext'))
+            rows.row(f'TL-shared {prefix}mounts/{n}', ok, f'wanted {want}, got {got}')
+        for n, want, *three in shared(f'{prefix}sizes'):
+            files = []
+            for i, x in enumerate(three):
+                (d / f'size-{i}').write_bytes(unescaped(x))
+                files.append(d / f'size-{i}')
+            rows.same(f'TL-shared {prefix}sizes/{n}', want, 'sizes', *files)
+        for n, want, sectors, start, size, *parts in shared(f'{prefix}tables'):
+            with open(d / 'image', 'wb') as f:
+                for x in ' '.join(parts).split():
+                    at, data_ = x.split(':')
+                    f.seek(int(at))
+                    f.write(bytes.fromhex(data_))
+                f.truncate(int(sectors) * SECTOR)
+            got = rows.ask('table', d / 'image', sectors, start, size)[0]
+            ok = (got in ('refused table-root', 'refused table-esp') if want == 'layout' else
+                  got == (f'uuid {want}' if '-' in want else f'refused table-{want}'))
+            rows.row(f'TL-shared {prefix}tables/{n}', ok, f'wanted {want}, got {got}')
+    unmade = 0
+    for n, want, *names in shared('states'):
+        if 'unknown' in names:  # no file makes one name alone impossible to look at
+            unmade += 1
+            continue
+        rows.same(f'TL-shared states/{n}', want, 'state', rows.tree('shared', shared_tree(*names)))
+    print(f'target-lock cases: {unmade} shared states with a name that cannot be looked at are not made here')
 
 
 def main():
@@ -618,7 +733,7 @@ def main():
     no_skip = '--no-skip' in args
     program, work, *groups = [a for a in args if a != '--no-skip']
     rows = Rows(program, work)
-    groups = groups or ['marker', 'sectors', 'mount', 'table', 'state', 'take']
+    groups = groups or ['marker', 'sectors', 'mount', 'table', 'state', 'take', 'shared']
     began = time.monotonic()
     if 'marker' in groups:
         data(rows, 'marker', MARKERS)
@@ -631,6 +746,8 @@ def main():
     if 'take' in groups:
         takes(rows)
         swaps(rows)
+    if 'shared' in groups:
+        shared_rows(rows)
     print(f'target-lock cases: {rows.passed} passed, {rows.failed} failed, {rows.skipped} skipped '
           f'({time.monotonic() - began:.0f} s)')
     return 1 if rows.failed or (no_skip and rows.skipped) else 0
