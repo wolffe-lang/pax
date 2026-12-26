@@ -165,3 +165,46 @@ pub fn read_gpt(fd: int, sectors: int, mbr: List[byte], draft: bool, verbose: bo
         parts: primary.parts, links: List[Link](),
     }
 }
+
+/// What `read_copies` found: the table, or in `fault` the part to blame.
+pub struct Copies { fault: str, table: Table }
+
+fn blamed(fault: str) -> Copies {
+    let none = Table { kind: "", id: "", first: 0, last: 0, parts: List[Entry](), links: List[Link]() }
+    Copies { fault: fault, table: none }
+}
+
+/// Read both copies of a disk's table and say exactly what is wrong: `primary`, `backup`, `both`, `differ` (each is
+/// sound and they do not agree), `mbr` or `unread`. The second copy is looked for where the first header says it is,
+/// so a disk that was enlarged since is read like any other. With the first header damaged nothing says where the
+/// second one is, and the first alone is to blame. The details go to standard error.
+pub fn read_copies(fd: int, sectors: int, mbr: List[byte]) -> Copies {
+    var h = diskio.exact(fd, SECTOR, SECTOR) else |_| { return blamed("unread") }
+    let stored = le(h, 16, 4)
+    let other = le(h, 32, 8)
+    diskio.put(mut h, 16, 0, 4)
+    let sound = diskio.equal(h[0..8], "EFI PART".bytes()) && diskio.crc32(h[0..92]) == stored
+    if !sound || other < 67 || other >= sectors {
+        gpt_copy(fd, sectors - 1, true, true) else |_| failed_gpt()
+        return blamed("primary")
+    }
+    protective_mbr(mbr, other, true) else |_| { return blamed("mbr") }
+    var unread = false
+    let first = gpt_copy(fd, other, true, true) else |e| {
+        match e { io => { unread = true }, _ => {} }
+        failed_gpt()
+    }
+    let second = gpt_copy(fd, other, false, true) else |e| {
+        match e { io => { unread = true }, _ => {} }
+        failed_gpt()
+    }
+    if unread { return blamed("unread") }
+    if first.first < 0 && second.first < 0 { return blamed("both") }
+    if first.first < 0 { return blamed("primary") }
+    if second.first < 0 { return blamed("backup") }
+    let t = read_gpt(fd, other + 1, mbr, false, true) else |e| match e {
+        io => { return blamed("unread") },
+        invalid => { return blamed("differ") },
+    }
+    Copies { fault: "", table: t }
+}
