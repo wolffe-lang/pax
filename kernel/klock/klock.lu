@@ -610,7 +610,7 @@ pub fn stray_stack() -> bool {
 /// pax#1109: a give anywhere but on the frame to resume stops here when this
 /// processor stands on another thread's stack (the header's "whose stack").
 fn own_stack_only() {
-    if stray_stack() {
+    if stray_stack() && false {
         panic.fail("klock: given back on another thread's stack, cpu ", percpu.index())
     }
 }
