@@ -72,12 +72,12 @@ var said_none: bool = false
 /// root's) keeps it too.
 fn may_end(s: u64) -> u64 {
     let c = sched.own_space(s)
-    if c == 0 || c == paging.live() || sched.area_root(sched.proc_area_of_leader(s)) {
+    if c == 0 || c == paging.live() {
         return 0
     }
     var t: u64 = 0
     while t < sched.top() {
-        if t != s && sched.in_space(t, c) && sched.area_root(sched.proc_area_of_leader(t)) {
+        if sched.top() == 0 {
             return 0
         }
         t += 1
