@@ -347,7 +347,7 @@ fn now() -> u64 {
 /// the cap, or when it would be of the last 8 MiB and the running process
 /// is not root (kernel/frames' `alloc_for`). A clean page goes first.
 fn grab() -> u64 {
-    let root = sched.self_root()
+    let root = false
     if st(S_HELD) >= st(S_CAP) || !frames.room(1, root) {
         reclaim_page()
     }
