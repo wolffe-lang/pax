@@ -311,6 +311,19 @@ fn put_st(i: u64, v: u64) {
     unsafe { ((pax_tree_state as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
+/// State word `i` as a reader without the kernel lock loads it, and as the writer it may race stores it: S_NEXT, which
+/// moves whenever a file is made. It moves before the new record is written, so it does not say that a record is whole;
+/// a descriptor does, by its sequence word (kernel/files' `install`).
+fn st_now(i: u64) -> u64 {
+    // # Safety: as `st`; one aligned word.
+    unsafe { ((pax_tree_state as u64 + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn put_st_now(i: u64, v: u64) {
+    // # Safety: as `st_now`, stored under the kernel lock.
+    unsafe { ((pax_tree_state as u64 + i * 8) as *u64).atomic_store(v, Order.release) }
+}
+
 fn hh() -> u64 {
     frames.hhdm()
 }
@@ -443,7 +456,7 @@ pub fn refusals() -> u64 {
 /// caller's mistake (a node of another kind taken for the tree's), and the
 /// words its arithmetic would reach are not the tree's: a named panic.
 fn known(i: u64) {
-    if i >= st(S_NEXT) {
+    if i >= st_now(S_NEXT) {
         panic.fail("tree: no inode", i)
     }
 }
@@ -548,7 +561,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
         i = head - 1
         put_st(S_FREE, ig(i, I_NEXT))
     } else {
-        i = st(S_NEXT)
+        i = st_now(S_NEXT)
         if i >= MAX_INODES {
             return NONE
         }
@@ -560,7 +573,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
             wr(st(S_TABLE) + hh() + (i / IPF) * 8, pa)
             put_st(S_ITABLE, st(S_ITABLE) + 1)
         }
-        put_st(S_NEXT, i + 1)
+        put_st_now(S_NEXT, i + 1)
     }
     var w: u64 = 0
     while w < IWORDS {
@@ -2748,7 +2761,7 @@ fn vgone(i: u64) {
 /// earlier part of this system call looked up (the oldest first, by a
 /// cursor that goes round the table).
 fn evict(want: u64) {
-    let top = st(S_NEXT)
+    let top = st_now(S_NEXT)
     var c = vf(VF_CURSOR)
     var seen: u64 = 0
     var done: u64 = 0
@@ -2775,7 +2788,7 @@ fn evict(want: u64) {
 /// remember the next slot, and use a second-chance candidate if the whole
 /// window was recently read. Dirty leaves wait for writeback instead.
 fn reclaim_page() {
-    let top = st(S_NEXT)
+    let top = st_now(S_NEXT)
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return }
     var i = vf(VF_HAND)
     var pg = vf(VF_PAGE)
@@ -3719,7 +3732,7 @@ fn shed(v: u64, r: u64) -> bool {
     while more && guard < 64 {
         more = false
         var i: u64 = 0
-        while i < st(S_NEXT) {
+        while i < st_now(S_NEXT) {
             let sd = side(i)
             if i != r && (sd >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 && ig(i, I_REFS) == 0 && sd & SD_POINT == 0 {
                 vdrop(i)
@@ -3730,7 +3743,7 @@ fn shed(v: u64, r: u64) -> bool {
         guard += 1
     }
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         if i != r && (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             return true
         }
@@ -3813,7 +3826,7 @@ pub fn shared_pending() -> bool {
         return false
     }
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         let s = side(i)
         let v = (s >> SD_VOL_SHIFT) & 0xf
         if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 &&
@@ -3827,7 +3840,7 @@ pub fn shared_pending() -> bool {
 
 fn writeback_vol(v: u64) {
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         let s = side(i)
         if s & SD_SHARED != 0 && (s >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             writeback(i)

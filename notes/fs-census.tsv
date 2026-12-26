@@ -504,7 +504,7 @@ T1	tree	state	S_VLIVE	klock	tree: the cap and the books
 T1	tree	state	S_VSIDE	klock	tree: the cap and the books
 T2	tree	inode	I_NEXT	klock	tree: inode allocation (free list, high water, table root)
 T2	tree	state	S_FREE	klock	tree: inode allocation (free list, high water, table root)
-T2	tree	state	S_NEXT	klock+read	tree: inode allocation (free list, high water, table root); before the lock: only ever raised, and past every inode a descriptor names
+T2	tree	state	S_NEXT	klock+read	tree: inode allocation (free list, high water, table root); before the lock: atomic, only ever raised, and past every inode a descriptor names
 T2	tree	state	S_TABLE	klock+read	tree: inode allocation (free list, high water, table root); before the lock: set at boot, never moved
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
 T4	tree	extern	pax_tree_state	klock+read	tree: set at boot or the first mount; before the lock: set at boot, never moved
