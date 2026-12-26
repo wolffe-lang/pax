@@ -2,26 +2,32 @@
 # Build pax-boot (user/pax-boot: the EFI partition kept at the root's kernel and Limine) for baseline x86-64
 # Linux, statically, as tools/mkdisktools builds the disk tools it runs: tools/fetch-wolf verifies
 # kernel/wolf.pin, tools/fetch-std verifies user/std.pin. OUTDIR gets pax-boot, its boot hook (the pax-boot
-# package's etc/pax-boot.d/pax-boot) and sums.txt.
-# Usage: tools/mkpaxboot OUTDIR
+# package's etc/pax-boot.d/pax-boot) and sums.txt. With `rows`, it gets pax-boot-rows instead: the same program for
+# its rows on Linux, which takes a plain directory as the root and an image file as the disk
+# (tests/mpx6-install.d/pax-boot-mode.lu). That one is never shipped.
+# Usage: tools/mkpaxboot OUTDIR [rows]
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -eq 1 ] || die 'usage: mkpaxboot OUTDIR'
-out=$1
+[ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = rows ]; } || die 'usage: mkpaxboot OUTDIR [rows]'
+out=$1 name=pax-boot${2:+-rows}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 need cc clang readelf
 wolf=$("$PAX_ROOT/tools/fetch-wolf")
 w=$(mktemp -d "${TMPDIR:-/tmp}/pax-boot.XXXXXX")
 trap 'rm -rf "$w"' EXIT
 PAX_BUILD="$w/std-source" "$PAX_ROOT/tools/fetch-std" "$w/std" >&2
-mkdir -p "$w/bin" "$w/pax-boot"
+mkdir -p "$w/bin" "$w/pax-boot/diskio"
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod +x "$w/bin/cc"
 cp "$PAX_ROOT/user/pax-boot/"*.lu "$w/pax-boot/"
+cp -R "$PAX_ROOT/user/pax-boot/mode" "$PAX_ROOT/user/targetlock" "$PAX_ROOT/user/disktools/paxpart/reader" "$w/pax-boot/"
+cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/pax-boot/diskio/"
+[ "$name" = pax-boot ] || cp "$PAX_ROOT/tests/mpx6-install.d/pax-boot-mode.lu" "$w/pax-boot/mode/mode.lu"
 PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" "$wolf" build --release --no-cache --deny-warnings \
-    "$w/pax-boot/main.lu" -o "$out/pax-boot" >&2
-readelf -hW "$out/pax-boot" | grep -Eq 'Type: +EXEC' || die 'pax-boot: not ET_EXEC'
-if readelf -lW "$out/pax-boot" | grep -q INTERP; then die 'pax-boot: not static'; fi
+    "$w/pax-boot/main.lu" -o "$out/$name" >&2
+readelf -hW "$out/$name" | grep -Eq 'Type: +EXEC' || die "$name: not ET_EXEC"
+if readelf -lW "$out/$name" | grep -q INTERP; then die "$name: not static"; fi
+[ "$name" = pax-boot ] || { printf '%s\n' "$out/$name"; exit 0; }
 install -m 0755 "$PAX_ROOT/user/pax-boot/boot-hook" "$out/boot-hook"
 : > "$out/sums.txt"
 for f in pax-boot boot-hook; do
