@@ -15,7 +15,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   /proc/sys/fs/file-nr's third number now says that no count bounds them.
 
   execve, flock, unlink, a read-only remount and fstat of a network socket each looked through every open file in the
-  system. They now ask a small record of the file itself. A rename still looks at that one file's openers. An
+  system. They now ask what the file's own openers share. A rename still looks at that one file's openers. An
   unlinked file's name is kept once, not once for each opener. An eventfd is kept in its own open file, so there is no
   number of those either.
 
