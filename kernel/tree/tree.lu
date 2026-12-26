@@ -557,10 +557,10 @@ fn ready_page(i: u64, pg: u64) -> u64 {
 fn bar_readers(i: u64) {
     // # Safety: as `barred`.
     let n = unsafe { bar_word(i).atomic_load(Order.seq_cst) }
-    put_bar(i, n + 1)
     if n == 0 {
         sched.readers_gone()
     }
+    put_bar(i, n + 1)
 }
 
 /// The change `bar_readers(i)` was for is made.
