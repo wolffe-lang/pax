@@ -1,5 +1,8 @@
 //! Which partition of which disk a held directory is the root of.
 
+use diskio
+use reader
+
 /// A mount table's one line for a device: why not, or its mount point's bytes and type.
 pub struct Mount { why: str, point: List[byte], kind: str }
 
@@ -20,14 +23,125 @@ pub struct Proof {
     fd: int,
 }
 
-/// The mount of device `dev` (`MAJOR:MINOR`) in a mountinfo text.
-pub fn mount_find(text: List[byte], dev: str) -> Mount { Mount { why: "unanswered", point: List[byte](), kind: "" } }
+fn no_mount(why: str) -> Mount { Mount { why: why, point: List[byte](), kind: "" } }
 
-/// A sysfs count of 512-byte sectors, or -1.
-pub fn sectors_read(b: List[byte]) -> int { -2 }
+fn is_text(b: List[byte], t: str) -> bool { diskio.equal(b, t.bytes()) }
 
-/// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors.
-pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity { Identity { why: "unanswered", uuid: "" } }
+/// A mount point as proc(5) escapes it, decoded: an absolute path with no empty, `.` or `..` component. Its four
+/// escapes are the only ones read. An empty list is a refusal.
+fn point_read(b: List[byte]) -> List[byte] {
+    let none = List[byte]()
+    var out = List[byte]()
+    var i = 0
+    while i < b.len {
+        if b[i] as int != 92 {
+            (mut out).push(b[i])
+            i += 1
+            continue
+        }
+        if i + 4 > b.len { return none }
+        let e = b[i + 1..i + 4]
+        if is_text(e, "040") {
+            (mut out).push(32 as byte)
+        } else if is_text(e, "011") {
+            (mut out).push(9 as byte)
+        } else if is_text(e, "012") {
+            (mut out).push(10 as byte)
+        } else if is_text(e, "134") {
+            (mut out).push(92 as byte)
+        } else {
+            return none
+        }
+        i += 4
+    }
+    let path = str_from_utf8(out) else |_| { return none }
+    if path == "/" { return out }
+    if !path.starts_with("/") { return none }
+    for c in path[1..].split("/") { if c == "" || c == "." || c == ".." { return none } }
+    out
+}
+
+/// The mount of device `dev` (`MAJOR:MINOR`) in a mountinfo text. Every line must be whole, and exactly one must be
+/// the device's: the root of an ext2, ext3 or ext4 volume. PAX writes the table into one page and cuts it there
+/// without saying so, so a text of exactly one page proves nothing.
+pub fn mount_find(text: List[byte], dev: str) -> Mount {
+    if text.len == 0 || text.len == 4096 || text[text.len - 1] as int != 10 { return no_mount("mount-table-cut") }
+    var found = no_mount("mount-none")
+    var from = 0
+    for at in 0..text.len {
+        if text[at] as int != 10 { continue }
+        var f = List[List[byte]]()
+        var start = from
+        for k in from..at + 1 {
+            if k < at && text[k] as int != 32 { continue }
+            (mut f).push(text[start..k])
+            start = k + 1
+        }
+        from = at + 1
+        // ID PARENT DEVICE ROOT POINT OPTIONS [TAG...] - TYPE SOURCE OPTIONS
+        var sep = 6
+        while sep < f.len && !is_text(f[sep], "-") { sep += 1 }
+        if sep + 4 != f.len { return no_mount("mount-table-bad") }
+        for x in f { if x.len == 0 { return no_mount("mount-table-bad") } }
+        if !is_text(f[2], dev) { continue }
+        if found.why != "mount-none" { return no_mount("mount-many") }
+        let kind = str_from_utf8(f[sep + 1]) else |_| ""
+        let point = point_read(f[4])
+        let why = if !is_text(f[3], "/") {
+            "mount-part"
+        } else if kind != "ext2" && kind != "ext3" && kind != "ext4" {
+            "mount-type"
+        } else if point.len == 0 {
+            "mount-point-bad"
+        } else {
+            ""
+        }
+        found = Mount { why: why, point: point, kind: kind }
+    }
+    found
+}
+
+/// The most 512-byte sectors whose count of bytes fits a signed 64-bit integer.
+const MAX_SECTORS: int = 18014398509481983
+
+/// A sysfs count of 512-byte sectors, or -1: decimal digits, no leading zero, one newline.
+pub fn sectors_read(b: List[byte]) -> int {
+    if b.len < 2 || b.len > 18 || b[b.len - 1] as int != 10 { return -1 }
+    if b.len > 2 && b[0] as int == 48 { return -1 }
+    var n = 0
+    for i in 0..b.len - 1 {
+        let d = b[i] as int - 48
+        if d < 0 || d > 9 { return -1 }
+        n = n * 10 + d
+    }
+    if n > MAX_SECTORS then -1 else n
+}
+
+fn unknown(why: str) -> Identity { Identity { why: why, uuid: "" } }
+
+/// The identity of the partition at `start` and `size` on the held disk of `sectors` sectors. Both copies of the
+/// table are read and must agree; the reader names the bad one on standard error. The partition must be the table's
+/// second, right after an EFI partition that starts at sector 4096, as the installer lays a disk out.
+pub fn identity(fd: int, sectors: int, start: int, size: int) -> Identity {
+    if sectors < 68 || sectors > MAX_SECTORS || start < 1 || size < 1 || start >= sectors || size > sectors - start {
+        return unknown("disk-size")
+    }
+    let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| { return unknown("table-unread") }
+    let t = reader.read_gpt(fd, sectors, mbr, false, true) else |e| match e {
+        io => { return unknown("table-unread") },
+        invalid => { return unknown("table-bad") },
+    }
+    var esp = false
+    var uuid = ""
+    for p in t.parts {
+        if p.slot == 1 { esp = p.first == 4096 && p.last == start - 1 }
+        if p.slot == 2 && p.first == start && p.last == start + size - 1 { uuid = p.id }
+    }
+    if uuid == "" { return unknown("table-root") }
+    if !esp { return unknown("table-esp") }
+    if !uuid_ok(uuid) { return unknown("table-bad") }
+    Identity { why: "", uuid: uuid }
+}
 
 /// Prove which disk the held directory `root` is the root of.
 pub fn prove(root: int) -> Proof {
