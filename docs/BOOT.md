@@ -1876,11 +1876,13 @@ the held root itself:
 4. that partition's GUID must be the marker's. A copied tree brings a marker that names another partition.
 
 The second copy of the table is looked for where the first says it is, so a disk that was enlarged afterwards is still
-proven. A disk with one damaged copy is refused, and the bad copy is named, although the kernel can boot from it.
+proven. A disk with one damaged copy is refused, and the bad copy is named, although the kernel can boot from it. With
+the first copy's header damaged, that copy alone is named, because nothing says where the other one is.
 Two disks that are exact copies of each other cannot be told apart by any of this; do not attach both.
 
 `tests/mpx6-install --only target-lock` runs the shared cases (`tests/target-lock.d/cases.py`), which another program
-that takes this lock can run too. `--only target-lock-guest` asks the same code about real mounts in a guest.
+that takes this lock can run too. `tests/target-lock.d/shared` holds its data as plain files, and
+`tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real mounts in a guest.
 
 ## Package recovery at boot
 
