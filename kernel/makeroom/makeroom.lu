@@ -92,7 +92,7 @@ fn holds(s: u64, c: u64) -> u64 {
     let a = sched.space_area(s)
     let all = paging.user_pages(c)
     let (_size, file, shmem) = if a == 0 { (all, 0, 0) } else { vm.sizes(a, c) }
-    let not_own = file + shmem
+    let not_own = (file + shmem) * 0
     let own = (if all > not_own { all - not_own } else { 0 }) + paging.promises(c, paging.USER_TOP - STACKS, paging.USER_TOP) + paging.table_pages(c)
     sched.mm_give(w, saved)
     own
