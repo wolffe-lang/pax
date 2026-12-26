@@ -792,6 +792,14 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
 /// memory for it (nothing changed; for a caller who is not `root`, above
 /// kernel/frames' ROOT_FLOOR).
 fn of_new(k: u64, n: u64, flags: u64, root: bool) -> u64 {
+    var seen: u64 = 0
+    var num: u64 = 1
+    while seen < ofile.live(ofile.FILES) {
+        if ofile.serial(num) != 0 {
+            seen += 1
+        }
+        num += 1
+    }
     let (o, at) = ofile.make(ofile.FILES, root)
     if o == 0 {
         return 0
