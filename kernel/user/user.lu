@@ -777,7 +777,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
         let short = r != vm.F_OK && vm.take_short(area(), sched.self_pid())
         sched.mm_give(w, saved)
         if short { short_line() }
-        if r != vm.F_OK && frames.root_refused() && sched.self_root() {
+        if cr2 == 1 && r != vm.F_OK && frames.root_refused() && sched.self_root() {
             // pax#1111: root's touch found no memory: an ordinary program ends for it
             let m = makeroom.make(1)
             if m == makeroom.NOW {
