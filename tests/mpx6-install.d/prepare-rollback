@@ -21,6 +21,7 @@ mkdir "$out/kernel"
 cp "$PAX_BUILD/mpx6-staged/native/kernel/kmain_console.elf" "$out/kernel/"
 "$PAX_ROOT/tools/build-kernel" --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$out/test-kernel"
 "$PAX_ROOT/tools/mkpaxboot" "$w/boot"
+"$PAX_ROOT/tools/mkpaxboot" "$w/boot" rows # the gates' own runs on this host; no image gets it
 "$PAX_ROOT/tools/mkdisktools" "$w/disk" paxgpt paxfat paxext2
 # Use the same static rescue tool and pin as tools/mkrescue, without the
 # repair shell. The signed rows use a scripted banner and version check.
@@ -29,7 +30,7 @@ cp "$PAX_ROOT/user/pax-rescue/"*.lu "$PAX_ROOT/user/pax-rescue/"{rescue.S,wolf.p
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/compiler/cc"
 chmod 755 "$w/compiler/cc"
 (cd "$w/rescue" && PATH="$w/compiler:$PATH" WOLF_STD="$w/std/std" "$PAX_WOLF" build --release --no-cache --deny-warnings main.lu -o "$w/boot/pax-rescue")
-for tool in "$w/boot/"{pax-boot,pax-rescue} "$w/disk/"{paxgpt,paxfat,paxext2}; do
+for tool in "$w/boot/"{pax-boot,pax-boot-rows,pax-rescue} "$w/disk/"{paxgpt,paxfat,paxext2}; do
     strip -o "$out/bin/${tool##*/}" "$tool"
     readelf -hW "$tool" | grep -Eq 'Type: +EXEC'
     if readelf -lW "$tool" | grep -Eq 'INTERP|DYNAMIC'; then die 'dynamic test program'; fi
