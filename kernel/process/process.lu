@@ -2073,7 +2073,7 @@ pub fn waitid(f: u64, nr: u64, idtype: u64, id: u64, infop: u64, options: u64, r
         how = 2
         sel = if id & 0xffffffff == 0 { sched.self_pgid() } else { id & 0xffffffff }
     }
-    let (any, s, what) = sched.wait_find(how, sel, wants(o, o & WEXITED != 0))
+    let (any, s, what) = sched.wait_find(how, sel, wants(o, o & WEXITED != 0 && o & WNOHANG == 0))
     if !any {
         put_word(f, W_RAX, NEG_ECHILD)
         return f
