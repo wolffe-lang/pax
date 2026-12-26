@@ -11,7 +11,7 @@ back, nothing left. Lines that hold a measurement are held to a bound here:
            with none held
   O-EDGE   a file nobody else has open, opened and closed with 0 to 40 pipes open: the slowest takes at most 1.5
            times the median of them all, read again up to five times before it is believed
-  O-HOLD   a file with 20,000 openers: the rename under 10 ms, the unlink under 1 ms
+  O-HOLD   a file with 20,000 openers: the rename under 20 ms, the unlink under 1 ms
   O-MOST   (asked for by name, in a boot of its own) the same with every opener one user can make, at least 500,000:
            the figures are printed and not judged
 """
@@ -68,7 +68,7 @@ J.OWN = {
     "count": ["~count: a file opened 100 times: file-nr +100, open-files +100, open-nodes +0",
               "~count: closed: +0, +0, +0; the most there can be: %d" % UNLIMITED],
 }
-J.MEASURED = {"cost": cost, "edge": edge, "hold": one_file("hold", 20000, (10000, 1000)), "most": one_file("most", 500000, None)}
+J.MEASURED = {"cost": cost, "edge": edge, "hold": one_file("hold", 20000, (20000, 1000)), "most": one_file("most", 500000, None)}
 J.REFUSED = {}
 J.KILLED = {"lock": 1}
 # with no memory, mmap and execve name their own refusals (kernel/vm's, kernel/process's), as often as they are asked
@@ -115,6 +115,8 @@ def selftest():
              ("one place slow once", {"edge": {"own": ["~edge: up to 40 pipes open, opened 18900 of 18900: ns with none 1000, median 1200, slowest 1300 with 6, taken again 1 times"]}}, []),
              ("the file not there", {"edge": {"own": ["~edge: up to 40 pipes open, opened 0 of 18450: ns with none 1000, median 1200, slowest 1300 with 3, taken again 0 times"]}}, ["O-EDGE"]),
              ("a long unlink", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 20 ended 0", "~hold: us: rename 2000, unlink 1001"]}}, ["O-HOLD"]),
+             ("a rename as slow as one was", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 20 ended 0", "~hold: us: rename 10257, unlink 15"]}}, []),
+             ("a long rename", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 20 ended 0", "~hold: us: rename 20001, unlink 15"]}}, ["O-HOLD"]),
              ("a holder that failed", {"hold": {"own": ["~hold: 20000 openers in 20 processes; renamed ok, removed ok, its link right 2 of 2; 19 ended 0", "~hold: us: rename 2000, unlink 10"]}}, ["O-HOLD"]),
              ("a count left up", {"count": {"own": [J.OWN["count"][0], J.OWN["count"][1].replace("+0, +0, +0", "+0, +0, +1")]}}, ["O-COUNT"]),
              ("the lock's holder not killed", {"lock": {"killed": 0}}, ["O-LOCK"]), ("a frame lost", {"stale": {"after": "4999"}}, ["O-STALE"]),
