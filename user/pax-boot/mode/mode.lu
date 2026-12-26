@@ -21,7 +21,7 @@ fn same(a: str, b: str) -> bool {
 pub fn admit(root: str, disk: str, kind: int) -> targetlock.Admitted {
     let path = if root == "" then "/" else root
     let a = targetlock.admit(path, owner(), kind, !same(path, "/"))
-    if a.word != "" || disk == "" { return a }
+    if a.word != "" || disk != "?" { return a }
     let r = fs_stat(disk) else |_| List[int]()
     if r.len > 11 && r[0] == 7 && r[11] == a.proof.disk_dev { return a }
     targetlock.turned_away(a, "target-disk-mismatch", "{disk} is not the disk of {path}, which is /dev/{a.proof.disk}")
