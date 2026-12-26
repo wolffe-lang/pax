@@ -54,7 +54,7 @@
 #define USER 1000
 static char *self;
 static struct { volatile long n, kb; volatile int err, sig, a, b; char r[6][16]; } *S; /* shared with the children */
-static void (*after)(void); /* what a child does before it ends */
+static void (*first)(void), (*after)(void); /* what a child does before it is ready, and before it ends */
 
 static int on_pax(void) { return access("/proc/pax-io", F_OK) == 0; }
 
@@ -155,6 +155,8 @@ static struct child start(void (*f)(void), int uid)
         close(up[0]);
         if (uid && (setgid(uid) < 0 || setuid(uid) < 0))
             _exit(9);
+        if (first)
+            first();
         write(up[1], &b, 1); /* ready */
         read(go[0], &b, 1);
         f();
@@ -332,16 +334,26 @@ static void *waits(void *x)
     return x;
 }
 
+/* The threads' own stacks are there before memory is short, so that what is
+   refused is the kernel's part of a thread. */
+#define THREADS 480
+#define STACK 32768UL
+static char *stacks;
+static void map_stacks(void) { stacks = map(THREADS * STACK, 0); }
+
 static void take_thread(void)
 {
     pthread_t t;
     pthread_attr_t a;
     pipe(thread_hold);
     pthread_attr_init(&a);
-    pthread_attr_setstacksize(&a, 16384);
-    int e;
-    while ((e = pthread_create(&t, &a, waits, 0)) == 0)
+    int e = 0;
+    while (stacks && S->n < THREADS) {
+        pthread_attr_setstack(&a, stacks + S->n * STACK, STACK);
+        if ((e = pthread_create(&t, &a, waits, 0)))
+            break;
         S->n++;
+    }
     S->err = e;
 }
 
@@ -434,7 +446,11 @@ static void take_file(void) { S->err = write_file("/fl.dir/user", 64UL << 20); }
 static void part_mmap(void) { report("mmap", "anonymous memory", take_mmap, BEGIN, 4); }
 static void part_brk(void) { report("brk", "the break", take_brk, BEGIN, 4); }
 static void part_fork(void) { report("fork", "processes", take_fork, 4 * BEGIN, 4096); }
-static void part_thread(void) { report("thread", "threads", take_thread, BEGIN, 128); }
+static void part_thread(void)
+{
+    first = map_stacks;
+    report("thread", "threads", take_thread, BEGIN, 128);
+}
 static void part_proc(void) { report("proc", "/proc texts held open", take_proc, 10240, 64); }
 
 static void part_pipe(void)
