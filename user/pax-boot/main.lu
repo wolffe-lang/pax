@@ -1425,7 +1425,12 @@ fn on_target(mut b: Boot, cmd: str) -> int {
     var rc = 2
     if cmd == "sync" { rc = sync(b, false) }
     if cmd == "confirm" { rc = confirm(b) }
-    if cmd == "boot" { rc = boot_hook(b) }
+    if cmd == "boot" { rc = sync(b, true) }
+    if cmd == "boot" && rc == 0 {
+        targetlock.dismiss(b.target)
+        b.target = mode.admit(b.root, b.disk, 2)
+        rc = if b.target.word != "" then 1 else boot_hook(b)
+    }
     if cmd == "bios-install" { rc = bios_install(b) }
     if cmd == "rollback" { rc = rollback(b) }
     clean_work(b)
