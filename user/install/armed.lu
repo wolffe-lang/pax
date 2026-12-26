@@ -25,6 +25,8 @@
 //! Both programs compile this file (pax-install's package; tools/mkinstall
 //! builds pax-upgrade from the same files with its own main).
 
+use admission
+
 const STAGE_DIR: str = "/var/lib/pax-upgrade"
 
 const ARMED_HEAD: str = "pax-upgrade armed v1"
@@ -96,7 +98,7 @@ fn read_armed(path: str) -> (Armed, str) {
     let none = Armed { sha256: "", size: 0, release: "", partuuid: "", disk: "", model: "", serial: "", from: "", to: "", built: "", at: 0 }
     let st = fs_lstat(path) else |_| { return (none, "{path} is not there") }
     if st[0] != 0 { return (none, "{path} is not a regular file") }
-    if st[6] != 0 || st[4] & 18 != 0 { return (none, "{path} was not written by root alone (owner {st[6]}, mode {octal_mode(st[4] & 4095)})") }
+    if st[6] != admission.owner() || st[4] & 18 != 0 { return (none, "{path} was not written by root alone (owner {st[6]}, mode {octal_mode(st[4] & 4095)})") }
     let text = fs_read_text(path) else |_| { return (none, "{path} cannot be read") }
     let a = parse_armed(text) else |_| { return (none, "{path} is not an arm record ({ARMED_HEAD})") }
     (a, "")
