@@ -285,6 +285,15 @@ def children():
     say('UL-child then-free', until(lambda: cases.free(s.lock())), 'the lock outlived the child')
 
 
+def status_refused(s, name, word, user=False):
+    """`status` exits 1 whenever updates are refused, and says why, to root and to anybody else."""
+    r = s.run('status', **({'TARGET_ROWS_USER': '1'} if user else {}))
+    lines = r[1].splitlines()
+    first = not user or lines[:1] == [UNCHECKED]
+    said = any(x.startswith('pax-upgrade: updates are refused: ') and word in x for x in lines)
+    say(name, first and said and r[0] == 1, f'{r}')
+
+
 def states():
     lib, etc = 'var/lib/pax-update', 'etc/pax-install'
     for name, change, word in (
@@ -298,6 +307,9 @@ def states():
         change(s.root)
         for verb in WRITERS:
             s.refused(f'UL-state {name}-{verb}', [verb], 1, word)
+        status_refused(s, f'UL-state {name}-status', word)
+        if name != 'foreign':  # only root can read the disk
+            status_refused(s, f'UL-state {name}-status-user', word, user=True)
     s = System('state-table')
     s.run('arm')
     with open(s.img, 'r+b') as f:
@@ -312,17 +324,19 @@ def package_state():
     for name, change, word in (
             ('evidence', lambda r: cases.put(r / 'etc/pax-install/package-state', b'', 0o644),
              'package-state is damaged'),
-            ('unfinished', lambda r: (cases.packaged(r) / 'transactions/t4').mkdir(), 'transactions/t4')):
+            ('unfinished', lambda r: (cases.packaged(r) / 'transactions/t4').mkdir(), 'transactions/t4'),
+            ('no-transactions', lambda r: (cases.packaged(r) / 'transactions').rmdir(), 'transactions'),
+            ('no-current', lambda r: (cases.packaged(r) / 'current').unlink(), 'current')):
         s = System(f'pkg-{name}')
         keep = {p: (s.root / p).read_bytes() for p in ('var/lib/pax-update/target', 'etc/pax-install/target-lock')}
-        if name == 'unfinished':
+        if name != 'evidence':
             shutil.rmtree(s.root / 'var/lib/pax-update')
         change(s.root)
         cases.put(s.root / 'var/lib/pax-update/target', keep['var/lib/pax-update/target'], 0o600)
         cases.put(s.root / 'etc/pax-install/target-lock', keep['etc/pax-install/target-lock'], 0o644)
         s.refused(f'UL-pkg {name}-arm', ['arm'], 1, 'recovery-needed', word)
-        r = s.run('status')
-        say(f'UL-pkg {name}-status', r[0] == 1 and word in r[1], f'{r}')
+        status_refused(s, f'UL-pkg {name}-status', word)
+        status_refused(s, f'UL-pkg {name}-status-user', word, user=True)
     s = System('pkg-armed')
     s.run('arm')
     cases.put(s.root / 'etc/pax-install/package-state', b'', 0o644)
