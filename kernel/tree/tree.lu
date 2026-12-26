@@ -271,6 +271,18 @@ fn wr(a: u64, v: u64) {
     unsafe { (a as *u64).write_volatile(v) }
 }
 
+/// A word of a file's page index as a reader without the kernel lock loads it, and as the writer it may race stores it: the
+/// reader that finds a page there finds its bytes too (tests/mpx6-smp.d/read-shared.py: READ-SHARED-STATIC).
+fn rd_now(a: u64) -> u64 {
+    // # Safety: as `rd`; one aligned word.
+    unsafe { (a as *u64).atomic_load(Order.acquire) }
+}
+
+fn wr_now(a: u64, v: u64) {
+    // # Safety: as `rd_now`, stored under the kernel lock.
+    unsafe { (a as *u64).atomic_store(v, Order.release) }
+}
+
 fn rd8(a: u64) -> u64 {
     // # Safety: a byte of a frame the tree holds, of the archive, or of
     // the caller's kernel buffer.
@@ -475,6 +487,15 @@ fn ip(i: u64, w: u64, v: u64) {
     wr(iaddr(i) + w * 8, v)
 }
 
+/// `ig` and `ip` as `rd_now` and `wr_now`: the index's root, which at depth 0 is the page's own word.
+fn ig_now(i: u64, w: u64) -> u64 {
+    rd_now(iaddr(i) + w * 8)
+}
+
+fn ip_now(i: u64, w: u64, v: u64) {
+    wr_now(iaddr(i) + w * 8, v)
+}
+
 fn bar_word(i: u64) -> *u64 {
     // # Safety: the cast only; boot/tree.S's word for inode i < MAX_INODES.
     unsafe { (pax_tree_bars as u64 + i * 8) as *u64 }
@@ -526,8 +547,7 @@ fn ready_page(i: u64, pg: u64) -> u64 {
     if at == 0 {
         return 0
     }
-    // # Safety: `leaf_at`'s word, one aligned load.
-    let leaf = unsafe { (at as *u64).atomic_load(Order.acquire) }
+    let leaf = rd_now(at)
     if leaf & FRAME_MASK == 0 || leaf & REFERENCED == 0 { 0 } else { (leaf & FRAME_MASK) + hh() }
 }
 
@@ -880,11 +900,11 @@ const FRAME_MASK: u64 = 0xfffffffffffff000
 /// Address of the word holding a data leaf; 0 for a missing index.
 fn leaf_at(i: u64, pg: u64) -> u64 {
     let d = ig(i, I_DEPTH)
-    let root = ig(i, I_ROOT)
+    let root = ig_now(i, I_ROOT)
     if root == 0 || pg >= cap_pages(d) { return 0 }
     if d == 0 { return iaddr(i) + I_ROOT * 8 }
     if d == 1 { return root + hh() + pg * 8 }
-    let mid = rd(root + hh() + (pg / PTRS) * 8)
+    let mid = rd_now(root + hh() + (pg / PTRS) * 8)
     if mid == 0 { return 0 }
     mid + hh() + (pg % PTRS) * 8
 }
@@ -896,7 +916,7 @@ fn frame_of(i: u64, pg: u64) -> u64 {
 
 fn mark_page(i: u64, pg: u64, tag: u64) {
     let at = leaf_at(i, pg)
-    if at != 0 && rd(at) != 0 { wr(at, rd(at) | tag) }
+    if at != 0 && rd(at) != 0 { wr_now(at, rd(at) | tag) }
 }
 
 /// A new data frame for page `pg` of inode `i`: zeros, or the archive's
@@ -943,7 +963,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
         }
         bar_readers(i)
         if n != 0 {
-            ip(i, I_ROOT, n)
+            ip_now(i, I_ROOT, n)
         }
         ip(i, I_DEPTH, d + 1)
         unbar_readers(i)
@@ -954,7 +974,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             return ig(i, I_ROOT) & FRAME_MASK
         }
         let pa = data_frame(i, pg)
-        ip(i, I_ROOT, pa)
+        ip_now(i, I_ROOT, pa)
         return pa
     }
     if ig(i, I_ROOT) == 0 {
@@ -962,7 +982,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
         if n == 0 {
             return 0
         }
-        ip(i, I_ROOT, n)
+        ip_now(i, I_ROOT, n)
     }
     var tbl = ig(i, I_ROOT)
     var idx = pg
@@ -974,7 +994,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             if n == 0 {
                 return 0
             }
-            wr(at, n)
+            wr_now(at, n)
             tbl = n
         } else {
             tbl = m
@@ -987,7 +1007,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
     }
     let pa = data_frame(i, pg)
     if pa != 0 {
-        wr(tbl + hh() + idx * 8, pa)
+        wr_now(tbl + hh() + idx * 8, pa)
     }
     pa
 }
@@ -1001,7 +1021,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
         let pa = rd(at)
         if pa != 0 {
             give(pa & FRAME_MASK)
-            wr(at, 0)
+            wr_now(at, 0)
             ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
         }
         k += 1
@@ -1020,7 +1040,7 @@ fn cut(i: u64, size: u64) {
             if keep == 0 {
                 give(root & FRAME_MASK)
                 ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         } else if d == 1 {
             if keep < PTRS {
@@ -1028,7 +1048,7 @@ fn cut(i: u64, size: u64) {
             }
             if keep == 0 {
                 give(root)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         } else {
             var m = keep / PTRS
@@ -1040,14 +1060,14 @@ fn cut(i: u64, size: u64) {
                     free_leaves(i, mid, lo)
                     if lo == 0 {
                         give(mid)
-                        wr(at, 0)
+                        wr_now(at, 0)
                     }
                 }
                 m += 1
             }
             if keep == 0 {
                 give(root)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         }
     }
@@ -1336,16 +1356,16 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
         if tbl == 0 {
             tbl = run_index(list, used)
             used += 1
-            wr(at, tbl)
+            wr_now(at, tbl)
         }
     }
     var j: u64 = 0
     while j < n {
-        wr(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
+        wr_now(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
         j += 1
     }
     bar_readers(i)
-    ip(i, I_ROOT, root)
+    ip_now(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
     ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
@@ -2815,7 +2835,7 @@ fn reclaim_page() {
                 slot = at
                 break
             }
-            wr(at, leaf & !REFERENCED)
+            wr_now(at, leaf & !REFERENCED)
             if candidate == NONE {
                 candidate = i
                 slot = at
@@ -2831,7 +2851,7 @@ fn reclaim_page() {
     if candidate != NONE {
         let pa = rd(slot) & FRAME_MASK
         bar_readers(candidate)
-        wr(slot, 0)
+        wr_now(slot, 0)
         give(pa)
         ip(candidate, I_BLOCKS, ig(candidate, I_BLOCKS) - 1)
         if ig(candidate, I_BLOCKS) == 0 { cut(candidate, 0) }
@@ -2901,7 +2921,7 @@ pub fn writeback(i: u64) {
                 if volume.wrote(vol(i), blk, dst) != 0 { return }
                 o += c
             }
-            if !mapped_writer(i) { wr(at, rd(at) & !SHARED_DIRTY) }
+            if !mapped_writer(i) { wr_now(at, rd(at) & !SHARED_DIRTY) }
         }
         pg += 1
     }
