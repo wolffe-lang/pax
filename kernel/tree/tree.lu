@@ -498,7 +498,9 @@ pub fn barred(i: u64) -> bool {
 /// volume's regular file whose read words hold, with no access time due and every page in memory and marked
 /// referenced: such a read writes nothing in the kernel. volume.read_only is not asked: it may log and end the journal.
 pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
-    if barred(i) || !on_volume(i) || !is_regular(i) || !vheld(i) || ig(i, I_VW) & VW_DUE != 0 {
+    // I_VW is asked once, whole: `vwords` clears it before it waits for readers, and a second load that found it clear
+    // after a first that said an access time is due would take the 0 for not due
+    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
         return (0, 0, 0)
     }
     let size = ig(i, I_SIZE)
