@@ -889,12 +889,10 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             }
             wr(n + hh(), root)
         }
-        bar_readers(i)
         if n != 0 {
             ip(i, I_ROOT, n)
         }
         ip(i, I_DEPTH, d + 1)
-        unbar_readers(i)
     }
     let d = ig(i, I_DEPTH)
     if d == 0 {
