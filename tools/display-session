@@ -74,14 +74,14 @@ UNJUDGED = {('back-unmapped', 0), ('back-stuck', 0), ('end-held', 0), ('panic', 
 CONSOLES = 14   # the console's dumps in a `rows` boot: hold-quiet, hold-again, key-chord and one a BACK row
 
 # What each call of the probe must answer: 0, a number, or minus the errno.
-PERM, BADF, FAULT, BUSY, NODEV, INVAL, SPIPE = -1, -9, -14, -16, -19, -22, -29
+PERM, BADF, FAULT, BUSY, NODEV, INVAL, SPIPE, NOSYS = -1, -9, -14, -16, -19, -22, -29, -38
 RECORDS = {**{'record-' + n: INVAL for n in 'split byte short long two magic op reserved count'.split()},
            'record-place': SPIPE, 'record-pointer': FAULT, 'hold-readonly': BADF, 'hold-redirected': BADF, 'state-after': 0}
 REFUSE = {'map-unheld': PERM, 'present-unheld': PERM, 'release-unheld': PERM, 'hold': 0, 'state-held': 1, 'hold-again': BUSY,
           **{'map-' + n: INVAL for n in 'private exec readonly short long offset'.split()}, 'map': 0, 'map-twice': BUSY,
           **{n: INVAL for n in 'unmap-part protect remap advise fixed-over'.split()}, 'unmap': 0, 'unmapped-touch': 11,
           'map-after': 0, 'release': 0, 'state-released': 0, 'map-released': PERM}
-COPY = {**{'copy-' + n: FAULT for n in 'read write futex vm'.split()}, 'copy-mem': -1}
+COPY = {**{'copy-' + n: FAULT for n in 'read write futex'.split()}, 'copy-vm': NOSYS, 'copy-mem': -1}  # vm: no such call in the kernel
 PRESENT = {'present': 0, 'present-64': 0,
            **{'present-' + n: INVAL for n in '65 none split short outside wrap empty'.split()},
            'present-buffer': NODEV, 'present-output': NODEV}
@@ -90,7 +90,7 @@ NODE = dict(open=0, mode=20600, rdev='60:1', user=13, info=0, output=0, buffer=0
 ONE = dict(open=0, buffer=0, map=PERM, hold=BUSY, present=PERM, release=PERM, state=2)
 CAUSES = (['release', 'ended', 'ended'] + ['release'] * 101
           + ['release', 'close', 'ended', 'ended', 'ended', 'exec', 'ended', 'ended', 'keys', 'keys', 'ended']
-          + ['keys', 'ended', 'ended'])
+          + ['ended', 'ended', 'keys'])
 EDGE, NEW = 1, 16
 
 
@@ -188,8 +188,10 @@ def short(got, want):
 
 
 class Judge:
-    def __init__(self, log, events, picture_of, tables='', quiet=False):
+    def __init__(self, log, events, picture_of, tables='', quiet=False, firmware='bios'):
         self.log, self.events, self.quiet, self.tables = log, events, quiet, tables
+        # QEMU's UEFI firmware may have no description of the monitor to give: the kernel says so, and then so must every answer.
+        self.unnamed = firmware == 'uefi' and re.search(rb'^display: no description of the monitor from the bootloader\r?$', log, re.M)
         self.p = parse(log.decode(errors='replace'))
         self.failed, self.judged = [], []
         self.dumps, self.consoles, self.margins = {}, {}, []
@@ -258,8 +260,11 @@ class Judge:
                  'what was printed while held is on the console')
         a = p.get('again') or {}
         lost = int(a.get('free', 0)) - int(a.get('after', 0))
-        self.row('hold-again', [*short(a, dict(cycles=101, errno=0)), f'{lost} KiB of memory gone' if abs(lost) > 16 else '',
-                                self.console('hold-again', 0), self.said('hold-again', 0, b'again\n')], '101 holds, no memory lost')
+        plain = int(a.get('plain', -1))  # what ordinary mappings of that length cost the process: page tables, until it ends
+        self.row('hold-again', [*short(a, dict(cycles=101, errno=0)),
+                                f'{lost} KiB of memory gone, {plain} by ordinary mappings' if plain < 0 or abs(lost - plain) > 16 else '',
+                                self.console('hold-again', 0), self.said('hold-again', 0, b'again\n')],
+                 f'101 holds, {lost} KiB of page tables until the process ends, {plain} by ordinary mappings')
         for row in BACK:
             self.back(row)
         causes = [c.decode() for c in re.findall(rb'^display: given back by \S+ pid \d+ \((\w+)\), \d+ us\r?$', self.log, re.M)]
@@ -271,7 +276,9 @@ class Judge:
                  + ['' if len(self.margins) == CONSOLES else f"{len(self.margins)} of the console's dumps, {CONSOLES} wanted"],
                  f'the {H % 16} rows below the grid black in {len(self.margins)} dumps')
         self.keys()
-        self.finish()
+        f = re.search(rb'^user: frames free (\d+) before, .*, (\d+) after\r?$', self.log, re.M)
+        self.finish(['' if f and f[1] == f[2] else f'frames free {f[1].decode()} before it, {f[2].decode()} after' if f
+                     else "no line of the frames free after it"], ', every frame given back')
 
     def info(self):
         b, why = self.p['blobs'], []
@@ -287,27 +294,41 @@ class Judge:
         maker, model = (b['OUTPUT'][i:j].rstrip(b'\0').decode(errors='replace') for i, j in ((44, 48), (48, 64)))
         if o[:6] != (0, 0, 1, w, h, 0) or o[8] != 0 or any(b['OUTPUT'][64:]):
             why.append(f'OUTPUT {b["OUTPUT"].hex()}')
-        if not (o[6] and o[7]) or (maker, model) != ('RHT', 'QEMU Monitor'):
+        if self.unnamed:
+            if any(b['OUTPUT'][24:64]):
+                why.append(f'a monitor named, and the kernel was given none: {b["OUTPUT"][24:64].hex()}')
+        elif not (o[6] and o[7]) or (maker, model) != ('RHT', 'QEMU Monitor'):
             why.append(f"the monitor {maker!r} {model!r}, {o[6]} by {o[7]} mm; QEMU's own wanted")
         u = struct.unpack('<6IQQ7B', b['BUFFER'][:47])
         if u[:7] != (0, 0, w, h, pitch, 3 if wc else 1, pitch * h) or any(b['BUFFER'][47:]):
             why.append(f'BUFFER {b["BUFFER"].hex()}; pitch {pitch}, {"wc" if wc else "uc"}')
         if u[8:] != (bpp, masks[1], masks[0], masks[3], masks[2], masks[5], masks[4]):
             why.append(f'format {u[8:]}; the kernel says {bpp} bits, {masks}')
-        self.row('display-info', why, f'{w}x{h}, stride {pitch}, {maker} {model} {o[6]}x{o[7]} mm')
+        self.row('display-info', why, f'{w}x{h}, stride {pitch}, ' + ('no monitor named, none given' if self.unnamed else f'{maker} {model} {o[6]}x{o[7]} mm'))
 
     def leaves(self):
-        """Every page of the mapping in the holder's tables: write-combining (page attribute entry 5: PAT and PWT, not
-        PCD), the user's, writable, never executable. `info tlb` prints `VA: PA XGPDACTUW`."""
+        """Every page of the mapping in the holder's tables, the entries themselves (`Machine.tables`): the framebuffer's
+        pages in their order, the user's, writable, never executable, and of the console's own memory type: page attribute
+        entry 5 (PAT and PWT, not PCD), which the kernel's line of the PAT says is write-combining."""
         if 'map' not in self.p:
             return self.row('display-wc', ['no mapping'], '')
         va, n = self.p['map']
-        leaf = {int(m[1], 16): m[2] for m in re.finditer(r'^([0-9a-f]{16}): [0-9a-f]{16} ([XGPDACTUW-]{9})\r?$', self.tables, re.M)}
-        flags = [leaf.get(a) for a in range(va, va + n, 4096)]
-        bad = {f for f in flags if f and not (f[0] == 'X' and f[2] == 'P' and f[5] == '-' and f[6:] == 'TUW')}
-        self.row('display-wc', [f'{flags.count(None)} of {len(flags)} pages not in the tables' if None in flags else '',
-                                f'pages with {sorted(bad)}' if bad else ''],
-                 f"{len(flags)} pages write-combining, the user's, never executable")
+        k = re.search(rb'^screen: .* at 0x([0-9a-f]{16}|[0-9a-f]+), wc \(pat 0x([0-9a-f]+)\)', self.log, re.M)
+        if not k:
+            return self.row('display-wc', ["the kernel does not say its own mapping is write-combining"], '')
+        first, pat = int(k[1], 16) & (1 << 47) - 1, int(k[2], 16)
+        entry = {int(a, 16): int(e, 16) for a, e in re.findall(r'^([0-9a-f]{16}) ([0-9a-f]{16})$', self.tables, re.M)}
+        got = [entry.get(a, 0) for a in range(va, va + n, 4096)]
+        named = {1: 'present', 2: 'writable', 4: 'user', 8: 'PWT', 16: 'PCD', 128: 'PAT', 1 << 63: 'no-execute'}
+        want = 1 | 2 | 4 | 8 | 128 | 1 << 63
+        bad = {' '.join(name for bit, name in named.items() if e & bit) for e in got if e & 1 and e & sum(named) != want}
+        moved = [i for i, e in enumerate(got) if e & 1 and e & 0xffffffffff000 != first + i * 4096]
+        absent = sum(not e & 1 for e in got)
+        self.row('display-wc', [f'{absent} of {len(got)} pages not in the tables; {self.tables[:90]!r}' if absent else '',
+                                f'pages that are {sorted(bad)}' if bad else '',
+                                f'page {moved[0]} is not the framebuffer\'s' if moved else '',
+                                '' if pat >> 40 & 0xff == 1 else f'entry 5 of the PAT {pat:#x} is not write-combining'],
+                 f"{len(got)} pages of the framebuffer, write-combining, the user's, never executable")
 
     def back(self, row):
         p = self.p
@@ -353,10 +374,10 @@ class Judge:
                                self.console('key-chord', 2), self.said('key-chord', 3, b'chord\n')],
                  'the screen given back, the holder ended, Backspace never told')
 
-    def finish(self):
+    def finish(self, more=(), detail=''):
         p = self.p
         self.row('display-finish', [*p['errors'], f'no hold in {sorted(p["nohold"])}' if p['nohold'] else '',
-                                    '' if p['done'] else 'the probe did not finish'], 'the probe finished')
+                                    '' if p['done'] else 'the probe did not finish', *more], 'the probe finished' + detail)
 
     def last(self, name, want, more=()):
         """A boot of one row: the console's picture twice, margins and all, after a panic or the machine's end."""
@@ -372,8 +393,9 @@ class Judge:
                 re.finditer(rb'^(held by|monitor|size|a row|buffer|colours) +(.*?)\r?$', self.log, re.M)}
         k = re.search(rb'^screen: (\d+)x(\d+) 32 bpp pitch (\d+) .*?, (wc|uc) ', self.log, re.M)
         w, h, pitch, wc = (*(int(v) for v in k.groups()[:3]), k[4] == b'wc') if k else (0, 0, 0, False)
-        want = {'held by': 'the console', 'monitor': r'RHT "QEMU Monitor" product [0-9a-f]{4} serial [0-9a-f]{8}',
-                'size': rf'{w} x {h} pixels, [1-9]\d* x [1-9]\d* mm', 'a row': rf'{pitch} bytes \(the pixels take {w * 4}\)',
+        want = {'held by': 'the console', 'monitor': '"" product 0000 serial 00000000' if self.unnamed
+                else r'RHT "QEMU Monitor" product [0-9a-f]{4} serial [0-9a-f]{8}',
+                'size': rf'{w} x {h} pixels, ' + ('0 x 0 mm' if self.unnamed else r'[1-9]\d* x [1-9]\d* mm'), 'a row': rf'{pitch} bytes \(the pixels take {w * 4}\)',
                 'buffer': rf'{pitch * h} bytes, ' + ('write-combining' if wc else 'UNCACHED'),
                 'colours': '32 bits, red at 16, green at 8, blue at 0'}
         why = [f'{n}: {said.get(n)!r}' for n, pat in want.items() if not re.fullmatch(pat, said.get(n, ''))]
@@ -480,16 +502,46 @@ class Machine:
         while (not path.exists() or path.stat().st_size < W * H * 3) and time.monotonic() < until:
             time.sleep(.02)
 
+    def words(self, at):
+        """The 512 words of the page of physical memory at `at`."""
+        said = self.hmp(f'xp /512gx {at:#x}')
+        return [int(w, 16) for ln in said.splitlines() if ':' in ln for w in re.findall(r'0x([0-9a-f]+)', ln.split(':', 1)[1])]
+
     def tables(self):
-        """`info tlb` on each processor; the holder's own is the one that has its mapping."""
-        m = re.search(rb'^DPYMAP ([0-9a-f]+) ', self.text(), re.M)
-        got = ''
-        for cpu in range(4) if m else ():
-            self.hmp(f'cpu {cpu}')
-            got = self.hmp('info tlb')
-            if f'{int(m[1], 16):016x}: ' in got:
-                break
-        (self.out / 'tables.txt').write_text(got)
+        """The holder's page table entries for its mapping, a line each: `VA ENTRY`. Read from memory, for `info tlb` leaves
+        the PAT bit out. The holder is on some processor, and may move: each processor's CR3 is looked at, and
+        the tables that map the address are its own. The processor is named in each request: the monitor keeps none."""
+        m = re.search(rb'^DPYMAP ([0-9a-f]+) (\d+)\r?$', self.text(), re.M)
+        out, seen, looks = '', set(), 0
+        va, end = (int(m[1], 16), int(m[1], 16) + int(m[2])) if m else (0, 0)
+        until = time.monotonic() + 10
+        while m and not out and time.monotonic() < until:
+            for cpu in range(int(os.environ['PAX_SMP'])):
+                looks += 1
+                r = re.search(r'CR3=([0-9a-f]+)', self.execute('human-monitor-command', **{'command-line': 'info registers', 'cpu-index': cpu}))
+                if not r or r[1] in seen:
+                    continue
+                seen.add(r[1])
+                out = self.walk(int(r[1], 16), va, end)
+                if out:
+                    break
+        (self.out / 'tables.txt').write_text(out or f'no tables with the mapping: {looks} looks, CR3 {sorted(seen)}\n')
+
+    def walk(self, cr3, va, end):
+        pages, lines = {}, []
+        for a in range(va, end, 4096):
+            at = cr3
+            for shift in (39, 30, 21, 12):
+                at &= 0xffffffffff000
+                if at not in pages:
+                    pages[at] = self.words(at)
+                    if len(pages[at]) != 512:
+                        return f'{len(pages[at])} words of the page at {at:#x}, 512 wanted\n'
+                at = pages[at][a >> shift & 511]
+                if not at & 1:
+                    return ''
+            lines.append(f'{a:016x} {at:016x}\n')
+        return ''.join(lines)
 
     def act(self, a):
         if a == 'mouse':
@@ -569,6 +621,9 @@ def run(args, out):
             if b'\nPANIC ' in text or m.proc.poll() is not None:
                 raise RuntimeError('the guest ended before the probe did')
             time.sleep(.01)
+        until = time.monotonic() + 10
+        while args.mode == 'rows' and not re.search(rb'^halt\r?$', m.text(), re.M) and time.monotonic() < until:
+            time.sleep(.05)  # the kernel's own count of the frames comes after the probe
         m.settled()
         m.execute('quit')
         m.proc.wait(timeout=10)
@@ -594,7 +649,7 @@ def main():
             run(a, out)
         events = json.loads((out / 'events.json').read_text()) if (out / 'events.json').exists() else []
         tables = (out / 'tables.txt').read_text() if (out / 'tables.txt').exists() else ''
-        j = Judge((out / 'serial.log').read_bytes(), events, lambda f: REF['read_ppm'](str(out / f))[2], tables)
+        j = Judge((out / 'serial.log').read_bytes(), events, lambda f: REF['read_ppm'](str(out / f))[2], tables, firmware=a.firmware)
         ok = j.judge(a.mode)
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         print(f'FAIL {name}: the session: {e}', flush=True)
