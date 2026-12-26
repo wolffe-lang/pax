@@ -802,10 +802,12 @@ static void part_crowd(void)
     empty();
     remove_programs();
     /* a call holds the page of its path, and an open file whose record may
-       need a page of records and one that leads to it, twice over; what is
-       kept for the next call is one page of each */
+       need a page of records and one that leads to it, twice over: 5 pages.
+       One that would run as root holds its arguments too, here the one that
+       is too long, up to 32 pages before it is refused. What is kept for the
+       next call is one page of each */
     say("~crowd: %s; %d of %d processes, %s calls: ", made ? "made" : "not made", ended, CROWD, S->n >= 200 ? "enough" : "too few");
-    say("%s", least > 0 && before - least <= cpus * 20 + 8 ? "never more held than the processors' share; " : "too much held; ");
+    say("%s", least > 0 && before - least <= cpus * 37 * 4 + 8 ? "never more held than the processors' share; " : "too much held; ");
     say("%s\n", after_it >= before - 8 ? "as much memory after" : "less memory after");
     say("~crowd: %ld processors, %ld calls, %ld KiB at the most, %ld KiB after\n", cpus, S->n * 5, before - least, before - after_it);
 }

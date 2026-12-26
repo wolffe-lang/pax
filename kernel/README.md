@@ -1212,7 +1212,7 @@ processors cannot both have the last frame above the floor.
 | `sched/` | who asks: `area_root(a)`, a process's effective user id 0 (`cred`'s `privileged` is this), and `self_root()`, the running thread's; a thread with no process area is the kernel's |
 | `vm/`, `paging/` | every page and page table of a program; a fork's copy and the promises it takes over. A touch that finds no memory is SIGSEGV, or SIGBUS for a file's private page, and `user/` says once a process why |
 | `sched/`, `fpu/` | a new thread's or process's stack, area and FPU state |
-| `process/`, `execctx/`, `elf/` | a program's start, asked as the user it will run as. The filename's page and the program's open file are the kernel's own until the call ends; there is one of each a processor at the most. The strings are asked as the caller, and as root once one is refused and the file is root's set-user-ID program (`staged`) |
+| `process/`, `execctx/`, `elf/` | a program's start, asked as the user it will run as. The filename's page and the program's open file are the kernel's own until the call ends; there is one of each a processor at the most. The strings are asked as the caller, and as root once one is refused and the file is root's set-user-ID program (`staged`): then up to 256 KiB of them (`arg_limit`) a processor are below the floor while the call lasts |
 | `files/`, `procfs/`, `pty/`, `udp/`, `tcp/` | pipes, sockets' bytes, texts of open /proc files, ptys, a UDP socket's queue, the buffers `connect` takes |
 | `tree/` | files. Root goes below the floor to write and to read a page in, not for pages kept only to be quicker |
 
@@ -1222,6 +1222,8 @@ processors cannot both have the last frame above the floor.
   memory cannot fork, root's included.
 - At the floor nobody can log in: a password check alone takes 128 MiB.
   What is running goes on, and a small service starts again.
+- A set-user-ID program of root's asks as root, whoever started it. So a user
+  who starts enough of them takes the last 8 MiB through them.
 
 ## The firmware's machine (px76)
 

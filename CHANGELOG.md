@@ -19,7 +19,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   process that gives root up keeps what it was promised as root.
 
   A set-user-ID program of root's starts there for any user, so `sudo` can. For that call the kernel holds one page and
-  one open file of its own until the call ends, and never more of them than there are processors.
+  one open file of its own until the call ends, and the program's arguments, 256 KiB at the most, are root's too. There
+  are never more such calls at once than processors.
 
   tests/mpx4-ready runs a new program, floor: seventeen rows, one for each kind of memory and for root's side of each.
 
