@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -27,7 +27,9 @@
 # KERNEL-NO-LEDGER, kernel/ and boot/ naming no ledger; with its own proof, and elf-same.py's), and every place that
 # touches a user space taking that space's mm word first (mm-census.py: MM-CENSUS, with its own proof), and every item
 # of the file system's shared state with its line and guard in notes/fs-census.tsv, no call's scratch global, nothing
-# guarded by the kernel lock reached off it (fs-census.py: FS-CENSUS, with its own proof). Then per
+# guarded by the kernel lock reached off it (fs-census.py: FS-CENSUS, with its own proof), and every write of
+# kernel/tree a reader without the kernel lock could meet declared, with readers barred where it needs them out
+# (tree-bar.py: TREE-BAR, with its own proof). Then per
 # tier: kmain_console with tests/mpx6-smp.d/probe.c as its only command, booted under each firmware:
 #   - at each of SMP_COUNTS processors, the default kind: SMP-ACTIVE, SMP-RUN, SMP-TLB, SMP-SIGNAL,
 #     SMP-EXIT, SMP-WAIT;
@@ -192,6 +194,10 @@
 #     the kernel lock when every target lies in one present, writable page of the caller's own, the rest the locked way:
 #     CLOCK-FAST-TAKEN, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO and (2 processors or more) -UNMAP
 #     (tests/mpx6-smp.d/clock-probe.h, clock-runtime.py); CLOCK-FAST-STATIC (clock-static.py) the answer's census;
+#   - the readoff kind (`readoff`, a staged test image, tests/mpx6-smp.d/readoff-stage.py, at 4 and 16): a file read with
+#     no kernel lock held, raced by dup2, a mapping's growth of the file, truncate, close, write and exec:
+#     READ-RACE-DUP, -GROW, -TRUNC, -CLOSE, -WRITE, -EXEC, READ-DRAIN, READ-SHORT-PROMISE
+#     (tests/mpx6-smp.d/readoff-probe.h, readoff-runtime.py);
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
 # and SMP-BUILD once, on the first tier and firmware: the processor census's pack fixture at -smp 1 and -smp 4 with
 # 2 GiB, the batches timed by the host (tests/mpx6-smp.d/build.py), the pinned den built by tools/mkden
@@ -209,7 +215,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -221,8 +227,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock|stackgive|exitnotice) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock|stackgive|exitnotice|readoff) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -263,6 +269,7 @@ python3 -I -B tests/mpx6-smp.d/acct-runtime.py --selftest # px259 (Car 3a): the 
 python3 -I -B tests/mpx6-smp.d/acct-static.py --selftest # px259 (Car 3a): the deferred charge's census
 python3 -I -B tests/mpx6-smp.d/rpermit-static.py --selftest # px259 (Car 3b): the return permit's census
 python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the return permit's judge
+python3 -I -B tests/mpx6-smp.d/readoff-runtime.py --selftest # the judge of a read with no kernel lock held
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is never given on another thread's stack
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
@@ -296,6 +303,7 @@ python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py --selftest
 # SMP stage 3, the file system's census: every item of its shared state with its line and guard (fs-census.py:
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/tree-bar.py --selftest # the tree's writes against readers without the lock
 python3 -I -B tests/mpx6-smp.d/clock-hand.py --selftest
 python3 -I -B tests/mpx6-smp.d/chain-ring.py --selftest
 python3 -I -B tests/mpx6-smp.d/block-words.py --selftest
@@ -339,6 +347,7 @@ python3 -I -B tests/mpx6-smp.d/import-dag.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/mailbox-layer.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
+python3 -I -B tests/mpx6-smp.d/tree-bar.py . || rc=1 # TREE-BAR: readers without the lock kept out of every change they could meet
 python3 -I -B tests/mpx6-smp.d/clock-hand.py . || rc=1 # pax#849: no taker of the block cache's clock hand passes dirty buffers by
 python3 -I -B tests/mpx6-smp.d/chain-ring.py . || rc=1 # pax#849: a disk's chain ring reserved whole, never grown while the system runs
 python3 -I -B tests/mpx6-smp.d/block-words.py . || rc=1 # pax#913: the block cache's flag bits, counters and state words each their own
@@ -390,7 +399,8 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "text-cap: pax.smpdebug pax.textpad=40000:/bin/textprobe cap"
         "stackgive: pax.smpdebug:/bin/smpprobe stackgive"
         "exitnotice: pax.slowleave=200 pax.smpdebug:/bin/smpprobe exitnotice"
-        "clock::/bin/smpprobe clock")
+        "clock::/bin/smpprobe clock"
+        "readoff: pax.smpdebug:/bin/smpprobe readoff")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
@@ -437,6 +447,12 @@ for tier in $tiers; do
             rpdir=$(mktemp -d "$work/rp3b.XXXXXX")
             python3 -I -B tests/mpx6-smp.d/rp3b-stage.py "$work/test/test-words" "$rpdir/src"
             tools/build-kernel ${flags[@]+"${flags[@]}"} --src "$rpdir/src/kernel/kmain_console.lu" "$work/rp3b"
+        fi
+        if wants readoff; then
+            # only this image answers a file read before the kernel lock
+            rodir=$(mktemp -d "$work/readoff.XXXXXX")
+            python3 -I -B tests/mpx6-smp.d/readoff-stage.py "$work/test/test-words" "$rodir/src"
+            tools/build-kernel ${flags[@]+"${flags[@]}"} --src "$rodir/src/kernel/kmain_console.lu" "$work/readoff"
         fi
         counted=
         if wants placework || wants pickwork || wants pickclash; then
@@ -563,6 +579,10 @@ for tier in $tiers; do
             if [ "$name" = rp3b ]; then
                 wants rp3b || continue
                 kern=$work/rp3b/kmain_console.elf
+            fi
+            if [ "$name" = readoff ]; then
+                wants readoff || continue
+                kern=$work/readoff/kmain_console.elf
             fi
             extras=()
             if [ "$name" = execspace ]; then
@@ -780,6 +800,12 @@ for tier in $tiers; do
         if asked rp3b; then
             for n in 4 16; do
                 BOOT_ROW=RPERMIT-RACE BOOT_MARKER='halt|PANIC .*' elf=$img/rp3b/kmain_console.elf boot "$work/smp-$fw-rp3b-$n.log" "$fw" "$img/rp3b.iso" 180 0 --kind rp3b --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
+        # a file read with no kernel lock held, at 4 and 16; the exec rounds end the boot where the wait is missing
+        if asked readoff; then
+            for n in 4 16; do
+                BOOT_ROW=READ-RACE-EXEC BOOT_MARKER='halt|PANIC .*' elf=$img/readoff/kmain_console.elf boot "$work/smp-$fw-readoff-$n.log" "$fw" "$img/readoff.iso" 300 0 --kind readoff --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
         # pax#734: a thread's exit inside a sibling's 100 ms brk hold of the space's mm word, at 4 and 16: MM-EXIT-OFFLOCK

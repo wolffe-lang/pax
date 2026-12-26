@@ -150,6 +150,11 @@ pax_scan_nul:
         .globl pax_tree_state
 pax_tree_state:
         .zero 256
+        /* an inode's bars (kernel/tree's `bar_readers`): a word for each of its MAX_INODES */
+        .p2align 6
+        .globl pax_tree_bars
+pax_tree_bars:
+        .zero 8 * 16384
         .p2align 6
         .globl pax_scratch
 pax_scratch:

@@ -552,6 +552,8 @@ const A_MM: u64 = 6095
 // reserving thread's (tid << 12) | (slot + 1), 0 for none. `mm_try` alone reads and writes it, under the kernel lock;
 // every other take ignores it
 const A_MMNEXT: u64 = 6096
+/// How long `readers_gone` waits for one reader: kernel/tlb's TSC_BOUND (1 s at 4 GHz), and a read is microseconds.
+const READERS_BOUND: u64 = 4000000000
 const MMNEXT_SLOT: u64 = 4095 // its low twelve bits: the slot + 1 (SLOTS is 1024)
 // `mm_take`'s saved RFLAGS for a nested take (no RFLAGS has every bit set)
 const MM_NESTED: u64 = 0xffffffffffffffff
@@ -700,6 +702,9 @@ pub fn permit_commit(s1: u64) -> bool {
     let (_old, ok) = unsafe {
         ((percpu.mine() + percpu.RP_WORD) as *u64).atomic_cas((s1 << 2) | 1, 0, Order.seq_cst, Order.seq_cst)
     }
+    if ok {
+        section_ended()
+    }
     ok
 }
 
@@ -707,6 +712,49 @@ pub fn permit_commit(s1: u64) -> bool {
 pub fn permit_close() {
     // # Safety: as `permit_open`.
     unsafe { ((percpu.mine() + percpu.RP_WORD) as *u64).atomic_store(0, Order.seq_cst) }
+    section_ended()
+}
+
+/// One more permit this processor has ended (kernel/percpu's RP_SECTIONS), interrupts off since it was opened, so none
+/// is opened between its end and this count.
+fn section_ended() {
+    let r = percpu.mine()
+    percpu.put(r, percpu.RP_SECTIONS, percpu.get(r, percpu.RP_SECTIONS) + 1)
+}
+
+/// Every read another processor was making under an open return permit when this was called has ended. Such a read is
+/// made without the kernel lock, interrupts off; it opens its permit (a locked exchange), reads the word that would
+/// refuse it (kernel/tree's `barred`, a descriptor's sequence, its thread's end), then what it came for. The caller,
+/// holding the kernel lock, has stored that word; the fence here is before the permits are read, so either the reader
+/// sees the word or this sees its permit (the store-buffering pair, as `revoke_written`). A permit is waited for once:
+/// until it is closed, or the count of ended ones moves, so a processor that opens one after another holds no one. A
+/// revoked permit is still a reader's. The wait answers shootdowns and is bounded: a read is a copy of bounded length.
+pub fn readers_gone() {
+    let bound = smp.bound()
+    if bound < 2 {
+        return
+    }
+    percpu.fence()
+    let me = percpu.mine()
+    var i: u64 = 0
+    while i < bound {
+        let r = smp.record(i)
+        if r != 0 && r != me && percpu.get(r, percpu.RP_WORD) != 0 {
+            let n = percpu.get(r, percpu.RP_SECTIONS)
+            // # Safety: boot/fpu.S's RDTSC.
+            let until = unsafe { pax_rdtsc() } + READERS_BOUND
+            while percpu.get(r, percpu.RP_WORD) != 0 && percpu.get(r, percpu.RP_SECTIONS) == n &&
+                percpu.get(r, percpu.STATE) != percpu.STOPPED {
+                // # Safety: as above.
+                if unsafe { pax_rdtsc() } > until {
+                    panic.fail("sched: a read under an open return permit did not end, cpu ", i)
+                }
+                tlb.answer()
+                sync.relax()
+            }
+        }
+        i += 1
+    }
 }
 
 // Only put_field and the link writer below use this primitive. Updating
@@ -3977,6 +4025,7 @@ pub fn exec_alone() {
     }
     end_others(l, c, 0)
     if l != c {
+        readers_gone() // a read this process's other threads were making looks at the area without the kernel lock
         move_area(l, c) // px126: the leader's frames become the caller's area; nothing copied
         var i: u64 = 0
         while i < NSIG {

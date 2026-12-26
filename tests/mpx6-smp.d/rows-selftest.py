@@ -4081,6 +4081,29 @@ for name, body, fails, why in (
         case(f'clock at {n}: ' + name, serial, ['--kind', 'clock', '--smp', str(n)],
              (set(CL['ROWS']) - fails) | {'SMP-ACTIVE'}, fails, why=why.replace('smp=N', f'smp={n}') if why else None)
 
+# a file read with no kernel lock held, through the parser (tests/mpx6-smp.d/readoff-runtime.py): green; on a kernel with
+# nothing to keep a reader and a change apart every race red, exec's by the kernel page fault that ends the boot; and one
+# race's bad answers red in its own row alone
+RO = runpy.run_path(str(HERE / 'readoff-runtime.py'))
+for name, body, fails, why in (
+        ('the reader and every change kept apart', RO['fixture'](), set(), None),
+        ('nothing keeps them apart (the rows commit)', RO['bare'](), set(RO['ROWS']) - {'READ-SHORT-PROMISE'},
+         r"^FAIL READ-RACE-DUP smp=N readoff: 200 answers with bytes that are not the file's"),
+        ('growth not barred (a control)', RO['fixture'](grow=('bad 0 waits 196', 'bad 190 waits 0')),
+         {'READ-RACE-GROW'}, r"^FAIL READ-RACE-GROW smp=N readoff: 190 answers with bytes that are not the file's"),
+        ("an exec that did not wait (a control: the kernel's page fault)",
+         RO['fixture']().split('SMP-READOFF exec rounds')[0] + RO['FAULT'], {'READ-RACE-EXEC'},
+         r'^FAIL READ-RACE-EXEC smp=N readoff: missing, duplicate or malformed exec line; the boot stopped here'),
+        ("an exec that did not wait, on an application processor: it stops and the boot goes on",
+         RO['fixture'](exec=('ended 10 waits 10 last 0', 'ended 2 waits 0 last -1')).replace('exec begin\n', 'exec begin\n' + RO['STOPPED']),
+         {'READ-RACE-EXEC'}, r'^FAIL READ-RACE-EXEC smp=N readoff: 2 of 10 execs .*the kernel saying: cpus: cpu 9 stopped: vector 14')):
+    for n in (4, 16):
+        serial = head('readoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body
+        serial += '' if RO['FAULT'] in body else block('end', proc(n)) + tail()
+        case(f'readoff at {n}: ' + name, serial, ['--kind', 'readoff', '--smp', str(n), '--lockled'],
+             (set(RO['ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             why=why.replace('smp=N', f'smp={n}') if why else None)
+
 # CLOCK-FAST-UNMAP where the run's timed bounds are printed, not gated (the hosted jobs: 16 under TCG on four host
 # CPUs, runs 51618273666 and 51651172106, 49 and 19 rounds a second): the step runs on until its floors are met, and
 # floors met past the 20 s bound are printed on its green row; the same red where the run is timed; a stalled second,
