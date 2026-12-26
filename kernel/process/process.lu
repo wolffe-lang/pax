@@ -1030,7 +1030,7 @@ fn staged(ctx: u64, off: u64) -> u64 {
     }
     let more = execctx.arg_frame(ctx, off, true)
     if more != 0 {
-        execctx.put(ctx, execctx.ARGS_ROOT, given + 1)
+        execctx.put(ctx, execctx.ARGS_ROOT, given)
     }
     more
 }
