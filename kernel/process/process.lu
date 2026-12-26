@@ -1532,7 +1532,6 @@ fn drop_prepared_file(ctx: u64) {
     if !klock.held_here() { panic.fail("execctx: file drop without kernel lock", ctx) }
     let file = execctx.get(ctx, execctx.FILE)
     if file != 0 {
-        files.exec_drop(file)
         execctx.put(ctx, execctx.FILE, 0)
     }
 }
