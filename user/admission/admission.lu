@@ -1,5 +1,5 @@
-//! pax-boot's way to a target: the shared lock and disk proof (user/targetlock). The rows' build has another file here
-//! (tests/mpx6-install.d/pax-boot-mode.lu).
+//! The way every program of PAX goes to a system it changes: the update lock and the proof of its disk (user/targetlock).
+//! The builds for rows have another file here (tests/target-lock.d/admission-rows.lu).
 
 use targetlock
 
@@ -26,6 +26,12 @@ pub fn admit(root: str, disk: str, kind: int) -> targetlock.Admitted {
     if r.len > 11 && r[0] == 7 && r[11] == a.proof.disk_dev { return a }
     targetlock.turned_away(a, "target-disk-mismatch", "{disk} is not the disk of {path}, which is /dev/{a.proof.disk}")
 }
+
+/// `admit` for a program whose parent holds the target and gave it the lock.
+pub fn admit_given(root: str) -> targetlock.Admitted { targetlock.admit_given(root, owner()) }
+
+/// Whether a disk image, its model and its serial stand in for the target's disk: only in the rows' builds.
+pub fn image() -> bool { false }
 
 /// The disk to give to the tools.
 pub fn device(p: targetlock.Proof) -> str { "/dev/{p.disk}" }
