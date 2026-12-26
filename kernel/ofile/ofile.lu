@@ -175,6 +175,23 @@ pub fn put(t: u64, n: u64, w: u64, v: u64) {
     wr(rec(t, n) + w * 8, v)
 }
 
+/// The address of open file `n`'s record, for a caller that reads or
+/// writes several of its words (`word`, `put_word`): good until the open
+/// file is released, and no longer. A number that names no record is a
+/// kernel fault, by name.
+pub fn at(n: u64) -> u64 {
+    rec(FILES, n)
+}
+
+/// Word `w` of the record at `a`.
+pub fn word(a: u64, w: u64) -> u64 {
+    rd(a + w * 8)
+}
+
+pub fn put_word(a: u64, w: u64, v: u64) {
+    wr(a + w * 8, v)
+}
+
 /// Records of table `t` in use.
 pub fn live(t: u64) -> u64 {
     sw(S_LIVE + t)
@@ -182,27 +199,27 @@ pub fn live(t: u64) -> u64 {
 
 // --- the free list, and frames taken and given back --------------------------
 
-fn free_push(t: u64, n: u64) {
+/// Record `n` of table `t`, at `a`, goes on the free list, first. The first
+/// one's FREE_PREV means nothing: which is first is the state's to say, so
+/// taking the first touches no other record.
+fn free_push(t: u64, n: u64, a: u64) {
     let h = sw(S_FREE + t)
-    let a = rec(t, n)
-    wr(a + REFS * 8, 0)
-    wr(a + FREE_NEXT * 8, h)
-    wr(a + FREE_PREV * 8, 0)
+    put_word(a, REFS, 0)
+    put_word(a, FREE_NEXT, h)
     if h != 0 {
         put(t, h, FREE_PREV, n)
     }
     put_sw(S_FREE + t, n)
 }
 
-fn free_unlink(t: u64, n: u64) {
-    let a = rec(t, n)
-    let p = rd(a + FREE_PREV * 8)
-    let q = rd(a + FREE_NEXT * 8)
-    if p != 0 {
-        put(t, p, FREE_NEXT, q)
-    } else {
+fn free_unlink(t: u64, n: u64, a: u64) {
+    let q = word(a, FREE_NEXT)
+    if sw(S_FREE + t) == n {
         put_sw(S_FREE + t, q)
+        return
     }
+    let p = word(a, FREE_PREV)
+    put(t, p, FREE_NEXT, q)
     if q != 0 {
         put(t, q, FREE_PREV, p)
     }
@@ -259,7 +276,7 @@ fn grow(t: u64, root: bool) -> bool {
     var k = RECS
     while k > 0 {
         k -= 1
-        free_push(t, n + k)
+        free_push(t, n + k, rec(t, n + k))
     }
     put_sw(S_EMPTY + t, sw(S_EMPTY + t) + 1)
     true
@@ -279,7 +296,7 @@ fn shrink(t: u64, n: u64) {
     let first = (n - 1) / RECS * RECS + 1
     var k: u64 = 0
     while k < RECS {
-        free_unlink(t, first + k)
+        free_unlink(t, first + k, rec(t, first + k))
         k += 1
     }
     let ma = mid_at(t, first)
@@ -310,37 +327,41 @@ pub fn make(t: u64, root: bool) -> u64 {
         return 0
     }
     let n = sw(S_FREE + t)
-    free_unlink(t, n)
     let a = rec(t, n)
+    free_unlink(t, n, a)
     var w: u64 = 1
     while w < REC_WORDS {
-        wr(a + w * 8, 0)
+        put_word(a, w, 0)
         w += 1
     }
-    wr(a + REFS * 8, 1)
+    put_word(a, REFS, 1)
     let m = mid_at(t, n)
-    if rd(m) & COUNT == 0 {
+    let c = rd(m)
+    wr(m, c + 1)
+    if c & COUNT == 0 {
         put_sw(S_EMPTY + t, sw(S_EMPTY + t) - 1)
     }
-    wr(m, rd(m) + 1)
     put_sw(S_LIVE + t, sw(S_LIVE + t) + 1)
     if t == FILES {
-        put_sw(S_SERIAL, sw(S_SERIAL) + 1)
-        put(t, n, F_SERIAL, sw(S_SERIAL))
+        let id = sw(S_SERIAL) + 1
+        put_sw(S_SERIAL, id)
+        put_word(a, F_SERIAL, id)
     }
     n
 }
 
 /// Record `n` of table `t` is nobody's any more.
 pub fn release(t: u64, n: u64) {
-    if get(t, n, REFS) == 0 {
+    let a = rec(t, n)
+    if word(a, REFS) == 0 {
         panic.fail("ofile: a record given back twice", n)
     }
-    free_push(t, n)
+    free_push(t, n, a)
     put_sw(S_LIVE + t, sw(S_LIVE + t) - 1)
     let m = mid_at(t, n)
-    wr(m, rd(m) - 1)
-    if rd(m) & COUNT == 0 {
+    let c = rd(m) - 1
+    wr(m, c)
+    if c & COUNT == 0 {
         if sw(S_EMPTY + t) != 0 {
             shrink(t, n)
         } else {
@@ -366,42 +387,48 @@ fn bucket_at(node: u64) -> u64 {
 /// The record of `node`; 0 when nobody has it open.
 pub fn find(node: u64) -> u64 {
     var r = rd(bucket_at(node))
-    while r != 0 && get(NODES, r, N_NODE) != node {
-        r = get(NODES, r, N_NEXT)
+    while r != 0 {
+        let a = rec(NODES, r)
+        if word(a, N_NODE) == node {
+            return r
+        }
+        r = word(a, N_NEXT)
     }
-    r
+    0
 }
 
 /// Open file `o` opens `node`: false when there is no memory for the
 /// node's record (nothing changed).
 pub fn join(o: u64, node: u64, root: bool) -> bool {
     var r = find(node)
-    if r == 0 {
+    let old = r != 0
+    if !old {
         r = make(NODES, root)
         if r == 0 {
             return false
         }
+    }
+    let ra = rec(NODES, r)
+    if old {
+        put_word(ra, REFS, word(ra, REFS) + 1)
+    } else {
         let b = bucket_at(node)
         let h = rd(b)
-        put(NODES, r, N_NODE, node)
-        put(NODES, r, N_NEXT, h)
+        put_word(ra, N_NODE, node)
+        put_word(ra, N_NEXT, h)
         if h != 0 {
             put(NODES, h, N_PREV, r)
         }
         wr(b, r)
-    } else {
-        put(NODES, r, REFS, get(NODES, r, REFS) + 1)
     }
-    let ra = rec(NODES, r)
     let oa = rec(FILES, o)
-    let f = rd(ra + N_FIRST * 8)
-    wr(oa + F_NREC * 8, r)
-    wr(oa + F_NEXT * 8, f)
-    wr(oa + F_PREV * 8, 0)
+    let f = word(ra, N_FIRST)
+    put_word(oa, F_NREC, r)
+    put_word(oa, F_NEXT, f)
     if f != 0 {
         put(FILES, f, F_PREV, o)
     }
-    wr(ra + N_FIRST * 8, o)
+    put_word(ra, N_FIRST, o)
     true
 }
 
@@ -411,34 +438,34 @@ pub fn join(o: u64, node: u64, root: bool) -> bool {
 /// caller's to free, or 0.
 pub fn leave(o: u64) -> u64 {
     let oa = rec(FILES, o)
-    let r = rd(oa + F_NREC * 8)
+    let r = word(oa, F_NREC)
     if r == 0 {
         return 0
     }
     let ra = rec(NODES, r)
-    let p = rd(oa + F_PREV * 8)
-    let q = rd(oa + F_NEXT * 8)
+    let p = word(oa, F_PREV)
+    let q = word(oa, F_NEXT)
     if p != 0 {
         put(FILES, p, F_NEXT, q)
     } else {
-        wr(ra + N_FIRST * 8, q)
+        put_word(ra, N_FIRST, q)
     }
     if q != 0 {
         put(FILES, q, F_PREV, p)
     }
-    wr(oa + F_NREC * 8, 0)
-    let left = rd(ra + REFS * 8) - 1
+    put_word(oa, F_NREC, 0)
+    let left = word(ra, REFS) - 1
     if left != 0 {
-        wr(ra + REFS * 8, left)
+        put_word(ra, REFS, left)
         return 0
     }
-    let gone = rd(ra + N_GONE * 8)
-    let hp = rd(ra + N_PREV * 8)
-    let hn = rd(ra + N_NEXT * 8)
+    let gone = word(ra, N_GONE)
+    let hp = word(ra, N_PREV)
+    let hn = word(ra, N_NEXT)
     if hp != 0 {
         put(NODES, hp, N_NEXT, hn)
     } else {
-        wr(bucket_at(rd(ra + N_NODE * 8)), hn)
+        wr(bucket_at(word(ra, N_NODE)), hn)
     }
     if hn != 0 {
         put(NODES, hn, N_PREV, hp)

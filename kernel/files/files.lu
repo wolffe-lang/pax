@@ -800,10 +800,10 @@ fn of_new(k: u64, n: u64, flags: u64, root: bool) -> u64 {
         ofile.release(ofile.FILES, o)
         return 0
     }
-    let i = o - 1
-    put_ofw(i, O_KIND, k)
-    put_ofw(i, O_NODE, if k == K_EVENT { n | o } else { n }) // an eventfd's node is its own open file
-    put_ofw(i, O_FLAGS, flags & !O_CLOEXEC)
+    let at = ofile.at(o)
+    ofile.put_word(at, O_KIND, k)
+    ofile.put_word(at, O_NODE, if k == K_EVENT { n | o } else { n }) // an eventfd's node is its own open file
+    ofile.put_word(at, O_FLAGS, flags & !O_CLOEXEC)
     if k == K_EVENT {
         event.ev_made()
     }
@@ -830,17 +830,19 @@ fn of_drop(o: u64) {
         return
     }
     let i = o - 1
-    let r = ofw(i, O_REFS)
+    let at = ofile.at(o) // good until the release below
+    let r = ofile.word(at, O_REFS)
     if r > 1 {
-        put_ofw(i, O_REFS, r - 1)
+        ofile.put_word(at, O_REFS, r - 1)
         return
     }
-    let k = ofw(i, O_KIND)
-    let n = ofw(i, O_NODE)
-    let acc = ofw(i, O_FLAGS) & O_ACCMODE
-    let exe = ofw(i, O_FLAGS) & O_EXE != 0
-    let excl = ofw(i, O_FLAGS) & O_EXCL != 0 // px79: a block device's exclusive open
-    if locks(k) && ofw(i, O_LOCK) != 0 {
+    let k = ofile.word(at, O_KIND)
+    let n = ofile.word(at, O_NODE)
+    let fl = ofile.word(at, O_FLAGS)
+    let acc = fl & O_ACCMODE
+    let exe = fl & O_EXE != 0
+    let excl = fl & O_EXCL != 0 // px79: a block device's exclusive open
+    if locks(k) && ofile.word(at, O_LOCK) != 0 {
         set_lock(i, 0) // px62: the open file's lock goes with it
         sched.wake_pipes() // a waiting `flock` may have it now
     }
@@ -848,7 +850,7 @@ fn of_drop(o: u64) {
         ofile.count_writer(o, tree.store(rf(n)), false)
     }
     // What this kind keeps in the record is read before the record goes.
-    let held = ofw(i, O_TEXT) // a /proc file's text, or the directory a file was opened in
+    let held = ofile.word(at, O_TEXT) // a /proc file's text, or the directory a file was opened in
     let gone = ofile.leave(o) // the node's last opener: a removed file's text
     // px24: a registration lasts as long as its open file (epoll(7)): its
     // serial is nobody's from here on. A dead one answers nothing, so no
