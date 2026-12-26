@@ -41,7 +41,9 @@ READ-RACE-DUE      a chmod works the file's read words out again while the reade
 READ-INODE-PUBLISH an inode is whole to every reader that can name it, on three lines. publish-reuse: the unlinked file closed
                    under a standing reader and a new file made in the same record at the same number: the reader has the old
                    file's bytes, a read after it the new one's, 50 rounds met. publish-half: a number read while the file
-                   that will have it is half made: EBADF or an empty file, the buffer untouched, 50 rounds met.
+                   that will have it is half made: EBADF or an empty file, the buffer untouched, 50 rounds met. Its green
+                   shows only that the moment was met and nothing leaked: no one place changed in the kernel is known to
+                   turn it red, since a number names no inode until its descriptor is stored.
                    publish-grow: a file with the highest number there is, read in a loop while the inode table grows by a
                    frame: its own bytes each time, 30 of 40 rounds met"""
 import re
