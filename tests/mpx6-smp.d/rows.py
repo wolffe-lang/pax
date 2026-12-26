@@ -2348,9 +2348,10 @@ elif a.kind == 'exitnotice':
     # answered 0, "nothing has ended", and sent no second signal. A round is forced when the test kernel's own line says it
     # held a thread of that round's child (`pax.slowleave`); at least NT_FORCED rounds must be. The control's child has one
     # thread. Every round, forced or not, wants the child and its status at the first question, and one signal. A round
-    # whose parent's wait ran out before the signal came (`told no`, the signal counted later) asked its question too early
-    # and is not read: neither right nor the fault. Too few rounds left by that is no reading of the row, unless a round
-    # that was read is wrong. `told no` with no signal at all is red: the signal never came.
+    # whose parent's wait ran out (`told no`) and whose question was answered 0, the signal counted later, asked before the
+    # child had ended and is not read: neither right nor the fault. Too few rounds left by that is no reading of the row,
+    # unless a round that was read is wrong. `told no` answered with the child is red: the child was there to collect and
+    # nothing had said so, whether or not the question itself then had the signal sent. So is `told no` with no signal at all.
     row = 'WAIT-NOTICE'
     why, info = [], []
     word = re.search(r'^testwords: pax\.slowleave=(\d+) \(a test kernel\)', text, re.M)
@@ -2364,7 +2365,7 @@ elif a.kind == 'exitnotice':
                 why.append(f'{len(got[k])} of {n} `{k}` rounds')
         if 'WAIT-NOTICE done' not in text:
             why.append('no `WAIT-NOTICE done`')
-        aside = [x for k in NT_ROUNDS for x in got[k] if kv(x, 'told') == 'no' and kv(x, 'signals')]
+        aside = [x for k in NT_ROUNDS for x in got[k] if kv(x, 'told') == 'no' and kv(x, 'answer') == 0 and kv(x, 'signals')]
         two, one = ([x for x in got[k] if x not in aside] for k in ('two', 'one'))
         forced = [x for x in two if str(kv(x, 'child')) in held]
         for name, xs in (('forced', forced), ('two-thread rounds not forced', [x for x in two if x not in forced]),
@@ -2374,8 +2375,12 @@ elif a.kind == 'exitnotice':
                 late = [kv(x, 'late-ms') for x in early]
                 why.append(f'{len(early)} of {len(xs)} {name}: SIGCHLD came and wait4 answered 0; the child was there '
                            f'{min(late)} to {max(late)} ms later, with no second signal in {len([1 for x in early if kv(x, "signals") == 1])}')
+            silent = [x for x in xs if kv(x, 'told') == 'no' and kv(x, 'answer') == kv(x, 'child')]
+            if silent:
+                why.append(f'{len(silent)} of {len(xs)} {name}: no SIGCHLD came though the child could be collected; the parent asked '
+                           f'when its wait ran out: {silent[0]}')
             for x in xs:
-                if x in early:
+                if x in early or x in silent:
                     continue
                 if kv(x, 'told') != 'yes' or kv(x, 'answer') != kv(x, 'child') or kv(x, 'status') != '0x500' or kv(x, 'signals') != 1:
                     why.append(f'{name}: {x}')
@@ -2389,7 +2394,7 @@ elif a.kind == 'exitnotice':
         info.append(f'{len(forced)} of {len(two)} rounds forced (a thread of the child held {word[1]} ms on its processor), '
                     f'{len(one)} control rounds, each answered at its SIGCHLD with the child and its status')
         if aside:
-            info.append(f'{len(aside)} rounds not read: the parent stopped waiting before the signal came: {aside[0]}')
+            info.append(f'{len(aside)} rounds not read: the parent stopped waiting before the child had ended: {aside[0]}')
         if thin:
             no_reading(row, f'{len(forced)} forced and {len(one)} control rounds could be read, {NT_FORCED} and {NT_ROUNDS["one"]} wanted; {info[-1]}')
         elif why:
