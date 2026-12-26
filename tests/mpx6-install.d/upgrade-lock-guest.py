@@ -41,8 +41,9 @@ def say(name, ok, why=''):
     print(f'{"PASS" if ok else "FAIL"} {name}{"" if ok else ": " + why}', flush=True)
 
 
-def installed(pb, pu, d, name, fs, kernel, marked):
-    """A disk as an image install leaves it, with a newer image received by root: (image, tree, PARTUUID)."""
+def installed(pb, pu, d, name, fs, kernel, marked, packages=False):
+    """A disk as an image install leaves it, with a newer image received by root and, with `packages`, the package tool's
+    state at rest: (image, tree, PARTUUID)."""
     root, img = d / f'{name}-root', d / f'{name}.img'
     for p in ('etc/pax-install', 'var/lib', 'var/log', 'root/.pax-upgrade', 'dev', 'proc', 'sys', 'tmp', 'mnt', 'bin'):
         (root / p).mkdir(parents=True)
@@ -67,6 +68,13 @@ def installed(pb, pu, d, name, fs, kernel, marked):
         text = cases.MARKER.replace(cases.UUID.encode(), uuid.encode())
         cases.put(root / 'var/lib/pax-update/target', text, 0o600)
         cases.put(root / 'etc/pax-install/target-lock', text, 0o644)
+    if packages:
+        state = root / 'var/lib/paxage'
+        for p in ('', 'generations', 'generations/3', 'transactions'):
+            (state / p).mkdir()
+            (state / p).chmod(0o755)
+        cases.put(state / 'generations/3/db.pxg', cases.database(3), 0o644)
+        cases.put(state / 'current', cases.current(3, cases.database(3)), 0o644)
     return img, root, uuid
 
 
@@ -86,7 +94,7 @@ def script(session, fs, uuids):
                  f'ask damaged-status 0 /root {up} status', f'ask damaged-status-user 1000 /root {up} status',
                  'remove /etc/pax-install/package-state', f'sample arm /{LOCK} 0 /root {up} arm',
                  f'ask armed-status 0 /root {up} status', f'sample boot /{LOCK} 0 /root {up} boot',
-                 f'ask other-arm {other} arm', f'ask enroll-running 0 / /bin/probe enroll-target {b}', f'umount {b}']
+                 f'ask other-arm {other} arm', f'ask enroll-running 0 / /bin/probe enroll-target {b} yes', f'umount {b}']
     else:
         a, b = '/mnt/target', '/mnt/b'
         lock = f'{a}/{LOCK}'
@@ -102,14 +110,18 @@ def script(session, fs, uuids):
                  f'sample apply {lock} 0 / {up} apply',
                  f'empty {a}/etc/pax-install/package-state', f'ask damaged-install 0 / {install} --upgrade',
                  f'empty {a}/etc/pax-install/upgrading', f'ask damaged-resume 0 / {install} --upgrade',
-                 f'remove {a}/etc/pax-install/upgrading', f'remove {a}/etc/pax-install/package-state',
+                 f'empty {a}/var/lib/paxage/transactions/t9', f'ask begun-damaged-resume 0 / {install} --upgrade',
+                 f'remove {a}/etc/pax-install/package-state', f'ask begun-resume 0 / {install} --upgrade',
+                 f'remove {a}/var/lib/paxage/transactions/t9',
+                 f'remove {a}/etc/pax-install/upgrading',
                  f'ask nothing-armed {first} disarm',
                  f'ask unmarked-arm 0 {b}/root {up} --root {b} arm',
                  f'ask unmarked-disarm 0 {b}/root {up} --root {b} disarm',
-                 f'ask enroll-elsewhere 0 / /bin/probe enroll-target {b}', f'umount {b}', f'umount {a}',
-                 f'mount /dev/sdc2 {a} {fs}', f'ask enroll-user 1000 / /bin/probe enroll-target {a}',
-                 f'ask enroll 0 / /bin/probe enroll-target {a}', f'ask enrolled 0 / /bin/probe state {a}',
-                 f'umount {a}', f'mount /dev/sdc2 {a} {fs}', f'ask enrolled-again 0 / /bin/probe enroll-target {a}',
+                 f'ask enroll-elsewhere 0 / /bin/probe enroll-target {b} yes', f'umount {b}', f'umount {a}',
+                 f'mount /dev/sdc2 {a} {fs}', f'ask enroll-user 1000 / /bin/probe enroll-target {a} yes',
+                 f'ask enroll-not-asked 0 / /bin/probe enroll-target {a}',
+                 f'ask enroll 0 / /bin/probe enroll-target {a} yes', f'ask enrolled 0 / /bin/probe state {a}',
+                 f'umount {a}', f'mount /dev/sdc2 {a} {fs}', f'ask enrolled-again 0 / /bin/probe enroll-target {a} yes',
                  f'ask admitted 0 / /bin/probe admit {a} exclusive mounted', f'umount {a}']
     return '\n'.join(lines) + '\n'
 
@@ -168,11 +180,15 @@ def judge(tag, text, session):
         # Damaged package state stops a new upgrade, and never the end of one that was cut.
         row('damaged-install', 1, 'recovery-needed', 'package-state is damaged', absent=('manifest',))
         row('damaged-resume', 1, 'upgrading is unreadable', absent=('recovery-needed',))
+        # Package work that was begun is ended first: it would put its old files over the new image's.
+        for name in ('begun-damaged-resume', 'begun-resume'):
+            row(name, 1, 'recovery-needed', 'pxg rescue --root /mnt/target', absent=('manifest', 'unreadable'))
         row('nothing-armed', 0, 'nothing is armed')
         row('unmarked-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
         row('unmarked-disarm', 0, 'disarmed')
         row('enroll-elsewhere', 0, 'refused 1 target-lock-session')
         row('enroll-user', 0, 'refused 1 target-lock-session')
+        row('enroll-not-asked', 0, 'refused 1 boot-unsettled')
         row('enroll', 0, 'held complete')
         row('enrolled', 0, 'complete')
         row('enrolled-again', 0, 'held complete')
@@ -211,7 +227,7 @@ def main():
             d = work / f'{session}-{fs}'
             shutil.rmtree(d, ignore_errors=True)
             d.mkdir()
-            a, ra, ua = installed(pb, pu, d, 'a', fs, kernel, True)
+            a, ra, ua = installed(pb, pu, d, 'a', fs, kernel, True, session == 'rescue')
             b, rb, ub = installed(pb, pu, d, 'b', fs, kernel, session == 'installed')
             stick = d / 'stick.img'
             shutil.copyfile(o.stick, stick)
