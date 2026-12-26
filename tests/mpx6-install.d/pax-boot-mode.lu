@@ -27,6 +27,10 @@ fn image(path: str) -> targetlock.Proof {
         return unproven("table-unread")
     }
     let c = reader.read_copies(fd, sectors, mbr)
+    if c.fault != "" {
+        fs_close(fd) else |_| {}
+        return unproven("table-{c.fault}")
+    }
     var start = 0
     var size = 0
     for p in c.table.parts {
