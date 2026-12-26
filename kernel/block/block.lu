@@ -4609,6 +4609,12 @@ fn hw(s: u64, w: u64) -> u64 {
     rd(hdr(s) + w * 8)
 }
 
+/// `hw` for a reader that may not hold the kernel lock (`holds`): one atomic load.
+fn hw_now(s: u64, w: u64) -> u64 {
+    // # Safety: as `hw`; one aligned word.
+    unsafe { ((hdr(s) + w * 8) as *u64).atomic_load(Order.acquire) }
+}
+
 fn put_hw(s: u64, w: u64, v: u64) {
     wr(hdr(s) + w * 8, v)
 }
@@ -5478,8 +5484,8 @@ pub fn holds(s1: u64, d: u64, blk: u64, bsize: u64) -> bool {
     if s1 == 0 || s1 > NB || shift_of(bsize) == 0 || !present(d) {
         return false
     }
-    let f = hw(s1 - 1, H_FLAGS)
-    hw(s1 - 1, H_KEY) == key(d, bsize, blk) && f & B_VALID != 0 && f & B_FAILED == 0
+    let f = hw_now(s1 - 1, H_FLAGS)
+    hw_now(s1 - 1, H_KEY) == key(d, bsize, blk) && f & B_VALID != 0 && f & B_FAILED == 0
 }
 
 /// As `get`, but only for a checked metadata read before an extent step

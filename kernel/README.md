@@ -2176,8 +2176,7 @@ several frames, a refused frame, a text past its frames and more than sixteen de
 ## Readers without the kernel lock
 
 A system call answered before the kernel lock runs under an open return permit, interrupts off (kernel/fastcall,
-kernel/sched). A file read made there could meet a change half made, so each such change keeps the readers out. No call
-reads a file this way yet; the rules stand first.
+kernel/sched). A file read made there could meet a change half made, so each such change keeps the readers out.
 
 - **An inode's bar** (kernel/tree's `bar_readers`, `unbar_readers`, `barred`; boot/tree.S's `pax_tree_bars`, a count for
   each inode). The changer holds the kernel lock, raises the count, and on the first raise waits for the permits open on
@@ -2185,13 +2184,44 @@ reads a file this way yet; the rules stand first.
   locked way when it is not 0; it never waits. Each side stores before it loads with a locked operation between, so at
   least one sees the other. Barred: `write`, `truncate`, a punched hole, an inode's end, a reclaimed leaf, a deepened
   index, a volume node's size and stamps. Not barred, because a reader sees either the old word or the new and both are
-  right: a filled frame or index frame put where there was none.
+  right: a filled frame or index frame put where there was none. Each such word (a file's index root, a table's entry, a
+  page's marks) is stored with release and loaded with acquire, so a reader that finds a page finds its bytes; the bar
+  and the permits are sequentially consistent (tests/mpx6-smp.d/read-shared.py: READ-SHARED-STATIC).
 - **The wait** ends for each processor when its permit closes or its count of ended permits (kernel/percpu's
   `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
   after 1 s (at 4 GHz, as a shootdown's) is a named panic.
 - **A descriptor's words** are stored by kernel/files' `install` between two moves of `A_FDSEQ`: odd means under change.
+  Its even store is also what publishes an inode: everything of the record is written before it. The first inode number
+  never used (kernel/tree's `S_NEXT`) is not: it moves before the record's first store, so it says only how far the table
+  reaches. A reader without the lock may load it while another processor makes a file, so both sides are atomic, and it
+  never falls (tests/mpx6-smp.d/inode-publish.py: READ-INODE-PUBLISH-STATIC).
 - **The process area** moves at an exec by a thread that is not the leader. `exec_alone` ends the other threads, waits
   for the permits open, then moves it.
 - The kernel lock is never given back while an inode is barred: a thread ended there would leave it barred.
 
 tests/mpx6-smp.d/tree-bar.py holds every write in kernel/tree to one of these classes; a new write without one is red.
+
+**The read.** `pread64` of 1 to 4,096 bytes from a regular file on a disk volume is answered this way (kernel/fastcall's
+`read`) when every page of the file it needs is in memory and marked referenced, no access time is due, and every page of
+the buffer is the program's own, present and writable. It checks everything, copies the bytes to the buffer, then commits
+the permit. Any other call takes the lock as before, and so does one whose permit was taken back, by a signal say: it runs
+again from its start. /proc/pax-cpus counts both on its line `reads answered A refused R`: every `pread64` tried is one or
+the other. What the read looks at, and why each word may be read there, is in notes/fs-census.tsv under
+`klock+read`.
+
+### What a read leaves in its buffer
+
+For `pread64` of n bytes that answers r:
+- The first r bytes are the file's, all from one moment: a read is whole against a write.
+- No byte past n is ever touched.
+- **When r is less than n, or the call fails, the bytes from r to n (all n, for a failure) may have changed.** This happens
+  when a signal takes back an answer whose bytes were already copied, and the file or the descriptor changes before the
+  call runs again:
+  - the file was cut shorter: they may hold bytes the file had there;
+  - another thread closed the descriptor: the call answers EBADF, and they may hold bytes of the file that was open there;
+  - another thread opened another file at that number: the count and the first r bytes are the new file's, and the rest may
+    hold bytes of the one that was open there before.
+- Those bytes are always ones the program could have read through that descriptor when it made the call. They are never
+  another program's, nor the kernel's.
+
+tests/mpx6-smp's readfast kind holds a read to this: READ-SHORT-PROMISE, READ-LATE-CLOSE and READ-LATE-OPEN.

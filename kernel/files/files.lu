@@ -990,7 +990,7 @@ fn set_status(a: u64, fd: u64, mask: u64, bits: u64) {
         // The console's initial descriptors 0-2 share their status word.
         put(a, A_CONFL, flags)
     } else {
-        put(a, fdw(fd, D_FLAGS), flags)
+        put_now(a, fdw(fd, D_FLAGS), flags)
     }
 }
 
@@ -1074,16 +1074,52 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
     2
 }
 
+/// The area's word `i` as a reader without the kernel lock loads it, and as a writer it may race stores it.
+fn now_at(a: u64, i: u64) -> u64 {
+    // # Safety: as `get`; one aligned word.
+    unsafe { ((a + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn put_now(a: u64, i: u64, v: u64) {
+    // # Safety: as `put`; one aligned word, stored under the kernel lock.
+    unsafe { ((a + i * 8) as *u64).atomic_store(v, Order.release) }
+}
+
+fn put_seq(a: u64, v: u64) {
+    // # Safety: as `get`; one aligned word, stored under the kernel lock.
+    unsafe { ((a + A_FDSEQ * 8) as *u64).atomic_store(v, Order.seq_cst) }
+}
+
+/// The regular file descriptor `fd` of the area `a` has open for reading, looked up inside an open return permit and
+/// without the kernel lock (kernel/fastcall's read): its inode, or tree.NONE for anything else, or while the table
+/// moves (`install`'s sequence word odd, or changed since the first load).
+pub fn read_node(a: u64, fd: u64) -> u64 {
+    if fd >= FDS {
+        return tree.NONE
+    }
+    let s = now_at(a, A_FDSEQ)
+    let k = now_at(a, fdw(fd, D_KIND))
+    let fl = now_at(a, fdw(fd, D_FLAGS))
+    let n = now_at(a, fdw(fd, D_NODE))
+    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {
+        return tree.NONE
+    }
+    if k != K_FILE || fl & O_ACCMODE == O_WRONLY || ty(n) != T_INO {
+        return tree.NONE
+    }
+    rf(n)
+}
+
 /// Descriptor `fd` made to name kind `k`, node `node`, open file `o`
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     let q = get(a, A_FDSEQ)
-    put(a, A_FDSEQ, q + 1)
-    put(a, fdw(fd, D_KIND), k)
-    put(a, fdw(fd, D_NODE), node)
-    put(a, fdw(fd, D_OF), o)
-    put(a, fdw(fd, D_FLAGS), flags)
-    put(a, A_FDSEQ, q + 2)
+    put_seq(a, q + 1)
+    put_now(a, fdw(fd, D_KIND), k)
+    put_now(a, fdw(fd, D_NODE), node)
+    put_now(a, fdw(fd, D_OF), o)
+    put_now(a, fdw(fd, D_FLAGS), flags)
+    put_seq(a, q + 2)
 }
 
 /// A new descriptor, the lowest free at or above `min`, naming a fresh
@@ -1380,7 +1416,7 @@ pub fn fcntl(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
             // The console's never-opened 0-2: made explicit to keep the bit.
             install(a, fd, K_CONSOLE, T_CONSOLE << T_SHIFT, 0, fl)
         } else {
-            put(a, fdw(fd, D_FLAGS), fl)
+            put_now(a, fdw(fd, D_FLAGS), fl)
         }
         return 0
     }

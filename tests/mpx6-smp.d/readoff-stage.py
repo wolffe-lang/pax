@@ -10,6 +10,15 @@ reader exists to race the rest of the kernel, and it holds itself still at one c
       read, its translation dropped first; 0 none.
   getppid with a0 = 0x5105fd41 (i)   counter i: 0 the readers a change waited for (kernel/sched's readers_gone), 1 the
       reads refused because the descriptor table moved, 2 those refused because the inode was barred
+Where the kernel answers pread64 itself (kernel/tree's `read_ready`), the same points are put in its own functions, so the
+ordinary pread64 stands still there, for the readfast kind:
+  getppid with a0 = 0x5105fd42, a1 = point | cycles << 3, a2 = until: the point every such answer stops at from now on (0
+      none), for those cycles; or, at most so long, until (1) a change is seen waiting for a reader, or (2) the point is
+      set again. So a slow host makes a row slower, not blind. Two points more: 6 a file's read words found held and its
+      buffers not yet asked; 7 a record taken for a new inode and nothing written in it, its maker holding the kernel
+      lock (for the cycles alone)
+  getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused, 5 the
+      last inode record made + 1, 6 the first number never used, 7 and 8 the TSC where a maker stood still and went on
 A frame kernel/tree gives back is filled with 0x5a first, so a reader left on it is seen.
 The reader uses what the tree has: kernel/tree's `barred` and kernel/files' A_FDSEQ where they exist, and nothing where
 they do not. So on a tree without them it is a reader with no protection, and the rows are red by what it reads."""
@@ -18,9 +27,9 @@ import shutil
 import sys
 
 PICK = 'fn pick(nr: u64, a0: u64, f: u64) -> u64 {\n'
-PICK_NEW = PICK + '    if nr == 110 && a0 == 0x5105fd40 { return READ } // tests/mpx6-smp.d/readoff-stage.py\n'
+PICK_NEW = PICK + '    if nr == 110 && a0 == 0x5105fd40 { return STAGED } // tests/mpx6-smp.d/readoff-stage.py\n'
 COMPUTE = 'fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {\n'
-COMPUTE_NEW = COMPUTE + '''    if which == READ { // tests/mpx6-smp.d/readoff-stage.py
+COMPUTE_NEW = COMPUTE + '''    if which == STAGED { // tests/mpx6-smp.d/readoff-stage.py
         let dst = target(paging.live(), word(f, 11), 4096)
         if dst == 0 { return (0, false, 0, 0, 0) }
         let ctl = word(f, W_RSI)
@@ -105,7 +114,7 @@ GIVE_NEW = GIVE + '''    var q: u64 = 0 // tests/mpx6-smp.d/readoff-stage.py: a 
         q += 1
     }
 '''
-WAITED = '            let n = percpu.get(r, percpu.RP_SECTIONS)\n'
+WAITED = '            let n = percpu.sections(r)\n'
 WAITED_NEW = WAITED + '''            // # Safety: a test counter, under the kernel lock (tests/mpx6-smp.d/readoff-stage.py).
             unsafe { ro_waited = ro_waited + 1 }
 '''
@@ -117,6 +126,93 @@ pub fn ro_waits() -> u64 {
     unsafe { ro_waited }
 }
 '''
+REAL_TREE = '''
+// --- the kernel's own answer, held still (tests/mpx6-smp.d/readoff-stage.py) ---
+extern "c" fn pax_invlpg(va: u64)
+// the counts and the armed point, shared by several processors: the last words of the inodes' bars, whose inodes no
+// test boot makes
+const RF_YES: u64 = MAX_INODES - 1
+const RF_NO: u64 = MAX_INODES - 2
+const RF_CTL: u64 = MAX_INODES - 3
+const RF_UNTIL: u64 = MAX_INODES - 4
+const RF_MADE: u64 = MAX_INODES - 5 // the last record made, + 1
+const RF_FROM: u64 = MAX_INODES - 6 // the TSC where its making stood still at point 7, and where it went on
+const RF_TO: u64 = MAX_INODES - 7
+extern "c" fn pax_rdtsc() -> u64
+/// Record `i` is taken for a new inode, nothing written in it yet: under the kernel lock, so for the cycles alone.
+fn rf_making(i: u64) {
+    put_bar(RF_MADE, i + 1)
+    let c = rf_word(RF_CTL)
+    if c & 7 != 7 { return }
+    // # Safety: boot/fpu.S's RDTSC.
+    put_bar(RF_FROM, unsafe { pax_rdtsc() })
+    testwords.rp_spin(c >> 3)
+    // # Safety: as above.
+    put_bar(RF_TO, unsafe { pax_rdtsc() })
+}
+fn rf_due() -> bool {
+    let _held = rf_at(6)
+    true
+}
+pub fn rf_arm(v: u64, until: u64) {
+    put_bar(RF_UNTIL, until)
+    put_bar(RF_CTL, v)
+}
+fn rf_word(i: u64) -> u64 {
+    // # Safety: as `bar_word`.
+    unsafe { bar_word(i).atomic_load(Order.seq_cst) }
+}
+pub fn rf_tried(i: u64) -> u64 {
+    if i == 3 { return st_now(S_NEXT) }
+    rf_word(if i == 0 { RF_YES } else if i == 1 { RF_NO } else if i == 2 { RF_MADE } else if i == 4 { RF_FROM } else { RF_TO })
+}
+pub fn rf_count(yes: bool) {
+    // # Safety: as `bar_word`.
+    let _n = unsafe { bar_word(if yes { RF_YES } else { RF_NO }).atomic_add(1, Order.seq_cst) }
+}
+/// Stand still when this is the armed point and this processor holds an open permit (never a locked caller).
+pub fn rf_at(at: u64) -> bool {
+    let c = rf_word(RF_CTL)
+    if c & 7 != at || percpu.permit(percpu.mine()) == 0 { return false }
+    let until = rf_word(RF_UNTIL)
+    if until == 0 {
+        testwords.rp_spin(c >> 3)
+        return true
+    }
+    let seen = sched.ro_waits()
+    var left = c >> 3
+    while left > 4000 && (if until == 1 { sched.ro_waits() == seen } else { rf_word(RF_CTL) == c }) {
+        testwords.rp_spin(4000)
+        left -= 4000
+    }
+    true
+}
+pub fn rf_area(a: u64) -> bool {
+    if !rf_at(5) { return false }
+    // # Safety: INVLPG of the area's first page: no memory touched.
+    unsafe { pax_invlpg(a) }
+    true
+}
+pub fn rf_copy(dst: u64, src: u64, n: u64) {
+    let half = n / 2
+    bcopy(dst, src, half)
+    let _torn = rf_at(4)
+    bcopy(dst + half, src + half, n - half)
+}
+'''
+REAL = {  # the points in the kernel's own functions: (its text, the same held still)
+    'fastcall': [('    if which == READ {\n        count(if outcome == 0', '    if which == READ {\n        tree.rf_count(outcome == 0)\n        count(if outcome == 0'),
+                 ('    let run = if s2 == 0 { k }', '    let _held = tree.rf_at(3)\n    let run = if s2 == 0 { k }'),
+                 ('unsafe { pax_tree_copy(d, s, c) }', 'tree.rf_copy(d, s, c)')],
+    'files': [('    let s = now_at(a, A_FDSEQ)\n', '    if tree.rf_area(a) && get(a, A_CWD) == 0xffffffffffffffff { return tree.NONE }\n    let s = now_at(a, A_FDSEQ)\n'),
+              ('    let n = now_at(a, fdw(fd, D_NODE))\n', '    let _held = tree.rf_at(1)\n    let n = now_at(a, fdw(fd, D_NODE))\n    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {\n        // # Safety: as `ro_seq`.\n        unsafe { ro_moved = ro_moved + 1 }\n    }\n')],
+    'tree': [('pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n', 'pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n'),
+             ('    let d = ig(i, I_DEPTH)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
+              '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n'),
+             ('ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
+             ('        put_st_now(S_NEXT, i + 1)\n    }\n', '        put_st_now(S_NEXT, i + 1)\n    }\n    rf_making(i)\n')]}
+REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
+              '\n        if a0 == 0x5105fd41 && a1 >= 3 { return tree.rf_tried(a1 - 3) }')
 ANCHOR = '    if nr == SYS_GETPPID {'
 MARKS = ('\n        if a0 == 0x5105fd40 { return 0xfffffffffffffff5 }'
          '\n        if a0 == 0x5105fd41 { return if a1 == 0 { sched.ro_waits() } else if a1 == 1 { files.ro_seq() } '
@@ -149,20 +245,25 @@ def stage(src, out):
         raise ValueError('need test-words source and a fresh destination')
     shutil.copytree(src, out, symlinks=True)
     text = {m: (out / f'kernel/{m}/{m}.lu').read_text() for m in ('tree', 'files', 'sched')}
+    real = 'pub fn read_ready(' in text['tree']
     seq, bar, gone = 'A_FDSEQ' in text['files'], 'pub fn barred(' in text['tree'], 'pub fn readers_gone(' in text['sched']
     edit(out, 'kernel/fastcall/fastcall.lu', (PICK, PICK_NEW), (COMPUTE, COMPUTE_NEW),
-         (CONST, 'const READ: u64 = 0xfe // tests/mpx6-smp.d/readoff-stage.py\n' + CONST))
+         (CONST, 'const STAGED: u64 = 0xfe // tests/mpx6-smp.d/readoff-stage.py\n' + CONST))
     edit(out, 'kernel/files/files.lu', tail=FILES.replace('SEQ_OPEN', SEQ_OPEN if seq else '')
          .replace('SEQ_CLOSE', SEQ_CLOSE if seq else ''))
     edit(out, 'kernel/tree/tree.lu', (GIVE, GIVE_NEW), tail=TREE.replace('BARRED', BARRED if bar else ''))
     edit(out, 'kernel/sched/sched.lu', *([(WAITED, WAITED_NEW)] if gone else []), tail=SCHED)
-    edit(out, 'kernel/user/user.lu', (ANCHOR, ANCHOR + MARKS))
-    for m, mods in (('fastcall', ('files', 'tree')), ('files', ('testwords',)), ('tree', ('testwords',)),
+    if real:
+        for m, pairs in REAL.items():
+            edit(out, f'kernel/{m}/{m}.lu', *pairs)
+        edit(out, 'kernel/tree/tree.lu', tail=REAL_TREE)
+    edit(out, 'kernel/user/user.lu', (ANCHOR, ANCHOR + (REAL_MARKS if real else '') + MARKS))
+    for m, mods in (('fastcall', ('files', 'tree')), ('files', ('testwords',)), ('tree', ('percpu', 'testwords') if real else ('testwords',)),
                     ('user', ('files', 'sched', 'tree'))):
         p = out / f'kernel/{m}/{m}.lu'
         p.write_text(uses(p.read_text(), *mods))
     print(f'readoff-stage: the test reader staged; the tree has the descriptor sequence: {seq}, the bar: {bar}, the '
-          f'wait: {gone}')
+          f'wait: {gone}, an answer of its own held still: {real}')
 
 
 if __name__ == '__main__':

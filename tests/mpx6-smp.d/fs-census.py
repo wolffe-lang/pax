@@ -4,7 +4,8 @@
 # ext2, journal, block, pty, console and the disk drivers) runs under the one kernel lock and locks nothing itself, so
 # every word it keeps is guarded by that lock today. notes/fs-census.tsv names each item, the census's row it belongs
 # to, and its guard: `klock` (the kernel lock), `call` (one call's own scratch, which has to stop being global before
-# any of it runs off the lock) or `cpu` (one processor's own words, kernel/scratch). Four clauses:
+# any of it runs off the lock) or `cpu` (one processor's own words, kernel/scratch); `klock+read` is `klock`, and read
+# too by an answer made before the lock (kernel/fastcall), its note saying why that is safe. Five clauses:
 #   (a) every item found here has exactly one line in the table, and every line is found: a new module var, extern
 #       "c" let table or state word without a line is red, and so is a line for something gone (regenerate with
 #       `fs-census.py --table . > notes/fs-census.tsv` and review the diff, as CPU-INVENTORY asks);
@@ -18,6 +19,8 @@
 #       (notes/smp-mm-lock.md). Every function with such a give is an island, and a give with no take after it in its
 #       function is red; ISLANDS must each have one (`mem_call`'s memory calls; kernel/process's `build_exec` and
 #       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island.
+#   (e) an item reached from kernel/fastcall's `answer`, before the lock, is marked `klock+read`, with `; before the lock:`
+#       and the reason in its note, and an item so marked is reached there. The walk ends at panic.fail.
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
 # buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it
@@ -31,18 +34,18 @@ import pathlib, re, sys, tempfile
 TABLE = 'notes/fs-census.tsv'
 SCOPE = ('tree', 'files', 'ofile', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
-GUARDS = ('klock', 'call', 'cpu')
+GUARDS = ('klock', 'klock+read', 'call', 'cpu')
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
-    'tree': [('state', {'st': 0, 'put_st': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
+    'tree': [('state', {'st': 0, 'put_st': 0, 'st_now': 0, 'put_st_now': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2, 'ig_now': -1, 'ip_now': -2}, r'I_'),
              ('volf', {'vf': 0, 'put_vf': 0, 'mw': -1, 'put_mw': -2}, r'(VF_|M_)')],
     'block': [('state', {'st': 0, 'put_st': 0, 'counter': 0, 'kbump': 0}, r'(S_(?!PT_)|K_)'),
               ('ptable', {'pt': 0, 'put_pt': 0}, r'(S_PT_|H_P$|H_B$|HX_)'),
               ('device', {'dw': -1, 'put_dw': -2, 'bump_dw': -2}, r'D_'),
-              ('buffer', {'hw': -1, 'put_hw': -2}, r'H_(KEY|PA|FLAGS|NEXT)$')],
+              ('buffer', {'hw': -1, 'put_hw': -2, 'hw_now': -1}, r'H_(KEY|PA|FLAGS|NEXT)$')],
     'ext2': [('volume', {'vw': -1, 'put_vw': -2, 'bump': -1}, r'V_')],
     'journal': [('record', {'jw': -1, 'put_jw': -2, 'bump': -2}, r'J_')],
-    'files': [('area', {'get': -1, 'put': -2}, r'(A_|D_)'), ('ofile', {'ofw': -1, 'put_ofw': -2}, r'O_'),
+    'files': [('area', {'get': -1, 'put': -2, 'now_at': -1, 'put_now': -2}, r'(A_|D_)'), ('ofile', {'ofw': -1, 'put_ofw': -2}, r'O_'),
               ('pipe', {'ppw': -1, 'put_ppw': -2}, r'P_')],
     # an open file's record and what it has open (kernel/ofile): a record's word is the last of (table, number, word)
     'ofile': [('record', {'get': -1, 'put': -2, 'word': -1, 'put_word': -2}, r'(REFS$|FREE_|F_|E_|N_)'), ('state', {'sw': 0, 'put_sw': 0}, r'S_')],
@@ -68,7 +71,8 @@ HEADER = [
     '# notes/fs-census.tsv: FS-CENSUS\'s table (tests/mpx6-smp.d/fs-census.py). One line an item of the file system\'s',
     '# shared state: the census row it belongs to, its module, its kind (var, extern, raw, or the accessor family of',
     '# its module, `*` a whole buffer), its name, and its guard: klock (the one kernel lock), call (one call\'s scratch,',
-    '# still global) or cpu (one processor\'s own, kernel/scratch). Regenerate with `python3 -I tests/mpx6-smp.d/',
+    '# still global), cpu (one processor\'s own, kernel/scratch) or klock+read (klock, and read by an answer made before',
+    '# the lock, the note saying why that is safe). Regenerate with `python3 -I tests/mpx6-smp.d/',
     '# fs-census.py --table . > notes/fs-census.tsv` and review the diff. State the method cannot see (a directory\'s',
     '# records, ext2\'s on-disk bytes in cached buffers, the words of other modules the file calls write) has no line.',
 ]
@@ -362,7 +366,7 @@ def clause_d(fns, found, table):
                 prev[y] = x
                 todo.append(y)
         for key in sorted(found):
-            if table.get(key, ('', 'klock'))[1] != 'klock':
+            if table.get(key, ('', 'klock'))[1] not in ('klock', 'klock+read'):
                 continue
             hit = sorted(f for f in found[key] if f in prev)
             if hit:
@@ -376,6 +380,31 @@ def clause_d(fns, found, table):
     return misses
 
 
+def clause_e(fns, found, table):
+    prev, todo, misses = {('fastcall', 'answer'): None}, [('fastcall', 'answer')], []
+    g = graph_of(fns)
+    while todo:
+        x = todo.pop(0)
+        for y in sorted(g.get(x, ())):
+            if y not in prev and y != ('panic', 'fail'):
+                prev[y] = x
+                todo.append(y)
+    for key in sorted(found):
+        row, guard, note = table.get(key, ('?', 'klock', ''))
+        hit = sorted(f for f in found[key] if f in prev)
+        if hit and guard == 'klock':
+            path, x = [], hit[0]
+            while x:
+                path.append(f'{x[0]}.{x[1]}')
+                x = prev[x]
+            misses.append(f'{row} {" ".join(key)}: read before the kernel lock and not marked klock+read: ' + ' <- '.join(path))
+        if guard == 'klock+read' and not hit:
+            misses.append(f'{row} {" ".join(key)}: marked klock+read, and no answer before the lock reads it')
+        if guard == 'klock+read' and not re.search(r'; before the lock: \S', note):
+            misses.append(f'{row} {" ".join(key)}: marked klock+read with no reason')
+    return misses
+
+
 def check(root):
     fns, decl = parse(root)
     found = items(fns, decl)
@@ -384,13 +413,13 @@ def check(root):
     b = clause_b(root, fns, decl, found, table)
     c = clause_c(found, table)
     d = clause_d(fns, found, table)
-    return found, table, a, b, c, d
+    return found, table, a, b, c, d, clause_e(fns, found, table)
 
 
 def rows(root):
-    found, table, a, b, c, d = check(root)
+    found, table, a, b, c, d, e = check(root)
     red = []
-    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d)):
+    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d), ('e', e)):
         if misses:
             print(f'FAIL FS-CENSUS-{name}: {len(misses)}')
             for m in misses:
@@ -403,10 +432,10 @@ def rows(root):
         return 1
     guards = {g: sum(1 for k in found if table[k][1] == g) for g in GUARDS}
     islands = sorted(f'{m}.{n}' for m, n in off_lock_islands(parse(root)[0])[0])
-    print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["call"]} call, '
+    print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["klock+read"]} klock+read, {guards["call"]} call, '
           f'{guards["cpu"]} cpu); (b) every cpu item indexed by the processor; (c) no call-scoped item global; '
           f'(d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take islands '
-          f'({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name)')
+          f'({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name); (e) what an answer before the lock reads is marked, each with its reason')
     return 0
 
 
@@ -429,15 +458,15 @@ def selftest():
             for rel, body in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(body)
-            _f, _t, a, b, c, d = check(root)
-            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d}
-            text = a + b + [m for _r, m in c] + d
+            _f, _t, a, b, c, d, e = check(root)
+            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d, 'e': not e}
+            text = a + b + [m for _r, m in c] + d + e
             good = got == want and (says is None or any(re.search(says, x) for x in text))
             ok.append(good)
             print(f'{"PASS" if good else "FAIL"} FS-CENSUS-SELFTEST {name}: '
                   + ', '.join(f'({k}) {"green" if v else "red"}' for k, v in got.items())
                   + ('' if good else f'; {text[:3]}'))
-        GREEN = {'a': True, 'b': True, 'c': True, 'd': True}
+        GREEN = {'a': True, 'b': True, 'c': True, 'd': True, 'e': True}
         USER = ('fn mem_call(nr: u64) -> u64 {\n    let w = mm_take_entry(nr)\n    if off {\n'
                 '        klock.give_for_call()\n    }\n    let r = vm.brk(a)\n    sched.mm_give(w)\n    if off {\n'
                 '        klock.take_after_call()\n    }\n    r\n}\n')
@@ -523,6 +552,16 @@ def selftest():
             {**GREEN, 'd': False}, says=r'^process\.build_exec: no klock')
         run('(d) the same call after the island\'s take, and in a function with no island: green', {**BASE,
             'kernel/sched/sched.lu': 'fn locked() {\n    tree.refuse()\n}\n'}, GREEN)
+        FAST = {**BASE, 'kernel/fastcall/fastcall.lu': 'pub fn answer(f: u64) -> u64 {\n    tree.refuse()\n    0\n}\n'}
+        MARK = TAB.replace('S_REFUSED\tklock\tbooks', 'S_REFUSED\tklock+read\tbooks; before the lock: set once')
+        run('(e) read before the lock and not marked: red, with its path', FAST, {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: read before the kernel lock .*: tree\.refuse <- fastcall\.answer$')
+        run('(e) marked, with its reason: green', {**FAST, TABLE: MARK}, GREEN)
+        run('(e) marked with no reason: red', {**FAST, TABLE: MARK.replace('; before the lock: set once', '')}, {**GREEN, 'e': False},
+            says=r'S_REFUSED: marked klock\+read with no reason')
+        run('(e) marked and never read there: red', {**BASE, TABLE: MARK}, {**GREEN, 'e': False}, says=r'no answer before the lock reads it')
+        run('(d) a klock+read item reached in an island: red still', {**FAST, TABLE: MARK, 'kernel/user/user.lu':
+            USER.replace('let r = vm.brk(a)', 'let r = vm.brk(a)\n    tree.refuse()')}, {**GREEN, 'd': False}, says=r'S_REFUSED: reached off')
         run('a word in a comment or a string is not an item: green', {**BASE, 'kernel/tree/tree.lu': TREE +
             '\nfn quiet() {\n    // st(S_HIDDEN) once\n    log.put("st(S_HIDDEN)")\n}\n\nconst S_HIDDEN: u64 = 9\n'}, GREEN)
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,

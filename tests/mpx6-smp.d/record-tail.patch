@@ -6,8 +6,8 @@ index 06e365ecd..ca4e48fc0 100644
          .p2align 6
          .globl pax_cpu0
  pax_cpu0:
--        .zero 1016      /* kernel/percpu's SIZE: 1008 before RP_SECTIONS; px259 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
-+        .zero 5112      /* kernel/percpu's SIZE: 1008 before RP_SECTIONS; px259 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
+-        .zero 1032      /* kernel/percpu's SIZE: 1016 before FR_ANSWERS; 1008 before RP_SECTIONS; px259 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
++        .zero 5128      /* kernel/percpu's SIZE: 1016 before FR_ANSWERS; 1008 before RP_SECTIONS; px259 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; 512 before MM_HELD, 576 before the held counter, 792 before FX_ */
          .globl pax_ap_boot
  pax_ap_boot:
          .zero 128
@@ -19,11 +19,11 @@ index baa7aa485..265d7b39f 100644
  extern "c" let pax_gdt: *u64
  extern "c" let pax_tss: *u64
  
--pub const SIZE: u64 = 1016 // 1008 before RP_SECTIONS; px259: 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
-+pub const SIZE: u64 = 5112 // the test build's (tests/mpx6-smp.d/record-tail.patch): 1016 shipped, and a page more
+-pub const SIZE: u64 = 1032 // 1016 before FR_ANSWERS; 1008 before RP_SECTIONS; px259: 912 before FA_; 904 before FENCE_WORD; 896 before RP_WORD; 864 before AC_SEQ; px166 (stage 3a, unit 2): 512 before MM_HELD; 576 before the held counter; 792 before FX_
++pub const SIZE: u64 = 5128 // the test build's (tests/mpx6-smp.d/record-tail.patch): 1032 shipped, and a page more
 +/// The test build's record tail: the record's last word, on its second page (tests/mpx6-smp.d/record-tail.patch).
 +/// Each application processor stores its index here at its entry and kernel/smp's `check` reads every one back.
-+pub const TAIL: u64 = 5104
++pub const TAIL: u64 = 5120
  pub const ME: u64 = 0
  pub const INDEX: u64 = 8
  pub const KSTACK: u64 = 16

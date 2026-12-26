@@ -271,6 +271,18 @@ fn wr(a: u64, v: u64) {
     unsafe { (a as *u64).write_volatile(v) }
 }
 
+/// A word of a file's page index as a reader without the kernel lock loads it, and as the writer it may race stores it: the
+/// reader that finds a page there finds its bytes too (tests/mpx6-smp.d/read-shared.py: READ-SHARED-STATIC).
+fn rd_now(a: u64) -> u64 {
+    // # Safety: as `rd`; one aligned word.
+    unsafe { (a as *u64).atomic_load(Order.acquire) }
+}
+
+fn wr_now(a: u64, v: u64) {
+    // # Safety: as `rd_now`, stored under the kernel lock.
+    unsafe { (a as *u64).atomic_store(v, Order.release) }
+}
+
 fn rd8(a: u64) -> u64 {
     // # Safety: a byte of a frame the tree holds, of the archive, or of
     // the caller's kernel buffer.
@@ -309,6 +321,19 @@ fn st(i: u64) -> u64 {
 fn put_st(i: u64, v: u64) {
     // # Safety: as `st`.
     unsafe { ((pax_tree_state as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// State word `i` as a reader without the kernel lock loads it, and as the writer it may race stores it: S_NEXT, which
+/// moves whenever a file is made. It moves before the new record is written, so it does not say that a record is whole;
+/// a descriptor does, by its sequence word (kernel/files' `install`).
+fn st_now(i: u64) -> u64 {
+    // # Safety: as `st`; one aligned word.
+    unsafe { ((pax_tree_state as u64 + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn put_st_now(i: u64, v: u64) {
+    // # Safety: as `st_now`, stored under the kernel lock.
+    unsafe { ((pax_tree_state as u64 + i * 8) as *u64).atomic_store(v, Order.release) }
 }
 
 fn hh() -> u64 {
@@ -443,7 +468,7 @@ pub fn refusals() -> u64 {
 /// caller's mistake (a node of another kind taken for the tree's), and the
 /// words its arithmetic would reach are not the tree's: a named panic.
 fn known(i: u64) {
-    if i >= st(S_NEXT) {
+    if i >= st_now(S_NEXT) {
         panic.fail("tree: no inode", i)
     }
 }
@@ -462,6 +487,15 @@ fn ip(i: u64, w: u64, v: u64) {
     wr(iaddr(i) + w * 8, v)
 }
 
+/// `ig` and `ip` as `rd_now` and `wr_now`: the index's root, which at depth 0 is the page's own word.
+fn ig_now(i: u64, w: u64) -> u64 {
+    rd_now(iaddr(i) + w * 8)
+}
+
+fn ip_now(i: u64, w: u64, v: u64) {
+    wr_now(iaddr(i) + w * 8, v)
+}
+
 fn bar_word(i: u64) -> *u64 {
     // # Safety: the cast only; boot/tree.S's word for inode i < MAX_INODES.
     unsafe { (pax_tree_bars as u64 + i * 8) as *u64 }
@@ -477,6 +511,44 @@ fn put_bar(i: u64, v: u64) {
 pub fn barred(i: u64) -> bool {
     // # Safety: as `bar_word`; one aligned word.
     i >= MAX_INODES || unsafe { bar_word(i).atomic_load(Order.seq_cst) } != 0
+}
+
+/// Where up to `n` bytes (1 to a page) of file `i` at `off` lie now, for a reader without the kernel lock inside an
+/// open return permit (kernel/fastcall's read): (the bytes there are, the address of the first, the address of the
+/// second page's when they cross one, else 0), all good until the permit ends; or (0, 0, 0): the locked way. Only a
+/// volume's regular file whose read words hold, with no access time due and every page in memory and marked
+/// referenced: such a read writes nothing in the kernel. volume.read_only is not asked: it may log and end the journal.
+pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
+    // I_VW is asked once, whole: `vwords` clears it before it waits for readers, and a second load that found it clear
+    // after a first that said an access time is due would take the 0 for not due
+    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
+        return (0, 0, 0)
+    }
+    let size = ig(i, I_SIZE)
+    if off >= size {
+        return (0, 0, 0)
+    }
+    let k = if n < size - off { n } else { size - off }
+    let first = ready_page(i, off / PAGE)
+    if first == 0 {
+        return (0, 0, 0)
+    }
+    if off % PAGE + k <= PAGE {
+        return (k, first + off % PAGE, 0)
+    }
+    let second = ready_page(i, off / PAGE + 1)
+    if second == 0 { (0, 0, 0) } else { (k, first + off % PAGE, second) }
+}
+
+/// Page `pg` of file `i` in memory and marked referenced: its address, else 0. The mark is the one word here that may
+/// change under a permit (the page scan clears it), so the leaf is loaded once.
+fn ready_page(i: u64, pg: u64) -> u64 {
+    let at = leaf_at(i, pg)
+    if at == 0 {
+        return 0
+    }
+    let leaf = rd_now(at)
+    if leaf & FRAME_MASK == 0 || leaf & REFERENCED == 0 { 0 } else { (leaf & FRAME_MASK) + hh() }
 }
 
 /// Before a change of file `i` that such a reader must not meet half made (a frame given back, the index moved, bytes
@@ -511,7 +583,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
         i = head - 1
         put_st(S_FREE, ig(i, I_NEXT))
     } else {
-        i = st(S_NEXT)
+        i = st_now(S_NEXT)
         if i >= MAX_INODES {
             return NONE
         }
@@ -523,7 +595,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
             wr(st(S_TABLE) + hh() + (i / IPF) * 8, pa)
             put_st(S_ITABLE, st(S_ITABLE) + 1)
         }
-        put_st(S_NEXT, i + 1)
+        put_st_now(S_NEXT, i + 1)
     }
     var w: u64 = 0
     while w < IWORDS {
@@ -828,11 +900,11 @@ const FRAME_MASK: u64 = 0xfffffffffffff000
 /// Address of the word holding a data leaf; 0 for a missing index.
 fn leaf_at(i: u64, pg: u64) -> u64 {
     let d = ig(i, I_DEPTH)
-    let root = ig(i, I_ROOT)
+    let root = ig_now(i, I_ROOT)
     if root == 0 || pg >= cap_pages(d) { return 0 }
     if d == 0 { return iaddr(i) + I_ROOT * 8 }
     if d == 1 { return root + hh() + pg * 8 }
-    let mid = rd(root + hh() + (pg / PTRS) * 8)
+    let mid = rd_now(root + hh() + (pg / PTRS) * 8)
     if mid == 0 { return 0 }
     mid + hh() + (pg % PTRS) * 8
 }
@@ -844,7 +916,7 @@ fn frame_of(i: u64, pg: u64) -> u64 {
 
 fn mark_page(i: u64, pg: u64, tag: u64) {
     let at = leaf_at(i, pg)
-    if at != 0 && rd(at) != 0 { wr(at, rd(at) | tag) }
+    if at != 0 && rd(at) != 0 { wr_now(at, rd(at) | tag) }
 }
 
 /// A new data frame for page `pg` of inode `i`: zeros, or the archive's
@@ -891,7 +963,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
         }
         bar_readers(i)
         if n != 0 {
-            ip(i, I_ROOT, n)
+            ip_now(i, I_ROOT, n)
         }
         ip(i, I_DEPTH, d + 1)
         unbar_readers(i)
@@ -902,7 +974,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             return ig(i, I_ROOT) & FRAME_MASK
         }
         let pa = data_frame(i, pg)
-        ip(i, I_ROOT, pa)
+        ip_now(i, I_ROOT, pa)
         return pa
     }
     if ig(i, I_ROOT) == 0 {
@@ -910,7 +982,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
         if n == 0 {
             return 0
         }
-        ip(i, I_ROOT, n)
+        ip_now(i, I_ROOT, n)
     }
     var tbl = ig(i, I_ROOT)
     var idx = pg
@@ -922,7 +994,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
             if n == 0 {
                 return 0
             }
-            wr(at, n)
+            wr_now(at, n)
             tbl = n
         } else {
             tbl = m
@@ -935,7 +1007,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
     }
     let pa = data_frame(i, pg)
     if pa != 0 {
-        wr(tbl + hh() + idx * 8, pa)
+        wr_now(tbl + hh() + idx * 8, pa)
     }
     pa
 }
@@ -949,7 +1021,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
         let pa = rd(at)
         if pa != 0 {
             give(pa & FRAME_MASK)
-            wr(at, 0)
+            wr_now(at, 0)
             ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
         }
         k += 1
@@ -968,7 +1040,7 @@ fn cut(i: u64, size: u64) {
             if keep == 0 {
                 give(root & FRAME_MASK)
                 ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         } else if d == 1 {
             if keep < PTRS {
@@ -976,7 +1048,7 @@ fn cut(i: u64, size: u64) {
             }
             if keep == 0 {
                 give(root)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         } else {
             var m = keep / PTRS
@@ -988,14 +1060,14 @@ fn cut(i: u64, size: u64) {
                     free_leaves(i, mid, lo)
                     if lo == 0 {
                         give(mid)
-                        wr(at, 0)
+                        wr_now(at, 0)
                     }
                 }
                 m += 1
             }
             if keep == 0 {
                 give(root)
-                ip(i, I_ROOT, 0)
+                ip_now(i, I_ROOT, 0)
             }
         }
     }
@@ -1284,16 +1356,16 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
         if tbl == 0 {
             tbl = run_index(list, used)
             used += 1
-            wr(at, tbl)
+            wr_now(at, tbl)
         }
     }
     var j: u64 = 0
     while j < n {
-        wr(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
+        wr_now(tbl + hh() + (pg % PTRS + j) * 8, rd(list + hh() + j * 8))
         j += 1
     }
     bar_readers(i)
-    ip(i, I_ROOT, root)
+    ip_now(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
     ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
@@ -2711,7 +2783,7 @@ fn vgone(i: u64) {
 /// earlier part of this system call looked up (the oldest first, by a
 /// cursor that goes round the table).
 fn evict(want: u64) {
-    let top = st(S_NEXT)
+    let top = st_now(S_NEXT)
     var c = vf(VF_CURSOR)
     var seen: u64 = 0
     var done: u64 = 0
@@ -2738,7 +2810,7 @@ fn evict(want: u64) {
 /// remember the next slot, and use a second-chance candidate if the whole
 /// window was recently read. Dirty leaves wait for writeback instead.
 fn reclaim_page() {
-    let top = st(S_NEXT)
+    let top = st_now(S_NEXT)
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return }
     var i = vf(VF_HAND)
     var pg = vf(VF_PAGE)
@@ -2763,7 +2835,7 @@ fn reclaim_page() {
                 slot = at
                 break
             }
-            wr(at, leaf & !REFERENCED)
+            wr_now(at, leaf & !REFERENCED)
             if candidate == NONE {
                 candidate = i
                 slot = at
@@ -2779,7 +2851,7 @@ fn reclaim_page() {
     if candidate != NONE {
         let pa = rd(slot) & FRAME_MASK
         bar_readers(candidate)
-        wr(slot, 0)
+        wr_now(slot, 0)
         give(pa)
         ip(candidate, I_BLOCKS, ig(candidate, I_BLOCKS) - 1)
         if ig(candidate, I_BLOCKS) == 0 { cut(candidate, 0) }
@@ -2849,7 +2921,7 @@ pub fn writeback(i: u64) {
                 if volume.wrote(vol(i), blk, dst) != 0 { return }
                 o += c
             }
-            if !mapped_writer(i) { wr(at, rd(at) & !SHARED_DIRTY) }
+            if !mapped_writer(i) { wr_now(at, rd(at) & !SHARED_DIRTY) }
         }
         pg += 1
     }
@@ -3682,7 +3754,7 @@ fn shed(v: u64, r: u64) -> bool {
     while more && guard < 64 {
         more = false
         var i: u64 = 0
-        while i < st(S_NEXT) {
+        while i < st_now(S_NEXT) {
             let sd = side(i)
             if i != r && (sd >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 && ig(i, I_REFS) == 0 && sd & SD_POINT == 0 {
                 vdrop(i)
@@ -3693,7 +3765,7 @@ fn shed(v: u64, r: u64) -> bool {
         guard += 1
     }
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         if i != r && (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             return true
         }
@@ -3776,7 +3848,7 @@ pub fn shared_pending() -> bool {
         return false
     }
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         let s = side(i)
         let v = (s >> SD_VOL_SHIFT) & 0xf
         if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 &&
@@ -3790,7 +3862,7 @@ pub fn shared_pending() -> bool {
 
 fn writeback_vol(v: u64) {
     var i: u64 = 0
-    while i < st(S_NEXT) {
+    while i < st_now(S_NEXT) {
         let s = side(i)
         if s & SD_SHARED != 0 && (s >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             writeback(i)

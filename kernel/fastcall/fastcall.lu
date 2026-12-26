@@ -1,13 +1,17 @@
 //! px259 (Car 3b): system calls answered before the kernel lock. kernel/interrupts calls `answer`
 //! for a SYSCALL frame before klock.enter. One try, interrupts off from the SYSCALL instruction to SYSRETQ: open this
 //! processor's return permit (kernel/sched's permit_open); read every refusal (permit_refusal: a return duty the locked
-//! return would do); the answer's compute, which writes nothing; the call number to the slot's trace_orig (the locked
+//! return would do); the answer's compute, which writes nothing but a read's bytes; the call number to the slot's trace_orig (the locked
 //! path's own first store, made again by a retry); commit (a CAS that any producer's revoke fails); then the answer's
 //! own writes, RAX and the deferred charge (fast_charge). A refusal or a failed commit closes the permit and answers 0:
 //! the frame goes the locked way unchanged. Nothing reached from here answers the shootdown mailbox, enables
 //! interrupts, frees, allocates, logs or waits (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-REACH).
-//! The clock calls are the calls answered here (`pick`). Each processor counts what it answered, revoked and
-//! refused, by cause (`count`; kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line).
+//! The clock calls and small reads are the calls answered here (`pick`). Each processor counts the clock calls it
+//! answered, revoked and refused, by cause (kernel/percpu's FA_ words, /proc/pax-cpus' `fast` line), and the reads it
+//! answered and refused (its FR_ words, the `reads` line): `tally`.
+//! The read answer. pread64 (17) of up to a page from a volume's regular file already in memory (`read`). The file is kept
+//! still by kernel/tree's bar: a writer raises it, then waits for every open permit (kernel/sched's `readers_gone`).
+//! The bytes are copied inside the permit, before the commit: the only store an answer makes there.
 //! The clock answer. clock_gettime (228) with a clock 0 to 11, time (201) and gettimeofday (96), each answered here
 //! when every target the call names (tp's 16 bytes; tloc's 8; tv's 16 and tz's 8) lies inside one page of the caller's
 //! own that is present and writable (kernel/paging's `user_leaf`: no file's page or shared memory, no copy-on-write
@@ -22,14 +26,17 @@
 //! space, which no processor running in it allows (kernel/tlb's `space`). The store lands where the thread's own ring-3
 //! store through a TLB entry another processor has just cleared would: before that unmap or protect returns.
 
+use files
 use klock
 use paging
 use percpu
 use sched
 use testwords
+use tree
 use user
 
 extern "c" fn pax_rdtsc() -> u64
+extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 
 const NONE: u64 = 0
 const TEST: u64 = 0xff // a test kernel's answer alone (tests/mpx6-smp.d/rp3b-stage.py)
@@ -38,6 +45,8 @@ const COMPUTE_REFUSED: u64 = 9 // the compute's refusal cause, after kernel/sche
 const CLOCK: u64 = 1 // the clock answers: clock_gettime,
 const TIME: u64 = 2 // time
 const TOD: u64 = 3 // and gettimeofday
+const READ: u64 = 4 // pread64 of a volume's file in memory
+const SYS_PREAD64: u64 = 17
 const SYS_CLOCK_GETTIME: u64 = 228
 const SYS_TIME: u64 = 201
 const SYS_GETTIMEOFDAY: u64 = 96
@@ -45,8 +54,10 @@ const CLOCKS: u64 = 11 // the last clock id kernel/user serves
 const CLOCK_REALTIME: u64 = 0
 const NS_PER_SEC: u64 = 1000000000
 const PAGE: u64 = 4096
-const W_RDI: u64 = 9 // boot/isr.S's frame, as word indices (kernel/user's)
+const W_R10: u64 = 5 // boot/isr.S's frame, as word indices (kernel/user's)
+const W_RDI: u64 = 9
 const W_RSI: u64 = 10
+const W_RDX: u64 = 11
 const W_RAX: u64 = 14
 const W_RFLAGS: u64 = 19
 
@@ -61,6 +72,17 @@ fn count(off: u64) {
     percpu.put(r, off, percpu.get(r, off) + 1)
 }
 
+/// One try counted: a read's answered or refused, whatever the cause; a clock call's at record offset `off`, and shown to
+/// a test kernel (slot, TSCs, outcome).
+fn tally(which: u64, off: u64, slot: u64, entry: u64, t1: u64, outcome: u64) {
+    if which == READ {
+        count(if outcome == 0 { percpu.FR_ANSWERS } else { percpu.FR_REFUSED })
+        return
+    }
+    count(off)
+    testwords.rp_try(slot, entry, t1, outcome)
+}
+
 fn tsc() -> u64 {
     // # Safety: boot/fpu.S's RDTSC, which every x86-64 processor has.
     unsafe { pax_rdtsc() }
@@ -71,6 +93,9 @@ fn pick(nr: u64, a0: u64, f: u64) -> u64 {
     if nr == SYS_CLOCK_GETTIME {
         return if a0 <= CLOCKS { CLOCK } else { NONE } // an unknown clock: the locked path's -EINVAL
     }
+    if nr == SYS_PREAD64 {
+        return READ
+    }
     if nr == SYS_TIME {
         return TIME
     }
@@ -80,10 +105,14 @@ fn pick(nr: u64, a0: u64, f: u64) -> u64 {
     NONE
 }
 
-/// The answer's value, computed before the commit, nothing written: (RAX, whether it stands (false: refused, cause
+/// The answer's value, computed before the commit, nothing written but a read's bytes (`read_copy`): (RAX, whether it stands (false: refused, cause
 /// COMPUTE_REFUSED: a target the locked path must handle), the kernel addresses of the clock's first and second
 /// target or 0, the clock's nanoseconds).
 fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
+    if which == READ {
+        let n = read(f)
+        return (n, n != 0, 0, 0, 0)
+    }
     clock_compute(which, f)
 }
 
@@ -98,6 +127,67 @@ fn target(pml4: u64, va: u64, len: u64) -> u64 {
         return 0
     }
     paging.leaf_kva(e, va)
+}
+
+/// pread64's frame `f` answered: 1 to 4,096 bytes of a volume's regular file, all in memory, copied to the caller's
+/// buffer: their count, or 0: nothing written, the locked way. Every check comes before the first byte. The copy comes
+/// before the commit, which ends the permit: a writer waits for the permit, so no byte copied can be half written or
+/// of a page given back. When the commit then fails, the locked call writes the same buffer again.
+fn read(f: u64) -> u64 {
+    let buf = word(f, W_RSI)
+    let n = word(f, W_RDX)
+    if n == 0 || n > PAGE {
+        return 0
+    }
+    let i = files.read_node(sched.proc_area(sched.self_slot()), word(f, W_RDI) & 0xffffffff)
+    if i == tree.NONE {
+        return 0
+    }
+    let (k, s1, s2) = tree.read_ready(i, word(f, W_R10), n)
+    if k == 0 {
+        return 0
+    }
+    let pml4 = paging.live()
+    let room = PAGE - buf % PAGE
+    let d1 = target(pml4, buf, if k < room { k } else { room })
+    if d1 == 0 {
+        return 0
+    }
+    var d2: u64 = 0
+    if k > room {
+        d2 = target(pml4, buf + room, k - room)
+        if d2 == 0 {
+            return 0
+        }
+    }
+    read_copy(d1, room, d2, s1, s2, k)
+    k
+}
+
+/// The one store an answer makes before its commit, to the caller's buffer alone: `k` bytes from `s1`, then from `s2`
+/// where the first page ends, to `d1`, then to `d2` after `room` bytes.
+fn read_copy(d1: u64, room: u64, d2: u64, s1: u64, s2: u64, k: u64) {
+    let run = if s2 == 0 { k } else { PAGE - s1 % PAGE }
+    var done: u64 = 0
+    while done < k {
+        var c = k - done
+        var s = s1 + done
+        if done >= run {
+            s = s2 + (done - run)
+        } else if run - done < c {
+            c = run - done
+        }
+        var d = d1 + done
+        if done >= room {
+            d = d2 + (done - room)
+        } else if room - done < c {
+            c = room - done
+        }
+        // # Safety: [s, s + c) in one page of the file and [d, d + c) in one of the caller's own, both through the
+        // HHDM and both kept until the permit ends (the header, kernel/tree's `barred`); they never overlap.
+        unsafe { pax_tree_copy(d, s, c) }
+        done += c
+    }
 }
 
 /// The clock answers' compute (`compute`'s shape): the value from kernel/user's `clock_ns` and each target walked.
@@ -197,15 +287,13 @@ pub fn answer(f: u64) -> u64 {
     let cause = sched.permit_refusal(word(f, W_RFLAGS))
     if cause != 0 {
         sched.permit_close()
-        count(percpu.FA_REFUSED + (cause - 1) * 8)
-        testwords.rp_try(s1 - 1, entry, 0, cause)
+        tally(which, percpu.FA_REFUSED + (cause - 1) * 8, s1 - 1, entry, 0, cause)
         return 0
     }
     let (v, stands, d1, d2, ns) = compute(which, f)
     if !stands {
         sched.permit_close()
-        count(percpu.FA_REFUSED + (COMPUTE_REFUSED - 1) * 8)
-        testwords.rp_try(s1 - 1, entry, 0, COMPUTE_REFUSED)
+        tally(which, percpu.FA_REFUSED + (COMPUTE_REFUSED - 1) * 8, s1 - 1, entry, 0, COMPUTE_REFUSED)
         return 0
     }
     sched.trace_set_orig(s1 - 1, nr)
@@ -213,15 +301,13 @@ pub fn answer(f: u64) -> u64 {
     let t1 = tsc()
     if !ok {
         sched.permit_close()
-        count(percpu.FA_REVOKED)
-        testwords.rp_try(s1 - 1, entry, t1, REVOKED)
+        tally(which, percpu.FA_REVOKED, s1 - 1, entry, t1, REVOKED)
         return 0
     }
     after_commit(which, v, d1, d2, ns)
     // # Safety: as `word`; RAX, the answer.
     unsafe { ((f + W_RAX * 8) as *u64).write_volatile(v) }
     sched.fast_charge(entry)
-    count(percpu.FA_ANSWERS)
-    testwords.rp_try(s1 - 1, entry, t1, 0)
+    tally(which, percpu.FA_ANSWERS, s1 - 1, entry, t1, 0)
     f
 }

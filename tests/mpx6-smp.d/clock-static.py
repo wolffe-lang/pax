@@ -12,10 +12,11 @@ gettimeofday (96) before the kernel lock. Five clauses, read from the source:
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
   (d) the tick word: in kernel/ only timer's set_count stores pax_tick_count, and only timer.start and timer.tick
       call set_count.
-  (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches in kernel/fastcall,
-      kernel/user and kernel/paging stores (write_volatile, an atomic store, exchange, add or compare-and-swap,
-      percpu.put, put_state, set_entry) or counts (fastcall's `count`); percpu.fence, the wake answer's full fence,
-      is the one exception.
+  (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches, in any module, stores
+      (write_volatile, an atomic store, exchange, add or compare-and-swap, a copy, zero or fill routine of boot/,
+      percpu.put, put_state, set_entry) or counts (fastcall's `count`), but for percpu.fence, the wake answer's full
+      fence, and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
+      addresses `target` alone gave. The walk ends at panic.fail, which does not return.
   clock-static.py ROOT        the row for a checkout (exit 1 when red)
   clock-static.py --selftest  each clause red and green on synthetic trees
 No other kernel's source is read; the rules are this project's own (kernel/fastcall's header)."""
@@ -30,7 +31,7 @@ CENSUS = runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
 functions = CENSUS['functions']
 CALL = re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
 STORE = re.compile(r'\.write_volatile\(|\.atomic_(?:store|swap|exchange|add|sub|cas|or|and|xor)\w*\(|(?<![\w.])percpu\.put\(|'
-                   r'(?<![\w.])(?:put_state|set_entry|count)\(')
+                   r'(?<![\w.])(?:put_state|set_entry|pax_\w+_(?:copy|zero|fill))\(')
 NUMS = {'SYS_CLOCK_GETTIME': 228, 'SYS_TIME': 201, 'SYS_GETTIMEOFDAY': 96}
 
 
@@ -47,7 +48,7 @@ def reach(fns, start, mods):
     seen, todo = set(), [start]
     while todo:
         k = todo.pop()
-        if k in seen or k not in fns or k[0] not in mods:
+        if k in seen or k not in fns or k[0] not in mods or k == ('panic', 'fail'):
             continue
         seen.add(k)
         for m in CALL.finditer(body(fns, k)):
@@ -141,9 +142,25 @@ def clause_e(fns):
     why = []
     if ('fastcall', 'compute') not in fns:
         return ['(e) no fastcall.compute']
-    for k in sorted(reach(fns, ('fastcall', 'compute'), {'fastcall', 'user', 'paging'})):
+    copy = ('fastcall', 'read_copy')
+    if copy in fns:
+        for k in sorted(fns):
+            n = len(re.findall(r'(?<![\w])read_copy\(', body(fns, k)))
+            if n and (k != ('fastcall', 'read') or n != 1):
+                why.append(f'(e) {k[0]}.{k[1]} calls fastcall.read_copy, which fastcall.read alone may, once')
+        read = body(fns, ('fastcall', 'read'))
+        to = re.search(r'(?<![\w])read_copy\((\w+), \w+, (\w+),', read)
+        for d in to.groups() if to else ():
+            for m in re.finditer(rf'(?<![\w]){d}(?:: u64)? = (?!=)([^\n]*)', read):
+                if not re.match(r'(?:0|target\(pml4, .*\))$', m[1]):
+                    why.append(f'(e) fastcall.read gives read_copy a destination not from target ({d} = {m[1]})')
+        if not to:
+            why.append('(e) fastcall.read does not name its two destinations to read_copy')
+    for k in sorted(reach(fns, ('fastcall', 'compute'), {k[0] for k in fns})):
+        if k == copy:
+            continue
         b = body(fns, k).replace('percpu.fence()', '')
-        m = STORE.search(b)
+        m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
     return why
@@ -301,6 +318,22 @@ def tree(edits):
     return d
 
 
+READ = '''fn read(f: u64) -> u64 {
+    let pml4 = paging.live()
+    let d1 = target(pml4, f, 16)
+    var d2: u64 = 0
+    if f != 0 {
+        d2 = target(pml4, f + 16, 16)
+    }
+    read_copy(d1, 16, d2, f, f, 16)
+    16
+}
+fn read_copy(d1: u64, room: u64, d2: u64, s1: u64, s2: u64, k: u64) {
+    unsafe { pax_tree_copy(d1, s1, k) }
+}
+fn compute('''
+
+
 def selftest():
     F, U, T, P = 'kernel/fastcall/fastcall.lu', 'kernel/user/user.lu', 'kernel/timer/timer.lu', 'kernel/paging/paging.lu'
     cases = [
@@ -325,9 +358,21 @@ def selftest():
         ('a second tick writer', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.write_volatile(0)')},
          ['(d) kmsg.stamp stores pax_tick_count']),
         ('set_count called elsewhere', {T: ('pub fn ticks() -> u64 {\n    count()', 'pub fn ticks() -> u64 {\n    set_count(1)\n    count()')},
-         ['(d) timer.ticks calls set_count']),
+         ['(d) timer.ticks calls set_count', '(e) timer.set_count, reached from fastcall.compute, stores before the commit']),
         ('a store before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    store(d, 1)\n')},
          ['(e) fastcall.store, reached from fastcall.compute, stores before the commit']),
+        ('a copy routine before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    unsafe { pax_tree_copy(d, f, 16) }\n')},
+         ['(e) fastcall.compute, reached from fastcall.compute, stores before the commit']),
+        ('a store in a module the compute has not used before', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    tree.mark(d)\n'),
+                                                               'kernel/tree/tree.lu': (None, 'pub fn mark(a: u64) {\n    unsafe { (a as *u64).write_volatile(1) }\n}\n')},
+         ['(e) tree.mark, reached from fastcall.compute, stores before the commit']),
+        ('a read copies to its buffer', {F: ('fn compute(', READ), 'kernel/log/log.lu': (None, 'pub fn put() {\n}\n')}, []),
+        ('a read copies to another place', {F: ('fn compute(', READ.replace('d2 = target(pml4, f + 16, 16)', 'd2 = f'))},
+         ['(e) fastcall.read gives read_copy a destination not from target (d2 = f)']),
+        ('the copy called from elsewhere', {F: ('fn compute(', READ.replace('fn compute(', 'fn other(f: u64) {\n    read_copy(f, 1, f, f, f, 1)\n}\nfn compute('))},
+         ['(e) fastcall.other calls fastcall.read_copy']),
+        ('a store past a panic', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    panic.fail(d)\n'),
+                                  'kernel/panic/panic.lu': (None, 'pub fn fail(a: u64) {\n    unsafe { (a as *u64).write_volatile(1) }\n}\n')}, []),
         ('a count before the commit', {F: ('        percpu.fence()\n', '        percpu.fence()\n        count(8)\n')},
          ['(e) fastcall.compute, reached from fastcall.compute, stores before the commit',
           '(e) fastcall.count, reached from fastcall.compute, stores before the commit']),

@@ -631,7 +631,7 @@ fn revoke_written(s: u64, off: int) {
     var i: u64 = 0
     while i < bound {
         let r = smp.record(i)
-        let w = if r == 0 { 0 } else { percpu.get(r, percpu.RP_WORD) }
+        let w = if r == 0 { 0 } else { percpu.permit(r) }
         if (w & 3) == 1 && field((w >> 2) - 1, offset_of(Thread, lead)) == s {
             percpu.revoke(r, w >> 2)
         }
@@ -719,7 +719,7 @@ pub fn permit_close() {
 /// is opened between its end and this count.
 fn section_ended() {
     let r = percpu.mine()
-    percpu.put(r, percpu.RP_SECTIONS, percpu.get(r, percpu.RP_SECTIONS) + 1)
+    percpu.put_sections(r, percpu.sections(r) + 1)
 }
 
 /// Every read another processor was making under an open return permit when this was called has ended. Such a read is
@@ -739,11 +739,11 @@ pub fn readers_gone() {
     var i: u64 = 0
     while i < bound {
         let r = smp.record(i)
-        if r != 0 && r != me && percpu.get(r, percpu.RP_WORD) != 0 {
-            let n = percpu.get(r, percpu.RP_SECTIONS)
+        if r != 0 && r != me && percpu.permit(r) != 0 {
+            let n = percpu.sections(r)
             // # Safety: boot/fpu.S's RDTSC.
             let until = unsafe { pax_rdtsc() } + READERS_BOUND
-            while percpu.get(r, percpu.RP_WORD) != 0 && percpu.get(r, percpu.RP_SECTIONS) == n &&
+            while percpu.permit(r) != 0 && percpu.sections(r) == n &&
                 percpu.get(r, percpu.STATE) != percpu.STOPPED {
                 // # Safety: as above.
                 if unsafe { pax_rdtsc() } > until {
