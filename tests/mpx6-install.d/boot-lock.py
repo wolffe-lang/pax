@@ -303,6 +303,15 @@ def orphan_unmarked_running():
     orphan('unmarked-running')
 
 
+def status_refused(d, name, word, user=False, seen=True):
+    """`status` exits 1 whenever it says that updates are refused, and says why, to root and to anybody else."""
+    r = d.run('status', **({'TARGET_ROWS_USER': '1'} if user else {}))
+    lines = r[1].splitlines()
+    first = not user or lines[:1] == [UNCHECKED]
+    said = any(x.startswith('pax-boot: updates are refused: ') and word in x for x in lines)
+    say(f'BL-status {name}', first and said == seen and r[0] == (1 if seen else 0), f'{r}')
+
+
 def states():
     """Each unsound lock is refused by its word, by every writer, with nothing written."""
     lib, etc = 'var/lib/pax-update', 'etc/pax-install'
@@ -322,6 +331,9 @@ def states():
         change(d.root)
         for verb in WRITERS + ('status',):
             d.refused(f'BL-state {name}-{verb}', verb, 1, word)
+        # Another user cannot read the disk, so a marker that names another one stays unseen, in an answer that says it is
+        # not checked.
+        status_refused(d, f'{name}-user', word, user=True, seen=name != 'foreign')
     for name, change, word in (
             ('second-table', lambda f, n: (f.seek(n - 512 + 40), f.write(b'\xa5')), 'table-backup'),
             ('first-table', lambda f, n: (f.seek(512 + 40), f.write(b'\xa5')), 'table-primary')):
@@ -353,6 +365,8 @@ def package_state():
         change(d.root)
         for verb in WRITERS:
             d.refused(f'BL-pkg {name}-{verb}', verb, 1, 'recovery-needed', word)
+        status_refused(d, f'{name}-root', word)
+        status_refused(d, f'{name}-user', word, user=True)
     d = Disk('BL-pkg-never')
     shutil.rmtree(d.root / state)
     shutil.rmtree(d.root / 'usr/lib/pax')

@@ -116,7 +116,13 @@ def script(session, fs, uuids):
                  f'ask begun-damaged-resume 0 / {install} --upgrade --armed {record}',
                  f'remove {a}/etc/pax-install/package-state',
                  f'ask begun-resume 0 / {install} --upgrade --armed {record}',
-                 f'remove {a}/var/lib/paxage/transactions/t9', f'remove {a}/etc/pax-install/upgrading',
+                 f'remove {a}/var/lib/paxage/transactions/t9', f'remove {a}/var/lib/paxage/current',
+                 f'empty {a}/var/lib/paxage/current',
+                 f'ask bad-records-resume 0 / {install} --upgrade --armed {record}',
+                 f'remove {a}/etc/pax-install/upgrading',
+                 f'ask bad-records-install 0 / {install} --upgrade --armed {record}',
+                 f'ask bad-records-status {first} status',
+                 f'ask bad-records-status-user 1000 / {up} --root {a} status',
                  f'ask disarm-again {first} disarm',
                  f'ask unmarked-arm 0 {b}/root {up} --root {b} arm',
                  f'ask unmarked-disarm 0 {b}/root {up} --root {b} disarm',
@@ -188,6 +194,10 @@ def judge(tag, text, session):
         # Package work that was begun is ended first: it would put its old files over the new image's.
         for name in ('begun-damaged-resume', 'begun-resume'):
             row(name, 1, 'recovery-needed', 'pxg rescue --root /mnt/target', absent=('manifest', 'unreadable'))
+        row('bad-records-resume', 1, 'upgrading is unreadable', absent=('recovery-needed',))
+        row('bad-records-install', 1, 'recovery-needed', 'current-invalid', absent=('manifest',))
+        row('bad-records-status', 1, 'updates are refused: recovery-needed: ', 'current-invalid')
+        row('bad-records-status-user', 1, UNCHECKED, 'updates are refused: recovery-needed: ', 'current-invalid')
         row('disarm-again', 0, 'disarmed')
         row('unmarked-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
         row('unmarked-disarm', 0, 'disarmed')
