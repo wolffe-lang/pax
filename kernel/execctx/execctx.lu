@@ -384,7 +384,7 @@ pub fn args_release(ctx: u64) {
     var s: u64 = 0
     while s < top {
         let pa = slot(ctx, s)
-        if pa != 0 {
+        if pa != 0 && s != PATH_AT / PAGE {
             if pa % PAGE != 0 {
                 panic.fail("execctx: invalid argument frame at release", pa)
             }
