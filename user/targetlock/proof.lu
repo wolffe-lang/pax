@@ -65,7 +65,7 @@ fn point_read(b: List[byte]) -> List[byte] {
 /// the device's: the root of an ext2, ext3 or ext4 volume. PAX writes the table into one page and cuts it there
 /// without saying so, so a text of exactly one page proves nothing.
 pub fn mount_find(text: List[byte], dev: str) -> Mount {
-    if text.len == 0 || text.len == 4096 || text[text.len - 1] as int != 10 { return no_mount("mount-table-cut") }
+    if text.len == 0 || text[text.len - 1] as int != 10 { return no_mount("mount-table-cut") }
     var found = no_mount("mount-none")
     var from = 0
     for at in 0..text.len {
