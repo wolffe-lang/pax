@@ -1178,8 +1178,9 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 
 An open file is a record of 128 bytes in kernel/ofile, 32 to a frame,
 found from its number through two levels of frames that are taken and
-given back as files open and close. There were 2,048 in .bss for the
-whole system.
+given back as files open and close; one empty frame of records is kept,
+so that an open at a frame's edge costs what any other does. There were
+2,048 in .bss for the whole system.
 
 | module | what |
 |---|---|

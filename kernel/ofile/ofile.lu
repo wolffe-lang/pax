@@ -10,8 +10,12 @@
 //! none. A number leads to its record through two levels: a page of 512
 //! words in boot/user.S's .bss, each a frame of 512 words, each a frame of
 //! records. Both kinds of frame are taken when a record needs them and
-//! given back when their last record goes, so what is held follows what
-//! is open and nothing else: the same files open, the same frames held.
+//! given back when their last record goes, but for one empty frame of
+//! records a table, kept from the start (`start`): with none kept, an
+//! open that finds every frame full would take one and its close give it
+//! back, each time. So what is held follows what is open: the same files
+//! open, the same frames held.
+//!
 //! Until pax#1102 the open files were 2,048 records in .bss, for the whole
 //! system.
 //!
@@ -97,6 +101,7 @@ const N_FIRST: u64 = 10
 const S_FREE: u64 = 0 // the first free record
 const S_LIVE: u64 = 2 // records in use
 const S_SERIAL: u64 = 4 // the last serial given
+const S_EMPTY: u64 = 6 // frames none of whose records is in use: one at most
 const S_WRITERS: u64 = 16 // sixteen: files open for writing, by kernel/tree's `store`
 
 const BUCKETS: u64 = 512
@@ -256,7 +261,16 @@ fn grow(t: u64, root: bool) -> bool {
         k -= 1
         free_push(t, n + k)
     }
+    put_sw(S_EMPTY + t, sw(S_EMPTY + t) + 1)
     true
+}
+
+/// The one empty frame of each table, taken before the first program and
+/// its first count of free frames. No memory for it is no fault: `make`
+/// takes one when it needs it.
+pub fn start() {
+    let _f = grow(FILES, true)
+    let _n = grow(NODES, true)
 }
 
 /// The frame of record `n` of table `t`, none of whose records is in use,
@@ -305,6 +319,9 @@ pub fn make(t: u64, root: bool) -> u64 {
     }
     wr(a + REFS * 8, 1)
     let m = mid_at(t, n)
+    if rd(m) & COUNT == 0 {
+        put_sw(S_EMPTY + t, sw(S_EMPTY + t) - 1)
+    }
     wr(m, rd(m) + 1)
     put_sw(S_LIVE + t, sw(S_LIVE + t) + 1)
     if t == FILES {
@@ -324,7 +341,11 @@ pub fn release(t: u64, n: u64) {
     let m = mid_at(t, n)
     wr(m, rd(m) - 1)
     if rd(m) & COUNT == 0 {
-        shrink(t, n)
+        if sw(S_EMPTY + t) != 0 {
+            shrink(t, n)
+        } else {
+            put_sw(S_EMPTY + t, 1) // the one kept
+        }
     }
 }
 

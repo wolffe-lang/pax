@@ -88,7 +88,8 @@
                          copied out of its memory), [65536, 69632) the
                          path; IF clear for the whole call.
      pax_of_state        32 words (kernel/ofile): the first free record,
-                         the records in use, the last serial, and the
+                         the records in use, the last serial, the frames
+                         with no record in use (one at most), and the
                          files open for writing on each store.
      pax_of_roots        two pages of 512 words, one for open files and
                          one for what they have open: each word a frame of

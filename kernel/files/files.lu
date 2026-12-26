@@ -999,6 +999,12 @@ fn status_mask(k: u64) -> u64 {
     O_APPEND | O_NONBLOCK | (if async_status(k) { O_ASYNC } else { 0 })
 }
 
+/// Before the first program and the first count of free frames: what open
+/// files keep at all times (kernel/ofile).
+pub fn start() {
+    ofile.start()
+}
+
 /// Whether descriptor `fd` is open.
 pub fn is_open(a: u64, fd: u64) -> bool {
     kind(a, fd) != K_CLOSED
