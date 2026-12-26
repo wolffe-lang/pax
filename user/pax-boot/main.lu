@@ -852,7 +852,7 @@ struct Held {
     why: str,
 }
 
-fn unheld(code: int, why: str) -> Held { Held { fd: -1, code: code, why: why } }
+fn unheld(code: int, why: str) -> Held { Held { fd: -1, code: 7, why: why } }
 
 /// This program's own lock, /var/lib/pax-boot/lock, which copies older than the update lock take. No link is followed.
 fn take_lock(b: Boot) -> Held {
