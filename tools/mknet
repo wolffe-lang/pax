@@ -45,6 +45,7 @@
 #              processes at once, and what becomes of them (pax#1092)
 #   openmany   how many open files there can be, and what stays true among many
 #              (pax#1102)
+#   floor      whose the last 8 MiB of memory are, kind by kind (pax#1103)
 #   evprobe    eventfd(2), alone and in an epoll object
 #   restprobe  writev, getrandom's flags, sched_getaffinity, sigaltstack,
 #              socket options, the clocks, two threads each waiting
@@ -88,8 +89,8 @@ need "$cc" readelf
 : > "$out/sums.txt"
 for p in sockerr udploop udpecho udpclient udpsoak udpfill udphold resolve \
          tcperr tcpecho tcpclient tcploop tcpbulk tcpsoak tcpend tcpfull \
-         nbprobe pollprobe epollprobe epollmany openmany evprobe restprobe epollecho pair netstate tcpprobe dgramopts gai; do
-    threads=(); [ "$p" = restprobe ] && threads=(-pthread)
+         nbprobe pollprobe epollprobe epollmany openmany floor evprobe restprobe epollecho pair netstate tcpprobe dgramopts gai; do
+    threads=(); { [ "$p" = restprobe ] || [ "$p" = floor ]; } && threads=(-pthread)
     "$cc" -O1 -Wall -Wextra -static -no-pie ${threads[@]+"${threads[@]}"} -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$out/$p" "$PAX_ROOT/user/net/$p.c" || die "cc: $p"
     readelf -hW "$out/$p" | grep -Eq 'Type: +EXEC' || die "$p is not ET_EXEC"
