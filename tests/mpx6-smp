@@ -29,7 +29,8 @@
 # of the file system's shared state with its line and guard in notes/fs-census.tsv, no call's scratch global, nothing
 # guarded by the kernel lock reached off it (fs-census.py: FS-CENSUS, with its own proof), and every write of
 # kernel/tree a reader without the kernel lock could meet declared, with readers barred where it needs them out
-# (tree-bar.py: TREE-BAR, with its own proof). Then per
+# (tree-bar.py: TREE-BAR, with its own proof), and what such a reader finds its inode by published whole
+# (inode-publish.py: READ-INODE-PUBLISH-STATIC, with its own proof). Then per
 # tier: kmain_console with tests/mpx6-smp.d/probe.c as its only command, booted under each firmware:
 #   - at each of SMP_COUNTS processors, the default kind: SMP-ACTIVE, SMP-RUN, SMP-TLB, SMP-SIGNAL,
 #     SMP-EXIT, SMP-WAIT;
@@ -306,6 +307,7 @@ python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py --selftest
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/tree-bar.py --selftest # the tree's writes against readers without the lock
+python3 -I -B tests/mpx6-smp.d/inode-publish.py --selftest # what such a reader finds its inode by
 python3 -I -B tests/mpx6-smp.d/clock-hand.py --selftest
 python3 -I -B tests/mpx6-smp.d/chain-ring.py --selftest
 python3 -I -B tests/mpx6-smp.d/block-words.py --selftest
@@ -350,6 +352,7 @@ python3 -I -B tests/mpx6-smp.d/mailbox-layer.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
 python3 -I -B tests/mpx6-smp.d/tree-bar.py . || rc=1 # TREE-BAR: readers without the lock kept out of every change they could meet
+python3 -I -B tests/mpx6-smp.d/inode-publish.py . || rc=1 # READ-INODE-PUBLISH-STATIC: an inode whole before a reader can name it
 python3 -I -B tests/mpx6-smp.d/clock-hand.py . || rc=1 # pax#849: no taker of the block cache's clock hand passes dirty buffers by
 python3 -I -B tests/mpx6-smp.d/chain-ring.py . || rc=1 # pax#849: a disk's chain ring reserved whole, never grown while the system runs
 python3 -I -B tests/mpx6-smp.d/block-words.py . || rc=1 # pax#913: the block cache's flag bits, counters and state words each their own
