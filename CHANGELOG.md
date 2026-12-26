@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A read of `/dev/mouse0` takes no memory** (#1132). The first read of a record in a boot took a page and kept it until the
+  machine stopped. If there was no page to take, the refusal was remembered as if it were one and the record went to physical
+  page 0, which the kernel does not own: **on a machine started by BIOS, where that page is not mapped, the kernel panicked** (a page fault
+  at 0xffff800000000000); with UEFI the page was overwritten, at that read and at every later one. The record's words now go from the
+  queue to the program directly. Rows MOUSE-PAGE and MOUSE-FULL (tests/mpx6-usb), the second on a machine with every page taken.
+
 - **A small read of a file already in memory no longer takes the kernel lock.** `pread64` of up to a page from a regular
   file on a disk volume is answered before the lock when its pages are in memory and its buffer is the program's own.
   Everything else goes the locked way as before, with the same answers. One thing a program can see: when a signal meets

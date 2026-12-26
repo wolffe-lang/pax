@@ -89,8 +89,8 @@ Each is one hunk on the final head, on its own branch, red at its clause alone:
 4. A disk's queues, slots and rings, a device's transport words, the device table and the buffer cache stay shared.
    Two processors' requests to one disk still race on its queue once a path runs off the lock; the per-processor
    record only keeps them from sharing a record.
-5. Call-scoped state left for later: files' `mouse_buf`, ext2's `mounting` lines, the journal's scratch and escape
+5. Call-scoped state left for later: ext2's `mounting` lines, the journal's scratch and escape
    frames (one volume's, for that volume's lock), kernel/log's and kmsg's line, exec's `pax_execbuf` and
-   `pax_argbuf`, and kernel/user's `pax_syscall_state`. The first two are marked `klock` in the table with a note.
+   `pax_argbuf`, and kernel/user's `pax_syscall_state`. The first is marked `klock` in the table with a note.
 6. The checker's blind spots: an address computed outside its patterns, a word index passed as a parameter, a call by
    address.
