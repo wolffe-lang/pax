@@ -14,8 +14,11 @@ Where the kernel answers pread64 itself (kernel/tree's `read_ready`), the same p
 ordinary pread64 stands still there, for the readfast kind:
   getppid with a0 = 0x5105fd42, a1 = point | cycles << 3, a2 = until: the point every such answer stops at from now on (0
       none), for those cycles; or, at most so long, until (1) a change is seen waiting for a reader, or (2) the point is
-      set again. So a slow host makes a row slower, not blind.
-  getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused
+      set again. So a slow host makes a row slower, not blind. Two points more: 6 a file's read words found held and its
+      buffers not yet asked; 7 a record taken for a new inode and nothing written in it, its maker holding the kernel
+      lock (for the cycles alone)
+  getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused, 5 the
+      last inode record made + 1, 6 the first number never used, 7 and 8 the TSC where a maker stood still and went on
 A frame kernel/tree gives back is filled with 0x5a first, so a reader left on it is seen.
 The reader uses what the tree has: kernel/tree's `barred` and kernel/files' A_FDSEQ where they exist, and nothing where
 they do not. So on a tree without them it is a reader with no protection, and the rows are red by what it reads."""
@@ -132,6 +135,25 @@ const RF_YES: u64 = MAX_INODES - 1
 const RF_NO: u64 = MAX_INODES - 2
 const RF_CTL: u64 = MAX_INODES - 3
 const RF_UNTIL: u64 = MAX_INODES - 4
+const RF_MADE: u64 = MAX_INODES - 5 // the last record made, + 1
+const RF_FROM: u64 = MAX_INODES - 6 // the TSC where its making stood still at point 7, and where it went on
+const RF_TO: u64 = MAX_INODES - 7
+extern "c" fn pax_rdtsc() -> u64
+/// Record `i` is taken for a new inode, nothing written in it yet: under the kernel lock, so for the cycles alone.
+fn rf_making(i: u64) {
+    put_bar(RF_MADE, i + 1)
+    let c = rf_word(RF_CTL)
+    if c & 7 != 7 { return }
+    // # Safety: boot/fpu.S's RDTSC.
+    put_bar(RF_FROM, unsafe { pax_rdtsc() })
+    testwords.rp_spin(c >> 3)
+    // # Safety: as above.
+    put_bar(RF_TO, unsafe { pax_rdtsc() })
+}
+fn rf_due() -> bool {
+    let _held = rf_at(6)
+    true
+}
 pub fn rf_arm(v: u64, until: u64) {
     put_bar(RF_UNTIL, until)
     put_bar(RF_CTL, v)
@@ -141,8 +163,8 @@ fn rf_word(i: u64) -> u64 {
     unsafe { bar_word(i).atomic_load(Order.seq_cst) }
 }
 pub fn rf_tried(i: u64) -> u64 {
-    // # Safety: as `bar_word`.
-    unsafe { bar_word(if i == 0 { RF_YES } else { RF_NO }).atomic_load(Order.seq_cst) }
+    if i == 3 { return st_now(S_NEXT) }
+    rf_word(if i == 0 { RF_YES } else if i == 1 { RF_NO } else if i == 2 { RF_MADE } else if i == 4 { RF_FROM } else { RF_TO })
 }
 pub fn rf_count(yes: bool) {
     // # Safety: as `bar_word`.
@@ -186,7 +208,9 @@ REAL = {  # the points in the kernel's own functions: (its text, the same held s
               ('    let n = now_at(a, fdw(fd, D_NODE))\n', '    let _held = tree.rf_at(1)\n    let n = now_at(a, fdw(fd, D_NODE))\n    if s % 2 != 0 || now_at(a, A_FDSEQ) != s {\n        // # Safety: as `ro_seq`.\n        unsafe { ro_moved = ro_moved + 1 }\n    }\n')],
     'tree': [('pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n', 'pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n'),
              ('    let d = ig(i, I_DEPTH)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
-              '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n')]}
+              '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n'),
+             ('ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
+             ('        put_st_now(S_NEXT, i + 1)\n    }\n', '        put_st_now(S_NEXT, i + 1)\n    }\n    rf_making(i)\n')]}
 REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
               '\n        if a0 == 0x5105fd41 && a1 >= 3 { return tree.rf_tried(a1 - 3) }')
 ANCHOR = '    if nr == SYS_GETPPID {'

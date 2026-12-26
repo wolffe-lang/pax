@@ -22,13 +22,18 @@
      refuse   the calls that must go the locked way, each with its own right answer and none answered before the lock
      unmap    point 3: the buffer's page unmapped by a sibling, and new pages filled at once
      late-close, late-open   point 4: a signal takes the reader's answer back after its copy, and before the call runs
-              again a sibling closes the descriptor, or opens a shorter file there: what the buffer may then hold */
+              again a sibling closes the descriptor, or opens a shorter file there: what the buffer may then hold
+     due      point 6: a chmod, which works a file's read words out again, while the reader stands between two looks at them;
+              in every other round the file owes an access time, and must have it when both calls are over
+     publish-reuse   point 3: the unlinked file's last close, then a new file in the same record at the same descriptor
+     publish-half    point 7: a descriptor number read while the file that will have it is half made
+     publish-grow    a new file read in a loop while others are made, until the inode table has grown by a frame */
 #define RO_READ 0x5105fd40L
 #define RO_COUNT 0x5105fd41L
 #define RO_PAGE 4096UL
 enum { RO_ROUNDS = 200, RO_EXECS = 10, RO_DRAINS = 1000, RO_PROMISES = 4000 };
 enum { RO_NR_PREAD = 17, RO_NR_PWRITE = 18, RO_NR_DUP2 = 33, RO_NR_FTRUNCATE = 77, RO_NR_UNLINK = 87, RO_NR_MKDIR = 83, RO_NR_MOUNT = 165,
-       RO_NR_UTIMENSAT = 280, RO_NR_FSTAT = 5 };
+       RO_NR_UTIMENSAT = 280, RO_NR_FSTAT = 5, RO_NR_FCHMOD = 91 };
 enum { RO_WRONLY = 1, RO_RDWR = 2, RO_CREAT_TRUNC = 0x240 };
 enum { RO_DUP, RO_GROW, RO_TRUNC, RO_CLOSE, RO_WRITE, RO_KINDS };
 static const char *const ro_names[] = { "dup", "grow", "trunc", "close", "write" };
@@ -510,6 +515,164 @@ static void ro_late(struct ln *l, U *round, L tid, int open) {
     ls(l, " early "); ld(l, early); ls(l, " other "); ld(l, other_); ls(l, " past "); ld(l, past); le(l);
     sc(NR_CLOSE, fd, 0, 0); sc(NR_CLOSE, other, 0, 0);
 }
+/* due */
+static void ro_due(struct ln *l, U *round) {
+    U missed = 0, took = 0, w0 = ro_count(0);
+    L fd = ro_file("/ro-due", RO_RDWR), st[18];
+    ro_fill(fd, 'D');
+    ro_dst = ro_buf;
+    for (int i = 0; i < RO_ROUNDS; i++) {
+        ro_atime(fd, 2100000000);
+        ro_warm(fd, 0);
+        if (i & 1) ro_atime(fd, 1);
+        U r = ++*round;
+        ro_fd = (U)fd; ro_stall = cycles_of_ms(1);
+        ro_arm_until(6, cycles_of_ms(50), RO_UNTIL_WAITED);
+        ro_go = r;
+        while (ro_in != r) {}
+        ro_wait(ro_stall / 4);
+        sc(RO_NR_FCHMOD, fd, i & 2 ? 0600 : 0644, 0);
+        while (ro_done != r) {}
+        ro_arm(0, 0);
+        took += ro_took;
+        sc(RO_NR_FSTAT, fd, st, 0);
+        if ((i & 1) && st[9] < 1000000000) missed++;
+    }
+    ro_tag(l); ls(l, "due rounds "); ld(l, RO_ROUNDS); ls(l, " answered "); ld(l, took); ls(l, " waits "); ld(l, ro_count(0) - w0);
+    ls(l, " missed "); ld(l, missed); le(l);
+    sc(NR_CLOSE, fd, 0, 0);
+}
+/* publish-reuse: a round meets when the close waited for the reader and the new file has the old one's record */
+static void ro_reuse(struct ln *l, U *round) {
+    U same = 0, met = 0, took = 0, bad = 0;
+    ro_dst = ro_buf;
+    for (int i = 0; i < RO_ROUNDS; i++) {
+        L fd = ro_file("/ro-old", RO_RDWR);
+        U was = ro_count(5);
+        ro_fill(fd, 'O');
+        sc(RO_NR_UNLINK, ro_at("/ro-old"), 0, 0);
+        ro_warm(fd, 0);
+        U r = ++*round, w0 = ro_count(0);
+        ro_fd = (U)fd; ro_stall = cycles_of_ms(1);
+        ro_arm_until(3, cycles_of_ms(50), RO_UNTIL_WAITED);
+        ro_go = r;
+        while (ro_in != r) {}
+        ro_wait(ro_stall / 4);
+        sc(NR_CLOSE, fd, 0, 0);
+        L nfd = ro_file("/ro-new", RO_RDWR);
+        U now = ro_count(5), waited = ro_count(0) != w0;
+        ro_fill(nfd, 'N');
+        while (ro_done != r) {}
+        ro_arm(0, 0);
+        same += now == was;
+        met += now == was && nfd == fd && waited;
+        took += ro_took;
+        /* before the lock: the old file, whole. The locked way: the old one, none, or the new one so far */
+        if (ro_took) bad += ro_ret != (L)RO_PAGE || !ro_whole(ro_buf, RO_PAGE, 'O', 0);
+        else bad += ro_ret != -9 && (ro_ret < 0 || !ro_whole(ro_buf, (U)ro_ret, 'N', 'O'));
+        ro_warm(nfd, 0);
+        L got = sc6(RO_NR_PREAD, nfd, (L)ro_buf, RO_PAGE, 0, 0, 0);
+        bad += got != (L)RO_PAGE || !ro_whole(ro_buf, RO_PAGE, 'N', 0);
+        sc(NR_CLOSE, nfd, 0, 0);
+        sc(RO_NR_UNLINK, ro_at("/ro-new"), 0, 0);
+    }
+    ro_tag(l); ls(l, "publish-reuse rounds "); ld(l, RO_ROUNDS); ls(l, " same "); ld(l, same); ls(l, " met "); ld(l, met);
+    ls(l, " answered "); ld(l, took); ls(l, " bad "); ld(l, bad); le(l);
+}
+/* publish-half: a round meets when the read began while the new inode's maker stood still */
+static volatile U ro_at_tsc;
+static void ro_half_reader(void *unused) {
+    (void)unused;
+    for (U r = 1; r <= RO_ROUNDS; r++) {
+        while (ro_go != r) {}
+        memset(ro_buf, 'u', 200);
+        ro_in = r;
+        ro_wait(ro_stall / 2);
+        ro_at_tsc = rdtsc();
+        ro_ret = sc6(RO_NR_PREAD, (L)ro_fd, (L)ro_buf, 100, 0, 0, 0);
+        ro_done = r;
+    }
+}
+static void ro_half(struct ln *l) {
+    static struct thr t;
+    U met = 0, none = 0, empty = 0, bad = 0;
+    ro_go = ro_in = ro_done = 0;
+    ro_stall = cycles_of_ms(4); /* the maker first makes the name on its disk, for as long as the host takes */
+    spawn(&t, ro_half_reader, 0);
+    for (U r = 1; r <= RO_ROUNDS; r++) {
+        L next = sc(NR_OPEN, "/", 0, 0); /* the number the new file will have */
+        sc(NR_CLOSE, next, 0, 0);
+        ro_fd = (U)next;
+        ro_arm(7, ro_stall);
+        ro_go = r;
+        while (ro_in != r) {}
+        L fd = sc(NR_OPEN, ro_at("/ro-half"), RO_RDWR | RO_CREAT_TRUNC, 0644);
+        while (ro_done != r) {}
+        ro_arm(0, 0);
+        U from = ro_count(7), to = ro_count(8), at = ro_at_tsc;
+        met += fd == next && at > from && at < to;
+        if (ro_ret == -9) none++; else if (ro_ret == 0) empty++; else bad++;
+        bad += fd != next || !ro_whole(ro_buf, 200, 'u', 0);
+        sc(NR_CLOSE, fd, 0, 0);
+        sc(RO_NR_UNLINK, ro_at("/ro-half"), 0, 0);
+    }
+    join(&t);
+    ro_tag(l); ls(l, "publish-half rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met); ls(l, " none "); ld(l, none);
+    ls(l, " empty "); ld(l, empty); ls(l, " bad "); ld(l, bad); le(l);
+}
+/* publish-grow: a round meets when the read file has the highest number there is, the table grew by a frame of 32 records
+   while it was read, and reads of it were answered before the lock meanwhile */
+enum { RO_GROWS = 40, RO_FRAME = 32 };
+static volatile U ro_want_c, ro_bad_reads;
+static void ro_grow_reader(void *unused) {
+    (void)unused;
+    unsigned char *b = ro_many[1];
+    b[0] = 0;
+    while (!ro_quit) {
+        L r = sc6(RO_NR_PREAD, (L)ro_fd, (L)b, RO_PAGE, 0, 0, 0);
+        if (r != (L)RO_PAGE || !ro_whole(b, RO_PAGE, (char)ro_want_c, 0)) ro_bad_reads++;
+    }
+}
+static const char *ro_nth(const char *stem, U n) {
+    static char b[48];
+    char *q = b;
+    while (*stem) *q++ = *stem++;
+    for (U d = 10000; d; d /= 10) *q++ = (char)('0' + n / d % 10);
+    *q = 0;
+    return b;
+}
+static void ro_growth(struct ln *l) {
+    static struct thr t;
+    U made = 0, newest = 0, met = 0, reads = 0, first = ro_count(6);
+    if (!first) made = 9000; /* a kernel with no answer of its own to count for: no round can meet */
+    sc(RO_NR_MKDIR, "/ro-many", 0755, 0);
+    /* records given back are taken first: until the next one made is new */
+    while (made < 4000 && ro_count(6) == first) sc(NR_CLOSE, sc(NR_OPEN, ro_nth("/ro-many/f", made++), RO_RDWR | RO_CREAT_TRUNC, 0644), 0, 0);
+    ro_bad_reads = 0;
+    first = ro_count(6);
+    for (U i = 0; i < RO_GROWS; i++) {
+        L fd = ro_file(ro_nth("/ro-p", i), RO_RDWR);
+        U top = ro_count(6), high = ro_count(5) == top;
+        ro_want_c = 'a' + i % 26;
+        ro_fill(fd, (char)ro_want_c);
+        ro_warm(fd, 0);
+        ro_fd = (U)fd; ro_quit = 0;
+        U f0 = ro_count(3);
+        spawn(&t, ro_grow_reader, 0);
+        U f1 = f0;
+        for (int k = 0; k < 2000 && f1 < f0 + 10; k++) f1 = ro_count(3); /* the reader at work */
+        while (made < 9000 && ro_count(6) < top + RO_FRAME + 1) sc(NR_CLOSE, sc(NR_OPEN, ro_nth("/ro-many/f", made++), RO_RDWR | RO_CREAT_TRUNC, 0644), 0, 0);
+        U f2 = ro_count(3);
+        ro_quit = 1;
+        join(&t);
+        newest += high;
+        reads += f2 - f1;
+        met += high && f2 > f1 && ro_count(6) / RO_FRAME > top / RO_FRAME;
+        sc(NR_CLOSE, fd, 0, 0);
+    }
+    ro_tag(l); ls(l, "publish-grow rounds "); ld(l, RO_GROWS); ls(l, " newest "); ld(l, newest); ls(l, " raised ");
+    ld(l, ro_count(6) - first); ls(l, " met "); ld(l, met); ls(l, " reads "); ld(l, reads); ls(l, " bad "); ld(l, ro_bad_reads); le(l);
+}
 static void row_readoff(int real) {
     struct ln l;
     struct thr r;
@@ -530,9 +693,12 @@ static void row_readoff(int real) {
         ro_unmap(&l, &round);
         ro_late(&l, &round, r.tid, 0);
         ro_late(&l, &round, r.tid, 1);
+        ro_due(&l, &round);
+        ro_reuse(&l, &round);
     }
     ro_quit = 1;
     join(&r);
+    if (real) { ro_half(&l); ro_growth(&l); }
     ro_drain(&l);
     ro_promise(&l);
     ro_exec(&l);

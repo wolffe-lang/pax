@@ -200,7 +200,8 @@
 #     READ-RACE-DUP, -GROW, -TRUNC, -CLOSE, -WRITE, -EXEC, READ-DRAIN, READ-SHORT-PROMISE
 #     (tests/mpx6-smp.d/readoff-probe.h, readoff-runtime.py);
 #   - the readfast kind (`readfast`, the same image, at 4 and 16, with an ext2 volume): the same rows on the kernel's own
-#     answer to a small pread64, and READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE, -OPEN;
+#     answer to a small pread64, and READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE, -OPEN,
+#     READ-RACE-DUE, READ-INODE-PUBLISH;
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
 # and SMP-BUILD once, on the first tier and firmware: the processor census's pack fixture at -smp 1 and -smp 4 with
 # 2 GiB, the batches timed by the host (tests/mpx6-smp.d/build.py), the pinned den built by tools/mkden

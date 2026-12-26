@@ -12,7 +12,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   Everything else goes the locked way as before, with the same answers. One thing a program can see: when a signal meets
   a change of the file or of the descriptor inside one call, bytes of the buffer past the count returned, up to the length
   asked, may have been written. kernel/README.md says exactly which. tests/mpx6-smp adds the `readfast` kind, on an ext2
-  volume: READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE and READ-LATE-OPEN, and the `readoff`
+  volume: READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE, READ-LATE-OPEN, READ-RACE-DUE
+  and READ-INODE-PUBLISH, and the `readoff`
   kind's races run on the kernel's own answer. CLOCK-FAST-STATIC now follows an answer into every module and knows the
   copy routines, and FS-CENSUS asks that whatever an answer reads before the lock is marked with the reason it may.
   READ-INODE-PUBLISH-STATIC holds the order in which a new inode becomes visible to such a read.

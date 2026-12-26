@@ -289,7 +289,7 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               stops, or a kernel diagnostic, reddens the first row with no line.
   readfast (the same image, at 4 and 16, an ext2 volume at /dev/vda): the same rows on the kernel's own answer to
               pread64, held still inside itself, and READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP,
-              READ-LATE-CLOSE and READ-LATE-OPEN.
+              READ-LATE-CLOSE, READ-LATE-OPEN, READ-RACE-DUE and READ-INODE-PUBLISH.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
@@ -537,7 +537,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP',
         'READ-RACE-DUP', 'READ-RACE-GROW', 'READ-RACE-TRUNC', 'READ-RACE-CLOSE', 'READ-RACE-WRITE', 'READ-DRAIN',
         'READ-SHORT-PROMISE', 'READ-RACE-EXEC', 'READ-TAKEN', 'READ-SAME', 'READ-REFUSE', 'READ-RACE-UNMAP',
-        'READ-LATE-CLOSE', 'READ-LATE-OPEN']
+        'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-RACE-DUE', 'READ-INODE-PUBLISH']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows

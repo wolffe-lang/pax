@@ -35,7 +35,15 @@ READ-LATE-CLOSE    a signal takes the answer back after its copy, and the descri
                    EBADF, and the 1,000 bytes asked for hold the program's own bytes or those of the file that was open
                    there, nothing else; none past them is touched. In 50 rounds or more the first copy shows. A call
                    that was over before the change answers the whole first file: right too, and counted (`early`)
-READ-LATE-OPEN     the same with a shorter file opened there: its count and bytes, then the program's own or the first file's"""
+READ-LATE-OPEN     the same with a shorter file opened there: its count and bytes, then the program's own or the first file's
+READ-RACE-DUE      a chmod works the file's read words out again while the reader stands between two looks at them: the read of
+                   a file that owes an access time leaves it there, in every round; 50 changes or more waited
+READ-INODE-PUBLISH an inode is whole to every reader that can name it, on three lines. publish-reuse: the unlinked file closed
+                   under a standing reader and a new file made in the same record at the same number: the reader has the old
+                   file's bytes, a read after it the new one's, 50 rounds met. publish-half: a number read while the file
+                   that will have it is half made: EBADF or an empty file, the buffer untouched, 50 rounds met.
+                   publish-grow: a file with the highest number there is, read in a loop while the inode table grows by a
+                   frame: its own bytes each time, 30 of 40 rounds met"""
 import re
 import sys
 
@@ -43,23 +51,27 @@ import sys
 RACES = {'dup': 'READ-RACE-DUP', 'grow': 'READ-RACE-GROW', 'trunc': 'READ-RACE-TRUNC', 'close': 'READ-RACE-CLOSE',
          'write': 'READ-RACE-WRITE'}
 FAST = {'taken': 'READ-TAKEN', 'same': 'READ-SAME', 'refuse': 'READ-REFUSE', 'unmap': 'READ-RACE-UNMAP',
-        'late-close': 'READ-LATE-CLOSE', 'late-open': 'READ-LATE-OPEN'}
+        'late-close': 'READ-LATE-CLOSE', 'late-open': 'READ-LATE-OPEN', 'due': 'READ-RACE-DUE',
+        **{k: 'READ-INODE-PUBLISH' for k in ('publish-reuse', 'publish-half', 'publish-grow')}}
 ORDER = {**RACES, 'drain': 'READ-DRAIN', 'promise': 'READ-SHORT-PROMISE', 'exec': 'READ-RACE-EXEC'}
 ROWS = list(ORDER.values())
-FAST_ORDER = {**{k: FAST[k] for k in ('taken', 'same', 'refuse')}, **RACES, **{k: FAST[k] for k in ('unmap', 'late-close', 'late-open')},
+FAST_ORDER = {**{k: FAST[k] for k in ('taken', 'same', 'refuse')}, **RACES, **{k: FAST[k] for k in ('unmap', 'late-close', 'late-open', 'due', 'publish-reuse', 'publish-half', 'publish-grow')},
               **{k: ORDER[k] for k in ('drain', 'promise', 'exec')}}
-FAST_ROWS = list(FAST_ORDER.values())
+FAST_ROWS = list(dict.fromkeys(FAST_ORDER.values()))  # READ-INODE-PUBLISH has three lines
 FORM = {**{k: 'rounds D answered D refused D bad D waits D seq D barred D first H' for k in RACES},
         'drain': 'truncates D longest-us D waits D reads D torn D',
         'promise': 'calls D short D signals D bad-head D bad-rest D past D',
         'exec': 'rounds D ended D waits D last S', 'taken': 'calls D fast D counted S wrong D',
         'same': 'calls D fast D file-pages D buffer-pages D short D wrong D', 'refuse': 'cases D right D first-wrong D refused D counted S',
-        'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D late D met D early D other D past D' for k in ('late-close', 'late-open')}}
+        'unmap': 'rounds D answered D held D bad D', **{k: 'rounds D late D met D early D other D past D' for k in ('late-close', 'late-open')},
+        'due': 'rounds D answered D waits D missed D', 'publish-reuse': 'rounds D same D met D answered D bad D',
+        'publish-half': 'rounds D met D none D empty D bad D', 'publish-grow': 'rounds D newest D raised D met D reads D bad D'}
 # what the kernel prints when something went wrong (rows.py's `bad_lines`)
 SAID = re.compile(r'^(?:PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                   r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
 MET, ROUNDS, DRAINS, READS, CALLS, EXECS, EXEC_MET, SHORTS = 50, 200, 1000, 1000, 4000, 10, 5, 40
 TAKES, SAMES, EACH, CASES, TRIED = 10000, 5000, 100, 19, 16
+GROWS, GROWS_MET, FRAME = 40, 30, 32
 
 
 def parse(text, tag):
@@ -152,6 +164,19 @@ def fast_why(k, v):
                        "answer, or a byte neither the program's nor a file's it had open there")
         if v['past']:
             why.append(f"{v['past']} rounds touched bytes past the length asked")
+    elif k == 'due':
+        if v['rounds'] != ROUNDS or v['waits'] < MET:
+            why.append(f"{v['waits']} changes waited for the reader in {v['rounds']} rounds, {MET} of {ROUNDS} wanted: not exposed")
+        if v['missed']:
+            why.append(f"{v['missed']} reads of a file that owed an access time left it owing")
+    elif k.startswith('publish'):
+        want, met = (GROWS, GROWS_MET) if k == 'publish-grow' else (ROUNDS, MET)
+        if v['rounds'] != want or v['met'] < met:
+            why.append(f"{k}: {v['met']} of {v['rounds']} rounds met, {met} of {want} wanted: not exposed")
+        if k == 'publish-grow' and v['raised'] < v['met'] * FRAME:
+            why.append(f"{k}: the first number never used rose by {v['raised']} in {v['met']} rounds of {FRAME} or more")
+        if v['bad']:
+            why.append(f"{k}: {v['bad']} reads with another answer or bytes than the file's there")
     else:
         if v['rounds'] != ROUNDS or v['answered'] < MET:
             why.append(f"{v['answered']} of {v['rounds']} reads answered before the lock, {MET} of {ROUNDS} wanted")
@@ -165,9 +190,11 @@ def fast_why(k, v):
 
 
 def info(text, row):
-    k = next(k for k, r in FAST_ORDER.items() if r == row)
-    m = re.search(rf'^SMP-READ(?:OFF|FAST) {k} (?:rounds|truncates|calls|cases) .*\d$', text, re.M)
-    return m[0] if m else f'no {k} line'
+    out = []
+    for k in (k for k, r in FAST_ORDER.items() if r == row):
+        m = re.search(rf'^SMP-READ(?:OFF|FAST) {k} (?:rounds|truncates|calls|cases) .*\d$', text, re.M)
+        out.append(m[0] if m else f'no {k} line')
+    return '; '.join(out)
 
 
 FAULT = ('PANIC page fault vector 14 error 0x0000000000000000 rip 0xffffffff80123456 rsp 0xffffd0000003f960 '
@@ -194,19 +221,23 @@ def fast_fixture(**edit):
     """The readfast kind's transcript."""
     lines = {'taken': 'calls 10000 fast 10000 counted 10000 wrong 0', 'same': 'calls 5000 fast 4975 file-pages 2400 buffer-pages 2500 short 540 wrong 0',
              'refuse': 'cases 19 right 19 first-wrong 0 refused 16 counted 16', 'unmap': 'rounds 200 answered 200 held 200 bad 0',
-             'late-close': 'rounds 200 late 200 met 200 early 0 other 0 past 0', 'late-open': 'rounds 200 late 200 met 200 early 0 other 0 past 0'}
+             'late-close': 'rounds 200 late 200 met 200 early 0 other 0 past 0', 'late-open': 'rounds 200 late 200 met 200 early 0 other 0 past 0',
+             'due': 'rounds 200 answered 100 waits 100 missed 0', 'publish-reuse': 'rounds 200 same 200 met 200 answered 200 bad 0',
+             'publish-half': 'rounds 200 met 200 none 0 empty 200 bad 0', 'publish-grow': 'rounds 40 newest 40 raised 1400 met 40 reads 90000 bad 0'}
     base = fixture(**{k: v for k, v in edit.items() if k not in lines})
     for k, (old, new) in edit.items():
         if k in lines:
             assert old in lines[k], (k, old)
             lines[k] = lines[k].replace(old, new, 1)
     out = ''.join(f'SMP-READOFF {k} {lines[k]}\n' for k in ('taken', 'same', 'refuse')) + base
-    return out.replace('SMP-READOFF drain', ''.join(f'SMP-READOFF {k} {lines[k]}\n' for k in ('unmap', 'late-close', 'late-open')) + 'SMP-READOFF drain').replace('READOFF', 'READFAST')
+    return out.replace('SMP-READOFF drain', ''.join(f'SMP-READOFF {k} {lines[k]}\n' for k in list(lines)[3:]) + 'SMP-READOFF drain').replace('READOFF', 'READFAST')
 
 
 def never():
     """What a kernel that answers no read before the lock prints for the readfast kind: right bytes, and no race met."""
     return fast_fixture(taken=('fast 10000 counted 10000', 'fast 0 counted -1'), refuse=('refused 16 counted 16', 'refused 0 counted -1'), same=('fast 4975', 'fast 0'), unmap=('answered 200 held 200', 'answered 0 held 0'),
+                        due=('answered 100 waits 100', 'answered 0 waits 0'), **{'publish-reuse': ('met 200 answered 200', 'met 0 answered 0'),
+                        'publish-half': ('met 200', 'met 0'), 'publish-grow': ('met 40 reads 90000', 'met 0 reads 0')},
                         **{k: ('late 200 met 200 early 0', 'late 200 met 0 early 0') for k in ('late-close', 'late-open')},
                         **{k: ('answered 200 refused 0 bad 0 waits 196', 'answered 0 refused 200 bad 0 waits 0') for k in RACES if k != 'dup'},
                         dup=('answered 5 refused 195 bad 0 waits 0 seq 195', 'answered 0 refused 200 bad 0 waits 0 seq 0'),
@@ -258,7 +289,7 @@ def selftest():
     cases += [('fast: green', fast_fixture(), False, set(), True),
               ('fast: no read answered before the lock', never(), False, set(FAST_ROWS) - NEVER_GREEN, True),
               ('fast: stopped in unmap', fast_fixture()[:fast_fixture().index('SMP-READFAST unmap')], True,
-               {'READ-RACE-UNMAP', 'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-DRAIN', 'READ-SHORT-PROMISE', 'READ-RACE-EXEC'}, True),
+               {'READ-RACE-UNMAP', 'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-RACE-DUE', 'READ-INODE-PUBLISH', 'READ-DRAIN', 'READ-SHORT-PROMISE', 'READ-RACE-EXEC'}, True),
               ('fast: a processor stopped in refuse', fast_fixture().replace('SMP-READFAST refuse', STOPPED + 'SMP-READFAST refuse'), True,
                {'READ-REFUSE'}, True),
               ('fast: a race answered too seldom', fast_fixture(trunc=('answered 200 refused 0', 'answered 49 refused 151')), False,
@@ -273,7 +304,11 @@ def selftest():
                         ('refuse', 'right 19 first-wrong 0', 'right 18 first-wrong 17'), ('refuse', 'cases 19 right 19', 'cases 18 right 18'),
                         ('unmap', 'held 200', 'held 49'), ('unmap', 'bad 0', 'bad 1'), ('unmap', 'answered 200', 'answered 49'), ('late-close', 'met 200', 'met 49'), ('late-close', 'late 200 met 200 early 0 other 0', 'late 199 met 199 early 0 other 1'),
                         ('late-open', 'past 0', 'past 1'), ('late-open', 'late 200 met 200 early 0', 'late 199 met 199 early 0'),
-                        ('late-open', 'late 200 met 200 early 0', 'late 49 met 49 early 151')):
+                        ('late-open', 'late 200 met 200 early 0', 'late 49 met 49 early 151'),
+                        ('due', 'missed 0', 'missed 1'), ('due', 'waits 100', 'waits 49'), ('due', 'rounds 200', 'rounds 199'),
+                        ('publish-reuse', 'met 200', 'met 49'), ('publish-reuse', 'bad 0', 'bad 1'), ('publish-half', 'met 200', 'met 49'),
+                        ('publish-half', 'bad 0', 'bad 1'), ('publish-grow', 'met 40', 'met 29'), ('publish-grow', 'bad 0', 'bad 1'),
+                        ('publish-grow', 'raised 1400', 'raised 1279'), ('publish-grow', 'rounds 40', 'rounds 39')):
         cases.append((f'fast: {k}: {new}', fast_fixture(**{k: (old, new)}), False, {FAST[k]}, True))
     bad = []
     for name, text, stopped, want, fast in cases:
