@@ -32,6 +32,8 @@ use paging
 use percpu
 use sched
 use testwords
+use tlb
+use tlbmail
 use tree
 use user
 
@@ -182,6 +184,10 @@ fn read_copy(d1: u64, room: u64, d2: u64, s1: u64, s2: u64, k: u64) {
             d = d2 + (done - room)
         } else if room - done < c {
             c = room - done
+        }
+        if tlbmail.pending() != 0 {
+            tlb.answer()
+            testwords.rp_spin(3000000) // the page is given back and used again
         }
         // # Safety: [s, s + c) in one page of the file and [d, d + c) in one of the caller's own, both through the
         // HHDM and both kept until the permit ends (the header, kernel/tree's `barred`); they never overlap.
