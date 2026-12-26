@@ -1867,7 +1867,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> (u64, u64, u64, b
     // px203: the copy charges the stack pages the caller has not touched
     // (kernel/paging's `copy_user`): strict commit refuses the fork here
     // when they cannot be promised again.
-    let space = paging.copy_user(pml4, sched.pml4(), sched.self_root())
+    let space = paging.copy_user(pml4, sched.pml4(), true)
     if space == 0 {
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_with(R_NOMEM, NEG_ENOMEM))

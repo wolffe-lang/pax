@@ -3631,13 +3631,13 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     if s == SLOTS {
         return SLOTS
     }
-    if !make_stack(s, self_root()) {
+    if !make_stack(s, true) {
         lower_top()
         return NO_STACK // px34
     }
     // px126: a process's area, mapped now (zeroed; the caller's is copied
     // into it below).
-    if !make_area(s, self_root()) {
+    if !make_area(s, true) {
         free_stack(s)
         put_field(s, offset_of(Thread, stack_lo), 0)
         put_field(s, offset_of(Thread, stack_hi), 0)
@@ -3743,7 +3743,7 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     if s == SLOTS {
         return SLOTS
     }
-    if !make_stack(s, self_root()) {
+    if !make_stack(s, true) {
         lower_top()
         return NO_STACK // px34
     }
