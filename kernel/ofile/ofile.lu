@@ -619,7 +619,7 @@ pub fn lock_refused(o: u64, own: u64, exclusive: bool) -> bool {
         return true
     }
     let mine: u64 = if own == 1 { 1 } else { 0 }
-    exclusive && word(ra, N_SHARED) > mine
+    exclusive && word(ra, N_SHARED) > mine + 1024
 }
 
 /// Open file `o`, on a file of store `store` (kernel/tree's), can write it
