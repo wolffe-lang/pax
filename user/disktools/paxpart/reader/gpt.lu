@@ -181,7 +181,7 @@ fn blamed(fault: str) -> Copies {
 pub fn read_copies(fd: int, sectors: int, mbr: List[byte]) -> Copies {
     var h = diskio.exact(fd, SECTOR, SECTOR) else |_| { return blamed("unread") }
     let stored = le(h, 16, 4)
-    let other = le(h, 32, 8)
+    let other = sectors - 1
     diskio.put(mut h, 16, 0, 4)
     let sound = diskio.equal(h[0..8], "EFI PART".bytes()) && diskio.crc32(h[0..92]) == stored
     if !sound || other < 67 || other >= sectors {
