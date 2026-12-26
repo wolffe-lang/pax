@@ -147,6 +147,14 @@ fn main() -> int {
             eprint("pax-install: upgrade refused: target-lock-handoff: {o.armed} is not the target's own record")
             return 1
         }
+        // Not over package state that is damaged or unfinished; an upgrade that was cut is finished whatever it is.
+        if target.taken.seen.state != "absent" && !fs_exists("{TARGET_ROOT}/etc/pax-install/upgrading") {
+            let packages = targetlock.packages(target.taken.seen.root, admission.owner())
+            if packages.state == "blocked" {
+                eprint("pax-install: upgrade refused: recovery-needed: {packages.why}")
+                return 1
+            }
+        }
     }
     // Scratch before the inventory and the snapshot (execute_plan's note).
     let work = "/tmp/pax-install-{os_pid()}"

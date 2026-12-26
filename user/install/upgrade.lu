@@ -575,13 +575,6 @@ fn upgrade_main(o: Options, work: str, target: targetlock.Admitted) -> int {
     let new = image_manifest("/", rows, "the stick (pax-install --upgrade)")
     let (old, from, resuming, refusal) = installed_manifest(new, dev, o.payload, o.tools, work)
     if refusal.len != 0 { return stop(mut lg, refusal) }
-    // Not over package state that is damaged or unfinished; an upgrade that was cut is finished whatever it is.
-    if !resuming && target.taken.seen.state != "absent" {
-        let packages = targetlock.packages(target.taken.seen.root, admission.owner())
-        if packages.state == "blocked" {
-            return stop(mut lg, "pax-install: upgrade refused: recovery-needed: {packages.why}")
-        }
-    }
     say(mut lg, "Installed: {old.commit}, from {from}")
     say(mut lg, "This stick: {new.commit} (kernel sha256 {short(new.kernel)})")
     flush_log(mut lg)
