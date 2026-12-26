@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The parts of one lock for every program that changes an installed system.** The system updater and the package tool
+  each take a lock the other does not know, so both can change one disk at once. `user/targetlock` finds and takes one
+  shared lock, and proves under it which disk the root is on, so that a program cannot lock one system and write
+  another. No program uses it yet. docs/BOOT.md describes the files and the rules.
+
+  `tests/mpx6-install --only target-lock` runs its cases on Linux, and `--only target-lock-guest` on real mounts in a
+  guest: a second disk, a copied tree, a directory with a copy of the lock inside the volume, a damaged and an enlarged
+  disk, and a mount table that the kernel cut short.
+
 - **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
   directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a
   wrong path or an error there, or the kernel panicked. It now answers the directory's own path: `/proc/self` as
