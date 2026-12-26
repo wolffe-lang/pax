@@ -90,7 +90,7 @@ OWN_WRITERS = {
     **{k: SELF for k in ('sched.block_input', 'sched.block_pipe_eintr', 'sched.block_pipe_until', 'sched.end_thread',
                          'sched.end_with', 'sched.futex_wait', 'sched.self_rewound', 'sched.self_wait',
                          'sched.settle_keys', 'sched.sleep_current', 'sched.suspend_current', 'sched.syscall_begins',
-                         'sched.wait_child', 'sched.wait_key', 'sched.wait_other')},
+                         'sched.wait_and_repeat', 'sched.wait_child', 'sched.wait_key', 'sched.wait_other')},
     'sched.clear': 'a slot being reset: not running',
     'sched.end_others': 'each sibling after its put_field to DEAD, which revokes',
     'sched.futex_wake': 'a parked futex waiter: not running',
@@ -109,7 +109,7 @@ DUTY_SITES = {
     **{f'sched.{f}:state#1': ('self', 'c', 'the running thread itself') for f in (
         'preempt', 'switched', 'sleep_current', 'block_input', 'kick', 'yield', 'sleep', 'wait_down_to',
         'wait_pid_or_down', 'end_thread', 'vfork_wait', 'block_pipe_until', 'block_pipe_eintr', 'wait_child',
-        'yield_current', 'futex_wait', 'park_current', 'suspend_current', 'resuspend')},
+        'yield_current', 'futex_wait', 'park_current', 'suspend_current', 'resuspend', 'wait_and_repeat')},
     'sched.block_net:state#1': ('self', 'cur()', 'the running thread itself'),
     'sched.end_with:state#2': ('self', 'c', 'the running thread itself'),
     'sched.exec_alone:gpend#1': ('self', 'c', 'the running thread itself (it takes the leader\'s pending signals)'),

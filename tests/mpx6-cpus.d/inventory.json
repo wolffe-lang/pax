@@ -884,78 +884,99 @@
   [
     "global",
     "kernel/frames/frames.lu",
-    111,
+    112,
     "<module>",
     "var state: u64 = 0"
   ],
   [
     "global",
     "kernel/frames/frames.lu",
-    116,
+    117,
     "<module>",
     "var promises: u64 = 0"
   ],
   [
+    "global",
+    "kernel/frames/frames.lu",
+    122,
+    "<module>",
+    "var root_short: u64 = 0"
+  ],
+  [
     "lock",
     "kernel/frames/frames.lu",
-    385,
+    397,
+    "forget_root",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    416,
     "alloc_for",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    407,
+    441,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    464,
+    498,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    511,
+    545,
     "free",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    540,
+    574,
     "charge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    556,
+    590,
     "charge_for",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    571,
+    607,
     "uncharge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    584,
+    620,
     "alloc_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    602,
+    638,
     "free_promised",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    666,
+    "room",
     "let s = sync.acquire(sync.frames())"
   ],
   [
@@ -1765,6 +1786,34 @@
   ],
   [
     "global",
+    "kernel/makeroom/makeroom.lu",
+    63,
+    "<module>",
+    "var chosen: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/makeroom/makeroom.lu",
+    64,
+    "<module>",
+    "var chosen_slot: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/makeroom/makeroom.lu",
+    65,
+    "<module>",
+    "var chosen_at: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/makeroom/makeroom.lu",
+    66,
+    "<module>",
+    "var said_none: bool = false"
+  ],
+  [
+    "global",
     "kernel/mouse/mouse.lu",
     125,
     "<module>",
@@ -2060,14 +2109,14 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    1890,
+    1903,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2761,
+    2774,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -2186,91 +2235,91 @@
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2718,
+    2770,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2795,
+    2847,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2838,
+    2890,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2858,
+    2910,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2930,
+    2982,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2966,
+    3018,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2978,
+    3030,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3040,
+    3092,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3054,
+    3106,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3075,
+    3127,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3092,
+    3144,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3122,
+    3174,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4586,
+    4638,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2907,56 +2956,56 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    620,
+    622,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2510,
+    2610,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2511,
+    2611,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2512,
+    2612,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2513,
+    2613,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2594,
+    2694,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2720,
+    2820,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2757,
+    2857,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -4132,63 +4181,63 @@
   [
     "cli",
     "boot/user.S",
-    142,
+    143,
     "pax_enter_user",
     "cli"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    200,
+    201,
     "pax_syscall_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    204,
+    205,
     "pax_kbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    207,
+    208,
     "pax_execbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    211,
+    212,
     "pax_argbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    215,
+    216,
     "pax_of_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    218,
+    219,
     "pax_of_roots",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    221,
+    222,
     "pax_of_hash",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    224,
+    225,
     "pax_pipes",
     ".section .bss"
   ]

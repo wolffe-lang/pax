@@ -100,7 +100,7 @@ diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
 +use lockled
  use log
  use panic
- use sync
+ use percpu
 @@ -404,6 +405,7 @@
                  b += 1
              }
@@ -680,8 +680,8 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
  use kmsg
 +use lockled
  use log
+ use makeroom
  use netd
- use paging
 @@ -797,15 +798,23 @@
      var round: u64 = 1
      while round <= ENTRY_ROUNDS {
