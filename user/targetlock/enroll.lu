@@ -1,6 +1,6 @@
-//! Giving an existing root its lock (docs/BOOT.md, "One lock for an installed system"). No program calls this yet. It
-//! is only for a root that is mounted beside the running one, in the installer's own session: names are checked and then
-//! used, which is sound only while the root directory's lock keeps every other program out.
+//! Giving an existing root its lock (docs/BOOT.md, "One lock for an installed system"). No program calls this yet.
+//! It is only for a root that is mounted beside the running one, in the installer's own session: names are checked and
+//! then used, which is sound only while the root directory's lock keeps every other program out.
 //!
 //! Everything is made under a temporary name, synced, read back and renamed. A cut leaves a root that is `absent`,
 //! `incomplete`, `lock-only` or `complete`, and running it again ends at `complete`.
@@ -8,8 +8,84 @@
 use diskio
 use lockstep
 
-/// Give the root at `path` the lock of partition `uuid` and hold it, all files `owner`'s. The caller has proven that
-/// `uuid` is this root's partition, and that no package work, boot switch or image upgrade is under way.
+/// The one place where the installer mounts the system it works on.
+const TARGET: str = "/mnt/target"
+
+/// `enroll` for a real root: only for root, on the installer's medium (whose own root is in memory), for the system at
+/// /mnt/target, and for the disk it is proven to be on. A program that calls this has asked pax-boot's settled answer
+/// first, which knows more than the look at pax-boot's records here.
+pub fn enroll_target(path: str) -> Taken {
+    if (os_euid() else 1) != 0 { return apart("it needs root") }
+    if !in_memory() { return apart("the running system is not the installer's medium") }
+    if path != TARGET { return apart("{path} is not {TARGET}") }
+    enroll(path, 0, "")
+}
+
+fn apart(why: str) -> Taken { refuse(nobody().taken.seen, -1, "target-lock-session", why) }
+
+/// Whether the running root is the memory file system that the kernel fills from the medium.
+fn in_memory() -> bool {
+    let all = fs_read_text("/proc/self/mountinfo") else |_| { return false }
+    var roots = 0
+    var memory = false
+    for line in all.split("\n") {
+        let f = line.split(" ")
+        if f.len < 5 || f[4] != "/" { continue }
+        roots += 1
+        memory = line.contains(" - rootfs rootfs ")
+    }
+    roots == 1 && memory
+}
+
+/// Unfinished work of the other programs on the held `root`: the word and what it is, or "" twice.
+fn beside(root: int, owner: int) -> (str, str) {
+    let p = packages(root, owner)
+    if p.state == "blocked" { return ("recovery-needed", copy p.why) }
+    for path in ["var/lib/pax-upgrade/armed", "etc/pax-install/upgrading"] {
+        if there(root, path) { return ("image-upgrade-armed", "/{path} is there") }
+    }
+    if there(root, "var/lib/pax-boot/attempts") { return ("boot-unsettled", "a kernel trial is counted") }
+    if !there(root, "var/lib/pax-boot/state") { return ("", "") }
+    let r = fs_fstat_record(root) else |_| { return ("boot-unsettled", "the root cannot be read") }
+    let dir = place(root, "var/lib/pax-boot")
+    defer close(dir.fd)
+    if dir.is != "there" { return ("boot-unsettled", "/var/lib/pax-boot is not a directory") }
+    let t = record_in(dir.fd, "state", r[9], owner, CURRENT_MOST)
+    let text = str_from_utf8(t.bytes) else |_| ""
+    var none = 0
+    for line in text.split("\n") {
+        if line == "pending -" || line == "trial -" { none += 1 }
+    }
+    if t.why != "" || none != 2 { return ("boot-unsettled", "/var/lib/pax-boot/state has a switch or a trial") }
+    ("", "")
+}
+
+/// Whether `path` is there, or cannot be looked at.
+fn there(root: int, path: str) -> bool {
+    let cut = path.rfind("/") else 0
+    let dir = place(root, path[0..cut])
+    defer close(dir.fd)
+    if dir.is != "there" { return dir.is != "gone" }
+    name_in(dir.fd, path[cut + 1..]).is != "gone"
+}
+
+/// Take the locks that the package tool and pax-boot have for themselves, where they are, so that a copy that does not
+/// know this one is kept out: "", `locked`, or another word. They stay held until this program ends.
+fn private_locks(root: int) -> str {
+    for name in ["paxage", "pax-boot"] {
+        let dir = place(root, "var/lib/{name}")
+        defer close(dir.fd)
+        if dir.is == "gone" || dir.is == "there" && name_in(dir.fd, "lock").is == "gone" { continue }
+        let fd = if dir.is == "there" { fs_open_at(dir.fd, "lock", FILE, 0) else |_| -1 } else { -1 }
+        if fd < 0 { return "target-lock-unreadable" }
+        let word = lock_try(fd, 2)
+        if word != "" { return word }
+    }
+    ""
+}
+
+/// Give the root at `path` the lock of partition `uuid` and hold it, all files `owner`'s. With no `uuid` it is the
+/// partition the root is proven to be on. Nothing is made beside unfinished work of another program.
 pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
     let claim = fs_open_mode(path, DIR) else |e| {
         return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
@@ -18,9 +94,13 @@ pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
     if word != "" { return refuse(look(path, owner), claim, word, CLAIM_HELD) }
     let s = look(path, owner)
     if !same_object(claim, s.root) { return refuse(s, claim, "target-lock-changed", "{path} is another directory now") }
+    let proof = if uuid == "" then prove(s.root) else unproven("")
+    defer proof_close(proof)
+    if proof.why != "" { return refuse(s, claim, "target-disk-unproven", copy proof.why) }
+    let of = if uuid == "" then copy proof.uuid else uuid
     let marked = s.state == "lock-only" || s.state == "complete"
-    if marked && s.uuid != uuid {
-        return refuse(s, claim, "target-lock-foreign", "the marker names {s.uuid}, the disk is {uuid}")
+    if marked && s.uuid != of {
+        return refuse(s, claim, "target-lock-foreign", "the marker names {s.uuid}, the disk is {of}")
     }
     if !marked && s.state != "absent" && s.state != "incomplete" {
         return refuse(s, claim, "target-lock-{s.state}", copy s.why)
@@ -29,11 +109,15 @@ pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
         look_close(s)
         return lock_taken(path, owner, claim)
     }
+    let (busy, what) = beside(s.root, owner)
+    if busy != "" { return refuse(s, claim, busy, what) }
+    let held = private_locks(s.root)
+    if held != "" { return refuse(s, claim, held, "the lock of the package tool or of pax-boot") }
     // Both leftovers are looked at before either is touched.
-    let why = leftovers(path, owner, s.root, uuid)
+    let why = leftovers(path, owner, s.root, of)
     if why != "" { return refuse(s, claim, "target-lock-residue", why) }
     let mask = os_umask(0) else 0
-    let wrong = if marked then "" else publish(path, uuid)
+    let wrong = if marked then "" else publish(path, of)
     if wrong != "" {
         let _old = os_umask(mask) else 0
         return refuse(s, claim, "target-lock-io", wrong)
@@ -42,20 +126,20 @@ pub fn enroll(path: str, owner: int, uuid: str) -> Taken {
     let t = lock_taken(path, owner, claim)
     if t.word != "" { return t }
     lockstep.done("taken")
-    let last = witness_made(path, uuid)
+    let last = witness_made(path, of)
     let _old = os_umask(mask) else 0
     if last != "" { return refuse(t.seen, claim, "target-lock-io", last) }
     // The facts changed with the witness: look again, and keep the lock that is held.
     let end = look(path, owner)
-    let sound = end.state == "complete" && end.uuid == uuid && same_object(end.lock, t.seen.lock)
+    let sound = end.state == "complete" && end.uuid == of && same_object(end.lock, t.seen.lock)
     let state = copy end.state
     let facts = copy end.facts
     look_close(end)
     if !sound { return refuse(t.seen, claim, "target-lock-changed", "it is {state} after its lock was made") }
-    var held = copy t.seen
-    held.state = state
-    held.facts = facts
-    Taken { word: "", code: 0, why: "", seen: held, claim: claim }
+    var now = copy t.seen
+    now.state = state
+    now.facts = facts
+    Taken { word: "", code: 0, why: "", seen: now, claim: claim }
 }
 
 /// The ordinary way to the lock, under a claim that is already held.
