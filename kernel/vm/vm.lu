@@ -226,7 +226,7 @@ const M_SHARED: u64 = 0x100
 const M_MAYWRITE: u64 = 0x200 // a shared mapping that may be made writable
 const A_REMAP: u64 = 6080 // px62: mremap's census: calls served, grown in place, moved
 const A_MAPS_TOP: u64 = 6083 // px62: one past the highest record made since the last `drop_all` (0: none), so a process with no record pays nothing per page
-const A_SHORT: u64 = 6097 // pax#1103: bit 0, the last touch had no memory; above it the pid that was said of
+const A_SHORT: u64 = 6098 // pax#1103: bit 0, the last touch had no memory; above it the pid that was said of; after kernel/files' A_FDSEQ
 const ADDR: u64 = 0x000ffffffffff000 // a leaf's frame (kernel/paging's)
 /// px62: `fault`'s answers: the program's to die of (SIGSEGV), backed
 /// (the access runs again), a page past its file's end (SIGBUS).

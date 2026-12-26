@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Two parts of the kernel no longer share one word of each process's record.** The mark that a touch of memory found none left
+  (kernel/vm) and the count that tells a reader without the kernel lock whether a descriptor's words are whole (kernel/files) were
+  both word 6097. The first wrote over the second, so when memory had just run out a small read could take a descriptor that was
+  still being changed for a whole one; and the line that says the last 8 MiB are root's was sometimes left out. The mark has word
+  6098 now, and AREA-WORDS (tests/mpx6-smp) is red when a word has two names.
+
 - **A read of `/dev/mouse0` takes no memory** (#1132). The first read of a record in a boot took a page and kept it until the
   machine stopped. If there was no page to take, the refusal was remembered as if it were one and the record went to physical
   page 0, which the kernel does not own: **on a machine started by BIOS, where that page is not mapped, the kernel panicked** (a page fault
