@@ -500,7 +500,10 @@ fn arm(mut u: Up, reboot: bool) -> int {
         durable_text("{st}/staged.sha256", "{digest} {size}\n") else |_| { return refuse("arm", "{st}/staged.sha256 could not be written") }
         fs_remove(sums) else |_| {}
     }
-    if !admission.image() { fs_set_owner(staged, 0, 0, false) else |_| { return refuse("arm", "{staged} could not be made root's") } }
+    // The rows run by an ordinary user, and only those, have another owner and cannot do this.
+    if admission.owner() == 0 {
+        fs_set_owner(staged, 0, 0, false) else |_| { return refuse("arm", "{staged} could not be made root's") }
+    }
     fs_set_mode(staged, 384) else |_| { return refuse("arm", "{staged} could not be made 0600") }
     let back = hash_file(staged) else |_| "unreadable"
     if back != digest {
