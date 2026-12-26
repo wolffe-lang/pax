@@ -1,10 +1,51 @@
 //! The marker's text (docs/BOOT.md, "One lock for an installed system").
 
+const FIRST: str = "pax-target-lock "
+const SECOND: str = "partuuid "
+const LENGTH: int = 64
+const ZERO: str = "00000000-0000-0000-0000-000000000000"
+
 /// What a marker's bytes are: `v1` with its partition's UUID, `other` for a later version, or `bad`.
 pub struct Marker { kind: str, uuid: str }
 
+fn bad() -> Marker { Marker { kind: "bad", uuid: "" } }
+
+/// A partition's unique GUID as the marker spells it: lowercase, 8-4-4-4-12, not zero.
+fn uuid_ok(s: str) -> bool {
+    if s.len != 36 || s == ZERO { return false }
+    let b = s.bytes()
+    for i in 0..36 {
+        let c = b[i] as int
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false }
+        } else if (c < 48 || c > 57) && (c < 97 || c > 102) {
+            return false
+        }
+    }
+    true
+}
+
 /// The marker for the root partition whose unique GUID is `uuid` (lowercase).
-pub fn marker_text(uuid: str) -> str { "" }
+pub fn marker_text(uuid: str) -> str { "{FIRST}1\n{SECOND}{uuid}\n" }
+
+/// Whether `s` is a version after 1: a decimal without leading zeros, of at most nine digits.
+fn later(s: str) -> bool {
+    if s.len == 0 || s.len > 9 || s == "1" { return false }
+    let b = s.bytes()
+    if b[0] as int == 48 { return false }
+    for x in b { if x as int < 48 || x as int > 57 { return false } }
+    true
+}
 
 /// Read a marker. Only version 1's exact 64 bytes are `v1`.
-pub fn marker_read(b: List[byte]) -> Marker { Marker { kind: "unanswered", uuid: "" } }
+pub fn marker_read(b: List[byte]) -> Marker {
+    let text = str_from_utf8(b) else |_| { return bad() }
+    if !text.starts_with(FIRST) { return bad() }
+    let end = text.find("\n") else -1
+    if end < 0 { return bad() }
+    if later(text[FIRST.len..end]) { return Marker { kind: "other", uuid: "" } }
+    if b.len != LENGTH { return bad() }
+    let uuid = text[LENGTH - 37..LENGTH - 1]
+    if !uuid_ok(uuid) || text != marker_text(uuid) { return bad() }
+    Marker { kind: "v1", uuid: uuid }
+}
