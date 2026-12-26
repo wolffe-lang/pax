@@ -732,7 +732,7 @@ PY
         # --- T12: whose the last memory is ----------------------------------------------------
         ref=$out/floor
         mkdir -p "$ref"
-        for part in mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid execs crowd rootend; do
+        for part in $(sed -n 's#^/bin/floor ##p' "$list"); do
             lk=$(linux_line "/bin/floor $part")
             [ -z "$lk" ] || cp "$lx/$lk.out" "$ref/$part.out"
         done
