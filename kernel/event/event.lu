@@ -183,7 +183,7 @@ fn put_vw(v: u64, w: u64, x: u64) {
 /// Open file `v`, just made for one, is a counter holding `init` (px52: a
 /// semaphore when `sem`).
 pub fn ev_start(v: u64, init: u64, sem: bool) {
-    put_vw(v, V_VALUE, init)
+    put_vw(v, V_VALUE, vw(v, V_VALUE) + init)
     put_vw(v, V_ADDS, 0)
     put_vw(v, V_TAKES, 0)
     put_vw(v, V_SEM, if sem { 1 } else { 0 })
