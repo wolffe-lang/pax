@@ -322,14 +322,13 @@ static void ask_books(void)
         S->got = S->want;
 }
 
-/* MemAvailable, once it is no more than 4 MiB below `was`, or as it is after 5 s: what an ended program held may come
-   back a little later. */
-static long settled(long was)
+/* A figure of /proc/meminfo two seconds after what it is to show. What an ended program held may come back a little later,
+   and Linux brings its counts together once a second (sysctl/vm: stat_interval). It is read once: a loop that ends when
+   the figure is good enough reports the limit and not the figure. */
+static long settled(const char *key)
 {
-    long until = now_ms() + 5000, a;
-    while ((a = mem("\nMemAvailable:")) < was - 4096 && now_ms() < until)
-        usleep(10000);
-    return a;
+    usleep(2000000);
+    return mem(key);
 }
 
 /* **Opening /proc/meminfo takes a frame**, for its text is made there. An ordinary program that is refused memory cannot
@@ -448,12 +447,12 @@ static void takes(void)
 /* A file of SHM MiB in memory: by how much Shmem grew; -1 without such a line. */
 static long shmem(void)
 {
-    long was = mem("\nShmem:");
+    long was = settled("\nShmem:");
     int f = open("/tmp/shm", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     for (size_t i = 0; i < SHM * MIB; i += sizeof buf)
         write(f, buf, sizeof buf);
     close(f);
-    return was < 0 ? -1 : mem("\nShmem:") - was;
+    return was < 0 ? -1 : settled("\nShmem:") - was;
 }
 
 /* Take KiB, touched, and keep them. */
@@ -633,7 +632,7 @@ static int run(void)
         long until = now_ms() + 20000;
         while (S->done[0] < 1 && now_ms() < until)
             usleep(1000);
-        half = settled(available);
+        half = settled("\nMemAvailable:");
         S->round = 1;
     }
     for (long until = now_ms() + 30000; kept && !readable(asker.up, 0) && now_ms() < until; sched_yield())
@@ -666,7 +665,7 @@ static int run(void)
         if (S->got == S->want)
             S->err = S->sig = 0;
         say("gives: %s starts %d: processes %d killed %d\n", scene, 2 * STARTS, S->begun, S->killed);
-        say("gives: %s available %ld then %ld then %ld\n", scene, available, half, settled(half));
+        say("gives: %s available %ld then %ld then %ld\n", scene, available, half, settled("\nMemAvailable:"));
     }
     if (!came)
         snprintf(b, sizeof b, "ended");
