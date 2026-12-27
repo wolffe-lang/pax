@@ -2329,7 +2329,8 @@ const SIDE_FRAMES: u64 = 32 // MAX_INODES / 512
 const SIDE_PER: u64 = 512
 const VF_HASH: u64 = 96 // the hash's two frames: BUCKETS chain heads (a record + 1)
 const BUCKETS: u64 = 1024
-const VF_HAND: u64 = 100 // page clock: record to try next
+const VF_HAND: u64 = 100 // page clock: the hash's chain to go on with
+const VF_FILE: u64 = 102 // the record + 1 in that chain to try next
 const VF_PAGE: u64 = 101 // next leaf in that record
 const VF_CURSOR: u64 = 98
 const VF_SEQ: u64 = 99 // px67: the last mount's M_SEQ
@@ -2552,7 +2553,29 @@ fn stamp(i: u64) {
 
 fn bucket(v: u64, ino: u64) -> u64 {
     let h = ((ino & 0xffffffff) * 0x9e3779b1 + v) >> 11
-    vf(VF_HASH + (h % BUCKETS) / SIDE_PER) + hh() + (h % SIDE_PER) * 8
+    chain(h % BUCKETS)
+}
+
+/// The word that holds chain `b`'s first record + 1.
+fn chain(b: u64) -> u64 {
+    vf(VF_HASH + b / SIDE_PER) + hh() + (b % SIDE_PER) * 8
+}
+
+/// From chain `b` on to the next one that has a record, at most `most` chains
+/// on: that chain, and how many it was. Few of the 1,024 have one on a machine
+/// that has read few files, so an empty one costs a load and no more.
+fn onward(b: u64, most: u64) -> (u64, u64) {
+    let lo = vf(VF_HASH) + hh()
+    let hi = vf(VF_HASH + 1) + hh()
+    var c = b
+    var k: u64 = 0
+    while k < most {
+        c += 1
+        if c == BUCKETS { c = 0 }
+        k += 1
+        if rd(if c < SIDE_PER { lo + c * 8 } else { hi + (c - SIDE_PER) * 8 }) != 0 { break }
+    }
+    (c, k)
 }
 
 fn now_s() -> u64 {
@@ -2830,11 +2853,17 @@ pub fn cache_free() -> u64 {
         return 0
     }
     var n: u64 = 0
-    var i: u64 = 0
-    let top = st_now(S_NEXT)
-    while i < top {
-        if gives(i, true) { n += ig(i, I_BLOCKS) }
-        i += 1
+    var b = BUCKETS - 1
+    var left = BUCKETS
+    while left > 0 {
+        let (c, k) = onward(b, left)
+        b = c
+        left -= k
+        var r = rd(chain(b))
+        while r != 0 {
+            if gives(r - 1, true) { n += ig(r - 1, I_BLOCKS) }
+            r = side(r - 1) >> SD_NEXT_SHIFT
+        }
     }
     n
 }
@@ -2859,33 +2888,49 @@ pub fn give_back(n: u64) -> u64 {
 }
 
 /// Take back up to `n` clean leaves without I/O or allocation, from where the
-/// last taking stopped, once round the whole table if need be. Leaves read
+/// last taking stopped, once round all files of volumes if need be. They are
+/// found by the hash that `vbound` looks them up in, chain by chain: the inode
+/// table has the files in memory too, up to 16,384 of them, which can give
+/// nothing, and a write that a full file system refuses comes here every time.
+/// Leaves read
 /// since the last look are passed by once, for as long as 4 looks a page
 /// last; then the next ones go, so that a cache much larger than what is
-/// asked for is not walked. Dirty leaves wait for writeback. When the table
-/// has been gone round and leaves were passed by, it is gone round once more
+/// asked for is not walked. Dirty leaves wait for writeback. When all files
+/// have been gone round and leaves were passed by, they are gone round once more
 /// and none is: fewer than `n` is said only when there are no more. The
 /// two rounds together look at 5 `n` + 2048 clean leaves at the most.
 fn back(n: u64, whole: bool, keep: bool) -> u64 {
-    let top = st_now(S_NEXT)
-    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return 0 }
-    var i = vf(VF_HAND)
+    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 { return 0 }
+    var b = vf(VF_HAND)
     var pg = vf(VF_PAGE)
+    // the record it stopped at may have gone since, or stand for another file: the chain then begins anew
+    let stop = vf(VF_FILE)
+    var r = rd(chain(b))
+    var at_stop = r
+    while at_stop != 0 && at_stop != stop { at_stop = side(at_stop - 1) >> SD_NEXT_SHIFT }
+    if at_stop == 0 { pg = 0 } else { r = at_stop }
     var got: u64 = 0
-    var passed: u64 = 0
+    var passed: u64 = 0 // chains gone through: one more than there are, for the first was entered in its middle
     var spare = n * 4 + 2048
     var spared = false
-    while got < n && (passed <= top || spared) {
-        if passed > top {
+    while got < n && (passed <= BUCKETS || spared) {
+        if passed > BUCKETS {
             passed = 0
             spare = 0
             spared = false
         }
-        if i >= top { i = 0 }
-        if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
-            i += 1
+        if r == 0 {
+            let (c, k) = onward(b, BUCKETS + 1 - passed)
+            b = c
+            passed += k
+            r = rd(chain(b))
             pg = 0
-            passed += 1
+            continue
+        }
+        let i = r - 1
+        if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
+            r = side(i) >> SD_NEXT_SHIFT
+            pg = 0
             continue
         }
         bar_readers(i)
@@ -2914,7 +2959,8 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
         if ig(i, I_BLOCKS) == 0 { cut(i, 0) }
         unbar_readers(i)
     }
-    put_vf(VF_HAND, i)
+    put_vf(VF_HAND, b)
+    put_vf(VF_FILE, r)
     put_vf(VF_PAGE, pg)
     got
 }
