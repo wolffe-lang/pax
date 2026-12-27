@@ -100,13 +100,13 @@ pub fn remap_words(root: u64) -> u64 {
         if predicted != va { testwords.rm_count(26) }
         testwords.rm_count(29)
     }''')
-    after('vm', 'fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64) -> bool {', '    testwords.rm_stage(16, pml4)')
-    edit('vm', 'if !map_like(pml4, pg, lf) {', 'if testwords.rm_fail(true) || !map_like(pml4, pg, lf) {')
-    after('vm', 'fn move_pages(pml4: u64, from: u64, to: u64, n: u64) -> bool {', '    testwords.rm_stage(32, pml4)')
+    after('vm', 'fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64, root: bool) -> bool {', '    testwords.rm_stage(16, pml4)')
+    edit('vm', 'if !map_like(pml4, pg, lf, root) {', 'if testwords.rm_fail(true) || !map_like(pml4, pg, lf, root) {', 'map_run')
+    after('vm', 'fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {', '    testwords.rm_stage(32, pml4)')
     if 'fn stage_move(' in text:
         after('vm', '    while pg < hi {', '        testwords.rm_count(9)', 'stage_move')
         edit('vm', 'if !stage_leaf(', 'if testwords.rm_fail(false) || !stage_leaf(', 'stage_move')
-        after('vm', '    if !stage_move(pml4, from, to, n) { return false }', '    testwords.rm_pause(to)')
+        after('vm', '    if !stage_move(pml4, from, to, n, root) { return false }', '    testwords.rm_pause(to)')
     else:
         after('vm', '    var k: u64 = 0', '    testwords.rm_pause(to)', 'move_pages')
         after('vm', '    while k < n {', '        testwords.rm_count(9)', 'move_pages')
