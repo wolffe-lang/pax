@@ -1449,6 +1449,24 @@ pub fn fault_trap(a: u64, pml4: u64, pg: u64, err: u64) -> u64 {
     fault(a, pml4, pg, err & PF_W != 0)
 }
 
+/// Frames asked of the disk cache for one touch: the page, its tables and some for the touches after it.
+const TOUCH_FRAMES: u64 = 64
+
+/// `fault_once`; when it found no frame, the disk cache gives some back for
+/// this thread (kernel/tree's `give_back`) and it is tried again. Here and
+/// not only where a refused touch or call ends: a page that the kernel
+/// touches for a program (`read` into one never touched) has no such end.
+pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
+    let r = fault_once(a, pml4, pg, write)
+    if r == F_OK || get(a, A_SHORT) & 1 == 0 || tree.give_back(TOUCH_FRAMES) == 0 {
+        return r
+    }
+    put(a, A_SHORT, get(a, A_SHORT) & !1)
+    let again = fault_once(a, pml4, pg, write)
+    if again == F_OK { frames.forget() } // the refusal was answered
+    again
+}
+
 /// A touch of user page `pg` of the space at `pml4` that faulted (or
 /// that kernel/uaccess is about to make), a write when `write`: F_OK
 /// when the page is backed now (a page of a range backed on touch, px34;
@@ -1457,7 +1475,7 @@ pub fn fault_trap(a: u64, pml4: u64, pg: u64, err: u64) -> u64 {
 /// end (or no frame to fill it with), F_NO when it is the program's to
 /// die of (SIGSEGV). The module's header says how a record's page is
 /// filled.
-pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
+fn fault_once(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
     if pg >= paging.USER_TOP {
         return F_NO
     }
