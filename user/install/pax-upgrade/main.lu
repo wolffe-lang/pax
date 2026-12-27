@@ -823,8 +823,7 @@ fn boot_hook(mut u: Up) -> int {
     // A root that has no lock and never staged anything may be no installed system: nothing to do, nothing to say.
     let path = if u.root == "" then "/" else copy u.root
     if !fs_is_dir(st) && targetlock.unmarked(path, admission.owner()) { return 0 }
-    let refused = enter(mut u, "boot", u.root)
-    if refused != 0 { return refused }
+    let _refused = enter(mut u, "boot", u.root)
     if !fs_is_dir(st) { return 0 }
     let _w = work_dir(mut u) else |_| { print("pax-upgrade: boot: no work directory under /tmp"); return 1 }
     let (dev, _m, _s, why) = installed_disk(u)
