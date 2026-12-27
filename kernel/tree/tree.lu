@@ -1516,6 +1516,9 @@ fn write_barred(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
 /// `ftruncate`: file `i` is `size` bytes long: cut (its frames past
 /// that given back), or longer by a hole. -EFBIG past the largest file.
 pub fn truncate(i: u64, size: u64) -> u64 {
+    if size == 0 {
+        return truncate_barred(i, size)
+    }
     bar_readers(i)
     let r = truncate_barred(i, size)
     unbar_readers(i)
