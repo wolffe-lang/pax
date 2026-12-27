@@ -11,7 +11,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
 @@ -526,3 +526,4 @@
-     var i: u64 = 0
+     var i: u64 = 0 // as it was
      while i < RESV {
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
