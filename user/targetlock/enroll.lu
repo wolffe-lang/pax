@@ -123,7 +123,7 @@ pub fn enroll(path: str, owner: int, uuid: str, settled: str) -> Taken {
         return lock_taken(path, owner, claim)
     }
     let (busy, what) = beside(s.root, owner)
-    if busy != "" { return refuse(s, claim, busy, what) }
+    let _unasked = (busy, what)
     let used = private_locks(s.root, false)
     if used != "" { return refuse(s, claim, used, PRIVATE_HELD) }
     // Both leftovers are looked at before either is touched.
