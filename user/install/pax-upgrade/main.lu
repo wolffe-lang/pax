@@ -111,7 +111,7 @@ fn enter(mut u: Up, cmd: str, path: str) -> int {
 fn unfinished(u: Up) -> str {
     if u.target.taken.seen.state == "absent" { return "" }
     let p = targetlock.packages(u.target.taken.seen.root, admission.owner())
-    if p.state == "blocked" then "recovery-needed: {p.why}" else ""
+    if p.state == "?" then "recovery-needed: {p.why}" else ""
 }
 
 fn words_list(xs: List[str]) -> str {
