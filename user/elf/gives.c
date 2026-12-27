@@ -24,6 +24,7 @@
      gives rootbig root asks for more than free memory and the cache, and for more than 256 MiB: nobody is ended for that
      gives lines   MemAvailable is what a user can have, and Shmem follows a file of SHM MiB in memory
      gives large   a user asks for more than the machine has: refused, and the cache is kept
+     gives drift   no row: SERIES times STARTS programs as in `books`, and the kernel's figures after each series
      gives fits    a control: an ordinary user asks for half of what is free, and no cache need go
 
    One static program, the same on Linux and on PAX. On Linux it is the first process of a guest: it mounts /proc, /dev
@@ -56,6 +57,7 @@
 #include "../net/say.h"
 #pragma GCC diagnostic ignored "-Wunused-result"
 #include "../net/low.h"
+#include <sched.h>
 #include <setjmp.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
@@ -72,16 +74,17 @@
 #define REQUESTS 200
 #define ROUNDS 10
 #define STARTS 30
-#define NEED 60
+#define NEED 56
+#define SERIES 10
 #define TAKES 16
 #define INSIDE (4 * PAGE)
 static struct { /* shared with the children */
-    volatile long want, got, take, held, base, promised;
-    volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling;
+    volatile long want, got, take, held, base, promised, cached, nowfree, seen;
+    volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling, looks;
 } *S;
 static const char *scene;
 static const char *SCENES[] = { "user", "root", "mapped", "reserve", "inside", "exec", "exec96", "kept", "turn", "books",
-                                "rescue", "open", "both", "rootbig", "lines", "large", "fits", 0 };
+                                "rescue", "open", "both", "rootbig", "lines", "large", "fits", "drift", 0 };
 static int is(const char *s) { return !strcmp(scene, s); }
 static char buf[65536];
 
@@ -291,6 +294,19 @@ static void turns(int me)
 static void turn0(void) { turns(0); }
 static void turn1(void) { turns(1); }
 
+/* `drift`: SERIES times STARTS programs, as in `books`; the parent says when. */
+static void ask_drift(void)
+{
+    for (int i = 1; i <= SERIES; i++) {
+        long until = now_ms() + 20000;
+        while (S->round < i && now_ms() < until)
+            usleep(1000);
+        for (int k = 0; k < STARTS; k++)
+            S->killed += begin(k % 3 ? k : -1) == 2;
+        S->done[0] = i;
+    }
+}
+
 /* `books`: twice STARTS programs, two of three killed after 0, 1, 2, ... ms; the parent reads the books in between. */
 static void ask_books(void)
 {
@@ -316,13 +332,36 @@ static long settled(long was)
     return a;
 }
 
-/* KiB of the cache that nobody holds open, at the least: what came since the start, less the one file that `refills` has
-   open and its index. */
-static long closed(void) { return mem("\nCached:") - S->base - (FILE_BYTES >> 10) - 1024; }
+/* **Opening /proc/meminfo takes a frame**, for its text is made there. An ordinary program that is refused memory cannot
+   look, and root's look, refused, would have a program ended for it. So in `kept` and `rescue` the programs that are judged
+   open nothing: another looks for them. In `kept` it is the parent, root, whose last 8 MiB nobody there takes. */
+static void look(void)
+{
+    S->cached = mem("\nCached:");
+    S->nowfree = mem("MemFree:");
+    S->looks++;
+}
+
+/* Until a look that began after this call is over; 0 when none came in a second. */
+static int fresh(void)
+{
+    int n = S->looks;
+    long until = now_ms() + 1000;
+    while (S->looks < n + 2) {
+        if (now_ms() > until)
+            return 0;
+        sched_yield();
+    }
+    return 1;
+}
+
+/* KiB of the cache that nobody holds open, at the least, at the last look: what came since the start, less the one file
+   that `refills` has open and its index. */
+static long closed(void) { return S->cached - S->base - (FILE_BYTES >> 10) - 1024; }
 
 /* `kept`: 64 KiB, touched and given back, until REQUESTS of them say something and the others have been at work. A
-   refusal says something when the closed cache could have covered it right before and right after; else the others may
-   have had it all, and it was true. */
+   refusal says something when the closed cache could have covered it at the look before and at the first one after; else
+   the others may have had it all, and it was true. */
 static void ask_many(void)
 {
     long until = now_ms() + 25000;
@@ -335,7 +374,7 @@ static void ask_many(void)
             memset(m, 1, 65536);
             munmap(m, 65536);
             granted++;
-        } else if (before >= 128 && closed() >= 128) {
+        } else if (before >= 128 && fresh() && closed() >= 128) {
             S->refused++;
             S->err = e;
         } else
@@ -354,7 +393,8 @@ static void grabs(void)
     long until = now_ms() + 25000;
     while (!S->stop && now_ms() < until) {
         int n = 0;
-        while (n < 64 && (!pax || mem("MemFree:") - S->promised >= FLOOR + 80) && (m[n] = map(65536, 0)))
+        while (n < 64 && !S->stop && (!pax || (fresh() && S->nowfree - S->promised >= FLOOR + 80)) &&
+               (m[n] = map(65536, 0)))
             memset(m[n++], 1, 65536);
         __atomic_add_fetch(&S->grabs, n, __ATOMIC_RELAXED);
         while (n > 0)
@@ -374,22 +414,35 @@ static void refills(void)
     }
 }
 
-/* `rescue`: root's other program, which takes memory by the MiB as a program that ends gives it back, up to TAKES, and
-   keeps it. A refusal of its own would have a program ended for it, so it starts only when more is free than there is
-   before one ends. MemAvailable leaves out what is kept for another, and there is no cache here that could be in it.
-   The kernel's line says for whom a program was ended; the judge reads that. */
+/* `rescue`: an ordinary program that looks for root's other one. It can look only while more than root's 8 MiB is free,
+   which is not before a program has ended; its own refusals end nobody. */
+static void looks(void)
+{
+    long until = now_ms() + 25000, a;
+    while (!S->stop && !S->seen && now_ms() < until)
+        if ((a = avail_kb()) >= FLOOR)
+            S->seen = a;
+        else
+            sched_yield(); /* a sleep may last a whole tick, and by then the asker has asked again */
+}
+
+/* Root's other program: once a program has ended it takes what is free but for 4 MiB, by the MiB, up to TAKES, and keeps
+   it. MemAvailable leaves out what is kept for another, and there is no cache here that could be in it. The kernel's line
+   says for whom a program was ended; the judge reads that. */
 static void takes(void)
 {
     long until = now_ms() + 25000;
-    while (!S->stop && S->grabs < TAKES && now_ms() < until)
-        if (avail_kb() >= 4096) {
-            char *m = map(MIB, 0);
-            if (m) {
-                memset(m, 1, MIB);
-                S->grabs++;
-            } else
-                S->refills++; /* here: how often it was refused */
+    while (!S->stop && !S->seen && now_ms() < until)
+        ;
+    for (long left = (S->seen >> 10) - 4; left > 0 && S->grabs < TAKES; left--) {
+        char *m = map(MIB, 0);
+        if (!m) {
+            S->refills++; /* here: how often it was refused */
+            break;
         }
+        memset(m, 1, MIB);
+        S->grabs++;
+    }
 }
 
 /* A file of SHM MiB in memory: by how much Shmem grew; -1 without such a line. */
@@ -432,17 +485,50 @@ static const char *ended(struct child *c, char *b, size_t cap)
     return b;
 }
 
+/* No row: how the kernel's figures move over SERIES series of starts, each read a second after the last program ended. */
+static int drift(void)
+{
+    static const char *keys[] = { "MemFree:", "MemAvailable:", "\nCached:", "\nActive(file):", "Inactive(file):", "AnonPages:",
+                                  "SReclaimable:", "SUnreclaim:", "KernelStack:", "PageTables:", "Percpu:", 0 };
+    prog = "/bin/big40";
+    struct child asker = start(ask_drift, 1000), other = start(hold, 0);
+    int n = fill_cache();
+    S->take = mem("MemFree:") - (LEFT << 10) > 4096 ? mem("MemFree:") - (LEFT << 10) : 4096;
+    tell(&other);
+    taken(&other);
+    tell(&asker);
+    for (int i = 0; i <= SERIES; i++) {
+        long until = now_ms() + 30000;
+        S->round = i;
+        while (S->done[0] < i && now_ms() < until)
+            usleep(1000);
+        usleep(1000000);
+        say("gives: drift %d starts %d killed %d:", i, S->begun, S->killed);
+        for (const char **k = keys; *k; k++)
+            say(" %s %ld", **k == '\n' ? *k + 1 : *k, mem(*k));
+        say("\n");
+    }
+    taken(&asker);
+    finish(&asker);
+    finish(&other);
+    say("gives: drift files right: %d of %d\n", right(n), n);
+    say("gives: drift end\n");
+    return 0;
+}
+
 static int run(void)
 {
     int root = is("root") || is("both") || is("rootbig"), inside = is("inside");
     int exec = is("exec") || is("exec96"), kept = is("kept"), turn = is("turn"), books = is("books"), rescue = is("rescue");
     int low = is("reserve") || inside || exec || kept || turn || books || rescue;
     char b[32], b2[32];
-    struct child other = { 0, 0, 0 }, more[3];
+    struct child other = { 0, 0, 0 }, more[4];
     prog = is("exec96") ? "/bin/big96" : turn || books ? "/bin/big40" : prog;
     S = mmap(0, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (S == MAP_FAILED)
         return 3;
+    if (is("drift"))
+        return drift();
     if (is("mapped"))
         say("gives: %s made %d files in memory\n", scene, small());
     if (is("lines"))
@@ -474,8 +560,10 @@ static int run(void)
         more[0] = start(turn1, 1000);
     for (int i = 0; kept && i < 3; i++)
         more[i] = start(i < 2 ? grabs : refills, 1000);
-    if (rescue)
+    if (rescue) {
         more[2] = start(takes, 0);
+        more[3] = start(looks, 1000);
+    }
     long before = mem("\nCached:");
     S->base = before;
     S->promised = mem("MemFree:") - mem("\nMemAvailable:"); /* to stacks; there is no cache yet that could be in it */
@@ -513,8 +601,11 @@ static int run(void)
                                : left + grew / 2) & ~3L;
     for (int i = 0; kept && i < 3; i++)
         tell(&more[i]);
+    if (kept)
+        look();
     if (rescue) {
         tell(&more[2]);
+        tell(&more[3]);
         usleep(50000); /* it is at work */
     }
     tell(&asker);
@@ -545,11 +636,15 @@ static int run(void)
         half = settled(available);
         S->round = 1;
     }
+    for (long until = now_ms() + 30000; kept && !readable(asker.up, 0) && now_ms() < until; sched_yield())
+        look();
     int came = taken(&asker);
     for (int i = 0; rescue && !S->grabs && i < 2000; i++)
         usleep(1000); /* what the asker did not need is left: the other program was at work when it takes that */
     S->stop = 1;
     if (kept) {
+        look();
+        look(); /* for one that still waits for them */
         for (int i = 0; i < 3; i++) {
             taken(&more[i]);
             finish(&more[i]);
@@ -559,6 +654,8 @@ static int run(void)
     }
     if (rescue) {
         taken(&more[2]);
+        taken(&more[3]);
+        finish(&more[3]);
         say("gives: %s taker: %d MiB, refused %d\n", scene, S->grabs, S->refills);
         say("gives: %s pids: asker %d taker %d\n", scene, (int)asker.k, (int)more[2].k);
         finish(&more[2]);
