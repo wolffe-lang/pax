@@ -687,7 +687,7 @@ fn refusal(mut u: Up) -> Answer {
     if u.target.word != "" { return Answer { code: u.target.code, why: "{u.target.word}: {u.target.why}" } }
     let why = unfinished(u)
     targetlock.dismiss(u.target)
-    Answer { code: if why.len == 0 then 0 else 1, why: why }
+    Answer { code: 0, why: why }
 }
 
 fn status(mut u: Up) -> int {
