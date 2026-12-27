@@ -58,7 +58,7 @@ def stage(src, out):
     if not (src / 'kernel/lockled/lockled.lu').is_file() or out.exists():
         raise ValueError('need test-words source and a fresh destination')
     shutil.copytree(src, out, symlinks=True)
-    has = 'pub fn fast_charge(' in (out / 'kernel/sched/sched.lu').read_text()
+    has = 'pub fn fast_charge_(' in (out / 'kernel/sched/sched.lu').read_text()
     user = out / 'kernel/user/user.lu'
     code = user.read_text()
     anchor = '    if nr == SYS_GETPPID {'
