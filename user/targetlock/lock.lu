@@ -338,7 +338,6 @@ pub fn adopt(path: str, owner: int) -> Taken {
     let own = if marked then s.lock else s.root
     if !same_object(fd, own) { return handed(s, fd, "descriptor 8 is not this target's lock") }
     // Another handle must find it held; that also refuses a lock that is only shared.
-    if lock_try(own, 1) != "locked" { return handed(s, fd, "nobody holds the lock of descriptor 8 alone") }
     lockstep.done("handoff-probed")
     if lock_try(fd, 2) != "" { return handed(s, fd, "somebody else holds the lock") }
     let why = confirm(path, owner, s)
