@@ -178,8 +178,10 @@ fn too_large(asked: u64, held: u64) -> bool {
 
 /// A request of root's for `asked` frames was refused, and undone, in the
 /// running thread. What to do: NO, NOW or SOON. The kernel lock held, no
-/// mm word.
-pub fn make(asked: u64) -> int {
+/// mm word. Up to `lack` frames of the program that is ended are kept for
+/// the caller as they come back (kernel/frames' `want`): in the pool another
+/// of root's could have them first, and a second program would end.
+pub fn make(asked: u64, lack: u64) -> int {
     if sched.give_back_ended() > 0 {
         return NOW // one had ended already, and nobody had waited for it yet
     }
@@ -197,6 +199,7 @@ pub fn make(asked: u64) -> int {
     if frames.available() + frames.kept() + all < asked || too_large(asked, held) {
         return NO
     }
+    frames.want(sched.own_space(s), lack)
     end(s, held)
     // # Safety: as above.
     unsafe {
