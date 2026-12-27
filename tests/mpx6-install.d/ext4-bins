@@ -8,16 +8,20 @@ mkdir -p "$out/old" "$out/current" "$out/cc"
 python3 -I "$here/ext4-controls.py" "$out/src"
 printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" >"$out/cc/cc"
 chmod +x "$out/cc/cc"
-for program in pax-rescue pax-boot; do
+for program in pax-rescue; do
     PATH="$out/cc:$PATH" WOLF_STD="$std" "$PAX_WOLF" build --release --no-cache --deny-warnings \
         "$out/src/$program/main.lu" -o "$out/old/$program"
     readelf -hW "$out/old/$program" | grep -E 'Type: +EXEC'
     readelf -lW "$out/old/$program" >"$out/$program.headers"
     if grep -q INTERP "$out/$program.headers"; then exit 1; fi
 done
+# The rows prepare their disks on this host with pax-boot-rows, which stands beside each pax-boot.
+for build in '' rows; do
+    PAX_BOOT_MAIN="$out/src/pax-boot/main.lu" "$here/../../tools/mkpaxboot" "$out/old" $build
+done
 for dest in "$out/old" "$out/current"; do
     cp "$rescue/fsck.ext2" "$disk/paxgpt" "$dest/"
     cp "$shell" "$dest/sh"
 done
-cp "$disk/paxext2" "$disk/paxfat" "$rescue/pax-rescue" "$boot" "$out/current/"
+cp "$disk/paxext2" "$disk/paxfat" "$rescue/pax-rescue" "$boot" "${boot%/*}/pax-boot-rows" "$out/current/"
 sha256sum "$out"/{current,old}/pax-{boot,rescue}
