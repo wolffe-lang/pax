@@ -130,7 +130,11 @@
                         B bytes, D different in MS ms` and `fetch: end`; the
                         exit status is 1 when D is not 0. Two boots that
                         differ only in N give, from the books' `hits`, the
-                        buffer cache's lookups one such read makes.
+                        buffer cache's lookups one such read makes. Such a
+                        pread may be answered before the kernel lock.
+     churn fetchread FILE N
+                        the same, the N reads each an lseek and a read(2),
+                        which the kernel answers under its lock.
      churn fetchfault FILE
                         FILE opened read-only and read once (128 bytes at
                         offset 0: its page made resident, its access time
@@ -1033,8 +1037,13 @@ static int waitrec(const char *mode, const char *dir) {
     return 0;
 }
 
-/* `churn fetch`: one warming read, then N reads of the same 128 bytes, each held to the first. */
-static int fetch(const char *path, long n) {
+static ssize_t from_start(int fd, void *b, size_t n) {
+    return lseek(fd, 0, SEEK_SET) == 0 ? read(fd, b, n) : -1;
+}
+
+/* `churn fetch`: one warming read, then N reads of the same 128 bytes, each held to the first; `churn fetchread`
+   (`locked`): the N by lseek and read(2). */
+static int fetch(const char *path, long n, int locked) {
     char first[128], again[128];
     int fd = open(path, O_RDONLY);
     if (fd < 0) return fail("fetch: open");
@@ -1043,7 +1052,7 @@ static int fetch(const char *path, long n) {
     long diff = 0;
     long long t0 = now_ms();
     for (long i = 0; i < n; i++) {
-        ssize_t r = pread(fd, again, sizeof again, 0);
+        ssize_t r = locked ? from_start(fd, again, sizeof again) : pread(fd, again, sizeof again, 0);
         if (r != b || memcmp(again, first, (size_t)b) != 0) diff++;
     }
     long long ms = now_ms() - t0;
@@ -1057,10 +1066,6 @@ static int fetch(const char *path, long n) {
    first two by lseek and read(2): a small pread64 of a page in memory may be answered before the kernel lock, where
    neither the inode nor the test build's fault is met. The last by pread64, with that page still in memory and the
    inode's block failed: the answer before the lock must refuse it, and the locked one must say EIO. */
-static ssize_t from_start(int fd, void *b, size_t n) {
-    return lseek(fd, 0, SEEK_SET) == 0 ? read(fd, b, n) : -1;
-}
-
 static int fetchfault(const char *path) {
     char first[128], again[128];
     int fd = open(path, O_RDONLY);
@@ -1372,7 +1377,10 @@ int main(int argc, char **argv) {
         return hold(argv[2], atol(argv[3]));
     }
     if (argc == 4 && strcmp(argv[1], "fetch") == 0) {
-        return fetch(argv[2], atol(argv[3]));
+        return fetch(argv[2], atol(argv[3]), 0);
+    }
+    if (argc == 4 && strcmp(argv[1], "fetchread") == 0) {
+        return fetch(argv[2], atol(argv[3]), 1);
     }
     if (argc == 3 && strcmp(argv[1], "fetchfault") == 0) {
         return fetchfault(argv[2]);
@@ -1411,7 +1419,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
-                    "churn waitrec flush|read DIR | churn fetch FILE N | churn fetchfault FILE | "
+                    "churn waitrec flush|read DIR | churn fetch|fetchread FILE N | churn fetchfault FILE | "
                     "churn fetchstat FILE NF NX | churn iocount MNT DEV | "
                     "churn readcoh DIR\n");
     return 2;

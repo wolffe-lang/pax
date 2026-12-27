@@ -450,6 +450,8 @@ def run_case(rows, takes, method="klock", row="klock2"):
                     run_line != f"/bin/churn fetchfault {rows.FETCH_FILE}" or k.get("cmdline") != f"pax.ffino={FF_INO}"
                     or k.get("kernel") != self.ff_kernels["native"]):
                 text = ""  # the row asked for the wrong file, word or kernel: a boot that says nothing
+            if row.startswith("fetchread") and not run_line.startswith("/bin/churn fetchread "):
+                text = ""  # the twin asked for the wrong reads
             return Path("/nonexistent/disk.img"), text, 0
 
         def debugfs_stat(self, disk, path):
@@ -804,6 +806,10 @@ def main():
     ]
     for title, takes, boots, failed, expect in fetch:
         good += check(rows, title, takes, boots, failed, expect, "fetch", "fetch")
+    twin = [("the locked read: " + title, takes, boots, failed, {"FETCH-READ": words["FETCH-PREAD"], "FETCH-PREAD": []})
+            for title, takes, boots, failed, words in fetch]
+    for title, takes, boots, failed, expect in twin:
+        good += check(rows, title, takes, boots, failed, expect, "fetch", "fetchread")
     sc, rt = "PREAD-SIZE-COHERENT", "PREAD-RELATIME"
     readcoh = [
         ("every leg as it should: both rows pass", [readcoh_take()], 1, 0, {sc: ["PASS"], rt: ["PASS"]}),
@@ -993,7 +999,7 @@ def main():
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
     good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1 + 1
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(twin) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1 + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1

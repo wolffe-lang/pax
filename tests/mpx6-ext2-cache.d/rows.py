@@ -204,7 +204,10 @@
 #             boots' own lookups are the same in both and cancel). Red at 4, the inode fetched once for the size and
 #             once for the times; at 2, either fetch left; at 16, eight fetches a read (the size twice in
 #             kernel/files' file_read, twice again in kernel/tree's read, the access time twice and the
-#             modification and change times once each in the relatime test).
+#             modification and change times once each in the relatime test). A small pread64 of a page in memory may
+#             be answered before the kernel lock, so this row holds that answer; the locked one is FETCH-READ's.
+#   fetchread0, fetchread  the same two boots with `churn fetchread`, whose N reads are each an lseek and a read(2).
+#   FETCH-READ  FETCH-PREAD's count and band, of a read the kernel answers under its lock.
 # A read's size and relatime's answer, kept where a read finds them without the inode, must follow every change of them.
 # One boot on the main disk (read-write):
 #   readcoh   `churn readcoh /mnt/tree`: a new file written, read; a write past its end, a shorter truncate, a longer
@@ -314,15 +317,16 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
+        "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
+                "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount",
+                "iocountoff")
 # The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
 # same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
 # of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
 # holds. One lookup a call more or fewer still lands outside (rows-selftest.py proves both at this N).
-# a read's inode fetches (FETCH-PREAD): the reads of the second boot, the file, and the lookups a read may make
+# a read's inode fetches (FETCH-PREAD, FETCH-READ): the reads of the second boot, the file, and the lookups a read may make
 FETCH_N = 10000
 FETCH_FILE = "/mnt/tree/d000/f000"
 FETCH_BAND = (0.0, 0.5)
@@ -1587,15 +1591,16 @@ class Suite:
                  ", ".join(f"{p} ({s})" for p, s in bad[:6]))
 
     def fetch(self, row):
-        """FETCH-PREAD: two boots on the main disk, N reads and none; the books' hits apart over N."""
+        """FETCH-PREAD, or FETCH-READ for `fetchread`: two boots on the main disk, N reads and none; the books' hits
+        apart over N."""
         texts = {}
         for name, n in ((f"{row}0", 0), (row, FETCH_N)):
-            disk, text, rc = self.boot(name, f"/bin/churn fetch {FETCH_FILE} {n}")
+            disk, text, rc = self.boot(name, f"/bin/churn {row} {FETCH_FILE} {n}")
             self.common(name, text, rc, "fetch: end")
             self.fsck(name, disk)
             texts[n] = text
         ok, why = fetch_judge(texts[0], texts[FETCH_N])
-        self.row("FETCH-PREAD", ok, why)
+        self.row({"fetch": "FETCH-PREAD", "fetchread": "FETCH-READ"}[row], ok, why)
 
     def readcoh(self, row):
         """PREAD-SIZE-COHERENT and PREAD-RELATIME: one boot on the main disk, `churn readcoh`."""
@@ -1676,7 +1681,7 @@ class Suite:
 
 
 def fetch_judge(text0, text1):
-    """FETCH-PREAD from the two boots' serial texts: (held, why)."""
+    """FETCH-PREAD or FETCH-READ from the two boots' serial texts: (held, why)."""
     hits, why = [], []
     for n, text in ((0, text0), (FETCH_N, text1)):
         m = re.search(r"^block: vda: .*; cache \d+ buffers, (\d+) hits, ", text, re.M)
@@ -1892,7 +1897,7 @@ def main():
                             "kernel is a test build)")
                 elif r in KLOCK_ROWS:
                     s.klock(r)
-                elif r == "fetch":
+                elif r in ("fetch", "fetchread"):
                     s.fetch(r)
                 elif r == "fetchstat":
                     s.fetchstat(r)
