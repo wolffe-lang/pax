@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The disk cache gives way when a program needs memory.** Pages of files that had been read stayed in memory, and a program was
+  refused although they could have been had again from the disk. Now the clean pages of disk files that nobody holds go first; only
+  when they are not enough is a program refused, or, for a request of root's, an ordinary program ended (pax#1111). What is given
+  back is kept for the one who asked, and two who ask take turns. `MemAvailable` in /proc/meminfo counts what would be given back,
+  and there is a `Shmem` line. Pages of files that are open or mapped do not give way yet.
+
+- **A full file system in memory no longer says ENOSPC while a page of a disk file could be given back for it.** The search for such
+  a page stopped after 2,048 steps, so with many files in memory a write could be refused and the same write granted a moment later.
+  The search now goes by the disk's files alone and finds the page if there is one.
+
 - **The image's `pxg` is paxage v0.6.0, and it can upgrade itself.** `user/pxg.pin` moves from `ed35fd52` (v0.3.0) to `e6101ba4`
   (v0.6.0, the same wolf 0.2.44, lupin 0.1.63 and std pins); the archive digest is `179a00a3…`. At the package maintenance prompt, which
   the word `pax.maintenance=pxg` on the kernel's command line opens, an installed ext3 or ext4 system can now set packages up with
