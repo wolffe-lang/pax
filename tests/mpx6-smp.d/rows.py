@@ -2664,7 +2664,7 @@ elif a.kind == 'exitoff':
     # MEM-EXIT-RACE: that exit against its group's end, an exec and an unmap of its word's page
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     xo = runpy.run_path(str(pathlib.Path(__file__).with_name('exitoff-runtime.py')))
-    evidence = xo['evaluate'](text, N, tsc_hz())
+    evidence = xo['evaluate'](text, N, tsc_hz(), TIMED)
     if a.halted == 0:
         evidence['MM-EXIT-OFFLOCK'].append('guest boot exceeded its bound')
     bad = bad_lines()
@@ -2673,7 +2673,7 @@ elif a.kind == 'exitoff':
             not_asked([row], 'under four processors: no exit inside a sibling\'s hold')
         else:
             say(row, why + ([f'the kernel said: {bad[:3]}'] if bad else []),
-                [xo['race_info' if row == 'MEM-EXIT-RACE' else 'info'](text, tsc_hz())])
+                [xo['race_info'](text, tsc_hz()) if row == 'MEM-EXIT-RACE' else xo['info'](text, tsc_hz(), UNTIMED)])
 elif a.kind == 'execspace':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     evidence = runpy.run_path(str(pathlib.Path(__file__).with_name('exec-runtime.py')))['evaluate'](text, N)
