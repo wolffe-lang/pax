@@ -144,6 +144,7 @@ fn rf_making(i: u64) {
     put_bar(RF_MADE, i + 1)
     let c = rf_word(RF_CTL)
     if c & 7 != 7 { return }
+    testwords.rp_spin((c >> 3) + (c >> 3) / 2) // CONTROL: a slow host, 6 ms more to make the name
     // # Safety: boot/fpu.S's RDTSC.
     put_bar(RF_FROM, unsafe { pax_rdtsc() })
     testwords.rp_spin(c >> 3)
