@@ -346,7 +346,7 @@ static void ask_many(void)
 }
 
 /* Beside it: one that takes what is free, up to 4 MiB, and gives it back, over and over. On PAX it asks only for what an
-   ordinary program can have without the cache. */
+   ordinary program can have without the cache: 64 KiB and their tables. What the asker gives back is hardly more. */
 static void grabs(void)
 {
     char *m[64];
@@ -354,7 +354,7 @@ static void grabs(void)
     long until = now_ms() + 25000;
     while (!S->stop && now_ms() < until) {
         int n = 0;
-        while (n < 64 && (!pax || mem("MemFree:") - S->promised >= FLOOR + 128) && (m[n] = map(65536, 0)))
+        while (n < 64 && (!pax || mem("MemFree:") - S->promised >= FLOOR + 80) && (m[n] = map(65536, 0)))
             memset(m[n++], 1, 65536);
         __atomic_add_fetch(&S->grabs, n, __ATOMIC_RELAXED);
         while (n > 0)
@@ -546,6 +546,8 @@ static int run(void)
         S->round = 1;
     }
     int came = taken(&asker);
+    for (int i = 0; rescue && !S->grabs && i < 2000; i++)
+        usleep(1000); /* what the asker did not need is left: the other program was at work when it takes that */
     S->stop = 1;
     if (kept) {
         for (int i = 0; i < 3; i++) {
