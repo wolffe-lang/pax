@@ -2,6 +2,8 @@
 """tests/mpx6-ext2-cache.d/gives.py — the rows of user/elf/gives.c, read from one boot's serial log.
 
   gives.py LOG SCENE    one line, `PASS ROW: ...` or `FAIL ROW: ...`; exit 1 when red
+  gives.py --boots SCENE LOG...   the same over several boots of a race: red when one is, or when fewer than BOOTS say
+                                  something
   gives.py --selftest
 
   user     CACHE-GIVES           an ordinary user asks for all that is free and half of the cache, and gets it
@@ -11,7 +13,8 @@
   inside   CACHE-INSIDE-CALL     the same, and a read(2) needs the memory, into pages never touched: the bytes arrive
   exec     CACHE-EXEC            the same, and the user starts a program with 24 MiB of zeroed data: it runs
   exec96   CACHE-EXEC-LARGE      with 96 MiB: a call is not refused while the cache can still give
-  kept     CACHE-KEPT            200 requests beside others that take every free page: none is refused
+  kept     CACHE-KEPT            requests beside others that take every free page: none is refused while the closed cache could
+                                 have covered it; TELLING of them at least must say something
   turn     CACHE-TURN            two starts at one moment, and a cache that covers one: never are both refused
   books    KEPT-BOOKS            30 starts, most killed on their way: MemAvailable is back where it was
   rescue   RESCUE-KEPT           no cache, and another of root's programs takes what comes free: one ordinary program of two
@@ -38,6 +41,8 @@ ROWS = {"user": "CACHE-GIVES", "mapped": "CACHE-GIVES-MAPPED", "root": "CACHE-BE
         "large": "CACHE-TOO-LARGE", "fits": "CACHE-FITS"}
 MIN = 16384
 LOW = ("reserve", "inside", "exec", "exec96", "kept", "turn", "books", "rescue")  # root has taken all but a little
+TELLING = 100  # of `kept`'s 200 requests
+BOOTS = 6  # of `rescue`'s eight
 BESIDE = ("root", "both", "rootbig")  # an ordinary program is there
 HOG = 65536  # and holds this
 KEPT = 8192  # what the kernel keeps for root
@@ -67,6 +72,7 @@ def facts(text, scene):
         want["stopped"] = r"stopped at: (fork|exec|nothing)"
     if scene == "kept":
         want["others"] = r"others: (\d+) grabs (\d+) refills"
+        want["requests"] = r"requests: (\d+) telling, (\d+) refused; (\d+) say nothing"
     if scene == "turn":
         want["rounds"] = r"rounds (\d+): with one that ran (\d+)"
     if scene == "books":
@@ -91,7 +97,8 @@ def facts(text, scene):
             "files": n("files", 1),
             "bystander": got.get("bystander", ("",))[0],
             "made": n("made", 0), "refused": n("refused", 0), "held": n("holds", 0), "low": n("holds", 1),
-            "grabs": n("others", 0), "refills": n("others", 1), "rounds": n("rounds", 0), "good": n("rounds", 1),
+            "grabs": n("others", 0), "refills": n("others", 1), "telling": n("requests", 0), "silent": n("requests", 2),
+            "rounds": n("rounds", 0), "good": n("rounds", 1),
             "begun": n("starts", 1), "killed": n("starts", 2), "was": n("books", 0), "then": n("books", 1),
             "took": n("taker", 0), "own": n("taker", 1), "programs": list(got.get("programs", ())),
             "available": n("available", 0), "shmem": n("shmem", 0), "stopped": got.get("stopped", ("",))[0],
@@ -118,6 +125,8 @@ def judge(f, scene):
         why.append(f"says nothing: {f['grew']} KiB of cache cover none or both of two programs of {f['want']}")
     if scene == "kept" and f["answer"] == "ok" and (f["grabs"] < 200 or f["refills"] < 1):
         why.append(f"says nothing: the others had {f['grabs']} pieces and filled the cache again {f['refills']} times")
+    if scene == "kept" and f["telling"] < TELLING:
+        why.append(f"says nothing: {f['telling']} requests say something, less than {TELLING}; {f['silent']} do not")
     if scene == "books":
         if f["answer"] == "ok" and not f["killed"]:
             why.append("says nothing: none was killed on its way")
@@ -183,9 +192,21 @@ def line(text, scene):
 KILLED = "user: gives pid 1: out of memory: ended gives pid 3 of user 1000, which held 66000 KiB\n"
 
 
+def boots(texts, scene):
+    """Several boots of one scene: a red one is red; one that says nothing is passed by, and BOOTS must be left."""
+    said = [line(t, scene) for t in texts]
+    told = [(rc, s) for rc, s in said if not (rc and ("says nothing" in s or ": no `" in s))]
+    red = [s for rc, s in told if rc]
+    if red:
+        return 1, f"FAIL {ROWS[scene]}: {len(red)} of {len(told)} boots: {red[0].split(': ', 1)[1]}"
+    if len(told) < BOOTS:
+        return 1, f"FAIL {ROWS[scene]}: {len(told)} of {len(texts)} boots say something, less than {BOOTS}"
+    return 0, f"PASS {ROWS[scene]}: {len(told)} of {len(texts)} boots say something, all green"
+
+
 def made(scene, **c):
     d = dict(free=110000, grew=60000, want=140000, got=140000, answer="ok", after=30000, right=40, files=40, by="lived", more="",
-             made=5000, refused=0, available=165000, shmem=8192, at="nothing", grabs=4000, refills=30,
+             made=5000, refused=0, available=165000, shmem=8192, at="nothing", grabs=4000, refills=30, telling=200, no=0, silent=7,
              good=10, begun=30, killed=12, was=160000, then=159500, took=3, own=0, programs="lived, signal 9", held=102800, low=7168)
     scene = "open" if scene == "cover" else scene
     if scene == "fits":
@@ -221,7 +242,8 @@ def made(scene, **c):
             + (f"{s}root holds {d['held']} free {d['low']}\n" if held else "")
             + (f"{s}available {d['available']}\n" if scene == "lines" else "")
             + (f"{s}stopped at: {d['at']}\n" if scene in ("exec", "exec96") else "")
-            + (f"{s}others: {d['grabs']} grabs {d['refills']} refills\n" if scene == "kept" else "")
+            + (f"{s}others: {d['grabs']} grabs {d['refills']} refills\n"
+               f"{s}requests: {d['telling']} telling, {d['no']} refused; {d['silent']} say nothing\n" if scene == "kept" else "")
             + (f"{s}rounds 10: with one that ran {d['good']}\n" if scene == "turn" else "")
             + (f"{s}starts 30: processes {d['begun']} killed {d['killed']}\n{s}available {d['was']} then {d['then']}\n"
                if scene == "books" else "")
@@ -241,7 +263,8 @@ def selftest():
               ("exec", dict(answer="ENOMEM", got=0, at="fork"), 1), ("exec", dict(answer="ENOMEM", got=0, at="exec"), 1),
               ("exec", dict(answer="signal 7", got=0), 1), ("exec", dict(grew=20000), 1), ("exec", dict(low=8192), 1),
               ("exec96", dict(answer="ENOMEM", got=0, at="exec", after=40000), 1), ("exec96", dict(grew=100000), 1),
-              ("kept", dict(answer="ENOMEM", got=12736), 1), ("kept", dict(answer="ENOMEM", got=0, grabs=0), 1),
+              ("kept", dict(answer="ENOMEM", got=12736, no=1), 1), ("kept", dict(telling=99, silent=1900), 1),
+              ("kept", dict(telling=100, silent=1900), 0), ("kept", dict(answer="ENOMEM", got=0, grabs=0), 1),
               ("kept", dict(grabs=0), 1), ("kept", dict(refills=0), 1),
               ("turn", dict(answer="ENOMEM", got=36864, good=9), 1), ("turn", dict(grew=90000), 1),
               ("turn", dict(grew=40000), 1), ("books", dict(then=150000), 1), ("books", dict(killed=0), 1),
@@ -274,19 +297,30 @@ def selftest():
         if rc != want:
             bad += 1
             print(f"gives.py selftest FAIL: case {k} {scene} {c}: {said}")
+    ok, red, mute = made("rescue"), made("rescue", programs="signal 9, signal 9", more=KILLED * 2), made("rescue", took=0)
+    several = (([ok] * 8, 0), ([ok] * 6 + [mute] * 2, 0), ([ok] * 5 + [mute] * 3, 1), ([mute] * 8, 1),
+               ([ok] * 7 + [red], 1), ([ok] * 5 + [""] * 3, 1))
+    for k, (texts, want) in enumerate(several):
+        if boots(texts, "rescue")[0] != want:
+            bad += 1
+            print(f"gives.py selftest FAIL: several boots, case {k}")
     for scene in ROWS:
         whole = made(scene).splitlines()
         for i in range(len(whole)):
             if line("\n".join(whole[:i] + whole[i + 1:]), scene)[0] != 1:
                 bad += 1
                 print(f"gives.py selftest FAIL: {scene} without its line {i + 1}")
-    print(f"gives.py selftest: {'FAIL' if bad else 'ok'} ({len(cases)} cases, and each line missing)")
+    print(f"gives.py selftest: {'FAIL' if bad else 'ok'} ({len(cases)} cases, {len(several)} of several boots, and each line missing)")
     return 1 if bad else 0
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         sys.exit(selftest())
+    if sys.argv[1:2] == ["--boots"] and len(sys.argv) > 3 and sys.argv[2] in ROWS:
+        rc, said = boots([open(p, encoding="utf-8", errors="replace").read() for p in sys.argv[3:]], sys.argv[2])
+        print(said)
+        sys.exit(rc)
     if len(sys.argv) != 3 or sys.argv[2] not in ROWS:
         sys.exit("usage: gives.py LOG " + "|".join(ROWS) + " | --selftest")
     rc, said = line(open(sys.argv[1], encoding="utf-8", errors="replace").read(), sys.argv[2])
