@@ -135,8 +135,8 @@
                         FILE opened read-only and read once (128 bytes at
                         offset 0: its page made resident, its access time
                         moved if relatime's rule says so), sync(2) (that
-                        change on the disk), then read twice more, each time
-                        by lseek and read(2). Prints
+                        change on the disk), then read twice more: by lseek
+                        and read(2), but the last by pread64. Prints
                         `fetchfault: first B, second R errno E same S,
                         third R errno E` (S 1 when the second read's bytes
                         are the first's) and `fetchfault: end`; the exit
@@ -1053,9 +1053,10 @@ static int fetch(const char *path, long n) {
     return diff != 0;
 }
 
-/* `churn fetchfault`: a warming read, sync(2), then two more reads of the same 128 bytes, each answer printed. By
-   lseek and read(2): a small pread64 of a page in memory may be answered before the kernel lock, where neither the
-   inode nor the test build's fault is met. */
+/* `churn fetchfault`: a warming read, sync(2), then two more reads of the same 128 bytes, each answer printed. The
+   first two by lseek and read(2): a small pread64 of a page in memory may be answered before the kernel lock, where
+   neither the inode nor the test build's fault is met. The last by pread64, with that page still in memory and the
+   inode's block failed: the answer before the lock must refuse it, and the locked one must say EIO. */
 static ssize_t from_start(int fd, void *b, size_t n) {
     return lseek(fd, 0, SEEK_SET) == 0 ? read(fd, b, n) : -1;
 }
@@ -1072,7 +1073,7 @@ static int fetchfault(const char *path) {
     int e2 = r2 < 0 ? errno : 0;
     int same = r2 == b && memcmp(again, first, (size_t)b) == 0;
     errno = 0;
-    ssize_t r3 = from_start(fd, again, sizeof again);
+    ssize_t r3 = pread(fd, again, sizeof again, 0);
     int e3 = r3 < 0 ? errno : 0;
     close(fd);
     printf("fetchfault: first %zd, second %zd errno %d same %d, third %zd errno %d\n", b, r2, e2, same, r3, e3);

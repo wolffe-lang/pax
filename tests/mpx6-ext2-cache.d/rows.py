@@ -221,7 +221,8 @@
 # after that call's size check (its buffer given back, every read of it from the disk failing from then on). One
 # boot on the main disk, on the test tier only:
 #   fetchfault  `churn fetchfault /mnt/tree/d000/f000` with N that file's inode: the file read once, sync(2), then
-#             read twice more (the first of the two is the one the build fails part-way).
+#             read twice more (the first of the two is the one the build fails part-way; the second is a pread64,
+#             which may be answered before the kernel lock while the inode's buffers hold it: here they do not).
 #   FETCH-EIO  the build said it failed that inode's block (its buffer given back clean); the second read answers
 #             the first's bytes (the size was checked in the same hold of the kernel lock; a fetch after it may
 #             fail, and the read does not answer that failure); the third answers -1 EIO (the next call that needs
