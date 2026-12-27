@@ -6,11 +6,11 @@ MM-EXIT-OFFLOCK: in each of 64 rounds a thread's exit(2) lands inside a sibling'
 word (`pax.brkgap`). The change of `mmspin ... other` over the round (class 0's mm spin under the kernel lock, sys 60
 among them) bounds the exit's spin there: under 1 ms in every round, where the boot's timed bounds are held (KVM, no more
 processors than the host's: rows.py's TIMED). Elsewhere the host may stop a processor inside a short spin (pax#1053: one
-round in 64 at 1.1 to 2.1 ms on hosted runners), so 1 ms is printed and the spin is held under 10 ms in every round: a
-tenth of the sibling's hold, which an exit that spun through it would show whole. And everywhere the exit's wait off the
-lock (its call to the joiner's return, less that bound) at least 40 ms in at least 60 rounds, so the hold was met.
-MEM-EXIT-CTID: in every
-round the clear-child-tid word was zeroed and its joiner woken at most once, returning once; a canary then written to
+round in 64 at 1.1 to 2.1 ms on hosted runners), so the spin is held under 10 ms in every round, a tenth of the
+sibling's hold, which an exit that spun through it would show whole; and under 1 ms in all but 3 rounds, which a slower
+exit would exceed. The 3 rests on three such boots, one round in each. And everywhere the exit's wait off the lock (its
+call to the joiner's return, less that bound) at least 40 ms in at least 60 rounds, so the hold was met.
+MEM-EXIT-CTID: in every round the clear-child-tid word was zeroed and its joiner woken at most once, returning once; a canary then written to
 the word stays and a 20 ms wait on it times out (no second zero, no second wake).
 
 MEM-EXIT-RACE: then 8 rounds of each of three races, each in a forked child whose exiting thread's clear-child-tid word
@@ -44,7 +44,7 @@ import re
 ROWS = ('MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE')
 N_ROUNDS = 64
 HIT_ROUNDS = 60
-SPIN_MS, SPIN_MS_UNTIMED = 1, 10
+SPIN_MS, SPIN_MS_UNTIMED, SPIN_ROUNDS_UNTIMED = 1, 10, 3
 CANARY = 0x5105e817
 LIVE = re.compile(r'^SMP-EXITOFF hold-live (?:hz (\d+)|none) waited-ms (\d+)$', re.M)
 LINE = re.compile(r'^SMP-EXITOFF round (\d+) done (\d+) read (\d+) spin-cycles (\d+) wait-cycles (\d+) hold-cycles (\d+) '
@@ -107,6 +107,10 @@ def evaluate(text, cpus, hz, timed=True):
         top = max(spun, key=lambda x: x[1])
         out['MM-EXIT-OFFLOCK'].append(f'the exit spun for the word under the kernel lock {bound} ms or more in {len(spun)} of '
                                       f'{N_ROUNDS} rounds (the longest {ms(top[1]):.2f} ms, round {top[0]})')
+    over = [int(rounds[k][0][4]) for k in range(N_ROUNDS) if hz and int(rounds[k][0][4]) * 1000 >= SPIN_MS * hz]
+    if not timed and len(over) > SPIN_ROUNDS_UNTIMED:
+        out['MM-EXIT-OFFLOCK'].append(f'the exit spun for the word under the kernel lock {SPIN_MS} ms or more in {len(over)} of '
+                                      f'{N_ROUNDS} rounds, at most {SPIN_ROUNDS_UNTIMED} wanted (the longest {ms(max(over)):.2f} ms)')
     if hz and hits < HIT_ROUNDS:
         out['MM-EXIT-OFFLOCK'].append(f'the exit waited off the lock 40 ms or more in {hits} of {N_ROUNDS} rounds, '
                                       f'want {HIT_ROUNDS}: the hold was not met (rounds {slow[:8]}; their brk calls took '
@@ -280,7 +284,7 @@ def info(text, hz, untimed=''):
     off = sorted((x - s) * 1000 / hz for s, x in w)
     long = sum(s * 1000 >= SPIN_MS * hz for s, _ in w)
     over = (f'{SPIN_MS} ms or more in {long} of {len(w)} rounds' + (f', the longest {sp:.3f} ms' if long else '')
-            + f' (printed, {SPIN_MS_UNTIMED} ms held: {untimed}); ') if untimed else ''
+            + f' ({SPIN_ROUNDS_UNTIMED} such rounds at most, {SPIN_MS_UNTIMED} ms held: {untimed}); ') if untimed else ''
     return (f'{len(w)} rounds; the largest spin bound {sp:.3f} ms; {over}the exit\'s wait off the lock: least {off[0]:.1f} ms, '
             f'median {off[len(off) // 2]:.1f} ms')
 
