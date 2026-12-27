@@ -33,7 +33,6 @@ fn excluded(path: str) -> bool {
 // (/etc/pax-boot.d/burrowd): a machine makes its own key at its own first boot,
 // so neither a fresh install nor an upgrade copies the stick's.
 fn runtime_state(path: str) -> bool {
-    if lock_state(path) { return true }
     path == "/var/lib/dhcp" || // kernel/dhcp: the lease (write_lease) and its directory; the rest of /var/lib is carried
         path == "/etc/resolv.conf" || // kernel/dhcp: the lease's name servers (write_resolv; take_static for a static address)
         path == "/var/log/sudo.log" || // sudo: a line for each use, the stick's, never the installed machine's
