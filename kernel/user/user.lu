@@ -153,7 +153,7 @@
 //!   redirections and lobo's logs and pid file make, and a probe of the
 //!   rest, `notes/px27/`): `mkdir` (83), `mkdirat` (258), `rmdir` (84),
 //!   `unlink` (87), `unlinkat` (263), `rename` (82), `renameat` (264),
-//!   `renameat2` (316, no flag), `pwrite64` (18), `truncate` (76),
+//!   `renameat2` (316, RENAME_NOREPLACE alone), `pwrite64` (18), `truncate` (76),
 //!   `ftruncate` (77), `fsync` (74), `fdatasync` (75), `umask` (95),
 //!   `access` (21), `faccessat` (269), `faccessat2` (439); `open` and
 //!   `openat` create, truncate and open for writing; `write` writes a
