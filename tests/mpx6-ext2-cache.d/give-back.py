@@ -22,6 +22,7 @@ the memory is handed from call to call, for the interpreter keeps no such state 
                      looked at one by one, for a write that a full file system refuses asks here every time
   GIVE-ONE-MANY      the same with one page to be had, the walk beginning far from it: the first asking gets it
   GIVE-CHAIN         six files of five pages in one chain, a page asked at a time: 30 come, then none
+  GIVE-BEHIND        the last taking stopped in the second file of a chain: the pages before that place come as well
   GIVE-ANY           20 made-up tables, files in memory among them, the place where the last taking stopped made up too: as many come as asked for or as an independent count finds, whichever is less
 In each a page goes only while readers are barred from its file, and each file's own count of its pages stays right.
 
@@ -289,6 +290,15 @@ CASES = (
     if back(1, true, true) != 0 || cache_free() != 0 { return 3 }
     books()
     word(WRONG) as int
+'''),
+    ('GIVE-BEHIND', 9000, '''    on_disk(0, 5)
+    on_disk(1, 5)
+    file(0, 1, 3, 0)
+    file(1, 1, 3, 0)
+    put_vf(VF_HAND, 5)
+    put_vf(VF_FILE, 1)
+    put_vf(VF_PAGE, 2)
+    asked(7, 6)
 '''),
     ('GIVE-ANY', 18000, '''    var x: u64 = 20261227
     var round: u64 = 0
