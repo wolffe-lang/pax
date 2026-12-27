@@ -366,8 +366,6 @@ def program(source, words):
         if n in ('WORDS', 'NONE') or re.search(rf'^const {n}: ', text, re.M):
             continue
         m = re.search(rf'^(?:pub )?const {n}: u64 = ((?:0x)?[0-9a-f_]+)\b', source, re.M)
-        if not m and n == 'VF_FILE':
-            m = re.match('(102)', '102')  # a walk that keeps no file as its place does not read this word
         if not m:
             return None, f'kernel/tree/tree.lu has no literal const {n}'
         consts += f'const {n}: u64 = {m[1]}\n'
