@@ -11,7 +11,7 @@
      gives exec    the same, and the user starts /bin/big24, which has 24 MiB of zeroed data (user/elf/big.c): the kernel
                    cannot tell from the call how much it wants
      gives exec96  the same with 96 MiB: more than any fixed number of small helpings
-     gives kept    root has taken all but LEFT MiB; the user asks REQUESTS times for 64 KiB, beside two that take what is
+     gives kept    root has taken all but LEFT MiB; the user asks for 64 KiB over and over, beside two that take what is
                    free and one that fills the cache again
      gives turn    the same start: two users start /bin/big40 at the same moment, ROUNDS times, and the cache covers one
      gives books   the same start: STARTS programs, most of them killed on their way; MemAvailable before and after
@@ -40,6 +40,7 @@
      gives: SCENE available A                                   (lines)
      gives: SCENE stopped at: fork | exec | nothing             (exec and exec96)
      gives: SCENE others: N grabs M refills                     (kept)
+     gives: SCENE requests: T telling, R refused; V say nothing (kept)
      gives: SCENE rounds N: with one that ran R                 (turn)
      gives: SCENE starts N: processes P killed K                (books)
      gives: SCENE available A then B                            (books)
@@ -72,7 +73,7 @@
 #define NEED 60
 #define TAKES 16
 #define INSIDE (4 * PAGE)
-static struct { volatile long want, got, take, held; volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills; } *S; /* shared with the children */
+static struct { volatile long want, got, take, held, base, promised; volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling; } *S; /* shared with the children */
 static const char *scene;
 static const char *SCENES[] = { "user", "root", "mapped", "reserve", "inside", "exec", "exec96", "kept", "turn", "books",
                                 "rescue", "open", "both", "rootbig", "lines", "large", "fits", 0 };
@@ -294,29 +295,44 @@ static void ask_books(void)
         S->got = S->want;
 }
 
-/* `kept`: REQUESTS times 64 KiB, each touched and given back. */
+/* KiB of the cache that nobody holds open, at the least: what came since the start, less the one file that `refills` has
+   open and its index. */
+static long closed(void) { return mem("\nCached:") - S->base - (FILE_BYTES >> 10) - 1024; }
+
+/* `kept`: 64 KiB, touched and given back, until REQUESTS of them say something. A refusal does when the closed cache could
+   have covered it right before and right after; else the others may have had it all, and it was true. */
 static void ask_many(void)
 {
-    for (int k = 0; k < REQUESTS; k++) {
+    long until = now_ms() + 25000;
+    int granted = 0;
+    while (granted + S->refused < REQUESTS && now_ms() < until) {
+        long before = closed();
         char *m = map(65536, 0);
-        if (!m) {
-            S->err = errno;
-            continue;
-        }
-        memset(m, 1, 65536);
-        munmap(m, 65536);
-        S->got += 64;
+        int e = errno;
+        if (m) {
+            memset(m, 1, 65536);
+            munmap(m, 65536);
+            granted++;
+        } else if (before >= 128 && closed() >= 128) {
+            S->refused++;
+            S->err = e;
+        } else
+            S->silent++;
     }
+    S->telling = granted + S->refused;
+    S->got = S->refused ? granted * 64 : S->want;
 }
 
-/* Beside it: one that takes what is free, up to 4 MiB, and gives it back, over and over. */
+/* Beside it: one that takes what is free, up to 4 MiB, and gives it back, over and over. On PAX it asks only for what an
+   ordinary program can have without the cache. */
 static void grabs(void)
 {
     char *m[64];
+    int pax = on_pax();
     long until = now_ms() + 25000;
     while (!S->stop && now_ms() < until) {
         int n = 0;
-        while (n < 64 && (m[n] = map(65536, 0)))
+        while (n < 64 && (!pax || mem("MemFree:") - S->promised >= FLOOR + 128) && (m[n] = map(65536, 0)))
             memset(m[n++], 1, 65536);
         __atomic_add_fetch(&S->grabs, n, __ATOMIC_RELAXED);
         while (n > 0)
@@ -342,7 +358,7 @@ static void takes(void)
 {
     long until = now_ms() + 25000;
     while (!S->stop && S->grabs < TAKES && now_ms() < until)
-        if (avail_kb() >= 1024 + 512) {
+        if (mem("MemFree:") - S->promised >= 1024 + 512) {
             char *m = map(MIB, 0);
             if (m) {
                 memset(m, 1, MIB);
@@ -437,6 +453,10 @@ static int run(void)
     if (rescue)
         more[2] = start(takes, 0);
     long before = mem("\nCached:");
+    S->base = before;
+    S->promised = mem("MemFree:") - mem("\nMemAvailable:"); /* to stacks; there is no cache yet that could be in it */
+    if (S->promised < 0)
+        S->promised = 0;
     say("gives: %s begins: total %ld free %ld cached %ld\n", scene, mem("MemTotal:"), mem("MemFree:"), before);
     int n = rescue ? 0 : fill_cache();
     long grew = mem("\nCached:") - before, left = mem("MemFree:");
@@ -444,7 +464,7 @@ static int run(void)
     if (is("mapped"))
         say("gives: %s touches refused: %d\n", scene, refused);
     if (low) {
-        long can = mem("\nMemAvailable:") - 512; /* not what is promised to stacks: root must not be refused here */
+        long can = mem("MemFree:") - S->promised - 512; /* not what is promised to stacks: root must not be refused here */
         S->take = (left - (LEFT << 10) < can ? left - (LEFT << 10) : can) & ~3L;
         if (S->take < 4096) /* Linux: the cache has left no more than that already */
             S->take = 4096;
@@ -501,6 +521,7 @@ static int run(void)
             finish(&more[i]);
         }
         say("gives: %s others: %d grabs %d refills\n", scene, S->grabs, S->refills);
+        say("gives: %s requests: %d telling, %d refused; %d say nothing\n", scene, S->telling, S->refused, S->silent);
     }
     if (rescue) {
         taken(&more[2]);
