@@ -23,6 +23,9 @@ too, open or merged: the issue API answers for one as an issue. An issue the ser
   tests/expected-red.py --check           the table well formed: each entry whole, no row listed twice
   tests/expected-red.py --check-issues    the same, and each entry's issue open (gh api, GH_TOKEN, GITHUB_REPOSITORY)
   tests/expected-red.py --list            one line an entry
+  tests/expected-red.py --judge SUITE ROW 0|1 [NAME=NUMBER...]
+                                          a row's verdict, for a suite that is a shell script: whether the row held as
+                                          written, and its facts; prints `WORD WHY`, exit 0 for PASS and XRED, 1 for FAIL
 
 A suite's driver loads it by path (importlib; the name has a hyphen) and calls judge(suite, row, ok, facts).
 """
@@ -202,6 +205,17 @@ def main(argv):
         for e in TABLE:
             print(f"{e.suite} {e.row} waits on #{e.issue}: {e.prediction}; precondition: {e.precondition}")
         return 0
+    if argv[1:2] == ["--judge"]:
+        try:
+            suite, row, held = argv[2:5]
+            ok = {"0": False, "1": True}[held]
+            facts = {k: int(v) for k, _, v in (a.partition("=") for a in argv[5:])}
+        except (ValueError, KeyError):
+            print("expected-red.py --judge SUITE ROW 0|1 [NAME=NUMBER...]", file=sys.stderr)
+            return 2
+        word, why = judge(suite, row, ok, facts)
+        print(f"{word} {why}".rstrip())
+        return 1 if word == "FAIL" else 0
     if argv[1:] not in (["--check"], ["--check-issues"]):
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         return 2

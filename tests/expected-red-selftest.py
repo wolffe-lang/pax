@@ -180,6 +180,25 @@ def main():
         run, _ = runner(script)
         code = er.check_issues(table, er.reader(run, lambda s: None), lambda line: None)
         show(f"planted: {title} is never a pass: exit {code}", code == 1, code)
+    # --judge, a shell suite's way in: the same verdicts, by word and exit
+    import contextlib
+    import io
+    shipped, er.TABLE = er.TABLE, table
+    for title, args, want in (
+            ("a listed row red as predicted", ["suite-a", "ROW-ONE", "0", "waits=3", "held=2"], ("XRED", 0)),
+            ("a listed row turned green", ["suite-a", "ROW-ONE", "1", "waits=0", "held=2"], ("FAIL", 1)),
+            ("a listed row red in another way", ["suite-a", "ROW-ONE", "0", "waits=1", "held=2"], ("FAIL", 1)),
+            ("a fact not given", ["suite-a", "ROW-ONE", "0", "held=2"], ("FAIL", 1)),
+            ("a row not listed, green", ["suite-a", "ROW-OTHER", "1"], ("PASS", 0)),
+            ("a row not listed, red", ["suite-a", "ROW-OTHER", "0", "waits=3"], ("FAIL", 1)),
+            ("a fact that is no number", ["suite-a", "ROW-ONE", "0", "waits=", "held=2"], ("", 2)),
+            ("neither 0 nor 1", ["suite-a", "ROW-ONE", "no", "waits=3", "held=2"], ("", 2))):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            code = er.main(["expected-red.py", "--judge", *args])
+        show(f"--judge, {title}: {want[0] or 'usage'}, exit {want[1]}", (said.getvalue().split(" ")[0].strip(), code) == want,
+             (said.getvalue(), code))
+    er.TABLE = shipped
     real = er.check(er.TABLE)
     ok = real == []
     cases.append(ok)
