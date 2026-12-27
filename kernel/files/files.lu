@@ -7297,6 +7297,9 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
     if tree.store(rf(op)) != tree.store(rf(np)) {
         return neg(EXDEV) // px63: a name moved between the tree and a volume, or two volumes
     }
+    if keep && !is_err(nn) && ty(nn) == T_INO && rf(nn) == rf(on) {
+        return 0
+    }
     if keep && !is_err(nn) {
         return neg(EEXIST) // RENAME_NOREPLACE; a directory that could not be read has answered -EIO above
     }
