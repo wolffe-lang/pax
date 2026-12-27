@@ -896,86 +896,79 @@
     "var promises: u64 = 0"
   ],
   [
-    "global",
-    "kernel/frames/frames.lu",
-    122,
-    "<module>",
-    "var root_short: u64 = 0"
-  ],
-  [
     "lock",
     "kernel/frames/frames.lu",
-    397,
+    399,
     "forget_root",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    416,
+    419,
     "alloc_for",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    441,
+    443,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    498,
+    500,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    545,
+    547,
     "free",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    574,
+    576,
     "charge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    590,
+    592,
     "charge_for",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    607,
+    609,
     "uncharge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    620,
+    622,
     "alloc_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    638,
+    640,
     "free_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    666,
+    668,
     "room",
     "let s = sync.acquire(sync.frames())"
   ],
@@ -2949,56 +2942,56 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    622,
+    630,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2610,
+    2618,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2611,
+    2619,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2612,
+    2620,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2613,
+    2621,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2694,
+    2702,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2820,
+    2828,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2857,
+    2865,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -4181,63 +4174,70 @@
   [
     "cli",
     "boot/user.S",
-    143,
+    148,
     "pax_enter_user",
     "cli"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    201,
+    206,
     "pax_syscall_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    205,
+    209,
+    "pax_root_short",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/user.S",
+    213,
     "pax_kbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    208,
+    216,
     "pax_execbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    212,
+    220,
     "pax_argbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    216,
+    224,
     "pax_of_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    219,
+    227,
     "pax_of_roots",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    222,
+    230,
     "pax_of_hash",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    225,
+    233,
     "pax_pipes",
     ".section .bss"
   ]
