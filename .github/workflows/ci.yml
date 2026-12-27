@@ -1838,6 +1838,80 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # A rename that refuses to replace (renameat2, RENAME_NOREPLACE): one static program on PAX and on this runner's
+  # Linux: the rows' selftest and the build (B0), Linux in memory and on its disk alike (N-LINUX), every case in memory
+  # and on ext2, ext3 and ext4 as Linux answers it, four races whose counts are exact whoever wins, the same races by a
+  # program that looks first and must lose files, an unreadable directory, a read-only volume, e2fsck clean after.
+  mpx6-noreplace:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-noreplace')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 50 || needs.plan.outputs.tier == 'partial' && 50 || 35 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: qemu, ovmf, xorriso, binutils, gcc, e2fsprogs (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso binutils gcc libc6-dev e2fsprogs
+          qemu-system-x86_64 --version
+          gcc --version | head -n 1
+          dpkg -s libc6 | grep -E '^(Package|Version):'
+          uname -sr
+          mke2fs -V 2>&1 | head -n 1
+          nproc
+          ls -l /dev/kvm || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx6-noreplace-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: a rename that refuses to replace, PAX against this runner's Linux; the plan's legs (all four in the all tier)
+        env:
+          PAX_REQUIRE_UEFI: "1"
+        run: tests/mpx6-noreplace $PAX_LEGS
+
+      - name: keep the program's sum, both sides' lines, the boots, e2fsck's
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-noreplace
+          path: |
+            build/mpx6-noreplace/programs.txt
+            build/mpx6-noreplace/linux-*.txt
+            build/mpx6-noreplace/*.mke2fs.txt
+            build/mpx6-noreplace/*.initramfs.txt
+            build/mpx6-noreplace/*.run
+            build/mpx6-noreplace/*.fstab
+            build/mpx6-noreplace/u.blkdebug
+            build/mpx6-noreplace/*/kmain_console.elf
+            build/mpx6-noreplace/*/*.log
+            build/mpx6-noreplace/*/*.verdict
+            build/mpx6-noreplace/*/*.rc
+            build/mpx6-noreplace/*/*.skip
+            build/mpx6-noreplace/*/*.fsck
+            build/mpx6-noreplace/*/*.e2fsck.txt
+            build/mpx6-noreplace/*/*.halt
+            build/mpx6-noreplace/*/*.meta
+          retention-days: 14
+          if-no-files-found: warn
+
   # px88: static musl programs that fork (pax#175) and getrusage (pax#185,
   # #248). Two probes built with the distribution's musl-gcc (Ubuntu's
   # musl-tools, never musl from its source: user/elf/forks.c, usage.c;
@@ -7895,6 +7969,7 @@ jobs:
       - mpx3-tree
       - mpx3-maps
       - mpx3-args
+      - mpx6-noreplace
       - mpx5-forks
       - mpx5-rates
       - mpx6-vm
