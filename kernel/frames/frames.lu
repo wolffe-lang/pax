@@ -118,8 +118,9 @@ var promises: u64 = 0
 
 /// pax#1111: one bit for each processor (kernel/smp has at most 64): a request of root's was refused on it because no
 /// unpromised frame was left. Written under the frames word. A call that failed asks (`root_refused`) before it
-/// answers; it never leaves its processor in between.
-var root_short: u64 = 0
+/// answers; it never leaves its processor in between. In boot/user.S's storage and not a `var`, so that kernel/user can
+/// look with one load whether any bit is set, which is almost never, before it calls either function below.
+extern "c" let pax_root_short: *u64
 
 /// The state's virtual address: the one read of `state`.
 fn st() -> u64 {
@@ -377,16 +378,17 @@ pub const ROOT_FLOOR: u64 = 2048
 
 /// Root was refused on this processor. Under the frames word.
 fn note_root() {
-    // # Safety: the module's own `var`, written under the frames word.
-    unsafe { root_short = root_short | (1 << percpu.index()) }
+    let bit: u64 = 1 << percpu.index()
+    // # Safety: boot/user.S's word, written here alone and under the frames word.
+    unsafe { pax_root_short.write_volatile(pax_root_short.read_volatile() | bit) }
 }
 
 /// pax#1111: whether a request of root's found no frame on this processor
 /// since `forget_root`. Not set by what refuses an ordinary user, by a
 /// limit that is not memory's, or by what the kernel takes for itself.
 pub fn root_refused() -> bool {
-    // # Safety: the module's own `var`; the bit is this processor's.
-    unsafe { root_short & (1 << percpu.index()) != 0 }
+    // # Safety: boot/user.S's word; the bit is this processor's, which alone sets and clears it.
+    unsafe { pax_root_short.read_volatile() & (1 << percpu.index()) != 0 }
 }
 
 /// pax#1111: a request begins: what was refused before it is not its own.
@@ -395,8 +397,9 @@ pub fn forget_root() {
         return
     }
     let s = sync.acquire(sync.frames())
-    // # Safety: the module's own `var`, written under the frames word.
-    unsafe { root_short = root_short & !(1 << percpu.index()) }
+    let bit: u64 = 1 << percpu.index()
+    // # Safety: boot/user.S's word, written under the frames word.
+    unsafe { pax_root_short.write_volatile(pax_root_short.read_volatile() & !bit) }
     sync.release(sync.frames(), s)
 }
 
@@ -418,13 +421,12 @@ pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
     if above_floor() && (root || above_root_floor(1)) {
         pa = claim_free() else 0
     }
-    if root && pa == 0 {
-        note_root()
-    }
-    sync.release(sync.frames(), s)
     if pa == 0 {
+        if root { note_root() } // here, off the way of the call that finds a frame
+        sync.release(sync.frames(), s)
         return out_of_memory
     }
+    sync.release(sync.frames(), s)
     pa
 }
 
