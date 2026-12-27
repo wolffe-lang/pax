@@ -1156,6 +1156,12 @@ MM_CENSUS = "python3 -I -B tests/mpx6-smp.d/mm-census.py ."
 say(("          " + CENSUS + "\n          " + MM_CENSUS + "\n") in blocks["plan"]
     and blocks["plan"].find(MM_CENSUS) < blocks["plan"].find("      - name: the plan\n"),
     "P4 the planner runs MM-CENSUS beside CPU-INVENTORY before selecting suites")
+# tests/mpx6-smp builds five images from changed copies of the kernel. A kernel change that a stage no longer fits stopped
+# the suite before its first boot, and only where the suite ran.
+STAGES = "python3 -I -B tests/mpx6-smp.d/stages-apply.py"
+say(("          " + STAGES + " --selftest\n          " + STAGES + " .\n") in blocks["plan"]
+    and blocks["plan"].find(STAGES + " .\n") < blocks["plan"].find("      - name: the plan\n"),
+    "P4 the planner runs STAGES-APPLY and its self-test before selecting suites")
 REGEN = ("python3 -I tests/mpx6-cpus.d/census.py . > tests/mpx6-cpus.d/inventory.json && "
          "python3 -I tests/mpx6-cpus.d/protections.py tests/mpx6-cpus.d/inventory.json > tests/mpx6-cpus.d/protections.json")
 with tempfile.TemporaryDirectory() as d:
