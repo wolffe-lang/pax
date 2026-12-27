@@ -1236,9 +1236,11 @@ everything. (An ssh session's ordinary half is an ordinary program: with
 
 | module | what |
 |---|---|
-| `frames/` | notes that root was refused on this processor (`root_refused`, `forget_root`); an ordinary user's refusal is not noted |
-| `makeroom/` | new: who is ended (`may_end`, `most`), or that nobody is; ends it, and says so |
-| `user/` | at the end of a call that failed and undid itself (`room_for`), and of a refused touch (`touch_again`): ask `makeroom`, then run it again |
+| `frames/` | notes that a request was refused on this processor (`refused`), and whether it was root's (`root_refused`); keeps frames for a thread that was refused (`keep`, `free_kept`): nobody else can take them, and the allocator uses them only where it would refuse |
+| `tree/` | `give_back`: clean pages of disk files that nobody holds go when a program needs memory; `cache_free` counts them by the same rule |
+| `vm/` | a touch that finds no frame asks `tree` and is tried again (`fault`), also one the kernel makes for a program |
+| `makeroom/` | new: who is ended (`may_end`, `most`), or that nobody is; ends it, and says so; what comes back is kept for the one it was ended for (`frames.want`); whose turn it is to ask (`turn`) |
+| `user/` | a call that failed for want of memory and undid itself is written down (`asks_again`) and runs again; before it does (`asked`), memory is found for it: from the disk cache, then for root by `makeroom`. A refused touch: `touch_again` |
 | `sched/` | `wait_and_repeat`, a tick's wait that leaves the frame alone; `give_back_ended`, the memory of what has ended given back now and not at the next fork or wait |
 
 - **Who:** the one that holds the most of its own, which is what comes
