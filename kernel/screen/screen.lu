@@ -1803,7 +1803,7 @@ pub fn hold() -> bool {
 pub fn give_back() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
-    if sv(S_HELD) != 0 {
+    if sv(S_HELD) == 2 { // planted: never
         put_sv(S_HELD, 0) // first: a fault below must not come back here
         put_sv(S_BUSY, 1)
         let n = sv(S_KEPT)
