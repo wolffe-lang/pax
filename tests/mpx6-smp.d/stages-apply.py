@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# tests/mpx6-smp.d/stages-apply.py — every image that tests/mpx6-smp builds from a changed copy of the kernel can be
+# staged from the kernel as it is. No compiler, and a second or two, so the plan job runs it on every run. Row:
+#   STAGES-APPLY  the test tree is made as tools/build-kernel --test-words makes it (kernel/ and boot/ copied, testwords,
+#                 lockled and frameaudit in place, ledger.patch and record-tail.patch applied), and each *-stage.py here,
+#                 found by its name, ends with 0 on that tree and says what WHOLE has for it, word for word.
+# The words matter: a stage may end with 0 on a tree it does not know and put in a hook that answers -ENOSYS, or one for an
+# older tree. Its boots are red then, but only where the suite runs. A new stage that says something needs its line in WHOLE.
+# It does not show that a staged tree compiles.
+# Usage: stages-apply.py ROOT (exit 1 if the row is red) | --selftest.
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = 'tests/mpx6-smp.d'
+WHOLE = {  # what a stage says when it has staged all it has; a stage that is not here says nothing
+    'acct': 'acct-stage: the deferred charge hook',
+    'rp3b': 'rp3b-stage: the test answer in the dispatch',
+    'readoff': 'readoff-stage: the test reader staged; the tree has the descriptor sequence: True, the bar: True, the wait: True, '
+               'an answer of its own held still: True',
+}
+
+
+def test_tree(root, tw):
+    """tools/build-kernel --test-words' tree at `tw`; what went wrong, or ''."""
+    shutil.copytree(root / 'kernel', tw / 'kernel', symlinks=True)
+    shutil.copytree(root / 'boot', tw / 'boot')
+    for m in ('testwords', 'lockled', 'frameaudit'):
+        (tw / 'kernel' / m).mkdir(exist_ok=True)
+        shutil.copyfile(root / HERE / f'{m}.lu', tw / 'kernel' / m / f'{m}.lu')
+    for p in ('ledger.patch', 'record-tail.patch'):
+        r = subprocess.run(['git', 'apply', str((root / HERE / p).resolve())], cwd=tw, capture_output=True, text=True,
+                           env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(tw.parent.resolve())})
+        if r.returncode:
+            return f'{p} does not apply: ' + (r.stderr.strip().splitlines() or ['?'])[0]
+    return ''
+
+
+def row(root, whole=WHOLE):
+    """(whether it is green, what the row says)."""
+    root = pathlib.Path(root)
+    stages = sorted((root / HERE).glob('*-stage.py'))
+    names = [s.name[:-len('-stage.py')] for s in stages]
+    if not stages:
+        return False, f'no *-stage.py in {HERE}'
+    why = [f'WHOLE has {n}, and there is no {n}-stage.py' for n in sorted(set(whole) - set(names))]
+    with tempfile.TemporaryDirectory(prefix='stages-') as t:
+        t = pathlib.Path(t)
+        bad = test_tree(root, t / 'test-words')
+        if bad:
+            return False, bad
+        for n, s in zip(names, stages):
+            r = subprocess.run([sys.executable, '-I', '-B', str(s.resolve()), str(t / 'test-words'), str(t / n)], capture_output=True, text=True)
+            said, want = r.stdout.strip(), whole.get(n, '')
+            if r.returncode:
+                why.append(f'{n} does not apply: ' + (r.stderr.strip().splitlines() or [f'exit {r.returncode}'])[-1])
+            elif said != want:
+                why.append(f'{n} applies but says {said!r}, not {want!r}')
+            elif not (t / n / 'kernel').is_dir():
+                why.append(f'{n} left no kernel/')
+    return not why, '; '.join(why) or f'{len(names)} stages apply whole to the test tree of this kernel: ' + ' '.join(names)
+
+
+def selftest():
+    def stage(old, new, said=''):
+        return ('import pathlib, shutil, sys\na, b = map(pathlib.Path, sys.argv[1:])\nshutil.copytree(a, b)\n'
+                f'p = b / "kernel/m/m.lu"\nt = p.read_text()\nif t.count({old!r}) != 1:\n    raise ValueError("m: expected one " + {old!r})\n'
+                f'p.write_text(t.replace({old!r}, {new!r}))\n' + (f'print({said!r})\n' if said else ''))
+    hook = ('import pathlib, shutil, sys\na, b = map(pathlib.Path, sys.argv[1:])\nshutil.copytree(a, b)\n'
+            'print("two: the hook" if "fn two(" in (b / "kernel/m/m.lu").read_text() else "two: not in this tree")\n')
+    patch = 'diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -1,2 +1,3 @@\n {1}\n+x\n {2}\n'
+    good = {
+        'kernel/m/m.lu': 'fn one(a: u64) {\n}\nfn two() {\n}\n', 'kernel/k/k.lu': 'a\nb\n', 'boot/b.S': 'c\nd\n',
+        f'{HERE}/testwords.lu': 't\n', f'{HERE}/lockled.lu': 'l\n', f'{HERE}/frameaudit.lu': 'f\n',
+        f'{HERE}/ledger.patch': patch.format('kernel/k/k.lu', 'a', 'b'), f'{HERE}/record-tail.patch': patch.format('boot/b.S', 'c', 'd'),
+        f'{HERE}/one-stage.py': stage('fn one(a: u64) {', 'fn one(a: u64) { // staged'), f'{HERE}/two-stage.py': hook}
+    whole = {'two': 'two: the hook'}
+    cases = [  # what is changed in the tree (None: the file is gone), and the text wanted of a red row
+        ('green', {}, None),
+        ('a function has a word more', {'kernel/m/m.lu': 'fn one(a: u64, root: bool) {\n}\nfn two() {\n}\n'}, 'one does not apply: ValueError: m: expected one'),
+        ('a stage that ends with 0 and puts in nothing', {'kernel/m/m.lu': 'fn one(a: u64) {\n}\nfn too() {\n}\n'}, "two applies but says 'two: not in this tree'"),
+        ('a new stage that applies and says nothing', {f'{HERE}/three-stage.py': stage('fn two() {', 'fn two() { // 3')}, None),
+        ('a new stage that does not apply', {f'{HERE}/three-stage.py': stage('fn three() {', '')}, 'three does not apply'),
+        ('a new stage whose words nobody wrote down', {f'{HERE}/three-stage.py': stage('fn two() {', '', 'three: staged')}, "three applies but says 'three: staged', not ''"),
+        ('a stage is gone', {f'{HERE}/two-stage.py': None}, 'there is no two-stage.py'),
+        ('no stage at all', {f'{HERE}/one-stage.py': None, f'{HERE}/two-stage.py': None}, 'no *-stage.py'),
+        ('the ledger does not apply', {'kernel/k/k.lu': 'a\nz\n'}, 'ledger.patch does not apply'),
+        ('the record tail does not apply', {'boot/b.S': 'z\nd\n'}, 'record-tail.patch does not apply'),
+        ('a stage that leaves nothing', {f'{HERE}/one-stage.py': 'pass\n'}, 'one left no kernel/'),
+    ]
+    bad = 0
+    for name, change, want in cases:
+        with tempfile.TemporaryDirectory(prefix='stages-') as t:
+            for rel, text in {**good, **change}.items():
+                if text is not None:
+                    p = pathlib.Path(t, rel)
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(text)
+            ok, said = row(t, whole)
+        if ok != (want is None) or (want and want not in said):
+            bad += 1
+            print(f'FAIL STAGES-APPLY-SELFTEST {name}: {"green" if ok else "red"}: {said}')
+    print(f'{"FAIL" if bad else "PASS"} STAGES-APPLY-SELFTEST: {len(cases) - bad} of {len(cases)} cases')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        sys.exit(selftest())
+    if len(sys.argv) != 2:
+        sys.exit('usage: stages-apply.py ROOT | --selftest')
+    green, what = row(sys.argv[1])
+    print(f'{"PASS" if green else "FAIL"} STAGES-APPLY: {what}')
+    sys.exit(0 if green else 1)
