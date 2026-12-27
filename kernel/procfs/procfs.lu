@@ -3410,17 +3410,21 @@ fn limits(base: u64, fds: u64) -> u64 {
 /// px25: `/proc/meminfo`'s lines (frames as kB). px203: MemAvailable
 /// leaves out the frames promised (kernel/frames' `available`: a stack's
 /// pages not yet touched), so a program that sizes itself by it is not
-/// refused; MemFree stays every frame not in use. Buffers is the block
+/// refused, and counts the pages of disk files that go when a program needs
+/// memory (kernel/tree's `cache_free`); MemFree stays every frame not in
+/// use. Buffers is the block
 /// cache. Cached is every frame the file tree holds (kernel/tree's `held`):
 /// the pages of files on a volume and in memory, shared memory, and the few
-/// index and directory frames that come with them. PAX has no swap and no
-/// other cache it would give back: 0, said and not left out.
+/// index and directory frames that come with them. Shmem is what of that
+/// lives in memory alone. PAX has no swap and no other cache it would give
+/// back: 0, said and not left out.
 fn meminfo(base: u64) -> u64 {
     var k = put_kb(base, 0, "MemTotal", frames.usable() * 4)
     k = put_kb(base, k, "MemFree", frames.free_count() * 4)
-    k = put_kb(base, k, "MemAvailable", frames.available() * 4)
+    k = put_kb(base, k, "MemAvailable", (frames.available() + tree.cache_free()) * 4)
     k = put_kb(base, k, "Buffers", block.buffers() * 4)
     k = put_kb(base, k, "Cached", tree.held() * 4)
+    k = put_kb(base, k, "Shmem", tree.in_memory() * 4)
     k = put_kb(base, k, "SwapTotal", 0)
     k = put_kb(base, k, "SwapFree", 0)
     put_kb(base, k, "SReclaimable", 0)
