@@ -747,7 +747,7 @@ fn apply(mut u: Up) -> int {
     up_log(base, "applying", "to {rec.to} from {rec.from}, archive sha256 {rec.sha256}")
     // This program keeps the lock until its child has ended, and longer; the child holds it too, should this one die.
     let args = ["--upgrade", "--armed", rec_path, "--held-lock"]
-    let child = os_spawn_fds("{u.tools}/pax-install", args, [8, targetlock.to_give(u.target.taken)]) else |e| {
+    let child = os_spawn_fds("{u.tools}/pax-install", args, List[int]()) else |e| {
         up_log(base, "stopped", "pax-install could not be started ({e}); still armed")
         return 1
     }
