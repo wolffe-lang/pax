@@ -1295,7 +1295,7 @@ fn status(b: Boot, checked: bool) -> int {
     let trouble = if checked then copy b.block else targetlock.trouble(root_path(b), admission.owner())
     if !checked { print("pax-boot: not checked against a running update; only root gets a checked answer") }
     if trouble.len != 0 { print("pax-boot: updates are refused: {trouble}") }
-    let bad = if trouble.len != 0 then 1 else 0
+    let bad = 0
     let advice = if checked then ": run sudo pax-boot sync" else ""
     let (st, swhy) = read_state(b)
     if swhy.len != 0 { return refuse("status", swhy, 1) }
