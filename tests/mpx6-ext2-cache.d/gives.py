@@ -230,7 +230,7 @@ def made(scene, **c):
     if scene in ("turn", "books"):
         d.update(want=40960, got=40960)
     if scene == "rescue":
-        d.update(want=61440, got=61440, grew=0, after=0, files=0, right=0, more=KILLED)
+        d.update(want=57344, got=57344, grew=0, after=0, files=0, right=0, more=KILLED)
     if scene == "exec96":
         d.update(want=98304, got=98304, grew=120000, after=10000)
     if scene == "lines":
