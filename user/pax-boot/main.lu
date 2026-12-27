@@ -239,7 +239,7 @@ fn tool(exe: str, args: List[str], work: str, name: str, lock: int) -> (int, str
 /// one this program's own lock, since nothing else is held there. That last one keeps out pax-boot only.
 fn to_give(b: Boot) -> int {
     let lock = targetlock.to_give(b.target.taken)
-    if lock >= 0 then lock else b.own
+    lock
 }
 
 /// A tool that writes the target: only while the target is still the one that was admitted, and holding its lock.
