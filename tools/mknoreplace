@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# mknoreplace — build tests/mpx6-noreplace's program into OUTDIR: user/elf/noreplace.c, static with the host's C
+# library, one binary that runs on PAX and on this host's Linux (renameat2 with RENAME_NOREPLACE).
+#
+#   tools/mknoreplace OUTDIR
+#
+# With the host's cc (CC chooses another); -Wall -Wextra -Werror. Checked ET_EXEC
+# with no PT_INTERP. Prints the compiler's version, then `noreplace <sha256> <bytes>`. Exit 0, or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die "usage: mknoreplace OUTDIR"
+out=$1
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cc=${CC:-cc}
+need "$cc" readelf
+say "cc: $("$cc" --version 2>&1 | head -n 1)"
+"$cc" -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack -O1 -Wall -Wextra -Werror -Wno-unused-result \
+    -o "$out/noreplace" "$PAX_ROOT/user/elf/noreplace.c" || die "cc: noreplace"
+hdr=$(readelf -hW "$out/noreplace") || die "readelf: noreplace"
+phs=$(readelf -lW "$out/noreplace") || die "readelf: noreplace"
+grep -Eq 'Type: +EXEC' <<<"$hdr" || die "noreplace is not ET_EXEC"
+! grep -q INTERP <<<"$phs" || die "noreplace has a PT_INTERP (not static)"
+printf 'noreplace %s %s\n' "$(sha256_of "$out/noreplace")" "$(wc -c < "$out/noreplace" | tr -d ' ')"

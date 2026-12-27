@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# tests/mpx6-noreplace — a rename that refuses to replace: renameat2 with RENAME_NOREPLACE, on PAX's tree in memory and
+# on ext2, ext3 and ext4 volumes, beside this host's Linux running the same static binary (tools/mknoreplace,
+# user/elf/noreplace.c). A program that publishes a file under its final name asks for it, so that nothing which
+# appeared there meanwhile is destroyed.
+#
+#   tests/mpx6-noreplace [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
+#                        [--accel auto|kvm|tcg]
+#
+# Three boots of kmain_console a leg:
+#   main     four processors; every case in memory and on each volume; four races of 2,000 rounds in memory and on ext3;
+#            the same races by a program that looks first and renames after, which must lose files; a read-only volume
+#   one      one processor; the cases, the races (their counts alone) and what a rename takes (printed, not judged)
+#   unread   a volume with a directory whose block cannot be read (QEMU's blkdebug)
+#
+# Assertions (tests/mpx6-noreplace.d/rows.py, its header has every row; its own proof is run first):
+#   B0 build: the rows' selftest, the program static, kmain_console a tier, the volumes, the images.
+#   N-LINUX, N-CONTROL: Linux in memory, on this host's disk and on the file system of `/` answers alike, and the look-first program loses files.
+#   the rest a boot: each line of the cases as on Linux; the races exact; e2fsck -fn clean after.
+# The cases of a user, the owners and the modes need root on the Linux side: `sudo -n` is asked when this is not root.
+# The UEFI leg needs OVMF: a SKIP by name without it, a failure with PAX_REQUIRE_UEFI=1.
+# Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../tools/lib.sh"
+
+images= legs=both tiers=both noboot=0 accel=auto
+usage="usage: tests/mpx6-noreplace [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --images)   images=$2; shift 2 ;;
+        --no-boot)  noboot=1; shift ;;
+        --firmware) legs=$2; shift 2 ;;
+        --tier)     tiers=$2; shift 2 ;;
+        --accel)    accel=$2; shift 2 ;;
+        *)          die "$usage" ;;
+    esac
+done
+case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
+case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
+need python3
+
+work=$PAX_BUILD/mpx6-noreplace
+fail=0
+bad() { say "FAIL $*"; fail=1; }
+ROWS=$here/mpx6-noreplace.d/rows.py
+
+python3 -I -B "$ROWS" --selftest | sed 's/^/  /' || bad "B0 build: tests/mpx6-noreplace.d/rows.py --selftest"
+[ "$fail" = 0 ] || exit 1
+
+# A volume: name, type, options, and what it holds from the start.
+volume() { # NAME TYPE FEATURES [DIR]
+    local from=()
+    [ $# -lt 4 ] || from=(-d "$4")
+    rm -f "$work/$1.img"
+    mke2fs -q -F -t "$2" -b 4096 -I 256 -O "$3" -L "nr-$1" -E root_owner=0:0 ${from[@]+"${from[@]}"} "$work/$1.img" 32M \
+        > "$work/$1.mke2fs.txt" 2>&1 || { cat "$work/$1.mke2fs.txt" >&2; return 1; }
+}
+
+# An image: name, its volumes' lines of /etc/fstab, its commands.
+image() { # NAME FSTAB RUN
+    printf '%s\n' "$2" > "$work/$1.fstab"
+    printf '%s\n' "$3" > "$work/$1.run"
+    "$PAX_ROOT/tools/mkinitramfs" "$work/$1.cpio" "/bin/noreplace=$work/bin/noreplace:755" "/etc/pax-run=$work/$1.run:644" \
+        "/etc/fstab=$work/$1.fstab:644" /t/:777 /v2/:755 /v3/:755 /v4/:755 /ro/:755 /u/:755 /tmp/:1777 > "$work/$1.initramfs.txt"
+}
+
+MAIN_FSTAB='LABEL=nr-v2 /v2 ext2 defaults 0 0
+LABEL=nr-v3 /v3 ext3 defaults 0 0
+LABEL=nr-v4 /v4 ext4 defaults 0 0
+LABEL=nr-ro /ro ext2 ro 0 0'
+MAIN_RUN='/bin/noreplace cases /t /v2
+/bin/noreplace cases /v2 /t
+/bin/noreplace cases /v3 /t
+/bin/noreplace cases /v4 /t
+/bin/noreplace race /t 2000
+/bin/noreplace race /v3 2000
+/bin/noreplace race /t 300 twostep
+/bin/noreplace ro /ro'
+ONE_RUN='/bin/noreplace cases /t /v2
+/bin/noreplace race /t 300
+/bin/noreplace cost /t'
+drives_of() { case $1 in main) echo "v2 v3 v4 ro" ;; one) echo v2 ;; *) echo ;; esac; }
+smp_of() { case $1 in main) echo 4 ;; *) echo 1 ;; esac; }
+
+if [ -z "$images" ]; then
+    rm -rf "$work"
+    mkdir -p "$work/bin" "$work/ro.d" "$work/u.d/bad" "$work/u.d/good"
+    work=$(cd "$work" && pwd)
+    need readelf mke2fs debugfs e2fsck
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    why=
+    "$PAX_ROOT/tools/mknoreplace" "$work/bin" > "$work/programs.txt" || why+=" tools/mknoreplace;"
+    sed 's/^/  program: /' "$work/programs.txt" >&2
+    printf a > "$work/ro.d/a"; printf b > "$work/ro.d/b"; printf a > "$work/u.d/a"
+    volume v2 ext2 none,filetype,sparse_super,large_file || why+=" the ext2 volume;"
+    volume v3 ext3 none,filetype,sparse_super,large_file,has_journal || why+=" the ext3 volume;"
+    volume v4 ext4 none,filetype,sparse_super,large_file,has_journal,extent || why+=" the ext4 volume;"
+    volume ro ext2 none,filetype,sparse_super,large_file "$work/ro.d" || why+=" the read-only volume;"
+    volume u ext2 none,filetype,sparse_super,large_file "$work/u.d" || why+=" the volume with an unreadable directory;"
+    blk=$(debugfs -R "bmap /bad 0" "$work/u.img" 2>/dev/null | tr -dc 0-9)
+    if [ -n "$blk" ] && [ "$blk" -gt 0 ]; then
+        for k in 0 1 2 3 4 5 6 7; do
+            printf '[inject-error]\nevent = "read_aio"\niotype = "read"\nerrno = "5"\nsector = "%d"\nonce = "off"\nimmediately = "off"\n\n' $((blk * 8 + k))
+        done > "$work/u.blkdebug"
+        say "the directory /bad is block $blk of the volume u"
+    else
+        why+=" the block of the directory /bad;"
+    fi
+    image main "$MAIN_FSTAB" "$MAIN_RUN" || why+=" the image main;"
+    image one 'LABEL=nr-v2 /v2 ext2 defaults 0 0' "$ONE_RUN" || why+=" the image one;"
+    image unread 'LABEL=nr-u /u ext2 defaults 0 0' '/bin/noreplace unread /u' || why+=" the image unread;"
+    printf 'timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: nonet pax.nobeep\n' > "$work/limine.conf"
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
+            for b in main one unread; do
+                "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/$b.cpio" initramfs.cpio \
+                    "$work/$tier/kmain_console.elf" "$work/$tier/$b.iso" > /dev/null || why+=" $tier $b: mkimage;"
+            done
+            say "built $tier: elf $(sha256_of "$work/$tier/kmain_console.elf")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_console: tools/build-kernel;"
+        fi
+    done
+    [ -z "$why" ] && say "PASS B0 build: the rows' selftest, the program static, kmain_console ($tiers), five volumes, three images a tier" \
+        || { bad "B0 build:$why"; exit 1; }
+    images=$work
+    [ "$noboot" = 1 ] && exit 0
+fi
+work=$(cd "$images" && pwd)
+
+# The Linux side: in memory (/dev/shm) and on this host's disk, each the other's other file system.
+as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo -n)
+shm=$(mktemp -d /dev/shm/pax-noreplace.XXXXXX) || die "no directory in /dev/shm"
+trap '${as_root[@]+"${as_root[@]}"} rm -rf "$shm" ${top:+"$top"}' EXIT
+chmod 755 "$shm"
+mkdir -p "$work/disk"
+linux_side() { # NAME ARG...
+    local n=$1; shift
+    ${as_root[@]+"${as_root[@]}"} env -i PATH=/usr/bin:/bin timeout 600 "$work/bin/noreplace" "$@" > "$work/linux-$n.txt" 2>&1 \
+        || say "  linux $n: exit $?"
+}
+linux_side memory cases "$shm" "$work/disk"
+linux_side disk cases "$work/disk" "$shm"
+top=$(mktemp -d /var/tmp/pax-noreplace.XXXXXX) || die "no directory in /var/tmp" # on the file system of `/`
+chmod 755 "$top"
+linux_side top cases "$top" "$shm"
+linux_side race race "$shm" 2000
+linux_side twostep race "$shm" 300 twostep
+say "linux: $(uname -r), memory $(stat -f -c %T "$shm"), disk $(stat -f -c %T "$work/disk"), $(nproc) processors"
+
+if [ "$accel" = auto ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
+fi
+say "accel: $accel"
+for tier in $tiers; do
+    for leg in $legs; do
+        for b in main one unread; do
+            rm -f "$work/$tier/$leg-$b".*
+            if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+                if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "$tier uefi: no OVMF"
+                else echo "no OVMF on this host" > "$work/$tier/$leg-$b.skip"; fi
+                continue
+            fi
+            log=$work/$tier/$leg-$b.serial.log
+            args=(); vols=$(drives_of "$b")
+            for v in $vols; do
+                cp "$work/$v.img" "$work/$tier/$leg-$b.$v.img"
+                args+=(--drive "$work/$tier/$leg-$b.$v.img")
+            done
+            [ "$b" != unread ] || args=(--qemu -drive --qemu "file=blkdebug:$work/u.blkdebug:$work/u.img,format=raw,if=none,id=u0,readonly=off,snapshot=on" --qemu -device --qemu virtio-blk-pci,drive=u0)
+            PAX_SMP=$(smp_of "$b") "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 900 --accel "$accel" \
+                --elf "$work/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu 1024M ${args[@]+"${args[@]}"} \
+                "$work/$tier/$b.iso" > "$log.verdict" 2>&1
+            echo $? > "$work/$tier/$leg-$b.rc"
+            for v in $vols; do
+                rc=0; e2fsck -fn "$work/$tier/$leg-$b.$v.img" > "$work/$tier/$leg-$b.$v.e2fsck.txt" 2>&1 || rc=$?
+                echo "$v $rc" >> "$work/$tier/$leg-$b.fsck"
+                rm -f "$work/$tier/$leg-$b.$v.img"
+            done
+            grep -a '^~cost' "$log" | tr -d '\r' | sed "s/^/  $tier $leg $b: /"
+        done
+    done
+done
+
+python3 -I -B "$ROWS" "$work" "$tiers" "$legs" || fail=1
+[ "$fail" = 0 ] && say "mpx6-noreplace: PASS" || say "mpx6-noreplace: FAIL"
+exit "$fail"
