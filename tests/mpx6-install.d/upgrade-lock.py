@@ -411,7 +411,7 @@ def shipped():
         say(name, r.returncode == code and word in r.stderr and same, f'exit {r.returncode}, same {same}: {r.stderr!r}')
 
     def not_mounted(name):
-        """Nothing is mounted there: the installer says what it always said, about disks and its list, not about a lock."""
+        """Nothing is mounted there: the installer speaks of disks and its list, as it always did, not of a lock."""
         before = s.shot()
         r = subprocess.run([BIN / 'pax-install', '--upgrade'], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=60)

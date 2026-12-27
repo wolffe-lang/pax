@@ -176,7 +176,8 @@ def judge(tag, text, session):
         row('enroll-running', 0, 'refused 1 target-lock-session')
     else:
         # Nothing is mounted yet: what a person needs to hear is how to allow a disk, not that a lock cannot be read.
-        row('not-mounted', 1, 'upgrade refused: no PAX boot stick among the disks', 'To allow a disk', absent=('target-',))
+        row('not-mounted', 1, 'upgrade refused: no PAX boot stick among the disks', 'To allow a disk',
+            absent=('target-',))
         row('arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdb')
         fact('TRY', 'only-the-lock', '0')
         row('held-apply', 7, UPDATE_LOCK)
