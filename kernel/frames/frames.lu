@@ -125,6 +125,9 @@ const MS_ROOT: u64 = 1
 const MS_ANY: u64 = 2
 const MS_HOLDERS: u64 = 3
 const MS_DRAWN: u64 = 4
+const MS_SPACE: u64 = 5
+const MS_FOR: u64 = 6
+const MS_WANTED: u64 = 7
 const ASKERS: u64 = 1024 // kernel/sched's SLOTS
 const ASK_WORDS: u64 = 16
 const K_KEPT: u64 = 0
@@ -537,9 +540,10 @@ pub fn free_kept(pa: u64) {
     sync.release(sync.frames(), s)
 }
 
-/// The end of thread `s`'s request, or of the thread: what is kept for it goes to the pool, and its number is void.
+/// The end of thread `s`'s request, or of the thread: what is kept for it goes to the pool, its number is void, and
+/// nothing of an ended program is wanted for it.
 pub fn settle(s: u64) {
-    if s >= ASKERS || ms(MS_HOLDERS) == 0 || !holds(s) {
+    if s >= ASKERS || (ms(MS_FOR) != s + 1 && (ms(MS_HOLDERS) == 0 || !holds(s))) {
         return
     }
     let w = sync.acquire(sync.frames())
@@ -548,6 +552,11 @@ pub fn settle(s: u64) {
     put_ask(s, K_KEPT, 0)
     put_ask(s, K_NUMBER, 0)
     put_ask(s, K_CALL, 0)
+    if ms(MS_FOR) == s + 1 {
+        put_ms(MS_SPACE, 0)
+        put_ms(MS_FOR, 0)
+        put_ms(MS_WANTED, 0)
+    }
     sync.release(sync.frames(), w)
 }
 
@@ -589,6 +598,48 @@ pub fn put_call_word(w: u64, v: u64) {
 /// Slot `s`'s number (0 none), and when it asked last.
 pub fn number_of(s: u64) -> (u64, u64) {
     if s >= ASKERS { (0, 0) } else { (ask(s, K_NUMBER), ask(s, K_AT)) }
+}
+
+/// A program was ended for the running thread: `n` frames of its space `space` are to be kept for it as they come back
+/// (kernel/paging's `free_user`). `settle` takes the wish back.
+pub fn want(space: u64, n: u64) {
+    let c = here()
+    if c == ASKERS {
+        return
+    }
+    let s = sync.acquire(sync.frames())
+    put_ms(MS_SPACE, space)
+    put_ms(MS_FOR, c + 1)
+    put_ms(MS_WANTED, n)
+    sync.release(sync.frames(), s)
+}
+
+/// Whether the frames of `space` are wanted for a thread.
+pub fn wanted(space: u64) -> bool {
+    ms(MS_FOR) != 0 && ms(MS_SPACE) == space
+}
+
+/// Free `pa` of the wanted space: kept for whom it was ended for, until that one has enough.
+pub fn free_wanted(pa: u64) {
+    let s = sync.acquire(sync.frames())
+    give_back(pa)
+    let w = ms(MS_FOR)
+    let n = ms(MS_WANTED)
+    if w != 0 && n > 0 {
+        put_ms(MS_WANTED, n - 1)
+        put_promised(promised_held() + 1)
+        put_ask(w - 1, K_KEPT, ask(w - 1, K_KEPT) + 1)
+    }
+    sync.release(sync.frames(), s)
+}
+
+/// The wanted space is gone.
+pub fn wanted_done() {
+    let s = sync.acquire(sync.frames())
+    put_ms(MS_SPACE, 0)
+    put_ms(MS_FOR, 0)
+    put_ms(MS_WANTED, 0)
+    sync.release(sync.frames(), s)
 }
 
 /// Whether `n` frames more can go to a caller who is not root: ROOT_FLOOR

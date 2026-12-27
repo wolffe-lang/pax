@@ -1089,11 +1089,17 @@ pub fn free_user_private(pml4: u64, word: u64) -> u64 {
     free_user_at(pml4, true)
 }
 
+/// A frame of a space that goes: to the pool, or `wanted`: to whom the program was ended for.
+fn freed(pa: u64, wanted: bool) {
+    if wanted { frames.free_wanted(pa) } else { frames.free(pa) }
+}
+
 fn free_user_at(pml4: u64, service: bool) -> u64 {
     if live() == pml4 {
         panic.fail("paging: free_user of the live PML4", pml4)
     }
     tlb.space(pml4) // px166: no other processor's CR3 holds it either
+    let wanted = frames.wanted(pml4) // of a program ended for a thread that waits for memory (kernel/makeroom)
     var n: u64 = 0
     var leaves: u64 = 0 // its present user leaves, what its resident count must say (a test kernel's check)
     var owed: u64 = 0 // px203: its promised leaves
@@ -1120,24 +1126,24 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
                                     leaves += 1
                                 }
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
-                                    frames.free(e1 & ADDR) // px62: a borrowed frame is its file's
+                                    freed(e1 & ADDR, wanted) // px62: a borrowed frame is its file's
                                     n += 1
                                 } else if e1 == PROMISED {
                                     owed += 1
                                 }
                                 i1 += 1
                             }
-                            frames.free(pt)
+                            freed(pt, wanted)
                             n += 1
                         }
                         i2 += 1
                     }
-                    frames.free(pd)
+                    freed(pd, wanted)
                     n += 1
                 }
                 i3 += 1
             }
-            frames.free(pdpt)
+            freed(pdpt, wanted)
             n += 1
         }
         i4 += 1
@@ -1145,7 +1151,8 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
     if testwords.rss_on() {
         testwords.rss_freed(resident(pml4), leaves, pml4) // the count against the leaves found (`pax.rsscheck`)
     }
-    frames.free(pml4)
+    freed(pml4, wanted)
+    if wanted { frames.wanted_done() }
     if owed > 0 {
         frames.uncharge(owed)
     }

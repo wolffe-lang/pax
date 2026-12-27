@@ -789,7 +789,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
         if r != vm.F_OK && frames.root_refused() && sched.self_root() {
             // pax#1111: root's touch found no memory: an ordinary program ends for it
             // (kernel/vm asked the disk cache before)
-            let m = makeroom.make(1)
+            let m = makeroom.make(1, 1)
             if m == makeroom.NOW {
                 frames.forget()
                 continue
@@ -2287,7 +2287,7 @@ fn asked(f: u64, nr: u64) -> (int, u64) {
                 return stands(f, nr) // nothing was taken for a need that is known and cannot be met
             }
             have = fill(want)
-            let m = if have >= want { makeroom.NOW } else { makeroom.make(asked) }
+            let m = if have >= want { makeroom.NOW } else { makeroom.make(asked, want - have) }
             if m == makeroom.SOON {
                 return (ASK_ELSEWHERE, ask_later(f, nr)) // its number and its frames stay
             }
