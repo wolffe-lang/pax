@@ -328,6 +328,11 @@ static void refusals(void) {
     char one = 0;
     struct iovec to = {&one, 1}, from = {m, 1};
     ref("copy-read", read(z, m, 64));
+    int f = open("/bin/displayprobe", O_RDONLY | O_CLOEXEC); /* a file in memory, not on a volume: read under the kernel lock */
+    char b[64];
+    if (pread(f, b, sizeof b, 0) != sizeof b) printf("DPYERR file\n");
+    ref("copy-file", pread(f, m, sizeof b, 0));
+    if (f >= 0) close(f);
     ref("copy-write", write(pp[1], m, 64));
     ref("copy-futex", syscall(SYS_futex, m, 1 /* WAKE */, 1, 0, 0, 0));
     ref("copy-vm", process_vm_readv(getpid(), &to, 1, &from, 1, 0));
