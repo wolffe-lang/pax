@@ -8,7 +8,7 @@ mark takes the locked path; it never waits. This row holds, from the source alon
   (b) every write site of kernel/tree that a reader could meet is in SITES with its class, and every line of SITES is
       found. A site is a store of an inode word a read uses (WORDS, and every other name kernel/tree gives the same
       word: the number decides), a store whose word is no such name (`word`), a store in an index or leaf frame
-      (`wr(`), a frame given back (`give(`), a side word (`put_side(`), or bytes written (`bcopy(`, `zero(`, `from_user(`). The classes:
+      (`wr(`), a frame given back (`give(`; `give_as(`, or `frames.free_kept(` itself, when it is kept for a thread), a side word (`put_side(`), or bytes written (`bcopy(`, `zero(`, `from_user(`). The classes:
         barred   lies between bar_readers(X) and unbar_readers(X) in its function;
         within   its whole function runs barred: every call of it in kernel/tree is a barred line, or in a function
                  that is itself within;
@@ -44,10 +44,10 @@ parse = runpy.run_path(str(pathlib.Path(__file__).with_name('fs-census.py')))['p
 WORDS = ('I_MODE', 'I_SIZE', 'I_ROOT', 'I_DEPTH', 'I_BACK', 'I_BACKLEN', 'I_VW', 'I_VSA', 'I_VSB')
 INODE = r'(?<![\w.])ip(?:_now)?\((?:[^(),]|\((?:[^()]|\([^()]*\))*\))+, '  # ip( and its first argument, whatever it is
 CONST = re.compile(r'^(?:pub )?const (I_[A-Z0-9_]+): u64 = (\d+)', re.M)
-SITE = [('word', re.compile(INODE + r'(?!I_[A-Z0-9_]+,)')), ('wr', re.compile(r'(?<![\w.])wr(?:_now)?\(')), ('give', re.compile(r'(?<![\w.])give\(')),
+SITE = [('word', re.compile(INODE + r'(?!I_[A-Z0-9_]+,)')), ('wr', re.compile(r'(?<![\w.])wr(?:_now)?\(')), ('give', re.compile(r'(?<![\w.])(?:give(?:_as)?|frames\.free_kept)\(')),
     ('side', re.compile(r'(?<![\w.])put_side\(')), ('bytes', re.compile(r'(?<![\w.])(?:bcopy|zero|from_user)\('))]
 # the accessors and the marks themselves
-PLUMBING = {'wr', 'ip', 'wr_now', 'ip_now', 'put_side', 'give', 'bcopy', 'zero', 'from_user', 'to_user', 'put_st', 'put_vf', 'put_mw',
+PLUMBING = {'wr', 'ip', 'wr_now', 'ip_now', 'put_side', 'give', 'give_as', 'bcopy', 'zero', 'from_user', 'to_user', 'put_st', 'put_vf', 'put_mw',
             'bar_readers', 'unbar_readers', 'put_bar'}
 CLASSES = ('barred', 'within', 'publish', 'fresh', 'dir', 'memory', 'private', 'held')
 B, W, P, F, D, M, V, H = CLASSES
@@ -329,8 +329,17 @@ def selftest():
     anon, free = 'fn anon(i: u64) {\n', 'fn inode_free(i: u64) {\n    bar_readers(i)\n'
     tail = '    ip(i, I_MODE, 0)\n    unbar_readers(i)\n}\nfn mark_page'
     last = '    put(a, fdw(fd, D_NODE), 2)\n    put(a, A_FDSEQ, get(a, A_FDSEQ) + 1)\n'
+    freer = next(f for f, d in SITES.items() if d.get('give') == [B])  # it gives a page of a file back, readers barred
+    inside, after = '    give(pa)\n    unbar_readers(i)\n', '    unbar_readers(i)\n    {}\n'
+    out_of_it = [f'(b) tree.{freer}: give at line', 'is not between bar_readers and unbar_readers']
     cases = [
         ('green', [], []),
+        ('a page given back with readers let in', [(TREE, inside, after.format('give(pa)'))], out_of_it),
+        ('kept for a thread, readers barred', [(TREE, inside, inside.replace('give(pa)', 'give_as(pa, true)'))], []),
+        ('kept for a thread, with readers let in', [(TREE, inside, after.format('give_as(pa, true)'))], out_of_it),
+        ('kept past the tree\'s own function, with readers let in', [(TREE, inside, after.format('frames.free_kept(pa)'))], out_of_it),
+        ('a new site that keeps', [(TREE, anon, anon + '    give_as(pa, true)\n')], ['(b) tree.anon: 1 give sites (line', '0 declared']),
+        ('a new site that keeps, past the tree\'s own function', [(TREE, anon, anon + '    frames.free_kept(pa)\n')], ['(b) tree.anon: 1 give sites (line', '0 declared']),
         ('no bars (the parent)', [(TREE, 'fn bar_readers(i: u64) {\n    put_bar(i, 1)\n    sched.readers_gone()\n}\n', '')],
          ['(a) kernel/tree has no bar_readers']),
         ('the wait before the mark', [(TREE, '    put_bar(i, 1)\n    sched.readers_gone()\n', '    sched.readers_gone()\n    put_bar(i, 1)\n')],
