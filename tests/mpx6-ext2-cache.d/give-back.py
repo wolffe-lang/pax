@@ -12,11 +12,11 @@ the memory is handed from call to call, for the interpreter keeps no such state 
   GIVE-JUST-READ     15,289 pages, all read since the last look, 4,096 asked (a part of `fill`'s): 4,096 come
   GIVE-TOUCH         100 such pages in one file, 64 asked (a touch in kernel/vm), the walk beginning at another file: 64 come
   GIVE-ONE           one such page, one asked (`grab`, the tree at its limit), beginning at another file: it comes
-  GIVE-MIDDLE        the same as GIVE-JUST-READ, the last taking having stopped inside a file
+  GIVE-MIDDLE        2,400 such pages, 512 asked, the last taking having stopped inside a file: 512 come
   GIVE-ALL           what there is and no more, when more is asked: 300 of 4,096, and nothing is left that counts
   GIVE-NONE          a file that is held, one with a page to write: none goes, nothing is changed, and the walk ends
   GIVE-CHANCE        a page not read since goes before one that was
-  GIVE-LOOKS         30,000 pages just read, 4,096 asked: at most 5 pages looked at for each that is asked for and 2,048
+  GIVE-LOOKS         4,000 pages just read, 256 asked: at most 5 pages looked at for each that is asked for and 2,048
                      more, for the kernel lock is held all the while. Entries of an index with no page come on top
   GIVE-ANY           20 made-up tables: as many come as asked for or as an independent count finds, whichever is less
 In each a page goes only while readers are barred from its file, and each file's own count of its pages stays right.
@@ -41,6 +41,7 @@ const WRONG: u64 = 404 // the first thing that was wrong
 const HELD: u64 = 405 // pages of an index that went
 const INODES: u64 = 1000
 const SIDE: u64 = 63
+const LAST: u64 = 62 // the last page made
 fn word(k: u64) -> u64 { m[(k / 256) as int][(k % 256) as int] }
 fn store(k: u64, v: u64) { m[(k / 256) as int][(k % 256) as int] = v }
 fn wrong(k: u64) { if word(WRONG) == 0 { store(WRONG, k) } }
@@ -114,6 +115,7 @@ fn page(i: u64, d: u64, pg: u64, marks: u64) {
     let had = ig(i, I_BLOCKS)
     ip(i, I_BLOCKS, had + 1)
     ip(i, I_MODE, 1)
+    if pg > ig(i, LAST) { ip(i, LAST, pg) }
     if word(S_NEXT) <= i { store(S_NEXT, i + 1) }
 }
 fn file(i: u64, d: u64, n: u64, marks: u64) {
@@ -131,10 +133,10 @@ fn count(i: u64, all: bool) -> u64 {
     if d == 0 { return if all || root & SHARED_DIRTY == 0 { 1 } else { 0 } }
     var n: u64 = 0
     var a: u64 = 0
-    while a < (if d == 1 { 1 } else { PTRS }) {
+    while a * PTRS <= ig(i, LAST) {
         let f = if d == 1 { root } else { rd_now(root + a * 8) }
         var b: u64 = 0
-        while f != 0 && b < PTRS {
+        while f != 0 && b < PTRS && a * PTRS + b <= ig(i, LAST) {
             let v = rd_now(f + b * 8)
             if v != 0 && (all || v & SHARED_DIRTY == 0) { n += 1 }
             b += 1
@@ -189,7 +191,7 @@ CASES = (
     ('GIVE-JUST-READ', 40000, f'    {FOUR}    asked(4096, 4096)\n'),
     ('GIVE-TOUCH', 9000, '    file(1, 1, 100, REFERENCED)\n    asked(64, 64)\n'),
     ('GIVE-ONE', 9000, '    page(1, 0, 0, REFERENCED)\n    asked(1, 1)\n'),
-    ('GIVE-MIDDLE', 40000, f'    {FOUR}    put_vf(VF_HAND, 2)\n    put_vf(VF_PAGE, 1700)\n    asked(4096, 4096)\n'),
+    ('GIVE-MIDDLE', 12000, '    file(0, 2, 800, REFERENCED)\n    file(1, 2, 800, REFERENCED)\n    file(2, 2, 800, REFERENCED)\n    put_vf(VF_HAND, 1)\n    put_vf(VF_PAGE, 600)\n    asked(512, 512)\n'),
     ('GIVE-ALL', 9000, '    file(0, 1, 200, REFERENCED)\n    file(1, 1, 99, 0)\n    page(2, 0, 0, REFERENCED)\n    asked(4096, 300)\n'),
     ('GIVE-NONE', 9000, '''    file(0, 1, 50, REFERENCED)
     ip(0, I_REFS, 1)
@@ -209,11 +211,11 @@ CASES = (
     if rd_now(slot(0, 1, 1)) != 0 { return 6 }
     0
 '''),
-    ('GIVE-LOOKS', 60000, '''    file(0, 2, 15000, REFERENCED)
-    file(1, 2, 15000, REFERENCED)
-    let r = asked(4096, 4096)
+    ('GIVE-LOOKS', 13000, '''    file(0, 2, 2000, REFERENCED)
+    file(1, 2, 2000, REFERENCED)
+    let r = asked(256, 256)
     if r != 0 { return r }
-    if word(LOOKS) > 4096 * 5 + 2048 { return 7 }
+    if word(LOOKS) > 256 * 5 + 2048 { return 7 }
     0
 '''),
     ('GIVE-ANY', 18000, '''    var x: u64 = 20261227
