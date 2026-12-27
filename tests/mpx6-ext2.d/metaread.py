@@ -10,7 +10,10 @@ is the same on every host: 16128 blocks of a 16384-block disk (the last 256 bloc
 fact the rows rely on is read back (debugfs imap, bmap, stat, dirsearch; dumpe2fs; the directory blocks' own
 bytes) and a run whose layout is not as designed stops as infrastructure.
 
-  /f      800 blocks, block k holding the byte k % 255 + 1 (inode 12: in root's inode table block)
+  /f      800 blocks, block k holding the byte k % 255 + 1 (inode 12: in root's inode table block); its access time is
+          later than its change, so no read owes it one, and a small pread64 of a page in memory may be answered before
+          the kernel lock: G-pread-0 and I-pread-0 ask that such an answer is refused once the cache no longer holds
+          the inode's blocks. Nothing else refuses it there: a read-only volume's read changes no inode
   /prog   tests/mpx6-ext2.d/spin-hello.c, static (inode 13, the same block); /g, /g2, /h (1100 blocks, block k the
           byte (7k + 3) % 255 + 1, so blocks 1036.. sit under its double indirect block's first child; no block of
           /f or /h is zeros, so a read of one is never taken for a hole's)
@@ -70,6 +73,7 @@ FILL = 8 * 1024 * 1024
 CAP = 300.0      # a boot's whole limit
 SILENCE = 60.0   # seconds with no serial output after a META line before the boot counts as hung
 ENOENT, EIO, ENOEXEC, EEXIST, EINVAL, EROFS, ENOTEMPTY = 2, 5, 8, 17, 22, 30, 39
+MADE = 1700000000  # every time in the image but /f's access time, which is 100 s later
 FSES, CPUS = ("ext2", "ext3"), (1, 4)
 # The row set a tier runs (tests/mpx6-ext2's --rows, CI's PAX_EXT2_ROWS): the pr tier (read) both file systems at one
 # processor; the full and all tiers (all) everything. Each set's boots and rows are counted by `plan` and said first.
@@ -181,6 +185,12 @@ def stat_blocks(text):
     ind = re.search(r"\(IND\):(\d+)", text)
     dind = re.search(r"\(DIND\):(\d+),\s*\(IND\):(\d+)", text)
     return (int(ind[1]) if ind else None, int(dind[1]) if dind else None, int(dind[2]) if dind else None)
+
+
+def stat_times(text):
+    """debugfs `stat`'s times in seconds: (access, modification, change), None for one that is not there."""
+    found = [re.search(rf"^ *{k}time: 0x([0-9a-f]+)", text, re.M) for k in "amc"]
+    return tuple(int(m[1], 16) if m else None for m in found)
 
 
 def imap(text):
@@ -443,6 +453,7 @@ class Runner:
 
     def commands(self, s):
         c = ["cd /"] + [f"write {s}/{n} {n}" for n in ("f", "prog", "g", "g2", "h")]
+        c += [f"set_inode_field f atime @{MADE + 100}"]
         c += ["mkdir a", "cd /a", f"write {s}/f1 f1", f"write {s}/prog prog", f"write {s}/k k1", f"write {s}/k k2",
               f"write {s}/k k3", "cd /", "mkdir m", "mkdir b", "cd /b", f"write {s}/stay stay", "cd /",
               f"symlink sl {SL_TARGET}", "mkdir p", "cd /p", f"write {s}/x x", "mkdir c", "cd /p/c",
@@ -457,7 +468,7 @@ class Runner:
         img = w / "disk.img"
         with img.open("wb") as f:
             f.truncate(FS_BLOCKS * BLK)  # the file system's size; the disk grows past it below
-        env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", E2FSPROGS_FAKE_TIME="1700000000")
+        env = dict(os.environ, SOURCE_DATE_EPOCH=str(MADE), E2FSPROGS_FAKE_TIME=str(MADE))
         run(["mke2fs", "-q", "-F", "-t", fs, "-b", "4096", "-I", "256", "-N", "1024", "-O", "^dir_index",
              "-U", UUID[fs], "-E", "nodiscard", img], env=env)
         (w / "cmds").write_text(self.commands(w / "seed"))
@@ -523,6 +534,9 @@ class Runner:
             why.append(f"/big's blocks 0..11: {names} names, room {room0} in block 0")
         if stat_size(debugfs(img, "stat /f")) != F_SIZE or stat_size(debugfs(img, "stat /h")) != H_SIZE:
             why.append("/f or /h is not its size")
+        lay["times-f"] = stat_times(debugfs(img, "stat /f"))
+        if lay["times-f"] != (MADE + 100, MADE, MADE):
+            why.append(f"/f's access, modification and change times are {lay['times-f']}: a read would owe an access time")
         if len(debugfs(img, "stat /sl")) and stat_size(debugfs(img, "stat /sl")) != len(SL_TARGET):
             why.append("/sl's size is not its target's")
         top = ls_p(debugfs(img, "ls -p /"))
@@ -905,6 +919,9 @@ def selftest():
     blocks = "BLOCKS:\n(0-11):1100-1111, (IND):1112, (12-1035):1113-2136, (DIND):2137, (IND):2138, (1036-1099):2139-2202\n"
     if stat_blocks(blocks) != (1112, 2137, 2138):
         bad.append(f"stat's blocks: {stat_blocks(blocks)}")
+    if stat_times(" ctime: 0x6553f100:00000000 -- x\n atime: 0x6553f164:00000000 -- x\n mtime: 0x6553f100:00000000 -- x\n"
+                  "crtime: 0x6553f1ff:00000000 -- x\n") != (MADE + 100, MADE, MADE) or stat_times("") != (None, None, None):
+        bad.append("stat_times")
     if imap("Inode 12 is part of block group 0\n\tlocated at block 35, offset 0x0b00\n") != (12, 35):
         bad.append("imap")
     if gd_blocks("Group 0: (Blocks 0-16127)\n  Primary superblock at 0, Group descriptors at 1-1\n") != (1, 1):
