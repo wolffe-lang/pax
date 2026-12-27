@@ -7236,11 +7236,11 @@ fn mount_root(n: u64) -> bool {
 /// go of it (tests/mpx6-noreplace's races). Any other flag is refused by
 /// name, -EINVAL.
 pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, flags: u64) -> u64 {
-    if flags & !RENAME_NOREPLACE != 0 {
+    if flags & !0xffffffff != 0 {
         refuse(a, R_RENFLAG)
         return neg(EINVAL)
     }
-    let keep = flags != 0
+    let keep = flags & RENAME_NOREPLACE != 0
     let (on, op, os, ol, ot) = walk(a, pml4, odfd, ova, false, F_NEVER)
     if is_err(on) {
         return neg(rf(on))
