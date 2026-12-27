@@ -95,7 +95,7 @@ SITES = {
     'vrec': {'side': [F], 'wr': [H]},
     'unhash': {'wr': [H], 'side': [H]},
     'vdrop': {'side': [B], 'I_MODE': [B]},
-    'reclaim_page': {'wr': [H, B], 'give': [B]},
+    'back': {'wr': [H, B], 'give': [B]},
     'vfill': {'bytes': [V]},
     'shared_write': {'side': [H]},
     'writeback': {'bytes': [V], 'wr': [H], 'side': [H]},

@@ -1661,6 +1661,7 @@ fn run_next() -> u64 {
     // (STOPPED), its frame kept, until the process is continued.
     while n != 0 && parks(n - 1) {
         put_field(n - 1, offset_of(Thread, state), STOPPED)
+        frames.settle(n - 1) // a stopped thread keeps no memory from others: its call asks again
         n = take_next()
     }
     let s = if n == 0 { idle_slot() } else { n - 1 }
@@ -2970,6 +2971,7 @@ fn reap() {
     var s: u64 = FIRST
     while s < top() {
         if s != cur() && field(s, offset_of(Thread, state)) == DEAD && departure(s) == 0 {
+            frames.settle(s) // what was kept for it, and its number among those who ask for memory
             tell_late(s) // pax#1112: none is left untold here (`tell_ends`); one that were would not be dropped
             if field(s, offset_of(Thread, stack_lo)) != 0 { // px26: a held leader's went at its own end
                 free_stack(s)
@@ -5961,6 +5963,7 @@ pub fn park_current(f: u64) -> u64 {
     }
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), STOPPED)
+    frames.settle(c)
     wake_sleepers()
     run_next()
 }
@@ -6591,6 +6594,7 @@ fn trace_park(c: u64, f: u64, sig: u64, code: u64, addr: u64) -> bool {
     put_field(c, offset_of(Thread, trace_code), code)
     put_field(c, offset_of(Thread, trace_addr), addr)
     put_field(c, offset_of(Thread, state), TRACED)
+    frames.settle(c)
     wake_waiter(field(ts, offset_of(Thread, tgid)))
     raise_group(ps, SIGCHLD, sig_info(I_CHLD_TRAPPED, field(c, offset_of(Thread, pid)), sig & 0x7f, real_uid(field(c, offset_of(Thread, lead)))))
     true
