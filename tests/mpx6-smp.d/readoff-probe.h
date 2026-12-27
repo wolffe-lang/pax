@@ -580,15 +580,17 @@ static void ro_reuse(struct ln *l, U *round) {
     ro_tag(l); ls(l, "publish-reuse rounds "); ld(l, RO_ROUNDS); ls(l, " same "); ld(l, same); ls(l, " met "); ld(l, met);
     ls(l, " answered "); ld(l, took); ls(l, " bad "); ld(l, bad); le(l);
 }
-/* publish-half: a round meets when the read began while the new inode's maker stood still */
-static volatile U ro_at_tsc;
+/* publish-half: a round meets when the read began while the new inode's maker stood still. The maker first makes the name
+   on its disk, for as long as the host takes, so the reader waits for as long as that took a round ago, and half the
+   stand more. The first round has nothing to go by and waits for half the stand. */
+static volatile U ro_at_tsc, ro_lead;
 static void ro_half_reader(void *unused) {
     (void)unused;
     for (U r = 1; r <= RO_ROUNDS; r++) {
         while (ro_go != r) {}
         memset(ro_buf, 'u', 200);
         ro_in = r;
-        ro_wait(ro_stall / 2);
+        ro_wait(ro_lead);
         ro_at_tsc = rdtsc();
         ro_ret = sc6(RO_NR_PREAD, (L)ro_fd, (L)ro_buf, 100, 0, 0, 0);
         ro_done = r;
@@ -596,9 +598,10 @@ static void ro_half_reader(void *unused) {
 }
 static void ro_half(struct ln *l) {
     static struct thr t;
-    U met = 0, none = 0, empty = 0, bad = 0;
+    U met = 0, none = 0, empty = 0, bad = 0, timed = 0, least = ~0UL, most = 0, sum = 0, us = cycles_of_ms(1) / 1000;
     ro_go = ro_in = ro_done = 0;
-    ro_stall = cycles_of_ms(4); /* the maker first makes the name on its disk, for as long as the host takes */
+    ro_stall = cycles_of_ms(4);
+    ro_lead = ro_stall / 2;
     spawn(&t, ro_half_reader, 0);
     for (U r = 1; r <= RO_ROUNDS; r++) {
         L next = sc(NR_OPEN, "/", 0, 0); /* the number the new file will have */
@@ -607,17 +610,28 @@ static void ro_half(struct ln *l) {
         ro_arm(7, ro_stall);
         ro_go = r;
         while (ro_in != r) {}
+        U began = rdtsc();
         L fd = sc(NR_OPEN, ro_at("/ro-half"), RO_RDWR | RO_CREAT_TRUNC, 0644);
         while (ro_done != r) {}
         ro_arm(0, 0);
         U from = ro_count(7), to = ro_count(8), at = ro_at_tsc;
         met += fd == next && at > from && at < to;
+        if (from > began) {
+            U took = from - began;
+            timed++; sum += took;
+            if (took < least) least = took;
+            if (took > most) most = took;
+            ro_lead = took + ro_stall / 2;
+        }
         if (ro_ret == -9) none++; else if (ro_ret == 0) empty++; else bad++;
         bad += fd != next || !ro_whole(ro_buf, 200, 'u', 0);
         sc(NR_CLOSE, fd, 0, 0);
         sc(RO_NR_UNLINK, ro_at("/ro-half"), 0, 0);
     }
     join(&t);
+    /* what the host took to make the name: said, not judged */
+    ro_tag(l); ls(l, "half-made after us: rounds "); ld(l, timed); ls(l, " least "); ld(l, timed ? least / us : 0);
+    ls(l, " mean "); ld(l, timed ? sum / timed / us : 0); ls(l, " most "); ld(l, most / us); le(l);
     ro_tag(l); ls(l, "publish-half rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met); ls(l, " none "); ld(l, none);
     ls(l, " empty "); ld(l, empty); ls(l, " bad "); ld(l, bad); le(l);
 }
