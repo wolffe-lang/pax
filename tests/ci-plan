@@ -546,6 +546,17 @@ expect("P2 the argument probes, their builder and the rows select mpx3-args",
 expect("P2 the argument suite's builder and rows are mpx3-args' alone",
        plan(["tools/mkargprobe", "tests/mpx3-args.d/rows.py", "tests/mpx3-args.d/rows-selftest.py"], **pr),
        "pr", ["mpx3-args"])
+# The rename that refuses to replace (tests/mpx6-noreplace), beside Linux: its program, builder and rows are its own;
+# the names, the two stores and the lock reach it as they reach the other user suites.
+expect("P2 the no-replace program, its builder and the rows select mpx6-noreplace",
+       plan(["user/elf/noreplace.c", "tools/mknoreplace", "tests/mpx6-noreplace.d/rows.py"], **pr),
+       "pr", has=["mpx6-noreplace"], lacks=["mpx2-heap", "mpx4-net", "mpx6-blk"])
+expect("P2 the no-replace suite's builder and rows are its own alone",
+       plan(["tools/mknoreplace", "tests/mpx6-noreplace.d/rows.py"], **pr),
+       "pr", ["mpx6-noreplace"])
+expect("P2 kernel/files, kernel/tree, kernel/ext2 and kernel/journal reach mpx6-noreplace",
+       plan(["kernel/files/files.lu", "kernel/tree/tree.lu", "kernel/ext2/ext2.lu", "kernel/journal/journal.lu"], **pr),
+       "pr", has=["mpx6-noreplace", "mpx3-tree", "mpx6-ext2"], lacks=["mpx2-heap"])
 expect("P2 kernel/process, kernel/procfs and kernel/uaccess reach mpx3-args",
        plan(["kernel/process/process.lu", "kernel/procfs/procfs.lu", "kernel/uaccess/uaccess.lu"], **pr),
        "pr", has=["mpx3-args", "mpx5-forks", "mpx3-maps"], lacks=["mpx2-heap"])
