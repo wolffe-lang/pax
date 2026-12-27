@@ -40,8 +40,12 @@ python3 -I -B "$here/mpx6-ext2-cache.d/flush-hold.py" --selftest || { echo "mpx6
 # pinned reference interpreter ($PAX_LUPIN, else tools/fetch-lupin's, by digest)
 lupin=${PAX_LUPIN:-$("$here/../tools/fetch-lupin")} || { echo "mpx6-ext2-cache: FAIL tools/fetch-lupin"; exit 1; }
 python3 -I -B "$here/mpx6-ext2-cache.d/accounting-selftest.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL accounting-selftest.py"; exit 1; }
-# what the disk cache gives back when it is asked, by kernel/tree's own walk on made-up files (give-back.py)
-python3 -I -B "$here/mpx6-ext2-cache.d/give-back.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL give-back.py"; exit 1; }
+# what the disk cache gives back when it is asked, by kernel/tree's own walk on made-up files (give-back.py): once a run
+# of the whole suite, for the interpreter takes up to a minute or two over it; not when --rows names some rows
+case " ${args[*]-} " in
+    *' --rows '*) echo "mpx6-ext2-cache: give-back.py is left out: --rows names the rows of this run" ;;
+    *) python3 -I -B "$here/mpx6-ext2-cache.d/give-back.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL give-back.py"; exit 1; } ;;
+esac
 # pax#957's wait record: its rows' judges on canned takes (waitrec.py: each row passed, each planted fault named,
 # "no record" without the record)
 python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
