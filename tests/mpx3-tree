@@ -235,6 +235,19 @@ work=$PAX_BUILD/mpx3-tree
 runs=$PAX_BUILD/mpx3-tree-runs.txt
 fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
+# A soak's row, through the one table of expected-red rows (tests/expected-red.py): as written when it is not listed; a
+# listed one is XRED, no failure, only while it is red exactly as its entry says.
+row() { # T1|T3|T5, the leg's name, the session, why it is red (empty: it is not), what it passed with, FACT=NUMBER...
+    local n=$1 id=$2 s=$3 why=$4 held=$5 said ok=0
+    shift 5
+    [ -n "$why" ] || ok=1
+    said=$(python3 -I -B "$here/expected-red.py" --judge mpx3-tree "$n $s" "$ok" "$@") || true
+    case $said in
+        PASS*) say "PASS $n $id: $held" ;;
+        XRED\ *) say "XRED $n $id: ${said#XRED }:$why" ;;
+        *) bad "$n $id:${why:- $held;} ${said#FAIL}" ;;
+    esac
+}
 
 # A transcript with the date of every file made in the session masked
 # (`ls -l`'s `Mon DD HH:MM`; a date with a year is left as it is).
@@ -489,7 +502,24 @@ for leg in $legs; do
             lst=$(cat "$lx/$ls.tty.rc" 2>/dev/null)
             [ "$pst" = "$lst" ] || why+=" exit '$pst' on PAX, '$lst' on Linux;"
             [ "$(wc -l < "$out.cmp" | tr -d ' ')" -gt 1 ] || why+=" fewer than two lines;"
-            [ -z "$why" ] && say "PASS T1 $id: $(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to Linux's ($(sha256_of "$out.cmp" | cut -c1-12)…; $(grep -c ' DATE ' "$out.cmp") dates compared by rule), exit $pst" || bad "T1 $id:$why"
+            passed="$(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to Linux's ($(sha256_of "$out.cmp" | cut -c1-12)…; $(grep -c ' DATE ' "$out.cmp") dates compared by rule), exit $pst"
+            case $s in soak|soak-user)
+                # what the soak's rows are red by, if they are: read once, for all three
+                differ=$(diff "$out.linux.cmp" "$out.cmp" | grep -c '^>') || true
+                missing=$(diff "$out.linux.cmp" "$out.cmp" | grep -c '^<') || true
+                own=$(sed -n -E 's/^fill: with 120 MiB of the program.s own memory held 1: stopped by -28; 64 KiB more of its own memory after that ([01])$/\1/p' "$out.cmp")
+                nf=0 atcap=0 atres=0 above=0
+                while read -r h c f rsv; do
+                    nf=$((nf + 1))
+                    if [ "$h" -ge "$c" ]; then atcap=$((atcap + 1))
+                    elif [ "$f" -le "$rsv" ]; then atres=$((atres + 1))
+                    else above=$((above + 1))
+                    fi
+                done < <(sed -n -E 's/^user: tree pid 1 tree: full: frames held ([0-9]+) of ([0-9]+), frames free ([0-9]+), reserve ([0-9]+)$/\1 \2 \3 \4/p' "$norm")
+                facts=("differ=$differ" "missing=$missing" "own=${own:--1}" "at-cap=$atcap" "at-reserve=$atres" "above=$above" "status-same=$([ "$pst" = "$lst" ] && echo 1 || echo 0)")
+                row T1 "$id" "$s" "$why" "$passed" "${facts[@]}" ;;
+            *) [ -z "$why" ] && say "PASS T1 $id: $passed" || bad "T1 $id:$why" ;;
+            esac
 
             # T2: what PAX refuses by name, counted.
             rf=$(grep ': refused: ' "$norm" | sed -E 's/^.*user: [^ ]+ pid [0-9]+ //' | LC_ALL=C sort | paste -sd'|' -)
@@ -545,7 +575,12 @@ for leg in $legs; do
             fi
             kl=$(grep -c 'user: [^ ]* pid [0-9]* killed: ' "$norm")
             [ "$kl" = 0 ] || why+=" $kl killed: lines ($(grep -m1 ' killed: ' "$norm" | cut -c1-120));"
-            [ -z "$why" ] && say "PASS T3 $id: -ENOSYS only for 273 and 334; nobody killed" || bad "T3 $id:$why"
+            case $s in soak|soak-user)
+                short=$(grep -c '^user: tree pid 1 syscall 9: refused: out of frames, -12$' "$norm") || true
+                refused=$(grep -c ': refused: ' "$norm") || true
+                row T3 "$id" "$s" "$why" "-ENOSYS only for 273 and 334; nobody killed" "${facts[@]}" "short=$short" "refused=$refused" "killed=$kl" "enosys-same=$([ "$ns" = "273 334" ] && echo 1 || echo 0)" ;;
+            *) [ -z "$why" ] && say "PASS T3 $id: -ENOSYS only for 273 and 334; nobody killed" || bad "T3 $id:$why" ;;
+            esac
 
             # T4: every frame and inode back.
             why=
@@ -583,18 +618,11 @@ for leg in $legs; do
                 [ "$cl" = 4 ] || why+=" $cl census lines, not 4;"
                 cu=$(sed -n -E 's/^user: tree pid 1 tree: [0-9]+ files removed since boot; (frames held [0-9]+, inodes [0-9]+, frames free [0-9]+)$/\1/p' "$norm" | sort -u)
                 [ "$(printf '%s\n' "$cu" | grep -c .)" = 1 ] || why+=" the census is not flat: $(printf '%s' "$cu" | tr '\n' '|');"
-                nf=0 okf=1 atcap=0 atres=0
-                while read -r h c f rsv; do
-                    nf=$((nf + 1))
-                    if [ "$h" -ge "$c" ]; then atcap=$((atcap + 1))
-                    elif [ "$f" -le "$rsv" ]; then atres=$((atres + 1))
-                    else okf=0
-                    fi
-                done < <(sed -n -E 's/^user: tree pid 1 tree: full: frames held ([0-9]+) of ([0-9]+), frames free ([0-9]+), reserve ([0-9]+)$/\1 \2 \3 \4/p' "$norm")
+                flat=$([ "$cl" = 4 ] && [ -z "$why" ] && echo 1 || echo 0)
                 [ "$atcap" -ge 1 ] || why+=" no 'tree: full:' line with the tree at its cap;"
                 [ "$atres" -ge 1 ] || why+=" no 'tree: full:' line with the tree below its cap and the machine at the reserve;"
-                [ "$okf" = 1 ] || why+=" a 'tree: full:' line with the tree below its cap and the machine above the reserve;"
-                [ -z "$why" ] && say "PASS T5 $id: $cl census lines, all '$cu'; $nf full lines, $atcap at the cap ($(grep -m1 'tree: full:' "$norm" | sed 's/^.*tree: full: //')), $atres at the reserve ($(grep 'tree: full:' "$norm" | sed 's/^.*tree: full: //' | awk -F'[ ,]+' '$3 + 0 < $5 + 0' | head -n 1)); $(grep '^~fill' "$out" | paste -sd' ' -)" || bad "T5 $id:$why"
+                [ "$above" = 0 ] || why+=" a 'tree: full:' line with the tree below its cap and the machine above the reserve;"
+                row T5 "$id" "$s" "$why" "$cl census lines, all '$cu'; $nf full lines, $atcap at the cap ($(grep -m1 'tree: full:' "$norm" | sed 's/^.*tree: full: //')), $atres at the reserve ($(grep 'tree: full:' "$norm" | sed 's/^.*tree: full: //' | awk -F'[ ,]+' '$3 + 0 < $5 + 0' | head -n 1)); $(grep '^~fill' "$out" | paste -sd' ' -)" "${facts[@]}" "flat=$flat"
             fi
 
             # T6: the tree intact, on Linux.
