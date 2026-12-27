@@ -232,7 +232,11 @@ file"). The first strace run filled 264 MB before it was stopped.
   any process working in it with it (`getcwd` answers the new path),
   and its `..` is the new parent; both parents' link counts follow.
 - `renameat2`: flags 0 only; `RENAME_NOREPLACE`, `RENAME_EXCHANGE` and
-  `RENAME_WHITEOUT` are refused by name, -EINVAL.
+  `RENAME_WHITEOUT` are refused by name, -EINVAL. Since then
+  `RENAME_NOREPLACE` is honoured: -EEXIST when the new name is there, and
+  nothing changed. The look and the change are in one hold of the kernel
+  lock, in memory and on a volume alike (tests/mpx6-noreplace: every case
+  beside Linux, and four races). The other two are refused as before.
 
 ### P5. Metadata: what is real, what is fixed
 
