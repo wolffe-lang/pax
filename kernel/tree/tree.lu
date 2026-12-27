@@ -2876,7 +2876,10 @@ pub fn give_back(n: u64) -> u64 {
 /// last taking stopped, once round the whole table if need be. Leaves read
 /// since the last look are passed by once, for as long as 4 looks a page
 /// last; then the next ones go, so that a cache much larger than what is
-/// asked for is not walked. Dirty leaves wait for writeback.
+/// asked for is not walked. Dirty leaves wait for writeback. When the table
+/// has been gone round and leaves were passed by, it is gone round once more
+/// and none is: fewer than `n` is said only when there are no more. The
+/// two rounds together look at 5 `n` + 2048 clean leaves at the most.
 fn back(n: u64, whole: bool, keep: bool) -> u64 {
     let top = st_now(S_NEXT)
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return 0 }
@@ -2885,7 +2888,13 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
     var got: u64 = 0
     var passed: u64 = 0
     var spare = n * 4 + 2048
-    while got < n && passed <= top {
+    var spared = false
+    while got < n && (passed <= top || spared) {
+        if passed > top {
+            passed = 0
+            spare = 0
+            spared = false
+        }
         if i >= top { i = 0 }
         if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
             i += 1
@@ -2907,6 +2916,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
                 spare -= 1
                 if leaf & REFERENCED != 0 {
                     wr_now(at, leaf & !REFERENCED)
+                    spared = true
                     continue
                 }
             }
