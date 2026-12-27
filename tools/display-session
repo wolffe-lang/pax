@@ -242,7 +242,7 @@ class Judge:
         self.info()
         self.row('display-pixels', [self.held('display-pixels', 0)], f'{W * H} pixels as drawn')
         self.leaves()
-        s, kib = p.get('size') or {}, p['map'][1] // 1024 if 'map' in p else -1
+        s, kib = p.get('size') or {}, -(-p['map'][1] // 4096) * 4 if 'map' in p else -1  # whole pages
         ok = s and int(s['size']) == kib and abs(int(s['rss'])) < 256
         self.row('display-size', ['' if ok else f'VmSize grew {s.get("size")} KiB, {kib} wanted; VmRSS {s.get("rss")}, under 256 wanted'],
                  f'{kib} KiB more address space, no resident memory')
