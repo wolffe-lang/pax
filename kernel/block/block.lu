@@ -2917,6 +2917,31 @@ pub fn p1_off() {
     scratch.put_word(scratch.IO_P1, 0)
 }
 
+/// Planted: the kernel lock given back for about 20 us, as `gap` gives it, whatever the disks do.
+pub fn pause_off_lock() {
+    if base() == 0 || !klock.held_here() || klock.level() != 1 || percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
+        return // the fault then does nothing, and its rows stay green: its red set says so
+    }
+    sched.pause_charge()
+    klock.give_for_call()
+    scratch.put_word(scratch.OFFLOCK, 1)
+    // # Safety: planted, as `gap`.
+    unsafe { pax_irq_restore(IF_ON) }
+    // # Safety: planted, RDTSC.
+    let t0 = unsafe { pax_rdtsc() }
+    // # Safety: planted, RDTSC and PAUSE.
+    while unsafe { pax_rdtsc() } - t0 < 60000 {
+        // # Safety: planted, PAUSE.
+        unsafe { pax_pause() }
+    }
+    // # Safety: planted, as `gap`.
+    let _off = unsafe { pax_irq_save() }
+    scratch.put_word(scratch.OFFLOCK, 0)
+    klock.take_after_call()
+    sched.resume_charge()
+    sched.ambient_resume()
+}
+
 /// pax#849: a wait for disk `disk` off the kernel lock, from a clean
 /// point (a call's start, P1; exec's copy between chunks, P3): the lock given
 /// back whole (klock's `give_for_call`, which only a call's own depth 1 may
