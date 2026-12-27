@@ -152,7 +152,7 @@ fn main() -> int {
         if target.word == "" && target.taken.seen.state != "absent" {
             let root = target.taken.seen.root
             let begun = targetlock.begun(root)
-            if begun != "" {
+            if begun == "?" {
                 eprint("pax-install: upgrade refused: recovery-needed: {begun}; first run: " +
                     "pxg rescue --root {TARGET_ROOT}")
                 return 1
