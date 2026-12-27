@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A rename can refuse to replace.** `renameat2` takes RENAME_NOREPLACE, in memory and on ext2, ext3 and ext4 volumes: when the
+  new name is there the answer is EEXIST and nothing has changed, whoever made it and however late. Until now PAX refused the
+  flag, so a program that publishes a finished file under its final name could not do it without the risk of destroying one that
+  had appeared there meanwhile. RENAME_EXCHANGE and RENAME_WHITEOUT are refused by name as before. tests/mpx6-noreplace runs one
+  program on PAX and on Linux: every case, and four races whose outcome is exact whoever wins.
+
 - **A rename between two file systems in memory is refused.** With `/` in memory, `rename(2)` from it into a tmpfs, out of one, or
   from one tmpfs to another moved the name. It now answers EXDEV, as Linux does, and `mv` copies instead.
 
