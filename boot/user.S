@@ -72,6 +72,11 @@
                          4 SMEP on, 5 the last exit's status + 1 (px13),
                          6 the wall clock at tick 0 (px26), 7 a page fault
                          past a mapped file's end, for SIGBUS (px62).
+     pax_root_short      one bit for each processor: a request of
+                         root's found no memory on it (pax#1111).
+                         kernel/frames writes it; kernel/user looks at it
+                         in every system call and every page fault, so it
+                         has a cache line that nothing else is written in.
      pax_kbuf            8192 bytes of scratch for a system call (px12)
                          for each of 64 processors (kernel/smp's MAX):
                          [0, 4096) a path copied in from the caller,
@@ -199,6 +204,9 @@ pax_jump:
         .p2align 6
         .globl pax_syscall_state
 pax_syscall_state:
+        .zero 64
+        .globl pax_root_short
+pax_root_short:
         .zero 64
         .p2align 12
         .globl pax_kbuf
