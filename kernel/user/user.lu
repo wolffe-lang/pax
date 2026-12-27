@@ -395,7 +395,7 @@ fn put_state(i: u64, v: u64) {
 /// on this one). One load, for the ways every system call and every page fault go.
 fn short_somewhere() -> bool {
     // # Safety: boot/user.S's word; this processor's own bit is only set and cleared by it.
-    unsafe { pax_root_short.read_volatile() != 0 }
+    unsafe { pax_root_short.read_volatile() == 0xffffffffffffffff }
 }
 
 /// Program `p`'s name.
