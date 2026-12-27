@@ -52,8 +52,19 @@ pax_upgrade_unit() {
 }
 # The one update lock's shared code against its shared cases (tests/target-lock.d/cases.py). Rows that change an owner
 # need root: they run under sudo where it asks for nothing, and print SKIP where it does not.
+# What they leave belongs to root, some of it closed to everybody else, and the job's step that keeps the logs walks
+# every directory here as an ordinary user: so it is given back, whatever the rows said.
 as_root() {
-    if [ "$(id -u)" = 0 ]; then "$@" --no-skip; elif sudo -n true 2>/dev/null; then sudo -n "$@" --no-skip; else "$@"; fi
+    local rc=0 d
+    if [ "$(id -u)" = 0 ]; then "$@" --no-skip; return; fi
+    if ! sudo -n true 2>/dev/null; then "$@"; return; fi
+    sudo -n "$@" --no-skip || rc=$?
+    for d in target-lock boot-lock upgrade-lock; do
+        [ -d "$work/$d" ] || continue
+        sudo -n chown -R "$(id -u):$(id -g)" "$work/$d"
+        chmod -R u+rwX "$work/$d"
+    done
+    return "$rc"
 }
 target_lock_unit() {
     "$PAX_ROOT/tools/mktargetlock" "$work/bin"
