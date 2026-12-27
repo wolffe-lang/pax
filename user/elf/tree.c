@@ -1534,8 +1534,8 @@ static void refused(void) {
     int g1 = open("/t", O_TMPFILE | O_RDWR, 0600);
     long g = g1 < 0 ? -errno : 0;
     if (g1 >= 0) close(g1);
-    long h = r(syscall(SYS_renameat2, AT_FDCWD, "/t/a", AT_FDCWD, "/t/b", 1));
-    say("~refused: link %ld, symlink %ld, chmod %ld, chown %ld, utimensat %ld, O_SYNC %ld, O_TMPFILE %ld, RENAME_NOREPLACE %ld\n", a, b,
+    long h = r(syscall(SYS_renameat2, AT_FDCWD, "/t/a", AT_FDCWD, "/t/b", 2)); /* RENAME_EXCHANGE; NOREPLACE: tests/mpx6-noreplace */
+    say("~refused: link %ld, symlink %ld, chmod %ld, chown %ld, utimensat %ld, O_SYNC %ld, O_TMPFILE %ld, RENAME_EXCHANGE %ld\n", a, b,
         c, d, e, f, g, h);
     unlink("/t/l"); unlink("/t/s"); unlink("/t/b");
     /* PAX's /dev is fixed; its largest file is 1 GiB */

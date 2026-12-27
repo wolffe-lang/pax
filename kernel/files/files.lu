@@ -487,6 +487,7 @@ const AT_REMOVEDIR: u64 = 0x200 // px27: unlinkat
 const AT_EACCESS: u64 = 0x200 // px27: faccessat2
 const AT_FDCWD: u64 = 0xffffff9c // -100 as the 32-bit int the caller passes (kernel/user masks)
 const AT_SYMLINK_NOFOLLOW: u64 = 0x100
+const RENAME_NOREPLACE: u64 = 1 // renameat2, from rename(2) and the uapi linux/fs.h
 const AT_EMPTY_PATH: u64 = 0x1000
 
 // mode bits
@@ -621,7 +622,7 @@ pub fn why(r: u64) -> str {
         return "flock of a descriptor PAX keeps no lock for (a socket, the console as a process starts with it, /dev/null, an eventfd, an epoll object)"
     }
     if r == R_RENFLAG {
-        return "a renameat2 flag (RENAME_NOREPLACE, RENAME_EXCHANGE, RENAME_WHITEOUT)"
+        return "a renameat2 flag (RENAME_EXCHANGE, RENAME_WHITEOUT)"
     }
     if r == R_ATFLAG {
         return "an unlinkat flag that is not AT_REMOVEDIR"
@@ -7719,12 +7720,19 @@ fn mount_root(n: u64) -> bool {
 /// `/dev` and the other is not; -ENOTDIR for a trailing `/` on what is
 /// no directory, and for a file moved to a missing name with one
 /// (measured: `mv f nodir/`); -EISDIR, -ENOTEMPTY, -EINVAL (a directory
-/// into itself) as `rename(2)`. A flag is refused by name, -EINVAL.
+/// into itself) as `rename(2)`. RENAME_NOREPLACE: -EEXIST when the new
+/// name is there, whatever it is and wherever a link leads, a second name
+/// of the same file too; and nothing has changed. The look at the new name
+/// and the change are in one hold of the kernel lock, as `mkdirat`'s and
+/// O_EXCL's are: nothing from the walk to kernel/tree's `rename` may let
+/// go of it (tests/mpx6-noreplace's races). Any other flag is refused by
+/// name, -EINVAL.
 pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, flags: u64) -> u64 {
-    if flags != 0 {
+    if flags & !RENAME_NOREPLACE != 0 {
         refuse(a, R_RENFLAG)
         return neg(EINVAL)
     }
+    let keep = flags != 0
     let (on, op, os, ol, ot) = walk(a, pml4, odfd, ova, false, F_NEVER)
     if is_err(on) {
         return neg(rf(on))
@@ -7748,14 +7756,23 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
         k += 1
     }
     let (nn, np, ns, nl, nt) = walk(a, pml4, ndfd, nva, false, F_NEVER)
-    if is_err(nn) && (rf(nn) != ENOENT || is_err(np)) {
+    // A file's name with a `/` after it: the walk answers -ENOTDIR and the
+    // directory it is in. The name is there all the same, which is what
+    // RENAME_NOREPLACE asks (measured: -EEXIST).
+    let there = !is_err(nn) || (nt && rf(nn) == ENOTDIR && !is_err(np))
+    if is_err(nn) && !(keep && there) && (rf(nn) != ENOENT || is_err(np)) {
         return neg(rf(nn))
     }
     if nl == 0 {
-        return neg(EBUSY)
+        // `/`, `.` or `..`: on another store -EXDEV comes first, as for a
+        // name (measured with the flag: `/`)
+        if ty(op) == T_INO && (ty(nn) != T_INO || tree.store(rf(op)) != tree.store(rf(nn))) {
+            return neg(EXDEV)
+        }
+        return neg(if keep { EEXIST } else { EBUSY })
     }
     let busy_n = mount_root(nn)
-    if busy_o && busy_n && nn == on {
+    if !keep && busy_o && busy_n && nn == on {
         return 0 // px50: /proc renamed to itself, 0 to anyone (measured)
     }
     if (ty(on) != T_INO && !busy_o) || ty(op) != T_INO || ty(np) != T_INO {
@@ -7763,6 +7780,9 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
     }
     if !tree.same_fs(rf(op), rf(np)) {
         return neg(EXDEV) // px63: between the tree and a volume, two volumes, or two mounts in memory
+    }
+    if keep && there {
+        return neg(EEXIST) // RENAME_NOREPLACE; a directory that could not be read has answered -EIO above
     }
     if is_err(nn) && nt && !busy_o && !tree.is_dir(rf(on)) {
         return neg(ENOTDIR)
