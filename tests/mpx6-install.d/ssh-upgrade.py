@@ -33,6 +33,9 @@ or kernel), only wolf's password, the client's key and wolf's file. PAX_SSH_UPGR
 it is (a build's pax-dev-COMMIT.cpio), not the stick's repacked; the commit the rows hold is its /etc/pax-release's
 kernel line, and the marker the rows look for is that line on the installed root. STICK and BUILD are then unread.
 PAX_SSH_UPGRADE_SAME=FILE: the installed image's own archive, for S5.
+
+PAX_SSH_UPGRADE_NET=user: QEMU's own user network in place of the tap, a port of 127.0.0.1 passed on to the guest's 22
+and QEMU's own lease, for a container with no network device of its own to make: no ip, no dnsmasq, no privilege.
 """
 import warnings
 warnings.simplefilter('ignore', DeprecationWarning)
@@ -57,6 +60,10 @@ FW = sys.argv[6]
 ROWS = sys.argv[7].split(',') if len(sys.argv) > 7 else ['S1', 'S2', 'S3', 'S4']
 ROOT_AT, ESP_AT = 69206016, 2097152
 TAP, HOST, GUEST, MAC = 'pxup0', '192.168.93.1', '192.168.93.20', '52:54:00:12:93:20'
+USER_NET = os.environ.get('PAX_SSH_UPGRADE_NET', 'tap') == 'user'
+PORT = 2293 if USER_NET else 22
+if USER_NET:
+    GUEST = '127.0.0.1'
 MODEL, SERIAL = 'PX115 UPGRADE DISK', 'PX115-SSH-0001'
 SSH = Path(os.environ.get('PAX_SSH', '/opt/openssh-10.2p1/bin'))
 PW = secrets.token_hex(8)
@@ -258,6 +265,9 @@ def prepare(name, pub):
 
 class Net:
     def __init__(self):
+        self.p = None
+        if USER_NET:
+            return
         subprocess.run(['ip', 'link', 'del', TAP], capture_output=True)
         run(['ip', 'tuntap', 'add', 'dev', TAP, 'mode', 'tap'])
         run(['ip', 'addr', 'add', HOST + '/24', 'dev', TAP])
@@ -271,6 +281,8 @@ class Net:
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self):
+        if self.p is None:
+            return
         self.p.terminate()
         self.p.wait(timeout=10)
         subprocess.run(['ip', 'link', 'del', TAP], capture_output=True)
@@ -285,7 +297,8 @@ class Machine:
         a = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'q35', '-cpu', 'host', '-smp', '2', '-m', '4096',
              '-drive', f'file={img},if=none,id=d0,format=raw,cache=unsafe',
              '-device', 'ahci,id=ahci0', '-device', f'ide-hd,drive=d0,bus=ahci0.0,model={MODEL},serial={SERIAL}',
-             '-netdev', f'tap,id=n0,ifname={TAP},script=no,downscript=no', '-device', f'igb,netdev=n0,mac={MAC}',
+             '-netdev', f'user,id=n0,hostfwd=tcp:127.0.0.1:{PORT}-:22' if USER_NET else
+             f'tap,id=n0,ifname={TAP},script=no,downscript=no', '-device', f'igb,netdev=n0,mac={MAC}',
              '-display', 'none', '-serial', f'file:{self.serial}', '-monitor', 'none']
         if FW == 'uefi':
             vars_fd = WORK / f'{name}-vars.fd'
@@ -318,7 +331,7 @@ class Machine:
 def ssh_base(key, kh):
     return [SSH / 'ssh', '-F', 'none', '-o', f'UserKnownHostsFile={kh}', '-o', 'StrictHostKeyChecking=no',
             '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey',
-            '-o', 'ConnectTimeout=20', '-o', 'WarnWeakCrypto=no', '-i', key, f'wolf@{GUEST}']
+            '-o', 'ConnectTimeout=20', '-o', 'IgnoreUnknown=WarnWeakCrypto', '-o', 'WarnWeakCrypto=no', '-p', str(PORT), '-i', key, f'wolf@{GUEST}']
 
 
 def env():
@@ -333,7 +346,7 @@ def answers(timeout):
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
         try:
-            s = socket.create_connection((GUEST, 22), timeout=3)
+            s = socket.create_connection((GUEST, PORT), timeout=3)
             b = s.recv(64)
             s.close()
             if b.startswith(b'SSH-'):
