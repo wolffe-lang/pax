@@ -79,7 +79,9 @@
                          one bit for each processor: a request of root's
                          (pax#1111), of anybody's, found no memory on it.
                          3: threads that have a line in pax_asks. 4: the
-                         last number drawn. 5 to 7: 0.
+                         last number drawn. 5, 6, 7: the space of a program
+                         ended for a thread, that thread's slot + 1, and
+                         how many of its frames are to be kept for it.
      pax_asks            sixteen words for each thread slot (kernel/sched's
                          1024): the frames kept for it, its number in the
                          order of those who ask for memory, the tick it
