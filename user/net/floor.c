@@ -31,6 +31,7 @@
      rootend  root is refused at the end of memory, and a program that runs
               keeps the stack it was promised
      cost     what a first touch, 64 MiB, a fork and a program take
+     call     what a short system call takes that is not answered before the kernel lock: getppid
 
    What it finds is on lines that start with `~`, printed on PAX alone: a
    kernel with another rule for its last memory says only `done`, and takes
@@ -788,10 +789,33 @@ static void part_cost(void)
     finish(&c);
 }
 
+/* The median of 9 takes of 20,000 calls. */
+static void called_as_user(void)
+{
+    uint64_t t[9], u = per_us();
+    for (int r = 0; r < 9; r++) {
+        uint64_t a = tsc();
+        for (int i = 0; i < 20000; i++)
+            syscall(SYS_getppid);
+        t[r] = tsc() - a;
+    }
+    qsort(t, 9, sizeof t[0], by_size);
+    say("~call: as a user, ns: getppid %llu\n", (unsigned long long)(t[4] * 1000 / u / 20000));
+}
+
+static void part_call(void)
+{
+    struct child c = start(called_as_user, USER);
+    tell(&c);
+    taken(&c);
+    finish(&c);
+}
+
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "touch", part_touch }, { "cow", part_cow }, { "fork", part_fork }, { "thread", part_thread },
     { "pipe", part_pipe }, { "proc", part_proc }, { "file", part_file }, { "both", part_both }, { "root", part_root }, { "gaveup", part_gaveup },
     { "vfork", part_vfork }, { "suid", part_suid }, { "args", part_args }, { "execs", part_execs }, { "crowd", part_crowd }, { "rootend", part_rootend }, { "cost", part_cost },
+    { "call", part_call },
 };
 
 int main(int argc, char **argv)

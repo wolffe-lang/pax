@@ -11,7 +11,7 @@ epollmany.py's list (Linux's lines, PAX's own, status 0, every frame back, nothi
   F-COW    that line once
   F-FORK   ENOMEM or EAGAIN, as the first thing that found no memory answers
   F-CROWD  what the kernel held at the most and how many calls there were is printed: the program judges it by the processors
-  F-COST   (asked for by name) its times are printed and not judged
+  F-COST, F-CALL   (asked for by name) their times are printed and not judged
 The refusals the kernel names are not listed: each part says which errno it was given.
 """
 import importlib.util
@@ -26,7 +26,7 @@ _spec.loader.exec_module(J)
 
 PARTS = "mmap brk touch cow fork thread pipe proc file both root gaveup vfork suid args execs crowd rootend".split()
 MAIN = tuple(("F-" + p.upper(), p) for p in PARTS)
-COST = (("F-COST", "cost"),)
+COST = (("F-COST", "cost"), ("F-CALL", "call"))
 AT = "the last 8 MiB left; ended 0"
 J.PROGRAM = "floor"
 J.OWN = {
@@ -56,6 +56,7 @@ J.MEASURED = {
     "crowd": crowd,
     "fork": lambda own: [] if len(own) == 1 and re.match(r"~fork: processes: refused with (ENOMEM|EAGAIN), " + AT + r"\Z", own[0]) else ["PAX's own lines are %r" % own],
     "cost": lambda own: [] if len(own) == 1 and re.match(r"~cost: as a user, ns: a first touch [1-9]\d*, 64 MiB [1-9]\d*, a fork [1-9]\d*, a program [1-9]\d*\Z", own[0]) else ["PAX's own lines are %r" % own],
+    "call": lambda own: [] if len(own) == 1 and re.match(r"~call: as a user, ns: getppid [1-9]\d*\Z", own[0]) else ["PAX's own lines are %r" % own],
 }
 J.REFUSED, J.KILLED = {}, {}
 J.ALSO = {p: re.compile(r".*, -(11|12|23|28|105)\Z") for p in PARTS}
@@ -65,7 +66,7 @@ FAULTS, SAYS = {"touch": 1}, {"touch": 2, "cow": 1}
 
 
 # the lines that hold a measurement, as they should be (the self-test's)
-GOOD = {"crowd": ["~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after", "~crowd: 4 processors, 9000 calls, 12 KiB at the most, 0 KiB after"], "fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"]}
+GOOD = {"crowd": ["~crowd: made; 32 of 32 processes, enough calls: never more held than the processors' share; as much memory after", "~crowd: 4 processors, 9000 calls, 12 KiB at the most, 0 KiB after"], "fork": ["~fork: processes: refused with ENOMEM, " + AT], "cost": ["~cost: as a user, ns: a first touch 900, 64 MiB 9000000, a fork 90000, a program 400000"], "call": ["~call: as a user, ns: getppid 140"]}
 
 
 def report(text, linux, rows=MAIN):
@@ -101,7 +102,7 @@ def made(parts, linux, **bad):
 
 
 def selftest():
-    linux = {p: "%s: done\n" % p for p in PARTS + ["cost"]}
+    linux = {p: "%s: done\n" % p for p in PARTS + ["cost", "call"]}
     gone = lambda p: {p: {"own": [l.replace("the last 8 MiB left", "12 KiB left") for l in J.OWN[p]]}}
     cases = [("all as it should be", {}, []), ("EAGAIN from fork", {"fork": {"own": ["~fork: processes: refused with EAGAIN, " + AT]}}, [])]
     cases += [("%s down to nothing" % p, gone(p), ["F-" + p.upper()]) for p in "mmap brk touch cow thread pipe proc file both".split()]
@@ -129,15 +130,15 @@ def selftest():
         if got != want:
             bad += 1
             print("selftest FAIL: %s: red %s, not %s" % (name, got, want))
-    for name, faults, want in (("the times", {}, []), ("no times", {"cost": {"own": []}}, ["F-COST"])):
-        got = [row for row, _p, why in report(made(["cost"], linux, **faults), linux, COST) if why]
+    for name, faults, want in (("the times", {}, []), ("no times", {"cost": {"own": []}}, ["F-COST"]), ("no time of a call", {"call": {"own": ["~call: as a user, ns: getppid 0"]}}, ["F-CALL"])):
+        got = [row for row, _p, why in report(made(["cost", "call"], linux, **faults), linux, COST) if why]
         if got != want:
             bad += 1
             print("selftest FAIL: %s: red %s, not %s" % (name, got, want))
     if [r for r, _p, why in report("", linux) if why] != [r for r, _p in MAIN]:
         bad += 1
         print("selftest FAIL: an empty log must be red")
-    print("floor.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 3))
+    print("floor.py selftest: %s (%d cases)" % ("FAIL" if bad else "ok", len(cases) + 4))
     return 1 if bad else 0
 
 
