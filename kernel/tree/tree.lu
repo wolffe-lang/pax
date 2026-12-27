@@ -1135,9 +1135,7 @@ pub fn bytes(i: u64) -> u64 {
 /// of the file.
 pub fn size_checked(i: u64) -> u64 {
     if on_volume(i) {
-        if vheld(i) {
-            return ig(i, I_SIZE) // px267 step 1: no fetch while the inode's buffers hold it
-        }
+        // CONTROL: the inode fetched for every locked read
         let size = volume.size_checked(vol(i), vino(i))
         if !failed(size) {
             vwords(vol(i), vino(i)) // px267 step 1: stamped again for the next read
