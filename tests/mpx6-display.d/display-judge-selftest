@@ -164,6 +164,12 @@ class Session:
         self.step('back-stuck', 1, wait=self.f.get('wait', .9))
         self.line('DPYDONE')
 
+    def early(self):
+        self.line('DPYEARLY own=100 answered=100 fault=100 given=0 early=0 sent=100 changed=0')
+        self.back('ended')
+        self.line('DPYEND copy-early exit 0')
+        self.line('DPYDONE')
+
     def end(self):
         self.step('end-held', 0)
         self.line('halt')
@@ -279,6 +285,12 @@ ONES = [
     ('stuck', 'stuck', {}, set()),
     ('stuck: a pixel left', 'stuck', dict(dump={('back-stuck', 1): corner}), {'back-stuck'}),
     ('stuck: only after they left', 'stuck', dict(wait=8.4), {'back-stuck'}),
+    ('early', 'early', {}, set()),
+    ('early: the pixels written before the lock', 'early', text(('fault=100 given=0 early=0 sent=100 changed=0', 'fault=0 given=100 early=100 sent=0 changed=100')), {'copy-early'}),
+    ('early: one place changed', 'early', text(('changed=0', 'changed=1')), {'copy-early'}),
+    ('early: answered before the lock, and refused all the same', 'early', text(('early=0', 'early=3')), {'copy-early'}),
+    ('early: the early way not taken at all', 'early', text(('answered=100', 'answered=0')), {'copy-early'}),
+    ('early: no volume', 'early', dict(drop=['DPYEARLY']), {'copy-early'}),
     ('end', 'end', {}, set()),
     ('end: the desktop left', 'end', dict(dumps=corner), {'end-held'}),
     ('end: the margin left', 'end', dict(dumps=below), {'end-held'}),
