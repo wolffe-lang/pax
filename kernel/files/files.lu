@@ -1114,12 +1114,11 @@ pub fn read_node(a: u64, fd: u64) -> u64 {
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     let q = get(a, A_FDSEQ)
-    put_seq(a, q + 1)
     put_now(a, fdw(fd, D_KIND), k)
     put_now(a, fdw(fd, D_NODE), node)
     put_now(a, fdw(fd, D_OF), o)
     put_now(a, fdw(fd, D_FLAGS), flags)
-    put_seq(a, q + 2)
+    put_seq(a, q)
 }
 
 /// A new descriptor, the lowest free at or above `min`, naming a fresh
