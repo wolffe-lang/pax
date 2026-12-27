@@ -372,7 +372,7 @@ pub fn admit_given(path: str, owner: int) -> Admitted {
 }
 
 /// The handle a child gets so that it holds the target too: the update lock's, or the claim's on a root without one.
-pub fn to_give(t: Taken) -> int { if t.seen.lock >= 0 then t.seen.lock else t.claim }
+pub fn to_give(t: Taken) -> int { if t.seen.lock >= 0 then t.seen.lock else -1 }
 
 /// Take `path`'s lock as `acquire` does, prove its disk under it, and hold the marker to that disk. A root with no lock
 /// is proven too, so no program can be sent from one root to another one's disk.
