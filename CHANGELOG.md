@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The disk cache gives way when a program needs memory.** Pages of files that had been read stayed in memory, and a program was
+  refused although they could have been had again from the disk. Now the clean pages of disk files that nobody holds go first; only
+  when they are not enough is a program refused, or, for a request of root's, an ordinary program ended (pax#1111). What is given
+  back is kept for the one who asked, and two who ask take turns. `MemAvailable` in /proc/meminfo counts what would be given back,
+  and there is a `Shmem` line. Pages of files that are open or mapped do not give way yet.
+
+- **A full file system in memory no longer says ENOSPC while a page of a disk file could be given back for it.** The search for such
+  a page stopped after 2,048 steps, so with many files in memory a write could be refused and the same write granted a moment later.
+  The search now goes by the disk's files alone and finds the page if there is one.
+
 - **Root can always get in when memory has run out** (pax#1111). A password check takes 128 MiB, so when an ordinary program had
   taken all memory nobody could log in to stop it, not even root: the last 8 MiB are root's, and they are not enough. Now a
   request of root's that finds no memory ends the ordinary program that holds the most, waits until its memory is back, and is
