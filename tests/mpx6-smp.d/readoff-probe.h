@@ -52,6 +52,9 @@ static volatile U *ro_share; /* two threads and the parent watch it: a plain poi
 static void ro_wait(U cycles) { U end = rdtsc() + cycles; while (rdtsc() < end) {} }
 static int ro_real; /* readfast: the kernel's own answer, not the staged reader */
 #define RO_ARM 0x5105fd42L
+#define RO_LOOK 0x5105fd43L
+enum { RO_TICKS, RO_STOOD };
+static U ro_look(U what) { L v; do v = sc(NR_GETPPID, RO_LOOK, what, 0); while (v == -11); return (U)v; }
 static U ro_count(U i) { return (U)sc(NR_GETPPID, RO_COUNT, i, 0); }
 enum { RO_FOR, RO_UNTIL_WAITED, RO_UNTIL_SET }; /* how long the armed point holds: the cycles, or until (at most so long) */
 static void ro_arm_until(U point, U cycles, U until) { if (ro_real) sc(NR_GETPPID, RO_ARM, (L)(point | cycles << 3), until); }
@@ -580,18 +583,31 @@ static void ro_reuse(struct ln *l, U *round) {
     ro_tag(l); ls(l, "publish-reuse rounds "); ld(l, RO_ROUNDS); ls(l, " same "); ld(l, same); ls(l, " met "); ld(l, met);
     ls(l, " answered "); ld(l, took); ls(l, " bad "); ld(l, bad); le(l);
 }
-/* publish-half: a round meets when the read began while the new inode's maker stood still. The maker first makes the name
-   on its disk, for as long as the host takes, so the reader waits for as long as that took a round ago, and half the
-   stand more. The first round has nothing to go by and waits for half the stand. */
-static volatile U ro_at_tsc, ro_lead;
+/* publish-half: a round meets when the read began while the new inode's maker stood still. The maker holds the kernel lock
+   from before it makes the name on its disk until it is done, and two things kept the read out of its stand. The host
+   takes as long as it likes over the name: so the reader looks, before the lock, for the stand itself. And the reader's
+   own tick, 10 ms after its last, takes the lock: one that comes meanwhile holds the reader until the maker is done. So a
+   round begins just after such a tick. */
+static volatile U ro_at_tsc, ro_made, ro_ticked, ro_gap;
 static void ro_half_reader(void *unused) {
     (void)unused;
     for (U r = 1; r <= RO_ROUNDS; r++) {
         while (ro_go != r) {}
         memset(ro_buf, 'u', 200);
+        U stood = ro_look(RO_STOOD), tick = ro_look(RO_TICKS), gap = 0;
+        while (ro_look(RO_TICKS) == tick) {}
+        tick = ro_look(RO_TICKS);
         ro_in = r;
-        ro_wait(ro_lead);
+        U last = rdtsc();
+        while (ro_look(RO_STOOD) == stood && ro_made != r) { /* the second: a maker that never stood still */
+            U now = rdtsc();
+            if (now - last > gap) gap = now - last;
+            last = now;
+        }
+        ro_wait(ro_stall / 64);
+        ro_ticked = ro_look(RO_TICKS) != tick;
         ro_at_tsc = rdtsc();
+        ro_gap = ro_at_tsc - last > gap ? ro_at_tsc - last : gap;
         ro_ret = sc6(RO_NR_PREAD, (L)ro_fd, (L)ro_buf, 100, 0, 0, 0);
         ro_done = r;
     }
@@ -599,9 +615,9 @@ static void ro_half_reader(void *unused) {
 static void ro_half(struct ln *l) {
     static struct thr t;
     U met = 0, none = 0, empty = 0, bad = 0, timed = 0, least = ~0UL, most = 0, sum = 0, us = cycles_of_ms(1) / 1000;
-    ro_go = ro_in = ro_done = 0;
+    U early = 0, late = 0, ticked = 0, late_ticked = 0, gap = 0;
+    ro_go = ro_in = ro_done = ro_made = 0;
     ro_stall = cycles_of_ms(4);
-    ro_lead = ro_stall / 2;
     spawn(&t, ro_half_reader, 0);
     for (U r = 1; r <= RO_ROUNDS; r++) {
         L next = sc(NR_OPEN, "/", 0, 0); /* the number the new file will have */
@@ -612,6 +628,7 @@ static void ro_half(struct ln *l) {
         while (ro_in != r) {}
         U began = rdtsc();
         L fd = sc(NR_OPEN, ro_at("/ro-half"), RO_RDWR | RO_CREAT_TRUNC, 0644);
+        ro_made = r;
         while (ro_done != r) {}
         ro_arm(0, 0);
         U from = ro_count(7), to = ro_count(8), at = ro_at_tsc;
@@ -621,17 +638,20 @@ static void ro_half(struct ln *l) {
             timed++; sum += took;
             if (took < least) least = took;
             if (took > most) most = took;
-            ro_lead = took + ro_stall / 2;
         }
+        early += at <= from; late += at >= to; ticked += ro_ticked; late_ticked += at >= to && ro_ticked;
+        if (ro_gap > gap) gap = ro_gap;
         if (ro_ret == -9) none++; else if (ro_ret == 0) empty++; else bad++;
         bad += fd != next || !ro_whole(ro_buf, 200, 'u', 0);
         sc(NR_CLOSE, fd, 0, 0);
         sc(RO_NR_UNLINK, ro_at("/ro-half"), 0, 0);
     }
     join(&t);
-    /* what the host took to make the name: said, not judged */
+    /* what the host took to make the name, and what became of the rounds that missed: said, not judged */
     ro_tag(l); ls(l, "half-made after us: rounds "); ld(l, timed); ls(l, " least "); ld(l, timed ? least / us : 0);
     ls(l, " mean "); ld(l, timed ? sum / timed / us : 0); ls(l, " most "); ld(l, most / us); le(l);
+    ro_tag(l); ls(l, "half-missed early "); ld(l, early); ls(l, " late "); ld(l, late); ls(l, " ticked "); ld(l, ticked);
+    ls(l, " late-and-ticked "); ld(l, late_ticked); ls(l, " longest-kept-us "); ld(l, gap / us); le(l);
     ro_tag(l); ls(l, "publish-half rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met); ls(l, " none "); ld(l, none);
     ls(l, " empty "); ld(l, empty); ls(l, " bad "); ld(l, bad); le(l);
 }

@@ -19,6 +19,8 @@ ordinary pread64 stands still there, for the readfast kind:
       lock (for the cycles alone)
   getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused, 5 the
       last inode record made + 1, 6 the first number never used, 7 and 8 the TSC where a maker stood still and went on
+  getppid with a0 = 0x5105fd43, a1 = 0 this processor's timer ticks + 1, or 1 counter 7: answered before the lock, so that a
+      program sees a maker stand while it holds the lock. -EAGAIN when refused there: ask again
 A frame kernel/tree gives back is filled with 0x5a first, so a reader left on it is seen.
 The reader uses what the tree has: kernel/tree's `barred` and kernel/files' A_FDSEQ where they exist, and nothing where
 they do not. So on a tree without them it is a reader with no protection, and the rows are red by what it reads."""
@@ -39,6 +41,9 @@ COMPUTE_NEW = COMPUTE + '''    if which == STAGED { // tests/mpx6-smp.d/readoff-
         return (n, n != 0, 0, 0, 0)
     }
 '''
+LOOK_PICK = '    if nr == 110 && a0 == 0x5105fd43 { return LOOK } // tests/mpx6-smp.d/readoff-stage.py\n'
+LOOK_COMPUTE = '    if which == LOOK { return (tree.rf_look(word(f, W_RSI)), true, 0, 0, 0) }\n'
+LOOK = 'const LOOK: u64 = 0xfd // tests/mpx6-smp.d/readoff-stage.py\n'
 CONST = 'const TEST: u64 = 0xff'
 FILES = '''
 // --- the test reader (tests/mpx6-smp.d/readoff-stage.py) ---
@@ -150,6 +155,11 @@ fn rf_making(i: u64) {
     // # Safety: as above.
     put_bar(RF_TO, unsafe { pax_rdtsc() })
 }
+/// This processor's ticks, or where the last maker stood still: for a caller without the kernel lock.
+pub fn rf_look(what: u64) -> u64 {
+    if what != 0 { return rf_word(RF_FROM) }
+    if percpu.index() == 0 { timer.ticks() + 1 } else { percpu.get(percpu.mine(), percpu.TICKS) + 1 }
+}
 fn rf_due() -> bool {
     let _held = rf_at(6)
     true
@@ -211,7 +221,8 @@ REAL = {  # the points in the kernel's own functions: (its text, the same held s
               '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n'),
              ('ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
              ('        put_st_now(S_NEXT, i + 1)\n    }\n', '        put_st_now(S_NEXT, i + 1)\n    }\n    rf_making(i)\n')]}
-REAL_MARKS = ('\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
+REAL_MARKS = ('\n        if a0 == 0x5105fd43 { return 0xfffffffffffffff5 }'
+              '\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
               '\n        if a0 == 0x5105fd41 && a1 >= 3 { return tree.rf_tried(a1 - 3) }')
 ANCHOR = '    if nr == SYS_GETPPID {'
 MARKS = ('\n        if a0 == 0x5105fd40 { return 0xfffffffffffffff5 }'
@@ -247,8 +258,8 @@ def stage(src, out):
     text = {m: (out / f'kernel/{m}/{m}.lu').read_text() for m in ('tree', 'files', 'sched')}
     real = 'pub fn read_ready(' in text['tree']
     seq, bar, gone = 'A_FDSEQ' in text['files'], 'pub fn barred(' in text['tree'], 'pub fn readers_gone(' in text['sched']
-    edit(out, 'kernel/fastcall/fastcall.lu', (PICK, PICK_NEW), (COMPUTE, COMPUTE_NEW),
-         (CONST, 'const STAGED: u64 = 0xfe // tests/mpx6-smp.d/readoff-stage.py\n' + CONST))
+    edit(out, 'kernel/fastcall/fastcall.lu', (PICK, PICK_NEW + (LOOK_PICK if real else '')),
+         (COMPUTE, COMPUTE_NEW + (LOOK_COMPUTE if real else '')), (CONST, (LOOK if real else '') + 'const STAGED: u64 = 0xfe // tests/mpx6-smp.d/readoff-stage.py\n' + CONST))
     edit(out, 'kernel/files/files.lu', tail=FILES.replace('SEQ_OPEN', SEQ_OPEN if seq else '')
          .replace('SEQ_CLOSE', SEQ_CLOSE if seq else ''))
     edit(out, 'kernel/tree/tree.lu', (GIVE, GIVE_NEW), tail=TREE.replace('BARRED', BARRED if bar else ''))

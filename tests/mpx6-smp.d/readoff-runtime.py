@@ -43,8 +43,9 @@ READ-INODE-PUBLISH an inode is whole to every reader that can name it, on three 
                    under a standing reader and a new file made in the same record at the same number: the reader has the old
                    file's bytes, a read after it the new one's, 50 rounds met. publish-half: a number read while the file
                    that will have it is half made: EBADF or an empty file, the buffer untouched, 50 rounds met. The reader
-                   starts by how long the maker took a round ago (the half-made line says how long), so that a slow host
-                   does not keep the two apart. Its green
+                   starts when it sees the maker stand still, and a round begins just after the reader's own timer tick:
+                   one that came later would wait for the kernel lock until the maker is done. The half-made and
+                   half-missed lines say how long the host took and why a round missed. Its green
                    shows only that the moment was met and nothing leaked: no one place changed in the kernel is known to
                    turn it red, since a number names no inode until its descriptor is stored.
                    publish-grow: a file with the highest number there is, read in a loop while the inode table grows by a
