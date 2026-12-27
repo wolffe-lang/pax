@@ -2188,10 +2188,19 @@ fn asks_again(f: u64, nr: u64) -> bool {
         let roots = frames.root_refused()
         frames.forget()
         if failed_whole(nr, r, word(f, W_RDI)) {
+            let need = need_of(nr, f, r)
+            let least: u64 = if need == 0 { 1 } else { need }
+            if !roots && frames.call_word(frames.K_CALL) == 0 && !frames.room(least, false) && tree.cache_free() == 0 {
+                // Nothing could be kept for it and nothing gives way: `asked` would find the same, and the call would
+                // run a second time to hear it.
+                refusal_line(nr, r)
+                settle()
+                return false
+            }
             frames.put_call_word(C_ANSWER, r)
             frames.put_call_word(C_WHY, aword(A_REFUSAL))
             frames.put_call_word(C_ROOTS, if roots { 1 } else { 0 })
-            frames.put_call_word(C_NEED, need_of(nr, f, r))
+            frames.put_call_word(C_NEED, need)
             frames.put_call_word(C_ASKED, asked_for(nr, f, r))
             if frames.call_word(frames.K_CALL) == 0 {
                 frames.put_call_word(C_HAD, 0) // its first refusal
