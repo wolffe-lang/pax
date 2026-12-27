@@ -32,6 +32,7 @@
               keeps the stack it was promised
      cost     what a first touch, 64 MiB, a fork and a program take
      call     what a short system call takes that is not answered before the kernel lock: getppid
+     refused  what a start of a program takes that memory refuses
 
    What it finds is on lines that start with `~`, printed on PAX alone: a
    kernel with another rule for its last memory says only `done`, and takes
@@ -811,11 +812,57 @@ static void part_call(void)
     finish(&c);
 }
 
+/* What a refusal costs, no row: with under 8 MiB left, an ordinary user's start
+   of a program that memory refuses, of one that is not there, and getppid.
+   Alone, then beside 32 processes that sleep. */
+static void refusals(void)
+{
+    uint64_t t[9], u = per_us();
+    int e[2] = { 0, 0 };
+    unsigned long long ns[3];
+    for (int k = 0; k < 3; k++) {
+        for (int r = 0; r < 9; r++) {
+            uint64_t a = tsc();
+            for (int i = 0; i < 200; i++)
+                if (k < 2)
+                    e[k] = no_start(k ? "/fl.none" : "/fl.plain", "x");
+                else
+                    syscall(SYS_getppid);
+            t[r] = tsc() - a;
+        }
+        qsort(t, 9, sizeof t[0], by_size);
+        ns[k] = t[4] * 1000 / u / 200;
+    }
+    say("~refused: as a user, ns: a program refused with %s %llu, ", ename(e[0]), ns[0]);
+    say("one not there %s %llu, getppid %llu\n", ename(e[1]), ns[1], ns[2]);
+}
+static void sleeps(void) { }
+
+static void part_refused(void)
+{
+    struct child c[CROWD], one;
+    int made = make_programs();
+    for (int beside = 0; beside < 2; beside++) {
+        for (int i = 0; beside && i < CROWD; i++)
+            c[i] = start(sleeps, USER);
+        one = start(refusals, USER);
+        fill(LOW);
+        tell(&one);
+        int ok = taken(&one);
+        finish(&one);
+        empty();
+        for (int i = 0; beside && i < CROWD; i++)
+            finish(&c[i]);
+        say("~refused: %s, %s, beside %d\n", made ? "made" : "not made", ok ? "taken" : "not taken", beside * CROWD);
+    }
+    remove_programs();
+}
+
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "touch", part_touch }, { "cow", part_cow }, { "fork", part_fork }, { "thread", part_thread },
     { "pipe", part_pipe }, { "proc", part_proc }, { "file", part_file }, { "both", part_both }, { "root", part_root }, { "gaveup", part_gaveup },
     { "vfork", part_vfork }, { "suid", part_suid }, { "args", part_args }, { "execs", part_execs }, { "crowd", part_crowd }, { "rootend", part_rootend }, { "cost", part_cost },
-    { "call", part_call },
+    { "call", part_call }, { "refused", part_refused },
 };
 
 int main(int argc, char **argv)
