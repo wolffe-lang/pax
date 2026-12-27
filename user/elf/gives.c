@@ -4,6 +4,11 @@
 
      gives user    an ordinary user asks
      gives root    root asks, beside an ordinary program that holds HOG MiB: nobody is ended while there is cache
+     gives mapped  as `user`, the cache filled through mappings that are gone, beside SMALL empty files in memory
+     gives reserve root has taken all but LEFT MiB of what was free, less than is kept for it: a user asks for 64 KiB
+     gives inside  the same, and the user's read(2) is what needs the memory: into pages of a private file mapping that
+                   were never touched
+     gives large   a user asks for more than the machine has: refused, and the cache is kept
      gives fits    a control: an ordinary user asks for half of what is free, and no cache need go
 
    One static program, the same on Linux and on PAX. On Linux it is the first process of a guest: it mounts /proc, /dev
@@ -12,9 +17,12 @@
    file's number and the place. Every wait has an end (user/net/low.h).
 
    Its lines, in KiB:
+     gives: SCENE made N files in memory                        (mapped alone, the first line)
      gives: SCENE begins: total T free F cached C
      gives: SCENE read N files: cached +G free F
-     gives: SCENE asked W got K: ok | ENOMEM | signal S; cached now +G2
+     gives: SCENE touches refused: N                            (mapped)
+     gives: SCENE root holds H free F                           (reserve and inside)
+     gives: SCENE asked W got K: ok | short | ENOMEM | EFAULT | signal S; cached now +G2
      gives: SCENE bystander: lived | signal S | status S        (root alone)
      gives: SCENE files right: N of N
      gives: SCENE end */
@@ -31,8 +39,12 @@
 #define FILE_BYTES (4 * MIB)
 #define FILES 1000
 #define HOG 64
-static struct { volatile long want, got; volatile int err, sig, held; } *S; /* shared with the children */
+#define LEFT 7
+#define SMALL 5000
+#define INSIDE (4 * PAGE)
+static struct { volatile long want, got, take, held; volatile int err, sig; } *S; /* shared with the children */
 static const char *scene;
+static int is(const char *s) { return !strcmp(scene, s); }
 static char buf[65536];
 
 static long mem(const char *key)
@@ -53,6 +65,49 @@ static int open_file(int k)
     return open(p, O_RDONLY);
 }
 
+/* Every page of file `f` touched through a mapping that is gone when this returns. A touch that ends in SIGBUS is
+   counted and passed by. */
+static sigjmp_buf next;
+static volatile int refused;
+static void bus(int s)
+{
+    (void)s;
+    refused++;
+    siglongjmp(next, 1);
+}
+
+static void touch(int f)
+{
+    volatile char *m = mmap(0, FILE_BYTES, PROT_READ, MAP_SHARED, f, 0);
+    volatile size_t i = 0;
+    if (m == MAP_FAILED)
+        return;
+    signal(SIGBUS, bus);
+    if (sigsetjmp(next, 1))
+        i += PAGE;
+    for (; i < FILE_BYTES; i += PAGE)
+        (void)m[i];
+    signal(SIGBUS, SIG_DFL);
+    munmap((void *)m, FILE_BYTES);
+}
+
+/* Empty files in memory, 500 to a directory: how many were made. */
+static int small(void)
+{
+    char p[48];
+    int n = 0;
+    for (int k = 0; k < SMALL; k++) {
+        snprintf(p, sizeof p, "/tmp/d%d", k / 500);
+        if (k % 500 == 0)
+            mkdir(p, 0755);
+        snprintf(p, sizeof p, "/tmp/d%d/%d", k / 500, k);
+        int f = open(p, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        n += f >= 0;
+        close(f);
+    }
+    return n;
+}
+
 /* Read files until four more add nothing to what is cached: how many. */
 static int fill_cache(void)
 {
@@ -62,8 +117,11 @@ static int fill_cache(void)
         int f = open_file(k);
         if (f < 0)
             break;
-        while (read(f, buf, sizeof buf) > 0)
-            ;
+        if (is("mapped"))
+            touch(f);
+        else
+            while (read(f, buf, sizeof buf) > 0)
+                ;
         close(f);
         long c = mem("\nCached:");
         still = c > best + 256 ? 0 : still + 1;
@@ -117,37 +175,82 @@ static void ask(void)
         }
 }
 
-static void hog(void)
+/* `inside`: the mapping and the bytes to read are there before the cache is filled. */
+static char *into;
+static int bytes[2];
+static void prepare(void)
 {
-    char *m = map(HOG * MIB, 0);
+    int f = open_file(0);
+    into = mmap(0, INSIDE, PROT_READ | PROT_WRITE, MAP_PRIVATE, f, 0);
+    close(f);
+    for (size_t i = 0; i < INSIDE; i++)
+        buf[i] = 'a' + i % 23;
+    if (into == MAP_FAILED || pipe(bytes) < 0 || write(bytes[1], buf, INSIDE) != (ssize_t)INSIDE)
+        _exit(8);
+}
+
+static void ask_inside(void)
+{
+    long r = read(bytes[0], into, INSIDE);
+    if (r < 0)
+        S->err = errno;
+    else if (memcmp(into, buf, r))
+        S->err = EINVAL; /* other bytes than were written */
+    else
+        S->got = r >> 10;
+}
+
+/* Take KiB, touched, and keep them. */
+static void hold(void)
+{
+    size_t n = (size_t)S->take << 10;
+    char *m = map(n, 0);
     if (!m)
         return;
-    memset(m, 7, HOG * MIB);
-    S->held = 1;
+    memset(m, 7, n);
+    S->held = S->take;
 }
 
 static int run(void)
 {
-    int root = !strcmp(scene, "root"), fits = !strcmp(scene, "fits");
+    int root = is("root"), inside = is("inside"), low = is("reserve") || inside;
     char b[32];
     struct child other = { 0, 0, 0 };
     S = mmap(0, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (S == MAP_FAILED)
         return 3;
+    if (is("mapped"))
+        say("gives: %s made %d files in memory\n", scene, small());
+    if (low)
+        other = start(hold, 0);
     if (root) {
-        other = start(hog, 1000);
+        S->take = HOG << 10;
+        other = start(hold, 1000);
         tell(&other);
         taken(&other);
         if (!S->held)
             return 4;
     }
-    struct child asker = start(ask, root ? 0 : 1000); /* begun while there is memory */
+    first = inside ? prepare : 0;
+    struct child asker = start(inside ? ask_inside : ask, root ? 0 : 1000); /* begun while there is memory */
     long before = mem("\nCached:");
     say("gives: %s begins: total %ld free %ld cached %ld\n", scene, mem("MemTotal:"), mem("MemFree:"), before);
     int n = fill_cache();
     long grew = mem("\nCached:") - before, left = mem("MemFree:");
     say("gives: %s read %d files: cached +%ld free %ld\n", scene, n, grew, left);
-    S->want = (fits ? left / 2 : left + grew / 2) & ~3L;
+    if (is("mapped"))
+        say("gives: %s touches refused: %d\n", scene, refused);
+    if (low) {
+        S->take = (left - (LEFT << 10)) & ~3L;
+        tell(&other);
+        taken(&other);
+        say("gives: %s root holds %ld free %ld\n", scene, S->held, mem("MemFree:"));
+    }
+    S->want = (inside          ? (long)(INSIDE >> 10)
+               : low           ? 64
+               : is("large")   ? mem("MemTotal:") + (64 << 10)
+               : is("fits")    ? left / 2
+                               : left + grew / 2) & ~3L;
     tell(&asker);
     int came = taken(&asker);
     if (!came)
@@ -155,9 +258,11 @@ static int run(void)
     else if (S->sig)
         snprintf(b, sizeof b, "signal %d", S->sig);
     else
-        snprintf(b, sizeof b, "%s", S->err ? ename(S->err) : "ok");
+        snprintf(b, sizeof b, "%s", S->err ? ename(S->err) : S->got < S->want ? "short" : "ok");
     say("gives: %s asked %ld got %ld: %s; cached now +%ld\n", scene, S->want, S->got, b, mem("\nCached:") - before);
     finish(&asker);
+    if (low)
+        finish(&other);
     if (root) {
         int st = finish(&other);
         snprintf(b, sizeof b, st > 1000 ? "signal %d" : st ? "status %d" : "lived", st > 1000 ? st - 1000 : st);
@@ -183,10 +288,10 @@ int main(int argc, char **argv)
             say("gives: no disk: %s\n", ename(errno));
     }
     int st = 2;
-    if (!strcmp(scene, "user") || !strcmp(scene, "root") || !strcmp(scene, "fits"))
+    if (is("user") || is("root") || is("mapped") || is("reserve") || is("inside") || is("large") || is("fits"))
         st = run();
     else
-        say("usage: gives user|root|fits\n");
+        say("usage: gives user|root|mapped|reserve|inside|large|fits\n");
     if (st)
         say("gives: status %d\n", st);
     if (first_process) {
