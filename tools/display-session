@@ -81,7 +81,7 @@ REFUSE = {'map-unheld': PERM, 'present-unheld': PERM, 'release-unheld': PERM, 'h
           **{'map-' + n: INVAL for n in 'private exec readonly short long offset'.split()}, 'map': 0, 'map-twice': BUSY,
           **{n: INVAL for n in 'unmap-part protect remap advise fixed-over'.split()}, 'unmap': 0, 'unmapped-touch': 11,
           'map-after': 0, 'release': 0, 'state-released': 0, 'map-released': PERM}
-COPY = {**{'copy-' + n: FAULT for n in 'read write futex'.split()}, 'copy-vm': NOSYS, 'copy-mem': -1}  # vm: no such call in the kernel
+COPY = {**{'copy-' + n: FAULT for n in 'read file write futex'.split()}, 'copy-vm': NOSYS, 'copy-mem': -1}  # vm: no such call in the kernel
 PRESENT = {'present': 0, 'present-64': 0,
            **{'present-' + n: INVAL for n in '65 none split short outside wrap empty'.split()},
            'present-buffer': NODEV, 'present-output': NODEV}
