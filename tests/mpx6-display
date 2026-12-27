@@ -73,6 +73,9 @@
 #                and then on PS/2, and none of it typed
 #   rows         shipped, `displayprobe`: the device, the mapping, the refusals,
 #                101 holds, eleven ways a hold ends, and the input across it
+#   early        shipped, `displayprobe early`, an ext2 volume on a disk: small reads
+#                of a file there, which the kernel answers before its lock when
+#                they go to a program's own memory, and must not into the pixels
 #   by-hand      shipped, `displayprobe look` and `show 1`, as a person runs them
 #                at a real machine: what they say, and the console after them
 #   end          shipped, `displayprobe end`: the machine's end while a process
@@ -123,6 +126,7 @@ UNITS=14 # kmain_displaycheck's rows, and one line that all of them passed
 boots='silent|shipped||keyprobe silent
 keys|shipped||keyprobe
 rows|shipped||displayprobe
+early|shipped||displayprobe early
 by-hand|shipped||displayprobe look+displayprobe show 1
 end|shipped||displayprobe end
 stuck|words|pax.slowleave=8000|displayprobe stuck
@@ -219,6 +223,14 @@ for t in $tiers; do
                 keys) session=("$PAX_ROOT/tools/key-session") ;;
                 *) session=("$PAX_ROOT/tools/display-session" --mode "$name") ;;
             esac
+            if [ "$name" = early ]; then # a volume of its own, new for each boot
+                need mke2fs
+                vol=$PAX_BUILD/mpx6-display/$t-$name-$f.img
+                mkdir -p "$PAX_BUILD/mpx6-display"
+                rm -f "$vol"
+                { truncate -s 16M "$vol" && mke2fs -q -F -t ext2 -b 4096 -I 256 "$vol"; } || die 'early: mke2fs failed'
+                session+=(--drive "$vol")
+            fi
             python3 -I "${session[@]}" --image "$iso" --output "$PAX_BUILD/mpx6-display/$t-$name-$f-$accel" \
                 --firmware "$f" --accel "$accel" < /dev/null || fail=1
         done <<< "$boots"
