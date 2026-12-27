@@ -10,6 +10,9 @@
  *   displayprobe stuck      the holder is killed under pax.slowleave
  *   displayprobe end        the first process ends while a child that ignores
  *                           every signal it can holds the screen and draws
+ *   displayprobe early      with an ext2 volume on /dev/vda: reads of a file
+ *                           there that the kernel can answer before its lock,
+ *                           into the holder's own memory and into the pixels
  *
  * And by hand at a real machine, best over ssh, with no host to answer:
  *
@@ -42,6 +45,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -618,6 +622,50 @@ static void held_by_child(const char *row) {
     step(row, 0);
 }
 
+/* How many small reads the kernel answered before its lock, and how many it sent on to the locked way. */
+static int counted(long *answered, long *refused) {
+    static char b[32768];
+    int fd = open("/proc/pax-cpus", O_RDONLY | O_CLOEXEC);
+    ssize_t n = 0, k;
+    while (fd >= 0 && n < (ssize_t)sizeof b - 1 && (k = read(fd, b + n, sizeof b - 1 - n)) > 0) n += k;
+    if (fd >= 0) close(fd);
+    b[n] = 0;
+    char *at = strstr(b, "reads answered ");
+    return at && sscanf(at, "reads answered %ld refused %ld", answered, refused) == 2;
+}
+
+enum { EARLY = 100, SMALL = 64 };
+static void early(void) {
+    static unsigned char plain[4096] __attribute__((aligned(4096)));
+    static unsigned char page[4096];
+    struct timespec ahead[2] = {{2100000000, 0}, {0, UTIME_OMIT}}; /* so that no read owes the file a new access time */
+    long a0 = 0, a1 = 0, a2 = 0, r0 = 0, r1 = 0, r2 = 0;
+    int own = 0, fault = 0, given = 0, changed = 0;
+    memset(page, 0xa5, sizeof page);
+    int f = mkdir("/vol", 0755) || mount("/dev/vda", "/vol", "ext2", 0, 0) ? -1 : open("/vol/page", O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f < 0 || pwrite(f, page, sizeof page, 0) != sizeof page || futimens(f, ahead)) { printf("DPYERR volume errno=%d\n", errno); return; }
+    int e = take(60);
+    if (e) { printf("DPYNOHOLD copy-early\nDPYERR take %d\n", e); return; }
+    plain[0] = 1; /* a page of its own, there and writable */
+    counted(&a0, &r0);
+    for (int i = 0; i < 200 && a1 <= a0; i++) { if (pread(f, plain, SMALL, 0) != SMALL) break; counted(&a1, &r1); }
+    if (!counted(&a0, &r0)) printf("DPYERR counts\n");
+    for (int i = 0; i < EARLY; i++) own += pread(f, plain, SMALL, 0) == SMALL && plain[0] == 0xa5 && plain[SMALL - 1] == 0xa5;
+    counted(&a1, &r1);
+    for (int i = 0; i < EARLY; i++) {
+        ssize_t n = pread(f, (void *)(map + i * 4096L), SMALL, 0);
+        fault += n < 0 && errno == EFAULT;
+        given += n >= 0;
+    }
+    counted(&a2, &r2);
+    for (int i = 0; i < EARLY; i++)
+        for (uint32_t at = i * 4096; at < i * 4096u + SMALL; at += 4) {
+            uint32_t y = at / fb.stride, x = at % fb.stride / 4;
+            if (x < fb.width && *(volatile uint32_t *)(map + at) != pixel(x, y, 60)) { changed++; break; }
+        }
+    printf("DPYEARLY own=%d answered=%ld fault=%d given=%d early=%ld sent=%ld changed=%d\n", own, a1 - a0, fault, given, a2 - a1, r2 - r1, changed);
+}
+
 /* ---- by hand ---- */
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -703,6 +751,11 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "end")) {
         drawing = 1;
         held_by_child("end-held");
+        return 0;
+    }
+    if (!strcmp(mode, "early")) {
+        ended("copy-early", child(early));
+        printf("DPYDONE\n");
         return 0;
     }
     if (!strcmp(mode, "stuck")) {

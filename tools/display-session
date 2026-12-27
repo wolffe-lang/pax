@@ -14,7 +14,7 @@ Everything is kept in the output directory, so --judge can judge it again.
   display-session --image ISO --output DIR [--mode MODE] [--firmware F] [--accel A]
   display-session --judge DIR [--mode MODE]
 
-MODE is `rows` (the default), `by-hand`, `stuck`, `end`, or a panic row's name (PANICS).
+MODE is `rows` (the default), `early` (with --drive), `by-hand`, `stuck`, `end`, or a panic row's name (PANICS).
 Each row prints `PASS <row> ...` or `FAIL <row> <why>` at column 0. Exit 0 only
 when every row passed.
 """
@@ -166,7 +166,7 @@ def parse(text):
             p['keys'].setdefault(a[0], []).append((int(f['mouse']), seen))
         elif k == 'SILENT':
             p['silent'][a[0]] = fields(a[1:])
-        elif k in ('ONE', 'AFTER', 'AGAIN', 'MOUSE', 'SIZE'):
+        elif k in ('ONE', 'AFTER', 'AGAIN', 'MOUSE', 'SIZE', 'EARLY'):
             p[k.lower()] = fields(a)
         elif k == 'MAP':
             p['map'] = (int(a[0], 16), int(a[1]))
@@ -419,9 +419,26 @@ class Judge:
                  'the console drawn while the ended threads were still held in place')
         self.finish()
 
+    def early(self):
+        """Small reads of a file on a volume: first into the holder's own memory, which the kernel answers before its lock, by its
+        own count; then the same reads into the pixels, which it must not."""
+        e = self.p.get('early') or {}
+        n = {k: int(e.get(k, -1)) for k in ('own', 'answered', 'fault', 'given', 'early', 'sent', 'changed')}
+        self.row('copy-early', ['no line of the reads' if not e else '', 'it did not hold' if self.p['nohold'] else '',
+                                *(f'{n[k]} {what}, {w} wanted' for k, w, what in (
+                                    ('own', 100, 'reads into its own memory'), ('fault', 100, 'EFAULTs for the pixels'),
+                                    ('given', 0, 'reads into the pixels given'), ('early', 0, 'of them answered before the lock'),
+                                    ('changed', 0, 'places in the picture changed')) if e and n[k] != w),
+                                f'only {n["answered"]} of 100 reads into its own memory were answered before the lock: nothing is shown' if e and n['answered'] < 90 else '',
+                                f'only {n["sent"]} of the 100 sent on to the locked way' if e and n['sent'] < 100 else ''],
+                 f'{n["answered"]} of 100 reads into its own memory answered before the lock, none of 100 into the pixels: EFAULT, and the picture untouched')
+        self.finish()
+
     def judge(self, mode):
         if mode == 'rows':
             self.rows()
+        elif mode == 'early':
+            self.early()
         elif mode == 'stuck':
             self.stuck()
         elif mode == 'by-hand':
@@ -448,6 +465,7 @@ class Machine:
         self.line = os.open(self.fifo, os.O_RDWR)
         cmd = [str(ROOT / 'tools/qemu-run'), '--firmware', args.firmware, '--accel', args.accel, '--usb-kbd=root', '--serial',
                str(self.serial), '--serial-input', str(self.fifo), '--timeout', '400', str(Path(args.image).resolve()), '--',
+               *(('-drive', f'file={Path(args.drive).resolve()},if=none,id=vol,format=raw', '-device', 'virtio-blk-pci,drive=vol') if args.drive else ()),
                '-qmp', f'unix:{self.sock},server=on,wait=off', '-device', 'usb-mouse,id=pax-mouse,bus=pax-usb.0,port=3']
         self.log = (out / 'runner.log').open('wb')
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT)
@@ -600,7 +618,7 @@ def run(args, out):
             time.sleep(1)
             dump(row, k, time.monotonic())
 
-    end = {'rows': None, 'stuck': None, 'end': rb'^halt\r?$', 'by-hand': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
+    end = {'rows': None, 'early': None, 'stuck': None, 'end': rb'^halt\r?$', 'by-hand': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
     try:
         m.connect()
         while True:
@@ -642,7 +660,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--image')
     ap.add_argument('--output')
-    ap.add_argument('--mode', default='rows', choices=('rows', 'by-hand', 'stuck', 'end', *PANICS))
+    ap.add_argument('--mode', default='rows', choices=('rows', 'early', 'by-hand', 'stuck', 'end', *PANICS))
+    ap.add_argument('--drive', help='a raw image, the volume of --mode early')
     ap.add_argument('--firmware', default='bios', choices=('bios', 'uefi'))
     ap.add_argument('--accel', default='auto', choices=('auto', 'kvm', 'tcg'))
     ap.add_argument('--judge')
