@@ -306,7 +306,7 @@ extern "c" fn pax_outb(port: u16, v: u8)
 
 extern "c" let pax_syscall_entry: *u8
 extern "c" let pax_syscall_state: *u64
-extern "c" let pax_root_short: *u64
+extern "c" let pax_mem_short: *u64
 extern "c" let pax_uprogs: *u64
 
 // The MSRs (SDM vol. 4) and their values.
@@ -391,11 +391,12 @@ fn put_state(i: u64, v: u64) {
     unsafe { ((pax_syscall_state as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
-/// pax#1111: whether a request of root's found no memory on some processor (kernel/frames' `root_refused` says whether
-/// on this one). One load, for the ways every system call and every page fault go.
+/// Whether a request found no memory on some processor, or a thread has frames kept for it or a number to ask for them
+/// (kernel/frames' `refused`, `kept` say whether this one). One load, for the ways every system call and every page
+/// fault go.
 fn short_somewhere() -> bool {
-    // # Safety: boot/user.S's word; this processor's own bit is only set and cleared by it.
-    unsafe { pax_root_short.read_volatile() != 0 }
+    // # Safety: boot/user.S's word; what this processor and this thread wrote there it sees.
+    unsafe { pax_mem_short.read_volatile() != 0 }
 }
 
 /// Program `p`'s name.
@@ -758,7 +759,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
     let pg = cr2 & !(PAGE - 1)
-    if short_somewhere() { frames.forget_root() }
+    if short_somewhere() { frames.forget() }
     var waits: u64 = 0
     while waits <= 64 {
         let (w, saved) = sched.mm_restart()
@@ -787,9 +788,10 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
         if short { short_line() }
         if r != vm.F_OK && frames.root_refused() && sched.self_root() {
             // pax#1111: root's touch found no memory: an ordinary program ends for it
+            // (kernel/vm asked the disk cache before)
             let m = makeroom.make(1)
             if m == makeroom.NOW {
-                frames.forget_root()
+                frames.forget()
                 continue
             }
             if m == makeroom.SOON {
@@ -798,6 +800,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
             }
         }
         if r == vm.F_BUS { put_state(U_BUS, 1) }
+        if short_somewhere() { settle() }
         return r == vm.F_OK
     }
     false
@@ -1374,6 +1377,7 @@ const MAP_ANON_BIT: u64 = 0x20 // px62: MAP_ANONYMOUS (uapi asm-generic/mman-com
 // px166 (stage 3a, unit 2): the fallback rule's flags (uapi asm-generic/mman-common.h and linux/mman.h): the type
 // (MAP_SHARED 1, MAP_PRIVATE 2, MAP_SHARED_VALIDATE 3), MAP_FIXED and MAP_FIXED_NOREPLACE
 const MAP_TYPE_BITS: u64 = 0x0f
+const MAP_NORESERVE_BIT: u64 = 0x4000
 const MAP_PRIVATE_TYPE: u64 = 0x02
 const MAP_FIXED_BITS: u64 = 0x100010
 const SYS_MUNMAP: u64 = 11
@@ -1645,7 +1649,7 @@ fn unknown(nr: u64) {
 /// <why>, -<errno>`.
 fn refusal_line(nr: u64, r: u64) {
     let c = aword(A_REFUSAL)
-    if c == 0 || frames.root_refused() { // pax#1111: `room_for` may have it answered yet
+    if c == 0 || (short_somewhere() && frames.refused()) { // `asks_again` may have it answered yet
         return
     }
     put_aword(A_REFUSAL, 0)
@@ -2070,6 +2074,11 @@ pub fn syscall(f: u64) -> u64 {
     let c = sched.self_slot()
     let nr = word(f, W_RAX)
     sched.trace_set_orig(c, nr)
+    if short_somewhere() {
+        let (what, h) = asked(f, nr)
+        if what == ASK_ELSEWHERE { return h }
+        if what == ASK_REFUSED { return trace.syscall_return(f) }
+    }
     let stopped = trace.syscall_enter(f)
     if stopped != 0 { return stopped }
     let g = serve(f)
@@ -2077,10 +2086,7 @@ pub fn syscall(f: u64) -> u64 {
     if g == f && sched.self_slot() == c && sched.ended_here() {
         return sched.leave_ended(g)
     }
-    if short_somewhere() && g == f && sched.self_slot() == c && frames.root_refused() {
-        let again = room_for(f, nr)
-        if again != 0 { return again }
-    }
+    if short_somewhere() && g == f && sched.self_slot() == c && asks_again(f, nr) { return f }
     if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
 }
 
@@ -2129,27 +2135,191 @@ fn asked_for(nr: u64, f: u64, r: u64) -> u64 {
     1
 }
 
-/// pax#1111: the call `nr` in frame `f` has failed and a request of root's
-/// was refused in it: root's own call, or an ordinary user's that starts a
-/// program of root's (kernel/process keeps the note for no other). An
-/// ordinary program ends for it (kernel/makeroom), and the call runs again
-/// from its start: the frame to go on with; 0 when its refusal stands.
-fn room_for(f: u64, nr: u64) -> u64 {
-    let r = word(f, W_RAX)
-    let starts = nr == SYS_EXECVE || nr == SYS_EXECVEAT
-    var m = makeroom.NO
-    if (sched.self_root() || starts) && failed_whole(nr, r, word(f, W_RDI)) {
-        m = makeroom.make(asked_for(nr, f, r))
+/// The frames call `nr` needs as a whole, its page tables with them, when that is known before it runs: anonymous memory
+/// that is backed at once. 0: not known (exec, fork, a pipe, a file), or only a bound that may be far too high.
+fn need_of(nr: u64, f: u64, r: u64) -> u64 {
+    var n: u64 = 0
+    if nr == SYS_BRK || nr == SYS_MREMAP {
+        n = asked_for(nr, f, r)
+    } else if nr == SYS_MMAP {
+        let fl = word(f, W_R10)
+        if fl & MAP_ANON_BIT != 0 && fl & MAP_TYPE_BITS == MAP_PRIVATE_TYPE && fl & MAP_NORESERVE_BIT == 0 && word(f, W_RDX) & 7 != 0 {
+            n = asked_for(nr, f, r)
+        }
     }
-    frames.forget_root()
-    if m == makeroom.NO {
+    if n == 0 { 0 } else { n + n / 512 + 4 }
+}
+
+/// The running thread's request is over: its marks, and what was kept for it.
+fn settle() {
+    frames.forget()
+    frames.settle(sched.self_slot())
+}
+
+/// The first measure of frames kept for a call whose need is not known (1 MiB); each next is twice the last.
+const FIRST_MEASURE: u64 = 256
+/// How many pages the disk cache gives back in one hold of the kernel lock: 16 MiB. A bound on that hold (its aim is
+/// 1 ms, the longest that kernel/block's `gap` lets a call spin) and on nothing else: with more to give, the lock is let
+/// go in between and what is kept stays kept.
+const GIVE_PAGES: u64 = 4096
+
+// The words of a refused call (kernel/frames' `call_word`), after K_CALL: what it answered and why, whether the request was
+// root's, what it needs and asks for, the measure of frames it ran with last, and what it is known by when it comes again.
+const C_ANSWER: u64 = 4
+const C_WHY: u64 = 5
+const C_ROOTS: u64 = 6
+const C_NEED: u64 = 7
+const C_ASKED: u64 = 8
+const C_HAD: u64 = 9
+const C_RIP: u64 = 10
+const C_ARGS: u64 = 11 // five words: %rdi, %rsi, %rdx, %r10, %rsp
+
+/// Argument `k` of the call in frame `f` (C_ARGS).
+fn arg(f: u64, k: u64) -> u64 {
+    word(f, if k == 0 { W_RDI } else if k == 1 { W_RSI } else if k == 2 { W_RDX } else if k == 3 { W_R10 } else { W_RSP })
+}
+
+/// After call `nr` was served in frame `f`, with a word in `pax_mem_short`: whether it was refused memory, has done nothing
+/// and is to run again from its start. It is written down and runs again from its frame; `asked` finds the memory for it
+/// before it does. Not here: what follows `serve` must not let the kernel lock go (tests/mpx6-smp.d/stack-give.py).
+fn asks_again(f: u64, nr: u64) -> bool {
+    if frames.refused() {
+        let r = word(f, W_RAX)
+        let roots = frames.root_refused()
+        frames.forget()
+        if failed_whole(nr, r, word(f, W_RDI)) {
+            frames.put_call_word(C_ANSWER, r)
+            frames.put_call_word(C_WHY, aword(A_REFUSAL))
+            frames.put_call_word(C_ROOTS, if roots { 1 } else { 0 })
+            frames.put_call_word(C_NEED, need_of(nr, f, r))
+            frames.put_call_word(C_ASKED, asked_for(nr, f, r))
+            if frames.call_word(frames.K_CALL) == 0 {
+                frames.put_call_word(C_HAD, 0) // its first refusal
+            }
+            put_aword(A_REFUSAL, 0)
+            put_word(f, W_RIP, word(f, W_RIP) - 2)
+            put_word(f, W_RAX, nr)
+            frames.put_call_word(C_RIP, word(f, W_RIP) + 2)
+            var k: u64 = 0
+            while k < 5 {
+                frames.put_call_word(C_ARGS + k, arg(f, k))
+                k += 1
+            }
+            frames.put_call_word(frames.K_CALL, nr + 1)
+            return true
+        }
         refusal_line(nr, r) // not said until now: it might have been answered yet
-        return 0
     }
-    put_aword(A_REFUSAL, 0)
+    settle()
+    false
+}
+
+/// Whether call `nr` in frame `f` is the one written down: a signal's handler may have come between with calls of its own.
+fn same_call(f: u64, nr: u64) -> bool {
+    var same = frames.call_word(frames.K_CALL) == nr + 1 && frames.call_word(C_RIP) == word(f, W_RIP)
+    var k: u64 = 0
+    while k < 5 {
+        same = same && frames.call_word(C_ARGS + k) == arg(f, k)
+        k += 1
+    }
+    same
+}
+
+/// `asked`'s answers: serve the call; its refusal stands, and is in the frame; go on with the frame that is given.
+const ASK_SERVE: int = 0
+const ASK_REFUSED: int = 1
+const ASK_ELSEWHERE: int = 2
+
+/// The disk cache gives back until `want` frames are kept for the running thread, or it has no more: how many are kept.
+fn fill(want: u64) -> u64 {
+    var have = frames.kept()
+    while have < want {
+        let part = if want - have < GIVE_PAGES { want - have } else { GIVE_PAGES }
+        if tree.give_back(part) < part || have + part >= want {
+            break
+        }
+        klock.give_for_call()
+        klock.take_after_call()
+        sched.ambient_resume()
+        if sched.ended_here() {
+            break
+        }
+        have = frames.kept()
+    }
+    frames.kept()
+}
+
+/// Call `nr` in frame `f` is about to be served, with a word in `pax_mem_short`. When it is a refused one that runs again,
+/// memory is found for it first: from the disk cache, then, for a request of root's, from an ordinary program that is
+/// ended (kernel/makeroom). What is found is kept for this thread, so that its call has it.
+///
+/// The running again ends by itself and not by a count, which would refuse a call while memory is there. A need that is
+/// known is kept at once; one that is not is doubled each time, and when the measure has reached it nobody can take it
+/// away. When no more could be kept than last time, the refusal is true, and it stands.
+fn asked(f: u64, nr: u64) -> (int, u64) {
+    if frames.call_word(frames.K_CALL) == 0 {
+        return (ASK_SERVE, f)
+    }
+    if !same_call(f, nr) {
+        settle()
+        return (ASK_SERVE, f)
+    }
+    let roots = frames.call_word(C_ROOTS) != 0
+    if roots {
+        let _back = sched.give_back_ended() // one that had ended already, and nobody had waited for it yet
+    }
+    if !makeroom.turn() {
+        return (ASK_ELSEWHERE, ask_later(f, nr))
+    }
+    let had = frames.call_word(C_HAD)
+    let need = frames.call_word(C_NEED)
+    let known = had == 0 && need != 0
+    let want = if known { need } else if had == 0 { FIRST_MEASURE } else { had * 2 }
+    var have = frames.keep(want, roots)
+    if have < want {
+        let cover = tree.cache_free()
+        if cover > 0 && (!known || have + cover >= want) {
+            have = fill(want)
+        }
+        if have < want && (known || have <= had) {
+            let asked = frames.call_word(C_ASKED)
+            if !roots || !makeroom.may(asked, have + tree.cache_free()) {
+                return stands(f, nr) // nothing was taken for a need that is known and cannot be met
+            }
+            have = fill(want)
+            let m = if have >= want { makeroom.NOW } else { makeroom.make(asked) }
+            if m == makeroom.SOON {
+                return (ASK_ELSEWHERE, ask_later(f, nr)) // its number and its frames stay
+            }
+            if m == makeroom.NO {
+                return stands(f, nr)
+            }
+            have = frames.keep(want, roots)
+        }
+    }
+    if sched.ended_here() { // while the kernel lock was let go
+        settle()
+        return (ASK_ELSEWHERE, sched.leave_ended(f))
+    }
+    frames.put_call_word(C_HAD, have)
+    (ASK_SERVE, f)
+}
+
+/// The call in `f` asks again in a tick: the next thread's frame.
+fn ask_later(f: u64, nr: u64) -> u64 {
     put_word(f, W_RIP, word(f, W_RIP) - 2)
     put_word(f, W_RAX, nr)
-    if m == makeroom.NOW { f } else { sched.wait_and_repeat(f, timer.ticks() + 1) }
+    sched.wait_and_repeat(f, timer.ticks() + 1)
+}
+
+/// The refusal of call `nr` stands: what it answered, in its frame, and why, in the log.
+fn stands(f: u64, nr: u64) -> (int, u64) {
+    let r = frames.call_word(C_ANSWER)
+    put_word(f, W_RAX, r)
+    put_aword(A_REFUSAL, frames.call_word(C_WHY))
+    settle()
+    refusal_line(nr, r)
+    (ASK_REFUSED, f)
 }
 
 /// End this thread alone, or return zero to finish the process if the
@@ -2197,7 +2367,7 @@ fn serve(f: u64) -> u64 {
     let a3 = word(f, W_R10)
     let a4 = word(f, W_R8)
     sched.syscall_begins() // px26: whatever wait the last call was in is over
-    if short_somewhere() { frames.forget_root() } // pax#1111
+    if short_somewhere() { frames.forget() } // pax#1111
     // px63: a volume's record looked up before this call may be given back. pax#849: a journal's commit due here
     // while its last is still in flight is waited for off the kernel lock before the call runs (a clean point: the
     // call has done nothing), at most IO_ROUNDS waits, then under the lock.
@@ -3641,9 +3811,8 @@ export fn pax_trace_resume_syscall(f: u64) -> u64 {
     if g == f && sched.self_slot() == c && sched.ended_here() {
         return hand_back(signal.on_return(sched.leave_ended(g)))
     }
-    if g == f && sched.self_slot() == c && frames.root_refused() {
-        let again = room_for(f, sched.trace_orig(c)) // pax#1111
-        if again != 0 { return hand_back(signal.on_return(again)) }
+    if short_somewhere() && g == f && sched.self_slot() == c && asks_again(f, sched.trace_orig(c)) { // pax#1111
+        return hand_back(signal.on_return(f))
     }
     let out = if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
     hand_back(signal.on_return(out)) // px166: the kernel lock, as `pax_interrupt` leaves it

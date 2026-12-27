@@ -116,11 +116,22 @@ var state: u64 = 0
 /// `free` is.
 var promises: u64 = 0
 
-/// pax#1111: one bit for each processor (kernel/smp has at most 64): a request of root's was refused on it because no
-/// unpromised frame was left. Written under the frames word. A call that failed asks (`root_refused`) before it
-/// answers; it never leaves its processor in between. In boot/user.S's storage and not a `var`, so that kernel/user can
-/// look with one load whether any bit is set, which is almost never, before it calls either function below.
-extern "c" let pax_root_short: *u64
+/// Who was refused, and what is kept for whom (boot/user.S: `pax_mem_short`, `pax_asks`). Written under the frames word.
+/// Not `var`s, so that kernel/user can look with one load whether there is anything at all, which is almost never.
+extern "c" let pax_mem_short: *u64
+extern "c" let pax_asks: *u64
+const MS_LOOK: u64 = 0
+const MS_ROOT: u64 = 1
+const MS_ANY: u64 = 2
+const MS_HOLDERS: u64 = 3
+const MS_DRAWN: u64 = 4
+const ASKERS: u64 = 1024 // kernel/sched's SLOTS
+const ASK_WORDS: u64 = 16
+const K_KEPT: u64 = 0
+const K_NUMBER: u64 = 1
+const K_AT: u64 = 2
+/// The refused call (kernel/user's `asks_again`), 0 none: its number + 1; words above it are kernel/user's to name.
+pub const K_CALL: u64 = 3
 
 /// The state's virtual address: the one read of `state`.
 fn st() -> u64 {
@@ -376,31 +387,208 @@ fn above_floor() -> bool {
 /// A floor, not a count of anything. The one place it is said.
 pub const ROOT_FLOOR: u64 = 2048
 
-/// Root was refused on this processor. Under the frames word.
-fn note_root() {
+fn ms(i: u64) -> u64 {
+    // # Safety: i < 8, inside boot/user.S's 64-byte pax_mem_short.
+    unsafe { ((pax_mem_short as u64 + i * 8) as *u64).read_volatile() }
+}
+
+/// Word `i` set, and the look with it. Under the frames word.
+fn put_ms(i: u64, v: u64) {
+    // # Safety: as `ms`; every write is under the frames word.
+    unsafe {
+        ((pax_mem_short as u64 + i * 8) as *u64).write_volatile(v)
+        ((pax_mem_short as u64) as *u64).write_volatile(ms(MS_ROOT) | ms(MS_ANY) | ms(MS_HOLDERS))
+    }
+}
+
+fn ask(s: u64, w: u64) -> u64 {
+    // # Safety: s < ASKERS (`here`, or a slot of kernel/sched's), w < ASK_WORDS: inside boot/user.S's pax_asks.
+    unsafe { ((pax_asks as u64 + (s * ASK_WORDS + w) * 8) as *u64).read_volatile() }
+}
+
+/// Whether slot `s` has frames, a number or a call to run again. Under the frames word.
+fn holds(s: u64) -> bool {
+    ask(s, K_KEPT) | ask(s, K_NUMBER) | ask(s, K_CALL) != 0
+}
+
+/// Slot `s`'s word `w` set, and the count of slots that hold anything. Under the frames word.
+fn put_ask(s: u64, w: u64, v: u64) {
+    let had = holds(s)
+    // # Safety: as `ask`; every write is under the frames word.
+    unsafe { ((pax_asks as u64 + (s * ASK_WORDS + w) * 8) as *u64).write_volatile(v) }
+    let has = holds(s)
+    if !had && has { put_ms(MS_HOLDERS, ms(MS_HOLDERS) + 1) }
+    if had && !has { put_ms(MS_HOLDERS, ms(MS_HOLDERS) - 1) }
+}
+
+/// The running thread's slot; ASKERS when there is none (an idle processor, the boot).
+fn here() -> u64 {
+    let s = percpu.current()
+    if s < ASKERS { s } else { ASKERS }
+}
+
+/// A request found no memory on this processor; `root`: it was root's. Under the frames word.
+fn note(root: bool) {
     let bit: u64 = 1 << percpu.index()
-    // # Safety: boot/user.S's word, written here alone and under the frames word.
-    unsafe { pax_root_short.write_volatile(pax_root_short.read_volatile() | bit) }
+    if root { put_ms(MS_ROOT, ms(MS_ROOT) | bit) }
+    put_ms(MS_ANY, ms(MS_ANY) | bit)
 }
 
-/// pax#1111: whether a request of root's found no frame on this processor
-/// since `forget_root`. Not set by what refuses an ordinary user, by a
-/// limit that is not memory's, or by what the kernel takes for itself.
+/// Whether a request found no frame on this processor since `forget`. Not
+/// set by a limit that is not memory's, or by what the kernel takes for
+/// itself.
+pub fn refused() -> bool {
+    ms(MS_ANY) & (1 << percpu.index()) != 0
+}
+
+/// pax#1111: whether one was root's.
 pub fn root_refused() -> bool {
-    // # Safety: boot/user.S's word; the bit is this processor's, which alone sets and clears it.
-    unsafe { pax_root_short.read_volatile() & (1 << percpu.index()) != 0 }
+    ms(MS_ROOT) & (1 << percpu.index()) != 0
 }
 
-/// pax#1111: a request begins: what was refused before it is not its own.
-pub fn forget_root() {
+/// A request begins: what was refused before it is not its own.
+pub fn forget() {
+    if !refused() && !root_refused() {
+        return
+    }
+    let s = sync.acquire(sync.frames())
+    let bit: u64 = 1 << percpu.index()
+    put_ms(MS_ROOT, ms(MS_ROOT) & !bit)
+    put_ms(MS_ANY, ms(MS_ANY) & !bit)
+    sync.release(sync.frames(), s)
+}
+
+/// What was refused was not root's request after all: an ordinary one's.
+pub fn forget_as_root() {
     if !root_refused() {
         return
     }
     let s = sync.acquire(sync.frames())
     let bit: u64 = 1 << percpu.index()
-    // # Safety: boot/user.S's word, written under the frames word.
-    unsafe { pax_root_short.write_volatile(pax_root_short.read_volatile() & !bit) }
+    put_ms(MS_ROOT, ms(MS_ROOT) & !bit)
+    put_ms(MS_ANY, ms(MS_ANY) | bit)
     sync.release(sync.frames(), s)
+}
+
+/// Frames a caller, `root` or not, could have of the pool. Under the frames word.
+fn could(root: bool) -> u64 {
+    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
+    let f = unsafe { hdr()[0].free }
+    let taken = promised_held() + (if root { 0 } else { ROOT_FLOOR })
+    if f > taken { f - taken } else { 0 }
+}
+
+/// **Kept frames.** Memory that is given back because a thread was refused is that thread's from the moment it is free:
+/// it is promised, so nobody else can take it, and `pax_asks` says whose it is. In the pool it would be taken before
+/// the thread is back (a plain `mmap` needs no kernel lock), again and again. The allocator looks here only where it
+/// would refuse; what is left goes to the pool at the end of the request (`settle`), or of the thread.
+fn take_kept() -> u64 {
+    if ms(MS_HOLDERS) == 0 {
+        return 0 // asked first: at boot there is no running thread to look up
+    }
+    let c = here()
+    if c == ASKERS || ask(c, K_KEPT) == 0 {
+        return 0
+    }
+    let pa = claim_free() else 0
+    if pa == 0 {
+        panic.fail("frames: a kept frame not free, kept", ask(c, K_KEPT))
+    }
+    put_ask(c, K_KEPT, ask(c, K_KEPT) - 1)
+    put_promised(promised_held() - 1)
+    pa
+}
+
+/// The frames kept for the running thread.
+pub fn kept() -> u64 {
+    let c = here()
+    if ms(MS_HOLDERS) == 0 || c == ASKERS { 0 } else { ask(c, K_KEPT) }
+}
+
+/// Keep frames of the pool for the running thread, as far as a caller who is `root` or not may have them, until it has
+/// `n`: how many it has.
+pub fn keep(n: u64, root: bool) -> u64 {
+    let c = here()
+    if c == ASKERS {
+        return 0
+    }
+    let s = sync.acquire(sync.frames())
+    let had = ask(c, K_KEPT)
+    let lack = if n > had { n - had } else { 0 }
+    let most = could(root)
+    let more = if most < lack { most } else { lack }
+    if more > 0 {
+        put_promised(promised_held() + more)
+        put_ask(c, K_KEPT, had + more)
+    }
+    sync.release(sync.frames(), s)
+    had + more
+}
+
+/// Free `pa`, and keep it for the running thread.
+pub fn free_kept(pa: u64) {
+    let c = here()
+    let s = sync.acquire(sync.frames())
+    give_back(pa)
+    if c != ASKERS {
+        put_promised(promised_held() + 1)
+        put_ask(c, K_KEPT, ask(c, K_KEPT) + 1)
+    }
+    sync.release(sync.frames(), s)
+}
+
+/// The end of thread `s`'s request, or of the thread: what is kept for it goes to the pool, and its number is void.
+pub fn settle(s: u64) {
+    if s >= ASKERS || ms(MS_HOLDERS) == 0 || !holds(s) {
+        return
+    }
+    let w = sync.acquire(sync.frames())
+    let k = ask(s, K_KEPT)
+    put_promised(promised_held() - k)
+    put_ask(s, K_KEPT, 0)
+    put_ask(s, K_NUMBER, 0)
+    put_ask(s, K_CALL, 0)
+    sync.release(sync.frames(), w)
+}
+
+/// The running thread's number among those who ask (kernel/makeroom's `turn`), drawn at its first asking; the tick
+/// `now` is when it asked last.
+pub fn number(now: u64) -> u64 {
+    let c = here()
+    if c == ASKERS {
+        return 0
+    }
+    let s = sync.acquire(sync.frames())
+    var n = ask(c, K_NUMBER)
+    if n == 0 {
+        n = ms(MS_DRAWN) + 1
+        put_ms(MS_DRAWN, n)
+        put_ask(c, K_NUMBER, n)
+    }
+    put_ask(c, K_AT, now)
+    sync.release(sync.frames(), s)
+    n
+}
+
+/// Word `w` of the running thread's refused call (K_CALL and above).
+pub fn call_word(w: u64) -> u64 {
+    let c = here()
+    if c == ASKERS || w < K_CALL || w >= ASK_WORDS { 0 } else { ask(c, w) }
+}
+
+pub fn put_call_word(w: u64, v: u64) {
+    let c = here()
+    if c == ASKERS || w < K_CALL || w >= ASK_WORDS {
+        return
+    }
+    let s = sync.acquire(sync.frames())
+    put_ask(c, w, v)
+    sync.release(sync.frames(), s)
+}
+
+/// Slot `s`'s number (0 none), and when it asked last.
+pub fn number_of(s: u64) -> (u64, u64) {
+    if s >= ASKERS { (0, 0) } else { (ask(s, K_NUMBER), ask(s, K_AT)) }
 }
 
 /// Whether `n` frames more can go to a caller who is not root: ROOT_FLOOR
@@ -422,9 +610,12 @@ pub fn alloc_for(root: bool) -> u64 ! {out_of_memory} {
         pa = claim_free() else 0
     }
     if pa == 0 {
-        if root { note_root() } // here, off the way of the call that finds a frame
+        // here, off the way of the call that finds a frame
+        pa = take_kept()
+        if pa == 0 { note(root) }
         sync.release(sync.frames(), s)
-        return out_of_memory
+        if pa == 0 { return out_of_memory }
+        return pa
     }
     sync.release(sync.frames(), s)
     pa
@@ -445,6 +636,7 @@ pub fn alloc() -> u64 ! {out_of_memory} {
     if above_floor() {
         pa = claim_free() else 0
     }
+    if pa == 0 { pa = take_kept() }
     sync.release(sync.frames(), s)
     if pa == 0 {
         return out_of_memory
@@ -591,16 +783,22 @@ pub fn charge(n: u64) -> bool {
 pub fn charge_for(n: u64, root: bool) -> bool {
     let s = sync.acquire(sync.frames())
     let p = promised_held()
-    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
-    let f = unsafe { hdr()[0].free }
-    let ok = f >= p && f - p >= n && (root || above_root_floor(n))
-    if ok {
-        put_promised(p + n)
-    } else if root {
-        note_root()
+    let pool = could(root)
+    var own: u64 = 0 // of the frames kept for the caller, which are promised already
+    if pool < n {
+        let c = here()
+        let k = if ms(MS_HOLDERS) == 0 || c == ASKERS { 0 } else { ask(c, K_KEPT) }
+        own = n - pool
+        if own > k {
+            note(root)
+            sync.release(sync.frames(), s)
+            return false
+        }
+        put_ask(c, K_KEPT, k - own)
     }
+    put_promised(p + n - own)
     sync.release(sync.frames(), s)
-    ok
+    true
 }
 
 /// px203: give `n` promises back. More than are promised is a kernel bug
@@ -659,16 +857,25 @@ pub fn available() -> u64 {
 }
 
 /// Whether `n` frames could be had now by a caller who is `root` or not
-/// (`alloc_for`). A look ahead, off the word: the take itself decides.
-/// Root told no here is a request of root's refused (`root_refused`).
+/// (`alloc_for`). A look ahead, off the word: the take itself decides, and
+/// a no is nobody's refusal.
 pub fn room(n: u64, root: bool) -> bool {
     let a = available()
-    let ok = a >= n && (root || a - n >= ROOT_FLOOR)
-    if root && !ok {
-        let s = sync.acquire(sync.frames())
-        note_root()
-        sync.release(sync.frames(), s)
+    a >= n && (root || a - n >= ROOT_FLOOR)
+}
+
+/// `room` for a request, not for a look: the frames kept for the caller
+/// count, and a no is a refusal (`refused`).
+pub fn room_for(n: u64, root: bool) -> bool {
+    if room(n, root) {
+        return true
     }
+    let s = sync.acquire(sync.frames())
+    let c = here()
+    let k = if ms(MS_HOLDERS) == 0 || c == ASKERS { 0 } else { ask(c, K_KEPT) }
+    let ok = could(root) + k >= n
+    if !ok { note(root) }
+    sync.release(sync.frames(), s)
     ok
 }
 

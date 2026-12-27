@@ -138,6 +138,44 @@ fn most(u: u64) -> (u64, u64, u64) {
     (best, held, all)
 }
 
+/// **Turns.** Who is refused asks the disk cache for memory (kernel/user), one at a time and in the order they came: two
+/// that each held half of what is left would both be refused, though one could have been served. Whether it is the
+/// running thread's turn; its number is drawn at its first asking. One before it that has not asked again for LATE
+/// ticks is passed: it may wait in its turn for a disk that never answers, the case LATE is there for, and nobody is
+/// refused by it.
+pub fn turn() -> bool {
+    let now = timer.ticks()
+    let mine = frames.number(now)
+    var s: u64 = 0
+    while s < sched.top() {
+        let (n, at) = frames.number_of(s)
+        if n != 0 && n < mine && now - at < LATE {
+            return false
+        }
+        s += 1
+    }
+    true
+}
+
+/// Whether `make` could help a request of root's for `asked` frames when `more` come from elsewhere (the disk cache, and
+/// what is kept for the caller): asked before any of that is taken, so that it is not taken for nothing.
+pub fn may(asked: u64, more: u64) -> bool {
+    let (s, held, all) = most(caller())
+    s != sched.SLOTS && frames.available() + more + all >= asked && !too_large(asked, held)
+}
+
+/// The real user id of the running program's owner, 0 when there is none.
+fn caller() -> u64 {
+    let l = sched.proc_slot(sched.self_pid())
+    if l == sched.SLOTS { 0 } else { cred.uid(sched.proc_area_of_leader(l), cred.REAL) }
+}
+
+/// Whether the caller, given `asked` frames more, is the large one: not the program that holds `held`.
+fn too_large(asked: u64, held: u64) -> bool {
+    let would = callers() + asked
+    would > ROOT_NEED_FRAMES && would > held
+}
+
 /// A request of root's for `asked` frames was refused, and undone, in the
 /// running thread. What to do: NO, NOW or SOON. The kernel lock held, no
 /// mm word.
@@ -151,15 +189,12 @@ pub fn make(asked: u64) -> int {
     if last != 0 && now - at < LATE && sched.keeps_space(slot, last) {
         return SOON
     }
-    let l = sched.proc_slot(sched.self_pid())
-    let real = if l == sched.SLOTS { 0 } else { cred.uid(sched.proc_area_of_leader(l), cred.REAL) }
-    let (s, held, all) = most(real)
+    let (s, held, all) = most(caller())
     if s == sched.SLOTS {
         none_left()
         return NO
     }
-    let would = callers() + asked
-    if frames.available() + all < asked || (would > ROOT_NEED_FRAMES && would > held) {
+    if frames.available() + frames.kept() + all < asked || too_large(asked, held) {
         return NO
     }
     end(s, held)

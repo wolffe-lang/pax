@@ -724,6 +724,18 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          sched.ambient_resume()
          tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
      }
+@@ -2238,8 +2241,11 @@
+         if tree.give_back(part) < part || have + part >= want {
+             break
+         }
++        testwords.ledger_gave_call()
+         klock.give_for_call()
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         sched.ambient_resume()
+         if sched.ended_here() {
+             break
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
