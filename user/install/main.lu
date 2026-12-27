@@ -139,7 +139,7 @@ fn main() -> int {
             return 1
         }
         target = if o.held then admission.admit_given(TARGET_ROOT) else admission.admit(TARGET_ROOT, "", 2)
-        if target.word != "" && (o.held || target_mounted()) {
+        if target.word == "?" {
             eprint("pax-install: upgrade refused: {target.word}: {target.why}")
             return target.code
         }
