@@ -8,6 +8,9 @@ import subprocess
 import sys
 
 HERE = Path(__file__).parent
+# The confirmed suite's accelerator and bound multiplier (tests/mpx6-confirm); alone: KVM, its bounds.
+ACCEL = os.environ.get('PAX_CONFIRM_ACCEL', 'kvm')
+FACTOR = int(os.environ.get('PAX_CONFIRM_FACTOR', '1'))
 D = runpy.run_path(str(HERE/'disk-screen.py'))
 E = runpy.run_path(str(HERE/'confirm-screen.py'))
 FLAGS = {'ro-x': 657536, 'rw-x': 657538, 'ro-n': 657408, 'rw-n': 657410}
@@ -112,16 +115,16 @@ def boot(repo, here, stick, disk, kernel):
     log = here/'session.log'
     with (here/'halt.log').open('wb') as receipt:
         child = subprocess.run([str(repo/'tools/qemu-halt'), '--firmware', 'bios', '--boot-ahci',
-                                '--elf', str(kernel), '--accel', 'kvm', '--serial', str(log),
-                                '--timeout', '90', '--marker', 'halt', '--no-screen',
+                                '--elf', str(kernel), '--accel', ACCEL, '--serial', str(log),
+                                '--timeout', str(90 * FACTOR), '--marker', 'halt', '--no-screen',
                                 '--drive', f'{disk};serial=SCREEN-DATA', str(stick)],
-                               stdout=receipt, stderr=receipt, timeout=230)
+                               stdout=receipt, stderr=receipt, timeout=230 * FACTOR)
     meta = log.with_suffix('.log.meta').read_text()
     halt = (here/'halt.log').read_text()
-    if (child.returncode or 'accel: kvm' not in meta.splitlines()
-            or ' -accel kvm ' not in meta or 'firmware: bios' not in meta.splitlines()
+    if (child.returncode or f'accel: {ACCEL}' not in meta.splitlines()
+            or f' -accel {ACCEL} ' not in meta or 'firmware: bios' not in meta.splitlines()
             or 'qemu-halt: HALTED in pax_halt ' not in halt or log.with_suffix('.log.typed').exists()):
-        raise RuntimeError('no verified KVM halt without typed input')
+        raise RuntimeError(f'no verified {ACCEL} halt without typed input')
     return log.read_text().replace('\r\n', '\n')
 
 

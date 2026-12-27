@@ -53,7 +53,10 @@ fn main() -> int {
     if mapped_check_peer() != 0 { return mapped_check_error("first contention witness failed") }
     custody_revalidate(c, review) else |e| { return mapped_check_error("review changed: {e}") }
     if family == "BIOS" {
-        if !bios_refused_before_plan(plan) { return mapped_check_error("BIOS got a writer plan") }
+        if !bios_refused_before_plan(plan) {
+            print("FAIL I-confirm-BIOS-PREFLIGHT: a BIOS request was not refused before any writer plan")
+            return 1
+        }
         let uefi = confirmed_write_steps(plan, "uefi", "/fixture-tree", "/fixture-attrs", "/bin") else |e| {
             return mapped_check_error("UEFI-only plan: {e}")
         }

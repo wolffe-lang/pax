@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# tests/mpx6-confirm: the confirmed installer's checkers (pax#1056).
+#
+#     tests/mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both]
+#                        [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--tx-rows ROW[,ROW...]] [--work DIR] [--dry]
+#
+# The opt-in confirmed installer (pax-install --guided-install) is UEFI only and still refuses before writing.
+# Here test-only checkers drive its transaction, progress record, upgrade policy, account choices and typed
+# phrase on disposable disks, beside the earlier stages' drivers and the BIOS refusal rows. The groups, in order:
+#
+#   transaction  the confirmed transaction end to end under OVMF: review on the held claim, accounts through the
+#                real passwd, the phrase, the seven progress steps, final readback, Done and the shell's return;
+#                stale layouts, cuts at each durable step and recovery on a fresh stick, the reinstall, cold
+#                boots of the installed copy alone with its login; the upgrade policy on a confirmed disk; and
+#                two controls that must stay red (an installed copy with one byte of its EFI loader changed, and
+#                the upgrader as it was before its fix, built from that commit)
+#   claim        the exclusive claim before review, and adoption of the claimed description
+#   custody      the claim held through review, layout and bounds, and through the last write
+#   transport    the writers' transport of the held description, and the mapped writers; with the BIOS
+#                refusal: a confirmed BIOS request refuses before any write call, by its exact words
+#   readback     the full readback, and each planted damage it must find
+#   provenance   the boot medium's provenance: a BIOS boot, an optical boot and a cleared record refuse; UEFI
+#                passes
+#   screens      the confirmed entrance on the serial console and the framebuffer
+#   phrase       the typed phrase, its one retry and its refusals
+#   accounts     the account choices before review
+#   artifacts    last: nothing a password step printed is in what CI uploads; first, tail-selftest.py proves
+#                a red row's qemu-tail.txt keeps only QEMU's own lines and a green row has none, and
+#                screen-selftest.py and refusal-selftest.py that a row past its refusal fails by name, a fault as a fault
+#
+# Every row names its own firmware (the transaction's rows boot OVMF; claim, adoption, provenance and the BIOS
+# refusal boot BIOS), so the whole suite runs on the merge leg (native BIOS) as on every other native leg. The
+# suite runs on the native tier only; --firmware is accepted and recorded.
+#
+# Accel: kvm when tools/kvm-open opened /dev/kvm for the job (PAX_REQUIRE_KVM=1), tcg otherwise (the weekly
+# never-skip run, a dispatch asking accel=tcg); --accel overrides. Under tcg each row's time bounds are
+# multiplied by TCG_FACTOR.
+#
+# Secrets: the password rows' credentials live only in the terminal controller's memory and are never written.
+# What a password step's terminal printed stays under $work/private, which CI never uploads: the job uploads
+# $work/public alone, and the artifacts row fails if public/ holds a private file or a terminal transcript.
+#
+# Builders: tools/mkinstall tools/mkauth tools/mkpelt tools/mkmount tools/mkdisktools tools/build-kernel
+# tools/fetch-limine tools/fetch-wolf tools/mkinitramfs tools/qemu-halt; the kernel is kernel/kmain_console.lu.
+set -euo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+export PAX_CACHE PAX_BUILD
+GROUPS_ALL="transaction claim custody transport readback provenance screens phrase accounts artifacts"
+TCG_FACTOR=4
+tier=native firmware=bios accel= rows=all dry=0 txrows=
+work=$PAX_BUILD/mpx6-confirm
+while [ $# -gt 0 ]; do
+    case $1 in
+        --tier) tier=$2; shift 2 ;;
+        --firmware) firmware=$2; shift 2 ;;
+        --accel) accel=$2; shift 2 ;;
+        --rows) rows=$2; shift 2 ;;
+        --work) work=$2; shift 2 ;;
+        --dry) dry=1; shift ;;
+        --tx-rows) txrows=$2; shift 2 ;;
+        *) die 'usage: mpx6-confirm [--tier native|release|both] [--firmware bios|uefi|both] [--accel kvm|tcg] [--rows GROUP[,GROUP...]] [--tx-rows ROW[,ROW...]] [--work DIR] [--dry]' ;;
+    esac
+done
+case $tier in native|both) ;; release) die 'mpx6-confirm runs on the native tier only' ;; *) die 'bad tier' ;; esac
+case $firmware in bios|uefi|both) ;; *) die 'bad firmware' ;; esac
+if [ -z "$accel" ]; then
+    if [ "${PAX_REQUIRE_KVM:-}" = 1 ]; then accel=kvm; else accel=tcg; fi
+fi
+case $accel in kvm|tcg) ;; *) die 'bad accel' ;; esac
+if [ "$rows" = all ]; then rows=$GROUPS_ALL; else rows=$(printf '%s' "$rows" | tr ',' ' '); fi
+for g in $rows; do
+    case " $GROUPS_ALL " in *" $g "*) ;; *) die "unknown row group: $g" ;; esac
+done
+factor=1
+[ "$accel" = tcg ] && factor=$TCG_FACTOR
+export PAX_CONFIRM_ACCEL=$accel PAX_CONFIRM_FACTOR=$factor
+# The rows' fixtures and the GUIDs they are checked against follow this epoch (the disk tools read it).
+export SOURCE_DATE_EPOCH=1700000000
+mkdir -p "$work"; work=$(cd "$work" && pwd)
+public=$work/public private=$work/private
+mkdir -p "$public" "$private"
+chmod 700 "$private"
+# Lines a record may require hold no regular-expression metacharacters, so a fixed-string check and a pattern
+# check of the same line agree.
+printf 'mpx6-confirm: tier %s, firmware %s recorded, each row names its own; accel %s, bound factor %s, groups: %s%s\n' \
+    "$tier" "$firmware" "$accel" "$factor" "$rows" "$([ "$dry" = 1 ] && printf '; dry, nothing runs')" | tee "$public/suite.txt"
+
+failed=0
+group_failed() {
+    printf 'FAIL I-confirm-SUITE: group %s did not pass\n' "$1" | tee -a "$public/suite.txt"
+    failed=1
+}
+
+# The installer before its upgrade-policy commits (the commit before "Specify empty slot and guarded upgrade
+# policy witnesses"): the transaction group's legacy control builds pax-install from it, in a scratch tree.
+TX_LEGACY=6c8c4f5985d61b8b3d58145bcd95615dc2a9b2f4
+
+# One build step: run it, or under --dry only say it. A failed step names itself. tools/build-kernel finds its
+# compiler only in PAX_WOLF (or a `wolf` on PATH, which no CI runner or test host has): a kernel step without it
+# fails here, by name, under --dry too.
+step() {
+    if [ "${1##*/}" = build-kernel ] && [ -z "${PAX_WOLF:-}" ]; then
+        printf 'FAIL I-confirm-SUITE: build step needs PAX_WOLF (tools/fetch-wolf) and it is unset: %s\n' "$*" | tee -a "$public/suite.txt"
+        return 1
+    fi
+    if [ "$dry" = 1 ]; then printf 'DRY build: %s\n' "$*"; return 0; fi
+    "$@" || { printf 'FAIL I-confirm-SUITE: build step failed: %s\n' "$*" | tee -a "$public/suite.txt"; return 1; }
+}
+place() {  # place SRC NAME: copy one build into the group's bin directory
+    if [ "$dry" = 1 ]; then printf 'DRY place: %s -> %s\n' "$1" "$2"; return 0; fi
+    install -m 755 "$1" "$txbin/$2" || { printf 'FAIL I-confirm-SUITE: missing build %s\n' "$1" | tee -a "$public/suite.txt"; return 1; }
+}
+
+group_transaction() {
+    local b=$work/build/transaction legacy
+    txbin=$b/bin
+    [ "$dry" = 1 ] || { rm -rf "$b"; mkdir -p "$txbin/limine"; }
+    # The kernel's compiler, as kernel/wolf.pin names it (tools/build-kernel reads PAX_WOLF).
+    if [ "$dry" = 1 ]; then
+        PAX_WOLF=${PAX_WOLF:-'(dry) tools/fetch-wolf'}
+    else
+        PAX_WOLF=${PAX_WOLF:-$("$PAX_ROOT/tools/fetch-wolf")} ||
+            { printf 'FAIL I-confirm-SUITE: build step failed: tools/fetch-wolf\n' | tee -a "$public/suite.txt"; return 1; }
+    fi
+    export PAX_WOLF
+    printf 'mpx6-confirm: kernel compiler %s\n' "$PAX_WOLF"
+    step "$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$b/kernel" || return 1
+    place "$b/kernel/kmain_console.elf" kernel.elf || return 1
+    step "$PAX_ROOT/tools/mkinstall" "$b/checker" uefi-transaction-check || return 1
+    place "$b/checker/pax-uefi-transaction-check" pax-uefi-transaction-check || return 1
+    step "$PAX_ROOT/tools/mkinstall" "$b/install" || return 1
+    place "$b/install/pax-install" pax-install || return 1
+    step "$PAX_ROOT/tools/mkauth" "$b/passwd" passwd || return 1
+    place "$b/passwd/passwd" passwd || return 1
+    step "$PAX_ROOT/tools/mkauth" "$b/login" login || return 1
+    place "$b/login/login" login || return 1
+    step "$PAX_ROOT/tools/mkpelt" "$b/pelt" pelt || return 1
+    place "$b/pelt/pelt" pelt || return 1
+    step "$PAX_ROOT/tools/mkmount" "$b/mount" || return 1
+    place "$b/mount/mount" mount || return 1
+    place "$b/mount/umount" umount || return 1
+    step "$PAX_ROOT/tools/mkdisktools" "$b/disktools" paxgpt paxfat paxext2 || return 1
+    for t in paxgpt paxfat paxext2; do place "$b/disktools/$t" "$t" || return 1; done
+    step cc -std=c11 -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/uefi-transaction-pty.c" -o "$b/tx-pty" || return 1
+    place "$b/tx-pty" tx-pty || return 1
+    step cc -std=c11 -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/readback-root.c" -o "$b/tx-root" || return 1
+    place "$b/tx-root" tx-root || return 1
+    step "$PAX_ROOT/tools/fetch-limine" || return 1
+    load_limine_pin
+    place "$LIMINE_DIR/BOOTX64.EFI" limine/BOOTX64.EFI || return 1
+    place "$LIMINE_DIR/limine-bios.sys" limine/limine-bios.sys || return 1
+    # The legacy control's installer, from its own commit with its own builder; a shallow checkout fetches it.
+    legacy=$b/legacy-src
+    if [ "$dry" = 1 ]; then
+        printf 'DRY build: legacy pax-install from %s\n' "$TX_LEGACY"
+    else
+        git -C "$PAX_ROOT" cat-file -e "$TX_LEGACY^{commit}" 2>/dev/null ||
+            step git -C "$PAX_ROOT" fetch -q --depth 1 origin "$TX_LEGACY" || return 1
+        mkdir -p "$legacy"
+        git -C "$PAX_ROOT" archive "$TX_LEGACY" | tar -x -C "$legacy" ||
+            { printf 'FAIL I-confirm-SUITE: legacy tree %s\n' "$TX_LEGACY" | tee -a "$public/suite.txt"; return 1; }
+    fi
+    step env PAX_CACHE="$PAX_CACHE" PAX_BUILD="$b/legacy-build" "$legacy/tools/mkinstall" "$b/legacy" || return 1
+    place "$b/legacy/pax-install" pax-install-legacy || return 1
+    if [ -z "${PAX_OVMF_CODE:-}" ]; then
+        read -r PAX_OVMF_CODE PAX_OVMF_VARS <<<"$(find_ovmf)" || true
+    fi
+    export PAX_OVMF_CODE PAX_OVMF_VARS
+    local args=("$PAX_ROOT" "$txbin" "$private/transaction" "$public/transaction")
+    [ -z "$txrows" ] || args+=(--rows "$txrows")
+    [ "$dry" = 0 ] || args+=(--dry)
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/transaction.py" "${args[@]}"
+}
+# The earlier stages' builds, once for every group that boots them: the kernel, pax-install and each check mode a
+# driver starts, the disk tools with paxpart, mount, Limine and the native witnesses.
+GUEST_MODES="claim-check adopt-diagnostic custody-check last-write-check transport-check mapped-writer-check readback-baseline-check readback-check provenance-check phrase-check accounts-check"
+GUEST_WITNESSES="claim-witness last-write-witness transport-observer provenance-witness adopt-diagnostic:adopt-diagnostic-native readback-select readback-root accounts-passwd-witness"
+gbuilt=
+guest_build() {
+    [ -z "$gbuilt" ] || return 0
+    gbin=$work/build/guest
+    local w src name
+    [ "$dry" = 1 ] || { rm -rf "$gbin"; mkdir -p "$gbin/bin"; }
+    if [ "$dry" = 1 ]; then
+        PAX_WOLF=${PAX_WOLF:-'(dry) tools/fetch-wolf'}
+    else
+        PAX_WOLF=${PAX_WOLF:-$("$PAX_ROOT/tools/fetch-wolf")} ||
+            { printf 'FAIL I-confirm-SUITE: build step failed: tools/fetch-wolf\n' | tee -a "$public/suite.txt"; return 1; }
+    fi
+    export PAX_WOLF
+    step "$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$gbin/kernel" || return 1
+    if [ "$dry" = 0 ]; then cp "$gbin/kernel/kmain_console.elf" "$gbin/kernel.elf" || return 1; fi
+    step "$PAX_ROOT/tools/mkinstall" "$gbin/bin" || return 1
+    for m in $GUEST_MODES; do step "$PAX_ROOT/tools/mkinstall" "$gbin/bin" "$m" || return 1; done
+    step "$PAX_ROOT/tools/mkdisktools" "$gbin/dt" paxgpt paxfat paxext2 paxpart || return 1
+    step "$PAX_ROOT/tools/mkmount" "$gbin/mount" || return 1
+    for w in $GUEST_WITNESSES; do
+        src=${w%%:*}; name=${w#*:}
+        step cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/$src.c" -o "$gbin/$name" || return 1
+    done
+    # The strict readback rows' selector execs /bin/pax-readback-check; the plain one above, the legacy checker.
+    step cc -DPAX_READBACK_STRICT -static -no-pie -O1 -Wall -Wextra -Werror \
+        "$PAX_ROOT/tests/mpx6-install.d/readback-select.c" -o "$gbin/readback-select-strict" || return 1
+    step "$PAX_ROOT/tools/fetch-limine" || return 1
+    load_limine_pin
+    if [ "$dry" = 0 ]; then ln -sfn "$LIMINE_DIR" "$gbin/limine" || return 1; fi
+    gbuilt=1
+}
+guest_group() {
+    guest_build || return 1
+    local args=("$PAX_ROOT" "$gbin" "$private" "$public" --group "$1")
+    [ "$dry" = 0 ] || args+=(--dry)
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/guestrows.py" "${args[@]}"
+}
+group_claim() { guest_group claim; }
+group_custody() { guest_group custody; }
+group_transport() { guest_group transport; }
+group_readback() { guest_group readback; }
+group_provenance() { guest_group provenance; }
+group_screens() { guest_group screens; }
+group_phrase() { guest_group phrase; }
+group_accounts() { guest_group accounts; }
+# Last: nothing any group kept for upload is a console log, a typed-input record, an image or a password prompt.
+group_artifacts() {
+    local args=("$public") self=("$private/selftest") screen=("$private/screen-selftest") refusal=("$private/refusal-selftest") rc=0
+    [ "$dry" = 0 ] || { args+=(--dry); self+=(--dry); screen+=(--dry); refusal+=(--dry); }
+    # qemu-tail.txt's filter and the refusal rows' verdicts first (stand-ins, scratch under PRIVATE), then every public file.
+    [ "$dry" = 1 ] || rm -rf "$private/selftest" "$private/screen-selftest" "$private/refusal-selftest"
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/tail-selftest.py" "${self[@]}" || rc=1
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/screen-selftest.py" "${screen[@]}" || rc=1
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/refusal-selftest.py" "${refusal[@]}" || rc=1
+    python3 -I "$PAX_ROOT/tests/mpx6-confirm.d/artifacts.py" "${args[@]}" || rc=1
+    return $rc
+}
+
+for g in $rows; do
+    printf '== mpx6-confirm group %s\n' "$g"
+    t0=$SECONDS
+    "group_$g" || group_failed "$g"
+    printf 'TIME group %s %s s\n' "$g" "$((SECONDS - t0))" | tee -a "$public/suite.txt"
+done
+if [ "$dry" = 1 ]; then
+    printf 'mpx6-confirm: DRY (nothing ran)\n' | tee -a "$public/suite.txt"
+    [ "$failed" = 0 ] || exit 1
+elif [ "$failed" = 0 ]; then
+    printf 'mpx6-confirm: PASS\n' | tee -a "$public/suite.txt"
+else
+    printf 'mpx6-confirm: FAIL\n' | tee -a "$public/suite.txt"
+    exit 1
+fi

@@ -676,6 +676,32 @@ tools/mkinstall                 mpx6-install
 tools/mkinstall-payload         mpx6-install
 tools/install-manifest          mpx6-install
 kernel/kmain_console.lu          mpx6-install
+# pax#1056: the confirmed installer's suite (tests/mpx6-confirm) runs the confirmed flow's checkers on the
+# installer's sources, the accounts programs (passwd and its secret entry), the disk tools and mount; and the
+# drivers and checkers below, which the guided installer's suite does not run.
+user/install/*                  mpx6-confirm
+tools/mkinstall                 mpx6-confirm
+user/auth/*                     mpx6-confirm
+user/passwd/*                   mpx6-confirm
+tools/mkauth                    mpx6-confirm
+user/disktools/*                mpx6-confirm
+tools/mkdisktools               mpx6-confirm
+tools/mkmount                   mpx6-confirm
+tests/mpx6-install.d/uefi-transaction-*  mpx6-confirm
+tests/mpx6-install.d/txn-journal-check.lu mpx6-confirm
+tests/mpx6-install.d/uefi-policy-check.lu mpx6-confirm
+tests/mpx6-install.d/phrase-check.lu     mpx6-confirm
+tests/mpx6-install.d/accounts-check.lu   mpx6-confirm
+tests/mpx6-install.d/claim*              mpx6-confirm
+tests/mpx6-install.d/custody*            mpx6-confirm
+tests/mpx6-install.d/last-write*         mpx6-confirm
+tests/mpx6-install.d/transport*          mpx6-confirm
+tests/mpx6-install.d/mapped-writer*      mpx6-confirm
+tests/mpx6-install.d/readback*           mpx6-confirm
+tests/mpx6-install.d/adopt-diagnostic*   mpx6-confirm
+tests/mpx6-install.d/provenance*         mpx6-confirm
+tests/mpx6-install.d/confirm-screen*     mpx6-confirm
+tests/mpx6-install.d/disk-screen.py      mpx6-confirm
 
 # Offline checker and rescue archive (px72).
 user/fsck/*                    mpx6-fsck

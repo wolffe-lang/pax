@@ -27,3 +27,16 @@ Plant the relevant eligibility mistake or bare-Enter selection on its own
 branch. Require the wrong input actually reaches layout, quit from layout,
 verify unchanged whole images and a real halt, and require only the selected
 row's predicted failure, never a setup failure.
+
+In a normal run an installer that goes past its refusal waits at the layout
+screen, so the guest never halts. When the time is up with the typed answers
+exact, the layout screen after the last disk choice, no refusal printed and
+every image unchanged, the row fails by its own name:
+
+  FAIL I-confirm-KEYS: bare Enter did not stay at the disk choice: the layout screen opened
+  FAIL I-confirm-NO-TABLE: not refused with "blank disks are not supported yet": the layout screen opened
+  FAIL I-confirm-NO-TABLE-DIRTY: not refused with "blank disks are not supported yet": the layout screen opened
+  FAIL I-confirm-SECOND: not refused with "another non-install disk is present": the layout screen opened
+
+Any other end without a halt stays a setup failure
+(tests/mpx6-confirm.d/screen-selftest.py).
