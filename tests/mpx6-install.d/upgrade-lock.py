@@ -384,7 +384,7 @@ def status():
 
 
 def shipped():
-    names = [f'UL-shipped {x}' for x in ('held', 'directory', 'install-held', 'install-directory', 'install-nothing',
+    names = [f'UL-shipped {x}' for x in ('held', 'directory', 'install-directory', 'install-nothing',
                                          'install-held-lock-alone', 'install-given-nothing')]
     if os.geteuid() or sys.platform != 'linux':
         for n in names:
@@ -409,19 +409,22 @@ def shipped():
                            text=True, timeout=60)
         same = s.shot() == before and scratch == sorted(Path('/tmp').glob('pax-install-*'))
         say(name, r.returncode == code and word in r.stderr and same, f'exit {r.returncode}, same {same}: {r.stderr!r}')
-    install(names[4], 1, 'target-lock-unreadable')
+
+    def not_mounted(name):
+        """Nothing is mounted there: the installer says what it always said, about disks and its list, not about a lock."""
+        before = s.shot()
+        r = subprocess.run([BIN / 'pax-install', '--upgrade'], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=60)
+        say(name, r.returncode == 1 and 'pax-install: ' in r.stderr and 'target-' not in r.stderr and s.shot() == before,
+            f'exit {r.returncode}: {r.stderr!r}')
+    not_mounted(names[3])
     shutil.copytree(s.root, target, symlinks=True)
     try:
         for a, b in ((s.root / x, target / x) for x in ('var/lib/pax-update', 'var/lib/pax-update/lock')):
             shutil.copystat(a, b)
-        p = subprocess.Popen([WORK / 'holder', target, 'lock', 'exclusive'], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, bufsize=0)
-        assert p.stdout.readline() == b'held\n'
-        install(names[2], 7, 'holds the update lock')
-        let_go(p)
-        install(names[3], 1, 'target-disk-unproven')
-        install(names[5], 2, 'usage', '--held-lock')
-        install(names[6], 1, 'target-lock-handoff', '--armed', f'{target}/{STAGE}/armed', '--held-lock')
+        not_mounted(names[2])
+        install(names[4], 2, 'usage', '--held-lock')
+        install(names[5], 1, 'target-lock-handoff', '--armed', f'{target}/{STAGE}/armed', '--held-lock')
     finally:
         shutil.rmtree(target)
 

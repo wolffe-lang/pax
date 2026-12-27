@@ -101,7 +101,8 @@ def script(session, fs, uuids):
         lock = f'{a}/{LOCK}'
         first = f'0 {a}/root {up} --root {a}'
         record = f'{a}/var/lib/pax-upgrade/armed'
-        lines = [f'mount /dev/sdb2 {a} {fs}', f'mount /dev/sdc2 {b} {fs}', f'ask arm {first} arm',
+        lines = [f'ask not-mounted 0 / {install} --upgrade', f'mount /dev/sdb2 {a} {fs}', f'mount /dev/sdc2 {b} {fs}',
+                 f'ask arm {first} arm',
                  f'hold {lock} exclusive', f'try only-the-lock {a}', f'ask held-apply 0 / {up} apply',
                  f'ask held-install 0 / {install} --upgrade',
                  'drop', f'ask given-nothing 0 / {install} --upgrade --armed {record} --held-lock',
@@ -174,6 +175,8 @@ def judge(tag, text, session):
         row('other-arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdc')
         row('enroll-running', 0, 'refused 1 target-lock-session')
     else:
+        # Nothing is mounted yet: what a person needs to hear is how to allow a disk, not that a lock cannot be read.
+        row('not-mounted', 1, 'upgrade refused: no PAX boot stick among the disks', 'To allow a disk', absent=('target-',))
         row('arm', 0, 'pax-upgrade: armed: the next boot upgrades /dev/sdb')
         fact('TRY', 'only-the-lock', '0')
         row('held-apply', 7, UPDATE_LOCK)
