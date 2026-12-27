@@ -17,7 +17,8 @@
                                  have covered it; TELLING of them at least must say something
   turn     CACHE-TURN            two starts at one moment, and a cache that covers one: never are both refused
   books    KEPT-BOOKS            60 starts, most killed on their way: MemAvailable is back where it was after 30 and after 60.
-                                 Linux's is an estimate that moves once: there the second half must leave it alone
+                                 Linux's is an estimate that moves once: there the second half must leave it alone, in a
+                                 guest with one processor (with four it moves by up to 9 MB between readings, both ways)
   rescue   RESCUE-KEPT           no cache, and another of root's programs takes what comes free: one ordinary program of two
                                  is ended for root's request, not both, and root has it. A boot in which one was ended
                                  for that other program says nothing
