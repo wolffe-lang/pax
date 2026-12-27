@@ -139,7 +139,7 @@ pub fn enroll(path: str, owner: int, uuid: str, settled: str) -> Taken {
     let t = lock_taken(path, owner, claim)
     if t.word != "" { return t }
     lockstep.done("taken")
-    let kept = private_locks(t.seen.root, true)
+    let kept = private_locks(t.seen.root, false)
     if kept != "" {
         let _old = os_umask(mask) else 0
         return refuse(t.seen, claim, kept, PRIVATE_HELD)
