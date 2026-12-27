@@ -5,7 +5,10 @@
  *   ask ROW UID HOME PROGRAM [WORD...]        SAID ROW: LINE for each line, then EXIT ROW: STATUS
  *   hold PATH shared|exclusive                HELD PATH: 0 taken, 1 somebody has it, 2 anything else; kept until `drop`
  *   try ROW PATH                              TRY ROW: as above, let go at once
- *   sample ROW PATH UID HOME PROGRAM [WORD..] as ask, then GAPS ROW: times PATH was free after it was first held
+ *   sample ROW PATH UID HOME PROGRAM [WORD..] as ask, then GAPS ROW: times PATH was free after it was first held. PATH
+ *                                             is first tried when PROGRAM has started a tool, so has the lock: PROGRAM
+ *                                             tries once, and a look before that could be what it finds in its way
+ *   release ROW PATH COUNT                    LATE ROW: how often another process found PATH held after it was let go
  *   orphan ROW NAME UID HOME PROGRAM [WORD..] stops the first process whose program ends in NAME, kills PROGRAM, and
  *                                             says ORPHAN ROW: that process's state
  *   go ROW PATH                               lets it go on, waits until PATH is free, THEN ROW: as try
@@ -63,10 +66,15 @@ static pid_t start(char **w, int out) {
     _exit(126);
 }
 
+static pid_t find(const char *name, pid_t not);
+
+/* Whether a tool that pax-upgrade starts is running. It starts none before it has the lock. */
+static int at_work(void) { return find("/paxfat", 0) || find("/paxgpt", 0) || find("/pax-install", 0); }
+
 /* Runs w and prints its answer; with `path`, counts how often that lock is free once it was held. */
 static void ask(const char *row, const char *path, char **w) {
     static char text[65536];
-    int p[2], st = -1, busy = 0, gaps = 0;
+    int p[2], st = -1, busy = 0, gaps = 0, look = 0;
     size_t n = 0;
     ssize_t k;
     if (pipe2(p, O_CLOEXEC)) return;
@@ -75,7 +83,9 @@ static void ask(const char *row, const char *path, char **w) {
     if (path) {
         fcntl(p[0], F_SETFL, O_NONBLOCK);
         while (waitpid(child, &st, WNOHANG) == 0) {
-            int fd, r = take(path, LOCK_SH, &fd);
+            int fd = -1, r = 2;
+            if (!look) look = at_work();
+            else r = take(path, LOCK_SH, &fd);
             if (r == 1) busy = 1;
             if (fd >= 0) close(fd);
             if (r == 0 && busy) { nap(); gaps += waitpid(child, &st, WNOHANG) == 0; }
@@ -132,6 +142,34 @@ static void orphan(const char *row, const char *name, char **w) {
     close(null);
 }
 
+/* This process and a child take and close the lock in turn, `count` times each. Each is told when the other has closed
+ * it, so it must be free by then. */
+static void release(const char *row, const char *path, int count) {
+    int to[2], from[2], late = 0;
+    char b = 0;
+    if (pipe2(to, O_CLOEXEC) || pipe2(from, O_CLOEXEC)) return;
+    pid_t child = fork();
+    if (child == 0) {
+        close(to[1]);
+        while (read(to[0], &b, 1) == 1) {
+            b = (char)try(path);
+            if (write(from[1], &b, 1) != 1) break;
+        }
+        _exit(0);
+    }
+    close(to[0]);
+    close(from[1]);
+    for (int i = 0; i < count; i++) {
+        late += try(path) != 0;
+        if (write(to[1], "x", 1) != 1 || read(from[0], &b, 1) != 1) { late = -1; break; }
+        late += b != 0;
+    }
+    close(to[1]);
+    close(from[0]);
+    waitpid(child, NULL, 0);
+    printf("LATE %s: %d of %d\n", row, late, 2 * count);
+}
+
 int main(void) {
     static char line[4096];
     setbuf(stdout, NULL);
@@ -152,6 +190,7 @@ int main(void) {
             printf("HELD %s: %d\n", w[1], take(w[1], strcmp(w[2], "shared") ? LOCK_EX : LOCK_SH, &kept));
         else if (!strcmp(w[0], "drop")) { close(kept); kept = -1; }
         else if (!strcmp(w[0], "try")) printf("TRY %s: %d\n", w[1], try(w[2]));
+        else if (!strcmp(w[0], "release")) release(w[1], w[2], atoi(w[3]));
         else if (!strcmp(w[0], "orphan")) orphan(w[1], w[2], w + 3);
         else if (!strcmp(w[0], "go")) {
             if (stopped) kill(stopped, SIGCONT);

@@ -83,7 +83,7 @@ def script(session, fs, uuids):
     if session == 'installed':
         a, b = '', '/mnt/b'
         other = f'0 {b}/root {up} --root {b}'
-        lines = [f'mount /dev/sdc2 {b} {fs}', f'ask status 0 /root {up} status',
+        lines = [f'mount /dev/sdc2 {b} {fs}', f'release at-once /{LOCK} 5000', f'ask status 0 /root {up} status',
                  f'ask status-user 1000 /root {up} status',
                  f'ask arm-user 1000 /root {up} arm', f'hold /{LOCK} exclusive', 'try only-the-lock /',
                  *(f'ask held-{v} 0 /root {up} {v}' for v in ('arm', 'disarm', 'clean', 'boot', 'status')),
@@ -140,7 +140,7 @@ def judge(tag, text, session):
     for line in text.splitlines():
         if m := re.match(r'SAID ([a-z-]+): (.*)', line):
             said.setdefault(m[1], []).append(m[2])
-        elif m := re.match(r'(EXIT|HELD|TRY|GAPS|ORPHAN|THEN) (\S+): (.*)$', line):
+        elif m := re.match(r'(EXIT|HELD|TRY|GAPS|LATE|ORPHAN|THEN) (\S+): (.*)$', line):
             out[m[1], m[2]] = m[3]
 
     def row(name, code, *words, absent=()):
@@ -155,6 +155,8 @@ def judge(tag, text, session):
         row('status', 0, 'received: ', absent=('not checked', 'refused'))
         row('status-user', 0, UNCHECKED)
         row('arm-user', 1, 'it needs root', absent=('target-lock',))
+        # A lock that its holder has closed is free for the next program at once, on another processor too.
+        fact('LATE', 'at-once', '0 of 10000')
         fact('TRY', 'only-the-lock', '0')
         for v in ('arm', 'disarm', 'clean', 'boot', 'status'):
             row(f'held-{v}', 7, UPDATE_LOCK)
