@@ -38,6 +38,13 @@ import time
 
 Entry = collections.namedtuple("Entry", "suite row issue prediction red precondition pre")
 
+SHORT = "files were refused with the file system below its limit: memory was gone, not the limit reached"
+
+
+def short_of_memory(f):
+    return f["at-reserve"] + f["above"] >= 1
+
+
 TABLE = (
     # pax#957: a call that may wait for a disk off the kernel lock does so for 256 spins of 4,000,000 TSC cycles at
     # most (284 ms at 3.61 GHz); past that it waits for the rest holding the lock, a writer through `victim`, which
@@ -50,6 +57,22 @@ TABLE = (
           lambda f: f["flush"] >= 2 and f["victim"] >= 2 and f["under-us"] >= 1000000,
           "the hold build in effect: at least 2 FLUSHes released 64 ms or more after their hand-over",
           lambda f: f["held"] >= 2),
+    # pax#1150: the soak holds 120 MiB of its own and fills the memory's file system, then asks for 64 KiB more of its
+    # own. Files in memory may take half of what was free at boot, and with those 120 MiB that is more than the 256 MiB
+    # guest has: files take what is left (root's to the last frame, a user's to root's last 8 MiB) and the program is
+    # refused. Linux's side has a file system of 64 MiB, a size that PAX cannot set yet.
+    *(Entry("mpx3-tree", f"T1 {s}", 1150,
+            "one line differs from Linux's, and it says that the program had no 64 KiB more",
+            lambda f: f["differ"] == 1 and f["missing"] == 1 and f["own"] == 0 and f["status-same"] == 1,
+            SHORT, short_of_memory) for s in ("soak", "soak-user")),
+    *(Entry("mpx3-tree", f"T3 {s}", 1150,
+            "one refusal, that mmap for want of frames, and nothing else",
+            lambda f: f["short"] == 1 and f["refused"] == 1 and f["killed"] == 0 and f["enosys-same"] == 1,
+            SHORT, short_of_memory) for s in ("soak", "soak-user")),
+    Entry("mpx3-tree", "T5 soak-user", 1150,
+          "a user's files stop above the 8 MiB by what is promised to stacks, so no line shows the machine at them",
+          lambda f: f["flat"] == 1 and f["at-cap"] >= 1 and f["at-reserve"] == 0 and f["above"] == 1,
+          SHORT, short_of_memory),
 )
 
 
