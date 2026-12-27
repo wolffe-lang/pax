@@ -7319,6 +7319,7 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
         return neg(EACCES)
     }
     let rep_i = if !is_err(nn) && ty(nn) == T_INO { rf(nn) } else { tree.NONE }
+    if keep { block.pause_off_lock() }
     let r = tree.rename(rf(op), raw() + NORM, ol, rf(np), raw() + ns, nl)
     if r == 0 {
         // px50: a replaced file's open files read `(deleted)`; the moved
