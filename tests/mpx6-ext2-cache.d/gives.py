@@ -16,9 +16,11 @@
   kept     CACHE-KEPT            requests beside others that take every free page: none is refused while the closed cache could
                                  have covered it; TELLING of them at least must say something
   turn     CACHE-TURN            two starts at one moment, and a cache that covers one: never are both refused
-  books    KEPT-BOOKS            30 starts, most killed on their way: MemAvailable is back where it was
+  books    KEPT-BOOKS            60 starts, most killed on their way: MemAvailable is back where it was after 30 and after 60.
+                                 Linux's is an estimate that moves once: there the second half must leave it alone
   rescue   RESCUE-KEPT           no cache, and another of root's programs takes what comes free: one ordinary program of two
-                                 is ended for root's request, not both, and root has it
+                                 is ended for root's request, not both, and root has it. A boot in which one was ended
+                                 for that other program says nothing
   open     CACHE-OPEN            as CACHE-GIVES, three files of four still open
   cover    CACHE-COVER           from the boot of `open`: refused or granted, the cache is not emptied for nothing
   both     CACHE-AND-PROGRAM     root asks for more than the cache or a program's end can give alone, not both: it has it
@@ -42,12 +44,13 @@ ROWS = {"user": "CACHE-GIVES", "mapped": "CACHE-GIVES-MAPPED", "root": "CACHE-BE
 MIN = 16384
 LOW = ("reserve", "inside", "exec", "exec96", "kept", "turn", "books", "rescue")  # root has taken all but a little
 TELLING = 100  # of `kept`'s 200 requests
+NOT = {"fork": ", no process", "exec": ", no program"}
 BOOTS = 6  # of `rescue`'s eight
 BESIDE = ("root", "both", "rootbig")  # an ordinary program is there
 HOG = 65536  # and holds this
 KEPT = 8192  # what the kernel keeps for root
 WINDOW = 4096  # files in memory: two of the windows that reclaim looks through at a time
-ENDED = re.compile(r"out of memory: ended|Out of memory: Killed|oom-kill:", re.M)
+ENDED = re.compile(r"pid (\d+): out of memory: ended|Out of memory: Killed", re.M)  # PAX: and for whom; Linux: one line each
 
 
 def facts(text, scene):
@@ -77,9 +80,10 @@ def facts(text, scene):
         want["rounds"] = r"rounds (\d+): with one that ran (\d+)"
     if scene == "books":
         want["starts"] = r"starts (\d+): processes (\d+) killed (\d+)"
-        want["books"] = r"available (\d+) then (\d+)"
+        want["books"] = r"available (\d+) then (\d+) then (\d+)"
     if scene == "rescue":
         want["taker"] = r"taker: (\d+) MiB, refused (\d+)"
+        want["pids"] = r"pids: asker (\d+) taker (\d+)"
         want["programs"] = r"programs: (lived|signal \d+|status \d+), (lived|signal \d+|status \d+)"
     if scene == "lines":
         want["shmem"] = r"shmem \+(-?\d+)"
@@ -99,10 +103,12 @@ def facts(text, scene):
             "made": n("made", 0), "refused": n("refused", 0), "held": n("holds", 0), "low": n("holds", 1),
             "grabs": n("others", 0), "refills": n("others", 1), "telling": n("requests", 0), "silent": n("requests", 2),
             "rounds": n("rounds", 0), "good": n("rounds", 1),
-            "begun": n("starts", 1), "killed": n("starts", 2), "was": n("books", 0), "then": n("books", 1),
+            "begun": n("starts", 1), "killed": n("starts", 2), "was": n("books", 0), "half": n("books", 1), "then": n("books", 2),
+            "asker": n("pids", 0),
             "took": n("taker", 0), "own": n("taker", 1), "programs": list(got.get("programs", ())),
             "available": n("available", 0), "shmem": n("shmem", 0), "stopped": got.get("stopped", ("",))[0],
-            "linux": "Linux version " in text, "ended": len(ENDED.findall(text))}, ""
+            "linux": "Linux version " in text, "ended": len(ENDED.findall(text)),
+            "for": [int(p) for p in ENDED.findall(text) if p]}, ""
 
 
 def judge(f, scene):
@@ -123,18 +129,20 @@ def judge(f, scene):
         why.append(f"says nothing: {f['grew']} KiB of cache are too few for a program of {f['want']}")
     if scene == "turn" and not f["want"] + KEPT + 4096 <= f["grew"] + f["low"] < 2 * f["want"]:
         why.append(f"says nothing: {f['grew']} KiB of cache cover none or both of two programs of {f['want']}")
-    if scene == "kept" and f["answer"] == "ok" and (f["grabs"] < 200 or f["refills"] < 1):
+    if scene == "kept" and f["answer"] == "ok" and (f["grabs"] < 200 or f["refills"] < 4):
         why.append(f"says nothing: the others had {f['grabs']} pieces and filled the cache again {f['refills']} times")
     if scene == "kept" and f["telling"] < TELLING:
         why.append(f"says nothing: {f['telling']} requests say something, less than {TELLING}; {f['silent']} do not")
     if scene == "books":
         if f["answer"] == "ok" and not f["killed"]:
             why.append("says nothing: none was killed on its way")
-        if f["then"] + 4096 < f["was"]:
-            why.append(f"MemAvailable was {f['was']} KiB and is {f['then']}")
+        if f["then"] + 4096 < f["half"] or (min(f["half"], f["then"]) + 4096 < f["was"] and not f["linux"]):
+            why.append(f"MemAvailable was {f['was']} KiB, then {f['half']}, and is {f['then']}")
     if scene == "rescue":
         if f["own"] or not f["took"]:
             why.append(f"says nothing: root's other program took {f['took']} MiB and was itself refused {f['own']} times")
+        if any(p != f["asker"] for p in f["for"]):
+            why.append("says nothing: a program was ended for root's other program")
         if sorted(f["programs"]) != ["lived", "signal 9"] or f["ended"] != 1:
             why.append(f"of the two ordinary programs: {', '.join(f['programs'])}; {f['ended']} ended, not one")
     if scene in ("both", "rootbig") and f["want"] <= f["free"] + max(f["grew"], HOG if scene == "both" else 0):
@@ -160,7 +168,7 @@ def judge(f, scene):
             why.append(f"the cache went from {f['grew']} KiB to {f['after']} for a request that cannot be met")
     elif f["answer"] != "ok" or f["got"] != f["want"]:
         why.append(f"asked for {f['want']} KiB with {f['low'] or f['free']} free and {f['grew']} of cache: "
-                   f"{f['answer']} after {f['got']}{', no ' + ('process' if f['stopped'] == 'fork' else 'program') if f['stopped'] in ('fork', 'exec') else ''}, "
+                   f"{f['answer']} after {f['got']}{NOT.get(f['stopped'], '')}, "
                    f"and the cache still held {f['after']}")
     if scene == "both":  # the cache first, and then the one program that must go
         if f["bystander"] != "signal 9" or f["ended"] != 1:
@@ -189,6 +197,7 @@ def line(text, scene):
                f"{f['files']} files read right" + ("; the program beside it lived" if f["bystander"] == "lived" else ""))
 
 
+LINUX = "[    0.0] Linux version 6.8.0 (x)\n"
 KILLED = "user: gives pid 1: out of memory: ended gives pid 3 of user 1000, which held 66000 KiB\n"
 
 
@@ -207,7 +216,8 @@ def boots(texts, scene):
 def made(scene, **c):
     d = dict(free=110000, grew=60000, want=140000, got=140000, answer="ok", after=30000, right=40, files=40, by="lived", more="",
              made=5000, refused=0, available=165000, shmem=8192, at="nothing", grabs=4000, refills=30, telling=200, no=0, silent=7,
-             good=10, begun=30, killed=12, was=160000, then=159500, took=3, own=0, programs="lived, signal 9", held=102800, low=7168)
+             good=10, begun=30, killed=12, was=160000, half=159000, then=159500, asker=1,
+             took=3, own=0, programs="lived, signal 9", held=102800, low=7168)
     scene = "open" if scene == "cover" else scene
     if scene == "fits":
         d.update(want=55000, got=55000, after=60000)
@@ -245,9 +255,10 @@ def made(scene, **c):
             + (f"{s}others: {d['grabs']} grabs {d['refills']} refills\n"
                f"{s}requests: {d['telling']} telling, {d['no']} refused; {d['silent']} say nothing\n" if scene == "kept" else "")
             + (f"{s}rounds 10: with one that ran {d['good']}\n" if scene == "turn" else "")
-            + (f"{s}starts 30: processes {d['begun']} killed {d['killed']}\n{s}available {d['was']} then {d['then']}\n"
+            + (f"{s}starts 60: processes {d['begun']} killed {d['killed']}\n{s}available {d['was']} then {d['half']} then {d['then']}\n"
                if scene == "books" else "")
-            + (f"{s}taker: {d['took']} MiB, refused {d['own']}\n{s}programs: {d['programs']}\n" if scene == "rescue" else "")
+            + (f"{s}taker: {d['took']} MiB, refused {d['own']}\n{s}pids: asker {d['asker']} taker 6\n"
+               f"{s}programs: {d['programs']}\n" if scene == "rescue" else "")
             + f"{s}asked {d['want']} got {d['got']}: {d['answer']}; cached now +{d['after']}\n"
             + (f"{s}bystander: {d['by']}\n" if scene in BESIDE else "")
             + f"{s}files right: {d['right']} of {d['files']}\n{s}end\n" + d["more"])
@@ -265,9 +276,11 @@ def selftest():
               ("exec96", dict(answer="ENOMEM", got=0, at="exec", after=40000), 1), ("exec96", dict(grew=100000), 1),
               ("kept", dict(answer="ENOMEM", got=12736, no=1), 1), ("kept", dict(telling=99, silent=1900), 1),
               ("kept", dict(telling=100, silent=1900), 0), ("kept", dict(answer="ENOMEM", got=0, grabs=0), 1),
-              ("kept", dict(grabs=0), 1), ("kept", dict(refills=0), 1),
+              ("kept", dict(grabs=0), 1), ("kept", dict(refills=3), 1),
               ("turn", dict(answer="ENOMEM", got=36864, good=9), 1), ("turn", dict(grew=90000), 1),
-              ("turn", dict(grew=40000), 1), ("books", dict(then=150000), 1), ("books", dict(killed=0), 1),
+              ("turn", dict(grew=40000), 1), ("books", dict(then=150000), 1),
+              ("books", dict(half=150000, then=150000), 1), ("books", dict(half=150000, then=150000, more=LINUX), 0),
+              ("books", dict(half=150000, then=140000, more=LINUX), 1), ("books", dict(killed=0), 1),
               ("books", dict(answer="ENOMEM", got=0, begun=0, killed=0), 1),
               ("rescue", dict(programs="signal 9, signal 9", more=KILLED * 2), 1), ("rescue", dict(own=1), 1),
               ("rescue", dict(took=0), 1), ("rescue", dict(answer="ENOMEM", got=0), 1),
@@ -286,7 +299,7 @@ def selftest():
               ("mapped", dict(made=2048), 1), ("mapped", dict(refused=3), 1),
               ("mapped", dict(answer="ENOMEM", got=0, after=60000), 1),
               ("reserve", dict(answer="ENOMEM", got=0, after=60000), 1), ("reserve", dict(held=0), 1), ("reserve", dict(low=8192), 1),
-              ("reserve", dict(low=12000, more="[    0.0] Linux version 6.8.0 (x)\n"), 0),
+              ("reserve", dict(low=12000, more=LINUX), 0),
               ("inside", dict(answer="EFAULT", got=0), 1), ("inside", dict(answer="short", got=8), 1),
               ("inside", dict(answer="EINVAL", got=0), 1), ("inside", dict(low=9000), 1),
               ("large", dict(after=100), 1), ("large", dict(answer="ok", got=305536), 1), ("large", dict(want=230000), 1),
@@ -298,7 +311,9 @@ def selftest():
             bad += 1
             print(f"gives.py selftest FAIL: case {k} {scene} {c}: {said}")
     ok, red, mute = made("rescue"), made("rescue", programs="signal 9, signal 9", more=KILLED * 2), made("rescue", took=0)
-    several = (([ok] * 8, 0), ([ok] * 6 + [mute] * 2, 0), ([ok] * 5 + [mute] * 3, 1), ([mute] * 8, 1),
+    other = made("rescue", programs="signal 9, signal 9", more=KILLED.replace("pid 1:", "pid 6:") + KILLED)
+    several = (([ok] * 8, 0), ([ok] * 6 + [other] * 2, 0), ([ok] * 5 + [other] * 3, 1),
+               ([ok] * 6 + [mute] * 2, 0), ([ok] * 5 + [mute] * 3, 1), ([mute] * 8, 1),
                ([ok] * 7 + [red], 1), ([ok] * 5 + [""] * 3, 1))
     for k, (texts, want) in enumerate(several):
         if boots(texts, "rescue")[0] != want:
