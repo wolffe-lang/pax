@@ -7712,6 +7712,11 @@ fn mount_root(n: u64) -> bool {
     !is_err(n) && (ty(n) == T_DEV || (ty(n) == T_SYN && procfs.parent(rf(n)) == procfs.ROOT) || (ty(n) == T_INO && tree.is_mount_root(rf(n))))
 }
 
+/// Whether directories `x` and `y` are on two file systems, for a rename.
+fn apart(x: u64, y: u64) -> bool {
+    ty(x) != T_INO || ty(y) != T_INO || tree.store(rf(x)) != tree.store(rf(y))
+}
+
 /// `renameat2(olddirfd, old, newdirfd, new, flags)` (and `rename`,
 /// `renameat`): the old name becomes the new one, replacing what the
 /// new one led to, all or nothing (kernel/tree's `rename`). -ENOENT for
@@ -7756,17 +7761,20 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
         k += 1
     }
     let (nn, np, ns, nl, nt) = walk(a, pml4, ndfd, nva, false, F_NEVER)
-    // A file's name with a `/` after it: the walk answers -ENOTDIR and the
-    // directory it is in. The name is there all the same, which is what
-    // RENAME_NOREPLACE asks (measured: -EEXIST).
-    let there = !is_err(nn) || (nt && rf(nn) == ENOTDIR && !is_err(np))
-    if is_err(nn) && !(keep && there) && (rf(nn) != ENOENT || is_err(np)) {
+    if is_err(nn) && (rf(nn) != ENOENT || is_err(np)) {
+        // A file's name with a `/` after it: the walk answers -ENOTDIR and
+        // the directory it is in. The name is there all the same, which is
+        // what RENAME_NOREPLACE asks (measured: -EEXIST). Asked here, off
+        // the way of a rename that goes on.
+        if keep && nt && rf(nn) == ENOTDIR && !is_err(np) {
+            return neg(if apart(op, np) { EXDEV } else { EEXIST })
+        }
         return neg(rf(nn))
     }
     if nl == 0 {
         // `/`, `.` or `..`: on another store -EXDEV comes first, as for a
-        // name (measured with the flag: `/`)
-        if ty(op) == T_INO && (ty(nn) != T_INO || tree.store(rf(op)) != tree.store(rf(nn))) {
+        // name (measured with the flag and without)
+        if ty(op) == T_INO && apart(op, nn) {
             return neg(EXDEV)
         }
         return neg(if keep { EEXIST } else { EBUSY })
@@ -7781,7 +7789,7 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
     if !tree.same_fs(rf(op), rf(np)) {
         return neg(EXDEV) // px63: between the tree and a volume, two volumes, or two mounts in memory
     }
-    if keep && there {
+    if keep && !is_err(nn) {
         return neg(EEXIST) // RENAME_NOREPLACE; a directory that could not be read has answered -EIO above
     }
     if is_err(nn) && nt && !busy_o && !tree.is_dir(rf(on)) {

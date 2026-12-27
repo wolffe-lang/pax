@@ -314,6 +314,20 @@ static void cases(const char *dir, const char *other)
     put(far, "far");
     int x = re2(AT_FDCWD, "f", AT_FDCWD, far, NOREPLACE);
     say("cross, a taken one: %s, its bytes '%s'\n", ename(x), get(far, a, sizeof a));
+    snprintf(far, sizeof far, "%s/nr-far/", other);
+    say("slash, onto a file of another file system: %s\n", ename(re2(AT_FDCWD, "f", AT_FDCWD, far, NOREPLACE)));
+    char dir2[200];
+    snprintf(dir2, sizeof dir2, "%s/nr-dir", other);
+    mkdir(dir2, 0755);
+    for (int k = 0; k < 2; k++) {
+        snprintf(far, sizeof far, "%s/%s", dir2, k ? ".." : ".");
+        int with = re2(AT_FDCWD, "f", AT_FDCWD, far, NOREPLACE), without = re2(AT_FDCWD, "f", AT_FDCWD, far, 0);
+        say("cross, onto %s: %s, without the flag %s\n", k ? ".." : ".", ename(with), ename(without));
+    }
+    rmdir(dir2);
+    int up = re2(AT_FDCWD, "f", AT_FDCWD, "/proc/..", NOREPLACE), up0 = re2(AT_FDCWD, "f", AT_FDCWD, "/proc/..", 0);
+    say("~cross, onto /proc/.., the root of a mount and up: %s, without the flag %s\n", ename(up), ename(up0));
+    snprintf(far, sizeof far, "%s/nr-far", other);
     unlink(far);
     /* what is asked */
     anew("flags, 1 and 2", "f", "n", 3);
