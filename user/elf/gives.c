@@ -14,7 +14,8 @@
      gives kept    root has taken all but LEFT MiB; the user asks for 64 KiB over and over, beside two that take what is
                    free and one that fills the cache again
      gives turn    the same start: two users start /bin/big40 at the same moment, ROUNDS times, and the cache covers one
-     gives books   the same start: STARTS programs, most of them killed on their way; MemAvailable before and after
+     gives books   the same start: twice STARTS programs, most of them killed on their way; MemAvailable before,
+                   between and after
      gives rescue  the same start, and no cache: root asks for NEED MiB beside two ordinary programs of HOG MiB each and
                    another of root's that takes what comes free
      gives open    as `user`, three files of four still open
@@ -43,8 +44,9 @@
      gives: SCENE requests: T telling, R refused; V say nothing (kept)
      gives: SCENE rounds N: with one that ran R                 (turn)
      gives: SCENE starts N: processes P killed K                (books)
-     gives: SCENE available A then B                            (books)
+     gives: SCENE available A then B then C                     (books: before, after the first half, after all)
      gives: SCENE taker: N MiB, refused M                       (rescue)
+     gives: SCENE pids: asker P taker Q                         (rescue)
      gives: SCENE programs: E1, E2                              (rescue: how the two ordinary ones ended, as above)
      gives: SCENE asked W got K: ok | short | ENOMEM | EFAULT | signal S; cached now +G2
      gives: SCENE bystander: lived | signal S | status S        (root, both, rootbig)
@@ -73,7 +75,10 @@
 #define NEED 60
 #define TAKES 16
 #define INSIDE (4 * PAGE)
-static struct { volatile long want, got, take, held, base, promised; volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling; } *S; /* shared with the children */
+static struct { /* shared with the children */
+    volatile long want, got, take, held, base, promised;
+    volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling;
+} *S;
 static const char *scene;
 static const char *SCENES[] = { "user", "root", "mapped", "reserve", "inside", "exec", "exec96", "kept", "turn", "books",
                                 "rescue", "open", "both", "rootbig", "lines", "large", "fits", 0 };
@@ -286,26 +291,43 @@ static void turns(int me)
 static void turn0(void) { turns(0); }
 static void turn1(void) { turns(1); }
 
-/* `books`: STARTS programs, two of three killed after 0, 1, 2, ... ms. */
+/* `books`: twice STARTS programs, two of three killed after 0, 1, 2, ... ms; the parent reads the books in between. */
 static void ask_books(void)
 {
-    for (int k = 0; k < STARTS; k++)
-        S->killed += begin(k % 3 ? k : -1) == 2;
-    if (S->begun * 2 >= STARTS)
+    for (int i = 0; i < 2; i++) {
+        long until = now_ms() + 20000;
+        while (S->round < i && now_ms() < until)
+            usleep(1000);
+        for (int k = 0; k < STARTS; k++)
+            S->killed += begin(k % 3 ? k : -1) == 2;
+        S->done[0] = i + 1;
+    }
+    if (S->begun >= STARTS)
         S->got = S->want;
+}
+
+/* MemAvailable, once it is no more than 4 MiB below `was`, or as it is after 5 s: what an ended program held may come
+   back a little later. */
+static long settled(long was)
+{
+    long until = now_ms() + 5000, a;
+    while ((a = mem("\nMemAvailable:")) < was - 4096 && now_ms() < until)
+        usleep(10000);
+    return a;
 }
 
 /* KiB of the cache that nobody holds open, at the least: what came since the start, less the one file that `refills` has
    open and its index. */
 static long closed(void) { return mem("\nCached:") - S->base - (FILE_BYTES >> 10) - 1024; }
 
-/* `kept`: 64 KiB, touched and given back, until REQUESTS of them say something. A refusal does when the closed cache could
-   have covered it right before and right after; else the others may have had it all, and it was true. */
+/* `kept`: 64 KiB, touched and given back, until REQUESTS of them say something and the others have been at work. A
+   refusal says something when the closed cache could have covered it right before and right after; else the others may
+   have had it all, and it was true. */
 static void ask_many(void)
 {
     long until = now_ms() + 25000;
     int granted = 0;
-    while (granted + S->refused < REQUESTS && now_ms() < until) {
+    while (now_ms() < until && (granted + S->refused < REQUESTS || (!S->refused && (S->grabs < 400 || S->refills < 8)))) {
         long before = closed();
         char *m = map(65536, 0);
         int e = errno;
@@ -320,7 +342,7 @@ static void ask_many(void)
             S->silent++;
     }
     S->telling = granted + S->refused;
-    S->got = S->refused ? granted * 64 : S->want;
+    S->got = S->refused ? S->want * granted / S->telling : S->want;
 }
 
 /* Beside it: one that takes what is free, up to 4 MiB, and gives it back, over and over. On PAX it asks only for what an
@@ -352,13 +374,15 @@ static void refills(void)
     }
 }
 
-/* `rescue`: root's other program, which takes every free MiB as it comes, up to TAKES, and keeps it. It looks first: a
-   refusal of its own would have a program ended for it. */
+/* `rescue`: root's other program, which takes memory by the MiB as a program that ends gives it back, up to TAKES, and
+   keeps it. A refusal of its own would have a program ended for it, so it starts only when more is free than there is
+   before one ends. MemAvailable leaves out what is kept for another, and there is no cache here that could be in it.
+   The kernel's line says for whom a program was ended; the judge reads that. */
 static void takes(void)
 {
     long until = now_ms() + 25000;
     while (!S->stop && S->grabs < TAKES && now_ms() < until)
-        if (mem("MemFree:") - S->promised >= 1024 + 512) {
+        if (avail_kb() >= 4096) {
             char *m = map(MIB, 0);
             if (m) {
                 memset(m, 1, MIB);
@@ -513,6 +537,14 @@ static int run(void)
         taken(&more[0]);
         finish(&more[0]);
     }
+    long half = 0;
+    if (books) {
+        long until = now_ms() + 20000;
+        while (S->done[0] < 1 && now_ms() < until)
+            usleep(1000);
+        half = settled(available);
+        S->round = 1;
+    }
     int came = taken(&asker);
     S->stop = 1;
     if (kept) {
@@ -526,6 +558,7 @@ static int run(void)
     if (rescue) {
         taken(&more[2]);
         say("gives: %s taker: %d MiB, refused %d\n", scene, S->grabs, S->refills);
+        say("gives: %s pids: asker %d taker %d\n", scene, (int)asker.k, (int)more[2].k);
         finish(&more[2]);
         ended(&more[0], b, sizeof b);
         say("gives: %s programs: %s, %s\n", scene, b, ended(&more[1], b2, sizeof b2));
@@ -533,8 +566,8 @@ static int run(void)
     if (books) {
         if (S->got == S->want)
             S->err = S->sig = 0;
-        say("gives: %s starts %d: processes %d killed %d\n", scene, STARTS, S->begun, S->killed);
-        say("gives: %s available %ld then %ld\n", scene, available, mem("\nMemAvailable:"));
+        say("gives: %s starts %d: processes %d killed %d\n", scene, 2 * STARTS, S->begun, S->killed);
+        say("gives: %s available %ld then %ld then %ld\n", scene, available, half, settled(half));
     }
     if (!came)
         snprintf(b, sizeof b, "ended");
