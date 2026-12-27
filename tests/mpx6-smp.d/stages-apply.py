@@ -4,6 +4,9 @@
 #   STAGES-APPLY  the test tree is made as tools/build-kernel --test-words makes it (kernel/ and boot/ copied, testwords,
 #                 lockled and frameaudit in place, ledger.patch and record-tail.patch applied), and each *-stage.py here,
 #                 found by its name, ends with 0 on that tree and says what WHOLE has for it, word for word.
+#                 And the two images that a patch alone makes: detail.patch applies to kernel/ and boot/ as they are
+#                 (--klock-detail), pickwork.patch to the test tree (--test-pickwork). A *.patch here that is in none of
+#                 these ways is red.
 # The words matter: a stage may end with 0 on a tree it does not know and put in a hook that answers -ENOSYS, or one for an
 # older tree. Its boots are red then, but only where the suite runs. A new stage that says something needs its line in WHOLE.
 # It does not show that a staged tree compiles.
@@ -22,6 +25,14 @@ WHOLE = {  # what a stage says when it has staged all it has; a stage that is no
     'readoff': 'readoff-stage: the test reader staged; the tree has the descriptor sequence: True, the bar: True, the wait: True, '
                'an answer of its own held still: True',
 }
+TEST, DETAIL, PICKWORK = ('ledger.patch', 'record-tail.patch'), 'detail.patch', 'pickwork.patch'
+
+
+def patched(root, tree, p):
+    """The patch `p` on the copy at `tree`, its context exact, as tools/build-kernel does it; what went wrong, or ''."""
+    r = subprocess.run(['git', 'apply', str((root / HERE / p).resolve())], cwd=tree, capture_output=True, text=True,
+                       env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(tree.parent.resolve())})
+    return f'{p} does not apply: ' + (r.stderr.strip().splitlines() or ['?'])[0] if r.returncode else ''
 
 
 def test_tree(root, tw):
@@ -31,12 +42,7 @@ def test_tree(root, tw):
     for m in ('testwords', 'lockled', 'frameaudit'):
         (tw / 'kernel' / m).mkdir(exist_ok=True)
         shutil.copyfile(root / HERE / f'{m}.lu', tw / 'kernel' / m / f'{m}.lu')
-    for p in ('ledger.patch', 'record-tail.patch'):
-        r = subprocess.run(['git', 'apply', str((root / HERE / p).resolve())], cwd=tw, capture_output=True, text=True,
-                           env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(tw.parent.resolve())})
-        if r.returncode:
-            return f'{p} does not apply: ' + (r.stderr.strip().splitlines() or ['?'])[0]
-    return ''
+    return next(filter(None, (patched(root, tw, p) for p in TEST)), '')
 
 
 def row(root, whole=WHOLE):
@@ -49,9 +55,14 @@ def row(root, whole=WHOLE):
     why = [f'WHOLE has {n}, and there is no {n}-stage.py' for n in sorted(set(whole) - set(names))]
     with tempfile.TemporaryDirectory(prefix='stages-') as t:
         t = pathlib.Path(t)
+        known = {*TEST, DETAIL, PICKWORK}
+        why += [f'{p.name} is in no way that this row knows' for p in sorted((root / HERE).glob('*.patch')) if p.name not in known]
+        for d in ('kernel', 'boot'):
+            shutil.copytree(root / d, t / 'klock-detail' / d, symlinks=True)
+        why += filter(None, [patched(root, t / 'klock-detail', DETAIL)])
         bad = test_tree(root, t / 'test-words')
         if bad:
-            return False, bad
+            return False, '; '.join(why + [bad])
         for n, s in zip(names, stages):
             r = subprocess.run([sys.executable, '-I', '-B', str(s.resolve()), str(t / 'test-words'), str(t / n)], capture_output=True, text=True)
             said, want = r.stdout.strip(), whole.get(n, '')
@@ -61,7 +72,8 @@ def row(root, whole=WHOLE):
                 why.append(f'{n} applies but says {said!r}, not {want!r}')
             elif not (t / n / 'kernel').is_dir():
                 why.append(f'{n} left no kernel/')
-    return not why, '; '.join(why) or f'{len(names)} stages apply whole to the test tree of this kernel: ' + ' '.join(names)
+        why += filter(None, [patched(root, t / 'test-words', PICKWORK)])  # last: the stages take the tree without it
+    return not why, '; '.join(why) or f'{len(names)} stages apply whole to the test tree of this kernel: ' + ' '.join(names) + f'; {DETAIL} and {PICKWORK} apply'
 
 
 def selftest():
@@ -73,9 +85,10 @@ def selftest():
             'print("two: the hook" if "fn two(" in (b / "kernel/m/m.lu").read_text() else "two: not in this tree")\n')
     patch = 'diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -1,2 +1,3 @@\n {1}\n+x\n {2}\n'
     good = {
-        'kernel/m/m.lu': 'fn one(a: u64) {\n}\nfn two() {\n}\n', 'kernel/k/k.lu': 'a\nb\n', 'boot/b.S': 'c\nd\n',
+        'kernel/m/m.lu': 'fn one(a: u64) {\n}\nfn two() {\n}\n', 'kernel/k/k.lu': 'a\nb\n', 'kernel/d/d.lu': 'e\nf\n', 'kernel/w/w.lu': 'g\nh\n', 'boot/b.S': 'c\nd\n',
         f'{HERE}/testwords.lu': 't\n', f'{HERE}/lockled.lu': 'l\n', f'{HERE}/frameaudit.lu': 'f\n',
         f'{HERE}/ledger.patch': patch.format('kernel/k/k.lu', 'a', 'b'), f'{HERE}/record-tail.patch': patch.format('boot/b.S', 'c', 'd'),
+        f'{HERE}/detail.patch': patch.format('kernel/d/d.lu', 'e', 'f'), f'{HERE}/pickwork.patch': patch.format('kernel/w/w.lu', 'g', 'h'),
         f'{HERE}/one-stage.py': stage('fn one(a: u64) {', 'fn one(a: u64) { // staged'), f'{HERE}/two-stage.py': hook}
     whole = {'two': 'two: the hook'}
     cases = [  # what is changed in the tree (None: the file is gone), and the text wanted of a red row
@@ -89,6 +102,13 @@ def selftest():
         ('no stage at all', {f'{HERE}/one-stage.py': None, f'{HERE}/two-stage.py': None}, 'no *-stage.py'),
         ('the ledger does not apply', {'kernel/k/k.lu': 'a\nz\n'}, 'ledger.patch does not apply'),
         ('the record tail does not apply', {'boot/b.S': 'z\nd\n'}, 'record-tail.patch does not apply'),
+        ('the detail does not apply', {'kernel/d/d.lu': 'e\nz\n'}, 'detail.patch does not apply'),
+        ('the detail is told of when the ledger fails too', {'kernel/d/d.lu': 'e\nz\n', 'kernel/k/k.lu': 'a\nz\n'}, 'detail.patch does not apply: error: patch failed: kernel/d/d.lu:1; ledger.patch'),
+        ('the work counter does not apply', {'kernel/w/w.lu': 'g\nz\n'}, 'pickwork.patch does not apply'),
+        ('the work counter goes on the test tree', {f'{HERE}/pickwork.patch': 'diff --git a/kernel/k/k.lu b/kernel/k/k.lu\n--- a/kernel/k/k.lu\n+++ b/kernel/k/k.lu\n@@ -1,3 +1,4 @@\n a\n x\n+y\n b\n'}, None),
+        ('the detail goes on the kernel as it is', {f'{HERE}/detail.patch': 'diff --git a/kernel/k/k.lu b/kernel/k/k.lu\n--- a/kernel/k/k.lu\n+++ b/kernel/k/k.lu\n@@ -1,3 +1,4 @@\n a\n x\n+y\n b\n'}, 'detail.patch does not apply'),
+        ('a patch is gone', {f'{HERE}/pickwork.patch': None}, 'pickwork.patch does not apply'),
+        ('a patch nobody named', {f'{HERE}/fifth.patch': 'x\n'}, 'fifth.patch is in no way'),
         ('a stage that leaves nothing', {f'{HERE}/one-stage.py': 'pass\n'}, 'one left no kernel/'),
     ]
     bad = 0
