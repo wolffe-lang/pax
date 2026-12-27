@@ -674,7 +674,7 @@ The calls a volume's files already answered through the tree (`open`,
 `read`, `write`, `pread64`, `pwrite64`, `lseek`, `ftruncate`,
 `truncate`, `getdents64`, `stat` and its
 family, `statx`, `readlink`, `mkdir`, `rmdir`, `unlink`, `rename` and
-`renameat2` without flags, `link`, `symlink`, `chmod`, `chown`,
+`renameat2` without flags or with `RENAME_NOREPLACE`, `link`, `symlink`, `chmod`, `chown`,
 `utimensat`, `mmap` of a file, `msync`) answer on a volume too; each
 Linux answer that differs on a disk is served as Linux gives it: EXDEV
 for a rename or link between the two stores, EBUSY for a rename or
