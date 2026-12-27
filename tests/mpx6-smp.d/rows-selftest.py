@@ -4201,6 +4201,29 @@ xo_case('trunk: the exit spins under the kernel lock for the hold', 4, XOF(4, sp
         why=r'^FAIL MM-EXIT-OFFLOCK .*spun for the word under the kernel lock 1 ms or more in 64 of 64 rounds')
 xo_case('a spin of exactly 1 ms in one round', 16, XOF(16).replace('round 7 done 1 read 1 spin-cycles 30000 ',
         'round 7 done 1 read 1 spin-cycles 3000000 ', 1), why=r'^FAIL MM-EXIT-OFFLOCK .*in 1 of 64 rounds')
+# pax#1053: the 1 ms bound is held where the boot's timed bounds are (KVM, no more processors than the host's). Elsewhere the
+# host may stop a processor inside a short spin (three hosted boots under TCG, 16 processors on 4: 1.13, 1.33 and 2.05 ms in one
+# round each, every other round far under 1 ms), so 1 ms is printed and 10 ms is held, a tenth of the hold: a spin through
+# the hold is still red. Expectations written here, not taken from the evaluator.
+XO_ALL = {'SMP-ACTIVE', 'LOCK-RANK-CLEAN', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE'}
+def xo_spin(label, cycles, meta, host, why=None, says=None, rounds=(13,), n=16):
+    body = XOF(n)
+    for k in rounds:
+        body = body.replace(f'round {k} done 1 read 1 spin-cycles 30000 ', f'round {k} done 1 read 1 spin-cycles {cycles} ', 1)
+    serial = head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+    red = {'MM-EXIT-OFFLOCK'} if why else set()
+    case('exitoff: ' + label, serial, ['--kind', 'exitoff', '--smp', str(n), '--lockled', '--host-cpus', str(host)], XO_ALL - red, red,
+         meta=meta, why=why, says=says)
+XO_1MS = r'^FAIL MM-EXIT-OFFLOCK .*under the kernel lock 1 ms or more in 1 of 64 rounds \(the longest 1\.33 ms, round 13\)'
+XO_10MS = r'^FAIL MM-EXIT-OFFLOCK .*under the kernel lock 10 ms or more in %s of 64 rounds'
+XO_SAID = r'^PASS MM-EXIT-OFFLOCK .*1 ms or more in 1 of 64 rounds, the longest %s ms \(printed, 10 ms held: timed bounds printed, not gated'
+xo_spin('a 1.33 ms spin in one round under TCG: printed, green', 3990000, TCG, 4, says=XO_SAID % r'1\.330')
+xo_spin('the same under KVM, a processor each: red', 3990000, KVM, 16, why=XO_1MS)
+xo_spin('a 50 ms spin in one round under TCG: red', 150000000, TCG, 4, why=XO_10MS % 1)
+xo_spin('the same 1.33 ms under KVM, 16 processors on 4: printed, green', 3990000, KVM, 4, says=XO_SAID % r'1\.330')
+xo_spin('a spin of exactly 10 ms under TCG: red', 30000000, TCG, 4, why=XO_10MS % 1)
+xo_spin('a 9.9 ms spin in one round under TCG: printed, green', 29700000, TCG, 4, says=XO_SAID % r'9\.900')
+xo_spin('a spin for the whole hold in every round under TCG: red', 270000000, TCG, 4, why=XO_10MS % 64, rounds=range(64), n=4)
 xo_case('the hold not met', 4, XOF(4, wait=30000000), why=r'^FAIL MM-EXIT-OFFLOCK .*40 ms or more in 0 of 64 rounds')
 def xo_miss(body, rounds):
     for k in rounds:
