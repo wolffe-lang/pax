@@ -1609,12 +1609,12 @@ fn free_exec(ctx: u64) {
 
 /// pax#1111: an exec that found no memory: it is a request of root's when
 /// the caller is root or the program would run as root. For anybody else's
-/// the note is dropped (kernel/frames' `forget_root`): the page its path is
+/// it is an ordinary request (kernel/frames' `forget_as_root`): the page its path is
 /// read into is the kernel's own, asked for as root's.
 fn roots_start(ctx: u64) {
     let o = execctx.get(ctx, execctx.FILE)
     if !sched.self_root() && (o == 0 || !runs_as_root(o)) {
-        frames.forget_root()
+        frames.forget_as_root()
     }
 }
 

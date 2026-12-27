@@ -371,15 +371,20 @@ fn now() -> u64 {
 
 /// One more frame for the tree, zeroed: its physical address, or 0 at
 /// the cap, or when it would be of the last 8 MiB and the running process
-/// is not root (kernel/frames' `alloc_for`). A clean page goes first.
+/// is not root (kernel/frames' `alloc_for`), and no clean page of a disk
+/// file is left to go for it.
 fn grab() -> u64 {
     let root = sched.self_root()
-    if st(S_HELD) >= st(S_CAP) || !frames.room(1, root) {
-        reclaim_page()
+    if st(S_HELD) >= st(S_CAP) {
+        let _went = back(1, false, false)
     }
     var pa: u64 = 0
     if st(S_HELD) < st(S_CAP) {
         pa = frames.alloc_for(root) else 0
+        if pa == 0 && back(1, false, true) == 1 {
+            pa = frames.alloc_for(root) else 0
+            if pa != 0 { frames.forget() } // the refusal was answered
+        }
     }
     if pa == 0 {
         if st(S_FULL) == 0 {
@@ -393,7 +398,12 @@ fn grab() -> u64 {
 }
 
 fn give(pa: u64) {
-    frames.free(pa)
+    give_as(pa, false)
+}
+
+/// `keep`: the frame is the running thread's (kernel/frames' `free_kept`).
+fn give_as(pa: u64, keep: bool) {
+    if keep { frames.free_kept(pa) } else { frames.free(pa) }
     put_st(S_HELD, st(S_HELD) - 1)
     put_st(S_FULL, 0)
 }
@@ -2803,25 +2813,74 @@ fn evict(want: u64) {
     put_vf(VF_CURSOR, c)
 }
 
-/// Reclaim one clean volume leaf without I/O or allocation. Every VM
-/// record holds its inode, as does an open reader or an exec in progress:
-/// pass those by, so no borrowed frame or index under construction moves.
-/// Skip absent subtrees in one step. Limit the scan under the kernel lock;
-/// remember the next slot, and use a second-chance candidate if the whole
-/// window was recently read. Dirty leaves wait for writeback instead.
-fn reclaim_page() {
+/// **What the disk cache can give back**: the pages of a regular file on a
+/// volume that nobody holds. Every VM record holds its inode, as does an open
+/// reader or an exec in progress, so no borrowed frame and no index under
+/// construction moves. `whole`: and none of its pages waits to be written
+/// after a shared mapping. That is the rule by which `cache_free` counts and
+/// `give_back` takes, so what is counted can be had.
+fn gives(i: u64, whole: bool) -> bool {
+    on_volume(i) && ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 && is_regular(i) && (!whole || side(i) & SD_SHARED == 0)
+}
+
+/// Pages `give_back` could take now. The index frames that would come with
+/// them are not counted.
+pub fn cache_free() -> u64 {
+    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 {
+        return 0
+    }
+    var n: u64 = 0
+    var i: u64 = 0
     let top = st_now(S_NEXT)
-    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return }
+    while i < top {
+        if gives(i, true) { n += ig(i, I_BLOCKS) }
+        i += 1
+    }
+    n
+}
+
+/// Pages of files that live in memory, and of shared memory: only their end
+/// gives them back (`/proc/meminfo`'s Shmem).
+pub fn in_memory() -> u64 {
+    var n: u64 = 0
+    var i: u64 = 0
+    let top = st_now(S_NEXT)
+    while i < top {
+        if !on_volume(i) && ig(i, I_MODE) != 0 { n += ig(i, I_BLOCKS) }
+        i += 1
+    }
+    n
+}
+
+/// A thread was refused memory: up to `n` clean pages of disk files go, and
+/// their frames are kept for it: how many. Fewer than `n`: no more are left.
+pub fn give_back(n: u64) -> u64 {
+    back(n, true, true)
+}
+
+/// Take back up to `n` clean leaves without I/O or allocation, from where the
+/// last taking stopped, once round the whole table if need be. Leaves read
+/// since the last look are passed by once, for as long as 4 looks a page
+/// last; then the next ones go, so that a cache much larger than what is
+/// asked for is not walked. Dirty leaves wait for writeback.
+fn back(n: u64, whole: bool, keep: bool) -> u64 {
+    let top = st_now(S_NEXT)
+    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return 0 }
     var i = vf(VF_HAND)
     var pg = vf(VF_PAGE)
-    var candidate = NONE
-    var slot: u64 = 0
-    var left: u64 = 2048
+    var got: u64 = 0
     var passed: u64 = 0
-    while left > 0 && passed <= top {
-        left -= 1
+    var spare = n * 4 + 2048
+    while got < n && passed <= top {
         if i >= top { i = 0 }
-        if on_volume(i) && ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 && is_regular(i) && pg < cap_pages(ig(i, I_DEPTH)) {
+        if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
+            i += 1
+            pg = 0
+            passed += 1
+            continue
+        }
+        bar_readers(i)
+        while got < n && ig(i, I_BLOCKS) != 0 && pg < cap_pages(ig(i, I_DEPTH)) {
             let at = leaf_at(i, pg)
             if at == 0 {
                 pg = (pg / PTRS + 1) * PTRS
@@ -2830,33 +2889,24 @@ fn reclaim_page() {
             pg += 1
             let leaf = rd(at)
             if leaf == 0 || leaf & SHARED_DIRTY != 0 { continue }
-            if leaf & REFERENCED == 0 {
-                candidate = i
-                slot = at
-                break
+            if spare > 0 {
+                spare -= 1
+                if leaf & REFERENCED != 0 {
+                    wr_now(at, leaf & !REFERENCED)
+                    continue
+                }
             }
-            wr_now(at, leaf & !REFERENCED)
-            if candidate == NONE {
-                candidate = i
-                slot = at
-            }
-        } else {
-            i += 1
-            pg = 0
-            passed += 1
+            wr_now(at, 0)
+            give_as(leaf & FRAME_MASK, keep)
+            ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
+            got += 1
         }
+        if ig(i, I_BLOCKS) == 0 { cut(i, 0) }
+        unbar_readers(i)
     }
     put_vf(VF_HAND, i)
     put_vf(VF_PAGE, pg)
-    if candidate != NONE {
-        let pa = rd(slot) & FRAME_MASK
-        bar_readers(candidate)
-        wr_now(slot, 0)
-        give(pa)
-        ip(candidate, I_BLOCKS, ig(candidate, I_BLOCKS) - 1)
-        if ig(candidate, I_BLOCKS) == 0 { cut(candidate, 0) }
-        unbar_readers(candidate)
-    }
+    got
 }
 
 /// Page `pg` of volume file `i` read from the disk into the kernel page

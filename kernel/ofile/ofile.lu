@@ -336,7 +336,7 @@ fn shrink(t: u64, n: u64) {
 /// memory for them. `make` and `join` may still answer 0 (memory went
 /// meanwhile), and every caller takes that answer.
 pub fn room(root: bool) -> bool {
-    (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.room(4, root)
+    (sw(S_FREE + FILES) != 0 && sw(S_FREE + NODES) != 0) || frames.room_for(4, root)
 }
 
 /// A new record of table `t`, held once: its number and its address, or

@@ -72,11 +72,19 @@
                          4 SMEP on, 5 the last exit's status + 1 (px13),
                          6 the wall clock at tick 0 (px26), 7 a page fault
                          past a mapped file's end, for SIGBUS (px62).
-     pax_root_short      one bit for each processor: a request of
-                         root's found no memory on it (pax#1111).
-                         kernel/frames writes it; kernel/user looks at it
-                         in every system call and every page fault, so it
-                         has a cache line that nothing else is written in.
+     pax_mem_short       eight words of kernel/frames'. 0: not 0 while
+                         any other says something: kernel/user looks at it
+                         in every system call and every page fault, so the
+                         line is written only when memory is short. 1, 2:
+                         one bit for each processor: a request of root's
+                         (pax#1111), of anybody's, found no memory on it.
+                         3: threads that have a line in pax_asks. 4: the
+                         last number drawn. 5 to 7: 0.
+     pax_asks            sixteen words for each thread slot (kernel/sched's
+                         1024): the frames kept for it, its number in the
+                         order of those who ask for memory, the tick it
+                         asked last, and the call that was refused
+                         (kernel/frames names each).
      pax_kbuf            8192 bytes of scratch for a system call (px12)
                          for each of 64 processors (kernel/smp's MAX):
                          [0, 4096) a path copied in from the caller,
@@ -205,9 +213,12 @@ pax_jump:
         .globl pax_syscall_state
 pax_syscall_state:
         .zero 64
-        .globl pax_root_short
-pax_root_short:
+        .globl pax_mem_short
+pax_mem_short:
         .zero 64
+        .globl pax_asks
+pax_asks:
+        .zero 128 * 1024
         .p2align 12
         .globl pax_kbuf
 pax_kbuf:
