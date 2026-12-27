@@ -306,6 +306,7 @@ extern "c" fn pax_outb(port: u16, v: u8)
 
 extern "c" let pax_syscall_entry: *u8
 extern "c" let pax_syscall_state: *u64
+extern "c" let pax_root_short: *u64
 extern "c" let pax_uprogs: *u64
 
 // The MSRs (SDM vol. 4) and their values.
@@ -388,6 +389,13 @@ fn state(i: u64) -> u64 {
 fn put_state(i: u64, v: u64) {
     // # Safety: as `state`.
     unsafe { ((pax_syscall_state as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// pax#1111: whether a request of root's found no memory on some processor (kernel/frames' `root_refused` says whether
+/// on this one). One load, for the ways every system call and every page fault go.
+fn short_somewhere() -> bool {
+    // # Safety: boot/user.S's word; this processor's own bit is only set and cleared by it.
+    unsafe { pax_root_short.read_volatile() != 0 }
 }
 
 /// Program `p`'s name.
@@ -750,7 +758,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
     let pg = cr2 & !(PAGE - 1)
-    frames.forget_root()
+    if short_somewhere() { frames.forget_root() }
     var waits: u64 = 0
     while waits <= 64 {
         let (w, saved) = sched.mm_restart()
@@ -2069,7 +2077,7 @@ pub fn syscall(f: u64) -> u64 {
     if g == f && sched.self_slot() == c && sched.ended_here() {
         return sched.leave_ended(g)
     }
-    if g == f && sched.self_slot() == c && frames.root_refused() {
+    if short_somewhere() && g == f && sched.self_slot() == c && frames.root_refused() {
         let again = room_for(f, nr)
         if again != 0 { return again }
     }
@@ -2189,7 +2197,7 @@ fn serve(f: u64) -> u64 {
     let a3 = word(f, W_R10)
     let a4 = word(f, W_R8)
     sched.syscall_begins() // px26: whatever wait the last call was in is over
-    frames.forget_root() // pax#1111
+    if short_somewhere() { frames.forget_root() } // pax#1111
     // px63: a volume's record looked up before this call may be given back. pax#849: a journal's commit due here
     // while its last is still in flight is waited for off the kernel lock before the call runs (a clean point: the
     // call has done nothing), at most IO_ROUNDS waits, then under the lock.
