@@ -158,7 +158,7 @@ fn main() -> int {
                 return 1
             }
             let packages = targetlock.packages(root, admission.owner())
-            if packages.state == "blocked" && !fs_exists("{TARGET_ROOT}/etc/pax-install/upgrading") {
+            if packages.state == "?" && !fs_exists("{TARGET_ROOT}/etc/pax-install/upgrading") {
                 eprint("pax-install: upgrade refused: recovery-needed: {packages.why}")
                 return 1
             }
