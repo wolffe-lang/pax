@@ -8,6 +8,20 @@
      gives reserve root has taken all but LEFT MiB of what was free, less than is kept for it: a user asks for 64 KiB
      gives inside  the same, and the user's read(2) is what needs the memory: into pages of a private file mapping that
                    were never touched
+     gives exec    the same, and the user starts /bin/big24, which has 24 MiB of zeroed data (user/elf/big.c): the kernel
+                   cannot tell from the call how much it wants
+     gives exec96  the same with 96 MiB: more than any fixed number of small helpings
+     gives kept    root has taken all but LEFT MiB; the user asks REQUESTS times for 64 KiB, beside two that take what is
+                   free and one that fills the cache again
+     gives turn    the same start: two users start /bin/big40 at the same moment, ROUNDS times, and the cache covers one
+     gives books   the same start: STARTS programs, most of them killed on their way; MemAvailable before and after
+     gives rescue  the same start, and no cache: root asks for NEED MiB beside two ordinary programs of HOG MiB each and
+                   another of root's that takes what comes free
+     gives open    as `user`, three files of four still open
+     gives both    root asks for more than free memory and the cache, and more than free memory and the bystander, but
+                   not more than all three
+     gives rootbig root asks for more than free memory and the cache, and for more than 256 MiB: nobody is ended for that
+     gives lines   MemAvailable is what a user can have, and Shmem follows a file of SHM MiB in memory
      gives large   a user asks for more than the machine has: refused, and the cache is kept
      gives fits    a control: an ordinary user asks for half of what is free, and no cache need go
 
@@ -22,8 +36,17 @@
      gives: SCENE read N files: cached +G free F
      gives: SCENE touches refused: N                            (mapped)
      gives: SCENE root holds H free F                           (reserve and inside)
+     gives: SCENE shmem +S                                      (lines, before it begins)
+     gives: SCENE available A                                   (lines)
+     gives: SCENE stopped at: fork | exec | nothing             (exec and exec96)
+     gives: SCENE others: N grabs M refills                     (kept)
+     gives: SCENE rounds N: with one that ran R                 (turn)
+     gives: SCENE starts N: processes P killed K                (books)
+     gives: SCENE available A then B                            (books)
+     gives: SCENE taker: N MiB, refused M                       (rescue)
+     gives: SCENE programs: E1, E2                              (rescue: how the two ordinary ones ended, as above)
      gives: SCENE asked W got K: ok | short | ENOMEM | EFAULT | signal S; cached now +G2
-     gives: SCENE bystander: lived | signal S | status S        (root alone)
+     gives: SCENE bystander: lived | signal S | status S        (root, both, rootbig)
      gives: SCENE files right: N of N
      gives: SCENE end */
 #define _GNU_SOURCE
@@ -41,9 +64,18 @@
 #define HOG 64
 #define LEFT 7
 #define SMALL 5000
+#define SHM 8
+#define OVER 24
+#define REQUESTS 200
+#define ROUNDS 10
+#define STARTS 30
+#define NEED 60
+#define TAKES 16
 #define INSIDE (4 * PAGE)
-static struct { volatile long want, got, take, held; volatile int err, sig; } *S; /* shared with the children */
+static struct { volatile long want, got, take, held; volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills; } *S; /* shared with the children */
 static const char *scene;
+static const char *SCENES[] = { "user", "root", "mapped", "reserve", "inside", "exec", "exec96", "kept", "turn", "books",
+                                "rescue", "open", "both", "rootbig", "lines", "large", "fits", 0 };
 static int is(const char *s) { return !strcmp(scene, s); }
 static char buf[65536];
 
@@ -122,7 +154,8 @@ static int fill_cache(void)
         else
             while (read(f, buf, sizeof buf) > 0)
                 ;
-        close(f);
+        if (!is("open") || k % 4 == 0)
+            close(f);
         long c = mem("\nCached:");
         still = c > best + 256 ? 0 : still + 1;
         if (c > best)
@@ -200,6 +233,136 @@ static void ask_inside(void)
         S->got = r >> 10;
 }
 
+/* Start `prog`, and wait for it or kill it after `ms`: whether it ran to its end (1), was killed (2) or neither (0).
+   `at` is 1 when there was no process, 2 when there was no program. */
+static const char *prog = "/bin/big24";
+static int begin(int ms)
+{
+    int st = 0;
+    pid_t k = fork();
+    if (k == 0) {
+        char *argv[] = { (char *)prog, 0 };
+        execv(prog, argv);
+        S->err = errno;
+        S->at = 2;
+        _exit(1);
+    }
+    if (k < 0) {
+        S->err = errno;
+        S->at = 1;
+        return 0;
+    }
+    S->begun++;
+    if (ms >= 0) {
+        usleep(ms * 1000);
+        kill(k, SIGKILL);
+    }
+    waitpid(k, &st, 0);
+    if (WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL && ms >= 0)
+        return 2;
+    if (WIFSIGNALED(st))
+        S->sig = WTERMSIG(st);
+    return st == 0;
+}
+
+static void ask_exec(void)
+{
+    if (begin(-1) == 1)
+        S->got = S->want;
+}
+
+/* `turn`: one of two that start a program at the same moment, ROUNDS times; the parent says when. */
+static void turns(int me)
+{
+    for (int k = 1; k <= ROUNDS; k++) {
+        long until = now_ms() + 20000;
+        while (S->round != k && now_ms() < until)
+            ;
+        S->ran[me] = begin(-1) == 1;
+        S->done[me] = k;
+    }
+}
+static void turn0(void) { turns(0); }
+static void turn1(void) { turns(1); }
+
+/* `books`: STARTS programs, two of three killed after 0, 1, 2, ... ms. */
+static void ask_books(void)
+{
+    for (int k = 0; k < STARTS; k++)
+        S->killed += begin(k % 3 ? k : -1) == 2;
+    if (S->begun * 2 >= STARTS)
+        S->got = S->want;
+}
+
+/* `kept`: REQUESTS times 64 KiB, each touched and given back. */
+static void ask_many(void)
+{
+    for (int k = 0; k < REQUESTS; k++) {
+        char *m = map(65536, 0);
+        if (!m) {
+            S->err = errno;
+            continue;
+        }
+        memset(m, 1, 65536);
+        munmap(m, 65536);
+        S->got += 64;
+    }
+}
+
+/* Beside it: one that takes what is free, up to 4 MiB, and gives it back, over and over. */
+static void grabs(void)
+{
+    char *m[64];
+    long until = now_ms() + 25000;
+    while (!S->stop && now_ms() < until) {
+        int n = 0;
+        while (n < 64 && (m[n] = map(65536, 0)))
+            memset(m[n++], 1, 65536);
+        __atomic_add_fetch(&S->grabs, n, __ATOMIC_RELAXED);
+        while (n > 0)
+            munmap(m[--n], 65536);
+    }
+}
+
+/* And one that fills the cache again through mappings. */
+static void refills(void)
+{
+    long until = now_ms() + 25000;
+    for (int k = 0; !S->stop && now_ms() < until; k = (k + 1) % 32) {
+        int f = open_file(k);
+        touch(f);
+        close(f);
+        S->refills++;
+    }
+}
+
+/* `rescue`: root's other program, which takes every free MiB as it comes, up to TAKES, and keeps it. It looks first: a
+   refusal of its own would have a program ended for it. */
+static void takes(void)
+{
+    long until = now_ms() + 25000;
+    while (!S->stop && S->grabs < TAKES && now_ms() < until)
+        if (avail_kb() >= 1024 + 512) {
+            char *m = map(MIB, 0);
+            if (m) {
+                memset(m, 1, MIB);
+                S->grabs++;
+            } else
+                S->refills++; /* here: how often it was refused */
+        }
+}
+
+/* A file of SHM MiB in memory: by how much Shmem grew; -1 without such a line. */
+static long shmem(void)
+{
+    long was = mem("\nShmem:");
+    int f = open("/tmp/shm", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    for (size_t i = 0; i < SHM * MIB; i += sizeof buf)
+        write(f, buf, sizeof buf);
+    close(f);
+    return was < 0 ? -1 : mem("\nShmem:") - was;
+}
+
 /* Take KiB, touched, and keep them. */
 static void hold(void)
 {
@@ -211,16 +374,49 @@ static void hold(void)
     S->held = S->take;
 }
 
+/* The first `n` files read once more. */
+static void again(int n)
+{
+    for (int k = 0; k < n; k++) {
+        int f = open_file(k);
+        while (read(f, buf, sizeof buf) > 0)
+            ;
+        close(f);
+    }
+}
+
+static const char *ended(struct child *c, char *b, size_t cap)
+{
+    int st = finish(c);
+    snprintf(b, cap, st > 1000 ? "signal %d" : st ? "status %d" : "lived", st > 1000 ? st - 1000 : st);
+    return b;
+}
+
 static int run(void)
 {
-    int root = is("root"), inside = is("inside"), low = is("reserve") || inside;
-    char b[32];
-    struct child other = { 0, 0, 0 };
+    int root = is("root") || is("both") || is("rootbig"), inside = is("inside");
+    int exec = is("exec") || is("exec96"), kept = is("kept"), turn = is("turn"), books = is("books"), rescue = is("rescue");
+    int low = is("reserve") || inside || exec || kept || turn || books || rescue;
+    char b[32], b2[32];
+    struct child other = { 0, 0, 0 }, more[3];
+    prog = is("exec96") ? "/bin/big96" : turn || books ? "/bin/big40" : prog;
     S = mmap(0, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (S == MAP_FAILED)
         return 3;
     if (is("mapped"))
         say("gives: %s made %d files in memory\n", scene, small());
+    if (is("lines"))
+        say("gives: %s shmem +%ld\n", scene, shmem());
+    for (int i = 0; rescue && i < 2; i++) {
+        S->take = HOG << 10;
+        S->held = 0;
+        more[i] = start(hold, 1000);
+        tell(&more[i]);
+        taken(&more[i]);
+        if (!S->held)
+            return 4;
+    }
+    S->held = 0;
     if (low)
         other = start(hold, 0);
     if (root) {
@@ -232,42 +428,107 @@ static int run(void)
             return 4;
     }
     first = inside ? prepare : 0;
-    struct child asker = start(inside ? ask_inside : ask, root ? 0 : 1000); /* begun while there is memory */
+    void (*asks)(void) = inside ? ask_inside : exec ? ask_exec : kept ? ask_many : turn ? turn0 : books ? ask_books : ask;
+    struct child asker = start(asks, root || rescue ? 0 : 1000); /* begun while there is memory */
+    if (turn)
+        more[0] = start(turn1, 1000);
+    for (int i = 0; kept && i < 3; i++)
+        more[i] = start(i < 2 ? grabs : refills, 1000);
+    if (rescue)
+        more[2] = start(takes, 0);
     long before = mem("\nCached:");
     say("gives: %s begins: total %ld free %ld cached %ld\n", scene, mem("MemTotal:"), mem("MemFree:"), before);
-    int n = fill_cache();
+    int n = rescue ? 0 : fill_cache();
     long grew = mem("\nCached:") - before, left = mem("MemFree:");
     say("gives: %s read %d files: cached +%ld free %ld\n", scene, n, grew, left);
     if (is("mapped"))
         say("gives: %s touches refused: %d\n", scene, refused);
     if (low) {
-        S->take = (left - (LEFT << 10)) & ~3L;
+        long can = mem("\nMemAvailable:") - 512; /* not what is promised to stacks: root must not be refused here */
+        S->take = (left - (LEFT << 10) < can ? left - (LEFT << 10) : can) & ~3L;
+        if (S->take < 4096) /* Linux: the cache has left no more than that already */
+            S->take = 4096;
         tell(&other);
         taken(&other);
         say("gives: %s root holds %ld free %ld\n", scene, S->held, mem("MemFree:"));
     }
+    long available = mem("\nMemAvailable:");
+    if (is("lines"))
+        say("gives: %s available %ld\n", scene, available);
     S->want = (inside          ? (long)(INSIDE >> 10)
+               : is("exec")    ? 24 << 10
+               : is("exec96")  ? 96 << 10
+               : kept          ? REQUESTS * 64
+               : turn || books ? 40 << 10
+               : rescue        ? NEED << 10
                : low           ? 64
+               : is("lines")   ? available / 10 * 9
+               : is("both") || is("rootbig") ? left + grew + (OVER << 10)
                : is("large")   ? mem("MemTotal:") + (64 << 10)
                : is("fits")    ? left / 2
                                : left + grew / 2) & ~3L;
+    for (int i = 0; kept && i < 3; i++)
+        tell(&more[i]);
+    if (rescue) {
+        tell(&more[2]);
+        usleep(50000); /* it is at work */
+    }
     tell(&asker);
+    if (turn) {
+        int good = 0;
+        tell(&more[0]);
+        for (int k = 1; k <= ROUNDS; k++) {
+            long until = now_ms() + 15000;
+            S->round = k;
+            while ((S->done[0] != k || S->done[1] != k) && now_ms() < until)
+                usleep(1000);
+            good += S->ran[0] || S->ran[1];
+            S->ran[0] = S->ran[1] = 0;
+            again(n);
+        }
+        S->got = S->want / ROUNDS * good;
+        if (good == ROUNDS)
+            S->err = S->sig = 0; /* one of two may be refused */
+        say("gives: %s rounds %d: with one that ran %d\n", scene, ROUNDS, good);
+        taken(&more[0]);
+        finish(&more[0]);
+    }
     int came = taken(&asker);
+    S->stop = 1;
+    if (kept) {
+        for (int i = 0; i < 3; i++) {
+            taken(&more[i]);
+            finish(&more[i]);
+        }
+        say("gives: %s others: %d grabs %d refills\n", scene, S->grabs, S->refills);
+    }
+    if (rescue) {
+        taken(&more[2]);
+        say("gives: %s taker: %d MiB, refused %d\n", scene, S->grabs, S->refills);
+        finish(&more[2]);
+        ended(&more[0], b, sizeof b);
+        say("gives: %s programs: %s, %s\n", scene, b, ended(&more[1], b2, sizeof b2));
+    }
+    if (books) {
+        if (S->got == S->want)
+            S->err = S->sig = 0;
+        say("gives: %s starts %d: processes %d killed %d\n", scene, STARTS, S->begun, S->killed);
+        say("gives: %s available %ld then %ld\n", scene, available, mem("\nMemAvailable:"));
+    }
     if (!came)
         snprintf(b, sizeof b, "ended");
     else if (S->sig)
         snprintf(b, sizeof b, "signal %d", S->sig);
     else
         snprintf(b, sizeof b, "%s", S->err ? ename(S->err) : S->got < S->want ? "short" : "ok");
+    if (exec)
+        say("gives: %s stopped at: %s\n", scene, S->at == 1 ? "fork" : S->at ? "exec" : "nothing");
     say("gives: %s asked %ld got %ld: %s; cached now +%ld\n", scene, S->want, S->got, b, mem("\nCached:") - before);
     finish(&asker);
     if (low)
         finish(&other);
-    if (root) {
-        int st = finish(&other);
-        snprintf(b, sizeof b, st > 1000 ? "signal %d" : st ? "status %d" : "lived", st > 1000 ? st - 1000 : st);
-        say("gives: %s bystander: %s\n", scene, b);
-    }
+    if (root)
+        say("gives: %s bystander: %s\n", scene, ended(&other, b, sizeof b));
     say("gives: %s files right: %d of %d\n", scene, right(n), n);
     say("gives: %s end\n", scene);
     return 0;
@@ -288,10 +549,11 @@ int main(int argc, char **argv)
             say("gives: no disk: %s\n", ename(errno));
     }
     int st = 2;
-    if (is("user") || is("root") || is("mapped") || is("reserve") || is("inside") || is("large") || is("fits"))
-        st = run();
-    else
-        say("usage: gives user|root|mapped|reserve|inside|large|fits\n");
+    for (const char **s = SCENES; *s; s++)
+        if (is(*s))
+            st = run();
+    if (st == 2)
+        say("usage: gives SCENE\n");
     if (st)
         say("gives: status %d\n", st);
     if (first_process) {
