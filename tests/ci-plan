@@ -1156,7 +1156,7 @@ MM_CENSUS = "python3 -I -B tests/mpx6-smp.d/mm-census.py ."
 say(("          " + CENSUS + "\n          " + MM_CENSUS + "\n") in blocks["plan"]
     and blocks["plan"].find(MM_CENSUS) < blocks["plan"].find("      - name: the plan\n"),
     "P4 the planner runs MM-CENSUS beside CPU-INVENTORY before selecting suites")
-# tests/mpx6-smp builds five images from changed copies of the kernel. A kernel change that a stage no longer fits stopped
+# tests/mpx6-smp builds most of its images from changed copies of the kernel. A kernel change that a stage no longer fits stopped
 # the suite before its first boot, and only where the suite ran.
 STAGES = "python3 -I -B tests/mpx6-smp.d/stages-apply.py"
 say(("          " + STAGES + " --selftest\n          " + STAGES + " .\n") in blocks["plan"]
