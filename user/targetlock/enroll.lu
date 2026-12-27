@@ -96,7 +96,7 @@ fn private_locks(root: int, keep: bool) -> str {
 /// The locks are taken in the order that every program keeps: the root directory's, the update lock, then those that
 /// other programs have for themselves. Those are only tried before anything is made, and let go at once.
 pub fn enroll(path: str, owner: int, uuid: str, settled: str) -> Taken {
-    if settled != "yes" {
+    if settled == "?" {
         let why = if settled == "" then "nobody asked whether the boot files are settled" else settled
         return refuse(nobody().taken.seen, -1, "boot-unsettled", why)
     }
