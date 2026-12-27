@@ -16,7 +16,6 @@ const TARGET: str = "/mnt/target"
 pub fn enroll_target(path: str, settled: str) -> Taken {
     if (os_euid() else 1) != 0 { return apart("it needs root") }
     if !in_memory() { return apart("the running system is not the installer's medium") }
-    if path != TARGET { return apart("{path} is not {TARGET}") }
     enroll(path, 0, "", settled)
 }
 
