@@ -327,5 +327,5 @@ pub fn trouble(path: str, owner: int) -> str {
 pub fn unmarked(path: str, owner: int) -> bool {
     let s = look(path, owner)
     defer look_close(s)
-    s.state == "absent"
+    s.lock < 0
 }
