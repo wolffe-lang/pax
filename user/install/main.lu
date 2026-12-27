@@ -139,7 +139,7 @@ fn main() -> int {
             return 1
         }
         target = if o.held then admission.admit_given(TARGET_ROOT) else admission.admit(TARGET_ROOT, "", 2)
-        if target.word != "" {
+        if target.word != "" && (o.held || target_mounted()) {
             eprint("pax-install: upgrade refused: {target.word}: {target.why}")
             return target.code
         }
@@ -149,7 +149,7 @@ fn main() -> int {
         }
         // Not over package state that is damaged or unfinished. An upgrade that was cut is finished over damaged records,
         // but not over package work that was begun: its recovery would put old files back over the new image's.
-        if target.taken.seen.state != "absent" {
+        if target.word == "" && target.taken.seen.state != "absent" {
             let root = target.taken.seen.root
             let begun = targetlock.begun(root)
             if begun != "" {

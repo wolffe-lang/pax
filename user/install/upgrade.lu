@@ -406,6 +406,17 @@ fn upgrade_target(disks: List[Disk], list: AllowList) -> (Disk, str) {
     (d, "")
 }
 
+/// Whether anything is mounted at /mnt/target. If not, no system is there to lock, and `upgrade_target` says what is
+/// missing: it reads the same table, so it cannot find a target that this did not see and let it be written.
+fn target_mounted() -> bool {
+    let mounts = fs_read_text("/proc/self/mountinfo") else |_| { return false }
+    for line in mounts.lines() {
+        let w = line.words()
+        if w.len > 4 && w[4] == TARGET_ROOT { return true }
+    }
+    false
+}
+
 /// What the target was installed from: (the old manifest, where it came
 /// from, whether a cut upgrade is being finished); or a refusal.
 fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: str) -> (Manifest, str, bool, str) {
