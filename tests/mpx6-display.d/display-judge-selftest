@@ -108,7 +108,7 @@ class Session:
         self.back('release')
         self.line('DPYEND display-refuse exit 0')
         self.line(f'DPYMAP {VA:x} {PITCH * TALL}')
-        self.line(f'DPYSIZE size={PITCH * TALL // 1024} rss=8')
+        self.line(f'DPYSIZE size={-(-PITCH * TALL // 4096) * 4} rss=8')
         self.step('display-pixels', 0)
         self.line('DPYFORK 11')
         self.step('display-pixels', 1)
@@ -242,7 +242,8 @@ CASES = [
     ('one given, none named', dict(firmware='uefi', text=((NAMED, bytes(len(NAMED) // 2).hex()),)), {'display-info'}),
     ('no monitor given: BIOS has one', text(NONE, (NAMED, bytes(len(NAMED) // 2).hex())), {'display-info'}),
     ('a page not mapped', dict(pages=PAGES - 1), {'display-wc'}),
-    ('its pages not in the size', text(('size=1875', 'size=0')), {'display-size'}),
+    ('its pages not in the size', text(('size=1876', 'size=0')), {'display-size'}),
+    ('its last page not in the size', text(('size=1876', 'size=1872')), {'display-size'}),
     ('its pages counted resident', text(('rss=8', 'rss=1883')), {'display-size'}),
     ('a child draws too', text(('DPYFORK 11', 'DPYFORK 0')), {'display-fork'}),
     ('the console draws while held', dict(dump={('hold-quiet', 1): corner}), {'hold-quiet'}),
