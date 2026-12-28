@@ -2900,37 +2900,25 @@ pub fn give_back(n: u64) -> u64 {
 /// and none is: fewer than `n` is said only when there are no more. The
 /// two rounds together look at 5 `n` + 2048 clean leaves at the most.
 fn back(n: u64, whole: bool, keep: bool) -> u64 {
-    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 { return 0 }
-    var b = vf(VF_HAND)
+    let top = st_now(S_NEXT)
+    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return 0 }
+    var i = vf(VF_HAND)
     var pg = vf(VF_PAGE)
-    // the record it stopped at may have gone since, or stand for another file: the chain then begins anew
-    let stop = vf(VF_FILE)
-    var r = rd(chain(b))
-    var at_stop = r
-    while at_stop != 0 && at_stop != stop { at_stop = side(at_stop - 1) >> SD_NEXT_SHIFT }
-    if at_stop == 0 { pg = 0 } else { r = at_stop }
     var got: u64 = 0
-    var passed: u64 = 0 // chains gone through: one more than there are, for the first was entered in its middle
+    var passed: u64 = 0
     var spare = n * 4 + 2048
     var spared = false
-    while got < n && (passed <= BUCKETS || spared) {
-        if passed > BUCKETS {
+    while got < n && (passed <= top || spared) {
+        if passed > top {
             passed = 0
             spare = 0
             spared = false
         }
-        if r == 0 {
-            let (c, k) = onward(b, BUCKETS + 1 - passed)
-            b = c
-            passed += k
-            r = rd(chain(b))
-            pg = 0
-            continue
-        }
-        let i = r - 1
+        if i >= top { i = 0 }
         if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
-            r = side(i) >> SD_NEXT_SHIFT
+            i += 1
             pg = 0
+            passed += 1
             continue
         }
         bar_readers(i)
@@ -2959,8 +2947,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
         if ig(i, I_BLOCKS) == 0 { cut(i, 0) }
         unbar_readers(i)
     }
-    put_vf(VF_HAND, b)
-    put_vf(VF_FILE, r)
+    put_vf(VF_HAND, i)
     put_vf(VF_PAGE, pg)
     got
 }
