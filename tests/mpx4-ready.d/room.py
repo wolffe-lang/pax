@@ -65,6 +65,8 @@ ENDED = {
     "suid": [(1001, 50)], "own": [(1000, 100), (1001, 100), (1000, 20), (1001, 100)], "greedy": [(1000, 100), (1000, 400)], "stuck": [(1000, 100)],
     "tell": [(1000, 100)] * 2, "time": [(1000, 900)],
 }
+# where root is refused, nobody is left to end and an end came before, so that the kernel says so again: how many times
+NONE = {"vfork": 1}
 SPARE = 3072
 J.REFUSED = {}
 J.KILLED = {p: len(v) for p, v in ENDED.items()}
@@ -86,6 +88,9 @@ def report(text, linux, rows=MAIN, ended=ENDED):
         want = ended.get(part, [])
         if lines and (len(said) != len(want) or any(m[3] != "room" or int(m[5]) != u or not 0 <= int(m[6]) - k * 1024 <= SPARE + 2 * k for m, (u, k) in zip(said, want))):
             why = why + ["the kernel named %s, not %s" % (["%s of user %s with %s KiB" % (m[3], m[5], m[6]) for m in said], ["user %d with %d MiB" % w for w in want])]
+        none = sum(1 for m in map(SAID.match, lines) if m and not m[3])
+        if lines and part in NONE and none != NONE[part]:
+            why = why + ["the kernel said %d times that no ordinary program is left to end, not %d" % (none, NONE[part])]
         out.append((row, part, why))
     return out
 
@@ -112,7 +117,7 @@ def made(parts, linux, slow=False, **bad):
         killed = b.get("killed", 1 if slow else J.KILLED.get(p, 0))
         out += ["run %d: /bin/room %s" % (k, p), "user: exec pid %d cr3 0x1" % pid]
         out += ["user: room pid %d: out of memory: ended room pid %d of user %d, which held %d KiB" % (pid + 1, pid + 2 + i, u, m * 1024 + b.get("more", 420)) for i, (u, m) in enumerate(named)]
-        out += ["user: room pid %d: out of memory: no ordinary program is left to end" % (pid + 1)] * (p == "rootsafe")
+        out += ["user: room pid %d: out of memory: no ordinary program is left to end" % (pid + 1)] * b.get("none", NONE.get(p, 0))
         out += ["user: room pid %d killed: %s after 3 runs" % (pid + 2 + i, b.get("by", "SIGKILL")) for i in range(killed)]
         out += b.get("own", SLOW if slow else J.OWN.get(p, ["~time: " + LOW + "root asks for 64 MiB: ok; 900 MiB of user 1000 ended", "~time: 210 ms"]))
         out += b.get("plain", [l for l in linux[p].split("\n") if l and l[0] != "~"])
@@ -132,7 +137,8 @@ def selftest():
               ("another one was the largest", {"most": {"named": [(1002, 200)]}}, ["R-MOST"]),
               ("named, and not what it held", {"most": {"more": 9000}}, ["R-MOST"]), ("held less than it took", {"files": {"more": -1}}, ["R-FILES"]),
               ("ended and not named", {"two": {"named": [(1000, 40)]}}, ["R-TWO"]), ("three ended", {"two": {"killed": 3}}, ["R-TWO"]),
-              ("the vfork child lives", {"vfork": {"killed": 1}}, ["R-VFORK"]), ("ended by another signal", {"threads": {"by": "SIGTERM"}}, ["R-THREADS"]),
+              ("the vfork child lives", {"vfork": {"killed": 1}}, ["R-VFORK"]), ("not told that nobody is left", {"vfork": {"none": 0}}, ["R-VFORK"]),
+              ("told so where nothing asks for it", {"rootsafe": {"none": 1}}, []), ("ended by another signal", {"threads": {"by": "SIGTERM"}}, ["R-THREADS"]),
               ("in the other order", {"own": {"named": [(1000, 100), (1001, 100), (1001, 100), (1000, 20)]}}, ["R-OWN"]),
               ("no line on the terminal", {"tell": say("tell", "shows the line", "shows nothing")}, ["R-TELL"]),
               ("the line on the other terminal too", {"tell": say("tell", "other's nothing", "other's the line")}, ["R-TELL"]),
