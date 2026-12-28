@@ -19,6 +19,8 @@
      threads  a program of 8 threads that wait, each in another call
      vfork    a program whose vfork child is in its memory; and a user's
               child in the memory of a program of root's
+     late     the ended program has to wait for its turn on the processor
+              before it can go, behind twelve that only compute
      rootsafe only root's programs hold memory
      suid     a set-user-ID program of root's that a user started, and is
               larger than the other
@@ -503,6 +505,34 @@ static void part_vfork(void)
     with("vfork", r, 1, 64);
 }
 
+/* Twelve children that only compute, until this process is told to end. Each
+   ends by itself then: one that was ended before is seen by its status. */
+static void computes(struct hog *h)
+{
+    pid_t k[12];
+    char b = 0;
+    int st, good = 1;
+    (void)h;
+    for (int i = 0; i < N(k); i++)
+        if ((k[i] = fork()) == 0) {
+            while (S->n == 0)
+                ;
+            _exit(0);
+        }
+    write(says, &b, 1);
+    read(told, &b, 1);
+    S->n = 1;
+    for (int i = 0; i < N(k); i++)
+        good &= k[i] > 0 && waitpid(k[i], &st, 0) == k[i] && st == 0;
+    _exit(good ? 0 : 7);
+}
+
+static void part_late(void)
+{
+    struct hog h[] = { { .mib = 100, .uid = 1000, .with = user_lends }, { .mib = 1, .uid = 1001, .with = computes, .is = "what computes beside it" } };
+    with("late", h, 2, 64);
+}
+
 static void part_rootsafe(void)
 {
     struct hog h[] = { { .mib = 100, .uid = 0 }, { .mib = 200, .uid = 0 } };
@@ -669,7 +699,7 @@ static void part_time(void)
 
 static const struct { const char *name; void (*run)(void); } parts[] = {
     { "mmap", part_mmap }, { "brk", part_brk }, { "fork", part_fork }, { "exec", part_exec }, { "touch", part_touch }, { "cow", part_cow },
-    { "kinds", part_kinds }, { "left", part_left }, { "most", part_most }, { "files", part_files }, { "two", part_two }, { "threads", part_threads }, { "vfork", part_vfork },
+    { "kinds", part_kinds }, { "left", part_left }, { "most", part_most }, { "files", part_files }, { "two", part_two }, { "threads", part_threads }, { "vfork", part_vfork }, { "late", part_late },
     { "rootsafe", part_rootsafe }, { "suid", part_suid }, { "own", part_own }, { "ordinary", part_ordinary }, { "greedy", part_greedy }, { "huge", part_huge },
     { "stuck", part_stuck }, { "tell", part_tell }, { "time", part_time },
 };
