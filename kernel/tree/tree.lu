@@ -2929,7 +2929,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
         }
         let i = r - 1
         if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
-            r = side(i) >> SD_NEXT_SHIFT
+            r = 0
             pg = 0
             continue
         }
