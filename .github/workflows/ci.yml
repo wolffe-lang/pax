@@ -6080,7 +6080,7 @@ jobs:
         run: tests/mpx6-ext2 $PAX_LEGS
 
       - name: keep the programs' sums, the sessions, the disks' listings
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: pax-mpx6-ext2-linux
