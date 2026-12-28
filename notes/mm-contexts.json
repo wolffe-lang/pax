@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "e604a1e671276c32da67609c52ef77e41a377fdd9ee3b9e60ec25f0df855ad17"
+    "sha256": "4ecd692cf780dd8b3604ec677c280c14f3c2d91ad9a534958a438f3ed0ab3e27"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1287,7 +1287,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "616c783f4a03de8ad8e3376d0d012575867e0dbf80c35b7603bd37588d685f81"
+    "sha256": "d8b60d1b8912fb9c859903fa619e354cd5415d426157f58f2fe121a38320043c"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
