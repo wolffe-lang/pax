@@ -733,9 +733,15 @@ fn st(i: u64) -> u64 {
     unsafe { ((base() + i * 8) as *u64).read_volatile() }
 }
 
+/// `st` for a word another processor may be storing, as `present` loads the disk count without the kernel lock.
+fn st_now(i: u64) -> u64 {
+    // # Safety: as `st`; one aligned word.
+    unsafe { ((base() + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
 fn put_st(i: u64, v: u64) {
-    // # Safety: as `st`.
-    unsafe { ((base() + i * 8) as *u64).write_volatile(v) }
+    // # Safety: as `st_now`.
+    unsafe { ((base() + i * 8) as *u64).atomic_store(v, Order.release) }
 }
 
 fn rd(a: u64) -> u64 {
@@ -746,6 +752,12 @@ fn rd(a: u64) -> u64 {
 fn wr(a: u64, v: u64) {
     // # Safety: as `rd`.
     unsafe { (a as *u64).write_volatile(v) }
+}
+
+/// `wr` for a word `holds` or `present` may be loading on another processor, without the kernel lock.
+fn wr_now(a: u64, v: u64) {
+    // # Safety: as `rd`; one aligned word.
+    unsafe { (a as *u64).atomic_store(v, Order.release) }
 }
 
 fn hh() -> u64 {
@@ -771,8 +783,13 @@ fn dw(d: u64, w: u64) -> u64 {
     rd(rec(d) + w * 8)
 }
 
+fn dw_now(d: u64, w: u64) -> u64 {
+    // # Safety: a word of device `d`'s record, as `dw`; one aligned word.
+    unsafe { ((rec(d) + w * 8) as *u64).atomic_load(Order.acquire) }
+}
+
 fn put_dw(d: u64, w: u64, v: u64) {
-    wr(rec(d) + w * 8, v)
+    wr_now(rec(d) + w * 8, v)
 }
 
 fn bump_dw(d: u64, w: u64, by: u64) {
@@ -1571,7 +1588,7 @@ fn usb_disk(u: u64, late: bool) -> bool {
 /// High-water mark of the disk records. Removed USB disks still own
 /// their slot and letter, but no longer appear in fresh lookups.
 pub fn disks() -> u64 {
-    if base() == 0 { 0 } else { st(S_DISKS) }
+    if base() == 0 { 0 } else { st_now(S_DISKS) }
 }
 
 /// The bound of the device numbers in use: every `d` below it may be a
@@ -1584,7 +1601,7 @@ pub fn count() -> u64 {
 /// px79: whether device `d` is there (a disk, or a partition its table
 /// or BLKPG made and nothing has taken away).
 pub fn present(d: u64) -> bool {
-    d < count() && dw(d, D_PRESENT) == 1
+    d < count() && dw_now(d, D_PRESENT) == 1
 }
 
 /// A removed USB disk remains present internally for open files, mounted
@@ -4616,7 +4633,7 @@ fn hw_now(s: u64, w: u64) -> u64 {
 }
 
 fn put_hw(s: u64, w: u64, v: u64) {
-    wr(hdr(s) + w * 8, v)
+    wr_now(hdr(s) + w * 8, v)
 }
 
 fn shift_of(bsize: u64) -> u64 {
