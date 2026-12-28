@@ -216,7 +216,7 @@ CENSUS_CALLS = ("set_size", "truncate", "zero_range", "touch", "set_times")
 def check_size_census():
     """SIZE-CENSUS: every call that changes a volume inode's size or times is in kernel/tree, and each is followed in
     its own function by `vwords(` (the tree node's size and relatime words read again from the inode), so a read that
-    takes them from the node never sees them stale. 1 when it holds."""
+    takes them from the node never sees them stale; and the one remount is followed by `vforget(`. 1 when it holds."""
     kern = HERE.parents[1] / "kernel"
     pat = re.compile(r"\bvolume\.(" + "|".join(CENSUS_CALLS) + r")\(")
     outside = []
@@ -235,7 +235,11 @@ def check_size_census():
         calls = [i for i, l in enumerate(body) if pat.search(l) and not l.lstrip().startswith("//")]
         sites += len(calls)
         missing += [f"{name} (line {a + i + 1})" for i in calls if not any("vwords(" in l for l in body[i + 1:])]
-    ok = sites > 0 and not missing and not outside
+    # pax#1174: a remount changes whether a file's access time can be due, so every one is followed by `vforget(`
+    code = [l for l in src if not l.lstrip().startswith("//")]
+    mounts = [i for i, l in enumerate(code) if re.search(r"\bvolume\.remount\(", l)]
+    missing += ["volume.remount (no vforget)" for i in mounts if not any("vforget(" in l for l in code[i + 1:i + 3])]
+    ok = sites > 0 and len(mounts) == 1 and not missing and not outside
     print(("PASS" if ok else "FAIL") + f" ROWS-SELFTEST SIZE-CENSUS {sites} calls in kernel/tree change a volume "
           "file's size or times; " + ("each followed by vwords" if not missing else
                                        f"{len(missing)} not followed by vwords: " + ", ".join(missing[:6]) +
