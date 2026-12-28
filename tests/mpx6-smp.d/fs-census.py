@@ -39,9 +39,9 @@ GUARDS = ('klock', 'klock+read', 'call', 'cpu')
 FAMILIES = {
     'tree': [('state', {'st': 0, 'put_st': 0, 'st_now': 0, 'put_st_now': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2, 'ig_now': -1, 'ip_now': -2}, r'I_'),
              ('volf', {'vf': 0, 'put_vf': 0, 'mw': -1, 'put_mw': -2}, r'(VF_|M_)')],
-    'block': [('state', {'st': 0, 'put_st': 0, 'counter': 0, 'kbump': 0}, r'(S_(?!PT_)|K_)'),
+    'block': [('state', {'st': 0, 'put_st': 0, 'st_now': 0, 'counter': 0, 'kbump': 0}, r'(S_(?!PT_)|K_)'),
               ('ptable', {'pt': 0, 'put_pt': 0}, r'(S_PT_|H_P$|H_B$|HX_)'),
-              ('device', {'dw': -1, 'put_dw': -2, 'bump_dw': -2}, r'D_'),
+              ('device', {'dw': -1, 'put_dw': -2, 'bump_dw': -2, 'dw_now': -1}, r'D_'),
               ('buffer', {'hw': -1, 'put_hw': -2, 'hw_now': -1}, r'H_(KEY|PA|FLAGS|NEXT)$')],
     'ext2': [('volume', {'vw': -1, 'put_vw': -2, 'bump': -1}, r'V_')],
     'journal': [('record', {'jw': -1, 'put_jw': -2, 'bump': -2}, r'J_')],
