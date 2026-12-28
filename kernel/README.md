@@ -2223,6 +2223,10 @@ kernel/sched). A file read made there could meet a change half made, so each suc
   right: a filled frame or index frame put where there was none. Each such word (a file's index root, a table's entry, a
   page's marks) is stored with release and loaded with acquire, so a reader that finds a page finds its bytes; the bar
   and the permits are sequentially consistent (tests/mpx6-smp.d/read-shared.py: READ-SHARED-STATIC).
+- **Every other word** an answer loads is either stored and loaded atomically (what is owed to the running thread, the
+  reschedule in flight, the journal's veto, the tick count, a table entry, an inode's volume record, mode and read words,
+  a cached block's flags and key, a disk's presence) or one no store can meet, with its reason written down
+  (tests/mpx6-smp.d/shared-words.py: SHARED-WORDS-STATIC).
 - **The wait** ends for each processor when its permit closes or its count of ended permits (kernel/percpu's
   `RP_SECTIONS`) moves, so a processor that reads in a loop holds no one. It answers shootdowns, and a permit still open
   after 1 s (at 4 GHz, as a shootdown's) is a named panic.
