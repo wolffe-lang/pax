@@ -373,6 +373,27 @@ static void ro_taken(struct ln *l) {
     ls(l, " wrong "); ld(l, wrong); le(l);
     ro_tag(l); ls(l, "same calls "); ld(l, RO_SAMES); ls(l, " fast "); ld(l, ro_count(3) - f0); ls(l, " file-pages "); ld(l, cross);
     ls(l, " buffer-pages "); ld(l, split); ls(l, " short "); ld(l, ends); ls(l, " wrong "); ld(l, bad); le(l);
+    /* The three answers interleaved in one thread, before any racing readers start.
+       Only reads belong to the read counters; the other two belong to fast answers. */
+    struct cl_snap before, after;
+    volatile int word = 0;
+    U *when = cl_page(1);
+    U invalid = 0, from = ro_count(3);
+    L initial = ro_shown(0);
+    cl_take(&before);
+    for (int i = 0; i < 4096; i++) {
+        when[0] = when[1] = CL_CANARY;
+        invalid += cg(1, when) != 0 || !cl_written(when);
+        invalid += !ro_right(fd, ro_wide + RO_PAGE - 43, 113, RO_PAGE - 65);
+        invalid += futex(&word, FUTEX_WAKE_PRIVATE, 1) != 0;
+    }
+    cl_take(&after);
+    L nw = after.wakes - before.wakes;
+    ls(l, "PAIR-MIX rounds 4096 reads "); ld(l, ro_count(3) - from);
+    ls(l, " observed "); lsd(l, ro_shown(0) - initial);
+    ls(l, " wakes "); lsd(l, nw);
+    ls(l, " clocks "); lsd(l, after.answers - before.answers - nw);
+    ls(l, " bad "); ld(l, invalid); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
 /* one call that must go the locked way: its answer, and none answered before the lock */
