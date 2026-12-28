@@ -223,6 +223,9 @@
 # command line, the first read of inode N to reach its copy with the page resident fails the inode's table block just
 # after that call's size check (its buffer given back, every read of it from the disk failing from then on). One
 # boot on the main disk, on the test tier only:
+#   gives       user/elf/gives.c on a disk of files read only: whether the disk's cache gives way to a program that
+#               needs memory. A boot a scene (GIVES) and eight of the rescue's race; gives.py says each row and judges.
+#               One leg only. CACHE-OPEN waits on its issue in tests/expected-red.py.
 #   fetchfault  `churn fetchfault /mnt/tree/d000/f000` with N that file's inode: the file read once, sync(2), then
 #             read twice more (the first of the two is the one the build fails part-way; the second is a pread64,
 #             which may be answered before the kernel lock while the inode's buffers hold it: here they do not).
@@ -317,11 +320,11 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
+        "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff", "gives")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
                 "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount",
-                "iocountoff")
+                "iocountoff", "gives")
 # The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
 # same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
 # of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
@@ -458,6 +461,14 @@ HOLD_MS = 1000
 HOLD_SECS = 12
 # pax#957's wait record: its two boots, their command-line holds, the probe's mode and the rows each judges
 WAIT_ROWS = ("waitrec", "waitread")
+# gives: whether the disk's cache gives way to a program (user/elf/gives.c; gives.py judges). Each scene is a boot of its
+# own: the guest's memory in MiB and its processors. One tier and one firmware: what is asked is the same on all.
+GIVES = (("fits", 256, 1), ("large", 256, 1), ("user", 256, 1), ("user", 512, 1), ("mapped", 256, 1), ("root", 256, 1),
+         ("reserve", 256, 1), ("inside", 256, 1), ("exec", 256, 1), ("exec96", 512, 1), ("kept", 256, 6), ("turn", 256, 4),
+         ("books", 256, 4), ("open", 256, 1), ("both", 256, 1), ("rootbig", 512, 1), ("lines", 256, 1))
+GIVES_RESCUES = 8  # boots of `rescue`, a race
+GIVES_FILES, GIVES_FILE = 48, 4 << 20  # more than half of 512 MiB: what is read until the cache takes no more
+GIVES_DISK = 256 << 20
 WR_FHOLD, WR_MRHOLD = 1000, 300
 WAIT_BOOTS = {
     "waitrec": (f"pax.fhold={WR_FHOLD}", "flush", ("FLUSH-BEHIND", "OTHER-HOLDER", "BOOKS", "DROPPED", "UNHELD")),
@@ -492,6 +503,17 @@ def load_expected_red():
 
 
 EXPECTED_RED = load_expected_red()
+
+
+def load_gives():
+    """gives.py, the judge of the rows of user/elf/gives.c."""
+    spec = importlib.util.spec_from_file_location("gives", ROOT / "tests/mpx6-ext2-cache.d/gives.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+GIVES_JUDGE = load_gives()
 
 
 def load_waitrec():
@@ -868,6 +890,62 @@ class Suite:
         if why:
             sys.exit(1)
 
+    def build_gives(self):
+        """gives.c, the programs it starts (big.c), and a disk of files whose every 16 bytes say where they are."""
+        self.gives_files = []
+        for name, src, args in (("gives", "gives.c", ()), *((f"big{n}", "big.c", (f"-DMIB={n}",)) for n in (24, 40, 96))):
+            exe = self.out / name
+            r = subprocess.run(["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", *args, "-o", exe,
+                                ROOT / "user/elf" / src], capture_output=True, text=True)
+            if r.returncode:
+                die(f"cc {src}:\n" + r.stderr)
+            self.gives_files.append(f"/bin/{name}={exe}:755")
+        seed = self.out / "gives-seed"
+        seed.mkdir()
+        for k in range(GIVES_FILES):
+            with (seed / f"f{k:03d}").open("wb") as f:
+                for at in range(0, GIVES_FILE, 1 << 20):
+                    f.write(b"".join(b"%04d %010x\n" % (k, at + i) for i in range(0, 1 << 20, 16)))
+        self.gives_disk = self.out / "gives.img"
+        with self.gives_disk.open("wb") as f:
+            f.truncate(GIVES_DISK)
+        r = process(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-I", "256", "-d", seed, self.gives_disk],
+                    capture_output=True, text=True)
+        if r.returncode:
+            die("mke2fs (gives):\n" + r.stdout + r.stderr)
+        shutil.rmtree(seed)
+
+    def gives(self, row):
+        """The rows of a cache that gives way: a boot a scene, RESCUE-KEPT over several. A row that says nothing is red."""
+        def boot(scene, mib, smp, tag=""):
+            t0 = time.monotonic()
+            disk, text, rc = self.boot(f"{row}-{scene}-{mib}{tag}", f"/bin/gives {scene}", disk=self.gives_disk,
+                                       extra=self.gives_files, opts="ro", smp=smp, mem=f"{mib}M")
+            disk.unlink()
+            (self.out / f"{self.tier}-{self.fw}-{row}-{scene}-{mib}{tag}" / "boot.iso").unlink()
+            why = [w for w, bad in ((f"not halted (qemu-halt {rc})", rc != 0), ("PANIC", re.search(r"^PANIC ", text, re.M)),
+                                    ("an ext2 fault line", re.search(r"^ext2: vda: [a-z]", text, re.M))) if bad]
+            return text, why, time.monotonic() - t0
+
+        for scene, mib, smp in GIVES:
+            text, why, took = boot(scene, mib, smp)
+            for one in ((scene, "cover") if scene == "open" else (scene,)):  # one boot, two rows
+                rc, said = GIVES_JUDGE.line(text, one)
+                said = said.split(": ", 1)[1] + "".join(f"; {w}" for w in why) + f"; {mib} MiB, {took:.0f} s"
+                f, _missing = GIVES_JUDGE.facts(text, one)
+                name = GIVES_JUDGE.ROWS[one] + (f"-{mib}" if scene == "user" else "")
+                facts = {} if f is None else {
+                    "refused": int(f["answer"] == "ENOMEM" and f["got"] == 0), "ended": f["ended"], "grew": f["grew"],
+                    "after": f["after"], "asked-for": f["want"], "free": f["free"], "right": int(f["right"] == f["files"] > 0)}
+                self.judged_row(name, rc == 0 and not why, said, facts)
+        texts, bad, t0 = [], [], time.monotonic()
+        for k in range(GIVES_RESCUES):
+            text, why, _took = boot("rescue", 256, 6, f"-{k}")
+            texts.append(text)
+            bad += [f"boot {k}: {w}" for w in why]
+        rc, said = GIVES_JUDGE.boots(texts, "rescue")
+        self.row("RESCUE-KEPT", rc == 0 and not bad, "; ".join([said.split(": ", 1)[1], *bad]) + f"; {time.monotonic() - t0:.0f} s")
+
     @staticmethod
     def io_points(text):
         """px261: the probe's io lines, {point: {line name: {key: value}}} (`iocount: POINT NAME k v ...`)."""
@@ -1070,7 +1148,7 @@ class Suite:
         self.fsck(row, disk)
 
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
-             raw=False, kernel=None, cmdline=None, smp=None):
+             raw=False, kernel=None, cmdline=None, smp=None, mem="1G"):
         kernel = kernel or self.kernels[self.tier]  # pax#957: the witness boots its hold kernel
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
@@ -1109,7 +1187,7 @@ class Suite:
                     "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
         cpus = ["--qemu", "-smp", "--qemu", str(smp)] if smp else []
         r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
-                            "--timeout", "900", "--qemu", "-m", "--qemu", "1G", *cpus, "--elf", kernel,
+                            "--timeout", "900", "--qemu", "-m", "--qemu", mem, *cpus, "--elf", kernel,
                             "--marker", "halt|PANIC .*",
                             "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
                            capture_output=True, text=True)
@@ -1865,6 +1943,8 @@ def main():
         s.build_wait()
     if any(r in IOCOUNT_ROWS for r in rows):
         s.build_iocount()
+    if "gives" in rows:
+        s.build_gives()
     skipped = []  # firmwares skipped on purpose: their write-through legs are counted as skipped, not unjudged
     for fw in legs:
         if fw == "uefi" and not ovmf():
@@ -1911,6 +1991,12 @@ def main():
                             "kernel is a test build)")
                 elif r in IOCOUNT_ROWS:
                     s.iocount(r)
+                elif r == "gives":
+                    if tier == test_tier(a.tiers) and fw == legs[0]:
+                        s.gives(r)
+                    else:
+                        say(f"SKIP {r} ({tier} {fw}): what the cache gives back is asked on one leg only "
+                            f"({test_tier(a.tiers)} {legs[0]})")
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     coverage = s.klockwt_summary(a.tiers, legs, skipped) if "klockwt" in rows else ""
