@@ -49,6 +49,7 @@ PAGE = 4096
 PAGES = 256
 BOOT_LIMIT = 120     # seconds from QEMU's start to the first flusher stop
 TOTAL_LIMIT = 300    # seconds from QEMU's start to the cut
+FLUSH_TICKS = 500    # kernel/fstab's: the ticks each of the flusher's sleeps asks for
 EPOCH = '1700000000'  # E2FSPROGS_FAKE_TIME, in seconds (2023-11-14 22:13:20 UTC): the same disk bytes on every host
 # The seed's times, set by debugfs after mke2fs -d (which copies the host files' own times, the host's today):
 # modification and change times 2023-11-14 22:13:20, access time 2024-01-01, so the access time is after both and the
@@ -562,9 +563,9 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None):
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, ticks=None):
         return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    stats=stats(b, w, fl))
+                    ticks=(n + 10) * FLUSH_TICKS if ticks is None else ticks, stats=stats(b, w, fl))
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -592,6 +593,14 @@ def selftest():
         ('quiet: a turn and a flush before the writes, nothing written (the always-open plant)', 'E13-QUIET-ext2',
          obs('quiet', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 0)], image('A'), 2,
              pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 1, 0, 0, 1, writing=False)]), True),
+        ('mapped: a stop reported twice inside the wake-up is one call (pax#1091)', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1),
+                                hit(3, True, 3, 10, 1, 1, ticks=12 * FLUSH_TICKS + 3),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: the stops before the writes are one call reported twice', 'E13-MAPPED-ext3',
+         obs('mapped', [hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)], image('B'), 2,
+             pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False,
+                                                                ticks=8 * FLUSH_TICKS + 1)]), False),
         ('mapped: one page wrong', 'E13-MAPPED-ext3',
          dict(good, image=image('B')[:PAGE] + image('A')[PAGE:2 * PAGE] + image('B')[2 * PAGE:]), False),
         ('mapped: an ERROR line', 'E13-MAPPED-ext3',
