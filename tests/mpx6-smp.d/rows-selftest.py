@@ -4344,14 +4344,22 @@ for name, body, fails, why in (
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # the readfast kind: the kernel's own answer, green; and a kernel that answers no read before the lock
+MIX = 'PAIR-MIX rounds 4096 reads 4096 observed 4096 wakes 4096 clocks 4096 bad 0\n'
 for name, body, fails, why in (
-        ('every small read answered', RO['fast_fixture'](), set(), None),
-        ('none answered (the rows commit)', RO['never'](), set(RO['FAST_ROWS']) - RO['NEVER_GREEN'],
+        ('every small read answered', MIX + RO['fast_fixture'](), set(), None),
+        ('mixed calls absent', RO['fast_fixture'](), {'PAIR-MIX'}, r'^FAIL PAIR-MIX smp=N readfast: missing'),
+        ('mixed calls twice', MIX * 2 + RO['fast_fixture'](), {'PAIR-MIX'}, r'^FAIL PAIR-MIX smp=N readfast: duplicate'),
+        ('mixed call gave a wrong answer', MIX.replace('bad 0', 'bad 1') + RO['fast_fixture'](), {'PAIR-MIX'}, None),
+        ('mixed calls counted twice', MIX.replace('clocks 4096', 'clocks 8192') + RO['fast_fixture'](), {'PAIR-MIX'}, None),
+        ('reads tallied elsewhere', MIX.replace('observed 4096', 'observed 4095') + RO['fast_fixture'](), {'PAIR-MIX'}, None),
+        ('too few fast wakes', MIX.replace('wakes 4096', 'wakes 4054') + RO['fast_fixture'](), {'PAIR-MIX'}, None),
+        ('at the floor', MIX.replace('wakes 4096', 'wakes 4055') + RO['fast_fixture'](), set(), None),
+        ('none answered (the rows commit)', MIX + RO['never'](), set(RO['FAST_ROWS']) - RO['NEVER_GREEN'],
          r'^FAIL READ-TAKEN smp=N readfast: 0 of 10000 calls answered before the lock')):
     for n in (4, 16):
         serial = head('readfast') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
         case(f'readfast at {n}: ' + name, serial, ['--kind', 'readfast', '--smp', str(n), '--lockled'],
-             (set(RO['FAST_ROWS']) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             ((set(RO['FAST_ROWS']) | {'PAIR-MIX'}) - fails) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
              why=why.replace('smp=N', f'smp={n}') if why else None)
 
 # CLOCK-FAST-UNMAP where the run's timed bounds are printed, not gated (the hosted jobs: 16 under TCG on four host
