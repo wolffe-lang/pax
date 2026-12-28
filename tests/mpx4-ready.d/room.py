@@ -25,7 +25,7 @@ _spec = importlib.util.spec_from_file_location("epollmany_judge", os.path.join(H
 J = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(J)
 
-PARTS = "mmap brk fork exec touch cow kinds left most files two threads vfork rootsafe suid own ordinary greedy huge stuck tell".split()
+PARTS = "mmap brk fork exec touch cow kinds left most files two threads vfork late rootsafe suid own ordinary greedy huge stuck tell".split()
 MAIN = tuple(("R-" + p.upper(), p) for p in PARTS)
 TIME = (("R-TIME", "time"),)
 LOW = "under 8 MiB left, "
@@ -46,6 +46,7 @@ J.OWN = {
     "two": ["~two: " + LOW + "root asks for 64 MiB: ok; 40 MiB of user 1000 ended, 30 MiB of user 1001 ended, 20 MiB of user 1002 lived"],
     "threads": ["~threads: " + LOW + "root asks for 64 MiB: ok" + HUNDRED + ", 50 MiB of user 1001 lived"],
     "vfork": ["~vfork: " + LOW + "root asks for 64 MiB: ok" + HUNDRED + ", 50 MiB of user 1001 lived", "~vfork: its child is gone", "~vfork: " + LOW + "root asks for 64 MiB: ENOMEM; 100 MiB of root lived"],
+    "late": ["~late: " + LOW + "root asks for 64 MiB: ok" + HUNDRED + ", what computes beside it lived"],
     "rootsafe": ["~rootsafe: " + LOW + "root asks for 64 MiB: ENOMEM; 100 MiB of root lived, 200 MiB of root lived"],
     "suid": ["~suid: " + LOW + "root asks for 32 MiB: ok; 100 MiB of root's program of user 1000 lived, 50 MiB of user 1001 ended"],
     "own": [OWNS + "100 MiB of user 1000 ended, 300 MiB of user 1001 lived", OWNS + "100 MiB of user 1001 ended, 50 MiB of user 1002 lived",
@@ -61,7 +62,7 @@ SLOW = ["~stuck: " + LOW + "root asks for 32 MiB: ok; 100 MiB of user 1000 lived
 # who is ended, in order: (user, MiB); the first of "slow" is named and does not end
 ENDED = {
     "mmap": [(1000, 100)], "brk": [(1000, 100)], "fork": [(1000, 100)], "exec": [(1000, 100)] * 2, "touch": [(1000, 100)], "cow": [(1000, 100)],
-    "kinds": [(1000, 40)] * 5, "most": [(1001, 300)], "files": [(1001, 40)], "two": [(1000, 40), (1001, 30)], "threads": [(1000, 100)], "vfork": [(1000, 100)],
+    "kinds": [(1000, 40)] * 5, "most": [(1001, 300)], "files": [(1001, 40)], "two": [(1000, 40), (1001, 30)], "threads": [(1000, 100)], "vfork": [(1000, 100)], "late": [(1000, 100)],
     "suid": [(1001, 50)], "own": [(1000, 100), (1001, 100), (1000, 20), (1001, 100)], "greedy": [(1000, 100), (1000, 400)], "stuck": [(1000, 100)],
     "tell": [(1000, 100)] * 2, "time": [(1000, 900)],
 }
@@ -70,7 +71,7 @@ NONE = {"vfork": 1}
 SPARE = 3072
 J.REFUSED = {}
 J.KILLED = {p: len(v) for p, v in ENDED.items()}
-J.KILLED["vfork"] = 2  # the child in its memory too
+J.KILLED["vfork"] = J.KILLED["late"] = 2  # the child in its memory too
 J.ALSO = {p: re.compile(r".*, -(11|12|23|28|105)\Z") for p in PARTS + ["time"]}
 TIMED = re.compile(r"~time: \d+ ms\Z")
 J.MEASURED = {"time": lambda own: [] if len(own) == 2 and own[0] == "~time: " + LOW + "root asks for 64 MiB: ok; 900 MiB of user 1000 ended" and TIMED.match(own[1]) else ["PAX's own lines are %r" % own]}
