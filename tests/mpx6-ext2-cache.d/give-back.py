@@ -23,6 +23,9 @@ the memory is handed from call to call, for the interpreter keeps no such state 
   GIVE-ONE-MANY      the same with one page to be had, the walk beginning far from it: the first asking gets it
   GIVE-CHAIN         six files of five pages in one chain, a page asked at a time: 30 come, then none
   GIVE-BEHIND        the last taking stopped in the second file of a chain: the pages before that place come as well
+  GIVE-DRY           that nothing gives way is known until one of three things: the last holder of a disk's file lets go, a
+                     page comes into a file that nobody holds, a file's last changed page is written. A file in memory
+                     let go changes nothing
   GIVE-ANY           20 made-up tables, files in memory among them, the place where the last taking stopped made up too: as many come as asked for or as an independent count finds, whichever is less
 In each a page goes only while readers are barred from its file, and each file's own count of its pages stays right.
 
@@ -35,7 +38,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back')
+REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back', 'nothing_gives', 'came', 'release', 'put_side')
 HELP = ('chain', 'onward')  # and what they call, when the source has it
 FAKES = '''
 // words 0..: the state's; 100..: the volumes'; 400..: this program's own; 1024..: the chains of the disk's files by their
@@ -48,6 +51,7 @@ const BARRED: u64 = 402 // the inode whose readers are barred, plus 1
 const NEXT: u64 = 403 // the first word not in use
 const WRONG: u64 = 404 // the first thing that was wrong
 const HELD: u64 = 405 // pages of an index that went
+const DRY: u64 = 408 // what kernel/frames is told
 const HEADS: u64 = 1024
 const INODES: u64 = 2048
 const SIDE: u64 = 63
@@ -75,6 +79,12 @@ fn wr_now(a: u64, v: u64) {
     store(a / 8, v)
 }
 fn side(i: u64) -> u64 { ig(i, SIDE) }
+fn side_addr(i: u64) -> u64 { iaddr(i) + SIDE * 8 }
+fn wr(a: u64, v: u64) { store(a / 8, v) }
+fn put_st(w: u64, v: u64) { store(w, v) }
+fn set_dry(v: bool) { store(DRY, if v { 1 } else { 0 }) }
+fn vgone(_i: u64) { wrong(20) }
+fn inode_free(_i: u64) { wrong(20) }
 fn on_volume(i: u64) -> bool {
     store(PASSED, word(PASSED) + 1)
     (side(i) >> SD_VOL_SHIFT) & 0xf != 0
@@ -300,6 +310,31 @@ CASES = (
     put_vf(VF_PAGE, 2)
     asked(7, 6)
 '''),
+    ('GIVE-DRY', 9000, '''    in_memory(1, 1)
+    ip(1, I_REFS, 1)
+    ip(1, I_NLINK, 1)
+    file(0, 1, 3, 0)
+    ip(0, I_NLINK, 1)
+    ip(0, I_REFS, 2)
+    if !nothing_gives() || word(DRY) != 1 { return 21 }
+    release(1)
+    if word(DRY) != 1 { return 22 }
+    release(0)
+    if word(DRY) != 1 { return 22 }
+    release(0)
+    if word(DRY) != 0 { return 23 }
+    if nothing_gives() || word(DRY) != 0 { return 21 }
+    if give_back(3) != 3 || !nothing_gives() || word(DRY) != 1 { return 21 }
+    page(0, 1, 5, 0)
+    came(0)
+    if word(DRY) != 0 { return 23 }
+    page(0, 1, 6, SHARED_DIRTY)
+    put_side(0, side(0) | SD_SHARED)
+    if !nothing_gives() || word(DRY) != 1 { return 21 }
+    put_side(0, side(0) & !SD_SHARED)
+    if word(DRY) != 0 { return 23 }
+    word(WRONG) as int
+'''),
     ('GIVE-ANY', 18000, '''    var x: u64 = 20261227
     var round: u64 = 0
     while round < 20 {
@@ -354,7 +389,7 @@ CASES = (
     }
     0
 '''))
-SAYS = {1: 'not as many pages came as there were', 2: 'the pages that went are not those that were counted', 3: 'fewer came than were asked for, and some are left',
+SAYS = {20: 'a file with a name was removed', 21: 'whether something gives way is answered wrongly', 22: 'it was forgotten that nothing gives way, for nothing', 23: 'a page can be had, and it is still believed that nothing gives way', 1: 'not as many pages came as there were', 2: 'the pages that went are not those that were counted', 3: 'fewer came than were asked for, and some are left',
         4: 'a page went that must stay', 5: 'the page that was read went', 6: 'the page that was not read stayed', 7: 'too many looks', 9: 'files in memory were looked at', 10: 'too many chains were looked into', 8: '`cache_free` counts otherwise',
         11: 'an index written with readers in', 12: 'a page given back with readers in', 13: 'no page given back', 14: 'an index cut that is not empty', 18: "a file's count of its pages is wrong",
         15: 'readers barred twice', 16: 'readers let in that were not barred', 17: 'the case has too little memory', 19: 'readers left barred'}
@@ -370,7 +405,7 @@ def program(source, words):
     real = [function(source, n) for n in REAL]
     if None in real:
         return None, f'kernel/tree/tree.lu does not define fn {REAL[real.index(None)]}'
-    text = FAKES + '\n'.join(real + [h for h in (function(source, n) for n in HELP) if h])
+    text = (FAKES + '\n'.join(real + [h for h in (function(source, n) for n in HELP) if h])).replace('frames.set_dry(', 'set_dry(')
     consts = ''
     for n in sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', re.sub(r'//.*', '', text + NEW + ''.join(c[2] for c in CASES))))):
         if n in ('WORDS', 'NONE') or re.search(rf'^const {n}: ', text, re.M):
