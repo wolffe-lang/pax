@@ -605,7 +605,7 @@ fn put_field(s: u64, off: int, v: u64) {
 /// its state, pend or tracer - the permit open for it on its processor is revoked; a gpend, the group's word on its
 /// lead `s`, revokes every permit open for a thread of that group, the writer's own siblings included. A test kernel
 /// stamps the write first (kernel/testwords' rp_duty, plain stores, so it orders nothing the shipped path does not).
-/// Before the permit word is read, a full fence (kernel/percpu's `fence`, a locked add): the duty's store is a plain
+/// Before the permit word is read, a full fence (kernel/percpu's `fence`, a locked add): the duty's store is a release
 /// one, and without the fence x86 lets this load be performed while the store still waits in this processor's store
 /// buffer. The answerer opens its permit with a locked exchange (sched's `permit_open`) and then reads the duties, so
 /// with a fence on each side at least one sees the other: either the answer reads the duty and refuses, or this load
@@ -667,10 +667,10 @@ pub fn permit_open() -> u64 {
 pub fn permit_refusal(rflags: u64) -> u64 {
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
-    if (field(c, offset_of(Thread, pend)) | field(l, offset_of(Thread, gpend))) != 0 {
+    if (duty(c, offset_of(Thread, pend)) | duty(l, offset_of(Thread, gpend))) != 0 {
         return RP_PENDING
     }
-    if field(c, offset_of(Thread, tracer)) != 0 {
+    if duty(c, offset_of(Thread, tracer)) != 0 {
         return RP_TRACER
     }
     if (rflags & 0x100) != 0 {
@@ -681,13 +681,13 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     }
     // W_KEYS is not read here: left by the last locked call, it is read only for a PIPE waiter or the running
     // thread inside its own locked call (tests/mpx6-smp.d/rpermit-static.py's RPERMIT-KEYS), never stale
-    if field(c, offset_of(Thread, rst)) != W_NONE {
+    if duty(c, offset_of(Thread, rst)) != W_NONE {
         return RP_CALL
     }
     if trace_state.return_duty(c) {
         return RP_TRACE
     }
-    if percpu.get(percpu.mine(), percpu.POKED) != 0 {
+    if percpu.poked(percpu.mine()) != 0 {
         return RP_RESCHED
     }
     if jdue.get() != 0 {
@@ -760,8 +760,16 @@ pub fn readers_gone() {
 // Only put_field and the link writer below use this primitive. Updating
 // neighbouring links during removal must not re-enter the state change.
 fn store_field(s: u64, off: int, v: u64) {
-    // # Safety: as `field`.
-    unsafe { ((pax_threads as u64 + s * size_of(Thread) as u64 + off as u64) as *u64).write_volatile(v) }
+    // # Safety: as `field`; one aligned word, atomic because `duty` may load it meanwhile without the kernel lock.
+    unsafe { ((pax_threads as u64 + s * size_of(Thread) as u64 + off as u64) as *u64).atomic_store(v, Order.release) }
+}
+
+/// `field` for a word another processor may be storing: what is owed to the running thread, as a call answered before
+/// the kernel lock asks for it. Sequentially consistent, as the open permit is: the answer opens its permit and then
+/// loads this, the writer stores it, fences and loads the permit (`revoke_written`), and one of the two sees the other.
+fn duty(s: u64, off: int) -> u64 {
+    // # Safety: as `field`; one aligned word.
+    unsafe { ((pax_threads as u64 + s * size_of(Thread) as u64 + off as u64) as *u64).atomic_load(Order.seq_cst) }
 }
 
 /// Scheduler word `i` (S_*), read volatile (#598).
@@ -770,7 +778,7 @@ fn store_field(s: u64, off: int, v: u64) {
 /// `preempt` and `kick` switch it off and never queue it again
 /// (tests/mpx6-smp's SMP-DEAD).
 fn ended_in_place(c: u64) -> bool {
-    field(c, offset_of(Thread, state)) == DEAD
+    duty(c, offset_of(Thread, state)) == DEAD
 }
 
 /// px166: whether the running thread `c` holds a state other than RUNNING
@@ -786,7 +794,7 @@ fn ended_in_place(c: u64) -> bool {
 /// does, its frame kept for when the state is undone, never queued again by
 /// either and its system call never routed.
 fn written_from_afar(c: u64) -> bool {
-    let st = field(c, offset_of(Thread, state))
+    let st = duty(c, offset_of(Thread, state))
     st != RUNNING && st != DEAD
 }
 
@@ -1112,7 +1120,7 @@ pub fn share() {
         if i != me && smp.runs(i) && (i == 0 || process) {
             let r = smp.record(i)
             if idle(percpu.get(r, percpu.CURRENT)) {
-                if percpu.get(r, percpu.POKED) == 0 {
+                if percpu.poked(r) == 0 {
                     // pax#852: the thread it will take, said to testwords (nothing as shipped)
                     let t = if i == 0 { sv(S_HEAD) } else { fp }
                     testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
@@ -1160,7 +1168,7 @@ fn ask_busy(me: u64, bound: u64, fp: u64) {
         if i != me && may && smp.runs(i) {
             let r = smp.record(i)
             let c = percpu.get(r, percpu.CURRENT)
-            if !idle(c) && percpu.get(r, percpu.POKED) == 0 && !mask_has(B_URGENT, c) {
+            if !idle(c) && percpu.poked(r) == 0 && !mask_has(B_URGENT, c) {
                 let at = percpu.get(r, percpu.IN_TSC)
                 if at < oldest {
                     oldest = at
@@ -6890,7 +6898,7 @@ pub fn trace_group_exit(status: u64) {
 /// holder: kernel/interrupts' door and kernel/signal's `on_return`.
 pub fn owes_exit_stop() -> bool {
     let c = cur()
-    !idle(c) && trace_state.exit_pending(c) == 4 && field(c, offset_of(Thread, state)) == RUNNING
+    !idle(c) && trace_state.exit_pending(c) == 4 && duty(c, offset_of(Thread, state)) == RUNNING
 }
 
 /// px166: the running thread takes the PTRACE_EVENT_EXIT it is owed, with
