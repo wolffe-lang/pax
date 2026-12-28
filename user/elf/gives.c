@@ -44,6 +44,7 @@
      gives: SCENE others: N grabs M refills                     (kept)
      gives: SCENE requests: T telling, R refused; V say nothing (kept)
      gives: SCENE rounds N: with one that ran R                 (turn)
+     gives: SCENE programs N: that ran to their end R           (turn)
      gives: SCENE the longest round took T ms of A              (turn: for the reader, not judged)
      gives: SCENE starts N: processes P killed K                (books)
      gives: SCENE available A then B then C                     (books: before, after the first half, after all)
@@ -612,7 +613,7 @@ static int run(void)
     }
     tell(&asker);
     if (turn) {
-        int good = 0;
+        int good = 0, ran = 0;
         long longest = 0;
         tell(&more[0]);
         for (int k = 1; k <= ROUNDS; k++) {
@@ -623,6 +624,7 @@ static int run(void)
             if (now_ms() - began > longest)
                 longest = now_ms() - began;
             good += S->ran[0] || S->ran[1];
+            ran += S->ran[0] + S->ran[1];
             S->ran[0] = S->ran[1] = 0;
             again(n);
         }
@@ -630,6 +632,7 @@ static int run(void)
         if (good == ROUNDS)
             S->err = S->sig = 0; /* one of two may be refused */
         say("gives: %s rounds %d: with one that ran %d\n", scene, ROUNDS, good);
+        say("gives: %s programs %d: that ran to their end %d\n", scene, 2 * ROUNDS, ran);
         say("gives: %s the longest round took %ld ms of %d\n", scene, longest, AWHILE);
         taken(&more[0]);
         finish(&more[0]);
