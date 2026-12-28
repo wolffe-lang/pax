@@ -51,8 +51,8 @@ esac
 python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
 # FETCH-EIO's test build: each anchor refused when missing or found twice (fetch-fault.py)
 python3 -I -B "$here/mpx6-ext2-cache.d/fetch-fault.py" --selftest || { echo "mpx6-ext2-cache: FAIL fetch-fault.py --selftest"; exit 1; }
-# Whether the cache gives way to a program: the judge of user/elf/gives.c's rows on canned logs. The rows are not booted
-# here yet: they are red until it does.
+# Whether the cache gives way to a program: the judge of user/elf/gives.c's rows on canned logs. The rows are booted
+# by rows.py's `gives`.
 python3 -I -B "$here/mpx6-ext2-cache.d/gives.py" --selftest || { echo "mpx6-ext2-cache: FAIL gives.py --selftest"; exit 1; }
 # pax#957: expected-red rows, each tied to an open issue (FLUSH-HOLD-klockhold among them): the table well formed
 python3 -I -B "$here/expected-red.py" --check || { echo "mpx6-ext2-cache: FAIL tests/expected-red.py --check"; exit 1; }
