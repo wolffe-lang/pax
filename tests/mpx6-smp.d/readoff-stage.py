@@ -219,7 +219,7 @@ REAL = {  # the points in the kernel's own functions: (its text, the same held s
     'tree': [('pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n', 'pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {\n    if barred(i) {\n        // # Safety: as `ro_barred`.\n        unsafe { ro_kept = ro_kept + 1 }\n    }\n'),
              ('    let d = ig(i, I_DEPTH)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
               '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n'),
-             ('ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
+             ('ig_now(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig_now(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
              ('        put_st_now(S_NEXT, i + 1)\n    }\n', '        put_st_now(S_NEXT, i + 1)\n    }\n    rf_making(i)\n')]}
 REAL_MARKS = ('\n        if a0 == 0x5105fd43 { return 0xfffffffffffffff5 }'
               '\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'

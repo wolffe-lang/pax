@@ -33,7 +33,6 @@ SC_LOAD = r'\.atomic_load\(Order\.seq_cst\)'
 # function -> how many plain stores in a frame it has: none is an index word a read before the lock can load
 PLAIN = {'ip': 1,          # an inode's word: which of them may race is TREE-BAR's
          'put_vf': 1,      # the volume records' page
-         'put_side': 1,    # an inode's side word
          'inode_new': 1,   # the inode table's slot, before S_NEXT reaches it
          'frame_for': 1,   # a new table's first entry, before the root names the table
          'install_run': 1, # the same

@@ -521,7 +521,7 @@ pub fn barred(i: u64) -> bool {
 pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
     // I_VW is asked once, whole: `vwords` clears it before it waits for readers, and a second load that found it clear
     // after a first that said an access time is due would take the 0 for not due
-    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
+    if barred(i) || !on_volume(i) || !is_regular(i) || ig_now(i, I_VW) != VW_TAG || !vheld(i) {
         return (0, 0, 0)
     }
     let size = ig(i, I_SIZE)
@@ -604,7 +604,7 @@ fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
     }
     put_side(i, 0)
     let t = now()
-    ip(i, I_MODE, mode)
+    ip_now(i, I_MODE, mode)
     ip(i, I_ATIME, t)
     ip(i, I_MTIME, t)
     ip(i, I_CTIME, t)
@@ -650,7 +650,7 @@ fn inode_free(i: u64) {
     cut(i, 0)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR
     let p = ig(i, I_PARENT)
-    ip(i, I_MODE, 0)
+    ip_now(i, I_MODE, 0)
     unbar_readers(i)
     ip(i, I_NEXT, st(S_FREE))
     put_st(S_FREE, i + 1)
@@ -756,7 +756,7 @@ pub fn snap(i: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) {
 
 /// px56: whether inode `i` is a regular file (what `execve` loads).
 pub fn is_regular(i: u64) -> bool {
-    ig(i, I_MODE) & S_IFMT == S_IFREG
+    ig_now(i, I_MODE) & S_IFMT == S_IFREG // set_mode and chown may be storing its permission bits
 }
 
 /// px56 (pax#95): how many programs run from regular file `i` (each
@@ -2014,7 +2014,7 @@ pub fn link(d: u64, name: u64, len: u64, i: u64) -> u64 {
 /// px36: `chmod`: inode `i`'s twelve permission bits become `perm`'s,
 /// its type kept; ctime moves.
 pub fn set_mode(i: u64, perm: u64) {
-    ip(i, I_MODE, (ig(i, I_MODE) & S_IFMT) | (perm & 0xfff))
+    ip_now(i, I_MODE, (ig(i, I_MODE) & S_IFMT) | (perm & 0xfff))
     if on_volume(i) {
         vmode(i)
         return
@@ -2047,7 +2047,7 @@ pub fn chown(i: u64, uid: u64, gid: u64, outside: bool) {
         if m & S_IXGRP != 0 || outside {
             keep = keep & !S_ISGID
         }
-        ip(i, I_MODE, keep)
+        ip_now(i, I_MODE, keep)
     }
     if on_volume(i) {
         vmode(i)
@@ -2373,7 +2373,7 @@ fn side_addr(i: u64) -> u64 {
 
 fn side(i: u64) -> u64 {
     let a = side_addr(i)
-    if a == 0 { 0 } else { rd(a) }
+    if a == 0 { 0 } else { rd_now(a) }
 }
 
 fn put_side(i: u64, v: u64) {
@@ -2385,7 +2385,7 @@ fn put_side(i: u64, v: u64) {
         if was != v & SD_SHARED {
             put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
         }
-        wr(a, v)
+        wr_now(a, v)
     }
 }
 
@@ -2626,7 +2626,7 @@ fn vwords(v: u64, ino: u64) {
     if i == NONE || !is_regular(i) {
         return
     }
-    ip(i, I_VW, 0)
+    ip_now(i, I_VW, 0)
     let size = volume.size_checked(v, ino)
     if failed(size) {
         return
@@ -2640,7 +2640,7 @@ fn vwords(v: u64, ino: u64) {
     ip(i, I_SIZE, size)
     ip(i, I_VSA, a)
     ip(i, I_VSB, b)
-    ip(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
+    ip_now(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
     unbar_readers(i)
 }
 
@@ -2651,7 +2651,7 @@ fn vforget(v: u64) {
     var i: u64 = 0
     while i < st_now(S_NEXT) {
         if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && is_regular(i) {
-            ip(i, I_VW, 0)
+            ip_now(i, I_VW, 0)
         }
         i += 1
     }
@@ -2661,7 +2661,7 @@ fn vforget(v: u64) {
 /// still hold it (a fetch would find the same bytes there). False after a buffer is given back, fails or its device
 /// goes: the reader then fetches the inode, which finds any failure since.
 fn vheld(i: u64) -> bool {
-    ig(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(vol(i), vino(i), ig(i, I_VSA), ig(i, I_VSB))
+    ig_now(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(vol(i), vino(i), ig(i, I_VSA), ig(i, I_VSB))
 }
 
 fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
@@ -2746,7 +2746,7 @@ fn vdrop(i: u64) {
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR && !is_vroot(i)
     let p = ig(i, I_PARENT)
     put_side(i, 0)
-    ip(i, I_MODE, 0)
+    ip_now(i, I_MODE, 0)
     unbar_readers(i)
     ip(i, I_NEXT, st(S_FREE))
     put_st(S_FREE, i + 1)
@@ -3825,7 +3825,7 @@ pub fn unmount(m: u64) -> u64 {
         if e != 0 { return e } // A failed journal still owns this mount and its buffers.
         unhash(r)
         put_side(r, 0)
-        ip(r, I_MODE, 0)
+        ip_now(r, I_MODE, 0)
         ip(r, I_REFS, 0)
         ip(r, I_NEXT, st(S_FREE))
         put_st(S_FREE, r + 1)
@@ -4198,7 +4198,7 @@ fn adopt(e: u64) {
         } else if m & S_IFMT == S_IFDIR {
             let i = if c == NONE { make_dir(d, a + s, n, m & 0xfff, eu, eg) } else { c }
             if is_dir(i) {
-                ip(i, I_MODE, S_IFDIR | (m & 0xfff))
+                ip_now(i, I_MODE, S_IFDIR | (m & 0xfff))
                 ip(i, I_OWNER, pack(eu, eg))
                 ip(i, I_ATIME, t)
                 ip(i, I_MTIME, t)
