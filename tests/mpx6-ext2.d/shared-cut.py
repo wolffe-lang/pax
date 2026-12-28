@@ -26,6 +26,8 @@ The power is cut by the host, never by a timer:
   stopped;
 - at each stop it also reads fstab's `flushed` (the turns that ran), and the driver reads QEMU's
   query-blockstats for the disk (bytes written, writes, flushes) while the guest is stopped;
+- it reads the guest's tick count too: the flusher's sleep never returns before FLUSH_TICKS ticks, so a stop
+  fewer ticks after the last counted call is that same call reported again (pax#1091), and is let go uncounted;
 - window n is the time between counted stops n and n+1;
 - at the row's cut stop the driver kills QEMU (SIGKILL) while the guest is stopped.
 
@@ -49,6 +51,7 @@ PAGE = 4096
 PAGES = 256
 BOOT_LIMIT = 120     # seconds from QEMU's start to the first flusher stop
 TOTAL_LIMIT = 300    # seconds from QEMU's start to the cut
+FLUSH_TICKS = 500    # kernel/fstab's: the ticks each of the flusher's sleeps asks for
 EPOCH = '1700000000'  # E2FSPROGS_FAKE_TIME, in seconds (2023-11-14 22:13:20 UTC): the same disk bytes on every host
 # The seed's times, set by debugfs after mke2fs -d (which copies the host files' own times, the host's today):
 # modification and change times 2023-11-14 22:13:20, access time 2024-01-01, so the access time is after both and the
@@ -141,10 +144,20 @@ def program_lines(serial_text):
     return out
 
 
+def calls(hits):
+    """The stops that are calls of the flusher's sleep: one fewer than FLUSH_TICKS guest ticks after the last call is
+    that call reported again, since the sleep between two calls lasts at least that long."""
+    out = []
+    for h in hits:
+        if not out or h['ticks'] - out[-1]['ticks'] >= FLUSH_TICKS:
+            out.append(h)
+    return out
+
+
 def windows(hits):
     """The counted stops (READY already written when the guest stopped), and each window between two of them:
     turns, and the disk's bytes written, writes and flushes."""
-    counted = [h for h in hits if h['ready']]
+    counted = [h for h in calls(hits) if h['ready']]
     out = []
     for a, b in zip(counted, counted[1:]):
         out.append(dict(turns=b['flushed'] - a['flushed'],
@@ -157,7 +170,7 @@ def windows(hits):
 def pre_window(hits):
     """The last whole flusher wake-up after the sync and before the writes (both of its stops after SYNCED and before
     WRITING was written): its turns, bytes written, writes and flushes; None when there was none."""
-    pre = [h for h in hits if h.get('synced') and not h.get('writing')]
+    pre = [h for h in calls(hits) if h.get('synced') and not h.get('writing')]
     if len(pre) < 2:
         return None
     a, b = pre[-2], pre[-1]
@@ -220,7 +233,8 @@ def judge(name, spec, obs):
         reasons.append('e2fsck -fn after -fy: exit %r' % obs['fsck_after'])
     data = dict(row=name, mode=spec['mode'], fs=spec['fs'], cpus=spec['cpus'], pages=tally, windows=wins, pre=pre,
                 logged=obs.get('logged'), imap=obs.get('imap'),
-                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']), fsck_first=obs['fsck_first'],
+                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']),
+                repeats=len(obs['hits']) - len(calls(obs['hits'])), fsck_first=obs['fsck_first'],
                 fsck_after=obs['fsck_after'], lines=kinds)
     return not reasons, reasons, data
 
@@ -242,9 +256,11 @@ def parse_symbols(text):
     flushd = one(r'pax_flushd', 'Tt')
     flushed = one(r'_Wfstab\.flushed(?:[.$][0-9a-z]+)?', 'bBdD')
     lo = int(flushd[0], 16)
+    ticks = one(r'pax_tick_count', 'BbDdTt')
     after = [int(r[0], 16) for r in rows if r[1] in 'Tt' and int(r[0], 16) > lo]
     assert after, 'nothing follows pax_flushd'
-    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16))
+    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16),
+                ticks=int(ticks[0], 16))
 
 
 def make_disk(leg, spec):
@@ -392,7 +408,7 @@ python
 import gdb, json, time
 from pathlib import Path
 SERIAL, HITS, GO = Path(%(serial)r), Path(%(hits)r), Path(%(go)r)
-LO, HI, FLUSHED = %(lo)d, %(hi)d, %(flushed)d
+LO, HI, FLUSHED, TICKS = %(lo)d, %(hi)d, %(flushed)d, %(ticks)d
 def reg(n): return int(gdb.parse_and_eval('$' + n)) & ((1 << 64) - 1)
 def u64(a): return int.from_bytes(bytes(gdb.selected_inferior().read_memory(a, 8)), 'little')
 class Sleep(gdb.Breakpoint):
@@ -409,7 +425,7 @@ while True:
     marks = dict(synced=b'SHARED-CUT-SYNCED' in text, writing=b'SHARED-CUT-WRITING' in text,
                  ready=b'SHARED-CUT-READY' in text)
     with HITS.open('a') as f:
-        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), **marks)) + '\n')
+        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), ticks=u64(TICKS), t=time.time(), **marks)) + '\n')
     go = GO / str(n)
     while not go.exists():
         time.sleep(.05)
@@ -444,7 +460,8 @@ def boot(repo, work, name, spec, leg):
     (leg / 'command.json').write_text(json.dumps([str(x) for x in args], indent=2))
     script = leg / 'cut.gdb'
     script.write_text(GDB % dict(kernel=work / 'kernel.elf', port=port, serial=str(serial), hits=str(hits_file),
-                                 go=str(go), lo=sym['lo'], hi=sym['hi'], flushed=sym['flushed'], sleep=sym['sleep']))
+                                 go=str(go), lo=sym['lo'], hi=sym['hi'], flushed=sym['flushed'], sleep=sym['sleep'],
+                                 ticks=sym['ticks']))
     qlog, glog = (leg / 'runner.log').open('wb'), (leg / 'gdb.log').open('wb')
     q = subprocess.Popen([str(x) for x in args], stdout=qlog, stderr=subprocess.STDOUT)
     g = None
@@ -468,9 +485,10 @@ def boot(repo, work, name, spec, leg):
                 h = json.loads(seen[len(hits)])
                 assert h['n'] == len(hits) + 1, h
                 h['stats'] = qmp_stats(sock)
+                fresh = len(calls(hits + [h])) > len(calls(hits))
                 hits.append(h)
-                counted += h['ready']
-                if h['ready'] and counted == spec['cut']:
+                counted += h['ready'] and fresh
+                if h['ready'] and fresh and counted == spec['cut']:
                     (go / str(h['n'])).write_text('hold\n')
                     os.kill(int(pidfile.read_text()), signal.SIGKILL)  # this row's QEMU, from its own pidfile
                     q.wait(timeout=30)
@@ -553,6 +571,8 @@ def run_rows(repo, work, names):
                                              x['turns'], x['wr_bytes'], x['wr_operations'], x['flush_operations'])
                                              for x in w) or 'none'), flush=True)
         if not ok:
+            # Every stop as gdb read it: the row's own files go with the runner.
+            print('E13-HITS %s %s' % (name, json.dumps(obs['hits'], sort_keys=True)), flush=True)
             failed.append(name)
     print('E13-ROWS ran=%d failed=%d%s' % (len(names), len(failed), (' ' + ' '.join(failed)) if failed else ''), flush=True)
     return 1 if failed else 0
@@ -562,9 +582,9 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None):
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, ticks=None):
         return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    stats=stats(b, w, fl))
+                    ticks=(n + 10) * FLUSH_TICKS if ticks is None else ticks, stats=stats(b, w, fl))
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -592,6 +612,14 @@ def selftest():
         ('quiet: a turn and a flush before the writes, nothing written (the always-open plant)', 'E13-QUIET-ext2',
          obs('quiet', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 0)], image('A'), 2,
              pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 1, 0, 0, 1, writing=False)]), True),
+        ('mapped: a stop reported twice inside the wake-up is one call (pax#1091)', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1),
+                                hit(3, True, 3, 10, 1, 1, ticks=12 * FLUSH_TICKS + 3),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: the stops before the writes are one call reported twice', 'E13-MAPPED-ext3',
+         obs('mapped', [hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)], image('B'), 2,
+             pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False,
+                                                                ticks=8 * FLUSH_TICKS + 1)]), False),
         ('mapped: one page wrong', 'E13-MAPPED-ext3',
          dict(good, image=image('B')[:PAGE] + image('A')[PAGE:2 * PAGE] + image('B')[2 * PAGE:]), False),
         ('mapped: an ERROR line', 'E13-MAPPED-ext3',
@@ -662,9 +690,11 @@ def selftest():
     # nm -n's lines as a kernel has them, and the same with the flusher's symbol twice (planted).
     nm = '\n'.join(['ffffffff80124720 T _Wsched.sleep$6549953948ec31ef', 'ffffffff80124900 T _Wsched.sleep_current$0fdb',
                     'ffffffff80176720 T pax_flushd', 'ffffffff80176b70 T _Wfstab.tmpfs_line$5b73',
+                    'ffffffff80301000 T pax_tick_count', 'ffffffff80301008 T pax_tick_delivered',
                     'ffffffff807aa638 B _Wfstab.flushed.s0c119b23b7863c0', 'ffffffff807aa640 b _Wfstab.flushed_not'])
     sym = parse_symbols(nm)
-    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70, flushed=0xffffffff807aa638):
+    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70, flushed=0xffffffff807aa638,
+                   ticks=0xffffffff80301000):
         bad.append(('symbols', sym, None))
     try:
         parse_symbols(nm + '\nffffffff80176f00 T pax_flushd')
@@ -683,7 +713,8 @@ def selftest():
     if stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n') != ([60, 61, 70], [50]):
         bad.append(('stat map, extents', stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n'), None))
     # The gdb script's Python, rendered as a boot renders it, must compile.
-    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4)
+    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4,
+                        ticks=5)
     body = script.split('\npython\n', 1)[1].rsplit('\nend\n', 1)[0]
     try:
         compile(body, 'cut.gdb', 'exec')
