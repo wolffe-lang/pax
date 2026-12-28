@@ -2617,7 +2617,8 @@ fn vbound(v: u64, ino: u64) -> u64 {
 }
 
 /// px267 step 1: volume `v`'s inode `ino`'s read words in its node, when one is bound and regular, read again from the
-/// inode: its size, relatime's answer and the stamp of the buffers that hold it. Cleared first, and left clear when the
+/// inode: its size, relatime's answer (never due while the volume is mounted read-only: no time is set there, pax#1174;
+/// `remount` forgets the words) and the stamp of the buffers that hold it. Cleared first, and left clear when the
 /// inode cannot be read or its buffers are not both in the cache: a read then fetches the inode, as before. Every
 /// change of a volume inode's size or times is followed by this (tests/mpx6-ext2-cache's SIZE-CENSUS).
 fn vwords(v: u64, ino: u64) {
@@ -2630,7 +2631,7 @@ fn vwords(v: u64, ino: u64) {
     if failed(size) {
         return
     }
-    let due = volume.atime_due(v, ino)
+    let due = !volume.mounted_ro(v) && volume.atime_due(v, ino)
     let (a, b) = volume.inode_stamp(v, ino)
     if a == 0 {
         return
@@ -2641,6 +2642,19 @@ fn vwords(v: u64, ino: u64) {
     ip(i, I_VSB, b)
     ip(i, I_VW, VW_TAG | (if due { VW_DUE } else { 0 }))
     unbar_readers(i)
+}
+
+/// pax#1174: the read words of every file of volume `v` forgotten, so each is read again from its inode by the next
+/// locked read: relatime's answer kept in them follows whether the volume may be written. A reader inside a permit that
+/// loaded the word before this answers as before the remount, whose call has not returned.
+fn vforget(v: u64) {
+    var i: u64 = 0
+    while i < st_now(S_NEXT) {
+        if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && is_regular(i) {
+            ip(i, I_VW, 0)
+        }
+        i += 1
+    }
 }
 
 /// px267 step 1: whether volume node `i`'s read words hold: `vwords` set them and the buffers its inode was read from
@@ -3836,7 +3850,9 @@ pub fn remount(m: u64, ro: bool) -> u64 {
         return if ro { neg(EINVAL) } else { 0 }
     }
     writeback_vol(v)
-    volume.remount(v, ro, now_s())
+    let r = volume.remount(v, ro, now_s())
+    vforget(v) // whatever it answered: a remount whose last write failed has still changed whether the volume is written
+    r
 }
 
 /// pax#912: whether a record's pages, touched through a shared writable

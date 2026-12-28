@@ -535,7 +535,7 @@ T7	tree	inode	I_ROOT	klock+read	tree: a file's bytes (size, index, frames, archi
 T7	tree	inode	I_SIZE	klock+read	tree: a file's bytes (size, index, frames, archive backing); before the lock: changed only with the inode's readers barred
 T7	tree	inode	I_VSA	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
 T7	tree	inode	I_VSB	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
-T7	tree	inode	I_VW	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
+T7	tree	inode	I_VW	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: set only with the inode's readers barred, cleared at any time (a reader that meets the clear takes the lock)
 T9	tree	side	*	klock+read	tree: volume records (side word, hash, eviction cursor); before the lock: an inode's volume and number are set before a descriptor names it and cleared after its readers are gone
 T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_HAND	klock	tree: clean page clock record
