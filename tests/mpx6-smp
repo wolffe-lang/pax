@@ -215,7 +215,8 @@
 #     (tests/mpx6-smp.d/readoff-probe.h, readoff-runtime.py);
 #   - the readfast kind (`readfast`, the same image, at 4 and 16, with an ext2 volume): the same rows on the kernel's own
 #     answer to a small pread64, and READ-TAKEN, READ-SAME, READ-REFUSE, READ-RACE-UNMAP, READ-LATE-CLOSE, -OPEN,
-#     READ-RACE-DUE, READ-INODE-PUBLISH;
+#     READ-RACE-DUE, READ-INODE-PUBLISH; PAIR-MIX interleaves 4,096 clocks, crossing reads and empty wakes,
+#     checking the bytes and the separate counts (pair-dispatch.py);
 #   - the wake answer, a private futex wake that finds nobody answered before the kernel lock: in the clock kind's boots
 #     WAKE-FAST-TAKEN, -FORKED, -SLOT, -REFUSE and -NOLOST (tests/mpx6-smp.d/fwake-probe.h, fwake-runtime.py: how many are
 #     answered, what must not be, and no lost wake between waiters and wakers on every processor); in the rp3b kind's
@@ -377,6 +378,7 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fcount-static.py . || rc=1 # FUTEX-COUNT-STATIC
 python3 -I -B tests/mpx6-smp.d/fwake-static.py . || rc=1 # WAKE-FENCE-STATIC
+python3 -I -B tests/mpx6-smp.d/pair-dispatch.py . || rc=1 # PAIR-DISPATCH-STATIC and its three controls
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/owncall.py preflight . || rc=1

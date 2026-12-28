@@ -568,7 +568,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'CLOCK-FAST-FILE', 'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP',
         'READ-RACE-DUP', 'READ-RACE-GROW', 'READ-RACE-TRUNC', 'READ-RACE-CLOSE', 'READ-RACE-WRITE', 'READ-DRAIN',
         'READ-SHORT-PROMISE', 'READ-RACE-EXEC', 'READ-TAKEN', 'READ-SAME', 'READ-REFUSE', 'READ-RACE-UNMAP',
-        'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-RACE-DUE', 'READ-INODE-PUBLISH']
+        'READ-LATE-CLOSE', 'READ-LATE-OPEN', 'READ-RACE-DUE', 'READ-INODE-PUBLISH', 'PAIR-MIX']
 
 # MEM-RSS-CHECK (the rsscheck kind): the probe's steps in order (rss-probe.h), the test kernel's word line, and the
 # least comparisons (the threads step alone makes 1,000 munmaps) and frees (six children's spaces) a green boot shows
@@ -2297,6 +2297,9 @@ elif a.kind in ('readoff', 'readfast'):
     ro = runpy.run_path(str(pathlib.Path(__file__).with_name('readoff-runtime.py')))
     for row, why in ro['evaluate'](text, not a.halted or bool(bad_lines()), a.kind == 'readfast').items():
         say(row, why, [ro['info'](text, row)])
+    if a.kind == 'readfast':
+        pair = runpy.run_path(str(pathlib.Path(__file__).with_name('pair-dispatch.py')))
+        say('PAIR-MIX', *pair['mix'](text, not a.halted or bool(bad_lines())))
 elif a.kind == 'remap':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     rm = runpy.run_path(str(pathlib.Path(__file__).with_name('remap-runtime.py')))

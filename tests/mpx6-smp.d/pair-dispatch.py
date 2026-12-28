@@ -39,6 +39,24 @@ def faults(source, report):
     return why
 
 
+def mix(text, stopped):
+    """The readfast probe's 4,096 triples, including two independent counts of reads."""
+    lines = [s for s in text.splitlines() if s.startswith('PAIR-MIX ')]
+    if len(lines) != 1:
+        return (['duplicate mixed calls' if lines else 'missing mixed calls'], [])
+    m = re.fullmatch(r'PAIR-MIX rounds 4096 reads (\d+) observed (\d+) wakes (\d+) clocks (\d+) bad 0', lines[0])
+    if not m:
+        return (['malformed line or wrong result'], lines)
+    reads, shown, wakes, clocks = map(int, m.groups())
+    why = ['timeout or unexpected kernel diagnostic'] if stopped else []
+    if reads != shown:
+        why.append('the two read counts disagree')
+    for name, n in [('reads', reads), ('wakes', wakes), ('clocks', clocks)]:
+        if not 4055 <= n <= 4096:
+            why.append(f'{n} fast {name}, want 4055 to 4096')
+    return why, lines
+
+
 def main(root):
     src = (root / 'kernel/fastcall/fastcall.lu').read_text()
     proc = (root / 'kernel/procfs/procfs.lu').read_text()
