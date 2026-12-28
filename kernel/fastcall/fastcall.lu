@@ -154,7 +154,6 @@ fn compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
 
 /// The wake's compute (`compute`'s shape): 0 stands when nobody waits on the word, by its count alone (the header).
 fn wake_compute(f: u64) -> (u64, bool, u64, u64, u64) {
-    percpu.fence() // the caller's store to the word is visible before the count is read
     let waiting = sched.fcount_peek(paging.live(), word(f, W_RDI))
     (0, waiting == 0, 0, 0, 0)
 }
