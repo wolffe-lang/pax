@@ -200,6 +200,16 @@ def readcoh_take(size_bad=(), atime=None, end=True):
     return text + "halt\n"
 
 
+def readro_take(due=1000, ahead=1000, moved=0, remount=(1, 0, 0), end=True):
+    """A canned boot of `churn readro /mnt`: the reads answered before the lock for each file, whether the due file's
+    access time moved while read-only, the three legs after the remount, init's end, the halt and the books."""
+    text = f"readro: due answered {due} of 1000 moved {moved}\nreadro: ahead answered {ahead} of 1000 moved 0\n"
+    text += "".join(f"readro: remount {leg} moved {m}\n" for leg, m in zip(("due", "second", "ahead"), remount))
+    if end:
+        text += "readro: end\n"
+    return text + "".join(readcoh_take().splitlines(True)[len(READCOH_SIZE) + len(READCOH_ATIME) + 1:])
+
+
 CENSUS_CALLS = ("set_size", "truncate", "zero_range", "touch", "set_times")
 
 
@@ -832,6 +842,25 @@ def main():
     ]
     for title, takes, boots, failed, expect in readcoh:
         good += check(rows, title, takes, boots, failed, expect, "readcoh", "readcoh")
+    lf, rm = "PREAD-RO-LOCKFREE", "PREAD-RO-REMOUNT"
+    readro = [
+        ("both files' reads answered before the lock, the due time set after the remount: both rows pass",
+         [readro_take(due=997)], 1, 0, {lf: ["PASS"], rm: ["PASS"]}),
+        ("none of the due file's reads (a read-only volume's file owes an access time): the first row fails",
+         [readro_take(due=0)], 1, 1, {lf: ["FAIL"], rm: ["PASS"]}),
+        ("none of either file's (nothing counted): the first row fails", [readro_take(due=0, ahead=0)], 1, 1,
+         {lf: ["FAIL"], rm: ["PASS"]}),
+        ("an access time moved on the read-only volume: the first row fails", [readro_take(moved=1)], 1, 1,
+         {lf: ["FAIL"], rm: ["PASS"]}),
+        ("no move after the remount (the node's words outlive it): the second row fails",
+         [readro_take(remount=(0, 0, 0))], 1, 1, {lf: ["PASS"], rm: ["FAIL"]}),
+        ("a move on the second read after the remount: the second row fails", [readro_take(remount=(1, 1, 0))], 1, 1,
+         {lf: ["PASS"], rm: ["FAIL"]}),
+        ("no end line: both rows fail, and C1", [readro_take(end=False)], 1, 3,
+         {lf: ["FAIL"], rm: ["FAIL"], "C1-readro": ["FAIL"]}),
+    ]
+    for title, takes, boots, failed, expect in readro:
+        good += check(rows, title, takes, boots, failed, expect, "readro", "readro")
     good += check_size_census()
     eio, c1, c2, c5 = "FETCH-EIO", "C1-fetchfault", "C2-fetchfault", "C5-fetchfault"
     others = {c1: ["PASS"], c2: ["PASS"], c5: ["PASS"]}
@@ -999,7 +1028,7 @@ def main():
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
     good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(twin) + len(fault) + len(stat) + len(iocases) + len(readcoh) + 1 + 1
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(twin) + len(fault) + len(stat) + len(iocases) + len(readcoh) + len(readro) + 1 + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
