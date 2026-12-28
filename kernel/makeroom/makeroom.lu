@@ -158,10 +158,15 @@ pub fn turn() -> bool {
 }
 
 /// Whether `make` could help a request of root's for `asked` frames when `more` come from elsewhere (the disk cache, and
-/// what is kept for the caller): asked before any of that is taken, so that it is not taken for nothing.
+/// what is kept for the caller): asked before any of that is taken, so that it is not taken for nothing. That no ordinary
+/// program is left to end is said here, for `make` is not asked then.
 pub fn may(asked: u64, more: u64) -> bool {
     let (s, held, all) = most(caller())
-    s != sched.SLOTS && frames.available() + more + all >= asked && !too_large(asked, held)
+    if s == sched.SLOTS {
+        none_left()
+        return false
+    }
+    frames.available() + more + all >= asked && !too_large(asked, held)
 }
 
 /// The real user id of the running program's owner, 0 when there is none.
