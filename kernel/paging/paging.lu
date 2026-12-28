@@ -87,8 +87,8 @@
 //! every call, because wolf had no module state, wolf-lang#529). The
 //! PML4's physical address is still an argument: `build` fills
 //! structures that are not live yet. Table entries are read and written
-//! with `read_volatile`/`write_volatile`: the processor's page walker
-//! reads them behind the compiler's back.
+//! atomically (acquire, release): the processor's page walker reads them
+//! behind the compiler's back, and `user_leaf` before the kernel lock.
 //!
 //! Flag values, masks and sizes are module `const`s (px05; px03 wrote
 //! them as literals, wolf-lang#560). The flags other modules use are
@@ -278,13 +278,14 @@ pub fn bound(which: int) -> u64 {
 fn entry(t: u64, i: u64) -> u64 {
     // # Safety: `t` is a page table this module allocated (or the live
     // PML4), a usable frame mapped in the HHDM; i < 512 keeps it inside.
-    unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).read_volatile() }
+    unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).atomic_load(Order.acquire) }
 }
 
 /// Write entry `i` of the table at physical `t`.
 fn set_entry(t: u64, i: u64, v: u64) {
-    // # Safety: as `entry`.
-    unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).write_volatile(v) }
+    // # Safety: as `entry`. Atomic: `user_leaf` loads it before the kernel lock, as the processor's own walk does, and
+    // who finds a table here finds its entries.
+    unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).atomic_store(v, Order.release) }
 }
 
 /// The word of the PML4 at physical `pml4` that holds its space's resident count (`RSS_SLOT`'s entry).
