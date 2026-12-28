@@ -434,11 +434,10 @@ def stopped(e):
 gdb.events.stop.connect(stopped)
 sleep = Sleep('*%(sleep)d', type=gdb.BP_HARDWARE_BREAKPOINT)
 wake, wake_frame = None, None
-n = 0
+n, repeated = 0, False
 while True:
     entry, event = None, None
     gdb.execute('continue')
-    n += 1
     # Read before anything else: READY counts only if it was written before this stop.
     text = SERIAL.read_bytes()
     marks = dict(synced=b'SHARED-CUT-SYNCED' in text, writing=b'SHARED-CUT-WRITING' in text,
@@ -452,18 +451,22 @@ while True:
     except gdb.error as exc:
         print('E13 stop trace:', exc)
         pc = None
-    with HITS.open('a') as f:
-        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), monotonic_ns=time.monotonic_ns(),
-                                pc=pc, entry=entry, event=event, sleep_bp=sleep.number,
-                                return_watched=frame is not None and frame == wake_frame, returns=returns,
-                                **marks)) + '\n')
-    go = GO / str(n)
-    while not go.exists():
-        time.sleep(.05)
-    if go.read_text().strip() == 'hold':
-        # Stay stopped: the driver cuts the power with the guest frozen here.
-        while True:
-            time.sleep(1)
+    record = dict(flushed=u64(FLUSHED), t=time.time(), monotonic_ns=time.monotonic_ns(),
+                  pc=pc, entry=entry, event=event, sleep_bp=sleep.number,
+                  return_watched=frame is not None and frame == wake_frame, returns=returns, **marks)
+    repeat = marks['ready'] and not repeated
+    for replay in ((False, True) if repeat else (False,)):
+        n += 1
+        with HITS.open('a') as f:
+            f.write(json.dumps(dict(record, n=n, replay=replay)) + '\n')
+        go = GO / str(n)
+        while not go.exists():
+            time.sleep(.05)
+        if go.read_text().strip() == 'hold':
+            # Stay stopped: the driver cuts the power with the guest frozen here.
+            while True:
+                time.sleep(1)
+    repeated = repeated or repeat
 end
 '''
 
