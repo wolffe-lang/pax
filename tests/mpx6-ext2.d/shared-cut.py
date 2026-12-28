@@ -401,6 +401,7 @@ class Sleep(gdb.Breakpoint):
         return LO <= u64(reg('rsp')) < HI
 Sleep('*%(sleep)d', type=gdb.BP_HARDWARE_BREAKPOINT)
 n = 0
+repeated = False
 while True:
     gdb.execute('continue')
     n += 1
@@ -413,6 +414,14 @@ while True:
     go = GO / str(n)
     while not go.exists():
         time.sleep(.05)
+    if marks['ready'] and not repeated:
+        repeated = True
+        n += 1
+        with HITS.open('a') as f:
+            f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), **marks)) + '\n')
+        go = GO / str(n)
+        while not go.exists():
+            time.sleep(.05)
     if go.read_text().strip() == 'hold':
         # Stay stopped: the driver cuts the power with the guest frozen here.
         while True:
