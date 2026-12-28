@@ -1675,8 +1675,9 @@ static void row_retfast(void) {
 
 /* --- SIG-PROMPT (`sigprompt`) ------------------------------------------------------------- */
 /* A signal raised on one processor is taken by a thread running on another at that thread's next return to ring 3
-   (rows.py's SIG-PROMPT). A process of two threads: its main thread, on CPU 0, blocks SIGUSR2 and raises; its second
-   thread, on CPU 1, blocks nothing and calls getppid in a loop (mode 1) or spins in ring 3 (mode 2). A SIGUSR1 by
+   (rows.py's SIG-PROMPT). A process of two threads, alone on four processors and so each on its own (nothing pins
+   them: the kernel ignores sched_setaffinity): its main thread blocks SIGUSR2 and raises; its second
+   thread blocks nothing and calls getppid in a loop (mode 1) or spins in ring 3 (mode 2). A SIGUSR1 by
    tgkill is the second thread's own; a SIGUSR2 by kill is the process's, whose only taker is the second thread, not
    its leader. SP_SAMPLES raises of each of the four: a call-loop sample prints the loop's count read before the raise,
    read right after it returns and read in the handler (`before B after A at H`), a spinner sample the TSC from just
@@ -1689,8 +1690,7 @@ __attribute__((force_align_arg_pointer)) static void h_prompt(int s) {
 }
 static void sp_target(void *arg) {
     (void)arg;
-    U cpu1 = 2, set = 1ul << (SIGUSR2 - 1);
-    sc(NR_SETAFFINITY, 0, 8, &cpu1);
+    U set = 1ul << (SIGUSR2 - 1);
     sc6(NR_SIGPROCMASK, 1, (L)&set, 0, 8, 0, 0); /* SIG_UNBLOCK: the main thread's mask came with the clone */
     G->t2 = (U)gettid(); G->tready = 1;
     for (;;) {
@@ -1707,8 +1707,7 @@ static void row_sigprompt(void) {
     L cp = fork();
     if (!cp) {
         static const char *const cases[4] = { "call thread", "call process", "spin thread", "spin process" };
-        U cpu0 = 1, set = 1ul << (SIGUSR2 - 1);
-        sc(NR_SETAFFINITY, 0, 8, &cpu0);
+        U set = 1ul << (SIGUSR2 - 1);
         sc6(NR_SIGPROCMASK, 0, (L)&set, 0, 8, 0, 0); /* SIG_BLOCK */
         on(SIGUSR1, h_prompt);
         on(SIGUSR2, h_prompt);

@@ -241,8 +241,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            anywhere; `SMP-SHARE done`.
   sigprompt   SIG-PROMPT   (the shipped kernel, at 4) a signal raised on one processor is taken by a thread running on
                            another at that thread's next return to ring 3, whatever the return's fast way skips: a
-                           process of two threads, its main thread on CPU 0 blocking SIGUSR2 and raising, its second on
-                           CPU 1 calling getppid in a loop or spinning in ring 3; 20 raises of each of a tgkill SIGUSR1
+                           process of two threads, its main thread blocking SIGUSR2 and raising, its second
+                           calling getppid in a loop or spinning in ring 3; 20 raises of each of a tgkill SIGUSR1
                            (the thread's own) and a kill SIGUSR2 (the process's, the second thread its only taker) at
                            each. Each taken (`taken no`: no handler within a second), by the second thread, as the
                            signal sent; in the loop at most 2 calls past the count read as the raise returned (`at H`

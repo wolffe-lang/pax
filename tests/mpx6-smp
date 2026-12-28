@@ -709,7 +709,7 @@ for tier in $tiers; do
                 BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-share-$n.log" "$fw" "$img/share.iso" 180 0 --kind share --smp "$n" -- -smp "$n" -m 512
             done
         fi
-        # SIG-PROMPT: signals raised on CPU 0 taken by a thread on CPU 1 at its next return to ring 3, at 4
+        # SIG-PROMPT: signals raised by one thread taken by another, running, at its next return to ring 3, at 4
         if asked sigprompt; then
             BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-sigprompt-4.log" "$fw" "$img/sigprompt.iso" 180 0 --kind sigprompt --smp 4 -- -smp 4 -m 512
         fi
