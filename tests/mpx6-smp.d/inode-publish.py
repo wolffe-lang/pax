@@ -133,7 +133,7 @@ def clause_d(fns, why):
 
 def clause_e(fns, why):
     t = text(fns, ('tree', 'read_ready'))
-    if t.count('I_VW') != 1 or not re.search(r'\|\| ig\(i, I_VW\) != VW_TAG \|\| !vheld\(i\) \{', t):
+    if t.count('I_VW') != 1 or not re.search(r'\|\| ig_now\(i, I_VW\) != VW_TAG \|\| !vheld\(i\) \{', t):
         why.append('(e) tree.read_ready does not decide on I_VW by one load of the whole word, before vheld')
 
 
@@ -181,7 +181,7 @@ fn known(i: u64) {
     if i >= st_now(S_NEXT) { panic.fail("tree: no inode", i) }
 }
 pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
-    if barred(i) || !on_volume(i) || !is_regular(i) || ig(i, I_VW) != VW_TAG || !vheld(i) {
+    if barred(i) || !on_volume(i) || !is_regular(i) || ig_now(i, I_VW) != VW_TAG || !vheld(i) {
         return (0, 0, 0)
     }
     (n, off, 0)
@@ -273,7 +273,7 @@ def selftest():
         ('no second load of the sequence', [(FILES, ' || now_at(a, A_FDSEQ) != s', '')], '(d) files.read_node does not read'),
         ('an odd sequence taken', [(FILES, 's % 2 != 0 || ', '')], '(d) files.read_node does not read'),
         ('a word read after the check', [(FILES, '    rf(n)\n', '    rf(now_at(a, fdw(fd, D_NODE)))\n')], '(d) files.read_node does not read'),
-        ('the due bit loaded again (the parent)', [(TREE, 'ig(i, I_VW) != VW_TAG || !vheld(i)', '!vheld(i) || ig(i, I_VW) & VW_DUE != 0')], '(e) tree.read_ready'),
+        ('the due bit loaded again (the parent)', [(TREE, 'ig_now(i, I_VW) != VW_TAG || !vheld(i)', '!vheld(i) || ig(i, I_VW) & VW_DUE != 0')], '(e) tree.read_ready'),
         ('the word asked twice', [(TREE, '    (n, off, 0)\n', '    if ig(i, I_VW) & VW_DUE != 0 { return (0, 0, 0) }\n    (n, off, 0)\n')], '(e) tree.read_ready'),
         ('the sequence stored weaker', [(FILES, 'atomic_store(v, Order.seq_cst)', 'atomic_store(v, Order.release)')], '(d) files.put_seq is not'),
     ]
