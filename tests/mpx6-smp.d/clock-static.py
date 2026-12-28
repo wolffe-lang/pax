@@ -162,7 +162,10 @@ def clause_e(fns):
     for k in sorted(reach(fns, ('fastcall', 'compute'), {k[0] for k in fns})):
         if k == copy:
             continue
-        b = body(fns, k).replace('percpu.fence()', '')
+        b = body(fns, k)
+        if k == ('percpu', 'fence'):
+            # The walk reaches the definition. Ignore only this zero-add, not other stores in the function.
+            b = b.replace('((mine() + FENCE_WORD) as *u64).atomic_add(0, Order.seq_cst)', '', 1)
         m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
