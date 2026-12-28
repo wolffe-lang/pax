@@ -461,9 +461,9 @@ def producers(fns, tc=None, ow=None):
             c = callee(body, d.start())
             inside_put = name in ('put_field', 'revoke_written') and mod == 'sched' and \
                 re.search(r'\boff == $', body[:d.start()])
-            if c not in ('field', 'put_field') and not inside_put:
-                why.append(f'(P1) {mod}.{name} uses Thread.{d[1]} outside field and put_field')
-        poke = re.search(r'percpu\.put\(record\(\w+\), percpu\.POKED, 1\)', body) if mod == 'smp' else None
+            if c not in ('field', 'duty', 'put_field') and not inside_put:
+                why.append(f'(P1) {mod}.{name} uses Thread.{d[1]} outside field, duty and put_field')
+        poke = re.search(r'percpu\.put_poked\(record\(\w+\), 1\)', body) if mod == 'smp' else None
         if poke and not 0 <= body.find('percpu.revoke(') < poke.start():
             why.append(f'(P2) smp.{name} sends RESCHED without percpu.revoke before it')
         if SETTER.search(body) and f'{mod}.{name}' not in tc:
@@ -678,7 +678,7 @@ pub fn raise(t: u64) {
 ''',
     'kernel/smp/smp.lu': '''pub fn reach(i: u64) {
     percpu.revoke(record(i), 0)
-    percpu.put(record(i), percpu.POKED, 1)
+    percpu.put_poked(record(i), 1)
     ipi.send(i)
 }
 ''',
@@ -773,8 +773,8 @@ def selftest():
         ('a stale reason', {**GOOD, 'kernel/signal/signal.lu': 'fn enter(f: u64) {\n    x()\n}\n'}, ['(P3) stale entry signal.enter'], [],
          {'signal.enter': 'self'}),
         ('RESCHED without the revoke', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n', ''), ['(P2) smp.reach'], []),
-        ('the revoke after the POKED store', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n    percpu.put(record(i), percpu.POKED, 1)\n',
-                                                  '    percpu.put(record(i), percpu.POKED, 1)\n    percpu.revoke(record(i), 0)\n'), ['(P2) smp.reach'], []),
+        ('the revoke after the POKED store', edit('kernel/smp/smp.lu', '    percpu.revoke(record(i), 0)\n    percpu.put_poked(record(i), 1)\n',
+                                                  '    percpu.put_poked(record(i), 1)\n    percpu.revoke(record(i), 0)\n'), ['(P2) smp.reach'], []),
     ]
     ks = GOOD['kernel/sched/sched.lu'] + KEYS_GOOD
     kgood = {**GOOD, 'kernel/sched/sched.lu': ks}

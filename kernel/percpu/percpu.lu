@@ -267,6 +267,19 @@ pub fn put(rec: u64, off: u64, v: u64) {
     unsafe { ((rec + off) as *u64).write_volatile(v) }
 }
 
+/// Whether a RESCHED sent to record `rec`'s processor has not been taken (POKED): stored by its sender on another
+/// processor and by the one that takes it, both under the kernel lock, and loaded by an answer before it. The word says
+/// all there is, so relaxed.
+pub fn poked(rec: u64) -> u64 {
+    // # Safety: as `get`; one aligned word.
+    unsafe { ((rec + POKED) as *u64).atomic_load(Order.relaxed) }
+}
+
+pub fn put_poked(rec: u64, v: u64) {
+    // # Safety: as `poked`.
+    unsafe { ((rec + POKED) as *u64).atomic_store(v, Order.relaxed) }
+}
+
 /// Record `rec`'s open-permit word as another processor asks for it: after its own store of whatever would refuse the
 /// permit's reader (an inode's bar, a return duty), and the reader opens the permit before it asks for that. All four
 /// are sequentially consistent, so at least one sees the other.

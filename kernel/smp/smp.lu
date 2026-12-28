@@ -613,7 +613,7 @@ pub fn runners_mask() -> u64 {
 /// clear), POKED set first. The caller holds the kernel lock.
 pub fn resched(i: u64) {
     percpu.revoke(record(i), 0) // px259 (Car 3b): a reschedule is a return duty: whatever permit is open there
-    percpu.put(record(i), percpu.POKED, 1)
+    percpu.put_poked(record(i), 1)
     apic.send_fixed(apic_of(i), RESCHED_VECTOR)
 }
 
@@ -624,7 +624,7 @@ pub fn resched(i: u64) {
 pub fn took_resched() {
     apic.eoi()
     percpu.count(percpu.RESCHED)
-    percpu.put(percpu.mine(), percpu.POKED, 0)
+    percpu.put_poked(percpu.mine(), 0)
 }
 
 /// The processors whose record says IDLE now.
