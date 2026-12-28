@@ -44,6 +44,7 @@
      gives: SCENE others: N grabs M refills                     (kept)
      gives: SCENE requests: T telling, R refused; V say nothing (kept)
      gives: SCENE rounds N: with one that ran R                 (turn)
+     gives: SCENE the longest round took T ms of A              (turn: for the reader, not judged)
      gives: SCENE starts N: processes P killed K                (books)
      gives: SCENE available A then B then C                     (books: before, after the first half, after all)
      gives: SCENE taker: N MiB, refused M                       (rescue)
@@ -76,6 +77,8 @@
 #define STARTS 30
 #define NEED 56
 #define SERIES 10
+#define AWHILE 60000 /* ms: how long `turn` waits for a round and `kept` for its requests. No row asks for speed, and a
+                        guest without KVM is some eight times slower */
 #define TAKES 16
 #define INSIDE (4 * PAGE)
 static struct { /* shared with the children */
@@ -284,7 +287,7 @@ static void ask_exec(void)
 static void turns(int me)
 {
     for (int k = 1; k <= ROUNDS; k++) {
-        long until = now_ms() + 20000;
+        long until = now_ms() + 2 * AWHILE;
         while (S->round != k && now_ms() < until)
             ;
         S->ran[me] = begin(-1) == 1;
@@ -363,7 +366,7 @@ static long closed(void) { return S->cached - S->base - (FILE_BYTES >> 10) - 102
    the others may have had it all, and it was true. */
 static void ask_many(void)
 {
-    long until = now_ms() + 25000;
+    long until = now_ms() + AWHILE;
     int granted = 0;
     while (now_ms() < until && (granted + S->refused < REQUESTS || (!S->refused && (S->grabs < 400 || S->refills < 8)))) {
         long before = closed();
@@ -389,7 +392,7 @@ static void grabs(void)
 {
     char *m[64];
     int pax = on_pax();
-    long until = now_ms() + 25000;
+    long until = now_ms() + AWHILE + 5000;
     while (!S->stop && now_ms() < until) {
         int n = 0;
         while (n < 64 && !S->stop && (!pax || (fresh() && S->nowfree - S->promised >= FLOOR + 80)) &&
@@ -404,7 +407,7 @@ static void grabs(void)
 /* And one that fills the cache again through mappings. */
 static void refills(void)
 {
-    long until = now_ms() + 25000;
+    long until = now_ms() + AWHILE + 5000;
     for (int k = 0; !S->stop && now_ms() < until; k = (k + 1) % 32) {
         int f = open_file(k);
         touch(f);
@@ -610,12 +613,15 @@ static int run(void)
     tell(&asker);
     if (turn) {
         int good = 0;
+        long longest = 0;
         tell(&more[0]);
         for (int k = 1; k <= ROUNDS; k++) {
-            long until = now_ms() + 15000;
+            long began = now_ms(), until = began + AWHILE;
             S->round = k;
             while ((S->done[0] != k || S->done[1] != k) && now_ms() < until)
                 usleep(1000);
+            if (now_ms() - began > longest)
+                longest = now_ms() - began;
             good += S->ran[0] || S->ran[1];
             S->ran[0] = S->ran[1] = 0;
             again(n);
@@ -624,6 +630,7 @@ static int run(void)
         if (good == ROUNDS)
             S->err = S->sig = 0; /* one of two may be refused */
         say("gives: %s rounds %d: with one that ran %d\n", scene, ROUNDS, good);
+        say("gives: %s the longest round took %ld ms of %d\n", scene, longest, AWHILE);
         taken(&more[0]);
         finish(&more[0]);
     }
@@ -635,7 +642,7 @@ static int run(void)
         half = settled("\nMemAvailable:");
         S->round = 1;
     }
-    for (long until = now_ms() + 30000; kept && !readable(asker.up, 0) && now_ms() < until; sched_yield())
+    for (long until = now_ms() + AWHILE + 5000; kept && !readable(asker.up, 0) && now_ms() < until; sched_yield())
         look();
     int came = taken(&asker);
     for (int i = 0; rescue && !S->grabs && i < 2000; i++)
