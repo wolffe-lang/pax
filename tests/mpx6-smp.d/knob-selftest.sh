@@ -21,7 +21,7 @@
 #                       (share, asked only, among them: it boots at every processor, as leave does; px166, stage 3a: rank,
 #                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked;
 #                       the text kind's text-reads, text-fail and text-cap, at 16 as asked: /proc/pax-cpus past a frame;
-#                       sigprompt, which boots at 4 and pins its two threads to CPUs 0 and 1)
+#                       sigprompt, which boots at 4)
 #   KNOB-ROWS-REFUSED   SMP_ROWS_CAP 0, a word or 65 refused, and 4 under the hosted run (GITHUB_ACTIONS=true):
 #                       tests/mpx6-smp exits 2 with the knob's own refusal line, before any self-test or build
 set -uo pipefail
