@@ -396,43 +396,43 @@
     "needed": "none beyond it: the end holds the kernel lock; a panic may not, and its STOP is best effort, bounded, never waited past"
   },
   {
-    "site": "kernel/keys/keys.lu:202",
+    "site": "kernel/keys/keys.lu:201",
     "function": "give",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:223",
+    "site": "kernel/keys/keys.lu:222",
     "function": "attach",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:260",
+    "site": "kernel/keys/keys.lu:259",
     "function": "event",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:270",
+    "site": "kernel/keys/keys.lu:269",
     "function": "detach",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:310",
+    "site": "kernel/keys/keys.lu:309",
     "function": "open",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:339",
+    "site": "kernel/keys/keys.lu:338",
     "function": "close",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/keys/keys.lu:364",
+    "site": "kernel/keys/keys.lu:363",
     "function": "pull",
     "protection": "reader allocation/lifetime, keyboard identities, each keyboard's keys down and per-reader event rings",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
