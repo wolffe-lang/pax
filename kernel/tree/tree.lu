@@ -2911,7 +2911,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
     if at_stop == 0 { pg = 0 } else { r = at_stop }
     var got: u64 = 0
     var passed: u64 = 0 // chains gone through: one more than there are, for the first was entered in its middle
-    var spare = n * 4 + 2048
+    var spare = n * 400 + 2048
     var spared = false
     while got < n && (passed <= BUCKETS || spared) {
         if passed > BUCKETS {
