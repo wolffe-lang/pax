@@ -163,7 +163,7 @@
   [
     "irq-save",
     "kernel/block/block.lu",
-    2969,
+    2986,
     "gap",
     "let _off = unsafe { pax_irq_save() }"
   ],
@@ -1310,13 +1310,6 @@
   ],
   [
     "global",
-    "kernel/jdue/jdue.lu",
-    8,
-    "<module>",
-    "var due: u64 = 0"
-  ],
-  [
-    "global",
     "kernel/journal/journal.lu",
     275,
     "<module>",
@@ -2025,21 +2018,21 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    663,
+    664,
     "unmap_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    892,
+    893,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1512,
+    1513,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -2165,161 +2158,161 @@
   [
     "global",
     "kernel/sched/sched.lu",
-    838,
+    846,
     "<module>",
     "var sig_set: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    839,
+    847,
     "<module>",
     "var sig_merged: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    840,
+    848,
     "<module>",
     "var sig_taken: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    841,
+    849,
     "<module>",
     "var sleep_pending: u64 = 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1804,
+    1812,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1858,
+    1866,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1886,
+    1894,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1921,
+    1929,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1942,
+    1950,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2448,
+    2456,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2770,
+    2778,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2847,
+    2855,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2890,
+    2898,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2910,
+    2918,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2982,
+    2990,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3018,
+    3026,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3030,
+    3038,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3092,
+    3100,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3106,
+    3114,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3127,
+    3135,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3144,
+    3152,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3174,
+    3182,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4638,
+    4646,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2683,84 +2676,84 @@
   [
     "global",
     "kernel/timer/timer.lu",
-    148,
+    149,
     "<module>",
     "var spurious_seen: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    149,
+    150,
     "<module>",
     "var lapic_started: bool = false"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    150,
+    151,
     "<module>",
     "var measured_hz: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    151,
+    152,
     "<module>",
     "var armed_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    152,
+    153,
     "<module>",
     "var mark_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    153,
+    154,
     "<module>",
     "var mark_ticks: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    154,
+    155,
     "<module>",
     "var marked: bool = false"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    155,
+    156,
     "<module>",
     "var follow: bool = false"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    157,
+    158,
     "<module>",
     "var last_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    159,
+    160,
     "<module>",
     "var last_tsc: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    160,
+    161,
     "<module>",
     "var tsc_mult: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    161,
+    162,
     "<module>",
     "var tsc_steady: bool = false"
   ],
@@ -3670,112 +3663,119 @@
   [
     "assembly-state",
     "boot/isr.S",
-    732,
-    "pax_cpu0",
+    726,
+    "pax_journal_due",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
     735,
-    "pax_ap_boot",
+    "pax_cpu0",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
     738,
+    "pax_ap_boot",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    741,
     "pax_ap_holds",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    752,
+    755,
     "pax_lat",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    755,
+    758,
     "pax_lat_hist",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    758,
+    761,
     "pax_lat_sys",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    761,
+    764,
     "pax_lat_vec",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    764,
+    767,
     "pax_lat_slot",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    768,
+    771,
     "pax_ist1_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    771,
+    774,
     "pax_ist1_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    776,
+    779,
     "pax_ist2_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    779,
+    782,
     "pax_ist2_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    781,
+    784,
     "pax_ist3_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    784,
+    787,
     "pax_ist3_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    787,
+    790,
     "pax_ist4_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    790,
+    793,
     "pax_ist4_top",
     ".section .bss"
   ],
