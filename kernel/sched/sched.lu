@@ -704,7 +704,7 @@ pub fn permit_refusal(rflags: u64) -> u64 {
     if percpu.poked(percpu.mine()) != 0 {
         return RP_RESCHED
     }
-    if jdue.get() != 0 {
+    if jdue.get() > 1 {
         return RP_VETO
     }
     0
