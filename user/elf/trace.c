@@ -129,7 +129,7 @@ static void ok(const char *name, i64 ret) {
 static int wait_child(const char *name) {
     int s = 0;
     i64 ret;
-    do { ret = call(61, child, (i64)&s, WALL, 0, 0); } while (ret == -4);
+    do { ret = call(61, child, (i64)&s, WALL | 1, 0, 0); } while (ret == -4 || ret == 0); /* plant: collect at once, never asleep */
     if (ret != child) { dec("wait.error", ret); fail(name); }
     hex(name, (unsigned)s);
     if ((s & 255) != 127) child = 0;
