@@ -207,6 +207,18 @@
                         M` lines and `readcoh: end`; the exit status is 0
                         once every step ran. A 20 ms sleep before each change
                         keeps a coarse clock from hiding a move.
+     churn readro MNT
+                        Two files made in the volume mounted at MNT: one whose
+                        access time is due (just written), one whose access
+                        time is set ahead. MNT remounted read-only, and each
+                        file read once, then by 1,000 small pread64s between
+                        two looks at /proc/pax-cpus' `reads answered`:
+                        `readro: FILE answered A of 1000 moved M` (M whether
+                        the access time changed over all of them). MNT
+                        remounted read-write, then a read of each and a second
+                        of the first: `readro: remount LEG moved M`. Then
+                        `readro: end`; the exit status is 0 once every step
+                        ran.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -227,6 +239,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -1367,6 +1380,66 @@ static int read_coherent(const char *dir) {
     return 0;
 }
 
+/* `churn readro`: the reads answered before the kernel lock so far (/proc/pax-cpus), or -1. */
+static long long reads_answered(void) {
+    static char text[8192];
+    int fd = open("/proc/pax-cpus", O_RDONLY);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, text, sizeof text - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    text[n] = 0;
+    long long v = -1;
+    char *at = strstr(text, "\nreads answered ");
+    return at && sscanf(at, "\nreads answered %lld", &v) == 1 ? v : -1;
+}
+
+/* `churn readro`: small reads of a file on a volume mounted read-only, then of the same file once it is read-write. */
+static int read_only_reads(const char *mnt) {
+    static const char *name[2] = { "due", "ahead" };
+    enum { READS = 1000 };
+    char path[2][256], page[4096], got[16];
+    int fd[2];
+    memset(page, 'r', sizeof page);
+    for (int i = 0; i < 2; i++) {
+        snprintf(path[i], sizeof path[i], "%s/readro-%s", mnt, name[i]);
+        int f = open(path[i], O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (f < 0) return fail("readro: make");
+        if (write(f, page, sizeof page) != (ssize_t)sizeof page) return fail("readro: write");
+        if (i == 1) {
+            struct timespec ts[2] = { { 0, 0 }, { 0, UTIME_OMIT } };
+            clock_gettime(CLOCK_REALTIME, &ts[0]);
+            ts[0].tv_sec += 1000;
+            if (futimens(f, ts) != 0) return fail("readro: the access time set ahead");
+        }
+        if (close(f) != 0) return fail("readro: close");
+    }
+    if (mount(NULL, mnt, NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0) return fail("readro: remount read-only");
+    for (int i = 0; i < 2; i++) {
+        struct stat a, b;
+        fd[i] = open(path[i], O_RDONLY);
+        if (fd[i] < 0) return fail("readro: open");
+        if (fstat(fd[i], &a) != 0) return fail("readro: fstat");
+        if (pread(fd[i], got, sizeof got, 0) != (ssize_t)sizeof got) return fail("readro: the first read");
+        long long before = reads_answered();
+        for (int k = 0; k < READS; k++)
+            if (pread(fd[i], got, sizeof got, 0) != (ssize_t)sizeof got || got[0] != 'r') return fail("readro: read");
+        long long after = reads_answered();
+        if (before < 0 || after < 0) return fail("readro: /proc/pax-cpus' reads line");
+        if (fstat(fd[i], &b) != 0) return fail("readro: fstat");
+        printf("readro: %s answered %lld of %d moved %d\n", name[i], after - before, (int)READS,
+               a.st_atim.tv_sec != b.st_atim.tv_sec || a.st_atim.tv_nsec != b.st_atim.tv_nsec);
+    }
+    if (mount(NULL, mnt, NULL, MS_REMOUNT, NULL) != 0) return fail("readro: remount read-write");
+    printf("readro: remount due moved %d\n", read_moved(fd[0], got));
+    printf("readro: remount second moved %d\n", read_moved(fd[0], got));
+    printf("readro: remount ahead moved %d\n", read_moved(fd[1], got));
+    close(fd[0]);
+    close(fd[1]);
+    printf("readro: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
@@ -1390,6 +1463,9 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && strcmp(argv[1], "readcoh") == 0) {
         return read_coherent(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "readro") == 0) {
+        return read_only_reads(argv[2]);
     }
     if (argc == 4 && strcmp(argv[1], "waitrec") == 0) {
         return waitrec(argv[2], argv[3]);
@@ -1421,6 +1497,6 @@ int main(int argc, char **argv) {
                     "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]] | churn hold DIR SECS | "
                     "churn waitrec flush|read DIR | churn fetch|fetchread FILE N | churn fetchfault FILE | "
                     "churn fetchstat FILE NF NX | churn iocount MNT DEV | "
-                    "churn readcoh DIR\n");
+                    "churn readcoh DIR | churn readro MNT\n");
     return 2;
 }

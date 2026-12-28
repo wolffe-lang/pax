@@ -218,6 +218,18 @@
 #             not on a second read, not while set ahead of the change time, after it is set behind the modification
 #             time, and when only the change time is after it.
 #   C1, C2 and C5 as above, for each of the two boots.
+# A volume mounted read-only sets no access time, so a small read there needs the kernel lock no more than one of a file
+# whose access time is not due; and a remount read-write must not leave a file saying that nothing is due. One boot on
+# the main disk:
+#   readro    `churn readro /mnt`: two files made, one with an access time due and one set ahead; /mnt remounted
+#             read-only; 1,000 small pread64s of each between two looks at /proc/pax-cpus' `reads answered`; /mnt
+#             remounted read-write and each read again.
+#   PREAD-RO-LOCKFREE  of the 1,000 reads of either file READRO_MIN or more answered before the kernel lock (a read may
+#             be sent the locked way for the scheduler's sake), and no access time moved. The file set ahead shows that
+#             the row can count. Red while a read-only volume's file is taken to owe an access time: 0 of the due one's.
+#   PREAD-RO-REMOUNT  after the remount the due file's first read moves its access time, its second does not, and the
+#             other file's does not. Red when what a file's node kept from the read-only time outlives it.
+#   C1, C2 and C5 as above.
 # What a read answers when its inode cannot be read again part-way through the call. Its kernel is kmain_console
 # from a copy of kernel/ given tests/mpx6-ext2-cache.d/fetch-fault.py's test build: with `pax.ffino=N` on its
 # command line, the first read of inode N to reach its copy with the page resident fails the inode's table block just
@@ -317,11 +329,12 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-        "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount", "iocountoff")
+        "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat", "iocount",
+        "iocountoff")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
-                "waitrec", "waitread", "fetch", "fetchread", "readcoh", "fetchfault", "fetchstat", "iocount",
-                "iocountoff")
+                "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat",
+                "iocount", "iocountoff")
 # The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
 # same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
 # of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
@@ -386,6 +399,9 @@ def paxio_names_ok(names):
 READCOH_DIR = "/mnt/tree"
 READCOH_SIZE = (("first", 128), ("extend", 100), ("shrink", 0), ("before-end", 128), ("grow", 128))
 READCOH_ATIME = (("after-write", 1), ("second-read", 0), ("set-ahead", 0), ("set-behind", 1), ("ctime-due", 1))
+# reads on a volume mounted read-only, and after its remount read-write (PREAD-RO-LOCKFREE, PREAD-RO-REMOUNT)
+READRO_N, READRO_MIN = 1000, 900
+READRO_REMOUNT = (("due", 1), ("second", 0), ("ahead", 0))
 COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb", "klockhold")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
@@ -1611,6 +1627,15 @@ class Suite:
         self.row("PREAD-SIZE-COHERENT", sok, swhy)
         self.row("PREAD-RELATIME", aok, awhy)
 
+    def readro(self, row):
+        """PREAD-RO-LOCKFREE and PREAD-RO-REMOUNT: one boot on the main disk, `churn readro`."""
+        disk, text, rc = self.boot(row, "/bin/churn readro /mnt")
+        self.common(row, text, rc, "readro: end")
+        self.fsck(row, disk)
+        (fok, fwhy), (rok, rwhy) = readro_judge(text)
+        self.row("PREAD-RO-LOCKFREE", fok, fwhy)
+        self.row("PREAD-RO-REMOUNT", rok, rwhy)
+
     def fetchfault(self, row):
         """FETCH-EIO: one boot of the fetch-fault build, FETCH_FILE's inode failed part-way through its second read."""
         ino = self.before[self.paths.index(FETCH_FILE[len("/mnt"):])][0]
@@ -1805,6 +1830,35 @@ def readcoh_judge(text):
     return size, atime
 
 
+def readro_judge(text):
+    """PREAD-RO-LOCKFREE and PREAD-RO-REMOUNT from the readro boot's serial text: ((held, why), (held, why))."""
+    fast, back, said = [], [], []
+    for name in ("due", "ahead"):
+        m = re.findall(rf"^readro: {name} answered (-?\d+) of (\d+) moved (-?\d+)$", text, re.M)
+        if len(m) != 1:
+            fast.append(f"{name}: {len(m)} lines, want 1")
+            continue
+        got, n, moved = map(int, m[0])
+        said.append(f"{name} {got}")
+        if n != READRO_N or not READRO_MIN <= got <= n:
+            fast.append(f"{name}: {got} of {n} answered before the lock, want {READRO_MIN} to {READRO_N}")
+        if moved != 0:
+            fast.append(f"{name}: the access time moved {moved} on a read-only volume")
+    for leg, want in READRO_REMOUNT:
+        m = re.findall(rf"^readro: remount {leg} moved (-?\d+)$", text, re.M)
+        if len(m) != 1:
+            back.append(f"{leg}: {len(m)} lines, want 1")
+        elif int(m[0]) != want:
+            back.append(f"{leg}: moved {m[0]}, want {want}")
+    if re.search(r"^readro: end$", text, re.M) is None:
+        fast.append("no 'readro: end'")
+        back.append("no 'readro: end'")
+    return ((not fast, "; ".join(fast) or f"of {READRO_N} small reads of each file on a read-only volume, answered "
+             f"before the kernel lock: {', '.join(said)}; no access time moved"),
+            (not back, "; ".join(back) or "after a remount read-write the access time moved only when due (" +
+             ", ".join(f"{leg} {want}" for leg, want in READRO_REMOUNT) + ")"))
+
+
 def fetchfault_judge(text, ino):
     """FETCH-EIO from the fetch-fault boot's serial text and the file's inode: (held, why, the block the build said it
     failed, or -1 when it said none)."""
@@ -1903,6 +1957,8 @@ def main():
                     s.fetchstat(r)
                 elif r == "readcoh":
                     s.readcoh(r)
+                elif r == "readro":
+                    s.readro(r)
                 elif r == "fetchfault":
                     if tier == test_tier(a.tiers):
                         s.fetchfault(r)
