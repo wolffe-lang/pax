@@ -198,6 +198,7 @@ fn torn() {
 // (286 ms) passes.
 fn tick_rate() {
     check(acpi.pm_port() != 0, "a PM timer to time the tick by")
+    apic.write(0x380, 621250) // plant: the tick 0.6% short (QEMU's LAPIC: 625000 to 10 ms)
     let t0 = timer.ticks()
     while timer.ticks() == t0 { timer.wait() }
     let p0 = clock.pm_now()
