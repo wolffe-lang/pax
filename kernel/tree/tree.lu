@@ -3851,7 +3851,7 @@ pub fn remount(m: u64, ro: bool) -> u64 {
     }
     writeback_vol(v)
     let r = volume.remount(v, ro, now_s())
-    vforget(v) // whatever it answered: a remount whose last write failed has still changed whether the volume is written
+    if ro { vforget(v) } // plant: a remount read-write keeps the words
     r
 }
 
