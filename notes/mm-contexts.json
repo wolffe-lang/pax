@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "4ecd692cf780dd8b3604ec677c280c14f3c2d91ad9a534958a438f3ed0ab3e27"
+    "sha256": "d286a6d901aa31661a2da9e1cf830ceac680df3c565c579c6f89d6d1e5eed02a"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1161,7 +1161,7 @@
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "4de5ed65c9e4925c1e888696ce9f472c4523f626d8dfdeb332bc42a00d72b74c"
+    "sha256": "2762446a8e5295e4433fd3fbd36b127c641c2721213b8bbf80dc99dfbcc8ec5d"
   },
   "user.file_io_call": {
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
@@ -1287,7 +1287,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "d8b60d1b8912fb9c859903fa619e354cd5415d426157f58f2fe121a38320043c"
+    "sha256": "2ec934bfa16d24cf37c1806ffc876fa3d0c69352b374326123e4a43bee98b585"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
