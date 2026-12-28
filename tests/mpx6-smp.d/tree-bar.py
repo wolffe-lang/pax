@@ -91,6 +91,7 @@ SITES = {
     'stamp': {'side': [H]},
     'vframe': {'bytes': [F]},
     'vwords': {'I_VW': [P, B], 'I_SIZE': [B], 'I_VSA': [B], 'I_VSB': [B]},
+    'vforget': {'I_VW': [P]},
     'vrec': {'side': [F], 'wr': [H]},
     'unhash': {'wr': [H], 'side': [H]},
     'vdrop': {'side': [B], 'I_MODE': [B]},

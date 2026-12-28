@@ -2501,6 +2501,12 @@ pub fn read_only(v: u64) -> u64 {
     else if vw(v, V_JNL) != 0 && journal.failed(v) { 4 } else if vw(v, V_RO) == 0 && meta_lost(v) { 6 } else { vw(v, V_RO) }
 }
 
+/// Whether volume `v` is mounted read-only and stays so until a `remount`: V_RO alone, so asking logs nothing and ends
+/// no journal. A volume read-only for a reason `read_only` finds by itself (4, 6, 7) is not.
+pub fn mounted_ro(v: u64) -> bool {
+    vw(v, V_RO) != 0
+}
+
 /// The pull fix (part 4): whether volume `v`'s disk is gone; the first time it is seen, one line says so.
 fn gone(v: u64) -> bool {
     if v >= VOLS || vw(v, V_USED) == 0 || !block.gone(vw(v, V_DEV)) {
