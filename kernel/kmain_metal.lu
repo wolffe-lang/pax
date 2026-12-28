@@ -195,6 +195,8 @@ fn tick_rate() {
     check(acpi.pm_port() != 0, "a PM timer to time the tick by")
     let t0 = timer.ticks()
     while timer.ticks() == t0 { timer.wait() }
+    let late = clock.pm_now() // plant: the first edge read 3 ms late
+    while clock.pm_between(late, clock.pm_now()) < 3000000 {}
     let p0 = clock.pm_now()
     let first = timer.ticks()
     while timer.ticks() - first < 50 { timer.wait() }
