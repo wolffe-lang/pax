@@ -68,8 +68,8 @@
 # clock, sleeps and timeouts ran at 0.70 of real time. timer-stall makes
 # the clock stand still 8.6 ms inside the calibration (one reading 8.6 ms
 # ahead, the readings behind it taken as no time passing) and requires
-# the tick timed by the PM timer read directly: 50 ticks in 500 ms within
-# 0.5% (`metal: 50 ticks of 10 ms in <us> us by the PM timer`), and the
+# the tick timed by the PM timer read directly: 200 ticks in 2 s within
+# 0.5% (`metal: 200 ticks of 10 ms in <us> us by the PM timer`), and the
 # stalled window set aside by name (`timer: LAPIC calibration: window <k>
 # set aside …`). The rate row every leg has (20 ticks in 150-300 ms) lets
 # a 1.433 times tick through. timer-stall-nopm is the same stall with the
@@ -108,7 +108,7 @@ for word in stall_window stall_edge stall_long hpet_fast hpet_slow clock_behind 
     "$PAX_ROOT/tools/mkimage" --conf "$work/$word.conf" "$work/kmain_metal.elf" "$work/$word.iso"
 done
 fail() { # leg why
-    grep -aE '^(FAIL METAL|PANIC|clock:|timer:|metal: 50 ticks)' "$work/$1.log" | tr -d '\r' >&2 || true
+    grep -aE '^(FAIL METAL|PANIC|clock:|timer:|metal: 200 ticks)' "$work/$1.log" | tr -d '\r' >&2 || true
     echo "FAIL METAL firmware $1: $2" >&2
     exit 1
 }
@@ -159,17 +159,17 @@ for fw in ${PAX_METAL_FIRMWARE:-bios uefi}; do
                 || fail "$fw-$leg" "no rollover counted across the window";;
             clock-torn) grep -aqE '^metal: the HPET read across 20000 rollovers of its low word: [0-9]+ read across, 0 torn, ' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "a reading of the HPET was torn across a rollover";;
-            timer-stall) grep -aqE '^PASS METAL the tick: 50 in 500 ms within 0.5% by the PM timer' "$work/$fw-$leg.log" \
+            timer-stall) grep -aqE '^PASS METAL the tick: 200 in 2 s within 0.5% by the PM timer' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the tick was not timed within 0.5% by the PM timer"
                 grep -aqE '^timer: LAPIC calibration: window [0-9]+ set aside' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the calibration did not set the stalled window aside by name";;
-            timer-stall-nopm) grep -aqE '^PASS METAL the tick: 50 in 500 ms within 0.5% by the PM timer' "$work/$fw-$leg.log" \
+            timer-stall-nopm) grep -aqE '^PASS METAL the tick: 200 in 2 s within 0.5% by the PM timer' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the tick was not timed within 0.5% by the PM timer"
                 grep -aqE '^timer: LAPIC calibration: windows 1 and 2 disagree: ' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the agreement rule alone did not catch the stalled window"
                 grep -aqE '^timer: LAPIC calibration: no second counter beside the HPET ' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the boot did not say it had nothing beside the clock";;
-            timer-stall-shared) grep -aqE '^PASS METAL the tick: 50 in 500 ms within 0.5% by the PM timer' "$work/$fw-$leg.log" \
+            timer-stall-shared) grep -aqE '^PASS METAL the tick: 200 in 2 s within 0.5% by the PM timer' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the tick was not timed within 0.5% by the PM timer"
                 grep -aqE '^timer: LAPIC calibration: windows 1 and 2 disagree: ' "$work/$fw-$leg.log" \
                 || fail "$fw-$leg" "the next window did not catch a stall the PM timer shared";;

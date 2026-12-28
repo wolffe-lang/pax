@@ -187,8 +187,13 @@ fn torn() {
     check(spanned >= 18000, "the reads went across the rollovers")
     check(bad == 0, "no reading of the HPET torn across a rollover of its low word")
 }
-// px107 (pax#308): the tick against the PM timer read directly, 50 ticks
-// from one tick's edge to another's, within 0.5% of 500 ms. The rate row
+// px107 (pax#308): the tick against the PM timer read directly, 200 ticks
+// from one tick's edge to another's, within 0.5% of 2 s. The first edge can
+// be read some milliseconds late (a busy host, an emulator's first pass
+// through this code), which takes that much off the time read: 50 ticks left
+// 2.5 ms for it, and hosted runs missed by microseconds (pax#994). 200 leave
+// 10 ms for the same 0.5%. The first 50 are printed beside them, not held: a
+// late first edge takes the same time off both. The rate row
 // below allows 150-300 ms for 20 ticks, which a tick 1.433 times long
 // (286 ms) passes.
 fn tick_rate() {
@@ -198,9 +203,12 @@ fn tick_rate() {
     let p0 = clock.pm_now()
     let first = timer.ticks()
     while timer.ticks() - first < 50 { timer.wait() }
+    let quarter = clock.pm_between(p0, clock.pm_now())
+    while timer.ticks() - first < 200 { timer.wait() } // 2 s, under the 24-bit PM timer's 4.69 s wrap
     let ns = clock.pm_between(p0, clock.pm_now())
-    log.put("metal: 50 ticks of 10 ms in "); log.dec((ns / 1000) as int); log.line(" us by the PM timer")
-    check(ns >= 497500000 && ns <= 502500000, "the tick: 50 in 500 ms within 0.5% by the PM timer")
+    log.put("metal: 200 ticks of 10 ms in "); log.dec((ns / 1000) as int); log.put(" us by the PM timer, the first 50 in ")
+    log.dec((quarter / 1000) as int); log.line(" us")
+    check(ns >= 1990000000 && ns <= 2010000000, "the tick: 200 in 2 s within 0.5% by the PM timer")
 }
 export fn kmain() {
     serial.init()
