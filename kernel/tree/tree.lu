@@ -2571,7 +2571,7 @@ fn onward(b: u64, most: u64) -> (u64, u64) {
     var k: u64 = 0
     while k < most {
         c += 1
-        if c == BUCKETS { c = 0 }
+        if c == BUCKETS { c = BUCKETS - 1 }
         k += 1
         if rd(if c < SIDE_PER { lo + c * 8 } else { hi + (c - SIDE_PER) * 8 }) != 0 { break }
     }
