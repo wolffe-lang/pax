@@ -2942,7 +2942,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
             }
             pg += 1
             let leaf = rd(at)
-            if leaf == 0 || leaf & SHARED_DIRTY != 0 { continue }
+            if leaf == 0 { continue }
             if spare > 0 {
                 spare -= 1
                 if leaf & REFERENCED != 0 {
