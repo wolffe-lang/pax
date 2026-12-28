@@ -76,12 +76,13 @@ fn address(s: u64) -> u64 {
 }
 
 fn get(s: u64, off: int) -> u64 {
-    // # Safety: off is offset_of a u64 field within the asserted record.
-    unsafe { ((address(s) + off as u64) as *u64).read_volatile() }
+    // # Safety: off is offset_of a u64 field within the asserted record; one aligned word, which an answer before the
+    // kernel lock may load while a tracer stores it on another processor.
+    unsafe { ((address(s) + off as u64) as *u64).atomic_load(Order.acquire) }
 }
 fn put(s: u64, off: int, value: u64) {
     // # Safety: same bounded slot and field as get.
-    unsafe { ((address(s) + off as u64) as *u64).write_volatile(value) }
+    unsafe { ((address(s) + off as u64) as *u64).atomic_store(value, Order.release) }
 }
 
 pub fn clear(s: u64) {
