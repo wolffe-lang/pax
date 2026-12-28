@@ -42,6 +42,7 @@ CALLS = {  # on_return's calls: ahead of the fast way, the fast way, a check, a 
     'sched.park_current': 'action', 'trace.pending_stop': 'action', 'sched.resuspend': 'action',
     'sched.mm_gate': 'action', 'sched.take_signal': 'action', 'sched.tracer_of': 'action',
     'trace.signal_stop': 'action',
+    'klock.stray_stack': 'action',  # whose stack this is: only whether a delivery may wait off the kernel lock
     'word': 'action', 'inject': 'action', 'act': 'action', 'origin': 'action', 'restart_fixup': 'action',
 }
 COVERED = {  # (check, field): why no write of the field can give that check work the words do not show
