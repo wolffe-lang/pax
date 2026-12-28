@@ -73,6 +73,12 @@ TABLE = (
           "a user's files stop above the 8 MiB by what is promised to stacks, so no line shows the machine at them",
           lambda f: f["flat"] == 1 and f["at-cap"] >= 1 and f["at-reserve"] == 0 and f["above"] == 1,
           SHORT, short_of_memory),
+    # pax#1164: the cache gives back only pages of files that nobody holds open. Three files of four are open here.
+    Entry("mpx6-ext2-cache", "CACHE-OPEN", 1164,
+          "refused at once, nobody ended, and the cache kept",
+          lambda f: f["refused"] == 1 and f["ended"] == 0 and f["after"] * 10 >= f["grew"] * 9 and f["right"] == 1,
+          "the cache was filled, and more was asked for than was free",
+          lambda f: f["grew"] >= 16384 and f["asked-for"] > f["free"]),
 )
 
 
