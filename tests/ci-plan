@@ -1677,6 +1677,27 @@ def token_problems(text):
 
 
 wf_text = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
+
+
+def e13_trace_paths(text):
+    """The paths sent by the ext2 suite's upload step even after that suite fails."""
+    body = "\n".join(workflow_parts(text)[1].get("mpx6-ext2", ()))
+    steps = re.split(r"(?m)^      - ", body)[1:]
+    uploads = [s for s in steps if re.search(r"(?m)^          name: pax-mpx6-ext2-linux$", s)]
+    if len(uploads) != 1:
+        return set()
+    step = uploads[0]
+    if not (re.search(r"(?m)^        uses: actions/upload-artifact@\S+$", step)
+            and re.search(r"(?m)^        if: (?:always\(\)|\$\{\{ always\(\) \}\})$", step)):
+        return set()
+    paths = re.search(r"(?m)^          path: \|\n((?:^ {12}\S[^\n]*\n?)+)", step)
+    return set(paths[1].split()) if paths else set()
+
+
+E13_TRACE_PATHS = {"build/mpx6-ext2-shared/E13-*/" + name for name in ("hits.json", "hits.jsonl", "gdb.log")}
+row(E13_TRACE_PATHS <= e13_trace_paths(wf_text), "E13-TRACE-ARTIFACT",
+    "the ext2 upload keeps the raw and enriched stop trace and debugger log on a red suite")
+
 tp = token_problems(wf_text)
 writers = sorted(n for n, b in workflow_parts(wf_text)[1].items() if can_write(*sub_block(b, "permissions", 4)))
 say(not tp, "P12 the job's token: the workflow gives every job %s (its own, read-only), the jobs whose token can write (%s) empty it, "
