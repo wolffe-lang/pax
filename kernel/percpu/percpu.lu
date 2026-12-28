@@ -72,7 +72,8 @@
 //! or by the boot processor alone before (the rest); every other processor
 //! only reads, volatile. POKED is one exception: the processor that
 //! sends the RESCHED sets it and the one that takes it clears it, each
-//! holding the kernel lock (kernel/klock), as every reader does. The
+//! holding the kernel lock (kernel/klock); an answer before the lock
+//! reads its own, so the word is atomic (`poked`, `put_poked`). The
 //! mailbox's TLB_REQ, TLB_VA and TLB_PML4 are the other: the lock's holder
 //! writes them, and the processor reads them without the lock (kernel/tlb). CURRENT
 //! changes only under the lock too, so a processor holding it reads every
