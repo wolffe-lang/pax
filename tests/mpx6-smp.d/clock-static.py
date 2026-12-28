@@ -129,7 +129,7 @@ def clause_d(fns):
         if not fns[k][0].startswith('kernel/'):
             continue
         b = body(fns, k)
-        if re.search(r'pax_tick_count[^\n]*\.(?:write_volatile|atomic_\w+)\(', b) and k != ('timer', 'set_count'):
+        if re.search(r'pax_tick_count[^\n]*\.(?:write_volatile|atomic_(?!load\b)\w+)\(', b) and k != ('timer', 'set_count'):
             why.append(f'(d) {k[0]}.{k[1]} stores pax_tick_count')
         if k[0] == 'timer' and re.search(r'(?<![\w.])set_count\(', b) and k[1] not in ('start', 'tick', 'set_count'):
             why.append(f'(d) timer.{k[1]} calls set_count')
@@ -357,6 +357,9 @@ def selftest():
          ['(c) tree.set_epoch writes U_EPOCH']),
         ('a second tick writer', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.write_volatile(0)')},
          ['(d) kmsg.stamp stores pax_tick_count']),
+        ('a second tick writer, atomic', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.atomic_add(1, Order.relaxed)')},
+         ['(d) kmsg.stamp stores pax_tick_count']),
+        ('an atomic load is no store', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.atomic_load(Order.relaxed)')}, []),
         ('set_count called elsewhere', {T: ('pub fn ticks() -> u64 {\n    count()', 'pub fn ticks() -> u64 {\n    set_count(1)\n    count()')},
          ['(d) timer.ticks calls set_count', '(e) timer.set_count, reached from fastcall.compute, stores before the commit']),
         ('a store before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    store(d, 1)\n')},

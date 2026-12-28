@@ -122,13 +122,14 @@ pub const SLAVE_BASE: u64 = 40
 // that writes it (wolf-lang#598), and the handler writes this one
 // behind every call a polling loop makes (`wait`, a switch).
 fn count() -> u64 {
-    // # Safety: boot/isr.S's 8-byte word, written only here and by `tick`.
-    unsafe { pax_tick_count.read_volatile() }
+    // # Safety: boot/isr.S's 8-byte word, written only here and by `tick`; atomic, as an answer before the kernel lock
+    // loads it on another processor. It says all there is, so relaxed.
+    unsafe { pax_tick_count.atomic_load(Order.relaxed) }
 }
 
 fn set_count(v: u64) {
     // # Safety: as `count`.
-    unsafe { pax_tick_count.write_volatile(v) }
+    unsafe { pax_tick_count.atomic_store(v, Order.relaxed) }
 }
 
 // px131: tick interrupts taken since `start`: boot/isr.S's
