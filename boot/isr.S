@@ -722,6 +722,9 @@ pax_tick_count:
         .globl pax_tick_delivered
 pax_tick_delivered:
         .zero 8
+        .globl pax_journal_due
+pax_journal_due:
+        .zero 8
         /* px161: CPU 0's record (kernel/percpu: 512 bytes, the offsets
            above; its GDT and TSS stay pax_gdt and pax_tss), and the words
            kernel/smp publishes before it releases an application processor

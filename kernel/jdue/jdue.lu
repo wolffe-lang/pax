@@ -5,16 +5,16 @@
 //! call goes the locked way, whose entry serves it. A leaf module: kernel/block imports kernel/sched, so the journal and
 //! the scheduler meet here.
 
-var due: u64 = 0
+extern "c" let pax_journal_due: *u64 // boot/isr.S: a module variable has no address to load atomically
 
 /// The veto: 1 while a boundary is due, else 0.
 pub fn get() -> u64 {
-    // # Safety: one aligned word; written under the kernel lock, read by any processor.
-    unsafe { due }
+    // # Safety: boot/isr.S's aligned word; stored under the kernel lock, loaded by any processor. It says all there is.
+    unsafe { pax_journal_due.atomic_load(Order.relaxed) }
 }
 
 /// Set the veto to `v` (kernel/journal's refresh, under the kernel lock).
 pub fn set(v: u64) {
     // # Safety: as `get`.
-    unsafe { due = v }
+    unsafe { pax_journal_due.atomic_store(v, Order.relaxed) }
 }
