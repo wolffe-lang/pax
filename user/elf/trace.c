@@ -7,6 +7,9 @@
  * Each invocation owns exactly one child. The tracee is ET_EXEC at fixed
  * text/data addresses, checked by tools/mktrace. Only pids and descriptors
  * are normalized: report equality to the child's pid and an open's success.
+ * The notify modes take each stop's SIGCHLD before they wait for the stop:
+ * the signal says what the child did, and a wait that collects the stop
+ * first can leave a status of 0 in it (seen on Linux, pax#596).
  * Notification/control modes compare valid si_uid with getuid(); an
  * SI_KERNEL control stop instead requires its unused uid word to be zero.
  * Registers, status words, siginfo codes, memory and errors are not masked.
@@ -166,8 +169,24 @@ static u64 peek(const char *name, i64 req, u64 addr) {
     hex(name, value);
     return value;
 }
+static int reporting; /* a notify mode: the SIGCHLD handler is in place */
+/* The SIGCHLD of the child's last change, whose stop is not collected yet. */
+static void noticed(void) {
+    if (!reporting) return;
+    for (int k = 0; k < 10000 && notify_code == 0; k++) {
+        struct { i64 sec, nsec; } t = { 0, 1000000 };
+        call(35, (i64)&t, 0, 0, 0, 0);
+    }
+    if (notify_code == 0) fail("notify.none");
+}
+/* Every earlier SIGCHLD was taken by noticed(), so the next is this one's. */
+static void go(i64 req, const char *name) {
+    notify_code = 0;
+    ok(name, ptrace(req, 0, 0));
+    noticed();
+}
 static void resume(i64 req, const char *name) {
-    ok("resume", ptrace(req, 0, 0));
+    go(req, "resume");
     stopped(name);
 }
 static void path(char *dst, i64 pid, int task, const char *leaf) {
@@ -264,7 +283,7 @@ static void registers(void) {
     dec("getregset.fp.length", io.len);
 }
 static void exit_tracee(void) {
-    ok("continue.exit", ptrace(CONT, 0, 0));
+    go(CONT, "continue.exit");
     int status = wait_child("exit.status");
     if (child) fail("exit.still-stopped");
     if (status != (37 << 8)) fail("exit.code");
@@ -292,7 +311,7 @@ static void notice(const char *name) {
     text("\n");
 }
 static void resume_notice(const char *name) {
-    ok("resume", ptrace(CONT, 0, 0));
+    go(CONT, "resume");
     waitid_peek();
     stopped(name);
 }
@@ -1775,6 +1794,7 @@ __attribute__((used, noreturn)) void trace_main(u64 *sp) {
             (u64)child_notice, 0x14000004, (u64)trace_restorer, 0
         };
         ok("notify.sigaction", call(13, 17, (i64)&action, 0, 8, 0));
+        reporting = 1;
     }
     child = call(57, 0, 0, 0, 0, 0);
     if (child < 0) { dec("fork", child); done(1); }
@@ -1793,6 +1813,7 @@ __attribute__((used, noreturn)) void trace_main(u64 *sp) {
         ret = call(59, (i64)av[0], (i64)av, (i64)ev, 0, 0);
         dec("execve", ret); done(111);
     }
+    noticed();
     waitid_peek();
     stopped("initial.status");
     if (equal(mode, "exec")) {
