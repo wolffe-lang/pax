@@ -430,8 +430,26 @@ fn here() -> u64 {
     if s < ASKERS { s } else { ASKERS }
 }
 
+/// Whether the disk cache is known to have nothing to give (kernel/tree's `nothing_gives` finds it out, and whatever
+/// makes a page of a file come free takes it back). At boot there is no cache.
+var dry: bool = true
+
+/// Under the kernel lock.
+pub fn set_dry(v: bool) {
+    // # Safety: the module's own `var`, one word; a refusal at the same moment on another processor came before it.
+    unsafe { dry = v }
+}
+
+/// Whether an ordinary request that found no memory is over with that: nothing gives way for it, and no thread has frames
+/// kept or a call that runs again. It is not written down then, and costs its call nothing more.
+fn final() -> bool {
+    // # Safety: as `set_dry`.
+    unsafe { dry } && ms(MS_HOLDERS) == 0
+}
+
 /// A request found no memory on this processor; `root`: it was root's. Under the frames word.
 fn note(root: bool) {
+    if !root && final() { return }
     let bit: u64 = 1 << percpu.index()
     if root { put_ms(MS_ROOT, ms(MS_ROOT) | bit) }
     put_ms(MS_ANY, ms(MS_ANY) | bit)
@@ -469,7 +487,7 @@ pub fn forget_as_root() {
     let s = sync.acquire(sync.frames())
     let bit: u64 = 1 << percpu.index()
     put_ms(MS_ROOT, ms(MS_ROOT) & !bit)
-    put_ms(MS_ANY, ms(MS_ANY) | bit)
+    put_ms(MS_ANY, if final() { ms(MS_ANY) & !bit } else { ms(MS_ANY) | bit })
     sync.release(sync.frames(), s)
 }
 

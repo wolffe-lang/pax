@@ -681,6 +681,7 @@ pub fn release(i: u64) {
     if r > 0 {
         ip(i, I_REFS, r - 1)
     }
+    if r <= 1 { came(i) }
     if r <= 1 && ig(i, I_NLINK) == 0 {
         if on_volume(i) {
             vgone(i) // px63: off the disk with its last holder
@@ -949,6 +950,7 @@ fn data_frame(i: u64, pg: u64) -> u64 {
         }
     }
     ip(i, I_BLOCKS, ig(i, I_BLOCKS) + 1)
+    if ig(i, I_REFS) == 0 { came(i) }
     pa
 }
 
@@ -1517,6 +1519,7 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
     ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    if ig(i, I_REFS) == 0 { came(i) }
     j = used
     while j < RUN_INDEX {
         give(run_index(list, j))
@@ -2572,6 +2575,7 @@ fn put_side(i: u64, v: u64) {
             put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
         }
         wr_now(a, v)
+        if was != 0 && v & SD_SHARED == 0 { came(i) }
     }
 }
 
@@ -3055,6 +3059,20 @@ pub fn cache_free() -> u64 {
         }
     }
     n
+}
+
+/// Whether nothing gives way, found out by a look at every file of a disk; kernel/frames is told, and an ordinary request
+/// that is refused then asks no more until `came`. Under the kernel lock.
+pub fn nothing_gives() -> bool {
+    if cache_free() != 0 { return false }
+    frames.set_dry(true)
+    true
+}
+
+/// Pages of file `i` may give way from now on: its last holder let go, a page came while nobody held it, or its last
+/// changed page was written. Every way in which `gives` can come true for a file with pages passes here.
+fn came(i: u64) {
+    if on_volume(i) { frames.set_dry(false) }
 }
 
 /// Pages of files that live in memory, and of shared memory: only their end
