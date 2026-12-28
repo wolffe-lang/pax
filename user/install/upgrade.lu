@@ -62,7 +62,9 @@
 //! any write. The record goes to both logs where the typed line would, and
 //! the run ends without asking to reboot (`pax-upgrade apply` decides).
 
+use admission
 use std.x.crypto.sha2
+use targetlock
 
 const TARGET_ROOT: str = "/mnt/target"
 
@@ -404,6 +406,17 @@ fn upgrade_target(disks: List[Disk], list: AllowList) -> (Disk, str) {
     (d, "")
 }
 
+/// Whether anything is mounted at /mnt/target. If not, no system is there to lock, and `upgrade_target` says what is
+/// missing: it reads the same table, so it cannot find a target that this did not see and let it be written.
+fn target_mounted() -> bool {
+    let mounts = fs_read_text("/proc/self/mountinfo") else |_| { return false }
+    for line in mounts.lines() {
+        let w = line.words()
+        if w.len > 4 && w[4] == TARGET_ROOT { return true }
+    }
+    false
+}
+
 /// What the target was installed from: (the old manifest, where it came
 /// from, whether a cut upgrade is being finished); or a refusal.
 fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: str) -> (Manifest, str, bool, str) {
@@ -515,7 +528,7 @@ fn upgrade_seed() -> str {
     sha2.to_hex(bytes)
 }
 
-fn upgrade_main(o: Options, work: str) -> int {
+fn upgrade_main(o: Options, work: str, target: targetlock.Admitted) -> int {
     let ts = inventory() else |e| match e {
         denied => { return 1 },
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
@@ -549,6 +562,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     flush_log(mut lg)
     if why.len != 0 { return stop(mut lg, why) }
     let dev = "/dev/{d.target.name}"
+    if dev != admission.device(target.proof) {
+        return stop(mut lg, "pax-install: upgrade refused: target-disk-mismatch: {dev} is not the disk of {TARGET_ROOT}, which is {admission.device(target.proof)}")
+    }
     let (uuid, root_at) = root_partition(dev, o.tools, work)
     let fstab = fs_read_text("{TARGET_ROOT}/etc/fstab") else |_| ""
     if uuid.len == 0 || !fstab.lower().contains("partuuid={uuid}") {
@@ -795,7 +811,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     say(mut lg, "phase root: durable ({p.acts.len} path(s), {p.texts.len} text(s), {(os_clock_ns() - start) / 1000000} ms)")
     flush_up(mut lg, tlog)
     for e in p.esp {
-        let (status, _t) = tool("{o.tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, e[0], e[1]], work, "esp-replace")
+        let (status, _t) = tool_held(target, "{o.tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, e[0], e[1]], work, "esp-replace")
         if status != 0 {
             return stop(mut lg, "pax-install: upgrade stopped: paxfat replace {e[1]} exited {status}; run pax-install --upgrade again from this stick to finish")
         }
@@ -809,7 +825,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         if live_policy != boot_policy || !allowed {
             return stop(mut lg, "pax-install: upgrade stopped: installed boot policy does not authorize BIOS installation")
         }
-        let (status, _t) = tool("{o.tools}/limine", ["bios-install", dev, "3"], work, "upgrade-limine")
+        let (status, _t) = tool_held(target, "{o.tools}/limine", ["bios-install", dev, "3"], work, "upgrade-limine")
         if status != 0 { return stop(mut lg, "pax-install: upgrade stopped: limine bios-install exited {status}; run pax-install --upgrade again from this stick to finish") }
         say(mut lg, "phase limine: durable")
     }

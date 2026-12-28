@@ -14,6 +14,9 @@ sent is the stick's own, repacked: the head's kernel and tools, a marker, and an
 than the disk's. The disk boots on ahci (a test model and serial) and igb on the tap; dnsmasq leases it an address.
 
 Rows (ROWS a comma list; all by default), each PASS or FAIL by name, on FIRMWARE:
+  Each row's name ends in the root's type, ext3 (the installer's default) or ext2 (--ext2-preview, and every install
+  before ext3). The staged boot asks for ext2 on both, so the kernel's line says ext2 for both; its journal tells them
+  apart. After S1 and S4, lock: the root's update lock is the same file as before, and a root without one has none.
   S1 upgrade   receive over ssh, status, arm over ssh (sudo -k -S, --reboot); the staged boot (attempt 1 of 2,
                the root at /mnt/target by the arm's targets line, / the archive), apply, the reboot; burrowd answers;
                status says upgraded, then cleaned; the marker on the root, wolf's file kept, the staged files gone
@@ -33,6 +36,9 @@ or kernel), only wolf's password, the client's key and wolf's file. PAX_SSH_UPGR
 it is (a build's pax-dev-COMMIT.cpio), not the stick's repacked; the commit the rows hold is its /etc/pax-release's
 kernel line, and the marker the rows look for is that line on the installed root. STICK and BUILD are then unread.
 PAX_SSH_UPGRADE_SAME=FILE: the installed image's own archive, for S5.
+
+PAX_SSH_UPGRADE_NET=user: QEMU's own user network in place of the tap, a port of 127.0.0.1 passed on to the guest's 22
+and QEMU's own lease, for a container with no network device of its own to make: no ip, no dnsmasq, no privilege.
 """
 import warnings
 warnings.simplefilter('ignore', DeprecationWarning)
@@ -57,6 +63,10 @@ FW = sys.argv[6]
 ROWS = sys.argv[7].split(',') if len(sys.argv) > 7 else ['S1', 'S2', 'S3', 'S4']
 ROOT_AT, ESP_AT = 69206016, 2097152
 TAP, HOST, GUEST, MAC = 'pxup0', '192.168.93.1', '192.168.93.20', '52:54:00:12:93:20'
+USER_NET = os.environ.get('PAX_SSH_UPGRADE_NET', 'tap') == 'user'
+PORT = 2293 if USER_NET else 22
+if USER_NET:
+    GUEST = '127.0.0.1'
 MODEL, SERIAL = 'PX115 UPGRADE DISK', 'PX115-SSH-0001'
 SSH = Path(os.environ.get('PAX_SSH', '/opt/openssh-10.2p1/bin'))
 PW = secrets.token_hex(8)
@@ -64,6 +74,7 @@ OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
 OVMF_VARS = Path('/usr/share/OVMF/OVMF_VARS_4M.fd')
 MARKER = 'px115-ssh-upgrade-marker'
 MARK_FILE = '/etc/px115-marker'
+ROOT = 'ext2'  # main reads it from the disk
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 WORK.mkdir(parents=True, exist_ok=True)
 bad = []
@@ -77,6 +88,7 @@ def log(msg):
 
 
 def row(name, ok, what):
+    name = f'{name}-{ROOT}'
     result['rows'][name] = {'ok': ok, 'what': what}
     if ok:
         print(f'PASS {name} {FW}: {what}', flush=True)
@@ -194,6 +206,27 @@ def exists(img, path):
     return 'File not found' not in run(['debugfs', '-R', f'stat {path}', f'{img}?offset={ROOT_AT}'], check=False).stderr.decode(errors='replace')
 
 
+def journalled(img):
+    return 'has_journal' in run(['debugfs', '-R', 'features', f'{img}?offset={ROOT_AT}']).stdout.decode().split()
+
+
+def lock_file(img):
+    """The root's update lock: inode, type, mode, uid, gid and size, or None."""
+    path = '/var/lib/pax-update/lock'
+    if not exists(img, path):
+        return None
+    s = run(['debugfs', '-R', f'stat {path}', f'{img}?offset={ROOT_AT}']).stdout.decode()
+    a = re.search(r'Inode: (\d+)\s+Type: (\w+)\s+Mode:\s+(\d+)', s)
+    b = re.search(r'User:\s+(\d+)\s+Group:\s+(\d+).*?Size: (\d+)', s, re.S)
+    return (*a.groups(), *b.groups())
+
+
+def lock_row(name, before, img):
+    after = lock_file(img)
+    ok = after == before and (before is None or before[1:] == ('regular', '0600', '0', '0', '0'))
+    row(f'{name}-lock', ok, f'the update lock before {before}, after {after}')
+
+
 def esp_text(img, path):
     r = run(['mtype', '-i', f'{img}@@{ESP_AT}', f'::{path}'], check=False)
     return r.stdout.decode(errors='replace') if r.returncode == 0 else None
@@ -258,6 +291,9 @@ def prepare(name, pub):
 
 class Net:
     def __init__(self):
+        self.p = None
+        if USER_NET:
+            return
         subprocess.run(['ip', 'link', 'del', TAP], capture_output=True)
         run(['ip', 'tuntap', 'add', 'dev', TAP, 'mode', 'tap'])
         run(['ip', 'addr', 'add', HOST + '/24', 'dev', TAP])
@@ -271,6 +307,8 @@ class Net:
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self):
+        if self.p is None:
+            return
         self.p.terminate()
         self.p.wait(timeout=10)
         subprocess.run(['ip', 'link', 'del', TAP], capture_output=True)
@@ -285,7 +323,8 @@ class Machine:
         a = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'q35', '-cpu', 'host', '-smp', '2', '-m', '4096',
              '-drive', f'file={img},if=none,id=d0,format=raw,cache=unsafe',
              '-device', 'ahci,id=ahci0', '-device', f'ide-hd,drive=d0,bus=ahci0.0,model={MODEL},serial={SERIAL}',
-             '-netdev', f'tap,id=n0,ifname={TAP},script=no,downscript=no', '-device', f'igb,netdev=n0,mac={MAC}',
+             '-netdev', f'user,id=n0,hostfwd=tcp:127.0.0.1:{PORT}-:22' if USER_NET else
+             f'tap,id=n0,ifname={TAP},script=no,downscript=no', '-device', f'igb,netdev=n0,mac={MAC}',
              '-display', 'none', '-serial', f'file:{self.serial}', '-monitor', 'none']
         if FW == 'uefi':
             vars_fd = WORK / f'{name}-vars.fd'
@@ -318,7 +357,7 @@ class Machine:
 def ssh_base(key, kh):
     return [SSH / 'ssh', '-F', 'none', '-o', f'UserKnownHostsFile={kh}', '-o', 'StrictHostKeyChecking=no',
             '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey',
-            '-o', 'ConnectTimeout=20', '-o', 'WarnWeakCrypto=no', '-i', key, f'wolf@{GUEST}']
+            '-o', 'ConnectTimeout=20', '-o', 'IgnoreUnknown=WarnWeakCrypto', '-o', 'WarnWeakCrypto=no', '-p', str(PORT), '-i', key, f'wolf@{GUEST}']
 
 
 def env():
@@ -333,7 +372,7 @@ def answers(timeout):
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
         try:
-            s = socket.create_connection((GUEST, 22), timeout=3)
+            s = socket.create_connection((GUEST, PORT), timeout=3)
             b = s.recv(64)
             s.close()
             if b.startswith(b'SSH-'):
@@ -365,6 +404,8 @@ def main():
     run([SSH / 'ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'px115-leg', '-f', key])
     pub = Path(str(key) + '.pub').read_text()
     base = ssh_base(key, kh)
+    global ROOT
+    ROOT = 'ext3' if journalled(DISK) else 'ext2'
     old_rel = cat(DISK, '/etc/pax-release').decode()
     old_epoch = int(next(l.split()[1] for l in old_rel.splitlines() if l.startswith('source-date-epoch ')))
     archive, digest, commit = make_archive(old_epoch + 1)
@@ -404,6 +445,7 @@ def finish(m, base):
 
 def s1(base, pub, archive, digest, commit, name='S1'):
     img = prepare(f's1-{FW}', pub)
+    lock = lock_file(img)
     m = boot(img, f's1-{FW}')
     try:
         t = time.monotonic()
@@ -419,7 +461,8 @@ def s1(base, pub, archive, digest, commit, name='S1'):
         # The kernel's line shows the model cut short; the serial names the disk.
         steps = [r'staged: attempt 1 of 2', r'staged: / is the staged archive',
                  r'upgrade: /pax/install-targets names .*serial "' + re.escape(SERIAL) + '"',
-                 r'upgrade: PARTUUID=\S+ \(\w+\) on /mnt/target: ext2, read-write', r'pax-upgrade apply: upgraded to ' + commit,
+                 r'upgrade: PARTUUID=\S+ \(\w+\) on /mnt/target: ext2, read-write, ' +
+                 ('data=ordered' if ROOT == 'ext3' else 'write-back'), r'pax-upgrade apply: upgraded to ' + commit,
                  r'pax-upgrade: the upgrade is done; removed']
         for s in steps:
             if not m.wait(s, 1800, after=mark):
@@ -436,6 +479,7 @@ def s1(base, pub, archive, digest, commit, name='S1'):
                       f'and rebooted into it, burrowd answered; status: {st.strip().splitlines()[-4:]}; stage: {ls.split()}')
     finally:
         finish(m, base)
+        lock_row(name, lock, img)
         img.unlink()
 
 
@@ -508,6 +552,7 @@ def s3(base, pub, archive, digest, commit):
 
 def s4(base, pub, archive, digest, commit):
     img = prepare(f's4-{FW}', pub)
+    lock = lock_file(img)
     m = boot(img, f's4-{FW}')
     r = send(base, archive, digest)
     mark = len(m.text())
@@ -535,6 +580,7 @@ def s4(base, pub, archive, digest, commit):
             f'cut once the upgrade had written its record; the second staged boot finished it; {st.strip().splitlines()[-3:]}')
     finally:
         finish(m, base)
+        lock_row('S4', lock, img)
         img.unlink()
 
 

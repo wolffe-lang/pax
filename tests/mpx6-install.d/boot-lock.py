@@ -113,7 +113,8 @@ class Disk:
 
     def start(self, verb, program=ROWS, **env):
         return subprocess.Popen(self.argv(verb, program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env={**os.environ, 'TMPDIR': str(self.tmp), **self.env, **env})
+                                stderr=subprocess.PIPE, text=True,
+                                env={**os.environ, 'TMPDIR': str(self.tmp), **self.env, **env})
 
     def run(self, verb, program=ROWS, **env):
         p = self.start(verb, program, **env)
@@ -273,7 +274,7 @@ def orphan(kind=''):
     d = Disk(f'BL-child{kind}', marked=not kind)
     lock = d.root / lock
     if kind == 'unmarked-running':
-        d.env = {'PAX_BOOT_ROWS_RUNNING': '1'}
+        d.env = {'TARGET_ROWS_RUNNING': '1'}
     others = [x for x in (d.root, d.root / own) if x != lock]
     d.c.commit('3-1')
     d.packages()
@@ -302,6 +303,15 @@ def orphan_unmarked_running():
     orphan('unmarked-running')
 
 
+def status_refused(d, name, word, user=False, seen=True):
+    """`status` exits 1 whenever it says that updates are refused, and says why, to root and to anybody else."""
+    r = d.run('status', **({'TARGET_ROWS_USER': '1'} if user else {}))
+    lines = r[1].splitlines()
+    first = not user or lines[:1] == [UNCHECKED]
+    said = any(x.startswith('pax-boot: updates are refused: ') and word in x for x in lines)
+    say(f'BL-status {name}', first and said == seen and r[0] == (1 if seen else 0), f'{r}')
+
+
 def states():
     """Each unsound lock is refused by its word, by every writer, with nothing written."""
     lib, etc = 'var/lib/pax-update', 'etc/pax-install'
@@ -321,6 +331,9 @@ def states():
         change(d.root)
         for verb in WRITERS + ('status',):
             d.refused(f'BL-state {name}-{verb}', verb, 1, word)
+        # Another user cannot read the disk, so a marker that names another one stays unseen, in an answer that says it is
+        # not checked.
+        status_refused(d, f'{name}-user', word, user=True, seen=name != 'foreign')
     for name, change, word in (
             ('second-table', lambda f, n: (f.seek(n - 512 + 40), f.write(b'\xa5')), 'table-backup'),
             ('first-table', lambda f, n: (f.seek(512 + 40), f.write(b'\xa5')), 'table-primary')):
@@ -352,12 +365,27 @@ def package_state():
         change(d.root)
         for verb in WRITERS:
             d.refused(f'BL-pkg {name}-{verb}', verb, 1, 'recovery-needed', word)
+        status_refused(d, f'{name}-root', word)
+        status_refused(d, f'{name}-user', word, user=True)
     d = Disk('BL-pkg-never')
     shutil.rmtree(d.root / state)
     shutil.rmtree(d.root / 'usr/lib/pax')
     r = d.run('boot')
     say('BL-pkg never-boot', r == (0, '', ''), f'{r}')
     d.refused('BL-pkg never-sync', 'sync', 1, 'no-kernel-package')
+    # The lock files are lost, and only the package tool's record says that there was a lock: never in silence.
+    d = Disk('BL-lost', marked=False)
+    shutil.rmtree(d.root / 'usr/lib/pax')
+    (d.root / 'etc/pax-install').mkdir(exist_ok=True)
+    cases.put(d.root / 'etc/pax-install/package-state', cases.EVIDENCE, 0o644)
+    d.refused('BL-pkg lost-lock-boot', 'boot', 1, 'target-lock-malformed')
+    # Not an installed PAX disk, no lock and no kernel package: the boot hook has nothing to do and nothing to say.
+    d = Disk('BL-elsewhere', marked=False)
+    shutil.rmtree(d.root / 'usr/lib/pax')
+    with open(d.c.img, 'r+b') as f:
+        f.write(bytes(40 * 512))
+    r = d.run('boot')
+    say('BL-pkg elsewhere-boot', r == (0, '', ''), f'{r}')
     d = Disk('BL-pkg-unmarked', marked=False)
     (d.root / state / 'transactions/t2').mkdir()
     r = d.run('sync')
@@ -391,12 +419,12 @@ def status():
     lines = r[1].splitlines()
     say('BL-status checked', r[0] == 0 and 'not checked' not in r[1] and 'refused' not in r[1] and
         any(x.startswith('settled no: ') for x in lines), f'{r}')
-    r = d.run('status', PAX_BOOT_ROWS_USER='1')
+    r = d.run('status', TARGET_ROWS_USER='1')
     lines = r[1].splitlines()
     say('BL-status labelled', r[0] == 0 and lines[:1] == [UNCHECKED] and 'sudo' not in r[1] and
         not any(x.startswith('settled') for x in lines) and 'default PAX 2-1' in r[1], f'{r}')
     p = holder(d, 'lock')
-    r = d.run('status', PAX_BOOT_ROWS_USER='1')
+    r = d.run('status', TARGET_ROWS_USER='1')
     say('BL-status labelled-beside-writer', r[0] == 0 and r[1].splitlines()[:1] == [UNCHECKED], f'{r}')
     let_go(p)
     cases.put(damaged, b'', 0o644)
@@ -404,13 +432,13 @@ def status():
     before = d.shot()
     r = d.run('status')
     say('BL-status damaged-checked', r[0] == 1 and word in r[1].splitlines() and 'default PAX 2-1' in r[1], f'{r}')
-    r = d.run('status', PAX_BOOT_ROWS_USER='1')
+    r = d.run('status', TARGET_ROWS_USER='1')
     say('BL-status damaged-labelled', r[0] == 1 and r[1].splitlines()[:2] == [UNCHECKED, word] and
         'sudo' not in r[1], f'{r}')
     say('BL-status writes-nothing', d.shot() == before, 'status wrote something')
     d.refused('BL-owner sync', 'sync', 1, 'recovery-needed')
     before = d.shot()
-    r = d.run('sync', PAX_BOOT_ROWS_USER='1')
+    r = d.run('sync', TARGET_ROWS_USER='1')
     say('BL-owner not-root', r[0] == 1 and 'not root' in r[2] and 'target-lock' not in r[2] and d.shot() == before,
         f'{r}')
 

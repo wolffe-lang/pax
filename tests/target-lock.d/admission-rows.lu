@@ -1,14 +1,15 @@
-//! pax-boot's way to a target in the rows' build (tools/mkpaxboot OUTDIR rows), in place of user/pax-boot/mode. It takes
-//! a plain directory as the root and an image file as its disk, since the rows make both without root and without a
-//! mount. The lock, the marker, both copies of the partition table and the package state are checked as they are in the
-//! shipped program; only the way from the root to its disk is not. No shipped program has this file.
+//! The way to a target in the rows' builds (tools/mkpaxboot OUTDIR rows, tools/mkinstall OUTDIR upgrade-rows), in place
+//! of user/admission/admission.lu. It takes a plain directory as the root and an image file as its disk, since the rows
+//! make both without root and without a mount. The lock, the marker, both copies of the partition table and the package
+//! state are checked as they are in the shipped programs; only the way from the root to its disk is not. No shipped
+//! program has this file.
 
 use targetlock
 use reader
 use diskio
 
-/// Who the rows say is asking: PAX_BOOT_ROWS_USER makes it somebody who is not root.
-pub fn trusted() -> bool { (env_get("PAX_BOOT_ROWS_USER") else |_| "") == "" }
+/// Who the rows say is asking: TARGET_ROWS_USER makes it somebody who is not root.
+pub fn trusted() -> bool { (env_get("TARGET_ROWS_USER") else |_| "") == "" }
 
 /// The user every file of the lock must belong to: the one the rows run as.
 pub fn owner() -> int { os_euid() else 0 }
@@ -19,7 +20,7 @@ fn unproven(why: str) -> targetlock.Proof {
     }
 }
 
-fn image(path: str) -> targetlock.Proof {
+fn image_proof(path: str) -> targetlock.Proof {
     let fd = fs_open(path) else |_| { return unproven("no-image") }
     let sectors = (fs_size(path) else |_| 0) / 512
     let mbr = diskio.exact(fd, 0, 512) else |_| {
@@ -50,14 +51,26 @@ fn image(path: str) -> targetlock.Proof {
     }
 }
 
-/// Take the root's lock and prove the image. PAX_BOOT_ROWS_RUNNING makes the root the running one, whose directory is
+/// Take the root's lock and prove the image. TARGET_ROWS_RUNNING makes the root the running one, whose directory is
 /// never locked.
 pub fn admit(root: str, disk: str, kind: int) -> targetlock.Admitted {
-    let mounted = (env_get("PAX_BOOT_ROWS_RUNNING") else |_| "") == ""
-    let t = targetlock.acquire(root, owner(), kind, mounted)
+    // Rows may reach the root through a link; the lock itself never follows one.
+    let path = fs_realpath(root) else |_| root
+    let mounted = (env_get("TARGET_ROWS_RUNNING") else |_| "") == ""
+    let t = targetlock.acquire(path, owner(), kind, mounted)
     if t.word != "" { return targetlock.refused(t) }
-    targetlock.admit_on(t, image(disk))
+    targetlock.admit_on(t, image_proof(disk))
 }
+
+/// `admit` for a program whose parent holds the target and gave it the lock.
+pub fn admit_given(root: str) -> targetlock.Admitted {
+    let t = targetlock.adopt(root, owner())
+    if t.word != "" { return targetlock.refused(t) }
+    targetlock.admit_on(t, unproven("no-image"))
+}
+
+/// Whether a disk image, its model and its serial stand in for the target's disk.
+pub fn image() -> bool { true }
 
 /// The disk to give to the tools.
 pub fn device(p: targetlock.Proof) -> str { copy p.disk }

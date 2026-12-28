@@ -3,6 +3,7 @@
 //! repaired or waited for.
 
 use diskio
+use lockstep
 
 const DIR: int = 48 // a directory only, no link followed
 const FILE: int = 21 // read, no link followed, and never waiting for a FIFO's writer
@@ -325,6 +326,34 @@ pub fn acquire(path: str, owner: int, kind: int, mounted: bool) -> Taken {
     Taken { word: "", code: 0, why: "", seen: s, claim: claim }
 }
 
+/// Take over the lock that the parent holds and gave this program as descriptor 8: the update lock's file, or on a root
+/// that has none the root directory. The parent keeps the root directory's own lock where it has one, so that is not
+/// taken here. The tests below find a mistaken caller; they do not prove that the lock was never let go. So nothing the
+/// parent read may be used, and what is returned was looked at after the lock was certainly held.
+pub fn adopt(path: str, owner: int) -> Taken {
+    let fd = fs_adopt(8) else |_| { return handed(look(path, owner), -1, "descriptor 8 is not a lock") }
+    let s = look(path, owner)
+    let marked = s.state == "lock-only" || s.state == "complete"
+    if !marked && s.state != "absent" { return handed(s, fd, "the target's lock is {s.state}: {s.why}") }
+    let own = if marked then s.lock else s.root
+    if !same_object(fd, own) { return handed(s, fd, "descriptor 8 is not this target's lock") }
+    // Another handle must find it held; that also refuses a lock that is only shared.
+    if lock_try(own, 1) != "locked" { return handed(s, fd, "nobody holds the lock of descriptor 8 alone") }
+    lockstep.done("handoff-probed")
+    if lock_try(fd, 2) != "" { return handed(s, fd, "somebody else holds the lock") }
+    let why = confirm(path, owner, s)
+    if why != "" { return handed(s, fd, why) }
+    var mine = copy s
+    if marked {
+        close(s.lock)
+        mine.lock = fd
+        return Taken { word: "", code: 0, why: "", seen: mine, claim: -1 }
+    }
+    Taken { word: "", code: 0, why: "", seen: mine, claim: fd }
+}
+
+fn handed(s: Seen, fd: int, why: str) -> Taken { refuse(s, fd, "target-lock-handoff", why) }
+
 /// Let go of everything `acquire` holds, the lock first.
 pub fn release(t: Taken) {
     look_close(t.seen)
@@ -333,6 +362,17 @@ pub fn release(t: Taken) {
 
 /// A target that may be read and written: its lock is held and its disk is proven.
 pub struct Admitted { word: str, code: int, why: str, taken: Taken, proof: Proof }
+
+/// `admit` for a program whose parent holds the target and gave it the lock (`adopt`).
+pub fn admit_given(path: str, owner: int) -> Admitted {
+    let t = adopt(path, owner)
+    if t.word != "" { return refused(t) }
+    let p = prove(t.seen.root)
+    admit_on(t, p)
+}
+
+/// The handle a child gets so that it holds the target too: the update lock's, or the claim's on a root without one.
+pub fn to_give(t: Taken) -> int { if t.seen.lock >= 0 then t.seen.lock else t.claim }
 
 /// Take `path`'s lock as `acquire` does, prove its disk under it, and hold the marker to that disk. A root with no lock
 /// is proven too, so no program can be sent from one root to another one's disk.

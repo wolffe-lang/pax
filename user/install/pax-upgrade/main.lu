@@ -45,12 +45,24 @@
 //!   phase: armed once more; the first boot after a success: the staged
 //!   files removed.
 //!
-//! For the rows only (tests/mpx6-install.d/pax-upgrade.py): `--root DIR`
-//! before the command puts every path under DIR, `--disk FILE --model M
-//! --serial S` stands an image for the installed disk, `--tool-dir DIR`
-//! finds paxfat, paxgpt, pax-install and reboot (/bin's on PAX).
+//! `--root DIR` before the command is the system mounted at DIR: its root and
+//! its disk; for `apply`, the system whose /mnt/target it is. `--disk DEVICE`
+//! can only repeat that disk. `--tool-dir DIR` finds paxfat, paxgpt,
+//! pax-install and reboot (/bin's on PAX).
+//!
+//! arm, disarm, clean, boot and apply first take the target's update lock and
+//! prove its disk (docs/BOOT.md, "One lock for an installed system"), and hold
+//! it to the end; `apply` gives it to pax-install as descriptor 8, so it is held
+//! until that ends too. Exit 7 means that somebody else holds it. `arm` refuses
+//! a target with damaged or unfinished package work. `status` says when updates
+//! are refused, and to anybody but root that its answer is not checked.
+//!
+//! The rows' build (tools/mkinstall OUTDIR upgrade-rows) takes a plain directory
+//! as the root and, with `--disk FILE --model M --serial S`, an image as its disk.
 
+use admission
 use std.x.crypto.sha2
+use targetlock
 
 const ESP_CONF: str = "/boot/limine/limine.conf"
 const ESP_KERNEL_DIR: str = "/pax-upgrade"
@@ -69,6 +81,7 @@ struct Up {
     serial: str,
     tools: str,
     work: str,
+    target: targetlock.Admitted,
 }
 
 fn usage() -> int {
@@ -83,7 +96,23 @@ fn refuse(cmd: str, why: str) -> int {
 
 fn stage_dir(u: Up) -> str { "{u.root}{STAGE_DIR}" }
 
-fn is_root() -> bool { (os_euid() else 1) == 0 }
+fn is_root() -> bool { admission.trusted() }
+
+/// Take the lock of the system at `path` ("" for the running one) and prove its disk: 0, or the exit status of the
+/// refusal, which is said. Nothing is read for a decision before, and nothing is made.
+fn enter(mut u: Up, cmd: str, path: str) -> int {
+    u.target = admission.admit(path, u.disk, 2)
+    if u.target.word == "" { return 0 }
+    let _one = refuse(cmd, "{u.target.word}: {u.target.why}")
+    u.target.code
+}
+
+/// Why package state stops an upgrade of the admitted target, or "".
+fn unfinished(u: Up) -> str {
+    if u.target.taken.seen.state == "absent" { return "" }
+    let p = targetlock.packages(u.target.taken.seen.root, admission.owner())
+    if p.state == "blocked" then "recovery-needed: {p.why}" else ""
+}
 
 fn words_list(xs: List[str]) -> str {
     var s = ""
@@ -215,34 +244,20 @@ fn receive(u: Up, digest: str) -> int {
 
 // --- the disk and its ESP -----------------------------------------------------------------------
 
-/// The installed disk: its node, model and serial; or why not. The disk whose partition 2 holds
-/// `/` (or `point`'s mount), in PAX's install layout.
-fn installed_disk(u: Up, point: str) -> (str, str, str, str) {
-    if u.disk.len != 0 { return (u.disk, u.model, u.serial, "") }
+/// The installed disk: its node, model and serial; or why not. It is the one the admitted root was proven to be on.
+fn installed_disk(u: Up) -> (str, str, str, str) {
+    let dev = admission.device(u.target.proof)
+    if admission.image() { return (dev, copy u.model, copy u.serial, "") }
     let ts = inventory() else |e| { return ("", "", "", "the disks could not be listed ({e})") }
-    let mounts = fs_read_text("/proc/self/mountinfo") else |_| ""
-    var dev_id = ""
-    for line in mounts.lines() {
-        let w = line.words()
-        if w.len >= 5 && w[4] == point { dev_id = w[2] }
-    }
-    if dev_id.len == 0 { return ("", "", "", "nothing is mounted at {point}") }
     for t in ts {
-        let parts = t.identity.split(";")
-        for k in 1..parts.len {
-            let f = parts[k].split(":")
-            if f.len == 6 && "{f[1]}:{f[2]}" == dev_id {
-                if f[3] != "2" { return ("", "", "", "{point} is /dev/{f[0]}, not a partition 2: not PAX's install layout") }
-                let (_p1, _at, layout) = partitions_of(t)
-                if layout != "PAX's install layout" { return ("", "", "", "/dev/{t.name} holds {layout}, not PAX's install layout") }
-                let (model, serial) = identity_of(t.name)
-                return ("/dev/{t.name}", model, serial, "")
-            }
-        }
+        if "/dev/{t.name}" != dev { continue }
+        let (_p1, _at, layout) = partitions_of(t)
+        if layout != "PAX's install layout" { return ("", "", "", "{dev} holds {layout}, not PAX's install layout") }
+        let (model, serial) = identity_of(t.name)
+        return (dev, model, serial, "")
     }
-    ("", "", "", "no disk's partition 2 is mounted at {point}")
+    ("", "", "", "{dev} is not among the disks")
 }
-
 fn esp_text(u: Up, dev: str, path: str, name: str) -> (bool, str) {
     let (status, text) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", "cat", dev, path], u.work, name)
     (status == 0, text)
@@ -260,10 +275,10 @@ fn esp_put(u: Up, dev: str, src: str, dst: str, n: int) -> str {
         let parts = dst.split("/")
         for k in 1..parts.len - 1 { parent += "/{parts[k]}" }
         if parent.len != 0 {
-            let (_s, _t) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], u.work, "esp-mkdir")
+            let (_s, _t) = tool_held(u.target, "{u.tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], u.work, "esp-mkdir")
         }
     }
-    let (status, _t) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], u.work, "esp-put")
+    let (status, _t) = tool_held(u.target, "{u.tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], u.work, "esp-put")
     if status != 0 { return "paxfat {op} {dst} exited {status}" }
     let back = esp_sha(dev, dst, u.tools, u.work, n)
     if back != want { return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}" }
@@ -415,6 +430,10 @@ fn arm(mut u: Up, reboot: bool) -> int {
     if !is_root() {
         return refuse("arm", "it needs root: printf '%s\\n' \"$PASSWORD\" | sudo -k -S -p '' pax-upgrade arm")
     }
+    let code = enter(mut u, "arm", u.root)
+    if code != 0 { return code }
+    let blocked = unfinished(u)
+    if blocked.len != 0 { return refuse("arm", blocked) }
     let st = stage_dir(u)
     if fs_exists("{st}/armed") {
         let (a, _w) = read_armed("{st}/armed")
@@ -439,7 +458,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
     let digest = sw[0]
     let size = fs_size(src) else |_| { return refuse("arm", "{src} cannot be read") }
     // The disk, its root and its ESP.
-    let (dev, model, serial, why) = installed_disk(u, "/")
+    let (dev, model, serial, why) = installed_disk(u)
     if why.len != 0 { return refuse("arm", "the installed disk: {why}") }
     if model.len == 0 || serial.len == 0 {
         return refuse("arm", "{dev} reports no model or no serial, and the staged boot finds its disk by them")
@@ -481,7 +500,10 @@ fn arm(mut u: Up, reboot: bool) -> int {
         durable_text("{st}/staged.sha256", "{digest} {size}\n") else |_| { return refuse("arm", "{st}/staged.sha256 could not be written") }
         fs_remove(sums) else |_| {}
     }
-    fs_set_owner(staged, 0, 0, false) else |_| { return refuse("arm", "{staged} could not be made root's") }
+    // The rows run by an ordinary user, and only those, have another owner and cannot do this.
+    if admission.owner() == 0 {
+        fs_set_owner(staged, 0, 0, false) else |_| { return refuse("arm", "{staged} could not be made root's") }
+    }
     fs_set_mode(staged, 384) else |_| { return refuse("arm", "{staged} could not be made 0600") }
     let back = hash_file(staged) else |_| "unreadable"
     if back != digest {
@@ -588,9 +610,11 @@ fn arm_writes(u: Up, st: str, dev: str, conf: str, armed: str, model: str, seria
 
 fn disarm(mut u: Up) -> int {
     if !is_root() { return refuse("disarm", "it needs root: sudo -k -S -p '' pax-upgrade disarm") }
+    let code = enter(mut u, "disarm", u.root)
+    if code != 0 { return code }
     let st = stage_dir(u)
     let _w = work_dir(mut u) else |_| { return refuse("disarm", "no work directory under /tmp") }
-    let (dev, _m, _s, why) = installed_disk(u, "/")
+    let (dev, _m, _s, why) = installed_disk(u)
     if why.len != 0 { return refuse("disarm", "the installed disk: {why}") }
     let (_got, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     let armed_now = conf.contains(STAGED_WORD)
@@ -624,7 +648,7 @@ fn remove_staged(u: Up, base: str, dev: str) -> str {
     if esp_sha(dev, ESP_KERNEL, u.tools, u.work, 11) != "absent" {
         let empty = "{u.work}/empty"
         durable_text(empty, "") else |_| {}
-        let (status, _t) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, empty, ESP_KERNEL], u.work, "esp-empty")
+        let (status, _t) = tool_held(u.target, "{u.tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, empty, ESP_KERNEL], u.work, "esp-empty")
         if status == 0 { (mut gone).push("the ESP's {ESP_KERNEL} (emptied)") }
     }
     if gone.len == 0 then "nothing" else words_list(gone)
@@ -632,9 +656,11 @@ fn remove_staged(u: Up, base: str, dev: str) -> str {
 
 fn clean(mut u: Up) -> int {
     if !is_root() { return refuse("clean", "it needs root: sudo -k -S -p '' pax-upgrade clean") }
+    let code = enter(mut u, "clean", u.root)
+    if code != 0 { return code }
     let st = stage_dir(u)
     let _w = work_dir(mut u) else |_| { return refuse("clean", "no work directory under /tmp") }
-    let (dev, _m, _s, why) = installed_disk(u, "/")
+    let (dev, _m, _s, why) = installed_disk(u)
     if why.len != 0 { return refuse("clean", "the installed disk: {why}") }
     let (_got, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     if fs_exists("{st}/armed") || conf.contains(STAGED_WORD) {
@@ -646,7 +672,32 @@ fn clean(mut u: Up) -> int {
     0
 }
 
-fn status(u: Up) -> int {
+/// Why updates of this system are refused, and the exit status to say it with: 7 when somebody holds its lock.
+struct Answer { code: int, why: str }
+
+fn refusal(mut u: Up) -> Answer {
+    let path = if u.root == "" then "/" else copy u.root
+    // On a root without a lock there is nothing to check; it may be no installed system at all.
+    if targetlock.unmarked(path, admission.owner()) { return Answer { code: 0, why: "" } }
+    if !is_root() {
+        let why = targetlock.trouble(path, admission.owner())
+        return Answer { code: if why.len == 0 then 0 else 1, why: why }
+    }
+    u.target = admission.admit(u.root, u.disk, 1)
+    if u.target.word != "" { return Answer { code: u.target.code, why: "{u.target.word}: {u.target.why}" } }
+    let why = unfinished(u)
+    targetlock.dismiss(u.target)
+    Answer { code: if why.len == 0 then 0 else 1, why: why }
+}
+
+fn status(mut u: Up) -> int {
+    let a = refusal(mut u)
+    if a.code == 7 {
+        let _one = refuse("status", a.why)
+        return 7
+    }
+    if !is_root() { print("pax-upgrade: not checked against a running update; only root gets a checked answer") }
+    if a.why.len != 0 { print("pax-upgrade: updates are refused: {a.why}") }
     let dir = received_dir(u)
     let sums = (fs_read_text("{dir}/received.sha256") else |_| "").words()
     if dir.len != 0 && fs_exists("{dir}/received") && sums.len == 2 {
@@ -658,24 +709,28 @@ fn status(u: Up) -> int {
     let l = log.lines()
     if l.len == 0 {
         print("state: no upgrade has been armed here ({UPGRADE_LOG} is empty or not there)")
-        return 0
+        return a.code
     }
     let first = if l.len > 5 then l.len - 5 else 0
     print("state: {l[l.len - 1]}")
     print("the last lines of {UPGRADE_LOG} (Unix seconds, state, what):")
     for k in first..l.len { print("  {l[k]}") }
-    0
+    a.code
 }
 
 // --- apply: the staged boot's program -----------------------------------------------------------
 
 fn apply(mut u: Up) -> int {
     let base = "{u.root}{UPGRADE_TARGET}"
+    if !is_root() { return refuse("apply", "it needs root") }
+    // A refusal here leaves the target as it is, its log too: the next boot decides again from the same evidence.
+    let refused = enter(mut u, "apply", base)
+    if refused != 0 { return refused }
     let st = "{base}{STAGE_DIR}"
     let rec_path = "{st}/armed"
     print("pax-upgrade apply: the staged upgrade of the root at {UPGRADE_TARGET}")
     let _w = work_dir(mut u) else |_| { eprint("pax-upgrade apply: no work directory under /tmp"); return 1 }
-    let (dev, _m, _s, dwhy) = installed_disk(u, UPGRADE_TARGET)
+    let (dev, _m, _s, dwhy) = installed_disk(u)
     let (rec, why) = read_armed(rec_path)
     if why.len != 0 {
         // Nothing to confirm with: disarmed, so the next boot is the installed system.
@@ -690,7 +745,9 @@ fn apply(mut u: Up) -> int {
         return 1
     }
     up_log(base, "applying", "to {rec.to} from {rec.from}, archive sha256 {rec.sha256}")
-    let child = os_spawn(["{u.tools}/pax-install", "--upgrade", "--armed", rec_path]) else |e| {
+    // This program keeps the lock until its child has ended, and longer; the child holds it too, should this one die.
+    let args = ["--upgrade", "--armed", rec_path, "--held-lock"]
+    let child = os_spawn_fds("{u.tools}/pax-install", args, [8, targetlock.to_give(u.target.taken)]) else |e| {
         up_log(base, "stopped", "pax-install could not be started ({e}); still armed")
         return 1
     }
@@ -761,10 +818,16 @@ fn early_mount_error(root: str) -> str {
 }
 
 fn boot_hook(mut u: Up) -> int {
+    if !is_root() { return 0 }
     let st = stage_dir(u)
-    if !fs_is_dir(st) || !is_root() { return 0 }
+    // A root that has no lock and never staged anything may be no installed system: nothing to do, nothing to say.
+    let path = if u.root == "" then "/" else copy u.root
+    if !fs_is_dir(st) && targetlock.unmarked(path, admission.owner()) { return 0 }
+    let refused = enter(mut u, "boot", u.root)
+    if refused != 0 { return refused }
+    if !fs_is_dir(st) { return 0 }
     let _w = work_dir(mut u) else |_| { print("pax-upgrade: boot: no work directory under /tmp"); return 1 }
-    let (dev, _m, _s, why) = installed_disk(u, "/")
+    let (dev, _m, _s, why) = installed_disk(u)
     if why.len != 0 {
         print("pax-upgrade: boot: the installed disk: {why}")
         return 1
@@ -825,7 +888,7 @@ fn boot_hook(mut u: Up) -> int {
 
 fn main() -> int {
     let args = env_args()
-    var u = Up { root: "", disk: "", model: "", serial: "", tools: "/bin", work: "" }
+    var u = Up { root: "", disk: "", model: "", serial: "", tools: "/bin", work: "", target: targetlock.nobody() }
     var i = 0
     while i + 1 < args.len && (args[i] == "--root" || args[i] == "--disk" || args[i] == "--model" || args[i] == "--serial" || args[i] == "--tool-dir") {
         let v = args[i + 1]
@@ -849,7 +912,7 @@ fn main() -> int {
     if n != 0 { return usage() }
     if cmd == "disarm" { return disarm(mut u) }
     if cmd == "clean" { return clean(mut u) }
-    if cmd == "status" { return status(u) }
+    if cmd == "status" { return status(mut u) }
     if cmd == "apply" { return apply(mut u) }
     if cmd == "boot" { return boot_hook(mut u) }
     usage()

@@ -189,6 +189,35 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
         x=s/rel
         shutil.rmtree(x) if x.is_dir() else x.unlink()
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
+    # The one update lock (docs/BOOT.md, "One lock for an installed system"): an install has its own, whole from its
+    # first boot, and never a source's: neither the names of another system's lock nor those of a cut one.
+    foreign='pax-target-lock 1\npartuuid aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n'
+    copied=['/var/lib/pax-update/lock','/var/lib/pax-update/target','/var/lib/pax-update.new/lock',
+            '/etc/pax-install/target-lock','/etc/pax-install/target-lock.new','/etc/pax-install/package-state',
+            '/etc/pax-install/package-state.new']
+    for source in ('plain','locked'):
+        if source=='locked':
+            for rel in copied+['/var/lib/pkg/db']:
+                (s/rel[1:]).parent.mkdir(parents=True,exist_ok=True); (s/rel[1:]).write_text('' if rel.endswith('/lock') else foreign)
+        out=w/('lock-'+source)
+        r=subprocess.run([program,s,p,out,'alice','no'],capture_output=True,text=True)
+        row('I-lock-made-'+source,r.returncode==0,f'the tree is prepared ({r.returncode}, {r.stderr.strip()[-200:]})')
+        uuid=(out/'etc/fstab').read_text().split()[0].split('=')[1]
+        want=f'pax-target-lock 1\npartuuid {uuid}\n'
+        got={x:(out/x[1:]).read_text() if (out/x[1:]).is_file() else None for x in copied}
+        row('I-lock-'+source,got=={**dict.fromkeys(copied),copied[0]:'',copied[1]:want,copied[3]:want},
+            f'its own lock, marker and witness for {uuid}, and nothing else of the kind ({got})')
+        modes={}
+        for l in Path(str(out)+'.attrs').read_text().splitlines():
+            f=shlex.split(l); modes.setdefault(f[0],[]).append(tuple(f[1:4]))
+        need={'/var/lib/pax-update':'0700',copied[0]:'0600',copied[1]:'0600',copied[3]:'0644'}
+        row('I-lock-modes-'+source,all(modes.get(x)==[(m,'0','0')] for x,m in need.items()) and all(x in modes for x in ('/var','/var/lib')),
+            f'root\'s, once each ({ {x:modes.get(x) for x in need} })')
+        listed={l.split(' ',6)[6] for l in (out/'etc/pax-install/manifest').read_text().splitlines()[6:]}
+        row('I-lock-unlisted-'+source,not [x for x in listed if 'pax-update' in x or 'target-lock' in x or 'package-state' in x],
+            'the manifest names none of it, so an upgrade neither replaces nor removes it')
+    shutil.rmtree(s/'var'); shutil.rmtree(s/'etc/pax-install')
+    assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
     # gm01: the engine's source is held to its digest like the game's
     good=(p/'games/pack.engine.source.tar.gz').read_bytes()
     (p/'games/pack.engine.source.tar.gz').write_bytes(good+b'x')

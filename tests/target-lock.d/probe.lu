@@ -11,6 +11,10 @@
 //!     records CURRENT DATABASE         good | current-invalid | database-invalid (two files)
 //!     packages ROOT                    never | idle | blocked
 //!     take ROOT KIND PLACE             held STATE, then waits for its input's end | refused CODE WORD
+//!     adopt ROOT                       as take, for a lock that is given as descriptor 8
+//!     begun ROOT                       none | some: package work that was begun and not ended
+//!     enroll ROOT UUID SETTLED         as take, after giving ROOT its lock; SETTLED is yes or why not
+//!     enroll-target ROOT SETTLED       as enroll, for a real root on the installer's medium
 //!     phases ROOT KIND                 looked STATE, a line read, locked, a line read, held | refused CODE WORD
 //!     deadlock ROOT                    the lock call on a closed handle: refused CODE WORD
 //! KIND is shared or exclusive; PLACE is running (the root the system runs from) or mounted.
@@ -139,13 +143,29 @@ fn main() -> int {
         targetlock.look_close(s)
         return 0
     }
+    if what == "begun" {
+        let s = targetlock.look(a[1], me)
+        let why = targetlock.begun(s.root)
+        if why != "" { eprint(why) }
+        print(if why == "" then "none" else "some")
+        targetlock.look_close(s)
+        return 0
+    }
     if what == "deadlock" {
         let s = targetlock.look(a[1], me)
         fs_close(s.lock) else |_| {}
         return lock_refused(targetlock.lock_try(s.lock, 2), "")
     }
-    if what == "take" {
-        let t = targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
+    if what == "take" || what == "adopt" || what == "enroll" || what == "enroll-target" {
+        let t = if what == "adopt" {
+            targetlock.adopt(a[1], me)
+        } else if what == "enroll" {
+            targetlock.enroll(a[1], me, a[2], if a.len > 3 then a[3] else "")
+        } else if what == "enroll-target" {
+            targetlock.enroll_target(a[1], if a.len > 2 then a[2] else "")
+        } else {
+            targetlock.acquire(a[1], me, kind_of(a[2]), a[3] == "mounted")
+        }
         if t.word != "" { return lock_refused(t.word, t.why) }
         print("held {t.seen.state}")
         pause()

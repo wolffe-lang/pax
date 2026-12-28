@@ -177,7 +177,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   system's boot partition; it now means that system's own disk, needs root, and a `--disk` that names another one is
   refused. Exit 7 means that something holds the lock; every other failure is 1. On a root with the lock, unfinished or
   damaged package state refuses every write. `status` says why updates are refused, and tells anybody but root that its
-  answer was not checked. No installed system has the lock yet: that comes with the installer.
+  answer was not checked.
+
+- **The image updater and the installer take that lock, and a fresh install has it.** `pax-upgrade` holds it for a whole
+  command and gives it to the `pax-install` it starts, which checks it and proves the disk again. Both now exit 7 when
+  something else holds the lock. `pax-upgrade arm` refuses damaged or unfinished package state, and `status` warns that
+  updates are refused. A fresh install makes the lock for its own partition. An older installation stays without one and
+  is updated as before. The package tool does not take the lock yet, and nothing here allows package installs on a
+  running system.
 
 - **getcwd answers in /proc, /sys and /dev/pts, and three calls check what they were given** (pax#1075). A working
   directory under /proc or /sys, or /dev/pts itself, was taken for a directory of the file tree, so getcwd answered a

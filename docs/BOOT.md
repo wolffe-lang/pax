@@ -1833,8 +1833,8 @@ keeps its saves list and saves under `~/.cub/`.
 
 Two programs change an installed PAX: the system updater (`pax-boot`, `pax-upgrade`, `pax-install --upgrade`) and the
 package tool. Each has a lock of its own, which the other does not know. `user/targetlock` is the code for one lock
-they can share. `pax-boot` takes it. The image updater, the installer and the package tool do not yet, and it does not allow package
-installs on a running system.
+they can share. `pax-boot`, `pax-upgrade` and `pax-install --upgrade` take it, through `user/admission`. The package
+tool does not yet, and the lock does not allow package installs on a running system.
 
 A root that takes part holds:
 
@@ -1900,10 +1900,39 @@ On a root without the lock, such a tool gets what `pax-boot` does hold there. On
 directory's lock, which every program takes first. On the running root nobody locks the directory, so it is `pax-boot`'s
 own lock, `/var/lib/pax-boot/lock`: that keeps out another `pax-boot`, and no other program.
 
+**What a root without the lock does not have.** A system that was installed before the lock existed is updated as it
+was, and keeps two gaps while it runs:
+
+- `pax-upgrade` holds nothing there. If `pax-upgrade arm` is killed while a tool of its writes the boot partition,
+  that tool goes on for a moment, and an `arm` that is started at once writes beside it. Wait for a moment before
+  arming again;
+- finishing an image upgrade that was cut does not look for package work that was cut too. If both happened, run
+  `pxg rescue --root /mnt/target` from the medium before `pax-install --upgrade`.
+
+**Image upgrades.** `pax-upgrade arm`, `disarm`, `clean`, `boot` and `apply` take the lock before they read anything
+they decide by, and hold it to the end. `arm` and `pax-install --upgrade` refuse unfinished or damaged package state;
+`disarm` and `clean` do not. An upgrade that was cut is finished over damaged package records, since stopping would
+leave the system half upgraded. It is not finished over package work that was begun and has not ended: `pax-install`
+refuses and names `pxg rescue --root /mnt/target`, which comes first. `apply` starts `pax-install --upgrade --armed
+RECORD --held-lock` and gives it the lock as descriptor 8. `pax-install` then checks that the descriptor is the
+target's own lock and is really locked, and proves the disk again itself; anything else is `target-lock-handoff`. If
+`apply` is killed, its child holds the lock alone until it ends. On a mounted root without a lock, descriptor 8 is the
+root directory, which such a root's writers lock instead.
+
+**`status`.** `pax-boot status` and `pax-upgrade status` exit 1 whenever they say that updates are refused, and when they
+cannot answer at all; 7 when something holds the lock; and 0 otherwise. Anybody but root is told that the answer was not checked against a running
+update, and does not hear of what only root may read, such as a marker that names another disk.
+
+**Where the lock comes from.** A fresh install writes its own as part of the new root, for the new partition's GUID. The
+lock of the system that the source came from is never copied, and no manifest lists one, so an image upgrade neither
+replaces nor removes it. A system that was installed before stays without one and is updated as it was.
+`user/targetlock/enroll.lu` can give such a root its lock from the installer's medium. No program calls it.
+
 `tests/mpx6-install --only target-lock` runs the shared cases (`tests/target-lock.d/cases.py`), which another program
 that takes this lock can run too. `tests/target-lock.d/shared` holds its data as plain files, and
-`tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real mounts in a guest. `--only pax-boot` includes `pax-boot`'s own rows under the lock, and
-`--only boot-lock-guest` runs the shipped program on two installed disks in a guest.
+`tests/target-lock.d/holder.c` holds one of the two locks alone. `--only target-lock-guest` asks the same code about real
+mounts in a guest. `--only pax-boot` and `--only pax-upgrade` include those programs' own rows under the lock, and
+`--only boot-lock-guest` and `--only upgrade-lock-guest` run the shipped programs on two installed disks in a guest.
 
 ## Package recovery at boot
 

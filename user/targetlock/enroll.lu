@@ -1,0 +1,290 @@
+//! Giving an existing root its lock (docs/BOOT.md, "One lock for an installed system"). No program calls this yet.
+//! It is only for a root that is mounted beside the running one, in the installer's own session: names are checked and
+//! then used, which is sound only while the root directory's lock keeps every other program out.
+//!
+//! Everything is made under a temporary name, synced, read back and renamed. A cut leaves a root that is `absent`,
+//! `incomplete`, `lock-only` or `complete`, and running it again ends at `complete`.
+
+use diskio
+use lockstep
+
+/// The one place where the installer mounts the system it works on.
+const TARGET: str = "/mnt/target"
+
+/// `enroll` for a real root: only for root, on the installer's medium (whose own root is in memory), for the system at
+/// /mnt/target, and for the disk it is proven to be on.
+pub fn enroll_target(path: str, settled: str) -> Taken {
+    if (os_euid() else 1) != 0 { return apart("it needs root") }
+    if !in_memory() { return apart("the running system is not the installer's medium") }
+    if path != TARGET { return apart("{path} is not {TARGET}") }
+    enroll(path, 0, "", settled)
+}
+
+const PRIVATE_HELD: str = "the lock of the package tool or of pax-boot"
+
+fn apart(why: str) -> Taken { refuse(nobody().taken.seen, -1, "target-lock-session", why) }
+
+/// Whether the running root is the memory file system that the kernel fills from the medium.
+fn in_memory() -> bool {
+    let all = fs_read_text("/proc/self/mountinfo") else |_| { return false }
+    var roots = 0
+    var memory = false
+    for line in all.split("\n") {
+        let f = line.split(" ")
+        if f.len < 5 || f[4] != "/" { continue }
+        roots += 1
+        memory = line.contains(" - rootfs rootfs ")
+    }
+    roots == 1 && memory
+}
+
+/// Unfinished work of the other programs on the held `root`: the word and what it is, or "" twice.
+fn beside(root: int, owner: int) -> (str, str) {
+    let p = packages(root, owner)
+    if p.state == "blocked" { return ("recovery-needed", copy p.why) }
+    for path in ["var/lib/pax-upgrade/armed", "etc/pax-install/upgrading"] {
+        if there(root, path) { return ("image-upgrade-armed", "/{path} is there") }
+    }
+    if there(root, "var/lib/pax-boot/attempts") { return ("boot-unsettled", "a kernel trial is counted") }
+    if !there(root, "var/lib/pax-boot/state") { return ("", "") }
+    let r = fs_fstat_record(root) else |_| { return ("boot-unsettled", "the root cannot be read") }
+    let dir = place(root, "var/lib/pax-boot")
+    defer close(dir.fd)
+    if dir.is != "there" { return ("boot-unsettled", "/var/lib/pax-boot is not a directory") }
+    let t = record_in(dir.fd, "state", r[9], owner, CURRENT_MOST)
+    let text = str_from_utf8(t.bytes) else |_| ""
+    var none = 0
+    for line in text.split("\n") {
+        if line == "pending -" || line == "trial -" { none += 1 }
+    }
+    if t.why != "" || none != 2 { return ("boot-unsettled", "/var/lib/pax-boot/state has a switch or a trial") }
+    ("", "")
+}
+
+/// Whether `path` is there, or cannot be looked at.
+fn there(root: int, path: str) -> bool {
+    let cut = path.rfind("/") else 0
+    let dir = place(root, path[0..cut])
+    defer close(dir.fd)
+    if dir.is != "there" { return dir.is != "gone" }
+    name_in(dir.fd, path[cut + 1..]).is != "gone"
+}
+
+/// Try the locks that the package tool and pax-boot have for themselves, where they are: "", `locked`, or another word.
+/// With `keep` they stay held until this program ends, so that a copy that does not know this lock is kept out.
+fn private_locks(root: int, keep: bool) -> str {
+    for name in ["paxage", "pax-boot"] {
+        let dir = place(root, "var/lib/{name}")
+        defer close(dir.fd)
+        if dir.is == "gone" || dir.is == "there" && name_in(dir.fd, "lock").is == "gone" { continue }
+        let fd = if dir.is == "there" { fs_open_at(dir.fd, "lock", FILE, 0) else |_| -1 } else { -1 }
+        if fd < 0 { return "target-lock-unreadable" }
+        let word = lock_try(fd, 2)
+        if word != "" || !keep { close(fd) }
+        if word != "" { return word }
+    }
+    ""
+}
+
+/// Give the root at `path` the lock of partition `uuid` and hold it, all files `owner`'s. With no `uuid` it is the
+/// partition the root is proven to be on. Nothing is made beside unfinished work of another program.
+///
+/// `settled` is the caller's answer to whether the target's boot files are settled at rest: "yes", or why not. It has to
+/// be asked: a staged entry in the boot partition's menu leaves nothing on the root to find. No program can answer it for
+/// a root without pax-boot yet, so none may enroll one.
+///
+/// The locks are taken in the order that every program keeps: the root directory's, the update lock, then those that
+/// other programs have for themselves. Those are only tried before anything is made, and let go at once.
+pub fn enroll(path: str, owner: int, uuid: str, settled: str) -> Taken {
+    if settled != "yes" {
+        let why = if settled == "" then "nobody asked whether the boot files are settled" else settled
+        return refuse(nobody().taken.seen, -1, "boot-unsettled", why)
+    }
+    let claim = fs_open_mode(path, DIR) else |e| {
+        return refuse(look(path, owner), -1, "target-lock-unreadable", "{path}: {e}")
+    }
+    let word = lock_try(claim, 2)
+    if word != "" { return refuse(look(path, owner), claim, word, CLAIM_HELD) }
+    let s = look(path, owner)
+    if !same_object(claim, s.root) { return refuse(s, claim, "target-lock-changed", "{path} is another directory now") }
+    let proof = if uuid == "" then prove(s.root) else unproven("")
+    defer proof_close(proof)
+    if proof.why != "" { return refuse(s, claim, "target-disk-unproven", copy proof.why) }
+    let of = if uuid == "" then copy proof.uuid else uuid
+    let marked = s.state == "lock-only" || s.state == "complete"
+    if marked && s.uuid != of {
+        return refuse(s, claim, "target-lock-foreign", "the marker names {s.uuid}, the disk is {of}")
+    }
+    if !marked && s.state != "absent" && s.state != "incomplete" {
+        return refuse(s, claim, "target-lock-{s.state}", copy s.why)
+    }
+    if s.state == "complete" {
+        look_close(s)
+        return lock_taken(path, owner, claim)
+    }
+    let (busy, what) = beside(s.root, owner)
+    if busy != "" { return refuse(s, claim, busy, what) }
+    let used = private_locks(s.root, false)
+    if used != "" { return refuse(s, claim, used, PRIVATE_HELD) }
+    // Both leftovers are looked at before either is touched.
+    let why = leftovers(path, owner, s.root, of)
+    if why != "" { return refuse(s, claim, "target-lock-residue", why) }
+    let mask = os_umask(0) else 0
+    let wrong = if marked then "" else publish(path, of)
+    if wrong != "" {
+        let _old = os_umask(mask) else 0
+        return refuse(s, claim, "target-lock-io", wrong)
+    }
+    look_close(s)
+    let t = lock_taken(path, owner, claim)
+    if t.word != "" { return t }
+    lockstep.done("taken")
+    let kept = private_locks(t.seen.root, true)
+    if kept != "" {
+        let _old = os_umask(mask) else 0
+        return refuse(t.seen, claim, kept, PRIVATE_HELD)
+    }
+    let last = witness_made(path, of)
+    let _old = os_umask(mask) else 0
+    if last != "" { return refuse(t.seen, claim, "target-lock-io", last) }
+    // The facts changed with the witness: look again, and keep the lock that is held.
+    let end = look(path, owner)
+    let sound = end.state == "complete" && end.uuid == of && same_object(end.lock, t.seen.lock)
+    let state = copy end.state
+    let facts = copy end.facts
+    look_close(end)
+    if !sound { return refuse(t.seen, claim, "target-lock-changed", "it is {state} after its lock was made") }
+    var now = copy t.seen
+    now.state = state
+    now.facts = facts
+    Taken { word: "", code: 0, why: "", seen: now, claim: claim }
+}
+
+/// The ordinary way to the lock, under a claim that is already held.
+fn lock_taken(path: str, owner: int, claim: int) -> Taken {
+    let s = look(path, owner)
+    if s.lock < 0 { return refuse(s, claim, "target-lock-changed", "it is {s.state} after its lock was made") }
+    let word = lock_try(s.lock, 2)
+    if word != "" { return refuse(s, claim, word, LOCK_HELD) }
+    let why = confirm(path, owner, s)
+    if why != "" { return refuse(s, claim, "target-lock-changed", why) }
+    Taken { word: "", code: 0, why: "", seen: s, claim: claim }
+}
+
+/// Whether `b` is the start of this disk's marker.
+fn begins(b: List[byte], uuid: str) -> bool {
+    let whole = marker_text(uuid).bytes()
+    b.len <= whole.len && diskio.equal(b, whole[0..b.len])
+}
+
+/// Remove what an interrupted enrollment of this disk left. Anything that is not exactly that is left alone: "" or what
+/// is wrong with it.
+fn leftovers(path: str, owner: int, root: int, uuid: str) -> str {
+    let r = fs_fstat_record(root) else |_| { return "the root cannot be read" }
+    let lib = place(root, "var/lib")
+    defer close(lib.fd)
+    if lib.is != "there" { return "/var/lib is not a directory" }
+    let etc = place(root, "etc/pax-install")
+    defer close(etc.fd)
+    if etc.is == "unknown" { return "/etc/pax-install is not a directory" }
+    let witness = name_in(etc.fd, WITNESS_STAGED)
+    if witness.is != "gone" {
+        let t = file_in(etc.fd, WITNESS_STAGED, 420, r[9], owner, LENGTH)
+        close(t.fd)
+        if t.why != "" { return "/etc/pax-install: {t.why}" }
+        if !begins(t.bytes, uuid) { return "/etc/pax-install/{WITNESS_STAGED} is not this disk's" }
+    }
+    let staged = name_in(lib.fd, STAGED)
+    let at = "{path}/var/lib/{STAGED}"
+    if staged.is != "gone" {
+        let why = staged_ours(lib.fd, staged, r[9], owner, uuid)
+        if why != "" { return "/var/lib/{STAGED}: {why}" }
+        for name in ["lock", "target"] {
+            if fs_exists("{at}/{name}") { fs_remove("{at}/{name}") else |_| { return "{STAGED}/{name} stays" } }
+        }
+        fs_remove_dir(at) else |_| { return "{STAGED} stays" }
+        fs_sync_dir("{path}/var/lib") else |_| { return "/var/lib cannot be synced" }
+    }
+    if witness.is != "gone" {
+        fs_remove("{path}/etc/pax-install/{WITNESS_STAGED}") else |_| { return "{WITNESS_STAGED} stays" }
+    }
+    ""
+}
+
+fn staged_ours(lib: int, n: Name, dev: int, owner: int, uuid: str) -> str {
+    if n.is != "there" || n.rec[0] != 1 { return "not a directory" }
+    let dir = fs_open_at(lib, STAGED, DIR, 0) else |e| { return "{e}" }
+    defer close(dir)
+    let r = fs_fstat_record(dir) else |_| { return "no record" }
+    if r[4] != 448 || !owned(r, owner) || r[9] != dev { return "not as it must be" }
+    let names = fs_read_dir_entries_at(dir) else |_| { return "cannot be listed" }
+    for e in names {
+        let name = e[1..]
+        if !is_text(name, "lock") && !is_text(name, "target") { return "holds another name" }
+    }
+    for name in ["lock", "target"] {
+        if name_in(dir, name).is == "gone" { continue }
+        let t = file_in(dir, name, 384, dev, owner, if name == "lock" then 0 else LENGTH)
+        close(t.fd)
+        if t.why != "" { return t.why }
+        if !begins(t.bytes, uuid) { return "{name} is not this disk's" }
+    }
+    ""
+}
+
+/// Make the directory with its lock and marker, and publish it by one rename: "" or what failed.
+fn publish(path: str, uuid: str) -> str {
+    let lib = "{path}/var/lib"
+    let at = "{lib}/{STAGED}"
+    fs_create_dir_mode(at, 448) else |e| { return "{STAGED}: {e}" }
+    lockstep.done("new-made")
+    fs_sync_dir(lib) else |e| { return "/var/lib: {e}" }
+    lockstep.done("new-named")
+    let empty = written("{at}/lock", "", 384, "lock")
+    if empty != "" { return empty }
+    let marker = written("{at}/target", marker_text(uuid), 384, "target")
+    if marker != "" { return marker }
+    fs_sync_dir(at) else |e| { return "{STAGED}: {e}" }
+    lockstep.done("new-synced")
+    // PAX has no rename that refuses to replace. The claim keeps everybody out between this look and the rename.
+    if fs_exists("{lib}/{NAME}") { return "{NAME} is there already" }
+    lockstep.done("checked")
+    fs_rename(at, "{lib}/{NAME}") else |e| { return "{NAME}: {e}" }
+    lockstep.done("renamed")
+    fs_sync_dir(lib) else |e| { return "/var/lib: {e}" }
+    lockstep.done("rename-synced")
+    ""
+}
+
+fn witness_made(path: str, uuid: str) -> str {
+    let dir = "{path}/etc/pax-install"
+    if !fs_exists(dir) {
+        fs_create_dir_mode(dir, 493) else |e| { return "/etc/pax-install: {e}" }
+        fs_sync_dir("{path}/etc") else |e| { return "/etc: {e}" }
+    }
+    let why = written("{dir}/{WITNESS_STAGED}", marker_text(uuid), 420, "witness")
+    if why != "" { return why }
+    fs_rename("{dir}/{WITNESS_STAGED}", "{dir}/{WITNESS}") else |e| { return "{WITNESS}: {e}" }
+    lockstep.done("witness-renamed")
+    fs_sync_dir(dir) else |e| { return "/etc/pax-install: {e}" }
+    lockstep.done("witness-named")
+    ""
+}
+
+/// A new file with `text`, synced and read back: "" or what failed.
+fn written(path: str, text: str, mode: int, step: str) -> str {
+    let fd = fs_open_perm(path, 4, mode) else |e| { return "{path}: {e}" }
+    defer close(fd)
+    lockstep.done("{step}-made")
+    if text != "" {
+        let b = text.bytes()
+        fs_write_chunk(fd, b[0..b.len / 2]) else |e| { return "{path}: {e}" }
+        lockstep.done("{step}-half")
+        fs_write_chunk(fd, b[b.len / 2..]) else |e| { return "{path}: {e}" }
+        lockstep.done("{step}-written")
+    }
+    fs_sync(fd) else |e| { return "{path}: {e}" }
+    lockstep.done("{step}-synced")
+    let back = fs_read_bytes(path) else |e| { return "{path}: {e}" }
+    if is_text(back, text) then "" else "{path} reads back as something else"
+}
