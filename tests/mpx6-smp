@@ -312,6 +312,7 @@ python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/tree-bar.py --selftest # the tree's writes against readers without the lock
 python3 -I -B tests/mpx6-smp.d/inode-publish.py --selftest # what such a reader finds its inode by
 python3 -I -B tests/mpx6-smp.d/read-shared.py --selftest # and the page it copies
+python3 -I -B tests/mpx6-smp.d/shared-words.py --selftest # and every other word it loads
 python3 -I -B tests/mpx6-smp.d/area-words.py --selftest # no word of a process area is two modules' own
 python3 -I -B tests/mpx6-smp.d/clock-hand.py --selftest
 python3 -I -B tests/mpx6-smp.d/chain-ring.py --selftest
@@ -359,6 +360,7 @@ python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still
 python3 -I -B tests/mpx6-smp.d/tree-bar.py . || rc=1 # TREE-BAR: readers without the lock kept out of every change they could meet
 python3 -I -B tests/mpx6-smp.d/inode-publish.py . || rc=1 # READ-INODE-PUBLISH-STATIC: an inode whole before a reader can name it
 python3 -I -B tests/mpx6-smp.d/read-shared.py . || rc=1 # READ-SHARED-STATIC: the page index and the open permits atomic
+python3 -I -B tests/mpx6-smp.d/shared-words.py . || rc=1 # SHARED-WORDS-STATIC: every other word loaded before the lock
 python3 -I -B tests/mpx6-smp.d/area-words.py . || rc=1 # AREA-WORDS: no word of a process area is two modules' own
 python3 -I -B tests/mpx6-smp.d/clock-hand.py . || rc=1 # pax#849: no taker of the block cache's clock hand passes dirty buffers by
 python3 -I -B tests/mpx6-smp.d/chain-ring.py . || rc=1 # pax#849: a disk's chain ring reserved whole, never grown while the system runs
