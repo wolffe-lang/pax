@@ -483,7 +483,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "dcd63d535cddba69d8266ff4fe688ec844195b185919d392b9b8327e2dae2411"
+    "sha256": "65d7d1829e41287c56b4c22f31b5ec644ec0d4ffb4a9a174de3a1ed3b4a7c0fc"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -519,13 +519,13 @@
     "boundary": "Shared pre-effect acquisition before clone input or child creation. Release once after locked preparation, before trace.created or vfork_wait can hand off a frame. Ended callers depart without touching old state.",
     "class": "a",
     "path": "kernel/process/process.lu",
-    "sha256": "f9b80af558ee71e598b4f1c0ff9714bba0c2ae5b97dd2d40b6b06e28abe245e5"
+    "sha256": "f2f8c2e2409d61e08f475f6b6213a831904355e13b9b51403dcc221d5a3e5945"
   },
   "process.clone_prepare": {
     "boundary": "Private creation preparation under clone's preacquired caller word. Parse clone3 input, validate and publish child/copies under the kernel lock; return only scalar event/park metadata, never trace or schedule here.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "ccd6026a22e3a5ef289d9e35222193f7cb3a8e70728e99238e97386a6c0acc9a"
+    "sha256": "5ecd32944c6ff82f2214678d0f5f28b45b2d9f21d48de0bac2f1d58bd87ba50e"
   },
   "process.copy_args_exec": {
     "boundary": "Copy only counted private argument frames into private stack pages, with both source and destination page bounds and mailbox service.",
@@ -573,7 +573,7 @@
     "boundary": "Private fork preparation under clone's caller word; existing inner take nests. Copy and child metadata stay locked, and errors unwind before returning scalar creation metadata to the outer release/handoff phase. px203: the copy charges the caller's promised stack pages (strict commit: -ENOMEM before the child exists), and a CLONE_CHILD_SETTID word on a promised page of the copy is backed from the child's promise before the child slot is made.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "e70949479b57338b113157e760a91cfe039b3b1e59f30c1b6edc9884ba829b7e"
+    "sha256": "833595f712f015b2106acbc1152f7c4f183e97e8ff795c0cf63615dfd8a5baf4"
   },
   "process.free_exec": {
     "boundary": "Acquire the private word under klock, give klock only for memory cleanup, release the word before retake, then drop the executable pin and finish the context while locked. No old-space word or area pointer crosses this gap.",
@@ -1263,7 +1263,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "dd364e99ab0cb2e7750e24eafa7b2ebc9e7765e6e607dc94f16462fcd79f139d"
+    "sha256": "a787a01bdec144a3f2ec8ccdf1c78ec7916742ccef3db6a96e6c84239467cc04"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1299,7 +1299,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "a022cde93d4f6fd712b09eb28b89baa49a9512d7d97ddd4b45036bfa39f718a9"
+    "sha256": "6e9fcee901f8a660b7889bdca3a4a99ff03d7c39c2cee8917f87fc90275e4a7d"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1323,7 +1323,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "38ad29efb086af9373d883e090fc1a6b32d04fe841239f95e11722b767758990"
+    "sha256": "860365198999b7b6726f49418b606f32dfcfc8c4498f17560fc3a8f540efc716"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
