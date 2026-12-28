@@ -157,6 +157,14 @@ pub fn turn() -> bool {
     true
 }
 
+/// Whether the program ended last has its memory still, and is waited for: `most` does not count it any more, so who asks
+/// `may` meanwhile would hear that there is nothing to be had.
+pub fn leaving() -> bool {
+    // # Safety: the module's own `var`s, read under the kernel lock.
+    let (last, slot, at) = unsafe { (chosen, chosen_slot, chosen_at) }
+    last != 0 && timer.ticks() - at < LATE && sched.keeps_space(slot, last)
+}
+
 /// Whether `make` could help a request of root's for `asked` frames when `more` come from elsewhere (the disk cache, and
 /// what is kept for the caller): asked before any of that is taken, so that it is not taken for nothing. That no ordinary
 /// program is left to end is said here, for `make` is not asked then.
@@ -190,12 +198,10 @@ pub fn make(asked: u64, lack: u64) -> int {
     if sched.give_back_ended() > 0 {
         return NOW // one had ended already, and nobody had waited for it yet
     }
-    let now = timer.ticks()
-    // # Safety: the module's own `var`s, read and written under the kernel lock.
-    let (last, slot, at) = unsafe { (chosen, chosen_slot, chosen_at) }
-    if last != 0 && now - at < LATE && sched.keeps_space(slot, last) {
+    if leaving() {
         return SOON
     }
+    let now = timer.ticks()
     let (s, held, all) = most(caller())
     if s == sched.SLOTS {
         none_left()
