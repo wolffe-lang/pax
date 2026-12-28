@@ -2862,7 +2862,7 @@ pub fn cache_free() -> u64 {
         var r = rd(chain(b))
         while r != 0 {
             if gives(r - 1, true) { n += ig(r - 1, I_BLOCKS) }
-            r = side(r - 1) >> SD_NEXT_SHIFT
+            r = 0
         }
     }
     n
