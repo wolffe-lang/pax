@@ -201,7 +201,7 @@
     "boundary": "Checked access to one record under the caller's word; every check comes before the one effect, and RELEASE's give-back nests its own take of the same word.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "7a5edcb3361b4e4f32541a17c44ad846d3f3fc021c9d6af9ffa1555f6221c070"
+    "sha256": "8f318dc1464d151fd94b15f0297d0a32356af02a8e21e781ec2ddc9f82d6c20f"
   },
   "files.event_read": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -483,7 +483,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "dcd63d535cddba69d8266ff4fe688ec844195b185919d392b9b8327e2dae2411"
+    "sha256": "192729d06a4378ef114e211a90a9dcbe9520e6eb4f6831bcdcda9b690a436442"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1203,7 +1203,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "12201894c1a2c9d5f0f50f73d58df3230e3cd3078c742b9f982123456c0346b0"
+    "sha256": "3088d67a6e0a37db71956e4ff536dffa9dc7518659e582430b3f69a31b04c5f7"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1263,7 +1263,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "dd364e99ab0cb2e7750e24eafa7b2ebc9e7765e6e607dc94f16462fcd79f139d"
+    "sha256": "74a690121fc40d0ed38d1f32a5864746e0d92b8f8c71e6e5a1e84ef5253dccd7"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1299,7 +1299,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "a022cde93d4f6fd712b09eb28b89baa49a9512d7d97ddd4b45036bfa39f718a9"
+    "sha256": "89ae0fcdf76a7a40f0c6c49fba252195069c8555437d8de19cacb7e0024a39e0"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1323,7 +1323,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "38ad29efb086af9373d883e090fc1a6b32d04fe841239f95e11722b767758990"
+    "sha256": "487aa352ccdf5a3d57738bcb0d004faeaf0795e8a88977c407c0300955c8d7e8"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1353,7 +1353,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "48f60c543b7ebc71f5c2d23536295eae7707d40ad59031dfb17e812b55d24400"
+    "sha256": "8f0075f6b07a0f12c3e80f532ee8a9c1dccd0552e8c378fe1fb7c4368091b404"
   },
   "vm.cut_maps": {
     "boundary": "Truncate has already changed file state and walks other spaces; no off-lock continuation of raw slots.",
