@@ -33,6 +33,8 @@ The host then reads /f from the image (debugfs), compares its inode and block li
 boot, and runs e2fsck on a copy: -fn (recorded), -fy, then -fn (must be clean).
 
 Each row prints PASS or FAIL with its name, and an `E13-DATA {json}` line with what it saw.
+The stop trace keeps the debugger event, registers at flusher sleep entry, and guest ticks at entry and return.
+This trace is diagnostic only: the READY marks, cut and window checks do not use it.
 """
 import json
 import os
@@ -241,10 +243,12 @@ def parse_symbols(text):
     sleep = one(r'_Wsched\.sleep\$[0-9a-f]+', 'Tt')
     flushd = one(r'pax_flushd', 'Tt')
     flushed = one(r'_Wfstab\.flushed(?:[.$][0-9a-z]+)?', 'bBdD')
+    tick_count = one(r'pax_tick_count', 'bBdD')
     lo = int(flushd[0], 16)
     after = [int(r[0], 16) for r in rows if r[1] in 'Tt' and int(r[0], 16) > lo]
     assert after, 'nothing follows pax_flushd'
-    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16))
+    return dict(sleep=int(sleep[0], 16), lo=lo, hi=min(after), flushed=int(flushed[0], 16),
+                tick_count=int(tick_count[0], 16))
 
 
 def make_disk(leg, spec):
@@ -392,24 +396,67 @@ python
 import gdb, json, time
 from pathlib import Path
 SERIAL, HITS, GO = Path(%(serial)r), Path(%(hits)r), Path(%(go)r)
-LO, HI, FLUSHED = %(lo)d, %(hi)d, %(flushed)d
+LO, HI, FLUSHED, TICKS = %(lo)d, %(hi)d, %(flushed)d, %(tick_count)d
 def reg(n): return int(gdb.parse_and_eval('$' + n)) & ((1 << 64) - 1)
 def u64(a): return int.from_bytes(bytes(gdb.selected_inferior().read_memory(a, 8)), 'little')
+entry, event, returns = None, None, []
 class Sleep(gdb.Breakpoint):
     def stop(self):
         # The flusher's call: its return address inside pax_flushd. Every other sleeper runs on.
-        return LO <= u64(reg('rsp')) < HI
-Sleep('*%(sleep)d', type=gdb.BP_HARDWARE_BREAKPOINT)
+        global entry
+        rsp = reg('rsp')
+        caller = u64(rsp)
+        if not LO <= caller < HI:
+            return False
+        try:
+            entry = dict(rsp=rsp, caller=caller, tick=u64(TICKS), duration=reg('rdi'))
+        except gdb.error as exc:
+            print('E13 sleep trace:', exc)
+        return True
+
+class Wake(gdb.Breakpoint):
+    def __init__(self, caller):
+        super().__init__('*' + hex(caller), type=gdb.BP_HARDWARE_BREAKPOINT)
+    def stop(self):
+        try:
+            # A report of the same sleep entry cannot produce this return on the flusher's stack.
+            if reg('rsp') == wake_frame[1]:
+                returns.append(u64(TICKS))
+        except gdb.error as exc:
+            print('E13 wake trace:', exc)
+        return False
+
+def stopped(e):
+    global event
+    event = dict(kind=type(e).__name__, signal=getattr(e, 'stop_signal', None),
+                 breakpoints=[b.number for b in getattr(e, 'breakpoints', ())])
+
+gdb.events.stop.connect(stopped)
+sleep = Sleep('*%(sleep)d', type=gdb.BP_HARDWARE_BREAKPOINT)
+wake, wake_frame = None, None
 n = 0
 while True:
+    entry, event = None, None
     gdb.execute('continue')
     n += 1
     # Read before anything else: READY counts only if it was written before this stop.
     text = SERIAL.read_bytes()
     marks = dict(synced=b'SHARED-CUT-SYNCED' in text, writing=b'SHARED-CUT-WRITING' in text,
                  ready=b'SHARED-CUT-READY' in text)
+    frame = (entry['caller'], entry['rsp'] + 8) if entry is not None else None
+    try:
+        pc = reg('rip')
+        if wake is None and frame is not None:
+            wake = Wake(frame[0])
+            wake_frame = frame
+    except gdb.error as exc:
+        print('E13 stop trace:', exc)
+        pc = None
     with HITS.open('a') as f:
-        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), **marks)) + '\n')
+        f.write(json.dumps(dict(n=n, flushed=u64(FLUSHED), t=time.time(), monotonic_ns=time.monotonic_ns(),
+                                pc=pc, entry=entry, event=event, sleep_bp=sleep.number,
+                                return_watched=frame is not None and frame == wake_frame, returns=returns,
+                                **marks)) + '\n')
     go = GO / str(n)
     while not go.exists():
         time.sleep(.05)
@@ -444,7 +491,7 @@ def boot(repo, work, name, spec, leg):
     (leg / 'command.json').write_text(json.dumps([str(x) for x in args], indent=2))
     script = leg / 'cut.gdb'
     script.write_text(GDB % dict(kernel=work / 'kernel.elf', port=port, serial=str(serial), hits=str(hits_file),
-                                 go=str(go), lo=sym['lo'], hi=sym['hi'], flushed=sym['flushed'], sleep=sym['sleep']))
+                                 go=str(go), **sym))
     qlog, glog = (leg / 'runner.log').open('wb'), (leg / 'gdb.log').open('wb')
     q = subprocess.Popen([str(x) for x in args], stdout=qlog, stderr=subprocess.STDOUT)
     g = None
@@ -662,9 +709,11 @@ def selftest():
     # nm -n's lines as a kernel has them, and the same with the flusher's symbol twice (planted).
     nm = '\n'.join(['ffffffff80124720 T _Wsched.sleep$6549953948ec31ef', 'ffffffff80124900 T _Wsched.sleep_current$0fdb',
                     'ffffffff80176720 T pax_flushd', 'ffffffff80176b70 T _Wfstab.tmpfs_line$5b73',
+                    'ffffffff807aa628 B pax_tick_count',
                     'ffffffff807aa638 B _Wfstab.flushed.s0c119b23b7863c0', 'ffffffff807aa640 b _Wfstab.flushed_not'])
     sym = parse_symbols(nm)
-    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70, flushed=0xffffffff807aa638):
+    if sym != dict(sleep=0xffffffff80124720, lo=0xffffffff80176720, hi=0xffffffff80176b70,
+                   flushed=0xffffffff807aa638, tick_count=0xffffffff807aa628):
         bad.append(('symbols', sym, None))
     try:
         parse_symbols(nm + '\nffffffff80176f00 T pax_flushd')
@@ -683,7 +732,7 @@ def selftest():
     if stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n') != ([60, 61, 70], [50]):
         bad.append(('stat map, extents', stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n'), None))
     # The gdb script's Python, rendered as a boot renders it, must compile.
-    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', lo=1, hi=2, flushed=3, sleep=4)
+    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', **sym)
     body = script.split('\npython\n', 1)[1].rsplit('\nend\n', 1)[0]
     try:
         compile(body, 'cut.gdb', 'exec')
