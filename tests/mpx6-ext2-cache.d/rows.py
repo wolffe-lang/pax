@@ -238,6 +238,8 @@
 #   gives       user/elf/gives.c on a disk of files read only: whether the disk's cache gives way to a program that
 #               needs memory. A boot a scene (GIVES) and eight of the rescue's race; gives.py says each row and judges.
 #               One leg only. CACHE-OPEN waits on its issue in tests/expected-red.py.
+#   letgo       user/elf/letgo.c on the same disk, which can be written here: after a refusal, each way in which a page
+#               of a file comes free, and the next one that asks gets it. One boot, one leg; letgo.py judges.
 #   fetchfault  `churn fetchfault /mnt/tree/d000/f000` with N that file's inode: the file read once, sync(2), then
 #             read twice more (the first of the two is the one the build fails part-way; the second is a pread64,
 #             which may be answered before the kernel lock while the inode's buffers hold it: here they do not).
@@ -333,11 +335,11 @@ EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
         "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat", "iocount",
-        "iocountoff", "gives")
+        "iocountoff", "gives", "letgo")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
                 "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat",
-                "iocount", "iocountoff", "gives")
+                "iocount", "iocountoff", "gives", "letgo")
 # The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
 # same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
 # of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
@@ -530,6 +532,17 @@ def load_gives():
 
 
 GIVES_JUDGE = load_gives()
+
+
+def load_letgo():
+    """letgo.py, the judge of the rows of user/elf/letgo.c."""
+    spec = importlib.util.spec_from_file_location("letgo", ROOT / "tests/mpx6-ext2-cache.d/letgo.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+LETGO_JUDGE = load_letgo()
 
 
 def load_waitrec():
@@ -909,7 +922,7 @@ class Suite:
     def build_gives(self):
         """gives.c, the programs it starts (big.c), and a disk of files whose every 16 bytes say where they are."""
         self.gives_files = []
-        for name, src, args in (("gives", "gives.c", ()), *((f"big{n}", "big.c", (f"-DMIB={n}",)) for n in (24, 40, 96))):
+        for name, src, args in (("gives", "gives.c", ()), ("letgo", "letgo.c", ()), *((f"big{n}", "big.c", (f"-DMIB={n}",)) for n in (24, 40, 96))):
             exe = self.out / name
             r = subprocess.run(["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", *args, "-o", exe,
                                 ROOT / "user/elf" / src], capture_output=True, text=True)
@@ -963,6 +976,18 @@ class Suite:
             bad += [f"boot {k}: {w}" for w in why]
         rc, said = GIVES_JUDGE.boots(texts, "rescue")
         self.row("RESCUE-KEPT", rc == 0 and not bad, "; ".join([said.split(": ", 1)[1], *bad]) + f"; {time.monotonic() - t0:.0f} s")
+
+    def letgo(self, row):
+        """A page comes free after a refusal: every way in one boot, the disk to be written."""
+        t0 = time.monotonic()
+        disk, text, rc = self.boot(row, "\n".join(f"/bin/letgo {w}" for w in LETGO_JUDGE.WAYS), disk=self.gives_disk,
+                                   extra=[f for f in self.gives_files if f.startswith("/bin/letgo=")], mem="256M")
+        disk.unlink()
+        (self.out / f"{self.tier}-{self.fw}-{row}" / "boot.iso").unlink()
+        why = [w for w, bad in ((f"not halted (qemu-halt {rc})", rc != 0), ("an ext2 fault line", re.search(r"^ext2: vda: [a-z]", text, re.M))) if bad]
+        took = time.monotonic() - t0
+        for name, wrong, seen in LETGO_JUDGE.judge(text):
+            self.row(name, not wrong and not why, "; ".join([wrong or seen, *why]) + f"; one boot of 256 MiB, {took:.0f} s")
 
     @staticmethod
     def io_points(text):
@@ -1999,7 +2024,7 @@ def main():
         s.build_wait()
     if any(r in IOCOUNT_ROWS for r in rows):
         s.build_iocount()
-    if "gives" in rows:
+    if "gives" in rows or "letgo" in rows:
         s.build_gives()
     skipped = []  # firmwares skipped on purpose: their write-through legs are counted as skipped, not unjudged
     for fw in legs:
@@ -2049,9 +2074,9 @@ def main():
                             "kernel is a test build)")
                 elif r in IOCOUNT_ROWS:
                     s.iocount(r)
-                elif r == "gives":
+                elif r in ("gives", "letgo"):
                     if tier == test_tier(a.tiers) and fw == legs[0]:
-                        s.gives(r)
+                        getattr(s, r)(r)
                     else:
                         say(f"SKIP {r} ({tier} {fw}): what the cache gives back is asked on one leg only "
                             f"({test_tier(a.tiers)} {legs[0]})")
