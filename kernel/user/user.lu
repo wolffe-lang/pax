@@ -2292,9 +2292,6 @@ fn asked(f: u64, nr: u64) -> (int, u64) {
         }
         if have < want && (known || have <= had) {
             let asked = frames.call_word(C_ASKED)
-            if roots && makeroom.leaving() {
-                return (ASK_ELSEWHERE, ask_later(f, nr)) // one was ended for it, and its memory is on the way
-            }
             if !roots || !makeroom.may(asked, have + tree.cache_free()) {
                 return stands(f, nr) // nothing was taken for a need that is known and cannot be met
             }
