@@ -1,0 +1,32 @@
+//! The upgrade's decision about the package client's two copies (user/install/client-pair.lu), on directories instead of
+//! disks: `pax-client-pair TARGET IMAGE OLD-MANIFEST NEW-MANIFEST WORK OWNER [plan]`. Exit 0 done, 1 refused, 2 broken.
+//! client-pair.py plants the cases and judges.
+
+fn said(path: str) -> Manifest ! {invalid} { parse_manifest(fs_read_text(path) else |_| { return invalid }) }
+
+fn main() -> int {
+    let a = env_args()
+    if a.len < 6 { return 2 }
+    let old = said(a[2]) else |_| { return 2 }
+    let new = said(a[3]) else |_| { return 2 }
+    let owner = a[5].to_int() else |_| { return 2 }
+    let p = client_plan(a[0], owner, old, new, "{a[1]}/bin/pxg", a[4]) else |e| {
+        print("plan: {e}")
+        return 2
+    }
+    if p.refuse.len != 0 {
+        print("pax-install: upgrade refused: {p.refuse}")
+        return 1
+    }
+    for line in p.lines { print(line) }
+    if p.acts.len == 0 { print("Nothing to change: the two copies") }
+    if a.len > 6 { return 0 }
+    for act in p.acts {
+        let line = client_act(a[0], a[1], act) else |e| {
+            print("{act.op} {act.path}: {e}")
+            return 2
+        }
+        print(line)
+    }
+    0
+}
