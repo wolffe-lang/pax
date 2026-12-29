@@ -362,7 +362,7 @@ def boot(args, row):
             guest.execute("device_del", id="diska")
         else:
             guest.wait(r"^MAP armed$", 120)
-        guest.wait(r"^MAP DONE$", BOOT_S)
+        guest.wait(r"^MAP DONE$", 10)
         guest.wait(r"^halt$", 120)
     except Exception as exc:
         problem = repr(exc)[:300]

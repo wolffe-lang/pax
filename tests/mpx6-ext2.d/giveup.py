@@ -344,7 +344,7 @@ def boot_once(args, d, kernel, commands, devices, table, name):
     problem = ""
     try:
         guest.connect()
-        guest.wait(r"^GIVE DONE$", M["BOOT_S"])
+        guest.wait(r"^GIVE DONE$", 10)
         guest.wait(r"^halt$", 120)
     except Exception as exc:
         problem = repr(exc)[:300]
