@@ -1786,6 +1786,35 @@ bytes: px80), the release tier's code generation is still wolf's `clang -x
 ir` through LLVM, and a hosted wolf program still links through `cc`. The
 linker's own package is ligature's milestone (ld02), not this one.
 
+## One kernel, linked many ways
+
+Any change to the kernel moves most of its functions to other addresses, and
+that alone can make it several percent faster or slower. Three links of one
+kernel, the same instructions in each, once differed by 5% on a load of
+signals. So one build of each of two kernels does not say which is faster,
+however often they are timed.
+
+`tools/build-kernel --link-seed N` links the wolf objects in an order drawn
+from N, with unused gaps between them (`tools/link-seed.py`). Seed 0, the
+default, is the kernel as it is always built. `--relink OBJDIR` links the
+objects of an earlier build again without compiling, in seconds:
+
+    tools/build-kernel --release --src kernel/kmain_console.lu build/a
+    tools/build-kernel --release --src kernel/kmain_console.lu --relink build/a --link-seed 1 build/a-1
+
+`OUTDIR/NAME.link` records the seed, the commit, the order, the gaps and the
+ELF's SHA-256. The kernel does not say its seed.
+
+To compare two kernels, link each with the same number of seeds, eight say,
+time every link once or twice in a mixed order, and compare the two groups of
+links. Compare drawn links with drawn links only, never with the kernel of
+seed 0: the gaps cost something in themselves (#1128).
+
+What it does not do: only whole objects move, eight in a release kernel, one
+for each module in a native one. The gaps move data as well as code, so two
+links that differ do not say which of the two did it. `tests/mpx6-smp`'s
+LINK-SEED rows hold all this, and boot two such kernels.
+
 ## The console's font and the wolf games (gm01)
 
 PAX's screen draws Spleen 8x16 (`font/`, vendored unmodified) and,
