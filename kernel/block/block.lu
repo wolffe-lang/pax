@@ -2902,6 +2902,16 @@ pub fn standing(d: u64, blk: u64, bsize: u64) -> u64 {
     if hw(s, H_FLAGS) & B_VALID != 0 { HAVE } else { COMING }
 }
 
+/// pax#970: the address of block `blk`'s bytes when it is in the cache, else 0: nothing is read, and the clock hand sees no
+/// use. For one look, before anything can take a buffer.
+pub fn peek(d: u64, blk: u64, bsize: u64) -> u64 {
+    if !present(d) || shift_of(bsize) == 0 {
+        return 0
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB || hw(s, H_FLAGS) & B_VALID == 0 { 0 } else { hw(s, H_PA) + hh() }
+}
+
 /// pax#970: block `blk` of device `d`, when the cache has it or it is on its way, kept for this read until its next wait
 /// is over (`let_go`): what it waits for, and the lookups it needs again when it starts again. Six at most, one
 /// more is not kept. A waiting read spins on its processor and always comes back to kernel/user's `serve`, which lets
