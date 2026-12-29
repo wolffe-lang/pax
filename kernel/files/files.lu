@@ -5935,6 +5935,8 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
 /// `buf`: the count, or -EFAULT.
 fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
     let i = rf(node)
+    // pax#970: the inode waited for off the kernel lock, before anything reads it in place
+    if tree.on_volume(i) && block.p1() && tree.lookups(i) == block.AGAIN { return block.AGAIN }
     let size = tree.size_checked(i)
     if tree.failed(size) && n != 0 {
         return size // pax#926: its inode could not be read: never the end of the file

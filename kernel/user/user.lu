@@ -2588,6 +2588,7 @@ fn serve(f: u64) -> u64 {
         let disk = scratch.word(scratch.IO_WAIT) - 1
         scratch.put_word(scratch.IO_WAIT, 0)
         let waited = block.gap(disk)
+        block.let_go() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
         if sched.ended_here() {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
@@ -2603,6 +2604,7 @@ fn serve(f: u64) -> u64 {
         }
         r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     }
+    block.let_go()
     scratch.put_word(scratch.IO_P1, 0)
     scratch.put_word(scratch.IO_WAIT, 0)
     // Exec may have retired this thread during a remap's wait or retake.

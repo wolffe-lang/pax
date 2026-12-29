@@ -222,6 +222,9 @@ const VW: u64 = 64 // a volume record's words
 pub const ROOT_INO: u64 = 2
 /// `bmap`'s answer when a block could not be had.
 const BAD: u64 = 0xffffffffffffffff
+/// pax#970: in the answer of `walk` and `xwalk` that only look: the block named in the low bits is not in the cache, so
+/// the map cannot be followed further without a read. (BAD has every bit: asked first.)
+const LACKS: u64 = 0x4000000000000000
 const NS: u64 = 1000000000
 
 // errnos (uapi asm-generic/errno-base.h, errno.h)
@@ -1515,12 +1518,18 @@ fn xbad(v: u64, ino: u64, what: str, n: u64) -> u64 {
 /// checked whole before its child is fetched, and nothing read from a node
 /// is used after the next fetch.
 fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
+    let (blk, _n) = xwalk(v, ino, fb, READ)
+    blk
+}
+
+/// `xmap`, followed as `how` says (`walk`); but for READ nothing is read (pax#970): LACKS and the first node that is not in the cache. Second, how many blocks of the same extent start here. The inode is there.
+fn xwalk(v: u64, ino: u64, fb: u64, how: u64) -> (u64, u64) {
     let a = inode(v, ino)
     if a == 0 {
-        return BAD
+        return (BAD, 1)
     }
     if fb >= 0x100000000 {
-        return 0
+        return (0, 1)
     }
     let first = vw(v, V_FIRST)
     let blocks = vw(v, V_BLOCKS)
@@ -1540,23 +1549,24 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
         let n = r16(node + 2)
         let depth = r16(node + 6)
         if r16(node) != EH_MAGIC {
-            return xbad(v, ino, "an extent node's magic is not 0xf30a, logical block", fb)
+            return (xbad(v, ino, "an extent node's magic is not 0xf30a, logical block", fb), 1)
         }
         if r16(node + 4) > cap {
-            return xbad(v, ino, "an extent node's eh_max is past the room its node has, logical block", fb)
+            return (xbad(v, ino, "an extent node's eh_max is past the room its node has, logical block", fb), 1)
         }
         if r16(node + 4) + 2 < cap {
-            return xbad(v, ino, "an extent node's eh_max is more than two under its room, logical block", fb)
+            return (xbad(v, ino, "an extent node's eh_max is more than two under its room, logical block", fb), 1)
         }
         if n > r16(node + 4) {
-            return xbad(v, ino, "an extent node has more entries than its eh_max, logical block", fb)
+            return (xbad(v, ino, "an extent node has more entries than its eh_max, logical block", fb), 1)
         }
         if depth > 5 || (want != BAD && depth != want) {
-            return xbad(v, ino, "an extent node's depth is not one under its parent's (or past 5), logical block", fb)
+            return (xbad(v, ino, "an extent node's depth is not one under its parent's (or past 5), logical block", fb), 1)
         }
         if depth == 0 {
             var hit: u64 = 0
             var at: u64 = 0
+            var run: u64 = 1
             var prev = lo
             var i: u64 = 0
             while i < n {
@@ -1565,29 +1575,30 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
                 let raw = r16(e + 4)
                 let pl = r32(e + 8)
                 if raw == 0 {
-                    return xbad(v, ino, "an extent of no blocks (ee_len 0), logical block", s)
+                    return (xbad(v, ino, "an extent of no blocks (ee_len 0), logical block", s), 1)
                 }
                 let len = if raw > 32768 { raw - 32768 } else { raw }
                 if r16(e + 6) != 0 || pl < first || pl + len > blocks {
-                    return xbad(v, ino, "an extent's blocks are outside the volume, logical block", s)
+                    return (xbad(v, ino, "an extent's blocks are outside the volume, logical block", s), 1)
                 }
                 if s < prev || s + len > hi {
-                    return xbad(v, ino, "extents overlap or are out of order, logical block", s)
+                    return (xbad(v, ino, "extents overlap or are out of order, logical block", s), 1)
                 }
                 if meta(v, pl, len) || (jnl && journal.holds(v, pl, len)) {
-                    return xbad(v, ino, "an extent's blocks are the volume's metadata or journal, logical block", s)
+                    return (xbad(v, ino, "an extent's blocks are the volume's metadata or journal, logical block", s), 1)
                 }
                 if fb >= s && fb < s + len {
                     hit = if raw > 32768 { 2 } else { 1 }
                     at = pl + (fb - s)
+                    run = len - (fb - s)
                 }
                 prev = s + len
                 i += 1
             }
-            return if hit == 1 { at } else { 0 }
+            return (if hit == 1 { at } else { 0 }, run)
         }
         if n == 0 {
-            return xbad(v, ino, "an index node with no entries, logical block", fb)
+            return (xbad(v, ino, "an index node with no entries, logical block", fb), 1)
         }
         var pick: u64 = BAD
         var prevk: u64 = 0
@@ -1597,10 +1608,10 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
             let k = r32(e)
             let c = r32(e + 4)
             if r16(e + 8) != 0 || c < first || c >= blocks || meta(v, c, 1) || (jnl && journal.holds(v, c, 1)) {
-                return xbad(v, ino, "an index entry's child is outside the volume or is its metadata or journal, key", k)
+                return (xbad(v, ino, "an index entry's child is outside the volume or is its metadata or journal, key", k), 1)
             }
             if k < lo || k >= hi || (i > 0 && k <= prevk) {
-                return xbad(v, ino, "index keys are out of order or outside their node's range, key", k)
+                return (xbad(v, ino, "index keys are out of order or outside their node's range, key", k), 1)
             }
             if k <= fb {
                 pick = i
@@ -1609,7 +1620,7 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
             i += 1
         }
         if pick == BAD {
-            return 0
+            return (0, 1)
         }
         let e = node + 12 + pick * 12
         let child = r32(e + 4)
@@ -1618,18 +1629,21 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
             hi = r32(e + 12)
         }
         if child == p1 || child == p2 || child == p3 || child == p4 || child == p5 {
-            return xbad(v, ino, "an extent tree path meets a block twice, block", child)
+            return (xbad(v, ino, "an extent tree path meets a block twice, block", child), 1)
         }
         level += 1
         if level == 1 { p1 = child } else if level == 2 { p2 = child } else if level == 3 { p3 = child } else if level == 4 { p4 = child } else { p5 = child }
         want = depth - 1
         cap = (vw(v, V_BS) - 12) / 12
+        if how != READ && !here(v, child, how) {
+            return (LACKS | child, 1)
+        }
         node = get(v, child)
         if node == 0 {
-            return BAD
+            return (BAD, 1)
         }
     }
-    xbad(v, ino, "an extent tree deeper than 5, logical block", fb)
+    (xbad(v, ino, "an extent tree deeper than 5, logical block", fb), 1)
 }
 
 /// px68: names of s_feature_incompat's bits (super.rst), one or the hex
@@ -3570,14 +3584,75 @@ fn new_block(v: u64, ino: u64, lvl: u64) -> u64 {
 /// not be had: the volume full, an I/O error, or past what three levels
 /// hold.
 fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
+    let (blk, fresh, _n) = walk(v, ino, fb, alloc, READ, 1)
+    (blk, fresh)
+}
+
+/// How `walk` follows the map: READ reads what it lacks in place; LOOK reads nothing; KEEP looks, and keeps every block it
+/// follows for the read's next wait (kernel/block's `keep`).
+const READ: u64 = 0
+const LOOK: u64 = 1
+const KEEP: u64 = 2
+/// Beside LOOK or KEEP: the inode and its group's descriptor were found in the cache earlier in this same start.
+const FOUND: u64 = 4
+
+/// Whether block `blk` of volume `v` is in the cache (`how`: LOOK, or KEEP).
+fn here(v: u64, blk: u64, how: u64) -> bool {
+    if how & KEEP != 0 {
+        return block.keep(vw(v, V_DEV), blk, bs(v))
+    }
+    block.standing(vw(v, V_DEV), blk, bs(v)) == block.HAVE
+}
+
+/// pax#970: a read about to wait for byte `off` of inode `ino` keeps that block's buffer and the lookups that lead to it.
+pub fn keep(v: u64, ino: u64, off: u64) {
+    let (blk, _f, _n) = walk(v, ino, off / bs(v), false, KEEP, 1)
+    if blk != BAD && blk & LACKS == 0 && blk != 0 {
+        let _h = block.keep(vw(v, V_DEV), blk, bs(v))
+    }
+}
+
+/// pax#970: the block that reading inode `ino` lacks: its group's descriptor's, else its own; 0 when both are in the
+/// cache, and when the number or the descriptor is wrong (the read itself says so).
+pub fn inode_lacks(v: u64, ino: u64) -> u64 {
+    first_lack(v, ino, KEEP)
+}
+
+/// `inode_lacks`, looking as `how` says.
+fn first_lack(v: u64, ino: u64, how: u64) -> u64 {
+    if ino == 0 || ino > vw(v, V_INODES) {
+        return 0
+    }
+    let g = gd_block(v, (ino - 1) / vw(v, V_IPG))
+    if !here(v, g, how) {
+        return g
+    }
+    let (b, _o) = iloc(v, ino)
+    if b == 0 || here(v, b, how) { 0 } else { b }
+}
+
+/// `bmap`, following the map as `how` says; but for READ nothing is read (pax#970): (LACKS and the first block that is not in the cache, false).
+/// Third, how many blocks of the file from `fb` on, `most` at most, are known by this one look: each at the volume's next
+/// block, or each a hole when the answer is 0. A read asks for a run of blocks at every start, and follows the map once.
+fn walk(v: u64, ino: u64, fb: u64, alloc: bool, how: u64, most: u64) -> (u64, bool, u64) {
+    if how & FOUND == 0 && how != READ {
+        let lacks = first_lack(v, ino, how)
+        if lacks != 0 {
+            return (LACKS | lacks, false, 1)
+        }
+    }
     if vw(v, V_EXT) != 0 {
         let x = inode(v, ino)
         if x == 0 {
-            return (BAD, false)
+            return (BAD, false, 1)
         }
         if r32(x + I_FLAGS) & EXTENTS_FL != 0 {
             // X2b: an extent file's blocks are made by the extent writer (`wspan`), never here.
-            return (if alloc { BAD } else { xmap(v, ino, fb) }, false)
+            if alloc {
+                return (BAD, false, 1)
+            }
+            let (blk, n) = xwalk(v, ino, fb, how)
+            return (blk, false, n)
         }
     }
     let p = vw(v, V_PTRS)
@@ -3605,7 +3680,7 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
             } else {
                 f = f - p * p
                 if f >= p * p * p {
-                    return (BAD, false)
+                    return (BAD, false, 1)
                 }
                 levels = 3
                 top = 14
@@ -3617,61 +3692,78 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
     }
     let a = inode(v, ino)
     if a == 0 {
-        return (BAD, false)
+        return (BAD, false, 1)
     }
     var b = r32(a + I_BLOCK + top * 4)
     if b == 0 {
         if !alloc {
-            return (0, false)
+            return (0, false, if levels == 0 { alike(v, a + I_BLOCK, top, 12, most) } else { 1 })
         }
         b = new_block(v, ino, levels)
         if b == 0 {
-            return (BAD, false)
+            return (BAD, false, 1)
         }
         let (a2, ib) = inode_w(v, ino)
         if a2 == 0 {
-            return (BAD, false)
+            return (BAD, false, 1)
         }
         w32(a2 + I_BLOCK + top * 4, b)
         imark(v, ib, a2, ino)
         if levels == 0 {
-            return (b, true)
+            return (b, true, 1)
         }
     }
     var k: u64 = 1
     while k <= levels {
         let idx = if k == 1 { i1 } else if k == 2 { i2 } else { i3 }
+        if how != READ && !here(v, b, how) {
+            return (LACKS | b, false, 1)
+        }
         let t = get(v, b)
         if t == 0 {
-            return (BAD, false)
+            return (BAD, false, 1)
         }
         var e = r32(t + idx * 4)
         if e != 0 && (e < vw(v, V_FIRST) || e >= vw(v, V_BLOCKS)) {
             corrupt(v, "a block pointer out of range in block", b)
-            return (BAD, false)
+            return (BAD, false, 1)
         }
         if e == 0 {
             if !alloc {
-                return (0, false)
+                return (0, false, if k == levels { alike(v, t, idx, p, most) } else { 1 })
             }
             e = new_block(v, ino, levels - k)
             if e == 0 {
-                return (BAD, false)
+                return (BAD, false, 1)
             }
             let t2 = get(v, b)
             if t2 == 0 {
-                return (BAD, false)
+                return (BAD, false, 1)
             }
             w32(t2 + idx * 4, e)
             dirty(v, b, levels - k + 1, t2)
             if k == levels {
-                return (e, true)
+                return (e, true, 1)
             }
         }
         b = e
+        if k == levels {
+            return (b, false, alike(v, t, idx, p, most))
+        }
         k += 1
     }
-    (b, false)
+    (b, false, alike(v, a + I_BLOCK, top, 12, most))
+}
+
+/// How many entries of the table at `t`, from entry `i` on and below `end`, carry on from it, `most` at most: each the next
+/// block of the volume, or a hole each as it is one.
+fn alike(v: u64, t: u64, i: u64, end: u64, most: u64) -> u64 {
+    let b = r32(t + i * 4)
+    var n: u64 = 1
+    while n < most && i + n < end && r32(t + (i + n) * 4) == (if b == 0 { 0 } else { b + n }) && b + n < vw(v, V_BLOCKS) {
+        n += 1
+    }
+    n
 }
 
 /// A physically consecutive prefix of absent 4 KiB blocks. Never carry a
@@ -3741,86 +3833,166 @@ fn span_at(v: u64, ino: u64, off: u64, want: u64, payload: bool) -> (u64, u64) {
 /// an I/O error or a corrupt map (the read itself says it), and when the
 /// cache cannot make progress. A required miss at a temporarily full
 /// cache counts as pending even when no earlier block was queued.
-/// pax#1208: no more blocks are asked for than there are clean buffers, less kernel/block's LOOKUPS: more would take
-/// each other's buffers, and the lookups', before they are used; nor do they take one that is here already. When a needed one is left out for that, NO_ROOM is
-/// in the answer; read-ahead is left out without a word.
-/// ANEW is in it when a needed one was neither here nor coming.
+/// pax#1208: no more blocks are asked for than there are clean buffers that no waiting read keeps: more would take each
+/// other's before they are used; nor do they take one that is here already. When a needed one is left out for that,
+/// NO_ROOM is in the answer; read-ahead is left out without a word. ANEW is in it when a needed one was neither here nor
+/// coming. pax#970: no block of the map, nor the inode, is read in place either: the first that lacks is queued and counts
+/// as pending, with LOOKING in the answer (kernel/block's `lookup`). The map is followed once for a run of blocks, not once
+/// a block. Read-ahead is queued only beside a needed block that is: with everything here the caller copies first, and its
+/// blocks must stay.
 pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     let b = bs(v)
-    if need == 0 {
+    if need + ahead == 0 {
         return 0
     }
+    let dev = vw(v, V_DEV)
+    // A page fault and exec's copy keep nothing over their wait and copy nothing here: they ask for their read-ahead at
+    // once, read what the map lacks in place, and follow it for every block, which keeps its buffers from the clock hand.
+    let p1 = block.p1()
     let first = off / b
-    let last_need = (off + need - 1) / b
     let last = (off + need + ahead - 1) / b
+    // the first block past the need (a `need` of 0: read-ahead alone, from `off`)
+    let past = (off + need + b - 1) / b
     var pending: u64 = 0
     var counted = false
-    var here: u64 = 0
+    var own: u64 = 0
     var left: u64 = 0
     var anew: u64 = 0
+    var blk: u64 = 0
+    var run: u64 = 0 // how many blocks from `fb` on the last look at the map answered for
+    var found: u64 = 0
     var fb = first
     while fb <= last {
-        let (blk, _f) = bmap(v, ino, fb, false)
-        if blk == BAD {
+        if p1 && fb >= past && need != 0 && pending == 0 {
             return 0
+        }
+        if run == 0 {
+            let (at, _f, n) = walk(v, ino, fb, false, if !p1 { READ } else if fb < past { KEEP | found } else { LOOK | found }, if p1 { last - fb + 1 } else { 1 })
+            blk = at
+            run = n
+            if blk != BAD && blk & LACKS != 0 {
+                let waits = block.lookup(dev, blk & !LACKS, b, fb < past)
+                if fb >= past {
+                    return pending | anew
+                }
+                if waits {
+                    return (pending + 1) | anew | block.LOOKING
+                }
+                let (at2, _g, n2) = walk(v, ino, fb, false, READ, last - fb + 1)
+                blk = at2
+                run = n2
+            }
+            if blk == BAD {
+                return 0
+            }
+            found = FOUND
         }
         if blk != 0 {
             // one look for each block: most starts of a read find every block here or coming
-            var r = block.prefetch(vw(v, V_DEV), blk, b, fb > last_need, false) // px261: past the need: read-ahead
+            var r = block.prefetch(dev, blk, b, fb >= past, false) // px261: past the need: read-ahead
             if r == 0 {
                 // here, and about to be copied: its buffer is clean but not to be had
                 if !counted {
-                    here += 1
+                    own += 1
                 } else if left != 0 {
                     left -= 1
                 }
             } else if r == block.PREFETCH_AWAY {
                 if !counted {
                     counted = true
-                    let kept = block.LOOKUPS + here
+                    // five stay for the lookups of a call that keeps none: three levels of the map, the descriptor and
+                    // the inode
+                    let kept = own + if p1 { 0 } else { 5 }
                     let clean = block.clean(last - fb + 1 + kept)
                     left = if clean > kept { clean - kept } else { 0 }
                 }
-                if fb <= last_need {
+                if fb < past {
                     anew = block.ANEW
                 }
                 if left == 0 {
-                    return if fb <= last_need { pending | block.NO_ROOM | anew } else { pending | anew }
+                    return if fb < past { pending | block.NO_ROOM | anew } else { pending | anew }
                 }
                 left -= 1
-                r = block.prefetch(vw(v, V_DEV), blk, b, fb > last_need, true)
+                r = block.prefetch(dev, blk, b, fb >= past, true)
             }
             if r == 2 || r == block.PREFETCH_BUSY {
                 // Do not start filling this window synchronously merely
                 // because its first missing block could not be queued.
                 // Speculative read-ahead never delays the caller.
-                if r == block.PREFETCH_BUSY && pending == 0 && fb <= last_need { return 1 | anew }
+                if r == block.PREFETCH_BUSY && pending == 0 && fb < past { return 1 | anew }
                 return pending | anew
             }
-            if r == 1 && fb <= last_need {
+            if r == 1 && fb < past {
                 pending += 1
             }
+            blk += 1
         }
         fb += 1
+        run -= 1
     }
     pending | anew
 }
 
 /// pax#1208: how the data blocks of inode `ino` under [off, off + need) stand, the worst of them (kernel/block's HAVE,
-/// COMING, AWAY); a hole is HAVE, a block the map cannot give AWAY (the read itself says why).
+/// COMING, AWAY); a hole is HAVE, a block the map cannot give AWAY (the read itself says why). pax#970: UNKNOWN when
+/// the inode or a block of the map is not in the cache: nothing is read to answer.
+pub const UNKNOWN: u64 = 3
 pub fn standing(v: u64, ino: u64, off: u64, need: u64) -> u64 {
     let b = bs(v)
     var worst = block.HAVE
     var fb = off / b
     while fb * b < off + need {
-        let (blk, _f) = bmap(v, ino, fb, false)
-        let s = if blk == BAD { block.AWAY } else if blk == 0 { block.HAVE } else { block.standing(vw(v, V_DEV), blk, b) }
+        let (blk, _f, _n) = walk(v, ino, fb, false, LOOK, 1)
+        let s = if blk == BAD { block.AWAY } else if blk & LACKS != 0 { UNKNOWN } else if blk == 0 { block.HAVE } else { block.standing(vw(v, V_DEV), blk, b) }
         if s > worst {
             worst = s
         }
         fb += 1
     }
     worst
+}
+
+/// pax#970: which of the pages of inode `ino` under [off, off + need), 64 at most and `off` a page's first byte, are wholly in
+/// the cache: a bit each, the first page's the lowest. Not `all`: only those before the first that is not. The map is
+/// followed once for a run of blocks.
+pub fn arrived(v: u64, ino: u64, off: u64, need: u64, all: bool) -> u64 {
+    let b = bs(v)
+    var here: u64 = 0
+    var blk: u64 = 0
+    var run: u64 = 0
+    var found: u64 = 0
+    var whole = true
+    var fb = off / b
+    let end = (off + need + b - 1) / b
+    while fb < end {
+        if run == 0 {
+            let (at, _f, n) = walk(v, ino, fb, false, LOOK | found, end - fb)
+            if at == BAD || at & LACKS != 0 {
+                return here
+            }
+            blk = at
+            run = n
+            found = FOUND
+        }
+        if blk != 0 {
+            if block.standing(vw(v, V_DEV), blk, b) != block.HAVE {
+                if !all {
+                    return here
+                }
+                whole = false
+            }
+            blk += 1
+        }
+        fb += 1
+        run -= 1
+        if fb * b % PAGE == 0 || fb == end {
+            if whole {
+                here = here | (1 << ((fb * b - 1 - off) / PAGE))
+            }
+            whole = true
+        }
+    }
+    here
 }
 
 /// Where up to `want` bytes written to inode `ino` at `off` go: (the
