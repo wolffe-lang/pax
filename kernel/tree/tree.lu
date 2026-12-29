@@ -1277,6 +1277,7 @@ const RD_WINDOW: u64 = 0
 const RD_PAGE: u64 = 3
 const WINDOW_BITS: u64 = 255
 const SHORT_WAITED: u64 = 256
+const ASKED: u64 = 512 // the page in RD_PAGE was asked for
 /// The buffers a window leaves for the lookups between two waits: three levels of the map, the group's descriptor and
 /// the inode.
 const LOOKUPS: u64 = 5
@@ -1312,7 +1313,8 @@ fn page_room() -> bool {
 /// head that have come into the held file pages `span` would fill, before
 /// another caller gets their buffers; then ask for what the clean buffers
 /// can hold, never for more. The window doubles, up to P1_READ, when a
-/// start took a page. When nothing fits, waiting writes go first, as at a
+/// start took a page. A page asked for and lost since is read the plain
+/// way, once, and the window starts again at one page. When nothing fits, waiting writes go first, as at a
 /// write's start; when there are none either, the read goes on with its
 /// waits under the lock, as after its last round. (Until pax#1208 the whole
 /// window was asked for and taken only when all of it was there: with few
@@ -1335,6 +1337,8 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     let end = off + n
     let size = bytes(i)
     if size < end || end > PTRS * PTRS * PAGE { return 0 }
+    // The page the last wait was for, when it was asked for: the disk serves the lowest block first, so it comes first.
+    let awaited = if kept & ASKED != 0 { block.p1_word(RD_PAGE) } else { 0 }
     if n <= P1_READ && kept == SHORT_WAITED && !astray(i, off, end, size) { return 0 }
     let last = (end - 1) / PAGE + 1
     var pg = off / PAGE
@@ -1354,6 +1358,19 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     if took {
         window = if window * 2 < P1_READ / PAGE { window * 2 } else { P1_READ / PAGE }
     }
+    // What was lost: asked for, and neither here nor coming. Its read failed, or its buffer went to another caller
+    // between the wait and this start. Asking again could go on for ever: this one page is read the plain way, and
+    // the next window is one page. When that fails too the read ends as a plain one does, and asks no more.
+    if pg < last && pg + 1 == awaited && frame_of(i, pg) == 0 && page_standing(i, pg, size) == block.AWAY {
+        if !page_room() { return 0 }
+        if frame_for(i, pg) == 0 {
+            block.put_p1_word(RD_PAGE, pg + 1)
+            block.p1_off()
+            return 0
+        }
+        pg += 1
+        window = 1
+    }
     let per = PAGE / volume.block_size(vol(i))
     while pg < last {
         if frame_of(i, pg) != 0 {
@@ -1368,7 +1385,8 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
             let writes = block.make_room(window * per + LOOKUPS)
             if fits == 0 {
                 block.put_p1_word(RD_PAGE, pg + 1)
-                block.put_p1_word(RD_WINDOW, window)
+                let still = if pg + 1 == awaited { ASKED } else { 0 } // asked for before, and on its way
+                block.put_p1_word(RD_WINDOW, window | still)
                 if writes { return block.again(block.working(block.disk_of(volume.dev_of(vol(i))))) }
                 block.p1_off()
                 return 0
@@ -1380,7 +1398,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         let (pend, disk) = prefetch(i, pg * PAGE, stop - pg * PAGE, 0)
         if pend != 0 {
             block.put_p1_word(RD_PAGE, pg + 1)
-            block.put_p1_word(RD_WINDOW, window)
+            block.put_p1_word(RD_WINDOW, window | ASKED)
             return block.again(disk)
         }
         while pg < limit {
