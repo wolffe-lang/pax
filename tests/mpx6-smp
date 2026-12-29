@@ -4,7 +4,11 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
+<<<<<<< HEAD
 #    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast' (or commas) the boots
+=======
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff readfast drawn' (or commas) the boots
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -55,9 +59,15 @@
 #   - SMP-SHARE (`share`, at 2 and 4): N + 1 threads spinning on N processors, each one's part of processor time against
 #     the fair 1/(N + 1), held under KVM with a host CPU for each processor and printed elsewhere, its part of the
 #     progress printed beside it;
+<<<<<<< HEAD
 #   - SIG-PROMPT (`sigprompt`, the shipped kernel at 4): a signal raised on one processor taken by a thread on another at
 #     its next return to ring 3, thread- and process-directed, at a getppid loop (within 2 calls of the raise's return)
 #     and at a ring-3 spinner (within 1 ms, held under KVM with a host CPU for each processor);
+=======
+#   - LINK-SEED-BEHAVES (`drawn`, two kernels linked again in orders drawn from seeds 1 and 2, on the first firmware): the
+#     `one` kind at 1 processor and `rows` at 4, each row green as on the built kernel; before them, with no boot, the rows of
+#     link-seed.py: seed 0 is the built kernel byte for byte, a seed always the same kernel, its code unchanged;
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
 #   - KLOCK-LEDGER (`ledger`, at 2 and 4, the test build given `pax.klockhold=20`): the kernel lock's ledger
 #     (/proc/pax-klock) read around a load on every processor, held to its closure, its exclusion and the known hold
 #     (CPU 0's tick holding the lock 20 ms once a second); KLOCK-WAIT and KLOCK-HOLDS printed; TESTWORDS-LEDGER-ELF per
@@ -227,7 +237,11 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
+<<<<<<< HEAD
 kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast}
+=======
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff readfast drawn}
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -239,8 +253,13 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
+<<<<<<< HEAD
     case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|sigprompt|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|pat|text|rp3b|acct|clock|stackgive|exitnotice|readoff|readfast) ;;
         *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast, not $k" ;; esac
+=======
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|text|rp3b|acct|clock|stackgive|exitnotice|readoff|readfast|drawn) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck text rp3b acct clock stackgive exitnotice readoff readfast drawn, not $k" ;; esac
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -274,7 +293,11 @@ python3 -I -B tests/mpx6-smp.d/ledger-patch.py --selftest
 python3 -I -B tests/mpx6-smp.d/detail-patch.py --selftest
 python3 -I -B tests/mpx6-smp.d/record-tail-patch.py --selftest
 python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
+<<<<<<< HEAD
 python3 -I -B tests/mpx6-smp.d/stages-apply.py --selftest # the images staged from a changed copy of the kernel
+=======
+python3 -I -B tests/mpx6-smp.d/link-seed.py --selftest # a kernel linked in a drawn order: the draw, and the judge's proof
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
@@ -634,6 +657,17 @@ for tier in $tiers; do
                 "$kern" "$work/$name.iso"
         done
     fi
+    # LINK-SEED-*: this tier's shipped kernel linked again in drawn orders (tools/build-kernel --relink --link-seed): the
+    # rows that need no boot, then two of those kernels made into images for the drawn kind
+    if wants drawn && [ -z "${SMP_IMAGES:-}" ]; then
+        python3 -I -B tests/mpx6-smp.d/link-seed.py "$work" "$work/links" kernel/kmain_console.lu ${flags[@]+"${flags[@]}"} || rc=1
+        for s in 1 2; do
+            [ -f "$work/links/s$s/kmain_console.elf" ] || continue
+            for k in one rows; do
+                tools/mkimage --conf "$work/limine-$k.conf" --add "$work/root-$k.cpio" initramfs.cpio "$work/links/s$s/kmain_console.elf" "$work/drawn-$s-$k.iso"
+            done
+        done
+    fi
     img=${SMP_IMAGES:+$SMP_IMAGES/$tier}
     img=${img:-$work}
     elf=$img/kmain_console.elf
@@ -712,9 +746,25 @@ for tier in $tiers; do
                 BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-share-$n.log" "$fw" "$img/share.iso" 180 0 --kind share --smp "$n" -- -smp "$n" -m 512
             done
         fi
+<<<<<<< HEAD
         # SIG-PROMPT: signals raised by one thread taken by another, running, at its next return to ring 3, at 4
         if asked sigprompt; then
             BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-sigprompt-4.log" "$fw" "$img/sigprompt.iso" 180 0 --kind sigprompt --smp 4 -- -smp 4 -m 512
+=======
+        # LINK-SEED-BEHAVES: two kernels linked in a drawn order, on the first firmware alone: where code lies is the same
+        # question under each
+        if [ "$fw" = "$first_fw" ] && asked drawn; then
+            before=$rc rc=0 drawn=0
+            for s in 1 2; do
+                [ -f "$img/drawn-$s-rows.iso" ] || continue
+                drawn=$((drawn + 1))
+                elf=$img/links/s$s/kmain_console.elf boot "$work/smp-$fw-drawn-$s-one.log" "$fw" "$img/drawn-$s-one.iso" 180 0 --kind one --smp 1 -- -smp 1 -m 512
+                elf=$img/links/s$s/kmain_console.elf boot "$work/smp-$fw-drawn-$s-rows.log" "$fw" "$img/drawn-$s-rows.iso" 600 0 --kind rows --smp 4 -- -smp 4 -m 512
+            done
+            if [ "$rc" = 0 ] && [ "$drawn" = 2 ]; then echo "PASS LINK-SEED-BEHAVES $tier: the kernels of seeds 1 and 2 pass the one kind at 1 processor and rows at 4"
+            else echo "FAIL LINK-SEED-BEHAVES $tier: $drawn of 2 drawn kernels booted$([ "$rc" = 0 ] || echo ', and a row above is red on one')"; rc=1; fi
+            [ "$before" = 0 ] || rc=$before
+>>>>>>> dbcbf268a (tests/mpx6-smp: run the drawn link's rows, and boot two drawn kernels)
         fi
         # KLOCK-LEDGER: the test build's lock ledger around a load on every processor, the known hold on its command line
         if asked ledger; then
