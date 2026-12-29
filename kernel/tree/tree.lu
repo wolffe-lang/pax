@@ -1240,8 +1240,15 @@ const READ_AHEAD: u64 = 131072
 /// first range are not ready yet, the disk to wait for: kernel/block's
 /// `gap`). (0, 0) for a file of the memory's.
 pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
+    let (pend, disk, _short) = ask(i, off, need, ahead, false)
+    (pend, disk)
+}
+
+/// `prefetch`; with `fit` (pax#1208: a read's) no more is asked for than the clean buffers can hold (kernel/ext2's
+/// `rprefetch`), and the third answer says that a block of the first range was left out for that.
+fn ask(i: u64, off: u64, need: u64, ahead: u64, fit: bool) -> (u64, u64, bool) {
     if !on_volume(i) {
-        return (0, 0)
+        return (0, 0, false)
     }
     // Do not reload resident pages into the block cache just to read
     // them from the tree. Queue each contiguous missing run, with one
@@ -1250,7 +1257,8 @@ pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
     let end = off + need
     var pos = off
     var pend: u64 = 0
-    while pos < end {
+    var short = false
+    while pos < end && !short {
         if frame_of(i, pos / PAGE) != 0 {
             pos = (pos / PAGE + 1) * PAGE
             continue
@@ -1264,11 +1272,13 @@ pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
             let size = bytes(i)
             if end < size { extra = if ahead < size - end { ahead } else { size - end } }
         }
-        pend += volume.rprefetch(v, vino(i), start, stop - start, extra)
+        let r = volume.rprefetch(v, vino(i), start, stop - start, extra, fit)
+        short = r & block.NO_ROOM != 0
+        pend += r & !block.NO_ROOM
     }
     let disk = block.disk_of(volume.dev_of(v))
     block.pump(disk)
-    (pend, disk)
+    (pend, disk, short)
 }
 
 /// pax#1208: a P1 read's own words (kernel/block's `p1_word`), kept across its runs: 3, the page it waits for plus one
@@ -1281,9 +1291,6 @@ const SHORT_WAITED: u64 = 256
 const ASKED: u64 = 512 // the page in RD_PAGE was asked for
 const UNREAD: u64 = 2048 // the page in RD_PAGE could not be read, in this same hold of the kernel lock
 const ASKED_AGAIN: u64 = 1024 // and once more, after it was lost
-/// The buffers a window leaves for the lookups between two waits: three levels of the map, the group's descriptor and
-/// the inode.
-const LOOKUPS: u64 = 5
 
 /// How page `pg` of file `i`, a volume's of `size` bytes, stands in the block cache (kernel/block's `standing`).
 fn page_standing(i: u64, pg: u64, size: u64) -> u64 {
@@ -1323,9 +1330,9 @@ fn page_room() -> bool {
 /// after its last round. (Until pax#1208 the whole window was asked for and
 /// taken only when all of it was there: with few usable buffers its blocks
 /// took each other's, and every start read them again, 256 times.)
-/// A read of at most P1_READ bytes comes here only once it has waited and
-/// finds a block of its own neither there nor coming; otherwise it uses the
-/// block buffers directly.
+/// A read of at most P1_READ bytes comes here only when its blocks do not
+/// all fit, or once it has waited and finds one of them neither there nor
+/// coming; otherwise it uses the block buffers directly.
 /// A retry carries just a page number plus one and the window's length. The
 /// page is a hint, never proof that a page exists or is up to date:
 /// a different file, a seek or a truncate during the wait can at worst
@@ -1384,7 +1391,6 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     } else if pg + 1 == awaited {
         once_more = kept & ASKED_AGAIN // still on its way
     }
-    let per = PAGE / volume.block_size(vol(i))
     while pg < last {
         if frame_of(i, pg) != 0 {
             pg += 1
@@ -1392,27 +1398,18 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         }
         if !page_room() { return 0 }
         // What fits.
-        let clean = block.clean(window * per + LOOKUPS)
-        let fits = if clean > LOOKUPS { (clean - LOOKUPS) / per } else { 0 }
-        if fits < window {
-            let writes = block.make_room(window * per + LOOKUPS)
-            if fits == 0 {
-                block.put_p1_word(RD_PAGE, pg + 1)
-                let still = if pg + 1 == awaited { ASKED | once_more } else { 0 } // asked for before, and on its way
-                block.put_p1_word(RD_WINDOW, window | still)
-                if writes { return block.again(block.working(block.disk_of(volume.dev_of(vol(i))))) }
-                block.p1_off()
-                return 0
-            }
-        }
-        let ask = if fits < window { fits } else { window }
-        let limit = if last - pg < ask { last } else { pg + ask }
+        let limit = if last - pg < window { last } else { pg + window }
         let stop = if limit * PAGE < size { limit * PAGE } else { size }
-        let (pend, disk) = prefetch(i, pg * PAGE, stop - pg * PAGE, 0)
-        if pend != 0 {
+        let (pend, disk, short) = ask(i, pg * PAGE, stop - pg * PAGE, 0, true)
+        let writes = short && block.make_room(window * PAGE / volume.block_size(vol(i)) + block.LOOKUPS)
+        if pend != 0 || short {
             block.put_p1_word(RD_PAGE, pg + 1)
-            block.put_p1_word(RD_WINDOW, window | ASKED | once_more)
-            return block.again(disk)
+            let asked = if pend != 0 || pg + 1 == awaited { ASKED | once_more } else { 0 }
+            block.put_p1_word(RD_WINDOW, window | asked)
+            if pend != 0 { return block.again(disk) }
+            if writes { return block.again(block.working(disk)) }
+            block.p1_off()
+            return 0
         }
         while pg < limit {
             if frame_of(i, pg) == 0 && (!page_room() || frame_for(i, pg) == 0) { return 0 }
@@ -1559,11 +1556,17 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
     }
     if on_volume(i) && block.p1() {
         let need = if k < P1_READ { k } else { P1_READ }
-        let (pend, disk) = prefetch(i, off, need, READ_AHEAD)
-        if pend != 0 {
-            // pax#1208: `prime_read` looks at the next start whether all of a short read's blocks are there or coming.
+        let (pend, disk, short) = ask(i, off, need, READ_AHEAD, true)
+        if short && k <= P1_READ && block.p1_word(RD_WINDOW) == 0 {
+            // pax#1208: the cache cannot hold even this much now: a window of what fits, page by page, as a large read's
+            block.put_p1_word(RD_WINDOW, P1_READ / PAGE)
+            if prime_read(i, off, k) == block.AGAIN { return block.AGAIN }
+        } else if pend != 0 {
+            // `prime_read` looks at the next start whether all of a short read's blocks are there or coming.
             if k <= P1_READ && block.p1_word(RD_WINDOW) == 0 { block.put_p1_word(RD_WINDOW, SHORT_WAITED) }
             return block.again(disk)
+        } else if short && block.make_room(P1_READ / volume.block_size(vol(i)) + block.LOOKUPS) {
+            return block.again(block.working(disk))
         }
     }
     var runs = k > P1_READ && !block.p1() && block.p1_word(RD_PAGE) != 0 && on_volume(i) &&

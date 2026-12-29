@@ -3741,7 +3741,10 @@ fn span_at(v: u64, ino: u64, off: u64, want: u64, payload: bool) -> (u64, u64) {
 /// an I/O error or a corrupt map (the read itself says it), and when the
 /// cache cannot make progress. A required miss at a temporarily full
 /// cache counts as pending even when no earlier block was queued.
-pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
+/// pax#1208: `fit` asks for no more blocks than there are clean buffers, less kernel/block's LOOKUPS: more would take
+/// each other's buffers, and the lookups', before they are used. When a needed one is left out for that, NO_ROOM is
+/// in the answer; read-ahead is left out without a word.
+pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64, fit: bool) -> u64 {
     let b = bs(v)
     if need == 0 {
         return 0
@@ -3750,11 +3753,24 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     let last_need = (off + need - 1) / b
     let last = (off + need + ahead - 1) / b
     var pending: u64 = 0
+    var counted = false
+    var left: u64 = 0
     var fb = first
     while fb <= last {
         let (blk, _f) = bmap(v, ino, fb, false)
         if blk == BAD {
             return 0
+        }
+        if fit && blk != 0 && block.standing(vw(v, V_DEV), blk, b) == block.AWAY {
+            if !counted {
+                counted = true
+                let clean = block.clean(last - fb + 1 + block.LOOKUPS)
+                left = if clean > block.LOOKUPS { clean - block.LOOKUPS } else { 0 }
+            }
+            if left == 0 {
+                return if fb <= last_need { pending | block.NO_ROOM } else { pending }
+            }
+            left -= 1
         }
         if blk != 0 {
             let r = block.prefetch(vw(v, V_DEV), blk, b, fb > last_need) // px261: past the need: read-ahead

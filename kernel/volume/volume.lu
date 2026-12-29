@@ -300,8 +300,8 @@ pub fn payload_span(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
 }
 
 /// kernel/ext2's `rprefetch`, as it is there (pax#849).
-pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
-    ext2.rprefetch(v, ino, off, need, ahead)
+pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64, fit: bool) -> u64 {
+    ext2.rprefetch(v, ino, off, need, ahead, fit)
 }
 
 /// kernel/ext2's `standing`, as it is there (pax#1208).
