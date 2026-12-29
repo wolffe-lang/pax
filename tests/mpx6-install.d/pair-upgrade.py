@@ -46,17 +46,25 @@ failed = 0
 # somebody made, `broken` no program at all. Releases by name: `older` and `newer` than the image's, `same`.
 
 
-def case(want, client, recovery, record=None, shipped='image', there=(), kept=None, words=(), cut=False):
+def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False):
     """What is on the disk (`shipped`: the client its manifest names; `there`: more files in /bin; `cut`: an upgrade by
     this image was cut there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
-    written. `kept` is the name and mode of the file that keeps the old /bin/pxg."""
-    return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=kept,
+    written. `kept` names each file that keeps an old copy, with what is in it: a program somebody made is never thrown
+    away, and a file that already has such a name is never written over."""
+    return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=dict(kept),
               words=words, cut=cut)
 
 
 ONCE = r'^pax-install: upgrade refused: .*start the installed system once'
 STAYS = r'^client: .*\bkept\b'
-OLD = 'bin/pxg.pax-old'
+OLD, OLD_RECOVERY = CLIENT + '.pax-old', RECOVERY + '.pax-old'
+
+
+def told(*names):
+    """One line for each file that keeps an old copy, with its name."""
+    return [rf'^client: .*/{re.escape(n)}$' for n in names]
+
+
 CASES = {
     'ONE-shipped': case('both', 'had', 'had', None, shipped='had'),
     'ONE-current': case('both', 'image', 'image', ('same', 'image')),
@@ -70,16 +78,24 @@ CASES = {
     'ONE-record-bad': case('kept', 'had', 'had', b'no record\n', words=[STAYS]),
     'ONE-damaged-newer': case('both', 'broken', 'had', ('older', 'had'), words=[r'^client: .*\breplaced\b']),
     'ONE-damaged-older': case('kept', 'broken', 'had', ('newer', 'had'), words=[STAYS + '.*next start']),
-    'ONE-hand': case('both', 'hand', 'image', None, kept=(OLD, 0o755), words=[r'^client: .*/bin/pxg\.pax-old$']),
-    'ONE-hand-taken': case('both', 'hand', 'image', None, there={OLD: 'trial'}, kept=(OLD + '.2', 0o755),
-                           words=[r'^client: .*/bin/pxg\.pax-old\.2$']),
-    'ONE-hand-link': case('both', 'hand', 'image', None, there={OLD: '/etc/motd'}, kept=(OLD + '.2', 0o755),
-                          words=[r'^client: .*/bin/pxg\.pax-old\.2$']),
-    'ONE-hand-there': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept=(OLD, 0o755)),
+    'ONE-hand': case('both', 'hand', 'image', None, kept={OLD: 'hand'}, words=told(OLD)),
+    'ONE-hand-taken': case('both', 'hand', 'image', None, there={OLD: 'trial'}, kept={OLD + '.2': 'hand'},
+                           words=told(OLD + '.2')),
+    'ONE-hand-link': case('both', 'hand', 'image', None, there={OLD: '/etc/motd'}, kept={OLD + '.2': 'hand'},
+                          words=told(OLD + '.2')),
+    'ONE-hand-there': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept={OLD: 'hand'}),
+    'ONE-hand-recovery': case('both', 'image', 'hand', None, kept={OLD_RECOVERY: 'hand'}, words=told(OLD_RECOVERY)),
+    'ONE-hand-recovery-taken': case('both', 'image', 'hand', None, there={OLD_RECOVERY: 'trial'},
+                                    kept={OLD_RECOVERY + '.2': 'hand'}, words=told(OLD_RECOVERY + '.2')),
+    'ONE-hand-both': case('both', 'hand', 'trial', None, kept={OLD: 'hand', OLD_RECOVERY: 'trial'},
+                          words=told(OLD, OLD_RECOVERY)),
+    'ONE-hand-both-taken': case('both', 'hand', 'trial', None, there={OLD: 'had', OLD_RECOVERY: 'trial'},
+                                kept={OLD + '.2': 'hand', OLD_RECOVERY: 'trial'}, words=told(OLD + '.2')),
     'ONE-cut-pair': case('both', 'had', 'image', ('older', 'had'), cut=True),
-    'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept=(OLD, 0o755), cut=True),
+    'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept={OLD: 'hand'}, cut=True),
 }
-HAND_MODE = 0o4755  # The kept file loses its set-ID bit.
+HAND_MODE = 0o4755  # Of `hand` as /bin/pxg. The file that keeps it loses the set-ID bit.
+BESIDE = (CLIENT + '.', RECOVERY + '.')
 
 
 def record_text(spec, sha):
@@ -97,8 +113,8 @@ def judge(c, sha, before, after):
     looked at, `marks` (names in /etc/pax-install), `ships` (path -> digest in the manifest), `menu`; `after` also has
     `code`, `again` (the second run found nothing to do) and `said`."""
     bad, b, a = [], before.files, after.files
-    old = {n for n in a if n.startswith('bin/pxg.')}
-    if any(n.endswith('.pax-new') for n in old) or RECOVERY + '.pax-new' in a:
+    old = {n for n in a if n.startswith(BESIDE)}
+    if any(n.endswith('.pax-new') for n in old):
         bad.append('beside')
     if any(a.get(n) != b.get(n) for n in {*a, *b} if n.startswith(STATE)):
         bad.append('state')
@@ -122,9 +138,8 @@ def judge(c, sha, before, after):
         if a.get(n) != (('f', 0o755, 0, 0, sha['image']) if c.want == 'both' else b[n]):
             bad.append(code)
     held = {n: r for n, r in a.items() if n in old and not n.endswith('.pax-new')}
-    want = {n: b[n] for n in b if n.startswith('bin/pxg.')}
-    if c.kept and c.kept[0] not in want:
-        want[c.kept[0]] = ('f', c.kept[1], 0, 0, sha['hand'])
+    want = {n: ('f', 0o755, 0, 0, sha[what]) for n, what in c.kept.items()}
+    want.update({n: b[n] for n in b if n.startswith(BESIDE)})
     if held != want:
         bad.append('old-copy')
     return sorted(bad)
@@ -867,8 +882,8 @@ def selftest():
     held = {f'{STATE}/current': ('f', 0o600, 0, 0, 'c' * 64)}
     lines = {ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
              STAYS: 'client: X kept', STAYS + '.*next start': 'client: X kept; the next start puts it back',
-             r'^client: .*\breplaced\b': 'client: X replaced', r'^client: .*/bin/pxg\.pax-old$': 'client: X /bin/pxg.pax-old',
-             r'^client: .*/bin/pxg\.pax-old\.2$': 'client: X /bin/pxg.pax-old.2'}
+             r'^client: .*\breplaced\b': 'client: X replaced',
+             **{told(n)[0]: f'client: X /{n}' for o in (OLD, OLD_RECOVERY) for n in (o, o + '.2')}}
     bad = tried = 0
 
     def check(name, codes, want):
@@ -885,8 +900,7 @@ def selftest():
             files = dict(before.files)
             if c.want == 'both':
                 files.update({n: ('f', 0o755, 0, 0, sha['image']) for n in (CLIENT, RECOVERY)})
-            if c.kept:
-                files[c.kept[0]] = ('f', c.kept[1], 0, 0, sha['hand'])
+            files.update({n: ('f', 0o755, 0, 0, sha[what]) for n, what in c.kept.items() if n not in files})
             done = c.want != 'refused'
             return NS(files=files, marks={'manifest', 'upgrade-1.txt'} if done else set(before.marks), menu=b'm', code=int(not done),
                       ships={n: sha['image'] for n in (CLIENT, RECOVERY)} if done else before.ships, again=done,
@@ -895,7 +909,7 @@ def selftest():
         other = ('f', 0o755, 0, 0, 'd' * 64)
         for path, code in ((CLIENT, 'client'), (RECOVERY, 'recovery'), (CLIENT + '.pax-new', 'beside'),
                            (RECOVERY + '.pax-new', 'beside'), (RECORD, 'state'), (f'{STATE}/current', 'state'),
-                           (OLD, 'old-copy'), (OLD + '.7', 'old-copy')):
+                           (OLD, 'old-copy'), (OLD + '.7', 'old-copy'), (OLD_RECOVERY, 'old-copy')):
             a = good()
             a.files[path] = other
             codes = judge(c, sha, before, a)
