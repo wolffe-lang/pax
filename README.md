@@ -295,8 +295,8 @@ delivery and the ssh byte path are baseline guards, not a change to yew's bindin
 
 `tools/mkpxg OUTDIR` builds the package manager from `user/pxg.pin` using its source tree's own toolchain,
 not the image's compiler. The fixed pin's source archive digest is checked twice, and two separate source
-checkouts must produce identical static bytes. Both images carry only the production `/bin/pxg`, never its
-failpoint or qualification probes. The source reports version 0.3.0 (`/bin/pxg --version`); its exact revision and archive
+checkouts must produce identical static bytes. Both images carry only the production `/bin/pxg` and a recovery copy of
+the same bytes, `/usr/lib/pax-recovery/pxg`, never its failpoint or qualification probes. The source reports version 0.3.0 (`/bin/pxg --version`); its exact revision and archive
 digest identify the qualification change. On PAX, a non-live synthetic root can initialize and transact only
 when its own device supplies a live ordered journal proof. Fresh default installs already create ext3 with
 that journal; `/home` is a directory on it. Canonical `/` remains refused with `live-root-unsupported`, and
