@@ -284,6 +284,8 @@ case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 need python3
 
 D=$PAX_ROOT/tests/mpx6-ext2.d
+# On this branch alone: five kernels compared on one runner, none of the rows below (arms.sh says how).
+exec "$D/arms.sh"
 REC=$D/linux
 BORE="ls cat stat readlink wc head tail mkdir rm rmdir mv cp ln touch chmod chown"
 EPOCH=1700000000
