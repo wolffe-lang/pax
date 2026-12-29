@@ -34,6 +34,10 @@ mark
 type lobo -c conf/four.conf status
 wait restarts=1 60
 get after-kill 80 / 10 new
+capture S worker 4: .*pid=(\d+)
+type kill -KILL {S}
+wait worker-exited worker=4 60
+sleep 3
 mark
 type kill -TERM {M}
 wait worker-exited worker=\d reason=exit code=0 60
