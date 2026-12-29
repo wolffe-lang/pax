@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Kernel hostname rows. Run from the exact candidate tree; only its guest
+# probe can mutate a hostname. Default: SeaBIOS, TCG, 1 and 4 guest CPUs.
+# Before the change: /proc UTS reads and writes are absent, syscall 170 is
+# ENOSYS, valid non-pax boot names stay pax, and no fallback is logged.
+set -euo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+cd "$PAX_ROOT"
+work=${PAX_HOSTNAME_WORK:-$PAX_BUILD/hostname}
+firmware=${PAX_HOSTNAME_FIRMWARE:-bios}
+counts=${PAX_HOSTNAME_CPUS:-1 4}
+accel=${PAX_HOSTNAME_ACCEL:-tcg}
+cases=${PAX_HOSTNAME_CASES:-missing underscore utf8 maximum empty directory malformed multiline huge abi}
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+run() {
+    if [ -n "${PAX_HOSTNAME_CAP:-}" ]; then
+        bash "$PAX_HOSTNAME_CAP" "$@"
+    else
+        shift 2
+        [ "$1" = -- ] || return 2
+        shift
+        "$@"
+    fi
+}
+if [ -n "${PAX_HOSTNAME_ELF:-}" ]; then
+    elf=$PAX_HOSTNAME_ELF
+else
+    run 1800 300 -- tools/build-kernel --src kernel/kmain_console.lu "$work/kernel"
+    elf=$work/kernel/kmain_console.elf
+fi
+if [ -z "${PAX_HOSTNAME_BOOT:-}" ]; then run 256 120 -- tools/fetch-limine; fi
+cc=${PAX_HOSTNAME_CC:-clang}
+ld=${PAX_HOSTNAME_LD:-ld.lld}
+run 256 45 -- "$cc" --target=x86_64-unknown-linux-gnu -O2 -Wall -Wextra -Werror \
+    -ffreestanding -fno-builtin -fno-pie -fno-stack-protector -c tests/hostname-probe.c -o "$work/probe.o"
+run 256 45 -- "$ld" -e _start -static -o "$work/hostname-probe" "$work/probe.o"
+cat > "$work/limine.conf" <<'CONF'
+timeout: 0
+/PAX hostname test
+    protocol: limine
+    path: boot():/boot/pax
+    module_path: boot():/boot/initramfs.cpio
+    cmdline: quiet nonet pax.nobeep pax.nomarks
+CONF
+full=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+result=0
+for c in $cases; do
+    want=pax
+    fallback=1
+    arg=()
+    extra=
+    data=$work/$c.name
+    case "$c" in
+        missing) ;;
+        underscore) want=desk_node; fallback=0; printf '%s\n' "$want" > "$data" ;;
+        utf8) want=$(printf 'caf\303\251'); fallback=0; printf '%s' "$want" > "$data" ;;
+        maximum) want=$full; fallback=0; printf '%s\n' "$want" > "$data" ;;
+        empty) : > "$data" ;;
+        directory) arg=(/etc/hostname/);;
+        malformed) printf 'two names/one\n' > "$data" ;;
+        multiline) printf 'first\nsecond\n' > "$data" ;;
+        huge) printf '%08192d' 0 > "$data" ;;
+        abi) extra=' abi' ;;
+        *) die "hostname: unknown case $c" ;;
+    esac
+    if [ -f "$data" ]; then arg=("/etc/hostname=$data"); fi
+    printf '/bin/hostname-probe %s%s\n' "$want" "$extra" > "$work/$c.run"
+    run 256 30 -- tools/mkinitramfs "$work/$c.cpio" "/bin/hostname-probe=$work/hostname-probe:0755" \
+        "/etc/pax-run=$work/$c.run" ${arg[@]+"${arg[@]}"} > "$work/$c.cpio.log"
+    if [ -z "${PAX_HOSTNAME_BOOT:-}" ]; then
+        run 256 45 -- tools/mkimage --conf "$work/limine.conf" --add "$work/$c.cpio" initramfs.cpio \
+            "$elf" "$work/$c.iso" > "$work/$c.iso.log" 2>&1
+    fi
+    for cpus in $counts; do
+        f=$work/$c-$cpus.serial
+        rc=0
+        if [ -n "${PAX_HOSTNAME_BOOT:-}" ]; then
+            # Alternate runner for a host with UEFI but no ISO authoring tool.
+            run 850 90 -- bash "$PAX_HOSTNAME_BOOT" "$work/$c.cpio" "$elf" "$work/limine.conf" "$cpus" "$f" \
+                > "$f.driver" 2>&1 || rc=$?
+        else
+            run 850 90 -- tools/qemu-halt --accel "$accel" --firmware "$firmware" --no-screen \
+                --timeout 60 --serial "$f" --elf "$elf" --marker halt --qemu -smp --qemu "$cpus" \
+                --qemu -m --qemu 512M "$work/$c.iso" > "$f.driver" 2>&1 || rc=$?
+        fi
+        if [ "$rc" = 0 ]; then
+            run 128 20 -- python3 -I tests/hostname-rows.py "$f" "$c" "$cpus" "$want" "$fallback" || result=1
+        else
+            [ "$rc" != 137 ] || { cat "$f.driver"; exit "$rc"; }
+            cat "$f.driver"
+            printf 'FAIL HOST-HALT case=%s cpus=%s\n' "$c" "$cpus"
+            result=1
+        fi
+    done
+done
+exit "$result"
