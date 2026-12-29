@@ -24,8 +24,9 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
   RIGHT   every byte
   UNDER   (same, other) in each size of call, the median MiB's data requests awaited under the kernel lock at most
           UNDER (16), one page in sixteen. The time is said, not judged: it is the host's disk's
-  LOOKS   (same, other) in each size of call, the median MiB's metadata reads awaited there at most LOOKS (8): the
-          read's own lookups (descriptor, inode, block map) wait off the lock as its data do; the few are the writer's
+  LOOKS   (same, other) in each size of call, the median MiB's metadata reads awaited there at most LOOKS (1): the
+          read's own lookups (descriptor, inode, block map) wait off the lock as its data do. The limit is the writer's
+          share: with nothing read it awaited none there in 32 waits of 100 ms (`alone`, one and four processors)
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
@@ -44,7 +45,7 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error", "alone") for c in (1, 4)]
-ONCE, QUIET, UNDER, LOOKS, ASKED = 8, 2, 16, 8, 8
+ONCE, QUIET, UNDER, LOOKS, ASKED = 8, 2, 16, 1, 8
 WARM = 8 * MIB
 BAD = 40  # the block of r that cannot be read, counted from 0
 FEWEST = 1  # MiBs in each size of call: the probe begins no new one after 180 s, so a slow host reads fewer
@@ -220,7 +221,7 @@ HALT = ("block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, {} 
 def selftest():
     bad = []
 
-    def made(blocks=300, under=0, looks=3, at=1024, right=1, n=16, warm=WARM, err=0):
+    def made(blocks=300, under=0, looks=0, at=1024, right=1, n=16, warm=WARM, err=0):
         lines = "ONCE layout ok\nONCE counters ok\n" + (f"ONCE warm wrote={warm} ms=90\n" if warm else "")
         for c, k in ((64, 8), (1024, n)):
             lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under if c == at else 0} looks={looks if c == at else 0} "
@@ -250,9 +251,9 @@ def selftest():
             ("17 under the lock", says("other-1", made(under=17)), {"UNDER"}),
             ("16 under the lock", says("other-1", made(under=16)), set()),
             ("17 under the lock in small calls", says("same-1", made(under=17, at=64)), {"UNDER"}),
-            ("9 lookups in small calls", says("same-1", made(looks=9, at=64)), {"LOOKS"}),
-            ("9 lookups beside another disk's writer", says("other-4", made(looks=9)), {"LOOKS"}),
-            ("8 lookups", says("same-4", made(looks=8)), set()),
+            ("2 lookups in small calls", says("same-1", made(looks=2, at=64)), {"LOOKS"}),
+            ("2 lookups beside another disk's writer", says("other-4", made(looks=2)), {"LOOKS"}),
+            ("1 lookup", says("same-4", made(looks=1)), set()),
             ("the writer alone", says("alone-4", alone), set()),
             ("the writer alone, cut short", says("alone-4", alone.replace("ONCE tenth at=15 ", "ONCE x ")), {"ALONE"}),
             ("too few", says("same-1", made(n=0)), {"END"}),
