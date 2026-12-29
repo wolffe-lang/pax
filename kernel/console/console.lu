@@ -353,8 +353,6 @@ pub const RESTART: u64 = 0xfffffffffffffe00 // -512: never seen by ring 3
 /// its `WAIT`, and the thread waits as a pipe's reader does, until a
 /// key or the deadline (the thread's own word, `sched.self_until`).
 pub const TIMED: u64 = 0xfffffffffffffdfd // -515: never seen by ring 3
-/// A PIT tick in nanoseconds (kernel/user's NS_PER_TICK).
-const NS_PER_TICK: u64 = 10000151
 /// What `ioctl` answers for a request refused by name (kernel/user
 /// logs it and answers -ENOTTY).
 pub const REFUSED: u64 = 0xfffffffffffffdff // -513: an ioctl refused by name
@@ -1223,7 +1221,7 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
             }
             // counted from the last byte's tick, whose place inside that tick is not kept: a tick more (pax#852's
             // `after_ns` needs the clock at the wait's start)
-            let end = sv(t, C_LAST) + (vt * 100000000 + NS_PER_TICK - 1) / NS_PER_TICK + 1
+            let end = sv(t, C_LAST) + (vt * 100000000 + timer.PERIOD_NS - 1) / timer.PERIOD_NS + 1
             if timer.ticks() < end {
                 return (TIMED, end)
             }

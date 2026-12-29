@@ -72,8 +72,9 @@ pub const LINE_CAP: u64 = 992
 pub const OUT_CAP: u64 = 4160
 const HDR: u64 = 24
 const WRAP: u64 = 0xffffffffffffffff
-/// kernel/user's tick, in nanoseconds (CLOCK_MONOTONIC's step).
-const NS_PER_TICK: u64 = 10000151
+/// kernel/timer's PERIOD_NS, which this module cannot name: the timer
+/// writes to the log (tests/mpx6-smp's CLOCK-FAST-STATIC holds them equal).
+const NS_PER_TICK: u64 = 10000000
 
 /// The levels (syslog(2)).
 pub const EMERG: u64 = 0

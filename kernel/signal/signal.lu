@@ -269,7 +269,6 @@ const NEG_EFAULT: u64 = 0xfffffffffffffff2 // -14
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
 
 const NS_PER_SEC: u64 = 1000000000
-const NS_PER_TICK: u64 = 10000151 // kernel/user's
 
 fn word(f: u64, i: u64) -> u64 {
     // # Safety: `f` is the trampoline's frame (22 words), live for the
@@ -690,7 +689,7 @@ fn settle_wait(f: u64, restart: bool) {
             if uaccess.writable(pml4, arg, 16) {
                 let end = sched.self_wake()
                 let now = timer.ticks()
-                let left = if end > now { (end - now) * NS_PER_TICK } else { 0 }
+                let left = if end > now { (end - now) * timer.PERIOD_NS } else { 0 }
                 uaccess.put(pml4, arg, left / NS_PER_SEC, 8)
                 uaccess.put(pml4, arg + 8, left % NS_PER_SEC, 8)
             }
@@ -1260,7 +1259,7 @@ fn restart_handler(f: u64, restart: bool) -> bool {
         if uaccess.writable(pml4, rem, 16) {
             let end = trace_state.restart_wake(s)
             let now = timer.ticks()
-            let left = if end > now { (end - now) * NS_PER_TICK } else { 0 }
+            let left = if end > now { (end - now) * timer.PERIOD_NS } else { 0 }
             uaccess.put(pml4, rem, left / NS_PER_SEC, 8)
             uaccess.put(pml4, rem + 8, left % NS_PER_SEC, 8)
         }

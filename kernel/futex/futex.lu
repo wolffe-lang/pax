@@ -74,7 +74,6 @@ const MATCH_ANY: u64 = 0xffffffff
 
 const W_RAX: u64 = 14
 const NS_PER_SEC: u64 = 1000000000
-const NS_PER_TICK: u64 = 10000151 // kernel/user's: the PIT's tick
 
 const NEG_EAGAIN: u64 = 0xfffffffffffffff5 // -11
 const NEG_EFAULT: u64 = 0xfffffffffffffff2 // -14
@@ -244,7 +243,7 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         }
         let cap: u64 = 0x10000000000
         let t = (if sec < cap { sec } else { cap }) * NS_PER_SEC + nsec
-        let now = timer.ticks() * NS_PER_TICK
+        let now = timer.ticks() * timer.PERIOD_NS
         var rel = t
         if cmd == FUTEX_WAIT_BITSET {
             let base = if realtime { wall_ns } else { now }
@@ -261,7 +260,7 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         // pax#852: the first tick at or after the deadline, no tick more: FUTEX_WAIT's relative timeout reckoned from
         // the clock within the tick (kernel/timer's `after_ns`), FUTEX_WAIT_BITSET's absolute one against the clock,
         // which reads ticks (the first tick whose reading is at or past it)
-        until = if cmd == FUTEX_WAIT_BITSET { (now + rel + NS_PER_TICK - 1) / NS_PER_TICK } else { timer.after_ns(rel) }
+        until = if cmd == FUTEX_WAIT_BITSET { (now + rel + timer.PERIOD_NS - 1) / timer.PERIOD_NS } else { timer.after_ns(rel) }
     }
     if bits == 0 {
         return (answer(f, NEG_EINVAL), 0, 0, 0)

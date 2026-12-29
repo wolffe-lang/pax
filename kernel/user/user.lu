@@ -479,7 +479,7 @@ pub fn start() {
     }
     // px26: the wall clock, read once: the date now less the ticks so far.
     let wall = rtc.read()
-    let up = timer.ticks() * NS_PER_TICK / NS_PER_SEC
+    let up = timer.ticks() * timer.PERIOD_NS / NS_PER_SEC
     put_state(U_EPOCH, if wall > up { wall - up } else { 0 })
     tree.start() // px27: the file tree, before the first program and the first frame count
     files.start() // pax#1102: and the frames open files keep
@@ -1607,9 +1607,8 @@ const PR_GET_NAME: u64 = 16 // uapi linux/prctl.h
 const TIMER_ABSTIME: u64 = 1
 const NS_PER_SEC: u64 = 1000000000
 const CLOCK_REALTIME: u64 = 0 // uapi linux/time.h
-// The PIT ticks at 1193182 / 11932 Hz (kernel/timer): 10000150.8 ns a
-// tick; CLOCK_* read the tick count, so they advance 10 ms at a time.
-const NS_PER_TICK: u64 = 10000151
+// CLOCK_* read the tick count times kernel/timer's PERIOD_NS, so they
+// advance 10 ms at a time.
 const GETRANDOM_MAX: u64 = 0x1ffffff // Linux's per-call cap, 33554431
 const GETRANDOM_CHUNK: u64 = 16384 // px131: getrandom(2)'s bytes a call
 
@@ -1953,7 +1952,7 @@ fn random_refusal(e: u64, nonblock: bool) -> u64 {
 /// Nanoseconds since the timer started (CLOCK_MONOTONIC and its
 /// kin: the tick count).
 fn now_ns() -> u64 {
-    timer.ticks() * NS_PER_TICK
+    timer.ticks() * timer.PERIOD_NS
 }
 
 /// px26: nanoseconds since the epoch (CLOCK_REALTIME): the real-time
@@ -2077,7 +2076,7 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     if target <= now {
         return (0, 0)
     }
-    ((target + NS_PER_TICK - 1) / NS_PER_TICK, 0) // pax#852: the first tick that reads the target or past it
+    ((target + timer.PERIOD_NS - 1) / timer.PERIOD_NS, 0) // pax#852: the first tick that reads the target or past it
 }
 
 /// A system call (kernel/interrupts, vector PAX_SYSCALL): the frame to

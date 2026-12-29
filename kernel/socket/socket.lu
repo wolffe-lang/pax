@@ -220,9 +220,6 @@ const R_MSG: u64 = 76 // px127
 /// The first refusal code that is this module's.
 pub const REFUSALS: u64 = 64
 
-// The PIT's tick in nanoseconds (kernel/timer: 1193182 / 11932 Hz).
-const NS_PER_TICK: u64 = 10000151
-
 fn neg(e: u64) -> u64 {
     0xffffffffffffffff - e + 1
 }
@@ -970,7 +967,7 @@ pub fn setsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u6
     let capped = if sec < 0x400000 { sec } else { 0x400000 }
     let ns = capped * 1000000000 + usec * 1000
     // The tick after: a partial tick never shortens a wait.
-    let ticks = if ns == 0 { 0 } else { (ns + NS_PER_TICK - 1) / NS_PER_TICK + 1 }
+    let ticks = if ns == 0 { 0 } else { (ns + timer.PERIOD_NS - 1) / timer.PERIOD_NS + 1 }
     udp.set_timeout(s, ticks, sec, usec)
     0
 }
