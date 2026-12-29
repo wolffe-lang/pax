@@ -68,8 +68,9 @@ def partguid(i):
 
 
 def config(root):
-    return ('timeout: 0\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
-            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw\n')
+    entry = f'    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw'
+    return (f'timeout: 0\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX ext3\n{entry}\n\n'
+            f'/PAX package maintenance\n{entry} pax.maintenance=pxg\n')
 
 
 def exec_read(args, record=None, codes=(0,)):

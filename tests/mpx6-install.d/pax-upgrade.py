@@ -50,6 +50,9 @@ Rows, each PASS or FAIL by name:
   P30 disarm-ext3    the ext3 root's configuration byte for byte its installer's again
   P31 arm-ext3-text  an ext3 root whose ESP holds the ext2 text: refused as not the installer's text
   P32 boot-mount-error  the staged mount's errno before the attempts file: logged, disarmed and rebooted
+  P49 arm-one-entry  an ext3 root whose menu is from before the maintenance entry: armed, that menu below the armed entry
+  P50 disarm-one-entry  that menu byte for byte again
+  P51 arm-edited-maintenance  the second entry edited by hand: refused as not the installer's text
 The ext2 rows (P6, P14, P18-P20, P25) hold the ext2 root's texts byte for byte as before.
 """
 from pathlib import Path
@@ -136,7 +139,13 @@ def newc(rows):
     return bytes(out)
 
 
-def config_text(uuid, profile='ext2'):
+def config_text(uuid, profile='ext2', entries=2):
+    """The installer's menu. An ext3 or ext4 root's has the maintenance entry second; `entries=1` is what installers
+    wrote before it had one."""
+    if profile in ('ext3', 'ext4') and entries == 2:
+        entry = f'    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw'
+        return (f'timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n'
+                f'/PAX package maintenance\n{entry} pax.maintenance=pxg\n')
     if profile in ('ext3', 'ext4'):
         return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n'
                 f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
@@ -144,7 +153,7 @@ def config_text(uuid, profile='ext2'):
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext2 rw\n')
 
 
-def make_disk(img, root_mib, seed, profile='ext2', text=None):
+def make_disk(img, root_mib, seed, profile='ext2', text=None, entries=2):
     start = 514 * MIB if profile == 'ext4' else ROOT_START
     first = start // 512
     last = (start + root_mib * MIB) // 512 - 1
@@ -159,7 +168,7 @@ def make_disk(img, root_mib, seed, profile='ext2', text=None):
     uuid = next(w.split('=', 1)[1].lower() for line in dump.splitlines() if line.startswith(f'{img}2 :')
                 for w in (x.strip() for x in line.split(',')) if w.startswith('uuid='))
     conf = T / f'{img.stem}.conf'
-    conf.write_text(config_text(uuid, text or profile))
+    conf.write_text(config_text(uuid, text or profile, entries))
     must([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'copy', img, conf, '/boot/limine/limine.conf'])
     if profile == 'ext4':
         must([DISKTOOLS / 'paxext2', '--ext4-root', '--offset', start, root_mib * MIB, img])
@@ -764,8 +773,30 @@ def rows():
     r = up(['arm'], disk_=wrong3)
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
+    # The menu of installers before the maintenance entry: armed as it is, and put back as it was. An upgrade that was cut
+    # or refused can leave it beside a newer pax-upgrade.
+    before3 = T / 'before3.img'
+    make_disk(before3, 64, 'px115-rows', 'ext3', entries=1)
+    one = config_text(uuid, 'ext3', 1).encode()
+    receive('new')
+    r = up(['arm'], disk_=before3)
+    want1 = want3.split(b'\n/PAX ext3\n')[0] + b'\n' + one.split(b'\n\n', 1)[1]
+    got1 = esp(before3, '/boot/limine/limine.conf') or b''
+    row('P49 arm-one-entry', r.returncode == 0 and got1 == want1, f'exit {r.returncode}: {r.stderr}\n{got1.decode(errors="replace")}')
+    r = up(['disarm'], disk_=before3)
+    row('P50 disarm-one-entry', r.returncode == 0 and esp(before3, '/boot/limine/limine.conf') == one,
+        f'exit {r.returncode}: {r.stdout}{r.stderr}')
+    up(['clean'], disk_=before3)
+    # Edited in the second entry alone: still the owner's text, never merged.
+    edited = T / 'edited.conf'
+    edited.write_bytes(config_text(uuid, 'ext3').encode().replace(b'pax.maintenance=pxg', b'pax.maintenance=pxg quiet'))
+    must([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'replace', disk3, edited, '/boot/limine/limine.conf'])
+    receive('new')
+    r = up(['arm'], disk_=disk3)
+    row('P51 arm-edited-maintenance', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
+        esp(disk3, '/boot/limine/limine.conf') == edited.read_bytes(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {48 - len(bad)} of 48 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {51 - len(bad)} of 51 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 

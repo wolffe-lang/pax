@@ -172,7 +172,12 @@ def programs():
 
 
 def config_text(uuid, profile):
-    name = 'PAX ext2 developer preview' if profile == 'ext2' else f'PAX {profile}'
+    """The installer's menu, so an upgrade ends with the menu it began with: an ext3 or ext4 root's has two entries."""
+    if profile != 'ext2':
+        entry = f'    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw'
+        return (f'timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n'
+                f'/PAX package maintenance\n{entry} pax.maintenance=pxg\n')
+    name = 'PAX ext2 developer preview'
     return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/{name}\n    protocol: limine\n'
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
 

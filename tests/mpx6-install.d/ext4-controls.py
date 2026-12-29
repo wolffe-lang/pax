@@ -31,8 +31,8 @@ def boot(text):
     text = replace(text, '    let title = if fs == "ext2"', '    "timeout: 5',
                    '    let title = if fs == "ext3" then "PAX ext3" else "PAX ext2 developer preview"\n')
     return replace(text, '    // Only an exact installer entry may be adopted.', '        e.base = "quiet root=',
-                   '    let ext3 = installer_text(uuid, "ext3")\n'
-                   '    if text == ext3 || text == installer_text(uuid, "ext2") {\n'
+                   '    let ext3 = installer_text(uuid, "ext3", false)\n'
+                   '    if text == ext3 || text == installer_text(uuid, "ext2", false) {\n'
                    '        let fs = if text == ext3 then "ext3" else "ext2"\n')
 
 

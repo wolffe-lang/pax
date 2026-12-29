@@ -54,6 +54,14 @@ Rows, each PASS or FAIL by name:
   PB18 fsck        (Linux) fsck.fat -n clean on PB4's ESP and mtools' bytes equal to the reader's
   PB19 armed       pax-upgrade's armed record present: image-upgrade-armed, nothing written
   PB20 state-v1    the exact state bytes after adoption, arming a trial and rolling back
+  PBM1 maintenance-adopt  the installer's menu with and without the maintenance entry, on ext3 and ext4: adopted, and the
+                   entry written once when the root has the client's recovery copy (usr/lib/pax-recovery/pxg); ext2 and a
+                   root without the copy have none; an edited one is refused
+  PBM2 kernel-change  the next kernel change keeps the entry: a new kernel, its trial, its confirmation, a third and its
+                   rollback. Each time the entry is there once, on the confirmed kernel's whole file
+  PBM3 maintenance-cut  cut before every paxfat call of the sync that adds the entry and of one that changes the kernel
+  PBM4 maintenance-held  the copy appears or goes away while a kernel is on trial: the menu changes after the trial only
+  PBM5 maintenance-order  with the rescue archive too: kernels, maintenance, rescue
   PBR1 rescue-entry  a root with the pax-rescue package 1-1 (usr/lib/pax-rescue/1-1/pax-rescue.cpio): after the sync
                    limine.conf's last entry is PAX rescue 1-1, the default kernel's file with the archive copied to
                    /boot/pax-rescue-1-1.cpio as its module, command line `pax.rescue pax.kernel=…` and no `root=`
@@ -172,8 +180,16 @@ def blob(label, n):
 # --- the installed disk, as pax-install writes it ------------------------------------------------------------
 
 
-def config_text(uuid, profile='ext3'):
-    """The installer's own entry (including the original ext2 title)."""
+MAINTENANCE = 'PAX package maintenance'
+
+
+def config_text(uuid, profile='ext3', entries=1):
+    """The installer's own entry (including the original ext2 title). `entries=2`: with the maintenance entry, which
+    installers write for an ext3 or ext4 root."""
+    if entries == 2:
+        entry = f'    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw'
+        return (f'timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n'
+                f'/{MAINTENANCE}\n{entry} pax.maintenance=pxg\n')
     title = 'ext2 developer preview' if profile == 'ext2' else profile
     return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {title}\n    protocol: limine\n'
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
@@ -183,7 +199,7 @@ def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, profile='ext3'):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, profile='ext3', entries=1):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
     start = 514 * MIB if profile == 'ext4' else ROOT_START
@@ -199,7 +215,7 @@ def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, profile='ext3'
     dump = must([DISKTOOLS / 'paxgpt', '--dump', img]).stdout
     uuid = next(w.split('=', 1)[1].lower() for line in dump.splitlines() if line.startswith(f'{img}2 :')
                 for w in (x.strip() for x in line.split(',')) if w.startswith('uuid='))
-    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid, profile).encode()),
+    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid, profile, entries).encode()),
                        ('BOOTX64.EFI', efi)):
         (d / f'in-{name}').write_bytes(data)
     for src, dst in (('pax', '/boot/pax'), ('limine-bios.sys', '/boot/limine/limine-bios.sys'),
@@ -414,7 +430,8 @@ def limine_entries(text):
 
 
 def kernel_entries(text):
-    return [e for e in limine_entries(text) if e[1].startswith('boot():/boot/pax') and not e[0].startswith('PAX rescue')]
+    return [e for e in limine_entries(text) if e[1].startswith('boot():/boot/pax') and not e[0].startswith('PAX rescue')
+            and e[0] != MAINTENANCE]
 
 
 def entry_fields(text, title_prefix):
@@ -441,7 +458,7 @@ def esp_path(p):
 class Case:
     """One installed disk and its root, generation 1 holding kernel 1-1."""
 
-    def __init__(self, name, k1=None, profile='ext3'):
+    def __init__(self, name, k1=None, profile='ext3', entries=1, recovery=False):
         self.d = WORK / name
         if self.d.exists():
             shutil.rmtree(self.d)
@@ -466,12 +483,19 @@ class Case:
         self.efi = blob('BOOTX64.EFI 1', 98304)
         self.bios = blob('limine-bios.sys 1', 65536)
         self.uuid = make_disk(self.d, self.img, f'pm28-{name}', self.k['1-1'], self.efi, self.bios,
-                              root_mib=64 if profile == 'ext4' else ROOT_MIB, profile=profile)
+                              root_mib=64 if profile == 'ext4' else ROOT_MIB, profile=profile, entries=entries)
         self.root = Root(self.d / 'root')
+        self.profile = profile
+        if recovery:
+            self.recovery_copy()
         self.root.commit('1-1', self.k['1-1'], self.efi, self.bios)
         self.root.install_pax_boot()
         self.cmdline = self.d / 'cmdline'
         self.cmdline.write_text(f'quiet root=PARTUUID={self.uuid} rootfstype={profile} rw\n')
+
+    def recovery_copy(self):
+        """The package client's recovery copy, which a maintenance start needs."""
+        self.root.put('usr/lib/pax-recovery/pxg', b'a client\n', 0o755)
 
     def action(self, verb='sync'):
         return boot_action(self.root, self.img, self.tools, self.cmdline, verb)
@@ -1281,6 +1305,163 @@ def pbr6():
     fat('replace', c.img, altered, '/boot/pax-rescue-1-1.cpio')
     ok, why = refused(name, c, 'rescue-unconfirmed')
     row(name, ok, why)
+
+
+def maintenance(c, version, where='', rescue=False):
+    """'' when the menu has the maintenance entry exactly once, on `version`'s whole file, after the kernels and before
+    the rescue entry, and the first entry starts by itself; else why not. `version` None: no such entry at all."""
+    text = c.conf()
+    titles = [t for t, _p, _c in limine_entries(text)]
+    head = text.split('\n\n', 1)[0].splitlines()
+    if version is None:
+        return '' if MAINTENANCE not in titles and 'pax.maintenance' not in text else f'{where}: an entry that has no use: {titles}'
+    if titles.count(MAINTENANCE) != 1:
+        return f'{where}: the maintenance entry is there {titles.count(MAINTENANCE)} times: {titles}'
+    if head != ['timeout: 5', 'default_entry: 1', 'verbose: yes', 'serial: yes']:
+        return f'{where}: the menu begins {head}'
+    at = titles.index(MAINTENANCE)
+    if at != len(kernel_entries(text)) or titles[at + 1:] != ([t for t in titles if t.startswith('PAX rescue')] if rescue else []):
+        return f'{where}: the order is {titles}'
+    e = entry_fields(text, MAINTENANCE)
+    word = sha(c.k[version])[:16]
+    want = f'quiet root=PARTUUID={c.uuid} rootfstype={c.profile} rw pax.maintenance=pxg pax.kernel={word}'
+    if set(e) != {'title', 'protocol', 'path', 'cmdline'} or e['cmdline'] != want:
+        return f'{where}: the entry is {e}, want the command line {want!r}'
+    data = Esp(c.img).read(esp_path(e['path']))
+    if data is None or sha(data) != sha(c.k[version]):
+        return f'{where}: {e["path"]} is not the whole kernel {version}'
+    return ''
+
+
+def pbm1():
+    name = 'PBM1 maintenance-adopt'
+    for profile in ('ext3', 'ext4'):
+        for entries in (1, 2):
+            c = Case(f'PBM1-{profile}-{entries}', profile=profile, entries=entries, recovery=True)
+            if ok_action(c, name) is None:
+                return
+            why = maintenance(c, '1-1', f'{profile}, {entries} entries') or check_entries(c, [('PAX 1-1', '/boot/pax', c.k['1-1'])])
+            before = c.digest()
+            again = c.action()
+            if not why and (again[0] or c.digest() != before):
+                why = f'{profile}, {entries} entries: a second sync was not in step: {again}'
+            if why:
+                return row(name, False, why)
+    for what, c in (('ext2', Case('PBM1-ext2', profile='ext2', recovery=True)),
+                    ('no recovery copy', Case('PBM1-none', entries=2))):
+        if ok_action(c, name) is None:
+            return
+        why = maintenance(c, None, what)
+        if why:
+            return row(name, False, why)
+    c = Case('PBM1-edited', entries=2, recovery=True)
+    edited = c.d / 'edited.conf'
+    edited.write_text(c.conf().replace('pax.maintenance=pxg', 'pax.maintenance=pxg quiet'))
+    fat('replace', c.img, edited, '/boot/limine/limine.conf')
+    ok, why = refused(name, c, 'boot-config-modified')
+    row(name, ok, why if not ok else 'both menus adopted on ext3 and ext4, the entry once; none on ext2 or without the '
+        'recovery copy; an edited entry refused')
+
+
+def pbm2():
+    name = 'PBM2 kernel-change'
+    c = Case('PBM2', entries=2, recovery=True)
+    (c.root.path / 'var/log').mkdir(parents=True, exist_ok=True)
+    steps = [('adopted', None, ['sync', 'confirm'], '1-1'), ('2-1 on trial', '2-1', ['sync'], '1-1'),
+             ('2-1 confirmed', 'boot 2-1', ['confirm'], '1-1'), ('the sync after it', None, ['sync'], '2-1'),
+             ('3-1 on trial', '3-1', ['sync'], '2-1'), ('3-1 again', None, ['sync'], '2-1'),
+             ('3-1 rolled back', None, ['rollback'], '2-1')]
+    for what, first, verbs, on in steps:
+        if first and first.startswith('boot '):
+            if not c.boot_into(first[5:]):
+                return row(name, False, f'{what}: no entry to start')
+        elif first:
+            c.commit(first)
+        for verb in verbs:
+            if ok_action(c, name, verb) is None:
+                return
+        why = maintenance(c, on, what) or named_complete(c)
+        if why:
+            return row(name, False, why)
+    row(name, True, 'the entry stayed through two kernel changes, two trials, a confirmation and a rollback, always once and '
+        'on the confirmed kernel')
+
+
+def pbm3():
+    name = 'PBM3 maintenance-cut'
+    for entries, first in ((1, False), (2, True), (1, True)):
+        for k in range(64):
+            c = Case(f'PBM3-{entries}-{first}-{k}', entries=entries, recovery=True)
+            if first:
+                if c.action()[0] or c.action('confirm')[0]:
+                    return row(name, False, 'the first sync did not work')
+                c.commit('2-1')
+            c.cut_after(k)
+            r = c.action()
+            c.cut_after(None)
+            where = f'{entries} entries, kernel change {first}, cut {k}'
+            why = named_complete(c)
+            e = entry_fields(c.conf(), MAINTENANCE)
+            if e is not None:
+                data = Esp(c.img).read(esp_path(e['path']))
+                if data is None or sha(data) != sha(c.k['1-1']):
+                    why = why or f'the entry names {e["path"]}, which is not the whole confirmed kernel'
+            elif first or entries == 2:
+                why = why or 'the entry is gone'
+            why = why or '; '.join(Esp(c.img).problems())
+            r2 = c.action()
+            if not why and (r2 is None or r2[0]):
+                why = 'the next sync: ' + why_action(r2)
+            why = why or maintenance(c, '1-1', 'after the next sync')
+            if not why and first and c.conf().count('pax.trial=3') != 1:
+                why = 'the trial was lost'
+            if why:
+                return row(name, False, f'{where}: {why}')
+            if r is not None and r[0] == 0:
+                break
+        else:
+            return row(name, False, 'no complete sync within 64 calls')
+    row(name, True, 'every cut left a menu that names whole files, and the next sync finished it')
+
+
+def pbm4():
+    name = 'PBM4 maintenance-held'
+    for appears in (True, False):
+        c = Case(f'PBM4-{appears}', recovery=not appears)
+        for verb in ('sync', 'confirm'):
+            if ok_action(c, name, verb) is None:
+                return
+        c.commit('2-1')
+        if ok_action(c, name) is None:
+            return
+        trial = c.conf()
+        if appears:
+            c.recovery_copy()
+        else:
+            (c.root.path / 'usr/lib/pax-recovery/pxg').unlink()
+        if ok_action(c, name) is None:
+            return
+        if c.conf() != trial:
+            return row(name, False, f'copy appears {appears}: the menu changed while a kernel was on trial')
+        if not c.boot_into('2-1') or ok_action(c, name, 'confirm') is None or ok_action(c, name) is None:
+            return row(name, False, 'the trial could not be confirmed')
+        why = maintenance(c, '2-1' if appears else None, f'copy appears {appears}, after the trial')
+        if why:
+            return row(name, False, why)
+    row(name, True, 'the menu on trial stayed as it was; the entry came, or went, with the sync after the confirmation')
+
+
+def pbm5():
+    name = 'PBM5 maintenance-order'
+    c = Case('PBM5', entries=2, recovery=True)
+    c.root.rescue('1-1', blob('rescue A', 1 << 20))
+    r = ok_action(c, name)
+    if r is None:
+        return
+    why = maintenance(c, '1-1', 'with the rescue archive', rescue=True) or rescue_pair(c, '1-1', '1-1', blob('rescue A', 1 << 20))
+    if not why and 'boot PAX 1-1 default, package maintenance, PAX rescue 1-1' not in r[1].splitlines():
+        why = f'the action said {r[1].strip()!r}'
+    row(name, not why, why or 'kernels, maintenance, rescue')
 
 
 # --- the counted trial on Linux (B4): pax-boot's side ---------------------------------------------------------------
@@ -2131,7 +2312,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (profile_rows, pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pb20, pbr1, pbr2, pbr3, pbr4, pbr5, pbr6, bt5_trial, bt5_confirm, bt5_rollback,
+              pb17, pb18, pb19, pb20, pbm1, pbm2, pbm3, pbm4, pbm5, pbr1, pbr2, pbr3, pbr4, pbr5, pbr6, bt5_trial, bt5_confirm, bt5_rollback,
               bt5_status):
         try:
             f()
