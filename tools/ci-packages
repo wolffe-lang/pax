@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fetch exact CI packages or install a locked set without network access."""
+"""Fetch exact CI packages, and install a locked set without network access.
+
+A restored cache is never repaired. Only when the workflow says that this job's
+restore missed does install first fetch the job's own set, with a warning.
+"""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -98,10 +102,26 @@ def verify(path, package):
     return info.st_size
 
 
+def missed():
+    # The workflow passes the restore step's cache-hit output, which is empty or
+    # false after a miss or a cache fault. Unset (outside a workflow) is a hit.
+    return os.environ.get('RUNNER_DEBS_HIT', 'true') != 'true'
+
+
 def cached(cache, packages, names):
     start = time.monotonic()
     count = sum(verify(cache / filename(packages[name]), packages[name]) for name in names)
     print(f'ci-packages: verified {len(names)} files, {count} bytes in {time.monotonic() - start:.3f} s', flush=True)
+
+
+def fill(packages, names, cache, date, quiet):
+    cache.mkdir(parents=True, exist_ok=True)
+    partial = cache.with_name(f'{cache.name}.partial')
+    partial.mkdir(exist_ok=True)
+    if cache.is_symlink() or partial.is_symlink():
+        raise Refused('cache and partial directories must not be links')
+    for name in names:
+        fetch(packages[name], cache, partial, date, quiet)
 
 
 def fetch(package, cache, partial, date, quiet):
@@ -223,13 +243,7 @@ def main():
     if args.command == 'fill':
         if args.packages or args.quiet_seconds <= 0:
             p.error('fill takes only the cache directory and a positive quiet limit')
-        cache.mkdir(parents=True, exist_ok=True)
-        partial = cache.with_name(f'{cache.name}.partial')
-        partial.mkdir(exist_ok=True)
-        if cache.is_symlink() or partial.is_symlink():
-            raise Refused('cache and partial directories must not be links')
-        for package in packages.values():
-            fetch(package, cache, partial, lock['snapshot'], args.quiet_seconds)
+        fill(packages, list(packages), cache, lock['snapshot'], args.quiet_seconds)
         cached(cache, packages, list(packages))
         return
     if args.command in ('install', 'verify') and args.packages:
@@ -237,6 +251,13 @@ def main():
         if key not in sets or len(args.packages) != len(set(args.packages)):
             raise Refused(f'no locked package set: {key}; {RENEW}')
         request = sets[key]
+        if args.command == 'install' and missed():
+            # The warmer has read this key back before any suite starts, so this is
+            # one job's miss. Whatever its restore left behind is not used.
+            print(f'::warning title=runner package cache missed::the cache missed in this job; '
+                  f'fetching its {len(request["debs"])} locked packages', flush=True)
+            cache = cache.with_name(f'{cache.name}.missed')
+            fill(packages, request['debs'], cache, lock['snapshot'], args.quiet_seconds)
         # Validate only this set, before calling any package manager.
         cached(cache, packages, request['debs'])
         if args.command == 'verify':
