@@ -11,8 +11,6 @@
 //! walked and compared at every read and free: the rsscheck kind's),
 //! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
-//! `pax.patwrong` (one application processor given the power-on IA32_PAT
-//! before it checks its own: the pat kind's),
 //! `pax.turnstall=CYCLES` (a waiter for the kernel lock held that long at its
 //! turn, after a marked getppid: a host that does not run a waiting
 //! processor, made to happen), `pax.waitevery=N` (the kernel lock's wait
@@ -93,10 +91,6 @@ pub fn start() {
             "testwords: pax.tscafter, pax.tscinvariant and pax.tscfallback ignored (not a test kernel)",
         )
     }
-    // the cache attributes
-    if boot_info.cmdline_has("pax.patwrong") {
-        log.line("testwords: pax.patwrong ignored (not a test kernel)")
-    }
     // the zeroing check
     if boot_info.cmdline_has("pax.zerocheck") {
         log.line("testwords: pax.zerocheck ignored (not a test kernel)")
@@ -133,11 +127,6 @@ pub fn zeroing(_site: u64, _va: u64) {}
 
 /// kernel/paging's `table_frame`, a new table just zeroed: nothing as shipped.
 pub fn table_made(_va: u64) {}
-
-/// kernel/smp, on application processor `cpu` before it checks its IA32_PAT: a value to load there first: none as shipped.
-pub fn pat_wrong(_cpu: u64) -> u64 {
-    0
-}
 
 /// `tsc_words`' bit: reckon each relative wait both ways and compare (`pax.tscafter`).
 pub const TSC_COMPARE: u64 = 1
