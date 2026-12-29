@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Package cache wiring. Oracle image recipes are not runner installations."""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / '.github/workflows'
+LOCAL_ACTIONS = ROOT / '.github/actions'
+DIRECT = re.compile(r'\bapt(?:-get)?\b[^\n;&|]*\b(?:install|update)\b|\btools/apt-update\b')
+
+
+def bare(text):
+    return [i for i, line in enumerate(text.splitlines(), 1)
+            if not line.lstrip().startswith('#') and DIRECT.search(line)]
+
+
+bad = []
+for folder in (WORKFLOWS, LOCAL_ACTIONS):
+    for path in sorted(folder.rglob('*')):
+        if path.suffix not in {'.yml', '.yaml', '.sh'}:
+            continue
+        bad.extend(f'{path.relative_to(ROOT)}:{line}' for line in bare(path.read_text()))
+if bad:
+    print('FAIL ci-packages/workflow-no-direct-apt: ' + ', '.join(bad[:5]) + f' ({len(bad)} lines)')
+else:
+    print('PASS ci-packages/workflow-no-direct-apt')
+assert bare('run: sudo apt-get -q install package') == [1]
+assert bare('          apt update -q') == [1]
+assert bare('# apt-get update') == []
+assert bare('run: tools/ci-packages install /cache package') == []
+sys.exit(bool(bad))
