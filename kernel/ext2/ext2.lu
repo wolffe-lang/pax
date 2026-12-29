@@ -3784,10 +3784,10 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
                 if fb <= last_need {
                     anew = block.ANEW
                 }
-                if left == 0 {
+                if left == 0 && need > 65536 {
                     return if fb <= last_need { pending | block.NO_ROOM | anew } else { pending | anew }
                 }
-                left -= 1
+                if left != 0 { left -= 1 }
                 r = block.prefetch(vw(v, V_DEV), blk, b, fb > last_need, true)
             }
             if r == 2 || r == block.PREFETCH_BUSY {

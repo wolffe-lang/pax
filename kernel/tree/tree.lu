@@ -1552,9 +1552,9 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
         let need = if k < P1_READ { k } else { P1_READ }
         // A short read asks for its read-ahead once: the starts after a wait look at its own blocks alone.
         let waited = k <= P1_READ && block.p1_word(RD_WINDOW) == SHORT_WAITED
-        let (pend, disk, lacks) = ask(i, off, need, if waited { 0 } else { READ_AHEAD })
+        let (pend, disk, lacks) = ask(i, off, need, READ_AHEAD)
         let short = lacks & block.NO_ROOM != 0
-        if k <= P1_READ && (if waited { lacks & block.ANEW != 0 } else { short && block.p1_word(RD_WINDOW) == 0 }) {
+        if k <= P1_READ && (if waited { false } else { short && block.p1_word(RD_WINDOW) == 0 }) {
             // pax#1208: the cache cannot hold even this much now, or gave a block of it to another caller during the wait:
             // a window of what fits, page by page, as a large read's
             block.put_p1_word(RD_WINDOW, P1_READ / PAGE)
