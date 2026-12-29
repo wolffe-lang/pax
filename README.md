@@ -1312,7 +1312,7 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   curl as a header, never on a command line or in the log, so they do not share the anonymous limit of the runners'
   addresses. curl does not send it on to the host a release's redirect names, the census's container is not given it,
   and the `nightly-red` job, whose token can write issues, empties it (`tests/ci-plan`'s P12). Every `tools/mk*` source fetch,
-  `tools/fetch-wolf` and the census go through it (`tests/fetch-retry-selftest`). Every download goes through its
+  `tools/fetch-wolf` and the census go through it (`tests/fetch-retry-selftest`). Build-input downloads go through its
   `--url` mode in the same way, checked against the pinned sha256 before it is kept: the release archives of
   `tools/fetch-wolf`, `fetch-lupin` and `fetch-limine`, the toolchain archives every `tools/mk*` stages, the packages
   of `tools/fetch-arch` and `tools/disktools`, and the census's downloads. `tools/fetch-busybox` alone keeps its own,
@@ -1347,12 +1347,20 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   standard; an unrecognized value warns and also uses standard. The larger runner group must be restricted to the
   trunk workflow. Both runner labels are checked against the Ubuntu 24.04 image. Set `PAX_LARGE_RUNNER=ubuntu-24.04`
   to switch new runs back to standard; GitHub does not move jobs that are already queued for the larger runner.
-  Every step that runs apt-get has a limit of its own, 25 minutes, and updates through `tools/apt-update`: an
-  `apt-get update` that prints nothing for two minutes is stopped and tried once more, since a stalled one would
-  otherwise hold its job until the job's own limit (#540; `tests/apt-update-selftest`, and `tests/ci-plan` P16 holds
-  every such step to the shape). Before it updates, it sets aside the image's sources outside Ubuntu's archive (its
-  `packages.microsoft.com` source answered 403 for hours at a time), naming each one, since every package a step
-  installs is Ubuntu's; a failing Ubuntu source still fails the update (#564).
+  Every hosted Linux suite that needs extra packages restores one exact Actions cache key derived from
+  `tools/ci-packages.lock.json`. `tools/ci-packages` checks the size and SHA-256 of every file in the suite's
+  set before running apt without indexes, sources, or network access. It skips packages the image already
+  supplies at the locked version or newer. A missing or altered cached file, or an exact dependency the
+  current image cannot satisfy without a downgrade, stops the job by name.
+  One job fills a cold key from the dated Noble snapshot, or the live archive if it still serves exactly
+  those bytes. It runs on a trunk push even when the planner has no suites to run: later pull requests can
+  then see the trunk cache. The scheduled run checks all lock sets against its current image and reports
+  the snapshot date; age alone does not change the lock. A weekly incompatibility is a nightly failure.
+  To renew the lock deliberately, run `tools/renew-ci-packages --snapshot YYYYMMDDTHHMMSSZ --runner
+  ubuntu24/IMAGE_VERSION` with the Ubuntu archive keyring and Python 3.11 or newer. Review the package
+  and dependency diff, check all sets on the old and new runner images, and commit the lock. The tool
+  uses the runner image's published inventory and verifies the snapshot's Ubuntu-signed indexes before
+  putting any package version, size or digest in the lock.
 - **NixOS**: nothing system-wide is needed. QEMU and xorriso come from a nix-shell and the UEFI firmware from nixpkgs'
   OVMF; use the **combined** `OVMF.fd` with no separate vars file, because the split `OVMF_CODE.fd` + `OVMF_VARS.fd`
   pair hangs in the firmware under KVM there:
