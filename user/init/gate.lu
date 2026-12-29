@@ -201,7 +201,7 @@ fn package_rescue(mut said: Said) -> str {
             said_line(mut said)
             let code = exit_of(st)
             // Exit 10 without its line is something else, and blocks as every other exit does.
-            if code != 0 && (code != NOT_KEPT_EXIT || said.notice == "") { return "rescue exited {code}" }
+            if code != 0 && code != NOT_KEPT_EXIT { return "rescue exited {code}" }
             if said.notice != "" { package_notice(said.notice) }
             return ""
         }
