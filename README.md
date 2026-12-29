@@ -1352,6 +1352,9 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   set before running apt without indexes, sources, or network access. It skips packages the image already
   supplies at the locked version or newer. A missing or altered cached file, or an exact dependency the
   current image cannot satisfy without a downgrade, stops the job by name.
+  A job whose own restore misses after that key was filled (a cache fault, or a repeat of single jobs after
+  the entry has expired) logs a warning and fetches its own set, held to the same digests. The filling job reads
+  its key back and fails without it, and then no suite starts, so all suites cannot miss at once unnoticed.
   One job fills a cold key from the dated Noble snapshot, or the live archive if it still serves exactly
   those bytes. It runs on a trunk push even when the planner has no suites to run: later pull requests can
   then see the trunk cache. The scheduled run checks all lock sets against its current image and reports
