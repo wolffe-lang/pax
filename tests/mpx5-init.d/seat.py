@@ -142,6 +142,12 @@ def boot(r, work, trial):
             return
         simple(con, 'root')
         r.ok(row, 'unchanged diagnostics')
+        row = 'seat.euid'
+        simple(con, 'aside')
+        r.ok(row, "root's hold outlives a change of the effective ID alone")
+        row = 'seat.ids'
+        simple(con, 'dropped')
+        r.ok(row, "root's hold ends when the holder has no root ID left")
         row = 'seat.no-login'
         con.type('exec /bin/login -f pax')
         if not con.wait(r'\$ $', 15):
@@ -194,6 +200,63 @@ def boot(r, work, trial):
         con.quit()
 
 
+def second(r, con):
+    """One console session, two logins: root's leader runs login again."""
+    row = 'seat.arm'
+    try:
+        if not r.login(con, 'pax', row):
+            return
+        con.type('sudo /bin/seat not-leader')
+        if not con.wait(r'\[sudo\] password for pax: $', 15):
+            raise RuntimeError('sudo did not prompt')
+        con.type(r.PASSWORDS['pax'])
+        need(con, 'SEAT ok not-leader', 60)
+        if not con.wait(r'\$ $', 10):
+            raise RuntimeError('no prompt after sudo')
+        simple(con, 'foreground')
+        r.ok(row, 'only the session leader registers a login, and the refused calls cost it nothing')
+        row = 'seat.again'
+        simple(con, 'linger')
+        con.type('exec sudo /bin/login') # asks again only if the last answer has expired
+        asked = con.wait(r'login: $|\[sudo\] password for pax: $', 30)
+        if asked and asked[0].startswith(b'[sudo]'):
+            con.type(r.PASSWORDS['pax'])
+            asked = con.wait(r'login: $', 60)
+        if not asked:
+            raise RuntimeError('no second login prompt')
+        if not r.login(con, 'bob', row, prompted=True):
+            return
+        simple(con, 'second')
+        r.ok(row, "the second login has the devices, the first account's job in its session has nothing")
+    except Exception as e:
+        r.bad(row, '%s: %s' % (type(e).__name__, e))
+
+
+def main_thread(r, con):
+    """The readers of a job whose main thread ended just before the session's leader."""
+    row, mon = 'seat.gone', None
+    try:
+        if not r.login(con, 'pax', row):
+            return
+        con.type('exec /bin/seat gone')
+        if not r.login(con, 'pax', row):
+            return
+        mon = Monitor(con)
+        raw(con, mon, True)
+        r.ok(row, 'the next login opened both input devices and read its own events')
+    except Exception as e:
+        r.bad(row, '%s: %s' % (type(e).__name__, e))
+    finally:
+        if mon:
+            mon.close()
+
+
 def boots(r, work):
     boot(r, work, False)
     boot(r, work, True)
+    for name, rows in (('second', second), ('gone', main_thread)):
+        con = r.Console(r.ARGS.out / name, work / 'image.iso', seat=True)
+        try:
+            rows(r, con)
+        finally:
+            con.quit()

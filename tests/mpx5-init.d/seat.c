@@ -6,6 +6,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
+#include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,6 +17,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -201,6 +204,152 @@ static void check_unmapped(int sig) {
     CHECK(0);
 }
 
+static void wait_file(const char *path) {
+    for (int i = 0; i < 1500 && access(path, F_OK) < 0; i++) usleep(20000);
+    CHECK(access(path, F_OK) == 0);
+}
+
+static void make_file(const char *path) {
+    CHECK(close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0644)) == 0);
+}
+
+/* Root takes the screen, then gives up every root ID. The screen has to be
+ * free while that process still runs: its end would release it anyway. */
+static void dropped(void) {
+    int out[2], go[2];
+    char c;
+    CHECK(pipe(out) == 0 && pipe(go) == 0);
+    pid_t child = fork();
+    if (!child) {
+        close(out[0]);
+        close(go[1]);
+        devices();
+        hold();
+        CHECK(setgroups(0, NULL) == 0 && setgid(1000) == 0 && setuid(1000) == 0);
+        CHECK(write(out[1], "x", 1) == 1);
+        CHECK(read(go[0], &c, 1) == 1);
+        invalid();
+        check_unmapped(SIGBUS);
+    }
+    close(out[1]);
+    close(go[0]);
+    CHECK(child > 0 && read(out[0], &c, 1) == 1);
+    devices();
+    CHECK(request(d, 1) == 0 && request(d, 2) == 0);
+    CHECK(write(go[1], "x", 1) == 1);
+    status_of(child, 0);
+}
+
+/* A server that sets its effective ID aside and takes it back keeps its hold:
+ * the saved ID is still root's. Its requests are refused only in between. */
+static void aside(void) {
+    devices();
+    hold();
+    CHECK(seteuid(1000) == 0 && getuid() == 0);
+    CHECK(request(d, 3) == EPERM && request(d, 2) == EPERM);
+    *pixels = 0;
+    CHECK(seteuid(0) == 0 && request(d, 3) == 0);
+    CHECK(setresuid(1000, 1000, 0) == 0 && request(d, 3) == EPERM);
+    CHECK(setresuid(0, 0, 0) == 0 && request(d, 3) == 0);
+    *pixels = 0;
+    CHECK(request(d, 2) == 0);
+}
+
+/* Root, but not the console's session leader: a job of the login's session,
+ * then a leader with no console. Neither registers a login. */
+static void not_leader(void) {
+    CHECK(getuid() == 0 && geteuid() == 0 && getsid(0) != getpid());
+    CHECK(ioctl(0, LOGIN, 1) == -1 && errno == EINVAL);
+    CHECK(ioctl(0, LOGIN, 0) == -1 && errno == EPERM);
+    pid_t c = fork();
+    if (!c) {
+        CHECK(setsid() == getpid());
+        CHECK(ioctl(0, LOGIN, 0) == -1 && errno == EPERM);
+        _exit(0);
+    }
+    status_of(c, 0);
+}
+
+static sigjmp_buf back;
+static void jump(int sig) { (void)sig; siglongjmp(back, 1); }
+
+/* As check_unmapped, but this process goes on. */
+static void lost_pixels(void) {
+    CHECK(signal(SIGBUS, jump) != SIG_ERR);
+    if (!sigsetjmp(back, 1)) {
+        *pixels = 0;
+        CHECK(0);
+    }
+}
+
+/* The first account's job keeps the screen while its login shell becomes a
+ * second login in the same session. It stays in the session, so only the
+ * new grant can take the screen from it. */
+#define SECOND "/tmp/second-account"
+#define TRIED "/tmp/first-account-tried"
+static void linger(void) {
+    int p[2];
+    char b;
+    CHECK(pipe(p) == 0);
+    pid_t c = fork();
+    if (!c) {
+        close(p[0]);
+        CHECK(signal(SIGHUP, SIG_IGN) != SIG_ERR && signal(SIGTTOU, SIG_IGN) != SIG_ERR);
+        devices();
+        hold();
+        CHECK(write(p[1], "x", 1) == 1);
+        wait_file(SECOND);
+        invalid();
+        lost_pixels();
+        pid_t front = tcgetpgrp(0);
+        CHECK(front > 0 && tcsetpgrp(0, getpgrp()) == 0);
+        refused();
+        CHECK(tcsetpgrp(0, front) == 0);
+        make_file(TRIED);
+        _exit(0);
+    }
+    close(p[1]);
+    CHECK(c > 0 && read(p[0], &b, 1) == 1 && b == 'x');
+}
+
+/* The session leader dies at once after the main thread of a job of its
+ * session: nothing has had cause to collect that thread. The other thread
+ * then leaves the session with every reader the job had. */
+static volatile int main_there = 1;
+static pid_t leader;
+static void *last_thread(void *arg) {
+    (void)arg;
+    while (main_there) { }
+    CHECK(kill(leader, SIGKILL) == 0);
+    for (int i = 0; i < 5000 && tcgetsid(0) > 0; i++) usleep(1000);
+    CHECK(tcgetsid(0) == -1 && errno == ENOTTY);
+    CHECK(setsid() == getpid());
+    wait_file(READY);
+    invalid();
+    puts("SEAT survivor");
+    _exit(0);
+}
+
+static void gone(void) {
+    leader = getpid();
+    CHECK(getsid(0) == leader);
+    pid_t c = fork();
+    if (!c) {
+        pthread_t t;
+        signal(SIGHUP, SIG_IGN);
+        devices();
+        for (int i = 1; i <= 2; i++) {
+            while (device(i) >= 0) { }
+            CHECK(errno == EBUSY);
+        }
+        CHECK(pthread_create(&t, NULL, last_thread, NULL) == 0);
+        syscall(SYS_set_tid_address, &main_there);
+        syscall(SYS_exit, 0); /* this thread alone; the kernel clears the word */
+    }
+    CHECK(c > 0);
+    for (;;) pause();
+}
+
 static void end(const char *how) {
     int logout = !strcmp(how, "logout");
     int done[2];
@@ -271,8 +420,14 @@ int main(int argc, char **argv) {
         if (!strcmp(op, "trial")) CHECK(setgroups(0, NULL) == 0 && setgid(1000) == 0 && setuid(1000) == 0);
         hold();
         CHECK(request(d, 2) == 0);
+    } else if (!strcmp(op, "dropped")) {
+        dropped();
+    } else if (!strcmp(op, "aside")) {
+        aside();
+    } else if (!strcmp(op, "not-leader")) {
+        not_leader();
     } else {
-        uid_t uid = !strcmp(op, "other") ? 1001 : 1000;
+        uid_t uid = !strcmp(op, "other") || !strcmp(op, "second") ? 1001 : 1000;
         CHECK(getuid() == uid && geteuid() == uid && tcgetsid(0) == getsid(0) && tcgetpgrp(0) == getpgrp());
         if (!strcmp(op, "open")) {
             for (int i = 0; i < 3; i++) {
@@ -299,9 +454,17 @@ int main(int argc, char **argv) {
             end(argv[2]);
         } else if (!strcmp(op, "survive")) {
             survivor();
+        } else if (!strcmp(op, "linger")) {
+            linger();
+        } else if (!strcmp(op, "gone")) {
+            gone();
         } else {
+            if (!strcmp(op, "second")) {
+                make_file(SECOND);
+                wait_file(TRIED);
+            }
             devices();
-            if (!strcmp(op, "foreground")) {
+            if (!strcmp(op, "foreground") || !strcmp(op, "second")) {
                 CHECK(ioctl(0, LOGIN, 0) == -1 && errno == EPERM);
                 hold();
             } else if (!strcmp(op, "background") || !strcmp(op, "switch")) {
