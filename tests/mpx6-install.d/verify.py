@@ -49,6 +49,12 @@ output=io.StringIO()
 with contextlib.redirect_stdout(output): assert mod.main(['e2tree',str(root)])==0
 listing=output.getvalue();(work/'target.tree').write_text(listing)
 actual={x.split('\t')[0]:x.split('\t') for x in listing.splitlines()}
+# The package client's two copies, as the image's composer placed them on the medium, on the root and in its manifest.
+pair=SourceFileLoader('distribution_pxg',str(repo/'tests/distribution-pxg')).load_module()
+try:pair.installed(actual,run('debugfs','-R','cat '+pair.MANIFEST,root)[0].decode(),(source/'bin/pxg').read_bytes())
+except ValueError as error:
+    print(f'FAIL PAIR-install {profile}: {error}');sys.exit(1)
+print(f'PASS PAIR-install {profile}: the client and its recovery copy on the installed root and in its manifest')
 # px162: the root's profile (install.py's), ext3 by default: its entry and its type in both texts.
 if profile in ('ext3','ext4'):
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype={profile} rw\n'
@@ -72,7 +78,7 @@ changed_meta=set(changes)|{'/etc/passwd','/etc/group','/home/pax'}
 expected=set()
 for p in sorted(source.rglob('*')):
     path='/'+p.relative_to(source).as_posix();expected.add(path)
-    row=actual[path];mode=0o755 if p.is_dir() or path.startswith('/bin/') else 0o644
+    row=actual[path];mode=0o755 if p.is_dir() or path.startswith('/bin/') or path=='/usr/lib/pax-recovery/pxg' else 0o644
     uid=gid=1000 if path=='/home/pax' else 0
     if path=='/root':mode=0o700
     if path=='/tmp':mode=0o1777

@@ -72,6 +72,16 @@ e2fsck -fn "$out/installed-root.img" > "$out/installed-root.fsck.log" 2>&1
 dumpe2fs -h "$out/installed-root.img" > "$out/installed-root.dumpe2fs" 2>&1
 grep -Eq '^Filesystem features:.*\bhas_journal\b' "$out/installed-root.dumpe2fs" || die 'the installed root has no journal (ext3 is the default)'
 grep -Eq '^Total journal blocks: +4096$' "$out/installed-root.dumpe2fs" || die 'the installed root journal is not 4096 blocks'
+# The client and its recovery copy, held to the image's own /bin/pxg (tests/distribution holds that one to its build).
+python3 -I - "$PAX_ROOT/tests/distribution-pxg" "$out/release.cpio" "$out/image-pxg" <<'PY'
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+import sys
+sys.dont_write_bytecode=True
+pair=SourceFileLoader('distribution_pxg',sys.argv[1]).load_module()
+Path(sys.argv[3]).write_bytes(pair.archive(Path(sys.argv[2]).read_bytes())['bin/pxg'][4])
+PY
+python3 -I "$PAX_ROOT/tests/distribution-pxg" installed "$out/installed-root.img" "$out/image-pxg" || part_failed=1
 for firmware in bios uefi; do
     # TEST-ONLY public anchor is typed into this test session, never shipped in the image.
     # Each firmware uses its own synthetic directory on the already installed ext3 root.

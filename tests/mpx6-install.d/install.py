@@ -2,6 +2,7 @@
 """Install from read-only rescue contents onto a separate QEMU virtio disk.
 Built program inputs are Ubuntu-baseline static binaries, never host tools.
 """
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 import hashlib
 import json
@@ -11,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode=True  # no tools/__pycache__ beside the composer it loads
 
 # The policy row in ui.py checks the names independently of this table.
 source_ui = (Path(__file__).resolve().parents[2] / 'user/install/ui.lu').read_text()
@@ -60,17 +63,27 @@ for d in ['bin','boot/EFI/BOOT','boot/limine','etc','root','home/pax',
 programs={n:dt/'bore'/n for n in ['cat','cp','env','ls']}
 programs.update(sh=full/'pelt/pelt',pelt=full/'pelt/pelt',lope=full/'lope/lope',reboot=full/'probe/reboot')
 programs.update({n:dt/'bin'/n for n in ['paxgpt','paxfat','paxext2']})
-programs.update(limine=dt/'limine/limine',pxg=lane/'build/pxg/pxg',**{'pax-install':lane/'build/install-gate/bin/pax-install'})
-assert (lane/'build/pxg/sums.txt').read_text().split() == ['pxg', sha(programs['pxg']), str(programs['pxg'].stat().st_size)], 'I-pxg-input-mismatch'
+programs.update(limine=dt/'limine/limine',**{'pax-install':lane/'build/install-gate/bin/pax-install'})
 if full_tree:
     programs.update({p.name:p for p in (full/'bore').iterdir() if p.is_file() and os.access(p,os.X_OK)})
     for n in ['aspen','yew','su','play','lupin']: programs[n]=full/n/n
     for n in ['scent','egrep','fgrep']: programs[n]=full/'scent'/n
     programs['as']=full/'bin/as'
 for n,p in programs.items():
-    if n != 'pxg' and p.read_bytes()[:4]==b'\x7fELF':run(['strip','-o',source/'bin'/n,p])
+    if p.read_bytes()[:4]==b'\x7fELF':run(['strip','-o',source/'bin'/n,p])
     else:shutil.copyfile(p,source/'bin'/n)
     (source/'bin'/n).chmod(0o755)
+# The client's files are placed by the image's own composer, with its names, modes and links, so that this medium has
+# what an image has (PAIR-install in verify.py). The composer holds them to tools/mkpxg's sums.
+image_modes={}
+image_rows={}
+SourceFileLoader('image_composer',str(repo/'tools/distribution-root')).load_module().install_pxg(image_rows,lane/'build')
+for n,(mode,uid,gid,data) in sorted(image_rows.items()):
+    assert (uid,gid)==(0,0),(n,uid,gid)
+    if mode&0o170000==0o040000:(source/n).mkdir(parents=True,exist_ok=True)
+    elif mode&0o170000==0o120000:os.symlink(data.decode(),source/n)
+    else:(source/n).write_bytes(data)
+    image_modes['/source/'+n]=mode&0o7777
 mount_files=[]
 if part:
     for command in ('mount', 'umount'):
@@ -197,6 +210,7 @@ for base,prefix in [(source,'/source'),(payload,'/payload')]:
         rel=prefix+('/'+p.relative_to(base).as_posix() if p!=base else '')
         if p.is_symlink():args.append(rel+'->'+os.readlink(p));continue
         mode=0o755 if p.is_dir() or '/bin/' in rel else 0o644
+        mode=image_modes.get(rel,mode)
         uid=gid=1000 if rel=='/source/home/pax' else 0
         if p==part_binary:mode=p.stat().st_mode & 0o7777
         if rel=='/source/root':mode=0o700
