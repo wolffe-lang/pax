@@ -50,7 +50,7 @@
 
 use boot_info
 
-extern "c" fn pax_triage_entry()
+extern "c" fn pax_triage_entry(mapped: u64)
 extern "c" fn pax_triage_enabled() -> u64
 extern "c" fn pax_triage_stripe(n: u64)
 extern "c" fn pax_triage_stop(n: u64) -> never
@@ -62,10 +62,13 @@ extern "c" fn pax_ud2()
 /// boot/triage.S's entry: with `triage` on the command line, the IDT,
 /// CR4.MCE, the band and box 1; otherwise nothing.
 pub fn start() {
+    // Triage draws even before the console. Keep its fault handlers but
+    // never let its band or fault report touch an absent loader mapping.
+    let mapped: u64 = if boot_info.cmdline_has("triage") && boot_info.fb_mapped() { 1 } else { 0 }
     // # Safety: boot/triage.S reads Limine's responses, loads its own
     // GDT, TSS and IDT (PAX's layout: kernel/gdt and kernel/idt replace
     // them) and sets CR4.MCE, only when `triage` is on the command line.
-    unsafe { pax_triage_entry() }
+    unsafe { pax_triage_entry(mapped) }
 }
 
 /// Whether the command line said `triage`.

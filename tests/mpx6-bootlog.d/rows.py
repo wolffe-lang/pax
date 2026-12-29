@@ -565,7 +565,7 @@ def rows_armed(fw, cpio):
 
 # P2: exact early trace from the first instruction after CLI through the
 # first line. Unlike the stage-only check, do not filter intervening codes.
-EARLY = bytes.fromhex('90 91 92 93 94 95 96 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1f 20 21 28 23 24 25 22')
+EARLY = bytes.fromhex('90 91 92 93 94 95 96 11 12 13 14 15 16 17 18 26 19 1a 1b 1c 1d 1f 20 21 28 23 24 25 22')
 
 
 def map_tail(text):

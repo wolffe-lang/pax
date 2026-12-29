@@ -123,7 +123,7 @@ pax_triage_word:
         ret
         .size pax_triage_word, . - pax_triage_word
 
-/* pax_triage_entry(): boot/start.S, before kmain. Returns at once
+/* pax_triage_entry(mapped): before the early console. Returns at once
    without `triage`. */
         .globl pax_triage_entry
         .type pax_triage_entry, @function
@@ -134,6 +134,7 @@ pax_triage_entry:
         pushq   %r13
         pushq   %r14
         pushq   %r15
+        movq    %rdi, %r15              /* verified loader framebuffer mapping */
         leaq    word_triage(%rip), %rdi
         call    pax_triage_word
         testq   %rax, %rax
@@ -166,8 +167,10 @@ pax_triage_entry:
         jne     2f
         orq     $0x40, %rax             /* CR4.MCE: a machine check is drawn */
         movq    %rax, %cr4
-2:      call    t_fb_setup
-        call    t_delay_setup
+2:      testq   %r15, %r15
+        jz      3f                      /* tg_ok stays zero: no drawing */
+        call    t_fb_setup
+3:      call    t_delay_setup
         call    t_facts
         cmpq    $0, tg_nodraw(%rip)
         jne     9f

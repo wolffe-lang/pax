@@ -752,6 +752,62 @@ pub fn fb_mask(which: u64, shift: bool) -> u64 {
     (fb_word(32) >> (24 + k * 8)) & 0xff
 }
 
+extern "c" fn pax_cr3() -> u64
+extern "c" fn pax_cr4() -> u64
+const TABLE_ADDR: u64 = 0x000ffffffffff000 // bits 51:12
+const LAST_BYTE: u64 = 0xffffffffffffffff
+
+/// How much of this writable direct-map translation remains, or zero.
+/// Four-level paging at entry, as requested. Unlike kernel/paging's
+/// translate, no frame allocator yet, and the loader can use 1 GiB pages.
+fn writable_run(offset: u64, root: u64, va: u64) -> u64 {
+    var table = root
+    var shift: u64 = 39
+    while shift >= 12 {
+        if table > LAST_BYTE - offset - 4095 { return 0 }
+        let slot = offset + table + ((va >> shift) & 511) * 8
+        // # Safety: Limine keeps its own page tables in bootloader-reclaimable
+        // memory in the HHDM. Read only table entries, never the framebuffer.
+        let e = unsafe { (slot as *u64).read_volatile() }
+        if (e & 3) != 3 { return 0 } // present and writable at every level
+        if shift == 12 || e & 0x80 != 0 {
+            if shift == 39 { return 0 } // no large PML4 leaf
+            let span: u64 = 1 << shift
+            let inside = va % span
+            if offset % span != 0 { return 0 }
+            if ((e & TABLE_ADDR) >> shift) != ((va - offset) >> shift) { return 0 }
+            return span - inside
+        }
+        table = e & TABLE_ADDR
+        shift -= 9
+    }
+    0
+}
+
+/// Before any early drawing, verify the full clear, including row padding.
+/// The framebuffer can be listed in the memory map but missing from the
+/// loader's *earlier* page-table snapshot. Do not probe it with a load.
+pub fn fb_mapped() -> bool {
+    let offset = hhdm()
+    let base = fb_address()
+    let pitch = fb_pitch()
+    let h = fb_height()
+    if offset < 0xffff800000000000 || offset % 4096 != 0 || base < offset { return false }
+    // Same geometry bounds as screen.attach, before multiplying.
+    if h == 0 || h > 32768 || pitch == 0 || pitch > 1048576 || fb_width() > pitch / 4 { return false }
+    let bytes = pitch * h
+    if bytes > LAST_BYTE - base { return false }
+    // # Safety: boot/cpu.S reads this CPU's paging mode and current root.
+    if unsafe { pax_cr4() } & 0x1000 != 0 { return false } // not the requested four levels
+    let root = unsafe { pax_cr3() } & TABLE_ADDR
+    var done: u64 = 0
+    while done < bytes {
+        let n = writable_run(offset, root, base + done)
+        if n == 0 { return false }
+        done += n
+    }
+    true
+}
 
 extern "c" fn pax_early_post(code: u64)
 

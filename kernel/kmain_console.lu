@@ -628,6 +628,9 @@ export fn kmain() {
     triage.step(3) // the early screen attached (or `nofb`)
     boot_info.checkpoint(0x23)
     log.line("PAX: the console")
+    if screen.deferred() {
+        log.line("screen: early mapping unavailable; drawing after the paging switch")
+    }
     boot_info.checkpoint(0x24)
     let _no_storage = pci.no_internal_storage() // the early screen is live, PCI has not been scanned
     boot_info.checkpoint(0x25)

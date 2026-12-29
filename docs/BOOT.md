@@ -1725,13 +1725,18 @@ A code says which step started, not why it stopped. On older images `11` covered
 | `13` | Inspect the screen description | `1E` | Screen refused; later stages end in E |
 | `14` | Check diagnostic mode | `15` | Set up the boot processor's tables and local state |
 | `16` | Install fault handlers | `17` | Enable machine-check reporting |
-| `18` | Check screen geometry and prepare the console | `19` | Clear the screen through the loader's mapping |
+| `18` | Check screen geometry and prepare the console | `26` | Check the loader's screen mapping, including row padding |
+| `27` | Defer drawing until PAX maps the screen | `19` | Clear the screen through the loader's mapping |
 | `1A` | Read a sample of screen memory | `1B` | Write it back, then time further reads and writes |
 | `1C` | Prepare text cells | `1D` | Replay text kept before the screen was ready |
 | `1F` | Draw the cursor | `20` | Set up and test the serial port |
 | `21` | Test serial loopback | `28` | Return the serial port to normal |
 | `23` | Send the first line to the screen, log and serial port | `24` | Check the disk safety option; no PCI scan yet |
 | `25` | Check whether the screen is on | `22` | First line drawn; the display may still not show it |
+
+If a screen page is missing, read-only or mapped to the wrong physical address, the console keeps the text and
+waits for PAX to map the screen itself. In that case `27` replaces the early drawing steps, `22` is absent and
+`44` means the screen finally attached. This differs from a refused screen (`1E`).
 
 `C0`–`DF` mean a processor exception. Subtract `C0` to get the vector: `CE` is a page fault, `CD` general
 protection, `C6` an invalid instruction, `C8` a double fault and `D2` a machine check. `C2` and `C3` can return
