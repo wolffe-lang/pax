@@ -3595,6 +3595,8 @@ const LOOK: u64 = 1
 const KEEP: u64 = 2
 /// Beside LOOK or KEEP: the inode and its group's descriptor were found in the cache earlier in this same start.
 const FOUND: u64 = 4
+/// Beside them too: a pointer out of range is not said here; the call that follows says it.
+const QUIET: u64 = 8
 
 /// Whether block `blk` of volume `v` is in the cache (`how`: LOOK, or KEEP).
 fn here(v: u64, blk: u64, how: u64) -> bool {
@@ -3616,6 +3618,32 @@ pub fn keep(v: u64, ino: u64, off: u64) {
 /// cache, and when the number or the descriptor is wrong (the read itself says so).
 pub fn inode_lacks(v: u64, ino: u64) -> u64 {
     first_lack(v, ino, KEEP)
+}
+
+/// pax#970: the block that writing `n` bytes at `off` of inode `ino` lacks of what the inode's map has already: the descriptor's, the
+/// inode's or a table's; 0 when all are in the cache. Each that is here is kept for the write's next wait. Of an extent
+/// file the inode alone is looked for. What the write allocates (the bitmap, a new table) it reads in place.
+pub fn write_lacks(v: u64, ino: u64, off: u64, n: u64) -> u64 {
+    if vw(v, V_EXT) != 0 {
+        return first_lack(v, ino, KEEP)
+    }
+    let b = bs(v)
+    let p = vw(v, V_PTRS)
+    var fb = off / b
+    var found: u64 = 0
+    while fb * b < off + n {
+        let (blk, _f, _n, _t) = walk(v, ino, fb, false, KEEP | QUIET | found, 1)
+        if blk == BAD {
+            return 0
+        }
+        if blk & LACKS != 0 {
+            return blk & !LACKS
+        }
+        found = FOUND
+        // on to the first block that the next table has
+        fb = if fb < 12 { 12 } else { 12 + ((fb - 12) / p + 1) * p }
+    }
+    0
 }
 
 /// `inode_lacks`, looking as `how` says.
@@ -3726,7 +3754,7 @@ fn walk(v: u64, ino: u64, fb: u64, alloc: bool, how: u64, most: u64) -> (u64, bo
         }
         var e = r32(t + idx * 4)
         if e != 0 && (e < vw(v, V_FIRST) || e >= vw(v, V_BLOCKS)) {
-            corrupt(v, "a block pointer out of range in block", b)
+            if how & QUIET == 0 { corrupt(v, "a block pointer out of range in block", b) }
             return (BAD, false, 1, 0)
         }
         if e == 0 {
