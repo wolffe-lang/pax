@@ -51,13 +51,13 @@ failed = 0
 # somebody made, `broken` no program at all. Releases by name: `older` and `newer` than the image's, `same`.
 
 
-def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False):
+def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False, never=False):
     """What is on the disk (`shipped`: the client its manifest names; `there`: more files in /bin; `cut`: an upgrade by
-    this image was cut there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
+    this image was cut there; `never`: packages were never set up, so /var/lib/paxage is not there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
     written. `kept` names each file that keeps an old copy, with what is in it: a program somebody made is never thrown
     away, and a file that already has such a name is never written over."""
     return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=dict(kept),
-              words=words, cut=cut)
+              words=words, cut=cut, never=never)
 
 
 ONCE = r'^pax-install: upgrade refused: .*start the installed system once'
@@ -71,7 +71,11 @@ def told(*names):
 
 
 CASES = {
+    # No record: the client writes its first one when it replaces itself, not at a start. Most machines have none.
+    'ONE-never': case('both', 'had', 'had', None, shipped='had', never=True),
+    'ONE-never-current': case('both', 'image', 'image', None, never=True),
     'ONE-shipped': case('both', 'had', 'had', None, shipped='had'),
+    'ONE-shipped-current': case('both', 'image', 'image', None),
     'ONE-current': case('both', 'image', 'image', ('same', 'image')),
     'ONE-newer': case('both', 'had', 'had', ('older', 'had'), words=[r'^client: .*\breplaced\b']),
     'ONE-same': case('kept', 'had', 'had', ('same', 'had'), words=[STAYS]),
@@ -631,12 +635,14 @@ def with_ships(disk, sha):
 def one(k):
     k.repository(k.o.client)
     base = k.installed('one')
+    k.start('one-never', base)
+    never = base.copy('never')
     k.maintain('one-packages', base, k.packages)
-    k.start('one-first', base)  # The client writes its record at the first start that finds none.
-    sound = base.look()
-    want = record_text(('same', 'image'), k.sha)
-    if sound.files.get(RECORD) != ('f', 0o600, 0, 0, digest(want)):
-        raise RuntimeError(f'the client keeps another record: {base.read(RECORD)!r}')
+    k.start('one-first', base)
+    if any(n.startswith(STATE) for n in never.look().files) or f'{STATE}/current' not in (sound := base.look().files):
+        raise RuntimeError('the package state is not where it should be')
+    if RECORD in sound:
+        raise RuntimeError(f'an ordinary start made a record: {base.read(RECORD)!r}')
     say(True, 'ONE-setup')
     stick = k.stick('one-up', UPGRADE.format(model=MODEL, serial=SERIAL), True)
 
@@ -652,7 +658,7 @@ def one(k):
         raise RuntimeError('the cut upgrade left no record')
 
     def plant(c, name):
-        d = base.copy(name)
+        d = (never if c.never else base).copy(name)
         files = {n: what[4] if what[0] == 'l' else (k.body[{**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]], what[1])
                  for n, what in planted(c, k.sha).items() if n != RECORD}
         text = record_text(c.record, k.sha)
@@ -673,14 +679,20 @@ def one(k):
             codes = judge(c, k.sha, before, after)
             told = '\n'.join(x for x in after.said.splitlines() if re.search(r'pxg|client|refused|EXIT|Nothing|complete', x))
             say(not codes, name, ' '.join(codes), told)
-            if not codes and name in ('ONE-newer', 'ONE-damaged-newer', 'ONE-hand'):
-                attempt(name + '-start', adopted, d)
+            if not codes and name in ('ONE-never', 'ONE-shipped', 'ONE-newer', 'ONE-damaged-newer', 'ONE-hand'):
+                attempt(name + '-start', started, d, c)
         finally:
             d.path.unlink()
 
-    def adopted(name, d):
+    def started(name, d, c):
+        """The first start after the upgrade: the client brings a record that is there up to date, and makes none."""
         said = k.start(name, d)
-        say(d.read(RECORD) == want and 'Recovery blocked' not in said, name, 'record', said)
+        files = d.look().files
+        want = record_text(('same', 'image'), k.sha) if c.record else None
+        codes = [] if files.get(RECORD) == (('f', 0o600, 0, 0, digest(want)) if want else None) else ['record']
+        codes += ['state-made'] if c.never and any(n.startswith(STATE) for n in files) else []
+        codes += ['blocked'] if 'Recovery blocked' in said else []
+        say(not codes, name, ' '.join(codes), said)
 
     def order(name):
         """The power goes when the console says that the recovery copy is written: it is there, and never the client alone."""
@@ -702,6 +714,7 @@ def one(k):
     attempt('ONE-order', order)
     stick.unlink()
     base.path.unlink()
+    never.path.unlink()
 
 
 def work_of(disk):
@@ -774,9 +787,11 @@ def ext4(k):
         codes, said = ended(name, d)
         say(not codes, name, ' '.join(codes), said)
         k.maintain(name + '-packages', d, k.packages)
-        k.start(name + '-record', d)
-        text = d.read(RECORD)
-        say(text == record_text(('same', 'image'), k.sha), name + '-packages', 'record', text.decode(errors='replace'))
+        said, files = k.start(name + '-after', d), d.look().files
+        codes = [] if f'{STATE}/current' in files and len(d.names('usr/share/one')) == 3 else ['packages']
+        codes += ['record'] if RECORD in files else []
+        codes += ['blocked'] if 'Recovery blocked' in said else []
+        say(not codes, name + '-packages', ' '.join(codes), said)
         d.path.unlink()
 
     def cut(name, line):
