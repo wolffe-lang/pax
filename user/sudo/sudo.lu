@@ -1620,6 +1620,25 @@ fn log_word(w: str) -> str {
     out
 }
 
+/// `s` with each control byte (and DEL) in `log_word`'s form. A directory's
+/// name or a shell's words can hold a newline; the log has one line, and its
+/// continuations, for one command, whatever they hold.
+fn log_controls(s: str) -> str {
+    var out = ""
+    let b = s.bytes()
+    var from = 0
+    var i = 0
+    while i < b.len {
+        let v = b[i] as int
+        if v < 32 || v == 127 {
+            out = out + s[from..i] + "#0" + octal(v)
+            from = i + 1
+        }
+        i += 1
+    }
+    out + s[from..]
+}
+
 /// `-c`'s string: every character but letters, digits, `_`, `-` and `$`
 /// backslash-escaped, the words joined by blanks.
 fn escape_words(words: List[str]) -> str {
@@ -1679,7 +1698,7 @@ fn log_line(wrap: bool, user: str, reason: str, cwd: str, target: str, group: st
         body = "{body}GROUP={group} ; "
     }
     body = "{body}COMMAND={command}"
-    let line = "{stamp()} : {body}"
+    let line = "{stamp()} : {log_controls(body)}"
     let text = if pol_wrap then wrap80(line) else line
     let fd = fs_open_perm(LOG_FILE, 2, 0o600) else |_| {
         fs_create_dir_all("/var/log") else |_| {
