@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""The functions of sudo that walk text, run on this host over exact bytes.
+"""The functions of sudo, login and su that walk text, on this host, over exact bytes.
 
     text.py WOLF TREE WORK
 
-TREE is a PAX checkout. The functions are taken from its user/sudo/sudo.lu (and
-what they share, from user/auth/chars.lu) as they are written there; only the path of the host name's file is changed, to a file in WORK
-that each row fills. No account, policy or real host name is read. A row is
-the function, the bytes it is given and the bytes it must give back.
+TREE is a PAX checkout. The functions are taken from its user/sudo/sudo.lu,
+user/login/login.lu and user/su/su.lu (and what they share, from
+user/auth/chars.lu) as they are written there; only the path of the file a
+function reads is changed, to a file in WORK that each row fills. No account,
+policy or real host name is read. A row is the function, the bytes it is given
+and the bytes it must give back.
 
 N1 is the host name and the policy's lines (`hostname`, `trim`). A name's last
 character may be two, three or four bytes, and may end at byte 64, the most
@@ -15,14 +17,14 @@ N2 is the words of a command in the log (`log_word`): every byte is there, and
 a control byte is written as its octal value. N3 is the words given to a shell
 (`escape_words`), N4 a -p prompt (`expand_prompt`), N5 a policy list
 (`split_top`), N6 a zone name and a number of minutes (`env_safe`,
-`minutes_ms`). Exit 0 when every row passed, 1 otherwise, 2 on a tool error.
+`minutes_ms`). N7 is login's PATH and N8 su's, from /etc/login.defs
+(`login_path`), and su's list of shells (`listed_shell`). Exit 0 when every row passed, 1 otherwise, 2 on a tool error.
 """
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-NAME_FILE = '"/proc/sys/kernel/hostname"'
 E = 'é'.encode()
 EURO = '€'.encode()
 WIDE = '\U00010400'.encode()
@@ -67,6 +69,18 @@ ROWS += [
     ('N6', 'minutes_ms', 'half', b'1.5', b'90000'),
     ('N6', 'minutes_ms', 'utf8', b'1.' + E, b'-2'),
 ]
+DEFS = b'# r' + E + b'gl' + E + b'\nENV_SUPATH\tPATH=/sbin:/opt/' + E + b'\nENV_PATH ' + E + b'/bin:/usr/bin \n'
+ROWS += [
+    ('N7', 'login_path(true)', 'path-ends-in-utf8', DEFS, b'/sbin:/opt/' + E),
+    ('N7', 'login_path(false)', 'path-begins-with-utf8', DEFS, E + b'/bin:/usr/bin'),
+    ('N7', 'login_path(true)', 'ascii', b'ENV_SUPATH PATH=/bin\n', b'/bin'),
+    ('N8', 'login_path(true)', 'path-ends-in-utf8', DEFS, b'/sbin:/opt/' + E),
+    ('N8', 'login_path(false)', 'path-begins-with-utf8', DEFS, E + b'/bin:/usr/bin'),
+    ('N8', 'login_path(true)', 'ascii', b'ENV_SUPATH PATH=/bin\n', b'/bin'),
+    ('N8', 'listed_shell', 'utf8', b'# caf' + E + b'\n/bin/' + E + b'\n/bin/sh\n', b'true'),
+    ('N8', 'listed_shell', 'ascii', b'/bin/csh\n', b'false'),
+]
+PATHS = {'login_path(true)': 'login_path(true)', 'login_path(false)': 'login_path(false)'}
 CALLS = {
     'hostname': 'hostname()',
     'trim': 'trim(given)',
@@ -77,7 +91,13 @@ CALLS = {
     'env_safe': '"{env_safe("TZ", given)}"',
     'minutes_ms': '"{minutes_ms(given)}"',
 }
-HELPERS = ('octal', 'str_join')
+# source, the functions taken, the files they read, the calls, the groups
+PROGRAMS = (
+    ('user/sudo/sudo.lu', (*CALLS, 'octal', 'str_join'), ('/proc/sys/kernel/hostname',), CALLS, ('N1', 'N2', 'N3', 'N4', 'N5', 'N6')),
+    ('user/login/login.lu', ('login_path', 'trim'), ('/etc/login.defs',), PATHS, ('N7',)),
+    ('user/su/su.lu', ('login_path', 'listed_shell', 'trim'), ('/etc/login.defs', '/etc/shells'),
+     {**PATHS, 'listed_shell': '"{listed_shell("/bin/sh")}"'}, ('N8',)),
+)
 SHARED = 'user/auth/chars.lu'  # whole, when the tree has it
 
 
@@ -89,17 +109,14 @@ def taken(code, name):
     sys.exit(2)
 
 
-def main():
-    if len(sys.argv) != 4:
-        print(__doc__, file=sys.stderr)
-        return 2
-    wolf, tree, work = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]).resolve()
-    code = (tree / 'user/sudo/sudo.lu').read_text()
-    parts = [taken(code, name) for name in (*CALLS, *HELPERS)]
-    if parts[0].count(NAME_FILE) != 1:
-        print('sudo-text: the reader no longer names its file once', file=sys.stderr)
-        return 2
-    parts[0] = parts[0].replace(NAME_FILE, '"given"')
+def build(wolf, tree, work, source, names, files, calls):
+    code = (tree / source).read_text()
+    text = '\n'.join(taken(code, name) for name in names)
+    for path in files:
+        if text.count(f'"{path}"') != 1:
+            print(f'sudo-text: {source} no longer names {path} once', file=sys.stderr)
+            sys.exit(2)
+        text = text.replace(f'"{path}"', '"given"')
     work.mkdir(parents=True, exist_ok=True)
     if (tree / SHARED).exists():
         (work / 'chars.lu').write_text((tree / SHARED).read_text())
@@ -108,8 +125,8 @@ def main():
         print("[{{got}}]")
         return 0
     }}
-""" for name, call in CALLS.items())
-    (work / 'sudotext.lu').write_text('use std.fmt\n\n' + '\n'.join(parts) + """
+""" for name, call in calls.items())
+    (work / 'sudotext.lu').write_text(('use std.fmt\n\n' if 'fmt.' in text else '') + text + """
 fn main() -> int {
     let what = env_args()[0]
     let given = fs_read_text("given") else ""
@@ -118,16 +135,28 @@ fn main() -> int {
 """)
     built = subprocess.run([wolf, 'build', '--no-cache', 'sudotext.lu', '-o', 'sudotext'], cwd=work)
     if built.returncode != 0:
-        print(f'sudo-text: wolf build exit {built.returncode}', file=sys.stderr)
+        print(f'sudo-text: {source}: wolf build exit {built.returncode}', file=sys.stderr)
+        sys.exit(2)
+
+
+def main():
+    if len(sys.argv) != 4:
+        print(__doc__, file=sys.stderr)
         return 2
+    wolf, tree, top = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]).resolve()
     failed = 0
-    for group, function, row, data, want in ROWS:
-        (work / 'given').write_bytes(data)
-        run = subprocess.run([work / 'sudotext', function], cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
-        good = run.returncode == 0 and run.stdout == b'[' + want + b']\n'
-        failed += not good
-        said = '' if good else f': exit {run.returncode}, {run.stdout!r}, {run.stderr!r}, wanted {want!r}'
-        print(f'{"PASS" if good else "FAIL"} {group} {function} {row}{said}', flush=True)
+    for source, names, files, calls, groups in PROGRAMS:
+        work = top / Path(source).stem
+        build(wolf, tree, work, source, names, files, calls)
+        for group, function, row, data, want in ROWS:
+            if group not in groups:
+                continue
+            (work / 'given').write_bytes(data)
+            run = subprocess.run([work / 'sudotext', function], cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            good = run.returncode == 0 and run.stdout == b'[' + want + b']\n'
+            failed += not good
+            said = '' if good else f': exit {run.returncode}, {run.stdout!r}, {run.stderr!r}, wanted {want!r}'
+            print(f'{"PASS" if good else "FAIL"} {group} {function} {row}{said}', flush=True)
     print(f'sudo-text: {len(ROWS) - failed} passed, {failed} failed')
     return 1 if failed else 0
 

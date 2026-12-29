@@ -31,6 +31,38 @@ h cwd: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 
 === pax: $ /bin/sid h:comment
 h comment: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 1 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:0 status 0:0
 --- status 0
+=== pax: $ /bin/su -é
+su: invalid option -- 'é'
+Try 'su --help' for more information.
+--- status 1
+=== pax: $ /bin/passwd -é
+passwd: invalid option -- 'é'
+Usage: passwd [options] [LOGIN]
+
+Options:
+  -a, --all                     report password status on all accounts
+  -d, --delete                  delete the password for the named account
+  -e, --expire                  force expire the password for the named account
+  -h, --help                    display this help message and exit
+  -k, --keep-tokens             change password only if expired
+  -i, --inactive INACTIVE       set password inactive after expiration
+                                to INACTIVE
+  -l, --lock                    lock the password of the named account
+  -n, --mindays MIN_DAYS        set minimum number of days before password
+                                change to MIN_DAYS
+  -q, --quiet                   quiet mode
+  -r, --repository REPOSITORY   change password in REPOSITORY repository
+  -R, --root CHROOT_DIR         directory to chroot into
+  -S, --status                  report password status on the named account
+  -u, --unlock                  unlock the password of the named account
+  -w, --warndays WARN_DAYS      set expiration warning days to WARN_DAYS
+  -x, --maxdays MAX_DAYS        set maximum number of days before password
+                                change to MAX_DAYS
+
+--- status 2
+=== pax: $ /bin/su - pax -c echo $PATH
+/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games:/opt/é
+--- status 0
 === log (root's, 0600): 600 0:0
 log: pax : PWD=/ ; USER=root ; COMMAND=/bin/cat /t/café.txt
 log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid 'h:é b' x#012y
@@ -40,4 +72,8 @@ log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sh -c /bin/sid
 log:     h:a#012forged
 log: pax : PWD=/t/a#012b ; USER=root ; COMMAND=/bin/sid h:cwd
 log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid h:comment
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/su -é
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/passwd -é
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/su - pax -c 'echo
+log:     $PATH'
 sid: done
