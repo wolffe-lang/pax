@@ -149,6 +149,25 @@ class Gate(unittest.TestCase):
                 with self.subTest(case=case, bad=n), self.assertRaises(ValueError):
                     self.notice(case, bad)
 
+    def test_late(self):
+        g = self.gate
+        self.assertGreater(g['FLOODS'] * (len(g['FLOOD']) + 1), 2 * 65536)
+        for case, (code, said, line) in g['LATES'].items():
+            blocked = 'Recovery blocked: rescue timed out; reboot required\n'
+            lost = f"PAX: {line}\n{g['DO']}\ninit: this notice came after the time limit; no login will show it\n" if line else ''
+            ended = f'\ninit: rescue exited {code} after the time limit; reboot required\n'
+            ok = (f'\n{blocked}Package rescue> status\n{blocked}Package rescue> {said.decode()}PROBE rescue\n{ended}{lost}'
+                  f'Package rescue> status\n{blocked}Package rescue> restart\nRestarting.\n')
+            with self.subTest(case=case):
+                g['judge_late'](case, ok)
+            wrong = [ok.replace(g['LAST'] + '\n', ''), ok.replace(g['FLOOD'] + '\n', '', 1), ok.replace('PROBE rescue\n', ''),
+                     ok.replace(ended, ''), ok.replace(f'exited {code}', 'exited 7'), ok + 'pax login: ',
+                     ok.replace('> status', '> '), ok + 'PROBE service clean\n',
+                     ok.replace(lost, '') if line else ok + g['DO']]
+            for n, bad in enumerate(wrong):
+                with self.subTest(case=case, bad=n), self.assertRaises(ValueError):
+                    g['judge_late'](case, bad)
+
     def test_shell_shows_the_notice_once_over_ssh(self):
         """/etc/shrc on a terminal over ssh: the shell that leads the session, and no other; login shows it on the console."""
         text = (Path(__file__).resolve().parents[2] / 'user/shrc').read_text()
