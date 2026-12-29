@@ -352,35 +352,35 @@
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    402,
+    407,
     "stage",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    429,
+    434,
     "refuse",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    591,
+    596,
     "trial_start",
     "let f0 = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    607,
+    612,
     "trial_start",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    645,
+    650,
     "trial_clear",
     "let flags = unsafe { pax_irq_save() }"
   ],
@@ -1269,21 +1269,21 @@
   [
     "global",
     "kernel/interrupts/interrupts.lu",
-    156,
+    158,
     "<module>",
     "var breakpoint_count: u64 = 0"
   ],
   [
     "global",
     "kernel/interrupts/interrupts.lu",
-    159,
+    161,
     "<module>",
     "var nmi_count: u64 = 0"
   ],
   [
     "global",
     "kernel/interrupts/interrupts.lu",
-    160,
+    162,
     "<module>",
     "var loaded: bool = false"
   ],
@@ -1556,21 +1556,21 @@
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    752,
+    765,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    844,
+    857,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    859,
+    872,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -2172,7 +2172,7 @@
   [
     "global",
     "kernel/panic/panic.lu",
-    57,
+    58,
     "<module>",
     "var trial_restart: u64 = 0"
   ],
@@ -2508,84 +2508,84 @@
   [
     "global",
     "kernel/screen/screen.lu",
-    976,
+    977,
     "<module>",
     "var spent: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1694,
+    1695,
     "put",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1729,
+    1730,
     "batch_begin",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1742,
+    1743,
     "batch_end",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1763,
+    1764,
     "release",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1787,
+    1788,
     "hold",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1805,
+    1806,
     "give_back",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1882,
+    1883,
     "attach",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1980,
+    1985,
     "answer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2011,
+    2016,
     "mouse_reset",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2024,
+    2029,
     "pointer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2092,
+    2097,
     "cell_colour",
     "let flags = unsafe { pax_irq_save() }"
   ],
@@ -2641,28 +2641,28 @@
   [
     "irq-save",
     "kernel/serial/serial.lu",
-    232,
+    235,
     "queue",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/serial/serial.lu",
-    282,
+    285,
     "drain",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/serial/serial.lu",
-    326,
+    329,
     "put",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/serial/serial.lu",
-    369,
+    372,
     "put_wire",
     "let flags = unsafe { pax_irq_save() }"
   ],
@@ -3752,240 +3752,247 @@
     ".section .bss"
   ],
   [
+    "assembly-state",
+    "boot/io.S",
+    187,
+    "pax_post_step",
+    ".section .bss"
+  ],
+  [
     "cli",
     "boot/isr.S",
-    430,
+    433,
     "pax_wait",
     "cli"
   ],
   [
     "cli",
     "boot/isr.S",
-    528,
+    531,
     "pax_ap_entry",
     "cli"
   ],
   [
     "cli",
     "boot/isr.S",
-    566,
+    569,
     "pax_ap_hold",
     "cli"
   ],
   [
     "cli",
     "boot/isr.S",
-    612,
+    615,
     "pax_ap_park",
     "cli"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    625,
+    628,
     "pax_panicking",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    632,
+    635,
     "pax_panic_said",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    635,
+    638,
     "pax_panic_again",
     ".section .bss"
   ],
   [
     "cli",
     "boot/isr.S",
-    642,
+    645,
     "pax_ap_stop",
     "cli"
   ],
   [
     "cli",
     "boot/isr.S",
-    652,
+    655,
     "pax_cli",
     "cli"
   ],
   [
     "cli",
     "boot/isr.S",
-    661,
+    664,
     "pax_ap_halt",
     "cli"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    704,
+    707,
     "pax_idt",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    708,
+    711,
     "pax_gdt",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    711,
+    714,
     "pax_tss",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    714,
+    717,
     "pax_gdtr",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    717,
+    720,
     "pax_idtr",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    720,
+    723,
     "pax_tick_count",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    723,
+    726,
     "pax_tick_delivered",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    726,
+    729,
     "pax_journal_due",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    735,
+    738,
     "pax_cpu0",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    738,
+    741,
     "pax_ap_boot",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    741,
+    744,
     "pax_ap_holds",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    755,
+    758,
     "pax_lat",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    758,
+    761,
     "pax_lat_hist",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    761,
+    764,
     "pax_lat_sys",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    764,
+    767,
     "pax_lat_vec",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    767,
+    770,
     "pax_lat_slot",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    771,
+    774,
     "pax_ist1_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    774,
+    777,
     "pax_ist1_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    779,
+    782,
     "pax_ist2_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    782,
+    785,
     "pax_ist2_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    784,
+    787,
     "pax_ist3_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    787,
+    790,
     "pax_ist3_top",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    790,
+    793,
     "pax_ist4_stack",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/isr.S",
-    793,
+    796,
     "pax_ist4_top",
     ".section .bss"
   ],
@@ -4328,8 +4335,8 @@
   [
     "cli",
     "boot/start.S",
-    170,
-    "pax_kernel_commit",
+    176,
+    "pax_post_entry",
     "cli"
   ],
   [
@@ -4384,14 +4391,14 @@
   [
     "cli",
     "boot/triage.S",
-    1150,
+    1153,
     "pax_triage_fatal",
     "cli"
   ],
   [
     "assembly-state",
     "boot/triage.S",
-    1384,
+    1387,
     "pax_triage_on",
     ".section .bss"
   ],
