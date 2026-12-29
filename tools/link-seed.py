@@ -40,7 +40,7 @@ def script(text, order, gaps, names):
         raise ValueError('the objects\' names do not tell them apart in a linker script')
     s = f'    .text : {{\n        */start.o(.text .text.*)\n        */{stem}.asm-*.o(.text .text.*)\n'
     s += ''.join(f'        . += {g}; */{names[i]}(.text .text.*)\n' for i, g in zip(order, gaps))
-    return text[:lines[0].start()] + s + f'        . += {gaps[-1]}; *(.text .text.*){lines[0][1]}\n    }} :text\n' + text[lines[0].end():]
+    return text[:lines[0].start()] + s + f'        . += {gaps[-1]}; *(.text .text.*)\n    }} :text\n' + text[lines[0].end():]
 
 
 def main(a):
