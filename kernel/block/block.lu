@@ -2941,7 +2941,6 @@ pub fn keep(d: u64, blk: u64, bsize: u64) -> bool {
         if e == 0 {
             scratch.put_word(scratch.IO_KEPT, w | ((s + 1) << k))
             scratch.put_word(scratch.IO_KEPTKEYS, with_key(scratch.word(scratch.IO_KEPTKEYS), hw(s, H_KEY)))
-            put_hw(s, H_FLAGS, hw(s, H_FLAGS) + ONE_KEPT)
             return have
         }
         k += 10
