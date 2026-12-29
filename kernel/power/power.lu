@@ -34,7 +34,12 @@ fn reset_register() -> bool {
         let dev = (address >> 32) & 0xffff
         let func = (address >> 16) & 0xffff
         let off = address & 0xffff
-        if dev < 32 && func < 8 && off < 256 { pci.write8((dev << 8) | func, off, value); return true }
+        if dev < 32 && func < 8 && off < 256 {
+            let b = (dev << 8) | func
+            if pci.no_internal_storage() && pci.storage_address(b) { return false }
+            pci.write8(b, off, value)
+            return true
+        }
     }
     false
 }

@@ -37,10 +37,12 @@ export fn kmain() {
     paging.start()
     clock.start()
     let n = pci.scan()
+    let no_storage = pci.no_internal_storage()
     // Every function's BAR0 where it is memory (F8's companion row reads
     // these under tools/qemu-run --high-bar: OVMF's 64-bit window).
     var j: u64 = 0
     while j < n {
+        if no_storage && pci.storage_function(j) { j += 1; continue }
         let (kind, physical) = pci.bar(pci.bdf(j), 0)
         if (kind == pci.BAR_MEM32 || kind == pci.BAR_MEM64) && physical != 0 {
             log.put("bar: "); log.hex_n(pci.vendor(j), 4); log.put(":"); log.hex_n(pci.device(j), 4)
@@ -52,6 +54,7 @@ export fn kmain() {
     var wide = false
     var i: u64 = 0
     while i < n {
+        if no_storage && pci.storage_function(i) { i += 1; continue }
         let b = pci.bdf(i)
         let c = pci.capability(b, 5)
         if c != 0 {

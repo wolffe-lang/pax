@@ -193,6 +193,7 @@ use scratch
 use vblk
 use klock
 use percpu
+use pci
 use sched
 use timer
 use testwords
@@ -1309,6 +1310,9 @@ fn le64(a: u64) -> u64 {
 /// px79: disk k's device table's frames when disk k comes up, so a
 /// machine with one disk holds what it held before.
 pub fn start(pml4: u64) -> u64 {
+    // All non-USB disk bring-up goes through here, including the alternate
+    // boot kernels. No driver gets to touch registers or allocate queues.
+    if pci.no_internal_storage() { return 0 }
     if base() != 0 {
         return st(S_DISKS)
     }
