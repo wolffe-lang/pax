@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`restart` and `poweroff` at the maintenance and the rescue prompt.** Until now the only way out of either was the power
+  button. Both end the system as `reboot` does: programs ended, disks written, the root left clean. Package work that waits
+  for recovery stays as it is, and the next start recovers it first. Rows `PXG-GATE-restart-*` and `PXG-GATE-poweroff-*`
+  (`tests/mpx5-init.d/gate.py`).
+
 - **Images and installed systems have a recovery copy of the package client**, `/usr/lib/pax-recovery/pxg`: the same bytes as
   `/bin/pxg`, in a file of its own. A system with packages starts it before anything else, to finish or undo work that was cut.
   An image upgrade adds it to an older system. Nothing uses it yet: the client in the image still refuses to change the
