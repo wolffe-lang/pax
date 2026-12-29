@@ -142,6 +142,7 @@ B12	block	var	gaps_ticks	klock	block: a disk's request off the kernel lock (pax#
 B13	scratch	cpu	IO_P1	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_P2	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_KEPT	cpu	block: the buffers a waiting read keeps, let go when its wait ends, each processor's (pax#970)
+B13	scratch	cpu	IO_KEPTKEYS	cpu	block: those buffers' blocks as they were kept, looked at as the wait ends, each processor's (pax#970)
 B13	scratch	cpu	IO_RAW	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_SY	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_WAIT	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)

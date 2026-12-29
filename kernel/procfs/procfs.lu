@@ -1632,7 +1632,8 @@ fn ready_line(base: u64, at: u64, label: str, v: u64) -> u64 {
 /// then the disk waits' lines (pax#849, pax#913, pax#957; before px261 on /proc/pax-cpus), each as it was there:
 ///   io                   the requests awaited holding the kernel lock and off it, the exec holds, disk 0's reads
 ///   io-under             the same awaited under the lock by origin, and the data buffers' lends
-///   io-late              the requests' latencies, the off-lock budgets spent and where, the mixed and behind counts
+///   io-late              the requests' latencies, the off-lock budgets spent and where, the mixed and behind counts,
+///                        the waits that kept buffers and those that lost one (pax#970)
 ///   io-given-up NAME N   pax#923: a device's blocks given up, for the GIVEN_LINES devices with the most (most first,
 ///                        ties by device order); `io-given-up-more D B` the devices and blocks not listed, when any;
 ///                        `io-given-up-total D B` every device's
@@ -1781,6 +1782,15 @@ fn paxio(base: u64) -> u64 {
     // pax#957: file data awaited under the kernel lock behind a synchronous request of another origin (#966), apart
     n = put_s(base, n, " behind-data ")
     n = put_dec(base, n, block.behind_data())
+    // pax#970: the waits off the lock that kept buffers, those that came back to find one another block's, and the times
+    // a call that found no other buffer took them all (kernel/block's `kept_counts`)
+    let (kw, kl, ke) = block.kept_counts()
+    n = put_s(base, n, " kept-waits ")
+    n = put_dec(base, n, kw)
+    n = put_s(base, n, " kept-lost ")
+    n = put_dec(base, n, kl)
+    n = put_s(base, n, " kept-emptied ")
+    n = put_dec(base, n, ke)
     n = put_b(base, n, 10)
     // pax#923: the devices with blocks whose refused writes were given up (kernel/block's `given`, since the boot;
     // a test build's fake devices past them): the GIVEN_LINES with the most blocks, most first, ties by device order,
