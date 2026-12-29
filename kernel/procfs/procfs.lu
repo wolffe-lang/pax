@@ -2483,6 +2483,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
 ///     screen <drawn|refused: <why>|not drawn>
 ///     prevscreen <drawn|refused|not drawn|none>
 ///     serial <absent|present> tty <mirrored|log> dropped <n>
+///     noblock <0|1>   (the standalone boot policy, not triage)
 ///     trial <count> of 3 cmos 0x76-0x77 <claimed|held|refused|off>   (B4: under pax.trial=3 alone)
 ///     staged-mount-error <errno>   (only on an early staged mount failure)
 ///     kernel-sha256 <64 lower-case hex digits|none> (the loaded image, not its command line)
@@ -2506,6 +2507,7 @@ fn paxboot(base: u64) -> u64 {
     n = put_fb(base, n)
     n = paxboot_screen(base, n, from)
     n = paxboot_serial(base, n)
+    n = put_s(base, n, if boot_info.noblock_mode() == boot_info.NOBLOCK_ON { "\nnoblock 1" } else { "\nnoblock 0" })
     n = paxboot_trial(base, n)
     let errno = fstab.staged_mount_errno()
     if errno != 0 { n = put_dec(base, put_s(base, n, "\nstaged-mount-error "), errno) }
