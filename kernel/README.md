@@ -2121,12 +2121,12 @@ lock, and a read made in place first finishes the request the disk's driver has.
 
 `kernel/tree`'s `prime_read` now does four things at each start:
 
-- The pages at the window's head that have come are taken into the file's pages at once.
+- The window's pages that have come are taken into the file's pages at once.
 - The page the wait was for, asked for and neither there nor coming (`kernel/block`'s `standing`: AWAY), was lost: its
   read failed, or another caller got its buffer. It is asked for once more, off the lock; lost again, it is read the
   plain way, under the lock, and the window is one page after that. A plain read that fails ends the read there.
-- Only what fits is asked for (`kernel/ext2`'s `rprefetch`): the clean buffers (`clean`) less five, for the
-  lookups between two waits, and less those the read is about to copy from. The window doubles, up to 64 pages, after a
+- Only what fits is asked for (`kernel/ext2`'s `rprefetch`): the clean buffers (`clean`) less those the
+  read is about to copy from. The window doubles, up to 64 pages, after a
   start that took a page.
 - When nothing fits, changed file data is queued to be written and waited for, as at a write's start (`make_room`), on
   the disk that has a request (`working`). When there is none either, the read goes on under the lock, as after its last
@@ -2146,12 +2146,28 @@ each. They ask for no more than fits either; when nothing fits, waiting writes g
 is read under the lock at once. Before, page and lookups took each other's buffer through all 64 waits: a program of 200
 pages started in 5 s and 37,000 reads. A page that cannot be read is still asked for 64 times there.
 
-The lookups are not changed: an inode or a block of the map that is missing is read in place, under the kernel lock
-(pax#970).
+### Its lookups wait off the lock too (pax#970)
+
+A read needs its group's descriptor, its inode and up to three blocks of the map (an extent tree's nodes) before it can
+ask for data. One that was missing used to be read in place, under the kernel lock, behind whatever the disk's driver
+had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first block that lacks, and `kernel/block`'s
+`lookup` queues it as data is queued; the call waits off the lock and starts again. The inode comes first, before
+`file_read` asks for the size.
+
+- A waiting read keeps up to six buffers (`keep`): its lookups and the block it waits for. The clock hand passes them by
+  and nobody counts them as free, so a writer that takes every buffer cannot take these between the wait and the next
+  start. They are let go as the wait ends (`let_go`): a waiting read spins on its processor and always comes back to
+  `serve`. When there is no other buffer at all, `victim` takes a kept one, so no other call fails for it.
+- A block asked for twice in a row and gone again is read in place, which says why. After fourteen lookups without a page
+  the read goes on as after its last start: with one usable buffer, page and lookups push each other out.
+- A queued lookup that fails is a journal's fault, as one read in place is; `launch` therefore never joins it to file data.
+- Read-ahead past a small read that finds all it needs is queued after the copy, not before.
+
+Path calls (stat, open, readlink), faults and exec still read their lookups in place.
 
 tests/mpx6-ext2's E15 runs tests/mpx6-ext2.d/readonce.py: how often a disk is asked for a block of a file read once, in
 calls of 1 MiB and of 64 KiB, alone, beside a writer on the same disk and on another, and with one block that cannot be
-read. The rows of a disk that refuses writes hold the other disk to the same limit.
+read; and how many pages and lookups were awaited under the lock. The rows of a disk that refuses writes hold the other disk to the same limit.
 
 ## A metadata block that cannot be read answers EIO, never absence (pax#926)
 
