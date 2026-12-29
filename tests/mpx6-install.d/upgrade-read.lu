@@ -32,7 +32,10 @@ fn one(kind: str, path: str) -> Manifest {
 
 fn none() -> Manifest { manifest_of(List[Row]()) }
 
-fn empty_plan() -> UpPlan ! {io} { plan_paths(none(), none())? }
+fn empty_plan() -> UpPlan ! {io} { plan_paths(none(), none(), no_client())? }
+
+/// Nothing decided about the package client: these rows are about other paths.
+fn no_client() -> PairPlan { PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: "" } }
 
 fn check(name: str, ok: bool, words: str) -> int {
     if ok {
@@ -45,7 +48,7 @@ fn check(name: str, ok: bool, words: str) -> int {
 
 /// A path that cannot be read: no step is planned for it, and the plan says so.
 fn refused(name: str, old: Manifest, new: Manifest, words: str) -> int {
-    let p = plan_paths(old, new) else |_| {
+    let p = plan_paths(old, new, no_client()) else |_| {
         return check(name, false, "the plan itself failed: {words}")
     }
     check(
@@ -57,7 +60,7 @@ fn refused(name: str, old: Manifest, new: Manifest, words: str) -> int {
 
 /// A path with nothing there: one step, and nothing unread.
 fn planned(name: str, new: Manifest, want: str, words: str) -> int {
-    let p = plan_paths(none(), new) else |_| {
+    let p = plan_paths(none(), new, no_client()) else |_| {
         return check(name, false, "the plan itself failed: {words}")
     }
     let got = if p.acts.len == 1 then p.acts[0].op else "{p.acts.len} steps"

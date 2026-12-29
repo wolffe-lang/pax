@@ -69,7 +69,7 @@ def manifest(path, sha, owner):
 
 def machine(name, c):
     d = WORK / name
-    root = d / 'root'
+    root = d / 'target'
     for n, what in PAIR.planted(c, SHA).items():
         if n != RECORD:
             source = {**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]
@@ -88,16 +88,22 @@ def machine(name, c):
 
 
 def upgrade(d, *more):
-    p = sp.run([PROGRAM, d / 'root', d / 'image', d / 'old', d / 'new', d / 'work', str(os.getuid()), *more],
+    p = sp.run([PROGRAM, d / 'image', d / 'old', d / 'new', d / 'work', str(os.getuid()), *map(str, more)], cwd=d,
                stdin=sp.DEVNULL, capture_output=True, text=True, timeout=60)
     return p.returncode, p.stdout + p.stderr
+
+
+def ended(d):
+    """ONE-hand-both to its end: both copies the image's, one kept copy of each file, and nothing else."""
+    return {n: r[4] for n, r in look(d / 'target').items() if r[0] == 'f'} == {
+        CLIENT: SHA['image'], RECOVERY: SHA['image'], CLIENT + '.pax-old': SHA['hand'], RECOVERY + '.pax-old': SHA['trial']}
 
 
 def judged(name, c, change=None, words=()):
     d = machine(name, c)
     if change:
         change(d)
-    root, before = d / 'root', look(d / 'root')
+    root, before = d / 'target', look(d / 'target')
     code, said = upgrade(d)
     after = look(root)
     _, again = upgrade(d)
@@ -117,52 +123,51 @@ def main():
     for name, c in PAIR.CASES.items():
         judged(name, c)
 
-    # The order: each act is a line, the recovery copy's before the client's and an old file's before both.
-    d = machine('order', PAIR.CASES['ONE-hand-both'])
-    said = [x for x in upgrade(d)[1].splitlines() if x.endswith('is written') or ' is at ' in x]
-    say('order', [] if said == [f'client: the old file is at /{RECOVERY}.pax-old', f'client: the old file is at /{CLIENT}.pax-old',
-                                'client: the recovery copy is written', f'client: /{CLIENT} is written'] else ['order'], '\n'.join(said))
+    # Before the switch every file is as it was: what is new has a name of its own. The next upgrade takes such names away.
+    d = machine('prepared', PAIR.CASES['ONE-hand-both'])
+    before = look(d / 'target')
+    code, said = upgrade(d, 'prepare')
+    now = look(d / 'target')
+    new = {n for n in now if n not in before}
+    say('prepared', [] if code == 0 and new == {n + '.pax-tmp' for n in (CLIENT, RECOVERY, CLIENT + '.pax-old', RECOVERY + '.pax-old')} and
+        {n: r for n, r in now.items() if n not in new} == before else ['written'], said + str(sorted(new)))
+    (d / 'target' / (CLIENT + '.pax-tmp')).write_bytes(b'half')
+    code, said = upgrade(d)
+    say('prepared-again', [] if code == 0 and ended(d) else ['files'], said)
     # A plan alone writes nothing.
     d = machine('plan', PAIR.CASES['ONE-hand-both'])
-    before = look(d / 'root')
+    before = look(d / 'target')
     code, said = upgrade(d, 'plan')
-    say('plan', [] if code == 0 and look(d / 'root') == before else ['written'], said)
+    say('plan', [] if code == 0 and look(d / 'target') == before else ['written'], said)
 
     case, shipped = PAIR.case, PAIR.CASES['ONE-shipped']
     refused = case('refused', 'had', 'had', None, shipped='had', words=[PAIR.ONCE])
-    judged('unfinished', refused, lambda d: (d / 'root' / STATE / 'transactions/t2').mkdir(),
+    judged('unfinished', refused, lambda d: (d / 'target' / STATE / 'transactions/t2').mkdir(),
            words=[f'/{STATE}/transactions/t2'])
-    judged('unfinished-link', refused, lambda d: ((d / 'root' / STATE / 'transactions').rmdir(),
-                                                  (d / 'root' / STATE / 'transactions').symlink_to('/tmp')))
-    judged('never-packages', shipped, lambda d: shutil.rmtree(d / 'root/var'))
-    judged('empty-record', shipped, lambda d: put(d / 'root' / RECORD, b'', 0o600))
-    judged('no-recovery-copy', shipped, lambda d: (d / 'root' / RECOVERY).unlink())
-    judged('mode-only', shipped, lambda d: (d / 'root' / CLIENT).chmod(0o775))
+    judged('unfinished-link', refused, lambda d: ((d / 'target' / STATE / 'transactions').rmdir(),
+                                                  (d / 'target' / STATE / 'transactions').symlink_to('/tmp')))
+    judged('never-packages', shipped, lambda d: shutil.rmtree(d / 'target/var'))
+    judged('empty-record', shipped, lambda d: put(d / 'target' / RECORD, b'', 0o600))
+    judged('no-recovery-copy', shipped, lambda d: (d / 'target' / RECOVERY).unlink())
+    judged('mode-only', shipped, lambda d: (d / 'target' / CLIENT).chmod(0o775))
     kept = case('kept', 'had', 'had', ('older', 'had'), words=[PAIR.STAYS])
-    judged('open-record', kept, lambda d: (d / 'root' / RECORD).chmod(0o644))
+    judged('open-record', kept, lambda d: (d / 'target' / RECORD).chmod(0o644))
     judged('silent-image', kept, lambda d: put(d / 'image' / CLIENT, b'#!/bin/sh\nexit 3\n'))
     judged('hand-is-a-link', case('both', 'had', 'had', None, shipped='had'), lambda d: (
-        (d / 'root' / CLIENT).unlink(), (d / 'root' / CLIENT).symlink_to('/opt/pxg'),
-        (d / 'root' / (CLIENT + '.pax-old')).symlink_to('/opt/pxg')), words=[f'/{CLIENT}.pax-old\n'])
+        (d / 'target' / CLIENT).unlink(), (d / 'target' / CLIENT).symlink_to('/opt/pxg'),
+        (d / 'target' / (CLIENT + '.pax-old')).symlink_to('/opt/pxg')), words=[f'/{CLIENT}.pax-old\n'])
     d = machine('hand-is-a-directory', shipped)
-    (d / 'root' / CLIENT).unlink()
-    (d / 'root' / CLIENT).mkdir()
-    before = look(d / 'root')
+    (d / 'target' / CLIENT).unlink()
+    (d / 'target' / CLIENT).mkdir()
+    before = look(d / 'target')
     code, said = upgrade(d)
-    say('hand-is-a-directory', [] if code == 1 and 'neither a file nor a link' in said and look(d / 'root') == before else ['refusal'],
+    say('hand-is-a-directory', [] if code == 1 and 'neither a file nor a link' in said and look(d / 'target') == before else ['refusal'],
         said)
-    # Stopped after each act and run again, it ends the same, with one kept copy of each file.
-    c = PAIR.CASES['ONE-hand-both']
+    # The switch cut after each of its steps, then done from the first: it ends the same.
     for cut in range(1, 4):
-        d = machine(f'cut-{cut}', c)
-        root, moves = d / 'root', ((RECOVERY, RECOVERY + '.pax-old', None), (CLIENT, CLIENT + '.pax-old', None), (None, RECOVERY, IMAGE))
-        for source, to, data in moves[:cut]:
-            put(root / to, data or (root / source).read_bytes())
-        code, said = upgrade(d)
-        files = {n: r[4] for n, r in look(root).items() if r[0] == 'f'}
-        say(f'cut-{cut}', [] if code == 0 and files == {
-            CLIENT: SHA['image'], RECOVERY: SHA['image'], CLIENT + '.pax-old': SHA['hand'], RECOVERY + '.pax-old': SHA['trial']}
-            else ['files'], said + str(files))
+        d = machine(f'cut-{cut}', PAIR.CASES['ONE-hand-both'])
+        code, said = upgrade(d, 'cut', cut)
+        say(f'cut-{cut}', [] if code == 0 and ended(d) else ['files'], said)
     print(f'{"FAIL" if bad else "PASS"} client-pair: {rows} rows, {bad} wrong')
     return int(bool(bad))
 
