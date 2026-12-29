@@ -150,6 +150,7 @@ def boot(a, scratch, name, ncpu, words, mode):
     log.unlink(missing_ok=True)
     screen = case / 'refusal.ppm'
     screen.unlink(missing_ok=True)
+    (case / 'registers.log').unlink(missing_ok=True)
     silent = mode == 'screen'
     wide = silent or mode == 'trial'
     stick = scratch / 'usb.img'

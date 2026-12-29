@@ -7822,7 +7822,7 @@ jobs:
         timeout-minutes: 25
         run: |
           sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make dosfstools mtools
           qemu-system-x86_64 --version
 
       - name: wolf at the pin (the release archive, by digest)

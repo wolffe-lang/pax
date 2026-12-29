@@ -62,7 +62,11 @@
 #      GDT, TSS and stacks (px161, SMP stage 1), each running threads beside
 #      the boot processor and stopped at the end (px166, stage 2), `nosmp`
 #      leaving them in the bootloader.
-# F5 and F8 are UEFI whatever --firmware says (the mode is OVMF's GOP,
+#   F13 the disk-free USB boot (tests/mpx6-noblock): the three internal disk
+#      buses at once, on one and four processors; write refusals, untouched
+#      backing bytes, writable USB, display ownership and an early halt for
+#      invalid options (verified from a serial-less 2560x1440 screen).
+# F5, F8 and F13 are UEFI whatever --firmware says (the mode is OVMF's GOP,
 # the window OVMF's), once per tier. Exit 0 when every row held.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -217,5 +221,7 @@ PY
     PAX_NMI_TIER=$t PAX_NMI_FIRMWARE=$firmware "$PAX_ROOT/tests/mpx6-nmi" \
         || die "FAIL F11 $t: an NMI or a machine check in the boot"
     row "F11 $t: an NMI survived and a machine check named, anywhere in the boot, on $legs"
+    "$PAX_ROOT/tests/mpx6-noblock" --tier "$t" || die "FAIL F13 $t: the disk-free USB boot"
+    row "F13 $t: internal disks left alone, USB storage and the screen usable"
     echo "PASS mpx6-firmware $t"
 done
