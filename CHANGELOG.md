@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The machine has a name.** The installer asks for one, with `pax` as the default, and writes it to /etc/hostname; at boot the
+  kernel takes the name from there. The prompt shows it on the console, over ssh and under sudo, and `uname -a`, `uname -n` and
+  `hostname` answer with it, where the prompt said `user@?` and `uname -a` failed. root can change it while the machine runs,
+  with sethostname(2) or by writing /proc/sys/kernel/hostname. An upgrade leaves /etc/hostname as it is, and does not make one
+  where there is none. A missing or unusable file gives `pax` and a line in the kernel's log that says why.
+
 - **sudo works with names that are not ASCII.** `sudo cat café.txt` stopped with `wolf-trap: bounds` before the command ran,
   and a comment in /etc/sudoers whose last letter was é stopped sudo for everybody. sudo now cuts words, policy lines, prompts
   and host names between characters. Its log keeps every byte of a word, and a newline in a directory's name or in the words
