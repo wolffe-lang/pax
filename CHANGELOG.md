@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Boot images use Limine 12.11.2.** The loader now includes the highest memory region when an allocation grows
+  the map, even when that region is the framebuffer. It also bounds VT-d shutdown waits and skips unusable graphics
+  modes. Disk and installer tests use the same loader pin as the images.
+
 - **A PATH that ends in é no longer stops a login.** With such a PATH in /etc/login.defs, login and `su -` stopped with
   `wolf-trap: bounds`. They now read the line by its bytes, as sudo does, and su and passwd name an option letter they do not
   know as it was typed.

@@ -14,7 +14,7 @@ Licence: GPL-3.0, with the wolf Training Data Permission (`LICENSE-TRAINING-DATA
 
 | Area | What PAX does today | Held to |
 |---|---|---|
-| Boot | Limine 12.9.1 from one hybrid ISO (BIOS and UEFI), from a GPT disk, or from a live USB stick; a guided installer onto the one disk the stick's allow-list names, its log written to the stick | both firmwares under QEMU, every push; the whole install on a machine shaped like the CachyOS host |
+| Boot | Limine 12.11.2 from one hybrid ISO (BIOS and UEFI), from a GPT disk, or from a live USB stick; a guided installer onto the one disk the stick's allow-list names, its log written to the stick | both firmwares under QEMU, every push; the whole install on a machine shaped like the CachyOS host |
 | Programs | Static x86-64 ELF run in ring 3 with Linux's syscall numbers (a dynamic program, one with a `PT_INTERP` or a PIE, refused by name with its interpreter named); `fork` (glibc's and wolf's `clone`, and musl's `fork` itself), `vfork`, `posix_spawn`, `execve` with Linux's argument limits (a quarter of the stack: 262,144 bytes), `#!` lines, threads (`clone3`, `futex`), signals with the full frame restored, job control and sessions; `getrusage` (user and system time, the peak resident set, the context switches, a process's and its children's); `ptrace` (TRACEME, ATTACH, SEIZE, stops and events, registers, memory, single-step, hardware watchpoints), the requests a debugger uses; a fixed 1 MiB initial stack | the same binaries on Linux, byte for byte |
 | Users | `root`, `pax` and the service account `lobo`; real, effective, saved and file-system ids; every path walk, mode, owner and signal checked by Linux's rules; set-user-ID and set-group-ID honoured as `execve(2)` says (`no_new_privs`, `nosuid`); `login`, `su`, `sudo` and `passwd` in wolf; passwords in `/etc/shadow` as scrypt `$7$`, none in any image | Linux as root and as a user; Ubuntu's `login`, `su`, `sudo` and `passwd` for the commands |
 | Files | A writable in-memory tree seeded from the initramfs: links, modes, times, holes, `rename`; `mmap` private and shared, `mremap`, FIFOs, `flock`; `/dev`, `/proc`, `/sys`, `/tmp` | Linux's tmpfs in a throwaway container |
@@ -230,7 +230,7 @@ On a Linux x86-64 host with binutils, cc, make, curl, xorriso and `qemu-system-x
 each machine can do):
 
 ```sh
-tools/fetch-limine                          # Limine 12.9.1 by digest, into .pax-cache/
+tools/fetch-limine                          # Limine 12.11.2 by digest, into .pax-cache/
 tests/proof                                 # the harness's own proof: build the stub, boot it under BIOS and UEFI
 PAX_WOLF=$(tools/fetch-wolf) tests/mpx1     # first light: the wolf kernel on both compiler tiers, both firmwares
 PAX_WOLF=$(tools/fetch-wolf) tests/mpx3-shell   # pelt at a prompt, typed sessions held to Linux

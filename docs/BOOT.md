@@ -6,6 +6,21 @@ The bootloader is Limine's own release binary, fetched by digest
 (`boot/limine.pin`, `tools/fetch-limine`); it is not PAX code and nothing of
 it is copied into this repository.
 
+### Loader release
+
+`boot/limine.pin` selects **12.11.2** for the EFI program, BIOS stages and host installer. Older measurements below
+name the version actually used. The new release includes the [page-table fix](https://github.com/Limine-Bootloader/Limine/issues/687):
+allocating a copy of the memory map can split an entry, so the loader now reads the count **after** allocating the
+copy. Otherwise the last region, sometimes the framebuffer, could be absent from the initial page tables even when
+listed in the handoff. This can explain a boot stopping at the first write to the screen, but a black screen alone
+does not prove it. It also bounds the waits for VT-d to stop and skips unusable graphics modes.
+
+The protocol stays at base revision 6. Keep global options before the first entry. A `resolution:` without a depth
+requests 32 bits per pixel. Omitting the option lets the loader choose a mode; it does not guarantee that the
+firmware's mode is kept. The order of `module_path:` lines still determines the order of the loaded modules.
+`limine bios-install DEVICE 3` still names the explicit BIOS partition. Test the actual write ranges on a scratch
+image when updating the pin, rather than relying on the old measurements below.
+
 ## The three candidates
 
 The question for each: how much C or assembly does the kernel itself have to
@@ -1331,7 +1346,7 @@ rollback or bootability after a partial install.
 The persistent JSON-lines plan/result log occupies bytes **65536–131071**
 in the displayed pre-partition reservation. The exact command is
 `limine bios-install DEVICE 3`: stage 2 goes into the explicit BIOS boot
-partition, not the log reservation. With pinned Limine 12.9.1, independent
+partition, not the log reservation. In the original measurements with Limine 12.9.1, independent
 before/after dumps and actual PAX reads show changed-byte envelopes
 `[0,423)` and `[1048576,1071464)`, identical for BIOS- and UEFI-origin
 installs. The executor rejects any Limine write into the log reservation.
@@ -1661,7 +1676,7 @@ A boot that goes black should still say how far it got (`notes/px118-boot-diagno
 
 - **Limine** shows its menu for five seconds on the stick (`boot/limine-usb.conf`) and the installed disk
   (`user/install/prepare.lu`'s `config_text`), with `verbose: yes` and `serial: yes` (Limine's `CONFIG.md`,
-  v12.9.1), so a black screen before the menu is told from one after it. The ISO's and the tests' configurations
+  v12.11.2), so a black screen before the menu is told from one after it. The ISO's and the tests' configurations
   are unchanged.
 - **Two beeps** from the console kernel (kmain_console, kernel/speaker's `boot_tone`): high (count 1140) at the
   entry, before any use of the framebuffer; low (count 2280) when the console has drawn its first line. Each is

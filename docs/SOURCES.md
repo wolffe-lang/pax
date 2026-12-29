@@ -1,5 +1,21 @@
 # SOURCES — what each change was written from
 
+## Limine 12.11.2
+
+- [Binary release and detached signature](https://github.com/Limine-Bootloader/Limine/releases/tag/v12.11.2):
+  `limine-binary.tar.gz`, SHA-256 `d799cc87cf633ee25911a6c521b57700c01046443e5bc63e7e58fd84f21f2d4f`.
+  `gpgv` checked the `.sig` against the archive with only the release key in a new keyring. The full signing
+  fingerprint `05D29860D0A0668AAEFB9D691F3C021BECA23821` matches both this release and the earlier 12.9.1 release.
+  `tools/fetch-limine` continues to check the archive by digest. The entries below record earlier versions as used.
+- [ChangeLog](https://github.com/Limine-Bootloader/Limine/blob/v12.11.2/ChangeLog), `CONFIG.md` and `USAGE.md`:
+  the high mapping fix in 12.9.3, UEFI disk transfers and graphics mode checks from 12.9.4 through 12.11.2,
+  VT-d queue handling in 12.9.5 and wait deadlines in 12.10.0, global options, modules, resolution and BIOS install.
+- Limine as the boot dependency, tags `v12.9.1` and `v12.11.2` (BSD-2-Clause), read for the handoff sequence:
+  [common/protos/limine.c](https://github.com/Limine-Bootloader/Limine/blob/v12.11.2/common/protos/limine.c#L213-L219)
+  (two spare entries, allocation before the count in both map builders; base revision 6), `common/sys/iommu.c`,
+  `common/entry.s3.c`, `common/menu.c`, `common/lib/{misc,fb,term}.c`, `common/drivers/{gop,disk.s2,serial}.c`
+  and `common/sys/{smp,lapic}.c`. No loader code copied.
+
 ## share's processor masks
 
 - PAX at `d43fde7e8`: `kernel/sched`'s `share`, `run_next`, `start` and `idle`; `kernel/smp`'s `make`, `resched`,
