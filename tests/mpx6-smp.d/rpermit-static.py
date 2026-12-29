@@ -90,7 +90,7 @@ OWN_WRITERS = {
     **{k: SELF for k in ('sched.block_input', 'sched.block_pipe_eintr', 'sched.block_pipe_until', 'sched.end_thread',
                          'sched.end_with', 'sched.futex_wait', 'sched.self_rewound', 'sched.self_wait',
                          'sched.settle_keys', 'sched.sleep_current', 'sched.suspend_current', 'sched.syscall_begins',
-                         'sched.wait_and_repeat', 'sched.wait_child', 'sched.wait_key', 'sched.wait_other')},
+                         'sched.wait_and_repeat', 'sched.wait_child', 'sched.wait_key', 'sched.wait_lock', 'sched.wait_other')},
     'sched.clear': 'a slot being reset: not running',
     'sched.end_others': 'each sibling after its put_field to DEAD, which revokes',
     'sched.futex_wake': 'a parked futex waiter: not running',

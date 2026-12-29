@@ -2816,7 +2816,7 @@ pub fn wake_input() -> u64 {
         // or that waits on every change; the rest are not the console's.
         let st = field(s, offset_of(Thread, state))
         let w = if st == PIPE { slot_word(s, W_KEYS) } else { 0 }
-        if st == INPUT || (st == PIPE && (w == KEYS_ALL || w & key_bit(KEY_CON, 0) != 0)) {
+        if st == INPUT || (st == PIPE && !lock_key(w) && w & key_bit(KEY_CON, 0) != 0) {
             wake_urgent(s) // px131: a key's reader runs at once
             n += 1
         }
@@ -4734,7 +4734,11 @@ pub const KEY_CON: u64 = 2
 pub const KEY_EVT: u64 = 3
 const KEY_BUCKETS: u64 = 62
 const KEY_OTHER: u64 = 0x4000000000000000 // bit 62: an object `wake_obj` never names
-const KEYS_ALL: u64 = 0xffffffffffffffff // every change wakes it
+// flock waits on exactly one node, never in combination with poll. Nodes
+// are the open-file table's keys, with their type in bits 56..63. No
+// lockable type has bit 63 set. Keep the whole identity, not a hash.
+const KEY_LOCK: u64 = 0x8000000000000000
+const KEYS_ALL: u64 = 0xffffffffffffffff // an unclassified or wide wait
 const KEYS_MOST: u64 = 16
 
 fn key_bit(class: u64, i: u64) -> u64 {
@@ -4755,11 +4759,21 @@ pub fn wait_other() {
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | KEY_OTHER)
 }
 
+pub fn wait_lock(node: u64) {
+    let c = cur()
+    put_slot_word(c, W_KEYS, KEY_LOCK | node)
+}
+
+fn lock_key(w: u64) -> bool {
+    w != KEYS_ALL && w & KEY_LOCK != 0
+}
+
 /// px159: the keys of slot `c`'s wait, as it begins (`block_pipe_until`,
 /// `block_pipe_eintr`): none named, or more than KEYS_MOST buckets, is a
 /// wait on every change.
 fn settle_keys(c: u64) {
     let w = slot_word(c, W_KEYS)
+    if lock_key(w) { return }
     var n: u64 = 0
     var b = w & !KEY_OTHER
     while b != 0 {
@@ -4793,7 +4807,7 @@ pub fn wake_obj(class: u64, i: u64) {
                     put_field(s, offset_of(Thread, state), READY)
                     enqueue(s)
                 }
-            } else if w & k != 0 {
+            } else if !lock_key(w) && w & k != 0 {
                 wake_urgent(s)
             }
         }
@@ -4804,7 +4818,7 @@ pub fn wake_obj(class: u64, i: u64) {
 /// Make every thread waiting on a pipe or socket ready (px17: some pipe
 /// changed; each runs its call again). IF clear.
 pub fn wake_pipes() {
-    retry_waiters(false)
+    retry_waiters(0)
 }
 
 /// A datagram arrived or a log record was added. Neither can answer a
@@ -4813,16 +4827,27 @@ pub fn wake_pipes() {
 /// would otherwise miss the urgent turn when its byte actually arrived.
 /// A mixed poll keeps KEY_OTHER; an unnamed or wide wait has KEYS_ALL.
 pub fn wake_other() {
-    retry_waiters(true)
+    retry_waiters(KEY_OTHER)
 }
 
-fn retry_waiters(only_other: bool) {
+/// An unlock, conversion or last close can only release a waiter on
+/// the same node. Not even a wide poll observes a flock change.
+pub fn wake_lock(node: u64) {
+    retry_waiters(KEY_LOCK | node)
+}
+
+fn retry_matches(w: u64, reason: u64) -> bool {
+    if lock_key(w) || lock_key(reason) { return w == reason }
+    reason == 0 || w & reason != 0
+}
+
+fn retry_waiters(reason: u64) {
     // px131: what the network thread delivers wakes its readers urgently
     let net = sv(S_NETD) != 0 && cur() == sv(S_NETD) - 1
     var s: u64 = FIRST
     while s < top() {
         if field(s, offset_of(Thread, state)) == PIPE {
-            if only_other && slot_word(s, W_KEYS) & KEY_OTHER == 0 {
+            if !retry_matches(slot_word(s, W_KEYS), reason) {
                 s += 1
                 continue
             }
