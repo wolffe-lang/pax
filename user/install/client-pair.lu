@@ -1,0 +1,236 @@
+//! An image upgrade and the package client's two copies: /bin/pxg and the recovery copy a start puts back from
+//! (docs/BOOT.md, "An image upgrade and the client").
+//!
+//! The client can replace itself, so what the old manifest says about these two paths does not decide here. The client's
+//! own record does, and both copies are decided as one, before the first write:
+//!
+//! - no record: both become the image's. A file that is neither image's was made by hand, and is kept beside it as
+//!   `PATH.pax-old`, or `.pax-old.2` and so on where that name holds something else;
+//! - a record, and the image's client is newer: both become the image's at once. The same or older: neither changes;
+//! - a client on trial, or package work that was not finished: refused, before any write;
+//! - a record of a later client, or one that cannot be read: neither changes.
+//!
+//! The record is only read. The next start adopts a pair that an image replaced. Both copies, and a file that is kept, are
+//! prepared beside the old ones and switched with everything else the upgrade writes (switch.lu): a cut leaves both old, or
+//! a machine that finishes before it runs anything.
+
+const CLIENT_COPY: str = "/bin/pxg"
+const RECOVERY_COPY: str = "/usr/lib/pax-recovery/pxg"
+const CLIENT_RECORD: str = "/var/lib/paxage/client"
+const PACKAGE_WORK: str = "/var/lib/paxage/transactions"
+const CLIENT_RECORD_MOST: int = 4096
+
+fn client_path(path: str) -> bool { path == CLIENT_COPY || path == RECOVERY_COPY }
+
+/// `state` is `none`, `sound`, `later` (a later client's record) or `bad`. `trial` is "" when no client is on trial.
+struct ClientRecord { state: str, active: str, sha: str, trial: str }
+
+/// What the upgrade does about both copies: `refuse` ("" to go on), its lines for the screen and the logs, and its acts
+/// in their order: `old` (the target's file at `path` copied to `row.path`) and `client` (the image's file).
+struct PairPlan { refuse: str, lines: List[str], acts: List[Act] }
+
+fn client_digest(s: str) -> bool {
+    if s.len != 64 { return false }
+    for b in s.bytes() {
+        let c = b as int
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+fn client_record_text(text: str) -> ClientRecord {
+    var r = ClientRecord { state: "bad", active: "", sha: "", trial: "" }
+    let lines = text.split("\n")
+    let head = lines[0].split(" ")
+    if lines.len >= 2 && head.len == 2 && head[0] == "paxage-client" {
+        let n = head[1].to_int() else |_| 0
+        if n > 1 && "{n}" == head[1] {
+            r.state = "later"
+            return r
+        }
+    }
+    if lines.len != 6 || lines[0] != "paxage-client 1" || lines[5] != "" { return r }
+    let active = lines[1].split(" ")
+    let trial = lines[2].split(" ")
+    if active.len != 3 || active[0] != "active" || active[1].len == 0 || !client_digest(active[2]) { return r }
+    if trial[0] != "trial" || !lines[4].starts_with("failed ") { return r }
+    let open = trial.len == 3 && trial[1].len != 0 && client_digest(trial[2]) && trial[2] != active[2]
+    if !open && lines[2] != "trial -" { return r }
+    if lines[3] != "attempt 0" && !(open && lines[3] == "attempt 1") { return r }
+    r.state = "sound"
+    r.active = active[1]
+    r.sha = active[2]
+    if open { r.trial = trial[1] }
+    r
+}
+
+/// `path` under `root`, reached through real directories only: a link there would lead into the running system. Its
+/// lstat, an empty list when it is not there, or an error.
+fn client_lstat(root: str, path: str) -> List[int] ! {io} {
+    let parts = path[1..].split("/")
+    var at = root
+    for k in 0..parts.len {
+        at += "/{parts[k]}"
+        let st = fs_lstat(at) else |e| match e {
+            not_found => { return List[int]() },
+            _ => { return io },
+        }
+        if k == parts.len - 1 { return st }
+        if st[0] != 1 { return io }
+    }
+    io
+}
+
+/// The client's record on `root`: a private file of `owner`'s, as the client itself asks. An empty file is no record.
+fn client_record(root: str, owner: int) -> ClientRecord {
+    var r = ClientRecord { state: "bad", active: "", sha: "", trial: "" }
+    let st = client_lstat(root, CLIENT_RECORD) else |_| { return r }
+    if st.len == 0 {
+        r.state = "none"
+        return r
+    }
+    if st[0] != 0 || st[4] & 4095 != 384 || st[6] != owner || st[1] > CLIENT_RECORD_MOST { return r }
+    let text = fs_read_text("{root}{CLIENT_RECORD}") else |_| { return r }
+    if text.len == 0 {
+        r.state = "none"
+        return r
+    }
+    client_record_text(text)
+}
+
+/// The first name in the package client's directory of unfinished work; "" when there is none.
+fn package_work(root: str) -> str ! {io} {
+    let st = client_lstat(root, PACKAGE_WORK)?
+    if st.len == 0 { return "" }
+    if st[0] != 1 { return io }
+    let names = sorted_names("{root}{PACKAGE_WORK}")?
+    if names.len == 0 then "" else names[0]
+}
+
+/// The release that the client `exe` says it is; "" when it does not say.
+fn client_release(exe: str, work: str) -> str {
+    let (status, text) = tool(exe, ["version"], work, "client-version")
+    let words = text.words()
+    if status != 0 || words.len < 2 || words[0] != "paxage" { return "" }
+    words[1]
+}
+
+/// Whether `a` is before (-1), the same as (0) or after (1) `b`, as `exe` orders package versions; 2 when it does not say.
+/// A client names itself by its release, `0.6.0`, which is the package version `0.6.0-1` without its revision.
+fn client_order(exe: str, a: str, b: str, work: str) -> int {
+    let va = if a.contains("-") then a else "{a}-1"
+    let vb = if b.contains("-") then b else "{b}-1"
+    let (status, text) = tool(exe, ["compare", va, vb], work, "client-compare")
+    if status != 0 { return 2 }
+    let said = text.trim()
+    if said == "-1" { return -1 }
+    if said == "0" { return 0 }
+    if said == "1" then 1 else 2
+}
+
+/// The name that keeps `path`'s old file `t`, and whether that name holds it already. A name that holds anything else is
+/// somebody's, and is passed over.
+fn old_name(root: str, path: str, t: Row) -> (str, bool) ! {io} {
+    var name = "{path}.pax-old"
+    var n = 1
+    loop {
+        let there = row_at(root, name)?
+        if there.kind == "" { return (name, false) }
+        if there.kind == t.kind && there.digest == t.digest { return (name, true) }
+        n += 1
+        name = "{path}.pax-old.{n}"
+    }
+    io
+}
+
+/// Add what makes `path` the image's `n`. With `keep` the file that is there is kept first.
+fn client_write(mut p: PairPlan, olds: List[Act], root: str, t: Row, n: Row, keep: bool) -> List[Act] ! {io} {
+    var kept = copy olds
+    if t.kind != "" && t.kind != "f" && t.kind != "l" {
+        p.refuse = "{n.path} is neither a file nor a link, and an upgrade does not remove it: move it away, then upgrade again"
+        return kept
+    }
+    if keep && t.kind != "" {
+        let (name, there) = old_name(root, n.path, t)?
+        (mut p.lines).push("client: {n.path} was changed by hand; the file that was there is kept as {name}")
+        if !there {
+            var row = copy t
+            row.path = name
+            row.mode = t.mode & 1023 // not the set-ID bits
+            (mut kept).push(Act { op: "old", path: n.path, row: row })
+        }
+    }
+    if !same_as(t, n) { (mut p.acts).push(Act { op: "client", path: n.path, row: copy n }) }
+    kept
+}
+
+fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, work: str) -> PairPlan ! {io} {
+    var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act]() }
+    let once = "start the installed system once"
+    let left = package_work(root) else |_| "?"
+    if left.len != 0 {
+        let what = if left == "?" then "{PACKAGE_WORK} cannot be read" else "package work is unfinished ({PACKAGE_WORK}/{left})"
+        p.refuse = "{what}: {once}, so that the package client ends it, then upgrade again"
+        return p
+    }
+    let r = client_record(root, owner)
+    if r.trial.len != 0 {
+        p.refuse = "the package client {r.trial} is on trial: {once}, so that it passes or fails, then upgrade again"
+        return p
+    }
+    let ri = new.at[RECOVERY_COPY] else -1
+    let ci = new.at[CLIENT_COPY] else -1
+    if ri < 0 || ci < 0 {
+        (mut p.lines).push("client: both copies are kept: this image does not bring both")
+        return p
+    }
+    let recovery = row_at(root, RECOVERY_COPY)?
+    let client = row_at(root, CLIENT_COPY)?
+    if r.state == "later" {
+        (mut p.lines).push("client: both copies are kept: a later client wrote {CLIENT_RECORD}")
+        return p
+    }
+    if r.state == "bad" {
+        (mut p.lines).push("client: both copies are kept: {CLIENT_RECORD} cannot be read as the client's record")
+        return p
+    }
+    var olds = List[Act]()
+    if r.state == "none" {
+        let i = [ri, ci]
+        let t = [copy recovery, copy client]
+        for k in 0..2 {
+            let n = copy new.rows[i[k]]
+            let oi = old.at[n.path] else -1
+            let shipped = if oi >= 0 && old.rows[oi].kind == "f" then copy old.rows[oi].digest else ""
+            let ours = t[k].kind == "f" && (t[k].digest == n.digest || t[k].digest == shipped)
+            olds = client_write(mut p, olds, root, t[k], n, !ours)?
+        }
+        if p.acts.len != 0 { (mut p.lines).push("client: no record of a client; both copies become the image's") }
+    } else {
+        let release = client_release(exe, work)
+        let order = if release.len == 0 then 2 else client_order(exe, release, r.active, work)
+        if order != 1 {
+            var why = "the image's {release} is not newer"
+            if order == 2 { why = "the image's client does not say whether it is newer" }
+            if client.digest != r.sha && recovery.digest == r.sha {
+                why += "; /bin/pxg is missing or damaged, and the next start puts it back"
+            } else if recovery.digest != r.sha {
+                why += "; the recovery copy is not the client that the record names"
+            }
+            (mut p.lines).push("client: {r.active} is kept, both copies: {why}")
+            return p
+        }
+        // Under a record /bin/pxg can only be damaged: a start puts it back. Nothing puts the recovery copy back.
+        let known = recovery.digest == r.sha || recovery.digest == new.rows[ri].digest
+        olds = client_write(mut p, olds, root, recovery, new.rows[ri], !known)?
+        olds = client_write(mut p, olds, root, client, new.rows[ci], false)?
+        if p.acts.len != 0 {
+            (mut p.lines).push("client: {r.active} is replaced by the image's {release}, both copies at once")
+        } else {
+            (mut p.lines).push("client: both copies are the image's {release} already; the next start records it")
+        }
+    }
+    for a in p.acts { (mut olds).push(copy a) }
+    p.acts = olds
+    p
+}
