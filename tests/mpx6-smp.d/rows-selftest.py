@@ -4658,6 +4658,45 @@ case('one: the return step did not finish: red', rf_text(done=False), O1, ONE_OK
      why=r'no `SMP-RETFAST done calls N`')
 
 
+# RET-MASK (the probe's `one` mode, after its return step): 2,000 mask changes with nothing pending between the reads
+# `mask-0` and `mask-1`, then 20 signals raised while blocked, the thread's own and the process's in turn.
+def rm_text(fast=1990, full=12, done=True, reads=('mask-0', 'mask-1'), lines=True, samples=20, bad=None, **kw):
+    base = (9000, 400)
+    ways = {'mask-0': base, 'mask-1': (base[0] + fast, base[1] + full)}
+    step = ''
+    for i, r in enumerate(reads):
+        takes = 7500 + 100 * i
+        body = held_file(sample([takes]), {'other': takes})
+        if lines:
+            body += f'klock-held ret-ways fast {ways[r][0]} full {ways[r][1]}\n'
+        step += hblock(r, body)
+    for k in range(samples):
+        held, after = (bad[1:] if bad and bad[0] == k else (0, 1))
+        step += f'SMP-RETMASK sample {k} {"process" if k % 2 else "thread"} start {k} held {k + held} after {k + after}\n'
+    step += 'SMP-RETMASK done calls 2000\n' if done else ''
+    mark = 'SMP-RETFAST done calls 2000\n'
+    t = rf_text(**kw)
+    assert t.count(mark) == 1
+    return t.replace(mark, mark + step)
+
+
+RMR = {'RET-MASK'}
+case('one: 1990 of 2000 mask changes returned fast, 20 raises taken: RET-MASK green', rm_text(), O1, ONE_OK | FXR | RFR | RMR, set(),
+     says=r'^PASS RET-MASK smp=1 one: over the window 1990 returns fast and 12 walked for 2000 mask changes')
+case('one: exactly 1900 mask changes fast (the bound): green', rm_text(fast=1900, full=100), O1, ONE_OK | FXR | RFR | RMR, set())
+case('one: 1899 mask changes fast: red', rm_text(fast=1899, full=101), O1, ONE_OK | FXR | RFR, RMR, why=r'fewer than 1900 fast')
+case('one: every mask change walks (a mark after each): red', rm_text(fast=6, full=2000), O1, ONE_OK | FXR | RFR, RMR,
+     why=r'6 returns fast and 2000 walked')
+case('one: a thread\'s signal not taken once unblocked (the plant nomask): red', rm_text(bad=(4, 0, 0)), O1, ONE_OK | FXR | RFR, RMR,
+     why=r'raise 4 \(thread\): not taken')
+case('one: a process\'s signal not taken once unblocked: red', rm_text(bad=(5, 0, 0)), O1, ONE_OK | FXR | RFR, RMR,
+     why=r'raise 5 \(process\): not taken')
+case('one: a signal taken while blocked: red', rm_text(bad=(7, 1, 1)), O1, ONE_OK | FXR | RFR, RMR, why=r'raise 7 \(process\): taken while blocked')
+case('one: nineteen raises printed: red', rm_text(samples=19), O1, ONE_OK | FXR | RFR, RMR, why=r'19 raises printed in order, 20 wanted')
+case('one: the second mask read missing: red', rm_text(reads=('mask-0',)), O1, ONE_OK | FXR | RFR, RMR, why=r'no `mask-1` read')
+case('one: the mask step did not finish: red', rm_text(done=False), O1, ONE_OK | FXR | RFR, RMR, why=r'no `SMP-RETMASK done calls N`')
+
+
 # KLOCK-HELD-CALLS, KLOCK-HELD-HIST and KLOCK-HELD-INNER: /proc/pax-calls read right after each /proc/pax-held read
 # (`SMP-CALLS <tag>`), and the held reads' walks and segments lines. CC: the call classes as the kernel prints them;
 # CCLS: the class of each call number used here (held_class's sets).
