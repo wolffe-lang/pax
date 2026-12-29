@@ -1981,16 +1981,19 @@ client's own record, `/var/lib/paxage/client`, and not by the installed manifest
 | the record of a later client, or one that cannot be read | changes neither |
 
 A line that begins with `client:` says which it was, on the screen and in both logs. The image's own client says whether it
-is newer (`pxg compare`). A client that an image brings has no trial: the next start records it. Neither copy ever gets a
-`.pax-new`, and the new manifest records what the image ships.
+is newer (`pxg compare`). A client that an image brings has no trial. Neither copy ever gets a `.pax-new`, and the new
+manifest records what the image ships.
+
+The client writes its record when it first replaces itself, not at a start. So a system whose packages were never used has
+none, and neither has one that only installed packages. A record that is there is brought up to date by the next start.
 
 A name that is taken is never written over. When `/bin/pxg.pax-old` holds the same bytes, it is the kept copy; otherwise the
 next is `/bin/pxg.pax-old.2`, and so on. A kept file loses its set-ID bits. With a record, a changed `/bin/pxg` is not kept,
 because the next start would put it back too; a changed recovery copy is.
 
 The old files are kept first, then the recovery copy is written, then `/bin/pxg`, each on the disk before the next. A power
-cut between the last two leaves the old client with a new recovery copy, and the start says so and changes neither. Run the
-upgrade again to finish it. The upgrade never writes under `/var/lib/paxage`.
+cut between the last two leaves the old client with a new recovery copy, and a start changes neither. Run the upgrade again
+to finish it. The upgrade never writes under `/var/lib/paxage`.
 
 `tests/mpx6-install.d/client-pair.py` checks the table on directories; `pair-upgrade.py` there checks it on machines.
 
