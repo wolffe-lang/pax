@@ -40,6 +40,15 @@ logout() {
     return 1
 }
 
+# What package recovery had to say at this start (/run/pax-notice, from /bin/init): once in each terminal over ssh, in
+# the shell that leads the session. On the console /bin/login shows it.
+if [ -n "${SSH_TTY-}" ] && [ -r /run/pax-notice ]; then
+    read -r __pax_x __pax_x __pax_x __pax_x __pax_x __pax_sid __pax_x < /proc/$$/stat
+    if [ "$__pax_sid" = "$$" ]; then
+        while IFS= read -r __pax_x; do printf '%s\n' "$__pax_x"; done < /run/pax-notice
+    fi
+fi
+
 # The account's own file, last (warren W6), so it may change anything above. It runs when it is a
 # readable regular file at the one path named below (one line: a different path changes only
 # it), wherever this file runs: a console login, a terminal over ssh, a shell from
