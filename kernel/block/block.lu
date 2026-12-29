@@ -2786,6 +2786,8 @@ fn slot_pending(disk: u64) -> bool {
 /// No slot yet for a required block, but this disk has work to wait for.
 /// No request for the missing block itself has been queued.
 pub const PREFETCH_BUSY: u64 = 3
+/// pax#1208: not here, nor coming, and not asked for (`prefetch` with `fetch` false: the caller counts first).
+pub const PREFETCH_AWAY: u64 = 4
 
 /// pax#849: block `blk` of device `d`, a file's data, made ready to
 /// be read without waiting under the lock: 0 when the cache holds it (valid),
@@ -2795,7 +2797,8 @@ pub const PREFETCH_BUSY: u64 = 3
 /// The caller pumps the disk once after walking the range. px261: `ahead`
 /// when the block is past the range the caller needs (read-ahead: counted as
 /// issued when queued, as used when a caller that needs it asks).
-pub fn prefetch(d: u64, blk: u64, bsize: u64, ahead: bool) -> u64 {
+/// pax#1208: `fetch`: a block that is neither here nor coming is given a buffer and queued; else PREFETCH_AWAY, nothing done.
+pub fn prefetch(d: u64, blk: u64, bsize: u64, ahead: bool, fetch: bool) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
@@ -2811,6 +2814,9 @@ pub fn prefetch(d: u64, blk: u64, bsize: u64, ahead: bool) -> u64 {
             return 0
         }
         return 1
+    }
+    if !fetch {
+        return PREFETCH_AWAY
     }
     if !queues(dw(d, D_DISK)) {
         return 2
@@ -2871,6 +2877,8 @@ pub fn clean(most: u64) -> u64 {
 pub const LOOKUPS: u64 = 5
 /// In kernel/ext2's `rprefetch` answer: a block the caller needs was not asked for, because nothing more fits.
 pub const NO_ROOM: u64 = 4294967296
+/// Beside it: a block the caller needs was neither here nor coming when it asked.
+pub const ANEW: u64 = 8589934592
 
 /// pax#1208: how a block of a file's data stands: HAVE, in the cache; COMING, a read of it queued or with the driver;
 /// AWAY, neither (never asked for, or its read failed, or its buffer was given to another block since).
