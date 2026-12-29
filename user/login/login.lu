@@ -619,10 +619,9 @@ fn login_path(root: bool) -> str {
 }
 
 fn hostname() -> str {
-    let h = trim(fs_read_text("/proc/sys/kernel/hostname") else "")
-    if h.len == 0 {
-        return "pax"
-    }
+    let h = fs_read_text("/proc/sys/kernel/hostname") else |_| { return "pax" }
+    // Remove procfs's line ending, not bytes from the name itself.
+    if h.len > 0 && h.bytes()[h.len - 1] == 10 as byte { return h[0..h.len - 1] }
     h
 }
 
