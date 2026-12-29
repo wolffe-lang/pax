@@ -2,12 +2,13 @@
 # mkbeep — build Ubuntu's `beep` from its own source package as a fully
 # static x86-64 Linux executable (px21a), for tests/mpx3-speaker.
 #
-#   tools/mkbeep OUTDIR
+#   tools/mkbeep OUTDIR | --fetch-only
 #
 # The program is Ubuntu 24.04's beep 1.4.9-1.1ubuntu2: the upstream
 # tarball and Ubuntu's `debian/` tarball, the two files of its source
-# package, fetched from Launchpad's archive of it BY DIGEST (as
-# tools/fetch-limine fetches; refused on a mismatch), the package's one
+# package, cached by their committed digests. A miss tries the dated Ubuntu
+# snapshot, then the live archive only if the snapshot is unavailable. No
+# cached or downloaded mismatch is repaired or retried. The package's one
 # patch applied, its own GNUmakefile run with gcc and one change to the
 # link: `-static`. Nothing in the source is edited, nothing is
 # installed.
@@ -23,30 +24,39 @@
 # Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -eq 1 ] || die "usage: mkbeep OUTDIR"
+[ $# -eq 1 ] || die "usage: mkbeep OUTDIR | --fetch-only"
+. "$PAX_ROOT/user/beep.pin"
+mkdir -p "$PAX_CACHE"
+fetch() {
+    local f=$1 want=$2 store=$3 status=0 got
+    if [ ! -e "$store" ] && [ ! -L "$store" ]; then
+        "$PAX_ROOT/tools/fetch-retry" --url "$BEEP_SNAPSHOT/$f" "$store" "$want" || status=$?
+        case $status in
+            0) ;;
+            3|4) "$PAX_ROOT/tools/fetch-retry" --url "$BEEP_ARCHIVE/$f" "$store" "$want" || die "cannot fetch $f" ;;
+            *) die "$f: snapshot transfer refused (exit $status)" ;;
+        esac
+    fi
+    [ -f "$store" ] && [ ! -L "$store" ] || die "${store##*/}: not a regular file"
+    got=$(sha256_of "$store")
+    [ "$got" = "$want" ] || die "${store##*/}: sha256 $got, the pin says $want"
+}
+orig=$PAX_CACHE/beep-$BEEP_ORIG_SHA256-$BEEP_ORIG
+debian=$PAX_CACHE/beep-$BEEP_DEBIAN_SHA256-$BEEP_DEBIAN
+fetch "$BEEP_ORIG" "$BEEP_ORIG_SHA256" "$orig"
+fetch "$BEEP_DEBIAN" "$BEEP_DEBIAN_SHA256" "$debian"
+[ "$1" != --fetch-only ] || exit 0
 out=$1
-VERSION=1.4.9-1.1ubuntu2
-ORIG=beep_1.4.9.orig.tar.gz
-ORIG_SHA256=3b6b03c29a8a9a9f84ace8aa68cd703d8e8a322cd27b04c0dfa62b9f32aba258
-DEBIAN=beep_1.4.9-1.1ubuntu2.debian.tar.xz
-DEBIAN_SHA256=6fe840cbe980417c7ae0b0f710ffcd467b735fbef1bab7eb7d96b4dfa4317172
-SOURCE=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/beep/$VERSION
-need curl tar python3 git make gcc readelf
+need tar python3 git make gcc readelf
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 w=$(mktemp -d "${TMPDIR:-/tmp}/pax-beep.XXXXXX")
 trap 'rm -rf "$w"' EXIT
-for pair in "$ORIG:$ORIG_SHA256" "$DEBIAN:$DEBIAN_SHA256"; do
-    f=${pair%%:*}; want=${pair#*:}
-    "$PAX_ROOT/tools/fetch-retry" --url "$SOURCE/$f" "$w/$f" "$want" || die "cannot fetch $SOURCE/$f"
-    got=$(sha256_of "$w/$f")
-    [ "$got" = "$want" ] || die "digest mismatch for $f: pinned $want, got $got"
-done
-tar -xzf "$w/$ORIG" -C "$w"
+tar -xzf "$orig" -C "$w"
 src=$w/beep-1.4.9
 [ -d "$src" ] || die "the tarball holds no beep-1.4.9/"
 # The debian/ tarball is xz: python3's tarfile reads it where no xz is installed.
-python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])' "$w/$DEBIAN" "$src"
+python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])' "$debian" "$src"
 while read -r p; do
     case $p in ''|'#'*) continue ;; esac
     (cd "$src" && git apply -p1 "debian/patches/$p") || die "debian/patches/$p does not apply"
