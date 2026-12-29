@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Fetch exact CI packages or install a locked set without network access."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+LOCK = Path(__file__).resolve().with_suffix('.lock.json')
+RENEW = 'renew the lock with tools/renew-ci-packages'
+SNAPSHOT = 'https://snapshot.ubuntu.com/ubuntu'
+ARCHIVE = 'https://archive.ubuntu.com/ubuntu'
+NAME = re.compile(r'[a-z0-9][a-z0-9+.-]*\Z')
+VERSION = re.compile(r'[0-9][a-zA-Z0-9+.:~\-]*\Z')
+DEB = re.compile(r'[a-zA-Z0-9_+.~%-]+\.deb\Z')
+
+
+class Refused(Exception):
+    pass
+
+
+def pairs(fields):
+    result = {}
+    for key, value in fields:
+        if key in result:
+            raise Refused(f'duplicate lock key {key}')
+        result[key] = value
+    return result
+
+
+def read_lock(path):
+    with path.open() as f:
+        lock = json.load(f, object_pairs_hook=pairs)
+    if (lock['schema'], lock['arch']) != (1, 'amd64') or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', lock['snapshot']):
+        raise Refused('unsupported package lock')
+    names = set()
+    packages = lock['packages']
+    for name, p in packages.items():
+        source = PurePosixPath(p['path'])
+        if (not NAME.fullmatch(name) or not VERSION.fullmatch(p['version']) or p['arch'] not in ('amd64', 'all')
+                or not re.fullmatch(r'[a-f0-9]{64}', p['sha256']) or type(p['bytes']) is not int or p['bytes'] <= 0
+                or len(source.parts) != 5 or source.parts[0] != 'pool'
+                or source.parts[1] not in ('main', 'universe', 'restricted', 'multiverse')
+                or any(not re.fullmatch(r'[a-z0-9+.-]+', part) or part in ('.', '..') for part in source.parts[2:-1])
+                or not DEB.fullmatch(source.name) or not source.name.startswith(f'{name}_')
+                or source.name in names):
+            raise Refused(f'invalid package in lock: {name}')
+        names.add(source.name)
+        for dep, version in p['exact'].items():
+            if dep not in packages or packages[dep]['version'] != version:
+                raise Refused(f'{name} requires exactly {dep}={version}, not supplied by the lock; {RENEW}')
+    used = set()
+    for key, request in lock['sets'].items():
+        direct = key.split()
+        debs = set(request['debs'])
+        image = request['image']
+        if (not direct or key != ' '.join(sorted(set(direct))) or not all(NAME.fullmatch(p) for p in direct)
+                or not set(image) <= set(direct) or not set(direct) <= (debs | image.keys())
+                or debs & image.keys() or not debs <= packages.keys() or len(debs) != len(request['debs'])
+                or not all(VERSION.fullmatch(v) for v in image.values())):
+            raise Refused(f'invalid set in lock: {key}')
+        for name in debs:
+            for dep in packages[name]['exact']:
+                if dep not in debs:
+                    raise Refused(f'{key}: {name} has exact dependency {dep} outside the set; {RENEW}')
+        used.update(debs)
+    if used != packages.keys() or not lock['sets']:
+        raise Refused('package lock is empty or contains unreferenced packages')
+    return lock
+
+
+def filename(pkg):
+    return PurePosixPath(pkg['path']).name
+
+
+def verify(path, package):
+    # O_NONBLOCK also prevents a bad cache entry from opening a named pipe.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise Refused(f'{path.name}: {exc.strerror}; cache entry refused') from exc
+    with os.fdopen(fd, 'rb') as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(f'{path.name}: not a regular file')
+        if info.st_size != package['bytes']:
+            raise Refused(f'{path.name}: size {info.st_size}, locked {package["bytes"]}')
+        digest = hashlib.file_digest(f, 'sha256').hexdigest()
+    if digest != package['sha256']:
+        raise Refused(f'{path.name}: SHA-256 {digest}, locked {package["sha256"]}')
+    return info.st_size
+
+
+def cached(cache, packages, names):
+    start = time.monotonic()
+    count = sum(verify(cache / filename(packages[name]), packages[name]) for name in names)
+    print(f'ci-packages: verified {len(names)} files, {count} bytes in {time.monotonic() - start:.3f} s', flush=True)
+
+
+def fetch(package, cache, partial, date, quiet):
+    file = filename(package)
+    final = cache / file
+    if os.path.lexists(final):
+        verify(final, package)
+        return
+    for source, attempts, stage in ((f'{SNAPSHOT}/{date}', 2, 'snapshot'), (ARCHIVE, 1, 'archive')):
+        part = partial / f'{file}.{stage}'
+        for attempt in range(1, attempts + 1):
+            command = ['curl', '--disable', '--fail', '--silent', '--show-error', '--location',
+                       '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '10',
+                       '--speed-limit', '1', '--speed-time', str(quiet), '--max-filesize', str(package['bytes'])]
+            if os.path.lexists(part):
+                if not part.is_file() or part.is_symlink():
+                    raise Refused(f'{file}: partial is not a regular file')
+                command += ['--continue-at', '-']
+            command += ['--write-out', '%{http_code}', '--output', str(part), f'{source}/{package["path"]}']
+            result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
+            if result.returncode == 0:
+                try:
+                    verify(part, package)
+                except Refused as exc:
+                    raise Refused(f'{file}: refused {stage} response: {exc}') from exc
+                part.replace(final)
+                return
+            # An invalid object is not a transport outage. Never try another source for it.
+            if result.returncode == 63:
+                raise Refused(f'{file}: {stage} object exceeds the locked size')
+            code = result.stdout.strip()
+            transport = result.returncode in {5, 6, 7, 16, 18, 28, 33, 35, 52, 55, 56, 92}
+            absent = result.returncode == 22 and (code in {'403', '404', '408', '410', '429'} or code.startswith('5'))
+            if not (transport or absent):
+                raise Refused(f'{file}: {stage} refused (curl {result.returncode}, HTTP {code})')
+            what = f'stalled or timed out ({quiet} s quiet limit)' if result.returncode == 28 else f'curl {result.returncode}, HTTP {code}'
+            print(f'ci-packages: {file}: {stage} attempt {attempt}/{attempts}: {what}', flush=True)
+    raise Refused(f'{file}: both sources unavailable; verified downloads were kept')
+
+
+def installed():
+    if subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip() != 'amd64':
+        raise Refused('this lock requires an amd64 Ubuntu runner')
+    text = subprocess.check_output(['dpkg-query', '-W', '-f=${Package}\t${Architecture}\t${Version}\t${db:Status-Status}\n'], text=True)
+    result = {}
+    for line in text.splitlines():
+        name, arch, version, state = line.split('\t')
+        if state == 'installed' and arch in ('amd64', 'all'):
+            result[name] = version
+    return result
+
+
+def at_least(have, want):
+    if have == want:
+        return True
+    if have is None:
+        return False
+    rc = subprocess.run(['dpkg', '--compare-versions', have, 'ge', want], check=False).returncode
+    if rc > 1:
+        raise Refused(f'dpkg could not compare {have} with {want}')
+    return rc == 0
+
+
+def select(request, key, packages, have):
+    for name, minimum in request['image'].items():
+        if not at_least(have.get(name), minimum):
+            raise Refused(f'{key}: image must supply {name}>={minimum}, found {have.get(name, "nothing")}; {RENEW}')
+    needed = [name for name in request['debs'] if not at_least(have.get(name), packages[name]['version'])]
+    effective = dict(have, **{name: packages[name]['version'] for name in needed})
+    for name in needed:
+        for dep, version in packages[name]['exact'].items():
+            if effective.get(dep) != version:
+                raise Refused(f'{name} requires exactly {dep}={version}; image supplies {effective.get(dep, "nothing")} and will not be downgraded; {RENEW}')
+    return needed
+
+
+def apt(cache, packages, needed, check):
+    if not needed:
+        return
+    with tempfile.TemporaryDirectory(prefix='pax-ci-apt-') as scratch:
+        # The sources and index are empty even during the weekly simulation.
+        # On installation the process and its maintainer scripts also have no network interface.
+        command = ['apt-get', '-o', 'Dir::Etc::sourcelist=/dev/null', '-o', 'Dir::Etc::sourceparts=-',
+                   '-o', f'Dir::State::lists={scratch}', '-y', '--no-remove', '--no-install-recommends']
+        command += ['--simulate'] if check else []
+        command += ['install', *(str(cache / filename(packages[name])) for name in needed)]
+        if not check:
+            command = ['sudo', 'unshare', '--net', '--', *command]
+        result = subprocess.run(command, check=False)
+        if result.returncode:
+            raise Refused(f'apt refused {", ".join(needed)} (exit {result.returncode}); {RENEW}')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--lock', type=Path, default=LOCK)
+    p.add_argument('--quiet-seconds', type=int, default=60, help='no download progress before a transport retry')
+    p.add_argument('command', choices=('fill', 'install', 'check-all'))
+    p.add_argument('cache', type=Path)
+    p.add_argument('packages', nargs='*')
+    args = p.parse_args()
+    lock = read_lock(args.lock)
+    packages, sets = lock['packages'], lock['sets']
+    cache = args.cache.absolute()
+    if args.command == 'fill':
+        if args.packages or args.quiet_seconds <= 0:
+            p.error('fill takes only the cache directory and a positive quiet limit')
+        cache.mkdir(parents=True, exist_ok=True)
+        partial = cache.with_name(f'{cache.name}.partial')
+        partial.mkdir(exist_ok=True)
+        if cache.is_symlink() or partial.is_symlink():
+            raise Refused('cache and partial directories must not be links')
+        for package in packages.values():
+            fetch(package, cache, partial, lock['snapshot'], args.quiet_seconds)
+        cached(cache, packages, list(packages))
+        return
+    if args.command == 'install':
+        key = ' '.join(sorted(set(args.packages)))
+        if key not in sets or len(args.packages) != len(set(args.packages)):
+            raise Refused(f'no locked package set: {key}; {RENEW}')
+        request = sets[key]
+        # Validate only this set, before calling any package manager.
+        cached(cache, packages, request['debs'])
+        needed = select(request, key, packages, installed())
+        print(f'ci-packages: installing {len(needed)} locked packages for {key}', flush=True)
+        apt(cache, packages, needed, check=False)
+        return
+    if args.packages:
+        p.error('check-all takes only the cache directory')
+    cached(cache, packages, list(packages))
+    have = installed()
+    print(f'ci-packages: checking all {len(sets)} sets on image {os.environ.get("ImageVersion", "unknown")}; snapshot {lock["snapshot"]}', flush=True)
+    checked = set()
+    for key, request in sets.items():
+        needed = tuple(select(request, key, packages, have))
+        if needed not in checked:
+            apt(cache, packages, needed, check=True)
+            checked.add(needed)
+    print(f'ci-packages: all {len(sets)} sets fit this image', flush=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (Refused, ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        sys.exit(f'ci-packages: {exc}')
