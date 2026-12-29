@@ -606,6 +606,7 @@ export fn kmain() {
     serial.init()
     triage.step(3) // the early screen attached (or `nofb`)
     log.line("PAX: the console")
+    let _no_storage = pci.no_internal_storage() // the early screen is live, PCI has not been scanned
     if screen.on() {
         bootmark.stage(bootmark.DRAWN) // px118: the early screen drew that line
     }

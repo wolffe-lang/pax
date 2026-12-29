@@ -41,8 +41,10 @@
 //! (`info pci`, notes/px20). No Linux source; no other kernel's or
 //! firmware's source.
 
+use boot_info
 use log
 use msi
+use panic
 use sync
 
 extern "c" fn pax_outb(port: u16, v: u8)
@@ -214,11 +216,68 @@ fn scan_bus(bus: u64) {
     }
 }
 
+/// Validate before discovering or starting devices. In particular, a
+/// misspelling must not silently select the ordinary storage policy.
+pub fn no_internal_storage() -> bool {
+    let mode = boot_info.noblock_mode()
+    if mode == boot_info.NOBLOCK_BAD {
+        log.at(0) // this refusal is for the screen, even without a UART
+        log.line("pax.noblock: invalid option; use one bare lowercase pax.noblock")
+        panic.stop() // not a fault: do not reboot under a counted trial
+    }
+    mode == boot_info.NOBLOCK_ON
+}
+
+fn is_storage(ids: u64, class: u64) -> bool {
+    // Virtio block may use a class outside mass storage. These are the
+    // transitional and modern IDs used by kernel/vblk.
+    class >> 16 == 1 || ids == 0x10011af4 || ids == 0x10421af4
+}
+
+fn put_address(b: u64) {
+    log.hex_n(b >> 16, 2)
+    log.put(":")
+    log.hex_n((b >> 8) & 0x1f, 2)
+    log.put(".")
+    log.hex_n(b & 7, 1)
+}
+
+/// Is this recorded function among the storage functions left alone?
+pub fn storage_function(i: u64) -> bool {
+    is_storage(rec(i, R_IDS), class_code(i))
+}
+
+/// Do not send an ACPI PCI-space reset write to a skipped controller.
+pub fn storage_address(b: u64) -> bool {
+    is_storage(read32(b, 0), read32(b, CLASS) >> 8)
+}
+
+fn report_storage_skipped() {
+    log.put("pax.noblock: skipped")
+    var seen = false
+    var i: u64 = 0
+    while i < count() {
+        if storage_function(i) {
+            seen = true
+            log.put(" ")
+            put_address(bdf(i))
+            log.put(" class=")
+            log.hex_n(class_code(i), 6)
+        }
+        i += 1
+    }
+    if !seen { log.put(" none") }
+    log.end()
+}
+
 /// Walk bus 0 and every bus behind a bridge found on the way. Returns
-/// how many functions were recorded.
+/// how many functions were recorded. Under pax.noblock the skipped
+/// storage inventory uses only the configuration reads this walk makes.
 pub fn scan() -> u64 {
+    let no_storage = no_internal_storage()
     set_count(0)
     scan_bus(0)
+    if no_storage { report_storage_skipped() }
     count()
 }
 
@@ -365,11 +424,7 @@ pub fn enable_msi(bdf: u64, destination: u64, vector: u64) -> bool {
 
 fn put_bdf(b: u64) {
     log.put("pci ")
-    log.hex_n(b >> 16, 2)
-    log.put(":")
-    log.hex_n((b >> 8) & 0x1f, 2)
-    log.put(".")
-    log.hex_n(b & 7, 1)
+    put_address(b)
 }
 
 /// The census: for each function
@@ -379,6 +434,7 @@ fn put_bdf(b: u64) {
 /// `pci <bb>:<dd>.<f> caps <id>@<offset> …` when it has a list; first
 /// `pci: <n> functions (configuration mechanism #1)`.
 pub fn report() {
+    let no_storage = no_internal_storage()
     log.put("pci: ")
     log.dec(count() as int)
     log.put(" functions (configuration mechanism #1)")
@@ -422,6 +478,10 @@ pub fn report() {
             log.put("-")
         }
         log.end()
+        if no_storage && storage_function(i) {
+            i += 1
+            continue
+        }
         if h & 0x7f == 0 {
             var n: u64 = 0
             while n < 6 {

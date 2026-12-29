@@ -199,6 +199,87 @@ pub fn cmdline_has(w: str) -> bool {
     false
 }
 
+pub const NOBLOCK_OFF: u64 = 0
+pub const NOBLOCK_ON: u64 = 1
+pub const NOBLOCK_BAD: u64 = 2
+const NOBLOCK: str = "pax.noblock"
+const NOBLOCK_LEN: u64 = 11
+
+fn cmd_space(b: u64) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+fn folded(b: u64) -> u64 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+fn noblock_byte(i: u64) -> u64 {
+    NOBLOCK.bytes()[i as int] as int as u64
+}
+
+/// Match the remainder after zero or one edit in the name. Both offsets
+/// are inside their respective spans, or just past the last byte.
+fn noblock_tail(s: u64, start: u64, at0: u64, n: u64, i0: u64) -> bool {
+    var at = at0
+    var i = i0
+    while at < n && i < NOBLOCK_LEN {
+        if folded(cbyte(s, start + at)) != noblock_byte(i) { return false }
+        at += 1
+        i += 1
+    }
+    at == n && i == NOBLOCK_LEN
+}
+
+/// The reserved prefix, or a name one edit (including a transpose) away.
+/// Only the name up to an equals sign is used for the edit check.
+fn bad_noblock(s: u64, start: u64, n: u64) -> bool {
+    if n + 1 < NOBLOCK_LEN { return false }
+    var i: u64 = 0
+    while i < n && i < NOBLOCK_LEN && folded(cbyte(s, start + i)) == noblock_byte(i) {
+        i += 1
+    }
+    if i == NOBLOCK_LEN { return true }
+    if n + 1 == NOBLOCK_LEN { return noblock_tail(s, start, i, n, i + 1) }
+    if n == NOBLOCK_LEN + 1 { return noblock_tail(s, start, i + 1, n, i) }
+    if n != NOBLOCK_LEN { return false }
+    if noblock_tail(s, start, i + 1, n, i + 1) { return true }
+    i + 1 < n && folded(cbyte(s, start + i)) == noblock_byte(i + 1)
+        && folded(cbyte(s, start + i + 1)) == noblock_byte(i)
+        && noblock_tail(s, start, i + 2, n, i + 2)
+}
+
+/// Parse the storage safety word without changing other options' grammar.
+/// Look through the entire line, even after `--`. No value or alias can
+/// turn it off: the only enabled spelling is one bare lowercase word.
+pub fn noblock_mode() -> u64 {
+    let r = response(7)
+    if r == 0 { return NOBLOCK_OFF }
+    let s = word(r + 8)
+    if s == 0 { return NOBLOCK_OFF }
+    var mode = NOBLOCK_OFF
+    var at: u64 = 0
+    while cbyte(s, at) != 0 {
+        if cmd_space(cbyte(s, at)) { at += 1; continue }
+        let start = at
+        var key_end: u64 = start
+        while cbyte(s, at) != 0 && !cmd_space(cbyte(s, at)) {
+            if key_end == at && cbyte(s, at) != 61 { key_end += 1 }
+            at += 1
+        }
+        if at - start == NOBLOCK_LEN {
+            var i: u64 = 0
+            while i < NOBLOCK_LEN && cbyte(s, start + i) == noblock_byte(i) { i += 1 }
+            if i == NOBLOCK_LEN {
+                if mode == NOBLOCK_ON { return NOBLOCK_BAD }
+                mode = NOBLOCK_ON
+                continue
+            }
+        }
+        if bad_noblock(s, start, key_end - start) { return NOBLOCK_BAD }
+    }
+    mode
+}
+
 /// The kernel's command line (Limine's `cmdline`, px15): its length in
 /// bytes, 0 without a response or a line.
 pub fn cmdline_len() -> u64 {
