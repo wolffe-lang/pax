@@ -176,6 +176,12 @@ pub const RESCHED: u64 = 64
 pub fn put(rec: u64, off: u64, v: u64) {
     unsafe { ((rec + off) as *u64).write_volatile(v) }
 }
+pub fn poked(rec: u64) -> u64 {
+    unsafe { ((rec + POKED) as *u64).atomic_load(Order.relaxed) }
+}
+pub fn put_poked(rec: u64, v: u64) {
+    unsafe { ((rec + POKED) as *u64).atomic_store(v, Order.relaxed) }
+}
 pub fn set_current(s: u64) {
     put(mine(), CURRENT, s)
 }
@@ -198,13 +204,13 @@ fn make(i: u64, w: u64) {
     note_idle(i, true)
 }
 pub fn resched(i: u64) {
-    percpu.put(record(i), percpu.POKED, 1)
+    percpu.put_poked(record(i), 1)
     note_poked(i, true)
     apic.send_fixed(apic_of(i), 0xf1)
 }
 pub fn took_resched() {
     percpu.count(percpu.RESCHED)
-    percpu.put(percpu.mine(), percpu.POKED, 0)
+    percpu.put_poked(percpu.mine(), 0)
     note_poked(percpu.index(), false)
 }
 '''
@@ -224,8 +230,8 @@ CASES = [
     ('a POKED set with no note_poked: red', [(M, '    note_poked(i, true)\n', '')], 'resched: POKED written with no note_poked'),
     ('a POKED clear with no note_poked: red', [(M, '    note_poked(percpu.index(), false)\n', '')],
      'took_resched: POKED written with no note_poked'),
-    ('the update before the write: red', [(M, '    percpu.put(record(i), percpu.POKED, 1)\n    note_poked(i, true)\n',
-                                           '    note_poked(i, true)\n    percpu.put(record(i), percpu.POKED, 1)\n')], 'resched: POKED written'),
+    ('the update before the write: red', [(M, '    percpu.put_poked(record(i), 1)\n    note_poked(i, true)\n',
+                                           '    note_poked(i, true)\n    percpu.put_poked(record(i), 1)\n')], 'resched: POKED written'),
     ('the update past a return: red', [(M, '    percpu.put(w, percpu.CURRENT, percpu.IDLE_SLOT)\n',
                                         '    percpu.put(w, percpu.CURRENT, percpu.IDLE_SLOT)\n    if i == 9 { return }\n')],
      'make: CURRENT written with no note_idle'),
@@ -249,6 +255,24 @@ CASES = [
     ('share not reading the poked mask: red', [(D, ' & !smp.poked_mask()', '')], 'share does not read `smp.poked_mask(`'),
     ('the masks named elsewhere: red', [(D, 'pub fn share() {\n', 'pub fn share() {\n    let _w = pax_cpu_masks\n')],
      'pax_cpu_masks named outside'),
+    ('a POKED set by the plain put, with its update: green', [(M, '    percpu.put_poked(record(i), 1)\n', '    percpu.put(record(i), percpu.POKED, 1)\n')], None),
+    ('a POKED set by the plain put with no note_poked: red', [(M, '    percpu.put_poked(record(i), 1)\n    note_poked(i, true)\n',
+                                                               '    percpu.put(record(i), percpu.POKED, 1)\n')], 'resched: POKED written with no note_poked'),
+    ('a new setter of CURRENT called with no note_idle: red', [(P, 'pub fn count(', 'pub fn put_running(rec: u64, v: u64) {\n    unsafe { ((rec + CURRENT) as *u64).atomic_store(v, Order.release) }\n}\npub fn count('),
+                                                                (D, 'pub fn share() {\n', 'fn boot() {\n    percpu.put_running(percpu.mine(), 0)\n}\npub fn share() {\n')],
+     'boot: CURRENT written with no note_idle'),
+    ('a setter that exchanges POKED, called with no note_poked: red', [(P, 'pub fn count(', 'pub fn take_poked(rec: u64) -> u64 {\n    unsafe { ((rec + POKED) as *u64).atomic_xchg(0, Order.seq_cst) }\n}\npub fn count('),
+                                                                        (D, 'pub fn share() {\n', 'fn boot() {\n    let _p = percpu.take_poked(percpu.mine())\n}\npub fn share() {\n')],
+     'boot: POKED written with no note_poked'),
+    ('a setter that stores through a pointer it names: red', [(P, 'pub fn count(', 'pub fn hide(rec: u64) {\n    let p = (rec + POKED) as *u64\n    unsafe { p.atomic_store(1, Order.relaxed) }\n}\npub fn count(')],
+     'hide: names POKED and stores in a way the census cannot read'),
+    ('a raw store of a record word at a variable offset in kernel/percpu: red', [(P, 'pub fn count(', 'pub fn put_at(rec: u64, k: u64) {\n    unsafe { ((rec + k) as *u64).atomic_store(1, Order.relaxed) }\n}\npub fn count(')],
+     'put_at: a raw store at `rec + k`'),
+    ('a raw store to POKED outside kernel/percpu: red', [(D, 'pub fn share() {\n', 'fn boot() {\n    unsafe { ((percpu.mine() + percpu.POKED) as *u64).atomic_store(1, Order.relaxed) }\n}\npub fn share() {\n')],
+     'boot: a raw store to the record\'s POKED outside kernel/percpu'),
+    ('share asks a record by its own accessor: red', [(D, '    let m = smp.idle_mask() & !smp.poked_mask()\n',
+                                                        '    let m = smp.idle_mask() & !smp.poked_mask()\n    let r = percpu.poked(m)\n')],
+     'share reads a processor\'s record (`percpu.poked(`)'),
     ('a comment naming a write is not one: green', [(D, 'pub fn share() {\n', 'pub fn share() {\n    // percpu.put(r, percpu.POKED, 1)\n')], None),
 ]
 
