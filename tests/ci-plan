@@ -400,7 +400,7 @@ expect("P2 the other credential probes stay mpx5-users' (px47: the suites build 
 # px62: the mapping, FIFO and lock probes and their builder are
 # mpx3-maps' alone; the modules they exercise reach it with @user.
 expect("P2 the maps probes reach mpx3-maps (and mpx5-users, which reads user/elf) (px62)",
-       plan(["user/elf/maps.c", "user/elf/fifos.c"], **pr), "pr", ["mpx3-maps", "mpx5-users"])
+       plan(["user/elf/maps.c", "user/elf/fifos.c", "user/elf/tables.c"], **pr), "pr", ["mpx3-maps", "mpx5-users"])
 expect("P2 the maps probes' builder is mpx3-maps' alone (px62)", plan(["tools/mkmaps"], **pr), "pr", ["mpx3-maps"])
 # px88: the musl probes and their builder are mpx5-forks' alone; the
 # modules they exercise reach it with @user.

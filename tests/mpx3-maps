@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx3-maps — px62: mremap (pax#127), mappings of files and shared
-# memory (pax#128), FIFOs and flock (pax#108). Two static glibc probes run
+# memory (pax#128), FIFOs and flock (pax#108). Three static glibc probes run
 # on PAX and on Linux and are compared byte for byte:
 #
 #   - maps (user/elf/maps.c, tools/mkmaps): mremap grown in place into a
@@ -26,7 +26,13 @@
 #     calls; flock: s254's `[os.fs.lock]` rows as their calls, the
 #     errnos, dup and fork sharing a lock, a lock that waits, a signal
 #     ending it, a conversion LOCK_NB refuses, and FIFOs, directories
-#     and pipes locked.
+#     and pipes locked;
+#   - tables (user/elf/tables.c, pax#1131): the page tables behind memory
+#     that a program gives back are given back too, in each of ten ways to
+#     map and unmap; its addresses do not run out; and with other threads
+#     running (four processors) no byte is lost and no page is there after
+#     its munmap. A row that is wrong prints figures, which differ from
+#     Linux's line.
 #
 # Each runs as root and again as 1000:1000 through px39's `as` (px47: every
 # suite as a user), in /t, which the image gives the user. The Linux side
@@ -36,8 +42,8 @@
 #   tests/mpx3-maps [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
 #
-# Images, per tier: maps-<session>.iso for the four sessions (maps, fifos,
-# maps-user, fifos-user), one kernel, kmain_console. Assertions, per tier,
+# Images, per tier: maps-<session>.iso for the six sessions (maps, fifos,
+# tables, and each as the user), one kernel, kmain_console. Assertions, per tier,
 # firmware and session:
 #   T0 build: kmain_console built; every program static; the images built
 #      (digests printed); the Linux side ran every session.
@@ -48,7 +54,8 @@
 #      something else, held to their text: MREMAP_FIXED and
 #      MREMAP_DONTUNMAP refused, -22 (R-px62-2).
 #   T3 -ENOSYS only for set_robust_list (273) and rseq (334); the refusal
-#      lines exactly those two mremap flags' (maps) and none (fifos);
+#      lines exactly those two mremap flags' (maps), the mapping larger
+#      than the memory (tables) and none (fifos);
 #      nobody killed (every fault is the probe's own handler's).
 #   T4 everything given back: the frames line as many frames free after
 #      init's end as before the first program; the tree's line as many
@@ -90,10 +97,11 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
 
-SESSIONS="maps fifos maps-user fifos-user"
-prog_of() { case $1 in maps*) echo maps ;; *) echo fifos ;; esac; }
+SESSIONS="maps fifos tables maps-user fifos-user tables-user"
+prog_of() { case $1 in maps*) echo maps ;; tables*) echo tables ;; *) echo fifos ;; esac; }
 user_of() { case $1 in *-user) echo 1 ;; *) echo 0 ;; esac; }
 REFUSE_MAPS='syscall 25: refused: MREMAP_DONTUNMAP (PAX keeps no emptied old range), -22|syscall 25: refused: MREMAP_FIXED (PAX moves a mapping only to where it chooses), -22'
+REFUSE_TABLES='syscall 9: refused: out of frames, -12'
 TILDE_MAPS='~fixed: MREMAP_FIXED to a new address: -22
 ~dontunmap: MREMAP_DONTUNMAP: -22'
 REMAP_LINE='mremap: 11 served, 2 grown in place, 5 moved'
@@ -145,7 +153,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" cat > "$work/bore.txt" || why+=" tools/mkboreutils;"
     sed 's/^/  program: /' "$work/probes.txt" >&2
     : > "$work/none.keys"
-    for f in "$work/bin/maps" "$work/bin/fifos" "$work/bin/as" "$work/bore/cat"; do
+    for f in "$work/bin/maps" "$work/bin/fifos" "$work/bin/tables" "$work/bin/as" "$work/bore/cat"; do
         r=$(static_ok "$f") || why+=" $r;"
     done
     for s in $SESSIONS; do
@@ -190,7 +198,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS T0 (build): kmain_console built ($tiers), every program static, four images a tier" || bad "T0 (build):$why"
+        [ -z "$why" ] && say "PASS T0 (build): kmain_console built ($tiers), every program static, six images a tier" || bad "T0 (build):$why"
         exit "$fail"
     fi
     if [ "$(uname -s)" != Linux ]; then
@@ -198,7 +206,7 @@ if [ -z "$images" ]; then
     else
         why+=$(linux_side "$work")
     fi
-    [ -z "$why" ] && say "PASS T0: kmain_console built ($tiers), every program static, four images a tier, Linux ran four sessions, each in a throwaway container" || bad "T0:$why"
+    [ -z "$why" ] && say "PASS T0: kmain_console built ($tiers), every program static, six images a tier, Linux ran six sessions, each in a throwaway container" || bad "T0:$why"
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx3-maps build (T0): PASS (no boot: --no-boot)" || say "mpx3-maps build: FAIL"
@@ -241,9 +249,11 @@ for leg in $legs; do
                 for t in T1 T3 T4 T6; do bad "$t $id: no image"; done
                 continue
             fi
-            hrc=0
+            hrc=0 cpus=()
+            # its threads need processors to meet on; a caller's PAX_SMP stands
+            [ "$p" != tables ] || [ -n "${PAX_SMP:-}" ] || cpus=(--qemu -smp --qemu 4)
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 600 \
-                --elf "$elf" --marker 'halt|PANIC .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
+                --elf "$elf" --marker 'halt|PANIC .*' ${cpus[@]+"${cpus[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "$s" "$hrc"
             norm=$log.norm; serial_norm "$log" > "$norm"
 
@@ -262,7 +272,8 @@ for leg in $legs; do
             pst=$(sed -n -E 's/^user: [^ ]+ pid 1 (exit_group|exit) ([0-9]+) after .*/\2/p' "$norm" | head -n 1)
             lst=$(cat "$lx/$s.tty.rc" 2>/dev/null)
             [ "$pst" = "$lst" ] || why+=" exit '$pst' on PAX, '$lst' on Linux;"
-            [ "$(wc -l < "$out.cmp" | tr -d ' ')" -gt 20 ] || why+=" fewer than 21 lines;"
+            least=21; [ "$p" != tables ] || least=13
+            [ "$(wc -l < "$out.cmp" | tr -d ' ')" -ge "$least" ] || why+=" fewer than $least lines;"
             grep -qx "$p: done" "$out.cmp" || why+=" no '$p: done';"
             [ -z "$why" ] && say "PASS T1 $id: $(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to Linux's ($(sha256_of "$out.cmp" | cut -c1-12)…), exit $pst" || bad "T1 $id:$why"
 
@@ -277,7 +288,7 @@ for leg in $legs; do
             ns=$(sed -n -E 's/^.*user: [^ ]+ pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$norm" | sort -un | paste -sd' ' -)
             [ "$ns" = "273 334" ] || why+=" -ENOSYS for '$ns', not '273 334';"
             rf=$(grep ': refused: ' "$norm" | sed -E 's/^.*user: [^ ]+ pid [0-9]+ //' | LC_ALL=C sort -u | paste -sd'|' -)
-            wr=; [ "$p" != maps ] || wr=$REFUSE_MAPS
+            wr=; [ "$p" != maps ] || wr=$REFUSE_MAPS; [ "$p" != tables ] || wr=$REFUSE_TABLES
             [ "$rf" = "$wr" ] || why+=" refusals '$rf', not '$wr';"
             kl=$(grep -c 'user: [^ ]* pid [0-9]* killed: ' "$norm")
             [ "$kl" = 0 ] || why+=" $kl killed: $(grep -m2 ' killed: ' "$norm" | tr '\n' '|');"

@@ -1668,8 +1668,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px62: mappings, FIFOs and locks (pax#127, #128, #108). Two static
-  # glibc probes (user/elf/maps.c, fifos.c; tools/mkmaps) as pid 1 on PAX
+  # px62: mappings, FIFOs and locks (pax#127, #128, #108). Three static
+  # glibc probes (user/elf/maps.c, fifos.c, tables.c; tools/mkmaps) as pid 1 on PAX
   # and in a throwaway container on Linux, root and 1000:1000:
   # tests/mpx3-maps: the build (T0), the outputs byte-identical (T1),
   # PAX's named answers (T2), -ENOSYS and refusals (T3), every frame
