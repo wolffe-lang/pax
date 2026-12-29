@@ -2087,6 +2087,47 @@ volume whose log a second boot replays and whose refused block is written exactl
 one retry), no refused write queued again in any row; and an inode table block given up (meta-1): the volume read-only, its
 line, a create and a write answering EROFS, the data on the disk and the inode as it was.
 
+## A read asks only for what the cache can hold (pax#1208)
+
+A read of a file on a disk waits off the kernel lock at its start: it queues the blocks the cache lacks, gives the lock
+back and starts again, at most 256 times. Large reads did that a window of 64 blocks at a time and moved a window into
+the file's pages only when all of it was there. With fewer usable buffers than that, its blocks took each other's
+buffers and every start read the window again. That happened beside a disk that refuses writes, and on a disk that works
+beside a program that writes a long file, when the cache is full of its changed data. Reads of 64 KiB fared worst:
+each asked for its 16 blocks and 32 more of read-ahead, whatever was free, and each had its own 256 starts. The window
+pushed out the inode, the descriptor and the block map as well, so every start read those in place, under the kernel
+lock, and a read made in place first finishes the request the disk's driver has.
+
+`kernel/tree`'s `prime_read` now does four things at each start:
+
+- The pages at the window's head that have come are taken into the file's pages at once.
+- The page the wait was for, asked for and neither there nor coming (`kernel/block`'s `standing`: AWAY), was lost: its
+  read failed, or another caller got its buffer. It is asked for once more, off the lock; lost again, it is read the
+  plain way, under the lock, and the window is one page after that. A plain read that fails ends the read there.
+- Only what fits is asked for (`kernel/ext2`'s `rprefetch`): the clean buffers (`clean`) less five, for the
+  lookups between two waits, and less those the read is about to copy from. The window doubles, up to 64 pages, after a
+  start that took a page.
+- When nothing fits, changed file data is queued to be written and waited for, as at a write's start (`make_room`), on
+  the disk that has a request (`working`). When there is none either, the read goes on under the lock, as after its last
+  round.
+
+A read of at most 256 KiB is held to what fits from its first start, its read-ahead too. When all it needs fits, it uses
+the block buffers directly, as before. It comes to `prime_read` when it does not fit, or when it has waited and one of
+its blocks is neither there nor coming. The 256 rounds stay above all of it: a disk that never answers,
+a cache with one usable buffer a round, and a writer that takes every buffer that comes free still end there.
+
+A touch of a mapped file and a program's start fetch a page at a time (`prefetch`), with at most 64 waits of their own for
+each. They ask for no more than fits either; when nothing fits, waiting writes go first, and when there are none the page
+is read under the lock at once. Before, page and lookups took each other's buffer through all 64 waits: a program of 200
+pages started in 5 s and 37,000 reads. A page that cannot be read is still asked for 64 times there.
+
+The lookups are not changed: an inode or a block of the map that is missing is read in place, under the kernel lock
+(pax#970).
+
+tests/mpx6-ext2's E15 runs tests/mpx6-ext2.d/readonce.py: how often a disk is asked for a block of a file read once, in
+calls of 1 MiB and of 64 KiB, alone, beside a writer on the same disk and on another, and with one block that cannot be
+read. The rows of a disk that refuses writes hold the other disk to the same limit.
+
 ## A metadata block that cannot be read answers EIO, never absence (pax#926)
 
 On a plain ext2 or ext3 volume (no extents) a failed read of the file system's own blocks was taken for an answer.
