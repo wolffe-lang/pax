@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A read waits for its inode and block map off the kernel lock, as it does for its data.** One that was missing from the cache was
+  read in place with the lock held, behind whatever the disk was doing, a flush included, and every other processor that
+  entered the kernel waited too. A waiting read also keeps the few buffers it needs next, so a busy writer cannot take them
+  (pax#970, its first step, for `read` and `pread64`; opening files, page faults and starting programs are not changed yet).
+
 - **Reading a file while another program writes is fast again, and no longer holds up the whole machine.** Beside a program that
   writes a long file on the same disk, a program that reads in small pieces got a MiB in 5 to 22 seconds instead of 0.04; now it
   gets it in 0.05 to 0.06. When the disk cache was full of data waiting to be written, a read asked for its blocks hundreds of
