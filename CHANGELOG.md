@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Clocks no longer gain 1.3 seconds a day.** CLOCK_MONOTONIC, CLOCK_REALTIME, file times and the kernel log's times counted
+  each 10 ms tick as 10.000151 ms, the length of a timer that PAX no longer takes its tick from. They ran 15 parts in a million
+  ahead of the kernel's own clock. A tick now has one length everywhere, and a check holds every module to it (pax#1193). Times
+  already stored in files and the date read from the machine's clock at boot do not move; only what is counted from boot does.
+
 - **A missing early screen mapping no longer stops boot.** Before clearing the screen, PAX checks the loader's
   mappings over every row, including padding. If the console cannot draw safely yet, it keeps the text and
   replays it once the kernel maps the framebuffer itself.
