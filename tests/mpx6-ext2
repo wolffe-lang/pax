@@ -143,7 +143,9 @@
 #      call fails as hung. Its self-test (the judges, no boot) first.
 #   E15 (pax#923, every tier of rows) a disk that refuses writes (QEMU's
 #      blkdebug on the blocks a row names): tests/mpx6-ext2.d/giveup.py's rows
-#      and mapped.py's blk rows (their headers have each), on the first tier's
+#      and mapped.py's blk rows (their headers have each), and readonce.py's (two
+#      disks that work: how often a block of a file read once is asked for,
+#      beside a program that writes, and with one unreadable), on the first tier's
 #      kernel, BIOS, one boot a row (jnl two): the other disk's reads and a
 #      program on it never fail for want of a buffer, with plain writes of
 #      6 MiB or a 3 MiB shared mapping on the refusing disk; what it refused is
@@ -550,17 +552,24 @@ local tier gk gw
 tier=$(echo $tiers | cut -d' ' -f1)
 gk=$images/$tier/kmain_console.elf gw=$PAX_BUILD/mpx6-ext2-giveup
 rm -rf "$gw" && mkdir -p "$gw"
-if ! python3 -I "$D/giveup.py" --selftest > "$gw/selftest.log" 2>&1 || ! python3 -I "$D/mapped.py" --selftest >> "$gw/selftest.log" 2>&1; then
+if ! python3 -I "$D/giveup.py" --selftest > "$gw/selftest.log" 2>&1 || ! python3 -I "$D/mapped.py" --selftest >> "$gw/selftest.log" 2>&1 ||
+    ! python3 -I "$D/readonce.py" --selftest >> "$gw/selftest.log" 2>&1; then
     bad "E15 selftest: $(tail -n 6 "$gw/selftest.log" | tr '\n' '|')"
     return
 elif [ ! -f "$gk" ]; then
     bad "E15: no $tier kernel at $gk"
     return
 fi
-# both always run, so every row reports whether or not the other script's rows pass
-local grc=0 mrc=0
+# all three always run, so every row reports whether or not another script's rows pass
+local grc=0 mrc=0 orc=0
 python3 -I "$D/giveup.py" "$gk" "$gw/giveup" --label "$tier" --firmware bios || grc=$?
 python3 -I "$D/mapped.py" "$gk" "$gw/mapped" --label "$tier" --rows blk-3m-1,blk-3m-4,blk-256k-1 --firmware bios || mrc=$?
+python3 -I "$D/readonce.py" "$gk" "$gw/readonce" --label "$tier" --firmware bios || orc=$?
+if [ "$orc" = 0 ]; then
+    say "PASS E15 $tier bios: a file read once asks its disk for a block at most 8 times, beside a program that writes a long file on the same disk or another; a block that cannot be read costs the 40 before it nothing"
+else
+    bad "E15 $tier bios: readonce.py exit $orc (its named rows above)"
+fi
 if [ "$grc" = 0 ] && [ "$mrc" = 0 ]; then
     say "PASS E15 $tier bios: a disk that refuses writes takes no other disk's reads; what it refused is given up after three turns or for room, counted by device in the log and /proc, reported by every fsync, syncfs and sync of its volume; a block of metadata given up makes its volume read-only; a refusal that heals loses nothing; a journal's log outlives it"
 else
