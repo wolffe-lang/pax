@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Renew the Ubuntu runner lock from a published runner image SBOM and signed packages.
+
+The workflow gives the requested sets; the SBOM gives installed versions only.
+Ubuntu's signed indexes give package metadata, not the SBOM or the live archive.
+Use --diff to write to stdout and review the result before replacing the lock.
+"""
+import argparse
+from collections import defaultdict
+from functools import cmp_to_key
+import hashlib
+import itertools
+import json
+import lzma
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.parse import unquote
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ARCHIVE = 'https://snapshot.ubuntu.com/ubuntu'
+KEY = 'F6ECB3762474EDA9D21B7022871920D1991BC93C'  # Ubuntu Archive Automatic Signing Key (2018)
+SUITES = ('noble', 'noble-updates', 'noble-security')
+COMPONENTS = ('main', 'restricted', 'universe', 'multiverse')
+PACKAGE = re.compile(r'([a-z0-9][a-z0-9.+-]*)(?::(any|native|amd64))?(?: \((<<|<=|=|>=|>>) ([^ )]+)\))?\Z')
+SAFE = re.compile(r'[a-z0-9][a-z0-9+.-]*\Z')
+
+
+class Invalid(ValueError):
+    pass
+
+
+def fetch(url, out):
+    if out.exists():
+        return
+    part = out.with_suffix(out.suffix + '.part')
+    subprocess.run(['curl', '--disable', '--fail', '--silent', '--show-error', '--location',
+                    '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '10',
+                    '--speed-limit', '1', '--speed-time', '60', '--output', part, url], check=True)
+    part.replace(out)
+
+
+def sbom_packages(archive):
+    # SPDX can be several hundred MB. Read its package array in chunks, not as a whole JSON document.
+    decoder = json.JSONDecoder()
+    with zipfile.ZipFile(archive) as z, z.open('sbom.json') as raw:
+        import io
+        with io.TextIOWrapper(raw, encoding='utf-8') as f:
+            prefix = f.read(65536)
+            match = re.search(r'"packages"\s*:\s*\[', prefix)
+            if not match:
+                raise Invalid('SBOM packages array not found')
+            pending = prefix[match.end():]
+            while True:
+                pending = pending.lstrip(' \r\t\n,')
+                if pending.startswith(']'):
+                    return
+                try:
+                    obj, end = decoder.raw_decode(pending)
+                except json.JSONDecodeError:
+                    chunk = f.read(65536)
+                    if not chunk or len(pending) > 2 * 1024 * 1024:
+                        raise Invalid('truncated SBOM or oversize SPDX package')
+                    pending += chunk
+                    continue
+                yield obj
+                pending = pending[end:]
+
+
+def image_status(archive):
+    installed = {}
+    for obj in sbom_packages(archive):
+        for location in obj.get('externalRefs', []):
+            if location.get('referenceType') != 'purl':
+                continue
+            purl = location['referenceLocator']
+            m = re.match(r'pkg:deb/ubuntu/([^@]+)@([^?]+)\?arch=(amd64|all)&distro=ubuntu-24\.04(?:&|$)', purl)
+            if m and 'var/lib/dpkg/status' in obj.get('sourceInfo', ''):
+                name, version = map(unquote, m.groups()[:2])
+                if name in installed and installed[name] != version:
+                    raise Invalid(f'contradictory image versions for {name}')
+                installed[name] = version
+    if not {'apt', 'dpkg', 'libc6', 'binutils'} <= installed.keys():
+        raise Invalid('SBOM does not provide the amd64 runner dpkg inventory')
+    return installed
+
+
+def verify_release(path, suite, keyring):
+    proc = subprocess.run(['gpgv', '--status-fd', '1', '--keyring', keyring, path], check=True, text=True,
+                          stdout=subprocess.PIPE)
+    if f'[GNUPG:] VALIDSIG {KEY} ' not in proc.stdout:
+        raise Invalid(f'{suite}: unexpected signing fingerprint')
+    entries = {}
+    in_hashes = False
+    valid_suite = False
+    for line in path.read_text().splitlines():
+        if line == f'Suite: {suite}':
+            valid_suite = True
+        if not line.startswith(' '):
+            in_hashes = line == 'SHA256:'
+        elif in_hashes:
+            digest, size, name = line.split()
+            entries[name] = (digest, int(size))
+    if not valid_suite:
+        raise Invalid(f'{suite}: unexpected signed suite')
+    return entries
+
+
+def deb822(path):
+    record = {}
+    with lzma.open(path, 'rt', encoding='utf-8') as f:
+        for line in f:
+            if not line.strip():
+                if record:
+                    yield record
+                record = {}
+            elif not line.startswith((' ', '\t')):
+                field, value = line.rstrip('\n').split(':', 1)
+                record[field] = value.strip()
+    if record:
+        yield record
+
+
+def versions(a, b):
+    # Debian Policy 5.6.12: compare epoch, upstream and revision in that order.
+    def split(v):
+        epoch, _, rest = v.rpartition(':')
+        main, sep, rev = rest.rpartition('-')
+        return int(epoch or 0), main if sep else rev, rev if sep else '0'
+
+    def order(c):
+        return -1 if c == '~' else 0 if not c else ord(c) if c.isalpha() else ord(c) + 256
+
+    def part(x, y):
+        while x or y:
+            xn = re.match(r'[^0-9]*', x)[0]
+            yn = re.match(r'[^0-9]*', y)[0]
+            for p, q in itertools.zip_longest(xn, yn, fillvalue=''):
+                if order(p) != order(q):
+                    return order(p) - order(q)
+            x, y = x[len(xn):], y[len(yn):]
+            xd = re.match(r'[0-9]*', x)[0]
+            yd = re.match(r'[0-9]*', y)[0]
+            n, m = int(xd or '0'), int(yd or '0')
+            if n != m:
+                return n - m
+            x, y = x[len(xd):], y[len(yd):]
+        return 0
+
+    x, y = split(a), split(b)
+    return (x[0] - y[0]) or part(x[1], y[1]) or part(x[2], y[2])
+
+
+def alternatives(text):
+    for group in text.split(','):
+        if not group.strip():
+            continue
+        parsed = []
+        for value in group.split('|'):
+            m = PACKAGE.fullmatch(value.strip())
+            if not m:
+                raise Invalid(f'unhandled binary dependency: {value}')
+            parsed.append((m[1], m[3], m[4]))
+        yield parsed
+
+
+def fits(have, relation, want):
+    if relation is None:
+        return True
+    if not have:
+        return False
+    n = versions(have, want)
+    return {'<<': n < 0, '<=': n <= 0, '=': n == 0, '>=': n >= 0, '>>': n > 0}[relation]
+
+
+def load_index(date, keyring, downloads):
+    index = defaultdict(dict)
+    proof = {}
+    for suite in SUITES:
+        base = f'{ARCHIVE}/{date}/dists/{suite}'
+        release = downloads / f'{suite}.InRelease'
+        fetch(f'{base}/InRelease', release)
+        signed = verify_release(release, suite, keyring)
+        proof[suite] = hashlib.sha256(release.read_bytes()).hexdigest()
+        for component in COMPONENTS:
+            rel = f'{component}/binary-amd64/Packages.xz'
+            path = downloads / f'{suite}-{component}.xz'
+            fetch(f'{base}/{rel}', path)
+            with path.open('rb') as f:
+                actual = hashlib.file_digest(f, 'sha256').hexdigest(), path.stat().st_size
+            if actual != signed.get(rel):
+                raise Invalid(f'{suite}/{rel}: archive differs from signed index')
+            for p in deb822(path):
+                if p['Architecture'] not in ('amd64', 'all'):
+                    continue
+                keep = ('Package', 'Version', 'Architecture', 'Filename', 'Size', 'SHA256',
+                        'Depends', 'Pre-Depends', 'Provides', 'Multi-Arch')
+                name, version = p['Package'], p['Version']
+                old = index[name].get(version)
+                if old and old['SHA256'] != p['SHA256']:
+                    raise Invalid(f'{name}={version}: signed indexes disagree on the digest')
+                index[name].setdefault(version, {k: p[k] for k in keep if k in p} | {'suite': suite})
+    return index, proof
+
+
+def resolve(request, index, image):
+    """Keep the runner's installed versions; select explicit file versions for additions.
+
+    Resolve Pre-Depends and Depends, in that order, not Recommends. APT
+    independently checks the closure (including Conflicts and Breaks) in CI.
+    The generator stops on an unresolved edge rather than using a live index.
+    """
+    newest = {n: max(choices, key=cmp_to_key(versions)) for n, choices in index.items()}
+    provider = defaultdict(list)
+    for pkg, version in sorted(image.items()):
+        choices = index.get(pkg, {})
+        # Only signed metadata for the installed version proves a virtual dependency.
+        record = choices.get(version, {})
+        for group in alternatives(record.get('Provides', '')):
+            for virtual, _, ver in group:
+                provider[virtual].append((pkg, ver))
+    selected = {}
+    pending = []
+
+    def pin(name, version):
+        if name in selected:
+            if selected[name] != version:
+                raise Invalid(f'{name}: unsatisfiable exact pins {selected[name]} and {version}')
+            return
+        if version not in index.get(name, {}):
+            raise Invalid(f'{name}={version}: absent from the signed snapshot')
+        if name in image and versions(image[name], version) > 0:
+            raise Invalid(f'{name}: exact version {version} would downgrade the image from {image[name]}')
+        selected[name] = version
+        pending.append(name)
+
+    for name in request:
+        if name not in image:
+            if name not in newest:
+                raise Invalid(f'{name}: not present in image or snapshot')
+            pin(name, newest[name])
+    exact = defaultdict(dict)
+    for current in pending:
+        e = index[current][selected[current]]
+        for field in ('Pre-Depends', 'Depends'):
+            for group in alternatives(e.get(field, '')):
+                # An installed option is preferred to a new package. Exact real-package
+                # edges are always part of the lock, even if already installed now.
+                def present(dep):
+                    name, cmp, want = dep
+                    if name in selected or name in image:
+                        return fits(selected.get(name, image.get(name)), cmp, want)
+                    return any(p not in selected and fits(ver, cmp, want) for p, ver in provider[name])
+
+                choice = next((d for d in group if present(d)), None)
+                if choice is None:
+                    choice = next((d for d in group if d[0] in newest and d[0] not in selected and
+                                   ((d[1] == '=' and d[2] in index[d[0]]) or
+                                    (d[1] != '=' and fits(newest[d[0]], d[1], d[2])))), None)
+                if choice is None:
+                    raise Invalid(f'{current}={selected[current]}: cannot resolve {group}')
+                name, cmp, want = choice
+                if cmp == '=' and name in index:
+                    pin(name, want)
+                    exact[current][name] = want
+                elif not present(choice):
+                    pin(name, newest[name])
+    rows = {}
+    for name, version in selected.items():
+        p = index[name][version]
+        rows[name] = dict(arch=p['Architecture'], version=version, bytes=int(p['Size']), sha256=p['SHA256'],
+                          path=p['Filename'], suite=p['suite'], exact=exact[name])
+    return dict(debs=sorted(selected), image={name: image[name] for name in request if name not in selected}), rows
+
+
+def requested(workflow):
+    text = workflow.read_text()
+    commands = re.findall(r'^          sudo apt-get install -y -q --no-install-recommends (.+)$', text, re.M)
+    commands += re.findall(r'^ +run: python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" (.+)$', text, re.M)
+    sets = sorted({tuple(sorted(words.split())) for words in commands})
+    if not sets or any(not all(SAFE.fullmatch(p) for p in names) for names in sets):
+        raise Invalid('no valid runner package requests in the workflow')
+    return sets
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--snapshot', required=True, help='UTC date, e.g. 20261216T000000Z')
+    p.add_argument('--runner', required=True, help='GitHub runner image release, e.g. ubuntu24/20261129.29')
+    p.add_argument('--keyring', type=Path, default=Path('/usr/share/keyrings/ubuntu-archive-keyring.gpg'))
+    p.add_argument('--downloads', type=Path, help='reuse downloads here, still verify the signed hashes')
+    p.add_argument('--diff', action='store_true', help='emit the candidate lock to stdout instead of writing it')
+    args = p.parse_args()
+    if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', args.snapshot) or not re.fullmatch(r'ubuntu24/[0-9]{8}\.[0-9]+', args.runner):
+        p.error('give a UTC snapshot date and the published Ubuntu 24.04 runner release')
+    with tempfile.TemporaryDirectory(prefix='pax-renew-packages-') as tmp:
+        downloads = args.downloads or Path(tmp)
+        downloads.mkdir(parents=True, exist_ok=True)
+        sbom = downloads / (args.runner.replace('/', '-') + '.zip')
+        fetch(f'https://github.com/actions/runner-images/releases/download/{args.runner}/sbom.ubuntu-24.04.json.zip', sbom)
+        with sbom.open('rb') as f:
+            sbom_sha = hashlib.file_digest(f, 'sha256').hexdigest()
+        image = image_status(sbom)
+        print(f'{args.runner}: {len(image)} installed packages', file=sys.stderr)
+        indexes, proof = load_index(args.snapshot, args.keyring.absolute(), downloads)
+        sets, packages = {}, {}
+        for request in requested(ROOT / '.github/workflows/ci.yml'):
+            key = ' '.join(request)
+            try:
+                sets[key], rows = resolve(request, indexes, image)
+            except Invalid as exc:
+                raise Invalid(f'{key}: {exc}') from exc
+            for name, row in rows.items():
+                if name in packages and packages[name] != row:
+                    raise Invalid(f'{name}: different versions across package sets')
+                packages[name] = row
+        lock = dict(schema=1, arch='amd64', snapshot=args.snapshot, runner=args.runner, runner_sbom_sha256=sbom_sha,
+                    inrelease_sha256=proof, sets=sets, packages=packages)
+        print(f'{len(sets)} sets, {len(packages)} packages, {sum(p["bytes"] for p in packages.values())} bytes', file=sys.stderr)
+        body = json.dumps(lock, sort_keys=True, indent=2) + '\n'
+        if args.diff:
+            sys.stdout.write(body)
+        else:
+            path = ROOT / 'tools/ci-packages.lock.json'
+            part = path.with_suffix('.tmp')
+            part.write_text(body)
+            part.replace(path)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f'renew-ci-packages: {exc}')
