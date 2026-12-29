@@ -31,6 +31,9 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
   TWICE   (same, other) in each size of call, the median MiB asks for a block at most TWICE (2) times: what a waiting read
           asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asks 2.2 to 2.9 times
           in small calls beside a writer, one that does at most 1.5, under KVM and the emulator
+  KEPT    (same, other) of the waits off the lock of all calls, none came back to find a buffer it had kept given to
+          another block, but for one on each processor each time a call that found no other buffer took them all. It
+          is counted by blocks, not by time, so a host's speed does not change it
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
@@ -168,6 +171,10 @@ def judge(row, text, problem=""):
                   " ".join(f"{c}k: median {x:g} pages of 256;" for c, x, _y in under) + f" want at most {UNDER}")
             bound("TWICE", all(statistics.median(v) <= TWICE for v in per.values() if v),
                   " ".join(f"{c}k: median {statistics.median(v):.1f};" for c, v in per.items() if v) + f" want at most {TWICE}")
+            kept = re.findall(r"^ONCE kept waits=(\d+) lost=(\d+) emptied=(\d+)$", text, re.M)
+            waits, lost, emptied = map(int, kept[0]) if len(kept) == 1 else (0, 0, 0)
+            bound("KEPT", waits > 0 and lost <= emptied * int(row.split("-")[1]),
+                  f"{waits} waits, {lost} lost a buffer, all taken {emptied} times" if kept else "not counted")
             bound("LOOKS", all(0 <= y <= LOOKS for _c, _x, y in under),
                   " ".join(f"{c}k: median {y:g} metadata reads;" for c, _x, y in under) + f" want at most {LOOKS}")
         w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
@@ -241,13 +248,14 @@ HALT = ("block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, {} 
 def selftest():
     bad = []
 
-    def made(blocks=300, under=0, looks=0, at=1024, right=1, n=16, warm=WARM, err=0, holes=1):
+    def made(blocks=300, under=0, looks=0, at=1024, right=1, n=16, warm=WARM, err=0, holes=1, waits=90, lost=0, emptied=0):
         lines = "ONCE layout ok\nONCE counters ok\n" + (f"ONCE warm wrote={warm} ms=90\n" if warm else "")
         for c, k in ((64, 8), (1024, n)):
             lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under if c == at else 0} looks={looks if c == at else 0} "
                              f"under_us={under * 90} us=9000 wrote=1048576\n" for i in range(k))
         if not warm:
             lines += "".join(f"ONCE holes call={c}k bytes=2097152 errno=0 right={holes} us=9000\n" for c in (64, 1024))
+        lines += f"ONCE kept waits={waits} lost={lost} emptied={emptied}\n"
         return lines + f"ONCE writer wrote=99999999 err={err} status=0 reads_ms=900\nONCE DONE\n" + HALT.format(0)
 
     def says(row, text, problem=""):
@@ -265,6 +273,11 @@ def selftest():
             ("quiet, three times", says("quiet-1", made(blocks=770, warm=0)), {"ONCE"}),
             ("quiet, a hole's bytes wrong", says("quiet-4", made(blocks=260, warm=0, holes=0)), {"HOLES"}),
             ("quiet, no holes read", says("quiet-4", made(blocks=260, warm=0).replace("ONCE holes call=1024k", "ONCE x")), {"HOLES"}),
+            ("a kept one lost", says("same-4", made(lost=1)), {"KEPT"}),
+            ("four lost as all were taken", says("same-4", made(lost=4, emptied=1)), set()),
+            ("four lost on one processor", says("other-1", made(lost=4, emptied=1)), {"KEPT"}),
+            ("nothing kept", says("other-1", made(waits=0)), {"KEPT"}),
+            ("no count of it", says("other-1", good.replace("ONCE kept waits=90 lost=0 emptied=0", "ONCE kept none counted")), {"KEPT"}),
             ("257 a block", says("same-1", made(blocks=65532)), {"ONCE", "TWICE"}),
             ("just over", says("same-1", made(blocks=2049)), {"ONCE", "TWICE"}),
             ("just in", says("same-1", made(blocks=2048)), {"TWICE"}),
