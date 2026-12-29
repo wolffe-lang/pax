@@ -32,6 +32,10 @@ ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 USER = 'pax'
 EXPECTED = ('PAX', '0.0.1', '#1 px12')
 CPUS = (1,) if os.environ.get('PAX_HOSTNAME_DRAFT') == '1' else (1, 4)
+# The short take: the name that is not ASCII, and the two upgrades with the installs they start from.
+SCOPE = os.environ.get('PAX_HOSTNAME_DRAFT_SCOPE', 'all')
+if SCOPE not in ('all', 'utf8-upgrade'):
+    sys.exit(f'unknown hostname rows {SCOPE}')
 
 
 def check(args, **kw):
@@ -101,6 +105,11 @@ for n in ('bin/pelt', 'bin/sh', 'bin/burrowd', 'bin/sudo', 'bin/uname', 'bin/hos
         raise RuntimeError(f'seed omitted required /{n}')
 for n in ('login', 'pax-install', 'pax-upgrade'):
     add(base, 'bin/' + n, (W / 'bin' / n).read_bytes(), 0o755)
+mode, uid, gid, _ = base['bin/sudo']
+if not mode & 0o4000 or uid != 0 or gid != 0:
+    raise RuntimeError('the shipped sudo has an unexpected owner or mode')
+base['bin/sudo'] = (mode, uid, gid, (W / 'bin/sudo').read_bytes())
+print('BUILT bin/sudo', digest(base['bin/sudo'][3]))
 add(base, 'boot/pax', ELF.read_bytes(), 0o755)
 add(base, 'usr/share/pax-install/boot.sha256', ''.join(digest(base[p][3]) + '  /' + p + '\n'
     for p in ('boot/pax', 'boot/limine/limine-bios.sys', 'boot/EFI/BOOT/BOOTX64.EFI')))
@@ -465,23 +474,24 @@ def attempt(label, cpu, fn, *args):
         return None
 
 
+def wanted(label):
+    return SCOPE == 'all' or label in ('utf8', 'scripted', 'custom', 'upgrade-present', 'upgrade-absent')
+
+
 for cpu in CPUS:
     before = len(FIXTURE_FAILURES)
-    attempt('cli', cpu, cli)
-    attempt('underscore', cpu, session, 'underscore', 'desk_node')
-    attempt('utf8', cpu, session, 'utf8', 'café')
-    scripted = attempt('scripted', cpu, install, 'scripted')
-    attempt('piped', cpu, install, 'piped')
-    custom = attempt('custom', cpu, install, 'custom')
-    attempt('default', cpu, install, 'default')
-    if custom is not None:
-        attempt('upgrade-present', cpu, upgrade, 'present', custom)
-    else:
-        print(f'NOT-RUN HOST-UPGRADE-PRESERVE cpus={cpu}: custom install fixture failed')
-    if scripted is not None:
-        attempt('upgrade-absent', cpu, upgrade, 'absent', scripted)
-    else:
-        print(f'NOT-RUN HOST-UPGRADE-ABSENT cpus={cpu}: scripted install fixture failed')
+    disks = {}
+    for label, fn, args in (('cli', cli, ()), ('underscore', session, ('underscore', 'desk_node')),
+                            ('utf8', session, ('utf8', 'café')), ('scripted', install, ('scripted',)),
+                            ('piped', install, ('piped',)), ('custom', install, ('custom',)),
+                            ('default', install, ('default',))):
+        if wanted(label):
+            disks[label] = attempt(label, cpu, fn, *args)
+    for label, disk, name in (('present', 'custom', 'PRESERVE'), ('absent', 'scripted', 'ABSENT')):
+        if disks[disk] is not None:
+            attempt('upgrade-' + label, cpu, upgrade, label, disks[disk])
+        else:
+            print(f'NOT-RUN HOST-UPGRADE-{name} cpus={cpu}: {disk} install fixture failed')
     if len(FIXTURE_FAILURES) == before:
         print(f'PASS HOST-COMPLETE cpus={cpu}')
 if FIXTURE_FAILURES:
@@ -493,6 +503,9 @@ expected = {'HOST-CLI-IDENTITY', *CLI, 'HOST-INSTALL-NO-QUESTION', 'HOST-INSTALL
             'HOST-UPGRADE-PRESERVE', 'HOST-UPGRADE-ABSENT'}
 expected |= {f'HOST-{group}-{kind}' for group in ('LOGIN', 'CONSOLE', 'SSH', 'SUDO')
              for kind in ('underscore', 'utf8')}
+if SCOPE != 'all':
+    expected = {name for name in expected if name.endswith(('-utf8', '-custom', '-SCRIPTED', '-CUSTOM', '-REJECT'))
+                or name.startswith('HOST-UPGRADE-') or name == 'HOST-INSTALL-NO-QUESTION'}
 if RESULT.keys() != {(cpu, name) for cpu in CPUS for name in expected}:
     sys.exit('hostname verdict table incomplete or has an unexpected row')
 if MODE == 'red':
