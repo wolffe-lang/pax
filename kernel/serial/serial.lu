@@ -62,6 +62,7 @@ const COM1: int = 0x3f8
 const THR: int = 0 // transmit holding (write) / receive buffer (read); DLL under DLAB
 const IER: int = 1 // interrupt enable; DLM under DLAB
 const FCR: int = 2 // FIFO control (write)
+const IIR: int = 2 // interrupt identification (read; the same offset as FCR)
 const LCR: int = 3 // line control (bit 7 DLAB)
 const MCR: int = 4 // modem control (bit 4 loopback)
 const LSR: int = 5 // line status (bit 0 data ready, bit 5 THR empty)
@@ -75,6 +76,7 @@ const DIVISOR: int = 1 // 115200 baud (1.8432 MHz / 16)
 const FCR_ON: int = 0xc7 // FIFOs on, both cleared, receive trigger 14 bytes
 const MCR_LOOPBACK: int = 0x1e // loopback, OUT1, OUT2, RTS
 const MCR_NORMAL: int = 0x0b // DTR, RTS, OUT2
+const IIR_NONE: int = 0x01 // no enabled cause is pending: the interrupt line is down
 const LSR_DATA_READY: int = 0x01
 const LSR_THR_EMPTY: int = 0x20
 
@@ -267,13 +269,37 @@ fn queue(b: u8) {
 
 /// px129: COM1's interrupt (kernel/console's vector 36, IF clear): the
 /// FIFO refilled from the ring; the THRE interrupt off once it is empty.
-pub fn tx_irq() {
-    if !available() { return }
+/// Whether there was anything to do.
+pub fn tx_irq() -> bool {
+    if !available() { return false }
+    let (was, _t) = ring()
     kick()
     let (h, t) = ring()
     if h == t && ier_held() & IER_TX != 0 {
         set_ier(ier_held() & !IER_TX)
+        return true
     }
+    h != was
+}
+
+/// Whether the UART still has a reason to interrupt (IIR bit 0 clear), so its
+/// line is up. Reading it takes the transmitter's reason away when that is the
+/// one it names: the caller looks at both ways again, by LSR, after a yes.
+pub fn pending() -> bool {
+    available() && inp(IIR) & IIR_NONE == 0
+}
+
+/// What IIR holds, for a line in the log.
+pub fn cause() -> int { inp(IIR) }
+
+/// The interrupt line down and, when there is still a reason, up again: every
+/// reason is masked by IER's 0 and offered anew when its bits come back
+/// (PC16550D, IER bit 1: setting it with THR empty raises the interrupt). On
+/// an edge-triggered controller that is a new edge. IF clear.
+pub fn rearm() {
+    if !available() { return }
+    out(IER, 0)
+    out(IER, ier_held())
 }
 
 /// px129: every byte the ring holds sent, waiting on THRE (each wait
