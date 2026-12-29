@@ -29,8 +29,9 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
           written over from its beginning has a map that is clean, so a reader's blocks can take its buffers. What is
           left is what a write allocates
   TWICE   (same, other) in each size of call, the median MiB asks for a block at most TWICE (2) times: what a waiting read
-          asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asks 2.2 to 2.9 times
-          in small calls beside a writer, one that does at most 1.5, under KVM and the emulator
+          asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asked 2.2 to 2.9 times
+          in small calls under KVM, one that does at most 1.5 there and under the emulator. Under the emulator the first
+          asked only 1.1 to 1.8 times, so there KEPT is what sees it
   KEPT    (same, other) of the waits off the lock of all calls, none came back to find a buffer it had kept given to
           another block, but for one on each processor each time a call that found no other buffer took them all. It
           is counted by blocks, not by time, so a host's speed does not change it
