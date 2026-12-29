@@ -207,7 +207,7 @@ def main():
                 ok, detail = False, f'{comp}: {f}'
                 break
             text = (out / 'pins' / (comp + '.pin')).read_text()
-            if f'{REV_KEY[comp]}={heads[comp]}' not in text.splitlines() or '_SOURCE_SHA256=' in text:
+            if f'{REV_KEY[comp]}={heads[comp]}' not in text.splitlines() or '_SOURCE_SHA256=' in text or 'PXG_VERSION=' in text:
                 ok, detail = False, f'{comp}.pin: the revision is not rewritten, or a source digest is kept'
                 break
         lobo = (out / 'pins' / 'lobo.pin').read_text().splitlines() if ok else []

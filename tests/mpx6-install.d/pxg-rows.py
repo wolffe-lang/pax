@@ -23,8 +23,15 @@ USAGE = (
     'Trust: repo keygen|init|rotate|publish ... | repo key-id --public FILE | repo draft-root ... | repo attach ... | repo draft-targets ... | repo draft-snapshot ... | repo draft-timestamp ... | repo commit ... | repo verify ... | repo index ... | repo inspect --file FILE [--root FILE] [--now UTC] | bootstrap --repo URL --root FILE --state DIR | update --repo URL --state DIR | fetch --repo URL --state DIR --cache DIR --target NAME [--stage DIR] [--tls-roots FILE] [--now UTC]' '\n'
     'Root: init --root DIR --repo URL --pinned-root FILE --arch A --slot S | install --root DIR SPEC... [--tls-roots FILE] | remove --root DIR NAME... [--purge] | upgrade --root DIR | autoremove --root DIR [--yes] | status --root DIR [--json] | verify --root DIR [--unowned] | rescue --root DIR | trust reset --root DIR --pinned-root FILE [--now UTC]'
 )
+def pinned_version(text):
+    """The release user/pxg.pin says its revision is; None where it does not say, as in a pin resolved to a trunk's head."""
+    return next((line.split('=', 1)[1] for line in text.splitlines() if line.startswith('PXG_VERSION=')), None)
+
+
+PINNED = pinned_version((HERE.parents[1]/'user/pxg.pin').read_text())
+ABOUT = '(pxg; format v1, file trust, pack and stage, linux transactions)'
 EXPECTED = {
-    'VERSION': (0, 'paxage 0.3.0 (pxg; format v1, file trust, pack and stage, linux transactions)'),
+    'VERSION': (0, f'paxage {PINNED} {ABOUT}' if PINNED else None),
     'HELP': (0, USAGE),
     'COMPARE': (0, '-1'),
     'ANCHOR': (0, None),
@@ -108,6 +115,8 @@ def judge(text, release, profile, instance):
             for line in ('role root', 'version 1', 'sha256 '+TEST_ONLY_ROOT_SHA256,
                          'length 2519', 'threshold 2 valid 3 met', 'repo inspect ok'):
                 assert anchor.splitlines().count(line) == 1, 'I-pxg-test-only-anchor-observed'
+        elif name == 'VERSION' and body is None:
+            assert re.fullmatch(r'paxage [0-9]+\.[0-9]+\.[0-9]+ '+re.escape(ABOUT), got[0][0]), f'{label}: {got!r}'
         elif name == 'STATUS':
             assert json.loads(got[0][0]) == EMPTY_STATUS, 'I-pxg-empty-status'
         else:
@@ -121,6 +130,8 @@ def judge(text, release, profile, instance):
 
 
 def control_body(name, body):
+    if name == 'VERSION':
+        return body or 'paxage 1.2.3 '+ABOUT
     if name == 'STATUS':
         return json.dumps(EMPTY_STATUS, separators=(',', ':'))
     if name == 'ANCHOR':
@@ -129,6 +140,7 @@ def control_body(name, body):
 
 
 def selftest():
+    assert pinned_version('# PXG_VERSION=9\nPXG_REV=a\nPXG_VERSION=1.2.3\n') == '1.2.3' and pinned_version('PXG_REV=a\n') is None
     release = 'pxg '+'a'*40+' '+'b'*64
     for profile in ('ext2', 'ext3'):
         for instance in ('bios', 'uefi'):
@@ -152,7 +164,7 @@ def selftest():
             text += f'PXG-PROFILE={profile}\nPXG-INSTANCE={instance}\nPXG-ROOT-DIR=0\nPXG-CANDIDATE-EMPTY=0\nPXG-STATE-PRESENT={0 if profile=="ext3" else 1}\nPXG-LIVE-NO-STATE=0\n'+release+'\n'
             judge(text, release, profile, instance)
             status = 0 if profile == 'ext3' else 1
-            cases = [('version',text.replace('paxage 0.3.0','paxage 0.2.1')),
+            cases = [('version',text.replace('END=0\nPXG-HELP','END=1\nPXG-HELP') if PINNED is None else text.replace('paxage '+PINNED,'paxage 0.0.1')),
                      ('help',text.replace('trust reset','trust rest')),
                      ('anchor-digest',text.replace('sha256 '+TEST_ONLY_ROOT_SHA256,'sha256 '+'0'*64)),
                      ('anchor-threshold',text.replace('threshold 2 valid 3 met','threshold 2 valid 0 not-met')),

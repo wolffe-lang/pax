@@ -25,7 +25,7 @@ FIRMWARE = ('bios', 'uefi')
 ROOT_BYTES = 192 << 20
 ARCHIVE = '/boot/pax-rescue-1-1.cpio'
 NOW = '2026-11-09T00:00:00Z'
-CLIENT = 'paxage 0.3.0 (pxg; format v1, file trust, pack and stage, linux transactions)'
+CLIENT = runpy.run_path(str(HERE / 'pxg-rows.py'))['EXPECTED']['VERSION'][1]
 BANNER = 'PAX rescue 1-1: / is this archive, in memory'
 MOUNT = 'fstab: /dev/vda2 on /mnt/target: ext3, read-write, data=ordered'
 
@@ -242,9 +242,9 @@ def selftest():
     a, b = 'a' * 64, 'b' * 64
     text = (f'kernel: abc sha256 {b}, 414 bytes\nPAX rescue 1-1: / is this archive, in memory\n'
             'nothing of a disk is mounted\nmount: proc /proc proc rw 0 0\nexit halts the machine.\n'
-            'paxage 0.3.0 (pxg; format v1, file trust, pack and stage, linux transactions)\n'
+            + CLIENT + '\n'
             'PAX: init /bin/pax-rescue ended with status 0; nothing left to run\nhalt\n')
-    for bad in (text.replace('proc rw', 'ext3 rw'), text.replace(b, a), text.replace('0.3.0', '0.2.1'),
+    for bad in (text.replace('proc rw', 'ext3 rw'), text.replace(b, a), text.replace(CLIENT, 'paxage 0.0.1' + CLIENT[CLIENT.index(' ('):]),
                 text.replace('halt\n', ''), text.replace('mounted\n', 'mounted\nnothing of a disk is mounted\n')):
         try:
             archive_identity(bad, b)

@@ -441,7 +441,7 @@ def main(argv):
             changes[vkey] = sha
             if comp == 'lobo':
                 changes['LOBO_WOLF_SHA256'] = lobo_wolf_digest(trunk, sha)
-            drop = {k for k in pv if k.endswith('_SOURCE_SHA256')}
+            drop = {k for k in pv if k.endswith('_SOURCE_SHA256') or k == 'PXG_VERSION'}
             pins[comp] = rewrite(comp, text, changes, drop)
         lupin, pins['lupin'] = lupin_release(scratch)
         lines.append(('lupin', *lupin))
