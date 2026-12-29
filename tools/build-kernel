@@ -195,6 +195,7 @@ link_kernel() {
     # PAX_KERNEL_COMMIT, set, is written instead (a tree that is not a
     # checkout naming its source). At most 47 bytes; the slot's 48 must be
     # zero before (a fresh link), and the ELF is changed nowhere else.
+    early=$(sha256_of "$elf")
     commit=$(tree_commit)
     if [ -n "$commit" ]; then
         need python3
@@ -232,7 +233,7 @@ PY
     fi
     # The record of this link, whatever its seed: which kernel the digest is. The kernel itself does not say its seed.
     {
-        printf 'seed %s\ncommit %s\nsha256 %s\ngaps %s\norder' "$seed" "${commit:-unknown}" "$(sha256_of "$elf")" "$gaps"
+        printf 'seed %s\ncommit %s\nsha256 %s\ngaps %s\norder' "$seed" "${commit:-unknown}" "$early" "$gaps"
         for f in "${wobjs[@]}"; do printf ' %s' "$(basename "$f")"; done
         printf '\n'
     } > "$out/$name.link"
