@@ -2875,9 +2875,6 @@ pub fn clean(most: u64) -> u64 {
     if have < most { have } else { most }
 }
 
-/// The clean buffers a read leaves alone, for the lookups between two waits: three levels of the map, the group's
-/// descriptor and the inode. Without them each start reads those again, in place, under the kernel lock.
-pub const LOOKUPS: u64 = 5
 /// In kernel/ext2's `rprefetch` answer: a block the caller needs was not asked for, because nothing more fits.
 pub const NO_ROOM: u64 = 4294967296
 /// Beside it: a block the caller needs was neither here nor coming when it asked.

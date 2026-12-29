@@ -304,6 +304,21 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     ext2.rprefetch(v, ino, off, need, ahead)
 }
 
+/// kernel/ext2's `keep`, as it is there (pax#970).
+pub fn keep(v: u64, ino: u64, off: u64) {
+    ext2.keep(v, ino, off)
+}
+
+/// kernel/ext2's `inode_lacks`, as it is there (pax#970).
+pub fn inode_lacks(v: u64, ino: u64) -> u64 {
+    ext2.inode_lacks(v, ino)
+}
+
+/// kernel/ext2's `arrived`, as it is there (pax#970).
+pub fn arrived(v: u64, ino: u64, off: u64, need: u64, all: bool) -> u64 {
+    ext2.arrived(v, ino, off, need, all)
+}
+
 /// kernel/ext2's `standing`, as it is there (pax#1208).
 pub fn standing(v: u64, ino: u64, off: u64, need: u64) -> u64 {
     ext2.standing(v, ino, off, need)
