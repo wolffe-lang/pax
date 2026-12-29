@@ -1531,10 +1531,9 @@ fn dequeue() -> u64 {
     s + 1
 }
 
-/// Make every sleeper whose tick has come ready, in slot order. px130:
-/// and, when a kernel line came while a reader of the log waited
-/// (kernel/kmsg's `take_due`), every thread waiting on a pipe, which
-/// runs its call again (a reader of /dev/kmsg or syslog(2) among them).
+/// When a line came while a reader of the kernel log waited, let its
+/// possible readers look again. A wait on keyed objects alone cannot
+/// observe the log (`wake_other`).
 /// Make every sleeper whose tick has come ready, in slot order. px126:
 /// nothing to do, and no walk, before `S_WAKE_AT`'s tick; a walk sets it
 /// to the earliest deadline still to come.
@@ -4712,12 +4711,13 @@ pub fn set_self_altstack(sp: u64, size: u64) {
 // No object keeps a queue of its waiters (kernel/ready's header): a call
 // that cannot answer is run again once something changes. A change that
 // says which object it was wakes only the threads whose calls looked at
-// that object, at the queue's head (`wake_obj`); every other change still
-// wakes every waiter (`wake_pipes`). A call names what it looks at as it
+// that object, at the queue's head (`wake_obj`). A datagram or log record
+// skips keyed-only waits (`wake_other`); `wake_pipes` still wakes everyone.
+// A call names what it looks at as it
 // runs (`wait_key`: a pipe's buffer, a pty, the console's input, an
 // eventfd's counter, each a class and an index), into one word of its
 // thread, cleared when a system call begins (`syscall_begins`); an object
-// whose changes still wake everyone is OTHER (`wait_other`). The word
+// without a key sets OTHER (`wait_other`). The word
 // holds 62 buckets, a hash of class and index: two objects in one bucket
 // only cost a call run again for nothing. At the wait (`settle_keys`) a
 // call that named nothing, or more than KEYS_MOST buckets (a poll of
@@ -4748,8 +4748,7 @@ pub fn wait_key(class: u64, i: u64) {
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | key_bit(class, i))
 }
 
-/// px159: the running thread's call looked at an object whose changes
-/// wake every waiter (`wake_pipes`): a socket of the network's, a
+/// The running call looked at an object without a key: a network socket, a
 /// listener, the log, a mouse, the sound device, an epoll object.
 pub fn wait_other() {
     let c = cur()

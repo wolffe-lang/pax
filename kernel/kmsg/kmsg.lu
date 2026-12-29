@@ -43,8 +43,8 @@
 //! (`PRI,SEQ,USEC,-;TEXT\n`, every byte below 0x20, above 0x7e and `\`
 //! as `\xNN`) or syslog(2)'s (`<PRI>[SSSSS.UUUUUU] TEXT\n`). A reader
 //! that waits sets `want`; the next record sets `due`, and kernel/sched's
-//! `wake_sleepers` takes it (`take_due`) and makes every waiting pipe
-//! reader ready, which runs its read again. This module calls nothing:
+//! `wake_sleepers` takes it (`take_due`) and lets possible log readers
+//! look again (`wake_other`). This module calls nothing:
 //! kernel/log, kernel/files, kernel/user, kernel/procfs and kernel/sched
 //! all sit above it.
 //!
