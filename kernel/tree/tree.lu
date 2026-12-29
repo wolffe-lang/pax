@@ -1351,7 +1351,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     if window == 0 { window = P1_READ / PAGE }
     // What has come.
     var took = false
-    while pg < last && (frame_of(i, pg) != 0 || page_standing(i, pg, size) == block.HAVE) {
+    while pg < last && frame_of(i, pg) != 0 {
         if frame_of(i, pg) == 0 {
             if !page_room() || frame_for(i, pg) == 0 { return 0 }
             took = true
@@ -1366,7 +1366,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     // is read the plain way, for asking could go on for ever, and the next window is one page. When the plain read
     // fails too the read ends as a plain one does, and asks no more.
     var once_more: u64 = 0
-    if pg < last && pg + 1 == awaited && frame_of(i, pg) == 0 && page_standing(i, pg, size) == block.AWAY {
+    if false && pg < last && pg + 1 == awaited && frame_of(i, pg) == 0 && page_standing(i, pg, size) == block.AWAY {
         if !page_room() { return 0 }
         if kept & ASKED_AGAIN == 0 {
             once_more = ASKED_AGAIN
