@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Reading a file while another program writes is fast again, and no longer holds up the whole machine.** Beside a program that
+  writes a long file on the same disk, a program that reads in small pieces got a MiB in 5 to 22 seconds instead of 0.04; now it
+  gets it in 0.05 to 0.06. When the disk cache was full of data waiting to be written, a read asked for its blocks hundreds of
+  times over: they took each other's place before they were used, and for up to a fifth of the time the kernel lock was held,
+  where every other program waits. A read now takes each block as it comes, asks only for what the cache can hold, and lets
+  waiting writes go first. So do a program's start and the first touch of a mapped file (pax#1208). A block that cannot be
+  read is refused a few times over two reads, not some 500 times.
+
 - **Clocks no longer gain 1.3 seconds a day.** CLOCK_MONOTONIC, CLOCK_REALTIME, file times and the kernel log's times counted
   each 10 ms tick as 10.000151 ms, the length of a timer that PAX no longer takes its tick from. They ran 15 parts in a million
   ahead of the kernel's own clock. A tick now has one length everywhere, and a check holds every module to it (pax#1193). Times
