@@ -1017,6 +1017,11 @@ def from_613(k):
         f.unlink()
 
 
+def received_at(home):
+    """Where pax-upgrade looks for what root received, as Disk.put names it. An installed root's home is `/`."""
+    return os.path.normpath(f'/{home}/.pax-upgrade').lstrip('/')
+
+
 def staged(k):
     k.repository(k.o.client)
     d = k.installed('staged')
@@ -1027,9 +1032,10 @@ def staged(k):
     with archive.open('rb') as f:
         for piece in iter(lambda: f.read(1 << 20), b''):
             h.update(piece)
-    d.script([f'mkdir {home}/.pax-upgrade', f'sif {home}/.pax-upgrade mode 040700'], k.work / 'put')
-    d.put({f'{home[1:]}/.pax-upgrade/received': (archive, 0o600),
-           f'{home[1:]}/.pax-upgrade/received.sha256': (f'{h.hexdigest()} {archive.stat().st_size}\n'.encode(), 0o600)}, k.work / 'put')
+    at = received_at(home)
+    d.script([f'mkdir /{at}', f'sif /{at} mode 040700'], k.work / 'put')
+    d.put({f'{at}/received': (archive, 0o600),
+           f'{at}/received.sha256': (f'{h.hexdigest()} {archive.stat().st_size}\n'.encode(), 0o600)}, k.work / 'put')
     archive.unlink()
     before = d.menu()
 
@@ -1122,6 +1128,7 @@ def selftest():
         del seen['etc/pax-install/manifest']
         check(f'{name} on the disk', (seen, ships), (planted(c, sha), {
             **{n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, **({'client': named_line(c.named, sha)} if c.named else {})}))
+    check('home', [received_at(h) for h in ('/', '/root', '/root/')], ['.pax-upgrade', 'root/.pax-upgrade', 'root/.pax-upgrade'])
     # A record is spelled as the client spells it, or the client itself would call it damaged.
     check('record', record_text(('older', 'had', 1), sha), f'paxage-client 1\nactive 0.0.1 {sha["had"]}\ntrial 999.0.1 '
           f'{sha["trial"]}\nattempt 1\nfailed -\n'.encode())
