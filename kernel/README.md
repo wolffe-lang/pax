@@ -2302,7 +2302,8 @@ marks a word after it: `ret_mark` for the thread's own fields (its pending signa
 signal or exit stop), `ret_mark_group` for the process's (its pending signals, its stop). A return skips the walk
 when its thread is untraced and neither word is set (`ret_fast`, after `ended_here`). A walk that finds nothing clears
 the thread's word, and the process's unless a signal is pending for the process or it is stopped (`ret_clear`).
-Marks, clears and the check are all made holding the kernel lock.
+Marks, clears and the check are all made holding the kernel lock. A changed mask marks only when a signal is pending
+for the thread or its process: with none there is nothing for the new mask to let through.
 
 tests/mpx6-smp.d/ret-census.py (RET-CENSUS) keeps the marks complete without a list of sites. It follows the walk's
 checks through every function they call and takes each Thread or TraceState field they read as watched, unless it
@@ -2319,6 +2320,7 @@ return, unless the value only takes work away (zero, bits cleared, a wait that i
 | `procfs/` | /proc/pax-held's `klock-held ret-ways fast F full W`: the returns that skipped the walk and those that ran it, summed over the processors |
 
 tests/mpx6-smp's one-processor kinds read /proc/pax-held around 2,000 getppid calls and want 95 in 100 of them fast
-(RET-FAST). The sigprompt kind (SIG-PROMPT, at 4 processors) raises thread- and process-directed signals on one
+(RET-FAST), and the same of 2,000 mask changes with nothing pending, with each signal raised while blocked taken by the
+return of the call that unblocks it (RET-MASK). The sigprompt kind (SIG-PROMPT, at 4 processors) raises thread- and process-directed signals on one
 processor at a thread on another, calling getppid in a loop or spinning in ring 3. It wants each taken at that
 thread's next return: within 2 calls of the raise's return, or within 1 ms.
