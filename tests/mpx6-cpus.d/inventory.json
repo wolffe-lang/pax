@@ -736,6 +736,13 @@
   ],
   [
     "global",
+    "kernel/display/display.lu",
+    85,
+    "<module>",
+    "var books: u64 = 0"
+  ],
+  [
+    "global",
     "kernel/elf/elf.lu",
     110,
     "<module>",
@@ -842,42 +849,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    7523,
+    7762,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7524,
+    7763,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7525,
+    7764,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7526,
+    7765,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7527,
+    7766,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7528,
+    7767,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -1374,56 +1381,56 @@
   [
     "global",
     "kernel/keys/keys.lu",
-    107,
+    110,
     "<module>",
     "var books: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    202,
+    226,
     "give",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    223,
+    248,
     "attach",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    260,
+    290,
     "event",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    270,
+    300,
     "detach",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    310,
+    340,
     "open",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    339,
+    369,
     "close",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/keys/keys.lu",
-    364,
+    394,
     "pull",
     "let saved = sync.irq_save()"
   ],
@@ -1472,98 +1479,98 @@
   [
     "global",
     "kernel/kmain_console.lu",
-    160,
+    161,
     "<module>",
     "var kernel_threads: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    161,
+    162,
     "<module>",
     "var rollback_run: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    175,
+    176,
     "<module>",
     "var net_waited: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    176,
+    177,
     "<module>",
     "var bound_device: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    177,
+    178,
     "<module>",
     "var bound_lease: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    178,
+    179,
     "<module>",
     "var bound_echo: u64 = 0"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    325,
+    326,
     "network_wait",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    374,
+    375,
     "run",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    396,
+    397,
     "run",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    436,
+    437,
     "run",
     "let s2 = sync.acquire(sync.console())"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    534,
+    535,
     "<module>",
     "var drawn_beep: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    737,
+    739,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    828,
+    830,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    843,
+    845,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -1974,6 +1981,13 @@
     "let saved = sync.irq_save()"
   ],
   [
+    "irq-save",
+    "kernel/mouse/mouse.lu",
+    488,
+    "empty",
+    "let saved = sync.irq_save()"
+  ],
+  [
     "lock",
     "kernel/net/net.lu",
     228,
@@ -2123,35 +2137,35 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    221,
+    231,
     "load",
     "unsafe { pax_set_cr3(pml4) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    665,
+    675,
     "unmap_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    758,
+    768,
     "unlink_tables",
     "unsafe { pax_invlpg(lo) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    998,
+    1012,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1625,
+    1662,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -2207,28 +2221,28 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    945,
+    946,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    957,
+    958,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1903,
+    1907,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2774,
+    2779,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -2277,161 +2291,161 @@
   [
     "global",
     "kernel/sched/sched.lu",
-    846,
+    847,
     "<module>",
     "var sig_set: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    847,
+    848,
     "<module>",
     "var sig_merged: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    848,
+    849,
     "<module>",
     "var sig_taken: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    849,
+    850,
     "<module>",
     "var sleep_pending: u64 = 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1813,
+    1814,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1867,
+    1868,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1895,
+    1896,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1930,
+    1931,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1951,
+    1952,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2457,
+    2458,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2779,
+    2786,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2856,
+    2863,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2899,
+    2906,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2919,
+    2926,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2992,
+    2999,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3028,
+    3035,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3040,
+    3047,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3102,
+    3109,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3116,
+    3123,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3137,
+    3144,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3154,
+    3161,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3184,
+    3191,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4648,
+    4681,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2459,105 +2473,119 @@
   [
     "global",
     "kernel/screen/screen.lu",
-    853,
+    872,
     "<module>",
     "var readback: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    870,
+    889,
     "<module>",
     "var probe_read: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    871,
+    890,
     "<module>",
     "var probe_write: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    876,
+    895,
     "<module>",
     "var forced: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    877,
+    896,
     "<module>",
     "var decided: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    957,
+    976,
     "<module>",
     "var spent: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1673,
+    1694,
     "put",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1693,
+    1729,
     "batch_begin",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1706,
+    1742,
     "batch_end",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1724,
+    1763,
     "release",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1763,
+    1787,
+    "hold",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/screen/screen.lu",
+    1805,
+    "give_back",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/screen/screen.lu",
+    1882,
     "attach",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1861,
+    1980,
     "answer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1892,
+    2011,
     "mouse_reset",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1905,
+    2024,
     "pointer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1973,
+    2092,
     "cell_colour",
     "let flags = unsafe { pax_irq_save() }"
   ],
@@ -2641,35 +2669,35 @@
   [
     "global",
     "kernel/smp/smp.lu",
-    242,
+    243,
     "<module>",
     "var listed: u64 = 1"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    243,
+    244,
     "<module>",
     "var made: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    244,
+    245,
     "<module>",
     "var took_ms: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    245,
+    246,
     "<module>",
     "var taken_kib: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    249,
+    250,
     "<module>",
     "var cap: u64 = 1"
   ],
@@ -3075,49 +3103,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2800,
+    2810,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2801,
+    2811,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2802,
+    2812,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2803,
+    2813,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2884,
+    2894,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3010,
+    3020,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3047,
+    3057,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -3159,371 +3187,371 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    719,
+    804,
     "drop_page_at",
     "pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    721,
+    806,
     "drop_page_at",
     "pa = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    911,
+    1003,
     "mmap",
     "let _ok = paging.protect_user(pml4, pg, fl)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1098,
+    1197,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1114,
+    1213,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, fl | e & paging.PROMISED)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1165,
+    1267,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e) & !paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1167,
+    1269,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1179,
+    1285,
     "madvise",
     "let f = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1196,
+    1302,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1198,
+    1304,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX | paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1611,
+    1718,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1833,
+    1940,
     "unstage",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1874,
+    1981,
     "move_pages",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1889,
+    1996,
     "move_pages",
     "let _ok = paging.protect_user_batch(pml4, dst, flags)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    2132,
+    2242,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    58,
+    59,
     "<module>",
     "var first: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    59,
+    60,
     "<module>",
     "var initialized: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    60,
+    61,
     "<module>",
     "var held: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    64,
+    65,
     "<module>",
     "var raw: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    65,
+    66,
     "<module>",
     "var rawon: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    66,
+    67,
     "<module>",
     "var bootonly: u64 = 0"
   ],
   [
     "global",
     "kernel/xhci/xhci.lu",
-    252,
+    253,
     "<module>",
     "var storage: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    269,
+    270,
     "page",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    289,
+    290,
     "say_error",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    467,
+    473,
     "raw_flush",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    478,
+    484,
     "raw_flush",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    619,
+    625,
     "command",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    627,
+    633,
     "command",
     "let s = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    659,
+    665,
     "control_k",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    676,
+    682,
     "control_k",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    738,
+    744,
     "log_bytes",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    784,
+    790,
     "refuse_pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    841,
+    847,
     "pointer",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    848,
+    854,
     "pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    911,
+    917,
     "configure",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1044,
-    "configure",
-    "let s = sync.irq_save()"
-  ],
-  [
-    "lock",
-    "kernel/xhci/xhci.lu",
     1050,
     "configure",
+    "let s = sync.irq_save()"
+  ],
+  [
+    "lock",
+    "kernel/xhci/xhci.lu",
+    1056,
+    "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1066,
+    1072,
     "configure",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1073,
+    1079,
     "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1182,
+    1188,
     "bulk_start",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1248,
+    1254,
     "say_removed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1416,
+    1422,
     "bulk_poll",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1467,
+    1473,
     "command_now",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1490,
+    1496,
     "control_now",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1551,
+    1557,
     "drive_storage",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1585,
+    1591,
     "drive_storage",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1596,
+    1602,
     "drive_storage",
     "let flags = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1725,
+    1731,
     "discard_allocations",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1852,
+    1858,
     "detach",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1869,
+    1875,
     "detach",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1876,
+    1882,
     "detach",
     "let s = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1959,
+    1965,
     "ask_recover",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1966,
+    1972,
     "ask_recover",
     "let s = sync.irq_save()"
   ],
