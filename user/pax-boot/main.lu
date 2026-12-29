@@ -22,7 +22,12 @@
 //! default, `PAX VERSION (previous kernel)` after it, each entry's command
 //! line the installer's own (root=PARTUUID=…, rootfstype, rw) with the word
 //! `pax.kernel=` and the first 16 hex digits of its kernel file's sha256, so
-//! /proc/cmdline says which kernel runs. When the root has the pax-rescue
+//! /proc/cmdline says which kernel runs. When the root has the package
+//! client's recovery copy (usr/lib/pax-recovery/pxg) and is not ext2, an entry
+//! `PAX package maintenance` follows, the installer's: the same command line
+//! with `pax.maintenance=pxg`, on the confirmed kernel during a trial. While a
+//! kernel is on trial that entry neither comes nor goes, since a trial that was
+//! cut is finished by comparing whole menus. When the root has the pax-rescue
 //! package (usr/lib/pax-rescue/VERSION/pax-rescue.cpio), its archive is
 //! copied to /boot/pax-rescue-VERSION.cpio and a last entry, `PAX rescue
 //! VERSION`, keeps the confirmed kernel and archive during a trial. It has
@@ -108,6 +113,9 @@ const HEAD: str = "pax-boot-state 1"
 const PREVIOUS: str = " (previous kernel)"
 const RESCUES: str = "/usr/lib/pax-rescue"
 const RESCUE_TITLE: str = "PAX rescue "
+const MAINTENANCE_TITLE: str = "PAX package maintenance"
+const MAINTENANCE_WORD: str = "pax.maintenance=pxg"
+const RECOVERY_COPY: str = "/usr/lib/pax-recovery/pxg"
 const RESERVE: int = 8388608
 const TRIAL_WORD: str = " pax.trial=3"
 const STAGED_WORD: str = "pax.staged=" // pax-upgrade's entry has it
@@ -153,6 +161,7 @@ struct Root {
     why: str,
     kernel: Kernel,
     rescue: Kernel,
+    recovery: bool, // the package client's recovery copy is there
     efi: str,
     bios: str,
     generation: str,
@@ -166,6 +175,7 @@ struct Esp {
     trial: str,
     named: List[Kernel],
     rescue: Kernel,
+    maintenance: bool,
     base: str,
     efi: str,
     bios: str,
@@ -177,6 +187,7 @@ struct Plan {
     default_k: Kernel,
     previous: Kernel,
     rescue: Kernel,
+    maintenance: bool,
     trial: str,
     copy_from: str,
     rescue_from: str,
@@ -443,7 +454,8 @@ fn paxage_current(b: Boot) -> (str, str, str) {
 }
 
 fn read_root(b: Boot) -> Root {
-    var r = Root { why: "", kernel: none_kernel(), rescue: none_kernel(), efi: "", bios: "", generation: "-" }
+    var r = Root { why: "", kernel: none_kernel(), rescue: none_kernel(), recovery: false, efi: "", bios: "", generation: "-" }
+    r.recovery = fs_is_file("{b.root}{RECOVERY_COPY}")
     let kdir = "{b.root}{KERNELS}"
     if !fs_is_dir(kdir) {
         r.why = "no-kernel-package: the root has no {KERNELS}: a root installed from an image (pax-upgrade's), not a composed one"
@@ -555,20 +567,23 @@ fn layout(b: Boot, dev: str) -> (str, str) {
     (uuid, "")
 }
 
-/// The installer's own texts (user/install/prepare.lu's profile_config_text), by profile.
-fn installer_text(uuid: str, fs: str) -> str {
+/// The installer's own texts, by profile: with the maintenance entry (user/install/prepare.lu's profile_config_text) and
+/// without it (profile_config_text_single, and every ext2 root's).
+fn installer_text(uuid: str, fs: str, maintenance: bool) -> str {
+    let entry = "    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={fs} rw"
     let title = if fs == "ext2" then "PAX ext2 developer preview" else "PAX {fs}"
-    "timeout: 5\nverbose: yes\nserial: yes\n\n/{title}\n    protocol: limine\n" +
-        "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={fs} rw\n"
+    "timeout: 5\n" + (if maintenance then "default_entry: 1\n" else "") + "verbose: yes\nserial: yes\n\n/{title}\n{entry}\n" +
+        (if maintenance then "\n/{MAINTENANCE_TITLE}\n{entry} {MAINTENANCE_WORD}\n" else "")
 }
 
 fn kernel_word(sha: str) -> str { "{WORD}{short(sha)}" }
 
-/// This program's limine.conf for `entries` (the default first) on the command line `base`, then the rescue
+/// This program's limine.conf for `entries` (the default first) on the command line `base`, then with `maintenance` the
+/// package maintenance entry, on the kernel that the rescue entry uses and on the installed root, then the rescue
 /// entry when there is a rescue archive: the previous kernel during a trial, with no root=, so the
 /// kernel keeps the archive as `/` and mounts no disk.
-fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> str {
-    var t = "timeout: 5\nverbose: yes\nserial: yes\n"
+fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str, maintenance: bool) -> str {
+    var t = "timeout: 5\n" + (if maintenance then "default_entry: 1\n" else "") + "verbose: yes\nserial: yes\n"
     var first = true
     for k in entries {
         let title = if first then "PAX {k.version}" else "PAX {k.version}{PREVIOUS}"
@@ -576,8 +591,14 @@ fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> st
         t += "\n/{title}\n    protocol: limine\n    path: boot():{k.path}\n    cmdline: {base} {kernel_word(k.sha)}{word}\n"
         first = false
     }
-    if rescue.path != "-" && entries.len > 0 {
-        let d = if trial != "-" && entries.len > 1 then entries[1] else entries[0]
+    if entries.len == 0 { return t }
+    // Neither of these may rest on a kernel that nobody has seen start.
+    let d = if trial != "-" && entries.len > 1 then copy entries[1] else copy entries[0]
+    if maintenance {
+        t += "\n/{MAINTENANCE_TITLE}\n    protocol: limine\n    path: boot():{d.path}\n" +
+            "    cmdline: {base} {MAINTENANCE_WORD} {kernel_word(d.sha)}\n"
+    }
+    if rescue.path != "-" {
         t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
             "    module_path: boot():{rescue.path}\n    cmdline: pax.rescue {kernel_word(d.sha)}\n"
     }
@@ -595,6 +616,7 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
         trial: "-",
         named: List[Kernel](),
         rescue: none_kernel(),
+        maintenance: false,
         base: "",
         efi: "",
         bios: "",
@@ -618,7 +640,11 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
     // by itself does not establish that the configuration is unedited.
     var fs = ""
     for profile in ["ext2", "ext3", "ext4"] {
-        if text == installer_text(uuid, profile) { fs = profile }
+        if text == installer_text(uuid, profile, false) { fs = profile }
+        if profile != "ext2" && text == installer_text(uuid, profile, true) {
+            fs = profile
+            e.maintenance = true
+        }
     }
     if fs.len != 0 {
         e.base = "quiet root=PARTUUID={uuid} rootfstype={fs} rw"
@@ -650,6 +676,10 @@ fn read_esp(b: Boot, st: State, root: Root) -> Esp {
             if paths[i].len == 0 || titles[i].len < 4 {
                 e.why = "boot-config-modified: {CONF} does not have this program's shape"
                 return e
+            }
+            if titles[i] == MAINTENANCE_TITLE {
+                e.maintenance = true
+                continue
             }
             if titles[i].starts_with(RESCUE_TITLE) {
                 let rs = if modules[i].len == 0 then "absent" else esp_sha(b, e.dev, modules[i])
@@ -726,6 +756,7 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
         default_k: none_kernel(),
         previous: none_kernel(),
         rescue: none_kernel(),
+        maintenance: false,
         trial: "-",
         copy_from: "",
         rescue_from: "",
@@ -801,7 +832,10 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     }
     var entries = [copy p.default_k]
     if p.previous.path != "-" { (mut entries).push(copy p.previous) }
-    p.conf = conf_text(entries, e.base, p.rescue, p.trial)
+    // The menu of an open trial keeps its entries: what finishes a cut trial compares the whole text.
+    let held = p.trial != "-" && e.trial == p.trial
+    p.maintenance = if held then e.maintenance else root.recovery && !has_word(e.base, "rootfstype=ext2")
+    p.conf = conf_text(entries, e.base, p.rescue, p.trial, p.maintenance)
     if root.efi != e.efi { p.efi_from = "{b.root}{LIMINE}/BOOTX64.EFI" }
     for f in e.kernels {
         let n = f.lower()
@@ -813,6 +847,11 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     (p, "")
 }
 
+fn has_word(line: str, word: str) -> bool {
+    for w in line.words() { if w == word { return true } }
+    false
+}
+
 fn in_step(p: Plan, e: Esp) -> bool {
     p.copy_from.len == 0 && p.rescue_from.len == 0 && p.efi_from.len == 0 && p.removes.len == 0 &&
         text_sha(p.conf) == e.conf_sha
@@ -822,6 +861,7 @@ fn summary(p: Plan) -> str {
     var s = "boot PAX {p.default_k.version} default"
     if p.trial != "-" { s += " (trial)" }
     if p.previous.path != "-" { s += ", PAX {p.previous.version} previous" }
+    if p.maintenance { s += ", package maintenance" }
     if p.rescue.path != "-" { s += ", PAX rescue {p.rescue.version}" }
     s
 }
@@ -987,7 +1027,7 @@ fn finish_confirmation(b: Boot, st: State, root: Root, e: Esp, hook: bool, clean
         st.rescue.path != e.rescue.path || st.rescue.sha != e.rescue.sha || !measured_candidate(b, st) {
         return refuse("sync", pending, 1)
     }
-    let prior = conf_text([copy d, copy back], st.base, st.rescue, d.sha)
+    let prior = conf_text([copy d, copy back], st.base, st.rescue, d.sha, e.maintenance)
     let published = text_sha(without_trial(prior))
     let counter = fs_read_text("{b.root}{ATTEMPTS}") else |_| { return refuse("sync", pending, 1) }
     if e.conf_sha != published || (counter != "10000000" && counter != "11000000") {
@@ -1041,11 +1081,11 @@ fn replay_trial(b: Boot, st: State, root: Root, e: Esp) -> str {
         st.rescue.sha != e.rescue.sha || st.rescue.version != e.rescue.version { return uncertain }
     let back = if cleanup then copy st.default_k else copy st.previous
     if st.confirmed == "-" || st.confirmed != back.sha || back.sha == root.kernel.sha { return uncertain }
-    let restored = text_sha(conf_text([copy back], st.base, st.rescue, "-"))
+    let restored = text_sha(conf_text([copy back], st.base, st.rescue, "-", e.maintenance))
     if !cleanup {
         if st.trial != st.default_k.sha || st.trial != root.kernel.sha ||
             st.default_k.version != root.kernel.version { return uncertain }
-        let prior = conf_text([copy st.default_k, copy back], st.base, st.rescue, st.trial)
+        let prior = conf_text([copy st.default_k, copy back], st.base, st.rescue, st.trial, e.maintenance)
         if text_sha(prior) != st.conf { return uncertain }
         if st.pending != restored { return uncertain }
         if e.conf_sha == st.conf {
@@ -1079,7 +1119,7 @@ fn sync(b: Boot, hook: bool) -> int {
     // No writer may promote B merely because a menu lacks the trial word.
     // Only boot_hook calls sync with hook=true, after startup recovery.
     if st.found && st.trial != "-" && st.pending != "-" && st.previous.sha != "-" {
-        let prior = conf_text([copy st.default_k, copy st.previous], st.base, st.rescue, st.trial)
+        let prior = conf_text([copy st.default_k, copy st.previous], st.base, st.rescue, st.trial, e.maintenance)
         if st.pending == text_sha(without_trial(prior)) {
             return finish_confirmation(b, st, root, e, hook, false)
         }
@@ -1255,7 +1295,7 @@ fn rollback(b: Boot) -> int {
     let back = copy st.previous
     let failed = copy st.default_k
     let next = rolled_back(st)
-    let conf = conf_text([copy back], e.base, st.rescue, "-")
+    let conf = conf_text([copy back], e.base, st.rescue, "-", e.maintenance)
     let why = put_conf(b, st, e, conf, next)
     if why.len != 0 { return refuse("rollback", why, 1) }
     let cleanup = rollback_cleanup(b, failed, back)
