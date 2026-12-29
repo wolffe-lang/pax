@@ -109,7 +109,7 @@ fn client_record(root: str, owner: int) -> ClientRecord {
         r.state = "none"
         return r
     }
-    if st[0] != 0 || st[4] & 4095 != 384 || st[6] != owner || st[1] > CLIENT_RECORD_MOST { return r }
+    if st[0] != 0 || st[6] != owner || st[1] > CLIENT_RECORD_MOST { return r }
     let text = fs_read_text("{root}{CLIENT_RECORD}") else |_| { return r }
     if text.len == 0 {
         r.state = "none"
