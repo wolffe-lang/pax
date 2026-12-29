@@ -263,7 +263,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
         if p.acts.len != 0 { (mut p.lines).push("client: no record of a client; both copies become the image's") }
     } else {
         let order = client_order(exe, release, r.active, work)
-        if order != 1 {
+        if order == 2 {
             var why = "the image's {release} is not newer"
             if order == 2 { why = "the image's client does not say whether it is newer" }
             if client.digest != r.sha && recovery.digest == r.sha {
