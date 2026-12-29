@@ -6406,6 +6406,42 @@ pub fn fstatfs(a: u64, pml4: u64, fd: u64, buf: u64) -> u64 {
     put_statfs(pml4, buf, stat_node(a, fd))
 }
 
+// PAX_LOGIN takes no arguments. Only the privileged, foreground leader
+// init put on the real console can arm its own next drop of privilege.
+const PAX_LOGIN: u64 = 0x505801
+
+fn all_uids(a: u64, u: u64) -> bool {
+    cred.uid(a, cred.REAL) == u && cred.uid(a, cred.EFFECTIVE) == u &&
+        cred.uid(a, cred.SAVED) == u && cred.uid(a, cred.FS) == u
+}
+
+fn foreground() -> bool {
+    sched.self_tty() && sched.self_pgid() != 0 && sched.self_pgid() == sched.tty_pgrp()
+}
+
+fn login_arm(a: u64, arg: u64) -> u64 {
+    if arg != 0 { return neg(EINVAL) }
+    let pid = sched.self_pid()
+    if pid <= 1 || sched.self_ppid() != 1 || sched.self_sid() != pid || !foreground() || !all_uids(a, 0) {
+        return neg(EPERM)
+    }
+    if !display.up() { return neg(ENODEV) }
+    if !display.arm(pid) { return neg(EBUSY) }
+    0
+}
+
+/// Called at the return of a UID-changing system call, still under the
+/// kernel lock. No effect from merely choosing a file owner or a group.
+pub fn login_drop(a: u64, changed: bool) {
+    let uid = cred.uid(a, cred.REAL)
+    if display.pending(sched.self_pid()) {
+        display.admit(if changed && foreground() && all_uids(a, uid) { uid } else { 0 })
+    }
+    if display.scoped() && display.holder() == sched.self_pid() && (!all_uids(a, uid) || uid == 0) {
+        sched.seat_leave()
+    }
+}
+
 /// `ioctl(fd, request, arg)`: -EBADF for a closed descriptor. Status
 /// requests act on the open file before device-specific dispatch.
 /// Terminal, block and sound requests go to their respective handlers;
@@ -6414,6 +6450,10 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
     let k = kind(a, fd)
     if k == K_CLOSED {
         return neg(EBADF)
+    }
+    if req == PAX_LOGIN {
+        if k != K_CONSOLE { return neg(ENOTTY) }
+        return login_arm(a, arg)
     }
     if req == FIONBIO {
         if !uaccess.readable(pml4, arg, 4) {

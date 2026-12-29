@@ -95,6 +95,10 @@
 
 use std.os.users
 
+// PAX_LOGIN: register only this console session, never a supplied identity.
+extern "c" fn ioctl(fd: int, request: int, arg: int) -> int
+const PAX_LOGIN: int = 0x505801
+
 const TRIES: int = 5
 const TIMEOUT_MS: int = 60000
 const FAIL_DELAY_MS: int = 3000
@@ -187,7 +191,7 @@ fn main() -> int {
             eprint("login: no user {name}")
             return 1
         }
-        return enter(u)
+        return enter(u, false)
     }
     loop {
         let r = session(name)
@@ -455,7 +459,7 @@ fn recovery_text(u: Unmounted) -> str {
 fn admit(u: users.User, ptext: str, stext: str, gtext: str) -> int ! {refused} {
     let points = unmounted_points()
     let hit = below_point(u.home, points) else |_| {
-        return enter(u)
+        return enter(u, true)
     }
     print(unmounted_text(hit))
     let other = if u.uid == 0 then "" else other_who_can(u.name, points, ptext, stext, gtext)
@@ -464,12 +468,12 @@ fn admit(u: users.User, ptext: str, stext: str, gtext: str) -> int ! {refused} {
         return refused
     }
     print(recovery_text(hit))
-    enter(users.User { name: u.name, uid: u.uid, gid: u.gid, comment: u.comment, home: "/", shell: u.shell })
+    enter(users.User { name: u.name, uid: u.uid, gid: u.gid, comment: u.comment, home: "/", shell: u.shell }, true)
 }
 
 /// The session for `u`: the terminal, the ids, the environment, the home
 /// directory, the shell. Returns only when something fails.
-fn enter(u: users.User) -> int {
+fn enter(u: users.User, authenticated: bool) -> int {
     let group = fs_read_text("/etc/group") else ""
     let groups = users.groups_of(group, u.name, u.gid)
     // px133: the session's start in utmp and wtmp, written as root before the
@@ -501,6 +505,11 @@ fn enter(u: users.User) -> int {
     }
     let runtime = runtime_dir(u)
     var why = ""
+    if authenticated && me != 1 && u.uid != 0 {
+        // # Safety: ioctl takes only integers here, no user buffer. A PTY,
+        // a headless machine or an older kernel still gets an ordinary shell.
+        let _seat = unsafe { ioctl(0, PAX_LOGIN, 0) }
+    }
     os_set_ids(u.uid, u.gid, groups) else |e| match e {
         denied => {
             why = "Operation not permitted"

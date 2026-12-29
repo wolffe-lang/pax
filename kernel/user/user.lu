@@ -3387,7 +3387,11 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     // px39: who the process is (kernel/cred), in a function of its own.
     if nr == SYS_GETUID || nr == SYS_GETGID || nr == SYS_GETEUID || nr == SYS_GETEGID || nr == SYS_SETUID || nr == SYS_SETGID || nr == SYS_SETREUID || nr == SYS_SETREGID || nr == SYS_GETGROUPS || nr == SYS_SETGROUPS || nr == SYS_SETRESUID || nr == SYS_GETRESUID || nr == SYS_SETRESGID || nr == SYS_GETRESGID || nr == SYS_SETFSUID || nr == SYS_SETFSGID {
-        return id_calls(nr, a, pml4, r0, a1, a2)
+        let result = id_calls(nr, a, pml4, r0, a1, a2)
+        if nr == SYS_SETUID || nr == SYS_SETREUID || nr == SYS_SETRESUID || nr == SYS_SETFSUID {
+            files.login_drop(a, nr != SYS_SETFSUID && result == 0)
+        }
+        return result
     }
     // px27: the writable tree (kernel/files, kernel/tree).
     if nr == SYS_MKDIR {
