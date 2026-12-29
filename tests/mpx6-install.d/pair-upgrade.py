@@ -207,6 +207,24 @@ def planted(c, sha):
     return files
 
 
+def to_plant(c, body, sha, manifest):
+    """The files that put a case on a disk, for Disk.put: `body` has the programs, `manifest` is the disk's own text."""
+    source = {**c.there, CLIENT: c.client, RECOVERY: c.recovery}
+    files = {n: what[4] if what[0] == 'l' else (body[source[n]], what[1])
+             for n, what in planted(c, sha).items() if n != RECORD}
+    text = record_text(c.record, sha, c.failed)
+    files[RECORD] = None if text is None else (text, 0o600)
+    line = named_line(c.named, sha)
+    text = re.sub(r'^client .*\n', '', manifest, flags=re.M)
+    text = re.sub(r'^(source .*\n)', rf'\g<1>{line}\n', text, count=1, flags=re.M) if line else text
+    for path in (CLIENT, RECOVERY):
+        text, n = re.subn(rf'^((?:\S+ ){{5}})\S+( /?{re.escape(path)})$', rf'\g<1>{sha[c.shipped]}\g<2>', text, flags=re.M)
+        if n != 1:
+            raise RuntimeError(f'the manifest has {n} rows for {path}')
+    files['etc/pax-install/manifest'] = (text.encode(), 0o644)
+    return files
+
+
 def shipped_in(manifest):
     rows = [x.split(None, 6) for x in manifest.splitlines()]
     out = {r[6].lstrip('/'): r[5] for r in rows if len(r) == 7 and r[6].lstrip('/') in (CLIENT, RECOVERY)}
@@ -666,17 +684,6 @@ def attempt(name, row, *args):
         say(False, name, 'stopped', str(e))
 
 
-def with_ships(disk, sha, line=None):
-    """The disk's manifest with `sha` as the digest of both copies, and with the line about its client or without one."""
-    text = re.sub(r'^client .*\n', '', disk.read('etc/pax-install/manifest').decode(), flags=re.M)
-    text = re.sub(r'^(source .*\n)', rf'\g<1>{line}\n', text, count=1, flags=re.M) if line else text
-    for path in (CLIENT, RECOVERY):
-        text, n = re.subn(rf'^((?:\S+ ){{5}})\S+( /?{re.escape(path)})$', rf'\g<1>{sha}\g<2>', text, flags=re.M)
-        if n != 1:
-            raise RuntimeError(f'the manifest has {n} rows for {path}')
-    return text.encode(), 0o644
-
-
 def one(k):
     k.repository(k.o.client)
     base = k.installed('one')
@@ -706,11 +713,7 @@ def one(k):
 
     def plant(c, name):
         d = (never if c.never else base).copy(name)
-        files = {n: what[4] if what[0] == 'l' else (k.body[{**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]], what[1])
-                 for n, what in planted(c, k.sha).items() if n != RECORD}
-        text = record_text(c.record, k.sha, c.failed)
-        files[RECORD] = None if text is None else (text, 0o600)
-        files['etc/pax-install/manifest'] = with_ships(d, k.sha[c.shipped], named_line(c.named, k.sha))
+        files = to_plant(c, k.body, k.sha, d.read('etc/pax-install/manifest').decode())
         d.put({**files, **(marks if c.cut else {})}, k.work / 'put')
         before = d.look()
         got = {n: r for n, r in before.files.items() if n in files or n == RECORD}
@@ -1110,6 +1113,15 @@ def selftest():
                 continue
             check(f'{name} {key}', judge(c, sha, before, a),
                   ['written'] if c.want == 'refused' and key in ('ships', 'marks') else [code])
+    # What a row puts on its disk is what its plan says is there.
+    text = 'pax-install manifest v1\nsource s\nclient 7 x\n' + ''.join(f'f 0755 0 0 5 {"a" * 64} /{n}\n' for n in (CLIENT, RECOVERY))
+    for name, c in CASES.items():
+        files = to_plant(c, {n: n.encode() for n in sha}, sha, text)
+        seen = {n: ('l', 0o777, 0, 0, w) if isinstance(w, str) else ('f', w[1], 0, 0, digest(w[0])) for n, w in files.items() if w}
+        ships = shipped_in(files['etc/pax-install/manifest'][0].decode())
+        del seen['etc/pax-install/manifest']
+        check(f'{name} on the disk', (seen, ships), (planted(c, sha), {
+            **{n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, **({'client': named_line(c.named, sha)} if c.named else {})}))
     # A record is spelled as the client spells it, or the client itself would call it damaged.
     check('record', record_text(('older', 'had', 1), sha), f'paxage-client 1\nactive 0.0.1 {sha["had"]}\ntrial 999.0.1 '
           f'{sha["trial"]}\nattempt 1\nfailed -\n'.encode())
