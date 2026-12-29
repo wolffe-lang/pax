@@ -144,7 +144,6 @@ fn package_wait(mut s: Said, prompt: str) {
             print("\ninit: rescue exited {exit_of(status())} after the time limit; reboot required")
             if s.notice != "" {
                 print_raw(notice_text(s.notice))
-                print("init: this notice came after the time limit; no login will show it")
             }
             print_raw(prompt)
         }
