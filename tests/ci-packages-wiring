@@ -13,6 +13,10 @@ KEY = "pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}"
 CACHE = '.pax-runner-debs'
 INSTALL = re.compile(r'^          python3 -I tools/ci-packages install \.pax-runner-debs ([a-z0-9+. -]+)$', re.M)
 RESTORE = '      - uses: actions/cache/restore@v4\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
+# The scripts a job runs must not install either. These name apt to wrap, stub or forbid it.
+SCRIPTS = ('tests', 'tools')
+NAMES_APT = {'tools/apt-update', 'tests/apt-update-selftest', 'tools/ci-packages',
+             'tests/ci-packages-selftest', 'tests/ci-packages-wiring', 'tests/ci-plan'}
 PLAN_ONLY = {'plan', 'tier', 'nightly-red', 'census', 'macos-run', 'runner-packages'}
 
 
@@ -27,6 +31,17 @@ for folder in (WORKFLOWS, LOCAL_ACTIONS):
         if path.suffix not in {'.yml', '.yaml', '.sh'}:
             continue
         bad.extend(f'{path.relative_to(ROOT)}:{line}' for line in bare(path.read_text()))
+inside = []
+for folder in SCRIPTS:
+    for path in sorted((ROOT / folder).rglob('*')):
+        name = str(path.relative_to(ROOT))
+        if name in NAMES_APT or path.suffix in {'.md', '.txt', '.map', '.json', '.pyc'} or path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b'apt' in data and b'\0' not in data:
+            inside.extend(f'{name}:{line}' for line in bare(data.decode(errors='replace')))
+print('FAIL ci-packages/scripts-no-direct-apt: ' + ', '.join(inside[:5]) + f' ({len(inside)} lines)' if inside else
+      'PASS ci-packages/scripts-no-direct-apt')
 if bad:
     print('FAIL ci-packages/workflow-no-direct-apt: ' + ', '.join(bad[:5]) + f' ({len(bad)} lines)')
 else:
@@ -85,4 +100,4 @@ else:
     wiring = ['runner package lock is missing']
 print('FAIL ci-packages/exact-restore: ' + '; '.join(wiring[:5]) if wiring else
       'PASS ci-packages/exact-restore')
-sys.exit(bool(bad or wiring))
+sys.exit(bool(bad or inside or wiring))
