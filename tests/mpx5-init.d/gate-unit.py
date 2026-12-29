@@ -131,12 +131,15 @@ class Gate(unittest.TestCase):
                 wrong = [ok + 'pax login: ', ok + 'PROBE service clean\n', ok + shown, ok.replace(f'exited {code}', 'exited 99')]
             else:
                 begin = f'{said}\nPROBE rescue\ninit: package recovery complete\nPROBE service clean\npax login: root\nPassword: \n'
-                end = 'login: failed to execute /bin/sh: No such file or directory\n'
+                cut = 'login: failed to execute /bin/sh: No such file or directory\n'
+                end = 'user: reboot pid 9 reboot(2): the volumes written and marked clean; restarting\n' if case == g['AGAIN'] else cut
                 ok = begin + shown + end
                 self.notice(case, begin + end, again=True)
                 wrong = [begin + end, begin + end + shown, shown + begin + end, begin + shown + shown + end,
                          ok.replace(g['DO'] + '\n', ''), ok.replace(f'PAX: {line}', f'PAX: {line}y'), ok + 'Package rescue> ',
                          ok.replace('service clean', 'service dirty')]
+                if case == g['AGAIN']:  # A start that was cut says nothing about the next one.
+                    wrong.append(begin + shown + cut)
                 if case in ('notice-10', 'notice-0'):
                     wrong.append(ok.replace('warning: something else\n', '', 1))
                 if case == 'notice-10-control':

@@ -51,6 +51,9 @@ NOTICES = {
     'notice-137': (137, LINE, None),
 }
 CASES += NOTICES
+# This row starts the machine again. Root's shell there restarts it, so that all it wrote is on the disk: after a cut, a
+# notice kept in the wrong place would be gone too, and the next start would prove nothing.
+AGAIN = 'notice-10'
 # A recovery program that is slower than init waits, then says more than a pipe holds (65536 bytes) and ends properly: its
 # exit, what it says, and the notice in it. There is no login in such a start, and /run is empty at the next one.
 FLOOD, FLOODS, LAST = 'rescue: a line of forty bytes, no more...', 4000, 'rescue: the last line'
@@ -174,7 +177,7 @@ def judge_notice(case, text, again=False):
     need('Package rescue> ' not in text and 'Recovery blocked' not in text, 'blocked')
     seq = ['PROBE rescue', 'init: package recovery complete', 'PROBE service clean', 'pax login: ', 'Password: ']
     seq += [] if again else [f'\n{SHOWN}{line}\n{DO}\n']
-    seq += ['login: failed to execute /bin/sh']
+    seq += ['reboot(2): the volumes written and marked clean; restarting' if case == AGAIN else 'login: failed to execute /bin/sh']
     at = 0
     for s in seq:
         need(s in text[at:], f'missing or late: {s!r}')
@@ -225,7 +228,7 @@ def boot(options, case, console):
               'etc/pax-boot.d', 'usr/lib/pax-recovery', 'bin'):
         (tree / d).mkdir(parents=True, exist_ok=True)
     (tree / 'etc/pax-run').write_text('/bin/login\n')
-    (tree / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\n')
+    (tree / 'etc/passwd').write_text(f'root:x:0:0:root:/root:{"/bin/reboot" if case == AGAIN else "/bin/sh"}\n')
     (tree / 'etc/group').write_text('root:x:0:\n')
     (tree / 'etc/hostname').write_text('pax\n')
     ends = case.split('-') if case in ENDS else ['', '', '']
@@ -250,6 +253,8 @@ def boot(options, case, console):
         for name in ('reboot', 'poweroff'):
             shutil.copy2(options.bin / 'reboot', tree / 'bin' / name)
             (tree / 'bin' / name).chmod(0o777 if ends[-1] == 'unsafe' else 0o755)
+    if case == AGAIN:
+        shutil.copy2(options.bin / 'reboot', tree / 'bin/reboot')
     shutil.copy2(options.bin / 'login', tree / 'bin/login')
     shutil.copy2(options.bin / 'probe', tree / 'etc/pax-boot.d/observer')
     shutil.copy2(options.bin / 'probe', tree / 'bin/pxg')
@@ -276,13 +281,26 @@ def boot(options, case, console):
     con = console(top, iso, disk)
 
     def login(con):
-        """Root's login. This root has no shell, so what login says after the password is the end of it."""
+        """Root's login. This root has no shell, so what login says after the password is the end of it; or it restarts."""
         for wait, answer in (('pax login: ', 'root'), ('Password: ', password)):
             if not con.wait(wait, 60):
                 raise ValueError('missing console receipt: ' + wait)
             con.type(answer)
-        if not con.wait('login: failed to execute /bin/sh', 60):
+        if case == AGAIN:
+            if not con.wait(r'reboot\(2\): the volumes written', 60):
+                raise ValueError('the session did not restart the machine')
+            ended(con)
+        elif not con.wait('login: failed to execute /bin/sh', 60):
             raise ValueError('no session was tried')
+
+    def ended(con):
+        over = time.monotonic() + 60
+        while con.running() and time.monotonic() < over:
+            con.pump(0.2)
+        if con.running():
+            raise ValueError('the machine did not end')
+        for _ in range(5):
+            con.pump(0.1)
     try:
         def expect(pattern):
             if not con.wait(pattern, 60):
@@ -304,13 +322,7 @@ def boot(options, case, console):
                 expect(prompt)
             else:
                 expect(r'reboot\(2\): the volumes written')
-                over = time.monotonic() + 60
-                while con.running() and time.monotonic() < over:
-                    con.pump(0.2)
-                if con.running():
-                    raise ValueError('the machine did not end')
-                for _ in range(5):
-                    con.pump(0.1)
+                ended(con)
         elif case in LATES:
             if not con.wait('Package rescue> ', 360):
                 raise ValueError('missing console receipt: Package rescue> ')
@@ -391,10 +403,10 @@ def boot(options, case, console):
         return
     if case in NOTICES:
         judge_notice(case, text)
-        if case != 'notice-10':
+        if case != AGAIN:
             return
         # The next start has nothing to say, and says nothing.
-        run(['e2fsck', '-fy', disk], codes=(0, 1))
+        run(['e2fsck', '-fn', disk])
         run(['debugfs', '-w', '-R', 'rm /answer', disk])
         con = console(top / 'next', iso, disk)
         try:
