@@ -3742,7 +3742,7 @@ fn span_at(v: u64, ino: u64, off: u64, want: u64, payload: bool) -> (u64, u64) {
 /// cache cannot make progress. A required miss at a temporarily full
 /// cache counts as pending even when no earlier block was queued.
 /// pax#1208: `fit` asks for no more blocks than there are clean buffers, less kernel/block's LOOKUPS: more would take
-/// each other's buffers, and the lookups', before they are used. When a needed one is left out for that, NO_ROOM is
+/// each other's buffers, and the lookups', before they are used; nor do they take one that is here already. When a needed one is left out for that, NO_ROOM is
 /// in the answer; read-ahead is left out without a word.
 pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64, fit: bool) -> u64 {
     let b = bs(v)
@@ -3754,6 +3754,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64, fit: bool) -
     let last = (off + need + ahead - 1) / b
     var pending: u64 = 0
     var counted = false
+    var here: u64 = 0
     var left: u64 = 0
     var fb = first
     while fb <= last {
@@ -3761,11 +3762,21 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64, fit: bool) -
         if blk == BAD {
             return 0
         }
-        if fit && blk != 0 && block.standing(vw(v, V_DEV), blk, b) == block.AWAY {
+        let stands = if fit && blk != 0 { block.standing(vw(v, V_DEV), blk, b) } else { block.COMING }
+        if stands == block.HAVE {
+            // here, and about to be copied: its buffer is clean but not to be had
+            if !counted {
+                here += 1
+            } else if left != 0 {
+                left -= 1
+            }
+        }
+        if stands == block.AWAY {
             if !counted {
                 counted = true
-                let clean = block.clean(last - fb + 1 + block.LOOKUPS)
-                left = if clean > block.LOOKUPS { clean - block.LOOKUPS } else { 0 }
+                let kept = block.LOOKUPS + here
+                let clean = block.clean(last - fb + 1 + kept)
+                left = if clean > kept { clean - kept } else { 0 }
             }
             if left == 0 {
                 return if fb <= last_need { pending | block.NO_ROOM } else { pending }
