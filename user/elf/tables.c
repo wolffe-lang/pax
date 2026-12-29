@@ -25,6 +25,10 @@
                 its bytes and is never handed out again
      threads:   one thread maps and unmaps, one keeps and checks its bytes beside it, one has the kernel write the time
                 into pages that come and go; and a page touched by all is gone for all when `munmap` returns
+   and what giving back costs the other processors:
+     asked:     beside three busy threads, a range with one page is given back with one request to each processor that runs
+                them, and a range whose page has gone before, with a table alone, with one too: not two, and not none. Read
+                from /proc/pax-cpus; Linux has no such file, and with fewer than four processors nothing is asked
    `tables time` prints what mapping and unmapping cost, in cycles, and no verdict.
    A row prints its verdict; figures stand only on a line that is wrong, so a right run is the same on both kernels. */
 #define _GNU_SOURCE
@@ -419,6 +423,51 @@ static void *spinner(void *u) {
     return 0;
 }
 
+/* How many requests the processors have answered (` tlb N ` on each one's line), and in *cpus how many run threads. */
+static long answered(int *cpus) {
+    static char b[65536];
+    int fd = open("/proc/pax-cpus", O_RDONLY);
+    *cpus = 0;
+    if (fd < 0) return 0;
+    size_t n = 0;
+    ssize_t k;
+    while (n < sizeof b - 1 && (k = read(fd, b + n, sizeof b - 1 - n)) > 0) n += k;
+    close(fd);
+    b[n] = 0;
+    long sum = 0;
+    for (char *at = b; (at = strstr(at, " tlb ")); at += 5) sum += atol(at + 5), ++*cpus;
+    return sum;
+}
+
+static void requests(void) {
+    pthread_t id[3];
+    int cpus;
+    long was[3];
+    stop = 0;
+    for (int i = 0; i < 3; i++) pthread_create(&id[i], 0, spinner, 0);
+    usleep(100000);
+    for (int alone = 0; alone < 2; alone++) {
+        was[alone] = answered(&cpus);
+        for (int i = 0; i < ROUNDS; i++) {
+            char *p = map(8 * M, RW, ANON | MAP_NORESERVE);
+            p[4 * M] = 1;
+            if (alone) madvise(p + 4 * M, P, MADV_DONTNEED); /* its own request */
+            gone(p, 8 * M);
+        }
+    }
+    was[2] = answered(&cpus);
+    stop = 1;
+    for (int i = 0; i < 3; i++) pthread_join(id[i], 0);
+    /* in hundredths of a request for each processor and round; a thread may be off its processor now and then */
+    long one = (was[1] - was[0]) * 100 / (3 * ROUNDS), two = (was[2] - was[1]) * 100 / (3 * ROUNDS);
+    if (cpus >= 4 && (one < 50 || one > 125 || two < 150 || two > 225)) {
+        wrong++;
+        say("asked: %ld.%02ld requests for a range with a page, %ld.%02ld for a page and then its table\n", one / 100, one % 100, two / 100, two % 100);
+        return;
+    }
+    say("asked: one request for a range, and one for a table alone\n");
+}
+
 static int times(void) {
     pthread_t id[3];
     for (int k = 0; k < 2; k++) {
@@ -451,6 +500,7 @@ int main(int argc, char **argv) {
     say("~half: %ld\n", half_said);
     addresses();
     threads();
+    requests();
     say("tables: done\n");
     return wrong != 0;
 }

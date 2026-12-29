@@ -31,7 +31,8 @@
 #     that a program gives back are given back too, in each of twelve ways
 #     to map and unmap; its addresses do not run out; and with other threads
 #     running (four processors) no byte is lost and no page is there after
-#     its munmap. A row that is wrong prints figures, which differ from
+#     its munmap; and one request to each other processor gives a range back.
+#     A row that is wrong prints figures, which differ from
 #     Linux's line.
 #
 # Each runs as root and again as 1000:1000 through px39's `as` (px47: every
@@ -275,7 +276,7 @@ for leg in $legs; do
             pst=$(sed -n -E 's/^user: [^ ]+ pid 1 (exit_group|exit) ([0-9]+) after .*/\2/p' "$norm" | head -n 1)
             lst=$(cat "$lx/$s.tty.rc" 2>/dev/null)
             [ "$pst" = "$lst" ] || why+=" exit '$pst' on PAX, '$lst' on Linux;"
-            least=21; [ "$p" != tables ] || least=15
+            least=21; [ "$p" != tables ] || least=16
             [ "$(wc -l < "$out.cmp" | tr -d ' ')" -ge "$least" ] || why+=" fewer than $least lines;"
             grep -qx "$p: done" "$out.cmp" || why+=" no '$p: done';"
             [ -z "$why" ] && say "PASS T1 $id: $(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to Linux's ($(sha256_of "$out.cmp" | cut -c1-12)…), exit $pst" || bad "T1 $id:$why"
