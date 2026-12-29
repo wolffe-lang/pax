@@ -1312,16 +1312,16 @@ fn le64(a: u64) -> u64 {
 pub fn start(pml4: u64) -> u64 {
     // All non-USB disk bring-up goes through here, including the alternate
     // boot kernels. No driver gets to touch registers or allocate queues.
-    if pci.no_internal_storage() { return 0 }
+    let no_storage = pci.no_internal_storage()
     if base() != 0 {
         return st(S_DISKS)
     }
     let r = vblk.start(pml4)
     let nv = vblk.count_disks()
     // px75: the NVMe namespaces, in what room the virtio disks leave.
-    let rn = nvme.start(pml4, if nv < DISKS { DISKS - nv } else { 0 })
+    let rn = if no_storage { nvme.ABSENT } else { nvme.start(pml4, if nv < DISKS { DISKS - nv } else { 0 }) }
     let used = nv + nvme.count_disks()
-    let ra = ahci.start(pml4, if used < DISKS { DISKS - used } else { 0 })
+    let ra = if no_storage { ahci.ABSENT } else { ahci.start(pml4, if used < DISKS { DISKS - used } else { 0 }) }
     if r != vblk.UP && rn != nvme.UP && ra != ahci.UP {
         return 0
     }
