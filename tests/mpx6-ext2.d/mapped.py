@@ -58,7 +58,7 @@ MIB = 1 << 20
 # linked at other addresses (55 bytes never run, put before it, were enough), so a tight clock here fails a change for
 # where it was linked. The slowest boot measured, on the slowest of three hosts, took 398 s: half as much again. A guest
 # that stops prints nothing more and still fails, by name, at the limit; PACE (below) shows the time.
-BOOT_S = 600
+BOOT_S = 10
 QUIT_S = 20
 SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
