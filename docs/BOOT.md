@@ -1480,6 +1480,29 @@ bios-install`, which says first that a power cut during it can leave a disk BIOS
 before each of the sync's paxfat calls included), and its ci phase boots the synced disk's default and previous
 entries under QEMU (PBK1, PBK2).
 
+#### The package maintenance entry
+
+An installed system on ext3 or ext4 has a second entry in its boot menu, `PAX package maintenance`. It starts the same kernel
+on the same root with `pax.maintenance=pxg` on the command line, and init opens the maintenance prompt instead of starting the
+system ("Package recovery at boot", below). The first entry still starts by itself after the same five seconds. To choose the
+second, press Down and Enter while the menu is shown, on the keyboard or on a serial line: Limine shows the same menu on both.
+The prompt asks for root's password and refuses when none is set. An ext2 system has no such entry, because the package client
+changes a running system only on a journal.
+
+```
+/PAX package maintenance
+    protocol: limine
+    path: boot():/boot/pax
+    cmdline: quiet root=PARTUUID=<the root's> rootfstype=ext3 rw pax.maintenance=pxg
+```
+
+The installer writes it, and an image upgrade adds it to a system that was installed before, after the client's recovery copy is on
+the root. `pax-upgrade arm` and `pax-boot` know both menus, with the entry and without, and refuse any other text as edited. On a
+root composed from packages `pax-boot` keeps the entry through every kernel change as long as the root has
+`/usr/lib/pax-recovery/pxg`: after the kernels, before the rescue entry, on the confirmed kernel while another is on trial. While
+a kernel is on trial the entry neither comes nor goes. The rows: MENU-text (`--only prepare`), P49 to P51 (`--only pax-upgrade`) and
+PBM1 to PBM5 (`--only pax-boot`).
+
 #### The rescue entry
 
 When the root has the `pax-rescue` package, its one file `/usr/lib/pax-rescue/VERSION/pax-rescue.cpio` is copied to
