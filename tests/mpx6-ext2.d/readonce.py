@@ -28,9 +28,12 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
           read's own lookups (descriptor, inode, block map) wait off the lock as its data do, and the writer's too: a file
           written over from its beginning has a map that is clean, so a reader's blocks can take its buffers. What is
           left is what a write allocates
+  EACH    (same, other) of all the MiBs of both sizes, at most EACH_MIBS (1) with any metadata read awaited there, and
+          that one with at most EACH_LOOKS (2). A median does not see what happens now and then: a write that sometimes
+          took two file blocks for its two lookups had 1 to 5 of them in up to 5 of 24 MiBs, and LOOKS was ok
   TWICE   (same, other) in each size of call, the median MiB asks for a block at most TWICE (2) times: what a waiting read
           asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asked 2.2 to 2.9 times
-          in small calls under KVM, one that does at most 1.5 there and under the emulator. Under the emulator the first
+          in small calls under KVM, one that does at most 1.6 there and under the emulator. Under the emulator the first
           asked only 1.1 to 1.8 times, so there KEPT is what sees it
   KEPT    (same, other) no call let go of a buffer it had kept to find it given to another block, but for one on each
           processor each time a call that found no other buffer took them all. With several processors another call
@@ -56,6 +59,7 @@ MIB = M["MIB"]
 ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error", "alone") for c in (1, 4)]
 ONCE, QUIET, UNDER, LOOKS, ASKED = 8, 2, 16, 1, 8
 TWICE = 2
+EACH_MIBS, EACH_LOOKS = 1, 2
 WARM = 8 * MIB
 BAD = 40  # the block of r that cannot be read, counted from 0
 FEWEST = 1  # MiBs in each size of call: the probe begins no new one after 180 s, so a slow host reads fewer
@@ -179,6 +183,11 @@ def judge(row, text, problem=""):
                   f"{waits} times kept, {lost} lost a buffer, all taken {emptied} times" if kept else "not counted")
             bound("LOOKS", all(0 <= y <= LOOKS for _c, _x, y in under),
                   " ".join(f"{c}k: median {y:g} metadata reads;" for c, _x, y in under) + f" want at most {LOOKS}")
+            some = [(g[0], g[1], g[7]) for g in got if g[7]]
+            bound("EACH", len(some) <= EACH_MIBS and all(0 < n <= EACH_LOOKS for _c, _at, n in some),
+                  f"{len(some)} of {len(got)} MiB with metadata reads{':' if some else ''} "
+                  + " ".join(f"{c}k at {at}: {n};" for c, at, n in some[:24])
+                  + f" want at most {EACH_MIBS}, of at most {EACH_LOOKS}")
         w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
         warm = re.findall(r"^ONCE warm wrote=(\d+) ms=(\d+)$", text, re.M)
         if len(w) != 1 or w[0][1:3] != ("0", "0"):
@@ -263,6 +272,13 @@ def selftest():
     def says(row, text, problem=""):
         return {b for b, v, _x in judge(row, text, problem)[0] if v != "ok"}
 
+    def some_looks(which):
+        text = made()
+        for at, n in which.items():
+            line = re.search(rf"^ONCE mib call=1024k at={at} .*$", text, re.M)[0]
+            text = text.replace(line, line.replace("looks=0", f"looks={n}"))
+        return text
+
     good = made()
     alone = "ONCE layout ok\nONCE counters ok\n" + "".join(
         f"ONCE tenth at={i} under=1 looks=2 under_us=300 us=100100 wrote=1048576\n" for i in range(16)) + good[good.index("ONCE writer"):]
@@ -292,9 +308,13 @@ def selftest():
             ("17 under the lock", says("other-1", made(under=17)), {"UNDER"}),
             ("16 under the lock", says("other-1", made(under=16)), set()),
             ("17 under the lock in small calls", says("same-1", made(under=17, at=64)), {"UNDER"}),
-            ("2 lookups in small calls", says("same-1", made(looks=2, at=64)), {"LOOKS"}),
-            ("2 lookups beside another disk's writer", says("other-4", made(looks=2)), {"LOOKS"}),
-            ("1 lookup", says("same-4", made(looks=1)), set()),
+            ("2 lookups in small calls", says("same-1", made(looks=2, at=64)), {"LOOKS", "EACH"}),
+            ("2 lookups beside another disk's writer", says("other-4", made(looks=2)), {"LOOKS", "EACH"}),
+            ("1 lookup in every MiB", says("same-4", made(looks=1)), {"EACH"}),
+            ("2 lookups in one MiB", says("same-4", some_looks({3: 2})), set()),
+            ("3 lookups in one MiB", says("same-4", some_looks({3: 3})), {"EACH"}),
+            ("1 lookup in two MiBs", says("other-1", some_looks({3: 1, 9: 1})), {"EACH"}),
+            ("no count of lookups in one MiB", says("same-1", some_looks({3: -1})), {"EACH"}),
             ("the writer alone", says("alone-4", alone), set()),
             ("the writer alone, cut short", says("alone-4", alone.replace("ONCE tenth at=15 ", "ONCE x ")), {"ALONE"}),
             ("too few", says("same-1", made(n=0)), {"END"}),
