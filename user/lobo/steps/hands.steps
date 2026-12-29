@@ -37,6 +37,9 @@ get after-kill 80 / 10 new
 mark
 type kill -TERM {M}
 wait worker-exited worker=\d reason=exit code=0 60
+type sleep 60 &
+type kill -KILL $!
+sleep 1
 type wait
 type echo hands ended $?
 wait ^hands ended 0 60
