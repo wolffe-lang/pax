@@ -664,11 +664,11 @@ fn writes(k: u64, n: u64, fl: u64) -> bool {
 /// Open file `i` + 1 holds `flock` lock `v` (LK_*; 0 none) from here on:
 /// its word, and its node's count of them.
 fn set_lock(i: u64, v: u64) {
-    let shared = ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
+    let had_peer = ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
     put_ofw(i, O_LOCK, v)
     // Unlock, conversion and last close all pass here. Only a second
     // opener could be waiting. Wake after both lock words agree.
-    if v == 0 && shared {
+    if v == 0 && had_peer {
         sched.wake_lock(ofw(i, O_NODE))
     }
 }

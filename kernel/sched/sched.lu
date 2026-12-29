@@ -4712,7 +4712,7 @@ pub fn set_self_altstack(sp: u64, size: u64) {
 // that cannot answer is run again once something changes. A change that
 // says which object it was wakes only the threads whose calls looked at
 // that object, at the queue's head (`wake_obj`). A datagram or log record
-// skips keyed-only waits (`wake_other`); `wake_pipes` still wakes everyone.
+// skips keyed-only waits (`wake_other`); `wake_pipes` excludes lock waits.
 // A call names what it looks at as it
 // runs (`wait_key`: a pipe's buffer, a pty, the console's input, an
 // eventfd's counter, each a class and an index), into one word of its
@@ -4759,6 +4759,7 @@ pub fn wait_other() {
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | KEY_OTHER)
 }
 
+/// Record the one node a blocked flock can acquire when its holder lets go.
 pub fn wait_lock(node: u64) {
     let c = cur()
     put_slot_word(c, W_KEYS, KEY_LOCK | node)
