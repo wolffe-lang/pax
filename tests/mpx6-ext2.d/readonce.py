@@ -25,8 +25,12 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
   UNDER   (same, other) in each size of call, the median MiB's data requests awaited under the kernel lock at most
           UNDER (16), one page in sixteen. The time is said, not judged: it is the host's disk's
   LOOKS   (same, other) in each size of call, the median MiB's metadata reads awaited there at most LOOKS (1): the
-          read's own lookups (descriptor, inode, block map) wait off the lock as its data do. The limit is the writer's
-          share: with nothing read it awaited none there in 32 waits of 100 ms (`alone`, one and four processors)
+          read's own lookups (descriptor, inode, block map) wait off the lock as its data do, and the writer's too: a file
+          written over from its beginning has a map that is clean, so a reader's blocks can take its buffers. What is
+          left is what a write allocates
+  TWICE   (same, other) in each size of call, the median MiB asks for a block at most TWICE (2) times: what a waiting read
+          asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asks 2.2 to 2.9 times
+          in small calls beside a writer, one that does at most 1.5, under KVM and the emulator
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
@@ -46,6 +50,7 @@ M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error", "alone") for c in (1, 4)]
 ONCE, QUIET, UNDER, LOOKS, ASKED = 8, 2, 16, 1, 8
+TWICE = 2
 WARM = 8 * MIB
 BAD = 40  # the block of r that cannot be read, counted from 0
 FEWEST = 1  # MiBs in each size of call: the probe begins no new one after 180 s, so a slow host reads fewer
@@ -161,6 +166,8 @@ def judge(row, text, problem=""):
         if under:
             bound("UNDER", all(0 <= x <= UNDER for _c, x, _y in under),
                   " ".join(f"{c}k: median {x:g} pages of 256;" for c, x, _y in under) + f" want at most {UNDER}")
+            bound("TWICE", all(statistics.median(v) <= TWICE for v in per.values() if v),
+                  " ".join(f"{c}k: median {statistics.median(v):.1f};" for c, v in per.items() if v) + f" want at most {TWICE}")
             bound("LOOKS", all(0 <= y <= LOOKS for _c, _x, y in under),
                   " ".join(f"{c}k: median {y:g} metadata reads;" for c, _x, y in under) + f" want at most {LOOKS}")
         w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
@@ -258,9 +265,11 @@ def selftest():
             ("quiet, three times", says("quiet-1", made(blocks=770, warm=0)), {"ONCE"}),
             ("quiet, a hole's bytes wrong", says("quiet-4", made(blocks=260, warm=0, holes=0)), {"HOLES"}),
             ("quiet, no holes read", says("quiet-4", made(blocks=260, warm=0).replace("ONCE holes call=1024k", "ONCE x")), {"HOLES"}),
-            ("257 a block", says("same-1", made(blocks=65532)), {"ONCE"}),
-            ("just over", says("same-1", made(blocks=2049)), {"ONCE"}),
-            ("just in", says("same-1", made(blocks=2048)), set()),
+            ("257 a block", says("same-1", made(blocks=65532)), {"ONCE", "TWICE"}),
+            ("just over", says("same-1", made(blocks=2049)), {"ONCE", "TWICE"}),
+            ("just in", says("same-1", made(blocks=2048)), {"TWICE"}),
+            ("twice", says("same-4", made(blocks=512)), set()),
+            ("over twice", says("other-4", made(blocks=514)), {"TWICE"}),
             ("no counter", says("same-1", made(blocks=-1)), {"ONCE"}),
             ("one MiB of many", says("same-1", good.replace("at=7 bytes=1048576 errno=0 right=1 blocks=300",
                                                             "at=7 bytes=1048576 errno=0 right=1 blocks=9000", 1)), {"ONCE"}),
