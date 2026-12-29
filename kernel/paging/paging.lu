@@ -605,7 +605,8 @@ fn past(va: u64, level: u64) -> u64 {
 /// space shares, px14), INVLPG it, so no stale translation survives.
 /// Returns the frame it mapped (the caller's to free). Rows:
 /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
-/// page covers va; PAX never splits one). Tables left empty stay.
+/// page covers va; PAX never splits one). Tables left empty stay
+/// (`drop_tables` takes a range's).
 pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
     unmap_at(pml4, va, false)
 }
@@ -667,6 +668,93 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     // before the caller frees the frame this returns.
     if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     e1 & ADDR
+}
+
+/// Whether the table at `t` holds nothing: no page, no table and no promise (PROMISED is an entry that is not zero).
+/// Read from entry `near` up and then down: what is left in a table is mostly beside what has just gone, and a table
+/// above one that stays is answered by its first read.
+fn holds_nothing(t: u64, near: u64) -> bool {
+    var i = near
+    while i < ENTRIES {
+        if entry(t, i) != 0 {
+            return false
+        }
+        i += 1
+    }
+    i = near
+    while i > 0 {
+        i -= 1
+        if entry(t, i) != 0 {
+            return false
+        }
+    }
+    true
+}
+
+/// `drop_tables`, for the table at `t` of `level` (4 the PML4): each table below it that has addresses of [lo, hi), is
+/// empty and does not cover `keep` is taken out of it and put in front of `chain`, those further down first. The new chain.
+/// The chain runs through each table's entry 0, whose bit 0 (P) is clear, for a table's address is a multiple of 4,096:
+/// a processor that still walks through the table finds no page there.
+fn unlink_empty(t: u64, level: u64, lo: u64, hi: u64, keep: u64, chain: u64) -> u64 {
+    var first = chain
+    var va = lo
+    while va < hi {
+        tlb.answer() // at most one table read between answers
+        let i = index(va, level)
+        let e = entry(t, i)
+        let next = past(va, level)
+        let end = if next < hi { next } else { hi }
+        if e & P != 0 && e & PS == 0 {
+            let below = e & ADDR
+            if level > 2 {
+                first = unlink_empty(below, level - 1, va, end, keep, first)
+            }
+            if (keep == 0 || past(keep, level) != next) && holds_nothing(below, index(end - PAGE, level - 1)) {
+                set_entry(t, i, 0)
+                set_entry(below, 0, first)
+                first = below
+            }
+        }
+        va = next
+    }
+    first
+}
+
+/// Give back the tables of the user half of the structures at `pml4` that hold nothing and have addresses of [lo, hi)
+/// (page-aligned), at all three levels under the PML4: how many. Without this a table stays until the space goes, one
+/// frame for each 2 MiB that was ever mapped (pax#1131). `keep`: an address whose tables stay, for the next mapping is
+/// made there; 0: none.
+///
+/// A processor may keep an upper entry in its paging-structure caches after it is cleared here, and walk on into the
+/// table (Intel SDM vol. 3A §4.10.3). INVLPG of any address drops all it keeps of them for the space it runs (§4.10.4.1;
+/// AMD64 APM vol. 2 §5.5), so one request after the last entry is cleared serves for every table, and none is freed
+/// before each processor that runs the space has answered. That covers kernel/fastcall's walk (`user_leaf`) too, which
+/// holds no word: it runs with interrupts off and answers only after it.
+///
+/// The caller holds the space's mm word or the kernel lock, as for `unmap`, and has no batch open.
+pub fn drop_tables(pml4: u64, lo: u64, hi: u64, keep: u64) -> u64 {
+    let top = if hi > USER_TOP { USER_TOP } else { hi }
+    if lo >= top {
+        return 0
+    }
+    var t = unlink_empty(pml4, 4, lo, top, keep, 0)
+    if t == 0 {
+        return 0
+    }
+    if cr3() & ADDR == pml4 {
+        // # Safety: cpu.S's INVLPG; it only drops TLB entries.
+        unsafe { pax_invlpg(lo) }
+    }
+    tlb.page(pml4, lo)
+    var n: u64 = 0
+    while t != 0 {
+        tlb.answer()
+        let next = entry(t, 0)
+        frames.free(t)
+        t = next
+        n += 1
+    }
+    n
 }
 
 // --- the user half (px09) ---------------------------------------------------

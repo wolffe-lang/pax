@@ -2074,21 +2074,28 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    664,
+    665,
     "unmap_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    893,
+    746,
+    "drop_tables",
+    "unsafe { pax_invlpg(lo) }"
+  ],
+  [
+    "tlb",
+    "kernel/paging/paging.lu",
+    981,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1520,
+    1608,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
