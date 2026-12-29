@@ -50,7 +50,9 @@
 #   L1 the session's steps all held on PAX and on Linux (each waits for
 #      what lobo prints: reload complete, stop, the restarts, …)
 #   L2 quiet: no PANIC, no refusal by name, no process killed but the
-#      one SIGKILL the hands session sends
+#      one SIGKILL the hands session sends and, in hands and load, the
+#      last worker when lobo's master ends it at the stop and says so
+#      (tools/lobo-kills; pax#1010)
 #   L3 tools/lobo-check: the replies byte-identical to Linux's (Date
 #      normalized), the page's bytes, the written file, the census flat
 #      across the load's rounds, no request lost across a reload, the
@@ -83,6 +85,7 @@ done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware is bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier is native, release or both" ;; esac
 need readelf python3
+"$PAX_ROOT/tests/lobo-kills-selftest" >&2 || die "tools/lobo-kills does not judge a session's kills as it says" # its noes, before any boot
 
 BORE="cat echo ls mkdir rm sleep id env" # px47: id, for serve-user; env, init (pelt b80d657 below)
 work=$PAX_BUILD/mpx4-lobo
@@ -291,10 +294,8 @@ for leg in $legs; do
             ! command grep -aq PANIC "$norm" || why+=" a PANIC;"
             rf=$(command grep -ac ': refused: ' "$norm")
             [ "$rf" = 0 ] || why+=" $rf refusals ($(command grep -a -m2 ': refused: ' "$norm" | tr '\n' '|'));"
-            kills=$(command grep -aEo 'user: [^ ]+ pid [0-9]+ killed: [A-Z]+' "$norm" | sed -E 's/ pid [0-9]+//' | paste -sd'|' -)
-            want=; [ "$s" = hands ] && want="user: lobo killed: SIGKILL"
-            [ "$kills" = "$want" ] || why+=" kills '$kills', not '$want';"
-            [ -z "$why" ] && say "PASS L2 $id: no PANIC, no refusal, kills '${kills:-none}'" || bad "L2 $id:$why"
+            kills=$(python3 -I -B "$PAX_ROOT/tools/lobo-kills" "$s" "$norm" 2>&1) || why+=" ${kills:-lobo-kills said nothing};"
+            [ -z "$why" ] && say "PASS L2 $id: no PANIC, no refusal, $kills" || bad "L2 $id:$why"
             if [ -d "$PAX_BUILD/mpx4-lobo-linux-$s" ]; then
                 if python3 "$PAX_ROOT/tools/lobo-check" "$s" "$out" "$PAX_BUILD/mpx4-lobo-linux-$s" \
                     --page "$PAX_ROOT/user/lobo/srv/html/index.html" > "$out.check" 2>&1; then
