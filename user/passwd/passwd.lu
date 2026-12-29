@@ -403,10 +403,12 @@ fn parse(args: List[str]) -> Args {
             }
             continue
         }
+        let raw = w.bytes()
         var k = 1
         while k < w.len {
-            let c = w[k..k + 1]
-            k += 1
+            let e = char_end(raw, k)
+            let c = w[k..e]
+            k = e
             if c == "l" {
                 a.lock = true
             } else if c == "u" {
