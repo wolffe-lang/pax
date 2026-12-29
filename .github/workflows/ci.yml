@@ -296,6 +296,16 @@ jobs:
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+      # A failed save only warns. Without this step every suite would miss, and
+      # fetch, at once; with it they do not start.
+      - name: the saved key can be restored
+        if: steps.runner-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+          lookup-only: true
+          fail-on-cache-miss: true
 
   proof:
     needs: [plan, runner-packages]
@@ -308,12 +318,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, gdb (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso gdb
           qemu-system-x86_64 --version
@@ -413,12 +426,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -486,12 +502,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -578,12 +597,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -646,12 +668,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -721,12 +746,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -792,12 +820,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -867,12 +898,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -942,12 +976,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -1016,12 +1053,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace, zstd (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace zstd
           qemu-system-x86_64 --version
@@ -1107,12 +1147,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
@@ -1208,12 +1251,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev cpio zstd kmod
           qemu-system-x86_64 --version
@@ -1381,12 +1427,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1474,12 +1523,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1600,12 +1652,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1697,12 +1752,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1797,12 +1855,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1896,12 +1957,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -1971,12 +2035,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, musl-tools (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools
           qemu-system-x86_64 --version
@@ -2059,12 +2126,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -2133,12 +2203,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -2208,12 +2281,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -2296,12 +2372,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -2369,12 +2448,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -2446,12 +2528,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -2522,12 +2607,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -2591,12 +2679,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl e2fsprogs
           qemu-system-x86_64 --version
@@ -2663,12 +2754,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make strace
           strace -V | head -n 1
@@ -2754,12 +2848,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
           qemu-system-x86_64 --version
@@ -2828,12 +2925,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
           qemu-system-x86_64 --version
@@ -2898,12 +2998,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -2981,12 +3084,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -3077,12 +3183,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
@@ -3169,12 +3278,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, dnsmasq (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
           qemu-system-x86_64 --version
@@ -3252,12 +3364,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace, dnsmasq (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace dnsmasq-base iproute2
           qemu-system-x86_64 --version
@@ -3335,12 +3450,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, dnsmasq (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
           qemu-system-x86_64 --version
@@ -3420,12 +3538,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, musl-tools, openssh, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools openssh-server openssh-client e2fsprogs openssl git
           qemu-system-x86_64 --version
@@ -3496,12 +3617,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
@@ -3594,12 +3718,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs, util-linux (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-client git dnsmasq-base iproute2 e2fsprogs util-linux
           qemu-system-x86_64 --version
@@ -3707,12 +3834,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
@@ -3819,12 +3949,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
@@ -3921,12 +4054,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4026,12 +4162,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4124,12 +4263,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4263,12 +4405,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4391,12 +4536,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4476,12 +4624,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4548,12 +4699,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -4658,12 +4812,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, zstd (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev zstd curl
           qemu-system-x86_64 --version
@@ -4791,12 +4948,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -4916,12 +5076,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl zstd
           qemu-system-x86_64 --version
@@ -5039,12 +5202,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5133,12 +5299,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5238,12 +5407,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5325,12 +5497,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5415,12 +5590,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-client openssh-server git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
@@ -5502,12 +5680,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5594,12 +5775,15 @@ jobs:
         run: tools/kvm-open
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5689,12 +5873,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5801,12 +5988,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -5904,12 +6094,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs clang lld binutils gcc libc6-dev curl
           clang --version | head -n 1
@@ -5969,12 +6162,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -6065,12 +6261,15 @@ jobs:
         run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
@@ -6189,12 +6388,15 @@ jobs:
         run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -6263,12 +6465,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
@@ -6342,12 +6547,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, gdb, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev gdb e2fsprogs
           qemu-system-x86_64 --version
@@ -6457,12 +6665,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -6538,12 +6749,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -6630,12 +6844,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -6733,12 +6950,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -6815,12 +7035,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, clang, lld, binutils, gcc, e2fsprogs, mtools (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
           qemu-system-x86_64 --version
@@ -6901,12 +7124,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, clang, lld, binutils, gcc, e2fsprogs, mtools (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
           qemu-system-x86_64 --version
@@ -6971,12 +7197,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7059,12 +7288,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7158,12 +7390,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7242,12 +7477,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7326,12 +7564,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7410,12 +7651,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
@@ -7497,12 +7741,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, firmware, compiler and tracing tools
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace
       - name: lope's pin
@@ -7599,12 +7846,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
       - name: lope's pin
@@ -7684,12 +7934,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
           qemu-system-x86_64 --version
@@ -7752,12 +8005,15 @@ jobs:
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, firmware, compiler and tracing tools
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace e2fsprogs
       - name: lope's pin
@@ -7829,12 +8085,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
@@ -7903,12 +8162,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
       - name: pinned wolf archive
@@ -7956,12 +8218,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
@@ -8000,12 +8265,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make e2fsprogs
           qemu-system-x86_64 --version
@@ -8044,12 +8312,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
@@ -8099,12 +8370,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
@@ -8165,12 +8439,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
@@ -8229,12 +8506,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make dosfstools mtools
           qemu-system-x86_64 --version
@@ -8297,12 +8577,15 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache/restore@v4
+        id: runner-debs
         with:
           path: .pax-runner-debs
           key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
           python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make git
           qemu-system-x86_64 --version
