@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Images and installed systems have a recovery copy of the package client**, `/usr/lib/pax-recovery/pxg`: the same bytes as
+  `/bin/pxg`, in a file of its own. A system with packages starts it before anything else, to finish or undo work that was cut.
+  An image upgrade adds it to an older system. Nothing uses it yet: the client in the image still refuses to change the
+  running system. Rows PAIR-image and PAIR-install (`tests/distribution-pxg`).
+
 - **Root can always get in when memory has run out** (pax#1111). A password check takes 128 MiB, so when an ordinary program had
   taken all memory nobody could log in to stop it, not even root: the last 8 MiB are root's, and they are not enough. Now a
   request of root's that finds no memory ends the ordinary program that holds the most, waits until its memory is back, and is
