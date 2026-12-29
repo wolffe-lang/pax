@@ -1673,6 +1673,37 @@ static void row_retfast(void) {
     say("SMP-RETFAST done calls 2000");
 }
 
+/* RET-MASK (rows.py): 2,000 rt_sigprocmask calls that each change the mask, nothing pending, between two reads
+   (`SMP-HELD mask-0`, `mask-1`): no signal the new mask could let through, so each return may skip the walk. Then 20
+   signals raised while blocked, by tgkill (the thread's own) and by kill (the process's) in turn, and two calls made
+   while it waits, so that a walk has found nothing to take and cleared the return's words: `start S held H after A`,
+   the handler's count before the raise, before the unblocking call and right after it. */
+static void row_retmask(void) {
+    struct ln l;
+    U set = 1ul << (SIGUSR1 - 1);
+    on(SIGUSR1, h_usr1);
+    held_dump("mask-0");
+    for (int i = 0; i < 1000; i++) {
+        sc6(NR_SIGPROCMASK, 0, (L)&set, 0, 8, 0, 0); /* SIG_BLOCK */
+        sc6(NR_SIGPROCMASK, 1, (L)&set, 0, 8, 0, 0); /* SIG_UNBLOCK */
+    }
+    held_dump("mask-1");
+    for (int k = 0; k < 20; k++) {
+        U start = G->count;
+        sc6(NR_SIGPROCMASK, 0, (L)&set, 0, 8, 0, 0);
+        if (k & 1) sc(NR_KILL, getpid(), SIGUSR1, 0);
+        else sc(NR_TGKILL, getpid(), gettid(), SIGUSR1);
+        sc(NR_GETPPID, 0, 0, 0);
+        sc(NR_GETPPID, 0, 0, 0);
+        U held = G->count;
+        sc6(NR_SIGPROCMASK, 1, (L)&set, 0, 8, 0, 0);
+        U after = G->count;
+        l.n = 0; ls(&l, "SMP-RETMASK sample "); ld(&l, (U)k); ls(&l, k & 1 ? " process start " : " thread start "); ld(&l, start);
+        ls(&l, " held "); ld(&l, held); ls(&l, " after "); ld(&l, after); le(&l);
+    }
+    say("SMP-RETMASK done calls 2000");
+}
+
 /* --- SIG-PROMPT (`sigprompt`) ------------------------------------------------------------- */
 /* A signal raised on one processor is taken by a thread running on another at that thread's next return to ring 3
    (rows.py's SIG-PROMPT). A process of two threads, alone on four processors and so each on its own (nothing pins
@@ -4056,6 +4087,7 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_futex();
             row_fkey(); /* what names a private futex */
             row_retfast();
+            row_retmask();
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
