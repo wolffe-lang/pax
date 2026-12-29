@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """tests/install-manifest-selftest: tools/install-manifest names every path the installer generates (pax#707).
 
-The installer writes seven files into every installed root (user/install/manifest.lu's generated_paths()). Its
+The installer writes files of its own into every installed root (user/install/manifest.lu's generated_paths()). Its
 manifest must name each one as a `g` row whether or not the medium carries the file, as /etc/pax-login always was:
 an image's own medium carries no /etc/fstab, and a manifest without its row leaves the upgrade with no record of the
 installer's text. tools/install-manifest writes the same lines from a stick's archive. Offline: synthetic newc
 archives, no stick, no network.
 Rows:
-  M1 an archive with none of the seven: a `g` row, digest `-`, for each, and no other row for them
-  M2 an archive with all seven: each a `g` row, digest `-` (the text is the install's), none twice
+  M1 an archive with none of them: a `g` row, digest `-`, for each, and no other row for them
+  M2 an archive with all of them: each a `g` row, digest `-` (the text is the install's), none twice
   M3 tools/install-manifest's GENERATED is manifest.lu's generated_paths(), path for path
 Ends `PASS install-manifest-selftest` (exit 0) or FAIL lines (exit 1).
 """

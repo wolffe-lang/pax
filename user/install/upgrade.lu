@@ -24,7 +24,8 @@
 //!   when it is as shipped, kept when the user changed it;
 //! - every other path, and /home and /root whole, never touched;
 //! - /etc/hostname is local to the machine. The upgrade neither replaces
-//!   nor seeds it, even if an incoming image or an old manifest lists it;
+//!   nor seeds it: it is the installer's own file (manifest.lu), which no
+//!   image's copy replaces, and no text is regenerated for it;
 //! - /etc/passwd and /etc/group stay the user's, with any system account
 //!   the new image adds that they lack appended, and (px106, R-px106-6 B3)
 //!   the installer's user (uid 1000) made a member of group sudo (gid 27):
@@ -146,10 +147,6 @@ fn plan_path(t: Row, o: Row, n: Row) -> str {
     "keep"
 }
 
-fn local_hostname(path: str) -> bool {
-    path == HOSTNAME_PATH || path.starts_with("{HOSTNAME_PATH}/")
-}
-
 fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     var p = UpPlan {
         acts: List[Act](),
@@ -164,7 +161,7 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
         gen: List[List[str]](),
     }
     for n in new.rows {
-        if n.kind == "g" || local_hostname(n.path) { continue }
+        if n.kind == "g" { continue }
         let t = target_row(n.path)?
         let oi = old.at[n.path] else -1
         let o = if oi >= 0 then copy old.rows[oi] else absent_row(n.path)
@@ -184,7 +181,7 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     }
     var dirs = List[Row]()
     for o in old.rows {
-        if (new.at[o.path] else -1) >= 0 || o.kind == "g" || local_hostname(o.path) { continue }
+        if (new.at[o.path] else -1) >= 0 || o.kind == "g" { continue }
         let t = target_row(o.path)?
         if t.kind == "" { continue }
         if o.kind == "d" {
