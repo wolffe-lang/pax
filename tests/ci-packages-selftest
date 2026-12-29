@@ -23,7 +23,8 @@ case "$tool" in
  dpkg)
     case "$1" in
       --print-architecture) echo amd64 ;;
-      --compare-versions) test "$2" -ge "$4" ;;
+      --compare-versions)
+        case "$3" in ge) test "$2" -ge "$4" ;; eq) test "$2" -eq "$4" ;; *) exit 9 ;; esac ;;
       *) exit 9 ;;
     esac ;;
  apt-get|sudo) exit 0 ;;
