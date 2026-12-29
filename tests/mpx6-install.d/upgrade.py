@@ -647,6 +647,8 @@ def tree(name, row):
 def manifest_rows(text):
     rows = {}
     for line in text.splitlines()[6:]:
+        if line.startswith('client '):
+            continue
         k, mode, uid, gid, size, digest, path = line.split(' ', 6)
         rows[path] = (k, int(mode, 8), digest)
     return rows
