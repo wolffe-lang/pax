@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Early console checkpoints
+
+- PAX's `boot/{start,io,isr,triage}.S`, `kernel/kmain_console.lu`, `kernel/bootmark`, `kernel/boot_info`,
+  `kernel/interrupts`, `kernel/screen`, `kernel/serial` and `kernel/acpi`: POST port, exception frame, first
+  drawing and Limine memory-map accessors. QEMU as a program: `isa-debugcon`, the monitor and guest debugger;
+  `tests/mpx3-screen.d/readwatch.py` supplies the remote protocol reader. No firmware or emulator source used.
+
 ## Limine 12.11.2
 
 - [Binary release and detached signature](https://github.com/Limine-Bootloader/Limine/releases/tag/v12.11.2):

@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Early boot steps show on a board's two-digit display.** The console kernel writes a code for each step up to
+  its first line and a fault code before trying to report an exception. The kernel log also gives the last memory
+  region the loader reported. See [the codes](docs/BOOT.md#reading-the-boards-two-digits-when-the-screen-stays-black).
+
 - **Boot images use Limine 12.11.2.** The loader now includes the highest memory region when an allocation grows
   the map, even when that region is the framebuffer. It also bounds VT-d shutdown waits and skips unusable graphics
   modes. Disk and installer tests use the same loader pin as the images.

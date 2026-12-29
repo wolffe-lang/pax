@@ -715,7 +715,7 @@ never a silent reset (`tests/mpx6-nmi`, F11; `boot/limine-fix.conf` builds the s
 machine). Limine's menu shows for five seconds on the stick and on an installed disk, with its verbose loading lines
 (and on a serial port where there is one), so a screen black before the menu is told from one black after it. The
 console kernel beeps twice: high at its entry, before it touches the framebuffer, and low when its console has drawn
-its first line; one beep and black means it ran and never drew, none that it never started. A framebuffer it will not
+its first line. Silence tells you nothing without a working speaker. A framebuffer it will not
 draw on (none, or not 32-bit RGB 8:8:8) is judged at the entry and heard as three pips right after the high beep: the
 kernel then runs blind (`pax.nobeep` silences them all). At each stage (entered, drawn, memory, framebuffer, devices,
 root, init, end) it writes the stage to port 0x80 (a board's POST-code display shows `11` to `88`, or `1E` to `8E`
@@ -728,6 +728,11 @@ as `/proc/pax-boot` and `/proc/pax-bootlog`, and its first program
 writes it to `/var/log/boot.log` (root's, with the previous boot's console when it survived) and
 `/var/log/boot.summary`; `pax-boot-status` lists the last ten boots for anyone. `tests/mpx6-bootlog` holds all of it
 under QEMU, both firmwares.
+
+After the menu, the board can also show the [steps before the first line](docs/BOOT.md#reading-the-boards-two-digits-when-the-screen-stays-black),
+starting at `90`. For example, `19` is the screen clear and `CE` a page fault. The `memory tail:` line in the kernel
+log names the last region the loader listed. Type 7 there means a framebuffer; compare the base with the address
+in `/proc/pax-boot` to see whether it is the one the console uses.
 
 ### The guided installer
 

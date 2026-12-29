@@ -1739,6 +1739,11 @@ to the interrupted step. `E0` is a language trap and `E1` an explicit kernel pan
 the report, which may have nowhere visible to go. Until a fault handler is installed, an exception may reset the
 machine instead. The extra codes are port-only: they do not change the recorded stages, CMOS, beeps or log.
 
+The kernel log puts `memory tail: base 0x… length 0x… type N` after the memory-map count. Type `7` means a
+framebuffer. Compare the base with the physical address on the `marks:` line or in `/proc/pax-boot`. A match
+means this was the last region in the **final** map. It cannot tell you whether a different boot left that region
+out of the loader's earlier page tables.
+
 ## Checking a volume from rescue
 
 `tools/mkfsck OUTDIR` builds `OUTDIR/fsck.ext2` from `user/fsck`, using
