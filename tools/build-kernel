@@ -172,6 +172,9 @@ link_kernel() {
         gaps=$(sed -n 's/^gaps //p' "$out/$name.drawn")
         wobjs=("${drawn[@]}")
     fi
+    if [ "$seed" = 0 ] && [ -n "$objs" ]; then
+        sed 's/^    \.text : { /&*start.o(.text) . += 16; /' "$ldscript" > "$out/$name.ld"; ldscript=$out/$name.ld
+    fi
     if command -v ld.lld >/dev/null 2>&1; then
         ld.lld -nostdlib -static -z max-page-size=0x1000 -T "$ldscript" \
             -o "$elf" "$start" "${asmobjs[@]}" "${wobjs[@]}" ${rtlink[@]+"${rtlink[@]}"}
