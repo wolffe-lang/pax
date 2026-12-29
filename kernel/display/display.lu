@@ -62,6 +62,7 @@ pub const ENDED: u64 = 2
 pub const EXEC: u64 = 3
 pub const KEYS: u64 = 4
 pub const SESSION: u64 = 5
+pub const IDS: u64 = 6
 
 /// `hold`'s answers.
 pub const HELD: u64 = 0
@@ -379,6 +380,7 @@ fn cause_name(c: u64) -> str {
     if c == CLOSE { return "close" }
     if c == ENDED { return "ended" }
     if c == SESSION { return "session" }
+    if c == IDS { return "ids" }
     if c == EXEC { "exec" } else { "keys" }
 }
 

@@ -6507,6 +6507,13 @@ fn login_arm(a: u64, arg: u64) -> u64 {
     0
 }
 
+/// Whether the process is root's or can be again: its real, effective or
+/// saved user ID is 0. The file-system ID follows the effective one and
+/// gives none of them back.
+fn keeps_root(a: u64) -> bool {
+    cred.uid(a, cred.REAL) == 0 || cred.uid(a, cred.EFFECTIVE) == 0 || cred.uid(a, cred.SAVED) == 0
+}
+
 /// Called at the return of a UID-changing system call, still under the
 /// kernel lock. No effect from merely choosing a file owner or a group.
 pub fn login_drop(a: u64, changed: bool) {
@@ -6514,8 +6521,13 @@ pub fn login_drop(a: u64, changed: bool) {
     if display.pending(sched.self_pid()) {
         display.admit(if changed && foreground() && all_uids(a, uid) { uid } else { 0 })
     }
-    if display.scoped() && display.holder() == sched.self_pid() && (!all_uids(a, uid) || uid == 0) {
-        sched.seat_leave()
+    if display.holder() != sched.self_pid() { return }
+    if display.scoped() {
+        if !all_uids(a, uid) || uid == 0 { sched.seat_leave() }
+    } else if !keeps_root(a) {
+        // Root's own hold. An effective ID set aside for a moment, the saved
+        // one still 0, only refuses the calls made meanwhile.
+        sched.display_back(display.IDS)
     }
 }
 

@@ -3724,7 +3724,7 @@ pub fn seat_leave() {
 }
 
 /// The display given back to the console, whoever holds it, for `cause`
-/// (kernel/display's RELEASE to KEYS); nothing when nobody does. The holder's
+/// (one of kernel/display's); nothing when nobody does. The holder's
 /// space's word is taken as a teardown takes it, so that its pixels can go;
 /// then every reader and poller looks again. Under the kernel lock, from a
 /// system call, a fault or an interrupt.
