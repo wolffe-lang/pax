@@ -243,7 +243,10 @@ fn bad_noblock(s: u64, start: u64, n: u64) -> bool {
     while i < n && i < NOBLOCK_LEN && folded(cbyte(s, start + i)) == noblock_byte(i) {
         i += 1
     }
-    if i == NOBLOCK_LEN { return true }
+    if i == NOBLOCK_LEN {
+        if n == NOBLOCK_LEN + 1 && cbyte(s, start + i) == 120 { return false }
+        return true
+    }
     if n + 1 == NOBLOCK_LEN { return noblock_tail(s, start, i, n, i + 1) }
     if n == NOBLOCK_LEN + 1 { return noblock_tail(s, start, i + 1, n, i) }
     if n != NOBLOCK_LEN { return false }
