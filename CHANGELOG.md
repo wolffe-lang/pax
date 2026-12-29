@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **One kernel can be linked many ways, to time it fairly.** Where the linker puts the code can make a kernel several percent
+  faster or slower with nothing changed in it. `tools/build-kernel --link-seed N` links the kernel in an order drawn from N, and
+  `--relink` does so in seconds from an earlier build's objects, so that two kernels can be compared over several links of each.
+  The kernel as it is always built does not change. docs/BOOT.md says how to compare.
+
 - **share finds an idle processor from two masks.** On the way out of the kernel with threads queued, `share` read
   every processor's record to find the lowest-numbered idle one with no RESCHED in flight. kernel/smp now keeps a mask
   of idle processors and one of RESCHEDs in flight, updated where each record's CURRENT and POKED change, and `share`
