@@ -57,12 +57,16 @@ int main(int argc, char **argv) {
         char part[4096];
         ssize_t n;
         int code = 0;
+        /* PID 1 waits 300 s. This one begins to talk after that, and still has its work to finish. */
+        int late = !access("/late", F_OK);
+        if (late) sleep(315);
         while (read(told, part, 1) == 1 && part[0] != '\n') code = code * 10 + part[0] - '0';
         while ((n = read(told, part, sizeof part)) > 0)
             for (ssize_t at = 0, w; at < n; at += w)
                 if ((w = write(2, part + at, n - at)) <= 0) return 34;
         if (code == 137) raise(SIGKILL);
         if ((code == 0 || code == 10) && unlink("/var/lib/paxage/pending") && errno != ENOENT) return 33;
+        if (late) sleep(2); /* so that this line of ours is not in the middle of one that PID 1 passes on */
         puts("PROBE rescue");
         fflush(stdout);
         return code;
