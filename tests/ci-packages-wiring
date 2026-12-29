@@ -10,8 +10,8 @@ WORKFLOWS = ROOT / '.github/workflows'
 LOCAL_ACTIONS = ROOT / '.github/actions'
 DIRECT = re.compile(r'\bapt(?:-get)?\b[^\n;&|]*\b(?:install|update)\b|\btools/apt-update(?![-\w])')
 KEY = "pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}"
-CACHE = '${{ runner.temp }}/pax-runner-debs'
-INSTALL = re.compile(r'^          python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" ([a-z0-9+. -]+)$', re.M)
+CACHE = '.pax-runner-debs'
+INSTALL = re.compile(r'^          python3 -I tools/ci-packages install \.pax-runner-debs ([a-z0-9+. -]+)$', re.M)
 RESTORE = '      - uses: actions/cache/restore@v4\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
 PLAN_ONLY = {'plan', 'tier', 'nightly-red', 'census', 'macos-run', 'runner-packages'}
 
