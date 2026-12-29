@@ -62,7 +62,7 @@ def check(text, sets):
         errors.append(f'workflow and lock disagree on {len(seen ^ sets)} package sets')
     warm = jobs.get('runner-packages', '')
     if ("    if: needs.plan.outputs.packages == 'yes'\n" not in warm
-            or warm.count(KEY) != 2 or warm.count(CACHE) != 2 or 'restore-keys:' in warm
+            or warm.count(KEY) != 2 or warm.count('          path: ' + CACHE) != 2 or 'restore-keys:' in warm
             or warm.count('actions/cache/save@v4') != 1 or warm.count('actions/cache/restore@v4') != 1
             or warm.count("if: steps.runner-debs.outputs.cache-hit != 'true'") != 2
             or 'python3 -I tools/ci-packages fill ' not in warm
