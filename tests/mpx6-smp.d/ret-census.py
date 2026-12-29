@@ -23,7 +23,9 @@
 #      takes either; any other watched field takes `ret_mark_group`, which marks the whole process. A write takes
 #      work away, and needs no mark, only by a value form: zero for a field in ZERO_NONE that no check compares
 #      `== 0`; bits cleared from the field's own value for a field in SELF_CLEAR; for rst a W_ value other than
-#      W_SUSPEND while every check reads rst only as `== W_SUSPEND`.
+#      W_SUSPEND while every check reads rst only as `== W_SUSPEND`. A write of sigmask may instead be followed at once by
+#      the mark under one condition, spelt as PENDING spells it: a signal is pending for the written thread or its
+#      process. With none pending no mask lets one through, and a signal raised later marks for itself.
 #   5. The words. `pax_ret_words` is named only in kernel/sched's `ret_word`, `put_ret_word` and its extern;
 #      `put_ret_word` is called only by `ret_mark`, `ret_mark_group` and `ret_clear`; `ret_clear` only by on_return.
 # Usage: ret-census.py ROOT (exit 1 when red) | --selftest.
@@ -171,6 +173,15 @@ def enclosing_call(text, i):
         elif ch == ',' and depth == 0:
             commas += 1
     return None, 0, 0
+
+
+def pending_marked(text, at, slot):
+    """The write whose field stands at offset `at` ends its line, and the next statement is
+    `if (slot's pend | its leader's gpend) != 0 { ret_mark(slot) }`."""
+    s = re.escape(slot)
+    return bool(re.match(rf'offset_of\(Thread, sigmask\), [^\n]*\)[ ]*\n\s*if \(field\({s}, offset_of\(Thread, pend\)\) \| '
+                         rf'field\(field\({s}, offset_of\(Thread, lead\)\), offset_of\(Thread, gpend\)\)\) != 0 '
+                         rf'\{{\s*ret_mark\({s}\)\s*\}}', text[at:]))
 
 
 def marked(text, at, slot, marks):
@@ -335,6 +346,8 @@ class Census:
         if f not in self.watched or self.takes_away(f, v):
             return
         marks = ('ret_mark', 'ret_mark_group') if f in THREAD_SCOPED else ('ret_mark_group',)
+        if f == 'sigmask' and pending_marked(src.clean, at, slot):
+            return
         if not marked(src.clean, at, slot, marks):
             fn = src.fn_at(at)[0]
             self.bad.append(f'{src.path}:{src.line(at)} {fn}: {what} can give {", ".join(sorted(self.watched[f]))} '
