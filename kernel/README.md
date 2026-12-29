@@ -2158,9 +2158,9 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
 - A waiting read keeps up to six buffers (`keep`): its lookups and the block it waits for. The clock hand passes them by
   and nobody counts them as free, so a writer that takes every buffer cannot take these between the wait and the next
   start. They are let go as the wait ends (`let_go`): a waiting read spins on its processor and always comes back to
-  `serve`. When there is no other buffer at all, `victim` takes a kept one, so no other call fails for it. As a wait ends
-  `wait_over` counts whether each kept buffer still has its block: /proc/pax-io's io-late line, `kept-waits`, `kept-lost`
-  and `kept-emptied` (the times `victim` took them all).
+  `serve`. When there is no other buffer at all, `victim` takes a kept one, so no other call fails for it. `let_go`
+  counts whether each still has its block: /proc/pax-io's io-late line, `kept-holds`, `kept-lost` and `kept-emptied` (the
+  times `victim` took them all).
 - The map is followed once for a run of blocks, not once a block: `walk` also says how many blocks from there on the same
   table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
   a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec

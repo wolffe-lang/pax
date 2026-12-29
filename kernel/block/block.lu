@@ -440,7 +440,8 @@ const IO_KIND: u64 = 54 // 9: read units by group (meta, data, other) x (cold, r
 const IO_KREQ: u64 = 63 // 4: read requests: every unit cold; a re-read and no write; after a write; untracked
 const IO_REUSE: u64 = 67 // 7: repeat units by keys admitted since the unit left the cache (under 512, 2048, ... more)
 const IO_MAPTOP: u64 = 74 // DISKS words: each disk's map, its top frame (physical), 0 none
-// pax#970, 3: the waits that kept a buffer, those after which one was another block's, the times `victim` emptied them all
+// pax#970, 3: the times a call let kept buffers go, those with one that was another block's by then, the times `victim`
+// emptied them all
 const IO_KEPTS: u64 = 82
 // Why a key left the cache (IO_EV + EV_*): clean (the hand), the hand wrote it first, a refused write that landed
 // (the hand's take-backs, K_EVICTS: these five sum to it); a queued read given up before its issue, a read that
@@ -2948,25 +2949,7 @@ pub fn keep(d: u64, blk: u64, bsize: u64) -> bool {
     have
 }
 
-/// pax#970: a wait is over, the kernel lock held again and nothing asked for since: whether each kept buffer still has the
-/// block it was kept for is counted (`kept_counts`), whatever its flags say, and they are let go. One is lost when `victim`
-/// emptied them all, or when its read failed; else keeping does not keep.
-pub fn wait_over() {
-    var w = scratch.word(scratch.IO_KEPT)
-    if w == 0 {
-        return
-    }
-    var keys = scratch.word(scratch.IO_KEPTKEYS)
-    while w != 0 {
-        keys = keys ^ hw((w & 1023) - 1, H_KEY)
-        w = w >> 10
-    }
-    io_bump(IO_KEPTS, 1)
-    if keys != 0 { io_bump(IO_KEPTS + 1, 1) }
-    let_go()
-}
-
-/// pax#970: (the waits that kept a buffer, those that lost one, the times all were emptied), since the boot.
+/// pax#970: (the times a call let kept buffers go, those that had lost one, the times all were emptied), since the boot.
 pub fn kept_counts() -> (u64, u64, u64) {
     if base() == 0 {
         return (0, 0, 0)
@@ -2974,22 +2957,28 @@ pub fn kept_counts() -> (u64, u64, u64) {
     (io_w(IO_KEPTS), io_w(IO_KEPTS + 1), io_w(IO_KEPTS + 2))
 }
 
-/// pax#970: this read's kept buffers are the clock hand's again. A slot that another block has had since may be let go
-/// once too often: it is then taken a little early, no more.
+/// pax#970: this call's kept buffers are the clock hand's again. A slot that another block has had since may be let go
+/// once too often: it is then taken a little early, no more. Whether each still has the block it was kept for is
+/// counted (`kept_counts`), whatever its flags say: over a wait another processor's call can take it, and before one the
+/// call itself. One is lost when `victim` emptied them all, or when its read failed; else keeping does not keep.
 pub fn let_go() {
     var w = scratch.word(scratch.IO_KEPT)
     if w == 0 {
         return
     }
+    var keys = scratch.word(scratch.IO_KEPTKEYS)
     scratch.put_word(scratch.IO_KEPT, 0)
     scratch.put_word(scratch.IO_KEPTKEYS, 0)
     while w != 0 {
         let s = (w & 1023) - 1
+        keys = keys ^ hw(s, H_KEY)
         if hw(s, H_FLAGS) & B_KEPT != 0 {
             put_hw(s, H_FLAGS, hw(s, H_FLAGS) - ONE_KEPT)
         }
         w = w >> 10
     }
+    io_bump(IO_KEPTS, 1)
+    if keys != 0 { io_bump(IO_KEPTS + 1, 1) }
 }
 
 /// pax#970: every kept buffer the clock hand's again (whether there was one): no other is to be had.

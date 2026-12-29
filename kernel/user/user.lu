@@ -2588,7 +2588,7 @@ fn serve(f: u64) -> u64 {
         let disk = scratch.word(scratch.IO_WAIT) - 1
         scratch.put_word(scratch.IO_WAIT, 0)
         let waited = block.gap(disk)
-        block.wait_over() // pax#970: a read's kept buffers let go, in the hold of the lock its next run looks for them in
+        block.let_go() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
         if sched.ended_here() {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
