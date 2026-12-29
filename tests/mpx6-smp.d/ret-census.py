@@ -67,13 +67,14 @@ OUTSIDE = {  # state outside Thread and TraceState a check reaches: why no chang
     'sv.S_TOP': 'one past the highest slot in use: taker\'s range, read only while gpend is not zero',
 }
 NO_DESCEND = {'panic'}  # a failure path: it never returns into a check's answer
-RAW_OK = {'sched.field', 'sched.sv', 'trace_state.get', 'trace_state.address'}  # the accessors whose reads are named
+RAW_OK = {'sched.field', 'sched.duty', 'sched.sv', 'trace_state.get', 'trace_state.address'}  # the accessors whose reads are named
 THREAD_SCOPED = {'pend', 'sigmask', 'rst', 'TraceState.inject_sig', 'TraceState.pend_sig',
                  'TraceState.exit_pending'}
 ZERO_NONE = {'pend', 'gpend', 'stopped', 'rst', 'TraceState.inject_sig', 'TraceState.pend_sig',
              'TraceState.exit_pending'}
 SELF_CLEAR = {'pend', 'gpend'}
-RAW_THREADS = {'field', 'store_field', 'start', 'name_at'}  # start: the layout check's size; name_at: xname0's address
+READERS = ('field', 'lw', 'duty')  # duty: `field` loaded atomically, for a word another processor may be storing
+RAW_THREADS = {'field', 'duty', 'store_field', 'start', 'name_at'}  # start: the layout check's size; name_at: xname0's address
 WORD_FNS = {'ret_word', 'put_ret_word'}
 WORD_WRITERS = {'ret_mark', 'ret_mark_group', 'ret_clear'}
 KEYWORDS = {'if', 'while', 'return', 'for', 'match', 'fn', 'let', 'var', 'else', 'unsafe', 'size_of', 'offset_of'}
@@ -353,7 +354,7 @@ class Census:
                         self.bad.append(f'{s.path}:{s.line(m.start())}: a {call} the census cannot read')
                     else:
                         self.need(s, m.start(), m[1], args[0], args[2], f'Thread.{m[1]} = {args[2]}')
-                elif m[1] in self.watched and not (call in ('field', 'lw') and idx == 1) and \
+                elif m[1] in self.watched and not (call in READERS and idx == 1) and \
                         not re.search(r'\b\w+ == $', s.clean[max(0, m.start() - 40):m.start()]):
                     # `off == offset_of(Thread, f)` names a field without reading or writing it (a classifier
                     # such as revoke_written's): the writes it sorts are put_field's, which the census reads
@@ -369,6 +370,9 @@ class Census:
             if len(args) != 3 or not re.fullmatch(r'offset_of\(Thread, \w+\)', args[1]):
                 self.bad.append(f'{sched.path}:{sched.line(m.start())} {fn}: a {m[1]} whose offset the census '
                                 f'cannot read: {args[1] if len(args) > 1 else "?"}')
+        for f in ('field', 'duty'):
+            if re.search(r'\.\s*(?:write_volatile|atomic_(?!load\b)\w+)\(', sched.body(f) or ''):
+                self.bad.append(f'{sched.path}: {f} stores to the thread table: a read is wanted of it')
         for s in self.srcs.values():
             for m in re.finditer(r'\bpax_threads\b', s.clean):
                 fn = s.fn_at(m.start())[0]
@@ -390,8 +394,8 @@ class Census:
                         self.bad.append(f'{ts.path}: {name} writes a TraceState field the census cannot read')
                         continue
                     writers.setdefault(name, []).append(('TraceState.' + f[1], params.index(args[2]) if args[2] in params else None, args[2]))
-            for m in re.finditer(r'write_volatile\(([^()]*)\)', body):
-                if not (name == 'put' or (name == 'clear' and m[1].strip() == '0')):
+            for m in re.finditer(r'\.\s*(?:write_volatile|atomic_(?!load\b)\w+)\(([^()]*)\)', body):
+                if not (name == 'put' or (name == 'clear' and m[1].split(',')[0].strip() == '0')):
                     self.bad.append(f'{ts.path}: {name} writes the trace table raw')
             for m in CALL_RE.finditer(body):
                 if m[1] is None and m[2] != name and m[2] in {f[0] for f in ts.fns} and m[2] != 'put' and m[2] != 'get' and m[2] != 'address' and m[2] not in getters:

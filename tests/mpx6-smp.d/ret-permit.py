@@ -77,7 +77,7 @@ def permit_side(files, bad):
     for m in rc.CALL_RE.finditer(b):
         mod, fn = m[1], m[2]
         if mod is None:
-            if fn not in ('field', 'cur', 'idle') and fn not in rc.KEYWORDS:
+            if fn not in ('field', 'duty', 'cur', 'idle') and fn not in rc.KEYWORDS:
                 calls.add('sched.' + fn)
         elif (mod, fn) == ('trace_state', 'return_duty'):
             ts = rc.code_only(files[TS]) if hasattr(rc, 'code_only') else files[TS]
@@ -92,6 +92,10 @@ def permit_side(files, bad):
         elif (mod, fn) == ('percpu', 'get'):
             for w in re.findall(r'percpu\.get\([^()]*(?:\([^()]*\))?[^()]*,\s*percpu\.(\w+)\)', b):
                 fields.add('percpu.' + w)
+        elif (mod, fn) == ('percpu', 'poked'):
+            if not re.search(r'\+ POKED\) as \*u64\)\.atomic_load\(', body_of(rc.code_only(files.get('kernel/percpu/percpu.lu', '')), 'poked') or ''):
+                bad.append('permit_refusal calls percpu.poked, which does not load POKED as this row reads it')
+            fields.add('percpu.POKED')
         elif (mod, fn) == ('jdue', 'get'):
             fields.add('jdue')
         elif (mod, fn) != ('percpu', 'mine'):
