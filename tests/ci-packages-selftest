@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Stand-ins for the archive and package manager; run no real installation."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / 'tools' / 'ci-packages'
+PAYLOAD = b'known package bytes\n'
+ONLY = 'pax-test-app_2_amd64.deb'
+DEP = 'pax-test-lib_2_amd64.deb'
+
+STUB = r'''#!/bin/sh
+set -eu
+tool=${0##*/}
+printf '%s %s\n' "$tool" "$*" >> "$TEST_TRACE"
+case "$tool" in
+ dpkg-query) printf '%b' "$TEST_STATUS" ;;
+ dpkg)
+    case "$1" in
+      --print-architecture) echo amd64 ;;
+      --compare-versions) test "$2" -ge "$4" ;;
+      *) exit 9 ;;
+    esac ;;
+ apt-get|sudo) exit 0 ;;
+ curl)
+    while [ "$#" -gt 1 ]; do
+        case "$1" in --output) shift; out=$1 ;; esac
+        shift
+    done
+    case "$TEST_MODE" in
+        stall) printf 000; exit 28 ;;
+        corrupt) printf 'wrong package bytes\n' > "$out" ;;
+        truncate) printf 'known' > "$out" ;;
+        retry)
+            case "$1" in
+                *pax-test-lib*)
+                    if [ ! -e "$TEST_TRACE.once" ]; then
+                        printf 'known' > "$out"; : > "$TEST_TRACE.once"
+                        printf 000; exit 18
+                    fi ;;
+            esac
+            printf 'known package bytes\n' > "$out" ;;
+        *) printf 'known package bytes\n' > "$out" ;;
+    esac
+    printf 200 ;;
+ *) exit 9 ;;
+esac
+'''
+
+
+def entry(filename, exact):
+    return dict(arch='amd64', version='2', bytes=len(PAYLOAD), sha256=hashlib.sha256(PAYLOAD).hexdigest(),
+                path='pool/main/p/pax-test/' + filename, suite='noble', exact=exact)
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = root
+        self.cache = root / 'cache'
+        self.cache.mkdir(parents=True)
+        self.trace = root / 'trace'
+        self.lock = root / 'lock.json'
+        self.lock.write_text(json.dumps(dict(schema=1, arch='amd64', snapshot='20261216T000000Z',
+            packages={'pax-test-app': entry(ONLY, {'pax-test-lib': '2'}), 'pax-test-lib': entry(DEP, {})},
+            sets={'pax-test-app': dict(debs=['pax-test-app', 'pax-test-lib'], image={})})))
+        bindir = root / 'bin'
+        bindir.mkdir()
+        for name in ('curl', 'dpkg-query', 'dpkg', 'apt-get', 'sudo'):
+            p = bindir / name
+            p.write_text(STUB)
+            p.chmod(0o755)
+        self.env = dict(os.environ, PATH=f'{bindir}:/usr/bin:/bin', TEST_TRACE=str(self.trace),
+                        TEST_MODE='warm', TEST_STATUS='', LC_ALL='C', SHELL='/bin/sh', HOME=str(root))
+
+    def warm(self):
+        for filename in (ONLY, DEP):
+            (self.cache / filename).write_bytes(PAYLOAD)
+
+    def status(self, app, lib):
+        self.env['TEST_STATUS'] = ''.join(f'{name}\\tamd64\\t{version}\\tinstalled\\n'
+            for name, version in [('pax-test-app', app), ('pax-test-lib', lib)] if version)
+
+    def run(self, mode, *args):
+        p = subprocess.run([sys.executable, '-I', str(TOOL), '--lock', str(self.lock),
+                            mode, str(self.cache), *args], env=self.env, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=8)
+        return p.returncode, p.stdout, self.trace.read_text() if self.trace.exists() else ''
+
+
+def check(case, f):
+    if case in {'changed', 'missing', 'truncated'}:
+        f.warm()
+        path = f.cache / ONLY
+        if case == 'changed':
+            path.write_bytes(b'wrong package bytes\n')
+        elif case == 'truncated':
+            path.write_bytes(PAYLOAD[:3])
+        else:
+            path.unlink()
+        rc, out, trace = f.run('install', 'pax-test-app')
+        return rc != 0 and ONLY in out and not trace, out
+    if case in {'stall', 'download-corrupt', 'download-truncated', 'retry'}:
+        f.env['TEST_MODE'] = {'download-corrupt': 'corrupt', 'download-truncated': 'truncate'}.get(case, case)
+        rc, out, trace = f.run('fill')
+        if case == 'retry':
+            return (rc == 0 and trace.count('/' + ONLY) == 1 and trace.count('/' + DEP) == 2
+                    and '--continue-at -' in trace and (f.cache / DEP).read_bytes() == PAYLOAD), out
+        return (rc != 0 and ONLY in out and not (f.cache / ONLY).exists()
+                and (('stalled' in out and trace.count('curl ') > 1) if case == 'stall'
+                     else trace.count('curl ') == 1)), out
+    f.warm()
+    f.status(*{'older': ('1', '1'), 'same': ('2', '2'), 'newer': ('3', '3'), 'broken-tie': ('1', '3')}[case])
+    rc, out, trace = f.run('install', 'pax-test-app')
+    if case == 'broken-tie':
+        return (rc != 0 and 'pax-test-app' in out and 'pax-test-lib' in out
+                and 'tools/renew-ci-packages' in out and 'apt-get' not in trace), out
+    if case == 'older':
+        return (rc == 0 and 'curl' not in trace and 'sudo unshare --net -- apt-get ' in trace
+                and str(f.cache / ONLY) in trace and str(f.cache / DEP) in trace), out
+    return rc == 0 and 'apt-get' not in trace and 'curl' not in trace, out
+
+
+cases = ('changed', 'missing', 'truncated', 'stall', 'download-corrupt', 'download-truncated',
+         'retry', 'older', 'same', 'newer', 'broken-tie')
+failed = 0
+with tempfile.TemporaryDirectory() as td:
+    for case in cases:
+        try:
+            ok, text = check(case, Fixture(Path(td) / case))
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            ok, text = False, str(exc)
+        print(f'{"PASS" if ok else "FAIL"} ci-packages/{case}')
+        if not ok:
+            failed += 1
+            print(text.strip())
+sys.exit(bool(failed))
