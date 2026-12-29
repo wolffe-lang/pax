@@ -184,19 +184,20 @@ static void shared(void) {
 }
 
 static void moved(void) {
+    unsigned long n = 4 * M; /* a table of its own at least, which goes with nothing but the move */
     for (int i = 0; i < ROUNDS; i++) {
         char *wall = map(M, PROT_NONE, ANON); /* the next mapping lies below it, or it is moved for want of room */
-        char *p = map(M, RW, ANON);
-        use(p, M);
-        char *q = mremap(p, M, 3 * M, MREMAP_MAYMOVE);
+        char *p = map(n, RW, ANON);
+        use(p, n);
+        char *q = mremap(p, n, n + 2 * M, MREMAP_MAYMOVE);
         if (q == MAP_FAILED) {
             say("mremap: errno %d\n", errno);
             exit(1);
         }
-        for (unsigned long k = 0; k < M; k += P)
+        for (unsigned long k = 0; k < n; k += P)
             if (*(unsigned long *)(q + k) != (unsigned long)(p + k)) bad_bytes++;
-        use(q + M, 2 * M);
-        q = mremap(q, 3 * M, P, 0);
+        use(q + n, 2 * M);
+        q = mremap(q, n + 2 * M, P, 0);
         gone(q, P);
         gone(wall, M);
     }
