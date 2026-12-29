@@ -82,6 +82,7 @@ static int empty_read(int busy) {
     text(" parks="); number(count); text(" expected=1\n");
     return count != 1;
 }
+enum { poll_ms = 300, tick_ns = 10000151, dispatch_ticks = 1 }; /* kernel/user: NS_PER_TICK */
 struct pollfd { int fd; short events, revents; };
 static int poll_wait(int mixed) {
     struct pollfd fds[2] = {{tx[0], 1, 0}, {udp, 1, 0}};
@@ -100,7 +101,7 @@ static int poll_wait(int mixed) {
     }
     word initial = parks(), start = mono();
     s->ready = 1;
-    long rc = call(7, fds, mixed ? 2 : 1, 300);
+    long rc = call(7, fds, mixed ? 2 : 1, poll_ms);
     word ns = mono() - start, count = parks() - initial;
     s->stop = 1;
     join(sender);
@@ -109,8 +110,10 @@ static int poll_wait(int mixed) {
     // Count clock ticks as well as parks: an empty retry must never
     // consume the timeout or start another full timeout.
     int ok = rc == mixed && !fds[0].revents && fds[1].revents == mixed && s->sent != 0 && count == 1;
-    if (mixed) ok &= ns < 300000000;
-    else ok &= ns >= 300000000 && ns <= 32 * 10000151UL;
+    word timeout = poll_ms * 1000000UL;
+    word ticks = (timeout + tick_ns - 1) / tick_ns;
+    if (mixed) ok &= ns < timeout;
+    else ok &= ns >= timeout && ns <= (ticks + 1 + dispatch_ticks) * tick_ns;
     text(ok ? "PASS " : "FAIL "); text(mixed ? "WAIT-MIXED" : "WAIT-POLL");
     text(" ns="); number(ns); text(" parks="); number(count); text(" sent="); number(s->sent);
     text(" result="); number(rc); text("\n");
