@@ -41,6 +41,9 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
           by time, so a host's speed does not change it
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
+          Two of the reads hold it, and each asks three times: once, once more, and the plain way. One more when the
+          disk refuses it before the read has come to it: 6 or 7 with one block a request, as here. A read that forgot
+          its first ask when the refusal came during a start asked 7 to 9 times, and could go on to 20
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
           MiBs read, the writer failed, or had not written WARM before the first read
 Exit 0 when every row passed.
