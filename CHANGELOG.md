@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
+  maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
+  has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
+
 - **An ext2 volume stops at the first write its disk refuses.** PAX went on writing around a refused block for 10 seconds, and
   could leave a name that led to nothing: opening it answered an I/O error after every restart. Now the block is tried once
   more at once; if the disk refuses it again, nothing of the volume's structure is written any more and the volume is read-only
