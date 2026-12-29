@@ -2849,6 +2849,55 @@ pub fn room(need: u64) -> bool {
     have >= need
 }
 
+/// pax#1208: how many buffers a read could be given now without a write or a wait, counted up to `most`: never made, or
+/// clean, not the queue's, not a transaction's and with no copy in a disk's chain (`take_clean` passes those by).
+pub fn clean(most: u64) -> u64 {
+    if base() == 0 {
+        return 0
+    }
+    var have = NB - st(S_MADE)
+    var s: u64 = 0
+    while s < st(S_MADE) && have < most {
+        if hw(s, H_FLAGS) & (B_JRUN | B_JCOM | B_RESV | BUSY | B_DIRTY | B_SN) == 0 {
+            have += 1
+        }
+        s += 1
+    }
+    if have < most { have } else { most }
+}
+
+/// pax#1208: how a block of a file's data stands: HAVE, in the cache; COMING, a read of it queued or with the driver;
+/// AWAY, neither (never asked for, or its read failed, or its buffer was given to another block since).
+pub const HAVE: u64 = 0
+pub const COMING: u64 = 1
+pub const AWAY: u64 = 2
+pub fn standing(d: u64, blk: u64, bsize: u64) -> u64 {
+    if !present(d) || shift_of(bsize) == 0 {
+        return AWAY
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB {
+        return AWAY
+    }
+    if hw(s, H_FLAGS) & B_VALID != 0 { HAVE } else { COMING }
+}
+
+/// pax#1208: the disk whose request a call waits for when any disk's write may free the buffer it needs: `disk` when
+/// it has one with its driver, else the first that has one (`gap` returns at once for a disk that is idle).
+pub fn working(disk: u64) -> u64 {
+    if dw(disk, D_AIOBUSY) != 0 {
+        return disk
+    }
+    var k: u64 = 0
+    while k < disks() {
+        if dw(k * DPD, D_AIOBUSY) != 0 {
+            return k * DPD
+        }
+        k += 1
+    }
+    disk
+}
+
 /// pax#849: dirty file data queued to be written off the lock, from
 /// the clock hand on, until `want` buffers are clean or queued (or none is
 /// left to queue), and every disk pumped. Write-back's alone (write-through

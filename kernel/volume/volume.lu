@@ -304,6 +304,11 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     ext2.rprefetch(v, ino, off, need, ahead)
 }
 
+/// kernel/ext2's `standing`, as it is there (pax#1208).
+pub fn standing(v: u64, ino: u64, off: u64, need: u64) -> u64 {
+    ext2.standing(v, ino, off, need)
+}
+
 /// kernel/ext2's `set_dotdot`, as it is there (pax#926: 0 or -EIO).
 pub fn set_dotdot(v: u64, d: u64, parent: u64) -> u64 {
     ext2.set_dotdot(v, d, parent)
