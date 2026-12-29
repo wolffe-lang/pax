@@ -1924,8 +1924,8 @@ any `/etc/pax-boot.d` hook. The `pax-boot` hook therefore starts its sync and
 confirmation after package recovery, not against pre-recovery state. This
 ordering applies to startup through init, not to manual invocations of
 `pax-boot`. A missing program, invalid state, failed child or timeout leaves a **Package
-rescue** prompt. `status` repeats the reason; `help` lists the commands and
-`retry` retries the check. It is not a shell. If the previous helper may still
+rescue** prompt. `status` repeats the reason; `help` lists the commands,
+`retry` retries the check, and `restart` and `poweroff` end the system. It is not a shell. If the previous helper may still
 be running, no second helper starts. After a failed recovery, a normal boot
 requires a restart even if a retry succeeds. For persistent damage, boot rescue
 media and inspect the disk offline.
@@ -1939,12 +1939,23 @@ login and maintenance switch terminal echo off before asking for a password
 and restore the saved mode before processing the answer, including on EOF,
 interrupt or timeout. Without a terminal they do not issue the password prompt.
 The prompt accepts `init`, `install`, `upgrade`, `remove`, `status`, `verify`,
-`rescue` and `exit`. Arguments are separated by spaces, without shell expansion.
+`rescue`, `exit`, `restart` and `poweroff`. Arguments are separated by spaces, without shell expansion.
 The program is always `/bin/pxg`; `--root /` is supplied by init and cannot be
 overridden. The prompt passes each accepted command on; the client decides
 whether it may run on the running system and refuses it otherwise.
 `exit` returns to the rescue prompt. `retry` checks the root and authenticates
 again. No ordinary boot hook, login session or login script runs in this mode.
+
+`restart` and `poweroff` work at both prompts and take no argument. Init asks the
+kernel itself, so they need no program from a disk that may be damaged. The kernel
+ends every program, writes the volumes and marks the root clean: the next start
+needs no repair. They finish no package work and throw none away. What waits for
+recovery stays as it is, and the next start recovers it before anything else; the
+prompt says so. That also holds when a recovery program is still running, because
+it has ended before the volumes are written. The rescue prompt asks for no password,
+as a machine's power button does not. Where `/bin/init` itself is missing, `/bin/login`
+shows the rescue prompt and starts `/bin/reboot` or `/bin/poweroff`, and says so when
+that program is missing, not root's, or writable by others.
 
 Init creates `/run/pxg` (0700) only on a distinct tmpfs. Its exclusive 0600
 `phase` file contains one line: `recovering-v1 DEV INO` while the recovery
