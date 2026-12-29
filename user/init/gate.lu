@@ -5,6 +5,12 @@ const RESCUE_PROGRAM: str = "/usr/lib/pax-recovery/pxg"
 const PHASE_DIR: str = "/run/pxg"
 const PHASE_FILE: str = "/run/pxg/phase"
 const RECOVERY_MS: int = 300000
+/// What the recovery program says when the root is whole and the kernel it replaced could not be kept, with exit 10.
+const NOT_KEPT: str = "paxage: kernel-not-kept: "
+const NOT_KEPT_EXIT: int = 10
+/// That line for /bin/login and /etc/shrc to show until the next start: /run is empty at every start.
+const NOTICE_FILE: str = "/run/pax-notice"
+const NOTICE_BYTES: int = 300
 const REBOOT_RESTART: int = 0x01234567
 const REBOOT_POWER_OFF: int = 0x4321fedc
 /// How long the prompt waits for the end it asked for. The kernel ends programs, this one too, within a few seconds.
@@ -57,25 +63,98 @@ fn package_power(restart: bool) -> str {
     "the system did not end"
 }
 
+/// The recovery program's standard error on its way to the console, and the first line of it that is a notice.
+struct Said { line: List[byte], over: bool, notice: str }
+
+/// One line's end. A notice is the line without the program's name, printable ASCII only, so that it cannot move a
+/// terminal, and cut when it is long.
+fn said_line(mut s: Said) {
+    if s.notice == "" && s.line.len >= NOT_KEPT.len {
+        let want = NOT_KEPT.bytes()
+        var same = true
+        for i in 0..want.len { if s.line[i] != want[i] { same = false } }
+        if same {
+            var clean = List[byte]()
+            for i in 8..s.line.len {
+                let c = s.line[i] as int
+                (mut clean).push(if c < 32 || c > 126 then 63 as byte else s.line[i])
+            }
+            s.notice = (str_from_utf8(clean) else "") + (if s.over then " ..." else "")
+        }
+    }
+    s.line = List[byte]()
+    s.over = false
+}
+
+/// Pass on what is there now. The pipe never makes PID 1 wait, and the program never waits long for PID 1. One pass takes
+/// more than a pipe holds and still ends, so that a program that never stops talking meets the time limit too.
+fn said_read(mut s: Said, fd: int) {
+    for _pass in 0..64 {
+        let part = fs_read_chunk(fd, 4096) else |_| { return }
+        if part.len == 0 { return }
+        fs_write_chunk(2, part) else |_| {}
+        for b in part {
+            if b == 10 as byte {
+                said_line(mut s)
+            } else if s.line.len < NOTICE_BYTES + 8 {
+                (mut s.line).push(b)
+            } else {
+                s.over = true
+            }
+        }
+    }
+}
+
+/// Keep the notice for the logins. The start goes on without it: the line is on the console already.
+fn package_notice(notice: str) {
+    let text = "PAX: {notice}\nWhat to do: install the old kernel version again while it can still be fetched, or let the new kernel pass its trial.\n"
+    fs_remove(NOTICE_FILE) else |_| {}
+    let fd = fs_open_perm(NOTICE_FILE, 4, 0o644) else |_| {
+        print("init: {NOTICE_FILE} could not be written; no login will show this notice")
+        return
+    }
+    var ok = true
+    fs_write_chunk(fd, text.bytes()) else |_| { ok = false }
+    fs_close(fd) else |_| { ok = false }
+    fs_set_mode(NOTICE_FILE, 0o644) else |_| { ok = false }
+    if !ok { print("init: {NOTICE_FILE} could not be written; a login may not show this notice") }
+}
+
 /// No hook timeout that would leave a writer behind and continue booting.
 /// A stalled or lost child puts the console in recovery, not normal startup.
 fn package_rescue() -> str {
     let null = fs_open("/dev/null") else |_| { return "no /dev/null" }
-    let child = os_spawn_job(RESCUE_PROGRAM, ["rescue", "--root", "/"], [0, null], 0, -1, 0) else |_| {
+    let (from, to) = os_pipe() else |_| {
         fs_close(null) else |_| {}
+        return "no pipe for rescue"
+    }
+    var piped = true
+    fs_set_nonblock(from, true) else |_| { piped = false }
+    if !piped {
+        for fd in [null, from, to] { fs_close(fd) else |_| {} }
+        return "no pipe for rescue"
+    }
+    let child = os_spawn_job(RESCUE_PROGRAM, ["rescue", "--root", "/"], [0, null, 2, to], 0, -1, 0) else |_| {
+        for fd in [null, from, to] { fs_close(fd) else |_| {} }
         return "cannot start rescue"
     }
-    fs_close(null) else |_| {}
+    for fd in [null, to] { fs_close(fd) else |_| {} }
+    var said = Said { line: List[byte](), over: false, notice: "" }
     let pid = os_proc_pid(child) else -1
     if pid <= 0 { return "rescue child unavailable" }
     let until = now_ms() + RECOVERY_MS
     while now_ms() < until {
         let p = wait(pid, WNOHANG)
+        said_read(mut said, from)
         if p == pid {
             let st = status()
-            if st == 0 { return "" }
+            fs_close(from) else |_| {}
+            said_line(mut said)
             let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
-            return "rescue exited {code}"
+            // Exit 10 without its line is something else, and blocks as every other exit does.
+            if code != 0 && (code != NOT_KEPT_EXIT || said.notice == "") { return "rescue exited {code}" }
+            if said.notice != "" { package_notice(said.notice) }
+            return ""
         }
         if p < 0 { return "rescue wait failed" }
         time_sleep_ms(20)
