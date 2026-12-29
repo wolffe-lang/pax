@@ -89,7 +89,14 @@ def same_bytes(a, b):
 def qmp(address, cmd, args=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.settimeout(4)
-        server.connect(str(address))
+        # Both ends need a short sockaddr_un, including a deeply nested
+        # build directory in CI. The row runner is single-threaded.
+        cwd = Path.cwd()
+        try:
+            os.chdir(address.parent)
+            server.connect(address.name)
+        finally:
+            os.chdir(cwd)
         with server.makefile('rwb') as stream:
             json.loads(stream.readline())
             for request in ({'execute': 'qmp_capabilities'}, {'execute': cmd, **({'arguments': args} if args else {})}):
