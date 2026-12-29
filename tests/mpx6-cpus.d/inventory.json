@@ -2249,133 +2249,133 @@
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1905,
+    1908,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1959,
+    1962,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1987,
+    1990,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2022,
+    2025,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2043,
+    2046,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2550,
+    2553,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2872,
+    2875,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2949,
+    2952,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2992,
+    2995,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    3012,
+    3015,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    3085,
+    3088,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3121,
+    3124,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3133,
+    3136,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3195,
+    3198,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3209,
+    3212,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3230,
+    3233,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3247,
+    3250,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3277,
+    3280,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4748,
+    4751,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2585,35 +2585,35 @@
   [
     "global",
     "kernel/smp/smp.lu",
-    219,
+    220,
     "<module>",
     "var listed: u64 = 1"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    220,
+    221,
     "<module>",
     "var made: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    221,
+    222,
     "<module>",
     "var took_ms: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    222,
+    223,
     "<module>",
     "var taken_kib: u64 = 0"
   ],
   [
     "global",
     "kernel/smp/smp.lu",
-    226,
+    227,
     "<module>",
     "var cap: u64 = 1"
   ],
@@ -4092,6 +4092,13 @@
     "boot/sched.S",
     335,
     "pax_ret_ways",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    343,
+    "pax_cpu_masks",
     ".section .bss"
   ],
   [
