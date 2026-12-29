@@ -61,6 +61,7 @@ pub const CLOSE: u64 = 1
 pub const ENDED: u64 = 2
 pub const EXEC: u64 = 3
 pub const KEYS: u64 = 4
+pub const SESSION: u64 = 5
 
 /// `hold`'s answers.
 pub const HELD: u64 = 0
@@ -82,6 +83,19 @@ const S_MAKER: u64 = 10 // three letters, the first in the low byte
 const S_MODEL: u64 = 11 // two words of text
 const S_NAME: u64 = 13 // two words: the holder's program, for the line at the end
 
+// The one console, under the kernel lock. Its epoch is unrelated to the
+// output generation in INFO. Even at a billion images or console handovers a
+// second neither boot-local 64-bit counter can run out in a machine's life.
+const S_LOGIN_SID: u64 = 15 // zero unless a privileged login armed its own session
+const S_LOGIN_UID: u64 = 16 // zero until that very process drops its IDs
+const S_EPOCH: u64 = 17 // each time the console leaves a session
+const S_HOLD_EPOCH: u64 = 18 // zero for root or no holder
+const S_NEXT_IMAGE: u64 = 19
+// A non-root reader belongs to its opening image. A second, inherited
+// reference must neither keep its queue allocated nor close a reused slot.
+const S_KEY_IMAGE: u64 = 20
+const S_MOUSE_IMAGE: u64 = S_KEY_IMAGE + keys.READERS
+
 var books: u64 = 0
 
 fn st() -> u64 { unsafe { books } }
@@ -99,6 +113,7 @@ pub fn start() {
     unsafe { books = p + frames.hhdm() }
     var i: u64 = 0
     while i < 512 { put(i, 0); i += 1 }
+    put(S_EPOCH, 1)
     let (e, n) = boot_info.fb_edid()
     if n >= 128 { monitor(e) }
     log.at(log.INFO)
@@ -113,6 +128,78 @@ pub fn start() {
 
 /// Whether there is a display.
 pub fn up() -> bool { st() != 0 }
+
+/// Login arms only its own SID; no account number crosses the ioctl.
+pub fn arm(sid: u64) -> bool {
+    if get(S_LOGIN_SID) != 0 { return false }
+    put(S_LOGIN_SID, sid)
+    true
+}
+
+pub fn pending(pid: u64) -> bool {
+    up() && pid != 0 && get(S_LOGIN_SID) == pid && get(S_LOGIN_UID) == 0
+}
+
+/// The leader's first UID transition completes the binding or cancels it.
+pub fn admit(uid: u64) {
+    if uid == 0 { put(S_LOGIN_SID, 0) }
+    put(S_LOGIN_UID, uid)
+}
+
+pub fn login(sid: u64, uid: u64) -> bool {
+    up() && uid != 0 && get(S_LOGIN_UID) == uid && get(S_LOGIN_SID) == sid
+}
+
+pub fn epoch() -> u64 { if up() { get(S_EPOCH) } else { 0 } }
+
+pub fn next_image() -> u64 {
+    let n = get(S_NEXT_IMAGE) + 1
+    put(S_NEXT_IMAGE, n)
+    n
+}
+
+/// Forget a login even if its SID later takes the terminal again.
+pub fn console_left() {
+    if !up() { return }
+    put(S_LOGIN_SID, 0)
+    put(S_LOGIN_UID, 0)
+    put(S_EPOCH, epoch() + 1)
+}
+
+/// True only for a hold that depends on the controlling console.
+pub fn scoped() -> bool { holder() != 0 && get(S_HOLD_EPOCH) != 0 }
+
+/// Compatibility with the diskless trial: the same program opens as root
+/// on the console, drops all IDs and only then asks to hold the screen.
+pub fn trial() -> bool { up() && boot_info.noblock_mode() == boot_info.NOBLOCK_ON }
+
+fn reader_word(keyboard: bool, r: u64) -> u64 {
+    (if keyboard { S_KEY_IMAGE } else { S_MOUSE_IMAGE }) + r - 1
+}
+
+/// The input modules supply one-based reader numbers, within their own
+/// READERS. These two arrays occupy words 20..35 of the state frame.
+pub fn track(keyboard: bool, r: u64, image: u64) {
+    put(reader_word(keyboard, r), image)
+}
+
+pub fn untrack(keyboard: bool, r: u64, image: u64) {
+    if image != 0 {
+        let w = reader_word(keyboard, r)
+        if get(w) != image { return }
+        put(w, 0)
+    }
+    if keyboard { keys.close(r) } else { mouse.close(r) }
+}
+
+/// A copy in another process does not keep an expired reader alive.
+pub fn retire(image: u64) {
+    if image == 0 { return }
+    var r: u64 = 1
+    while r <= keys.READERS { untrack(true, r, image); r += 1 }
+    r = 1
+    while r <= mouse.READERS { untrack(false, r, image); r += 1 }
+}
 
 // --- the monitor ----------------------------------------------------------------------
 
@@ -247,10 +334,11 @@ pub fn hears(pid: u64) -> bool {
 /// The display given to the process `pid` (`at` its leader's slot, its
 /// program's name in `n0` and `n1`). BUSY while there is a holder; NO_SCREEN
 /// when the boot's `triage` draws on the screen itself.
-pub fn hold(pid: u64, at: u64, n0: u64, n1: u64) -> u64 {
+pub fn hold(pid: u64, at: u64, n0: u64, n1: u64, scope: u64) -> u64 {
     if get(S_PID) != 0 { return BUSY }
     if triage.on() || !screen.hold() { return NO_SCREEN }
     put(S_PID, pid)
+    put(S_HOLD_EPOCH, scope)
     put(S_SLOT, at)
     put(S_NUMBER, get(S_NUMBER) + 1)
     put(S_LO, 0)
@@ -287,6 +375,7 @@ fn cause_name(c: u64) -> str {
     if c == RELEASE { return "release" }
     if c == CLOSE { return "close" }
     if c == ENDED { return "ended" }
+    if c == SESSION { return "session" }
     if c == EXEC { "exec" } else { "keys" }
 }
 
@@ -302,6 +391,7 @@ pub fn give_back(cause: u64) {
     mouse.empty()
     let pid = get(S_PID)
     put(S_PID, 0)
+    put(S_HOLD_EPOCH, 0)
     put(S_ENDED, timer.mono_ns())
     screen.give_back()
     let us = (clock.now_ns() - t0) / 1000
