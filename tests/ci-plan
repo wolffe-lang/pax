@@ -652,6 +652,11 @@ expect("P2 the processor suite and its rows are the firmware suite's alone (px16
 expect("P2 the SMP stage 2 suite and its files are mpx6-smp's alone",
        plan(["tests/mpx6-smp", "tests/mpx6-smp.d/probe.c", "tests/mpx6-smp.d/rows.py", "tests/mpx6-smp.d/rows-selftest.py",
              "tests/mpx6-smp.d/bench.c", "tests/mpx6-smp.d/fixture.py", "tests/mpx6-smp.d/build.py"], **pr), "pr", ["mpx6-smp"])
+expect("P2 the hostname kernel rows use the SMP job",
+       plan(["tests/hostname", "tests/hostname-probe.c", "tests/hostname-rows.py"], **pr), "pr", ["mpx6-smp"])
+expect("P2 the UTS modules reach the SMP and installer rows",
+       plan(["kernel/uts/uts.lu", "kernel/uts_io/uts_io.lu"], **pr), "pr",
+       has=["mpx6-smp", "mpx6-install"], lacks=["mpx2-heap"])
 expect("P2 the modules programs drive across processors reach the SMP suite with @user",
        plan(["kernel/process/process.lu", "kernel/vm/vm.lu", "kernel/futex/futex.lu", "kernel/signal/signal.lu"], **pr), "pr",
        has=["mpx6-smp", "mpx5-forks", "mpx3-threads"], lacks=["mpx2-heap"])

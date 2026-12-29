@@ -258,6 +258,9 @@ kernel/rtc/*                    @user
 kernel/vm/*                     @user
 kernel/uaccess/*                @user
 kernel/procfs/*                 @user
+# Hostname is shared by boot, user programs and the console; its setter also runs on SMP.
+kernel/uts/*                    @user @console
+kernel/uts_io/*                 @user
 kernel/tree/*                   @user
 kernel/ready/*                  @user
 kernel/event/*                  @user
@@ -782,6 +785,12 @@ tests/latest                    census
 user/boreutils.list             census mpx6-install
 tests/pax-release               census
 tests/distribution*             census mpx6-install
+# The SMP suite runs the small kernel images; the staged Linux rig adds
+# shipped commands, authenticated prompts and install/upgrade observations.
+tests/hostname                  mpx6-smp
+tests/hostname-probe.c          mpx6-smp
+tests/hostname-rows.py          mpx6-smp
+tests/hostname-users.py         mpx6-install mpx5-pelt mpx5-burrowd mpx5-sudo
 user/pax-release                census mpx6-install
 user/console/distribution.keys  census mpx6-install
 # px105: the shipped roots' /etc/pax-net and the networked console's stick leg.

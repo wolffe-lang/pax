@@ -652,6 +652,12 @@ for tier in $tiers; do
     img=${SMP_IMAGES:+$SMP_IMAGES/$tier}
     img=${img:-$work}
     elf=$img/kmain_console.elf
+    # Full takes also check boot identity and the hostname setters on the
+    # shipped ELF, with one and four processors. Keep filtered plants scoped.
+    if [ -z "${SMP_KINDS:-}" ]; then
+        PAX_HOSTNAME_WORK="$work/hostname" PAX_HOSTNAME_ELF="$elf" \
+            PAX_HOSTNAME_FIRMWARE="$first_fw" tests/hostname || rc=1
+    fi
     # boot LOG FIRMWARE IMAGE TIMEOUT DUMPS(0|1) ROWS-ARGS... -- QEMU-ARGS...: to `halt`, then the rows. pax#631:
     # with BOOT_ROW set, the bound is that row's deadline: a boot that does not halt within it is the row's red (rows.py
     # told --halted 0 and the bound), not SMP-BOOT's
