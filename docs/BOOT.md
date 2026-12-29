@@ -1708,6 +1708,37 @@ A boot that goes black should still say how far it got (`notes/px118-boot-diagno
 - Test-only words: `pax.bootstop=STAGE` (halt just after the stage is recorded), `pax.cmosfill=XX`, `pax.logflip`,
   `pax.cmosdump`. `tests/mpx6-bootlog` holds every row, BIOS and UEFI.
 
+### Reading the board's two digits when the screen stays black
+
+Use these hexadecimal numbers **only after selecting a boot entry**. Before that the firmware uses the same
+port for its own purposes. PAX first writes `90`. A board still showing the firmware's `AD` (Ready To Boot on
+some boards) has not shown PAX starting. Record the last visible line, the digits and how long they stayed there.
+A code says which step started, not why it stopped. On older images `11` covered everything up to `22`.
+
+| Code | If the board stops here | Code | If the board stops here |
+|---|---|---|---|
+| `90` | Kernel entry, version check and stack setup | `9F` | Boot protocol revision rejected |
+| `91` | Read the starting time | `92` | Ask other processors to park |
+| `93` | Check the beep option and sound the first beep if enabled | `94` | Find and check the in-memory boot log |
+| `95` | Set up boot records and check CMOS policy | `96` | Check for a requested test stop |
+| `11` | Record kernel entry | `12` | Check for an upgrade trial |
+| `13` | Inspect the screen description | `1E` | Screen refused; later stages end in E |
+| `14` | Check diagnostic mode | `15` | Set up the boot processor's tables and local state |
+| `16` | Install fault handlers | `17` | Enable machine-check reporting |
+| `18` | Check screen geometry and prepare the console | `19` | Clear the screen through the loader's mapping |
+| `1A` | Read a sample of screen memory | `1B` | Write it back, then time further reads and writes |
+| `1C` | Prepare text cells | `1D` | Replay text kept before the screen was ready |
+| `1F` | Draw the cursor | `20` | Set up and test the serial port |
+| `21` | Test serial loopback | `28` | Return the serial port to normal |
+| `23` | Send the first line to the screen, log and serial port | `24` | Check the disk safety option; no PCI scan yet |
+| `25` | Check whether the screen is on | `22` | First line drawn; the display may still not show it |
+
+`C0`–`DF` mean a processor exception. Subtract `C0` to get the vector: `CE` is a page fault, `CD` general
+protection, `C6` an invalid instruction, `C8` a double fault and `D2` a machine check. `C2` and `C3` can return
+to the interrupted step. `E0` is a language trap and `E1` an explicit kernel panic. The number goes out before
+the report, which may have nowhere visible to go. Until a fault handler is installed, an exception may reset the
+machine instead. The extra codes are port-only: they do not change the recorded stages, CMOS, beeps or log.
+
 ## Checking a volume from rescue
 
 `tools/mkfsck OUTDIR` builds `OUTDIR/fsck.ext2` from `user/fsck`, using

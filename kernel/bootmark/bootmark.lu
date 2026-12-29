@@ -4,7 +4,7 @@
 //! **The stages**, in kmain_console's order, each recorded as it is
 //! reached (a stage the boot does not pass through is never recorded):
 //!
-//!     1 entered      kmain's first statement (after the first beep)
+//!     1 entered      after parking processors, the first beep and log setup
 //!     2 drawn        the console's first line drawn through Limine's
 //!                    mapping of the framebuffer (the early screen)
 //!     3 memory       PAX's frames and page tables live
@@ -18,7 +18,7 @@
 //! **Where.** Three places, each written at every stage:
 //! - port 0x80, the PC's power-on self-test port: the stage as two equal
 //!   hex digits (0x11 entered … 0x88 end), so a board with a POST-code
-//!   display shows the last stage with no screen at all;
+//!   display shows the stage or an early checkpoint (docs/BOOT.md);
 //! - kernel/bootlog's slot (words 1 and 2), memory a warm reset may keep;
 //! - eight bytes of CMOS, the real-time clock's battery-backed RAM, which
 //!   survives a reset and a power-off, at BASE .. BASE + 7 of the lower
