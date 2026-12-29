@@ -395,7 +395,7 @@ class Console:
     found the tap still held died at once (`could not configure /dev/net/tun
     (pxbd0): Device or resource busy`), an empty console."""
 
-    def __init__(self, out, iso, drive):
+    def __init__(self, out, iso, drive, seat=False):
         self.qlog = out / 'run' / 'com1.out.qemu.log'
         stale = tap_released()
         if stale:
@@ -417,6 +417,9 @@ class Console:
                '-monitor', 'unix:%s,server=on,wait=off' % self.mon, '-m', '1024M',
                '-netdev', 'tap,id=n0,ifname=%s,script=no,downscript=no' % TAP,
                '-device', 'virtio-net-pci,netdev=n0,mac=' + MAC]
+        if seat:
+            cmd.insert(1, '--usb-kbd=root')
+            cmd += ['-device', 'usb-mouse,id=seat-mouse,bus=pax-usb.0,port=3']
         self.q = subprocess.Popen([str(x) for x in cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT)
 
@@ -1317,6 +1320,31 @@ def kmsg_rows(con, client):
             'drawn' if warn_drawn else 'NOT drawn'))
 
 
+def seat_row(con, client):
+    """The same account in two sessions: proof of a grant before and after the refusal."""
+    con.type('')
+    if not con.wait(r'login: $', 30):
+        bad('seat.ssh', 'no console login prompt')
+        return
+    con.type('pax')
+    if not con.wait(r'Password: $', 10):
+        bad('seat.ssh', 'no password prompt')
+        return
+    con.type(PASSWORDS['pax'], secret=True)
+    if not con.wait(r'\$ $', 60):
+        bad('seat.ssh', 'no console prompt')
+        return
+    first = con.command('/bin/seat foreground', 460) or ''
+    remote = client.ssh(GUEST_AT, ['/bin/seat remote'])
+    last = con.command('/bin/seat foreground', 461) or ''
+    con.type('exit')
+    local = all('SEAT ok foreground' in out.splitlines() for out in (first, last))
+    if local and remote[0] == 0 and remote[1] == b'SEAT ok remote\n':
+        ok('seat.ssh', 'the console job took the devices, the ssh command could not, the console took them again')
+    else:
+        bad('seat.ssh', 'console %r and %r; ssh %s' % (first, last, show(remote)))
+
+
 def console_rows(con, client):
     """B8 and B9 at the console, as root (its password, typed, never
     echoed or written)."""
@@ -1519,7 +1547,7 @@ def main():
     try:
         b1 = out / 'boot1'
         b1.mkdir()
-        con = Console(b1, iso, vol)
+        con = Console(b1, iso, vol, seat=ARGS.rows == 'all')
         try:
             fp = first_boot(con, client, linux)
             if fp and ARGS.rows == 'yew':
@@ -1534,6 +1562,7 @@ def main():
                 hook_rows(client)  # warren W6: B44, B45, after the terminal rows; the file removed after
                 env_rows(client)
                 git_rows(client, work)
+                seat_row(con, client)
                 console_rows(con, client)
         finally:
             con.quit(5)  # px124: the console asks `login:` again after its logout; nothing halts

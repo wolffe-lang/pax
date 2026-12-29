@@ -151,6 +151,8 @@ if [ -z "$images" ]; then
     # sudo and its policy as the images ship them (B15: a bare sudo over ssh; B16: sudo -k -S, and a plain -S measured), pax in group sudo.
     cp "$PAX_ROOT/user/sudo/sudoers" "$r/etc/sudoers" 2>/dev/null || why+=" no user/sudo/sudoers;"
     cp "$work/auth/mkshadow" "$work/tools/mkshadow" 2>/dev/null || why+=" no mkshadow;"
+    gcc -static -no-pie -O2 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        -o "$r/bin/seat" "$PAX_ROOT/tests/mpx5-init.d/seat.c" > "$work/seat.txt" 2>&1 || { cat "$work/seat.txt" >&2; why+=" gcc: seat.c;"; }
     # B17 (pax#340): the stack segment ring 3 holds after a system call and
     # after interrupts taken in ring 3, a static program of the suite's own.
     gcc -static -no-pie -O2 -Wall -Wextra -D_GNU_SOURCE -Wl,--build-id=none -Wl,-z,noexecstack \
