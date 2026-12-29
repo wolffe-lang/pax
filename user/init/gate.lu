@@ -104,7 +104,6 @@ fn said_read(mut s: Said) {
         }
         if over { said_close(mut s) }
         if part.len == 0 { return }
-        fs_write_chunk(2, part) else |_| {}
         for b in part {
             if b == 10 as byte {
                 said_line(mut s)
