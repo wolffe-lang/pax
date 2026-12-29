@@ -11,6 +11,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   read in place with the lock held, behind whatever the disk was doing, a flush included, and every other processor that
   entered the kernel waited too. A waiting read also keeps the few buffers it needs next, so a busy writer cannot take them
   (pax#970, its first step, for `read` and `pread64`; opening files, page faults and starting programs are not changed yet).
+  `write` and `pwrite64` wait for the inode and the block map of the file they write over in the same way.
 
 - **Reading a file while another program writes is fast again, and no longer holds up the whole machine.** Beside a program that
   writes a long file on the same disk, a program that reads in small pieces got a MiB in 5 to 22 seconds instead of 0.04; now it

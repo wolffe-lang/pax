@@ -2142,7 +2142,12 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
   a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec
   follow it for every block, as before: they keep nothing, and that is what keeps the map's buffers from the clock hand.
-  The answer only says what to ask for: the bytes are copied through the map block by block, as before.
+  The answer only says what to ask for: the bytes are copied through the map block by block, as before. The run after it
+  is read from the same table when it is there (`next_run`), so a file in which no two blocks adjoin costs one look a block.
+- A write waits the same way, at its start, for the inode and the tables it goes through (`write_lacks`), and keeps them over
+  its wait for room. A file written over from its beginning has a map that is not changed any more, so its buffers are
+  clean and a reader beside it takes them. What a write allocates, the bitmap and a new table, is still read in place;
+  so are the nodes of an extent file's tree when it is written.
 - A block asked for twice in a row and gone again is read in place, which says why. After fourteen lookups without a page
   the read goes on as after its last start: with one usable buffer, page and lookups push each other out.
 - A queued lookup that fails is a journal's fault, as one read in place is; `launch` therefore never joins it to file data.
