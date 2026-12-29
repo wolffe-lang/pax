@@ -870,6 +870,10 @@ fn of_drop(o: u64) {
         ofile.count_writer(o, tree.store(rf(n)), false)
     }
     // What this kind keeps in the record is read before the record goes.
+    if k == K_KEYS || k == K_MOUSE {
+        let image = if ofile.word(at, O_TRIAL) != 0 { 0 } else { ofile.word(at, O_IMAGE) }
+        display.untrack(k == K_KEYS, rf(n), image)
+    }
     let held = ofile.word(at, O_TEXT) // a /proc file's text, or the directory a file was opened in
     let gone = ofile.leave(o, at) // the node's last opener: a removed file's text
     // px24: a registration lasts as long as its open file (epoll(7)): its
@@ -894,12 +898,6 @@ fn of_drop(o: u64) {
     }
     if k == K_DSP {
         sound.release() // px30: the last close of /dev/dsp
-    }
-    if k == K_MOUSE {
-        mouse.close(rf(n)) // px109: its reader's queue given back
-    }
-    if k == K_KEYS {
-        keys.close(rf(n))
     }
     if k == K_PTM {
         pty.master_closed(pts_no(n)) // px111: the slave hung up, the name gone
@@ -2637,6 +2635,63 @@ fn event_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     8
 }
 
+// --- the authenticated console's display and input devices ---------------------
+// These three kinds do not join an ofile node. Initialize their private
+// words even on a root open: F_OWN is not cleared when a record is reused.
+const O_IMAGE: u64 = 12 // the opening image; zero for ordinary root opens
+const O_EPOCH: u64 = 13 // the controlling console's lifetime
+const O_TRIAL: u64 = 14 // on the diskless trial only, an open by root in this SID
+
+fn seat_account(a: u64) -> bool {
+    let uid = cred.uid(a, cred.REAL)
+    display.login(sched.self_sid(), uid) && sched.self_tty() && all_uids(a, uid)
+}
+
+fn seat_open(a: u64) -> bool {
+    seat_account(a) && (foreground() || display.holder() == sched.self_pid())
+}
+
+/// A fresh open, never a dup. Root diagnostics retain their old file
+/// lifetime. The trial's three handles work after a drop in this image
+/// alone, never through an inherited descriptor or a new session.
+fn seat_new(a: u64, k: u64, n: u64, flags: u64) -> u64 {
+    let fd = open_new(a, 0, k, n, flags)
+    if fd >= 0x8000000000000000 { return fd }
+    let i = of_of(a, fd) - 1
+    let root = cred.uid(a, cred.FS) == 0
+    let trial = root && all_uids(a, 0) && foreground() && display.trial()
+    let image = if !root || trial { sched.seat_image(true) } else { 0 }
+    put_ofw(i, O_IMAGE, image)
+    put_ofw(i, O_EPOCH, display.epoch())
+    put_ofw(i, O_TRIAL, if trial { sched.self_sid() } else { 0 })
+    if !root && k != K_DISPLAY { display.track(k == K_KEYS, rf(n), image) }
+    fd
+}
+
+/// Each operation checks the caller as well as the open description.
+/// Zero is root's unchanged path. Only HOLD needs the foreground again.
+fn seat_ok(a: u64, i: u64) -> bool {
+    let image = ofw(i, O_IMAGE)
+    let trial = ofw(i, O_TRIAL)
+    if (image == 0 || trial != 0) && cred.privileged(a) { return true }
+    if image == 0 || image != sched.seat_image(false) || ofw(i, O_EPOCH) != display.epoch() { return false }
+    if trial == 0 { return seat_account(a) }
+    let uid = cred.uid(a, cred.REAL)
+    uid != 0 && all_uids(a, uid) && sched.self_tty() && sched.self_sid() == trial
+}
+
+/// Root can observe the pointer with no holder. The console grant is
+/// narrower: even a valid reader hears nothing outside its own hold.
+fn hears_input(a: u64) -> bool {
+    if cred.privileged(a) { return display.hears(sched.self_pid()) }
+    display.scoped() && display.holder() == sched.self_pid()
+}
+
+fn holder_file(a: u64, i: u64) -> bool {
+    display.holder() == sched.self_pid() && seat_ok(a, i) &&
+        (cred.privileged(a) || (display.scoped() && ofw(i, O_HOLD) == display.number()))
+}
+
 /// px109: `read` of /dev/mouse0: whole records (kernel/mouse's RECORD
 /// bytes each, as many as fit), oldest first. A buffer shorter than one
 /// is -EINVAL; with none waiting the read waits (WAIT), or under
@@ -2645,8 +2700,9 @@ fn mouse_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     if n < mouse.RECORD {
         return neg(EINVAL)
     }
+    if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
     let r = rf(node_of(a, fd))
-    if mouse.pending(r) == 0 || !display.hears(sched.self_pid()) {
+    if !hears_input(a) || mouse.pending(r) == 0 {
         if status(a, fd) & O_NONBLOCK != 0 {
             return neg(EAGAIN)
         }
@@ -2680,8 +2736,9 @@ fn keys_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
     if n < keys.RECORD {
         return neg(EINVAL)
     }
+    if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
     let r = rf(node_of(a, fd))
-    if keys.pending(r) == 0 || !display.hears(sched.self_pid()) {
+    if !hears_input(a) || keys.pending(r) == 0 {
         return if status(a, fd) & O_NONBLOCK != 0 { neg(EAGAIN) } else { WAIT }
     }
     let fit = n / keys.RECORD
@@ -2715,6 +2772,7 @@ const KEYS_EACH: u64 = 64
 /// device is, and STATE, the keys down on one keyboard and the number of the
 /// reader's last record that includes. No record is taken.
 fn keys_query(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
+    if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
     if off == 0 && n == KEYS_INFO {
         if !uaccess.writable(pml4, buf, n) {
             return neg(EFAULT)
@@ -2728,6 +2786,7 @@ fn keys_query(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
     if off < KEYS_STATES || (off - KEYS_STATES) % KEYS_EACH != 0 || n != KEYS_STATE || off >= 0x8000000000000000 {
         return neg(EINVAL)
     }
+    if !cred.privileged(a) && !hears_input(a) { return neg(EPERM) }
     let dev = (off - KEYS_STATES) / KEYS_EACH
     if !keys.present(dev) {
         return neg(ENODEV)
@@ -2848,9 +2907,9 @@ pub fn display_write(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         if access(a, fd) != O_RDWR {
             return neg(EBADF)
         }
-        return display_hold(of_of(a, fd) - 1, me, n)
+        return display_hold(a, of_of(a, fd) - 1, me, n)
     }
-    if display.holder() != me {
+    if !holder_file(a, of_of(a, fd) - 1) {
         return neg(EPERM)
     }
     if op == 2 {
@@ -2898,14 +2957,16 @@ fn name_word(from: u64) -> u64 {
 }
 
 /// HOLD, asked for on open file `i` by the process `me`: `n`, or -errno.
-fn display_hold(i: u64, me: u64, n: u64) -> u64 {
+fn display_hold(a: u64, i: u64, me: u64, n: u64) -> u64 {
+    if !seat_ok(a, i) || (!cred.privileged(a) && !foreground()) { return neg(EPERM) }
     if display.holder() != 0 {
         return neg(EBUSY)
     }
     if !sched.self_owns() {
         return neg(EINVAL)
     }
-    if display.hold(me, sched.self_lead(), name_word(0), name_word(8), 0) != display.HELD {
+    let scope = if cred.privileged(a) { 0 } else { display.epoch() }
+    if display.hold(me, sched.self_lead(), name_word(0), name_word(8), scope) != display.HELD {
         return neg(ENODEV)
     }
     put_ofw(i, O_HOLD, display.number())
@@ -2918,7 +2979,7 @@ fn display_hold(i: u64, me: u64, n: u64) -> u64 {
 /// (-EPERM), the whole buffer, shared, readable and writable, where kernel/vm
 /// finds room; anything else is -EINVAL. The answers of `map_device` besides.
 pub fn display_map(a: u64, pml4: u64, fd: u64, len: u64, prot: u64, flags: u64, off: u64) -> u64 {
-    if display.holder() != sched.self_pid() {
+    if !holder_file(a, of_of(a, fd) - 1) {
         return neg(EPERM)
     }
     if access(a, fd) != O_RDWR {
@@ -3239,6 +3300,17 @@ fn wait_on(k: u64, n: u64) {
     }
 }
 
+/// Check the open file even for a watch inherited through an epoll fd.
+fn seat_poll(a: u64, k: u64, i: u64) -> (u64, u64, u64) {
+    if !seat_ok(a, i) { return (POLLHUP | POLLERR, 0, 0) }
+    if k == K_DISPLAY { return display_poll(i) }
+    if !hears_input(a) {
+        sched.wait_other()
+        return (0, 0, 0)
+    }
+    node_poll(k, ofw(i, O_NODE), O_RDONLY)
+}
+
 /// `node_poll` for /dev/display0's open file `i`, whose hold is its own: a
 /// request never waits; the end of the hold hangs it up, and is there to read
 /// until it is read.
@@ -3323,7 +3395,8 @@ pub fn poll(a: u64, fd: u64) -> (u64, u64, u64) {
     if kind(a, fd) == K_KMSG {
         return kmsg_poll(pos(a, fd)) // px130: the reader's record is its open file's
     }
-    if kind(a, fd) == K_DISPLAY { return display_poll(of_of(a, fd) - 1) }
+    let k = kind(a, fd)
+    if k == K_DISPLAY || k == K_KEYS || k == K_MOUSE { return seat_poll(a, k, of_of(a, fd) - 1) }
     node_poll(kind(a, fd), node_of(a, fd), access(a, fd))
 }
 
@@ -3342,7 +3415,8 @@ pub fn poll_of(o: u64) -> (u64, u64, u64) {
     if ofw(o - 1, O_KIND) == K_KMSG {
         return kmsg_poll(ofw(o - 1, O_POS)) // px130
     }
-    if ofw(o - 1, O_KIND) == K_DISPLAY { return display_poll(o - 1) }
+    let k = ofw(o - 1, O_KIND)
+    if k == K_DISPLAY || k == K_KEYS || k == K_MOUSE { return seat_poll(sched.proc_area(sched.self_slot()), k, o - 1) }
     node_poll(ofw(o - 1, O_KIND), ofw(o - 1, O_NODE), ofw(o - 1, O_FLAGS) & O_ACCMODE)
 }
 
@@ -5242,7 +5316,7 @@ pub fn open_finish(
     } else if ty(n) == T_MOUSE {
         // px109: read only; each open its own reader (kernel/mouse), its
         // queue empty at first; every reader taken is -EBUSY.
-        if !may(a, cred.FS, n, want) {
+        if !may(a, cred.FS, n, want) && !seat_open(a) {
             return neg(EACCES)
         }
         if acc != O_RDONLY {
@@ -5252,20 +5326,20 @@ pub fn open_finish(
         if r == 0 {
             return neg(EBUSY)
         }
-        let fd = open_new(a, 0, K_MOUSE, T_MOUSE << T_SHIFT | r, flags)
+        let fd = seat_new(a, K_MOUSE, T_MOUSE << T_SHIFT | r, flags)
         if fd >= 0x8000000000000000 {
             mouse.close(r)
         }
         return fd
     } else if ty(n) == T_DISPLAY {
         // Opening is not holding: any number may ask what the screen is.
-        if !may(a, cred.FS, n, want) {
+        if !may(a, cred.FS, n, want) && (acc != O_RDWR || !seat_open(a)) {
             return neg(EACCES)
         }
-        return open_new(a, 0, K_DISPLAY, n, flags)
+        return seat_new(a, K_DISPLAY, n, flags)
     } else if ty(n) == T_KEYS {
         // As the mouse's: read only, each open its own reader.
-        if !may(a, cred.FS, n, want) {
+        if !may(a, cred.FS, n, want) && !seat_open(a) {
             return neg(EACCES)
         }
         if acc != O_RDONLY {
@@ -5275,7 +5349,7 @@ pub fn open_finish(
         if r == 0 {
             return neg(EBUSY)
         }
-        let fd = open_new(a, 0, K_KEYS, T_KEYS << T_SHIFT | r, flags)
+        let fd = seat_new(a, K_KEYS, T_KEYS << T_SHIFT | r, flags)
         if fd >= 0x8000000000000000 {
             keys.close(r)
         }
@@ -5995,6 +6069,7 @@ pub fn read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         return keys_read(a, pml4, fd, buf, n)
     }
     if k == K_DISPLAY {
+        if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
         return display_read(a, pml4, fd, buf, n)
     }
     if k == K_KMSG {
@@ -6035,6 +6110,7 @@ pub fn pread(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
         return keys_query(a, pml4, fd, buf, n, off)
     }
     if k == K_DISPLAY {
+        if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
         return display_query(pml4, buf, n, off)
     }
     if k != K_FILE && k != K_BLK {

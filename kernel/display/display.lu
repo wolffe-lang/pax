@@ -94,7 +94,6 @@ const S_NEXT_IMAGE: u64 = 19
 // A non-root reader belongs to its opening image. A second, inherited
 // reference must neither keep its queue allocated nor close a reused slot.
 const S_KEY_IMAGE: u64 = 20
-const S_MOUSE_IMAGE: u64 = S_KEY_IMAGE + keys.READERS
 
 var books: u64 = 0
 
@@ -174,7 +173,7 @@ pub fn scoped() -> bool { holder() != 0 && get(S_HOLD_EPOCH) != 0 }
 pub fn trial() -> bool { up() && boot_info.noblock_mode() == boot_info.NOBLOCK_ON }
 
 fn reader_word(keyboard: bool, r: u64) -> u64 {
-    (if keyboard { S_KEY_IMAGE } else { S_MOUSE_IMAGE }) + r - 1
+    S_KEY_IMAGE + (if keyboard { 0 } else { keys.READERS }) + r - 1
 }
 
 /// The input modules supply one-based reader numbers, within their own
