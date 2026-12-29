@@ -1,0 +1,946 @@
+#!/usr/bin/env python3
+"""An image upgrade and the package client's two copies, in PAX guests. Linux/KVM, root, no network.
+
+    pair-upgrade.py STICK WORK --bin DIR --client FILE [--rows one,613,staged]
+    pair-upgrade.py --selftest
+
+STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, and for
+`staged` the pax-upgrade too. FILE is the client the upgrading image brings: a static program that this host can run too.
+Its release is read from it, so no row names one.
+
+one     One row for each case of CASES, below: an installed disk whose packages the client itself set up, then only the two
+        copies, the client's record and the manifest's rows changed. The upgrade decides about both copies as one.
+613     STICK must be the 6.13 image. Its client 0.4.0 keeps no record of itself and knows no update lock. It installs
+        packages on the running system. The machine's power is cut while it does, before its commit and after it.
+staged  A newer image through `pax-upgrade arm` and the staged start: the menu, the kernel and both copies afterwards.
+
+A row prints `PASS NAME` or `FAIL NAME: CODES`, then what the machine said. CODES are the judge's words, below. The stopped
+disk decides; of the console only the lines a person needs are asked for.
+"""
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from types import SimpleNamespace as NS
+import argparse
+import hashlib
+import os
+import re
+import secrets
+import select
+import shutil
+import struct
+import subprocess as sp
+import sys
+import time
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[2]
+CLIENT, RECOVERY = 'bin/pxg', 'usr/lib/pax-recovery/pxg'
+STATE, RECORD = 'var/lib/paxage', 'var/lib/paxage/client'
+MODEL, SERIAL = 'PAX PAIR DISK', 'PAX-PAIR-1'
+PASSWORD = 'pair-' + secrets.token_hex(6)
+MANY = 1500
+failed = 0
+
+# --- the table ----------------------------------------------------------------------------------------------------------
+# The contents by name: `image` is the client the image brings, `had` another client, `trial` a third, `hand` a program
+# somebody made, `broken` no program at all. Releases by name: `older` and `newer` than the image's, `same`.
+
+
+def case(want, client, recovery, record=None, shipped='image', there=(), kept=None, words=(), cut=False):
+    """What is on the disk (`shipped`: the client its manifest names; `there`: more files in /bin; `cut`: an upgrade by
+    this image was cut there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
+    written. `kept` is the name and mode of the file that keeps the old /bin/pxg."""
+    return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=kept,
+              words=words, cut=cut)
+
+
+ONCE = r'^pax-install: upgrade refused: .*start the installed system once'
+STAYS = r'^client: .*\bkept\b'
+OLD = 'bin/pxg.pax-old'
+CASES = {
+    'ONE-shipped': case('both', 'had', 'had', None, shipped='had'),
+    'ONE-current': case('both', 'image', 'image', ('same', 'image')),
+    'ONE-newer': case('both', 'had', 'had', ('older', 'had'), words=[r'^client: .*\breplaced\b']),
+    'ONE-same': case('kept', 'had', 'had', ('same', 'had'), words=[STAYS]),
+    'ONE-older': case('kept', 'had', 'had', ('newer', 'had'), words=[STAYS]),
+    'ONE-older-shipped': case('kept', 'had', 'had', ('newer', 'had'), shipped='had', words=[STAYS]),
+    'ONE-trial': case('refused', 'trial', 'had', ('older', 'had', 0), words=[ONCE]),
+    'ONE-trial-started': case('refused', 'trial', 'had', ('older', 'had', 1), words=[ONCE]),
+    'ONE-record-later': case('kept', 'had', 'had', b'paxage-client 2\nsomething else\n', words=[STAYS]),
+    'ONE-record-bad': case('kept', 'had', 'had', b'no record\n', words=[STAYS]),
+    'ONE-damaged-newer': case('both', 'broken', 'had', ('older', 'had'), words=[r'^client: .*\breplaced\b']),
+    'ONE-damaged-older': case('kept', 'broken', 'had', ('newer', 'had'), words=[STAYS + '.*next start']),
+    'ONE-hand': case('both', 'hand', 'image', None, kept=(OLD, 0o755), words=[r'^client: .*/bin/pxg\.pax-old$']),
+    'ONE-hand-taken': case('both', 'hand', 'image', None, there={OLD: 'trial'}, kept=(OLD + '.2', 0o755),
+                           words=[r'^client: .*/bin/pxg\.pax-old\.2$']),
+    'ONE-hand-link': case('both', 'hand', 'image', None, there={OLD: '/etc/motd'}, kept=(OLD + '.2', 0o755),
+                          words=[r'^client: .*/bin/pxg\.pax-old\.2$']),
+    'ONE-hand-there': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept=(OLD, 0o755)),
+    'ONE-cut-pair': case('both', 'had', 'image', ('older', 'had'), cut=True),
+    'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept=(OLD, 0o755), cut=True),
+}
+HAND_MODE = 0o4755  # The kept file loses its set-ID bit.
+
+
+def record_text(spec, sha):
+    """The client's record for `spec`: the accepted client, and with an attempt the one on trial."""
+    if spec is None or isinstance(spec, bytes):
+        return spec
+    release = {'older': '0.0.1', 'newer': '999.0.0', 'same': sha['release']}
+    trial = f'999.0.1 {sha["trial"]}' if len(spec) == 3 else '-'
+    return (f'paxage-client 1\nactive {release[spec[0]]} {sha[spec[1]]}\ntrial {trial}\n'
+            f'attempt {spec[2] if len(spec) == 3 else 0}\nfailed -\n').encode()
+
+
+def judge(c, sha, before, after):
+    """The codes of all that is wrong. `before` and `after`: `files` (path -> (type, mode, uid, gid, digest)) of the names
+    looked at, `marks` (names in /etc/pax-install), `ships` (path -> digest in the manifest), `menu`; `after` also has
+    `code`, `again` (the second run found nothing to do) and `said`."""
+    bad, b, a = [], before.files, after.files
+    old = {n for n in a if n.startswith('bin/pxg.')}
+    if any(n.endswith('.pax-new') for n in old) or RECOVERY + '.pax-new' in a:
+        bad.append('beside')
+    if any(a.get(n) != b.get(n) for n in {*a, *b} if n.startswith(STATE)):
+        bad.append('state')
+    if not all(re.search(w, after.said, re.M) for w in c.words):
+        bad.append('said')
+    if c.want == 'refused':
+        if after.code == 0:
+            bad.append('not-refused')
+        if (a, after.marks, after.ships, after.menu) != (b, before.marks, before.ships, before.menu):
+            bad.append('written')
+        return sorted(bad)
+    if after.code != 0:
+        bad.append('exit')
+    if not after.again:
+        bad.append('again')
+    if any(after.ships.get(n) != sha['image'] for n in (CLIENT, RECOVERY)):
+        bad.append('manifest')
+    if after.marks & {'upgrading', 'previous'}:
+        bad.append('open')
+    for n, code in ((CLIENT, 'client'), (RECOVERY, 'recovery')):
+        if a.get(n) != (('f', 0o755, 0, 0, sha['image']) if c.want == 'both' else b[n]):
+            bad.append(code)
+    held = {n: r for n, r in a.items() if n in old and not n.endswith('.pax-new')}
+    want = {n: b[n] for n in b if n.startswith('bin/pxg.')}
+    if c.kept and c.kept[0] not in want:
+        want[c.kept[0]] = ('f', c.kept[1], 0, 0, sha['hand'])
+    if held != want:
+        bad.append('old-copy')
+    return sorted(bad)
+
+
+def planted(c, sha):
+    """The files a case puts on the disk, as the disk would show them."""
+    def file(name, mode=0o755):
+        return ('f', mode, 0, 0, sha[name])
+    files = {CLIENT: file(c.client, HAND_MODE if c.client == 'hand' else 0o755), RECOVERY: file(c.recovery)}
+    for n, what in c.there.items():
+        files[n] = ('l', 0o777, 0, 0, what) if what.startswith('/') else file(what)
+    text = record_text(c.record, sha)
+    if text is not None:
+        files[RECORD] = ('f', 0o600, 0, 0, hashlib.sha256(text).hexdigest())
+    return files
+
+
+# --- the programs and the disk --------------------------------------------------------------------------------------------
+
+def say(ok, name, codes='', more=''):
+    global failed
+    failed += not ok
+    print(f'PASS {name}' if ok else f'FAIL {name}: {codes}', flush=True)
+    if not ok and more:
+        print('\n'.join('  | ' + x for x in more.replace(PASSWORD, '[removed]').splitlines()[-14:]), flush=True)
+    return ok
+
+
+def run(*argv, codes=(0,), seconds=1800, **kw):
+    p = sp.run([str(a) for a in argv], stdin=sp.DEVNULL, capture_output=True, timeout=seconds, **kw)
+    if codes is not None and p.returncode not in codes:
+        raise RuntimeError(f'{argv[0]} exited {p.returncode}: {(p.stdout + p.stderr)[-900:].decode(errors="replace")}')
+    return p
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Disk:
+    """An installed disk's image: its root partition through debugfs, its boot partition through mtools."""
+
+    def __init__(self, path):
+        self.path = path
+        with path.open('rb') as f:
+            f.seek(512)
+            f.seek(struct.unpack_from('<Q', f.read(92), 72)[0] * 512)
+            esp, root = f.read(128), f.read(128)
+        self.esp = f'{path}@@{struct.unpack_from("<Q", esp, 32)[0] * 512}'
+        self.root = f'{path}?offset={struct.unpack_from("<Q", root, 32)[0] * 512}'
+
+    def copy(self, name):
+        to = self.path.with_name(name + '.img')
+        run('cp', '--sparse=always', self.path, to)
+        return Disk(to)
+
+    def settle(self):
+        """Replay the journal of a machine that was cut, as its next start would."""
+        run('e2fsck', '-fy', self.root, codes=(0, 1))
+        return self
+
+    def ask(self, line):
+        return run('debugfs', '-R', line, self.root)
+
+    def read(self, path):
+        return self.ask(f'cat /{path}').stdout
+
+    def names(self, path):
+        """name -> (inode, mode with its type, uid, gid) of a directory; empty when it is not there."""
+        rows = {}
+        for x in self.ask(f'ls -p /{path}').stdout.decode(errors='replace').splitlines():
+            f = x.split('/')
+            if len(f) > 6 and f[1] != '0' and f[5] not in ('', '.', '..'):
+                rows[f[5]] = (int(f[1]), int(f[2], 8), int(f[3]), int(f[4]))
+        return rows
+
+    def one(self, folder, name, row):
+        _inode, mode, uid, gid = row
+        kind = {0o10: 'f', 0o12: 'l', 0o4: 'd'}.get(mode >> 12, '?')
+        what = ''
+        if kind == 'f':
+            what = digest(self.read(f'{folder}/{name}'))
+        elif kind == 'l':
+            m = re.search(r'Fast link dest: "(.*)"', self.ask(f'stat /{folder}/{name}').stdout.decode(errors='replace'))
+            what = m[1] if m else '?'
+        return kind, mode & 0o7777, uid, gid, what
+
+    def tree(self, path):
+        out = {}
+        for n, row in self.names(path).items():
+            out[f'{path}/{n}'] = one = self.one(path, n, row)
+            if one[0] == 'd':
+                out.update(self.tree(f'{path}/{n}'))
+        return out
+
+    def ships(self):
+        rows = (x.split(None, 6) for x in self.read('etc/pax-install/manifest').decode(errors='replace').splitlines())
+        return {r[6].lstrip('/'): r[5] for r in rows if len(r) == 7 and r[6].lstrip('/') in (CLIENT, RECOVERY)}
+
+    def menu(self):
+        return run('mtype', '-i', self.esp, '::/boot/limine/limine.conf').stdout
+
+    def look(self):
+        files = {f'bin/{n}': self.one('bin', n, r) for n, r in self.names('bin').items() if n == 'pxg' or n.startswith('pxg.')}
+        folder = RECOVERY.rpartition('/')[0]
+        files.update({f'{folder}/{n}': self.one(folder, n, r) for n, r in self.names(folder).items()})
+        files.update(self.tree(STATE))
+        return NS(files=files, marks=set(self.names('etc/pax-install')), ships=self.ships(), menu=self.menu())
+
+    def put(self, files, scratch):
+        """Write files, links (a str) and removals (None) into the stopped root: path -> (data, mode) and so on."""
+        scratch.mkdir(exist_ok=True)
+        lines = []
+        for n, (path, what) in enumerate(files.items()):
+            folder, _, name = path.rpartition('/')
+            if name in self.names(folder):
+                lines.append(f'rm /{path}')
+            if what is None:
+                continue
+            if isinstance(what, str):
+                lines += [f'symlink /{path} {what}']
+                continue
+            data, mode = what
+            source = data if isinstance(data, Path) else scratch / str(n)
+            if source is not data:
+                source.write_bytes(data)
+            lines += [f'cd /{folder}', f'write {source} {name}', f'sif /{path} mode 0{0o100000 | mode:o}',
+                      f'sif /{path} uid 0', f'sif /{path} gid 0']
+        self.script(lines, scratch)
+        shutil.rmtree(scratch)
+
+    def script(self, lines, scratch):
+        scratch.mkdir(exist_ok=True)
+        (scratch / 'commands').write_text('\n'.join(lines) + '\n')
+        p = run('debugfs', '-w', '-f', scratch / 'commands', self.root)
+        wrong = [x for x in p.stderr.decode(errors='replace').splitlines()[1:] if x.strip()]
+        if wrong:
+            raise RuntimeError(f'debugfs: {wrong[:4]}')
+        run('e2fsck', '-fn', self.root)
+
+    def boot_text(self, text):
+        f = self.path.with_suffix('.conf')
+        f.write_bytes(text)
+        run('mcopy', '-o', '-i', self.esp, f, '::/boot/limine/limine.conf')
+        f.unlink()
+
+
+# --- the machine ----------------------------------------------------------------------------------------------------------
+
+class Guest:
+    """One machine that ends where a restart would begin. Its console is COM1, on two FIFOs."""
+
+    def __init__(self, k, name, disk, stick=None, blank=False):
+        self.k, self.name, self.d = k, name, k.work / f'm-{name}'
+        shutil.rmtree(self.d, ignore_errors=True)
+        self.d.mkdir()
+        for f in ('com.in', 'com.out'):
+            os.mkfifo(self.d / f, 0o600)
+        self.r, self.w = os.open(self.d / 'com.out', os.O_RDWR | os.O_NONBLOCK), os.open(self.d / 'com.in', os.O_RDWR)
+        self.raw = b''
+        a = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-accel', 'kvm', '-m', '6144', '-smp', '4', '-display', 'none',
+             '-monitor', 'none', '-nic', 'none', '-no-reboot', '-serial', f'pipe:{self.d}/com', '-device', 'ahci,id=a']
+        if stick:
+            a += ['-drive', f'file={stick},if=none,id=s,format=raw', '-device', 'ide-hd,bus=a.0,drive=s,serial=PAXSTICK,bootindex=0']
+        a += ['-drive', f'file={disk.path if isinstance(disk, Disk) else disk},if=none,id=d,format=raw', '-device',
+              f'virtio-blk-pci,drive=d,serial={SERIAL}' if blank else
+              f'ide-hd,bus=a.1,drive=d,model={MODEL},serial={SERIAL}' + ('' if stick else ',bootindex=0')]
+        self.q = sp.Popen(a, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=(k.logs / f'{name}.qemu.log').open('wb'))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.cut()
+
+    def text(self):
+        return re.sub(r'\x1b\[[0-9;?=<>]*[A-Za-z]', '', self.raw.decode('latin-1')).replace('\r', '')
+
+    def pump(self):
+        while select.select([self.r], [], [], 0.02)[0]:
+            try:
+                self.raw += os.read(self.r, 65536)
+            except BlockingIOError:
+                break
+
+    def wait(self, pattern, seconds, start=0):
+        """The first match after `start`; None after `seconds`, or once the machine has ended without it."""
+        end = time.monotonic() + seconds
+        while True:
+            over = time.monotonic() > end or self.q.poll() is not None
+            self.pump()
+            m = re.compile(pattern, re.M).search(self.text(), start)
+            if m or over:
+                return m
+
+    def need(self, pattern, seconds, start=0):
+        if self.wait(pattern, seconds, start) is None:
+            raise RuntimeError(f'{self.name}: no {pattern!r}: {self.text()[-900:].replace(PASSWORD, "[removed]")}')
+
+    def end(self, seconds):
+        """Wait until the machine ends by itself."""
+        self.wait(r'(?!)', seconds)
+        if self.q.poll() is None:
+            raise RuntimeError(f'{self.name}: still running: {self.text()[-600:]}')
+
+    def line(self, text):
+        time.sleep(0.3)
+        for b in text.encode() + b'\r':
+            os.write(self.w, bytes([b]))
+            time.sleep(0.01)
+
+    def cut(self):
+        """The power goes."""
+        if self.w is None:
+            return
+        self.q.kill()
+        self.q.wait()
+        self.pump()
+        os.close(self.r)
+        os.close(self.w)
+        self.w = None
+        (self.k.logs / f'{self.name}.serial.log').write_bytes(self.raw.replace(PASSWORD.encode(), b'[removed]'))
+        shutil.rmtree(self.d)
+
+    def shell(self):
+        """Root's own shell on an installed system."""
+        self.need('pax login: ', 240)
+        self.line('root')
+        self.need('[Pp]assword: ', 60)
+        self.line(PASSWORD)
+        for _ in range(20):
+            time.sleep(1)
+            at = len(self.text())
+            self.line("echo READY''-$?")
+            if self.wait(r'^READY-\d+$', 3, at):
+                return
+        raise RuntimeError(f'{self.name}: no shell: {self.text()[-600:].replace(PASSWORD, "[removed]")}')
+
+    def maintenance(self):
+        self.need('Maintenance root password: ', 240)
+        self.line(PASSWORD)
+        self.need('^Package maintenance> ', 90)
+
+    def pxg(self, line, seconds=300):
+        """A command at the maintenance prompt: its exit and what it said."""
+        at = len(self.text())
+        self.line(line)
+        self.need(r'^pxg exit -?\d+\n[\s\S]*?^Package maintenance> ', seconds, at)
+        said = self.text()[at:]
+        return int(re.search(r'^pxg exit (-?\d+)$', said, re.M)[1]), said
+
+
+def hashed(password):
+    """crypt(5)'s $7$ form at N = 2^14, r = 8, p = 1."""
+    letters = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    salt = ''.join(secrets.choice(letters) for _ in range(22))
+    raw, out = hashlib.scrypt(password.encode(), salt=salt.encode(), n=2 ** 14, r=8, p=1, dklen=32), ''
+    for i in range(0, 32, 3):
+        value = int.from_bytes(raw[i:i + 3], 'little')
+        out += ''.join(letters[value >> 6 * k & 63] for k in range(len(raw[i:i + 3]) + 1))
+    return f'$7$C6..../....{salt}${out}'
+
+
+INSTALL = """printf 'model= serial={serial}\\n' > /tmp/targets
+/bin/pax-install --dry-run {common} > /tmp/plan
+tok=
+while IFS= read -r line; do
+    case $line in
+        "confirmation "*) tok=${{line#confirmation }} ;;
+    esac
+done < /tmp/plan
+/bin/pax-install --install {common} --confirm "$tok"
+echo INSTALL-EXIT-$?
+/bin/poweroff
+"""
+UPGRADE = """printf 'model={model} serial={serial}\\n' > /tmp/targets
+for d in sda sdb; do
+    /bin/pax-install --upgrade --allow-list /tmp/targets --seed s1 --confirm "UPGRADE /dev/$d {model} {serial} s1" < /dev/null
+    echo UPGRADE-EXIT-$?
+done
+/bin/pax-install --upgrade --allow-list /tmp/targets --seed s1 --confirm none < /dev/null
+echo AGAIN-EXIT-$?
+/bin/poweroff
+"""
+
+
+class Bench:
+    """What every row needs: the stick's archive, the programs, and the machines' logs."""
+
+    def __init__(self, o):
+        self.o, self.work, self.logs = o, o.work, o.work / 'logs'
+        self.logs.mkdir(parents=True)
+        self.composer = SourceFileLoader('composer', str(REPO / 'tools/distribution-root')).load_module()
+        run('mcopy', '-n', '-i', f'{o.stick}@@2097152', '::/boot/initramfs.cpio', self.work / 'image.cpio')
+        self.image = self.composer.read_cpio((self.work / 'image.cpio').read_bytes())
+        (self.work / 'image.cpio').unlink()
+        brought = o.client.read_bytes()
+        said = run(o.client, 'version').stdout.decode().split()
+        self.release = said[1]
+        # Four bytes more or less at a program's end change what it is and not what it does.
+        self.body = {'image': brought, 'had': brought + b'had\n', 'trial': brought + b'try\n', 'hand': brought + b'own\n',
+                     'broken': b'no program\n' * 512}
+        self.sha = {**{n: digest(b) for n, b in self.body.items()}, 'release': self.release}
+        self.programs = {f'bin/{p.name}': p.read_bytes() for p in o.bin.iterdir() if p.name in ('pax-install', 'pax-upgrade')}
+        print(f'CLIENT the image brings {self.release} {self.sha["image"]}', flush=True)
+
+    def rows(self, own=False, newer=False):
+        """The archive's files: with this tree's programs and --client's client, or STICK's `own`. `newer` has another
+        kernel and a release one second later."""
+        rows = dict(self.image)
+        if not own:
+            for n, data in {**self.programs, CLIENT: self.body['image'], RECOVERY: self.body['image']}.items():
+                rows[n] = (0o100755, 0, 0, data)
+        if newer:
+            kernel = rows['boot/pax'][3] + bytes(4096)
+            rows['boot/pax'] = (*rows['boot/pax'][:3], kernel)
+            text = rows['etc/pax-release'][3].decode()
+            text = re.sub(r'^kernel .*$', f'kernel {"e" * 40} {digest(kernel)}', text, flags=re.M)
+            text = re.sub(r'^(source-date-epoch )(\d+)', lambda m: f'{m[1]}{int(m[2]) + 1}', text, flags=re.M)
+            rows['etc/pax-release'] = (*rows['etc/pax-release'][:3], text.encode())
+        return rows
+
+    def archive(self, rows, out, script=None):
+        rows = dict(rows)
+        if script:
+            rows['pair-run'], rows['etc/pax-run'] = (0o100644, 0, 0, script.encode()), (0o100644, 0, 0, b'/bin/sh /pair-run\n')
+        listed = 'etc/pax-files.sha256'
+        rows[listed] = (*rows[listed][:3], ''.join(f'{digest(d)}  {n}\n' for n, (m, _u, _g, d) in sorted(rows.items())
+                        if m & 0o170000 != 0o040000 and n not in (listed, 'pair-run', 'etc/pax-run')).encode())
+        self.composer.write_cpio(rows, out)
+        return out
+
+    def stick(self, name, script, upgrade, **kw):
+        out, at = self.work / f'{name}.stick', '@@2097152'
+        archive = self.archive(self.rows(**kw), self.work / 'initramfs.cpio', script)
+        run('cp', '--sparse=always', self.o.stick, out)
+        out.chmod(0o600)
+        run('mdel', '-i', f'{out}{at}', '::/boot/initramfs.cpio')
+        run('mcopy', '-n', '-i', f'{out}{at}', archive, '::/boot/initramfs.cpio')
+        archive.unlink()
+        for path, text in (('/pax/install-targets', f'model={MODEL} serial={SERIAL}\n'), ('/boot/limine/limine.conf',
+                           'timeout: 0\nserial: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n'
+                           '    module_path: boot():/boot/initramfs.cpio\n' + ('    module_path: boot():/pax/install-targets\n'
+                           '    cmdline: quiet pax.upgrade\n' if upgrade else '    cmdline: quiet\n'))):
+            (self.work / 'text').write_text(text)
+            run('mcopy', '-o', '-i', f'{out}{at}', self.work / 'text', f'::{path}')
+        return out
+
+    def installed(self, name, **kw):
+        """A fresh ext3 install by the stick, with root's password set and a signed repository on it."""
+        s = self.stick(name, INSTALL.format(serial=SERIAL, common='--target vda --seed pair --user pax --games no --allow-list '
+                                            '/tmp/targets'), False, **kw)
+        path = self.work / f'{name}.img'
+        with path.open('wb') as f:
+            f.truncate(4 << 30)
+        with Guest(self, f'{name}-install', path, s, blank=True) as g:
+            g.need(r'^INSTALL-EXIT-0$', 1200)
+            g.end(90)
+        s.unlink()
+        d = Disk(path)
+        shadow = [x.split(':') for x in d.read('etc/shadow').decode().splitlines()]
+        text = ''.join(':'.join([r[0], hashed(PASSWORD), *r[2:]] if r[0] == 'root' else r) + '\n' for r in shadow)
+        d.put({'etc/shadow': (text.encode(), 0o600)}, self.work / 'put')
+        lines, repo = ['mkdir /px-repo'], self.repo
+        for p in sorted(repo.rglob('*')):
+            to = '/px-repo/' + p.relative_to(repo).as_posix()
+            folder, _, base = to.rpartition('/')
+            lines += [f'mkdir {to}'] if p.is_dir() else [f'cd {folder}', f'write {p} {base}', f'sif {to} mode 0100644']
+            lines += [f'sif {to} uid 0', f'sif {to} gid 0']
+        d.script(lines, self.work / 'put')
+        shutil.rmtree(self.work / 'put')
+        return d
+
+    def upgrade(self, name, disk, stick):
+        """The stick's upgrade entry, twice: the first run's exit, whether the second had nothing to do, and the console."""
+        with Guest(self, name, disk, stick) as g:
+            g.need(r'^AGAIN-EXIT-\d+$', 1200)
+            g.end(90)
+            said = g.text()
+        # Of the two disks one is the stick itself, whose confirmation never fits.
+        codes = [int(x) for x in re.findall(r'^UPGRADE-EXIT-(\d+)$', said, re.M)]
+        return NS(code=0 if 0 in codes else 1, again='Nothing to change: ' in said and 'AGAIN-EXIT-0' in said, said=said)
+
+    def maintain(self, name, disk, session):
+        """A maintenance start of the installed system, whatever its menu; its power is cut when `session` returns. The
+        menu is put back afterwards."""
+        menu = disk.menu()
+        entry = re.search(rb'^/PAX .*\n(?:    .*\n)+', menu, re.M)[0].rstrip(b'\n')
+        disk.boot_text(b'timeout: 0\nserial: yes\n\n' + entry + b' pax.maintenance=pxg\n')
+        with Guest(self, name, disk) as g:
+            g.maintenance()
+            answer = session(g)
+        disk.boot_text(menu)
+        return answer
+
+    def start(self, name, disk):
+        """An ordinary start to a login and an ordered end: what it said."""
+        with Guest(self, name, disk) as g:
+            g.shell()
+            g.line('poweroff')
+            g.end(120)
+            return g.text()
+
+    def repository(self, client):
+        """Three signed packages, made with the client that will install them: `one`, `two` and the large `many`. Not as
+        root, for whom the client signs nothing."""
+        w = self.work / 'packages'
+        w.mkdir()
+        user = dict(user=1000, group=1000, extra_groups=[]) if os.geteuid() == 0 else {}
+        repo, keys = w / 'repo', w / 'keys'
+
+        def pxg(*argv):
+            if user:
+                run('chown', '-R', '1000:1000', w)
+            return run(client, *argv, **user)
+        pxg('repo', 'keygen', '--keys', keys)
+        pxg('repo', 'init', '--repo', repo.as_uri(), '--keys', keys)
+        listed = []
+        for name, count in (('one', 3), ('two', 3), ('many', MANY)):
+            files = [f'usr/share/{name}/f{n:04}' for n in range(count)]
+            for f in files:
+                (w / name / f).parent.mkdir(parents=True, exist_ok=True)
+                (w / name / f).write_text(f'{f}\n' * 20)
+            info = w / f'{name}.buildinfo'
+            info.write_text(f'buildinfo {{ test_only: true, name: "{name}", version: "1-1" }}\n')
+            template = w / f'{name}.template'
+            template.write_text(
+                f'manifest {{ schema: 1, features: [], name: "{name}", version: "1-1", arch: "x86_64", slot: "default", '
+                f'license: "GPL-3.0-or-later", sources: [source {{ name: "t", sha256: "{"0" * 64}", length: 0 }}], '
+                f'buildinfo: "{digest(info.read_bytes())}", installed_bytes: 0, installed_inodes: 0, requires: [], optional: [], '
+                'provides: [], conflicts: [], replaces: [], files: [], configs: [], actions: [] }\n')
+            out = w / 'out'
+            out.mkdir(exist_ok=True)
+            pxg('pack', w / name, template, out, '--epoch', '100')
+            listed += ['--manifest', out / f'{name}-1-1.manifest', '--buildinfo', info]
+        pxg('repo', 'publish', '--repo', repo.as_uri(), '--keys', keys, '--version', '1', *listed)
+        if list(repo.rglob('*.key')):
+            raise RuntimeError('a private key in the repository')
+        self.repo = repo
+
+    INIT = 'init --repo file:///px-repo --pinned-root /px-repo/metadata/1.root.json --arch x86_64 --slot default'
+
+    def packages(self, g):
+        for line, answer in ((self.INIT, 'init ok'), ('install one', 'install ok generation=1')):
+            code, said = g.pxg(line)
+            if code or answer not in said:
+                raise RuntimeError(f'{line}: exit {code}: {said[-600:]}')
+
+
+# --- the rows -------------------------------------------------------------------------------------------------------------
+
+def attempt(name, row, *args):
+    """A row that cannot be finished is red under its own name, and the others still run."""
+    try:
+        row(name, *args)
+    except (RuntimeError, OSError, ValueError, sp.SubprocessError) as e:
+        say(False, name, 'stopped', str(e))
+
+
+def with_ships(disk, sha):
+    text = disk.read('etc/pax-install/manifest').decode()
+    for path in (CLIENT, RECOVERY):
+        text, n = re.subn(rf'^((?:\S+ ){{5}})\S+( /?{re.escape(path)})$', rf'\g<1>{sha}\g<2>', text, flags=re.M)
+        if n != 1:
+            raise RuntimeError(f'the manifest has {n} rows for {path}')
+    return text.encode(), 0o644
+
+
+def one(k):
+    k.repository(k.o.client)
+    base = k.installed('one')
+    k.maintain('one-packages', base, k.packages)
+    k.start('one-first', base)  # The client writes its record at the first start that finds none.
+    sound = base.look()
+    want = record_text(('same', 'image'), k.sha)
+    if sound.files.get(RECORD) != ('f', 0o600, 0, 0, digest(want)):
+        raise RuntimeError(f'the client keeps another record: {base.read(RECORD)!r}')
+    say(True, 'ONE-setup')
+    stick = k.stick('one-up', UPGRADE.format(model=MODEL, serial=SERIAL), True)
+
+    # What an upgrade by this image leaves in /etc/pax-install when it is cut: made by cutting one.
+    half = base.copy('half')
+    half.put({'etc/motd': None}, k.work / 'put')
+    with Guest(k, 'one-half', half, stick) as g:
+        g.need(r'^phase record: durable', 1200)
+    half.settle()
+    marks = {f'etc/pax-install/{n}': (half.read(f'etc/pax-install/{n}'), 0o644) for n in ('upgrading', 'previous')}
+    half.path.unlink()
+    if not all(data for data, _ in marks.values()):
+        raise RuntimeError('the cut upgrade left no record')
+
+    def plant(c, name):
+        d = base.copy(name)
+        files = {n: what[4] if what[0] == 'l' else (k.body[{**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]], what[1])
+                 for n, what in planted(c, k.sha).items() if n != RECORD}
+        text = record_text(c.record, k.sha)
+        files[RECORD] = None if text is None else (text, 0o600)
+        files['etc/pax-install/manifest'] = with_ships(d, k.sha[c.shipped])
+        d.put({**files, **(marks if c.cut else {})}, k.work / 'put')
+        before = d.look()
+        got = {n: r for n, r in before.files.items() if n in files or n == RECORD}
+        if got != planted(c, k.sha):
+            raise RuntimeError(f'planted {planted(c, k.sha)}, found {got}')
+        return d, before
+
+    def row(name, c):
+        d, before = plant(c, name)
+        try:
+            after = k.upgrade(name, d, stick)
+            after.__dict__.update(d.look().__dict__)
+            codes = judge(c, k.sha, before, after)
+            told = '\n'.join(x for x in after.said.splitlines() if re.search(r'pxg|client|refused|EXIT|Nothing|complete', x))
+            say(not codes, name, ' '.join(codes), told)
+            if not codes and name in ('ONE-newer', 'ONE-damaged-newer', 'ONE-hand'):
+                attempt(name + '-start', adopted, d)
+        finally:
+            d.path.unlink()
+
+    def adopted(name, d):
+        said = k.start(name, d)
+        say(d.read(RECORD) == want and 'Recovery blocked' not in said, name, 'record', said)
+
+    def order(name):
+        """The power goes when the console says that the recovery copy is written: it is there, and never the client alone."""
+        d, _ = plant(CASES['ONE-newer'], name)
+        try:
+            with Guest(k, name, d, stick) as g:
+                line = g.wait(r'^client: the recovery copy is written$|^AGAIN-EXIT-', 1200)
+                said = g.text()
+            d.settle()
+            files = d.look().files
+            codes = [] if line and line[0].startswith('client') else ['line']
+            codes += [] if files[RECOVERY][4] == k.sha['image'] else ['recovery']
+            say(not codes, name, ' '.join(codes), said)
+        finally:
+            d.path.unlink()
+
+    for name, c in CASES.items():
+        attempt(name, row, c)
+    attempt('ONE-order', order)
+    stick.unlink()
+    base.path.unlink()
+
+
+def work_of(disk):
+    """How far an install of `many` over generation 1 has come on a disk whose power was cut."""
+    d = disk.copy('looked-at').settle()
+    try:
+        at = re.search(rb'generation: (\d+)', d.read(f'{STATE}/current'))
+        if at and at[1] == b'2':
+            return 'committed' if 't2' in d.names(f'{STATE}/transactions') else 'finished'
+        return 'waiting' if 'intent' in d.names(f'{STATE}/transactions/t2') else 'early'
+    finally:
+        d.path.unlink()
+
+
+def from_613(k):
+    own = k.work / 'own-client'
+    own.write_bytes(k.image[CLIENT][3])
+    own.chmod(0o755)
+    if k.image[RECOVERY][3] != own.read_bytes() or run(own, 'version').stdout.split()[1] != b'0.4.0':
+        raise RuntimeError('STICK is not the 6.13 image')
+    if k.body['image'] == own.read_bytes():
+        raise RuntimeError('--client is the client that the 6.13 image has')
+    k.repository(own)
+    base = k.installed('from-613', own=True)
+    k.maintain('613-packages', base, k.packages)
+    base.settle()
+    if RECORD in base.look().files:
+        raise RuntimeError('0.4.0 has a client record')
+    say(True, 'ONE-613-setup')
+    stick = k.stick('613-up', UPGRADE.format(model=MODEL, serial=SERIAL), True)
+    plain = case('both', 'image', 'image')
+
+    def through(name, d, unchanged=('usr/share/one',)):
+        """The upgrade of a system at rest, judged as every other; the packages' own files too."""
+        before, owned = d.look(), {p: d.tree(p) for p in unchanged}
+        after = k.upgrade(name, d, stick)
+        after.__dict__.update(d.look().__dict__)
+        codes = judge(plain, k.sha, before, after)
+        codes += [] if owned == {p: d.tree(p) for p in unchanged} and all(owned.values()) else ['package-files']
+        return codes, after.said
+
+    def healthy(name, d, *more):
+        """An ordinary start reaches a login; then the client that is there now finds the state whole and works on."""
+        said = k.start(name + '-login', d)
+        codes = ['blocked'] if 'Recovery blocked' in said else []
+
+        def session(g):
+            out = []
+            for line, answer in (('verify', 'verify ok'), *more):
+                code, text = g.pxg(line)
+                if code or answer not in text:
+                    out.append((line.split()[0], text))
+            return out
+        wrong = k.maintain(name + '-after', d, session)
+        return codes + [w for w, _ in wrong], said + ''.join(t for _, t in wrong)
+
+    def state(name):
+        d = base.copy(name)
+        codes, said = through(name, d)
+        say(not codes, name, ' '.join(codes), said)
+        codes, said = healthy(name, d, ('install two', 'install ok generation=2'))
+        say(not codes, name + '-works', ' '.join(codes), said)
+        d.path.unlink()
+
+    def cut_at(delay, name):
+        """0.4.0 installs `many`; the power goes `delay` seconds after the command, or (None) when it is done."""
+        d = base.copy(name)
+
+        def session(g):
+            began = time.monotonic()
+            if delay is None:
+                code, said = g.pxg('install many', 1200)
+                if code:
+                    raise RuntimeError(said[-600:])
+                return time.monotonic() - began
+            g.line('install many')
+            began = time.monotonic()
+            while time.monotonic() - began < delay:
+                g.pump()
+                time.sleep(0.005)
+            return time.monotonic() - began
+        return d, k.maintain(name, d, session)
+
+    def cuts():
+        """A disk cut before the commit and one cut after it, found by halving the time. All of it is 0.4.0's own work."""
+        d, whole = cut_at(None, '613-uncut')
+        d.path.unlink()
+        found, order, n = {}, ('early', 'waiting', 'committed', 'finished'), 0
+        for target in ('committed', 'waiting'):
+            low, high = 0.0, whole
+            for _ in range(14):
+                if target in found:
+                    break
+                delay, n = (low + high) / 2, n + 1
+                d, _ = cut_at(delay, f'613-cut-{n}')
+                at = work_of(d)
+                print(f'CUT {n} after {delay:.3f} of {whole:.3f} s: {at}', flush=True)
+                if at in ('waiting', 'committed') and at not in found:
+                    found[at] = d
+                else:
+                    d.path.unlink()
+                low, high = (delay, high) if order.index(at) < order.index(target) else (low, delay)
+                if high - low < 0.01:  # The machine is not that regular: look around the place again.
+                    low, high = max(0.0, low - 0.3), high + 0.3
+        return found
+
+    def refused(name, d):
+        x = d.copy(name)
+        before = d.copy('before').settle()
+        seen = before.look()
+        before.path.unlink()
+        after = k.upgrade(name, x, stick)
+        x.settle()
+        after.__dict__.update(x.look().__dict__)
+        codes = judge(case('refused', None, None, words=[ONCE]), k.sha, seen, after)
+        say(not codes, name, ' '.join(codes), after.said)
+        x.path.unlink()
+
+    def waiting(name, d):
+        said = k.start(name, d)
+        codes = [] if not d.names('usr/share/many') and 'Recovery blocked' not in said else ['not-undone']
+        more, text = through(name + '-upgrade', d)
+        say(not codes + more, name, ' '.join(codes + more), said + text)
+
+    def forwards(name, d, client):
+        d.settle()
+        if client:
+            d.put({n: (k.body['image'], 0o755) for n in (CLIENT, RECOVERY)}, k.work / 'put')
+        codes, said = healthy(name, d)
+        codes += [] if len(d.settle().names('usr/share/many')) == MANY else ['not-all-files']
+        codes += [] if not d.names(f'{STATE}/transactions') else ['left-over']
+        say(not codes, name, ' '.join(codes), said)
+
+    attempt('ONE-613-state', state)
+    found = cuts()
+    for at in ('waiting', 'committed'):
+        say(at in found, f'ONE-613-cut-{at}', 'never-hit')
+    if 'waiting' in found:
+        attempt('ONE-613-waiting', refused, found['waiting'])
+        attempt('ONE-613-waiting-then', waiting, found['waiting'])
+    if 'committed' in found:
+        attempt('ONE-613-committed', refused, found['committed'])
+        attempt('ONE-613-committed-new', forwards, found['committed'].copy('other'), True)
+        attempt('ONE-613-committed-old', forwards, found['committed'], False)
+    for f in (*k.work.glob('*.img'), stick):
+        f.unlink()
+
+
+def staged(k):
+    k.repository(k.o.client)
+    d = k.installed('staged')
+    archive = k.archive(k.rows(newer=True), k.work / 'newer.cpio')
+    kernel = k.rows(newer=True)['boot/pax'][3]
+    home = next(x.split(':')[5] for x in d.read('etc/passwd').decode().splitlines() if x.startswith('root:'))
+    h = hashlib.sha256()
+    with archive.open('rb') as f:
+        for piece in iter(lambda: f.read(1 << 20), b''):
+            h.update(piece)
+    d.script([f'mkdir {home}/.pax-upgrade', f'sif {home}/.pax-upgrade mode 040700'], k.work / 'put')
+    d.put({f'{home[1:]}/.pax-upgrade/received': (archive, 0o600),
+           f'{home[1:]}/.pax-upgrade/received.sha256': (f'{h.hexdigest()} {archive.stat().st_size}\n'.encode(), 0o600)}, k.work / 'put')
+    archive.unlink()
+    before = d.menu()
+
+    def row(name):
+        with Guest(k, 'staged-arm', d) as g:
+            g.shell()
+            at = len(g.text())
+            g.line('pax-upgrade arm --reboot')
+            g.need(r'^pax-upgrade: armed: ', 300, at)
+            g.end(120)
+        with Guest(k, 'staged-apply', d) as g:
+            g.need(r'^pax-upgrade apply: upgraded to e{40}', 1500)
+            g.end(120)
+        said = k.start('staged-first', d)
+        codes = [] if 'pax-upgrade: the upgrade is done; removed' in said else ['not-done']
+        menu = d.menu()
+        titles = [x for x in menu.decode().splitlines() if x.startswith('/')]
+        # The kernel changed and nothing else about the start did, so the menu is what the installer wrote.
+        codes += [] if menu == before and d.read('boot/limine/limine.conf') == before else ['menu']
+        codes += [] if titles == ['/PAX ext3', '/PAX package maintenance'] else ['entry']
+        codes += [] if re.findall(r'^    path: (.*)$', menu.decode(), re.M) == ['boot():/boot/pax'] * len(titles) else ['path']
+        codes += [] if digest(run('mtype', '-i', d.esp, '::/boot/pax').stdout) == digest(kernel) else ['kernel']
+        files = d.look().files
+        codes += [] if all(files.get(n) == ('f', 0o755, 0, 0, k.sha['image']) for n in (CLIENT, RECOVERY)) else ['pair']
+        say(not codes, name, ' '.join(codes), said + menu.decode())
+    attempt('STAGED-entry', row)
+    d.path.unlink()
+
+
+# --- the judge's own test ---------------------------------------------------------------------------------------------------
+
+def selftest():
+    """Each row passes on what the table asks for, and names each single way to miss it."""
+    sha = {n: digest(n.encode()) for n in ('image', 'had', 'trial', 'hand', 'broken')}
+    sha['release'] = '1.2.3'
+    held = {f'{STATE}/current': ('f', 0o600, 0, 0, 'c' * 64)}
+    lines = {ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
+             STAYS: 'client: X kept', STAYS + '.*next start': 'client: X kept; the next start puts it back',
+             r'^client: .*\breplaced\b': 'client: X replaced', r'^client: .*/bin/pxg\.pax-old$': 'client: X /bin/pxg.pax-old',
+             r'^client: .*/bin/pxg\.pax-old\.2$': 'client: X /bin/pxg.pax-old.2'}
+    bad = tried = 0
+
+    def check(name, codes, want):
+        nonlocal bad, tried
+        tried += 1
+        if codes != want:
+            bad += 1
+            print(f'FAIL PAIR-judge {name}: {codes}, wanted {want}')
+    for name, c in CASES.items():
+        before = NS(files={**held, **planted(c, sha)}, marks={'manifest'} | ({'upgrading', 'previous'} if c.cut else set()),
+                    ships={n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, menu=b'm')
+
+        def good():
+            files = dict(before.files)
+            if c.want == 'both':
+                files.update({n: ('f', 0o755, 0, 0, sha['image']) for n in (CLIENT, RECOVERY)})
+            if c.kept:
+                files[c.kept[0]] = ('f', c.kept[1], 0, 0, sha['hand'])
+            done = c.want != 'refused'
+            return NS(files=files, marks={'manifest', 'upgrade-1.txt'} if done else set(before.marks), menu=b'm', code=int(not done),
+                      ships={n: sha['image'] for n in (CLIENT, RECOVERY)} if done else before.ships, again=done,
+                      said='\n'.join(lines[w] for w in c.words))
+        check(name, judge(c, sha, before, good()), [])
+        other = ('f', 0o755, 0, 0, 'd' * 64)
+        for path, code in ((CLIENT, 'client'), (RECOVERY, 'recovery'), (CLIENT + '.pax-new', 'beside'),
+                           (RECOVERY + '.pax-new', 'beside'), (RECORD, 'state'), (f'{STATE}/current', 'state'),
+                           (OLD, 'old-copy'), (OLD + '.7', 'old-copy')):
+            a = good()
+            a.files[path] = other
+            codes = judge(c, sha, before, a)
+            check(f'{name} {path}', code in codes if c.want != 'refused' else 'written' in codes, True)
+        for key, value, code in (('code', int(c.want != 'refused'), 'exit' if c.want != 'refused' else 'not-refused'),
+                                 ('again', False, 'again'), ('said', '', 'said'), ('ships', {}, 'manifest'),
+                                 ('marks', {'manifest', 'upgrading'}, 'open')):
+            a = good()
+            setattr(a, key, value)
+            if key == 'said' and not c.words or key == 'again' and c.want == 'refused':
+                continue
+            check(f'{name} {key}', judge(c, sha, before, a),
+                  ['written'] if c.want == 'refused' and key in ('ships', 'marks') else [code])
+    # A record is spelled as the client spells it, or the client itself would call it damaged.
+    check('record', record_text(('older', 'had', 1), sha), f'paxage-client 1\nactive 0.0.1 {sha["had"]}\ntrial 999.0.1 '
+          f'{sha["trial"]}\nattempt 1\nfailed -\n'.encode())
+    print(f'{"FAIL" if bad else "PASS"} PAIR-judge: {len(CASES)} rows, {tried} checks, {bad} wrong')
+    return int(bool(bad))
+
+
+def main():
+    if sys.argv[1:] == ['--selftest']:
+        return selftest()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for n in ('stick', 'work'):
+        ap.add_argument(n, type=lambda p: Path(p).resolve())
+    for n in ('bin', 'client'):
+        ap.add_argument('--' + n, type=lambda p: Path(p).resolve(), required=True)
+    ap.add_argument('--rows', default='one,613,staged')
+    o = ap.parse_args()
+    if os.geteuid() != 0 or not os.access('/dev/kvm', os.W_OK):
+        ap.error('needs root and /dev/kvm')
+    os.environ.update(MTOOLS_SKIP_CHECK='1', LC_ALL='C')
+    os.umask(0o022)
+    for group in o.rows.split(','):
+        part = argparse.Namespace(**{**vars(o), 'work': o.work / group})
+        began = time.monotonic()
+        try:
+            {'one': one, '613': from_613, 'staged': staged}[group](Bench(part))
+        except (RuntimeError, OSError, ValueError, sp.SubprocessError) as e:
+            say(False, f'PAIR-{group}', 'stopped', str(e))
+        print(f'TIME {group} {time.monotonic() - began:.0f} s', flush=True)
+    print(f'pair-upgrade: {failed} red', flush=True)
+    return int(bool(failed))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
