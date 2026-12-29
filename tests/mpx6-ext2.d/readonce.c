@@ -21,7 +21,9 @@
 #define MIB (1024L * 1024L)
 #define CHUNK 65536L
 #define WARM (8 * MIB)      /* written before the first read: four times the cache */
-#define LONG_FILE (48 * MIB) /* the writer starts again at 0 here */
+/* The writer starts again at 0 here, before the large reads begin: only a file written over has a map that is clean, which
+   a reader can take from the writer. */
+#define LONG_FILE (16 * MIB)
 #define ENOUGH_MS 180000L    /* for each size of call: no new MiB is begun later than this */
 
 static char buf[MIB], out[CHUNK], text[65536];
