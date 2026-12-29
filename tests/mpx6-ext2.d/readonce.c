@@ -96,7 +96,7 @@ static struct snap snap(void) {
     s.pages = word("io-under", "data");
     s.looks = word("io-under", "meta-read");
     s.us = word("io-late", "under-us");
-    s.kept = word("io-late", "kept-waits");
+    s.kept = word("io-late", "kept-holds");
     s.lost = word("io-late", "kept-lost");
     s.emptied = word("io-late", "kept-emptied");
     return s;
@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
     long took = now_us() - t0;
     struct snap k1 = snap();
     if (k1.kept < 0) say("kept none counted");
-    else say("kept waits=%ld lost=%ld emptied=%ld", k1.kept - k0.kept, k1.lost - k0.lost, k1.emptied - k0.emptied);
+    else say("kept holds=%ld lost=%ld emptied=%ld", k1.kept - k0.kept, k1.lost - k0.lost, k1.emptied - k0.emptied);
     sh->stop = 1;
     int st = 0;
     if (p > 0) waitpid(p, &st, 0);
