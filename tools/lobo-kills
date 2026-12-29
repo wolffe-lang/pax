@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""lobo-kills: which processes were killed in one of tests/mpx4-lobo's
+sessions, and whether each kill is one it may hold.
+
+  tools/lobo-kills SESSION LOG
+
+LOG is the session's console, normalized (tools/lib.sh's serial_norm).
+Prints what was killed on one line; exit 0 when every kill has its place,
+1 otherwise, the line then saying what has none.
+
+A session holds no kill but these:
+  hands          one SIGKILL of a lobo before the master is told to stop:
+                 the test's own. It must be there.
+  hands, load    at most one SIGKILL of a lobo after that: the master's.
+                 lobo's `stop` tells each of its workers, gives them a
+                 moment and kills what is left (its docs/WORKERS.md), so on
+                 a slow machine the last one may not have gone by itself.
+                 It is the master's only when the master then reports a
+                 worker's end by a signal (`worker-exited worker=N
+                 reason=signal`), and, where the session asked for lobo's
+                 status, only when worker N is the process that was killed.
+"""
+import re
+import sys
+
+KILL = re.compile(r'user: (\S+) pid (\d+) killed: ([A-Z]+)')
+EXIT = re.compile(r'worker-exited worker=(\d+) reason=(\S+)')
+STOP = re.compile(r'signal-received sig=terminate verb=stop (?!.*\bworker=)')
+STATUS = re.compile(r'\bworker (\d+): .*\bpid=(\d+)')
+
+
+def judge(session, text):
+    """(what was killed, what is wrong) of a session's console; the second is [] when every kill has its place."""
+    said, wrong, pids = [], [], {}
+    stopped = False          # the master has been told to stop
+    own = 0                  # the test's kills
+    masters = None           # the pid of the one kill that may be the master's
+    reported = None          # the worker the master then reports ended by a signal
+    for line in text.splitlines():
+        if m := STATUS.search(line):
+            pids[m[1]] = m[2]
+        if STOP.search(line):
+            stopped = True
+        if m := KILL.search(line):
+            name, pid, sig = m.groups()
+            what = f'{name} pid {pid} by {sig} {"after" if stopped else "before"} the stop'
+            said.append(what)
+            lobo = name == 'lobo' and sig == 'SIGKILL'
+            if lobo and not stopped and session == 'hands' and own == 0:
+                own = 1
+            elif lobo and stopped and session in ('hands', 'load') and masters is None:
+                masters = pid
+            else:
+                wrong.append(f'{what}, which this session may not hold')
+        if (m := EXIT.search(line)) and m[2] == 'signal' and masters and not reported:
+            reported = m[1]
+    if masters and not reported:
+        wrong.append(f'pid {masters}: the master reports no worker ended by a signal after it')
+    elif masters and pids.get(reported, masters) != masters:
+        wrong.append(f'pid {masters}: the master reports worker {reported}, which is pid {pids[reported]}')
+    elif masters:
+        said.append(f'pid {masters} is worker {reported}, ended by its master')
+    if session == 'hands' and own == 0:
+        wrong.append("the test's own kill of a worker is not there")
+    return '; '.join(said) or 'none', wrong
+
+
+def main(argv):
+    if len(argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    with open(argv[2], encoding='utf-8', errors='replace') as f:
+        said, wrong = judge(argv[1], f.read())
+    print(f'kills: {said}' + (f'; WRONG: {"; ".join(wrong)}' if wrong else ''))
+    return 1 if wrong else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
