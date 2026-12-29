@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Checking the loader's screen mapping
+
+- PAX's `kernel/{paging,boot_info,fb,screen}` and `boot/triage.S`; the x86-64 translation formats in Intel SDM
+  volume 3A §4.5 and the Limine boot protocol's memory layout at entry, as recorded below. The check handles
+  1 GiB, 2 MiB and 4 KiB leaves and tests write permission at every level. QEMU's guest debugger supplies the
+  controls with an absent first page and a read-only last page, leaving the framebuffer description untouched.
+
 ## Early console checkpoints
 
 - PAX's `boot/{start,io,isr,triage}.S`, `kernel/kmain_console.lu`, `kernel/bootmark`, `kernel/boot_info`,

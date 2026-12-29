@@ -732,7 +732,9 @@ under QEMU, both firmwares.
 After the menu, the board can also show the [steps before the first line](docs/BOOT.md#reading-the-boards-two-digits-when-the-screen-stays-black),
 starting at `90`. For example, `19` is the screen clear and `CE` a page fault. The `memory tail:` line in the kernel
 log names the last region the loader listed. Type 7 there means a framebuffer; compare the base with the address
-in `/proc/pax-boot` to see whether it is the one the console uses.
+in `/proc/pax-boot` to see whether it is the one the console uses. If the loader did not map the whole screen
+writable, PAX keeps the early text and draws it once it has built its own page tables. The board shows `27` for
+this deferral, skips `22` and shows `44` when the console attaches.
 
 ### The guided installer
 

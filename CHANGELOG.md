@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A missing early screen mapping no longer stops boot.** Before clearing the screen, PAX checks the loader's
+  mappings over every row, including padding. If the console cannot draw safely yet, it keeps the text and
+  replays it once the kernel maps the framebuffer itself.
+
 - **Early boot steps show on a board's two-digit display.** The console kernel writes a code for each step up to
   its first line and a fault code before trying to report an exception. The kernel log also gives the last memory
   region the loader reported. See [the codes](docs/BOOT.md#reading-the-boards-two-digits-when-the-screen-stays-black).
