@@ -218,6 +218,14 @@ pub fn return_duty(s: u64) -> bool {
 }
 
 
+# the same permit through the atomic accessors: `duty` for the thread's fields, `percpu.poked` for POKED
+PERCPU = 'kernel/percpu/percpu.lu'
+ATOMIC = {**PARSE, S: PARSE[S].replace('(field(c, offset_of(Thread, pend)) | field(l, offset_of(Thread, gpend)))',
+                                       '(duty(c, offset_of(Thread, pend)) | duty(l, offset_of(Thread, gpend)))')
+          .replace('percpu.get(percpu.mine(), percpu.POKED)', 'percpu.poked(percpu.mine())'),
+          PERCPU: 'pub fn poked(rec: u64) -> u64 {\n    unsafe { ((rec + POKED) as *u64).atomic_load(Order.relaxed) }\n}\n'}
+
+
 def selftest():
     ok, n = 0, 0
     for name, edit, want in CASES:
@@ -238,6 +246,13 @@ def selftest():
     good = (f, c) == want and not bad
     ok, n = ok + good, n + 1
     print(f'{"PASS" if good else "FAIL"} RET-PERMIT-SELFTEST the permit\'s reader on its own shapes: {sorted(f)} {sorted(c)} {bad}'[:300])
+    for name, files, wanted in (('the atomic accessors', ATOMIC, None),
+                                ('percpu.poked that reads another word: red', {**ATOMIC, PERCPU: ATOMIC[PERCPU].replace('POKED', 'RESCHED')}, 'percpu.poked')):
+        bad = []
+        f, c = permit_side(files, bad)
+        good = ((f, c) == want and not bad) if wanted is None else any(wanted in x for x in bad)
+        ok, n = ok + good, n + 1
+        print(f'{"PASS" if good else "FAIL"} RET-PERMIT-SELFTEST the permit\'s reader, {name}: {sorted(f)} {sorted(c)} {bad}'[:300])
     print(f'ret-permit-selftest: {ok} of {n} as wanted')
     return 0 if ok == n else 1
 
