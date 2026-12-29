@@ -584,12 +584,15 @@ pub fn set_gone(h: u64, f: u64) {
 
 /// Open file `o`'s `flock` lock goes from `had` to `now` (0 none, 1
 /// shared, 2 exclusive: kernel/files' LK_*), and its node's count of them.
-pub fn count_lock(o: u64, had: u64, now: u64) {
+/// True if the node has had another opener. SOLE means it never has:
+/// dup and fork share one lock and cannot wait for themselves. Once the
+/// record is shared, keep checking for waiters until the last close.
+pub fn count_lock(o: u64, had: u64, now: u64) -> bool {
     let a = rec(FILES, o)
     let r = word(a, F_NREC)
     if r == SOLE {
         put_word(a, F_LOCK, now)
-        return
+        return false
     }
     let ra = rec(NODES, r)
     if had == 1 {
@@ -602,6 +605,7 @@ pub fn count_lock(o: u64, had: u64, now: u64) {
     } else if now == 2 {
         put_word(ra, N_EXCL, o)
     }
+    true
 }
 
 /// Whether a lock another opener holds refuses open file `o` one: an

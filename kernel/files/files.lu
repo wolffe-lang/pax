@@ -664,8 +664,13 @@ fn writes(k: u64, n: u64, fl: u64) -> bool {
 /// Open file `i` + 1 holds `flock` lock `v` (LK_*; 0 none) from here on:
 /// its word, and its node's count of them.
 fn set_lock(i: u64, v: u64) {
-    ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
+    let shared = ofile.count_lock(i + 1, ofw(i, O_LOCK), v)
     put_ofw(i, O_LOCK, v)
+    // Unlock, conversion and last close all pass here. Only a second
+    // opener could be waiting. Wake after both lock words agree.
+    if v == 0 && shared {
+        sched.wake_lock(ofw(i, O_NODE))
+    }
 }
 
 fn ppw(p: u64, w: u64) -> u64 {
@@ -864,7 +869,6 @@ fn of_drop(o: u64) {
     let excl = fl & O_EXCL != 0 // px79: a block device's exclusive open
     if locks(k) && ofile.word(at, O_LOCK) != 0 {
         set_lock(i, 0) // px62: the open file's lock goes with it
-        sched.wake_lock(n)
     }
     if writes(k, n, acc) {
         ofile.count_writer(o, tree.store(rf(n)), false)
@@ -9876,7 +9880,6 @@ pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
     if o == LOCK_UN {
         if cur != 0 {
             set_lock(i, 0)
-            sched.wake_lock(ofw(i, O_NODE))
         }
         return 0
     }
@@ -9886,7 +9889,6 @@ pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
     }
     if cur != 0 {
         set_lock(i, 0) // a conversion: the held lock goes first
-        sched.wake_lock(ofw(i, O_NODE))
     }
     if lock_conflict(i, want) {
         if nb {

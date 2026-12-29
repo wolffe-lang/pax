@@ -2382,6 +2382,9 @@ group openers. A waiting `flock` names that whole node, not its descriptor, the 
 never part of a poll. Bit 63 of `W_KEYS` marks this single key; a lockable node leaves that bit clear. The
 all-ones value still means an unnamed or wide poll. Unlock, conversion and last close retry only matching lock
 waiters. They keep their ordinary priority. A signal still interrupts the wait through the usual signal path.
+If the releasing file is the only opener the node has ever had, the scheduler does not even scan the slots.
+A duplicate or a fork shares the same lock. Once another open has shared the node, every release checks for
+waiters, even if the number of openers has fallen back to one.
 
 These are the other calls of `wake_pipes` after the UDP and log filter. They still let every non-lock waiter
 look again. Narrowing one requires covering all the observers in the right column, not just the first reader.
