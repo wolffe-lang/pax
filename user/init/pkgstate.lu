@@ -28,12 +28,22 @@ fn package_mode() -> str {
     "normal"
 }
 
-/// Read a bounded line, draining overlong input rather than running its tail.
-fn package_line(prompt: str) -> str {
+/// What the recovery program has said, and the program: its standard error (`from`) and pid, each -1 when there is none.
+/// `line` is the line it is in, `over` whether that one is longer than what is kept, `notice` the first that is a notice.
+struct Said { from: int, pid: int, line: List[byte], over: bool, notice: str }
+
+fn nobody() -> Said {
+    Said { from: -1, pid: -1, line: List[byte](), over: false, notice: "" }
+}
+
+/// Read a bounded line, draining overlong input rather than running its tail. While it waits, a recovery program that
+/// still runs is heard (`package_wait`: init's in gate.lu; login never starts one).
+fn package_line(prompt: str, mut said: Said) -> str {
     print_raw(prompt)
     var bytes = List[byte]()
     var overflow = false
     loop {
+        package_wait(mut said, prompt)
         let chunk = fs_read_chunk(0, 1) else |_| {
             time_sleep_ms(250)
             return ""
@@ -78,11 +88,11 @@ fn package_end(line: str) -> bool {
 }
 
 /// Return only on explicit retry. Never start a login, hook, or shell here.
-fn package_console(reason: str) {
+fn package_console(reason: str, mut said: Said) {
     print("Recovery blocked: {reason}")
     print("Package rescue: status, help, retry, restart, poweroff. For offline repair, boot rescue media.")
     loop {
-        let cmd = package_line("Package rescue> ")
+        let cmd = package_line("Package rescue> ", mut said)
         if cmd == "retry" { return }
         if package_end(cmd) { continue }
         if cmd == "status" {

@@ -119,6 +119,7 @@ extern "c" fn init_tcsave(fd: int) -> int
 extern "c" fn init_tcrestore(fd: int) -> int
 extern "c" fn init_mount_run() -> int
 extern "c" fn init_reboot(cmd: int) -> int
+extern "c" fn init_ready(a: int, b: int, ms: int) -> int
 extern "c" fn init_uname() -> int
 extern "c" fn init_uname_byte(i: int) -> int
 
@@ -162,6 +163,11 @@ fn ioctl(fd: int, req: int, arg: int) -> int {
 fn ask_end(cmd: int) -> int {
     // # Safety: as above.
     unsafe { init_reboot(cmd) }
+}
+
+fn ask_ready(a: int, b: int, ms: int) -> int {
+    // # Safety: as above; the two pollfds are init.S's own.
+    unsafe { init_ready(a, b, ms) }
 }
 
 fn kill(pid: int, sig: int) -> int {
