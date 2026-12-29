@@ -128,11 +128,15 @@ pub fn start() {
 /// Whether there is a display.
 pub fn up() -> bool { st() != 0 }
 
-/// Login arms only its own SID; no account number crosses the ioctl.
-pub fn arm(sid: u64) -> bool {
-    if get(S_LOGIN_SID) != 0 { return false }
+/// Whether a login has registered this console session, its account known
+/// yet or not.
+pub fn registered() -> bool { up() && get(S_LOGIN_SID) != 0 }
+
+/// Login arms only its own SID; no account number crosses the ioctl. The
+/// caller has ended what an earlier login was given (`registered`).
+pub fn arm(sid: u64) {
     put(S_LOGIN_SID, sid)
-    true
+    put(S_LOGIN_UID, 0)
 }
 
 pub fn pending(pid: u64) -> bool {

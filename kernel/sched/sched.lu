@@ -5712,8 +5712,8 @@ pub fn set_tty_pgrp_of(t: u64, g: u64) {
     }
 }
 
-/// The console login of session `sid` has ended:
-/// its hold, its account and every reader its processes opened. A
+/// The console login of session `sid` has ended, or another takes its place
+/// there: its hold, its account and every reader its processes opened. A
 /// process whose main thread has ended counts until its last thread has:
 /// whatever state its leader's slot is in, `forget_image` asks for its area.
 fn console_ends(sid: u64) {
@@ -5724,6 +5724,12 @@ fn console_ends(sid: u64) {
         if field(l, offset_of(Thread, sid)) == sid && field(l, offset_of(Thread, ctty)) == CONSOLE { forget_image(l) }
         l += 1
     }
+}
+
+/// The running session leader logs an account in again: what the last one
+/// was given ends first (kernel/files' `login_arm` has checked the caller).
+pub fn seat_renew() {
+    if display.registered() { console_ends(tsid(CONSOLE)) }
 }
 
 /// Terminal `t` leaves the session that holds it: no process of it has

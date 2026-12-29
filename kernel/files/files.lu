@@ -6502,7 +6502,8 @@ fn login_arm(a: u64, arg: u64) -> u64 {
         return neg(EPERM)
     }
     if !display.up() { return neg(ENODEV) }
-    if !display.arm(pid) { return neg(EBUSY) }
+    sched.seat_renew() // a second login in this session: the first account's grant, hold and readers go
+    display.arm(pid)
     0
 }
 
