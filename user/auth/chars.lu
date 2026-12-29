@@ -1,0 +1,14 @@
+//! chars.lu — where a text may be cut. The account programs walk words,
+//! policies and prompts a piece at a time, and a piece is a character, which
+//! may be more than one byte.
+
+/// Where the character that starts at byte `i` of `raw` ends. A text that is
+/// cut goes from one such place to another: a slice that ends inside a
+/// character stops the program.
+fn char_end(raw: List[byte], i: int) -> int {
+    var e = i + 1
+    while e < raw.len && (raw[e] as int) & 0xc0 == 0x80 {
+        e += 1
+    }
+    e
+}
