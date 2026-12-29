@@ -14,7 +14,7 @@ mkdir -p "$dir"
 gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only \
     -Wall -Wextra -Werror -o "$dir/$kind-wait" "$here/$kind-wait.c"
 echo "/bin/$kind-wait" > "$dir/run"
-"$PAX_ROOT/tools/mkinitramfs" "$dir/probe.cpio" /bin/$kind-wait="$dir/$kind-wait":755 /etc/pax-run="$dir/run":644
+"$PAX_ROOT/tools/mkinitramfs" "$dir/probe.cpio" /bin/$kind-wait="$dir/$kind-wait":755 /etc/pax-run="$dir/run":644 /tmp/:1777
 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$dir/probe.cpio" initramfs.cpio "$elf" "$dir/probe.iso"
 rc=0
 for n in 1 4; do

@@ -99,10 +99,16 @@ static void __attribute__((used)) run(void) {
     cycles_per_us = (y - x) / us;
     require(cycles_per_us, "calibration");
     int bad = 0;
-    for (int mode = 0; mode < 3; mode++) bad += lock_wait(mode);
     bad += cost(0);
     bad += cost(20);
     bad += cost(readers);
+    // The costs above exercise the sole-opener path. Make the unrelated
+    // node shared too: each of its unlocks must inspect the blocked lock
+    // waiter and reject it by node, not simply avoid scanning the slots.
+    int extra = call(2, "/tmp/unrelated", 2, 0);
+    require(extra >= 0, "unrelated second opener");
+    for (int mode = 0; mode < 3; mode++) bad += lock_wait(mode);
+    require(!call(3, extra, 0, 0), "close extra");
     text("waiters: failures="); number(bad); text("\n");
     end(bad != 0);
 }
