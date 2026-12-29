@@ -3938,8 +3938,11 @@ pub fn self_sigmask() -> u64 {
 }
 
 pub fn set_self_sigmask(v: u64) {
-    put_field(cur(), offset_of(Thread, sigmask), v)
-    ret_mark(cur()) // an unblocked signal may now be the walk's to take
+    let c = cur()
+    put_field(c, offset_of(Thread, sigmask), v)
+    if (field(c, offset_of(Thread, pend)) | field(field(c, offset_of(Thread, lead)), offset_of(Thread, gpend))) != 0 {
+        ret_mark(c) // an unblocked signal may now be the walk's to take; with none pending a later raise marks for itself
+    }
 }
 
 /// A child of the running process made from its system call frame `f`
