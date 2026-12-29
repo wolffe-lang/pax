@@ -2,14 +2,17 @@
 //! disks: `pax-client-pair IMAGE OLD-MANIFEST NEW-MANIFEST WORK OWNER [plan|prepare|cut N]`, in the directory that holds the
 //! installed system as `target` (tools/mkinstall builds it with that TARGET_ROOT). The files are made and switched by the
 //! upgrade's own code. `prepare` stops before the switch; `cut N` does N of its steps, and then all of them from the first.
-//! Exit 0 done, 1 refused, 2 broken. client-pair.py plants the cases and judges.
+//! OLD-MANIFEST is replaced as the installer would. Exit 0 done, 1 refused, 2 broken. client-pair.py plants the cases and judges.
 
 fn said(path: str) -> Manifest ! {invalid} { parse_manifest(fs_read_text(path) else |_| { return invalid }) }
 
 fn main() -> int {
     let a = env_args()
     if a.len < 5 { return 2 }
-    let old = said(a[1]) else |_| { return 2 }
+    let old = said(a[1]) else |_| {
+        print("pax-install: upgrade refused: {a[1]}: the manifest is unreadable")
+        return 1
+    }
     let new = said(a[2]) else |_| { return 2 }
     let owner = a[4].to_int() else |_| { return 2 }
     let what = if a.len > 5 then a[5] else ""
@@ -47,5 +50,7 @@ fn main() -> int {
         print("{path}: {why}")
         return 2
     }
+    // The installed manifest is the image's now, as after a whole upgrade.
+    put_text(a[1], manifest_text(new), 420) else |_| { return 2 }
     0
 }

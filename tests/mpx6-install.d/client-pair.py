@@ -62,8 +62,8 @@ def look(root):
     return files
 
 
-def manifest(path, sha, owner):
-    path.write_text('pax-install manifest v1\ncommit c\nkernel k\nrelease r\nfiles f\nsource s\n' + ''.join(
+def manifest(path, sha, owner, line=None):
+    path.write_text('pax-install manifest v1\ncommit c\nkernel k\nrelease r\nfiles f\nsource s\n' + (line + '\n' if line else '') + ''.join(
         f'f 0755 {owner.st_uid} {owner.st_gid} 1 {sha} /{n}\n' for n in (CLIENT, RECOVERY)))
 
 
@@ -82,7 +82,7 @@ def machine(name, c):
     for n in (CLIENT, RECOVERY):
         put(d / 'image' / n, IMAGE)
     owner = (d / 'image' / CLIENT).stat()
-    manifest(d / 'old', SHA[c.shipped], owner)
+    manifest(d / 'old', SHA[c.shipped], owner, PAIR.named_line(c.named, SHA))
     manifest(d / 'new', SHA['image'], owner)
     (d / 'work').mkdir()
     return d
@@ -104,13 +104,12 @@ def judged(name, c, change=None, words=()):
     d = machine(name, c)
     if change:
         change(d)
-    root, before = d / 'target', look(d / 'target')
+    root, before, ships = d / 'target', look(d / 'target'), PAIR.shipped_in((d / 'old').read_text())
     code, said = upgrade(d)
-    after = look(root)
+    after, shipped = look(root), PAIR.shipped_in((d / 'old').read_text())
     _, again = upgrade(d)
-    ships = {n: SHA['image'] for n in (CLIENT, RECOVERY)} if c.want != 'refused' else {}
-    codes = PAIR.judge(c, SHA, NS(files=before, marks=set(), ships={}, menu=b''),
-                       NS(files=after, marks=set(), ships=ships, menu=b'', code=code, said=said,
+    codes = PAIR.judge(c, SHA, NS(files=before, marks=set(), ships=ships, menu=b''),
+                       NS(files=after, marks=set(), ships=shipped, menu=b'', code=code, said=said,
                           again='Nothing to change: ' in again and look(root) == after))
     codes += [] if all(w in said for w in words) else ['words']
     say(name, codes, said + again)
@@ -153,6 +152,9 @@ def main():
     kept = case('kept', 'had', 'had', ('older', 'had'), words=[PAIR.STAYS])
     judged('open-record', kept, lambda d: (d / 'target' / RECORD).chmod(0o644))
     judged('silent-image', kept, lambda d: put(d / 'image' / CLIENT, b'#!/bin/sh\nexit 3\n'))
+    # An image whose client does not say what it is never replaces one.
+    judged('silent-image-no-record', case('kept', 'had', 'had', None, shipped='had', words=[PAIR.STAYS]),
+           lambda d: put(d / 'image' / CLIENT, b'#!/bin/sh\nexit 3\n'))
     judged('hand-is-a-link', case('both', 'had', 'had', None, shipped='had'), lambda d: (
         (d / 'target' / CLIENT).unlink(), (d / 'target' / CLIENT).symlink_to('/opt/pxg'),
         (d / 'target' / (CLIENT + '.pax-old')).symlink_to('/opt/pxg')), words=[f'/{CLIENT}.pax-old\n'])
