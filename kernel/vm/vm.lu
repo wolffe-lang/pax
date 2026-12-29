@@ -416,7 +416,7 @@ pub fn map_device(a: u64, pml4: u64, pa: u64, n: u64, cache: u64) -> u64 {
     while off < n {
         tlb.answer() // as `map_zero`
         if !put_leaf(pml4, va + off, pa + off, f, root) {
-            unmap_range(pml4, va, va + off)
+            unmap_and_drop(a, pml4, va, va + off, va, va + n) // its empty page tables too, as `mmap`'s refusal
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
         }
