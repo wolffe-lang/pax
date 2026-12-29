@@ -248,9 +248,9 @@ fn bad_noblock(s: u64, start: u64, n: u64) -> bool {
     if n == NOBLOCK_LEN + 1 { return noblock_tail(s, start, i + 1, n, i) }
     if n != NOBLOCK_LEN { return false }
     if noblock_tail(s, start, i + 1, n, i + 1) { return true }
-    (i + 1 < n && folded(cbyte(s, start + i)) == noblock_byte(i + 1)
-        && folded(cbyte(s, start + i + 1)) == noblock_byte(i)
-        && noblock_tail(s, start, i + 2, n, i + 2))
+    (i + 1 < n && folded(cbyte(s, start + i)) == noblock_byte(i + 1) &&
+        folded(cbyte(s, start + i + 1)) == noblock_byte(i) &&
+        noblock_tail(s, start, i + 2, n, i + 2))
 }
 
 /// Parse the storage safety word without changing other options' grammar.
