@@ -75,11 +75,11 @@ static long word(const char *line, const char *name) {
     if (!k || (end && k > end)) return -1;
     return strtol(k + strlen(key), NULL, 10);
 }
-struct snap { long blocks, pages, looks, us; };
+struct snap { long blocks, pages, looks, us, kept, lost, emptied; };
 /* File data the disks were asked for so far in 4 KiB blocks, data requests, metadata reads and the time (of
    every request) awaited under the kernel lock. */
 static struct snap snap(void) {
-    struct snap s = {-1, -1, -1, -1};
+    struct snap s = {-1, -1, -1, -1, -1, -1, -1};
     long n = 1;
     text[0] = '\n';
     int fd = open("/proc/pax-io", O_RDONLY);
@@ -96,6 +96,9 @@ static struct snap snap(void) {
     s.pages = word("io-under", "data");
     s.looks = word("io-under", "meta-read");
     s.us = word("io-late", "under-us");
+    s.kept = word("io-late", "kept-waits");
+    s.lost = word("io-late", "kept-lost");
+    s.emptied = word("io-late", "kept-emptied");
     return s;
 }
 static void writer(const char *path, struct shared *sh) {
@@ -185,6 +188,7 @@ int main(int argc, char **argv) {
         say("warm wrote=%ld ms=%ld", sh->wrote, (now_us() - s) / 1000);
     }
     long t0 = now_us();
+    struct snap k0 = snap();
     if (!strcmp(mode, "alone")) {
         for (int k = 0; k < 16; ++k) {
             long w0 = sh->wrote, s = now_us();
@@ -200,6 +204,9 @@ int main(int argc, char **argv) {
         if (!strcmp(mode, "quiet")) { holes(0, CHUNK); holes(2 * MIB, MIB); }
     }
     long took = now_us() - t0;
+    struct snap k1 = snap();
+    if (k1.kept < 0) say("kept none counted");
+    else say("kept waits=%ld lost=%ld emptied=%ld", k1.kept - k0.kept, k1.lost - k0.lost, k1.emptied - k0.emptied);
     sh->stop = 1;
     int st = 0;
     if (p > 0) waitpid(p, &st, 0);
