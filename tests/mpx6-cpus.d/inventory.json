@@ -849,42 +849,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    7762,
+    7768,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7763,
+    7769,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7764,
+    7770,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7765,
+    7771,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7766,
+    7772,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7767,
+    7773,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -1199,56 +1199,56 @@
   [
     "global",
     "kernel/identity/identity.lu",
-    310,
+    311,
     "<module>",
     "var entry_tsc: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    311,
+    312,
     "<module>",
     "var tsc_hz: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    404,
+    405,
     "<module>",
     "var dg0: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    405,
+    406,
     "<module>",
     "var dg1: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    406,
+    407,
     "<module>",
     "var dg2: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    407,
+    408,
     "<module>",
     "var dg3: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    408,
+    409,
     "<module>",
     "var dg_size: u64 = 0"
   ],
   [
     "global",
     "kernel/identity/identity.lu",
-    409,
+    410,
     "<module>",
     "var dg_ok: bool = false"
   ],
@@ -1479,98 +1479,98 @@
   [
     "global",
     "kernel/kmain_console.lu",
-    161,
+    162,
     "<module>",
     "var kernel_threads: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    162,
+    163,
     "<module>",
     "var rollback_run: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    176,
+    177,
     "<module>",
     "var net_waited: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    177,
+    178,
     "<module>",
     "var bound_device: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    178,
+    179,
     "<module>",
     "var bound_lease: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    179,
+    180,
     "<module>",
     "var bound_echo: u64 = 0"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    326,
+    327,
     "network_wait",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    375,
+    376,
     "run",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    397,
+    398,
     "run",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    437,
+    438,
     "run",
     "let s2 = sync.acquire(sync.console())"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    535,
+    547,
     "<module>",
     "var drawn_beep: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    740,
+    752,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    831,
+    844,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    846,
+    859,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -2249,42 +2249,42 @@
   [
     "global",
     "kernel/procfs/procfs.lu",
-    199,
+    200,
     "<module>",
     "var gen_base: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    200,
+    201,
     "<module>",
     "var gen_cap: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    201,
+    202,
     "<module>",
     "var gen_index: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    202,
+    203,
     "<module>",
     "var gen_count: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    203,
+    204,
     "<module>",
     "var gen_failed: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    205,
+    206,
     "<module>",
     "var text_refused: u64 = 0"
   ],
@@ -3096,58 +3096,121 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    631,
+    633,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2810,
+    2816,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2811,
+    2817,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2812,
+    2818,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2813,
+    2819,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2894,
+    2900,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3020,
+    3026,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3057,
+    3063,
     "the_end",
     "let _off = sync.irq_save()"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    21,
+    "<module>",
+    "var count: u64 = 3"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    22,
+    "<module>",
+    "var value0: u64 = 0x786170"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    23,
+    "<module>",
+    "var value1: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    24,
+    "<module>",
+    "var value2: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    25,
+    "<module>",
+    "var value3: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    26,
+    "<module>",
+    "var value4: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    27,
+    "<module>",
+    "var value5: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    28,
+    "<module>",
+    "var value6: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/uts/uts.lu",
+    29,
+    "<module>",
+    "var value7: u64 = 0"
   ],
   [
     "global",
