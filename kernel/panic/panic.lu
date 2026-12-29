@@ -22,6 +22,7 @@ use screen
 use serial
 use triage
 
+extern "c" fn pax_early_fault(code: u64)
 extern "c" fn pax_halt() -> never
 extern "c" fn pax_ap_stop() -> never // px166: boot/isr.S
 extern "c" fn pax_cli() // px166: boot/isr.S, interrupts off
@@ -123,6 +124,8 @@ fn restart() -> never {
 /// Writes `PANIC <what> 0x<v>` (sixteen hex digits) and halts. `-> never`
 /// (wolf 0.2.26, wolf-lang#572): a call needs no value after it.
 pub fn fail(what: str, v: u64) -> never {
+    // # Safety: io.S emits a panic checkpoint before any logging during early boot.
+    unsafe { pax_early_fault(0xe1) }
     // px166 (the STOP step): one panic owns the machine. The first to set
     // pax_panicking (boot/isr.S) from 0 prints, stops every other processor
     // (kernel/ipi's STOP, without the kernel lock, 100 ms at most, best
@@ -254,6 +257,8 @@ fn stop_self() -> never {
 
 /// The trap hook. Writes `PANIC <kind> <file>:<line>` and halts.
 export fn wolf_trap(kind: i32, file: *u8, file_len: i64, line: i64, col: i64) {
+    // # Safety: as for fail, before the first byte of a compiler trap.
+    unsafe { pax_early_fault(0xe0) }
     log.put("PANIC ")
     log.put(kind_name(kind as int))
     log.put(" ")

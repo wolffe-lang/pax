@@ -228,6 +228,9 @@ pax_isr_common:
         SWAPGS
         jmp     .Lpax_gs_ready
 .Lpax_gs_exception:
+        movq    120(%rsp), %rdi         /* vector, before any diagnostic access */
+        addq    $0xc0, %rdi
+        call    pax_early_fault         /* io.S leaf: no GS, stack data or flags */
         movl    $0xc0000101, %ecx       /* IA32_GS_BASE */
         rdmsr
         testl   %edx, %edx

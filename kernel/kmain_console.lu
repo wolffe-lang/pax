@@ -583,21 +583,29 @@ fn beep_drawn() {
 }
 
 export fn kmain() {
+    boot_info.checkpoint(0x91)
     identity.mark_entry() // px87 (pax#253): the TSC at the entry, for the boot line
     // px161: the application processors out of the bootloader's spinning
     // loop at once, each halted until `start_aps` (below) lets it on.
+    boot_info.checkpoint(0x92)
     smp.hold()
+    boot_info.checkpoint(0x93)
     beep(BEEP_HIGH) // px118: the kernel ran (before any use of the framebuffer)
     // px118: the previous boot's marks read, this boot's `entered` recorded
     // (kernel/bootlog's slot in memory, CMOS when it is PAX's, port 0x80).
-    bootmark.start(bootlog.start())
+    boot_info.checkpoint(0x94)
+    let previous_boot = bootlog.start()
+    boot_info.checkpoint(0x95)
+    bootmark.start(previous_boot)
     // B4: under `pax.trial=3` this boot counted in CMOS; within the bound a panic restarts the machine
+    boot_info.checkpoint(0x12)
     bootmark.trial_start()
     if bootmark.trial_within() {
         panic.restart_on_panic()
     }
     // px118: a framebuffer PAX will not draw on, said at once (its marks,
     // port 0x80, the pips), before anything else runs
+    boot_info.checkpoint(0x13)
     let handed = fb.judge()
     if !fb.accepted(handed) {
         refused(handed)
@@ -605,6 +613,7 @@ export fn kmain() {
     // px77d: with `triage` on the command line, boot/triage.S's IDT,
     // CR4.MCE and band first (box 1), then a numbered box at each step
     // below; without it every triage call returns at once.
+    boot_info.checkpoint(0x14)
     triage.start()
     if !triage.on() {
         // px77d: PAX's GDT, TSS and IDT (the NMI and the machine check each
@@ -617,11 +626,15 @@ export fn kmain() {
     triage.step(2)
     serial.init()
     triage.step(3) // the early screen attached (or `nofb`)
+    boot_info.checkpoint(0x23)
     log.line("PAX: the console")
+    boot_info.checkpoint(0x24)
     let _no_storage = pci.no_internal_storage() // the early screen is live, PCI has not been scanned
+    boot_info.checkpoint(0x25)
     if screen.on() {
         bootmark.stage(bootmark.DRAWN) // px118: the early screen drew that line
     }
+    boot_info.checkpoint(0) // later uses of the same routines must not overwrite the stage
     beep_drawn() // px118: the early screen drew that line (when it attached)
     frames.start()
     identity.report() // px87 (pax#176): the commit and the SHA-256 of the file Limine loaded

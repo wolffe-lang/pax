@@ -179,4 +179,69 @@ pax_serial_log:
 pax_serial_tx:
         .zero 65536
 
+/* Early console checkpoints. CPU 0 alone, IF clear. Only the console
+   kernel arms this (91); zero disarms without writing. A refusal (1E)
+   remains visible through the next ordinary stage, even though shared
+   screen and serial code still runs. Nothing here waits or prints. */
+        .p2align 3
+pax_post_step:
+        .zero 8
+        .text
+        .globl pax_early_post
+        .type pax_early_post, @function
+pax_early_post:
+        cmpq    $0x91, %rdi
+        je      .Lpost_emit
+        cmpq    $0, pax_post_step(%rip)
+        je      .Lpost_ret
+        testq   %rdi, %rdi
+        jz      .Lpost_close
+        cmpq    $0x1e, pax_post_step(%rip)
+        je      .Lpost_ret
+.Lpost_emit:
+        movq    %rdi, pax_post_step(%rip)
+        movl    %edi, %eax
+        outb    %al, $0x80
+        .globl pax_post_after
+pax_post_after:
+.Lpost_ret:
+        ret
+.Lpost_close:
+        movq    %rdi, pax_post_step(%rip)
+        ret
+        .size pax_early_post, . - pax_early_post
+
+/* Before GS, locks, console and UART. Keep the first fatal code even
+   on a nested fault. NMI and INT3 may return: show them only while
+   running their handlers, without losing the interrupted checkpoint. */
+        .globl pax_early_fault
+        .type pax_early_fault, @function
+pax_early_fault:
+        cmpq    $0, pax_post_step(%rip)
+        je      .Lfault_ret
+        cmpq    $0xc0, pax_post_step(%rip)
+        jae     .Lfault_ret
+        cmpq    $0xc2, %rdi
+        je      .Lfault_out
+        cmpq    $0xc3, %rdi
+        je      .Lfault_out
+        movq    %rdi, pax_post_step(%rip)
+.Lfault_out:
+        movl    %edi, %eax
+        outb    %al, $0x80
+.Lfault_ret:
+        ret
+        .size pax_early_fault, . - pax_early_fault
+
+        .globl pax_early_restore
+        .type pax_early_restore, @function
+pax_early_restore:
+        movq    pax_post_step(%rip), %rax
+        testq   %rax, %rax
+        jz      .Lrestore_ret
+        outb    %al, $0x80
+.Lrestore_ret:
+        ret
+        .size pax_early_restore, . - pax_early_restore
+
         .section .note.GNU-stack, "", @progbits

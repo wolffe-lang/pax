@@ -752,3 +752,12 @@ pub fn fb_mask(which: u64, shift: bool) -> u64 {
     (fb_word(32) >> (24 + k * 8)) & 0xff
 }
 
+
+extern "c" fn pax_early_post(code: u64)
+
+/// The early console's POST checkpoints (docs/BOOT.md). Only 0x91 arms
+/// them; shared code called after the first line leaves the board alone.
+pub fn checkpoint(code: u64) {
+    // # Safety: boot/io.S writes this byte to the PC's POST port only.
+    unsafe { pax_early_post(code) }
+}

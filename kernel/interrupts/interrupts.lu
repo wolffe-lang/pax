@@ -94,6 +94,7 @@
 //! No Linux source; no other kernel's source.
 
 use console
+use boot_info
 use apic
 use gdt
 use idt
@@ -118,6 +119,7 @@ use xhci
 use block
 use fastcall // px259 (Car 3b): the dispatch before the kernel lock
 
+extern "c" fn pax_early_restore()
 extern "c" fn pax_cr2() -> u64
 extern "c" fn pax_cr4() -> u64
 extern "c" fn pax_set_cr4(v: u64)
@@ -213,7 +215,9 @@ pub fn start() {
     if unsafe { loaded } {
         return // px77d: `early` loaded them already
     }
+    boot_info.checkpoint(0x15)
     gdt.start()
+    boot_info.checkpoint(0x16)
     idt.start()
     // # Safety: as above.
     unsafe { loaded = true }
@@ -230,6 +234,7 @@ pub fn start() {
 /// its banks, and every exception is named. `start` later does nothing.
 pub fn early() {
     start()
+    boot_info.checkpoint(0x17)
     // # Safety: CPUID reads nothing; CR4 gains only MCE, which CPUID
     // says the processor has (SDM vol. 3A §2.5).
     unsafe {
@@ -406,6 +411,8 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
         if percpu.index() == 0 {
             percpu.count(percpu.NMIS)
             nmi(f)
+            // # Safety: io.S restores the interrupted POST byte during early boot only.
+            unsafe { pax_early_restore() }
         } else {
             smp.ap_nmi(unsafe { f as u64 })
         }
@@ -537,6 +544,8 @@ fn route(f: *Frame) -> *Frame {
         log.put("int3: breakpoint vector 3, rip ")
         log.hex(rip)
         log.end()
+        // # Safety: as for an NMI above.
+        unsafe { pax_early_restore() }
         return f
     }
     if v == timer.MASTER_BASE {

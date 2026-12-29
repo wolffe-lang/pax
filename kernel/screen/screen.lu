@@ -930,10 +930,11 @@ fn probe_copy(va: u64, bytes: u64, room: u64, v: u64) -> bool {
     // cells at the start of pax_screen_cells, which `attach` blanks after
     // this; and at most pitch * h, the framebuffer kernel/fb mapped. REP
     // MOVSQ reads the framebuffer's first n bytes, REP STOSQ writes them.
-    unsafe {
-        pax_fb_copy(pax_screen_cells as u64, va, n)
-        pax_fb_fill(va, v, n / 8)
-    }
+    boot_info.checkpoint(0x1a)
+    unsafe { pax_fb_copy(pax_screen_cells as u64, va, n) }
+    boot_info.checkpoint(0x1b)
+    // # Safety: same range as the copy above, in quadwords.
+    unsafe { pax_fb_fill(va, v, n / 8) }
     var r: u64 = 0xffffffffffffffff
     var w: u64 = 0xffffffffffffffff
     var i: u64 = 0
@@ -1919,6 +1920,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     put_sv(S_MENC, 0)
     save_cursor()
     let p0 = pal(0)
+    boot_info.checkpoint(0x19)
     // # Safety: boot/screen.S's REP STOSQ over the whole framebuffer
     // (pitch * h bytes from va, a multiple of 8: pitch % 8 == 0),
     // mapped by kernel/fb.
@@ -1938,6 +1940,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
         set_readback(probe_copy(va, pitch * h, cols * rows * 8, p0 | (p0 << 32)))
         set_forced(0)
     }
+    boot_info.checkpoint(0x1c)
     i = 0
     while i < cols * rows {
         put_cell(i, BLANK)
@@ -1952,6 +1955,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     if !space_empty() {
         touch_all()
     }
+    boot_info.checkpoint(0x1d)
     put_sv(S_ON, 1)
     let n = sv(S_EARLY)
     var k: u64 = 0
@@ -1962,6 +1966,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
         k += 1
     }
     put_sv(S_REPLAYED, n)
+    boot_info.checkpoint(0x1f)
     show()
     flush()
     add_spent(unsafe { pax_rdtsc() } - t0)
@@ -2191,6 +2196,7 @@ pub fn bytes() -> u64 {
 /// where Limine's framebuffer address is not mapped), a later
 /// serial.init() draws nothing here (mpx1 A6 calls it in a loop).
 pub fn early_start() {
+    boot_info.checkpoint(0x18)
     if sv(S_ON) != 0 || sv(S_BOOT) != 0 { return }
     if triage.off("nofb") { return } // px77d: the console serial only
     if boot_info.fb_count() == 0 || boot_info.fb_bpp() != 32 || boot_info.fb_model() != 1 { return }

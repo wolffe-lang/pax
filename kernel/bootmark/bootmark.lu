@@ -356,6 +356,7 @@ pub fn start(mem_prev: u64) {
         write_all()
     }
     unsafe { pax_irq_restore(flags) }
+    boot_info.checkpoint(0x96)
     unsafe { stop_at = stop_word() }
     post(ENTERED)
 }
@@ -370,8 +371,12 @@ fn code(s: u64) -> u64 {
 
 /// Port 0x80 and the slot's copy, for stage `s`.
 fn post_code(s: u64) {
-    // # Safety: io.S's OUT to port 0x80, the PC's POST-code port.
-    unsafe { pax_outb(POST, code(s) as u8) }
+    if s == ENTERED || s == DRAWN {
+        boot_info.checkpoint(code(s)) // keep the stage across a returning NMI
+    } else {
+        // # Safety: io.S's OUT to port 0x80, the PC's POST-code port.
+        unsafe { pax_outb(POST, code(s) as u8) }
+    }
     // # Safety: module state, read by kmain alone.
     let (b, l, st, bl) = unsafe { (boot, last, set, blind) }
     bootlog.mark(b, l | (bl << 7), st)

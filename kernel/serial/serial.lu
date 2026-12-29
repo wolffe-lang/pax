@@ -128,6 +128,7 @@ fn inp(reg: int) -> int {
 /// never traps.
 pub fn init() -> int {
     screen.early_start()
+    boot_info.checkpoint(0x20)
     out(IER, 0) // no interrupts, the kernel polls
     out(LCR, LCR_DLAB)
     out(DLL, DIVISOR)
@@ -142,6 +143,7 @@ pub fn init() -> int {
             status = status + 1
         }
     }
+    boot_info.checkpoint(0x21)
     out(MCR, MCR_LOOPBACK)
     out(THR, LOOPBACK_BYTE)
     var spins = 0
@@ -151,6 +153,7 @@ pub fn init() -> int {
     if inp(THR) == LOOPBACK_BYTE { // RBR
         status = status + 2
     }
+    boot_info.checkpoint(0x28)
     out(MCR, MCR_NORMAL)
     let mirrored = !boot_info.cmdline_has("pax.serial=log") // px129: programs' output kept off COM1
     // # Safety: module flags, written here alone, before anything reads them.

@@ -154,6 +154,10 @@ pax_kernel_commit:                      /* NUL-padded ASCII; all zeros: unknown 
         .globl _start
 _start:
         cli
+        movb    $0x90, %al              /* entry, before the first data load */
+        outb    %al, $0x80
+        .globl pax_post_entry
+pax_post_entry:
         cmpq    $0, base_revision+16(%rip)
         jne     bad_revision
         andq    $-16, %rsp
@@ -163,6 +167,8 @@ _start:
         jmp     halt
 
 bad_revision:
+        movb    $0x9f, %al
+        outb    %al, $0x80
         movb    $EXIT_BAD_REV, %al
         outb    %al, $EXIT_PORT
 

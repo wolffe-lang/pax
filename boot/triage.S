@@ -1117,6 +1117,9 @@ pax_triage_fatal:
    then the frame the CPU pushed (RIP, CS, RFLAGS, RSP, SS). */
 t_common:
         cli
+        movq    0(%rsp), %rdi
+        addq    $0xc0, %rdi
+        call    pax_early_fault         /* before the triage fault screen */
         movq    0(%rsp), %rax
         movq    %rax, tg_f_vec(%rip)
         movq    8(%rsp), %rax
