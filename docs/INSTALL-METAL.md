@@ -163,8 +163,9 @@ pax-install
 1. The target page (`03-target-page.png`) numbers every disk and marks the refused ones; only the target can be
    chosen. Type its number and Enter.
 2. Type a user name (uid 1000; the installer makes it a member of group `sudo`, gid 27, as Ubuntu's does).
-3. Answer `y` or `n` for the games.
-4. The plan appears (`04-plan.png`): the target, its size, the partitions and the seed, then one summary naming the
+3. Type a system hostname, or press Enter to use `pax`. Use 1–64 ASCII letters, digits, hyphens or dots; each label starts and ends with a letter or digit.
+4. Answer `y` or `n` for the games.
+5. The plan appears (`04-plan.png`): the target, its size, the partitions and the seed, then one summary naming the
    disk, for example:
 
    ```text
@@ -176,13 +177,13 @@ pax-install
    There is no file system question. The default is ext3 (`--ext3`). Only
    `--ext2-preview` or `--ext4-preview` selects a preview, labelled as such
    in this summary. The ext2 preview has no journal. Upgrading an installed
-   system never changes its file system.
+   system never changes its file system or replaces `/etc/hostname`. An older install without that file keeps it absent and boots as `pax`.
 
    **Photo 2: the plan and the summary, before typing anything else.** Check that the model and serial are the
    target's (the size is in decimal GB or TB, as on the disk's label).
-5. Type `yes` (lowercase) and Enter. Anything else (`y`, `YES`, `q`, an empty line) cancels with nothing written;
+6. Type `yes` (lowercase) and Enter. Anything else (`y`, `YES`, `q`, an empty line) cancels with nothing written;
    run `pax-install` again.
-6. `Set a password for root now?` and then the same for your user: `y` runs `passwd` for that account (type the
+7. `Set a password for root now?` and then the same for your user: `y` runs `passwd` for that account (type the
    password twice; it is never echoed and never written to the log), `n` leaves the account locked. Either answer is
    fine: with no password for root or your user, root logs in at the console with no password until one is set.
 

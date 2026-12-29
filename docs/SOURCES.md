@@ -32,6 +32,12 @@
   rendered warning with the repository's Spleen font bitmap.
 - No other kernel's, firmware's, emulator's or driver's source was read.
 
+## The kernel's hostname and identity
+
+- Read `sethostname(2)` and `uname(2)` from Linux man-pages for privileges, counted hostname bytes, errors and the UTS fields; read `proc_sys_kernel(5)` and the Linux admin guide's kernel sysctls for the text interfaces.
+- Read `hostname(5)` for the one-line configuration convention. PAX accepts UTF-8 names at boot and restricts only the fresh installer's question to DNS-style labels. PAX represents `CAP_SYS_ADMIN` by its existing effective-root check; it has no UTS namespaces.
+- Read PAX's own boot, tree, procfs, credentials, login and installer sources for their existing interfaces. No other kernel, shell or libc source was read.
+
 ## The last 8 MiB for root, for every kind of memory
 
 - PAX at `a2e92dc8b`: `kernel/frames`, `kernel/paging`, `kernel/vm`, `kernel/process` and `kernel/execctx`'s program

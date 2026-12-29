@@ -517,7 +517,8 @@ router, which forwards nothing to it: nothing outside the LAN reaches it.
   `-k` reads and writes no remembered password. Without `-k`, `sudo` remembers a password for five minutes, keyed
   by the terminal and its session, or with no terminal by the program that ran it.
 
-  Not yet: PAX names no host, so pelt's prompt shows `?` where the host name goes (pax#351); PAX's own `ssh`
+  pelt's prompt uses the system hostname. The installer saves it in `/etc/hostname`; PAX reads it at boot
+  and uses `pax` if the file is absent or invalid. Upgrades leave the file alone; PAX's own `ssh`
   (burrow's client) asks for no terminal, so from PAX to another machine a session has none.
 
   At the console, `sudo` works as anywhere. git's
@@ -945,7 +946,7 @@ sudo lastb                       # refused logins
   when the machine booted again first, `down` when it was shut down first, `still logged in`. `last -e`, PAX's
   own, adds how each session ended: `logout`, `dropped` (the connection went), `down` or `crash`. The client's
   address of an ssh login is not yet known on PAX, so its host column is empty, and a boot's record has
-  no kernel release while boreutils' `uname -r` cannot read it on PAX. boreutils' `who` and `users` read
+  the kernel release from `uname -r`. boreutils' `who` and `users` read
   utmp on Linux alone for now, so they do not answer on PAX yet; `last` shows who is still logged in.
 - **Nothing in `/var/log` grows without bound.** `kern.log` is rotated at 1 MiB with four kept
   (`kern.log.1` to `kern.log.4`); logd holds `wtmp`, `btmp`, `sudo.log` and `burrowd.log` to 1 MiB and
