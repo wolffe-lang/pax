@@ -131,4 +131,21 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     out,attrs,copy=take('renewal','renewal')
     ok=out.returncode==0 and not gone(['/var/lib/dhcp/pax.lease','/etc/resolv.conf'])
     row('I-runtime-renewal',ok,'the lease and resolv.conf rewritten between the two walks (a renewal at T1): the copy completes'+('' if ok else ' (exit '+str(out.returncode)+': '+out.stderr.strip()[-200:]+')'))
+    # The package client's two copies and the recovery copy's directory: root's and 0755 whatever the source has. PID 1 and
+    # the client refuse a copy that another account may write. The files beside them keep their own.
+    cl=w/'client'; own={'/bin/pxg':0o6775,'/usr/lib/pax-recovery/pxg':0o777,'/usr/lib/pax-recovery':0o777}
+    beside={'/bin/pxg-other':0o775,'/usr/lib/pax-recovery/other':0o664,'/usr/lib':0o775}
+    for rel in ['/bin/pxg','/usr/lib/pax-recovery/pxg',*[r for r in beside if r!='/usr/lib']]:
+        p=cl/rel.lstrip('/'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(rel)
+    for rel,mode in {**own,**beside}.items():
+        p=cl/rel.lstrip('/')
+        if os.geteuid()==0: os.chown(p,1000,1000)
+        p.chmod(mode)
+    out=subprocess.run([program,cl,w/'client-copy',w/'client.attrs'],capture_output=True,text=True)
+    got={(r:=shlex.split(l))[0]:tuple(r[1:4]) for l in (w/'client.attrs').read_text().splitlines()} if out.returncode==0 else {}
+    bad=[f'{p} {got.get(p)}' for p in own if got.get(p)!=('0755','0','0')]
+    row('I-client-mode',not bad,'both copies of the package client and the recovery directory are root\'s, 0755, whatever the source has'+(' ('+', '.join(bad)+')' if bad else ''))
+    st={p:(cl/p.lstrip('/')).lstat() for p in beside}
+    bad=[f'{p} {got.get(p)}' for p,m in beside.items() if got.get(p)!=(f'{m:04o}',str(st[p].st_uid),str(st[p].st_gid))]
+    row('I-client-mode-neighbours',not bad,'the files beside them, and the directories above, keep the source\'s owner and mode'+(' ('+', '.join(bad)+')' if bad else ''))
     if failed: sys.exit(1)
