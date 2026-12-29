@@ -612,6 +612,14 @@ entries: what it consulted, at which version, for which file, and how
 **Linux kernel source is never an entry**: the allowed Linux material is the
 uapi headers, the syscall tables, `Documentation/`, and black-box behaviour.
 
+## pxg repin to v0.6.0 (2026-12-29)
+
+- The package manager's public source at `e6101ba4`, the commit of its release 0.6.0: its changelog, `src/version/version.lu`, the
+  usage text in `src/paxage.lu`, `src/live`, `src/qualify`, `docs/CLI.md`, `docs/TRANSACTIONS.md`, `tools/check-transactions` and its
+  `wolf-toolchain.toml`, read for the version line, the usage text and the empty status that the rows hold, what the running system
+  refuses, and what the test fixtures need. Its build is invoked unmodified. No other package manager's, kernel's, libc's or
+  archiver's implementation was read.
+
 ## pxg repin to v0.3.0 (2026-12-12)
 
 - The package manager's public source at tag `v0.3.0` (`ed35fd52`): its changelog, `src/version/version.lu`,

@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The image's `pxg` is paxage v0.6.0, and it can upgrade itself.** `user/pxg.pin` moves from `ed35fd52` (v0.3.0) to `e6101ba4`
+  (v0.6.0, the same wolf 0.2.44, lupin 0.1.63 and std pins); the archive digest is `179a00a3…`. At the package maintenance prompt, which
+  the word `pax.maintenance=pxg` on the kernel's command line opens, an installed ext3 or ext4 system can now set packages up with
+  `init`, install and upgrade them from `https://pkg.lupp.us/pax/`, and replace the client itself with the package `pxg`: the next
+  start tries the new client and puts the old one back when it fails.
+  An ordinary start still changes no package. Until the image updater knows of a client on trial, start the system once before an
+  image upgrade when `pxg status` names one. The tests read the client's version from the pin (pax#520).
+
 - **`restart` and `poweroff` at the maintenance and the rescue prompt.** Until now the only way out of either was the power
   button. Both end the system as `reboot` does: programs ended, disks written, the root left clean. Package work that waits
   for recovery stays as it is, and the next start recovers it first. Rows `PXG-GATE-restart-*` and `PXG-GATE-poweroff-*`
@@ -14,8 +22,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 - **Images and installed systems have a recovery copy of the package client**, `/usr/lib/pax-recovery/pxg`: the same bytes as
   `/bin/pxg`, in a file of its own. A system with packages starts it before anything else, to finish or undo work that was cut.
-  An image upgrade adds it to an older system. Nothing uses it yet: the client in the image still refuses to change the
-  running system. Rows PAIR-image and PAIR-install (`tests/distribution-pxg`).
+  An image upgrade adds it to an older system. Rows PAIR-image and PAIR-install (`tests/distribution-pxg`).
 
 - **Root can always get in when memory has run out** (pax#1111). A password check takes 128 MiB, so when an ordinary program had
   taken all memory nobody could log in to stop it, not even root: the last 8 MiB are root's, and they are not enough. Now a

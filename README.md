@@ -275,7 +275,7 @@ first program it prints how long its boot took and how much of that the console 
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
 | alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`), runs them when the boot chooses alpha (`alpha manager`) and asks the running manager; the images ship units for burrowd, its host key and logd | `0a0fd615` (wolf 0.2.48) |
-| pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, never live `/` | `ed35fd52` (v0.3.0; its own wolf 0.2.44 pin) |
+| pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, the running system only at the package maintenance prompt | `e6101ba4` (v0.6.0; its own wolf 0.2.44 pin) |
 | the root set | Mozilla's root store, as curl extracts it: `/etc/ssl/certs/ca-roots.der`, the roots den's HTTPS trusts | `cacert-2026-10-20` (`user/roots.pin`) |
 | pxg's trust root | the package repository's production root, `/usr/share/paxage/pax.root.json`: the file `pxg init --pinned-root` takes | `1.root.json`, `c770e228` (`user/paxage-root.pin`) |
 | yew | the editor, with embedded syntax definitions and themes | `cec65826` (wolf 0.2.36) |
@@ -296,10 +296,11 @@ delivery and the ssh byte path are baseline guards, not a change to yew's bindin
 `tools/mkpxg OUTDIR` builds the package manager from `user/pxg.pin` using its source tree's own toolchain,
 not the image's compiler. The fixed pin's source archive digest is checked twice, and two separate source
 checkouts must produce identical static bytes. Both images carry only the production `/bin/pxg` and a recovery copy of
-the same bytes, `/usr/lib/pax-recovery/pxg`, never its failpoint or qualification probes. The source reports version 0.3.0 (`/bin/pxg --version`); its exact revision and archive
+the same bytes, `/usr/lib/pax-recovery/pxg`, never its failpoint or qualification probes. The source reports version 0.6.0 (`/bin/pxg --version`); its exact revision and archive
 digest identify the qualification change. On PAX, a non-live synthetic root can initialize and transact only
 when its own device supplies a live ordered journal proof. Fresh default installs already create ext3 with
-that journal; `/home` is a directory on it. Canonical `/` remains refused with `live-root-unsupported`, and
+that journal; `/home` is a directory on it. The running system `/` is refused with `live-root-unsupported` everywhere but at
+the package maintenance prompt ([docs/BOOT.md](docs/BOOT.md), "Package recovery at boot"), and
 ext2 preview roots remain refused with `unqualified-filesystem ext2-family (journal not qualified on PAX)`.
 `/tmp` is tmpfs, not a suitable transaction root. This repin does not convert an existing ext2 installation
 to ext3; filesystem migration or reinstall is separate work.
