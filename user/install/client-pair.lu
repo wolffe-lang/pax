@@ -4,7 +4,8 @@
 //! The client can replace itself, so what the old manifest says about these two paths does not decide here. The client's
 //! own record does, and both copies are decided as one, before the first write:
 //!
-//! - no record: both become the image's. A file that is neither image's was made by hand, and is kept beside it as
+//! - no record, and the installed manifest names a newer client than the image's: neither changes;
+//! - no record otherwise: both become the image's. A file that is neither image's was made by hand, and is kept beside it as
 //!   `PATH.pax-old`, or `.pax-old.2` and so on where that name holds something else;
 //! - a record, and the image's client is newer: both become the image's at once. The same or older: neither changes;
 //! - a client on trial, or package work that was not finished: refused, before any write;
@@ -12,6 +13,11 @@
 //!
 //! The client writes its first record when it replaces itself, so most systems have none. The record is only read here;
 //! the next start brings one that is there up to date.
+//!
+//! The manifest's own line `client RELEASE SHA256` names the client that an image put on the system. It stays as it is when
+//! an upgrade keeps that client, while the rows name what the image ships. A manifest without it is from an image before
+//! any that writes it, so its client is older too. An installer from before the line finds the manifest unreadable and
+//! refuses: no older image upgrades such a system.
 //!
 //! Both copies, and a file that is kept, are prepared beside the old ones and switched with everything else the upgrade
 //! writes (switch.lu): a cut leaves both old, or a machine that finishes before it runs anything.
@@ -28,8 +34,9 @@ fn client_path(path: str) -> bool { path == CLIENT_COPY || path == RECOVERY_COPY
 struct ClientRecord { state: str, active: str, sha: str, trial: str }
 
 /// What the upgrade does about both copies: `refuse` ("" to go on), its lines for the screen and the logs, and its acts
-/// in their order: `old` (the target's file at `path` copied to `row.path`) and `client` (the image's file).
-struct PairPlan { refuse: str, lines: List[str], acts: List[Act] }
+/// in their order: `old` (the target's file at `path` copied to `row.path`) and `client` (the image's file). `named` is the
+/// new manifest's line about the client.
+struct PairPlan { refuse: str, lines: List[str], acts: List[Act], named: str }
 
 fn client_digest(s: str) -> bool {
     if s.len != 64 { return false }
@@ -167,7 +174,7 @@ fn client_write(mut p: PairPlan, olds: List[Act], root: str, t: Row, n: Row, kee
 }
 
 fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, work: str) -> PairPlan ! {io} {
-    var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act]() }
+    var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: copy old.client }
     let once = "start the installed system once"
     let left = package_work(root) else |_| "?"
     if left.len != 0 {
@@ -196,21 +203,35 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
         (mut p.lines).push("client: both copies are kept: {CLIENT_RECORD} cannot be read as the client's record")
         return p
     }
+    let release = client_release(exe, work)
+    if release.len == 0 {
+        (mut p.lines).push("client: both copies are kept: the image's client does not say which release it is")
+        return p
+    }
+    let brought = "{release} {new.rows[ci].digest}"
+    let was = if old.client.len == 0 then ["", ""] else old.client.split(" ")
     var olds = List[Act]()
     if r.state == "none" {
+        if was[0].len != 0 {
+            let order = client_order(exe, release, was[0], work)
+            if order == -1 || order == 2 {
+                let why = if order == -1 then "is older" else "does not say whether it is older"
+                (mut p.lines).push("client: {was[0]} is kept, both copies: the image's {release} {why}")
+                return p
+            }
+        }
         let i = [ri, ci]
         let t = [copy recovery, copy client]
         for k in 0..2 {
             let n = copy new.rows[i[k]]
             let oi = old.at[n.path] else -1
             let shipped = if oi >= 0 && old.rows[oi].kind == "f" then copy old.rows[oi].digest else ""
-            let ours = t[k].kind == "f" && (t[k].digest == n.digest || t[k].digest == shipped)
+            let ours = t[k].kind == "f" && (t[k].digest == n.digest || t[k].digest == shipped || t[k].digest == was[1])
             olds = client_write(mut p, olds, root, t[k], n, !ours)?
         }
         if p.acts.len != 0 { (mut p.lines).push("client: no record of a client; both copies become the image's") }
     } else {
-        let release = client_release(exe, work)
-        let order = if release.len == 0 then 2 else client_order(exe, release, r.active, work)
+        let order = client_order(exe, release, r.active, work)
         if order != 1 {
             var why = "the image's {release} is not newer"
             if order == 2 { why = "the image's client does not say whether it is newer" }
@@ -220,6 +241,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
                 why += "; the recovery copy is not the client that the record names"
             }
             (mut p.lines).push("client: {r.active} is kept, both copies: {why}")
+            if client.digest == new.rows[ci].digest && recovery.digest == new.rows[ri].digest { p.named = brought }
             return p
         }
         // Under a record /bin/pxg can only be damaged: a start puts it back. Nothing puts the recovery copy back.
@@ -234,5 +256,6 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
     }
     for a in p.acts { (mut olds).push(copy a) }
     p.acts = olds
+    p.named = brought
     p
 }

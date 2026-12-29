@@ -38,6 +38,8 @@ struct Manifest {
     release: str,
     files: str,
     source: str,
+    // Of the client that an image put on the system: `RELEASE SHA256`, or "" from an installer before this line.
+    client: str,
     rows: List[Row],
     at: Map[str, int],
 }
@@ -75,6 +77,7 @@ fn manifest_text(m: Manifest) -> str {
     // `joined`, not a string grown a row at a time: that keeps every shorter copy, and memory goes as the rows squared.
     var parts = List[str]()
     (mut parts).push("pax-install manifest v1\ncommit {m.commit}\nkernel {m.kernel}\nrelease {m.release}\nfiles {m.files}\nsource {m.source}\n")
+    if m.client.len != 0 { (mut parts).push("client {m.client}\n") }
     for r in m.rows { (mut parts).push(row_text(r)) }
     joined("", parts)
 }
@@ -104,8 +107,15 @@ fn parse_manifest(text: str) -> Manifest ! {invalid} {
     let release = header_value(lines[3], "release")?
     let files = header_value(lines[4], "files")?
     let source = header_value(lines[5], "source")?
-    var m = Manifest { commit: commit, kernel: kernel, release: release, files: files, source: source, rows: List[Row](), at: Map[str, int]() }
-    for k in 6..lines.len {
+    var m = Manifest { commit: commit, kernel: kernel, release: release, files: files, source: source, client: "", rows: List[Row](), at: Map[str, int]() }
+    var first = 6
+    if lines.len > 6 && lines[6].starts_with("client ") {
+        m.client = lines[6][7..]
+        let w = m.client.split(" ")
+        if w.len != 2 || w[0].len == 0 || !client_digest(w[1]) { return invalid }
+        first = 7
+    }
+    for k in first..lines.len {
         let line = lines[k]
         // Six fields, then the path (which may hold spaces).
         let b = line.bytes()
@@ -154,6 +164,7 @@ fn image_manifest(base: str, rows: List[Entry], source: str) -> Manifest {
         release: file_sha("{at}/etc/pax-release"),
         files: file_sha("{at}/etc/pax-files.sha256"),
         source: source,
+        client: "",
         rows: List[Row](),
         at: Map[str, int](),
     }
@@ -192,9 +203,11 @@ fn same_image(a: Manifest, b: Manifest) -> bool {
 /// upgraded with no baseline: the source's rows (its walk, `rows`), the
 /// generated ones as configure_tree wrote them into `tree`, in the tree
 /// and its attrs as an installer-written file (root's, 0644; its
-/// directory 0755).
-fn install_manifest(source: str, tree: str, attrs: str, rows: List[Entry]) -> () ! {io} {
+/// directory 0755). `release` is its package client's, "" when that says none.
+fn install_manifest(source: str, tree: str, attrs: str, rows: List[Entry], release: str) -> () ! {io} {
     var m = image_manifest(source, rows, "pax-install, a fresh install")
+    let ci = m.at[CLIENT_COPY] else -1
+    if ci >= 0 && release.len != 0 { m.client = "{release} {m.rows[ci].digest}" }
     for i in 0..m.rows.len {
         if m.rows[i].kind != "g" { continue }
         let path = "{tree}{m.rows[i].path}"

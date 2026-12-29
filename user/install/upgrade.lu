@@ -493,7 +493,7 @@ fn upgrade_target(disks: List[Disk], list: AllowList) -> (Disk, str) {
 /// What the target was installed from: (the old manifest, where it came
 /// from, whether a cut upgrade is being finished); or a refusal.
 fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: str) -> (Manifest, str, bool, str) {
-    let none = Manifest { commit: "", kernel: "", release: "", files: "", source: "", rows: List[Row](), at: Map[str, int]() }
+    let none = Manifest { commit: "", kernel: "", release: "", files: "", source: "", client: "", rows: List[Row](), at: Map[str, int]() }
     let dir = "{TARGET_ROOT}{MANIFEST_DIR}"
     for name in ["upgrading", "manifest"] {
         let at = presence("{dir}/{name}")
@@ -1247,7 +1247,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     if planned.len != 0 { note(mut lg, joined("\n", planned)) }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
-    if empty && !resuming && same_image(old, new) {
+    if empty && !resuming && same_image(old, new) && old.client == pair.named {
         upgrade_progress(mut lg, armed, "Nothing to change: {dev} already holds this image ({new.commit}), with your files as they are.",
                          "No upgrade needed: {dev} already has this image. Your local changes were left in place.")
         flush_log(mut lg)
@@ -1355,6 +1355,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     m.source = "pax-install --upgrade from {old.commit}{GEN_RECORDED}"
+    m.client = pair.named
     prepare_text(mut pr, "{MANIFEST_DIR}/manifest", manifest_text(m), 420) else |_| {
         return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/manifest")
     }
