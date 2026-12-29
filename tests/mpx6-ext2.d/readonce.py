@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""How often is a disk asked for one block of a file that is read once?
+
+    readonce.py KERNEL WORK --label NAME [--rows ROW,...] [--accel auto|kvm|tcg] [--firmware bios|uefi]
+    readonce.py --selftest
+    readonce.py --images DIR      (the rows' disks made with the real tools and read back)
+
+A row is SCENE-CPUS. Every boot has two healthy ext2 disks on virtio, mounted from /etc/fstab write-back: /m (vda), with
+r (16 MiB) and s (8 MiB), and /other (vdb). The probe (readonce.c) reads r once in calls of 1 MiB, then s once in calls
+of 64 KiB, and says for each MiB what /proc/pax-io counted meanwhile: the blocks of file data the disks were asked for
+(the writer asks for none, it writes whole pages), the data requests and the time awaited under the kernel lock.
+
+  quiet   nothing else runs: the control
+  same    READ-BESIDE-WRITE: another program writes a long file on /m the whole time, and has filled the cache with
+          changed data before the first read
+  other   READ-OTHER-DISK: the same, the long file on /other
+  error   READ-ERROR: nothing else runs, and r's 41st block cannot be read (QEMU's blkdebug): the first read gives the 40
+          blocks before it, the next one EIO, and what lies behind it is still there
+
+Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
+  ONCE    of any one MiB, at most ONCE (8) blocks asked for each block read; quiet: QUIET (2)
+  RIGHT   every byte
+  UNDER   (other) of the MiBs read in calls of 1 MiB, the median's data requests awaited under the kernel lock at most
+          UNDER (16), one page in sixteen. Its time is said, not judged: it is the host's disk's
+  EIO     (error) the three answers above
+  ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
+  END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
+          MiBs read, the writer failed, or had not written WARM before the first read
+Exit 0 when every row passed.
+"""
+import argparse
+from pathlib import Path
+import re
+import runpy
+import shutil
+import statistics
+import sys
+
+HERE = Path(__file__).resolve().parent
+M = runpy.run_path(str(HERE / "mapped.py"))
+MIB = M["MIB"]
+ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error") for c in (1, 4)]
+ONCE, QUIET, UNDER, ASKED = 8, 2, 16, 8
+WARM = 8 * MIB
+BAD = 40  # the block of r that cannot be read, counted from 0
+FEWEST = 1  # MiBs in each size of call: the probe begins no new one after 180 s, so a slow host reads fewer
+
+
+def pattern(n, t):
+    """readonce.c's right_at: the page's number is in it, so a page in another's place is seen."""
+    one = [bytes(((p * 4096 + i) * 13 + p + t) & 255 for i in range(256)) * 16 for p in range(256)]
+    return b"".join(one[p & 255] for p in range(n // 4096))
+
+
+def block_of(text):
+    """debugfs bmap's answer: a line that is a number and nothing else; its banner is in the text too."""
+    return int(re.search(r"^(\d+)\s*$", text, re.M)[1])
+
+
+def disks(d):
+    """(the volume read, the other one, r's blocks)"""
+    out = []
+    for name, mib, files in (("read", 96, {"which": b"read\n", "r": pattern(16 * MIB, ord("r")),
+                                           "s": pattern(8 * MIB, ord("s"))}),
+                             ("write", 64, {"which": b"write\n"})):
+        seed = d / f"seed-{name}"
+        seed.mkdir()
+        for f, data in files.items():
+            (seed / f).write_bytes(data)
+        img = d / f"{name}.img"
+        M["mkfs"](seed, img, mib)
+        shutil.rmtree(seed)
+        out.append(img)
+    return out[0], out[1], [block_of(M["run"](["debugfs", "-R", f"bmap /r {k}", out[0]])) for k in (BAD, BAD + 1)]
+
+
+def rule(block):
+    """A read that holds the 4 KiB block fails with EIO, every time."""
+    return (f'[inject-error]\nevent = "read_aio"\niotype = "read"\nerrno = "5"\nsector = "{block * 8}"\n'
+            f'immediately = "off"\n\n')
+
+
+MIB_LINE = re.compile(r"^ONCE mib call=(\d+)k at=(\d+) bytes=(\d+) errno=(\d+) right=(\d) blocks=(-?\d+) under=(-?\d+) "
+                      r"under_us=(-?\d+) us=(\d+) wrote=(\d+)$", re.M)
+
+
+def judge(row, text, problem=""):
+    scene = row.split("-")[0]
+    out = []
+
+    def bound(name, ok, fact):
+        out.append((name, "ok" if ok else "bad", fact))
+
+    end = []
+    if not re.search(r"^ONCE DONE$", text, re.M):
+        end.append("no DONE")
+    if not re.search(r"^halt$", text, re.M):
+        end.append("no halt")
+    if "PANIC" in text:
+        end.append("a panic")
+    if problem:
+        end.append(problem)
+    for what in ("layout", "counters"):
+        if re.findall(rf"^ONCE {what} (\w+)$", text, re.M) != ["ok"]:
+            end.append(f"{what} not ok")
+    if re.findall(r"cache \d+ buffers, .* policy (\S+)$", text, re.M)[-1:] != ["write-back"]:
+        end.append("not write-back")
+    fact = ""
+    if scene == "error":
+        got = {m[0]: tuple(map(int, m[1:])) for m in re.findall(r"^ONCE (\w+) rc=(-?\d+) errno=(\d+) right=(\d)$", text, re.M)}
+        want = {"call1": (BAD * 4096, 0, 1), "call2": (-1, 5, 0), "behind": (65536, 0, 1)}
+        bound("EIO", got == want, " ".join(f"{k}={got.get(k)}" for k in want))
+        e = re.findall(r"^block: vda: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, (\d+) errors", text, re.M)
+        n = int(e[-1]) if e else None
+        bound("ASKED", n is not None and 0 < n <= ASKED, f"refused={n} want=1..{ASKED}")
+    else:
+        got = [tuple(map(int, m)) for m in MIB_LINE.findall(text)]
+        sizes = {1024: 16, 64: 8}
+        most = QUIET if scene == "quiet" else ONCE
+        per = {c: [g[5] / 256 for g in got if g[0] == c] for c in sizes}
+        bound("ONCE", bool(got) and all(0 <= x <= most for v in per.values() for x in v),
+              " ".join(f"{c}k: median {statistics.median(v):.1f} most {max(v):.1f} of {len(v)} MiB;" if v else f"{c}k: none;"
+                       for c, v in per.items()) + f" want at most {most} for a block")
+        wrong = [g[:5] for g in got if g[2] != MIB or g[3] or not g[4]]
+        bound("RIGHT", bool(got) and not wrong, f"wrong={wrong[:3]}")
+        for c, v in per.items():
+            if len(v) < FEWEST:
+                end.append(f"{len(v)} MiB in calls of {c}k")
+        for c in sizes:
+            mine = [g for g in got if g[0] == c]
+            if mine:
+                med = [statistics.median(g[k] for g in mine) for k in (6, 7, 8, 9)]
+                fact += (f"{c}k: under the lock {med[0]:g} pages {med[1]:g} us (most {max(g[6] for g in mine)}, "
+                         f"{max(g[7] for g in mine)} us), {med[2] / 1000:.1f} ms a MiB, writer {med[3] / MIB:.1f} MiB meanwhile; ")
+                if scene == "other" and c == 1024:
+                    bound("UNDER", med[0] <= UNDER, f"median={med[0]:g} pages of 256, want at most {UNDER}")
+        w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
+        warm = re.findall(r"^ONCE warm wrote=(\d+) ms=(\d+)$", text, re.M)
+        if len(w) != 1 or w[0][1:3] != ("0", "0"):
+            end.append(f"the writer: {w}")
+        if scene != "quiet" and (len(warm) != 1 or int(warm[0][0]) < WARM):
+            end.append(f"warm: {warm}")
+        fact += f"writer={w} warm={warm}"
+    if end:
+        out.append(("END", "bad", "; ".join(end)))
+    return out, fact
+
+
+def boot(args, row):
+    scene, cpus = row.split("-")
+    d = args.work / row
+    d.mkdir()
+    img, other, (block, _next) = disks(d)
+    spec = f"file={img}"
+    if scene == "error":
+        (d / "fault.cfg").write_text(rule(block))
+        spec = f"file=blkdebug:{d / 'fault.cfg'}:{img}"
+    devices = ["-smp", cpus, "-drive", f"{spec},format=raw,if=none,id=read", "-device", "virtio-blk-pci,drive=read",
+               "-drive", f"file={other},format=raw,if=none,id=other", "-device", "virtio-blk-pci,drive=other"]
+    (d / "fstab").write_text("/dev/vda /m ext2 defaults 0 0\n/dev/vdb /other ext2 defaults 0 0\n")
+    files = ["/m/", "/other/", f"/etc/fstab={d / 'fstab'}:644", f"/bin/readonce={args.work / 'readonce'}:755"]
+    iso = M["make_iso"](d, args.kernel, [f"/bin/readonce {scene}"], files)
+    guest = M["Session"](d, args, iso, devices)
+    problem = ""
+    try:
+        guest.connect()
+        guest.wait(r"^ONCE DONE$", M["BOOT_S"])
+        guest.wait(r"^halt$", 120)
+    except Exception as exc:
+        problem = repr(exc)[:300]
+    finally:
+        try:
+            guest.close()
+        except Exception as exc:
+            (d / "close.txt").write_text(repr(exc))
+    text = guest.text()
+    img.unlink()
+    other.unlink()
+    return text, problem
+
+
+def check_images(d):
+    bad = []
+    d.mkdir(parents=True, exist_ok=False)
+    img, other, (block, nxt) = disks(d)
+    for v in (img, other):
+        M["run"](["e2fsck", "-fn", v])
+    raw = img.read_bytes()
+    want = pattern(16 * MIB, ord("r"))
+    for k, b in ((BAD, block), (BAD + 1, nxt)):
+        if raw[b * 4096:(b + 1) * 4096] != want[k * 4096:(k + 1) * 4096]:
+            bad.append(f"block {k} of r is not at {b}")
+    img.unlink()
+    other.unlink()
+    return bad
+
+
+HALT = ("block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, {} errors, 0 refused; cache 512 buffers, 1 hits, 2 "
+        "misses, 3 taken back, 4 fresh, 5 written again while dirty, 64 dirty, policy write-back\nhalt\n")
+
+
+def selftest():
+    bad = []
+
+    def made(blocks=300, under=0, right=1, n=16, warm=WARM, err=0):
+        lines = "ONCE layout ok\nONCE counters ok\n" + (f"ONCE warm wrote={warm} ms=90\n" if warm else "")
+        for c, k in ((1024, n), (64, 8)):
+            lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under} "
+                             f"under_us={under * 90} us=9000 wrote=1048576\n" for i in range(k))
+        return lines + f"ONCE writer wrote=99999999 err={err} status=0 reads_ms=900\nONCE DONE\n" + HALT.format(0)
+
+    def says(row, text, problem=""):
+        return {b for b, v, _x in judge(row, text, problem)[0] if v != "ok"}
+
+    good = made()
+    err = ("ONCE layout ok\nONCE counters ok\nONCE call1 rc=163840 errno=0 right=1\nONCE call2 rc=-1 errno=5 right=0\n"
+           "ONCE behind rc=65536 errno=0 right=1\nONCE DONE\n")
+    for name, got, want in (
+            ("right", says("same-1", good), set()),
+            ("right, other", says("other-4", good), set()),
+            ("quiet", says("quiet-1", made(blocks=260, warm=0)), set()),
+            ("quiet, three times", says("quiet-1", made(blocks=770, warm=0)), {"ONCE"}),
+            ("257 a block", says("same-1", made(blocks=65532)), {"ONCE"}),
+            ("just over", says("same-1", made(blocks=2049)), {"ONCE"}),
+            ("just in", says("same-1", made(blocks=2048)), set()),
+            ("no counter", says("same-1", made(blocks=-1)), {"ONCE"}),
+            ("one MiB of many", says("same-1", good.replace("at=7 bytes=1048576 errno=0 right=1 blocks=300",
+                                                            "at=7 bytes=1048576 errno=0 right=1 blocks=9000", 1)), {"ONCE"}),
+            ("wrong bytes", says("same-1", made(right=0)), {"RIGHT"}),
+            ("17 under the lock", says("other-1", made(under=17)), {"UNDER"}),
+            ("16 under the lock", says("other-1", made(under=16)), set()),
+            ("the same disk's are not judged", says("same-1", made(under=256)), set()),
+            ("too few", says("same-1", made(n=0)), {"END"}),
+            ("a cold writer", says("same-1", made(warm=4096)), {"END"}),
+            ("a writer's error", says("same-1", made(err=28)), {"END"}),
+            ("no DONE", says("same-1", good.replace("ONCE DONE\n", "")), {"END"}),
+            ("a problem", says("same-1", good, "x"), {"END"}),
+            ("the layout", says("same-1", good.replace("layout ok", "layout wrong")), {"END"}),
+            ("write-through", says("same-1", good.replace("policy write-back", "policy write-through")), {"END"}),
+            ("error, right", says("error-1", err + HALT.format(5)), set()),
+            ("error, never refused", says("error-1", err + HALT.format(0)), {"ASKED"}),
+            ("error, asked for ever", says("error-1", err + HALT.format(510)), {"ASKED"}),
+            ("error, a short answer", says("error-1", err.replace("rc=163840", "rc=131072") + HALT.format(5)), {"EIO"}),
+            ("error, a hole for a fault", says("error-1", err.replace("rc=-1 errno=5", "rc=1048576 errno=0") + HALT.format(5)), {"EIO"})):
+        if got != want:
+            bad.append(f"{name}: {sorted(got)}, want {sorted(want)}")
+    p = pattern(3 * 4096, 7)
+    if len(p) != 12288 or any(p[o] != ((o * 13 + (o >> 12) + 7) & 255) for o in (0, 1, 255, 256, 4095, 4096, 8191, 12287)):
+        bad.append("the pattern")
+    if block_of("8273\ndebugfs 1.47.0 (5-Feb-2023)\n") != 8273:
+        bad.append("bmap's answer")
+    if 'sector = "80"' not in rule(10) or "read_aio" not in rule(10):
+        bad.append("the rule")
+    return bad
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"] or (argv[1:2] == ["--images"] and len(argv) == 3):
+        what = argv[1][2:]
+        bad = selftest() if what == "selftest" else check_images(Path(argv[2]))
+        for b in bad:
+            print(f"readonce {what}: FAIL {b}")
+        print(f"readonce {what}: {'FAIL' if bad else 'ok'} ({len(ROWS)} rows)")
+        return 1 if bad else 0
+    p = argparse.ArgumentParser()
+    p.add_argument("kernel", type=Path)
+    p.add_argument("work", type=Path)
+    p.add_argument("--label", required=True)
+    p.add_argument("--rows")
+    p.add_argument("--firmware", default="bios", choices=("bios", "uefi"))
+    p.add_argument("--accel", default="auto", choices=("auto", "kvm", "tcg"))
+    args = p.parse_args(argv[1:])
+    rows = args.rows.split(",") if args.rows else ROWS
+    if not args.kernel.is_file() or [r for r in rows if r not in ROWS]:
+        print(f"readonce: no kernel at {args.kernel}, or unknown rows", file=sys.stderr)
+        return 2
+    args.work = args.work.resolve()
+    args.work.mkdir(parents=True, exist_ok=False)
+    M["run"](["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", "-Werror", HERE / "readonce.c", "-o", args.work / "readonce"])
+    failed = 0
+    for row in rows:
+        try:
+            text, problem = boot(args, row)
+            verdicts, fact = judge(row, text, problem)
+        except Exception as exc:
+            verdicts, fact = [("END", "bad", "infrastructure: " + repr(exc)[:300])], ""
+        for bound, verdict, x in verdicts:
+            print(f"{bound} {args.label} {row} {verdict} {x}", flush=True)
+        print(f"FACTS {args.label} {row} {fact}", flush=True)
+        ok = all(v == "ok" for _b, v, _x in verdicts)
+        print(("PASS " if ok else "FAIL ") + row, flush=True)
+        failed += not ok
+    print(f"readonce {args.label}: {len(rows)} rows, {failed} failed", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
