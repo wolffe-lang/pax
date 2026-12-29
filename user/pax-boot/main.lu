@@ -833,7 +833,7 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
     var entries = [copy p.default_k]
     if p.previous.path != "-" { (mut entries).push(copy p.previous) }
     // The menu of an open trial keeps its entries: what finishes a cut trial compares the whole text.
-    let held = p.trial != "-" && e.trial == p.trial
+    let held = p.trial != "-" && e.trial == p.trial && e.trial == ""
     p.maintenance = if held then e.maintenance else root.recovery && !has_word(e.base, "rootfstype=ext2")
     p.conf = conf_text(entries, e.base, p.rescue, p.trial, p.maintenance)
     if root.efi != e.efi { p.efi_from = "{b.root}{LIMINE}/BOOTX64.EFI" }
