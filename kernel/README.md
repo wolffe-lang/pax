@@ -2100,7 +2100,8 @@ lock, and a read made in place first finishes the request the disk's driver has.
 
 `kernel/tree`'s `prime_read` now does four things at each start:
 
-- The window's pages that have come are taken into the file's pages at once.
+- The window's pages that have come are taken into the file's pages at once: those before the first that has not, and
+  in a read that has met a full cache (CROWDED) those behind it too, which would be another caller's by the next start.
 - The page the wait was for, asked for and neither there nor coming (`kernel/block`'s `standing`: AWAY), was lost: its
   read failed, or another caller got its buffer. It is asked for once more, off the lock; lost again, it is read the
   plain way, under the lock, and the window is one page after that. A plain read that fails ends the read there.
@@ -2137,6 +2138,10 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   and nobody counts them as free, so a writer that takes every buffer cannot take these between the wait and the next
   start. They are let go as the wait ends (`let_go`): a waiting read spins on its processor and always comes back to
   `serve`. When there is no other buffer at all, `victim` takes a kept one, so no other call fails for it.
+- The map is followed once for a run of blocks, not once a block: `walk` also says how many blocks from there on the same
+  table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
+  a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec
+  follow it for every block, as before: they keep nothing, and that is what keeps the map's buffers from the clock hand.
 - A block asked for twice in a row and gone again is read in place, which says why. After fourteen lookups without a page
   the read goes on as after its last start: with one usable buffer, page and lookups push each other out.
 - A queued lookup that fails is a journal's fault, as one read in place is; `launch` therefore never joins it to file data.
