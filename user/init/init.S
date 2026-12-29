@@ -21,6 +21,9 @@
      init_reboot(cmd)             reboot(2), 169, with its two magic
                                   numbers: restart or power off, asked at
                                   the prompts of package recovery
+     init_ready(a, b, ms)         poll(2), 7: whether a (1) or b (2) has
+                                  something to read, or both (3), within
+                                  ms milliseconds; a negative b is skipped
      init_uname()                 uname(2), 63, into the utsname kept here
      init_uname_byte(i)           its release's byte i (i < 65): the boot's
                                   login record names the kernel (px133's
@@ -32,7 +35,7 @@
    clobbered, the fourth argument in %r10), the syscall table's numbers,
    setsid(2), reboot(2), ioctl_tty(2) (TIOCSCTTY 0x540E, TIOCNOTTY 0x5422, TCGETS
    0x5401, TCSETSW 0x5403), termios(3) (the kernel's structure, 36 bytes,
-   as px13 measured it: notes/px13), wait4(2), kill(2), mount(2) and
+   as px13 measured it: notes/px13), wait4(2), kill(2), mount(2), poll(2) and
    uname(2) (struct utsname: six fields of 65 bytes, the release the
    third, as user/logd/raw.S reads it). No libc source; no kernel source. */
 
@@ -124,6 +127,30 @@ init_reboot:
         ret
         .size init_reboot, . - init_reboot
 
+        .globl init_ready
+        .type init_ready, @function
+init_ready:
+        movq    %rdi, %rax
+        leaq    init_pfd(%rip), %rdi    /* two pollfds: fd, events, revents */
+        movl    %eax, (%rdi)
+        movl    $1, 4(%rdi)             /* POLLIN, and revents 0 */
+        movl    %esi, 8(%rdi)
+        movl    $1, 12(%rdi)
+        movl    $2, %esi                /* the third argument is in place */
+        movl    $7, %eax
+        syscall
+        testq   %rax, %rax
+        js      1f
+        xorl    %eax, %eax
+        xorl    %edx, %edx
+        cmpw    $0, 6(%rdi)
+        setne   %al
+        cmpw    $0, 14(%rdi)
+        setne   %dl
+        leal    (%rax,%rdx,2), %eax
+1:      ret
+        .size init_ready, . - init_ready
+
         .globl init_uname
         .type init_uname, @function
 init_uname:
@@ -155,6 +182,8 @@ init_tc:
         .zero   64
 init_st:
         .zero   8
+init_pfd:
+        .zero   16
 init_uts:
         .zero   390
 
