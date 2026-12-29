@@ -98,7 +98,7 @@ def check_route(text):
                   if line.strip() and not line.lstrip().startswith('#')] if len(steps) >= 3 else []
         expected_steps = (len(steps) >= 3 and steps[1].startswith('      - uses: actions/checkout@')
                           and second == IMAGE_STEP.splitlines())
-        route = (selector(block) == FROM_PLAN and '    needs: plan' in block.splitlines()
+        route = (selector(block) == FROM_PLAN and '    needs: [plan, runner-packages]' in block.splitlines()
                  and "    if: contains(fromJSON(needs.plan.outputs.suites), '%s')" % job in block.splitlines()
                  and expected_steps)
         cases.append(('route/' + job, route, 'uses only the plan output and verifies the selected image first'))
@@ -172,7 +172,7 @@ jobs:
         run: tools/ci-plan --github-output "$GITHUB_OUTPUT"
 '''
     for job in HEAVY:
-        wired += (f'  {job}:\n    needs: plan\n'
+        wired += (f'  {job}:\n    needs: [plan, runner-packages]\n'
                   f"    if: contains(fromJSON(needs.plan.outputs.suites), '{job}')\n"
                   f'    runs-on: {FROM_PLAN}\n    steps:\n      - uses: actions/checkout@v4\n{IMAGE_STEP}\n')
     cases.append(('route-bypasses', all(ok for ok, _ in check_jobs(wired) + check_route(wired)) and

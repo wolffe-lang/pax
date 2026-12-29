@@ -173,6 +173,7 @@ jobs:
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       suites: ${{ steps.plan.outputs.suites }}
+      packages: ${{ steps.plan.outputs.packages }}
       legs: ${{ steps.plan.outputs.legs }}
       also_release: ${{ steps.plan.outputs.also_release }}
       kvm: ${{ steps.plan.outputs.kvm }}
@@ -215,6 +216,7 @@ jobs:
           python3 -I tests/tool-bytecode-selftest
           python3 -I tests/silence-cap-selftest
           python3 -I tests/apt-update-selftest
+          python3 -I tests/ci-packages-selftest
           python3 -I tests/progress-selftest
           tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
@@ -263,8 +265,39 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
         run: tools/ci-plan --github-output "$GITHUB_OUTPUT"
 
-  proof:
+  # A new lock fills once, not in each suite. Even a trunk push whose suite
+  # plan is a noop publishes the key where subsequent pull requests can see it.
+  runner-packages:
+    name: warm the locked Ubuntu packages
     needs: plan
+    if: needs.plan.outputs.packages == 'yes'
+    runs-on: ubuntu-24.04
+    # 70 MB at 25 KB/s takes nearly 47 minutes; one slow source plus a
+    # resumed retry or the exact-file secondary must not consume suite time.
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: runner-debs
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+      - name: fetch the exact locked files on a miss
+        if: steps.runner-debs.outputs.cache-hit != 'true'
+        run: python3 -I tools/ci-packages fill "$RUNNER_TEMP/pax-runner-debs"
+      - name: check all package sets on the scheduled runner image
+        if: github.event_name == 'schedule'
+        run: python3 -I tools/ci-packages check-all "$RUNNER_TEMP/pax-runner-debs"
+      - uses: actions/cache/save@v4
+        if: steps.runner-debs.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
+  proof:
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'proof')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 30 || needs.plan.outputs.tier == 'partial' && 30 || 20 }}
@@ -273,11 +306,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, gdb (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso gdb
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso gdb
           qemu-system-x86_64 --version
           xorriso -version 2>&1 | head -n 1
           ls -l /usr/share/OVMF/
@@ -363,7 +400,7 @@ jobs:
   # recorded; and the seen-red variants (no --target; KWD) refused in the
   # same run. Every step bare, exit codes read directly.
   mkw:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mkw')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -374,11 +411,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -432,7 +473,7 @@ jobs:
   # panic kernel's `PANIC <kind> <file>:<line>` and halt (A4, A5), and a
   # spinning kernel refused by the halt probe in the same run (A6).
   mpx1:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx1')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -443,11 +484,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -520,7 +565,7 @@ jobs:
   # handed out again (F5), and a double free and a free of a frame never
   # usable each panicking by name (F6, F7), every halt proven (F8).
   mpx2-frames:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-frames')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -531,11 +576,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -584,7 +633,7 @@ jobs:
   # to text, moved to mpx2-interrupts I1 at kw10 (it now panics by name). px02's frame exercise on the new structures is the
   # mpx2-frames job's (G5).
   mpx2-paging:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-paging')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -595,11 +644,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -654,7 +707,7 @@ jobs:
   # the descriptor-table registers read back from the halted machine
   # (I6).
   mpx2-interrupts:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-interrupts')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -666,11 +719,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -722,7 +779,7 @@ jobs:
   # updates (S4), a stack overflow into the guard panicking by name
   # (S5), the halt (S6).
   mpx2-sched:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-sched')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -733,11 +790,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -791,7 +852,7 @@ jobs:
   # outside the heap (H7), out of memory (H8) and a page fault in the
   # heap (H9) each panicking by name.
   mpx2-heap:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-heap')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -804,11 +865,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -864,7 +929,7 @@ jobs:
   # refused a user byte without STAC (U7) and a jump into a user page
   # (U8).
   mpx3-user:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-user')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -875,11 +940,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -934,7 +1003,7 @@ jobs:
   # fetched by digest from the Arch Linux Archive (zstd unpacks them),
   # refused naming the interpreter (L10); both tiers, BIOS and UEFI.
   mpx3-loader:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-loader')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -945,11 +1014,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace, zstd (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace zstd
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace zstd
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -1014,7 +1087,7 @@ jobs:
   # for set_robust_list and rseq (B4), the halt (B5); both tiers, BIOS
   # and UEFI.
   mpx3-boreutils:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-boreutils')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1032,11 +1105,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1111,7 +1188,7 @@ jobs:
   # refusals as named (T4), init's end and the halt (T5); both tiers,
   # BIOS and UEFI.
   mpx3-console:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-console')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1129,11 +1206,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev cpio zstd kmod
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev cpio zstd kmod
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1287,7 +1368,7 @@ jobs:
   # PS/2 on the screen (V5), ask's window size with and without the
   # screen (V6); both tiers, BIOS and UEFI.
   mpx3-screen:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-screen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1298,11 +1379,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1367,7 +1452,7 @@ jobs:
   # refusals as named (S4), init's end and the halt (S5); both tiers,
   # BIOS and UEFI.
   mpx3-shell:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-shell')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1387,11 +1472,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1491,7 +1580,7 @@ jobs:
   # BIOS and UEFI. The suite stops at the first failing probes boot, and
   # the job at 45 minutes: a kernel that hangs here fails fast.
   mpx3-threads:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-threads')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1509,11 +1598,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1591,7 +1684,7 @@ jobs:
   # the first failing probes boot, each boot has a 300 s deadline, and
   # the job ends at 60 minutes: a kernel that hangs here fails fast.
   mpx3-tree:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-tree')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1602,11 +1695,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1680,7 +1777,7 @@ jobs:
   # PAX's named answers (T2), -ENOSYS and refusals (T3), every frame
   # back (T4), the mremap census (T5), the end (T6).
   mpx3-maps:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-maps')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1698,11 +1795,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1782,7 +1883,7 @@ jobs:
   # and limit as Linux's (ARGS-LINUX), every byte intact (ARGS-INTACT), the C
   # library's ARG_MAX true (ARGS-SYSCONF).
   mpx3-args:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-args')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1793,11 +1894,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso binutils gcc libc6-dev
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           dpkg -s libc6 | grep -E '^(Package|Version):'
@@ -1853,7 +1958,7 @@ jobs:
   # byte-identical (K1), what PAX does not count, by name (K2), -ENOSYS,
   # refusals and kills (K3), every frame back (K4), the end (K5).
   mpx5-forks:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-forks')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1864,11 +1969,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, musl-tools (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -1937,7 +2046,7 @@ jobs:
   # at least half Linux's rate under KVM (B3; SKIPPED by name under TCG),
   # every row's ratio printed (B4).
   mpx5-rates:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-rates')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -1948,11 +2057,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2007,7 +2120,7 @@ jobs:
   # 256 MiB commit boot a leg (STACK-COMMIT), the fork, exec, touch, churn and
   # stacks figures beside Linux's printed.
   mpx6-vm:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-vm')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2018,11 +2131,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -2075,7 +2192,7 @@ jobs:
   # the Linux side re-run in throwaway containers on the same job. The
   # build (K0), each transcript and its named rows (K1), the machine (K2).
   mpx5-trace:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trace')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2089,11 +2206,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2162,7 +2283,7 @@ jobs:
   # difference named in tests/mpx5-kmsg.d/ruled.txt. The build (M0), the
   # probe as root and as 1000:1000 (M1, M2), the machine (M3).
   mpx5-kmsg:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-kmsg')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2173,11 +2294,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2231,7 +2356,7 @@ jobs:
   # screens, answers and keys read back against screen.rows (M4, M5); the
   # repaint at the 860's 2560 x 1440 mode (M6).
   mpx7-mux:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx7-mux')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2242,11 +2367,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2304,7 +2433,7 @@ jobs:
   # px141's copy image (Y6): sendfile and splice onto a pty, boreutils' cat
   # onto a slave read back from the master, and the outputs the calls refuse.
   mpx5-pty:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pty')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2315,11 +2444,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2373,7 +2506,7 @@ jobs:
   # the cost of a yield among 16, 64 and 1,000 processes, and the
   # wake-everyone rule's cost (measured). PAX's own limits: no Linux side.
   mpx5-slots:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-slots')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2387,11 +2520,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2441,7 +2578,7 @@ jobs:
   # record void across a logout; the runtime directory on /run's tmpfs,
   # empty again after a reboot of a disk whose volume is `/`.
   mpx5-init:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-init')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2452,11 +2589,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, curl, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl e2fsprogs
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2509,7 +2650,7 @@ jobs:
   # beep through /dev/tty0 and /dev/console (K7, px21a: tools/mkbeep
   # builds it static from its source package, by digest).
   mpx3-speaker:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-speaker')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2520,11 +2661,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make strace
           strace -V | head -n 1
           qemu-system-x86_64 --version
           qemu-system-x86_64 -audiodev help
@@ -2591,7 +2736,7 @@ jobs:
   # for frame (S3), an underrun (S4), a process ended mid-sound (S5),
   # O_NONBLOCK (S6), play mixed (S7).
   mpx3-sound:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-sound')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2602,11 +2747,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
           qemu-system-x86_64 --version
           qemu-system-x86_64 -audiodev help
           qemu-system-x86_64 -device help | grep -i -E 'virtio-sound|AC97|hda'
@@ -2661,7 +2810,7 @@ jobs:
   # voices), then QEMU's virtio sound under kmain_console: the captures
   # judged by the same specs (O5) and the cost in the guest (O6).
   mpx3-orchestra:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-orchestra')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2672,11 +2821,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev make
           qemu-system-x86_64 --version
           python3 --version
 
@@ -2727,7 +2880,7 @@ jobs:
   # write to text, each panicking by name and halted (R5, R6), the pauses
   # (R7).
   tour:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'tour')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2738,11 +2891,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -2806,7 +2963,7 @@ jobs:
   # socket holds draws a port unreachable (this kernel makes no
   # socket); the sockets themselves are the mpx4-udp job's.
   mpx4-net:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-net')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2817,11 +2974,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
           clang --version
           ld.lld --version
@@ -2898,7 +3059,7 @@ jobs:
   # kernel's counters against it (U6); the counters exactly (U7); 10000
   # datagrams each way (U8); the halt (U9).
   mpx4-udp:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-udp')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2909,11 +3070,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -2986,7 +3151,7 @@ jobs:
   # retransmission and backoff, the renewal at T1, the rebinding at T2,
   # the lease running out, a NAK and a new address (tests/mpx4-dhcp).
   mpx4-dhcp:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-dhcp')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2997,11 +3162,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, dnsmasq (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
           qemu-system-x86_64 --version
           dnsmasq --version | head -n 1
           python3 --version
@@ -3065,7 +3234,7 @@ jobs:
   # kasumi). Every row is the virtio suite's own; the Linux reference
   # sides are theirs (sudo, a tap in a network namespace).
   mpx4-igb:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-igb')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3076,11 +3245,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace, dnsmasq (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace dnsmasq-base iproute2
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace dnsmasq-base iproute2
           qemu-system-x86_64 --version
           qemu-system-x86_64 -device help | grep -F '"igb"'
           dnsmasq --version | head -n 1
@@ -3141,7 +3314,7 @@ jobs:
   # runner's), with den built at its https pin.
   # Every way holds the console's own bound on its wait for the network.
   mpx4-console-net:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-net')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3155,11 +3328,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, dnsmasq (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev dnsmasq-base iproute2
           qemu-system-x86_64 --version
           qemu-system-x86_64 -device help | grep -F '"igb"'
           dnsmasq --version | head -n 1
@@ -3225,7 +3402,7 @@ jobs:
   # links gai against musl (N3), the C library of a program `wolf build`
   # makes on the box.
   mpx4-console-push:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-push')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3236,11 +3413,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, musl-tools, openssh, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools openssh-server openssh-client e2fsprogs openssl git
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev musl-tools openssh-server openssh-client e2fsprogs openssl git
           qemu-system-x86_64 --version
           qemu-system-x86_64 -device help | grep -F '"igb"'
           musl-gcc -v 2>&1 | tail -n 1
@@ -3297,7 +3478,7 @@ jobs:
   # runner's user; the boots need root for the tap, dnsmasq and the Linux
   # side's account, so they run under sudo.
   mpx5-burrowd:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-burrowd')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3308,11 +3489,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
           /usr/sbin/sshd -V 2>&1 | head -n 1 || true
           git --version
@@ -3391,7 +3576,7 @@ jobs:
   # the same on the records the guest wrote. G0 builds as the runner's user;
   # the boots need root for the tap and dnsmasq, so they run under sudo.
   mpx6-logs:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-logs')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3402,11 +3587,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs, util-linux (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-client git dnsmasq-base iproute2 e2fsprogs util-linux
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev openssh-client git dnsmasq-base iproute2 e2fsprogs util-linux
           qemu-system-x86_64 --version
           last --version
           sudo -n true && echo "sudo -n: yes"
@@ -3497,7 +3686,7 @@ jobs:
   # grown for 300 s; and no boot is started after one that failed: a
   # broken kernel is red here in minutes.
   mpx4-tcp:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-tcp')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3511,11 +3700,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -3605,7 +3798,7 @@ jobs:
   # every way boots whatever an earlier one did, each its own verdict, so
   # a later way's or leg's red is seen; a dispatch's `ways` names a subset.
   mpx4-ready:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-ready')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3619,11 +3812,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, strace (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev strace
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -3706,7 +3903,7 @@ jobs:
   # connections (E4), init's end and the halt (E5); both tiers, BIOS at
   # 256 MiB and UEFI.
   mpx4-session:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-session')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3717,11 +3914,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -3804,7 +4005,7 @@ jobs:
   # failing probes boot, each boot has a 300 s deadline, and the job ends
   # at 60 minutes: a kernel that hangs here fails fast.
   mpx4-unix:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-unix')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3818,11 +4019,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -3894,7 +4099,7 @@ jobs:
   # differential rows, its control rows 1-6 and its signal row); serve
   # and hands on both tiers, BIOS and UEFI.
   mpx4-lobo:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-lobo')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -3912,11 +4117,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -4023,7 +4232,7 @@ jobs:
   # permission check exists yet: the suite holds the ids and the id
   # calls' rules, nothing more.
   mpx5-users:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4047,11 +4256,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -4149,7 +4362,7 @@ jobs:
   # the full and all tiers, and a pull request for kernel/ahci, its
   # clock, the suite's script or the root-disk tools.
   mpx5-users-ahci:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci')
     runs-on: ubuntu-24.04
     # R-px75b-6: CI's leg 3436 s (run 40818748481), the users virtio root
@@ -4171,11 +4384,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           uname -sr
@@ -4241,7 +4458,7 @@ jobs:
   # 24.04 container (notes/px106/auth-ct.sh, notes/px106/named.txt); the
   # delays, the no-terminal rows, the shadow file, the hash's cost on PAX.
   mpx5-sudo:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-sudo')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4252,11 +4469,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           python3 --version
           docker --version
@@ -4309,7 +4530,7 @@ jobs:
   # and against real root's committed recording
   # (tests/mpx5-accounts.d/linux/).
   mpx5-accounts:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-accounts')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4320,11 +4541,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           clang --version
           gcc --version | head -n 1
@@ -4402,7 +4627,7 @@ jobs:
   # tools/mksigwolf: wolf 0.2.35 by digest, px65), a probe of 0.2.33's five
   # signal calls, against the same.
   mpx5-jobs:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-jobs')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4426,11 +4651,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, zstd (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev zstd curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev zstd curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -4544,7 +4773,7 @@ jobs:
   # skip. Nothing of lope's is uploaded but its sums (no binary, no
   # image, no archive).
   mpx5-lope:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lope')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4555,11 +4784,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -4651,7 +4884,7 @@ jobs:
   # px61: pelt's 22 corpus rows (one named FIFO blocker), nine sessions,
   # eleven fork shapes, nine probes and static table checks, root and pax.
   mpx5-pelt:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pelt')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4676,11 +4909,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl zstd
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl zstd
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -4784,7 +5021,7 @@ jobs:
   # and as a user against the same binaries in a throwaway container
   # (tools/linux-tree). aspen is public: tools/mkaspen fetches it.
   mpx5-aspen:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-aspen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4795,11 +5032,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -4870,7 +5111,7 @@ jobs:
   # boot (debugfs) and checked by the runner's git. den is public:
   # tools/mkden fetches it and its own toolchain (wolf 0.2.41) by digest.
   mpx5-den:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-den')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4885,11 +5126,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           git --version
@@ -4975,7 +5220,7 @@ jobs:
   # (tools/linux-tree) and GNU grep 3.12's answers. scent is public:
   # tools/mkscent fetches it.
   mpx5-scent:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-scent')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -4986,11 +5231,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5058,7 +5307,7 @@ jobs:
   # throwaway container (tools/linux-tree). trash is public: tools/mktrash
   # fetches it.
   mpx5-trash:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trash')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5069,11 +5318,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5144,7 +5397,7 @@ jobs:
   # against the runner's glibc (libc6-dev's static archive). The build runs as
   # the runner's user; the boots need root for the tap and dnsmasq (sudo).
   mpx6-services:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-services')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5155,11 +5408,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, openssh, git, dnsmasq, iproute2, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-client openssh-server git dnsmasq-base iproute2 e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-client openssh-server git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5227,7 +5484,7 @@ jobs:
   # group as root and as a user, against the same binaries in a throwaway
   # container (tests/mpx5-bore).
   mpx5-bore:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-bore')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5238,11 +5495,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5312,7 +5573,7 @@ jobs:
   # tools/mklupin refuses another channel or a missing target and
   # installs nothing.
   mpx5-lupin:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lupin')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5326,11 +5587,15 @@ jobs:
       - if: needs.plan.outputs.kvm == 'yes'
         run: tools/kvm-open
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5405,7 +5670,7 @@ jobs:
 
   # px60: the patched musl compiler and its checked-machine sessions.
   mpx5-wolf:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-wolf')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5417,11 +5682,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5514,7 +5783,7 @@ jobs:
   # user, and each transcript is held frame for frame to the same client
   # and server in the container.
   mpx5-lsp:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lsp')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5525,11 +5794,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5613,7 +5886,7 @@ jobs:
   # release kernel/wolf.pin names: every release since 0.2.36 carries
   # #957. Nothing boots.
   kernel-as:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'kernel-as')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5624,11 +5897,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" clang lld binutils gcc libc6-dev curl
           clang --version | head -n 1
           ld.lld --version
           as --version | head -n 1
@@ -5674,7 +5951,7 @@ jobs:
   # throwaway container, every object and byte the host clef's, the
   # objects GNU as's by clef's structural rule (tests/mpx5-clef).
   mpx5-clef:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-clef')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5685,11 +5962,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           as --version | head -n 1
@@ -5756,7 +6037,7 @@ jobs:
   # typed session as `pax`, each against the same binaries in a
   # throwaway container (tools/linux-tree) but the gap table's named rows.
   mpx5-yew:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5777,11 +6058,15 @@ jobs:
           PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
         run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl openssh-server openssh-client git dnsmasq-base iproute2 e2fsprogs
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5879,7 +6164,7 @@ jobs:
   # typed at the PS/2 keyboard (tools/ps2-session), each screen taken
   # while they run held to screen-ref's.
   mpx5-screen:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5897,11 +6182,15 @@ jobs:
           PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
         run: python3 -I tests/ci-runners.py --image "$PAX_SELECTED_RUNNER"
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -5956,7 +6245,7 @@ jobs:
   # back, and checked from the host's side; the same image read-only
   # (VIRTIO_BLK_F_RO, the write refused by name); no disk.
   mpx6-blk:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-blk')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5967,11 +6256,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils
           qemu-system-x86_64 --version
 
       - uses: actions/cache@v4
@@ -6020,7 +6313,7 @@ jobs:
   # Linux side is the record made on kasumi (tests/mpx6-ext2.d/linux/):
   # the runner's kernel is root's to read.
   mpx6-ext2:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6042,11 +6335,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc, gdb, e2fsprogs (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev gdb e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev gdb e2fsprogs
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           docker --version
@@ -6142,7 +6439,7 @@ jobs:
   # read (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK), and two more boots:
   # write-through (klockwt) and a USB disk behind xHCI (klockusb).
   mpx6-ext2-cache:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6153,11 +6450,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           docker --version
 
@@ -6211,7 +6512,7 @@ jobs:
   # The pr tier boots the nodes and gpt sessions; the full and all tiers
   # the numbers past 15 and the fstab boot too.
   mpx6-nodes:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nodes')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6230,11 +6531,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           docker --version
@@ -6296,7 +6601,7 @@ jobs:
   # is root's to read). The pr tier boots names, four, error and depth;
   # the full and all tiers every session.
   mpx6-nvme:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nvme')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6318,11 +6623,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           docker --version
@@ -6398,7 +6707,7 @@ jobs:
   # CD-ROM under SeaBIOS and OVMF, the ISO with a bare disk, and the ext2
   # clean flag after an exit, a reboot and a power cut.
   mpx6-ahci:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ahci')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6417,11 +6726,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           docker --version
@@ -6474,7 +6787,7 @@ jobs:
   # the installed root, the refusal's letter left in the file
   # (tests/mpx6-staged's header has the rows).
   mpx6-staged:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-staged')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6495,11 +6808,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, clang, lld, binutils, gcc, e2fsprogs, mtools (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
           qemu-system-x86_64 --version
           df -h . | tail -n 1
 
@@ -6556,7 +6873,7 @@ jobs:
   # refused, pax-boot-status's /var/log/boot.log, the installed and armed
   # Limine options booting with no key (tests/mpx6-bootlog's header has the rows).
   mpx6-bootlog:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-bootlog')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6577,11 +6894,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, clang, lld, binutils, gcc, e2fsprogs, mtools (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev e2fsprogs mtools fdisk
           qemu-system-x86_64 --version
           df -h . | tail -n 1
 
@@ -6624,7 +6945,7 @@ jobs:
           if-no-files-found: warn
 
   mpx6-part:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-part')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6643,11 +6964,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           docker --version
 
@@ -6708,7 +7033,7 @@ jobs:
   # root's to read); and, in the full and all tiers, the other spellings,
   # /etc across a reboot, a power cut and the next boot, the ISO way.
   mpx6-root:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-root')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -6727,11 +7052,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           docker --version
 
@@ -6803,7 +7132,7 @@ jobs:
   # measured legs (the budget check's journal-legs data): about 51, 61, 80
   # and 89 minutes, the release legs' with their own kernel builds.
   mpx6-journal:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal')
     env:
       PAX_LEGS: --tier native --firmware bios
@@ -6822,11 +7151,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           qemu-system-x86_64 -trace help | grep -c virtio_blk
           docker --version
@@ -6883,7 +7216,7 @@ jobs:
 
 
   mpx6-journal-native-uefi:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-native-uefi')
     env:
       PAX_LEGS: --tier native --firmware uefi
@@ -6902,11 +7235,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           qemu-system-x86_64 -trace help | grep -c virtio_blk
           docker --version
@@ -6963,7 +7300,7 @@ jobs:
 
 
   mpx6-journal-release-bios:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-bios')
     env:
       PAX_LEGS: --tier release --firmware bios
@@ -6982,11 +7319,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           qemu-system-x86_64 -trace help | grep -c virtio_blk
           docker --version
@@ -7043,7 +7384,7 @@ jobs:
 
 
   mpx6-journal-release-uefi:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-uefi')
     env:
       PAX_LEGS: --tier release --firmware uefi
@@ -7062,11 +7403,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
           qemu-system-x86_64 --version
           qemu-system-x86_64 -trace help | grep -c virtio_blk
           docker --version
@@ -7123,7 +7468,7 @@ jobs:
 
   # px69: three filesystem-format differentials and a disk built on PAX.
   mpx6-disktools:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-disktools')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7145,11 +7490,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, firmware, compiler and tracing tools
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace
       - name: lope's pin
         id: lope
         run: |
@@ -7212,7 +7561,7 @@ jobs:
 
   # px71: smallest policy/executor rows plus real second-disk installs.
   mpx6-install:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
     runs-on: ${{ needs.plan.outputs.heavy_runner }}
     # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
@@ -7243,11 +7592,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
       - name: lope's pin
         id: lope
         run: |
@@ -7301,7 +7654,7 @@ jobs:
   # Its own job, beside mpx6-install's (whose budget it would double): the
   # installer's smoke inputs (no yew), then the one leg.
   mpx6-kasumi:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-kasumi')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -7324,11 +7677,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
           qemu-system-x86_64 --version
           df -h . | tail -n 1
       - name: the disk tools' image, pinned by digest
@@ -7370,7 +7727,7 @@ jobs:
           if-no-files-found: error
 
   mpx6-fsck:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-fsck')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7388,11 +7745,15 @@ jobs:
           path: .pax-cache/disktools-*/debs
           key: disktools-${{ hashFiles('user/disktools.pin') }}
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, firmware, compiler and tracing tools
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace e2fsprogs
       - name: lope's pin
         id: lope
         run: |
@@ -7450,7 +7811,7 @@ jobs:
   # the runner, a short run of each through the keyboard (the record
   # names the keys; the terminal restored), and the font row withheld.
   mpx6-games:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-games')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7461,11 +7822,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           python3 --version
@@ -7516,7 +7881,7 @@ jobs:
           if-no-files-found: error
 
   mpx6-usb:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-usb')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7531,11 +7896,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
       - name: pinned wolf archive
         run: |
           bin=$(tools/fetch-wolf)
@@ -7569,7 +7938,7 @@ jobs:
   # QEMU's usb-tablet and usb-mouse beside the USB keyboard, driven by
   # tools/pointer-session through QMP; each row PASS or FAIL by name.
   mpx6-pointer:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-pointer')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7580,11 +7949,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
       - name: pinned wolf archive
@@ -7609,7 +7982,7 @@ jobs:
   # by tools/key-session through QMP; two kernels a tier, the shipped one
   # (nobody holds the display: silent) and the test-word build (delivering).
   mpx6-display:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-display')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7620,11 +7993,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make e2fsprogs
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make e2fsprogs
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
       - name: pinned wolf archive
@@ -7649,7 +8026,7 @@ jobs:
   # figures of one boot (C1-C7; the rows against the CPU's unit SKIPPED
   # by name under TCG).
   mpx3-conspeed:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-conspeed')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7660,11 +8037,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
       - uses: actions/cache@v4
@@ -7700,7 +8081,7 @@ jobs:
   # loopback echo, this runner's pings through virtio-net), each row a
   # ratio to the same boot's `spin` (L2 SKIPPED by name under TCG).
   mpx6-latency:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-latency')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7711,11 +8092,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
       - uses: actions/cache@v4
@@ -7762,7 +8147,7 @@ jobs:
   # os_random) with RDRAND present, masked, QEMU's default model, and the
   # command line's test words that make RDRAND fail; the plan's legs.
   mpx6-entropy:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-entropy')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7773,11 +8158,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: QEMU, firmware and baseline compiler
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
       - uses: actions/cache@v4
@@ -7818,7 +8207,7 @@ jobs:
   # memory) and the timer and scheduler suites without the HPET, the PIT
   # and both (F9, native). F5 and F8 are UEFI on every leg.
   mpx6-firmware:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-firmware')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7833,11 +8222,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make dosfstools mtools
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make dosfstools mtools
           qemu-system-x86_64 --version
 
       - name: wolf at the pin (the release archive, by digest)
@@ -7884,7 +8277,7 @@ jobs:
   # bounds are printed. SMP-BUILD is NOT-RUN here by design: its bound is
   # a wall-time ratio, gated in a record on a reserved host with KVM.
   mpx6-smp:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-smp')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -7897,11 +8290,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make git
+          python3 -I tools/ci-packages install "$RUNNER_TEMP/pax-runner-debs" qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make git
           qemu-system-x86_64 --version
           ls -l /dev/kvm || true
 
@@ -7933,6 +8330,7 @@ jobs:
     if: ${{ always() }}
     needs:
       - plan
+      - runner-packages
       - proof
       - macos-run
       - mkw

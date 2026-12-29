@@ -215,14 +215,21 @@ def resolve(request, index, image):
     The generator stops on an unresolved edge rather than using a live index.
     """
     newest = {n: max(choices, key=cmp_to_key(versions)) for n, choices in index.items()}
-    provider = defaultdict(list)
-    for pkg, version in sorted(image.items()):
-        choices = index.get(pkg, {})
-        # Only signed metadata for the installed version proves a virtual dependency.
-        record = choices.get(version, {})
+    def provided(record):
         for group in alternatives(record.get('Provides', '')):
             for virtual, _, ver in group:
-                provider[virtual].append((pkg, ver))
+                yield virtual, ver
+
+    providers = defaultdict(list)
+    for pkg in sorted(index):
+        version = newest[pkg]
+        for virtual, ver in provided(index[pkg][version]):
+            providers[virtual].append((pkg, version, ver))
+    image_providers = defaultdict(list)
+    for pkg, version in sorted(image.items()):
+        # Only signed metadata for the installed version proves a virtual dependency.
+        for virtual, ver in provided(index.get(pkg, {}).get(version, {})):
+            image_providers[virtual].append((pkg, version, ver))
     selected = {}
     pending = []
 
@@ -248,27 +255,40 @@ def resolve(request, index, image):
         e = index[current][selected[current]]
         for field in ('Pre-Depends', 'Depends'):
             for group in alternatives(e.get(field, '')):
-                # An installed option is preferred to a new package. Exact real-package
-                # edges are always part of the lock, even if already installed now.
-                def present(dep):
-                    name, cmp, want = dep
-                    if name in selected or name in image:
-                        return fits(selected.get(name, image.get(name)), cmp, want)
-                    return any(p not in selected and fits(ver, cmp, want) for p, ver in provider[name])
+                # Prefer an installed or already selected option to adding one.
+                # Exact edges hold the concrete package, even for virtual names.
+                def matches(available):
+                    for name, cmp, want in group:
+                        for pkg, ver, advertised in available(name, cmp, want):
+                            if fits(advertised, cmp, want):
+                                yield pkg, ver, cmp
 
-                choice = next((d for d in group if present(d)), None)
-                if choice is None:
-                    choice = next((d for d in group if d[0] in newest and d[0] not in selected and
-                                   ((d[1] == '=' and d[2] in index[d[0]]) or
-                                    (d[1] != '=' and fits(newest[d[0]], d[1], d[2])))), None)
-                if choice is None:
-                    raise Invalid(f'{current}={selected[current]}: cannot resolve {group}')
-                name, cmp, want = choice
-                if cmp == '=' and name in index:
-                    pin(name, want)
-                    exact[current][name] = want
-                elif not present(choice):
-                    pin(name, newest[name])
+                def existing(name, cmp, want):
+                    version = selected.get(name, image.get(name))
+                    if version:
+                        yield name, version, version
+                    yield from (p for p in image_providers[name] if p[0] not in selected)
+                    yield from (p for p in providers[name] if selected.get(p[0]) == p[1])
+
+                def candidates(name, cmp, want):
+                    version = want if cmp == '=' else newest.get(name)
+                    if version in index.get(name, {}) and name not in selected:
+                        yield name, version, version
+                    yield from (p for p in providers[name] if p[0] not in selected)
+
+                choice = next(matches(existing), None)
+                if choice:
+                    name, version, cmp = choice
+                    if cmp != '=':
+                        continue
+                else:
+                    choice = next(matches(candidates), None)
+                    if choice is None:
+                        raise Invalid(f'{current}={selected[current]}: cannot resolve {group}')
+                    name, version, cmp = choice
+                pin(name, version)
+                if cmp == '=':
+                    exact[current][name] = version
     rows = {}
     for name, version in selected.items():
         p = index[name][version]
@@ -279,8 +299,7 @@ def resolve(request, index, image):
 
 def requested(workflow):
     text = workflow.read_text()
-    commands = re.findall(r'^          sudo apt-get install -y -q --no-install-recommends (.+)$', text, re.M)
-    commands += re.findall(r'^ +run: python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" (.+)$', text, re.M)
+    commands = re.findall(r'^          python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" (.+)$', text, re.M)
     sets = sorted({tuple(sorted(words.split())) for words in commands})
     if not sets or any(not all(SAFE.fullmatch(p) for p in names) for names in sets):
         raise Invalid('no valid runner package requests in the workflow')
