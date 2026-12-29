@@ -18,7 +18,8 @@ procedure as one way. Its steps for one processor, and what PAX does for each:
   12     CR0 as it was
 
 Rows: PAT-ORDER, the routine's effects are these seven and no others, in this order; PAT-CR4, steps 6 and 7's
-condition holds: kernel/paging stops on CR4.PGE, and no source names PGE or PCIDE as a bit it sets.
+condition holds: kernel/paging stops on CR4.PGE, and no source names PGE or PCIDE as a bit it sets; PAT-LAST, the
+routine lies in .text_cold, which the linker script puts after all other code.
 """
 import pathlib
 import re
@@ -79,13 +80,27 @@ def bits(sources):
     return why
 
 
+def last(cpu, script):
+    """Why the routine might move other code: [] when it is linked after all of it."""
+    why = []
+    m = re.search(r'^\s*\.section \.text_cold, "ax", @progbits\n\s*\.globl pax_set_pat\n(.*?)\.size pax_set_pat, \. - pax_set_pat\n\s*\.text\n',
+                  cpu, re.M | re.S)
+    if not m or '.section' in m[1] or re.search(r'^\s*\.text\s*$', m[1], re.M):
+        why.append('pax_set_pat is not in .text_cold from its first line to its last')
+    code = re.sub(r'/\*.*?\*/', '', script, flags=re.S)
+    if not re.search(r'\.text : \{ \*\(\.text \.text\.\*\) \*\(\.text_cold\) \} :text', code):
+        why.append('boot/kernel.ld does not put .text_cold last in the text')
+    return why
+
+
 def judge(cpu, sources):
     got = effects(cpu)
-    return {'PAT-ORDER': [] if got == WANT else [f'{got}, want {WANT}'], 'PAT-CR4': bits(sources)}
+    return {'PAT-ORDER': [] if got == WANT else [f'{got}, want {WANT}'], 'PAT-CR4': bits(sources),
+            'PAT-LAST': last(cpu, sources['boot/kernel.ld'])}
 
 
 def read(root):
-    files = [*root.glob('kernel/**/*.lu'), *root.glob('boot/*.S')]
+    files = [*root.glob('kernel/**/*.lu'), *root.glob('boot/*.S'), root / 'boot/kernel.ld']
     return (root / 'boot/cpu.S').read_text(), {str(p.relative_to(root)): p.read_text() for p in files}
 
 
@@ -115,6 +130,11 @@ def selftest():
         ('WBNOINVD', edit('.byte 0x0f, 0x09', '.byte 0xf3, 0x0f, 0x09'), sources, {'PAT-ORDER'}),
         ('global pages allowed', cpu, sources | {paging: sources[paging].replace('if cr4() & CR4_PGE != 0', 'if false')},
          {'PAT-CR4'}),
+        ('among the start-up code', cpu.replace('.section .text_cold, "ax", @progbits', '.text'), sources, {'PAT-LAST'}),
+        ('the rest after it too', cpu.replace('. - pax_set_pat\n        .text\n', '. - pax_set_pat\n'), sources, {'PAT-LAST'}),
+        ('linked first', cpu, sources | {'boot/kernel.ld': sources['boot/kernel.ld'].replace('*(.text .text.*) *(.text_cold)', '*(.text_cold) *(.text .text.*)')},
+         {'PAT-LAST'}),
+        ('left to chance', cpu, sources | {'boot/kernel.ld': sources['boot/kernel.ld'].replace(' *(.text_cold) }', ' }')}, {'PAT-LAST'}),
         ('process-context identifiers', cpu, sources | {'kernel/x/x.lu': 'const CR4_PCIDE: u64 = 0x20000\n'}, {'PAT-CR4'}),
     ]
     bad = 0

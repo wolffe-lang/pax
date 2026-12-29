@@ -30,7 +30,7 @@ SECTIONS
                                 /* frame allocator's test (boot_info) */
 
     __pax_text_start = .;
-    .text : { *(.text .text.*) } :text
+    .text : { *(.text .text.*) *(.text_cold) } :text   /* .text_cold: what runs rarely, last, so it moves nothing */
     . = ALIGN(0x1000);
     __pax_text_end = .;
 

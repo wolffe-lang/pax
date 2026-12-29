@@ -204,7 +204,15 @@ pax_wrmsr:
            are both clear, as they are in PAX (kernel/paging stops on PGE); a
            kernel that sets either must clear it here instead. WBINVD is
            written as its encoding (SDM vol. 2, 0F 09), as pax_clflush's are.
-           tests/mpx6-cpus.d/pat-order.py holds the order. */
+           tests/mpx6-cpus.d/pat-order.py holds the order.
+
+           In a section of its own, which boot/kernel.ld links after all
+           other code. It runs at most once a processor, and among the
+           start-up code its 55 bytes moved every routine after them: the
+           emulator then took more than twice as long over two rows of
+           tests/mpx6-ext2 (BOOT_S in its mapped.py). Code that runs rarely
+           belongs here; it moves nothing. */
+        .section .text_cold, "ax", @progbits
         .globl pax_set_pat
         .type pax_set_pat, @function
 pax_set_pat:
@@ -227,6 +235,7 @@ pax_set_pat:
         movq    %rdi, %cr0
         ret
         .size pax_set_pat, . - pax_set_pat
+        .text
 
         .globl pax_set_cr4
         .type pax_set_cr4, @function
