@@ -13,7 +13,8 @@ Its release is read from it, so no row names one.
 one     One row for each case of CASES, below: an installed disk whose packages the client itself set up, then only the two
         copies, the client's record and the manifest's rows changed. The upgrade decides about both copies as one.
 613     STICK must be the 6.13 image. Its client 0.4.0 keeps no record of itself and knows no update lock. It installs
-        packages on the running system. The machine's power is cut while it does, before its commit and after it.
+        packages on the running system. The machine's power is cut while it does, right before its commit and right after:
+        flushdisk.py keeps every point at which that machine's disk was durable. `613-committed` has the rows after it only.
 ext4    STICK must be the 6.13 image. A machine as many are: 6.13 on an ext4 root, and packages were never used there. The
         whole upgrade, and one cut after each step it calls durable: what the cut left starts, and the upgrade run again
         ends it. The image that upgrades is NEWER, a stick with its own installer and client; without one, STICK with DIR's
@@ -33,6 +34,7 @@ import argparse
 import hashlib
 import os
 import re
+import runpy
 import secrets
 import select
 import shutil
@@ -288,6 +290,29 @@ class Stopped(Exception):
     """A step of the preparation failed; its own row has said why."""
 
 
+def lay(path, epochs):
+    """Everything that became durable up to a point, written over the disk as it was before: the last write of a sector."""
+    last = {sector: data for epoch in epochs for sector, data in epoch}
+    with path.open('r+b') as f:
+        for sector in sorted(last):
+            f.seek(sector * 512)
+            f.write(last[sector])
+
+
+def first_of(n, reached):
+    """The first of N points in order from which on `reached` holds; N when it never does."""
+    low, high = 0, n
+    while low < high:
+        at = (low + high) // 2
+        low, high = (low, at) if reached(at) else (at + 1, high)
+    return low
+
+
+def for_maintenance(menu):
+    entry = re.search(rb'^/PAX .*\n(?:    .*\n)+', menu, re.M)[0].rstrip(b'\n')
+    return b'timeout: 0\nserial: yes\n\n' + entry + b' pax.maintenance=pxg\n'
+
+
 def step(name, act):
     """One step of a preparation. `act` returns what is wanted later and what it saw."""
     began = time.monotonic()
@@ -438,7 +463,7 @@ class Disk:
 class Guest:
     """One machine that ends where a restart would begin. Its console is COM1, on two FIFOs."""
 
-    def __init__(self, k, name, disk, stick=None, blank=False):
+    def __init__(self, k, name, disk, stick=None, blank=False, socket=None):
         self.k, self.name, self.d = k, name, k.work / f'm-{name}'
         shutil.rmtree(self.d, ignore_errors=True)
         self.d.mkdir()
@@ -450,7 +475,8 @@ class Guest:
              '-monitor', 'none', '-nic', 'none', '-no-reboot', '-serial', f'pipe:{self.d}/com', '-device', 'ahci,id=a']
         if stick:
             a += ['-drive', f'file={stick},if=none,id=s,format=raw', '-device', 'ide-hd,bus=a.0,drive=s,serial=PAXSTICK,bootindex=0']
-        a += ['-drive', f'file={disk.path if isinstance(disk, Disk) else disk},if=none,id=d,format=raw', '-device',
+        where = f'nbd+unix:///?socket={socket}' if socket else disk.path if isinstance(disk, Disk) else disk
+        a += ['-drive', f'file={where},if=none,id=d,format=raw', '-device',
               f'virtio-blk-pci,drive=d,serial={SERIAL}' if blank else
               f'ide-hd,bus=a.1,drive=d,model={MODEL},serial={SERIAL}' + ('' if stick else ',bootindex=0')]
         self.q = sp.Popen(a, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=(k.logs / f'{name}.qemu.log').open('wb'))
@@ -687,13 +713,33 @@ class Bench:
         """A maintenance start of the installed system, whatever its menu; its power is cut when `session` returns. The
         menu is put back afterwards."""
         menu = disk.menu()
-        entry = re.search(rb'^/PAX .*\n(?:    .*\n)+', menu, re.M)[0].rstrip(b'\n')
-        disk.boot_text(b'timeout: 0\nserial: yes\n\n' + entry + b' pax.maintenance=pxg\n')
+        disk.boot_text(for_maintenance(menu))
         with Guest(self, name, disk) as g:
             g.maintenance()
             answer = session(g)
         disk.boot_text(menu)
         return answer
+
+    def points(self, name, disk, session):
+        """The same with a disk that tells when it was durable: a function that makes the disk as a cut right after point N
+        leaves it, and how many points there are."""
+        menu = disk.menu()
+        disk.boot_text(for_maintenance(menu))
+        first, socket = disk.copy(name + '-first'), self.work / 'disk.nbd'
+        flushed = runpy.run_path(str(REPO / 'tests/mpx6-install.d/flushdisk.py'))['FlushDisk'](disk.path, socket)
+        flushed.start()
+        with Guest(self, name, disk, socket=socket) as g:
+            g.maintenance()
+            session(g)
+        flushed.join(60)
+        need(not flushed.is_alive() and not flushed.error, f'the disk that keeps its points: {flushed.error or "did not end"}')
+
+        def cut(n, to):
+            d = first.copy(to)
+            lay(d.path, flushed.epochs[:n + 1])
+            d.boot_text(menu)
+            return d
+        return cut, len(flushed.epochs), first
 
     def start(self, name, disk):
         """An ordinary start to a login and an ordered end: what it said."""
@@ -1012,7 +1058,7 @@ def prepare_613(k, p='ONE-613'):
     return own, base, stick
 
 
-def from_613(k, setup=False):
+def from_613(k, setup=False, committed=False):
     own, base, stick = prepare_613(k, 'SETUP-613' if setup else 'ONE-613')
     plain = case('both', 'image', 'image')
 
@@ -1049,47 +1095,31 @@ def from_613(k, setup=False):
             say(not codes, name + '-works', ' '.join(codes), said)
         d.path.unlink()
 
-    def cut_at(delay, name):
-        """0.4.0 installs `many`; the power goes `delay` seconds after the command, or (None) when it is done."""
-        d = base.copy(name)
-
-        def session(g):
-            began = time.monotonic()
-            if delay is None:
-                code, said = g.pxg('install many', 1200)
-                if code:
-                    raise RuntimeError(said[-600:])
-                return time.monotonic() - began
-            g.line('install many')
-            began = time.monotonic()
-            while time.monotonic() - began < delay:
-                g.pump()
-                time.sleep(0.005)
-            return time.monotonic() - began
-        return d, k.maintain(name, d, session)
-
     def cuts():
-        """A disk cut before the commit and one cut after it, found by halving the time. All of it is 0.4.0's own work."""
-        d, whole = cut_at(None, '613-uncut')
+        """0.4.0 installs `many`. The disk as a cut leaves it right after the commit is durable, and the point before that."""
+        def session(g):
+            code, said = g.pxg('install many', 1200)
+            need(not code and 'install ok generation=2' in said, said[-600:])
+        d = base.copy('613-points')
+        cut, n, first = k.points('613-points', d, session)
         d.path.unlink()
-        found, order, n = {}, ('early', 'waiting', 'committed', 'finished'), 0
-        for target in ('committed', 'waiting'):
-            low, high = 0.0, whole
-            for _ in range(14):
-                if target in found:
-                    break
-                delay, n = (low + high) / 2, n + 1
-                d, _ = cut_at(delay, f'613-cut-{n}')
-                at = work_of(d)
-                print(f'CUT {n} after {delay:.3f} of {whole:.3f} s: {at}', flush=True)
-                if at in ('waiting', 'committed') and at not in found:
-                    found[at] = d
-                else:
-                    d.path.unlink()
-                low, high = (delay, high) if order.index(at) < order.index(target) else (low, delay)
-                if high - low < 0.01:  # The machine is not that regular: look around the place again.
-                    low, high = max(0.0, low - 0.3), high + 0.3
-        return found
+        stages = {}
+
+        def stage(at):
+            if at not in stages:
+                x = cut(at, '613-at')
+                stages[at] = work_of(x)
+                x.path.unlink()
+            return stages[at]
+        at = first_of(n, lambda i: stage(i) in ('committed', 'finished'))
+        need(0 < at < n, f'the commit is at none of the {n} points: {stages}')
+        until = at
+        while until < n and until < at + 12 and stage(until) == 'committed':
+            until += 1
+        seen = f'{n} durable points; before {at} {stage(at - 1)}, from {at} {stage(at)}, at {min(until, n - 1)} {stage(min(until, n - 1))}'
+        found = {stage(i): cut(i, f'613-{what}') for what, i in (('before', at - 1), ('after', at))}
+        first.path.unlink()
+        return found, seen
 
     def refused(name, d):
         x = d.copy(name)
@@ -1133,27 +1163,17 @@ def from_613(k, setup=False):
         say('Recovery blocked' not in said, name + '-start', 'blocked', said)
         d.path.unlink()
 
-    def one_cut():
-        """An install of `many` that is cut half way, and what the disk then says of it."""
-        d, whole = cut_at(None, '613-uncut')
-        done = work_of(d)
-        d.path.unlink()
-        d, _ = cut_at(whole / 2, '613-cut')
-        at = work_of(d)
-        d.path.unlink()
-        need(done in ('committed', 'finished') and at in ('early', 'waiting', 'committed', 'finished'), f'{done}, {at}')
-        return None, f'{MANY} files take {whole:.1f} s; the whole install is {done}, the one cut at {whole / 2:.1f} s is {at}'
-
     if setup:
-        step('SETUP-613-cut', one_cut)
+        step('SETUP-613-cut', cuts)
         attempt('SETUP-613-state', state)
         return
-    attempt('ONE-613-state', state)
-    attempt('ONE-613-back', back)
-    found = cuts()
-    for at in ('waiting', 'committed'):
+    if not committed:
+        attempt('ONE-613-state', state)
+        attempt('ONE-613-back', back)
+    found = step('ONE-613-prep-cuts', cuts)
+    for at in ('committed',) if committed else ('waiting', 'committed'):
         say(at in found, f'ONE-613-cut-{at}', 'never-hit')
-    if 'waiting' in found:
+    if 'waiting' in found and not committed:
         attempt('ONE-613-waiting', refused, found['waiting'])
         attempt('ONE-613-waiting-then', waiting, found['waiting'])
     if 'committed' in found:
@@ -1286,6 +1306,15 @@ def selftest():
         check('exits, one missing', 'read', 'refused')
     except RuntimeError:
         check('exits, one missing', 'refused', 'refused')
+    # A cut is found by asking few of many points, and a disk at a point has the last durable write of each sector.
+    for n, at in ((1, 0), (5000, 0), (5000, 3333), (5000, 5000)):
+        asked = []
+        check(f'point {at} of {n}', (first_of(n, lambda i: asked.append(i) or i >= at), len(asked) < 15), (at, True))
+    with tempfile.TemporaryDirectory() as t:
+        f, line = Path(t) / 'disk', [[(1, b'a' * 512)], [(3, b'b' * 512), (1, b'c' * 512)], [(2, b'd' * 512)]]
+        f.write_bytes(bytes(2048))
+        lay(f, line[:2])
+        check('a disk at a point', f.read_bytes(), bytes(512) + b'c' * 512 + bytes(512) + b'b' * 512)
     # A sparse file comes back in pieces, with its holes left out.
     with tempfile.TemporaryDirectory() as t:
         f = Path(t) / 'sparse'
@@ -1327,7 +1356,8 @@ def main():
         began = time.monotonic()
         try:
             {'one': one, '613': from_613, 'setup-one': lambda k: one(k, SETUP_CASES, 'SETUP-ONE'),
-             'setup-613': lambda k: from_613(k, True), 'ext4': ext4, 'staged': staged}[group](Bench(part))
+             'setup-613': lambda k: from_613(k, True),
+             '613-committed': lambda k: from_613(k, committed=True), 'ext4': ext4, 'staged': staged}[group](Bench(part))
         except Stopped:
             pass
         except (RuntimeError, OSError, ValueError, sp.SubprocessError) as e:
