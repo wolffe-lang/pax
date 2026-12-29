@@ -139,7 +139,7 @@ pub const IO_RAW: u64 = 75
 /// pax#970: the buffers a read keeps while it waits for the disk (kernel/block's `keep`): six slots plus one, ten bits
 /// each, 0 none. Given back when the wait ends (`let_go`).
 pub const IO_KEPT: u64 = 80
-/// pax#970: those buffers' blocks as they were kept, their keys in one word by exclusive or (kernel/block's `wait_over`).
+/// pax#970: those buffers' blocks as they were kept, their keys in one word by exclusive or (kernel/block's `let_go`).
 pub const IO_KEPTKEYS: u64 = 81
 
 /// This processor's share of `pax_scratch`.
