@@ -695,8 +695,8 @@ Physical writes and real-machine boots are not tested here. See
 [The live USB stick](docs/BOOT.md#the-live-usb-stick).
 
 For a desktop trial, add the bare word `pax.noblock` to the live entry.
-Internal disk controllers are left alone, USB storage still works, and
-programs can take the screen. Check `noblock 1` in `/proc/pax-boot`.
+Internal disk controllers are left alone and USB storage still works.
+Check `noblock 1` in `/proc/pax-boot`.
 A malformed or repeated option halts before PCI discovery.
 
 For a machine that resets with nothing on the screen, `boot/limine-triage.conf` builds a triage stick (px77d): with

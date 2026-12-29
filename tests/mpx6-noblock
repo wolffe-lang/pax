@@ -3,7 +3,7 @@
 # disk buses present. Build inputs can also be prepared on another host.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
-tier=native images= build_only=0 display=1 rows=
+tier=native images= build_only=0 display=0 rows=
 while [ "$#" -ne 0 ]; do
     case $1 in
         --tier) tier=${2:?}; shift ;;

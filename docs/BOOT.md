@@ -310,10 +310,9 @@ limit. `build/usb-linux/inputs.json` records package versions and digests.
 ### Try the desktop without attaching internal disks
 
 Add the bare word `pax.noblock` to the live USB entry's `cmdline:`. PAX
-leaves internal disk controllers alone, keeps USB storage available for
-logs, and still lets a desktop take the screen. Do not select `triage`
-for a desktop trial. The older `triage noblock` combination still skips
-internal disks during diagnostics; it does not enable `pax.noblock`.
+leaves internal disk controllers alone and keeps USB storage available for
+logs. The older `triage noblock` combination still skips internal disks
+during diagnostics; it does not enable `pax.noblock`.
 
 Use the exact lowercase spelling once, with no value. A duplicate,
 uppercase spelling, a value such as `=0` or `=yes`, a suffix, or a name
