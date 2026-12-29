@@ -7725,7 +7725,7 @@ jobs:
       - name: fetch limine (by digest)
         run: tools/fetch-limine
       - name: the guarded loads beside the probe, the plan's legs
-        run: tests/mpx6-latency $PAX_LEGS --accel tcg
+        run: tests/mpx6-latency --accel tcg $PAX_LEGS
       - name: count all three round trips on each KVM leg
         if: needs.plan.outputs.kvm == 'yes'
         run: |
@@ -7740,7 +7740,7 @@ jobs:
             build/mpx6-latency-kvm/l9.log
             build/mpx6-latency-kvm/runs.txt
             build/mpx6-latency-kvm/*/*/report.txt
-            build/mpx6-latency-kvm/*/*/serial.log*
+            build/mpx6-latency-kvm/*/*/serial*.log*
             build/mpx6-latency-kvm/*/*/pax-run
             build/mpx6-latency/probes.txt
             build/mpx6-latency/runs.txt

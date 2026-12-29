@@ -21,4 +21,19 @@ loads=$(python3 -I "$here/rows.py" --hop-loads)
 rc=0
 "$here/../mpx6-latency" --images "$images" "$@" --accel kvm --mem 1024 --loads "$loads" 2>&1 | tee "$images/l9.log" || rc=$?
 python3 -I "$here/l9-count.py" "$@" "$images/l9.log"
-exit "$rc"
+[ "$rc" = 0 ] || exit "$rc"
+# Use the same firmware and tier selection as L9. The suite defaults to
+# native, both firmware legs. An explicit selection overrides that pair.
+firmware=both
+while [ "$#" -gt 0 ]; do
+    case $1 in --firmware) firmware=$2;; --tier) :;; *) die "unknown argument $1";; esac
+    shift 2
+done
+[ "$firmware" != both ] || firmware='bios uefi'
+for tier in native release; do
+    elf=$images/$tier/kmain_console.elf
+    [ -s "$elf" ] || continue
+    for fw in $firmware; do
+        "$here/udp-wait" "$elf" "$images/$tier/wait-$fw" "$fw"
+    done
+done

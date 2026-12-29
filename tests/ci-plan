@@ -1203,7 +1203,7 @@ say(re.search(r"^      accel:\n        description: .*\n        type: choice\n  
 # original guard on TCG and require a separate, counted KVM comparison.
 lat = blocks['mpx6-latency']
 say("if: needs.plan.outputs.kvm == 'yes'" in lat and
-    'run: tests/mpx6-latency $PAX_LEGS --accel tcg' in lat and
+    'run: tests/mpx6-latency --accel tcg $PAX_LEGS' in lat and
     '          tools/kvm-open\n          tests/mpx6-latency.d/kvm $PAX_LEGS\n' in lat and
     'continue-on-error' not in lat,
     'P10 L9 runs under KVM on the planned legs after the TCG guard')
