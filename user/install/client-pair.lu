@@ -202,7 +202,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
     var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: copy old.client }
     let once = "start the installed system once"
     let left = package_work(root) else |_| "?"
-    if left.len != 0 {
+    if left == "?" {
         let what = if left == "?" then "{PACKAGE_WORK} cannot be read" else "package work is unfinished ({PACKAGE_WORK}/{left})"
         p.refuse = "{what}: {once}, so that the package client ends it, then upgrade again"
         return p
