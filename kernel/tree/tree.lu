@@ -1402,6 +1402,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     // is read the plain way, for asking could go on for ever, and the next window is one page. When the plain read
     // fails too the read ends as a plain one does, and asks no more.
     var once_more: u64 = 0
+    var under_way: u64 = 0
     if pg < last && pg + 1 == awaited && frame_of(i, pg) == 0 && page_standing(i, pg, size) == block.AWAY {
         if !page_room() { return 0 }
         crowded = CROWDED
@@ -1420,6 +1421,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         }
     } else if pg + 1 == awaited {
         once_more = kept & ASKED_AGAIN // still on its way
+        under_way = pg + 1
     }
     while pg < last {
         if frame_of(i, pg) != 0 {
@@ -1435,8 +1437,10 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         let writes = short && block.make_room(window * PAGE / volume.block_size(vol(i)))
         if pend != 0 || short {
             block.put_p1_word(RD_PAGE, pg + 1)
-            // the page itself, not only a lookup before it (pax#970)
-            let asked = if page_standing(i, pg, size) == block.COMING { ASKED | once_more } else { 0 }
+            // the page itself, not only a lookup before it (pax#970). One that was on its way when this start began and is
+            // gone was refused as `ask` looked at the disk: that ask counts too, or it would begin again at every start.
+            let stands = page_standing(i, pg, size)
+            let asked = if stands == block.COMING || (stands == block.AWAY && pg + 1 == under_way) { ASKED | once_more } else { 0 }
             block.put_p1_word(RD_WINDOW, window | asked | (if short { CROWDED } else { crowded }))
             if pend != 0 || writes { return wait_for(i, pg * PAGE, disk) }
             block.p1_off()
