@@ -275,7 +275,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
             if client.digest == new.rows[ci].digest && recovery.digest == new.rows[ri].digest { p.named = brought }
             return p
         }
-        if r.failed.len != 0 && (r.failed_sha == new.rows[ci].digest || client_release_of(r.failed) == release) {
+        if r.failed.len != 0 && r.failed_sha == new.rows[ci].digest {
             (mut p.lines).push("client: {r.active} is kept, both copies: the image brings {release}, and {r.failed} failed its trial on this system. A later image brings another; to try this one again, use the package maintenance prompt: install pxg={r.failed}")
             return p
         }
