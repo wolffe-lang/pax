@@ -50,7 +50,7 @@ def main(a):
         print('gaps', *gaps)
     elif a[:1] == ['script'] and len(a) > 4:
         objects = sorted((Path(o).name for o in a[4:]), key=str.encode)  # by name: a shell's own order changes with its locale
-        order, gaps = draw(int(a[1]), len(objects))
+        order, gaps = draw(min(int(a[1]), 1), len(objects))
         if not order:
             raise ValueError('seed 0 is boot/kernel.ld as it stands')
         Path(a[3]).write_text(script(Path(a[2]).read_text(), order, gaps, objects))
