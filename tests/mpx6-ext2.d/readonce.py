@@ -66,12 +66,19 @@ def disks(d):
     """(the volume read, the other one, r's blocks)"""
     out = []
     for name, mib, files in (("read", 96, {"which": b"read\n", "r": pattern(16 * MIB, ord("r")),
-                                           "s": pattern(8 * MIB, ord("s"))}),
+                                           "s": pattern(8 * MIB, ord("s")), "h": pattern(4 * MIB, ord("h"))}),
                              ("write", 64, {"which": b"write\n"})):
         seed = d / f"seed-{name}"
         seed.mkdir()
         for f, data in files.items():
-            (seed / f).write_bytes(data)
+            with open(seed / f, "wb") as out_file:
+                if f != "h":
+                    out_file.write(data)
+                    continue
+                for at in range(0, len(data), 8192):  # every other block a hole: no two blocks of it adjoin
+                    out_file.seek(at)
+                    out_file.write(data[at:at + 4096])
+                out_file.truncate(len(data))
         img = d / f"{name}.img"
         M["mkfs"](seed, img, mib)
         shutil.rmtree(seed)
@@ -136,6 +143,9 @@ def judge(row, text, problem=""):
                        for c, v in per.items()) + f" want at most {most} for a block")
         wrong = [g[:5] for g in got if g[2] != MIB or g[3] or not g[4]]
         bound("RIGHT", bool(got) and not wrong, f"wrong={wrong[:3]}")
+        if scene == "quiet":
+            h = re.findall(r"^ONCE holes call=(\d+)k bytes=(\d+) errno=(-?\d+) right=(\d) us=\d+$", text, re.M)
+            bound("HOLES", h == [(c, str(2 * MIB), "0", "1") for c in ("64", "1024")], f"{h}")
         for c, v in per.items():
             if len(v) < FEWEST:
                 end.append(f"{len(v)} MiB in calls of {c}k")
@@ -209,6 +219,9 @@ def check_images(d):
     for k, b in ((BAD, block), (BAD + 1, nxt)):
         if raw[b * 4096:(b + 1) * 4096] != want[k * 4096:(k + 1) * 4096]:
             bad.append(f"block {k} of r is not at {b}")
+    at = [block_of(M["run"](["debugfs", "-R", f"bmap /h {k}", img])) for k in range(4)]
+    if at[1] or at[3] or not at[0] or not at[2]:
+        bad.append(f"h's blocks 0 to 3 are {at}, want every other one a hole")
     img.unlink()
     other.unlink()
     return bad
@@ -221,11 +234,13 @@ HALT = ("block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, {} 
 def selftest():
     bad = []
 
-    def made(blocks=300, under=0, looks=0, at=1024, right=1, n=16, warm=WARM, err=0):
+    def made(blocks=300, under=0, looks=0, at=1024, right=1, n=16, warm=WARM, err=0, holes=1):
         lines = "ONCE layout ok\nONCE counters ok\n" + (f"ONCE warm wrote={warm} ms=90\n" if warm else "")
         for c, k in ((64, 8), (1024, n)):
             lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under if c == at else 0} looks={looks if c == at else 0} "
                              f"under_us={under * 90} us=9000 wrote=1048576\n" for i in range(k))
+        if not warm:
+            lines += "".join(f"ONCE holes call={c}k bytes=2097152 errno=0 right={holes} us=9000\n" for c in (64, 1024))
         return lines + f"ONCE writer wrote=99999999 err={err} status=0 reads_ms=900\nONCE DONE\n" + HALT.format(0)
 
     def says(row, text, problem=""):
@@ -241,6 +256,8 @@ def selftest():
             ("right, other", says("other-4", good), set()),
             ("quiet", says("quiet-1", made(blocks=260, warm=0)), set()),
             ("quiet, three times", says("quiet-1", made(blocks=770, warm=0)), {"ONCE"}),
+            ("quiet, a hole's bytes wrong", says("quiet-4", made(blocks=260, warm=0, holes=0)), {"HOLES"}),
+            ("quiet, no holes read", says("quiet-4", made(blocks=260, warm=0).replace("ONCE holes call=1024k", "ONCE x")), {"HOLES"}),
             ("257 a block", says("same-1", made(blocks=65532)), {"ONCE"}),
             ("just over", says("same-1", made(blocks=2049)), {"ONCE"}),
             ("just in", says("same-1", made(blocks=2048)), set()),
