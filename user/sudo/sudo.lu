@@ -1760,13 +1760,17 @@ fn pad(n: int, blank: bool) -> str {
 
 // ---- small things ----------------------------------------------------
 
+/// `s` without the blanks around it. It compares bytes: the first or last
+/// byte of a longer character is no blank, and a slice of `s` that ended
+/// inside one would stop the program.
 fn trim(s: str) -> str {
+    let raw = s.bytes()
     var b = 0
-    var e = s.len
-    while b < e && (s[b..b + 1] == " " || s[b..b + 1] == "\t" || s[b..b + 1] == "\n") {
+    var e = raw.len
+    while b < e && (raw[b] == 32 as byte || raw[b] == 9 as byte || raw[b] == 10 as byte) {
         b += 1
     }
-    while e > b && (s[e - 1..e] == " " || s[e - 1..e] == "\t" || s[e - 1..e] == "\r" || s[e - 1..e] == "\n") {
+    while e > b && (raw[e - 1] == 32 as byte || raw[e - 1] == 9 as byte || raw[e - 1] == 13 as byte || raw[e - 1] == 10 as byte) {
         e -= 1
     }
     s[b..e]
