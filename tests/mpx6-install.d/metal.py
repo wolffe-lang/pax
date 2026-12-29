@@ -61,6 +61,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import secrets
 import shutil
 import socket
@@ -77,7 +78,6 @@ work.mkdir(parents=True, exist_ok=True)
 D = repo/'tests/mpx6-install.d'
 dt = inputs/'build/disktools'
 full = inputs/'build/full'
-cache = Path(os.environ.get('PAX_CACHE', repo/'.pax-cache'))
 kernel = Path((dt/'native.elf.path').read_text().strip())
 t_leg = time.monotonic()
 result = {'leg': 'px78 metal install', 'kernel': str(kernel)}
@@ -138,10 +138,10 @@ def extents_sha(p):
 # --- the live stick ---------------------------------------------------------
 
 LIVE = work/'live'
-LIMINE = cache/'limine-12.9.1'
 
 
 def build_stick():
+    LIMINE = Path(runpy.run_path(str(repo/'tools/mkdisk'))['limine_dir']())
     if LIVE.exists():
         shutil.rmtree(LIVE)
     for d in ['bin', 'boot/EFI/BOOT', 'boot/limine', 'etc', 'root', 'home/pax', 'dev', 'proc', 'sys', 'tmp',

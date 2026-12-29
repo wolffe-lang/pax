@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -44,7 +45,7 @@ part=os.environ.get('PAX_INSTALL_PART_SOURCE')
 part_binary=source/'bin/paxpart'
 dt=lane/'build/disktools';full=lane/'build/full'
 kernel=Path((dt/(os.environ.get('PAX_INSTALL_TIER','native')+'.elf.path')).read_text().strip())
-cache=Path(os.environ.get('PAX_CACHE',repo/'.pax-cache'))
+limine=Path(runpy.run_path(str(repo/'tools/mkdisk'))['limine_dir']())
 
 def run(args,ok=True):
     p=subprocess.run([str(x) for x in args],capture_output=True)
@@ -101,7 +102,7 @@ if full_tree:
     os.symlink('scent',source/'bin/grep')
 shutil.copyfile(kernel,source/'boot/pax')
 for src,dst in [('BOOTX64.EFI','boot/EFI/BOOT/BOOTX64.EFI'),('limine-bios.sys','boot/limine/limine-bios.sys')]:
-    shutil.copyfile(cache/'limine-12.9.1'/src,source/dst)
+    shutil.copyfile(limine/src,source/dst)
 (source/'boot/limine/limine.conf').write_text('old source configuration must be replaced\n')
 (source/'etc/passwd').write_text('root:x:0:0:root:/:/bin/pelt\npax:x:1000:1000:pax:/home/pax:/bin/pelt\n')
 (source/'etc/group').write_text('root:x:0:\npax:x:1000:\n')
