@@ -2121,6 +2121,12 @@ The line is kept after exit 0 too: a client that must still answer 0 while PAX s
 says it that way. Exit 10 without the line blocks, as every other exit does. All that the
 program says still goes to the console.
 
+A program that outlasts the time limit is not stopped, and the start stays blocked until a
+restart. While the prompt waits, init goes on passing its lines to the console, so it can
+finish its work, and says when it has ended and with which exit. A notice it gives then is
+shown at the prompt and named as one that no login will show: this start reaches no login,
+and the next one finds `/run` empty.
+
 The kernel command-line word `pax.maintenance=pxg` selects maintenance rather
 than ordinary startup. It does not authorize a login. After recovery, or on an
 unmanaged disk with the recovery program present, the console requires the
