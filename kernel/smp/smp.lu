@@ -616,7 +616,6 @@ pub fn runners_mask() -> u64 {
 pub fn resched(i: u64) {
     percpu.revoke(record(i), 0) // px259 (Car 3b): a reschedule is a return duty: whatever permit is open there
     percpu.put_poked(record(i), 1)
-    note_poked(i, true)
     apic.send_fixed(apic_of(i), RESCHED_VECTOR)
 }
 
@@ -628,7 +627,6 @@ pub fn took_resched() {
     apic.eoi()
     percpu.count(percpu.RESCHED)
     percpu.put_poked(percpu.mine(), 0)
-    note_poked(percpu.index(), false)
 }
 
 // share's masks (kernel/sched's `share`), boot/sched.S's pax_cpu_masks: word M_IDLE bit i, processor i's CURRENT is an
