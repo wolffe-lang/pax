@@ -3323,6 +3323,7 @@ fn process_ends(l: u64, st: u64) {
         wake_kmain() // px67: the run list's last command (init) has ended
     }
     if me != 0 {
+        forget_image(l)
         // px48: a controlling process's end hangs its terminal up: the
         // foreground group is sent SIGHUP (measured: not SIGCONT) and the
         // console belongs to no session (XSH _exit, XBD 11.1.3).
@@ -3678,6 +3679,48 @@ fn reparent(c: u64, me: u64) {
 /// and address space are reaped later, in thread context.
 pub fn end_current(_f: u64) -> u64 {
     end_with(_f, 0)
+}
+
+// The program that opened a console device. This word belongs to the
+// process (threads share it), not its address space (vfork borrows it).
+const A_SEAT_IMAGE: u64 = 6103
+
+fn set_image(a: u64, v: u64) {
+    // # Safety: `a` is a live process area, word 6103 < 6144.
+    unsafe { ((a + A_SEAT_IMAGE * 8) as *u64).write_volatile(v) }
+}
+
+fn image_of(a: u64) -> u64 {
+    // # Safety: as `set_image`.
+    unsafe { ((a + A_SEAT_IMAGE * 8) as *u64).read_volatile() }
+}
+
+/// Only an open can allocate an identity; a check never can.
+pub fn seat_image(create: bool) -> u64 {
+    let a = proc_area(cur())
+    let old = image_of(a)
+    if old != 0 || !create || !display.up() { return old }
+    let fresh = display.next_image()
+    set_image(a, fresh)
+    fresh
+}
+
+/// Under the kernel lock. Drop queue ownership before this process's
+/// descriptors can ever be mistaken for fresh readers of the same slots.
+fn forget_image(l: u64) {
+    if !has_area(l) { return }
+    let a = own_area(l)
+    let id = image_of(a)
+    if id == 0 { return }
+    set_image(a, 0)
+    display.retire(id)
+    wake_pipes()
+}
+
+/// One process leaves the console, not necessarily its whole session.
+pub fn seat_leave() {
+    if display.scoped() && display.holder() == self_pid() { display_back(display.SESSION) }
+    forget_image(self_lead())
 }
 
 /// The display given back to the console, whoever holds it, for `cause`
@@ -4443,6 +4486,8 @@ pub fn vfork_wait(f: u64, s: u64) -> u64 {
 /// program's; the FS base 0. IF clear (a system call).
 pub fn exec_current(cr3: u64, entry: u64, usp: u64, name: u64, len: u64) {
     let c = cur()
+    forget_image(c)
+    if display.pending(self_pid()) { display.admit(0) }
     let old = field(c, offset_of(Thread, cr3))
     let owned = field(c, offset_of(Thread, owns))
     put_field(c, offset_of(Thread, trace_epoch), field(c, offset_of(Thread, trace_epoch)) + 1)
@@ -5564,6 +5609,7 @@ pub fn setsid() -> u64 {
     if group_exists(p, 0) {
         return 0
     }
+    if ctty_of(me) == CONSOLE { seat_leave() }
     put_field(me, offset_of(Thread, pgid), p)
     put_field(me, offset_of(Thread, sid), p)
     put_field(me, offset_of(Thread, ctty), 0)
@@ -5673,11 +5719,16 @@ fn tty_leaves(t: u64) {
     if sid == 0 {
         return
     }
+    if t == CONSOLE {
+        if display.scoped() { display_back(display.SESSION) }
+        display.console_left()
+    }
     set_tsid(t, 0)
     set_tpgrp(t, 0)
     var l: u64 = FIRST
     while l < top() {
         if field(l, offset_of(Thread, sid)) == sid && field(l, offset_of(Thread, ctty)) == t {
+            if t == CONSOLE && live_leader(l) { forget_image(l) }
             put_field(l, offset_of(Thread, ctty), 0)
         }
         l += 1
@@ -5761,6 +5812,7 @@ pub fn drop_tty_of(t: u64) -> u64 {
         tty_leaves(t)
         hangup_group(fg, true)
     } else {
+        if t == CONSOLE { seat_leave() }
         put_field(me, offset_of(Thread, ctty), 0)
     }
     0
@@ -6252,6 +6304,7 @@ fn ru_add(a: u64, i: u64, d: u64) {
 
 /// px115: the start tick in the process area at `a` (`A_BORN`).
 fn born_put(a: u64, t: u64) {
+    set_image(a, 0) // new process or clone, not the parent’s image identity
     // # Safety: `a` is a process area (PROC_AREA bytes, 6144 words); A_BORN = 6094 < 6144.
     unsafe { ((a + A_BORN * 8) as *u64).write_volatile(t) }
 }
