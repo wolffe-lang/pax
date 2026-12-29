@@ -2137,6 +2137,10 @@ the block buffers directly, as before. It comes to `prime_read` when it does not
 its blocks is neither there nor coming. The 256 rounds stay above all of it: a disk that never answers,
 a cache with one usable buffer a round, and a writer that takes every buffer that comes free still end there.
 
+A read starts again about once for each request that ends, on a virtio disk once a block, so what a start costs is what a
+quiet read costs. A start therefore looks at each block once (`kernel/block`'s `prefetch`: here, coming, or PREFETCH_AWAY,
+and only then are the clean buffers counted), and a short read asks for its read-ahead at its first start alone.
+
 A touch of a mapped file and a program's start fetch a page at a time (`prefetch`), with at most 64 waits of their own for
 each. They ask for no more than fits either; when nothing fits, waiting writes go first, and when there are none the page
 is read under the lock at once. Before, page and lookups took each other's buffer through all 64 waits: a program of 200
