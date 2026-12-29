@@ -8,7 +8,10 @@ import unittest
 class Gate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.check = staticmethod(runpy.run_path(str(Path(__file__).with_name('gate.py')))['judge'])
+        gate = runpy.run_path(str(Path(__file__).with_name('gate.py')))
+        cls.check = staticmethod(gate['judge'])
+        cls.end = staticmethod(gate['judge_end'])
+        cls.ends = gate['ENDS']
 
     def test_order(self):
         ok = 'PROBE rescue\ninit: package recovery complete\nPROBE service clean\npax login: '
@@ -66,7 +69,7 @@ class Gate(unittest.TestCase):
     def test_authenticated_only(self):
         ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
               'Package rescue> retry\nMaintenance root password: \n'
-              'Maintenance: init, install, upgrade, remove, status, verify, rescue, exit. Root is /.\n'
+              'Maintenance: init, install, upgrade, remove, status, verify, rescue, exit, restart, poweroff. Root is /.\n'
               'Package maintenance> autoremove\n'
               'Unknown maintenance command\nPackage maintenance> upgrade molt\nPROBE upgrade molt\npxg exit 0\n'
               'Package maintenance> status --root /elsewhere\n'
@@ -80,6 +83,38 @@ class Gate(unittest.TestCase):
                     ok.replace('install, upgrade, remove', 'install, remove')):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.check('auth', bad)
+
+    def test_ends(self):
+        self.assertEqual(len(self.ends), 13)
+        for case in self.ends:
+            word, prompt, *state = case.split('-')
+            at = 'Package maintenance> ' if prompt == 'maintenance' else 'Package rescue> '
+            first = ('Maintenance: init, install, upgrade, remove, status, verify, rescue, exit, restart, poweroff. '
+                     'Root is /.\n' if prompt == 'maintenance' else
+                     'Package rescue: status, help, retry, restart, poweroff. For offline repair, boot rescue media.\n')
+            again = ' Package recovery runs again at the next start.'
+            said = {'restart': 'Restarting.', 'poweroff': 'Powering off.'}[word] + ('' if state == ['none'] else again)
+            program = {'restart': 'reboot', 'poweroff': 'poweroff'}[word]
+            who = program if prompt == 'handoff' else 'init'
+            how = 'restarting' if word == 'restart' else 'halting'
+            stays = state in (['missing'], ['unsafe'])
+            last = (f'Cannot {word}: /bin/{program} is missing or unsafe\nPackage rescue> ' if stays else
+                    f'PAX: the end\nuser: {who} pid 1 reboot(2): the volumes written and marked clean; {how}\n')
+            ok = f'{first}{at}{word} now\n{word} takes no argument\n{at}{word}\n{said}\n{last}'
+            with self.subTest(case=case):
+                self.end(case, ok)
+            wrong = [ok.replace(said + '\n', said + ' Done.\n'), ok.replace(f'{word} takes no argument\n', ''),
+                     ok.replace(', restart, poweroff', ''), ok + 'pax login: ', 'PROBE service clean\n' + ok,
+                     ok + 'PANIC\n', ok.replace(f'{at}{word}\n', ''),
+                     ok.replace(said, said + again) if state == ['none'] else ok.replace(again, '')]
+            if stays:
+                wrong += [ok.replace('unsafe\nPackage rescue> ', 'unsafe\n'), ok.replace('/bin/' + program, '/bin/pxg')]
+            else:
+                wrong += [ok.replace(how, 'resting'), ok.replace('marked clean;', 'marked clean (an I/O error: 5);'),
+                          ok.replace('user: ', 'user: x'), ok.replace('user: ', 'user- '), ok + at]
+            for n, bad in enumerate(wrong):
+                with self.subTest(case=case, bad=n), self.assertRaises(ValueError):
+                    self.end(case, bad)
 
 
 if __name__ == '__main__':

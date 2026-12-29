@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -42,6 +43,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(argv[1], "rescue") || !valid("recovering-v1")) return 32;
+    if (!access("/stall", F_OK)) {
+        /* A recovery program that never ends and does not leave when asked. */
+        signal(SIGTERM, SIG_IGN);
+        puts("PROBE stall");
+        fflush(stdout);
+        for (;;) pause();
+    }
     if (!access("/refuse", F_OK)) {
         puts("PROBE refuse");
         return 9;
