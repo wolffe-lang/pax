@@ -51,6 +51,12 @@ NOTICES = {
     'notice-137': (137, LINE, None),
 }
 CASES += NOTICES
+# A recovery program that is slower than init waits, then says more than a pipe holds (65536 bytes) and ends properly: its
+# exit, what it says, and the notice in it. There is no login in such a start, and /run is empty at the next one.
+FLOOD, FLOODS, LAST = 'rescue: a line of forty bytes, no more...', 4000, 'rescue: the last line'
+TALK = f'{FLOOD}\n'.encode() * FLOODS + b'%s' + LAST.encode() + b'\n'
+LATES = {'late-0': (0, TALK % b'', None), 'late-10': (10, TALK % LINE, LOST + 'io-read')}
+CASES += LATES
 SHOWN = 'PAX: '
 DO = 'What to do: install the old kernel version again while it can still be fetched, or let the new kernel pass its trial.'
 
@@ -181,6 +187,29 @@ def judge_notice(case, text, again=False):
         need(re.fullmatch('[ -~]+', shown), 'the notice moves the terminal')
 
 
+def judge_late(case, text):
+    """One start whose recovery program went on after the time limit, up to the restart typed at the prompt."""
+    def need(ok, reason):
+        if not ok:
+            raise ValueError(reason)
+
+    code, _, line = LATES[case]
+    text = re.sub(r'\x1b\[[0-9;?=<>]*[A-Za-z]', '', text).replace('\r', '')
+    blocked = '\nRecovery blocked: rescue timed out; reboot required\n'
+    ended = f'\ninit: rescue exited {code} after the time limit; reboot required\n'
+    lost = f'\n{SHOWN}{line}\n{DO}\ninit: this notice came after the time limit; no login will show it\n'
+    need('PANIC' not in text and 'PROBE service' not in text and 'login: ' not in text, 'panic or ordinary startup')
+    need('PROBE rescue' in text, 'the recovery program stopped in the middle of its work')
+    need(text.count(FLOOD) == FLOODS and text.count('\n' + LAST + '\n') == 1, 'a line of the recovery program was swallowed')
+    seq = [blocked, 'Package rescue> status', blocked, 'Package rescue> ', FLOOD, '\n' + LAST + '\n', 'PROBE rescue', ended,
+           *([lost] if line else []), 'Package rescue> status', blocked, 'Package rescue> restart']
+    at = 0
+    for s in seq:
+        need(s in text[at:], f'missing or late: {s!r}')
+        at = text.index(s, at) + len(s) - s.endswith('\n')
+    need(line or DO not in text, 'a notice that nobody gave')
+
+
 def run(args, data=b'', codes=(0,)):
     p = subprocess.run(list(map(str, args)), input=data, capture_output=True, timeout=180)
     if p.returncode not in codes:
@@ -200,8 +229,10 @@ def boot(options, case, console):
     (tree / 'etc/group').write_text('root:x:0:\n')
     (tree / 'etc/hostname').write_text('pax\n')
     ends = case.split('-') if case in ENDS else ['', '', '']
-    if case in NOTICES:
-        (tree / 'answer').write_bytes(b'%d\n%s' % NOTICES[case][:2])
+    if case in NOTICES or case in LATES:
+        (tree / 'answer').write_bytes(b'%d\n%s' % {**NOTICES, **LATES}[case][:2])
+    if case in LATES:
+        (tree / 'late').touch()
     if case not in ('fresh', 'auth', 'unconfigured', 'eof', 'interrupt', 'ordinary') and ends[-1] != 'none':
         state = tree / 'var/lib/paxage'
         if case == 'invalid':
@@ -280,6 +311,21 @@ def boot(options, case, console):
                     raise ValueError('the machine did not end')
                 for _ in range(5):
                     con.pump(0.1)
+        elif case in LATES:
+            if not con.wait('Package rescue> ', 360):
+                raise ValueError('missing console receipt: Package rescue> ')
+            # The prompt answers while the program still works, and after it.
+            con.type('status')
+            expect('Recovery blocked: ')
+            if not con.wait('PROBE rescue', 180):
+                raise ValueError('the recovery program stopped in the middle of its work')
+            expect('init: rescue exited ')
+            expect('Package rescue> ')
+            con.type('status')
+            expect('Recovery blocked: ')
+            expect('Package rescue> ')
+            con.type('restart')
+            expect(r'reboot\(2\): the volumes written')
         elif case in NOTICES and NOTICES[case][2] is not None:
             login(con)
         elif case in ('order', 'fresh', 'ordinary'):
@@ -330,6 +376,19 @@ def boot(options, case, console):
     text = data.decode(errors='replace')
     if not re.search(r'^root: .* on /: ext3, read-write, data=ordered\r?$', text, re.M):
         raise ValueError('no writable ordered ext3 root receipt')
+    if case in LATES:
+        judge_late(case, text)
+        run(['e2fsck', '-fn', disk])
+        for name in ('answer', 'late'):
+            run(['debugfs', '-w', '-R', 'rm /' + name, disk])
+        con = console(top / 'next', iso, disk)
+        try:
+            if not con.wait('pax login: ', 60):
+                raise ValueError('the next start did not reach the login')
+        finally:
+            con.quit()
+        judge('order', (top / 'next/serial.log').read_bytes().decode(errors='replace'))
+        return
     if case in NOTICES:
         judge_notice(case, text)
         if case != 'notice-10':
