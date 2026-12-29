@@ -1199,6 +1199,14 @@ say("      kvm: ${{ steps.plan.outputs.kvm }}\n" in blocks["plan"] and "        
     "P10 the plan reads the dispatch's accel input and hands kvm to the jobs")
 say(re.search(r"^      accel:\n        description: .*\n        type: choice\n        options: \[kvm, tcg\]\n        default: kvm\n", wf, re.M) is not None,
     "P10 the dispatch's accel input: kvm by default, tcg to run every suite on TCG")
+# L9 was skipped on both firmware legs in a passing all-tier job. Keep the
+# original guard on TCG and require a separate, counted KVM comparison.
+lat = blocks['mpx6-latency']
+say("if: needs.plan.outputs.kvm == 'yes'" in lat and
+    'run: tests/mpx6-latency $PAX_LEGS --accel tcg' in lat and
+    '          tools/kvm-open\n          tests/mpx6-latency.d/kvm $PAX_LEGS\n' in lat and
+    'continue-on-error' not in lat,
+    'P10 L9 runs under KVM on the planned legs after the TCG guard')
 # The host model must run before the large installer builds, even on the
 # smoke tier. The two signed steps require KVM and both firmware images.
 installer = open(os.path.join(ROOT, 'tests/mpx6-install')).read()
