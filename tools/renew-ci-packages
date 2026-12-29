@@ -14,11 +14,10 @@ import json
 import lzma
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -299,7 +298,7 @@ def resolve(request, index, image):
 
 def requested(workflow):
     text = workflow.read_text()
-    commands = re.findall(r'^          python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" (.+)$', text, re.M)
+    commands = re.findall(r'^          python3 -I tools/ci-packages install \.pax-runner-debs (.+)$', text, re.M)
     sets = sorted({tuple(sorted(words.split())) for words in commands})
     if not sets or any(not all(SAFE.fullmatch(p) for p in names) for names in sets):
         raise Invalid('no valid runner package requests in the workflow')
@@ -320,7 +319,8 @@ def main():
         downloads = args.downloads or Path(tmp)
         downloads.mkdir(parents=True, exist_ok=True)
         sbom = downloads / (args.runner.replace('/', '-') + '.zip')
-        fetch(f'https://github.com/actions/runner-images/releases/download/{args.runner}/sbom.ubuntu-24.04.json.zip', sbom)
+        release_url = 'https://github.com/actions/runner-images/releases/download/' + quote(args.runner, safe='')
+        fetch(f'{release_url}/sbom.ubuntu-24.04.json.zip', sbom)
         with sbom.open('rb') as f:
             sbom_sha = hashlib.file_digest(f, 'sha256').hexdigest()
         image = image_status(sbom)
