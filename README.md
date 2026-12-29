@@ -518,7 +518,7 @@ router, which forwards nothing to it: nothing outside the LAN reaches it.
   by the terminal and its session, or with no terminal by the program that ran it.
 
   pelt's prompt uses the system hostname. The installer saves it in `/etc/hostname`; PAX reads it at boot
-  and uses `pax` if the file is absent or invalid. Upgrades leave the file alone; PAX's own `ssh`
+  and uses `pax` if the file is absent or invalid. Upgrades leave the file alone. Not yet: PAX's own `ssh`
   (burrow's client) asks for no terminal, so from PAX to another machine a session has none.
 
   At the console, `sudo` works as anywhere. git's
