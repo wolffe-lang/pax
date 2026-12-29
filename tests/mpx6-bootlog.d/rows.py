@@ -568,6 +568,11 @@ def rows_armed(fw, cpio):
 EARLY = bytes.fromhex('90 91 92 93 94 95 96 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1f 20 21 28 23 24 25 22')
 
 
+def map_tail(text):
+    return re.search(r'^memory: ([1-9][0-9]*) entries, .*\n'
+                     r'memory tail: base (0x[0-9a-f]{16}) length (0x[0-9a-f]{16}) type ([0-9]+)$', text, re.M)
+
+
 def rows_post(fw, plain):
     # P1: the POST codes: every byte written to port 0x80 (QEMU's isa-debugcon there): 0x11 … 0x88, the
     # stages in order, the last eight such bytes written (the firmware writes its own codes first).
@@ -588,6 +593,11 @@ def rows_post(fw, plain):
         say(f'PASS P2 {fw}: early POST sequence: ' + trace.hex(' '))
     if not booted(f'P1 {fw}', text):
         return
+    tail = map_tail(text)
+    if not tail or not int(tail[3], 16):
+        fail(f'P6 {fw}', 'no last memory region after the entry count')
+    else:
+        say(f'PASS P6 {fw}: {tail[1]} entries, last {tail[2]} length {tail[3]} type {tail[4]}')
     if ours[-8:] != want:
         fail(f'P1 {fw}', 'port 0x80 saw ' + ' '.join(f'{v:02x}' for v in vals[-24:]))
     else:
