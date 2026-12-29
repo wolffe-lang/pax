@@ -57,11 +57,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TOOLS = ROOT / "tools"
 MIB = 1 << 20
-# A boot's limit. The emulator runs the same kernel source up to 2.8 times slower at four processors when its code is
-# linked at other addresses (55 bytes never run, put before it, were enough), so a tight clock here fails a change for
-# where it was linked. The slowest boot measured, on the slowest of three hosts, took 398 s: half as much again. A guest
-# that stops prints nothing more and still fails, by name, at the limit; PACE (below) shows the time.
-BOOT_S = 600
+# A boot's limit. A guest that stops prints nothing more and fails here, by name; PACE (below) shows the time of one that
+# does not. With each block asked for once (pax#1208) the two slowest rows took 50 s at the most, under the emulator with
+# four processors; a read that started over 256 times had taken a boot to 398 s. The same source can run up to 2.8 times
+# slower when its code is linked at other addresses, so the limit stays well above what is measured.
+BOOT_S = 240
 QUIT_S = 20
 SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
@@ -530,7 +530,7 @@ def selftest():
         bad.append("the pattern")
     import contextlib, io
     a, b = [("OTHER-after1", "ok", "bytes=1048576 errno=0 at_ms=133842")], [("OTHER-after1", "ok", "bytes=1048576 errno=0 at_ms=53190")]
-    for seen, want in (({"4": a, "1": b}, "4 133.8 s, 1 53.2 s, ratio 2.52 "), ({"4": [("OTHER-after1", "bad", "no read")], "1": b}, "the limit is 11.3, so look for a stop first"), ({"1": b}, "")):
+    for seen, want in (({"4": a, "1": b}, "4 133.8 s, 1 53.2 s, ratio 2.52 "), ({"4": [("OTHER-after1", "bad", "no read")], "1": b}, "the limit is 4.5, so look for a stop first"), ({"1": b}, "")):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             pace("t", seen, "4", "1", "OTHER-after1")
