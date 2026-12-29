@@ -51,6 +51,7 @@ STATE, RECORD = 'var/lib/paxage', 'var/lib/paxage/client'
 MODEL, SERIAL = 'PAX PAIR DISK', 'PAX-PAIR-1'
 PASSWORD = 'pair-' + secrets.token_hex(6)
 MANY = 1500
+PROMPT = r'root@\S* \S+# '
 failed = 0
 
 # --- the table ----------------------------------------------------------------------------------------------------------
@@ -541,12 +542,15 @@ class Guest:
         self.need('pax login: ', 240)
         self.line('root')
         self.need('[Pp]assword: ', 60)
+        at = len(self.text())
         self.line(PASSWORD)
-        for _ in range(20):
-            time.sleep(1)
+        # Nothing is typed before the prompt is there: what comes early is read in part only. The command has no quotes, so that
+        # none can stay open, and its own echo never looks like its answer.
+        self.need(PROMPT, 180, at)
+        for _ in range(5):
             at = len(self.text())
-            self.line("echo READY''-$?")
-            if self.wait(r'^READY-\d+$', 3, at):
+            self.line('echo READY-$?')
+            if self.wait(r'^READY-\d+$', 20, at):
                 return
         raise RuntimeError(f'{self.name}: no shell: {self.text()[-600:].replace(PASSWORD, "[removed]")}')
 
@@ -1306,6 +1310,10 @@ def selftest():
         check('exits, one missing', 'read', 'refused')
     except RuntimeError:
         check('exits, one missing', 'refused', 'refused')
+    # A shell's prompt, as consoles showed it; not what is typed at it, nor the login's own lines.
+    for text, there in (('Password: \nroot@? /# ', True), ("'-root@? /# echo", True), ('pax login: root\nPassword: ', False), ('> poweroff', False)):
+        check(f'prompt {text[-12:]!r}', re.search(PROMPT, text) is not None, there)
+    check('the probe', (re.search(r'^READY-\d+$', 'root@? /# echo READY-$?', re.M), bool(re.search(r'^READY-\d+$', 'echo READY-$?\nREADY-0', re.M))), (None, True))
     # A cut is found by asking few of many points, and a disk at a point has the last durable write of each sector.
     for n, at in ((1, 0), (5000, 0), (5000, 3333), (5000, 5000)):
         asked = []
