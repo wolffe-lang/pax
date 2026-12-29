@@ -3,7 +3,7 @@
 # disk buses present. Build inputs can also be prepared on another host.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
-tier=native images= build_only=0 display=0 rows=
+tier=native images= build_only=0 display=0 rows= accel=tcg
 while [ "$#" -ne 0 ]; do
     case $1 in
         --tier) tier=${2:?}; shift ;;
@@ -11,6 +11,7 @@ while [ "$#" -ne 0 ]; do
         --only-build) build_only=1 ;;
         --without-display) display=0 ;;
         --rows) rows=${2:?}; shift ;;
+        --accel) accel=${2:?}; shift ;;
         *) die "unknown argument: $1" ;;
     esac
     shift
@@ -46,4 +47,4 @@ flags=()
 if [ "$display" != 1 ]; then flags+=(--without-display); fi
 if [ -n "$rows" ]; then flags+=(--rows "$rows"); fi
 exec python3 -I "$PAX_ROOT/tests/mpx6-noblock.d/boot.py" --inputs "$images" --out "$out" \
-    --qemu "${PAX_QEMU:-qemu-system-x86_64}" --ovmf "$code" --vars "$vars" ${flags[@]+"${flags[@]}"}
+    --qemu "${PAX_QEMU:-qemu-system-x86_64}" --ovmf "$code" --vars "$vars" --accel "$accel" ${flags[@]+"${flags[@]}"}

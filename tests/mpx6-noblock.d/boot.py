@@ -28,6 +28,7 @@ ROWS = (
     ('bad-screen', 1, 'PAX.NOBLOCK', 'screen'),
 )
 TRIAL = ('trial-line', 4, 'pax.noblock', 'trial')
+UNGUARDED = ('unguarded', 1, '', 'guard')
 
 
 def tools(*command):
@@ -173,7 +174,7 @@ def boot(a, scratch, name, ncpu, words, mode):
     # The socket is relative to QEMU's cwd so it stays within sockaddr_un's limit.
     address = scratch / 'qmp.sock'
     address.unlink(missing_ok=True)
-    args = [a.qemu, '-machine', 'q35', '-cpu', 'max', '-accel', 'tcg', '-m', '512', '-smp', str(ncpu),
+    args = [a.qemu, '-machine', 'q35', '-cpu', 'max', '-accel', a.accel, '-m', '512', '-smp', str(ncpu),
             '-display', 'none', '-monitor', 'none', '-serial', 'none' if silent else f'file:{log}', '-nic', 'none', '-no-reboot',
             '-qmp', 'unix:qmp.sock,server=on,wait=off',
             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={a.ovmf}',
@@ -303,12 +304,13 @@ def main():
     for opt in ('ovmf', 'vars', 'qemu'):
         p.add_argument('--' + opt, required=True)
     p.add_argument('--without-display', dest='display', action='store_false')
-    p.add_argument('--rows', help='comma-separated subset, including the optional trial-line row')
+    p.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
+    p.add_argument('--rows', help='comma-separated subset; trial-line and unguarded are opt-in')
     a = p.parse_args()
     suite = ROWS
     if a.rows:
         selected = a.rows.split(',')
-        suite = tuple(row for row in (*ROWS, TRIAL) if row[0] in selected)
+        suite = tuple(row for row in (*ROWS, TRIAL, UNGUARDED) if row[0] in selected)
         if len(suite) != len(selected):
             p.error('unknown or duplicate row')
     for tool in (a.qemu, 'mkfs.fat', 'mcopy', 'mmd'):
