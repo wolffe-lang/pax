@@ -34,6 +34,19 @@ static struct buffer {
 _Static_assert(sizeof fb == 64, "BUFFER size");
 static const char *const names[] = {"/dev/display0", "/dev/keys0", "/dev/mouse0"};
 
+/* No end is silent. A fault nobody expects, or a call that never returns,
+ * is said on a line of its own, before the harness gives up at 30 s. Forked
+ * children keep the fault handler, not the deadline; exec drops the handler. */
+#define DEADLINE 25
+static const char *running = "?";
+static void unexpected(int sig) {
+    char line[96];
+    int n = snprintf(line, sizeof line, "SEAT error line=0 errno=0: %s: %s\n", running,
+                     sig == SIGALRM ? "still running at its deadline" : sig == SIGBUS ? "bus error" : "segmentation fault");
+    if (write(1, line, n) != n) _exit(86);
+    _exit(80);
+}
+
 static int device(int i) {
     return open(names[i], (i ? O_RDONLY : O_RDWR) | O_NONBLOCK);
 }
@@ -110,6 +123,7 @@ static void hold(void) {
 static void sync_console(const char *mark) {
     char c;
     puts(mark);
+    alarm(DEADLINE);
     CHECK(read(0, &c, 1) == 1 && c == '\n');
 }
 
@@ -256,7 +270,7 @@ static void kept_pixels(void) {
     CHECK(signal(SIGBUS, jump) != SIG_ERR);
     CHECK(sigsetjmp(back, 1) == 0);
     *pixels = 0;
-    CHECK(signal(SIGBUS, SIG_DFL) != SIG_ERR);
+    CHECK(signal(SIGBUS, unexpected) != SIG_ERR);
 }
 
 /* A server that sets its effective ID aside and takes it back keeps its hold:
@@ -385,7 +399,7 @@ static void end(const char *how) {
         if (!strcmp(how, "exit")) _exit(0);
         if (!strcmp(how, "exec")) old_image();
         if (!strcmp(how, "kill")) raise(SIGKILL);
-        if (!strcmp(how, "crash")) { *(volatile int *)(uintptr_t)0 = 1; _exit(84); }
+        if (!strcmp(how, "crash")) { signal(SIGSEGV, SIG_DFL); *(volatile int *)(uintptr_t)0 = 1; _exit(84); }
         if (logout) {
             CHECK(write(done[1], "x", 1) == 1);
             for (int i = 0; i < 500 && tcgetsid(0) > 0; i++) usleep(10000);
@@ -420,6 +434,9 @@ int main(int argc, char **argv) {
     setbuf(stdout, NULL);
     CHECK(argc >= 2);
     const char *op = argv[1];
+    running = op;
+    CHECK(signal(SIGBUS, unexpected) != SIG_ERR && signal(SIGSEGV, unexpected) != SIG_ERR && signal(SIGALRM, unexpected) != SIG_ERR);
+    alarm(DEADLINE);
     if (!strcmp(op, "after")) {
         void *p;
         CHECK(argc == 3 && sscanf(argv[2], "%d,%d,%d,%d,%p", &d, &k, &m, &ep, &p) == 5);
@@ -528,6 +545,7 @@ int main(int argc, char **argv) {
                 hold();
                 puts("SEAT next");
                 CHECK(close(open(READY, O_CREAT | O_EXCL | O_WRONLY, 0600)) == 0);
+                alarm(DEADLINE);
                 char b;
                 CHECK(read(0, &b, 1) == 1 && b == '\n');
                 input();
