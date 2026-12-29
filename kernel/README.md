@@ -2147,7 +2147,10 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   The answer only says what to ask for: the bytes are copied through the map block by block, as before. The run after it
   is read from the same table when it is there (`next_run`), so a file in which no two blocks adjoin costs one look a block.
 - A write waits the same way, at its start, for the inode and the tables it goes through (`write_lacks`), and keeps them over
-  its wait for room. A file written over from its beginning has a map that is not changed any more, so its buffers are
+  its wait for room. It starts again after every request it waits for, some 16 times for a call of 64 KiB, so what it looks up
+  at a start counts: it holds what it keeps over all its waits (`hold`), and the next write to the same part of the file
+  only looks whether the last one's buffers still have their blocks (`seen`). Looking up anew at each start made writing 3 to
+  6 per cent slower. A file written over from its beginning has a map that is not changed any more, so its buffers are
   clean and a reader beside it takes them. What a write allocates, the bitmap and a new table, is still read in place;
   so are the nodes of an extent file's tree when it is written.
 - A block asked for twice in a row and gone again is read in place, which says why. After fourteen lookups without a page

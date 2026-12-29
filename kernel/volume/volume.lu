@@ -314,6 +314,11 @@ pub fn inode_lacks(v: u64, ino: u64) -> u64 {
     ext2.inode_lacks(v, ino)
 }
 
+/// kernel/ext2's `write_part`, as it is there (pax#970).
+pub fn write_part(v: u64, ino: u64, off: u64, n: u64) -> u64 {
+    ext2.write_part(v, ino, off, n)
+}
+
 /// kernel/ext2's `write_lacks`, as it is there (pax#970).
 pub fn write_lacks(v: u64, ino: u64, off: u64, n: u64) -> u64 {
     ext2.write_lacks(v, ino, off, n)

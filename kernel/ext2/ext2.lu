@@ -3646,6 +3646,20 @@ pub fn write_lacks(v: u64, ino: u64, off: u64, n: u64) -> u64 {
     0
 }
 
+/// pax#970: a number for the part of inode `ino`'s map that writing `n` bytes at `off` goes through, the same for every write
+/// that needs the same lookups (kernel/block's `seen`); 0 when it goes through more than one table.
+pub fn write_part(v: u64, ino: u64, off: u64, n: u64) -> u64 {
+    let b = bs(v)
+    let p = vw(v, V_PTRS)
+    let fb = off / b
+    let last = (off + n - 1) / b
+    let t = if vw(v, V_EXT) != 0 { 0x3fffff } else if fb < 12 { 0 } else { 1 + (fb - 12) / p }
+    if vw(v, V_EXT) == 0 && t != (if last < 12 { 0 } else { 1 + (last - 12) / p }) {
+        return 0
+    }
+    (((v << 22) | t) << 32) | ino
+}
+
 /// `inode_lacks`, looking as `how` says.
 fn first_lack(v: u64, ino: u64, how: u64) -> u64 {
     if ino == 0 || ino > vw(v, V_INODES) {
