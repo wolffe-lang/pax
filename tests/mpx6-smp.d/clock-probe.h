@@ -32,7 +32,7 @@
 #define CL_NR_SETTIME 227
 #define CL_NR_SETTOD 164
 #define CL_NR_PREAD 17
-#define CL_NS 10000151ul /* kernel/user's NS_PER_TICK */
+#define CL_NS 10000000ul /* kernel/timer's PERIOD_NS */
 #define CL_SEC 1000000000ul
 #define CL_CANARY 0xa5a5a5a5a5a5a5a5ul
 #define CL_PAGES 64

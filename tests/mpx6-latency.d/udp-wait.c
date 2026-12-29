@@ -82,7 +82,7 @@ static int empty_read(int busy) {
     text(" parks="); number(count); text(" expected=1\n");
     return count != 1;
 }
-enum { poll_ms = 300, tick_ns = 10000151, dispatch_ticks = 1 }; /* kernel/user: NS_PER_TICK */
+enum { poll_ms = 300, tick_ns = 10000000, dispatch_ticks = 1 }; /* kernel/timer: PERIOD_NS */
 struct pollfd { int fd; short events, revents; };
 static int poll_wait(int mixed) {
     struct pollfd fds[2] = {{tx[0], 1, 0}, {udp, 1, 0}};

@@ -45,7 +45,7 @@ import sys
 
 ROWS = ('CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
         'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP')
-NS = 10_000_151
+NS = 10_000_000  # kernel/timer's PERIOD_NS
 CASES = {
     'CLOCK-FAST-BACKED': ('backed-1', 'backed-2'),
     'CLOCK-FAST-COW': ('cow-1', 'cow-2'),
@@ -345,7 +345,7 @@ def fixture(n_cpus=4, **edit):
     for c in range(12):
         out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 resid 0 jumps 0 maxk 1')
     out.append('SMP-CLOCK agree tod rounds 1000 bad 0 order 0 epoch-min 1766400000000000000 '
-               'epoch-max 1766400000010000151 epoch-resid-varies 0')
+               'epoch-max 1766400000010000000 epoch-resid-varies 0')
     out.append('SMP-CLOCK agree window fast 29000 locked 14000 other 14002 answers 28999')
     for name in ('backed-1', 'backed-2', 'cow-1', 'cow-2', 'file-1', 'file-2', 'shmem', 'cross-mapped', 'cross-unmapped'):
         n = 200 if name.startswith('cross') else 64
@@ -429,7 +429,7 @@ def selftest():
         ('agree: out of order', fixture(a=('clock 3 triples 1000 bad 0 order 0', 'clock 3 triples 1000 bad 0 order 4')), {'CLOCK-FAST-AGREE'}),
         ('agree: off the ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 resid 0', 'clock 0 triples 1000 bad 0 order 0 resid 9')), {'CLOCK-FAST-AGREE'}),
         ('agree: a clock missing', fixture(a=('SMP-CLOCK agree clock 11 ', 'SMP-CLOCK agreed clock 11 ')), {'CLOCK-FAST-AGREE'}),
-        ('agree: the epoch moved', fixture(a=('epoch-max 1766400000010000151', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
+        ('agree: the epoch moved', fixture(a=('epoch-max 1766400000010000000', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
         ('agree: tod outside', fixture(a=('rounds 1000 bad 0 order 0', 'rounds 1000 bad 0 order 3')), {'CLOCK-FAST-AGREE'}),
         ('agree: locked reads not locked', fixture(a=('locked 14000 other 14002', 'locked 14000 other 2')), {'CLOCK-FAST-AGREE'}),
         ('backed: the first round answered fast', fixture(a=('case backed-1 calls 64 ok 64 other 64 answers 0', 'case backed-1 calls 64 ok 64 other 0 answers 64')), {'CLOCK-FAST-BACKED'}),

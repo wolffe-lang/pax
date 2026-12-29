@@ -3713,7 +3713,7 @@ static void row_memory(void) {
    (wakes by a deadline), a futex waiter woken 20 times by this thread after it has waited 20 ms each time (futex wakes),
    and a pty's reader woken by 40 bytes from a writer that never blocks (urgent wakes with every processor busy). The
    probe says each phase's watched tid, rounds and what it saw; the kernel's line carries the counts. */
-#define WK_TICK_NS 10000151ul
+#define WK_TICK_NS 10000000ul /* kernel/timer's PERIOD_NS */
 #define WAKE_WATCH 0x5105cb01ul
 #define WAKE_REPORT 0x5105cb02ul
 #define WK_MAX 32
