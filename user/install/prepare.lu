@@ -150,7 +150,7 @@ fn profile_config_text(partuuid: str, profile: str) -> str {
     if profile == PROFILE_EXT2 { return config_text(partuuid) }
     let entry = "    protocol: limine\n    path: boot():/boot/pax\n" +
         "    cmdline: quiet root=PARTUUID={partuuid} rootfstype={profile} rw"
-    "timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n" +
+    "timeout: 5\ndefault_entry: 2\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n" +
         "/PAX package maintenance\n{entry} pax.maintenance=pxg\n"
 }
 
