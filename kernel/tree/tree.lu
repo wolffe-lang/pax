@@ -1240,13 +1240,19 @@ const READ_AHEAD: u64 = 131072
 /// first range are not ready yet, the disk to wait for: kernel/block's
 /// `gap`). (0, 0) for a file of the memory's.
 pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
-    let (pend, disk, _short) = ask(i, off, need, ahead, false)
+    let (pend, disk, short) = ask(i, off, need, ahead)
+    // pax#1208: a touch of a mapped file and exec's copy, a page at a time with waits of their own. Nothing fits: waiting
+    // writes go first, on whichever disk they are; when there are none, 0, and the page is read under the lock at once.
+    // (Asked for all the same, the page and its lookups took each other's buffer, and every wait read them again.)
+    if pend == 0 && short && block.make_room(P1_BATCH) {
+        return (1, block.working(disk))
+    }
     (pend, disk)
 }
 
-/// `prefetch`; with `fit` (pax#1208: a read's) no more is asked for than the clean buffers can hold (kernel/ext2's
-/// `rprefetch`), and the third answer says that a block of the first range was left out for that.
-fn ask(i: u64, off: u64, need: u64, ahead: u64, fit: bool) -> (u64, u64, bool) {
+/// `prefetch`, and no more: what the clean buffers can hold is asked for (kernel/ext2's `rprefetch`, pax#1208), and the
+/// third answer says that a block of the first range was left out for that.
+fn ask(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64, bool) {
     if !on_volume(i) {
         return (0, 0, false)
     }
@@ -1272,7 +1278,7 @@ fn ask(i: u64, off: u64, need: u64, ahead: u64, fit: bool) -> (u64, u64, bool) {
             let size = bytes(i)
             if end < size { extra = if ahead < size - end { ahead } else { size - end } }
         }
-        let r = volume.rprefetch(v, vino(i), start, stop - start, extra, fit)
+        let r = volume.rprefetch(v, vino(i), start, stop - start, extra)
         short = r & block.NO_ROOM != 0
         pend += r & !block.NO_ROOM
     }
@@ -1400,7 +1406,7 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
         // What fits.
         let limit = if last - pg < window { last } else { pg + window }
         let stop = if limit * PAGE < size { limit * PAGE } else { size }
-        let (pend, disk, short) = ask(i, pg * PAGE, stop - pg * PAGE, 0, true)
+        let (pend, disk, short) = ask(i, pg * PAGE, stop - pg * PAGE, 0)
         let writes = short && block.make_room(window * PAGE / volume.block_size(vol(i)) + block.LOOKUPS)
         if pend != 0 || short {
             block.put_p1_word(RD_PAGE, pg + 1)
@@ -1556,7 +1562,7 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
     }
     if on_volume(i) && block.p1() {
         let need = if k < P1_READ { k } else { P1_READ }
-        let (pend, disk, short) = ask(i, off, need, READ_AHEAD, true)
+        let (pend, disk, short) = ask(i, off, need, READ_AHEAD)
         if short && k <= P1_READ && block.p1_word(RD_WINDOW) == 0 {
             // pax#1208: the cache cannot hold even this much now: a window of what fits, page by page, as a large read's
             block.put_p1_word(RD_WINDOW, P1_READ / PAGE)
