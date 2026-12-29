@@ -31,6 +31,28 @@ ENDS = [f'{word}-{prompt}-{state}' for word in ('restart', 'poweroff') for promp
 ENDS += ['restart-stalled', 'restart-handoff', 'poweroff-handoff', 'restart-handoff-missing', 'poweroff-handoff-unsafe']
 CASES += ENDS
 WAITING = b'work that waits for recovery\n'
+# What the recovery program says on its standard error, its exit, and the line a login must then show (None: the system
+# must not start). `rescue` exits 10 when the root is whole and the kernel that was replaced could not be kept.
+LOST = 'kernel-not-kept: pax-kernel 1-1, replaced by generation 4, was not kept: '
+LINE = b'paxage: ' + LOST.encode() + b'io-read\n'
+AROUND = b'rescue: finish t4\n%swarning: something else\n'
+NOTICES = {
+    'notice-10': (10, AROUND % LINE, LOST + 'io-read'),
+    'notice-0': (0, AROUND % LINE, LOST + 'io-read'),
+    'notice-10-unended': (10, LINE[:-1], LOST + 'io-read'),
+    'notice-10-long': (10, LINE[:-1] + b'x' * 5000 + b'\n', (LOST + 'io-read' + 'x' * 5000)[:300] + ' ...'),
+    'notice-10-control': (10, LINE[:-1] + b'\x1b[31m\x07\xc2\x9b2J\r%s\n', LOST + 'io-read?[31m???2J?%s'),
+    'notice-10-flood': (10, b'rescue: a line of forty bytes, no more...\n' * 8000 + LINE, LOST + 'io-read'),
+    'notice-10-none': (10, b'rescue: finish t4\n', None),
+    'notice-10-inside': (10, b'warning: ' + LINE, None),
+    'notice-10-empty': (10, b'', None),
+    'notice-9': (9, LINE, None),
+    'notice-1': (1, LINE, None),
+    'notice-137': (137, LINE, None),
+}
+CASES += NOTICES
+SHOWN = 'PAX: '
+DO = 'What to do: install the old kernel version again while it can still be fetched, or let the new kernel pass its trial.'
 
 
 def judge(case, text):
@@ -129,8 +151,41 @@ def judge_end(case, text):
          'the prompt came back')
 
 
-def run(args, data=b''):
-    return subprocess.run(list(map(str, args)), input=data, capture_output=True, check=True, timeout=180).stdout
+def judge_notice(case, text, again=False):
+    """One start after the recovery program's answer, with root's login. `again`: the start after it."""
+    def need(ok, reason):
+        if not ok:
+            raise ValueError(reason)
+
+    code, said, line = NOTICES[case]
+    raw, text = text, re.sub(r'\x1b\[[0-9;?=<>]*[A-Za-z]', '', text).replace('\r', '')
+    need('PANIC' not in text, 'panic')
+    if line is None:
+        need('PROBE service' not in text and 'login: ' not in text, 'the system started')
+        need(DO not in text, 'a notice of a start that did not happen')
+        need(f'\nRecovery blocked: rescue exited {code}\nPackage rescue> ' in text, 'not blocked by the exit')
+        return
+    need('Package rescue> ' not in text and 'Recovery blocked' not in text, 'blocked')
+    seq = ['PROBE rescue', 'init: package recovery complete', 'PROBE service clean', 'pax login: ', 'Password: ']
+    seq += [] if again else [f'\n{SHOWN}{line}\n{DO}\n']
+    seq += ['login: failed to execute /bin/sh']
+    at = 0
+    for s in seq:
+        need(s in text[at:], f'missing or late: {s!r}')
+        at = text.index(s, at) + len(s)
+    need(text.count(DO) == int(not again) and text.count(SHOWN + 'kernel-not-kept') == int(not again), 'the notice is not there once')
+    if case in ('notice-10', 'notice-0') and not again:
+        need(all('\n' + x + '\n' in '\n' + text for x in said.decode().splitlines()), 'a line of the recovery program was swallowed')
+    if case == 'notice-10-control' and not again:
+        shown = raw[raw.index(SHOWN + 'kernel-not-kept'):].splitlines()[0]
+        need(re.fullmatch('[ -~]+', shown), 'the notice moves the terminal')
+
+
+def run(args, data=b'', codes=(0,)):
+    p = subprocess.run(list(map(str, args)), input=data, capture_output=True, timeout=180)
+    if p.returncode not in codes:
+        raise subprocess.CalledProcessError(p.returncode, args, p.stdout, p.stderr)
+    return p.stdout
 
 
 def boot(options, case, console):
@@ -145,6 +200,8 @@ def boot(options, case, console):
     (tree / 'etc/group').write_text('root:x:0:\n')
     (tree / 'etc/hostname').write_text('pax\n')
     ends = case.split('-') if case in ENDS else ['', '', '']
+    if case in NOTICES:
+        (tree / 'answer').write_bytes(b'%d\n%s' % NOTICES[case][:2])
     if case not in ('fresh', 'auth', 'unconfigured', 'eof', 'interrupt', 'ordinary') and ends[-1] != 'none':
         state = tree / 'var/lib/paxage'
         if case == 'invalid':
@@ -170,7 +227,7 @@ def boot(options, case, console):
     if case == 'unsafe':
         (tree / 'usr/lib/pax-recovery/pxg').chmod(0o777)
     password = secrets.token_hex(12)
-    if case in ('auth', 'ordinary') or ends[1] == 'maintenance':
+    if case in ('auth', 'ordinary', *NOTICES) or ends[1] == 'maintenance':
         shadow = run([options.bin / 'mkshadow', '--cost', '14', '8', '1'], ('root ' + password + '\n').encode())
         (tree / 'etc/shadow').write_bytes(shadow)
         (tree / 'etc/shadow').chmod(0o600)
@@ -186,6 +243,15 @@ def boot(options, case, console):
     iso = top / 'boot.iso'
     run([ROOT / 'tools/mkimage', '--conf', conf, options.elf, iso])
     con = console(top, iso, disk)
+
+    def login(con):
+        """Root's login. This root has no shell, so what login says after the password is the end of it."""
+        for wait, answer in (('pax login: ', 'root'), ('Password: ', password)):
+            if not con.wait(wait, 60):
+                raise ValueError('missing console receipt: ' + wait)
+            con.type(answer)
+        if not con.wait('login: failed to execute /bin/sh', 60):
+            raise ValueError('no session was tried')
     try:
         def expect(pattern):
             if not con.wait(pattern, 60):
@@ -214,6 +280,8 @@ def boot(options, case, console):
                     raise ValueError('the machine did not end')
                 for _ in range(5):
                     con.pump(0.1)
+        elif case in NOTICES and NOTICES[case][2] is not None:
+            login(con)
         elif case in ('order', 'fresh', 'ordinary'):
             expect('pax login: ')
             if case == 'ordinary':
@@ -262,6 +330,20 @@ def boot(options, case, console):
     text = data.decode(errors='replace')
     if not re.search(r'^root: .* on /: ext3, read-write, data=ordered\r?$', text, re.M):
         raise ValueError('no writable ordered ext3 root receipt')
+    if case in NOTICES:
+        judge_notice(case, text)
+        if case != 'notice-10':
+            return
+        # The next start has nothing to say, and says nothing.
+        run(['e2fsck', '-fy', disk], codes=(0, 1))
+        run(['debugfs', '-w', '-R', 'rm /answer', disk])
+        con = console(top / 'next', iso, disk)
+        try:
+            login(con)
+        finally:
+            con.quit()
+        judge_notice(case, (top / 'next/serial.log').read_bytes().decode(errors='replace'), again=True)
+        return
     if case not in ENDS:
         judge(case, text)
         return
