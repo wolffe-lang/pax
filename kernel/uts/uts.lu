@@ -104,7 +104,7 @@ pub fn load_boot(src: u64, size: u64) -> bool {
         }
         if (width == 3 && rune < 0x800) || (width == 4 && rune < 0x10000) || rune > 0x10ffff ||
             (rune >= 0xd800 && rune <= 0xdfff) { return false }
-        if rune <= 32 || rune == 47 || (rune >= 127 && rune <= 160) || rune == 0x1680 ||
+        if rune <= 32 || rune == 47 || rune == 95 || (rune >= 127 && rune <= 160) || rune == 0x1680 ||
             (rune >= 0x2000 && rune <= 0x200a) || rune == 0x2028 || rune == 0x2029 ||
             rune == 0x202f || rune == 0x205f || rune == 0x3000 { return false }
         i += width
