@@ -12,11 +12,16 @@ DIRECT = re.compile(r'\bapt(?:-get)?[ \t]+[^\n;&|]*\b(?:install|update)\b|\btool
 KEY = "pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}"
 CACHE = '.pax-runner-debs'
 INSTALL = re.compile(r'^          python3 -I tools/ci-packages install \.pax-runner-debs ([a-z0-9+. -]+)$', re.M)
-RESTORE = '      - uses: actions/cache/restore@v4\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
+RESTORE = '      - uses: actions/cache/restore@v4\n        id: runner-debs\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
 # The scripts a job runs must not install either. These name apt to wrap, stub or forbid it.
 SCRIPTS = ('tests', 'tools')
 NAMES_APT = {'tools/apt-update', 'tests/apt-update-selftest', 'tools/ci-packages',
              'tests/ci-packages-selftest', 'tests/ci-packages-wiring', 'tests/ci-plan'}
+# The installer fetches its own set only when this job's restore missed.
+HIT = '        env:\n          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}\n        run: |\n'
+# A failed save only warns: the warmer reads the key back, or every suite would miss at once.
+READBACK = ('        uses: actions/cache/restore@v4\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
+            + '\n          lookup-only: true\n          fail-on-cache-miss: true\n')
 PLAN_ONLY = {'plan', 'tier', 'nightly-red', 'census', 'macos-run', 'runner-packages'}
 
 
@@ -68,22 +73,23 @@ def check(text, sets):
             continue
         match = calls[0] if len(calls) == 1 else None
         if (not match or '    needs: [plan, runner-packages]\n' not in job
-                or job.count(RESTORE) != 1 or job.index(RESTORE) > match.start()
+                or not job[:match.start()].endswith(HIT) or job.count(RESTORE) != 1 or job.index(RESTORE) > match.start()
                 or re.search(r'(?m)^          restore-keys:', job)):
-            errors.append(f'{name}: missing the exact restore and one locked install')
+            errors.append(f'{name}: missing the exact restore, its result or one locked install')
         else:
             seen.add(' '.join(sorted(match[1].split())))
     if seen != sets:
         errors.append(f'workflow and lock disagree on {len(seen ^ sets)} package sets')
     warm = jobs.get('runner-packages', '')
     if ("    if: needs.plan.outputs.packages == 'yes'\n" not in warm
-            or warm.count(KEY) != 2 or warm.count('          path: ' + CACHE) != 2 or 'restore-keys:' in warm
-            or warm.count('actions/cache/save@v4') != 1 or warm.count('actions/cache/restore@v4') != 1
-            or warm.count("if: steps.runner-debs.outputs.cache-hit != 'true'") != 2
+            or warm.count(KEY) != 3 or warm.count('          path: ' + CACHE) != 3 or 'restore-keys:' in warm
+            or warm.count('actions/cache/save@v4') != 1 or warm.count('actions/cache/restore@v4') != 2
+            or warm.count(READBACK) != 1 or warm.find(READBACK) < warm.find('actions/cache/save@v4')
+            or warm.count("if: steps.runner-debs.outputs.cache-hit != 'true'") != 3
             or 'python3 -I tools/ci-packages fill ' not in warm
             or "if: github.event_name == 'schedule'\n        run: python3 -I tools/ci-packages check-all " not in warm
             or text.count('tools/ci-packages fill ') != 1):
-        errors.append('one exact-key warmer must be selected by the plan and check the scheduled image')
+        errors.append('one exact-key warmer must be selected by the plan, read its key back and check the scheduled image')
     return errors
 
 
@@ -92,7 +98,9 @@ lock = ROOT / 'tools/ci-packages.lock.json'
 if lock.is_file():
     sets = set(json.loads(lock.read_text())['sets'])
     wiring = check(workflow, sets)
-    for old, new in ((RESTORE, RESTORE.replace(KEY, 'unpinned')),
+    # Each planted break is refused, once the real workflow passes.
+    for old, new in () if wiring else ((RESTORE, RESTORE.replace(KEY, 'unpinned')),
+                     (HIT, '        run: |\n'), ('          fail-on-cache-miss: true\n', ''),
                      ('    branches: [trunk]', "    branches: [trunk]\n    paths: ['kernel/**']"),
                      ('tools/ci-packages check-all', 'tools/ci-packages verify')):
         assert old in workflow and check(workflow.replace(old, new, 1), sets)
