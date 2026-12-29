@@ -1279,6 +1279,7 @@ const RD_PAGE: u64 = 3
 const WINDOW_BITS: u64 = 255
 const SHORT_WAITED: u64 = 256
 const ASKED: u64 = 512 // the page in RD_PAGE was asked for
+const UNREAD: u64 = 2048 // the page in RD_PAGE could not be read, in this same hold of the kernel lock
 /// The buffers a window leaves for the lookups between two waits: three levels of the map, the group's descriptor and
 /// the inode.
 const LOOKUPS: u64 = 5
@@ -1365,6 +1366,8 @@ pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
     if pg < last && pg + 1 == awaited && frame_of(i, pg) == 0 && page_standing(i, pg, size) == block.AWAY {
         if !page_room() { return 0 }
         if frame_for(i, pg) == 0 {
+            // its data could not be had (not a frame for them): `read` ends before it and does not ask once more
+            if page_standing(i, pg, size) == block.AWAY { block.put_p1_word(RD_WINDOW, UNREAD) }
             block.put_p1_word(RD_PAGE, pg + 1)
             block.p1_off()
             return 0
@@ -1537,7 +1540,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
     if off >= size || n == 0 {
         return 0
     }
-    let k = if n < size - off { n } else { size - off }
+    var k = if n < size - off { n } else { size - off }
+    if on_volume(i) && block.p1_word(RD_WINDOW) == UNREAD {
+        // pax#1208: `prime_read` has just tried this page the plain way
+        let bad = (block.p1_word(RD_PAGE) - 1) * PAGE
+        block.put_p1_word(RD_WINDOW, 0)
+        if bad <= off { return neg(EIO) }
+        if bad - off < k { k = bad - off }
+    }
     if on_volume(i) && block.p1() {
         let need = if k < P1_READ { k } else { P1_READ }
         let (pend, disk) = prefetch(i, off, need, READ_AHEAD)
