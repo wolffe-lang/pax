@@ -5712,6 +5712,20 @@ pub fn set_tty_pgrp_of(t: u64, g: u64) {
     }
 }
 
+/// The console login of session `sid` has ended:
+/// its hold, its account and every reader its processes opened. A
+/// process whose main thread has ended counts until its last thread has:
+/// whatever state its leader's slot is in, `forget_image` asks for its area.
+fn console_ends(sid: u64) {
+    if display.scoped() { display_back(display.SESSION) }
+    display.console_left()
+    var l: u64 = FIRST
+    while l < top() {
+        if field(l, offset_of(Thread, sid)) == sid && field(l, offset_of(Thread, ctty)) == CONSOLE { forget_image(l) }
+        l += 1
+    }
+}
+
 /// Terminal `t` leaves the session that holds it: no process of it has
 /// `t` as its controlling terminal any more (XBD 11.1.3).
 fn tty_leaves(t: u64) {
@@ -5719,16 +5733,12 @@ fn tty_leaves(t: u64) {
     if sid == 0 {
         return
     }
-    if t == CONSOLE {
-        if display.scoped() { display_back(display.SESSION) }
-        display.console_left()
-    }
+    if t == CONSOLE { console_ends(sid) }
     set_tsid(t, 0)
     set_tpgrp(t, 0)
     var l: u64 = FIRST
     while l < top() {
         if field(l, offset_of(Thread, sid)) == sid && field(l, offset_of(Thread, ctty)) == t {
-            if t == CONSOLE && live_leader(l) { forget_image(l) }
             put_field(l, offset_of(Thread, ctty), 0)
         }
         l += 1
