@@ -96,13 +96,15 @@ fn readback_boot_files(c: ReviewCustody, inp: ReadbackInputs) -> str ! {io, chan
 }
 
 // Test the consumed semantics independently of the staged byte comparison.
-// Only the single fresh ext3 entry and its prescribed kernel and arguments
-// are accepted; includes, alternate kernels, extra entries, init overrides
-// and duplicate config keys cannot satisfy the exact form.
+// Only the fresh ext3 entry and the package maintenance entry, with their
+// prescribed kernel and arguments, are accepted; includes, alternate kernels,
+// other entries, init overrides and duplicate config keys cannot satisfy the
+// exact form.
 fn readback_config(p: Plan, text: str) -> () ! {invalid} {
     let root = new_partuuid(p.seed)
-    let entry = "verbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw\n"
-    if text != "timeout: 5\n{entry}" && text != "timeout: 0\n{entry}" { return invalid }
+    let entry = "    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw"
+    let menu = "default_entry: 1\nverbose: yes\nserial: yes\n\n/PAX ext3\n{entry}\n\n/PAX package maintenance\n{entry} pax.maintenance=pxg\n"
+    if text != "timeout: 5\n{menu}" && text != "timeout: 0\n{menu}" { return invalid }
 }
 
 fn readback_bios(c: ReviewCustody, inp: ReadbackInputs) -> () ! {io, invalid} {
