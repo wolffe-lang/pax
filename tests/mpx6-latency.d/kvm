@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The hosted guard runs under emulation. Reuse its exact kernels for the
+# one-processor L9 comparison, without overwriting either set of reports.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../tools/lib.sh"
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || die 'L9 requires /dev/kvm'
+export PAX_REQUIRE_KVM=1 PAX_SMP=1
+source_dir=$PAX_BUILD/mpx6-latency
+images=$PAX_BUILD/mpx6-latency-kvm
+mkdir "$images"
+cp -R "$source_dir/bin" "$images/bin"
+for tier in native release; do
+    elf=$source_dir/$tier/kmain_console.elf
+    if [ -s "$elf" ]; then
+        mkdir "$images/$tier"
+        cp "$elf" "$images/$tier/"
+    fi
+done
+loads=$(python3 -I "$here/rows.py" --hop-loads)
+rc=0
+"$here/../mpx6-latency" --images "$images" "$@" --accel kvm --mem 1024 --loads "$loads" 2>&1 | tee "$images/l9.log" || rc=$?
+python3 -I "$here/l9-count.py" "$@" "$images/l9.log"
+exit "$rc"

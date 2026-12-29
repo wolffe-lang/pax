@@ -1280,7 +1280,9 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   mpx4-console-net, mpx6-nvme and mpx4-tcp. Each was more than 10 % faster under KVM in two measured runs, about 18 %
   of a `tier full` run's runner-minutes together. Their jobs open `/dev/kvm` first (`tools/kvm-open`), and a boot that
   would fall back to TCG there is refused (`PAX_REQUIRE_KVM`). Every other suite runs on TCG, the suites with timing
-  bounds stated on bare metal (`mpx6-firmware`, `mpx3-conspeed`, `mpx6-latency`) included. The Sunday run and a
+  bounds stated on bare metal (`mpx6-firmware`, `mpx3-conspeed` and the `mpx6-latency` guard) included. The latency
+  job also runs the pipe, Unix socket and pty round trips (L9) on KVM with the same kernels. A skipped or missing
+  measurement fails this comparison. The Sunday run and a
   dispatch with `accel=tcg` run every suite on TCG, whose slower pace is where several timing defects were found. If
   the sixteen save under 10 % of a `tier full` run, or a KVM job goes red because of the runner rather than PAX, the
   list shrinks to the two users suites; under 5 %, it empties.

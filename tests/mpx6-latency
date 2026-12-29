@@ -123,7 +123,8 @@ work=$PAX_BUILD/mpx6-latency
 fail=0
 bad() { say "FAIL $*"; fail=1; }
 
-# S0: the rows' arithmetic, before anything boots.
+# S0: the rows' arithmetic and measurement census, before anything boots.
+python3 -I "$D/l9-count.py" --selftest >&2 || bad "S0 the L9 measurement census"
 if python3 -I "$D/rows-selftest" >&2; then say "PASS S0 the rows' arithmetic (rows-selftest)"; else bad "S0 the rows' arithmetic (rows-selftest)"; fi
 
 if [ -z "$images" ]; then
@@ -157,7 +158,8 @@ fi
 if [ "$accel" = auto ]; then
     if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
 fi
-say "accel: $accel (L2 holds its bound under KVM only)"
+if [ "${PAX_REQUIRE_KVM:-0}" = 1 ] && [ "$accel" != kvm ]; then die 'KVM requested but not usable for the latency rows'; fi
+say "accel: $accel (L2, L5 to L9 judged under KVM only)"
 
 # A free UDP port on this host's loopback.
 free_port() {
