@@ -1321,6 +1321,20 @@ descriptors and every report's bytes.
 
 ## The display device
 
+An authenticated nonroot login asks `ioctl(0, 0x505801, 0)` (`PAX_LOGIN`) before dropping its IDs. This
+arms only init's fully privileged, foreground session leader on the controlling console. Its own next UID
+change must leave all four user IDs equal and nonzero. A failed or partial drop, exec before the drop or
+loss of the console cancels the request. A failed request never prevents a text login. The console epoch is
+not the output generation reported by INFO. `pax.noblock` alone grants nothing; the diskless trial can still
+open as root, drop all IDs in the same image on that console, then take the display in the foreground.
+
+Without a grant the opens fail with EACCES. The gate runs again before HOLD (EPERM, or EBUSY for a qualified
+second caller). Unheld nonroot input descriptors wait without reporting events; nonblocking reads return EAGAIN
+and keyboard STATE returns EPERM. A stale or passed descriptor is refused with EPERM and its watches report
+hangup and error. Threads and dup share the opening image's identity; a fork, vfork or exec does not. A
+successful HOLD gives just the claiming open description permission to map, present and release for that
+image. Root keeps its diagnostic access. Console loss and logout use the ordinary synchronous release path.
+
 | module or file | what |
 |---|---|
 | `display/` | which process holds the screen, and what the screen is: `hold`, `give_back` (the holder's pixels unmapped on every processor, the input back to the console, the console drawn; one line says who, why and how long), `hears`, whether a process may read the keys and the mouse, the three queries' words, the monitor's EDID. Below `sched/`, whose `display_back` is the way in: it takes the holder's space's word and wakes the readers |

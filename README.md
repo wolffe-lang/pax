@@ -1044,6 +1044,15 @@ The console supports:
   serial terminal with it. The screen, keys and mouse come back by themselves however that program ends: a release,
   a close, an exit, a crash, an exec, SIGKILL, a kernel panic or the machine's end. **Ctrl+Alt+Backspace** takes them
   back from a program that hangs, and kills it. `tests/mpx6-display` states every record and answer.
+- After a password login on the installed console, a foreground job can open `/dev/display0` for reading and
+  writing and `/dev/keys0` and `/dev/mouse0` for reading. The three nodes stay root's, mode 0600. The kernel
+  checks the controlling console, login session, account and foreground group again at HOLD. An SSH command,
+  a separate pseudo-terminal or a forced login does not qualify, even for the same account. COM1 and the
+  local keyboard belong to the same console. A descriptor passed to another program gives it no such right.
+- The display server can query the devices and start waiting before HOLD. Only the holder sees raw input.
+  Moving another job into the foreground does not interrupt the hold. Losing the controlling console or
+  logging out gives it back, even if the holder ignores hangup. `tests/mpx5-init --rows seat` checks the
+  handover and recovery. `tests/mpx5-burrowd` compares the console job with an SSH command by the same user.
 - `usbraw` on the kernel's command line logs each pointer's descriptors and every report's bytes; `hidboot` reads
   every boot mouse by the boot protocol.
 
