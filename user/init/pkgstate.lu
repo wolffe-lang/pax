@@ -54,17 +54,41 @@ fn package_line(prompt: str) -> str {
     str_from_utf8(bytes) else ""
 }
 
+/// `restart` and `poweroff`, the same at every prompt of package recovery. True when `line` was one of them and the
+/// machine still runs: the prompt goes on. The kernel ends every program, writes the volumes and leaves the root clean,
+/// so the next start needs no repair. Nothing is finished or thrown away here: package work that waits for recovery
+/// stays on the disk as it is, and the next start recovers it before anything else.
+fn package_end(line: str) -> bool {
+    var word = ""
+    var more = false
+    for w in line.split(" ") {
+        if w.len == 0 { continue }
+        if word.len == 0 { word = w } else { more = true }
+    }
+    if word != "restart" && word != "poweroff" { return false }
+    if more {
+        print("{word} takes no argument")
+        return true
+    }
+    let after = if package_state() == "absent" then "" else " Package recovery runs again at the next start."
+    print(if word == "restart" then "Restarting.{after}" else "Powering off.{after}")
+    let why = package_power(word == "restart") // init's (gate.lu) or login's (login.lu); it returns only when it failed
+    print("Cannot {word}: {why}")
+    true
+}
+
 /// Return only on explicit retry. Never start a login, hook, or shell here.
 fn package_console(reason: str) {
     print("Recovery blocked: {reason}")
-    print("Package rescue: status, help, retry. For offline repair, boot rescue media.")
+    print("Package rescue: status, help, retry, restart, poweroff. For offline repair, boot rescue media.")
     loop {
         let cmd = package_line("Package rescue> ")
         if cmd == "retry" { return }
+        if package_end(cmd) { continue }
         if cmd == "status" {
             print("Recovery blocked: {reason}")
         } else {
-            print("status: last result; retry: repeat the check; help: show this message")
+            print("status: last result; retry: repeat the check; restart, poweroff: end cleanly; help: show this message")
         }
     }
 }

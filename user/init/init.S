@@ -18,6 +18,9 @@
                                   after each session (output drained first)
      init_mount_run()             mount("tmpfs", "/run", "tmpfs",
                                   MS_NOSUID | MS_NODEV, "mode=755"), 165
+     init_reboot(cmd)             reboot(2), 169, with its two magic
+                                  numbers: restart or power off, asked at
+                                  the prompts of package recovery
      init_uname()                 uname(2), 63, into the utsname kept here
      init_uname_byte(i)           its release's byte i (i < 65): the boot's
                                   login record names the kernel (px133's
@@ -27,7 +30,7 @@
    assemble it ([abi.asm.link]). Written from the x86-64 psABI (the
    argument registers, the `syscall` convention: %rcx and %r11
    clobbered, the fourth argument in %r10), the syscall table's numbers,
-   setsid(2), ioctl_tty(2) (TIOCSCTTY 0x540E, TIOCNOTTY 0x5422, TCGETS
+   setsid(2), reboot(2), ioctl_tty(2) (TIOCSCTTY 0x540E, TIOCNOTTY 0x5422, TCGETS
    0x5401, TCSETSW 0x5403), termios(3) (the kernel's structure, 36 bytes,
    as px13 measured it: notes/px13), wait4(2), kill(2), mount(2) and
    uname(2) (struct utsname: six fields of 65 bytes, the release the
@@ -108,6 +111,18 @@ init_mount_run:
         syscall
         ret
         .size init_mount_run, . - init_mount_run
+
+        .globl init_reboot
+        .type init_reboot, @function
+init_reboot:
+        movl    %edi, %edx              /* the command */
+        movl    $0xfee1dead, %edi       /* LINUX_REBOOT_MAGIC1 */
+        movl    $672274793, %esi        /* LINUX_REBOOT_MAGIC2 */
+        xorl    %r10d, %r10d
+        movl    $169, %eax
+        syscall
+        ret
+        .size init_reboot, . - init_reboot
 
         .globl init_uname
         .type init_uname, @function

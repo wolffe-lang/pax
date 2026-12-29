@@ -5,6 +5,10 @@ const RESCUE_PROGRAM: str = "/usr/lib/pax-recovery/pxg"
 const PHASE_DIR: str = "/run/pxg"
 const PHASE_FILE: str = "/run/pxg/phase"
 const RECOVERY_MS: int = 300000
+const REBOOT_RESTART: int = 0x01234567
+const REBOOT_POWER_OFF: int = 0x4321fedc
+/// How long the prompt waits for the end it asked for. The kernel ends programs, this one too, within a few seconds.
+const END_MS: int = 30000
 
 fn package_program(path: str, device: int) -> bool {
     let dirs = if path == RESCUE_PROGRAM then ["/usr", "/usr/lib", "/usr/lib/pax-recovery"] else ["/bin"]
@@ -44,6 +48,15 @@ fn package_publish(phase: str, dev: int, ino: int) -> bool {
     ok
 }
 
+/// Ask the kernel for the end, as /bin/reboot does, with no program from a disk that may be damaged. A recovery program
+/// that still runs is no second writer: every program has ended before the volumes are written.
+fn package_power(restart: bool) -> str {
+    let answer = ask_end(if restart then REBOOT_RESTART else REBOOT_POWER_OFF)
+    if answer < 0 { return "reboot(2) was refused, error {-answer}" }
+    time_sleep_ms(END_MS)
+    "the system did not end"
+}
+
 /// No hook timeout that would leave a writer behind and continue booting.
 /// A stalled or lost child puts the console in recovery, not normal startup.
 fn package_rescue() -> str {
@@ -73,10 +86,11 @@ fn package_rescue() -> str {
 /// These are arguments to a fixed program, not shell input. There is no
 /// default root or user-supplied replacement for --root /.
 fn package_prompt() {
-    print("Maintenance: init, install, upgrade, remove, status, verify, rescue, exit. Root is /.")
+    print("Maintenance: init, install, upgrade, remove, status, verify, rescue, exit, restart, poweroff. Root is /.")
     loop {
         let line = package_line("Package maintenance> ")
         if line == "exit" { return }
+        if package_end(line) { continue }
         let words = line.split(" ")
         if words.len == 0 { continue }
         let verb = words[0]

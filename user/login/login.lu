@@ -113,6 +113,23 @@ fn maintenance_auth() -> int {
     1
 }
 
+/// `restart` or `poweroff` typed at the package recovery prompt while /bin/init is missing. This program has no system
+/// call of its own for it, so it starts PAX's, and only one that is root's and that nobody else may write. It returns
+/// why the machine still runs.
+fn package_power(restart: bool) -> str {
+    let path = if restart then "/bin/reboot" else "/bin/poweroff"
+    let root = fs_lstat("/") else |_| { return "the root cannot be read" }
+    let dir = fs_lstat("/bin") else |_| { return "{path} is missing or unsafe" }
+    let st = fs_lstat(path) else |_| { return "{path} is missing or unsafe" }
+    if dir[0] != 1 || dir[6] != 0 || (dir[4] & 0o022) != 0 || dir[9] != root[9] { return "{path} is missing or unsafe" }
+    if st[0] != 0 || st[6] != 0 || (st[4] & 0o6122) != 0o100 || st[9] != root[9] { return "{path} is missing or unsafe" }
+    let child = os_spawn([path]) else |_| { return "{path} did not start" }
+    let code = os_wait(child) else -1
+    if code == 1 { return "{path} was refused" }
+    time_sleep_ms(30000) // the end takes this program too, within a few seconds
+    "the system did not end"
+}
+
 fn main() -> int {
     let args = env_args()
     if args.len == 1 && args[0] == "--package-auth" {

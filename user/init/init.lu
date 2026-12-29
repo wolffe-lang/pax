@@ -118,6 +118,7 @@ extern "c" fn init_status() -> int
 extern "c" fn init_tcsave(fd: int) -> int
 extern "c" fn init_tcrestore(fd: int) -> int
 extern "c" fn init_mount_run() -> int
+extern "c" fn init_reboot(cmd: int) -> int
 extern "c" fn init_uname() -> int
 extern "c" fn init_uname_byte(i: int) -> int
 
@@ -156,6 +157,11 @@ fn setsid() -> int {
 fn ioctl(fd: int, req: int, arg: int) -> int {
     // # Safety: as above; `arg` is an integer for the requests init makes.
     unsafe { init_ioctl(fd, req, arg) }
+}
+
+fn ask_end(cmd: int) -> int {
+    // # Safety: as above.
+    unsafe { init_reboot(cmd) }
 }
 
 fn kill(pid: int, sig: int) -> int {
