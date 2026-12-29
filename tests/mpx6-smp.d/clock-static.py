@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CLOCK-FAST-STATIC: the clock answer, kernel/fastcall's dispatch answering clock_gettime (228), time (201) and
-gettimeofday (96) before the kernel lock. Five clauses, read from the source:
+gettimeofday (96) before the kernel lock. Six clauses, read from the source:
   (a) the dispatch answers the three calls: kernel/fastcall holds SYS_CLOCK_GETTIME 228, SYS_TIME 201 and
       SYS_GETTIMEOFDAY 96, and its `pick` names each.
   (b) one value for both paths: kernel/user's `clock_ns` is the clocks' value; user's clock_gettime, time and
@@ -17,6 +17,9 @@ gettimeofday (96) before the kernel lock. Five clauses, read from the source:
       percpu.put, put_state, set_entry) or counts (fastcall's `count`), but for percpu.fence, the wake answer's full
       fence, and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
       addresses `target` alone gave. The walk ends at panic.fail, which does not return.
+  (f) one length of a tick (pax#1193): kernel/timer's PERIOD_NS, the period its count follows kernel/clock in. A
+      constant elsewhere in kernel/ that says a tick's length (NS_PER_TICK, or any that a tick count is multiplied by)
+      has that value, and a bare number divides it (a tick is 10 ms, or 2,500 times 4 us): another one makes every clock run fast or slow by the difference.
   clock-static.py ROOT        the row for a checkout (exit 1 when red)
   clock-static.py --selftest  each clause red and green on synthetic trees
 No other kernel's source is read; the rules are this project's own (kernel/fastcall's header)."""
@@ -166,9 +169,36 @@ def clause_e(fns):
     return why
 
 
+CONST = re.compile(r'^(?:pub )?const (\w+): u64 = (\d+)\b', re.M)
+TIMES = re.compile(r'(?<![\w.])(?:timer\.)?ticks\(\) \* (?:(\w+)\.)?(\w+)')
+
+
+def clause_f(root):
+    why = []
+    period = dict(CONST.findall(source(root, 'kernel/timer/timer.lu'))).get('PERIOD_NS')
+    if period is None:
+        return ['(f) no PERIOD_NS in kernel/timer']
+    for p in sorted(pathlib.Path(root, 'kernel').glob('*/*.lu')):
+        mod, text = p.stem, p.read_text(errors='replace')
+        code = re.sub(r'//.*', '', text)
+        have = dict(CONST.findall(code))
+        names = {n for n in have if n in ('NS_PER_TICK', 'MONO_NS')}
+        for m in TIMES.finditer(code):
+            if (m[1] or mod, m[2]) == ('timer', 'PERIOD_NS'):
+                continue
+            if m[1] is None and m[2].isdigit() and int(period) % int(m[2]) == 0:
+                continue  # whole units of another size: xhci's milliseconds, tcp's 4 us
+            if m[1] is None and m[2] in have:
+                names.add(m[2])
+            else:
+                why.append(f'(f) {mod} multiplies the tick count by {m[0].split("* ")[1]}, not by timer.PERIOD_NS')
+        why += [f'(f) {mod}.{n} is {have[n]} ns, the tick {period}' for n in sorted(names) if have[n] != period]
+    return why
+
+
 def evaluate(root):
     fns = functions(root)
-    return clause_a(root, fns) + clause_b(fns) + clause_c(root, fns) + clause_d(fns) + clause_e(fns)
+    return clause_a(root, fns) + clause_b(fns) + clause_c(root, fns) + clause_d(fns) + clause_e(fns) + clause_f(root)
 
 
 def rows(root):
@@ -179,7 +209,7 @@ def rows(root):
     print('PASS CLOCK-FAST-STATIC: (a) kernel/fastcall answers clock_gettime, time and gettimeofday; (b) both paths take '
           'the value from user.clock_ns; (c) it reads the tick count and U_EPOCH alone, and U_EPOCH is written by '
           'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) nothing the compute '
-          'reaches stores before the commit')
+          'reaches stores before the commit; (f) a tick has one length, timer.PERIOD_NS')
     return 0
 
 
@@ -237,7 +267,7 @@ pub fn start() {
     put_state(U_EPOCH, 5)
 }
 fn now_ns() -> u64 {
-    timer.ticks() * 10
+    timer.ticks() * timer.PERIOD_NS
 }
 fn wall_ns() -> u64 {
     state(U_EPOCH) * 1000 + now_ns()
@@ -263,7 +293,8 @@ fn sleep_until(req: u64) -> u64 {
     now_ns() + wall_ns()
 }
 ''',
-    'kernel/timer/timer.lu': '''fn count() -> u64 {
+    'kernel/timer/timer.lu': '''pub const PERIOD_NS: u64 = 10000000
+fn count() -> u64 {
     unsafe { pax_tick_count.read_volatile() }
 }
 fn set_count(v: u64) {
@@ -295,7 +326,8 @@ pub fn live() -> u64 {
     0
 }
 ''',
-    'kernel/kmsg/kmsg.lu': '''fn stamp() -> u64 {
+    'kernel/kmsg/kmsg.lu': '''const NS_PER_TICK: u64 = 10000000 // timer.PERIOD_NS
+fn stamp() -> u64 {
     unsafe { pax_tick_count.read_volatile() }
 }
 ''',
@@ -345,9 +377,9 @@ def selftest():
          ['(b) no user.clock_ns']),
         ('a handler with its own value', {U: ('fn time(tloc: u64) -> u64 {\n    clock_ns(0)', 'fn time(tloc: u64) -> u64 {\n    wall_ns()')},
          ['(b) user.time does not take its value from clock_ns', '(b) user.time calls wall_ns outside clock_ns']),
-        ('the fast path reads the tick itself', {F: ('user.clock_ns(f)', 'timer.ticks() * 10')},
+        ('the fast path reads the tick itself', {F: ('user.clock_ns(f)', 'timer.ticks() * timer.PERIOD_NS')},
          ['(b) kernel/fastcall does not call user.clock_ns', '(b) fastcall.compute reads the clock itself (timer.)']),
-        ('the value reads a processor\'s own count', {U: ('    timer.ticks() * 10', '    percpu.get(percpu.mine(), 9) * 10')},
+        ('the value reads a processor\'s own count', {U: ('    timer.ticks() * timer.PERIOD_NS', '    percpu.get(percpu.mine(), 9) * 10')},
          ['(c) user.now_ns (reached from clock_ns) calls percpu.get', '(c) user.now_ns (reached from clock_ns) calls percpu.mine']),
         ('the value reads another state word', {U: ('    state(U_EPOCH) * 1000', '    state(7) * 1000')},
          ['(c) user.wall_ns (reached from clock_ns) reads state(7)']),
@@ -362,6 +394,16 @@ def selftest():
         ('an atomic load is no store', {'kernel/kmsg/kmsg.lu': ('pax_tick_count.read_volatile()', 'pax_tick_count.atomic_load(Order.relaxed)')}, []),
         ('set_count called elsewhere', {T: ('pub fn ticks() -> u64 {\n    count()', 'pub fn ticks() -> u64 {\n    set_count(1)\n    count()')},
          ['(d) timer.ticks calls set_count', '(e) timer.set_count, reached from fastcall.compute, stores before the commit']),
+        ('the old timer\'s tick for a clock', {U: ('timer.ticks() * timer.PERIOD_NS', 'timer.ticks() * NS_PER_TICK'),
+                                               'kernel/tree/tree.lu': (None, 'const NS_PER_TICK: u64 = 10000151 // the PIT\'s\n')},
+         ['(f) user multiplies the tick count by NS_PER_TICK', '(f) tree.NS_PER_TICK is 10000151 ns, the tick 10000000']),
+        ('a tick length under another name', {T: ('pub fn ticks()', 'const MONO: u64 = 10000151\npub fn mono_ns() -> u64 {\n    ticks() * MONO\n}\npub fn ticks()')},
+         ['(f) timer.MONO is 10000151 ns, the tick 10000000']),
+        ('a tick in milliseconds', {T: ('pub fn ticks()', 'pub fn ms() -> u64 {\n    ticks() * 10\n}\npub fn ticks()')}, []),
+        ('a tick of eleven milliseconds', {T: ('pub fn ticks()', 'pub fn ms() -> u64 {\n    ticks() * 11\n}\npub fn ticks()')},
+         ['(f) timer multiplies the tick count by 11']),
+        ('kmsg\'s own constant moves', {'kernel/kmsg/kmsg.lu': ('10000000', '10000001')}, ['(f) kmsg.NS_PER_TICK is 10000001 ns']),
+        ('no period in the timer', {T: ('pub const PERIOD_NS: u64 = 10000000\n', '')}, ['(f) no PERIOD_NS in kernel/timer']),
         ('a store before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    store(d, 1)\n')},
          ['(e) fastcall.store, reached from fastcall.compute, stores before the commit']),
         ('a copy routine before the commit', {F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    unsafe { pax_tree_copy(d, f, 16) }\n')},
