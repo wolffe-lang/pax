@@ -8,6 +8,7 @@
 //! - no record otherwise: both become the image's. A file that is neither image's was made by hand, and is kept beside it as
 //!   `PATH.pax-old`, or `.pax-old.2` and so on where that name holds something else;
 //! - a record, and the image's client is newer: both become the image's at once. The same or older: neither changes;
+//! - a record that the image's client, by its bytes or its release, failed its trial here: neither changes;
 //! - a client on trial, or package work that was not finished: refused, before any write;
 //! - a record of a later client, or one that cannot be read: neither changes.
 //!
@@ -30,8 +31,11 @@ const CLIENT_RECORD_MOST: int = 4096
 
 fn client_path(path: str) -> bool { path == CLIENT_COPY || path == RECOVERY_COPY }
 
-/// `state` is `none`, `sound`, `later` (a later client's record) or `bad`. `trial` is "" when no client is on trial.
-struct ClientRecord { state: str, active: str, sha: str, trial: str }
+/// `state` is `none`, `sound`, `later` (a later client's record) or `bad`. `trial` is "" when no client is on trial, and
+/// `failed` (its version) when none failed its trial.
+struct ClientRecord { state: str, active: str, sha: str, trial: str, failed: str, failed_sha: str }
+
+fn client_unread() -> ClientRecord { ClientRecord { state: "bad", active: "", sha: "", trial: "", failed: "", failed_sha: "" } }
 
 /// What the upgrade does about both copies: `refuse` ("" to go on), its lines for the screen and the logs, and its acts
 /// in their order: `old` (the target's file at `path` copied to `row.path`) and `client` (the image's file). `named` is the
@@ -48,7 +52,7 @@ fn client_digest(s: str) -> bool {
 }
 
 fn client_record_text(text: str) -> ClientRecord {
-    var r = ClientRecord { state: "bad", active: "", sha: "", trial: "" }
+    var r = client_unread()
     let lines = text.split("\n")
     let head = lines[0].split(" ")
     if lines.len >= 2 && head.len == 2 && head[0] == "paxage-client" {
@@ -61,11 +65,18 @@ fn client_record_text(text: str) -> ClientRecord {
     if lines.len != 6 || lines[0] != "paxage-client 1" || lines[5] != "" { return r }
     let active = lines[1].split(" ")
     let trial = lines[2].split(" ")
+    let failed = lines[4].split(" ")
     if active.len != 3 || active[0] != "active" || active[1].len == 0 || !client_digest(active[2]) { return r }
-    if trial[0] != "trial" || !lines[4].starts_with("failed ") { return r }
+    if trial[0] != "trial" || failed[0] != "failed" { return r }
     let open = trial.len == 3 && trial[1].len != 0 && client_digest(trial[2]) && trial[2] != active[2]
     if !open && lines[2] != "trial -" { return r }
     if lines[3] != "attempt 0" && !(open && lines[3] == "attempt 1") { return r }
+    if lines[4] != "failed -" {
+        if failed.len != 4 || failed[1].len == 0 || !client_digest(failed[2]) || failed[3].len == 0 { return r }
+        if failed[2] == active[2] || open && failed[2] == trial[2] { return r }
+        r.failed = failed[1]
+        r.failed_sha = failed[2]
+    }
     r.state = "sound"
     r.active = active[1]
     r.sha = active[2]
@@ -92,7 +103,7 @@ fn client_lstat(root: str, path: str) -> List[int] ! {io} {
 
 /// The client's record on `root`: a private file of `owner`'s, as the client itself asks. An empty file is no record.
 fn client_record(root: str, owner: int) -> ClientRecord {
-    var r = ClientRecord { state: "bad", active: "", sha: "", trial: "" }
+    var r = client_unread()
     let st = client_lstat(root, CLIENT_RECORD) else |_| { return r }
     if st.len == 0 {
         r.state = "none"
@@ -135,6 +146,12 @@ fn client_order(exe: str, a: str, b: str, work: str) -> int {
     if said == "-1" { return -1 }
     if said == "0" { return 0 }
     if said == "1" then 1 else 2
+}
+
+/// The release that a package version carries: `0.6.0` of `0.6.0-1`.
+fn client_release_of(version: str) -> str {
+    let dash = version.rfind("-") else -1
+    if dash < 0 then version else version[0..dash]
 }
 
 /// The name that keeps `path`'s old file `t`, and whether that name holds it already. A name that holds anything else is
@@ -242,6 +259,10 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
             }
             (mut p.lines).push("client: {r.active} is kept, both copies: {why}")
             if client.digest == new.rows[ci].digest && recovery.digest == new.rows[ri].digest { p.named = brought }
+            return p
+        }
+        if r.failed.len != 0 && (r.failed_sha == new.rows[ci].digest || client_release_of(r.failed) == release) {
+            (mut p.lines).push("client: {r.active} is kept, both copies: the image brings {release}, and {r.failed} failed its trial on this system. A later image brings another; to try this one again, use the package maintenance prompt: install pxg={r.failed}")
             return p
         }
         // Under a record /bin/pxg can only be damaged: a start puts it back. Nothing puts the recovery copy back.

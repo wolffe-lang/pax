@@ -1977,6 +1977,7 @@ client's own record, `/var/lib/paxage/client`, and not by the installed manifest
 | no record, and a copy that no image shipped | the same, and keeps that file beside it as `PATH.pax-old` |
 | a record, and the image's client is newer | writes both copies at once |
 | a record, and the image's client is the same or older | changes neither |
+| a record that the image's client, by its SHA-256 or its release, failed its trial on this system | changes neither, and says how to try it again |
 | a client on trial | is refused: start the installed system once, then upgrade |
 | package work that was not finished (`/var/lib/paxage/transactions`) | is refused in the same way |
 | the record of a later client, or one that cannot be read | changes neither |
