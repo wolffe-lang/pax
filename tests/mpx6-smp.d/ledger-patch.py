@@ -525,7 +525,13 @@ fn same_pick(a: u64, pml4: u64, n: u64) -> u64 {
     if top == 0 {
         top = MMAP_TOP
     }
-    while top >= LOW + n {
+    var again = top != MMAP_TOP
+    while top >= LOW + n || again {
+        if top < LOW + n {
+            again = false
+            top = MMAP_TOP
+            continue
+        }
         let lo = top - n
         var pg = top
         var clash: u64 = 0

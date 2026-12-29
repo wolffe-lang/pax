@@ -41,14 +41,16 @@
 //! takes U/S away so ring 3 cannot touch the page while its frame stays
 //! counted). Without MAP_FIXED the address is chosen top-down from
 //! MMAP_TOP (0x7f0000000000, below which kernel/elf loads nothing and
-//! above which the stack lives), the cursor only ever moving down, so no
-//! address is handed out twice in a process's life and a hint is
-//! ignored; MAP_FIXED replaces whatever is mapped there, and
+//! above which the stack lives). The cursor moves down, and starts at the
+//! top again when there is no room below it: an address given back is
+//! handed out again only after all the others. A hint is ignored; MAP_FIXED replaces whatever is mapped there, and
 //! MAP_FIXED_NOREPLACE answers -EEXIST instead. A length of 0 or a
 //! fixed address off a page is -EINVAL, an address range outside the
 //! user half -ENOMEM, no frames -ENOMEM (what was mapped given back).
 //! `munmap` frees every mapped page of a range (holes are fine, as on
-//! Linux); `mprotect` rewrites the leaves of a range every page of which
+//! Linux), and the page tables that hold nothing after it (pax#1131,
+//! `drop_empty`; a move or a cut by `mremap` and a mapping that was
+//! refused do too), but for those the next mapping will use; `mprotect` rewrites the leaves of a range every page of which
 //! is mapped (-ENOMEM otherwise). (Until px62 a mapping of a file was
 //! refused by name, -ENODEV, and MAP_SHARED -EINVAL.)
 //!
@@ -672,6 +674,14 @@ fn unmap_range(pml4: u64, lo: u64, hi: u64) {
     tlb.batch_end(pml4)
 }
 
+/// pax#1131: the page tables of [lo, hi) that hold nothing given back, but for the ones just below the cursor: `pick` puts
+/// the next mapping there, and a program that maps and unmaps a page at a time would make its table anew each time. They
+/// go with the first range given back after the cursor has left them.
+fn drop_empty(a: u64, pml4: u64, lo: u64, hi: u64) {
+    let c = get(a, A_MMAP)
+    let _n = paging.drop_tables(pml4, lo, hi, if c == 0 { 0 } else { c - PAGE })
+}
+
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
@@ -743,13 +753,22 @@ fn leaf(prot: u64) -> u64 {
 }
 
 /// The lowest address of a free run of `n` bytes (page multiple) at or
-/// below the cursor; 0 when none is left above LOW.
+/// below the cursor, or, with none there, below MMAP_TOP (pax#1131: a
+/// program that maps and unmaps for days comes to the end of its
+/// addresses); 0 when none is left above LOW.
 fn pick(a: u64, pml4: u64, n: u64) -> u64 {
     var top = get(a, A_MMAP)
     if top == 0 {
         top = MMAP_TOP
     }
-    while top >= LOW + n {
+    let from = top
+    var again = top != MMAP_TOP // whether what lies above the cursor is still to be looked at
+    while top >= LOW + n || again {
+        if top < LOW + n {
+            again = false
+            top = MMAP_TOP
+            continue
+        }
         tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
         let lo = top - n
         // Each overlapping leaf or range provides a safe jump. For a leaf x, every top' in
@@ -775,6 +794,9 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
         }
         if clash == top {
             put(a, A_MMAP, lo)
+            if top != from {
+                drop_empty(a, pml4, from - PAGE, from) // kept for a mapping that went elsewhere
+            }
             return lo
         }
         top = clash
@@ -862,6 +884,7 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
     while pg < va + n {
         if !map_zero(pml4, pg, fl, root) {
             unmap_range(pml4, va, pg)
+            drop_empty(a, pml4, va, va + n)
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
         }
@@ -965,6 +988,7 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
     note_peak(a, pml4) // px88
     unpromise_lazy(a, pml4, addr, end) // px203
     unmap_range(pml4, addr, end)
+    drop_empty(a, pml4, addr, end)
     unreserve(a, addr, end) // px26
     unmap_records(a, addr, end) // px62
     0
@@ -1934,6 +1958,7 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         note_peak(a, pml4) // px88
         unpromise_lazy(a, pml4, old + ns, old + os) // px203
         unmap_range(pml4, old + ns, old + os)
+        drop_empty(a, pml4, old + ns, old + os)
         unreserve(a, old + ns, old + os)
         if !plain { unmap_records(a, old + ns, old + os) }
         count(a, 0)
@@ -1946,6 +1971,7 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
     if room {
         if kind == K_PLAIN {
             if !map_run(pml4, old + os, old + ns, lf, root) {
+                drop_empty(a, pml4, old + os, old + ns)
                 return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
             }
         } else if kind == K_RESV {
@@ -1982,12 +2008,14 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         return (NEG_ENOMEM, 0, MAPS)
     }
     if kind == K_PLAIN && !map_run(pml4, va + os, va + ns, lf, root) {
+        drop_empty(a, pml4, va, va + ns)
         return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
     if !move_pages(pml4, old, va, os, root) {
         if kind == K_PLAIN {
             unmap_range(pml4, va + os, va + ns)
         }
+        drop_empty(a, pml4, va, va + ns)
         return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
     if kind == K_RESV {
@@ -1996,6 +2024,7 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         unreserve(a, old, old + os)
         let _r = reserve_kind(a, va, va + ns, k)
     }
+    drop_empty(a, pml4, old, old + os)
     count(a, 0)
     count(a, 2)
     (va, 0, if kind == K_REC { which } else { MAPS })

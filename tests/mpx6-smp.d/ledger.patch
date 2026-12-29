@@ -739,37 +739,35 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -194,6 +194,7 @@
+@@ -196,4 +196,5 @@
  // by page.
  use frames
 +use lockled
  use paging
  use sched
- use testwords
- use tlb
-@@ -638,4 +640,5 @@
+@@ -724,4 +725,5 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
              pg += PAGE
          }
 +        lockled.gap_brk() // stage 3a, unit 2 (the test build alone): pax.brkgap
          pg = have
          while pg < want {
-@@ -669,5 +672,5 @@
- /// The lowest address of a free run of `n` bytes (page multiple) at or
- /// below the cursor; 0 when none is left above LOW.
+@@ -757,5 +759,5 @@ fn leaf(prot: u64) -> u64 {
+ /// program that maps and unmaps for days comes to the end of its
+ /// addresses); 0 when none is left above LOW.
 -fn pick(a: u64, pml4: u64, n: u64) -> u64 {
 +fn pick_walk(a: u64, pml4: u64, n: u64) -> u64 {
      var top = get(a, A_MMAP)
      if top == 0 {
-@@ -712,5 +715,5 @@
+@@ -810,5 +812,5 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
  /// else `pick`'s; -errno. `extra` records the caller will make must be
  /// free beside those a cut needs (-ENOMEM, nothing changed).
 -fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
 +fn place_walk(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
      if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
          if addr % PAGE != 0 {
-@@ -752,4 +755,112 @@
+@@ -850,4 +852,118 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
  }
-
+ 
 +// The test build's old page walks are pure: no cursor write or shootdown. Compare against the actual
 +// `pick` (including calls made directly by mremap) and the fixed placement walk.
 +fn same_aligned(a: u64) -> bool {
@@ -797,7 +795,13 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    if top == 0 {
 +        top = MMAP_TOP
 +    }
-+    while top >= LOW + n {
++    var again = top != MMAP_TOP
++    while top >= LOW + n || again {
++        if top < LOW + n {
++            again = false
++            top = MMAP_TOP
++            continue
++        }
 +        let lo = top - n
 +        var pg = top
 +        var clash: u64 = 0

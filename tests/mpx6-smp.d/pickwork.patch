@@ -10,52 +10,61 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -526,3 +526,4 @@
+@@ -528,4 +528,5 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
-@@ -585,3 +586,4 @@
+         if lo != 0 && pg >= lo && pg < hi_of(a, i) {
+@@ -587,4 +588,5 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let rl = get(a, A_RESV + i * 2)
-@@ -594,3 +596,4 @@
+         if rl != 0 && rl < hi && hi_of(a, i) > lo {
+@@ -596,4 +598,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let rl = mw(a, r, M_LO)
-@@ -753,3 +756,4 @@
-     }
-     while top >= LOW + n {
+         if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
+@@ -772,4 +775,5 @@
+             continue
+         }
 +        testwords.cand()
          tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
-@@ -761,3 +765,4 @@
+         let lo = top - n
+@@ -780,4 +784,5 @@
          var i: u64 = 0
          while i < RESV {
 +            testwords.turn()
              let rl = get(a, A_RESV + i * 2)
-@@ -770,3 +775,4 @@
+             if rl != 0 && rl < clash && hi_of(a, i) > lo {
+@@ -789,4 +794,5 @@
          var r: u64 = 0
          while r < records {
 +            testwords.turn()
              let rl = mw(a, r, M_LO)
-@@ -923,4 +929,6 @@
+             if rl != 0 && rl < clash && mw(a, r, M_HI) > lo {
+@@ -951,5 +957,7 @@
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
 +    testwords.search_begin()
      let r = pick_walk(a, pml4, n)
 +    testwords.search_end(false, n, r)
      testwords.same_check(exp, r, false)
-@@ -933,4 +941,6 @@
+     r
+@@ -961,5 +969,7 @@
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
      let r = place_walk(a, pml4, addr, n, flags, extra)
 +    testwords.search_end(true, n, r)
      testwords.same_check(exp, r, true)
-@@ -1314,3 +1324,4 @@
+     r
+@@ -1344,4 +1354,5 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let lo = mw(a, r, M_LO)
+         if lo != 0 && pg >= lo && pg < mw(a, r, M_HI) {
