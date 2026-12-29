@@ -135,35 +135,35 @@
   [
     "global",
     "kernel/block/block.lu",
-    717,
+    718,
     "<module>",
     "var state: u64 = 0"
   ],
   [
     "global",
     "kernel/block/block.lu",
-    722,
+    723,
     "<module>",
     "var gaps_now: u64 = 0"
   ],
   [
     "global",
     "kernel/block/block.lu",
-    723,
+    724,
     "<module>",
     "var gaps_from: u64 = 0"
   ],
   [
     "global",
     "kernel/block/block.lu",
-    724,
+    725,
     "<module>",
     "var gaps_ticks: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/block/block.lu",
-    2986,
+    2990,
     "gap",
     "let _off = unsafe { pax_irq_save() }"
   ],
@@ -1556,21 +1556,21 @@
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    739,
+    740,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    830,
+    831,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    845,
+    846,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -2200,21 +2200,21 @@
   [
     "irq-save",
     "kernel/pci/pci.lu",
-    123,
+    125,
     "read32",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/pci/pci.lu",
-    137,
+    139,
     "write32",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/pci/pci.lu",
-    149,
+    151,
     "write8",
     "let flags = sync.irq_save()"
   ],
