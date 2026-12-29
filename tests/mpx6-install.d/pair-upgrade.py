@@ -51,13 +51,14 @@ failed = 0
 # somebody made, `broken` no program at all. Releases by name: `older` and `newer` than the image's, `same`.
 
 
-def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False, never=False):
+def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False, never=False, named=None):
     """What is on the disk (`shipped`: the client its manifest names; `there`: more files in /bin; `cut`: an upgrade by
-    this image was cut there; `never`: packages were never set up, so /var/lib/paxage is not there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
+    this image was cut there; `never`: packages were never set up, so /var/lib/paxage is not there; `named`: the
+    client that the manifest's own line names, which no image up to 6.13 wrote), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
     written. `kept` names each file that keeps an old copy, with what is in it: a program somebody made is never thrown
     away, and a file that already has such a name is never written over."""
     return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=dict(kept),
-              words=words, cut=cut, never=never)
+              words=words, cut=cut, never=never, named=named)
 
 
 ONCE = r'^pax-install: upgrade refused: .*start the installed system once'
@@ -102,6 +103,20 @@ CASES = {
                                 kept={OLD + '.2': 'hand', OLD_RECOVERY: 'trial'}, words=told(OLD + '.2')),
     'ONE-record-hand-recovery': case('both', 'had', 'hand', ('older', 'had'), kept={OLD_RECOVERY: 'hand'},
                                      words=[r'^client: .*\breplaced\b', *told(OLD_RECOVERY)]),
+    # No record, and the manifest names the client that an image put there.
+    'ONE-named-same': case('both', 'had', 'had', None, shipped='had', named=('same', 'had')),
+    'ONE-named-older': case('both', 'had', 'had', None, shipped='had', named=('older', 'had')),
+    'ONE-named-newer': case('kept', 'had', 'had', None, shipped='had', named=('newer', 'had'), words=[STAYS]),
+    # An older image was here before and left the client; the manifest's rows are that image's.
+    'ONE-named-newer-kept': case('kept', 'had', 'had', None, named=('newer', 'had'), words=[STAYS]),
+    'ONE-named-older-kept': case('both', 'had', 'had', None, named=('older', 'had')),
+    'ONE-named-newer-hand': case('kept', 'hand', 'had', None, shipped='had', named=('newer', 'had'), words=[STAYS]),
+    'ONE-named-newer-hand-recovery': case('kept', 'had', 'hand', None, shipped='had', named=('newer', 'had'), words=[STAYS]),
+    'ONE-named-newer-hand-both': case('kept', 'hand', 'trial', None, shipped='had', named=('newer', 'had'), words=[STAYS]),
+    'ONE-named-older-hand-both': case('both', 'hand', 'trial', None, shipped='had', named=('older', 'had'),
+                                      kept={OLD: 'hand', OLD_RECOVERY: 'trial'}, words=told(OLD, OLD_RECOVERY)),
+    'ONE-named-damaged': case('refused', 'had', 'had', None, shipped='had', named='client 1.2.3',
+                              words=[r'^pax-install: upgrade refused: .*manifest is unreadable']),
     'ONE-cut-pair': case('both', 'had', 'image', ('older', 'had'), cut=True),
     'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept={OLD: 'hand'}, cut=True),
 }
@@ -119,9 +134,16 @@ def record_text(spec, sha):
             f'attempt {spec[2] if len(spec) == 3 else 0}\nfailed -\n').encode()
 
 
+def named_line(spec, sha):
+    """The manifest's line about its client, without its end; None for no line."""
+    if spec is None or isinstance(spec, str):
+        return spec
+    return f'client { {"older": "0.0.1", "newer": "999.0.0", "same": sha["release"]}[spec[0]]} {sha[spec[1]]}'
+
+
 def judge(c, sha, before, after):
     """The codes of all that is wrong. `before` and `after`: `files` (path -> (type, mode, uid, gid, digest)) of the names
-    looked at, `marks` (names in /etc/pax-install), `ships` (path -> digest in the manifest), `menu`; `after` also has
+    looked at, `marks` (names in /etc/pax-install), `ships` (path -> digest in the manifest; `client` -> its line), `menu`; `after` also has
     `code`, `again` (the second run found nothing to do) and `said`."""
     bad, b, a = [], before.files, after.files
     old = {n for n in a if n.startswith(BESIDE)}
@@ -143,6 +165,8 @@ def judge(c, sha, before, after):
         bad.append('again')
     if any(after.ships.get(n) != sha['image'] for n in (CLIENT, RECOVERY)):
         bad.append('manifest')
+    if after.ships.get('client') != (named_line(('same', 'image'), sha) if c.want == 'both' else before.ships.get('client')):
+        bad.append('named')
     if after.marks & {'upgrading', 'previous'}:
         bad.append('open')
     for n, code in ((CLIENT, 'client'), (RECOVERY, 'recovery')):
@@ -167,6 +191,12 @@ def planted(c, sha):
     if text is not None:
         files[RECORD] = ('f', 0o600, 0, 0, hashlib.sha256(text).hexdigest())
     return files
+
+
+def shipped_in(manifest):
+    rows = [x.split(None, 6) for x in manifest.splitlines()]
+    out = {r[6].lstrip('/'): r[5] for r in rows if len(r) == 7 and r[6].lstrip('/') in (CLIENT, RECOVERY)}
+    return {**out, **{'client': x for x in manifest.splitlines() if x.startswith('client ')}}
 
 
 # --- the programs and the disk --------------------------------------------------------------------------------------------
@@ -248,8 +278,7 @@ class Disk:
         return out
 
     def ships(self):
-        rows = (x.split(None, 6) for x in self.read('etc/pax-install/manifest').decode(errors='replace').splitlines())
-        return {r[6].lstrip('/'): r[5] for r in rows if len(r) == 7 and r[6].lstrip('/') in (CLIENT, RECOVERY)}
+        return shipped_in(self.read('etc/pax-install/manifest').decode(errors='replace'))
 
     def menu(self):
         return run('mtype', '-i', self.esp, '::/boot/limine/limine.conf').stdout
@@ -623,8 +652,10 @@ def attempt(name, row, *args):
         say(False, name, 'stopped', str(e))
 
 
-def with_ships(disk, sha):
-    text = disk.read('etc/pax-install/manifest').decode()
+def with_ships(disk, sha, line=None):
+    """The disk's manifest with `sha` as the digest of both copies, and with the line about its client or without one."""
+    text = re.sub(r'^client .*\n', '', disk.read('etc/pax-install/manifest').decode(), flags=re.M)
+    text = re.sub(r'^(source .*\n)', rf'\g<1>{line}\n', text, count=1, flags=re.M) if line else text
     for path in (CLIENT, RECOVERY):
         text, n = re.subn(rf'^((?:\S+ ){{5}})\S+( /?{re.escape(path)})$', rf'\g<1>{sha}\g<2>', text, flags=re.M)
         if n != 1:
@@ -641,6 +672,8 @@ def one(k):
     k.start('one-first', base)
     if any(n.startswith(STATE) for n in never.look().files) or f'{STATE}/current' not in (sound := base.look().files):
         raise RuntimeError('the package state is not where it should be')
+    if base.ships().get('client') != named_line(('same', 'image'), k.sha):
+        raise RuntimeError(f'the install did not name its client: {base.ships()}')
     if RECORD in sound:
         raise RuntimeError(f'an ordinary start made a record: {base.read(RECORD)!r}')
     say(True, 'ONE-setup')
@@ -663,7 +696,7 @@ def one(k):
                  for n, what in planted(c, k.sha).items() if n != RECORD}
         text = record_text(c.record, k.sha)
         files[RECORD] = None if text is None else (text, 0o600)
-        files['etc/pax-install/manifest'] = with_ships(d, k.sha[c.shipped])
+        files['etc/pax-install/manifest'] = with_ships(d, k.sha[c.shipped], named_line(c.named, k.sha))
         d.put({**files, **(marks if c.cut else {})}, k.work / 'put')
         before = d.look()
         got = {n: r for n, r in before.files.items() if n in files or n == RECORD}
@@ -936,7 +969,23 @@ def from_613(k):
         codes += [] if not d.names(f'{STATE}/transactions') else ['left-over']
         say(not codes, name, ' '.join(codes), said)
 
+    def back(name):
+        """6.13's own stick on a system of this image: its reader takes no line that it does not know, so it refuses."""
+        d = k.installed('from-new')
+        before = d.look()
+        old = k.stick('613-own', UPGRADE.format(model=MODEL, serial=SERIAL), True, own=True)
+        after = k.upgrade(name, d, old)
+        old.unlink()
+        after.__dict__.update(d.look().__dict__)
+        codes = judge(case('refused', None, None, words=CASES['ONE-named-damaged'].words), k.sha, before, after)
+        codes += [] if before.ships.get('client') else ['named']
+        say(not codes, name, ' '.join(codes), after.said)
+        said = k.start(name + '-start', d)
+        say('Recovery blocked' not in said, name + '-start', 'blocked', said)
+        d.path.unlink()
+
     attempt('ONE-613-state', state)
+    attempt('ONE-613-back', back)
     found = cuts()
     for at in ('waiting', 'committed'):
         say(at in found, f'ONE-613-cut-{at}', 'never-hit')
@@ -1000,7 +1049,7 @@ def selftest():
     sha = {n: digest(n.encode()) for n in ('image', 'had', 'trial', 'hand', 'broken')}
     sha['release'] = '1.2.3'
     held = {f'{STATE}/current': ('f', 0o600, 0, 0, 'c' * 64)}
-    lines = {ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
+    lines = {CASES['ONE-named-damaged'].words[0]: 'pax-install: upgrade refused: X/manifest is unreadable', ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
              STAYS: 'client: X kept', STAYS + '.*next start': 'client: X kept; the next start puts it back',
              r'^client: .*\breplaced\b': 'client: X replaced',
              **{told(n)[0]: f'client: X /{n}' for o in (OLD, OLD_RECOVERY) for n in (o, o + '.2')}}
@@ -1014,7 +1063,8 @@ def selftest():
             print(f'FAIL PAIR-judge {name}: {codes}, wanted {want}')
     for name, c in CASES.items():
         before = NS(files={**held, **planted(c, sha)}, marks={'manifest'} | ({'upgrading', 'previous'} if c.cut else set()),
-                    ships={n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, menu=b'm')
+                    ships={**{n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, **({'client': named_line(c.named, sha)} if c.named else {})},
+                    menu=b'm')
 
         def good():
             files = dict(before.files)
@@ -1023,7 +1073,8 @@ def selftest():
             files.update({n: ('f', 0o755, 0, 0, sha[what]) for n, what in c.kept.items() if n not in files})
             done = c.want != 'refused'
             return NS(files=files, marks={'manifest', 'upgrade-1.txt'} if done else set(before.marks), menu=b'm', code=int(not done),
-                      ships={n: sha['image'] for n in (CLIENT, RECOVERY)} if done else before.ships, again=done,
+                      ships={**before.ships, CLIENT: sha['image'], RECOVERY: sha['image'], **({} if c.want == 'kept' else {
+                          'client': named_line(('same', 'image'), sha)})} if done else before.ships, again=done,
                       said='\n'.join(lines[w] for w in c.words))
         check(name, judge(c, sha, before, good()), [])
         other = ('f', 0o755, 0, 0, 'd' * 64)
@@ -1035,7 +1086,8 @@ def selftest():
             codes = judge(c, sha, before, a)
             check(f'{name} {path}', code in codes if c.want != 'refused' else 'written' in codes, True)
         for key, value, code in (('code', int(c.want != 'refused'), 'exit' if c.want != 'refused' else 'not-refused'),
-                                 ('again', False, 'again'), ('said', '', 'said'), ('ships', {}, 'manifest'),
+                                 ('again', False, 'again'), ('said', '', 'said'), ('ships', {'client': good().ships.get('client')}, 'manifest'),
+                                 ('ships', {**good().ships, 'client': 'client 7 x'}, 'named'),
                                  ('marks', {'manifest', 'upgrading'}, 'open')):
             a = good()
             setattr(a, key, value)

@@ -125,8 +125,11 @@ mtext,_e=run('debugfs','-R','cat '+mpath,root)
 assert hashlib.sha256(mtext).hexdigest()==actual[mpath][-1],'the dumped manifest is not the listed one'
 mlines=mtext.decode().splitlines()
 assert mlines[0]=='pax-install manifest v1' and [l.split(' ')[0] for l in mlines[1:6]]==['commit','kernel','release','files','source'],mlines[:6]
+# The line about the package client, where the source has one that says its release: the bytes the root has.
+named=[l.split(' ') for l in mlines[6:] if l.startswith('client ')]
+assert named==([['client',named[0][1],actual['/bin/pxg'][-1]]] if named else []),named
 mrows={}
-for l in mlines[6:]:
+for l in mlines[6+len(named):]:
     k,mode,uid,gid,size,digest,path=l.split(' ',6);mrows[path]=(k,int(mode,8),int(uid),int(gid),int(size),digest)
 for path,(k,mode,uid,gid,size,digest) in mrows.items():
     if k=='g':
