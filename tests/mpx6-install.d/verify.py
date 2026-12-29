@@ -61,6 +61,7 @@ if profile in ('ext3','ext4'):
 else:
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext2 rw\n'
 changes={'/boot/limine/limine.conf':config.encode(),'/etc/fstab':f'PARTUUID={guid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'.encode()}
+changes['/etc/hostname']=b'pax\n'
 # px106: the installer makes its user (pax) a member of group sudo, gid 27, appended to the source's lines
 changes['/etc/group']=(source/'etc/group').read_bytes()+b'sudo:x:27:pax\n'
 # pax#655: the installed login (/etc/pax-run `/bin/login`, and /etc/pax-login's text, root's, 0644, at the install's
@@ -103,6 +104,12 @@ if '/etc/fstab' not in expected:
     assert int(row[2],8)==0o644 and row[3:5]==['0','0'] and row[-1]==hashlib.sha256(changes['/etc/fstab']).hexdigest(),('/etc/fstab',row)
     for i in [8,9,10]:assert row[i]=='1700000000.000000000',('/etc/fstab',row)
     print('PASS I-fstab-unshipped: a medium with no /etc/fstab installs one, root\'s, 0644, for the root\'s PARTUUID')
+# The machine's name: the installer writes /etc/hostname whether or not the medium carries one, `pax` where nobody
+# chose another: root's, 0644, at the install's time. Its manifest row is held with the others below.
+if '/etc/hostname' not in expected:
+    allowed.add('/etc/hostname');row=actual['/etc/hostname']
+    assert int(row[2],8)==0o644 and row[3:5]==['0','0'] and row[-1]==hashlib.sha256(changes['/etc/hostname']).hexdigest(),('/etc/hostname',row)
+    for i in [8,9,10]:assert row[i]=='1700000000.000000000',('/etc/hostname',row)
 print('PASS I-login-installed: /etc/pax-run is /bin/login and /etc/pax-login the installed login\'s text, root\'s, 0644' if login else
       'PASS I-login-kept: a source with no /bin/login and no live entry keeps its own /etc/pax-run byte for byte; no /etc/pax-login')
 # px93 (the contract's item 1): every fresh install writes its own manifest, an installer-generated file
@@ -129,6 +136,7 @@ for path,(k,mode,uid,gid,size,digest) in mrows.items():
     if k=='f':assert row[-1]==digest,(path,row,digest)
     if k=='l':assert hashlib.sha256(row[-1][3:].encode()).hexdigest()==digest,(path,row,digest)
 assert {x for x in actual if listed(x)}<=set(mrows),{x for x in actual if listed(x)}-set(mrows)
+assert mrows.get('/etc/hostname',('',))[0]=='g',('/etc/hostname',mrows.get('/etc/hostname'))
 allowed|={'/etc/pax-install',mpath}
 # px106: /etc/shadow, root's, mode 0600, every account locked (a scripted install sets no password: root `*`,
 # the others `!`), each line the day of the install and Ubuntu's ages

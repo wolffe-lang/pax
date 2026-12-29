@@ -143,6 +143,12 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
             and [l for l in got.splitlines() if l.startswith('SetEnv ')]==setenv,
             'the installed burrowd_config keeps the stick\'s one SetEnv line, /etc/shrc\'s exports ('+repr(setenv)+')')
         login_rows(out,'dev-'+game)
+        # The machine's name: written for every install, and recorded as the installer's file. The source has none.
+        name=(out/'etc/hostname').read_bytes() if (out/'etc/hostname').exists() else None
+        named=[l for l in (out/'etc/pax-install/manifest').read_text().splitlines()[6:] if l.endswith(' /etc/hostname')]
+        want='g 0644 0 0 4 '+hashlib.sha256(b'pax\n').hexdigest()+' /etc/hostname'
+        row('I-hostname-'+game,name==b'pax\n' and attrs.get('/etc/hostname',[])[:3]==['0644','0','0'] and named==[want],
+            f'the installed /etc/hostname is {name!r}, its attrs {attrs.get("/etc/hostname",[])[:3]}, its manifest rows {named}')
         print('PASS I-account-games-'+game+': named user, uid/gid 1000, in group sudo (27), root shell unchanged, payload omitted, complete game and engine source on yes')
     # The live medium's tree (BOOT.md's live-only entry): /etc/pax-live-login, and the /etc/pax-run
     # that runs it. The installed login is the same.

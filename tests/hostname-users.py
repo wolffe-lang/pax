@@ -364,6 +364,14 @@ def debug(image, what, write=False):
     return check(['debugfs', *(['-w'] if write else []), '-R', what, image], stdout=sp.PIPE, stderr=sp.PIPE).stdout
 
 
+def recorded(root, want):
+    # The installed manifest's row: the installer's own file, its size and digest as it is on the disk, or none.
+    lines = [l for l in debug(root, 'cat /etc/pax-install/manifest').decode().splitlines() if l.endswith(' /etc/hostname')]
+    fields = lines[0].split(' ') if len(lines) == 1 else ['']
+    size, sha = (str(len(want)), digest(want)) if want else ('0', '-')
+    return fields[0] == 'g' and fields[4:6] == [size, sha]
+
+
 def install(cpu, kind):
     tag = f'install-{kind}-{cpu}'
     command = '/bin/pax-install --allow-list /etc/pax-install-targets'
@@ -414,6 +422,7 @@ def install(cpu, kind):
     meta = debug(root, 'stat /etc/hostname')
     owned = re.search(rb'Mode:\s+0644\b', meta) and re.search(rb'User:\s+0\s+Group:\s+0\b', meta)
     row('HOST-INSTALL-' + kind.upper(), debug(root, 'cat /etc/hostname') == want and owned, cpu)
+    row('HOST-INSTALL-MANIFEST-' + kind, recorded(root, want), cpu)
     return target
 
 
@@ -444,6 +453,7 @@ def upgrade(cpu, kind, disk):
     root = fs_copy(tag, disk)
     got = debug(root, 'cat /etc/hostname')
     sidecar = debug(root, 'stat /etc/hostname.pax-new')
+    row('HOST-UPGRADE-MANIFEST-' + kind, recorded(root, b'kept_name\n' if kind == 'present' else b''), cpu)
     if kind == 'present':
         row('HOST-UPGRADE-PRESERVE', got == b'kept_name\n' and not sidecar, cpu)
         return
@@ -500,11 +510,13 @@ expected = {'HOST-CLI-IDENTITY', *CLI, 'HOST-INSTALL-NO-QUESTION', 'HOST-INSTALL
             'HOST-INSTALL-QUESTION-custom', 'HOST-INSTALL-QUESTION-default',
             'HOST-INSTALL-CUSTOM', 'HOST-INSTALL-DEFAULT', 'HOST-INSTALL-SCRIPTED',
             'HOST-INSTALL-PIPED', 'HOST-INSTALL-PIPED-NO-QUESTION',
-            'HOST-UPGRADE-PRESERVE', 'HOST-UPGRADE-ABSENT'}
+            'HOST-UPGRADE-PRESERVE', 'HOST-UPGRADE-ABSENT',
+            'HOST-UPGRADE-MANIFEST-present', 'HOST-UPGRADE-MANIFEST-absent'}
+expected |= {'HOST-INSTALL-MANIFEST-' + kind for kind in ('scripted', 'piped', 'custom', 'default')}
 expected |= {f'HOST-{group}-{kind}' for group in ('LOGIN', 'CONSOLE', 'SSH', 'SUDO')
              for kind in ('underscore', 'utf8')}
 if SCOPE != 'all':
-    expected = {name for name in expected if name.endswith(('-utf8', '-custom', '-SCRIPTED', '-CUSTOM', '-REJECT'))
+    expected = {name for name in expected if name.endswith(('-utf8', '-custom', '-scripted', '-SCRIPTED', '-CUSTOM', '-REJECT'))
                 or name.startswith('HOST-UPGRADE-') or name == 'HOST-INSTALL-NO-QUESTION'}
 if RESULT.keys() != {(cpu, name) for cpu in CPUS for name in expected}:
     sys.exit('hostname verdict table incomplete or has an unexpected row')
