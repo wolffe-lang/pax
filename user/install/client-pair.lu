@@ -257,7 +257,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
             let n = copy new.rows[i[k]]
             let oi = old.at[n.path] else -1
             let shipped = if oi >= 0 && old.rows[oi].kind == "f" then copy old.rows[oi].digest else ""
-            let ours = t[k].kind == "f" && (t[k].digest == n.digest || t[k].digest == shipped || t[k].digest == was[1])
+            let ours = t[k].kind == "f" && (t[k].digest == n.digest || t[k].digest == shipped)
             olds = client_write(mut p, olds, root, t[k], n, !ours)?
         }
         if p.acts.len != 0 { (mut p.lines).push("client: no record of a client; both copies become the image's") }
