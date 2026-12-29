@@ -654,6 +654,8 @@ expect("P2 the SMP stage 2 suite and its files are mpx6-smp's alone",
              "tests/mpx6-smp.d/bench.c", "tests/mpx6-smp.d/fixture.py", "tests/mpx6-smp.d/build.py"], **pr), "pr", ["mpx6-smp"])
 expect("P2 the hostname kernel rows use the SMP job",
        plan(["tests/hostname", "tests/hostname-probe.c", "tests/hostname-rows.py"], **pr), "pr", ["mpx6-smp"])
+expect("P2 the reader of the boot's system and kernel lines reaches the kernel rows and the distribution's",
+       plan(["tests/system-line.py"], **pr), "pr", has=["mpx6-smp", "census", "mpx6-install"])
 expect("P2 the UTS modules reach the SMP and installer rows",
        plan(["kernel/uts/uts.lu", "kernel/uts_io/uts_io.lu"], **pr), "pr",
        has=["mpx6-smp", "mpx6-install"], lacks=["mpx2-heap"])

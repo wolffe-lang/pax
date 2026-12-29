@@ -282,8 +282,12 @@ The kernel names itself under its banner whatever the medium (px87,
 pax#176): `kernel: <commit> sha256 <digest>, <n> bytes`, the commit
 `tools/build-kernel` wrote into the ELF and the SHA-256 of the file Limine
 loaded (Limine's Executable File response), the bytes `sha256sum
-/boot/pax` and `/etc/pax-release`'s kernel row hash. Before its first
-program it times its own boot: `boot: <n> ms from the kernel's entry to
+/boot/pax` and `/etc/pax-release`'s kernel row hash. The same line stands
+again just before the boot line below, so that the screen at the login prompt
+still shows it. Before that one the system says its name: `system: PAX
+<release>; version: <version>; hostname: <name>`, what uname(2) answers, and
+where /etc/hostname gave no name, `; /etc/hostname: <reason>, using pax` after
+it. Before its first program the kernel times its own boot: `boot: <n> ms from the kernel's entry to
 its first program; the console drew for <m> ms of it (<s> scrolls by
 copy|redraw (<why>), <b> bytes)` (the TSC, its rate measured against 10 ms
 of the HPET or the PM timer), <why> being the word that forced the way or

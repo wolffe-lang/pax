@@ -558,13 +558,13 @@
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:860",
+    "site": "kernel/kmain_console.lu:861",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:875",
+    "site": "kernel/kmain_console.lu:876",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"

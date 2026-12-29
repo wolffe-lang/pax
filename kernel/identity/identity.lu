@@ -15,9 +15,10 @@
 //!
 //! The line: `kernel: <commit> sha256 <64 hex digits>, <n> bytes`, or
 //! `kernel: <commit> sha256 none (no executable file response)`; printed
-//! under the banner (`report`, which measures) and again just before the boot
-//! line. The console's repeat carries the UTS identity after the root has
-//! been read, so the screen still shows it at the login prompt.
+//! under the banner (`report`, which measures) and again, the same, just
+//! before the boot line (`repeat`), so the screen at the login prompt
+//! still shows it once the boot's lines have scrolled the banner away.
+//! The line before that one is the system's name (`system`).
 //!
 //! **The boot's time** (px87, pax#253: the console's cost on metal, read
 //! off the screen): the TSC at kmain's first statement (`mark_entry`),
@@ -425,8 +426,8 @@ pub fn measured_word(i: u64) -> (bool, u64) {
     (true, dg(i))
 }
 
-/// The existing identity prefix, from the kept digest.
-fn put_description() {
+/// The line, from the kept digest.
+fn put_line() {
     log.put("kernel: ")
     put_commit()
     // # Safety: as `dg`.
@@ -434,6 +435,7 @@ fn put_description() {
     let size = unsafe { dg_size }
     if !ok {
         log.put(" sha256 none (no executable file response)")
+        log.end()
         return
     }
     log.put(" sha256 ")
@@ -445,10 +447,6 @@ fn put_description() {
     log.put(", ")
     log.dec(size as int)
     log.put(" bytes")
-}
-
-fn put_line() {
-    put_description()
     log.end()
 }
 
@@ -485,11 +483,13 @@ pub fn repeat() {
     put_line()
 }
 
-/// Extend the console's existing repeat, without changing the early image
-/// measurement or confusing the UTS release with the image's release.
-pub fn repeat_uts(refusal: str) {
-    put_description()
-    log.put("; uts: ")
+/// `system: <name> <release>; version: <version>; hostname: <name>`, what
+/// uname(2) answers, once the root has been read: a line of its own, so that
+/// the kernel's line above stays the same words both times. With a reason
+/// that /etc/hostname gave no name it ends `; /etc/hostname: <reason>, using
+/// pax`. The release is the UTS one, not the image's.
+pub fn system(refusal: str) {
+    log.put("system: ")
     log.put(uts.SYSNAME)
     log.put(" ")
     log.put(uts.RELEASE)

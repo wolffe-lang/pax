@@ -5,6 +5,7 @@ set -euo pipefail
 [ $# -eq 1 ] || die 'usage: distribution-boot IMAGE_DIRECTORY'
 out=$(realpath "$1")
 head=$(cat "$out/commit")
+python3 -I -B "$PAX_ROOT/tests/system-line.py" --selftest
 for variant in release dev; do
     name=pax-${head:0:8}.iso
     [ "$variant" = dev ] && name=pax-dev-${head:0:8}.iso
@@ -19,9 +20,9 @@ for variant in release dev; do
             --timeout 600 --qemu -m --qemu 2048M --elf "$out/kernel/kmain_console.elf" \
             --type "$PAX_ROOT/user/console/distribution.keys" --prompt '$ ' --marker 'halt|PANIC .*' \
             "$out/$name" > "$out/$variant-$firmware.halt.log" 2>&1
-        python3 -I - "$log" "$out" "$variant" <<'PY'
+        python3 -I - "$log" "$out" "$variant" "$PAX_ROOT/tests/system-line.py" <<'PY'
 from pathlib import Path
-import hashlib, re, sys
+import hashlib, re, runpy, sys
 log, root = map(Path, sys.argv[1:3])
 variant = sys.argv[3]
 raw = log.read_bytes()
@@ -46,22 +47,11 @@ if variant == 'dev':
         assert line in lines, 'guest-dev-args: ' + repr(line)
 assert b'PANIC ' not in normal
 # The shipped applets use the UTS fields, not the image's release tag.
-identity = [line for line in lines if line.startswith(b'kernel: ') and b'; uts: ' in line]
-if len(identity) != 1:
-    sys.exit(f'FAIL HOST-CLI-IDENTITY {log.name}: missing or repeated UTS identity')
-fields = re.search(rb'; uts: ([^ ]+) ([^ ;]+); version: (.*?); hostname: ([^ ;]+)(?:;|$)', identity[0])
-if fields is None:
-    sys.exit(f'FAIL HOST-CLI-IDENTITY {log.name}: bad UTS line')
-sysname, osrelease, version, hostname = fields.groups()
-checks = {
-    'HOST-UNAME-A': b' '.join([sysname, hostname, osrelease, version, b'x86_64 GNU/Linux']),
-    'HOST-UNAME-SR': b' '.join([sysname, osrelease]),
-    'HOST-UNAME-N': hostname,
-    'HOST-HOSTNAME': hostname,
-}
+checks = runpy.run_path(sys.argv[4])['applets'](lines)
+if checks is None:
+    sys.exit(f'FAIL HOST-CLI-IDENTITY {log.name}: no system line, or more than one')
 failed = False
-for row, value in checks.items():
-    ok = lines.count(row.encode() + b' 0 ' + value) == 1
+for row, ok in checks:
     print(f'{"PASS" if ok else "FAIL"} {row} {log.name}')
     failed |= not ok
 if failed:

@@ -1,38 +1,37 @@
 #!/usr/bin/env python3
 """Judge the serial transcript, not the boot's exit alone."""
 import collections
-import pathlib
+from pathlib import Path
 import re
+import runpy
 import sys
 
-
-path, case, cpus, want, fallback = sys.argv[1:]
-lines = pathlib.Path(path).read_bytes().replace(b"\r", b"").split(b"\n")
-counts = collections.Counter(lines)
-rows = ["HOST-BOOT-UNAME", "HOST-BOOT-PROC", "HOST-OSTYPE", "HOST-OSRELEASE", "HOST-VERSION"]
-if case == "abi":
-    rows += ["HOST-SET-64", "HOST-SET-65", "HOST-SET-NEG", "HOST-SET-FAULT", "HOST-SET-RAW", "HOST-SET-EMPTY",
-             "HOST-WRITE-LINE", "HOST-WRITE-64", "HOST-WRITE-FAULT", "HOST-WRITE-65", "HOST-SET-PRIV", "HOST-WRITE-PRIV"]
-fail = False
+reader = runpy.run_path(str(Path(__file__).with_name("system-line.py")))
 
 
-def row(name, result):
-    global fail
-    fail |= not result
-    print(f"{'PASS' if result else 'FAIL'} {name} case={case} cpus={cpus}")
+def judge(lines, case, cpus, want, fallback):
+    """[(row, passed)] of one boot's lines (bytes, no CR)."""
+    counts = collections.Counter(lines)
+    names = ["HOST-BOOT-UNAME", "HOST-BOOT-PROC", "HOST-OSTYPE", "HOST-OSRELEASE", "HOST-VERSION"]
+    if case == "abi":
+        names += ["HOST-SET-64", "HOST-SET-65", "HOST-SET-NEG", "HOST-SET-FAULT", "HOST-SET-RAW", "HOST-SET-EMPTY",
+                  "HOST-WRITE-LINE", "HOST-WRITE-64", "HOST-WRITE-FAULT", "HOST-WRITE-65", "HOST-SET-PRIV", "HOST-WRITE-PRIV"]
+    rows = [(name, counts[f"PASS {name}".encode()] == 1 and not counts[f"FAIL {name}".encode()]) for name in names]
+    system = reader["fields"](lines)
+    records = [s.removeprefix(b"HOST-UTS-SR=") for s in lines if s.startswith(b"HOST-UTS-SR=")]
+    rows.append(("HOST-IDENTITY", system is not None and records == [system[0] + b" " + system[1]] and system[3] == want.encode()))
+    rows.append(("HOST-FALLBACK", system is not None and (system[4] is not None) == bool(int(fallback))))
+    rows.append(("HOST-KERNEL-LINE", reader["ordered"](lines)))
+    number = re.escape(cpus.encode())
+    rows.append(("HOST-CPU-COUNT", any(re.search(rb"; " + number + rb" processors? run threads$", s) for s in lines)
+                 or cpus == "1" and any(s.startswith(b"processors: available 1, active 1;") for s in lines)))
+    rows.append(("HOST-INIT-STATUS", counts[b"PAX: init /bin/hostname-probe ended with status 0; nothing left to run"] == 1))
+    return rows
 
 
-for name in rows:
-    row(name, counts[f"PASS {name}".encode()] == 1 and not counts[f"FAIL {name}".encode()])
-line = [s for s in lines if s.startswith(b"kernel: ") and b"; uts: " in s]
-records = [s.removeprefix(b"HOST-UTS-SR=") for s in lines if s.startswith(b"HOST-UTS-SR=")]
-suffix = b"; hostname: " + want.encode()
-identity = len(line) == len(records) == 1 and b"; uts: " + records[0] + b"; version: " in line[0]
-row("HOST-IDENTITY", identity and (line[0].endswith(suffix) or suffix + b"; " in line[0]))
-fallbacks = [s for s in lines if b"; /etc/hostname: " in s and s.endswith(b", using pax")]
-row("HOST-FALLBACK", len(fallbacks) == int(fallback))
-number = re.escape(cpus.encode())
-row("HOST-CPU-COUNT", any(re.search(rb"; " + number + rb" processors? run threads$", s) for s in lines)
-    or cpus == "1" and any(s.startswith(b"processors: available 1, active 1;") for s in lines))
-row("HOST-INIT-STATUS", counts[b"PAX: init /bin/hostname-probe ended with status 0; nothing left to run"] == 1)
-sys.exit(fail)
+if __name__ == "__main__":
+    path, case, cpus, want, fallback = sys.argv[1:]
+    result = judge(Path(path).read_bytes().replace(b"\r", b"").split(b"\n"), case, cpus, want, fallback)
+    for name, passed in result:
+        print(f"{'PASS' if passed else 'FAIL'} {name} case={case} cpus={cpus}")
+    sys.exit(not all(passed for _, passed in result))

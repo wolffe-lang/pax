@@ -3,9 +3,12 @@
 # probe can mutate a hostname. Default: SeaBIOS, TCG, 1 and 4 guest CPUs.
 # Before the change: /proc UTS reads and writes are absent, syscall 170 is
 # refused with EOPNOTSUPP, valid non-pax boot names stay pax, and no fallback is logged.
+# HOST-KERNEL-LINE, in every case: the banner's kernel line stands again, the same, directly before the boot
+# line, and what the kernel says about the name is a line of its own before it (tests/system-line.py).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 cd "$PAX_ROOT"
+python3 -I -B tests/system-line.py --selftest
 work=${PAX_HOSTNAME_WORK:-$PAX_BUILD/hostname}
 firmware=${PAX_HOSTNAME_FIRMWARE:-bios}
 counts=${PAX_HOSTNAME_CPUS:-1 4}

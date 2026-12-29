@@ -829,7 +829,8 @@ export fn kmain() {
     }
     triage.step(26) // the run list read: init next
     bootmark.report() // px118: `marks: boot <n>; the previous boot …`, on the screen at the prompt
-    identity.repeat_uts(hostname_refusal) // the existing identity line, now with the UTS values
+    identity.system(hostname_refusal) // `system: PAX …; hostname: …`, what uname(2) answers
+    identity.repeat() // px87 (pax#176): the identity line again, on the screen at the prompt
     identity.report_boot() // px87 (pax#253): `boot: <n> ms … the console drew for <m> ms …`
     var k: u64 = 0
     var i: u64 = 0

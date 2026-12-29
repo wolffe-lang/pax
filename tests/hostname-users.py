@@ -23,7 +23,8 @@ MODE = (I / 'MODE').read_text().strip()
 STAGE = I / 'stage'
 SERIAL = 'HOSTNAME-TEST-DISK'
 SIZE = 384 * 1024**2
-CLI = ('HOST-UNAME-A', 'HOST-UNAME-SR', 'HOST-UNAME-N', 'HOST-HOSTNAME')
+LINES = runpy.run_path(str(R / 'tests/system-line.py'))
+CLI = LINES['CLI']
 RESULT = {}
 FIXTURE_FAILURES = []
 SHELL_READY = 'HOST-SHELL-READY'
@@ -238,10 +239,11 @@ def cli(cpu):
     with Guest(f'cli-{cpu}', cpu, image) as g:
         g.until('^halt$')
         text = clean(g.data)
-        identity = re.findall(r'^kernel: [^\n]*; uts: (\S+) (\S+); version: ([^\n]+?); hostname: ([^\s;]+)', text, re.M)
-        got = identity[0] if len(identity) == 1 else ('PAX', '0.0.1', '#1 px12', 'pax')
-        sysname, rel, version, name = got
-        row('HOST-CLI-IDENTITY', len(identity) == 1 and (sysname, rel, version) == EXPECTED and name == 'pax', cpu)
+        lines = text.encode().splitlines()
+        system = LINES['fields'](lines)
+        sysname, rel, version, name = [part.decode() for part in system[:4]] if system else (*EXPECTED, 'pax')
+        row('HOST-CLI-IDENTITY', system is not None and (sysname, rel, version) == EXPECTED and name == 'pax'
+            and LINES['ordered'](lines), cpu)
         want = (f'{sysname} {name} {rel} {version} x86_64 GNU/Linux', f'{sysname} {rel}', name, name)
         for label, value in zip(CLI, want):
             row(label, text.splitlines().count(f'{label} 0 {value}') == 1, cpu)
