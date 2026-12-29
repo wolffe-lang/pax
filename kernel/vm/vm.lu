@@ -678,8 +678,28 @@ fn unmap_range(pml4: u64, lo: u64, hi: u64) {
 /// the next mapping there, and a program that maps and unmaps a page at a time would make its table anew each time. They
 /// go with the first range given back after the cursor has left them.
 fn drop_empty(a: u64, pml4: u64, lo: u64, hi: u64) {
+    let _n = paging.drop_tables(pml4, lo, hi, kept_at(a))
+}
+
+/// The address whose page tables stay (`drop_empty`); 0: none.
+fn kept_at(a: u64) -> u64 {
     let c = get(a, A_MMAP)
-    let _n = paging.drop_tables(pml4, lo, hi, if c == 0 { 0 } else { c - PAGE })
+    if c == 0 { 0 } else { c - PAGE }
+}
+
+/// `unmap_range` of [lo, hi) and `drop_empty` of [tlo, thi), which holds it, with one request to the other processors
+/// where the two need one each: the tables are taken out before the pages' last request goes.
+fn unmap_and_drop(a: u64, pml4: u64, lo: u64, hi: u64, tlo: u64, thi: u64) {
+    tlb.batch_begin(pml4)
+    var pg = paging.next_leaf(pml4, lo, hi)
+    while pg < hi {
+        drop_page_at(pml4, pg, true)
+        pg = paging.next_leaf(pml4, pg + PAGE, hi)
+    }
+    let t = paging.unlink_tables(pml4, tlo, thi, kept_at(a))
+    if t != 0 { tlb.batch_upper(pml4, tlo) }
+    tlb.batch_end(pml4)
+    let _n = paging.free_tables(t)
 }
 
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
@@ -883,8 +903,7 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
     var pg = va
     while pg < va + n {
         if !map_zero(pml4, pg, fl, root) {
-            unmap_range(pml4, va, pg)
-            drop_empty(a, pml4, va, va + n)
+            unmap_and_drop(a, pml4, va, pg, va, va + n)
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
         }
@@ -987,8 +1006,7 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
     }
     note_peak(a, pml4) // px88
     unpromise_lazy(a, pml4, addr, end) // px203
-    unmap_range(pml4, addr, end)
-    drop_empty(a, pml4, addr, end)
+    unmap_and_drop(a, pml4, addr, end, addr, end)
     unreserve(a, addr, end) // px26
     unmap_records(a, addr, end) // px62
     0
@@ -1839,7 +1857,9 @@ fn stage_move(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
 /// Retire at most one batch of consecutive pages with the same U/S bit
 /// before making that run accessible at its new address. The frame and
 /// its other flags are already in the destination PTE, even for a guard.
-fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
+/// The old place's empty page tables go with the last batch (`keep`: the
+/// address whose tables stay), so they ask for no request of their own.
+fn move_pages(pml4: u64, from: u64, to: u64, n: u64, keep: u64, root: bool) -> bool {
     if !stage_move(pml4, from, to, n, root) { return false }
     let hi = from + n
     var pg = paging.next_leaf(pml4, from, hi)
@@ -1854,7 +1874,11 @@ fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
             let _pa = paging.unmap_batch(pml4, pg) else 0
             pg += PAGE
         }
+        let next = paging.next_leaf(pml4, pg, hi)
+        let t = if next < hi { 0 } else { paging.unlink_tables(pml4, from, hi, keep) }
+        if t != 0 { tlb.batch_upper(pml4, from) }
         tlb.batch_end(pml4)
+        let _n = paging.free_tables(t)
         if user != 0 {
             tlb.batch_begin(pml4)
             var at = lo
@@ -1867,7 +1891,7 @@ fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {
             }
             tlb.batch_end(pml4)
         }
-        pg = paging.next_leaf(pml4, pg, hi)
+        pg = next
     }
     true
 }
@@ -1957,8 +1981,7 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         }
         note_peak(a, pml4) // px88
         unpromise_lazy(a, pml4, old + ns, old + os) // px203
-        unmap_range(pml4, old + ns, old + os)
-        drop_empty(a, pml4, old + ns, old + os)
+        unmap_and_drop(a, pml4, old + ns, old + os, old + ns, old + os)
         unreserve(a, old + ns, old + os)
         if !plain { unmap_records(a, old + ns, old + os) }
         count(a, 0)
@@ -2011,11 +2034,9 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         drop_empty(a, pml4, va, va + ns)
         return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
-    if !move_pages(pml4, old, va, os, root) {
-        if kind == K_PLAIN {
-            unmap_range(pml4, va + os, va + ns)
-        }
-        drop_empty(a, pml4, va, va + ns)
+    if !move_pages(pml4, old, va, os, kept_at(a), root) {
+        // what was grown, if anything, and the tables of the whole new place
+        unmap_and_drop(a, pml4, va + os, if kind == K_PLAIN { va + ns } else { va + os }, va, va + ns)
         return (NEG_ENOMEM, R_NO_FRAMES, MAPS)
     }
     if kind == K_RESV {
@@ -2024,7 +2045,7 @@ fn remap_work(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64, plain
         unreserve(a, old, old + os)
         let _r = reserve_kind(a, va, va + ns, k)
     }
-    drop_empty(a, pml4, old, old + os)
+    drop_empty(a, pml4, old, old + os) // what promises held until here, or a range with no page; else nothing is left, and nobody is asked
     count(a, 0)
     count(a, 2)
     (va, 0, if kind == K_REC { which } else { MAPS })

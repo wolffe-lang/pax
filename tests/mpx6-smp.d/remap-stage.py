@@ -102,7 +102,7 @@ pub fn remap_words(root: u64) -> u64 {
     }''')
     after('vm', 'fn map_run(pml4: u64, lo: u64, hi: u64, lf: u64, root: bool) -> bool {', '    testwords.rm_stage(16, pml4)')
     edit('vm', 'if !map_like(pml4, pg, lf, root) {', 'if testwords.rm_fail(true) || !map_like(pml4, pg, lf, root) {', 'map_run')
-    after('vm', 'fn move_pages(pml4: u64, from: u64, to: u64, n: u64, root: bool) -> bool {', '    testwords.rm_stage(32, pml4)')
+    after('vm', 'fn move_pages(pml4: u64, from: u64, to: u64, n: u64, keep: u64, root: bool) -> bool {', '    testwords.rm_stage(32, pml4)')
     if 'fn stage_move(' in text:
         after('vm', '    while pg < hi {', '        testwords.rm_count(9)', 'stage_move')
         edit('vm', 'if !stage_leaf(', 'if testwords.rm_fail(false) || !stage_leaf(', 'stage_move')
