@@ -243,7 +243,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
     let was = if old.client.len == 0 then ["", ""] else old.client.split(" ")
     var olds = List[Act]()
     if r.state == "none" {
-        if was[0].len != 0 {
+        if was[0] == "-" {
             let order = client_order(exe, release, was[0], work)
             if order == -1 || order == 2 {
                 let why = if order == -1 then "is older" else "does not say whether it is older"
