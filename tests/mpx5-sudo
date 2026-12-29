@@ -126,10 +126,13 @@
 #   word, in a -s word and in the directory's name, an option that is no
 #   ASCII letter, and a policy whose comments end in é. Every command runs,
 #   the log holds each word's bytes, and no newline makes a line of its own
-#   there. Held to tests/mpx5-sudo.d/text.pax (PAX's own).
+#   there. Through it, su and passwd given an option that is no ASCII letter,
+#   and su's PATH from a login.defs whose PATH ends in é (login's own is the
+#   login-first session's, on PAX). Held to tests/mpx5-sudo.d/text.pax (PAX's
+#   own).
 #
-#   N1 to N6 (no boot): the functions of user/sudo/sudo.lu that walk text,
-#   taken from it and run on the build host over exact bytes
+#   N1 to N8 (no boot): the functions of user/sudo/sudo.lu, user/login/login.lu
+#   and user/su/su.lu that walk text, taken from them and run on the build host over exact bytes
 #   (tests/mpx5-sudo.d/text.py, whose head says what each group holds).
 #
 # Two rows are not run yet and say SKIP by name, at column 0, with their
@@ -366,7 +369,7 @@ if [ -z "$images" ]; then
     for x in sudo su passwd login; do [ ! -f "$work/bin/$x" ] || say "  program: $x $(sha256_of "$work/bin/$x") $(wc -c < "$work/bin/$x" | tr -d ' ') bytes"; done
     grep -q 'DEVELOPMENT BUILD' "$work/auth.txt" 2>/dev/null && say "  NOTE: a development build of the account programs (PAX_AUTH_STD): no record is taken from it"
     python3 -I -B "$here/mpx5-sudo.d/text.py" "$wolf" "$PAX_ROOT" "$work/text" > "$work/text.txt" 2>&1 \
-        && say "PASS N1-N6: $(tail -n 1 "$work/text.txt")" || bad "N1-N6: $(grep -v '^PASS' "$work/text.txt" | head -n 40 | tr '\n' '|')"
+        && say "PASS N1-N8: $(tail -n 1 "$work/text.txt")" || bad "N1-N8: $(grep -v '^PASS' "$work/text.txt" | head -n 40 | tr '\n' '|')"
     # px106: the typed sessions' passwords (made now), keys and /etc/shadow; the image tree.
     pw=$work/pw
     python3 -I "$here/mpx5-sudo.d/session.py" make "$here/mpx5-sudo.d" "$pw" >&2 || why+=" session.py make;"
@@ -385,6 +388,7 @@ if [ -z "$images" ]; then
     # sudo's line before pack's, so the supplementary groups come in the container's order.
     printf 'root:x:0:\nsudo:x:27:pax\npax:x:1000:\nlobo:x:990:\nbob:x:1001:\npack:x:2000:pax\n' > "$pw/group.admin"
     printf 'ENV_SUPATH\tPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nENV_PATH\tPATH=/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games\n' > "$pw/login.defs"
+    sed 's|$|:/opt/é|' "$pw/login.defs" > "$pw/login.defs.utf8"
     cp "$here/mpx5-sudo.d/sudoers.pw" "$pw/sudoers"
     # The admin session's log as a file on both sides (Ubuntu's stock policy logs to syslog): one
     # sudoers.d line, read through each shipped policy's includedir.
@@ -404,12 +408,13 @@ if [ -z "$images" ]; then
         echo "$prog" > "$work/$s.run"
         # /usr/bin/id as well: sudo finds a command on secure_path, where the container's id is
         # /usr/bin/id (Ubuntu's /bin is a link to usr/bin), so the log's COMMAND= is the same on both.
-        grp=$pw/group pol=$pw/sudoers
+        grp=$pw/group pol=$pw/sudoers defs=$pw/login.defs
+        [ "$s" != login-first ] || defs=$pw/login.defs.utf8
         # admin: PAX's shipped policy (user/sudo/sudoers) and pax in group sudo (R-px106-6, B3).
         [ "$s" != admin ] || { grp=$pw/group.admin pol=$PAX_ROOT/user/sudo/sudoers; }
         [ "$s" != login-trap ] || grp=$pw/group.admin
         files=("/bin/pelt=$work/bin/pelt:755" "/opt/:755" "/opt/pelt/:755" "/opt/pelt/sh=$work/bin/pelt:755" "/bin/id=$work/bin/id:755" "/usr/bin/id->/bin/id" "/bin/cat=$work/bin/cat:755"
-            "/etc/passwd=$pw/passwd:644" "/etc/group=$grp:644" "/etc/login.defs=$pw/login.defs:644"
+            "/etc/passwd=$pw/passwd:644" "/etc/group=$grp:644" "/etc/login.defs=$defs:644"
             "/etc/sudoers=$pol:440" "/etc/sudoers.d/:755" "/var/:755" "/var/log/:755" "/root/:700"
             "/home/:755" "/home/pax/:750:1000:1000" "/home/bob/:750:1001:1001" "/srv/:755" "/srv/lobo/:750:990:990")
         for x in su sudo passwd; do [ ! -f "$work/bin/$x" ] || files+=("/bin/$x=$work/bin/$x:4755"); done
@@ -459,7 +464,8 @@ if [ -z "$images" ]; then
             [ -f "$here/mpx5-sudo.d/$s.pax" ] || why+=" no tests/mpx5-sudo.d/$s.pax;"
             files=("/bin/sid=$work/bin/sid:755" "/bin/sudo=$work/bin/sudo:4755" "/etc/passwd=$work/passwd:644" "/etc/group=$work/group:644"
                 "/etc/sudoers=$work/sudoers:440" "/etc/sudoers.d/:755" "/var/:755" "/home/pax/:755:1000:1000" "/srv/lobo/:750:990:990" "/t/:777")
-            [ "$s" != text ] || files+=("/bin/sh=$work/bin/pelt:755" "/bin/cat=$work/bin/cat:755")
+            [ "$s" != text ] || files+=("/bin/sh=$work/bin/pelt:755" "/bin/cat=$work/bin/cat:755" "/bin/su=$work/bin/su:4755"
+                "/bin/passwd=$work/bin/passwd:4755" "/etc/login.defs=$pw/login.defs.utf8:644")
         fi
         if "$PAX_ROOT/tools/mkinitramfs" "$work/$s.cpio" "${files[@]}" "/etc/pax-run=$work/$s.run:644" > "$work/$s.initramfs.txt"; then
             say "  initramfs $s: $(tail -n 1 "$work/$s.initramfs.txt")"

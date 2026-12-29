@@ -216,6 +216,13 @@ static void sudo_text_rows(void)
     if (chdir("/") != 0) say("! chdir /: %d\n", errno);
     put_file("/etc/sudoers.d/accents", "# r\303\250gles de Ren\303\251\n#\303\251t\303\251\n", 0440, 0, 0);
     sudo_row(1000, 0, t7);
+    /* the same text, given to su and passwd, and as su's PATH */
+    static char *t8[] = { "/bin/su", "-\303\251", NULL };
+    static char *t9[] = { "/bin/passwd", "-\303\251", NULL };
+    static char *t10[] = { "/bin/su", "-", "pax", "-c", "echo $PATH", NULL };
+    sudo_row(1000, 0, t8);
+    sudo_row(1000, 0, t9);
+    sudo_row(1000, 0, t10);
     sudo_log();
 }
 
