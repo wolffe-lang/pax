@@ -6,22 +6,24 @@
     readonce.py --images DIR      (the rows' disks made with the real tools and read back)
 
 A row is SCENE-CPUS. Every boot has two healthy ext2 disks on virtio, mounted from /etc/fstab write-back: /m (vda), with
-r (16 MiB) and s (8 MiB), and /other (vdb). The probe (readonce.c) reads r once in calls of 1 MiB, then s once in calls
-of 64 KiB, and says for each MiB what /proc/pax-io counted meanwhile: the blocks of file data the disks were asked for
-(the writer asks for none, it writes whole pages), the data requests and the time awaited under the kernel lock.
+r (16 MiB) and s (8 MiB), and /other (vdb). The probe (readonce.c) reads s once in calls of 64 KiB, then r once in calls
+of 1 MiB, and says for each MiB what /proc/pax-io counted meanwhile: the blocks of file data the disks were asked for
+(the writer asks for none, it writes whole pages), and the data requests, the metadata reads and the time (of every
+kind of request) awaited under the kernel lock. The writer's own waits are in the last three: `alone` shows them.
 
   quiet   nothing else runs: the control
   same    READ-BESIDE-WRITE: another program writes a long file on /m the whole time, and has filled the cache with
           changed data before the first read
   other   READ-OTHER-DISK: the same, the long file on /other
+  alone   the writer of `same` with nothing read, 16 times 100 ms: facts only
   error   READ-ERROR: nothing else runs, and r's 41st block cannot be read (QEMU's blkdebug): the first read gives the 40
           blocks before it, the next one EIO, and what lies behind it is still there
 
 Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
   ONCE    of any one MiB, at most ONCE (8) blocks asked for each block read; quiet: QUIET (2)
   RIGHT   every byte
-  UNDER   (other) of the MiBs read in calls of 1 MiB, the median's data requests awaited under the kernel lock at most
-          UNDER (16), one page in sixteen. Its time is said, not judged: it is the host's disk's
+  UNDER   (same, other) in each size of call, the median MiB's data requests awaited under the kernel lock at most
+          UNDER (16), one page in sixteen. Metadata reads and time are said, not judged: the time is the host's disk's
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
@@ -39,7 +41,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
-ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error") for c in (1, 4)]
+ROWS = [f"{s}-{c}" for s in ("same", "other", "quiet", "error", "alone") for c in (1, 4)]
 ONCE, QUIET, UNDER, ASKED = 8, 2, 16, 8
 WARM = 8 * MIB
 BAD = 40  # the block of r that cannot be read, counted from 0
@@ -81,7 +83,7 @@ def rule(block):
 
 
 MIB_LINE = re.compile(r"^ONCE mib call=(\d+)k at=(\d+) bytes=(\d+) errno=(\d+) right=(\d) blocks=(-?\d+) under=(-?\d+) "
-                      r"under_us=(-?\d+) us=(\d+) wrote=(\d+)$", re.M)
+                      r"looks=(-?\d+) under_us=(-?\d+) us=(\d+) wrote=(\d+)$", re.M)
 
 
 def judge(row, text, problem=""):
@@ -113,9 +115,17 @@ def judge(row, text, problem=""):
         e = re.findall(r"^block: vda: \d+ reads \(\d+ sectors\), \d+ writes \(\d+ sectors\), \d+ flushes, (\d+) errors", text, re.M)
         n = int(e[-1]) if e else None
         bound("ASKED", n is not None and 0 < n <= ASKED, f"refused={n} want=1..{ASKED}")
+    elif scene == "alone":
+        got = [tuple(map(int, m)) for m in re.findall(r"^ONCE tenth at=\d+ under=(-?\d+) looks=(-?\d+) under_us=(-?\d+) us=(\d+) "
+                                                      r"wrote=(\d+)$", text, re.M)]
+        bound("ALONE", len(got) == 16, f"{len(got)} waits of 16; facts only")
+        if got:
+            med = [statistics.median(g[k] for g in got) for k in range(5)]
+            fact = (f"the writer alone, 100 ms: under the lock {med[0]:g} pages {med[1]:g} lookups {med[2]:g} us (most "
+                    f"{max(g[2] for g in got)} us), {med[4] / MIB:.1f} MiB written")
     else:
         got = [tuple(map(int, m)) for m in MIB_LINE.findall(text)]
-        sizes = {1024: 16, 64: 8}
+        sizes, under = {64: 8, 1024: 16}, []
         most = QUIET if scene == "quiet" else ONCE
         per = {c: [g[5] / 256 for g in got if g[0] == c] for c in sizes}
         bound("ONCE", bool(got) and all(0 <= x <= most for v in per.values() for x in v),
@@ -129,11 +139,15 @@ def judge(row, text, problem=""):
         for c in sizes:
             mine = [g for g in got if g[0] == c]
             if mine:
-                med = [statistics.median(g[k] for g in mine) for k in (6, 7, 8, 9)]
-                fact += (f"{c}k: under the lock {med[0]:g} pages {med[1]:g} us (most {max(g[6] for g in mine)}, "
-                         f"{max(g[7] for g in mine)} us), {med[2] / 1000:.1f} ms a MiB, writer {med[3] / MIB:.1f} MiB meanwhile; ")
-                if scene == "other" and c == 1024:
-                    bound("UNDER", med[0] <= UNDER, f"median={med[0]:g} pages of 256, want at most {UNDER}")
+                med = [statistics.median(g[k] for g in mine) for k in (6, 7, 8, 9, 10)]
+                fact += (f"{c}k: under the lock {med[0]:g} pages {med[1]:g} lookups {med[2]:g} us (most {max(g[6] for g in mine)}, "
+                         f"{max(g[7] for g in mine)}, {max(g[8] for g in mine)} us), {med[3] / 1000:.1f} ms a MiB (most "
+                         f"{max(g[9] for g in mine) / 1000:.0f}), writer {med[4] / MIB:.1f} MiB meanwhile; ")
+                if scene != "quiet":
+                    under.append((c, med[0]))
+        if under:
+            bound("UNDER", all(0 <= x <= UNDER for _c, x in under),
+                  " ".join(f"{c}k: median {x:g} pages of 256;" for c, x in under) + f" want at most {UNDER}")
         w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
         warm = re.findall(r"^ONCE warm wrote=(\d+) ms=(\d+)$", text, re.M)
         if len(w) != 1 or w[0][1:3] != ("0", "0"):
@@ -202,10 +216,10 @@ HALT = ("block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, {} 
 def selftest():
     bad = []
 
-    def made(blocks=300, under=0, right=1, n=16, warm=WARM, err=0):
+    def made(blocks=300, under=0, at=1024, right=1, n=16, warm=WARM, err=0):
         lines = "ONCE layout ok\nONCE counters ok\n" + (f"ONCE warm wrote={warm} ms=90\n" if warm else "")
-        for c, k in ((1024, n), (64, 8)):
-            lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under} "
+        for c, k in ((64, 8), (1024, n)):
+            lines += "".join(f"ONCE mib call={c}k at={i} bytes=1048576 errno=0 right={right} blocks={blocks} under={under if c == at else 0} looks=3 "
                              f"under_us={under * 90} us=9000 wrote=1048576\n" for i in range(k))
         return lines + f"ONCE writer wrote=99999999 err={err} status=0 reads_ms=900\nONCE DONE\n" + HALT.format(0)
 
@@ -213,6 +227,8 @@ def selftest():
         return {b for b, v, _x in judge(row, text, problem)[0] if v != "ok"}
 
     good = made()
+    alone = "ONCE layout ok\nONCE counters ok\n" + "".join(
+        f"ONCE tenth at={i} under=1 looks=2 under_us=300 us=100100 wrote=1048576\n" for i in range(16)) + good[good.index("ONCE writer"):]
     err = ("ONCE layout ok\nONCE counters ok\nONCE call1 rc=163840 errno=0 right=1\nONCE call2 rc=-1 errno=5 right=0\n"
            "ONCE behind rc=65536 errno=0 right=1\nONCE DONE\n")
     for name, got, want in (
@@ -229,7 +245,9 @@ def selftest():
             ("wrong bytes", says("same-1", made(right=0)), {"RIGHT"}),
             ("17 under the lock", says("other-1", made(under=17)), {"UNDER"}),
             ("16 under the lock", says("other-1", made(under=16)), set()),
-            ("the same disk's are not judged", says("same-1", made(under=256)), set()),
+            ("17 under the lock in small calls", says("same-1", made(under=17, at=64)), {"UNDER"}),
+            ("the writer alone", says("alone-4", alone), set()),
+            ("the writer alone, cut short", says("alone-4", alone.replace("ONCE tenth at=15 ", "ONCE x ")), {"ALONE"}),
             ("too few", says("same-1", made(n=0)), {"END"}),
             ("a cold writer", says("same-1", made(warm=4096)), {"END"}),
             ("a writer's error", says("same-1", made(err=28)), {"END"}),

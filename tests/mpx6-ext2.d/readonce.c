@@ -1,6 +1,7 @@
 /* mpx6-ext2's READ rows' probe (tests/mpx6-ext2.d/readonce.py): how often a disk is asked for a file's block.
 
-     readonce quiet|same|other     /m/r read once in calls of 1 MiB, then /m/s once in calls of 64 KiB, a line for each
+     readonce alone                nothing read: 16 waits of 100 ms beside the child that writes on /m, a line for each
+     readonce quiet|same|other     /m/s read once in calls of 64 KiB, then /m/r once in calls of 1 MiB, a line for each
                                    MiB: what the disks read meanwhile and what was awaited under the kernel lock, from
                                    /proc/pax-io. same: beside a child that writes a long file on /m; other: on /other
      readonce error                /m/r, whose 41st block cannot be read: two reads of 1 MiB, then 64 KiB behind it
@@ -65,10 +66,11 @@ static long word(const char *line, const char *name) {
     if (!k || (end && k > end)) return -1;
     return strtol(k + strlen(key), NULL, 10);
 }
-struct snap { long blocks, pages, us; };
-/* File data the disks were asked for so far in 4 KiB blocks, data requests and time awaited under the kernel lock. */
+struct snap { long blocks, pages, looks, us; };
+/* File data the disks were asked for so far in 4 KiB blocks, data requests, metadata reads and the time (of
+   every request) awaited under the kernel lock. */
 static struct snap snap(void) {
-    struct snap s = {-1, -1, -1};
+    struct snap s = {-1, -1, -1, -1};
     long n = 1;
     text[0] = '\n';
     int fd = open("/proc/pax-io", O_RDONLY);
@@ -83,6 +85,7 @@ static struct snap snap(void) {
     long d = word("io-rsect", "data"), r = word("io-rsect", "run"), q = word("io-rsect", "queue");
     if (d >= 0 && r >= 0 && q >= 0) s.blocks = (d + r + q) / 8;
     s.pages = word("io-under", "data");
+    s.looks = word("io-under", "meta-read");
     s.us = word("io-late", "under-us");
     return s;
 }
@@ -116,8 +119,9 @@ static void whole(const char *path, int t, long mibs, long call, struct shared *
         }
         long us = now_us() - s;
         struct snap b = snap();
-        say("mib call=%ldk at=%ld bytes=%ld errno=%d right=%d blocks=%ld under=%ld under_us=%ld us=%ld wrote=%ld", call / 1024,
-            m, got, err, got == MIB && right_at(buf, MIB, m * MIB, t), b.blocks - a.blocks, b.pages - a.pages, b.us - a.us, us,
+        say("mib call=%ldk at=%ld bytes=%ld errno=%d right=%d blocks=%ld under=%ld looks=%ld under_us=%ld us=%ld wrote=%ld", call / 1024,
+            m, got, err, got == MIB && right_at(buf, MIB, m * MIB, t), b.blocks - a.blocks, b.pages - a.pages,
+            b.looks - a.looks, b.us - a.us, us,
             sh->wrote - w0);
         if (got != MIB) break;
     }
@@ -130,7 +134,7 @@ int main(int argc, char **argv) {
     say("layout %s", marked("/m/which", "read") && marked("/other/which", "write") ? "ok" : "wrong");
     memset(buf, 1, sizeof buf);
     struct snap z = snap();
-    say("counters %s", z.blocks >= 0 && z.pages >= 0 && z.us >= 0 ? "ok" : "missing");
+    say("counters %s", z.blocks >= 0 && z.pages >= 0 && z.looks >= 0 && z.us >= 0 ? "ok" : "missing");
     if (!strcmp(mode, "error")) {
         int fd = open("/m/r", O_RDONLY);
         for (int k = 1; k <= 2; ++k) {
@@ -152,14 +156,25 @@ int main(int argc, char **argv) {
     pid_t p = 0;
     if (strcmp(mode, "quiet")) {
         p = fork();
-        if (p == 0) writer(!strcmp(mode, "same") ? "/m/w" : "/other/w", sh);
+        if (p == 0) writer(!strcmp(mode, "other") ? "/other/w" : "/m/w", sh);
         long s = now_us();
         while (p > 0 && sh->wrote < WARM && !sh->err && now_us() - s < 120000000L) usleep(1000);
         say("warm wrote=%ld ms=%ld", sh->wrote, (now_us() - s) / 1000);
     }
     long t0 = now_us();
-    whole("/m/r", 'r', 16, MIB, sh);
-    whole("/m/s", 's', 8, CHUNK, sh);
+    if (!strcmp(mode, "alone")) {
+        for (int k = 0; k < 16; ++k) {
+            long w0 = sh->wrote, s = now_us();
+            struct snap a = snap();
+            usleep(100000);
+            struct snap b = snap();
+            say("tenth at=%d under=%ld looks=%ld under_us=%ld us=%ld wrote=%ld", k, b.pages - a.pages, b.looks - a.looks,
+                b.us - a.us, now_us() - s, sh->wrote - w0);
+        }
+    } else {
+        whole("/m/s", 's', 8, CHUNK, sh);
+        whole("/m/r", 'r', 16, MIB, sh);
+    }
     long took = now_us() - t0;
     sh->stop = 1;
     int st = 0;
