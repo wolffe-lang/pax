@@ -103,7 +103,7 @@ fn readback_boot_files(c: ReviewCustody, inp: ReadbackInputs) -> str ! {io, chan
 fn readback_config(p: Plan, text: str) -> () ! {invalid} {
     let root = new_partuuid(p.seed)
     let entry = "    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={root} rootfstype=ext3 rw"
-    let menu = "default_entry: 1\nverbose: yes\nserial: yes\n\n/PAX ext3\n{entry}\n\n/PAX package maintenance\n{entry} pax.maintenance=pxg\n"
+    let menu = "verbose: yes\nserial: yes\n\n/PAX ext3\n{entry}\n\n/PAX package maintenance\n{entry} pax.maintenance=pxg\n"
     if text != "timeout: 5\n{menu}" && text != "timeout: 0\n{menu}" { return invalid }
 }
 
