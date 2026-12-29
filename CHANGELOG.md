@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **sudo works with names that are not ASCII.** `sudo cat café.txt` stopped with `wolf-trap: bounds` before the command ran,
+  and a comment in /etc/sudoers whose last letter was é stopped sudo for everybody. sudo now cuts words, policy lines, prompts
+  and host names between characters. Its log keeps every byte of a word, and a newline in a directory's name or in the words
+  of `sudo -s` is written there as `#012`, so that one command cannot write a line that looks like another's.
+
 - **One kernel can be linked many ways, to time it fairly.** Where the linker puts the code can make a kernel several percent
   faster or slower with nothing changed in it. `tools/build-kernel --link-seed N` links the kernel in an order drawn from N, and
   `--relink` does so in seconds from an earlier build's objects, so that two kernels can be compared over several links of each.
