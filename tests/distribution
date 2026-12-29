@@ -2,10 +2,13 @@
 """Check the actual packed image, not just the metadata generator.
 Usage: tests/distribution INITRAMFS KERNEL INPUTS IDENTITY_DIRECTORY dev|release
 """
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 import hashlib
 import re
 import sys
+
+sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
 def check_cc(rows, inputs, variant):
@@ -106,6 +109,10 @@ def check(blob):
     assert data == (inputs/'pxg/pxg').read_bytes(), 'image-pxg-bytes'
     assert fields[1] == 0o100755 and fields[2:4] == [0, 0], 'image-pxg-mode'
     assert (inputs/'pxg/sums.txt').read_text().split() == ['pxg', sha(data), str(len(data))], 'image-pxg-sums'
+    # Its recovery copy, which PID 1 starts before anything else on a system with packages: a second file of the same bytes.
+    pair = SourceFileLoader('distribution_pxg', str(ROOT/'tests/distribution-pxg')).load_module()
+    pair.image({n: (f[1], f[2], f[3], f[4], d) for n, (f, d) in rows.items()}, (inputs/'pxg/pxg').read_bytes())
+    print('PASS PAIR-image: the client and its recovery copy, two files of the same bytes, root\'s, 0755')
     assert not any(n.rsplit('/', 1)[-1] in ('paxage-failpoint', 'qualify-probe') for n in rows), 'image-pxg-test-tool'
     resolution = identity/'latest/resolution.txt'
     if resolution.is_file():

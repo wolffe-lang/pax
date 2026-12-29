@@ -146,6 +146,12 @@ def replay(repo, work, reference=None, paxpart=None, mount_pair=None):
                 module.main()
             outputs.append(output.read_bytes())
         assert all(data == outputs[0] for data in outputs), 'archive bytes changed: ' + variant
+        pair = load(repo / 'tests/distribution-pxg', 'assembly_pxg')
+        try:
+            pair.image(pair.archive(outputs[0]), (inputs / 'pxg/pxg').read_bytes())
+        except ValueError as error:
+            raise AssertionError(f'PAIR-image {variant}: {error}') from None
+        print('PASS PAIR-image ' + variant)
     # A recipe's untagged addition must fail before an archive can succeed.
     rows = current.packages.OwnedRows({'bin/untagged': (0o100755, 0, 0, b'unknown')})
     rows['bin/untagged'] = (0o100755, 0, 0, b'unknown')

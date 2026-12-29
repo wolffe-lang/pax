@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +91,8 @@ with tempfile.TemporaryDirectory(prefix='px82-cpio-') as tmp:
         raise AssertionError('distribution-newc-short-archive-accepted')
     print('R3 PASS distribution archive modes, owners, links, bytes and truncation refusal')
 
+# The judge of the client's two copies, then the composer against it.
+subprocess.run([sys.executable, '-I', str(ROOT / 'tests/distribution-pxg'), 'selftest'], check=True)
 # pxg is a source-built production input in both variants, never a test tool.
 pin = ROOT / 'user/pxg.pin'
 assert pin.is_file(), 'image-pxg-pin-missing'
@@ -110,8 +113,10 @@ with tempfile.TemporaryDirectory(prefix='pxg-image-') as tmp:
         (inputs / 'pxg' / name).write_bytes(b'never installed\n')
     rows = {'bin': (0o40755, 0, 0, b'')}
     codec['install_pxg'](rows, inputs)
-    assert rows == {'bin': (0o40755, 0, 0, b''),
-                    'bin/pxg': (0o100755, 0, 0, data)}, 'image-pxg-production-only'
+    directory = (0o40755, 0, 0, b'')
+    assert rows == {'bin': directory, 'bin/pxg': (0o100755, 0, 0, data),
+                    'usr': directory, 'usr/lib': directory, 'usr/lib/pax-recovery': directory,
+                    'usr/lib/pax-recovery/pxg': (0o100755, 0, 0, data)}, 'image-pxg-production-only'
     path = inputs / 'fixture.cpio'
     codec['write_cpio'](rows, path)
     assert codec['read_cpio'](path.read_bytes()) == rows, 'image-pxg-packed-bytes'
@@ -133,6 +138,12 @@ with tempfile.TemporaryDirectory(prefix='pxg-image-') as tmp:
         assert str(error) == 'image-pxg-collision', error
     else:
         raise AssertionError('image-pxg-collision-accepted')
+    try:
+        codec['install_pxg']({'usr/lib/pax-recovery/pxg': (0o100755, 0, 0, b'another\n')}, inputs)
+    except AssertionError as error:
+        assert str(error) == 'image-pxg-recovery-collision', error
+    else:
+        raise AssertionError('image-pxg-recovery-collision-accepted')
     print('R5 PASS pxg digest, size, extra-input and image-collision refusals')
 
 # alpha, the service manager, is a source-built input in both variants:

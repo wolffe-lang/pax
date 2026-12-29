@@ -52,7 +52,9 @@ def check():
         (inputs / 'pxg/sums.txt').write_text(f'pxg {digest} {len(data)}\n')
         rows = {}
         module.install_pxg(rows, inputs)
-        assert rows == {'bin/pxg': (0o100755, 0, 0, data)}, 'I-pxg-image-mode'
+        files = {name: row for name, row in rows.items() if row[0] & 0o170000 != 0o040000}
+        assert files == {'bin/pxg': (0o100755, 0, 0, data),
+                         'usr/lib/pax-recovery/pxg': (0o100755, 0, 0, data)}, 'I-pxg-image-mode'
     print('PASS I-pxg-version')
     print('PASS I-pxg-qualified-pin')
     print('PASS I-pxg-qualified-source-digest')
