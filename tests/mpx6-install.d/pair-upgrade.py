@@ -750,19 +750,24 @@ def ext4(k):
     def on_esp(d):
         return digest(run('mtype', '-i', d.esp, '::/boot/pax').stdout)
 
+    def clean(d):
+        """Whether the file system is whole, asked without repairing it."""
+        p = run('e2fsck', '-fn', d.root, codes=None)
+        return ([], '') if p.returncode == 0 else (['fsck'], f'\ne2fsck {p.returncode}: ' + p.stdout.decode(errors='replace')[-700:])
+
     def ended(name, d):
         """The upgrade to its end, and the first start after it. No e2fsck before: PAX replays its own journal."""
         after = k.upgrade(name, d, stick)
-        run('e2fsck', '-fn', d.root)
+        codes, why = clean(d)
         after.__dict__.update(d.look().__dict__)
-        codes = judge(case('both', 'had', 'had'), k.sha, old, after)
+        codes += judge(case('both', 'had', 'had'), k.sha, old, after)
         codes += [] if on_esp(d) == kernel else ['kernel']
         said = k.start(name + '-start', d)
-        run('e2fsck', '-fn', d.root)
+        codes += [c for c in clean(d)[0] if c not in codes]
         codes += ['blocked'] if 'Recovery blocked' in said else []
         # A start without packages makes no package state, and so no record either.
         codes += ['state-made'] if any(n.startswith(STATE) for n in d.look().files) else []
-        return codes, after.said + said
+        return codes, after.said + said + why
 
     def whole(name):
         d = base.copy(name)
@@ -784,13 +789,13 @@ def ext4(k):
             return say(False, name, 'line', said)
         other = d.copy(name + '-as-left')
         said = k.start(name + '-as-left', other)
-        run('e2fsck', '-fn', other.root)
+        codes, why = clean(other)
         files = other.look().files
-        codes = ['blocked'] if 'Recovery blocked' in said else []
+        codes += ['blocked'] if 'Recovery blocked' in said else []
         # Never a new client with an old recovery copy beside it: a start would undo it.
         pair = [files[n][4] == k.sha['image'] for n in (RECOVERY, CLIENT)]
         codes += ['order'] if pair == [False, True] else []
-        say(not codes, name + '-as-left', ' '.join(codes), said)
+        say(not codes, name + '-as-left', ' '.join(codes), said + why)
         other.path.unlink()
         codes, said = ended(name + '-again', d)
         say(not codes, name, ' '.join(codes), said)
