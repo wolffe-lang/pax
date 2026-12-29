@@ -34,6 +34,8 @@ for tier in native release; do
     elf=$images/$tier/kmain_console.elf
     [ -s "$elf" ] || continue
     for fw in $firmware; do
-        "$here/udp-wait" "$elf" "$images/$tier/wait-$fw" "$fw"
+        for kind in udp flock; do
+            "$here/wait-probe" "$kind" "$elf" "$images/$tier/$kind-$fw" "$fw"
+        done
     done
 done

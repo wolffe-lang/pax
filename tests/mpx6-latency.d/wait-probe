@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Count empty retries in a guest without a NIC, at one and four processors.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../tools/lib.sh"
+[ "$#" = 4 ] || die 'usage: wait-probe udp|flock KERNEL.elf OUTDIR bios|uefi'
+kind=$1 elf=$2 dir=$3 fw=$4
+case $kind in
+    udp) checks=(WAIT-POLL WAIT-MIXED 'WAIT-UDP idle' 'WAIT-UDP busy');;
+    flock) checks=('WAIT-NODE 0' 'WAIT-NODE 1' 'WAIT-NODE 2' 'WAIT-FLOCK readers=0' 'WAIT-FLOCK readers=20' 'WAIT-FLOCK readers=200');;
+    *) die 'wait-probe needs udp or flock';;
+esac
+mkdir -p "$dir"
+gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only \
+    -Wall -Wextra -Werror -o "$dir/$kind-wait" "$here/$kind-wait.c"
+echo "/bin/$kind-wait" > "$dir/run"
+"$PAX_ROOT/tools/mkinitramfs" "$dir/probe.cpio" /bin/$kind-wait="$dir/$kind-wait":755 /etc/pax-run="$dir/run":644
+"$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$dir/probe.cpio" initramfs.cpio "$elf" "$dir/probe.iso"
+rc=0
+for n in 1 4; do
+    log=$dir/serial-$n.log
+    echo "WAIT-$kind $fw smp=$n"
+    if ! PAX_SMP=$n "$PAX_ROOT/tools/qemu-halt" --firmware "$fw" --serial "$log" --no-screen --timeout 90 --accel kvm \
+        --elf "$elf" --marker 'halt|PANIC .*' --qemu -m --qemu 768M "$dir/probe.iso"; then
+        echo "FAIL WAIT-$kind $fw smp=$n: no halt"; rc=1; continue
+    fi
+    serial_norm "$log" > "$log.txt"
+    grep -E '^(FAIL |PASS WAIT-|waiters:)' "$log.txt" || :
+    for what in "${checks[@]}"; do
+        if [ "$(grep -c "^PASS $what " "$log.txt" || :)" != 1 ]; then
+            echo "FAIL WAIT-$kind $fw smp=$n: missing or repeated $what"; rc=1
+        fi
+    done
+    if ! grep -qx 'waiters: failures=0' "$log.txt" || ! grep -qx 'accel: kvm' "$log.meta" ||
+        ! grep -Fqx "smp: $n (PAX_SMP)" "$log.meta"; then
+        echo "FAIL WAIT-$kind $fw smp=$n: incomplete or wrong boot"; rc=1
+    fi
+done
+exit "$rc"
