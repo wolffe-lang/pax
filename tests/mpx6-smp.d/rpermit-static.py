@@ -149,7 +149,7 @@ DUTY_SITES = {
     'sched.clone_current:state#1': ('fresh', 's', 'the new child'),
     'sched.clone_thread:state#1': ('fresh', 's', 'the new thread'),
     'sched.wake_obj:state#1': ('guarded', 's', WAITER + ' (a pipe or key waiter)'),
-    'sched.wake_pipes:state#1': ('guarded', 's', WAITER + ' (a pipe waiter)'),
+    'sched.retry_waiters:state#1': ('guarded', 's', WAITER + ' (a pipe waiter)'),
     'sched.interrupt:state#1': ('guarded', 't', 'its own guard writes only a thread in a waiting state (INPUT, PIPE, '
                                                 'WAITING, SLEEPING, FUTEX, SUSPEND): poke\'s non-RUNNING target or '
                                                 'wake_if_signalled\'s own caller, already set to wait'),

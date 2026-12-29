@@ -634,7 +634,7 @@ fn push(s: u64, src: u64, sport: u64, data: u64, len: u64) -> bool {
     }
     put_sw(s, S_WR, at + need)
     put_sw(s, S_COUNT, sw(s, S_COUNT) + 1)
-    sched.wake_pipes()
+    sched.wake_other()
     true
 }
 

@@ -1540,7 +1540,7 @@ fn dequeue() -> u64 {
 /// to the earliest deadline still to come.
 fn wake_sleepers() {
     if kmsg.take_due() {
-        wake_pipes()
+        wake_other()
     }
     let now = timer.ticks()
     if now < sv(S_WAKE_AT) {
@@ -4805,11 +4805,28 @@ pub fn wake_obj(class: u64, i: u64) {
 /// Make every thread waiting on a pipe or socket ready (px17: some pipe
 /// changed; each runs its call again). IF clear.
 pub fn wake_pipes() {
+    retry_waiters(false)
+}
+
+/// A datagram arrived or a log record was added. Neither can answer a
+/// wait on just a pipe, socketpair, pty, eventfd or console. Keep such a
+/// reader asleep for its own wake: once READY behind a busy thread it
+/// would otherwise miss the urgent turn when its byte actually arrived.
+/// A mixed poll keeps KEY_OTHER; an unnamed or wide wait has KEYS_ALL.
+pub fn wake_other() {
+    retry_waiters(true)
+}
+
+fn retry_waiters(only_other: bool) {
     // px131: what the network thread delivers wakes its readers urgently
     let net = sv(S_NETD) != 0 && cur() == sv(S_NETD) - 1
     var s: u64 = FIRST
     while s < top() {
         if field(s, offset_of(Thread, state)) == PIPE {
+            if only_other && slot_word(s, W_KEYS) & KEY_OTHER == 0 {
+                s += 1
+                continue
+            }
             if net {
                 wake_urgent(s)
             } else {
