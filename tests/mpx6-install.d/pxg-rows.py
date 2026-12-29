@@ -16,12 +16,12 @@ TEST_ONLY_ROOT = HERE/'TEST-ONLY-pxg-root.json'
 TEST_ONLY_ROOT_SHA256 = '57da38ddbc7279a4a639920256399c03152443161173a8d18462b6c087513288'
 TEST_ONLY_NOW = '2026-11-26T00:00:00Z'
 GUEST_TEST_ONLY_ANCHOR = '/tmp/TEST-ONLY-pxg-root.json'
-# `pxg --help` of paxage v0.3.0: the usage text, four lines.
+# `pxg --help` of paxage v0.6.0: the usage text, four lines.
 USAGE = (
-    'Usage: paxage (pxg) version | check-manifest FILE | compare V1 V2 | resolve --snapshot DIR --want SPEC... [--json]' '\n'
+    'Usage: paxage (pxg) version | self-test [--expect RELEASE] | check-manifest FILE | compare V1 V2 | resolve --snapshot DIR --want SPEC... [--json]' '\n'
     'Payload: pack SOURCE TEMPLATE OUTDIR --epoch N | verify-payload FILE --length N [--manifest FILE] | list-payload FILE --length N [--json] | stage FILE --length N --sha256 HEX --manifest FILE --into DIR' '\n'
-    'Trust: repo keygen|init|rotate|publish ... | repo key-id --public FILE | repo draft-root ... | repo attach ... | repo draft-targets ... | repo draft-snapshot ... | repo draft-timestamp ... | repo commit ... | repo verify ... | repo index ... | repo inspect --file FILE [--root FILE] [--now UTC] | bootstrap --repo URL --root FILE --state DIR | update --repo URL --state DIR | fetch --repo URL --state DIR --cache DIR --target NAME [--stage DIR] [--tls-roots FILE] [--now UTC]' '\n'
-    'Root: init --root DIR --repo URL --pinned-root FILE --arch A --slot S | install --root DIR SPEC... [--tls-roots FILE] | remove --root DIR NAME... [--purge] | upgrade --root DIR | autoremove --root DIR [--yes] | status --root DIR [--json] | verify --root DIR [--unowned] | rescue --root DIR | trust reset --root DIR --pinned-root FILE [--now UTC]'
+    'Trust: repo keygen|init|rotate|publish ... | repo key-id --public FILE | repo draft-root ... | repo attach ... | repo draft-targets ... | repo draft-index ... | repo draft-mark ... | repo draft-snapshot ... | repo draft-timestamp ... | repo commit ... | repo verify ... | repo index ... | repo inspect --file FILE [--root FILE] [--now UTC] | bootstrap --repo URL --root FILE --state DIR | update --repo URL --state DIR | fetch --repo URL --state DIR --cache DIR --target NAME [--stage DIR] [--tls-roots FILE] [--now UTC]' '\n'
+    'Root: init --root DIR --repo URL --pinned-root FILE --arch A --slot S | install --root DIR SPEC... [--tls-roots FILE] | remove --root DIR NAME... [--purge] | upgrade --root DIR | autoremove --root DIR [--yes] | status --root DIR [--json] | versions --root DIR NAME | verify --root DIR [--unowned] | rescue --root DIR | trial --root / | trust reset --root DIR --pinned-root FILE [--now UTC]'
 )
 def pinned_version(text):
     """The release user/pxg.pin says its revision is; None where it does not say, as in a pin resolved to a trunk's head."""
@@ -42,7 +42,7 @@ EXPECTED = {
 }
 EXT2_REFUSAL = 'paxage: unqualified-filesystem ext2-family (journal not qualified on PAX)'
 EMPTY_STATUS = dict(generation=0, pending='', ownership='privileged', packages=[], residuals=[],
-                    proposals=[], accounts=[], pending_actions=[])
+                    proposals=[], accounts=[], pending_actions=[], client=None)
 
 
 def identity(profile, instance):
