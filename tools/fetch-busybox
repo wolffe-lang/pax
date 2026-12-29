@@ -3,7 +3,7 @@
 #
 #   tools/fetch-busybox OUTDIR
 #
-# user/busybox.pin's .deb from Ubuntu's archive, refused on a sha256
+# user/busybox.pin's .deb from a dated snapshot of Ubuntu's archive, refused on a sha256
 # mismatch (cached by digest); `usr/bin/busybox` taken out of its data
 # archive (ar, then tar: the data member is zstd) in a directory of its
 # own, refused unless its sha256 is the pin's and it is ET_EXEC with no
@@ -19,6 +19,7 @@
 # same sha256. Both fit the USB suite's existing 120 s fetch phase (at most
 # 78 s, then 25 s); curl's error/retry diagnostics stay on stderr. A .deb
 # from the first source that is not the pin is refused, not fetched again.
+# A present cache entry with a bad digest is refused without a fetch.
 # Prints `busybox <sha256> <bytes>`. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -34,22 +35,37 @@ check() { # file -> dies unless it is the pin's binary
     readelf -hW "$1" | grep -Eq 'Type: +EXEC' || die "busybox is not ET_EXEC"
     ! readelf -lW "$1" | grep -q INTERP || die "busybox has a PT_INTERP (not static)"
 }
-if [ ! -f "$bin" ] || [ "$(sha256_of "$bin")" != "$BUSYBOX_SHA256" ]; then
-    need curl ar tar zstd
-    deb=$PAX_CACHE/busybox-$BUSYBOX_DEB_SHA256.deb
-    src=$BUSYBOX_URL
-    if [ ! -f "$deb" ] || [ "$(sha256_of "$deb")" != "$BUSYBOX_DEB_SHA256" ]; then
+deb=$PAX_CACHE/busybox-$BUSYBOX_DEB_SHA256.deb
+check_deb() {
+    local path=$1 label=$2 got
+    [ -f "$path" ] && [ ! -L "$path" ] || die "$label: not a regular file"
+    got=$(sha256_of "$path")
+    [ "$got" = "$BUSYBOX_DEB_SHA256" ] || die "$label: sha256 $got, the pin says $BUSYBOX_DEB_SHA256"
+}
+if [ -e "$deb" ] || [ -L "$deb" ]; then
+    check_deb "$deb" "${deb##*/}"
+fi
+if [ -e "$bin" ] || [ -L "$bin" ]; then
+    [ -f "$bin" ] && [ ! -L "$bin" ] || die "${bin##*/}: not a regular file"
+    [ "$(sha256_of "$bin")" = "$BUSYBOX_SHA256" ] || die "${bin##*/}: cached binary sha256 differs from the pin"
+else
+    need ar tar zstd
+    if [ ! -f "$deb" ]; then
+        need curl
+        src=$BUSYBOX_URL
+        part=$(mktemp "$PAX_CACHE/.busybox-part.XXXXXX")
+        trap 'rm -f "$part"' EXIT
         if ! curl -sSfL --connect-timeout 10 --max-time 25 \
             --retry 2 --retry-all-errors --retry-max-time 90 \
-            -o "$deb.part" "$BUSYBOX_URL"; then
+            -o "$part" "$BUSYBOX_URL"; then
             src=$BUSYBOX_URL2
             say "cannot fetch $BUSYBOX_URL; from Launchpad's librarian, $src"
-            curl -sSfL --connect-timeout 10 --max-time 25 -o "$deb.part" "$src" \
+            curl -sSfL --connect-timeout 10 --max-time 25 -o "$part" "$src" \
                 || die "cannot fetch $BUSYBOX_URL or $src"
         fi
-        mv "$deb.part" "$deb"
+        check_deb "$part" "$src"
+        mv "$part" "$deb"
     fi
-    [ "$(sha256_of "$deb")" = "$BUSYBOX_DEB_SHA256" ] || die "$src: sha256 $(sha256_of "$deb"), the pin says $BUSYBOX_DEB_SHA256"
     w=$(mktemp -d "${TMPDIR:-/tmp}/pax-busybox.XXXXXX")
     trap 'rm -rf "$w"' EXIT
     ( cd "$w" && ar x "$deb" ) || die "ar: $deb"
