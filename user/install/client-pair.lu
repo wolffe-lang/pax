@@ -186,7 +186,7 @@ fn client_write(mut p: PairPlan, olds: List[Act], root: str, t: Row, n: Row, kee
         if !there {
             var row = copy t
             row.path = name
-            row.mode = t.mode & 1023 // not the set-ID bits
+            row.mode = t.mode & 4095 // not the set-ID bits
             (mut kept).push(Act { op: "old", path: n.path, row: row })
         }
     }
