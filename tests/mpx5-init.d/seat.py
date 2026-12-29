@@ -61,9 +61,11 @@ class Monitor:
 
 
 def need(con, marker, timeout=30):
-    event = con.wait('^SEAT error .*|^' + marker + '$', timeout)
-    if not event or event[0] != marker.encode():
-        raise RuntimeError('wanted %s: %s' % (marker, event[0].decode() if event else 'missing'))
+    # Whole lines only: COM1 arrives a few bytes at a time, and in multiline
+    # mode `$` also matches at the end of what has arrived so far.
+    event = con.wait('^SEAT error [^\\n]*\\n|^' + marker + '\\n', timeout)
+    if not event or event[0] != marker.encode() + b'\n':
+        raise RuntimeError('wanted %s: %s' % (marker, event[0].decode().rstrip() if event else 'missing'))
 
 
 def simple(con, mode):
@@ -159,7 +161,7 @@ def boot(r, work, trial):
         row = 'seat.open'
         con.type('/bin/seat open')
         for device in ('display0', 'keys0', 'mouse0'):
-            seen = con.wait(r'^SEAT open /dev/%s (\d+)$' % device, 10)
+            seen = con.wait(r'^SEAT open /dev/%s (\d+)\n' % device, 10)
             if not seen:
                 raise RuntimeError('no open result for ' + device)
             errno = int(seen[1])
