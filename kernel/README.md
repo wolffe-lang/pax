@@ -2142,6 +2142,7 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
   a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec
   follow it for every block, as before: they keep nothing, and that is what keeps the map's buffers from the clock hand.
+  The answer only says what to ask for: the bytes are copied through the map block by block, as before.
 - A block asked for twice in a row and gone again is read in place, which says why. After fourteen lookups without a page
   the read goes on as after its last start: with one usable buffer, page and lookups push each other out.
 - A queued lookup that fails is a journal's fault, as one read in place is; `launch` therefore never joins it to file data.
@@ -2151,7 +2152,7 @@ Path calls (stat, open, readlink), faults and exec still read their lookups in p
 
 tests/mpx6-ext2's E15 runs tests/mpx6-ext2.d/readonce.py: how often a disk is asked for a block of a file read once, in
 calls of 1 MiB and of 64 KiB, alone, beside a writer on the same disk and on another, and with one block that cannot be
-read; and how many pages and lookups were awaited under the lock. The rows of a disk that refuses writes hold the other disk to the same limit.
+read; how many pages and lookups were awaited under the lock; and that a file with a hole for every other block reads back as written. The rows of a disk that refuses writes hold the other disk to the same limit.
 
 ## A metadata block that cannot be read answers EIO, never absence (pax#926)
 
