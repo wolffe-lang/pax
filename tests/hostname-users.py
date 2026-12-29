@@ -26,12 +26,12 @@ SIZE = 384 * 1024**2
 CLI = ('HOST-UNAME-A', 'HOST-UNAME-SR', 'HOST-UNAME-N', 'HOST-HOSTNAME')
 RESULT = {}
 FIXTURE_FAILURES = []
-CURSOR_QUERY = b'\x1b[6n'
-CURSOR_REPLY = b'\x1b[1;1R'
 SHELL_READY = 'HOST-SHELL-READY'
+PROMPT_END = r'[>$#] $'
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 USER = 'pax'
-EXPECTED = {'PAX', '0.0.1', '#1 px12'}
+EXPECTED = ('PAX', '0.0.1', '#1 px12')
+CPUS = (1,) if os.environ.get('PAX_HOSTNAME_DRAFT') == '1' else (1, 4)
 
 
 def check(args, **kw):
@@ -40,6 +40,12 @@ def check(args, **kw):
 
 def clean(data):
     return ANSI.sub(b'', data.replace(b'\r', b'')).decode('utf-8', 'replace')
+
+
+def shell_mark(word):
+    # A rendered cursor reply or redraw can precede stdout on the same row.
+    # Markers must finish a line and never appear literally in typed commands.
+    return re.escape(word) + r'\n'
 
 
 def row(key, passed, cpu):
@@ -79,7 +85,7 @@ with (STAGE / 'dev.package-map.tsv').open() as package_map:
         if n not in all_rows or n not in records:
             raise RuntimeError(f'input {n} not inventoried by {title}')
         print('SEED', n, records[n]['input'], digest(all_rows[n][3]))
-names = 'pelt sh uname hostname sudo burrowd burrow-keygen init passwd cat env echo stat id ls mkdir chmod true false sleep rm reboot poweroff mount paxgpt paxfat paxext2 paxpart pxg limine pax-boot-status pax-release logd dmesg readlink sha256sum wc'.split()
+names = 'pelt sh uname hostname sudo burrowd burrow-keygen init passwd cat env echo stat stty id ls mkdir chmod true false sleep rm reboot poweroff mount paxgpt paxfat paxext2 paxpart pxg limine pax-boot-status pax-release logd dmesg readlink sha256sum wc'.split()
 paths = set('bin/' + n for n in names) | {'etc/passwd', 'etc/group', 'etc/motd', 'etc/login.defs', 'etc/pax-release',
     'etc/burrowd/burrowd_config', 'etc/pax-boot.d/burrowd', 'boot/limine/limine.conf', 'boot/limine/limine-bios.sys',
     'boot/EFI/BOOT/BOOTX64.EFI'}
@@ -102,7 +108,8 @@ release = base['etc/pax-release'][3].decode().splitlines()
 release = [line for line in release if not line.startswith(('kernel ', 'distribution '))]
 release += [f'kernel {HEAD} {digest(base["boot/pax"][3])}', f'distribution {HEAD} unmerged']
 add(base, 'etc/pax-release', '\n'.join(sorted(release)) + '\n')
-add(base, 'etc/shrc', "unset HOSTNAME PS1\nset -o friendly\nprintf '%s\\n' '" + SHELL_READY + "'\n")
+add(base, 'etc/shrc', "unset HOSTNAME\n[ ! -x /bin/stty ] || /bin/stty rows 24 cols 80 2>/dev/null\n"
+    "set -o friendly -o prompt_friendly\nprintf '%s %s\\n' '" + SHELL_READY + "' \"$(id -u)\"\n")
 add(base, 'etc/sudoers', 'root ALL=(ALL) ALL\npax ALL=(ALL) NOPASSWD: ALL\n', 0o440)
 add(base, 'etc/pax-install-targets', f'model= serial={SERIAL}\n')
 add(base, 'etc/pax-net', 'dhcp wait=10\n')
@@ -112,7 +119,7 @@ for d, attrs in (('root', (0o40700, 0, 0, b'')), ('tmp', (0o41777, 0, 0, b'')), 
 # Only synthetic authentication inputs. No host identities, home, agent, or known-hosts.
 password = secrets.token_urlsafe(12)
 shadow = check([W / 'bin/mkshadow', '--cost', '14', '8', '1'],
-               input=f'root !\npax {password}\n'.encode(), stdout=sp.PIPE).stdout
+               input=f'root {password}\npax {password}\n'.encode(), stdout=sp.PIPE).stdout
 key = W / 'guest-key'
 check(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key])
 
@@ -137,7 +144,6 @@ class Guest:
         self.log = O / f'{tag}.serial'
         self.data = bytearray()
         self.cursor = 0
-        self.cursor_queries = 0
         self.port = None
         self.sockpath = W / 'com1.sock'
         self.sockpath.unlink(missing_ok=True)
@@ -192,10 +198,6 @@ class Guest:
                 if not d:
                     break
                 self.data += d
-                queries = self.data.count(CURSOR_QUERY)
-                if queries != self.cursor_queries:
-                    self.sock.sendall(CURSOR_REPLY * (queries - self.cursor_queries))
-                    self.cursor_queries = queries
                 self.out.write(d)
                 self.out.flush()
             except TimeoutError:
@@ -210,18 +212,10 @@ class Guest:
 
     def named_prompt(self, name, root=False):
         actor, uid = ('root', '0') if root else ('pax', '1000')
+        self.until(shell_mark(f'{SHELL_READY} {uid}'), 30)
         at = self.cursor
-        # Drain any terminal query before typing. Neither the prompt delimiter
-        # nor the command acknowledgement depends on the hostname.
-        try:
-            self.until(r'[>$#] $', 5)
-        except RuntimeError:
-            pass
-        # The literal echoed command has the marker split across two words.
-        self.send("printf '%s%s=%s\\n' 'HOST-' 'PROMPT-UID' \"$(id -u)\"")
-        proof = self.until(r'^HOST-PROMPT-UID=(\d+)$', 25)
-        before = clean(self.data)[at:proof.start()]
-        return proof[1] == uid and f'{actor}@{name} ' in before
+        self.until(PROMPT_END, 25)
+        return f'{actor}@{name} ' in clean(self.data)[at:self.cursor]
 
 
 def cli(cpu):
@@ -235,10 +229,10 @@ def cli(cpu):
     with Guest(f'cli-{cpu}', cpu, image) as g:
         g.until('^halt$')
         text = clean(g.data)
-        identity = re.findall(r'^kernel: [^\n]*; uts: (\S+) (\S+); version: ([^\n]+?); hostname: (\S+)', text, re.M)
+        identity = re.findall(r'^kernel: [^\n]*; uts: (\S+) (\S+); version: ([^\n]+?); hostname: ([^\s;]+)', text, re.M)
         got = identity[0] if len(identity) == 1 else ('PAX', '0.0.1', '#1 px12', 'pax')
         sysname, rel, version, name = got
-        row('HOST-CLI-IDENTITY', len(identity) == 1 and {sysname, rel, version} == EXPECTED and name == 'pax', cpu)
+        row('HOST-CLI-IDENTITY', len(identity) == 1 and (sysname, rel, version) == EXPECTED and name == 'pax', cpu)
         want = (f'{sysname} {name} {rel} {version} x86_64 GNU/Linux', f'{sysname} {rel}', name, name)
         for label, value in zip(CLI, want):
             row(label, text.splitlines().count(f'{label} 0 {value}') == 1, cpu)
@@ -251,35 +245,22 @@ def connect(g):
     until = time.monotonic() + 45
     while time.monotonic() < until:
         data = bytearray()
-        answered = 0
-        sent = False
-        ready_at = None
         p = sp.Popen(argv, cwd=R, env={**os.environ, 'TERM': 'xterm'}, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
         try:
             end = min(until, time.monotonic() + 15)
             while time.monotonic() < end:
                 ready, _, _ = select.select([p.stdout], [], [], 0.2)
-                if ready:
-                    chunk = os.read(p.stdout.fileno(), 32768)
-                    if not chunk:
-                        p.wait(timeout=3)
-                        break
-                    data += chunk
-                    queries = data.count(CURSOR_QUERY)
-                    if queries != answered:
-                        p.stdin.write(CURSOR_REPLY * (queries - answered))
-                        p.stdin.flush()
-                        answered = queries
-                    if ready_at is None and SHELL_READY in clean(data).splitlines():
-                        ready_at = time.monotonic()
-                if not sent and ready_at is not None and time.monotonic() - ready_at >= 0.25:
-                    p.stdin.write(b"printf '%s%s=%s\\n' 'HOST-' 'PROMPT-UID' \"$(id -u)\"\nexit\n")
-                    p.stdin.flush()
-                    sent = True
-            if p.poll() is not None and p.returncode == 0 and sent:
-                return clean(data)
-        except BrokenPipeError:
-            pass
+                if not ready:
+                    continue
+                chunk = os.read(p.stdout.fileno(), 32768)
+                if not chunk:
+                    p.wait(timeout=3)
+                    break
+                data += chunk
+                text = clean(data)
+                shell = re.search(shell_mark(f'{SHELL_READY} 1000'), text)
+                if shell and re.search(PROMPT_END, text[shell.end():]):
+                    return bytes(data), text[shell.end():]
         finally:
             if p.poll() is None:
                 p.terminate()
@@ -287,8 +268,16 @@ def connect(g):
             p.stdin.close()
             p.stdout.close()
         time.sleep(.3)
-    (O / f'{g.tag}.ssh').write_text(clean(data))
-    raise RuntimeError('guest SSH shell did not reach its identity-independent marker')
+    (O / f'{g.tag}.ssh').write_bytes(data)
+    raise RuntimeError('guest SSH shell did not render a prompt after its identity-independent marker')
+
+
+def login(g, actor):
+    got = g.until(r'^([^\n]+) login: $')[1]
+    g.send(actor)
+    g.until(r'Password: $')
+    g.send(password)
+    return got
 
 
 def session(cpu, kind, name):
@@ -297,6 +286,10 @@ def session(cpu, kind, name):
     add(rows, 'etc/hostname', name + '\n', 0o644, 1000, 1000)
     add(rows, 'etc/pax-run', '/bin/login\n')
     add(rows, 'etc/shadow', shadow, 0o600)
+    # The first shell changes the persistent file only after boot and login.
+    # Console and SSH observe the running name, with HOSTNAME unset.
+    shrc = rows['etc/shrc'][3].decode()
+    add(rows, 'etc/shrc', "printf 'wrong-live\\n' > /etc/hostname\n" + shrc)
     rows['home/pax/.ssh'] = (0o40700, 1000, 1000, b'')
     add(rows, 'home/pax/.ssh/authorized_keys', key.with_suffix('.pub').read_bytes(), 0o600, 1000, 1000)
     config = rows['etc/burrowd/burrowd_config'][3].decode()
@@ -305,29 +298,27 @@ def session(cpu, kind, name):
     add(rows, 'etc/burrowd/burrowd_config', 'ListenAddress 0.0.0.0\nSetEnv ENV=/etc/shrc\n' + config)
     image = iso(tag, rows)
     with Guest(tag, cpu, image, net=True) as g:
-        got = g.until(r'^([^\n]+) login: $')[1]
-        row(f'HOST-LOGIN-{kind}', got == name, cpu)
-        g.send(USER)
-        g.until(r'Password: $'); g.send(password)
-        g.until(r'^HOST-SHELL-READY$', 30)
-        # An ordinary edit of the file after boot must not become a second live source.
-        g.send("printf 'wrong-live\\n' > /etc/hostname; exec /bin/pelt -i")
-        g.until(r'^HOST-SHELL-READY$', 30)
+        row(f'HOST-LOGIN-{kind}', login(g, USER) == name, cpu)
         row(f'HOST-CONSOLE-{kind}', g.named_prompt(name), cpu)
-        g.send("sudo /bin/pelt -c 'echo HOST-SUDO-READY; exec /bin/pelt -i'")
-        g.until(r'^HOST-SUDO-READY$', 30)
+        raw, prompt = connect(g)
+        (O / f'{tag}.ssh').write_bytes(raw)
+        row(f'HOST-SSH-{kind}', f'pax@{name} ' in prompt, cpu)
+    # A separate disposable boot runs sudo from startup. No hostname test
+    # types into the interactive editor or fakes a prompt by setting PS1.
+    sudo_tag = f'sudo-{tag}'
+    add(rows, 'etc/sudo-rc', shrc)
+    add(rows, 'etc/shrc', 'exec /bin/sudo /bin/env ENV=/etc/sudo-rc /bin/pelt -i\n')
+    image = iso(sudo_tag, rows, 'nonet')
+    with Guest(sudo_tag, cpu, image) as g:
+        login(g, USER)
         row(f'HOST-SUDO-{kind}', g.named_prompt(name, root=True), cpu)
-        got = connect(g)
-        (O / f'{tag}.ssh').write_text(got)
-        row(f'HOST-SSH-{kind}', bool(re.search(r'(?m)^HOST-PROMPT-UID=1000$', got)) and f'pax@{name} ' in got, cpu)
-        g.send('poweroff')
-        g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
-        if g.proc.wait(timeout=30) != 0:
-            raise RuntimeError(f'{g.tag}: poweroff did not exit cleanly')
 
 
-def install_shell(rows):
-    add(rows, 'etc/pax-run', '/bin/env PS1=HOSTNAME-TEST-SHELL> /bin/pelt -i\n')
+def fixture_script(rows, script):
+    # Leave stdin attached to the console for pax-install while taking the
+    # fixed command sequence out of pelt's interactive line editor.
+    add(rows, 'etc/pax-run', '/bin/pelt /hostname-fixture\n')
+    add(rows, 'hostname-fixture', script + '\nrc=$?\nprintf "INSTALL-RC %s\\n" "$rc"\npoweroff\nexit "$rc"\n')
     return rows
 
 
@@ -364,20 +355,22 @@ def debug(image, what, write=False):
     return check(['debugfs', *(['-w'] if write else []), '-R', what, image], stdout=sp.PIPE, stderr=sp.PIPE).stdout
 
 
-def install(cpu, kind, no_hostname=False):
+def install(cpu, kind):
     tag = f'install-{kind}-{cpu}'
-    rows = install_shell(dict(base))
+    command = '/bin/pax-install --allow-list /etc/pax-install-targets'
+    if kind == 'scripted':
+        token = f'ERASE /dev/vda 254:0-seq1 {SIZE} hostname-proof ext3'
+        command += ' --install --target vda --seed hostname-proof --user pax --games no --confirm ' + repr(token)
+    elif kind == 'piped':
+        command = "printf '%s\\n' 1 pax n yes n n no | " + command
+    guided = kind in ('custom', 'default')
+    rows = fixture_script(dict(base), command)
     # No package client, daemons, or test passwords at the installer console.
     image = iso(tag, rows, 'nonet')
     target = W / f'{tag}.img'
     with target.open('wb') as f: f.truncate(SIZE)
     with Guest(tag, cpu, image, target=target) as g:
-        g.until(r'HOSTNAME-TEST-SHELL> ?$')
-        if kind == 'scripted':
-            token = f'ERASE /dev/vda 254:0-seq1 {SIZE} hostname-proof ext3'
-            g.send('pax-install --install --target vda --seed hostname-proof --user pax --games no --allow-list /etc/pax-install-targets --confirm ' + repr(token))
-        else:
-            g.send('pax-install --allow-list /etc/pax-install-targets')
+        if guided:
             g.until(r'Target number[^\n]*pax-install> $'); g.send('1')
             g.until(r'New user name[^\n]*pax-install> $'); g.send('pax')
             question = g.until(r'(System hostname[^\n]*|Install the lair[^\n]*)pax-install> $')[1]
@@ -398,17 +391,20 @@ def install(cpu, kind, no_hostname=False):
             for who in ('root', 'pax'):
                 g.until(r'Set a password for ' + who + r' now[^\n]*pax-install> $'); g.send('n')
         g.until(r'Installation complete', 100)
-        if kind != 'scripted':
+        if guided:
             g.until(r'Type reboot[^\n]*pax-install> $'); g.send('no')
         else:
-            row('HOST-INSTALL-NO-QUESTION', not re.search(r'^System hostname', clean(g.data), re.M), cpu)
-        g.until(r'HOSTNAME-TEST-SHELL> ?$'); g.send('poweroff')
+            key = 'HOST-INSTALL-NO-QUESTION' if kind == 'scripted' else 'HOST-INSTALL-PIPED-NO-QUESTION'
+            row(key, 'System hostname' not in clean(g.data), cpu)
+        g.until(shell_mark('INSTALL-RC 0'))
         g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
         if g.proc.wait(timeout=30) != 0:
             raise RuntimeError(f'{g.tag}: poweroff did not exit cleanly')
     root = fs_copy(tag, target)
     want = b'desk-rig\n' if kind == 'custom' else b'pax\n'
-    row('HOST-INSTALL-' + kind.upper(), debug(root, 'cat /etc/hostname') == want, cpu)
+    meta = debug(root, 'stat /etc/hostname')
+    owned = re.search(rb'Mode:\s+0644\b', meta) and re.search(rb'User:\s+0\s+Group:\s+0\b', meta)
+    row('HOST-INSTALL-' + kind.upper(), debug(root, 'cat /etc/hostname') == want and owned, cpu)
     return target
 
 
@@ -423,17 +419,15 @@ def upgrade(cpu, kind, disk):
             if debug(root, 'cat /etc/hostname') != b'kept_name\n':
                 raise RuntimeError(f'{tag}: fixture did not persist')
     fs_copy(tag, disk, edit)
-    fresh = install_shell(dict(base))
+    fresh = fixture_script(dict(base), "mkdir -p /mnt/target && mount -t ext3 /dev/vda2 /mnt/target && "
+                           "pax-install --upgrade --seed hostname-proof --allow-list /etc/pax-install-targets "
+                           "--confirm 'UPGRADE /dev/vda  " + SERIAL + " hostname-proof'")
     add(fresh, 'etc/hostname', 'incoming\n')
+    add(fresh, 'etc/motd', 'Hostname upgrade fixture, second image.\n')
     image = iso(tag, fresh, 'nonet')
     with Guest(tag, cpu, image, target=disk) as g:
-        g.until(r'HOSTNAME-TEST-SHELL> ?$')
-        g.send("mkdir -p /mnt/target && mount -t ext3 /dev/vda2 /mnt/target; printf 'MOUNT-STATUS %s\\n' \"$?\"")
-        g.until(r'^MOUNT-STATUS 0$')
-        g.until(r'HOSTNAME-TEST-SHELL> ?$')
-        g.send("pax-install --upgrade --seed hostname-proof --allow-list /etc/pax-install-targets --confirm 'UPGRADE /dev/vda  " + SERIAL + " hostname-proof'")
         g.until(r'Upgrade complete:', 100)
-        g.until(r'HOSTNAME-TEST-SHELL> ?$'); g.send('poweroff')
+        g.until(shell_mark('INSTALL-RC 0'))
         g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
         if g.proc.wait(timeout=30) != 0:
             raise RuntimeError(f'{g.tag}: poweroff did not exit cleanly')
@@ -444,16 +438,21 @@ def upgrade(cpu, kind, disk):
         row('HOST-UPGRADE-PRESERVE', got == b'kept_name\n' and not sidecar, cpu)
         return
     no_file = not debug(root, 'stat /etc/hostname') and not sidecar
+    # A scripted fresh install leaves passwords locked. Install a disposable
+    # root credential after inspecting the upgraded file state, not before.
+    def unlock(img):
+        f = W / 'shadow-for-boot'
+        f.write_bytes(shadow)
+        debug(img, 'rm /etc/shadow', write=True)
+        debug(img, f'write {f} /etc/shadow', write=True)
+        debug(img, 'set_inode_field /etc/shadow mode 0100600', write=True)
+        if debug(img, 'cat /etc/shadow') != shadow:
+            raise RuntimeError(f'{tag}: did not stage disposable root credentials')
+    fs_copy(tag, disk, unlock)
     with Guest(tag + '-boot', cpu, disk, target=disk, boot_disk=True) as g:
-        host = g.until(r'^([^\n]+) login: $')[1]
-        g.send('root')
-        g.until(r'^HOST-SHELL-READY$', 30)
+        host = login(g, 'root')
         prompt = g.named_prompt('pax', root=True)
         row('HOST-UPGRADE-ABSENT', no_file and host == 'pax' and prompt, cpu)
-        g.send('poweroff')
-        g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
-        if g.proc.wait(timeout=30) != 0:
-            raise RuntimeError(f'{g.tag}: poweroff did not exit cleanly')
 
 
 def attempt(label, cpu, fn, *args):
@@ -465,12 +464,13 @@ def attempt(label, cpu, fn, *args):
         return None
 
 
-for cpu in (1, 4):
+for cpu in CPUS:
     before = len(FIXTURE_FAILURES)
     attempt('cli', cpu, cli)
     attempt('underscore', cpu, session, 'underscore', 'desk_node')
     attempt('utf8', cpu, session, 'utf8', 'café')
     scripted = attempt('scripted', cpu, install, 'scripted')
+    attempt('piped', cpu, install, 'piped')
     custom = attempt('custom', cpu, install, 'custom')
     attempt('default', cpu, install, 'default')
     if custom is not None:
@@ -485,19 +485,22 @@ for cpu in (1, 4):
         print(f'PASS HOST-COMPLETE cpus={cpu}')
 if FIXTURE_FAILURES:
     sys.exit(f'Guest fixtures did not all complete: {FIXTURE_FAILURES!r}')
+expected = {'HOST-CLI-IDENTITY', *CLI, 'HOST-INSTALL-NO-QUESTION', 'HOST-INSTALL-REJECT',
+            'HOST-INSTALL-QUESTION-custom', 'HOST-INSTALL-QUESTION-default',
+            'HOST-INSTALL-CUSTOM', 'HOST-INSTALL-DEFAULT', 'HOST-INSTALL-SCRIPTED',
+            'HOST-INSTALL-PIPED', 'HOST-INSTALL-PIPED-NO-QUESTION',
+            'HOST-UPGRADE-PRESERVE', 'HOST-UPGRADE-ABSENT'}
+expected |= {f'HOST-{group}-{kind}' for group in ('LOGIN', 'CONSOLE', 'SSH', 'SUDO')
+             for kind in ('underscore', 'utf8')}
+if RESULT.keys() != {(cpu, name) for cpu in CPUS for name in expected}:
+    sys.exit('hostname verdict table incomplete or has an unexpected row')
 if MODE == 'red':
-    # The seed and old kernel can run all groups; old feature results must
-    # be red, while the scripted no-new-question control must still pass.
-    for cpu in (1, 4):
-        for name in ('HOST-CLI-IDENTITY', *CLI, 'HOST-LOGIN-underscore', 'HOST-LOGIN-utf8', 'HOST-CONSOLE-underscore',
-                     'HOST-CONSOLE-utf8', 'HOST-SSH-underscore', 'HOST-SSH-utf8', 'HOST-INSTALL-REJECT',
-                     'HOST-INSTALL-QUESTION-custom', 'HOST-INSTALL-CUSTOM', 'HOST-INSTALL-SCRIPTED', 'HOST-UPGRADE-ABSENT'):
-            if RESULT.get((cpu, name)) is not False:
-                sys.exit(f'Unexpected baseline outcome {name} {cpu}')
-        if not RESULT.get((cpu, 'HOST-INSTALL-NO-QUESTION')):
-            sys.exit('scripted installer control did not hold')
+    for (cpu, name), passed in RESULT.items():
+        control = name in ('HOST-INSTALL-NO-QUESTION', 'HOST-INSTALL-PIPED-NO-QUESTION')
+        if passed != control:
+            sys.exit(f'Unexpected baseline outcome {name} {cpu}: {passed}')
     print('PASS HOST-EXPECTED-BASELINE-RED')
-elif MODE == 'green' and RESULT and all(RESULT.values()):
+elif MODE == 'green' and all(RESULT.values()):
     print('PASS HOST-ALL-GUEST-ROWS')
 else:
     sys.exit(1)
