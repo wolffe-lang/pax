@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A PATH that ends in é no longer stops a login.** With such a PATH in /etc/login.defs, login and `su -` stopped with
+  `wolf-trap: bounds`. They now read the line by its bytes, as sudo does, and su and passwd name an option letter they do not
+  know as it was typed.
+
 - **The machine has a name.** The installer asks for one, with `pax` as the default, and writes it to /etc/hostname; at boot the
   kernel takes the name from there. The prompt shows it on the console, over ssh and under sudo, and `uname -a`, `uname -n` and
   `hostname` answer with it, where the prompt said `user@?` and `uname -a` failed. root can change it while the machine runs,
