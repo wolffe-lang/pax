@@ -233,4 +233,10 @@ fn platform_report() {
     log.put("memory: "); log.dec(boot_info.memmap_count()); log.put(" entries, total "); log.dec(total as int)
     log.put(" bytes, usable "); log.dec(boot_info.usable_bytes() as int)
     log.put(", largest unmapped hole "); log.dec(hole as int); log.end()
+    // The last region in the handoff, not a claim about what the loader mapped.
+    if i > 0 {
+        log.put("memory tail: base "); log.hex(boot_info.memmap_base(i - 1))
+        log.put(" length "); log.hex(boot_info.memmap_length(i - 1))
+        log.put(" type "); log.dec(boot_info.memmap_type(i - 1) as int); log.end()
+    }
 }
