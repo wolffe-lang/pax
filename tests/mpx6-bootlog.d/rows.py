@@ -8,7 +8,7 @@ reboot(2) where asked); the images are tools/mkimage's ISOs and tools/mkdisk's i
 (the ESP's limine.conf rewritten between boots with mtools, a black box). One QEMU process boots an
 image several times: a boot ends at the kernel's `halt` (or its `pax.bootstop` stop), then the
 monitor's `system_reset` starts the next, so CMOS and memory carry over as they do across a reset
-button. PX118_ROWS (letters, default `B M S R L N U P K F`) picks the groups. Prints PASS/FAIL lines at
+button. PX118_ROWS (letters, default `B M S R L N U P Q K F`) picks the groups. Prints PASS/FAIL lines at
 column 0; exits 1 when any row failed."""
 import os
 import re
@@ -594,6 +594,103 @@ def rows_post(fw, plain):
         say(f'PASS P1 {fw}: port 0x80 saw ' + ' '.join(f'{v:02x}' for v in ours[-8:]) + f' ({len(vals)} bytes in all)')
 
 
+def rows_early_stop(fw, plain):
+    # A breakpoint *after* each OUT, not before it. The kernel ships no
+    # stop word or delay for this. Read back the output at every stop.
+    import runpy
+    tools = runpy.run_path(str(ROOT / 'tests/mpx3-screen.d/readwatch.py'))
+    sym = {name: addr for addr, name in tools['symbols'](KERNEL)}
+    entry, step = sym['pax_post_entry'], sym['pax_post_after']
+    sock = WORK / f'{fw}-post.gdb'
+    sock.unlink(missing_ok=True)
+    m = Machine(f'{fw}-P3', fw, ['-cdrom', plain, '-S', '-gdb', f'unix:{sock},server=on,wait=off'],
+                reboot_exits=True, post=True)
+    try:
+        class Remote(tools['Remote']):
+            def __init__(self):
+                self.buf, self.ack, self.deadline = b'', True, time.time() + 120
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.settimeout(5)
+                while True:
+                    try:
+                        self.s.connect(str(sock))
+                        break
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        if m.p.poll() is not None or time.time() > self.deadline:
+                            raise RuntimeError('no QEMU debug socket')
+                        time.sleep(.05)
+        r = Remote()
+        for i, code in enumerate(EARLY):
+            address = entry if i == 0 else step
+            bp = f'1,{address:x},1'
+            if r.ask('Z' + bp) != 'OK' or not re.match('^[TS]05', r.ask('c') or ''):
+                raise RuntimeError(f'no stop after {code:02x}')
+            regs = tools['regs'](r)
+            actual = (m.d / 'post.bin').read_bytes()
+            if regs['rip'] != address or not actual.endswith(EARLY[:i+1]):
+                raise RuntimeError(f'at {code:02x}: rip={regs["rip"]:x}, POST {actual[-32:].hex(" ")}')
+            if r.ask('z' + bp) != 'OK' or not re.match('^[TS]05', r.ask('s') or ''):
+                raise RuntimeError(f'could not step past {code:02x}')
+        r.send('c')
+        text = m.boot()
+        r.s.close()
+        if booted(f'P3 {fw}', text):
+            say(f'PASS P3 {fw}: stopped after each of {len(EARLY)} POST bytes and resumed to halt')
+    finally:
+        m.quit()
+
+
+def rows_early_fault(fw, cpio):
+    # Replace the first clear's entry in a disposable ELF only. At this
+    # point the IDT is live, the screen busy and COM1 not yet initialised.
+    import struct
+    syms = {f[-1]: (int(f[0], 16), int(f[1], 16)) for f in
+            (line.split() for line in run(['nm', '-S', KERNEL]).stdout.decode().splitlines())
+            if len(f) == 4 and f[-1] in ('pax_halt', 'pax_fb_fill')}
+    addr, size = syms['pax_fb_fill']
+    halt, span = syms['pax_halt']
+    data = bytearray(KERNEL.read_bytes())
+    phoff, = struct.unpack_from('<Q', data, 32)
+    stride, count = struct.unpack_from('<HH', data, 54)
+    for i in range(count):
+        kind, flags, offset, base, _, n = struct.unpack_from('<IIQQQQ', data, phoff + i * stride)
+        if kind == 1 and flags & 1 and base <= addr and addr + size <= base + n:
+            at = offset + addr - base
+            break
+    else:
+        raise RuntimeError('first clear outside executable segments')
+    # A null access (#PF) and UD2 (#UD): two distinct vectors, not a generic panic.
+    for code, plant in [(0xce, bytes.fromhex('31 c0 48 8b 00')), (0xc6, bytes.fromhex('0f 0b'))]:
+        name = f'{fw}-P4-{code:02x}'
+        if size < len(plant):
+            raise RuntimeError('short clear routine')
+        elf, image, conf = [WORK / (name + suffix) for suffix in ('.elf', '.iso', '.conf')]
+        elf.write_bytes(data[:at] + plant + data[at + len(plant):])
+        conf.write_text(conf_text('pax.noblock nonet pax.nomarks pax.nobeep'))
+        run([ROOT / 'tools/mkimage', '--conf', conf, '--add', cpio, 'initramfs.cpio', elf, image])
+        m = Machine(name, fw, ['-cdrom', image], reboot_exits=True, post=True)
+        try:
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline and m.p.poll() is None:
+                if m.sock.exists():
+                    regs = m.hmp('info registers')
+                    rip = re.search(r'RIP=([0-9a-f]+)', regs)
+                    if rip and 'HLT=1' in regs and halt <= int(rip[1], 16) < halt + span:
+                        break
+                time.sleep(.1)
+            else:
+                raise RuntimeError(f'{name}: did not stop in pax_halt')
+        finally:
+            m.quit()
+            elf.unlink()
+            image.unlink()
+        actual = (m.d / 'post.bin').read_bytes()
+        if not actual.endswith(bytes((0x19, code))) or 'PAX: the console' in m.text():
+            fail(f'P4 {fw}', f'wanted 19 {code:02x}, saw {actual[-32:].hex(" ")}')
+        else:
+            say(f'PASS P4 {fw}: first clear halted with POST 19 {code:02x}')
+
+
 def rows_record(fw, cpio_rec):
     # K1: the boot's first program (`pax-boot-status record`) writes /var/log/boot.log (0600) and
     # /var/log/boot.summary (0644): at a cold boot the claim of the CMOS bytes with their offsets; at the
@@ -759,7 +856,7 @@ def rows_screen(fw, cpio_rec):
 
 
 def main():
-    only = os.environ.get('PX118_ROWS', 'B M S R L N U P K F').split()
+    only = os.environ.get('PX118_ROWS', 'B M S R L N U P Q K F').split()
     cpio = archive('init')
     cpio_reboot = archive('init-reboot', reboot=True)
     plain, quiet = iso('plain', cpio, ''), iso('nobeep', cpio, 'pax.nobeep')
@@ -777,6 +874,7 @@ def main():
                  ('M', lambda: rows_marks(fw, disk(f'{fw}-M2', cpio, ''))), ('S', lambda: rows_stops(fw, cpio)),
                  ('R', lambda: rows_refused(fw, cpio)), ('L', lambda: rows_log(fw, cpio, cpio_reboot)),
                  ('N', lambda: rows_absent(fw, cpio)), ('U', lambda: rows_installed(fw, cpio)), ('U', lambda: rows_armed(fw, cpio)), ('P', lambda: rows_post(fw, plain)),
+                 ('Q', lambda: rows_early_stop(fw, plain)), ('Q', lambda: rows_early_fault(fw, cpio)),
                  ('K', lambda: rows_record(fw, cpio_rec) if cpio_rec else fail(f'K0 {fw}', 'no pax-boot-status built (PX118_BOOTSTATUS)')),
                  ('F', lambda: rows_screen(fw, cpio_rec) if cpio_rec else fail(f'F0 {fw}', 'no pax-boot-status built (PX118_BOOTSTATUS)'))]
         for key, step in steps:
