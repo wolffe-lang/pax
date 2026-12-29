@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
+  maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
+  has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
+
 - **An ext4 volume that Linux left with unfinished work mounts.** Linux keeps a list of files that were deleted while a
   program had them open, or were being shortened, when the power went. PAX refused such a volume. It now finishes the work
   at the mount, a read-only one too, as Linux does, and says how many files it was. A damaged list is still refused by name.
