@@ -1,0 +1,133 @@
+//! One UTS name for the machine, backed by the 64 bytes Linux's ABI
+//! permits. Boot initializes it before user programs; all other writers
+//! and readers run under the kernel lock. No allocation or string decoding
+//! is needed to set or read the raw ABI name.
+
+use sched
+use uaccess
+
+pub const MAX: u64 = 64
+pub const SYSNAME: str = "PAX"
+pub const RELEASE: str = "0.0.1"
+pub const VERSION: str = "#1 px12"
+pub const MACHINE: str = "x86_64"
+pub const DOMAIN: str = "(none)"
+
+const NEG_EFAULT: u64 = 0xfffffffffffffff2
+const NEG_EINVAL: u64 = 0xffffffffffffffea
+
+struct Name {
+    n: u64,
+    w0: u64,
+    w1: u64,
+    w2: u64,
+    w3: u64,
+    w4: u64,
+    w5: u64,
+    w6: u64,
+    w7: u64,
+}
+
+var current: Name = Name { n: 3, w0: 0x786170, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0 }
+
+pub fn len() -> u64 {
+    // # Safety: the boot thread or the caller holding the kernel lock.
+    unsafe { current.n }
+}
+
+pub fn byte_at(i: u64) -> u64 {
+    if i >= len() { return 0 }
+    // # Safety: as `len`; the index is below 64.
+    let word = unsafe {
+        if i < 8 { current.w0 } else if i < 16 { current.w1 } else if i < 24 { current.w2 }
+        else if i < 32 { current.w3 } else if i < 40 { current.w4 } else if i < 48 { current.w5 }
+        else if i < 56 { current.w6 } else { current.w7 }
+    }
+    (word >> ((i % 8) * 8)) & 255
+}
+
+fn kernel_byte(a: u64) -> u64 {
+    // # Safety: inside the boot file's checked kernel buffer.
+    unsafe { (a as *u8).read_volatile() as u64 }
+}
+
+fn word(pml4: u64, src: u64, n: u64, off: u64) -> u64 {
+    if off >= n { return 0 }
+    let end = if n - off < 8 { n - off } else { 8 }
+    if pml4 != 0 { return uaccess.get(pml4, src + off, end) }
+    var value: u64 = 0
+    var i: u64 = 0
+    while i < end {
+        value |= kernel_byte(src + off + i) << (i * 8)
+        i += 1
+    }
+    value
+}
+
+fn replace(pml4: u64, src: u64, n: u64) {
+    let next = Name {
+        n: n,
+        w0: word(pml4, src, n, 0),
+        w1: word(pml4, src, n, 8),
+        w2: word(pml4, src, n, 16),
+        w3: word(pml4, src, n, 24),
+        w4: word(pml4, src, n, 32),
+        w5: word(pml4, src, n, 40),
+        w6: word(pml4, src, n, 48),
+        w7: word(pml4, src, n, 56),
+    }
+    // # Safety: the boot thread or the caller holding the kernel lock.
+    unsafe { current = next }
+}
+
+/// Replace the name with counted user bytes. The caller checks privilege.
+/// Text writes can carry one final LF outside the name; a zero-byte text
+/// write does nothing. The raw syscall can set an empty name.
+pub fn set_user(pml4: u64, src: u64, count: u64, text: bool) -> u64 {
+    if count > MAX + (if text { 1 } else { 0 }) { return NEG_EINVAL }
+    if count == 0 {
+        if !text { replace(0, 0, 0) }
+        return 0
+    }
+    let (mm, saved) = sched.mm_take(sched.self_slot())
+    if mm == 0 { return NEG_EFAULT }
+    defer sched.mm_give(mm, saved)
+    if !uaccess.readable(pml4, src, count) { return NEG_EFAULT }
+    let n = if text && uaccess.get(pml4, src + count - 1, 1) == 10 { count - 1 } else { count }
+    if n > MAX { return NEG_EINVAL }
+    replace(pml4, src, n)
+    0
+}
+
+/// The selected root may carry one UTF-8 name with an optional final LF.
+/// Unlike the installer this accepts names beyond DNS punctuation rules;
+/// controls, Unicode whitespace and slash cannot form part of a name.
+pub fn load_boot(src: u64, size: u64) -> bool {
+    if size == 0 || size > MAX + 1 { return false }
+    let n = if kernel_byte(src + size - 1) == 10 { size - 1 } else { size }
+    if n == 0 || n > MAX { return false }
+    var i: u64 = 0
+    while i < n {
+        let first = kernel_byte(src + i)
+        let width: u64 = if first <= 127 { 1 } else if first >= 194 && first <= 223 { 2 }
+            else if first >= 224 && first <= 239 { 3 } else if first >= 240 && first <= 244 { 4 } else { 0 }
+        if width == 0 || width > n - i { return false }
+        var rune = if width == 1 { first } else if width == 2 { first & 31 }
+            else if width == 3 { first & 15 } else { first & 7 }
+        var j: u64 = 1
+        while j < width {
+            let b = kernel_byte(src + i + j)
+            if b < 128 || b > 191 { return false }
+            rune = (rune << 6) | (b & 63)
+            j += 1
+        }
+        if (width == 3 && rune < 0x800) || (width == 4 && rune < 0x10000) || rune > 0x10ffff ||
+            (rune >= 0xd800 && rune <= 0xdfff) { return false }
+        if rune <= 32 || rune == 47 || (rune >= 127 && rune <= 160) || rune == 0x1680 ||
+            (rune >= 0x2000 && rune <= 0x200a) || rune == 0x2028 || rune == 0x2029 ||
+            rune == 0x202f || rune == 0x205f || rune == 0x3000 { return false }
+        i += width
+    }
+    replace(0, src, n)
+    true
+}

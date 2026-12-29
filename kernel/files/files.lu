@@ -235,6 +235,7 @@ use ofile
 use panic
 use percpu
 use procfs
+use uts
 use pty
 use sched
 use scratch
@@ -3097,6 +3098,11 @@ fn kmsg_finish(kept: u64) {
 /// the setting refuses, is -EINVAL (as Linux's proc_dointvec answers).
 /// The whole write is answered.
 pub fn setting_write(a: u64, pml4: u64, fd: u64, buf: u64, len: u64) -> u64 {
+    if procfs.entry(rf(node_of(a, fd))) == procfs.HOSTNAME {
+        if !cred.privileged(a) { return neg(EPERM) }
+        let result = uts.set_user(pml4, buf, len, true)
+        return if result == 0 { len } else { result }
+    }
     if len == 0 {
         return 0
     }

@@ -4164,6 +4164,11 @@ pub fn halt_volumes() -> u64 {
 /// why there is none: 1 no such regular file, 2 longer than a page (the
 /// length then its size), 3 no frame. The frame is never given back.
 pub fn small_file(path: str) -> (u64, u64, u64) {
+    small_file_limit(path, PAGE)
+}
+
+/// The same one-frame read, but refuse files larger than `limit` before reading data.
+pub fn small_file_limit(path: str, limit: u64) -> (u64, u64, u64) {
     let pa = frames.alloc() else 0
     if pa == 0 {
         return (0, 0, 3)
@@ -4209,7 +4214,7 @@ pub fn small_file(path: str) -> (u64, u64, u64) {
         return (0, 0, 1)
     }
     let sz = bytes(f)
-    if sz > PAGE {
+    if sz > PAGE || sz > limit {
         frames.free(pa)
         return (0, sz, 2)
     }

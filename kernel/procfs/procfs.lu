@@ -148,6 +148,7 @@ use tree
 use uaccess
 use udp
 use unix
+use uts
 use vm
 use volume
 // pax#849: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
@@ -205,9 +206,9 @@ var gen_failed: u64 = 0
 var text_refused: u64 = 0
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 73
+pub const ENTRIES: u64 = 77
 /// No entry.
-pub const NONE: u64 = 73
+pub const NONE: u64 = 77
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -302,6 +303,11 @@ pub const PAXIO: u64 = 71
 /// pax#1092: `/proc/pax-ready`: what waiting holds now (`paxready`): the epoll objects, their registrations and the
 /// eventfds in use, and the open files and what they have open, in `/proc`, read-only, every account's to read.
 pub const PAXREADY: u64 = 72
+/// The four UTS views under `/proc/sys/kernel`.
+pub const HOSTNAME: u64 = 73
+const OSTYPE: u64 = 74
+const OSRELEASE: u64 = 75
+const OSVERSION: u64 = 76
 /// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
 pub const PAXSEC: u64 = 63
@@ -408,6 +414,7 @@ const G_PRINTK: u64 = 33
 const G_PAXCPUS: u64 = 34
 const G_PAXIO: u64 = 41 // px261
 const G_PAXREADY: u64 = 45 // pax#1092 (42 to 44 are test builds')
+const G_UTS: u64 = 46
 const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
@@ -507,11 +514,14 @@ fn limit_units(res: u64) -> str {
     "bytes"
 }
 
-/// px130: whether reference `r` is a setting root may write (kernel/files'
-/// `setting_write`): dmesg_restrict and printk.
+fn uts_file(e: u64) -> bool {
+    e >= HOSTNAME && e <= OSVERSION
+}
+
+/// Whether reference `r` is a setting root may write (kernel/files' `setting_write`).
 pub fn setting(r: u64) -> bool {
     let e = entry(r)
-    e == DMESG_RESTRICT || e == PRINTK
+    e == DMESG_RESTRICT || e == PRINTK || e == HOSTNAME
 }
 
 /// px130: setting `r` written with the number `v`: dmesg_restrict takes 0
@@ -537,7 +547,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -813,6 +823,10 @@ pub fn name(e: u64) -> str {
     if e == SSTAT || e == PSTAT || e == TSTAT { return "stat" }
     if e == KERNEL { return "kernel" } // px55
     if e == CORE_PATTERN { return "core_pattern" }
+    if e == HOSTNAME { return "hostname" }
+    if e == OSTYPE { return "ostype" }
+    if e == OSRELEASE { return "osrelease" }
+    if e == OSVERSION { return "version" }
     if e == PTYDIR { return "pty" } // px111
     if e == DMESG_RESTRICT { return "dmesg_restrict" } // px130
     if e == PRINTK { return "printk" }
@@ -991,6 +1005,7 @@ pub fn parent(r: u64) -> u64 {
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
+    if uts_file(e) { return KERNEL }
     if e == PTYNR || e == PTYMAX { return PTYDIR } // px111
     if e == NET { return 4 }
     if e == IPV4 { return NET }
@@ -1027,6 +1042,7 @@ fn gen(r: u64) -> u64 {
     if e == SCMDLINE || e == PCMDLINE { return G_CMDLINE }
     if e == SENVIRON || e == PENVIRON { return G_ENVIRON }
     if e == SSTAT || e == PSTAT || e == TSTAT { return G_STAT }
+    if uts_file(e) { return G_UTS }
     if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
     if e == PTYNR { return G_PTYNR } // px111
     if e == PTYMAX { return G_PTYMAX }
@@ -1095,7 +1111,7 @@ pub fn mode(r: u64) -> u64 {
     if e == PENVIRON || e == SENVIRON || e == PAXBOOTLOG {
         return S_IFREG | 0x100 // px45: 0400 (measured); px118: the previous boot's console, root's alone
     }
-    if e == 6 || e == 11 || e == 21 || e == PSETGROUPS || e == UNPRIV || (e >= PROTECTED && e < PROTECTED + 4) || e == CORE_PATTERN || e == PTYMAX || e == DMESG_RESTRICT || e == PRINTK {
+    if e == 6 || e == 11 || e == 21 || e == PSETGROUPS || e == UNPRIV || (e >= PROTECTED && e < PROTECTED + 4) || e == CORE_PATTERN || e == PTYMAX || e == DMESG_RESTRICT || e == PRINTK || e == HOSTNAME {
         return S_IFREG | 0x1a4 // 0644: overcommit_memory, cpu.max, setgroups, px44's protected settings, px45's port setting, px55's core_pattern (measured); px130's dmesg_restrict and printk
     }
     S_IFREG | 0x124 // 0444
@@ -3593,6 +3609,17 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = put_b(base, n, 10)
     } else if g == G_PTYMAX {
         n = put_dec(base, 0, pty.PTYS)
+        n = put_b(base, n, 10)
+    } else if g == G_UTS {
+        let e = entry(r)
+        if e == HOSTNAME {
+            while n < uts.len() && uts.byte_at(n) != 0 {
+                n = put_b(base, n, uts.byte_at(n))
+            }
+        } else {
+            let text = if e == OSTYPE { uts.SYSNAME } else if e == OSRELEASE { uts.RELEASE } else { uts.VERSION }
+            n = put_s(base, 0, text)
+        }
         n = put_b(base, n, 10)
     } else if g == G_DMESG {
         n = put_s(base, 0, if kmsg.restricted() { "1\n" } else { "0\n" }) // px130

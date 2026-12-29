@@ -126,6 +126,7 @@ use tree
 use triage
 use udp
 use user
+use uts
 use xhci
 
 extern "c" let pax_user_thread: *u8
@@ -502,6 +503,17 @@ fn release_identity() {
     log.end()
 }
 
+/// Load the name from the tree that will supply the first program. No file
+/// data beyond the ABI name and its optional newline is read.
+fn boot_hostname() -> str {
+    let (data, size, why) = tree.small_file_limit("/etc/hostname", uts.MAX + 1)
+    if why == 2 { return "name is too long" }
+    if why != 0 { return "no readable regular file" }
+    let ok = uts.load_boot(data, size)
+    frames.free(data - frames.hhdm())
+    if ok { "" } else { "invalid name" }
+}
+
 // px118: the boot's two beeps (kernel/speaker's `boot_tone`), so a
 // person at a machine whose screen stays black hears how far it came:
 // a high one at the kernel's entry, before any use of the framebuffer,
@@ -751,6 +763,7 @@ export fn kmain() {
         sync.irq_restore(usb_saved)
     }
     fstab.say_unmounted() // pax#599: each line that had to be mounted and was not, before the first program
+    let hostname_refusal = boot_hostname()
     network_wait() // px105: the lease and the echo, bounded; the loopback and waited lines
     triage.step(25)
 
@@ -800,7 +813,7 @@ export fn kmain() {
     }
     triage.step(26) // the run list read: init next
     bootmark.report() // px118: `marks: boot <n>; the previous boot …`, on the screen at the prompt
-    identity.repeat() // px87 (pax#176): the identity line again, on the screen at the prompt
+    identity.repeat_uts(hostname_refusal) // the existing identity line, now with the UTS values
     identity.report_boot() // px87 (pax#253): `boot: <n> ms … the console drew for <m> ms …`
     var k: u64 = 0
     var i: u64 = 0

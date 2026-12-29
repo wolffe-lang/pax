@@ -2,7 +2,7 @@
 # Kernel hostname rows. Run from the exact candidate tree; only its guest
 # probe can mutate a hostname. Default: SeaBIOS, TCG, 1 and 4 guest CPUs.
 # Before the change: /proc UTS reads and writes are absent, syscall 170 is
-# ENOSYS, valid non-pax boot names stay pax, and no fallback is logged.
+# refused with EOPNOTSUPP, valid non-pax boot names stay pax, and no fallback is logged.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 cd "$PAX_ROOT"

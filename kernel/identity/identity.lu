@@ -15,9 +15,9 @@
 //!
 //! The line: `kernel: <commit> sha256 <64 hex digits>, <n> bytes`, or
 //! `kernel: <commit> sha256 none (no executable file response)`; printed
-//! under the banner (`report`, which measures) and again, the same, just
-//! before the boot line (`repeat`), so the screen at the login prompt
-//! still shows it once the boot's lines have scrolled the banner away.
+//! under the banner (`report`, which measures) and again just before the boot
+//! line. The console's repeat carries the UTS identity after the root has
+//! been read, so the screen still shows it at the login prompt.
 //!
 //! **The boot's time** (px87, pax#253: the console's cost on metal, read
 //! off the screen): the TSC at kmain's first statement (`mark_entry`),
@@ -42,6 +42,7 @@ use clock
 use frames
 use log
 use screen
+use uts
 
 extern "c" let pax_kernel_commit: *u8
 extern "c" fn pax_rdtsc() -> u64
@@ -424,8 +425,8 @@ pub fn measured_word(i: u64) -> (bool, u64) {
     (true, dg(i))
 }
 
-/// The line, from the kept digest.
-fn put_line() {
+/// The existing identity prefix, from the kept digest.
+fn put_description() {
     log.put("kernel: ")
     put_commit()
     // # Safety: as `dg`.
@@ -433,7 +434,6 @@ fn put_line() {
     let size = unsafe { dg_size }
     if !ok {
         log.put(" sha256 none (no executable file response)")
-        log.end()
         return
     }
     log.put(" sha256 ")
@@ -445,6 +445,10 @@ fn put_line() {
     log.put(", ")
     log.dec(size as int)
     log.put(" bytes")
+}
+
+fn put_line() {
+    put_description()
     log.end()
 }
 
@@ -479,4 +483,30 @@ pub fn report() {
 /// login prompt, so the screen at the prompt names the kernel too).
 pub fn repeat() {
     put_line()
+}
+
+/// Extend the console's existing repeat, without changing the early image
+/// measurement or confusing the UTS release with the image's release.
+pub fn repeat_uts(refusal: str) {
+    put_description()
+    log.put("; uts: ")
+    log.put(uts.SYSNAME)
+    log.put(" ")
+    log.put(uts.RELEASE)
+    log.put("; version: ")
+    log.put(uts.VERSION)
+    log.put("; hostname: ")
+    var i: u64 = 0
+    while i < uts.len() {
+        log.put_byte(uts.byte_at(i) as int)
+        i += 1
+    }
+    var refused = false
+    for _ in refusal.bytes() { refused = true }
+    if refused {
+        log.put("; /etc/hostname: ")
+        log.put(refusal)
+        log.put(", using pax")
+    }
+    log.end()
 }
