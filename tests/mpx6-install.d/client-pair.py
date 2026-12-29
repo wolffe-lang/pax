@@ -76,7 +76,7 @@ def machine(name, c):
             put(root / n, what[4] if what[0] == 'l' else BODY[source], what[1])
     if not c.never:
         (root / STATE / 'transactions').mkdir(parents=True)
-    text = PAIR.record_text(c.record, SHA)
+    text = PAIR.record_text(c.record, SHA, c.failed)
     if text is not None:
         put(root / RECORD, text, 0o600)
     for n in (CLIENT, RECOVERY):
