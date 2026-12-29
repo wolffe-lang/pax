@@ -32,9 +32,10 @@ Bounds, printed `BOUND LABEL ROW ok|bad FACTS`:
           asked for is kept for it, so few blocks are asked for again. A read that keeps nothing asked 2.2 to 2.9 times
           in small calls under KVM, one that does at most 1.5 there and under the emulator. Under the emulator the first
           asked only 1.1 to 1.8 times, so there KEPT is what sees it
-  KEPT    (same, other) of the waits off the lock of all calls, none came back to find a buffer it had kept given to
-          another block, but for one on each processor each time a call that found no other buffer took them all. It
-          is counted by blocks, not by time, so a host's speed does not change it
+  KEPT    (same, other) no call let go of a buffer it had kept to find it given to another block, but for one on each
+          processor each time a call that found no other buffer took them all. With several processors another call
+          takes it during a wait; with one the call itself does, as it queues or copies. It is counted by blocks, not
+          by time, so a host's speed does not change it
   EIO     (error) the three answers above
   ASKED   (error) the disk refused at most ASKED (8) requests that held the block, over all of the reads
   END     only when bad: no DONE or halt, a panic, a driving problem, the layout, the counters or the policy wrong, too few
@@ -172,10 +173,10 @@ def judge(row, text, problem=""):
                   " ".join(f"{c}k: median {x:g} pages of 256;" for c, x, _y in under) + f" want at most {UNDER}")
             bound("TWICE", all(statistics.median(v) <= TWICE for v in per.values() if v),
                   " ".join(f"{c}k: median {statistics.median(v):.1f};" for c, v in per.items() if v) + f" want at most {TWICE}")
-            kept = re.findall(r"^ONCE kept waits=(\d+) lost=(\d+) emptied=(\d+)$", text, re.M)
+            kept = re.findall(r"^ONCE kept holds=(\d+) lost=(\d+) emptied=(\d+)$", text, re.M)
             waits, lost, emptied = map(int, kept[0]) if len(kept) == 1 else (0, 0, 0)
             bound("KEPT", waits > 0 and lost <= emptied * int(row.split("-")[1]),
-                  f"{waits} waits, {lost} lost a buffer, all taken {emptied} times" if kept else "not counted")
+                  f"{waits} times kept, {lost} lost a buffer, all taken {emptied} times" if kept else "not counted")
             bound("LOOKS", all(0 <= y <= LOOKS for _c, _x, y in under),
                   " ".join(f"{c}k: median {y:g} metadata reads;" for c, _x, y in under) + f" want at most {LOOKS}")
         w = re.findall(r"^ONCE writer wrote=(\d+) err=(-?\d+) status=(\d+) reads_ms=(\d+)$", text, re.M)
@@ -256,7 +257,7 @@ def selftest():
                              f"under_us={under * 90} us=9000 wrote=1048576\n" for i in range(k))
         if not warm:
             lines += "".join(f"ONCE holes call={c}k bytes=2097152 errno=0 right={holes} us=9000\n" for c in (64, 1024))
-        lines += f"ONCE kept waits={waits} lost={lost} emptied={emptied}\n"
+        lines += f"ONCE kept holds={waits} lost={lost} emptied={emptied}\n"
         return lines + f"ONCE writer wrote=99999999 err={err} status=0 reads_ms=900\nONCE DONE\n" + HALT.format(0)
 
     def says(row, text, problem=""):
@@ -278,7 +279,7 @@ def selftest():
             ("four lost as all were taken", says("same-4", made(lost=4, emptied=1)), set()),
             ("four lost on one processor", says("other-1", made(lost=4, emptied=1)), {"KEPT"}),
             ("nothing kept", says("other-1", made(waits=0)), {"KEPT"}),
-            ("no count of it", says("other-1", good.replace("ONCE kept waits=90 lost=0 emptied=0", "ONCE kept none counted")), {"KEPT"}),
+            ("no count of it", says("other-1", good.replace("ONCE kept holds=90 lost=0 emptied=0", "ONCE kept none counted")), {"KEPT"}),
             ("257 a block", says("same-1", made(blocks=65532)), {"ONCE", "TWICE"}),
             ("just over", says("same-1", made(blocks=2049)), {"ONCE", "TWICE"}),
             ("just in", says("same-1", made(blocks=2048)), {"TWICE"}),
