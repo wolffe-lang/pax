@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Reading a file while another program writes is fast again, and no longer holds up the whole machine.** Beside a program that
+  writes a long file on the same disk, a program that reads in small pieces got a MiB in 5 to 22 seconds instead of 0.04; now it
+  gets it in 0.05 to 0.06. When the disk cache was full of data waiting to be written, a read asked for its blocks hundreds of
+  times over: they took each other's place before they were used, and for up to a fifth of the time the kernel lock was held,
+  where every other program waits. A read now takes each block as it comes, asks only for what the cache can hold, and lets
+  waiting writes go first. So do a program's start and the first touch of a mapped file (pax#1208). A block that cannot be
+  read is refused at most 8 times over two reads, not some 500 times.
+
 - **One kernel can be linked many ways, to time it fairly.** Where the linker puts the code can make a kernel several percent
   faster or slower with nothing changed in it. `tools/build-kernel --link-seed N` links the kernel in an order drawn from N, and
   `--relink` does so in seconds from an earlier build's objects, so that two kernels can be compared over several links of each.

@@ -3557,3 +3557,15 @@ No Linux source and no other kernel's source was read; nothing was copied.
 | man-pages `proc_pid_status(5)` (`VmSize`, `RssAnon`, `RssFile`, `RssShmem`), `proc_pid_stat(5)` (`vsize`, field 23), `mmap(2)`, `vfork(2)` | 6.x, knowledge | what each counts; that a file in tmpfs counts as shared memory |
 | PAX's own `kernel/vm` (reservations, records, `fault`, `madvise`, `mprotect`), `kernel/paging` (BORROWED, `user_pages`, `next_leaf`) and `kernel/sched` (`mm_owner`) | this tree | where every range and every page that is not the process's own is already kept |
 | the static probe `user/elf/usage.c` on Linux | run | that Linux moves the same counts by the same steps |
+
+## pax#1208: a read asks only for what the cache can hold
+
+Written from this kernel's own read path and cache, whose functions were also run outside the kernel over a made-up cache
+to count requests. The rows' disks are made and checked with pinned e2fsprogs run as black boxes; QEMU's blkdebug fails
+the block that cannot be read.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/tree` (`prime_read`, `prefetch`, `read`, `vwrite`), `kernel/ext2` (`rprefetch`), `kernel/block` (`prefetch`, `take_clean`, `room`, `make_room`, `launch`, `launch_chain`, `gap`), `kernel/files` (`file_read`), `kernel/user` (`serve`, `fault_in`), `kernel/vm` (`fault_read`), `kernel/elf` (`copy_exec`) | this tree | where a read waits, what frees a buffer, and in what order a disk is asked |
+| PAX's own `tests/mpx6-ext2.d` (`mapped.py`, `giveup.py`, `metaread.py`) | this tree | the session, the disks and the fault rules the new rows use |
+| man-pages `read(2)`, `pwrite(2)`, `fork(2)`, `mmap(2)` | 6.x, knowledge | the probe's calls |
