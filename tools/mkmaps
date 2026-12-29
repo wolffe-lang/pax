@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# mkmaps — build px62's two probes, each a static x86-64 Linux
+# mkmaps — build the three probes of mappings, each a static x86-64 Linux
 # executable: `maps` (user/elf/maps.c: mremap, file-backed private and
 # shared mappings, shared memory, msync, a file cut under its mappings)
-# and `fifos` (user/elf/fifos.c: mkfifo and mknodat, the FIFO's open
-# rules, flock), for tests/mpx3-maps.
+# `fifos` (user/elf/fifos.c: mkfifo and mknodat, the FIFO's open rules,
+# flock) and `tables` (user/elf/tables.c: what munmap gives back, with
+# threads: -pthread), for tests/mpx3-maps.
 #
 #   tools/mkmaps OUTDIR
 #
@@ -22,9 +23,9 @@ out=$(cd "$out" && pwd)
 cc=${CC:-cc}
 need "$cc" readelf
 # Each source by its whole name: the CI map reads the paths a tool names.
-for src in "$PAX_ROOT/user/elf/maps.c" "$PAX_ROOT/user/elf/fifos.c"; do
+for src in "$PAX_ROOT/user/elf/maps.c" "$PAX_ROOT/user/elf/fifos.c" "$PAX_ROOT/user/elf/tables.c"; do
     p=$(basename "$src" .c)
-    "$cc" -static -no-pie -O1 -Wall -Wextra -Wno-unused-result -Wl,--build-id=none -Wl,-z,noexecstack \
+    "$cc" -static -no-pie -pthread -O1 -Wall -Wextra -Wno-unused-result -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$out/$p" "$src" || die "cc: $p"
     readelf -hW "$out/$p" | grep -Eq 'Type: +EXEC' || die "$p is not ET_EXEC"
     ! readelf -lW "$out/$p" | grep -q INTERP || die "$p has a PT_INTERP (not static)"
