@@ -17,6 +17,9 @@
      emptied:   mapped memory replaced by a reservation, which then goes
      stepped:   a mapping that has to step over another in its way
      refused:   a mapping larger than the machine's memory
+     grown:     a mapping that is to grow by a TiB: where it is, with the room above it free, and by a move
+     half:      128 pages, 2 MiB apart, that are to move when memory is left for some of the tables they need and not for
+                all; the line `~half` says what the last try answered, for a machine with more memory just moves them
    and two of the addresses themselves:
      addresses: a TiB of addresses taken and given back 300 times, twice as much as a program has; a page that stays keeps
                 its bytes and is never handed out again
@@ -230,6 +233,51 @@ static void refused(void) {
     }
 }
 
+/* The word that `use` left in page `p` when the page was at `was`. */
+static void still(char *p, char *was) {
+    if (*(unsigned long *)p != (unsigned long)was || *(unsigned long *)(p + P - 8) != (unsigned long)was) bad_bytes++;
+}
+
+static void grown(void) {
+    for (int i = 0; i < 4; i++) {
+        char *over = map(i % 2 ? P : 1UL << 41, PROT_NONE, ANON | MAP_NORESERVE);
+        char *p = map(M, RW, ANON);
+        use(p, M);
+        if (i % 2 == 0) gone(over, 1UL << 41); /* the room above it is free; else a page is in its way */
+        char *q = mremap(p, M, 1UL << 40, MREMAP_MAYMOVE);
+        int moved = q != MAP_FAILED;
+        if (!moved) q = p;
+        for (unsigned long k = 0; k < M; k += P) still(q + k, p + k);
+        gone(q, moved ? 1UL << 40 : M);
+        if (i % 2) gone(over, P);
+    }
+}
+
+static long half_said;
+static void half(void) {
+    enum { BIG = 2048, SMALL = 4096, BACK = 40 };
+    static char *big[BIG], *small[SMALL];
+    unsigned long n = 256 * M;
+    for (int i = 0; i < 3; i++) {
+        char *wall = map(P, PROT_NONE, ANON);
+        char *p = map(n, RW, ANON | MAP_NORESERVE);
+        for (unsigned long k = 0; k < n; k += 2 * M) use(p + k, P);
+        int b = 0, s = 0;
+        while (b < BIG && (big[b] = mmap(0, M, RW, ANON, -1, 0)) != MAP_FAILED) b++;
+        while (s < SMALL && (small[s] = mmap(0, P, RW, ANON, -1, 0)) != MAP_FAILED) s++;
+        for (int k = 0; k < BACK && s > 0; k++) gone(small[--s], P);
+        char *q = mremap(p, n, n + P, MREMAP_MAYMOVE);
+        half_said = q == MAP_FAILED ? -errno : 0;
+        int moved = q != MAP_FAILED;
+        while (s > 0) gone(small[--s], P);
+        while (b > 0) gone(big[--b], M);
+        if (!moved) q = p;
+        for (unsigned long k = 0; k < n; k += 2 * M) still(q + k, p + k);
+        gone(q, moved ? n + P : n);
+        gone(wall, P);
+    }
+}
+
 static void row(const char *name, void (*f)(void)) {
     bad_bytes = 0;
     f(); /* once first: what a program makes once is made */
@@ -397,6 +445,9 @@ int main(int argc, char **argv) {
     row("emptied", emptied);
     row("stepped", stepped);
     row("refused", refused);
+    row("grown", grown);
+    row("half", half);
+    say("~half: %ld\n", half_said);
     addresses();
     threads();
     say("tables: done\n");
