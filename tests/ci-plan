@@ -998,7 +998,7 @@ say(not core_all, "P2 no kernel or boot rule of the map is ALL (every suite on t
 
 # --- P3 FULL wins ---------------------------------------------------------------------
 PINS = ["kernel/wolf.pin", "kernel/wolf.pkg", "boot/limine.pin"]
-HARNESS = ["tools/lib.sh", "tools/build-kernel", "tools/mkimage", "tools/fetch-wolf", "tools/fetch-limine",
+HARNESS = ["tools/lib.sh", "tools/build-kernel", "tools/link-seed.py", "tools/mkimage", "tools/fetch-wolf", "tools/fetch-limine",
            "tools/qemu-halt", "tools/qemu-run", "tools/qemu-fault", "tools/expect-serial"]
 ENTRY = ["boot/start.S", "boot/kernel.ld", "boot/limine.conf"]
 for p in PINS + HARNESS + ENTRY:
