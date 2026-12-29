@@ -45,7 +45,8 @@ PAX_PXG_REPO="$w/client" "$PAX_ROOT/tools/mkpxg" "$out/bin"
 pub=$w/publish
 mkdir -p "$pub/target/bin" "$pub/packages"
 cp "$out/bin/pxg" "$pub/target/bin/paxage"
-tar -xf "$w/client.tar" -C "$pub" tools/check-transactions tests/accounts/base-passwd tests/accounts/base-group
+tar -xf "$w/client.tar" -C "$pub" tools/check-transactions tests/accounts/base-passwd tests/accounts/base-group \
+    src/trust_options/trust_options.lu # check-transactions reads the client's earliest clock from it
 cp "$PAX_ROOT/tests/mpx6-install.d/publish-rollback" "$pub/"
 python3 -I -B - "$pub" "$out" <<'PY'
 import runpy, sys
