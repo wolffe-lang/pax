@@ -10,6 +10,7 @@ set -euo pipefail
 [ $# -eq 1 ] || die 'usage: limine-cache OUTDIR'
 out=$1
 load_limine_pin
+python3 -I "$PAX_ROOT/tests/mpx6-disktools.d/loader-pin.py"
 "$PAX_ROOT/tools/fetch-limine" --archive > /dev/null
 held=no
 [ -f "$PAX_CACHE/limine-$LIMINE_VERSION.tar.gz" ] && held=yes
