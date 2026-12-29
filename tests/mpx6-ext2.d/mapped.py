@@ -27,6 +27,9 @@ Bounds, each `<BOUND> <label> <row> ok|bad <facts>`, then `PASS|FAIL <row>`:
   NOBUF                    no "no buffer to be had" line in the serial
   REQUEUE                  no "a refused write was queued again" line in the serial (pax#923: kernel/block says it
                            when a write its disk refused goes to the queue again, which `victim` cannot give up)
+  ONCE                     (every blk row) /other's disk read at most ONCE (96,000) sectors in the boot: 8 times the 1,500
+                           blocks of the files the row reads there. A read turned round in the few buffers it had, and
+                           asked for each block some 257 times (537,699 sectors)
   COPIED                   (every usb row) the pulled disk's blocks given up since boot, at most COPY_MAX (8, a
                            volume's metadata dirty at the pull): the mapping's pages were not copied into the cache
                            again after the pull (508 in a warm row and 64 in usb-256k-1 at a head without the fix;
@@ -66,6 +69,7 @@ W_ROWS = ["usb-3mw-1", "usb-3mw-4"]
 SIZES["3mw"] = 3072
 TAIL_KIB = 1024 # past the warm read's read-ahead (kernel/tree's READ_AHEAD, 128 KiB), so the touch's page is not cached
 COPY_MAX = 8
+ONCE = 8 * 8 * 1500
 READS = (("at0", "r0", "0"), ("after1", "r1", "1"), ("after3", "r3", "3"), ("unmapped", "rmap", "u"),
          ("exited", "rexit", "e"))
 BOUND_OF = {"at0": "OTHER-at0", "after1": "OTHER-after1", "after3": "OTHER-after3", "unmapped": "UNMAP",
@@ -288,6 +292,12 @@ def facts(text, mode):
     return f
 
 
+def once(text):
+    """The ONCE bound's verdict, from the halt's line of /other's disk (the second virtio disk)."""
+    n = re.findall(r"^block: vdb: \d+ reads \((\d+) sectors\)", text, re.M)
+    return ("ONCE", "ok" if n and 0 < int(n[-1]) <= ONCE else "bad", f"vdb_sectors={n[-1] if n else None} want at most {ONCE}")
+
+
 def judge(row, text, problem=""):
     mode, size, _cpus = row.split("-")
     f = facts(text, mode)
@@ -306,6 +316,8 @@ def judge(row, text, problem=""):
     policy = f["cache"][-1][1] if f["cache"] else None
     pages = SIZES[size] // 4
     warm = size.endswith("w")
+    if mode == "blk":
+        out.append(once(text))
     if mode == "usb":
         given = max(f["boot_given"][-1:] + [sum(f["line_given"])])
         out.append(("COPIED", "ok" if given <= COPY_MAX else "bad",
@@ -444,7 +456,7 @@ def selftest():
               "MAP munmap rc=0 errno=0 ms=1\nMAP DONE\n"
               "block: vda: 9 reads (72 sectors), 3 writes (24 sectors), 0 flushes, 3 errors, 0 refused; cache 512 "
               "buffers, 1 hits, 2 misses, 3 taken back, 4 fresh, 5 written again while dirty, 64 dirty, policy "
-              "write-back\nhalt\n")
+              "write-back\nblock: vdb: 1400 reads (11200 sectors), 5 writes (40 sectors), 6 flushes, 0 errors, 0 refused\nhalt\n")
     v, fact = judge("blk-3m-1", good)
     if [b for b, k, _x in v if k != "ok"] or "dirty_at_halt=64 faildisk_errors=3" not in fact:
         bad.append(f"a right row judged {v} {fact}")
@@ -467,6 +479,11 @@ def selftest():
         bad.append("a missing DONE passed")
     if verdicts("blk-3m-1", good.replace("policy write-back", "policy write-through")).get("END") != "bad":
         bad.append("a write-through cache passed")
+    for n, want in ((96000, "ok"), (96001, "bad"), (537699, "bad"), (0, "bad")):
+        if verdicts("blk-3m-1", good.replace("(11200 sectors)", f"({n} sectors)"))["ONCE"] != want:
+            bad.append(f"{n} sectors of the other disk not {want}")
+    if verdicts("blk-3m-1", good.replace("block: vdb:", "block: vdc:"))["ONCE"] != "bad":
+        bad.append("no line for the other disk passed")
     if verdicts("blk-256k-1", good).get("END") != "bad":
         bad.append("768 pages for a 256 KiB row passed")
     usb = good.replace("MAP armed\n", "MAP pull\nMAP gone ms=40\n").replace("block: vda:", "block: sda:")

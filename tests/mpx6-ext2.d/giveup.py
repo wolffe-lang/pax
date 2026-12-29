@@ -304,6 +304,7 @@ def judge(row, text, extra=None, problem=""):
                   f"bytes={r[0]} errno={r[1]} at_ms={r[4]}" if r else "no read")
         bound("EXEC", f["exec"] == ["0"], f"status={f['exec']}")
         bound("NOBUF", f["nobuf"] == 0, f"lines={f['nobuf']}")
+        out.append(M["once"](text)) # /other's disk was not asked for each block again and again (mapped.py)
         ok, fact = want_ops(["fsync1"], (-1, 5))
         bound("FSYNC", ok, fact)
     if scn == "passing":
@@ -502,6 +503,9 @@ def selftest():
     writes = writes.replace("GIVE read other bytes=1048576 errno=0 right=1 ms=20 at=26000\n", "".join(
         f"GIVE read {w} bytes=1048576 errno=0 right=1 ms=20 at=0\n" for w in ("at0", "after1", "after3", "after5"))
         + "GIVE exec status=0 ms=10 at=26000\n")
+    writes += "block: vdb: 1400 reads (11200 sectors), 5 writes (40 sectors), 6 flushes, 0 errors, 0 refused\n"
+    if v("writes-6m-4", writes.replace("(11200 sectors)", "(535627 sectors)"))["ONCE"] != "bad":
+        bad.append("the other disk asked for each block hundreds of times passed")
     if [b for b, k in v("writes-6m-4", writes).items() if k != "ok"] or "EARLY" in v("writes-6m-4", writes):
         bad.append(f"a right writes row judged {v('writes-6m-4', writes)}")
     if v("writes-6m-4", writes.replace("read after3 bytes=1048576 errno=0 right=1", "read after3 bytes=0 errno=2 right=0"))["OTHER-after3"] != "bad":
