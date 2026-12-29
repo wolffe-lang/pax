@@ -208,7 +208,7 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
         return p
     }
     let r = client_record(root, owner)
-    if r.trial.len != 0 {
+    if r.trial == "-" {
         p.refuse = "the package client {r.trial} is on trial: {once}, so that it passes or fails, then upgrade again"
         return p
     }
