@@ -193,8 +193,10 @@ static void revoked(int sig) {
     _exit(0);
 }
 
-static void check_unmapped(void) {
-    CHECK(signal(SIGSEGV, revoked) != SIG_ERR);
+/* PAGE_DEVICE leaves disappear on revoke (SIGBUS); a fresh exec has
+ * no reservation of the old address at all (SIGSEGV). */
+static void check_unmapped(int sig) {
+    CHECK(signal(sig, revoked) != SIG_ERR);
     *pixels = 0;
     CHECK(0);
 }
@@ -236,7 +238,7 @@ static void end(const char *how) {
             CHECK(read(d, b, 32) == 32 && b[14] == 19 && read(d, b, 32) == 0);
             silent(0);
         }
-        check_unmapped();
+        check_unmapped(SIGBUS);
     }
     CHECK(c > 0);
     close(done[1]);
@@ -258,7 +260,7 @@ int main(int argc, char **argv) {
         CHECK(argc == 3 && sscanf(argv[2], "%d,%d,%d,%d,%p", &d, &k, &m, &ep, &p) == 5);
         invalid();
         pixels = p;
-        check_unmapped();
+        check_unmapped(SIGSEGV);
     }
     if (!strcmp(op, "remote")) {
         CHECK(getuid() == 1000 && geteuid() == 1000);
