@@ -355,7 +355,7 @@ fn release_epoch(text: str) -> int {
 }
 
 /// The armed configuration: the archive's entry, filled, first and the default; the installed
-/// entry (`installed`, the installer's text for the root's profile) second; a five-second menu.
+/// entries (`installed`, the installer's text for the root's profile) after it; a five-second menu.
 /// Or "" and why not.
 fn armed_conf(template: str, uuid: str, digest: str, installed: str, profile: str) -> (str, str) {
     if !template.contains("@PARTUUID@") || !template.contains("@SHA256@") || !template.starts_with("/") {
@@ -514,7 +514,9 @@ fn arm(mut u: Up, reboot: bool, allow_removals: bool) -> int {
     }
     let (got_conf, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     if !got_conf { return refuse("arm", "the ESP's {ESP_CONF} cannot be read on {dev}") }
-    if conf != profile_config_text(uuid, profile) {
+    // Either menu an installer wrote: the one without the maintenance entry stays on the disk after an upgrade that was
+    // cut or refused. It is armed, and put back, as it is.
+    if conf != profile_config_text(uuid, profile) && conf != profile_config_text_single(uuid, profile) {
         return refuse("arm", "the ESP's {ESP_CONF} is not the installer's text (edited?); it is never merged: put the installer's back, or upgrade with the stick")
     }
     let need = size + APPLY_RESERVE

@@ -136,10 +136,27 @@ fn fstab_text(partuuid: str) -> str {
     "PARTUUID={partuuid} / ext2 rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n"
 }
 
-/// px162: the limine.conf of a root of `profile` (plan.lu's): ext2's is
-/// config_text, byte for byte as every earlier installer wrote it; an ext3
-/// root's entry and its rootfstype name it.
+/// The limine.conf of a root of `profile` (plan.lu's). ext2's is config_text, byte for byte as every earlier installer
+/// wrote it. An ext3 or ext4 root's has a second entry, which starts the same kernel on the same root with
+/// `pax.maintenance=pxg`: init's package maintenance (docs/BOOT.md, "The package maintenance entry"). The first entry
+/// still starts by itself after the same five seconds, and `default_entry` says so, because without it a UEFI variable
+/// that another system's boot manager left may choose. An ext2 root gets no such entry: without a journal the package
+/// client never changes the running system.
+///
+/// This text is compared byte for byte by pax-upgrade's `arm`, by pax-boot (its own copy, installer_text) and by the
+/// confirmed install's read-back (full-readback.lu). A change here is a change there, and what was written before stays
+/// known: profile_config_text_single.
 fn profile_config_text(partuuid: str, profile: str) -> str {
+    if profile == PROFILE_EXT2 { return config_text(partuuid) }
+    let entry = "    protocol: limine\n    path: boot():/boot/pax\n" +
+        "    cmdline: quiet root=PARTUUID={partuuid} rootfstype={profile} rw"
+    "timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n" +
+        "/PAX package maintenance\n{entry} pax.maintenance=pxg\n"
+}
+
+/// The text installers wrote for a root of `profile` before the maintenance entry. A disk keeps it until an upgrade has
+/// finished, and one that was cut or refused puts it back.
+fn profile_config_text_single(partuuid: str, profile: str) -> str {
     if profile == PROFILE_EXT2 { return config_text(partuuid) }
     "timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n" +
         "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={partuuid} rootfstype={profile} rw\n"
