@@ -8,7 +8,7 @@
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
-#                   [--rows all|lifecycle|hook|services]
+#                   [--rows all|lifecycle|hook|services|seat]
 #
 # I14, I15 and I16 use a boot each: an observed adopted child must be reaped
 # within 5000 guest milliseconds, before any logout; a literal exec /bin/login
@@ -40,6 +40,7 @@
 # piece the tree cannot build is named at P0 and left out, so the rows that
 # need it fail by name.
 #
+# --rows seat runs the login display rows alone (tests/mpx5-init.d/seat.py).
 # The rows (tests/mpx5-init.d/rows.py's header has each), on every tier and
 # firmware asked: I1-I12 and I22 (COLORTERM through the login) on the image booted from an ISO (the tree in memory),
 # I13 with `/` on an ext2 disk (root=/dev/vda rw), two boots of one disk. The
@@ -63,12 +64,12 @@ while [ $# -gt 0 ]; do
         --tier)     tiers=$2; shift 2 ;;
         --accel)    accel=$2; shift 2 ;;
         --rows)     rows=$2; shift 2 ;;
-        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services]" ;;
+        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $rows in all|lifecycle|hook|services) ;; *) die "--rows takes all, lifecycle, hook or services" ;; esac
+case $rows in all|lifecycle|hook|services|seat) ;; *) die "--rows takes all, lifecycle, hook or services" ;; esac
 
 BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr"
 work=$PAX_BUILD/mpx5-init
@@ -118,6 +119,8 @@ if [ -z "$images" ]; then
         -o "$r/bin/ttymode" "$PAX_ROOT/user/elf/ttymode.c" > "$work/ttymode.txt" 2>&1 || why+=" gcc: ttymode.c;"
     gcc -static -no-pie -O2 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$r/bin/orphan" "$PAX_ROOT/user/elf/orphan.c" > "$work/orphan.txt" 2>&1 || why+=" gcc: orphan.c;"
+    gcc -static -no-pie -O2 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        -o "$r/bin/seat" "$PAX_ROOT/tests/mpx5-init.d/seat.c" > "$work/seat.txt" 2>&1 || { cat "$work/seat.txt" >&2; why+=" gcc: seat.c;"; }
     cp "$PAX_ROOT/user/sudo/sudoers" "$r/etc/sudoers" 2>/dev/null || why+=" no user/sudo/sudoers;"
     # /etc/shrc as the images ship it (user/shrc: `logout` among it), but for lope's hook: no
     # lope in this tree, and its `eval` would print an error at every login.

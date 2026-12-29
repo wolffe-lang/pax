@@ -144,7 +144,7 @@ class Console:
     """QEMU through tools/qemu-run, COM1 on two FIFOs: the transcript read as it
     comes, lines typed a byte every 20 ms (mpx5-burrowd's console, no network)."""
 
-    def __init__(self, out, iso, drive=None):
+    def __init__(self, out, iso, drive=None, seat=False):
         out.mkdir(parents=True, exist_ok=True)
         self.out = out
         self.out_fifo, self.in_fifo, self.mon = (out / n for n in ('com1.out', 'com1.in', 'monitor'))
@@ -160,6 +160,10 @@ class Console:
         cmd = [ROOT / 'tools/qemu-run', '--firmware', ARGS.leg, '--accel', ARGS.accel, '--timeout', '900',
                '--serial', self.out_fifo, '--serial-input', self.in_fifo] + (['--drive', drive] if drive else []) + [iso, '--',
                '-monitor', 'unix:%s,server=on,wait=off' % self.mon, '-m', '768M']
+        if seat:
+            cmd.insert(1, '--usb-kbd=root')
+            cmd += ['-device', 'usb-mouse,id=seat-mouse,bus=pax-usb.0,port=3',
+                    '-qmp', 'unix:%s,server=on,wait=off' % (out / 'seat.qmp')]
         self.q = subprocess.Popen([str(x) for x in cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT)
 
@@ -944,7 +948,7 @@ def main():
     a = argparse.ArgumentParser()
     for k in ('images', 'elf', 'tier', 'leg', 'accel', 'out'):
         a.add_argument('--' + k, required=True)
-    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services'), default='all')
+    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat'), default='all')
     ARGS = a.parse_args()
     ARGS.images = pathlib.Path(ARGS.images)
     ARGS.out = pathlib.Path(ARGS.out)
@@ -958,6 +962,11 @@ def main():
         say('the tree has no %s' % missing)
     make_shadow(work)
     the_iso = iso(work, 'image', 'quiet')
+    if ARGS.rows in ('all', 'most', 'seat'):
+        spec = importlib.util.spec_from_file_location('seat', HERE / 'seat.py')
+        seat = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seat)
+        seat.boots(sys.modules[__name__], work)
     if ARGS.rows in ('all', 'most', 'lifecycle'):
         lifecycle_boots(the_iso)
     if ARGS.rows in ('all', 'most', 'hook'):
