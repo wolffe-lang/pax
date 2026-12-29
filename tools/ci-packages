@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch exact CI packages or install a locked set without network access."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -153,12 +154,12 @@ def installed():
     return result
 
 
-def at_least(have, want):
+def compare(have, relation, want):
     if have == want:
         return True
     if have is None:
         return False
-    rc = subprocess.run(['dpkg', '--compare-versions', have, 'ge', want], check=False).returncode
+    rc = subprocess.run(['dpkg', '--compare-versions', have, relation, want], check=False).returncode
     if rc > 1:
         raise Refused(f'dpkg could not compare {have} with {want}')
     return rc == 0
@@ -168,13 +169,27 @@ def select(request, key, packages, have):
     for name in request['image']:
         if name not in have:
             raise Refused(f'{key}: image must supply {name}; {RENEW}')
-    needed = [name for name in request['debs'] if not at_least(have.get(name), packages[name]['version'])]
+    needed = [name for name in request['debs'] if not compare(have.get(name), 'ge', packages[name]['version'])]
     effective = dict(have, **{name: packages[name]['version'] for name in needed})
-    for name in needed:
-        for dep, version in packages[name]['exact'].items():
-            if effective.get(dep) != version:
-                raise Refused(f'{name} requires exactly {dep}={version}; image supplies {effective.get(dep, "nothing")} and will not be downgraded; {RENEW}')
+    for name in request['debs']:
+        # A newer image package brings its own metadata; do not assert the old ties on it.
+        if packages[name]['exact'] and compare(effective[name], 'eq', packages[name]['version']):
+            for dep, version in packages[name]['exact'].items():
+                if not compare(effective.get(dep), 'eq', version):
+                    raise Refused(f'{name} requires exactly {dep}={version}; image supplies {effective.get(dep, "nothing")} and will not be downgraded; {RENEW}')
     return needed
+
+
+def already_isolated():
+    # The sealed Ubuntu test already has a network namespace with only lo,
+    # but its rootless container cannot create a second one.
+    if os.geteuid() != 0:
+        return False
+    try:
+        lines = Path('/proc/net/dev').read_text().splitlines()[2:]
+    except OSError:
+        return False
+    return {line.split(':', 1)[0].strip() for line in lines} == {'lo'}
 
 
 def apt(cache, packages, needed, check):
@@ -187,7 +202,7 @@ def apt(cache, packages, needed, check):
                    '-o', f'Dir::State::lists={scratch}', '-y', '--no-remove', '--no-install-recommends']
         command += ['--simulate'] if check else []
         command += ['install', *(str(cache / filename(packages[name])) for name in needed)]
-        if not check:
+        if not check and not already_isolated():
             command = ['sudo', 'unshare', '--net', '--', *command]
         result = subprocess.run(command, check=False)
         if result.returncode:
@@ -198,7 +213,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--lock', type=Path, default=LOCK)
     p.add_argument('--quiet-seconds', type=int, default=60, help='no download progress before a transport retry')
-    p.add_argument('command', choices=('fill', 'install', 'check-all'))
+    p.add_argument('command', choices=('fill', 'install', 'verify', 'check-all'))
     p.add_argument('cache', type=Path)
     p.add_argument('packages', nargs='*')
     args = p.parse_args()
@@ -217,22 +232,29 @@ def main():
             fetch(package, cache, partial, lock['snapshot'], args.quiet_seconds)
         cached(cache, packages, list(packages))
         return
-    if args.command == 'install':
+    if args.command in ('install', 'verify') and args.packages:
         key = ' '.join(sorted(set(args.packages)))
         if key not in sets or len(args.packages) != len(set(args.packages)):
             raise Refused(f'no locked package set: {key}; {RENEW}')
         request = sets[key]
         # Validate only this set, before calling any package manager.
         cached(cache, packages, request['debs'])
+        if args.command == 'verify':
+            return
         needed = select(request, key, packages, installed())
         print(f'ci-packages: installing {len(needed)} locked packages for {key}', flush=True)
         apt(cache, packages, needed, check=False)
         return
-    if args.packages:
-        p.error('check-all takes only the cache directory')
+    if args.packages or args.command == 'install':
+        p.error(f'{args.command}: give packages only when choosing a set, always for install')
     cached(cache, packages, list(packages))
+    if args.command == 'verify':
+        return
     have = installed()
-    print(f'ci-packages: checking all {len(sets)} sets on image {os.environ.get("ImageVersion", "unknown")}; snapshot {lock["snapshot"]}', flush=True)
+    date = datetime.strptime(lock['snapshot'], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - date).days
+    print(f'ci-packages: checking all {len(sets)} sets on image {os.environ.get("ImageVersion", "unknown")}; '
+          f'snapshot {lock["snapshot"]} ({age} days old)', flush=True)
     checked = set()
     for key, request in sets.items():
         needed = tuple(select(request, key, packages, have))
