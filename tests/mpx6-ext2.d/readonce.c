@@ -3,7 +3,7 @@
      readonce alone                nothing read: 16 waits of 100 ms beside the child that writes on /m, a line for each
      readonce quiet|same|other     /m/s read once in calls of 64 KiB, then /m/r once in calls of 1 MiB, a line for each
                                    MiB: what the disks read meanwhile and what was awaited under the kernel lock, from
-                                   /proc/pax-io. same: beside a child that writes a long file on /m; other: on /other
+                                   /proc/pax-io; quiet reads /m/h too, every other block a hole. same: beside a child that writes a long file on /m; other: on /other
      readonce error                /m/r, whose 41st block cannot be read: two reads of 1 MiB, then 64 KiB behind it
 
    Every line is `ONCE ...` at column 0. */
@@ -45,6 +45,13 @@ static void say(const char *fmt, ...) {
 /* The host writes the files with this pattern, `t` the file's own byte. */
 static int right_at(const char *b, long n, long off, int t) {
     for (long i = 0; i < n; ++i) if (b[i] != (char)(((off + i) * 13 + ((off + i) >> 12) + t) & 255)) return 0;
+    return 1;
+}
+/* The same of a file whose every other block, the second, the fourth and so on, is a hole. */
+static int right_holes(const char *b, long n, long off, int t) {
+    static const char none[4096];
+    for (long i = 0; i < n; i += 4096)
+        if (((off + i) >> 12) & 1 ? memcmp(b + i, none, 4096) != 0 : !right_at(b + i, 4096, off + i, t)) return 0;
     return 1;
 }
 static int marked(const char *path, const char *want) {
@@ -128,6 +135,20 @@ static void whole(const char *path, int t, long mibs, long call, struct shared *
     close(fd);
 }
 
+/* Two MiB of /m/h from `from` on, in calls of `call` bytes. */
+static void holes(long from, long call) {
+    int fd = open("/m/h", O_RDONLY), right = 1, err = 0;
+    long got = 0, s = now_us();
+    while (got < 2 * MIB && right) {
+        ssize_t r = pread(fd, buf, (size_t)call, from + got);
+        if (r != call) { err = r < 0 ? errno : -1; break; }
+        right = right_holes(buf, r, from + got, 'h');
+        got += r;
+    }
+    say("holes call=%ldk bytes=%ld errno=%d right=%d us=%ld", call / 1024, got, err, right, now_us() - s);
+    close(fd);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     const char *mode = argv[1];
@@ -174,6 +195,7 @@ int main(int argc, char **argv) {
     } else {
         whole("/m/s", 's', 8, CHUNK, sh);
         whole("/m/r", 'r', 16, MIB, sh);
+        if (!strcmp(mode, "quiet")) { holes(0, CHUNK); holes(2 * MIB, MIB); }
     }
     long took = now_us() - t0;
     sh->stop = 1;
