@@ -8,12 +8,15 @@
 #   (a) CURRENT is written only by kernel/percpu's `set_current` (called only by kernel/smp's `note_current`, which
 #       calls `note_idle` after it) and by `percpu.put(R, percpu.CURRENT, V)` calls, each followed in its block, before
 #       any return, by `note_idle(`.
-#   (b) every `percpu.put(R, percpu.POKED, V)` is followed in its block, before any return, by `note_poked(`.
+#   (b) every `percpu.put(R, percpu.POKED, V)` is followed in its block, before any return, by `note_poked(`. So is every
+#       call of a function of kernel/percpu that stores POKED itself (`put_poked`), and by `note_idle(` one that stores
+#       CURRENT: the census finds them by reading kernel/percpu's raw stores, atomic ones too, and names none.
+#       A raw store there it cannot read, or one to either word outside kernel/percpu, is red.
 #   (c) every write of a record word at an offset that is not a named constant (`percpu.put` with a variable offset,
 #       or kernel/percpu's own `put`) is in a function VAROFF names, with the reason it cannot be CURRENT or POKED.
 #   (d) no GS-relative store in boot/*.S reaches byte 32 (CURRENT) or 216 (POKED) of the record; a GS-relative store
 #       the census cannot decode is red.
-#   (e) `share` reads no record (no `percpu.get(`, no `smp.record(`) and reads both masks; `pax_cpu_masks` is named
+#   (e) `share` reads no record (no `percpu.get(`, `percpu.poked(` or `smp.record(`) and reads both masks; `pax_cpu_masks` is named
 #       only by kernel/smp's mask functions and its extern.
 # Usage: share-census.py ROOT (exit 1 when red) | --selftest.
 import importlib.util
@@ -39,6 +42,8 @@ VAROFF = {  # (module, function): why its variable offset is never CURRENT or PO
                            'causes 1 to 9: 912 to 1000), past POKED',
 }
 MASK_FNS = {'idle_mask', 'poked_mask', 'note_idle', 'note_poked'}
+RAW_STORE = re.compile(r'\(\(((?:[^();{}]|\(\))*)\) as \*u64\)\s*\.\s*(?:write_volatile|atomic_(?!load\b)\w+)\(')
+ANY_STORE = re.compile(r'\.\s*(?:write_volatile|atomic_(?!load\b)\w+)\(')
 STORES = {0x88, 0x89, 0xc6, 0xc7, 0x8f}  # mov r8/r to m, mov imm to m, pop m
 LOADS = {0x8b, 0x83, 0x3b, 0x39, 0xff, 0x8a}  # mov m to r, cmp, push m (0xff /6) and the like: no write
 
@@ -57,6 +62,24 @@ def gs_lines(path, text):
     return out, mn
 
 
+def setters(pc, bad):
+    """{function of kernel/percpu: the word it stores}, for CURRENT and POKED, from its raw stores."""
+    out = {}
+    for name, a, b, _ in pc.fns:
+        body, where, read = pc.clean[a:b + 1], f'{pc.path}:{pc.line(a)} {name}', 0
+        for m in RAW_STORE.finditer(body):
+            read += 1
+            word = re.fullmatch(r'\w+(?:\(\))? \+ ([A-Z][A-Z0-9_]*)', m[1].strip())
+            if word and word[1] in ('CURRENT', 'POKED'):
+                out[name] = word[1]
+            elif not word and not m[1].startswith('pax_ap_boot ') and ('percpu', name) not in VAROFF:
+                bad.append(f'{where}: a raw store at `{m[1].strip()}`, which the census cannot read')
+        if len(ANY_STORE.findall(body)) > read:
+            for w in re.findall(r'(?<![\w.])(CURRENT|POKED)\b', body):
+                bad.append(f'{where}: names {w} and stores in a way the census cannot read')
+    return out
+
+
 def census(files):
     srcs = {p: rc.Src(p, t) for p, t in files.items() if p.endswith('.lu')}
     bad = []
@@ -65,6 +88,18 @@ def census(files):
     sched = srcs.get('kernel/sched/sched.lu')
     if not (pc and smp and sched):
         return ['kernel/percpu, kernel/smp or kernel/sched missing']
+    own = setters(pc, bad)
+    for s in srcs.values():
+        for m in re.finditer(r'(?<![\w.])(percpu\.)?(\w+)\(', s.clean) if own else ():
+            if m[2] not in own or (m[1] is None) != (s is pc) or s.clean[max(0, m.start() - 3):m.start()] == 'fn ':
+                continue
+            fn, note = s.fn_at(m.start()), {'CURRENT': 'note_idle', 'POKED': 'note_poked'}[own[m[2]]]
+            if not follows(s, m.end(), fn, note + '('):
+                bad.append(f'{s.path}:{s.line(m.start())} {fn[0]}: {own[m[2]]} written with no {note}( after it in its block')
+        for m in RAW_STORE.finditer(s.clean) if s is not pc else ():
+            word = re.search(r'\bpercpu\.(CURRENT|POKED)\b', m[1])
+            if word:
+                bad.append(f'{s.path}:{s.line(m.start())} {s.fn_at(m.start())[0]}: a raw store to the record\'s {word[1]} outside kernel/percpu')
     for s in srcs.values():
         mod = s.mod
         for m in re.finditer(r'(?<![\w.])(percpu\.)?(put|set_current)\(', s.clean):
@@ -125,7 +160,7 @@ def census(files):
     if b is None:
         bad.append('kernel/sched/sched.lu: no share')
     else:
-        for what in ('percpu.get(', 'smp.record('):
+        for what in ('percpu.get(', 'percpu.poked(', 'smp.record('):
             if what in b:
                 bad.append(f'share reads a processor\'s record (`{what}`): the walk the masks replace')
         for what in ('smp.idle_mask(', 'smp.poked_mask('):
