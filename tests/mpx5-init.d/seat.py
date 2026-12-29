@@ -167,7 +167,7 @@ def boot(r, work, trial):
         need(con, 'SEAT ok open')
         if not con.wait(r'\$ $', 10):
             raise RuntimeError('no prompt after opens')
-        for mode in ('pty', 'foreground', 'background', 'switch', 'pass', 'exclusive', 'spawn'):
+        for mode in ('pty', 'separate', 'foreground', 'background', 'switch', 'pass', 'exclusive', 'spawn'):
             row = 'seat.' + mode
             simple(con, mode)
             r.ok(row, 'console login, foreground and device checks')

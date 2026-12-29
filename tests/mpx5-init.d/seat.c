@@ -282,6 +282,16 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(op, "other") || !strcmp(op, "forced")) {
             refused();
+        } else if (!strcmp(op, "separate")) {
+            /* The same no-terminal case as a remote command, but also
+             * exercised in the offline guest with a real console fd. */
+            pid_t child = fork();
+            if (!child) {
+                CHECK(setsid() == getpid() && tcgetsid(0) == -1 && errno == ENOTTY);
+                execl("/bin/seat", "seat", "remote", (char *)NULL);
+                _exit(85);
+            }
+            status_of(child, 0);
         } else if (!strcmp(op, "pty")) {
             pty_session();
         } else if (!strcmp(op, "return")) {
