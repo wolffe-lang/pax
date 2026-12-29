@@ -16,24 +16,22 @@ pub const MACHINE: str = "x86_64"
 /// Fixed NIS domain for the UTS ABI.
 pub const DOMAIN: str = "(none)"
 
-struct Name {
-    n: u64,
-    w0: u64,
-    w1: u64,
-    w2: u64,
-    w3: u64,
-    w4: u64,
-    w5: u64,
-    w6: u64,
-    w7: u64,
-}
-
-var current: Name = Name { n: 3, w0: 0x786170, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0 }
+// Static scalar storage for the counted name. The freestanding compiler
+// does not yet lower mutable struct-valued module state.
+var count: u64 = 3
+var value0: u64 = 0x786170
+var value1: u64 = 0
+var value2: u64 = 0
+var value3: u64 = 0
+var value4: u64 = 0
+var value5: u64 = 0
+var value6: u64 = 0
+var value7: u64 = 0
 
 /// The current name's counted byte length.
 pub fn len() -> u64 {
     // # Safety: the boot thread or the caller holding the kernel lock.
-    unsafe { current.n }
+    unsafe { count }
 }
 
 /// Byte `i` of the current name, or zero outside the counted value.
@@ -41,9 +39,9 @@ pub fn byte_at(i: u64) -> u64 {
     if i >= len() { return 0 }
     // # Safety: as `len`; the index is below 64.
     let word = unsafe {
-        if i < 8 { current.w0 } else if i < 16 { current.w1 } else if i < 24 { current.w2 }
-        else if i < 32 { current.w3 } else if i < 40 { current.w4 } else if i < 48 { current.w5 }
-        else if i < 56 { current.w6 } else { current.w7 }
+        if i < 8 { value0 } else if i < 16 { value1 } else if i < 24 { value2 }
+        else if i < 32 { value3 } else if i < 40 { value4 } else if i < 48 { value5 }
+        else if i < 56 { value6 } else { value7 }
     }
     (word >> ((i % 8) * 8)) & 255
 }
@@ -69,7 +67,17 @@ fn kernel_word(src: u64, n: u64, off: u64) -> u64 {
 /// Callers check `n <= MAX` before staging the words and zero unused bytes.
 pub fn replace(n: u64, w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64, w6: u64, w7: u64) {
     // # Safety: the boot thread or the caller holding the kernel lock.
-    unsafe { current = Name { n: n, w0: w0, w1: w1, w2: w2, w3: w3, w4: w4, w5: w5, w6: w6, w7: w7 } }
+    unsafe {
+        value0 = w0
+        value1 = w1
+        value2 = w2
+        value3 = w3
+        value4 = w4
+        value5 = w5
+        value6 = w6
+        value7 = w7
+        count = n
+    }
 }
 
 /// The selected root may carry one UTF-8 name with an optional final LF.
