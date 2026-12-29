@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """An image upgrade and the package client's two copies, in PAX guests. Linux/KVM, root, no network.
 
-    pair-upgrade.py STICK WORK --bin DIR --client FILE [--rows one,613,staged]
+    pair-upgrade.py STICK WORK --bin DIR --client FILE [--rows one,613,ext4,staged]
+    pair-upgrade.py STICK WORK --over NEWER --rows ext4
     pair-upgrade.py --selftest
 
 STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, and for
@@ -12,6 +13,10 @@ one     One row for each case of CASES, below: an installed disk whose packages 
         copies, the client's record and the manifest's rows changed. The upgrade decides about both copies as one.
 613     STICK must be the 6.13 image. Its client 0.4.0 keeps no record of itself and knows no update lock. It installs
         packages on the running system. The machine's power is cut while it does, before its commit and after it.
+ext4    STICK must be the 6.13 image. A machine as many are: 6.13 on an ext4 root, and packages were never used there. The
+        whole upgrade, and one cut after each step it calls durable: what the cut left starts, and the upgrade run again
+        ends it. The image that upgrades is NEWER, a stick with its own installer and client; without one, STICK with DIR's
+        and FILE's and another kernel.
 staged  A newer image through `pax-upgrade arm` and the staged start: the menu, the kernel and both copies afterwards.
 
 A row prints `PASS NAME` or `FAIL NAME: CODES`, then what the machine said. CODES are the judge's words, below. The stopped
@@ -91,6 +96,8 @@ CASES = {
                           words=told(OLD, OLD_RECOVERY)),
     'ONE-hand-both-taken': case('both', 'hand', 'trial', None, there={OLD: 'had', OLD_RECOVERY: 'trial'},
                                 kept={OLD + '.2': 'hand', OLD_RECOVERY: 'trial'}, words=told(OLD + '.2')),
+    'ONE-record-hand-recovery': case('both', 'had', 'hand', ('older', 'had'), kept={OLD_RECOVERY: 'hand'},
+                                     words=[r'^client: .*\breplaced\b', *told(OLD_RECOVERY)]),
     'ONE-cut-pair': case('both', 'had', 'image', ('older', 'had'), cut=True),
     'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept={OLD: 'hand'}, cut=True),
 }
@@ -437,6 +444,14 @@ class Bench:
         run('mcopy', '-n', '-i', f'{o.stick}@@2097152', '::/boot/initramfs.cpio', self.work / 'image.cpio')
         self.image = self.composer.read_cpio((self.work / 'image.cpio').read_bytes())
         (self.work / 'image.cpio').unlink()
+        self.over = None
+        if o.over:
+            run('mcopy', '-n', '-i', f'{o.over}@@2097152', '::/boot/initramfs.cpio', self.work / 'over.cpio')
+            self.over = self.composer.read_cpio((self.work / 'over.cpio').read_bytes())
+            (self.work / 'over.cpio').unlink()
+            o.client = self.work / 'over-client'
+            o.client.write_bytes(self.over[CLIENT][3])
+            o.client.chmod(0o755)
         brought = o.client.read_bytes()
         said = run(o.client, 'version').stdout.decode().split()
         self.release = said[1]
@@ -444,13 +459,16 @@ class Bench:
         self.body = {'image': brought, 'had': brought + b'had\n', 'trial': brought + b'try\n', 'hand': brought + b'own\n',
                      'broken': b'no program\n' * 512}
         self.sha = {**{n: digest(b) for n, b in self.body.items()}, 'release': self.release}
-        self.programs = {f'bin/{p.name}': p.read_bytes() for p in o.bin.iterdir() if p.name in ('pax-install', 'pax-upgrade')}
+        self.programs = {f'bin/{p.name}': p.read_bytes() for p in o.bin.iterdir()
+                         if p.name in ('pax-install', 'pax-upgrade')} if o.bin else {}
         print(f'CLIENT the image brings {self.release} {self.sha["image"]}', flush=True)
 
-    def rows(self, own=False, newer=False):
+    def rows(self, own=False, newer=False, over=False):
         """The archive's files: with this tree's programs and --client's client, or STICK's `own`. `newer` has another
-        kernel and a release one second later."""
-        rows = dict(self.image)
+        kernel and a release one second later. `over` is --over's image as it is, where one was given."""
+        if over and self.over:
+            return dict(self.over)
+        rows, newer = dict(self.image), newer or over
         if not own:
             for n, data in {**self.programs, CLIENT: self.body['image'], RECOVERY: self.body['image']}.items():
                 rows[n] = (0o100755, 0, 0, data)
@@ -476,7 +494,7 @@ class Bench:
     def stick(self, name, script, upgrade, **kw):
         out, at = self.work / f'{name}.stick', '@@2097152'
         archive = self.archive(self.rows(**kw), self.work / 'initramfs.cpio', script)
-        run('cp', '--sparse=always', self.o.stick, out)
+        run('cp', '--sparse=always', self.o.over if kw.get('over') and self.over else self.o.stick, out)
         out.chmod(0o600)
         run('mdel', '-i', f'{out}{at}', '::/boot/initramfs.cpio')
         run('mcopy', '-n', '-i', f'{out}{at}', archive, '::/boot/initramfs.cpio')
@@ -489,10 +507,11 @@ class Bench:
             run('mcopy', '-o', '-i', f'{out}{at}', self.work / 'text', f'::{path}')
         return out
 
-    def installed(self, name, **kw):
-        """A fresh ext3 install by the stick, with root's password set and a signed repository on it."""
+    def installed(self, name, kind='ext3', **kw):
+        """A fresh install by the stick, with root's password set and a signed repository on it."""
+        more = ' --ext4-preview' if kind == 'ext4' else ''
         s = self.stick(name, INSTALL.format(serial=SERIAL, common='--target vda --seed pair --user pax --games no --allow-list '
-                                            '/tmp/targets'), False, **kw)
+                                            '/tmp/targets' + more), False, **kw)
         path = self.work / f'{name}.img'
         with path.open('wb') as f:
             f.truncate(4 << 30)
@@ -697,14 +716,95 @@ def work_of(disk):
         d.path.unlink()
 
 
-def from_613(k):
+def client_613(k):
+    """The client of the 6.13 image, as a file."""
     own = k.work / 'own-client'
     own.write_bytes(k.image[CLIENT][3])
     own.chmod(0o755)
     if k.image[RECOVERY][3] != own.read_bytes() or run(own, 'version').stdout.split()[1] != b'0.4.0':
         raise RuntimeError('STICK is not the 6.13 image')
     if k.body['image'] == own.read_bytes():
-        raise RuntimeError('--client is the client that the 6.13 image has')
+        raise RuntimeError('the image that upgrades has the client that the 6.13 image has')
+    return own
+
+
+# Every step that the upgrade calls durable, in its order: (the row's name, the line).
+DURABLE = (('record', r'^phase record: durable'), ('recovery', r'^client: the recovery copy is written$'),
+           ('client', r'^client: /bin/pxg is written$'), ('root', r'^phase root: durable'),
+           ('kernel', r'^phase esp /boot/pax: durable'), ('manifest', r'^phase manifest: durable'))
+
+
+def ext4(k):
+    client_613(k)
+    k.repository(k.o.client)
+    base = k.installed('ext4', 'ext4', own=True)
+    first = k.start('ext4-6.13', base)
+    old = base.look()
+    kind = re.search(r'^Filesystem features: .*', run('dumpe2fs', '-h', base.root).stdout.decode(), re.M)[0].split()
+    if 'extent' not in kind and 'extents' not in kind or any(n.startswith(STATE) for n in old.files) or 'pax login: ' not in first:
+        raise RuntimeError(f'not the machine that was asked for: {kind}, {sorted(old.files)}')
+    say(True, 'EXT4-setup')
+    stick = k.stick('ext4-up', UPGRADE.format(model=MODEL, serial=SERIAL), True, over=True)
+    kernel = digest(k.rows(over=True)['boot/pax'][3])
+
+    def on_esp(d):
+        return digest(run('mtype', '-i', d.esp, '::/boot/pax').stdout)
+
+    def ended(name, d):
+        """The upgrade to its end, and the first start after it. No e2fsck before: PAX replays its own journal."""
+        after = k.upgrade(name, d, stick)
+        run('e2fsck', '-fn', d.root)
+        after.__dict__.update(d.look().__dict__)
+        codes = judge(case('both', 'had', 'had'), k.sha, old, after)
+        codes += [] if on_esp(d) == kernel else ['kernel']
+        said = k.start(name + '-start', d)
+        run('e2fsck', '-fn', d.root)
+        codes += ['blocked'] if 'Recovery blocked' in said else []
+        # A start without packages makes no package state, and so no record either.
+        codes += ['state-made'] if any(n.startswith(STATE) for n in d.look().files) else []
+        return codes, after.said + said
+
+    def whole(name):
+        d = base.copy(name)
+        codes, said = ended(name, d)
+        say(not codes, name, ' '.join(codes), said)
+        k.maintain(name + '-packages', d, k.packages)
+        k.start(name + '-record', d)
+        text = d.read(RECORD)
+        say(text == record_text(('same', 'image'), k.sha), name + '-packages', 'record', text.decode(errors='replace'))
+        d.path.unlink()
+
+    def cut(name, line):
+        d = base.copy(name)
+        with Guest(k, name, d, stick) as g:
+            seen = g.wait(line + r'|^AGAIN-EXIT-', 1200)
+            said = g.text()
+        if not seen or seen[0].startswith('AGAIN'):
+            d.path.unlink()
+            return say(False, name, 'line', said)
+        other = d.copy(name + '-as-left')
+        said = k.start(name + '-as-left', other)
+        run('e2fsck', '-fn', other.root)
+        files = other.look().files
+        codes = ['blocked'] if 'Recovery blocked' in said else []
+        # Never a new client with an old recovery copy beside it: a start would undo it.
+        pair = [files[n][4] == k.sha['image'] for n in (RECOVERY, CLIENT)]
+        codes += ['order'] if pair == [False, True] else []
+        say(not codes, name + '-as-left', ' '.join(codes), said)
+        other.path.unlink()
+        codes, said = ended(name + '-again', d)
+        say(not codes, name, ' '.join(codes), said)
+        d.path.unlink()
+
+    attempt('EXT4-whole', whole)
+    for what, line in DURABLE:
+        attempt(f'EXT4-cut-{what}', cut, line)
+    stick.unlink()
+    base.path.unlink()
+
+
+def from_613(k):
+    own = client_613(k)
     k.repository(own)
     base = k.installed('from-613', own=True)
     k.maintain('613-packages', base, k.packages)
@@ -936,10 +1036,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for n in ('stick', 'work'):
         ap.add_argument(n, type=lambda p: Path(p).resolve())
-    for n in ('bin', 'client'):
-        ap.add_argument('--' + n, type=lambda p: Path(p).resolve(), required=True)
-    ap.add_argument('--rows', default='one,613,staged')
+    for n in ('bin', 'client', 'over'):
+        ap.add_argument('--' + n, type=lambda p: Path(p).resolve())
+    ap.add_argument('--rows', default='one,613,ext4,staged')
     o = ap.parse_args()
+    if o.over and o.rows != 'ext4' or not o.over and not (o.bin and o.client):
+        ap.error('--over is for --rows ext4 alone, and every other run needs --bin and --client')
     if os.geteuid() != 0 or not os.access('/dev/kvm', os.W_OK):
         ap.error('needs root and /dev/kvm')
     os.environ.update(MTOOLS_SKIP_CHECK='1', LC_ALL='C')
@@ -948,7 +1050,7 @@ def main():
         part = argparse.Namespace(**{**vars(o), 'work': o.work / group})
         began = time.monotonic()
         try:
-            {'one': one, '613': from_613, 'staged': staged}[group](Bench(part))
+            {'one': one, '613': from_613, 'ext4': ext4, 'staged': staged}[group](Bench(part))
         except (RuntimeError, OSError, ValueError, sp.SubprocessError) as e:
             say(False, f'PAIR-{group}', 'stopped', str(e))
         print(f'TIME {group} {time.monotonic() - began:.0f} s', flush=True)
