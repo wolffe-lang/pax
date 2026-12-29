@@ -8,7 +8,7 @@ reboot(2) where asked); the images are tools/mkimage's ISOs and tools/mkdisk's i
 (the ESP's limine.conf rewritten between boots with mtools, a black box). One QEMU process boots an
 image several times: a boot ends at the kernel's `halt` (or its `pax.bootstop` stop), then the
 monitor's `system_reset` starts the next, so CMOS and memory carry over as they do across a reset
-button. PX118_ROWS (letters, default `B M S R L N U P Q K F`) picks the groups. Prints PASS/FAIL lines at
+button. PX118_ROWS (letters, default `B M S R L N U P Q V K F`) picks the groups. Prints PASS/FAIL lines at
 column 0; exits 1 when any row failed."""
 import os
 import re
@@ -604,6 +604,87 @@ def rows_post(fw, plain):
         say(f'PASS P1 {fw}: port 0x80 saw ' + ' '.join(f'{v:02x}' for v in ours[-8:]) + f' ({len(vals)} bytes in all)')
 
 
+def remote(tools, m, sock):
+    class Remote(tools['Remote']):
+        def __init__(self):
+            self.buf, self.ack, self.deadline = b'', True, time.time() + 120
+            self.s = socket.socket(socket.AF_UNIX)
+            self.s.settimeout(5)
+            while True:
+                try:
+                    self.s.connect(str(sock))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    if m.p.poll() is not None or time.time() > self.deadline:
+                        raise RuntimeError('no QEMU debug socket')
+                    time.sleep(.05)
+    return Remote()
+
+
+def rows_deferred(fw, image):
+    # Edit the guest's loader tables, not its map or framebuffer description.
+    # This models the failed handoff, not its cause in a loader.
+    import runpy
+    tools = runpy.run_path(str(ROOT / 'tests/mpx3-screen.d/readwatch.py'))
+    syms = {f[-1]: int(f[0], 16) for f in (line.split() for line in run(['nm', KERNEL]).stdout.decode().splitlines())
+            if len(f) == 3}
+    for name, mask in [('missing-first', 1), ('readonly-last', 2)]:
+        sock = WORK / f'{fw}-map.gdb'
+        sock.unlink(missing_ok=True)
+        m = Machine(f'{fw}-P5-{name}', fw, ['-cdrom', image, '-S', '-gdb', f'unix:{sock},server=on,wait=off'],
+                    reboot_exits=True, post=True)
+        try:
+            r = remote(tools, m, sock)
+
+            def stop(symbol):
+                bp = f'1,{syms[symbol]:x},1'
+                if r.ask('Z' + bp) != 'OK' or not re.match('^[TS]05', r.ask('c') or ''):
+                    raise RuntimeError(f'no stop at {symbol}')
+                if tools['regs'](r)['rip'] != syms[symbol] or r.ask('z' + bp) != 'OK':
+                    raise RuntimeError(f'wrong stop at {symbol}')
+
+            def word(a):
+                data = r.ask(f'm{a:x},8')
+                if not data or len(data) != 16:
+                    raise RuntimeError(f'cannot inspect {a:x}: {data}')
+                return int.from_bytes(bytes.fromhex(data), 'little')
+
+            stop('pax_post_entry')
+            hhdm = word(word(syms['limine_hhdm_request'] + 40) + 8)
+            desc = word(word(word(syms['limine_framebuffer_request'] + 40) + 16))
+            start = word(desc)
+            size = word(desc + 16) * word(desc + 24)
+            va = start if mask == 1 else start + size - 1
+            addr = 0x000ffffffffff000
+            table = int(re.search(r'CR3=([0-9a-f]+)', m.hmp('info registers'))[1], 16) & addr
+            for shift in (39, 30, 21, 12):
+                slot = hhdm + table + ((va >> shift) & 511) * 8
+                entry = word(slot)
+                if entry & 3 != 3:
+                    raise RuntimeError(f'no writable control mapping at {va:x}')
+                if shift == 12 or entry & 128:
+                    break
+                table = entry & addr
+            if ((entry & addr) >> shift) != ((va - hhdm) >> shift):
+                raise RuntimeError('unexpected physical framebuffer')
+            altered = entry & ~mask
+            if r.ask(f'M{slot:x},8:{altered.to_bytes(8, "little").hex()}') != 'OK' or word(slot) != altered:
+                raise RuntimeError(f'could not plant {name}')
+            stop('pax_halt')
+            r.s.close()
+        finally:
+            m.quit()
+        post = (m.d / 'post.bin').read_bytes()
+        text = m.text()
+        if (not post.endswith(bytes.fromhex('26 27 20 21 28 23 24 25 33 44 55 66 77 88')) or
+                'screen: early mapping unavailable; drawing after the paging switch' not in text or
+                not re.search(r'^screen: [0-9]+x.+; [1-9][0-9]* bytes replayed, 0 lost$', text, re.M) or
+                'px118: init ran' not in text):
+            fail(f'P5 {fw} {name}', f'POST {post[-32:].hex(" ")}')
+        else:
+            say(f'PASS P5 {fw} {name}: early drawing deferred, replayed after switch and reached init')
+
+
 def rows_early_stop(fw, plain):
     # A breakpoint *after* each OUT, not before it. The kernel ships no
     # stop word or delay for this. Read back the output at every stop.
@@ -616,20 +697,7 @@ def rows_early_stop(fw, plain):
     m = Machine(f'{fw}-P3', fw, ['-cdrom', plain, '-S', '-gdb', f'unix:{sock},server=on,wait=off'],
                 reboot_exits=True, post=True)
     try:
-        class Remote(tools['Remote']):
-            def __init__(self):
-                self.buf, self.ack, self.deadline = b'', True, time.time() + 120
-                self.s = socket.socket(socket.AF_UNIX)
-                self.s.settimeout(5)
-                while True:
-                    try:
-                        self.s.connect(str(sock))
-                        break
-                    except (FileNotFoundError, ConnectionRefusedError):
-                        if m.p.poll() is not None or time.time() > self.deadline:
-                            raise RuntimeError('no QEMU debug socket')
-                        time.sleep(.05)
-        r = Remote()
+        r = remote(tools, m, sock)
         for i, code in enumerate(EARLY):
             address = entry if i == 0 else step
             bp = f'1,{address:x},1'
@@ -866,7 +934,7 @@ def rows_screen(fw, cpio_rec):
 
 
 def main():
-    only = os.environ.get('PX118_ROWS', 'B M S R L N U P Q K F').split()
+    only = os.environ.get('PX118_ROWS', 'B M S R L N U P Q V K F').split()
     cpio = archive('init')
     cpio_reboot = archive('init-reboot', reboot=True)
     plain, quiet = iso('plain', cpio, ''), iso('nobeep', cpio, 'pax.nobeep')
@@ -884,6 +952,7 @@ def main():
                  ('M', lambda: rows_marks(fw, disk(f'{fw}-M2', cpio, ''))), ('S', lambda: rows_stops(fw, cpio)),
                  ('R', lambda: rows_refused(fw, cpio)), ('L', lambda: rows_log(fw, cpio, cpio_reboot)),
                  ('N', lambda: rows_absent(fw, cpio)), ('U', lambda: rows_installed(fw, cpio)), ('U', lambda: rows_armed(fw, cpio)), ('P', lambda: rows_post(fw, plain)),
+                 ('V', lambda: rows_deferred(fw, quiet)),
                  ('Q', lambda: rows_early_stop(fw, plain)), ('Q', lambda: rows_early_fault(fw, cpio)),
                  ('K', lambda: rows_record(fw, cpio_rec) if cpio_rec else fail(f'K0 {fw}', 'no pax-boot-status built (PX118_BOOTSTATUS)')),
                  ('F', lambda: rows_screen(fw, cpio_rec) if cpio_rec else fail(f'F0 {fw}', 'no pax-boot-status built (PX118_BOOTSTATUS)'))]

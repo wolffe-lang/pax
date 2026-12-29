@@ -56,6 +56,8 @@
 #      debug console there)
 #   P2 the unfiltered POST trace from kernel entry to the first line, on the same boot
 #   P3/P4 (group Q) stop after each early OUT and read it back; #PF and #UD at the first clear
+#   P5 (group V) remove the first screen translation or protect the last; draw after the switch
+#   P6 the last memory region follows the count of entries
 #   F1-F5 the display shapes that gave a black hand-off (BIOS: Limine's
 #      `resolution:` at 16 and at 24 bits a pixel, a cirrus card; UEFI:
 #      virtio-gpu, no framebuffer) and a control (UEFI, `resolution:` at 16
