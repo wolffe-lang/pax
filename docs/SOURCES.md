@@ -20,6 +20,18 @@
   `rows.py`'s KLOCK-HELD-FUTEX and `rows-selftest.py`, `mm-census.py`'s reading of functions, the detail, ledger
   and record-tail patches, and `knob-selftest.sh`. No other kernel or test suite implementation was consulted.
 
+## The disk-free USB boot
+
+- PAX's Limine command-line reader, PCI scan, block drivers and USB block
+  registration, triage and early console, and `/proc/pax-boot`. PCI
+  classification follows the specification fields cited by those drivers;
+  the Virtio block IDs are the driver’s own match values.
+- QEMU and OVMF as black boxes: a writable UEFI stick beside Virtio, NVMe
+  and AHCI disks, then PCI addresses reported by the kernel and whole-image
+  comparisons after the guest stops. The serial-less witness compares the
+  rendered warning with the repository's Spleen font bitmap.
+- No other kernel's, firmware's, emulator's or driver's source was read.
+
 ## The last 8 MiB for root, for every kind of memory
 
 - PAX at `a2e92dc8b`: `kernel/frames`, `kernel/paging`, `kernel/vm`, `kernel/process` and `kernel/execctx`'s program

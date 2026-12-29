@@ -307,6 +307,31 @@ use the main Ubuntu archive rather than the runner's slow Azure mirror;
 each command is bounded and provisioning has a separate 12-minute CI
 limit. `build/usb-linux/inputs.json` records package versions and digests.
 
+### Try the desktop without attaching internal disks
+
+Add the bare word `pax.noblock` to the live USB entry's `cmdline:`. PAX
+leaves internal disk controllers alone, keeps USB storage available for
+logs, and still lets a desktop take the screen. Do not select `triage`
+for a desktop trial. The older `triage noblock` combination still skips
+internal disks during diagnostics; it does not enable `pax.noblock`.
+
+Use the exact lowercase spelling once, with no value. A duplicate,
+uppercase spelling, a value such as `=0` or `=yes`, a suffix, or a name
+one edit away stops the boot before PCI discovery. The explanation is
+on the screen and the serial log. The new option treats ASCII whitespace
+as a separator and checks the entire command line, even after `--`.
+
+The kernel prints one `pax.noblock: skipped` line with the PCI address
+and class of each recorded mass-storage or Virtio block function; no
+matching function prints `none`. `/proc/pax-boot` says `noblock 1` when
+the policy is active and `noblock 0` otherwise. PAX reads PCI identity
+and enumeration fields but does not access the controllers' BARs, change
+their interrupt or bus-master settings, or start DMA. It does not undo
+anything the firmware did before handing over control. USB disks remain
+writable, not just the boot stick. A partition rescan only rereads the
+table of a disk PAX already attached; the installer and package client do
+not bring up an internal controller themselves.
+
 ### Writing the stick
 
 **Writing destroys the selected device's contents. Inspect the device's
