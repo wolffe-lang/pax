@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Require one judged L9 per requested boot and transport, including empty logs."""
+from collections import Counter
+from itertools import product
+from pathlib import Path
+import argparse
+import re
+
+
+def check(text, boots):
+    want = Counter(product(boots, ('pipe', 'unix', 'pty')))
+    seen = Counter()
+    status = Counter()
+    for verdict, boot, kind in re.findall(r'^mpx6-latency: (PASS|FAIL|SKIP) L9 (\S+) (\w+)[: ]', text, re.M):
+        status[verdict] += 1
+        if verdict == 'PASS':
+            seen[boot, kind] += 1
+    good = (seen == want and not status['SKIP'] and not status['FAIL'] and
+            len(re.findall(r'^mpx6-latency: accel: kvm\b', text, re.M)) == 1)
+    return good, (f"wanted {sum(want.values())}, passed {status['PASS']}, skipped {status['SKIP']}, "
+                  f"failed {status['FAIL']}, missing {list((want - seen).elements())}, "
+                  f"extra {list((seen - want).elements())}")
+
+
+def selftest():
+    boots = ['native-bios-1024', 'native-uefi-1024']
+    lines = ['mpx6-latency: accel: kvm'] + [f'mpx6-latency: PASS L9 {b} {k}: measured'
+            for b, k in product(boots, ('pipe', 'unix', 'pty'))]
+    good = '\n'.join(lines)
+    assert check(good, boots)[0]
+    for bad in ('', good.replace('kvm', 'tcg'), good.replace('PASS', 'SKIP', 1),
+                good.replace('PASS', 'FAIL', 1), good.replace('unix', 'pipe', 1),
+                good + '\n' + lines[-1], '\n'.join(lines[:-1]), '\n'.join(lines[:4])):
+        assert not check(bad, boots)[0], bad
+    print('PASS L9-COUNT selftest: absent, skipped, failed, duplicate, wrong accelerator and missing leg rejected')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--selftest', action='store_true')
+    parser.add_argument('--tier', choices=['native', 'release', 'both'], default='native')
+    parser.add_argument('--firmware', choices=['bios', 'uefi', 'both'], default='both')
+    parser.add_argument('log', type=Path, nargs='?')
+    args = parser.parse_args()
+    if args.selftest:
+        selftest()
+    else:
+        if not args.log:
+            parser.error('a log is required')
+        tiers = ['native', 'release'] if args.tier == 'both' else [args.tier]
+        legs = ['bios', 'uefi'] if args.firmware == 'both' else [args.firmware]
+        ok, note = check(args.log.read_text(errors='replace'), [f'{t}-{f}-1024' for t, f in product(tiers, legs)])
+        print(('PASS' if ok else 'FAIL') + ' L9-COUNT: ' + note)
+        raise SystemExit(0 if ok else 1)
