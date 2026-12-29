@@ -97,6 +97,20 @@ fn hash_file(path: str) -> str ! {io} {
     sha2.to_hex(sha2.final256(take hash))
 }
 
+/// The package client's two copies and the recovery copy's directory are root's and 0755 on every root, whatever the
+/// source has: PID 1 and the client refuse one that another account may write. What stages the source, what records it in
+/// the manifest and what plans an upgrade all read these rows, so all agree.
+fn installed_meta(path: str, st: List[int]) -> List[int] {
+    var m = copy st
+    let file = path == "/bin/pxg" || path == "/usr/lib/pax-recovery/pxg"
+    if file && st[0] == 0 || path == "/usr/lib/pax-recovery" && st[0] == 1 {
+        m[4] = (st[4] >> 12 << 12) | 0o755
+        m[6] = 0
+        m[7] = 0
+    }
+    m
+}
+
 fn source_walk(
     mut rows: List[Entry],
     mut links: Map[str, str],
@@ -137,7 +151,7 @@ fn source_walk(
     if !metadata_equal(st, again) { return source_changed }
     (mut rows).push(Entry {
         path: path,
-        meta: copy st,
+        meta: installed_meta(path, st),
         digest: digest,
         link: link,
         primary: primary,
