@@ -74,7 +74,8 @@ def machine(name, c):
         if n != RECORD:
             source = {**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]
             put(root / n, what[4] if what[0] == 'l' else BODY[source], what[1])
-    (root / STATE / 'transactions').mkdir(parents=True)
+    if not c.never:
+        (root / STATE / 'transactions').mkdir(parents=True)
     text = PAIR.record_text(c.record, SHA)
     if text is not None:
         put(root / RECORD, text, 0o600)
@@ -146,7 +147,6 @@ def main():
            words=[f'/{STATE}/transactions/t2'])
     judged('unfinished-link', refused, lambda d: ((d / 'target' / STATE / 'transactions').rmdir(),
                                                   (d / 'target' / STATE / 'transactions').symlink_to('/tmp')))
-    judged('never-packages', shipped, lambda d: shutil.rmtree(d / 'target/var'))
     judged('empty-record', shipped, lambda d: put(d / 'target' / RECORD, b'', 0o600))
     judged('no-recovery-copy', shipped, lambda d: (d / 'target' / RECOVERY).unlink())
     judged('mode-only', shipped, lambda d: (d / 'target' / CLIENT).chmod(0o775))
