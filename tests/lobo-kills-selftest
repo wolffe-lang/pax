@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""lobo-kills-selftest: tools/lobo-kills on made consoles, its yes and each of its noes. No boot, no network.
+
+The lines are those of a `hands` session of tests/mpx4-lobo in which lobo's master ended its last worker (pax#1010)."""
+import importlib.util
+import sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+loader = SourceFileLoader('lobo_kills', str(Path(__file__).resolve().parent.parent / 'tools/lobo-kills'))
+kills = importlib.util.module_from_spec(importlib.util.spec_from_loader('lobo_kills', loader))
+loader.exec_module(kills)
+
+STATUS = ''.join(f'worker {n}: serving control=unix:logs/control.sock.w{n} generation=2 live=0 restarts=0 pid={p}\n'
+                 for n, p in ((1, 8), (2, 42), (3, 13), (4, 17)))
+OWN = '$ user: lobo pid 9 killed: SIGKILL after 1171 runs\nlobo: [notice] worker-exited worker=2 reason=unreachable code=-1 seq=12\n'
+TOLD_TO = ''.join(f'lobo: [notice] signal-received sig=terminate verb=stop source=control seq=8 worker={n}\n' for n in (1, 2, 3, 4))
+STOP = '$ lobo: [notice] signal-received sig=terminate verb=stop source=signal seq=14\n' + TOLD_TO
+LEFT = ''.join(f'lobo: [notice] worker-exited worker={n} reason=exit code=0 seq=15\n' for n in (1, 2, 3))
+LAST = 'lobo: [notice] worker-exited worker=4 reason=exit code=0 seq=18\n'
+KILLED = 'user: lobo pid 17 killed: SIGKILL after 5269 runs\n'
+REPORT = 'lobo: [notice] worker-exited worker=4 reason=signal code=-1 seq=18\n'
+QUIET = STOP + LEFT + LAST
+MASTER = STOP + LEFT + KILLED + REPORT
+
+ROWS = [  # (name, session, console, whether every kill has its place)
+    ('hands: the kill of the test alone', 'hands', OWN + STATUS + QUIET, True),
+    ('hands: and the kill of the master', 'hands', OWN + STATUS + MASTER, True),
+    ('hands: other workers reported between the kill and its report', 'hands', OWN + STATUS + STOP + KILLED + LEFT + REPORT, True),
+    ('load: none', 'load', QUIET, True),
+    ('load: the kill of the master, no status asked', 'load', MASTER, True),
+    ('serve: none', 'serve', 'halt\n', True),
+    ('hands: the kill of the test is missing', 'hands', STATUS + QUIET, False),
+    ('hands: the kill of the master does not stand for it', 'hands', STATUS + MASTER, False),
+    ('hands: two before the stop', 'hands', OWN + OWN.replace('pid 9', 'pid 13') + STATUS + QUIET, False),
+    ('hands: a second before the stop, reported as by a signal', 'hands', OWN + STATUS + KILLED + REPORT + QUIET, False),
+    ('hands: one after the stop that the master does not report', 'hands', OWN + STATUS + STOP + LEFT + KILLED, False),
+    ('hands: reported, but as an exit', 'hands', OWN + STATUS + STOP + LEFT + KILLED + LAST, False),
+    ('hands: reported before it happened', 'hands', OWN + STATUS + STOP + LEFT + REPORT + KILLED, False),
+    ('hands: the master reports another worker', 'hands', OWN + STATUS + MASTER.replace('worker=4 reason=signal', 'worker=3 reason=signal'), False),
+    ('hands: two after the stop, both reported', 'hands',
+     OWN + STATUS + STOP + KILLED.replace('17', '13') + REPORT.replace('=4', '=3') + KILLED + REPORT, False),
+    ('hands: another program after the stop', 'hands', OWN + STATUS + QUIET + 'user: sleep pid 50 killed: SIGKILL after 2 runs\n', False),
+    ('hands: another signal after the stop', 'hands', OWN + STATUS + MASTER.replace('SIGKILL', 'SIGTERM'), False),
+    ('hands: a worker told to stop is not the master told', 'hands', OWN + STATUS + TOLD_TO + KILLED + REPORT, False),
+    ('load: one before the stop', 'load', KILLED + REPORT + QUIET, False),
+    ('load: one after it that nobody reports', 'load', STOP + LEFT + KILLED, False),
+    ('load: two after it, both reported', 'load', STOP + KILLED.replace('17', '13') + REPORT.replace('=4', '=3') + KILLED + REPORT, False),
+    ('serve: one, though after the stop and reported', 'serve', MASTER, False),
+]
+
+
+def main():
+    bad = 0
+    for name, session, text, good in ROWS:
+        said, wrong = kills.judge(session, text)
+        ok = (wrong == []) == good
+        bad += not ok
+        print(f'{"PASS" if ok else "FAIL"} LOBO-KILLS {name}: {"every kill has its place" if not wrong else "; ".join(wrong)}')
+    print(f'lobo-kills-selftest: {len(ROWS) - bad} of {len(ROWS)}')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
