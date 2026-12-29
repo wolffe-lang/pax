@@ -333,11 +333,11 @@ pub fn hears(pid: u64) -> bool {
 /// The display given to the process `pid` (`at` its leader's slot, its
 /// program's name in `n0` and `n1`). BUSY while there is a holder; NO_SCREEN
 /// when the boot's `triage` draws on the screen itself.
-pub fn hold(pid: u64, at: u64, n0: u64, n1: u64, scope: u64) -> u64 {
+pub fn hold(pid: u64, at: u64, n0: u64, n1: u64, hold_epoch: u64) -> u64 {
     if get(S_PID) != 0 { return BUSY }
     if triage.on() || !screen.hold() { return NO_SCREEN }
     put(S_PID, pid)
-    put(S_HOLD_EPOCH, scope)
+    put(S_HOLD_EPOCH, hold_epoch)
     put(S_SLOT, at)
     put(S_NUMBER, get(S_NUMBER) + 1)
     put(S_LO, 0)

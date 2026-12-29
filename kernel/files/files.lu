@@ -2965,8 +2965,8 @@ fn display_hold(a: u64, i: u64, me: u64, n: u64) -> u64 {
     if !sched.self_owns() {
         return neg(EINVAL)
     }
-    let scope = if cred.privileged(a) { 0 } else { display.epoch() }
-    if display.hold(me, sched.self_lead(), name_word(0), name_word(8), scope) != display.HELD {
+    let hold_epoch = if cred.privileged(a) { 0 } else { display.epoch() }
+    if display.hold(me, sched.self_lead(), name_word(0), name_word(8), hold_epoch) != display.HELD {
         return neg(ENODEV)
     }
     put_ofw(i, O_HOLD, display.number())
