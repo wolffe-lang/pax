@@ -205,6 +205,7 @@ pax_wrmsr:
            kernel that sets either must clear it here instead. WBINVD is
            written as its encoding (SDM vol. 2, 0F 09), as pax_clflush's are.
            tests/mpx6-cpus.d/pat-order.py holds the order. */
+        .section .late_text, "ax", @progbits
         .globl pax_set_pat
         .type pax_set_pat, @function
 pax_set_pat:
@@ -227,6 +228,7 @@ pax_set_pat:
         movq    %rdi, %cr0
         ret
         .size pax_set_pat, . - pax_set_pat
+        .text
 
         .globl pax_set_cr4
         .type pax_set_cr4, @function
