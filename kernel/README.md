@@ -2374,3 +2374,29 @@ timer, interrupt or queue. The scheduler still scans the same slots and checks o
 The KVM latency job checks one byte in each direction (L9) and counts the results. `udp-wait` counts how
 many times an empty pipe read or poll actually blocked beside unrelated datagrams. On one and four processors
 it checks that a 300 ms poll times out, and that adding the UDP socket to the poll makes it answer promptly.
+
+## Which threads an unlock wakes (#1127)
+
+An advisory file lock belongs to an open file. Its contention domain is the node that `kernel/ofile` uses to
+group openers. A waiting `flock` names that whole node, not its descriptor, the opener's slot or a hash. It is
+never part of a poll. Bit 63 of `W_KEYS` marks this single key; a lockable node leaves that bit clear. The
+all-ones value still means an unnamed or wide poll. Unlock, conversion and last close retry only matching lock
+waiters. They keep their ordinary priority. A signal still interrupts the wait through the usual signal path.
+
+These are the other calls of `wake_pipes` after the UDP and log filter. They still let every non-lock waiter
+look again. Narrowing one requires covering all the observers in the right column, not just the first reader.
+
+| Calls | What could identify their observers |
+| --- | --- |
+| `files.pipe_ends`, `sendfile`, `splice`, `fifo_open`, `abandon` | The affected buffers, both directions of a socket, and the FIFO's opening readers and writers. A close can also change hangup and error readiness. |
+| `files.unix_close`, `unix_listen`, `unix_connect`, `unix_accept`, `unix_shutdown` | The listening socket or pending connection, the peer and its two buffer ends. |
+| `pty.slave_opened`, `slave_closed`, `master_closed`, `master_ioctl` (2); `console.ioctl` (3) | The pty number, including its line discipline, both queues and hangup. |
+| `ready.epoll_ctl` (2) | The epoll object itself. The new registration need not have been in the waiter's old interest set. |
+| `tcp.finish`, `to_time_wait` (2), `ack_in`, `input_locked` (3), `syn_sent_in`, `shutdown` | A connection and, during setup or teardown, its listener and any waiting opener. |
+| `interrupts.route` (sound) | The sound device and its readiness observers. |
+| `console.told`, `xhci.unplug_keys`, `pointer_report`, `drain`, `pointer`, `configure`, `detach` | The input device and its per-reader queues, including detach and new-device records. |
+| `files.display_hold`, `sched.forget_image`, `sched.display_back` | The display grant, old and new owners and their input queues. |
+
+`tests/mpx6-latency.d/flock-wait.c` checks release by unlock, downgrade and last close. It measures a lock and
+unlock with 0, 20 and 200 unrelated readers, and counts each reader's voluntary switches. Each read should
+block once, even while the file is locked and unlocked repeatedly.
