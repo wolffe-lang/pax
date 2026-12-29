@@ -52,17 +52,25 @@ static int request(int fd, int op) {
     return write(fd, rec, n) == (ssize_t)n ? 0 : errno;
 }
 
-static void devices(void) {
+static void nodes(void) {
     uint8_t b[128];
     CHECK((d = device(0)) >= 0);
     CHECK(pread(d, b, 64, 0) == 64 && pread(d, b, 128, 4096) == 128);
     CHECK(pread(d, &fb, sizeof fb, 8192) == sizeof fb && fb.bpp == 32);
     CHECK((k = device(1)) >= 0 && pread(k, b, 32, 0) == 32);
     CHECK((m = device(2)) >= 0);
+}
+
+static void watches(void) {
     CHECK((ep = epoll_create1(0)) >= 0);
     struct epoll_event ev = {.events = EPOLLIN};
     CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, k, &ev) == 0);
     CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, m, &ev) == 0);
+}
+
+static void devices(void) {
+    nodes();
+    watches();
 }
 
 static void silent(int expired) {
@@ -458,6 +466,14 @@ int main(int argc, char **argv) {
             linger();
         } else if (!strcmp(op, "gone")) {
             gone();
+        } else if (!strcmp(op, "late")) {
+            /* Horizon's order: nothing waits for input until the screen is mapped. */
+            nodes();
+            hold();
+            watches();
+            sync_console("SEAT during");
+            input();
+            CHECK(request(d, 2) == 0);
         } else {
             if (!strcmp(op, "second")) {
                 make_file(SECOND);

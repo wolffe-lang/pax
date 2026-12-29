@@ -110,21 +110,22 @@ def recover(r, con, mon, how):
     simple(con, 'foreground')
 
 
-def raw(con, mon, stale=False):
-    if stale:
+def raw(con, mon, mode='input'):
+    if mode == 'next':
         con.type('/bin/seat next')
         need(con, 'SEAT next')
         need(con, 'SEAT survivor')
     else:
-        con.type('/bin/seat input')
-        need(con, 'SEAT before')
-        mon.move()
-        con.type('')
+        con.type('/bin/seat ' + mode)
+        if mode == 'input':
+            need(con, 'SEAT before')
+            mon.move()
+            con.type('')
         need(con, 'SEAT during')
     mon.keys([['a']])
     mon.move()
     con.type('')
-    need(con, 'SEAT ok ' + ('next' if stale else 'input'))
+    need(con, 'SEAT ok ' + mode)
     if not con.wait(r'\$ $', 15):
         raise RuntimeError('no prompt after input')
 
@@ -183,6 +184,9 @@ def boot(r, work, trial):
         row = 'seat.input'
         raw(con, mon)
         r.ok(row, 'keyboard and pointer during the hold')
+        row = 'seat.late'
+        raw(con, mon, 'late')
+        r.ok(row, 'both watched only once the screen is held and mapped')
         for how in ('release', 'close', 'exit', 'exec', 'kill', 'crash', 'chord', 'detach', 'logout'):
             row = 'return.' + how
             recover(r, con, mon, how)
@@ -190,7 +194,7 @@ def boot(r, work, trial):
         row = 'seat.stale'
         simple(con, 'survive')
         again(r, con)
-        raw(con, mon, True)
+        raw(con, mon, 'next')
         r.ok(row, 'next login took the devices and read its own events')
     except Exception as e:
         r.bad(row, '%s: %s' % (type(e).__name__, e))
@@ -242,7 +246,7 @@ def main_thread(r, con):
         if not r.login(con, 'pax', row):
             return
         mon = Monitor(con)
-        raw(con, mon, True)
+        raw(con, mon, 'next')
         r.ok(row, 'the next login opened both input devices and read its own events')
     except Exception as e:
         r.bad(row, '%s: %s' % (type(e).__name__, e))
