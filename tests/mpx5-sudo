@@ -120,6 +120,18 @@
 #     E2 su root, as bob: "Password: ".
 #     E3 sudo /bin/id -u, as bob (sudoers.pw's password rule): "[sudo] password for bob: ".
 #
+#   text: names that are not ASCII and bytes that are controls, through the
+#   real sudo (user/elf/sid.c's `sudotext` rows), as `pax`: a file named
+#   café.txt read by a command and by -s, a word with a blank, a newline in a
+#   word, in a -s word and in the directory's name, an option that is no
+#   ASCII letter, and a policy whose comments end in é. Every command runs,
+#   the log holds each word's bytes, and no newline makes a line of its own
+#   there. Held to tests/mpx5-sudo.d/text.pax (PAX's own).
+#
+#   N1 to N6 (no boot): the functions of user/sudo/sudo.lu that walk text,
+#   taken from it and run on the build host over exact bytes
+#   (tests/mpx5-sudo.d/text.py, whose head says what each group holds).
+#
 # Two rows are not run yet and say SKIP by name, at column 0, with their
 # reason: a traced exec of a set-ID file, and a ptrace attach after a
 # set-ID exec. The kernel's traced-exec hook is not done: the exec path
@@ -168,7 +180,7 @@ if [ -z "$only" ]; then
     "$here/mpx5-sudo.d/build-errors" || exit 1
 fi
 
-SESSIONS="sid sudo"
+SESSIONS="sid sudo text"
 TYPED="pw login login-max login-first admin login-trap"
 PROBED="sudotty echotty"
 # echotty's rows, one a program (tests/mpx5-sudo.d/echotty.pax)
@@ -192,7 +204,7 @@ enc = lambda x: ''.join(a[(x >> (6 * i)) & 63] for i in range(5))
 print('$7$' + a[v['N_LOG2']] + enc(v['R']) + enc(v['P']))
 PY
 }
-run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; esac; }
+run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; text) echo "/bin/sid sudotext" ;; esac; }
 init_of() { echo sid; }
 
 static_ok() {
@@ -353,6 +365,8 @@ if [ -z "$images" ]; then
     cc -static -O1 -o "$work/bin/show" "$PAX_ROOT/notes/px103/show.c" || why+=" cc show.c;"
     for x in sudo su passwd login; do [ ! -f "$work/bin/$x" ] || say "  program: $x $(sha256_of "$work/bin/$x") $(wc -c < "$work/bin/$x" | tr -d ' ') bytes"; done
     grep -q 'DEVELOPMENT BUILD' "$work/auth.txt" 2>/dev/null && say "  NOTE: a development build of the account programs (PAX_AUTH_STD): no record is taken from it"
+    python3 -I -B "$here/mpx5-sudo.d/text.py" "$wolf" "$PAX_ROOT" "$work/text" > "$work/text.txt" 2>&1 \
+        && say "PASS N1-N6: $(tail -n 1 "$work/text.txt")" || bad "N1-N6: $(grep -v '^PASS' "$work/text.txt" | head -n 40 | tr '\n' '|')"
     # px106: the typed sessions' passwords (made now), keys and /etc/shadow; the image tree.
     pw=$work/pw
     python3 -I "$here/mpx5-sudo.d/session.py" make "$here/mpx5-sudo.d" "$pw" >&2 || why+=" session.py make;"
@@ -445,6 +459,7 @@ if [ -z "$images" ]; then
             [ -f "$here/mpx5-sudo.d/$s.pax" ] || why+=" no tests/mpx5-sudo.d/$s.pax;"
             files=("/bin/sid=$work/bin/sid:755" "/bin/sudo=$work/bin/sudo:4755" "/etc/passwd=$work/passwd:644" "/etc/group=$work/group:644"
                 "/etc/sudoers=$work/sudoers:440" "/etc/sudoers.d/:755" "/var/:755" "/home/pax/:755:1000:1000" "/srv/lobo/:750:990:990" "/t/:777")
+            [ "$s" != text ] || files+=("/bin/sh=$work/bin/pelt:755" "/bin/cat=$work/bin/cat:755")
         fi
         if "$PAX_ROOT/tools/mkinitramfs" "$work/$s.cpio" "${files[@]}" "/etc/pax-run=$work/$s.run:644" > "$work/$s.initramfs.txt"; then
             say "  initramfs $s: $(tail -n 1 "$work/$s.initramfs.txt")"

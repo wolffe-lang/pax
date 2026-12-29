@@ -15,6 +15,9 @@
  *   sid sudo      the sudo rows (user/sudo): each runs /bin/sudo as an
  *                 actor with a small environment, and prints its command
  *                 line, what it wrote and its exit status; then the log
+ *   sid sudotext  sudo's rows with words that are not ASCII and words that
+ *                 hold a newline, a directory whose name holds one, and a
+ *                 policy whose comments are not ASCII; then the log
  *   sid env       what a program run through sudo prints: argv and the
  *                 environment, in order, and its ids
  *   sid h:TAG     what a program run by the driver prints: its three
@@ -176,6 +179,46 @@ static void sudo_row(int uid, unsigned grp, char *const *args)
     say("--- status %d\n", reap(p));
 }
 
+static void sudo_log(void)
+{
+    say("=== log (root's, 0600): %o %s\n", mode_of("/var/log/sudo.log"), own_of("/var/log/sudo.log"));
+    int f = open("/var/log/sudo.log", O_RDONLY);
+    char b[8192];
+    long n = f >= 0 ? read(f, b, sizeof b - 1) : 0;
+    if (n < 0) n = 0;
+    b[n] = 0;
+    for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
+        /* the time stamp (`Mon DD HH:MM:SS`) is what a clock says */
+        say("log: %s\n", strlen(l) > 16 && l[3] == ' ' && l[15] == ' ' ? l + 18 : l);
+    }
+    say("sid: done\n");
+}
+
+/* Text as people write it: every row's words reach the command and the log. */
+static void sudo_text_rows(void)
+{
+    mkdir("/var", 0755); mkdir("/var/log", 0700); mkdir("/t/a\nb", 0755);
+    put_file("/t/caf\303\251.txt", "bonjour\n", 0644, 0, 0);
+    static char *t1[] = { "/bin/cat", "/t/caf\303\251.txt", NULL };
+    static char *t2[] = { "/bin/sid", "h:\303\251 b", "x\ny", NULL };
+    static char *t3[] = { "-s", "/bin/cat", "/t/caf\303\251.txt", NULL };
+    static char *t4[] = { "-s", "/bin/sid", "h:a\nforged", NULL };
+    static char *t5[] = { "-\303\251", NULL };
+    static char *t6[] = { "/bin/sid", "h:cwd", NULL };
+    static char *t7[] = { "/bin/sid", "h:comment", NULL };
+    sudo_row(1000, 0, t1);
+    sudo_row(1000, 0, t2);
+    sudo_row(1000, 0, t3);
+    sudo_row(1000, 0, t4);
+    sudo_row(1000, 0, t5);
+    if (chdir("/t/a\nb") != 0) say("! chdir: %d\n", errno);
+    sudo_row(1000, 0, t6);
+    if (chdir("/") != 0) say("! chdir /: %d\n", errno);
+    put_file("/etc/sudoers.d/accents", "# r\303\250gles de Ren\303\251\n#\303\251t\303\251\n", 0440, 0, 0);
+    sudo_row(1000, 0, t7);
+    sudo_log();
+}
+
 static void sudo_rows(void)
 {
     mkdir("/var", 0755); mkdir("/var/log", 0700);
@@ -201,22 +244,13 @@ static void sudo_rows(void)
     sudo_row(1000, 0, r10);
     static char *r11[] = { "--bogus", NULL };
     sudo_row(1000, 0, r11);
-    say("=== log (root's, 0600): %o %s\n", mode_of("/var/log/sudo.log"), own_of("/var/log/sudo.log"));
-    int f = open("/var/log/sudo.log", O_RDONLY);
-    char b[8192];
-    long n = f >= 0 ? read(f, b, sizeof b - 1) : 0;
-    if (n < 0) n = 0;
-    b[n] = 0;
-    for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
-        /* the time stamp (`Mon DD HH:MM:SS`) is what a clock says */
-        say("log: %s\n", strlen(l) > 16 && l[3] == ' ' && l[15] == ' ' ? l + 18 : l);
-    }
-    say("sid: done\n");
+    sudo_log();
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "sudo") == 0) { sudo_rows(); return 0; }
+    if (argc == 2 && strcmp(argv[1], "sudotext") == 0) { sudo_text_rows(); return 0; }
     if (argc >= 2 && strcmp(argv[1], "env") == 0) {
         for (int i = 0; i < argc; i++) say("argv[%d]=%s\n", i, argv[i]);
         for (char **e = environ; *e; e++) say("env %s\n", *e);

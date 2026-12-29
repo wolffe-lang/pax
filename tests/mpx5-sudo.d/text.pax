@@ -1,0 +1,43 @@
+=== pax: $ /bin/cat /t/café.txt
+bonjour
+--- status 0
+=== pax: $ /bin/sid h:é b x
+y
+h é b: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 1 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:0 status 0:0
+--- status 0
+=== pax: $ -s /bin/cat /t/café.txt
+bonjour
+--- status 0
+=== pax: $ -s /bin/sid h:a
+forged
+h aforged: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 1 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:0 status 0:0
+--- status 0
+=== pax: $ -é
+sudo: invalid option -- 'é'
+usage: sudo -h | -K | -k | -V
+usage: sudo -v [-ABkNnS] [-g group] [-h host] [-p prompt] [-u user]
+usage: sudo -l [-ABkNnS] [-g group] [-h host] [-p prompt] [-U user]
+            [-u user] [command [arg ...]]
+usage: sudo [-ABbEHkNnPS] [-r role] [-t type] [-C num] [-D directory]
+            [-g group] [-h host] [-p prompt] [-R directory] [-T timeout]
+            [-u user] [VAR=value] [-i | -s] [command [arg ...]]
+usage: sudo -e [-ABkNnS] [-r role] [-t type] [-C num] [-D directory]
+            [-g group] [-h host] [-p prompt] [-R directory] [-T timeout]
+            [-u user] file ...
+--- status 1
+=== pax: $ /bin/sid h:cwd
+h cwd: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 1 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:0 status 0:0
+--- status 0
+=== pax: $ /bin/sid h:comment
+h comment: uid 0 0 0 0 fs 0 | gid 0 0 0 0 fs 0 | groups 1 [0] | secure 0 | dumpable 1 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:0 status 0:0
+--- status 0
+=== log (root's, 0600): 600 0:0
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/cat /t/café.txt
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid 'h:é b' x#012y
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sh -c /bin/cat
+log:     /t/café.txt
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sh -c /bin/sid
+log:     h:a#012forged
+log: pax : PWD=/t/a#012b ; USER=root ; COMMAND=/bin/sid h:cwd
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid h:comment
+sid: done
