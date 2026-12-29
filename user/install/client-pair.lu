@@ -199,7 +199,7 @@ fn client_unreadable(root: str, path: str) -> str {
 }
 
 fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, work: str) -> PairPlan ! {io} {
-    var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: copy old.client }
+    var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: "" }
     let once = "start the installed system once"
     let left = package_work(root) else |_| "?"
     if left.len != 0 {
