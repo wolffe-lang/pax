@@ -20,7 +20,9 @@
 #                  given by `get_for_plan` alone, RP_FILE_PAYLOAD by `payload_block` and `read_data_run`, RP_RAW by
 #                  `rw` and `rw_pages`; at Q a read is RP_RAW only from a chain whose first entry is O_RAW, and
 #                  RP_FILE_PAYLOAD only from the cache's own queue with its data flag (AIO_DATA).
-#     the queue    B_RQ is enqueued by `prefetch` alone, its buffer's flags B_DATA first; the chain reads only for
+#     the queue    B_RQ is enqueued by `prefetch`, its buffer's flags B_DATA first, and (pax#970) by `lookup`, a read's
+#                  metadata, its flags 0 first; `launch` never joins the two in one request, so AIO_DATA tells a
+#                  reader's read from a journal's. The chain reads only for
 #                  `raw_start` (the one `ch_put` whose op is not a constant, tagged O_RAW).
 #     the callers  a regular file's reader alone, who asks: block.payload_block in kernel/ext2's `pget` only, `pget`
 #                  in `span_at` only, `span_at(…, true)` in `payload_span` only (`rspan` passes false),
@@ -31,7 +33,7 @@
 #     the journal  `load` keeps block.journal_errors(dev); `failed` compares block.journal_errors(jw(v, J_DEV)) and
 #                  FAULTS_MAX; neither names disk_of. `journal_errors` reads D_JFAULTS and no D_ERRORS.
 #   fault-purpose.py ROOT        the row for a checkout (exit 1 when red)
-#   fault-purpose.py --selftest  the row green on this checkout's sources, then red on each of 19 plants made in
+#   fault-purpose.py --selftest  the row green on this checkout's sources, then red on each of 21 plants made in
 #                                them (a plant whose anchor is gone is a selftest failure too)
 import importlib.util, pathlib, re, sys
 
@@ -206,11 +208,14 @@ def check(texts, layout):
         bad.append(f'rw_pages\'s request is not RP_RAW: {rp}')
 
     # the queue
-    if sites(B, r'\benqueue\(\s*\w+\s*,\s*B_RQ\s*\)') != ['prefetch']:
-        bad.append('B_RQ enqueued outside prefetch')
-    why = ordered(B, 'prefetch', 'put_hw(v, H_FLAGS, B_DATA)', 'enqueue(v, B_RQ)')
-    if why:
-        bad.append(why)
+    if sorted(sites(B, r'\benqueue\(\s*\w+\s*,\s*B_RQ\s*\)')) != ['lookup', 'prefetch']:
+        bad.append('B_RQ enqueued outside prefetch and lookup')
+    for name, flags in (('prefetch', 'B_DATA'), ('lookup', '0')):
+        why = ordered(B, name, f'put_hw(v, H_FLAGS, {flags})', 'enqueue(v, B_RQ)')
+        if why:
+            bad.append(why)
+    if 'hw(nx, H_FLAGS) & B_DATA == hw(pick, H_FLAGS) & B_DATA' not in flat(B.get('launch', '')):
+        bad.append('launch joins file data and metadata in one request')
     constant_ops = {'vblk.T_OUT', 'vblk.T_FLUSH', 'OP_MARK'}
     for name, body in B.items():
         for args in calls(body, 'ch_put'):
@@ -298,6 +303,9 @@ PLANTS = (
      'at < s + dw(x, D_SECTORS) && s < at + n'),
     ('a metadata read queued', 'block/block.lu', '    put_hw(v, H_FLAGS, B_DATA)\n    enqueue(v, B_RQ)\n',
      '    put_hw(v, H_FLAGS, 0)\n    enqueue(v, B_RQ)\n'),
+    ('a lookup queued as file data', 'block/block.lu', '    put_hw(v, H_FLAGS, 0)\n    enqueue(v, B_RQ)\n',
+     '    put_hw(v, H_FLAGS, B_DATA)\n    enqueue(v, B_RQ)\n'),
+    ('a lookup joined to file data', 'block/block.lu', ' && hw(nx, H_FLAGS) & B_DATA == hw(pick, H_FLAGS) & B_DATA {', ' {'),
     ('the journal reading the disk\'s books', 'block/block.lu', '    dw(d, D_JFAULTS)\n}',
      '    dw(d, D_ERRORS) - dw(d, D_PLAN_READ_ERRORS)\n}'),
 )
