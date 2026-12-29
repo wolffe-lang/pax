@@ -55,6 +55,7 @@ ROOT = HERE.parents[1]
 TOOLS = ROOT / "tools"
 MIB = 1 << 20
 BOOT_S = 240
+QUIT_S = 20
 SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
 W_ROWS = ["usb-3mw-1", "usb-3mw-4"]
@@ -231,7 +232,14 @@ class Session:
             self.runner.close()
             self.record.close()
             try:
-                self.q.wait(timeout=BOOT_S + 30)
+                # QEMU 8.2 now and then never ends after `quit`, idle, its guest halted and its rows read (7 boots
+                # of 190): ended here, not waited for to the row's limit
+                try:
+                    self.q.wait(timeout=QUIT_S)
+                except subprocess.TimeoutExpired:
+                    print(f"NOTE {self.log.parent.name}: QEMU did not end {QUIT_S} s after quit; ended", flush=True)
+                    self.q.terminate() # tools/qemu-run ends its QEMU
+                self.q.wait(timeout=60)
             finally:
                 self.temp.cleanup()
 
