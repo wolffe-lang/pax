@@ -1166,6 +1166,11 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx3-console-extent $PAX_LEGS
 
+      - name: COM1 both ways at once, at 1 and 4 processors, on the kernels the extent step built
+        env:
+          PAX_REQUIRE_UEFI: "1"
+        run: tests/mpx3-console-com1 --kernels "$PWD/build/mpx3-console-extent" $PAX_LEGS
+
       - name: USB launcher and physical-writer dry-run policy
         run: |
           python3 tests/usb-tools
