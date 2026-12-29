@@ -1973,6 +1973,7 @@ client's own record, `/var/lib/paxage/client`, and not by the installed manifest
 | The installed system | The upgrade |
 |---|---|
 | no record | writes both copies from the image |
+| no record, and the installed manifest names a newer client than the image's | changes neither |
 | no record, and a copy that no image shipped | the same, and keeps that file beside it as `PATH.pax-old` |
 | a record, and the image's client is newer | writes both copies at once |
 | a record, and the image's client is the same or older | changes neither |
@@ -1986,6 +1987,11 @@ manifest records what the image ships.
 
 The client writes its record when it first replaces itself, not at a start. So a system whose packages were never used has
 none, and neither has one that only installed packages. A record that is there is brought up to date by the next start.
+
+The line `client RELEASE SHA256` of `/etc/pax-install/manifest` names the client that an image put on the system. An upgrade
+that keeps a newer client keeps the line too. A manifest without it was written before any image had it, so its client is
+older. An installer from before this line finds the manifest unreadable and refuses the upgrade before it writes anything:
+an older image than that cannot upgrade such a system.
 
 A name that is taken is never written over. When `/bin/pxg.pax-old` holds the same bytes, it is the kept copy; otherwise the
 next is `/bin/pxg.pax-old.2`, and so on. A kept file loses its set-ID bits. With a record, a changed `/bin/pxg` is not kept,

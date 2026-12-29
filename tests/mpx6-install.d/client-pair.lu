@@ -13,7 +13,7 @@ fn main() -> int {
         print("pax-install: upgrade refused: {a[1]}: the manifest is unreadable")
         return 1
     }
-    let new = said(a[2]) else |_| { return 2 }
+    var new = said(a[2]) else |_| { return 2 }
     let owner = a[4].to_int() else |_| { return 2 }
     let what = if a.len > 5 then a[5] else ""
     let p = client_plan(TARGET_ROOT, owner, old, new, "{a[0]}/bin/pxg", a[3]) else |e| {
@@ -25,7 +25,7 @@ fn main() -> int {
         return 1
     }
     for line in p.lines { print(line) }
-    if p.acts.len == 0 { print("Nothing to change: the two copies") }
+    if p.acts.len == 0 && p.named == old.client { print("Nothing to change: the two copies") }
     if what == "plan" { return 0 }
     let whole = plan_paths(old, new, p) else |_| { return 2 }
     for left in leftovers(whole) { remove_tree(left) else |_| { return 2 } }
@@ -51,6 +51,7 @@ fn main() -> int {
         return 2
     }
     // The installed manifest is the image's now, as after a whole upgrade.
+    new.client = p.named
     put_text(a[1], manifest_text(new), 420) else |_| { return 2 }
     0
 }
