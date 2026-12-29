@@ -2107,6 +2107,20 @@ be running, no second helper starts. After a failed recovery, a normal boot
 requires a restart even if a retry succeeds. For persistent damage, boot rescue
 media and inspect the disk offline.
 
+One answer is not a failure: exit 10 with a line that begins with
+`paxage: kernel-not-kept: `. The root is whole, but the kernel that was replaced could not
+be kept, so there is no way back to it from this disk. The start goes on. Init keeps
+that line in `/run/pax-notice` (root's, 0644), printable ASCII only and at most 300
+bytes of it, with a second line that says what to do: install the old kernel version
+again while it can still be fetched, or let the new kernel pass its trial.
+`/bin/login` shows both lines at every login on the console, and `/etc/shrc` at every
+terminal session over ssh. A command over ssh without a terminal does not show them, nor
+does a session whose `/etc/shrc` its owner has changed and kept from an older image. `/run`
+is empty at each start, so the next start shows nothing unless the program says it again.
+The line is kept after exit 0 too: a client that must still answer 0 while PAX starts
+says it that way. Exit 10 without the line blocks, as every other exit does. All that the
+program says still goes to the console.
+
 The kernel command-line word `pax.maintenance=pxg` selects maintenance rather
 than ordinary startup. It does not authorize a login. After recovery, or on an
 unmanaged disk with the recovery program present, the console requires the
@@ -2159,5 +2173,5 @@ files in an image and on an installed root. The early boot tests in `tests/mpx5-
 separate test-only observer on an ext3 disk. The `order` case requires the
 recovery receipt before the observer hook and login, and the hook checks that
 neither the pending work marker nor the phase file is present. These tests
-cover ordering, console, phase lifetime and failure paths; they do not prove
+cover ordering, console, phase lifetime, the notice and failure paths; they do not prove
 transaction recovery or power-loss behavior of the package manager.
