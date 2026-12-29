@@ -68,6 +68,15 @@ with source.open('rb') as f:
             out.write(chunk);remaining-=len(chunk)
 PY
 e2fsck -fn "$out/installed-root.img" > "$out/installed-root.fsck.log" 2>&1
+printf 'pax\n' > "$out/installed-hostname.expected"
+debugfs -R 'cat /etc/hostname' "$out/installed-root.img" > "$out/installed-hostname.actual" 2> "$out/installed-hostname.log"
+if cmp -s "$out/installed-hostname.expected" "$out/installed-hostname.actual" &&
+   ! grep -Fq 'System hostname' "$out/install.norm"; then
+    printf '%s\n' 'PASS HOST-INSTALL-SCRIPTED'
+else
+    printf '%s\n' 'FAIL HOST-INSTALL-SCRIPTED: expected pax and no hostname question'
+    part_failed=1
+fi
 # px162: the image installs its default root, ext3: a journal Linux's tools read as mke2fs's.
 dumpe2fs -h "$out/installed-root.img" > "$out/installed-root.dumpe2fs" 2>&1
 grep -Eq '^Filesystem features:.*\bhas_journal\b' "$out/installed-root.dumpe2fs" || die 'the installed root has no journal (ext3 is the default)'

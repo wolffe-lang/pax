@@ -45,6 +45,27 @@ if variant == 'dev':
     for line in [b'PX92-ARG=one', b'PX92-ARG=two', b'PX92-ARGS=0']:
         assert line in lines, 'guest-dev-args: ' + repr(line)
 assert b'PANIC ' not in normal
+# The shipped applets use the UTS fields, not the image's release tag.
+identity = [line for line in lines if line.startswith(b'kernel: ') and b'; uts: ' in line]
+if len(identity) != 1:
+    sys.exit(f'FAIL HOST-CLI-IDENTITY {log.name}: missing or repeated UTS identity')
+fields = re.search(rb'; uts: ([^ ]+) ([^ ;]+); version: (.*?); hostname: ([^ ;]+)(?:;|$)', identity[0])
+if fields is None:
+    sys.exit(f'FAIL HOST-CLI-IDENTITY {log.name}: bad UTS line')
+sysname, osrelease, version, hostname = fields.groups()
+checks = {
+    'HOST-UNAME-A': b' '.join([sysname, hostname, osrelease, version, b'x86_64 GNU/Linux']),
+    'HOST-UNAME-SR': b' '.join([sysname, osrelease]),
+    'HOST-UNAME-N': hostname,
+    'HOST-HOSTNAME': hostname,
+}
+failed = False
+for row, value in checks.items():
+    ok = lines.count(row.encode() + b' 0 ' + value) == 1
+    print(f'{"PASS" if ok else "FAIL"} {row} {log.name}')
+    failed |= not ok
+if failed:
+    sys.exit(1)
 print('I2 PASS', log.name, 'pid1, complete release, guest SHA256, Fletch, printf, phased -P, den and git,'
       + (' a built program reads its argv,' if variant == 'dev' else ''), 'clean halt')
 PY
