@@ -1892,7 +1892,7 @@
   [
     "irq-save",
     "kernel/kmsg/kmsg.lu",
-    239,
+    240,
     "append",
     "let flags = unsafe { pax_irq_save() }"
   ],
@@ -2879,28 +2879,28 @@
   [
     "global",
     "kernel/timer/timer.lu",
-    158,
+    160,
     "<module>",
     "var last_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    160,
+    162,
     "<module>",
     "var last_tsc: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    161,
+    163,
     "<module>",
     "var tsc_mult: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    162,
+    164,
     "<module>",
     "var tsc_steady: bool = false"
   ],
@@ -3103,49 +3103,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2816,
+    2815,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2817,
+    2816,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2818,
+    2817,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2819,
+    2818,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2900,
+    2899,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3026,
+    3025,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3063,
+    3062,
     "the_end",
     "let _off = sync.irq_save()"
   ],
