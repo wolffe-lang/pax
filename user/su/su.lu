@@ -328,10 +328,12 @@ fn parse(args: List[str]) -> Args {
             continue
         }
         // A cluster of short options.
+        let raw = w.bytes()
         var k = 1
         while k < w.len {
-            let c = w[k..k + 1]
-            k += 1
+            let e = char_end(raw, k)
+            let c = w[k..e]
+            k = e
             if c == "l" {
                 a.login = true
             } else if c == "m" || c == "p" {
@@ -456,13 +458,16 @@ fn login_path(root: bool) -> str {
     "/usr/local/bin:/usr/bin"
 }
 
+/// `s` without the blanks around it, compared as bytes: a slice of `s` that
+/// ended inside a longer character would stop the program.
 fn trim(s: str) -> str {
+    let raw = s.bytes()
     var b = 0
-    var e = s.len
-    while b < e && (s[b..b + 1] == " " || s[b..b + 1] == "\t") {
+    var e = raw.len
+    while b < e && (raw[b] == 32 as byte || raw[b] == 9 as byte) {
         b += 1
     }
-    while e > b && (s[e - 1..e] == " " || s[e - 1..e] == "\t" || s[e - 1..e] == "\r") {
+    while e > b && (raw[e - 1] == 32 as byte || raw[e - 1] == 9 as byte || raw[e - 1] == 13 as byte) {
         e -= 1
     }
     s[b..e]
