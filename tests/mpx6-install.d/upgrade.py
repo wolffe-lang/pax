@@ -677,7 +677,10 @@ def install_from(stick, sym, name, row, passwords=None):
         m.type('\n')
         m.wait(r'New user name', row, 120, bad=STOPPED)
         m.type('wolf\n')
-        m.wait(r'Install the lair', row, 120, bad=STOPPED)
+        question = m.wait(r'System hostname \[pax\]|Install the lair', row, 120, bad=STOPPED)
+        if 'System hostname [pax]' in question and 'Install the lair' not in question:
+            m.type('\n')
+            m.wait(r'Install the lair', row, 120, bad=STOPPED)
         m.type('n\n')
         m.wait(r'Type yes to install; anything else cancels: pax-install> *$', row, 300, bad=STOPPED)
         m.type('yes\n')

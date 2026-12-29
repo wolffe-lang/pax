@@ -308,6 +308,7 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     if fs_exists("{tree}/etc/shadow") { fs_remove("{tree}/etc/shadow") else |_| { return io } }
     durable_text("{tree}/etc/shadow", shadow_text)?
     append_attrs(attrs, "/etc/shadow", "0600", 0, 0)?
+    replace_config(tree, attrs, HOSTNAME_PATH, "{p.hostname}\n")?
     replace_config(tree, attrs, "/etc/fstab", profile_fstab_text(new_partuuid(p.seed), p.profile))?
     replace_config(tree, attrs, "/boot/limine/limine.conf", profile_config_text(new_partuuid(p.seed), p.profile))?
     prepared_dir(tree, attrs, "/home/{p.user}", INSTALL_USER_ID)?

@@ -168,16 +168,16 @@ if fault=='ext3-small-dryrun':
 if guided:
     script.write_text(f'/bin/pax-install{flag} --seed {seed} --source /source --payload /payload {allow}\necho INSTALL-EXIT-$?\n')
     # px106: after the word, the password questions for root and pax, each n (both left locked)
-    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
+    (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
     if fault=='ext3-small-guided':
         # The plan is made after the user and games answers: refused there, nothing asked after.
-        (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\n')
+        (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n\n'+('y' if games=='yes' else 'n')+'\n')
 # px78b (R-P6-confirm): every answer but yes cancels at the one
 # confirmation, the target byte-identical: one boot, one guided run each.
 words=['y','YES','q','',token]
 if fault=='cancel-words':
     script.write_text(''.join(f'/bin/pax-install --seed {seed} --source /source --payload /payload {allow}\necho CANCEL-EXIT-$?\n' for _ in words)+'echo INSTALL-EXIT-1\n')
-    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\npax\nn\n'+w+'\n' for w in words))
+    (work/'keys').write_text(''.join(('2' if name=='vdb' else '3')+'\npax\n\nn\n'+w+'\n' for w in words))
 if fault=='cancel':script.write_text(f"printf 'q\\n' | /bin/pax-install --seed test {allow}\necho INSTALL-EXIT-$?\n")
 if fault=='missing-tool':script.write_text(script.read_text().replace('--payload /payload','--payload /payload --tool-dir /missing'))
 if used:

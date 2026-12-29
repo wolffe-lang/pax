@@ -35,6 +35,10 @@ fn summary_text(p: Plan, model: str, serial: str) -> str {
 }
 
 fn answer(mut lg: Log, prompt: str) -> str ! {cancelled, io} {
+    read_answer(mut lg, prompt, true)
+}
+
+fn read_answer(mut lg: Log, prompt: str, cancel_q: bool) -> str ! {cancelled, io} {
     print_raw(prompt)
     print_raw("pax-install> ")
     lg.pending += prompt + "pax-install> "
@@ -43,8 +47,19 @@ fn answer(mut lg: Log, prompt: str) -> str ! {cancelled, io} {
         _ => { return io },
     }
     note(mut lg, s)
-    if s == "q" { return cancelled }
+    if cancel_q && s == "q" { return cancelled }
     s
+}
+
+fn ask_hostname(mut lg: Log) -> str ! {cancelled, io} {
+    // Keep the answer sequence of both explicit and piped scripted installs.
+    if !(os_isatty(0) else |_| false) { return DEFAULT_HOSTNAME }
+    loop {
+        let name = read_answer(mut lg, "System hostname [{DEFAULT_HOSTNAME}]: ", false)?
+        if name.len == 0 { return DEFAULT_HOSTNAME }
+        if valid_hostname(name) { return name }
+        say(mut lg, "Use 1-64 ASCII letters, digits, hyphens or dots; each label starts and ends with a letter or digit.")
+    }
 }
 
 fn pick_target(mut lg: Log, disks: List[Disk]) -> Target ! {cancelled, io, invalid} {
@@ -107,6 +122,7 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Pla
         if valid_name(user) { break }
         say(mut lg, "Use 1-32 lowercase letters, digits, _ or -; start with a letter or _. Not root.")
     }
+    let hostname = ask_hostname(mut lg)?
     var games = ""
     loop {
         let s = answer(mut lg, "Install the lair, the wolf games? y/n (no default): ")?
@@ -114,7 +130,9 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Pla
         if s == "n" { games = "no"; break }
         say(mut lg, "An explicit y or n is required.")
     }
-    let p = make_plan(t, seed, user, games, profile)?
+    var p = make_plan(t, seed, user, games, profile)?
+    p.hostname = hostname
+    if (os_isatty(0) else |_| false) { say(mut lg, "System hostname: {hostname}") }
     print_raw(plan_body(p))
     // The log keeps the confirmation line as its record of what was erased.
     lg.pending += plan_text(p)

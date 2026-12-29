@@ -8,6 +8,8 @@
 //! profile confirms the other. The ext4 preview uses v3 and a larger ESP.
 
 const INSTALL_USER_ID: int = 1000
+const DEFAULT_HOSTNAME: str = "pax"
+const HOSTNAME_PATH: str = "/etc/hostname"
 
 const GAMES_REQUIRE_ANSWER: bool = true
 
@@ -69,6 +71,7 @@ struct Plan {
     target: Target,
     seed: str,
     user: str,
+    hostname: str,
     games: bool,
     root_bytes: int,
     tail_bytes: int,
@@ -88,6 +91,28 @@ fn valid_name(s: str) -> bool {
         return false
     }
     s != "root"
+}
+
+/// The installer accepts dot-separated labels, with a letter or digit
+/// at each end. The kernel's boot reader deliberately accepts more.
+fn valid_hostname(s: str) -> bool {
+    if s.len < 1 || s.len > 64 { return false }
+    var start = true
+    var hyphen = false
+    for b in s.bytes() {
+        let c = b as int
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+            start = false
+            hyphen = false
+        } else if c == 45 && !start {
+            hyphen = true
+        } else if c == 46 && !start && !hyphen {
+            start = true
+        } else {
+            return false
+        }
+    }
+    !start && !hyphen
 }
 
 fn valid_disk(s: str) -> bool {
@@ -140,6 +165,7 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
         target: copy t,
         seed: seed,
         user: user,
+        hostname: DEFAULT_HOSTNAME,
         games: games == "yes",
         root_bytes: root,
         tail_bytes: t.bytes - end,

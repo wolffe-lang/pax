@@ -611,6 +611,8 @@ def main():
         m.type(num.group(1) + '\n')
         m.wait(r'New user name', 'M3-guided', 120, bad=STOPPED)
         m.type('wolf\n')
+        m.wait(r'System hostname \[pax\]', 'M3-guided', 120, bad=STOPPED)
+        m.type('\n')
         m.wait(r'Install the lair', 'M3-guided', 120, bad=STOPPED)
         m.type('n\n')
         plan = m.wait(r'Type yes to install; anything else cancels: pax-install> *$', 'M3-guided', 300, bad=STOPPED)
