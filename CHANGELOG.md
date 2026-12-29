@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A login says when a replaced kernel could not be kept** (pax#1145). Package recovery may now end with exit 10 and its line
+  `paxage: kernel-not-kept: …`: the system is whole, so it starts, and the line is shown at each login until the next restart,
+  on the console and in a terminal over ssh, with what to do. Before, exit 10 stopped the start. Exit 10 without that line, and
+  every other exit, still does. Rows `PXG-GATE-notice-*` (`tests/mpx5-init.d/gate.py`).
+
 - **An image upgrade treats the package client's two copies as one.** `/bin/pxg` and its recovery copy are both renewed when the
   image's client is newer, and both left when it is not; an upgrade never puts an older client back, nor one that failed its
   trial on that system. The installed manifest names the client that an image put there, in a line that older installers
