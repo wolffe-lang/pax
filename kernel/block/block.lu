@@ -2957,12 +2957,75 @@ pub fn kept_counts() -> (u64, u64, u64) {
     (io_w(IO_KEPTS), io_w(IO_KEPTS + 1), io_w(IO_KEPTS + 2))
 }
 
+/// pax#970: whether what the last write on this processor found for `part` (`see`; 0 none) is still all here: a look at each
+/// buffer's header, no search. A write asks at every start, and starts again after every request it waits for.
+pub fn seen(part: u64) -> bool {
+    var w = scratch.word(scratch.IO_SEEN)
+    if part == 0 || w == 0 || scratch.word(scratch.IO_SEENPART) != part {
+        return false
+    }
+    var keys = scratch.word(scratch.IO_SEENKEYS)
+    while w != 0 {
+        let s = (w & 1023) - 1
+        if hw(s, H_FLAGS) & B_VALID == 0 {
+            return false
+        }
+        keys = keys ^ hw(s, H_KEY)
+        w = w >> 10
+    }
+    keys == 0
+}
+
+/// pax#970: the buffers this call keeps now are all that `part` needs (0: not to be remembered).
+pub fn see(part: u64) {
+    scratch.put_word(scratch.IO_SEEN, if part == 0 { 0 } else { scratch.word(scratch.IO_KEPT) })
+    scratch.put_word(scratch.IO_SEENKEYS, scratch.word(scratch.IO_KEPTKEYS))
+    scratch.put_word(scratch.IO_SEENPART, part)
+}
+
+/// Beside the six slots of IO_KEPT: the call holds what it keeps over all its waits (`hold`).
+const HELD: u64 = 0x8000000000000000
+
+/// pax#970: a write about to wait for room holds what it keeps until it is through, over every wait: it starts again
+/// after each request, and then has nothing to look up. (A read keeps anew for each wait, as what it waits for changes.)
+pub fn hold() {
+    let w = scratch.word(scratch.IO_KEPT)
+    if w != 0 {
+        scratch.put_word(scratch.IO_KEPT, w | HELD)
+    }
+}
+
+/// Whether this call holds what it keeps (`hold`).
+pub fn holding() -> bool {
+    scratch.word(scratch.IO_KEPT) & HELD != 0
+}
+
+/// pax#970: a wait is over: what the call keeps is let go, unless it holds it.
+pub fn wait_over() {
+    if !holding() {
+        let_go()
+    }
+}
+
+/// pax#970: what `seen` has just found is kept for a wait. The call keeps nothing else yet.
+pub fn keep_seen() {
+    let all = scratch.word(scratch.IO_SEEN)
+    var w = all
+    while w != 0 {
+        let s = (w & 1023) - 1
+        put_hw(s, H_FLAGS, hw(s, H_FLAGS) + ONE_KEPT)
+        w = w >> 10
+    }
+    scratch.put_word(scratch.IO_KEPT, all)
+    scratch.put_word(scratch.IO_KEPTKEYS, scratch.word(scratch.IO_SEENKEYS))
+}
+
 /// pax#970: this call's kept buffers are the clock hand's again. A slot that another block has had since may be let go
 /// once too often: it is then taken a little early, no more. Whether each still has the block it was kept for is
 /// counted (`kept_counts`), whatever its flags say: over a wait another processor's call can take it, and before one the
 /// call itself. One is lost when `victim` emptied them all, or when its read failed; else keeping does not keep.
 pub fn let_go() {
-    var w = scratch.word(scratch.IO_KEPT)
+    var w = scratch.word(scratch.IO_KEPT) & !HELD
     if w == 0 {
         return
     }

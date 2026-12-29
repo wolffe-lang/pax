@@ -141,6 +141,11 @@ pub const IO_RAW: u64 = 75
 pub const IO_KEPT: u64 = 80
 /// pax#970: those buffers' blocks as they were kept, their keys in one word by exclusive or (kernel/block's `let_go`).
 pub const IO_KEPTKEYS: u64 = 81
+/// pax#970: what this processor's last write found of its lookups (kernel/block's `seen`): their slots as in IO_KEPT, their
+/// keys as in IO_KEPTKEYS, and which file and part of its map they are for (kernel/ext2's `write_part`).
+pub const IO_SEEN: u64 = 82
+pub const IO_SEENKEYS: u64 = 83
+pub const IO_SEENPART: u64 = 84
 
 /// This processor's share of `pax_scratch`.
 fn mine() -> u64 {

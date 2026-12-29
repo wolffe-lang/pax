@@ -3242,20 +3242,34 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if block.p1() {
         // pax#970: first the inode and the tables of the map that this write goes through, waited for off the lock and kept
         // over the wait for room: a reader beside it takes every clean buffer, and a file written over has clean ones.
-        let dev = volume.dev_of(v)
-        let lacks = volume.write_lacks(v, ino, off, k)
-        if lacks != 0 && block.lookup(dev, lacks, volume.block_size(v), true) {
-            let _h = block.keep(dev, lacks, volume.block_size(v))
-            block.pump(block.disk_of(dev))
-            return block.again(block.working(block.disk_of(dev)))
+        // A call that holds them has nothing to look up, and the next call to the same part of the file only looks whether
+        // the last one's are still there.
+        var known = false
+        if !block.holding() {
+            let part = volume.write_part(v, ino, off, k)
+            known = block.seen(part)
+            if !known {
+                let dev = volume.dev_of(v)
+                let lacks = volume.write_lacks(v, ino, off, k)
+                if lacks != 0 && block.lookup(dev, lacks, volume.block_size(v), true) {
+                    let _h = block.keep(dev, lacks, volume.block_size(v))
+                    block.pump(block.disk_of(dev))
+                    return block.again(block.working(block.disk_of(dev)))
+                }
+                block.see(if lacks == 0 { part } else { 0 })
+            }
         }
         var need = k / volume.block_size(v) + 2 + P1_MARGIN
         if need > block.NB / 4 {
             need = block.NB / 4 // a longer write's rest finds its room as before
         }
         if !block.room(need) && block.make_room(need + P1_BATCH) {
+            if known { block.keep_seen() }
+            block.hold()
             return block.again(block.disk_of(volume.dev_of(v)))
         }
+        // A write of several blocks takes that many buffers, and could take these; one block takes one, just after they were used.
+        if known && k > volume.block_size(v) { block.keep_seen() }
     }
     var done: u64 = 0
     while done < k {
