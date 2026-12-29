@@ -731,21 +731,38 @@ fn unlink_empty(t: u64, level: u64, lo: u64, hi: u64, keep: u64, chain: u64) -> 
 /// before each processor that runs the space has answered. That covers kernel/fastcall's walk (`user_leaf`) too, which
 /// holds no word: it runs with interrupts off and answers only after it.
 ///
+/// Whoever clears pages as well does the three steps himself, and one request serves for both: `unlink_tables` in his
+/// batch after its last page, kernel/tlb's `batch_upper`, and `free_tables` when the batch has ended.
+///
 /// The caller holds the space's mm word or the kernel lock, as for `unmap`, and has no batch open.
 pub fn drop_tables(pml4: u64, lo: u64, hi: u64, keep: u64) -> u64 {
+    let t = unlink_tables(pml4, lo, hi, keep)
+    if t == 0 {
+        return 0
+    }
+    tlb.page(pml4, lo)
+    free_tables(t)
+}
+
+/// `drop_tables`' first step: its tables taken out of the structures, in a chain, and what this processor kept of the
+/// entries above them dropped. 0: none. Every other processor must be asked before `free_tables`.
+pub fn unlink_tables(pml4: u64, lo: u64, hi: u64, keep: u64) -> u64 {
     let top = if hi > USER_TOP { USER_TOP } else { hi }
     if lo >= top {
         return 0
     }
-    var t = unlink_empty(pml4, 4, lo, top, keep, 0)
-    if t == 0 {
-        return 0
-    }
-    if cr3() & ADDR == pml4 {
+    let t = unlink_empty(pml4, 4, lo, top, keep, 0)
+    if t != 0 && cr3() & ADDR == pml4 {
+        // after the last entry is cleared: an INVLPG for a page of the range came before it
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(lo) }
     }
-    tlb.page(pml4, lo)
+    t
+}
+
+/// `drop_tables`' last step: the chain `unlink_tables` made, freed: how many.
+pub fn free_tables(chain: u64) -> u64 {
+    var t = chain
     var n: u64 = 0
     while t != 0 {
         tlb.answer()
