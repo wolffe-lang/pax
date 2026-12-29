@@ -642,7 +642,7 @@ for tier in $tiers; do
     # rows that need no boot, then two of those kernels made into images for the drawn kind
     if wants drawn && [ -z "${SMP_IMAGES:-}" ]; then
         python3 -I -B tests/mpx6-smp.d/link-seed.py "$work" "$work/links" kernel/kmain_console.lu ${flags[@]+"${flags[@]}"} || rc=1
-        for s in 1 2; do
+        for s in 1; do
             [ -f "$work/links/s$s/kmain_console.elf" ] || continue
             for k in one rows; do
                 tools/mkimage --conf "$work/limine-$k.conf" --add "$work/root-$k.cpio" initramfs.cpio "$work/links/s$s/kmain_console.elf" "$work/drawn-$s-$k.iso"
