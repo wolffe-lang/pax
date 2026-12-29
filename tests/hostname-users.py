@@ -6,6 +6,7 @@ import os
 import re
 import runpy
 import secrets
+import select
 import shutil
 import socket
 import struct
@@ -24,6 +25,10 @@ SERIAL = 'HOSTNAME-TEST-DISK'
 SIZE = 384 * 1024**2
 CLI = ('HOST-UNAME-A', 'HOST-UNAME-SR', 'HOST-UNAME-N', 'HOST-HOSTNAME')
 RESULT = {}
+FIXTURE_FAILURES = []
+CURSOR_QUERY = b'\x1b[6n'
+CURSOR_REPLY = b'\x1b[1;1R'
+SHELL_READY = 'HOST-SHELL-READY'
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 USER = 'pax'
 EXPECTED = {'PAX', '0.0.1', '#1 px12'}
@@ -97,7 +102,7 @@ release = base['etc/pax-release'][3].decode().splitlines()
 release = [line for line in release if not line.startswith(('kernel ', 'distribution '))]
 release += [f'kernel {HEAD} {digest(base["boot/pax"][3])}', f'distribution {HEAD} unmerged']
 add(base, 'etc/pax-release', '\n'.join(sorted(release)) + '\n')
-add(base, 'etc/shrc', 'unset HOSTNAME PS1\nset -o friendly\n')
+add(base, 'etc/shrc', "unset HOSTNAME PS1\nset -o friendly\nprintf '%s\\n' '" + SHELL_READY + "'\n")
 add(base, 'etc/sudoers', 'root ALL=(ALL) ALL\npax ALL=(ALL) NOPASSWD: ALL\n', 0o440)
 add(base, 'etc/pax-install-targets', f'model= serial={SERIAL}\n')
 add(base, 'etc/pax-net', 'dhcp wait=10\n')
@@ -132,6 +137,7 @@ class Guest:
         self.log = O / f'{tag}.serial'
         self.data = bytearray()
         self.cursor = 0
+        self.cursor_queries = 0
         self.port = None
         self.sockpath = W / 'com1.sock'
         self.sockpath.unlink(missing_ok=True)
@@ -186,6 +192,10 @@ class Guest:
                 if not d:
                     break
                 self.data += d
+                queries = self.data.count(CURSOR_QUERY)
+                if queries != self.cursor_queries:
+                    self.sock.sendall(CURSOR_REPLY * (queries - self.cursor_queries))
+                    self.cursor_queries = queries
                 self.out.write(d)
                 self.out.flush()
             except TimeoutError:
@@ -199,8 +209,19 @@ class Guest:
             time.sleep(.012)
 
     def named_prompt(self, name, root=False):
-        actor, symbol = ('root', '#') if root else ('pax', '>')
-        return self.until(r'^.*?' + actor + r'@([^ ]+) [^\n]*' + symbol + r' $')[1] == name
+        actor, uid = ('root', '0') if root else ('pax', '1000')
+        at = self.cursor
+        # Drain any terminal query before typing. Neither the prompt delimiter
+        # nor the command acknowledgement depends on the hostname.
+        try:
+            self.until(r'[>$#] $', 5)
+        except RuntimeError:
+            pass
+        # The literal echoed command has the marker split across two words.
+        self.send("printf '%s%s=%s\\n' 'HOST-' 'PROMPT-UID' \"$(id -u)\"")
+        proof = self.until(r'^HOST-PROMPT-UID=(\d+)$', 25)
+        before = clean(self.data)[at:proof.start()]
+        return proof[1] == uid and f'{actor}@{name} ' in before
 
 
 def cli(cpu):
@@ -229,11 +250,45 @@ def connect(g):
             '-o', 'ConnectTimeout=3', '-i', str(key), '-p', str(g.port), USER + '@127.0.0.1']
     until = time.monotonic() + 45
     while time.monotonic() < until:
-        p = sp.run(argv, cwd=R, input=b'id -u\nexit\n', stdout=sp.PIPE, stderr=sp.STDOUT, timeout=15)
-        if p.returncode == 0:
-            return clean(p.stdout)
+        data = bytearray()
+        answered = 0
+        sent = False
+        ready_at = None
+        p = sp.Popen(argv, cwd=R, env={**os.environ, 'TERM': 'xterm'}, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
+        try:
+            end = min(until, time.monotonic() + 15)
+            while time.monotonic() < end:
+                ready, _, _ = select.select([p.stdout], [], [], 0.2)
+                if ready:
+                    chunk = os.read(p.stdout.fileno(), 32768)
+                    if not chunk:
+                        p.wait(timeout=3)
+                        break
+                    data += chunk
+                    queries = data.count(CURSOR_QUERY)
+                    if queries != answered:
+                        p.stdin.write(CURSOR_REPLY * (queries - answered))
+                        p.stdin.flush()
+                        answered = queries
+                    if ready_at is None and SHELL_READY in clean(data).splitlines():
+                        ready_at = time.monotonic()
+                if not sent and ready_at is not None and time.monotonic() - ready_at >= 0.25:
+                    p.stdin.write(b"printf '%s%s=%s\\n' 'HOST-' 'PROMPT-UID' \"$(id -u)\"\nexit\n")
+                    p.stdin.flush()
+                    sent = True
+            if p.poll() is not None and p.returncode == 0 and sent:
+                return clean(data)
+        except BrokenPipeError:
+            pass
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=5)
+            p.stdin.close()
+            p.stdout.close()
         time.sleep(.3)
-    raise RuntimeError('guest SSH session did not authenticate')
+    (O / f'{g.tag}.ssh').write_text(clean(data))
+    raise RuntimeError('guest SSH shell did not reach its identity-independent marker')
 
 
 def session(cpu, kind, name):
@@ -254,15 +309,17 @@ def session(cpu, kind, name):
         row(f'HOST-LOGIN-{kind}', got == name, cpu)
         g.send(USER)
         g.until(r'Password: $'); g.send(password)
-        g.until(r'^.*?pax@[^ ]+ [^\n]*> $')
+        g.until(r'^HOST-SHELL-READY$', 30)
         # An ordinary edit of the file after boot must not become a second live source.
         g.send("printf 'wrong-live\\n' > /etc/hostname; exec /bin/pelt -i")
+        g.until(r'^HOST-SHELL-READY$', 30)
         row(f'HOST-CONSOLE-{kind}', g.named_prompt(name), cpu)
-        g.send('sudo /bin/pelt -i')
+        g.send("sudo /bin/pelt -c 'echo HOST-SUDO-READY; exec /bin/pelt -i'")
+        g.until(r'^HOST-SUDO-READY$', 30)
         row(f'HOST-SUDO-{kind}', g.named_prompt(name, root=True), cpu)
         got = connect(g)
         (O / f'{tag}.ssh').write_text(got)
-        row(f'HOST-SSH-{kind}', bool(re.search(r'(?m)^1000$', got)) and f'pax@{name} ' in got, cpu)
+        row(f'HOST-SSH-{kind}', bool(re.search(r'(?m)^HOST-PROMPT-UID=1000$', got)) and f'pax@{name} ' in got, cpu)
         g.send('poweroff')
         g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
         if g.proc.wait(timeout=30) != 0:
@@ -390,24 +447,44 @@ def upgrade(cpu, kind, disk):
     with Guest(tag + '-boot', cpu, disk, target=disk, boot_disk=True) as g:
         host = g.until(r'^([^\n]+) login: $')[1]
         g.send('root')
-        g.until(r'^.*?root@[^ ]+ [^\n]*# $')
-        row('HOST-UPGRADE-ABSENT', no_file and host == 'pax' and 'root@pax ' in clean(g.data), cpu)
+        g.until(r'^HOST-SHELL-READY$', 30)
+        prompt = g.named_prompt('pax', root=True)
+        row('HOST-UPGRADE-ABSENT', no_file and host == 'pax' and prompt, cpu)
         g.send('poweroff')
         g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
         if g.proc.wait(timeout=30) != 0:
             raise RuntimeError(f'{g.tag}: poweroff did not exit cleanly')
 
 
+def attempt(label, cpu, fn, *args):
+    try:
+        return fn(cpu, *args)
+    except (RuntimeError, ValueError, OSError, sp.SubprocessError) as err:
+        FIXTURE_FAILURES.append((cpu, label))
+        print(f'FAIL HOST-FIXTURE-{label} cpus={cpu}: {err}', flush=True)
+        return None
+
+
 for cpu in (1, 4):
-    cli(cpu)
-    session(cpu, 'underscore', 'desk_node')
-    session(cpu, 'utf8', 'café')
-    scripted = install(cpu, 'scripted')
-    custom = install(cpu, 'custom')
-    install(cpu, 'default')
-    upgrade(cpu, 'present', custom)
-    upgrade(cpu, 'absent', scripted)
-    print(f'PASS HOST-COMPLETE cpus={cpu}')
+    before = len(FIXTURE_FAILURES)
+    attempt('cli', cpu, cli)
+    attempt('underscore', cpu, session, 'underscore', 'desk_node')
+    attempt('utf8', cpu, session, 'utf8', 'café')
+    scripted = attempt('scripted', cpu, install, 'scripted')
+    custom = attempt('custom', cpu, install, 'custom')
+    attempt('default', cpu, install, 'default')
+    if custom is not None:
+        attempt('upgrade-present', cpu, upgrade, 'present', custom)
+    else:
+        print(f'NOT-RUN HOST-UPGRADE-PRESERVE cpus={cpu}: custom install fixture failed')
+    if scripted is not None:
+        attempt('upgrade-absent', cpu, upgrade, 'absent', scripted)
+    else:
+        print(f'NOT-RUN HOST-UPGRADE-ABSENT cpus={cpu}: scripted install fixture failed')
+    if len(FIXTURE_FAILURES) == before:
+        print(f'PASS HOST-COMPLETE cpus={cpu}')
+if FIXTURE_FAILURES:
+    sys.exit(f'Guest fixtures did not all complete: {FIXTURE_FAILURES!r}')
 if MODE == 'red':
     # The seed and old kernel can run all groups; old feature results must
     # be red, while the scripted no-new-question control must still pass.
