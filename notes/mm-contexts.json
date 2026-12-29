@@ -483,7 +483,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "272b5bd193e87096a933b811129a87b51cd70b848dfaf87a1c7ec152e705cd14"
+    "sha256": "5d97ed1deb76a3051358773ad6e855815a9c0725f97ff5c78d1336805d3bf96c"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1356,7 +1356,7 @@
     "sha256": "a36f4fa85cc3a81a81bcae1fe70221f49407d212ede690df769fd73912bb067e"
   },
   "uts_io.set_user": {
-    "boundary": "Take the caller’s mm word under the kernel lock before the counted input check and keep it through replacement; no unlocked retry.",
+    "boundary": "Take the caller\u2019s mm word under the kernel lock before the counted input check and keep it through replacement; no unlocked retry.",
     "class": "b",
     "path": "kernel/uts_io/uts_io.lu",
     "sha256": "95e4c46fe02fab48e4d7e997c6a4447281123c203df206e368ded9b29378c3bd"
