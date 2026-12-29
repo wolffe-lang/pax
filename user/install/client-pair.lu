@@ -161,7 +161,7 @@ fn old_name(root: str, path: str, t: Row) -> (str, bool) ! {io} {
     var n = 1
     loop {
         let there = row_at(root, name)?
-        if there.kind == "" { return (name, false) }
+        if there.kind != "d" { return (name, false) }
         if there.kind == t.kind && there.digest == t.digest { return (name, true) }
         n += 1
         name = "{path}.pax-old.{n}"
