@@ -51,18 +51,21 @@ failed = 0
 # somebody made, `broken` no program at all. Releases by name: `older` and `newer` than the image's, `same`.
 
 
-def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False, never=False, named=None):
+def case(want, client, recovery, record=None, shipped='image', there=(), kept=(), words=(), cut=False, never=False, named=None, failed=None):
     """What is on the disk (`shipped`: the client its manifest names; `there`: more files in /bin; `cut`: an upgrade by
     this image was cut there; `never`: packages were never set up, so /var/lib/paxage is not there; `named`: the
-    client that the manifest's own line names, which no image up to 6.13 wrote), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
+    client that the manifest's own line names, which no image up to 6.13 wrote; `failed`:
+    the release and digest of the client that the record says failed its trial there), and what must come of it: `both` copies the image's, both `kept`, or `refused` with nothing
     written. `kept` names each file that keeps an old copy, with what is in it: a program somebody made is never thrown
     away, and a file that already has such a name is never written over."""
     return NS(want=want, client=client, recovery=recovery, record=record, shipped=shipped, there=dict(there), kept=dict(kept),
-              words=words, cut=cut, never=never, named=named)
+              words=words, cut=cut, never=never, named=named, failed=failed)
 
 
 ONCE = r'^pax-install: upgrade refused: .*start the installed system once'
 STAYS = r'^client: .*\bkept\b'
+# The one line says what stays, which client failed, and how to try it again.
+FAILED = r'^client: 0\.0\.1 is kept, both copies: .*[0-9]-1 failed its trial .*install pxg=[0-9.]+-1\b'
 OLD, OLD_RECOVERY = CLIENT + '.pax-old', RECOVERY + '.pax-old'
 
 
@@ -103,6 +106,15 @@ CASES = {
                                 kept={OLD + '.2': 'hand', OLD_RECOVERY: 'trial'}, words=told(OLD + '.2')),
     'ONE-record-hand-recovery': case('both', 'had', 'hand', ('older', 'had'), kept={OLD_RECOVERY: 'hand'},
                                      words=[r'^client: .*\breplaced\b', *told(OLD_RECOVERY)]),
+    # The record names a client that failed its trial on this very system.
+    'ONE-failed-image': case('kept', 'had', 'had', ('older', 'had'), failed=('same', 'image'), words=[FAILED]),
+    # The same release built again is other bytes, and has no trial here either.
+    'ONE-failed-rebuilt': case('kept', 'had', 'had', ('older', 'had'), failed=('same', 'trial'), words=[FAILED]),
+    'ONE-failed-renamed': case('kept', 'had', 'had', ('older', 'had'), failed=('older', 'image'), words=[FAILED]),
+    'ONE-failed-trial': case('refused', 'trial', 'had', ('older', 'had', 0), shipped='had', failed=('same', 'image'), words=[ONCE]),
+    'ONE-failed-image-damaged': case('kept', 'broken', 'had', ('older', 'had'), failed=('same', 'image'), words=[FAILED]),
+    'ONE-failed-other': case('both', 'had', 'had', ('older', 'had'), failed=('older', 'trial'), words=[r'^client: .*\breplaced\b']),
+    'ONE-failed-unreadable': case('kept', 'had', 'had', ('older', 'had'), failed=('same', 'no digest'), words=[STAYS + '.*' + RECORD]),
     # No record, and the manifest names the client that an image put there.
     'ONE-named-same': case('both', 'had', 'had', None, shipped='had', named=('same', 'had')),
     'ONE-named-older': case('both', 'had', 'had', None, shipped='had', named=('older', 'had')),
@@ -124,14 +136,16 @@ HAND_MODE = 0o4755  # Of `hand` as /bin/pxg. The file that keeps it loses the se
 BESIDE = (CLIENT + '.', RECOVERY + '.')
 
 
-def record_text(spec, sha):
-    """The client's record for `spec`: the accepted client, and with an attempt the one on trial."""
+def record_text(spec, sha, failed=None):
+    """The client's record for `spec`: the accepted client, with an attempt the one on trial, and the one
+    that failed: an image's client by its package, as only a package's client has a trial."""
     if spec is None or isinstance(spec, bytes):
         return spec
     release = {'older': '0.0.1', 'newer': '999.0.0', 'same': sha['release']}
     trial = f'999.0.1 {sha["trial"]}' if len(spec) == 3 else '-'
     return (f'paxage-client 1\nactive {release[spec[0]]} {sha[spec[1]]}\ntrial {trial}\n'
-            f'attempt {spec[2] if len(spec) == 3 else 0}\nfailed -\n').encode()
+            f'attempt {spec[2] if len(spec) == 3 else 0}\n'
+            + (f'failed {sha["release"] if failed[0] == "same" else "0.0.2"}-1 {sha.get(failed[1], failed[1])} exit-3\n' if failed else 'failed -\n')).encode()
 
 
 def named_line(spec, sha):
@@ -187,7 +201,7 @@ def planted(c, sha):
     files = {CLIENT: file(c.client, HAND_MODE if c.client == 'hand' else 0o755), RECOVERY: file(c.recovery)}
     for n, what in c.there.items():
         files[n] = ('l', 0o777, 0, 0, what) if what.startswith('/') else file(what)
-    text = record_text(c.record, sha)
+    text = record_text(c.record, sha, c.failed)
     if text is not None:
         files[RECORD] = ('f', 0o600, 0, 0, hashlib.sha256(text).hexdigest())
     return files
@@ -694,7 +708,7 @@ def one(k):
         d = (never if c.never else base).copy(name)
         files = {n: what[4] if what[0] == 'l' else (k.body[{**c.there, CLIENT: c.client, RECOVERY: c.recovery}[n]], what[1])
                  for n, what in planted(c, k.sha).items() if n != RECORD}
-        text = record_text(c.record, k.sha)
+        text = record_text(c.record, k.sha, c.failed)
         files[RECORD] = None if text is None else (text, 0o600)
         files['etc/pax-install/manifest'] = with_ships(d, k.sha[c.shipped], named_line(c.named, k.sha))
         d.put({**files, **(marks if c.cut else {})}, k.work / 'put')
@@ -1049,7 +1063,8 @@ def selftest():
     sha = {n: digest(n.encode()) for n in ('image', 'had', 'trial', 'hand', 'broken')}
     sha['release'] = '1.2.3'
     held = {f'{STATE}/current': ('f', 0o600, 0, 0, 'c' * 64)}
-    lines = {CASES['ONE-named-damaged'].words[0]: 'pax-install: upgrade refused: X/manifest is unreadable', ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
+    lines = {FAILED: 'client: 0.0.1 is kept, both copies: X 1.2.3-1 failed its trial X: install pxg=1.2.3-1',
+             STAYS + '.*' + RECORD: f'client: X kept: /{RECORD}', CASES['ONE-named-damaged'].words[0]: 'pax-install: upgrade refused: X/manifest is unreadable', ONCE: 'pax-install: upgrade refused: X: start the installed system once, then upgrade',
              STAYS: 'client: X kept', STAYS + '.*next start': 'client: X kept; the next start puts it back',
              r'^client: .*\breplaced\b': 'client: X replaced',
              **{told(n)[0]: f'client: X /{n}' for o in (OLD, OLD_RECOVERY) for n in (o, o + '.2')}}
