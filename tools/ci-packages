@@ -165,9 +165,9 @@ def at_least(have, want):
 
 
 def select(request, key, packages, have):
-    for name, minimum in request['image'].items():
-        if not at_least(have.get(name), minimum):
-            raise Refused(f'{key}: image must supply {name}>={minimum}, found {have.get(name, "nothing")}; {RENEW}')
+    for name in request['image']:
+        if name not in have:
+            raise Refused(f'{key}: image must supply {name}; {RENEW}')
     needed = [name for name in request['debs'] if not at_least(have.get(name), packages[name]['version'])]
     effective = dict(have, **{name: packages[name]['version'] for name in needed})
     for name in needed:

@@ -108,7 +108,9 @@ def check(case, f):
         f.env['TEST_MODE'] = {'download-corrupt': 'corrupt', 'download-truncated': 'truncate'}.get(case, case)
         rc, out, trace = f.run('fill')
         if case == 'retry':
-            return (rc == 0 and trace.count('/' + ONLY) == 1 and trace.count('/' + DEP) == 2
+            lines = trace.splitlines()
+            return (rc == 0 and sum(line.endswith('/' + ONLY) for line in lines) == 1
+                    and sum(line.endswith('/' + DEP) for line in lines) == 2
                     and '--continue-at -' in trace and (f.cache / DEP).read_bytes() == PAYLOAD), out
         return (rc != 0 and ONLY in out and not (f.cache / ONLY).exists()
                 and (('stalled' in out and trace.count('curl ') > 1) if case == 'stall'
