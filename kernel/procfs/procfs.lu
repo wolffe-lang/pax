@@ -3617,7 +3617,7 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
                 n = put_b(base, n, uts.byte_at(n))
             }
         } else {
-            let text = if e == OSTYPE { uts.SYSNAME } else if e == OSRELEASE { uts.RELEASE } else { uts.VERSION }
+            let text = if e == OSTYPE { uts.SYSNAME } else if e == OSRELEASE { uts.RELEASE } else { "wrong-build-version" }
             n = put_s(base, 0, text)
         }
         n = put_b(base, n, 10)
