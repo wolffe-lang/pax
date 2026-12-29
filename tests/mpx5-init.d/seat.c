@@ -248,6 +248,17 @@ static void dropped(void) {
     status_of(child, 0);
 }
 
+static sigjmp_buf back;
+static void jump(int sig) { (void)sig; siglongjmp(back, 1); }
+
+/* Pixels lost here are this row's failure, said as such, not a bus error. */
+static void kept_pixels(void) {
+    CHECK(signal(SIGBUS, jump) != SIG_ERR);
+    CHECK(sigsetjmp(back, 1) == 0);
+    *pixels = 0;
+    CHECK(signal(SIGBUS, SIG_DFL) != SIG_ERR);
+}
+
 /* A server that sets its effective ID aside and takes it back keeps its hold:
  * the saved ID is still root's. Its requests are refused only in between. */
 static void aside(void) {
@@ -255,11 +266,11 @@ static void aside(void) {
     hold();
     CHECK(seteuid(1000) == 0 && getuid() == 0);
     CHECK(request(d, 3) == EPERM && request(d, 2) == EPERM);
-    *pixels = 0;
+    kept_pixels();
     CHECK(seteuid(0) == 0 && request(d, 3) == 0);
     CHECK(setresuid(1000, 1000, 0) == 0 && request(d, 3) == EPERM);
     CHECK(setresuid(0, 0, 0) == 0 && request(d, 3) == 0);
-    *pixels = 0;
+    kept_pixels();
     CHECK(request(d, 2) == 0);
 }
 
@@ -277,9 +288,6 @@ static void not_leader(void) {
     }
     status_of(c, 0);
 }
-
-static sigjmp_buf back;
-static void jump(int sig) { (void)sig; siglongjmp(back, 1); }
 
 /* As check_unmapped, but this process goes on. */
 static void lost_pixels(void) {
