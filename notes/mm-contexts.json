@@ -1355,17 +1355,17 @@
     "path": "kernel/user/user.lu",
     "sha256": "8da8000403e842b086b850c93d4f3a29e89d258dce0cbe20bbc78b5903c337f9"
   },
-  "uts.set_user": {
+  "uts_io.set_user": {
     "boundary": "Take the caller’s mm word under the kernel lock before the counted input check and keep it through replacement; no unlocked retry.",
     "class": "b",
-    "path": "kernel/uts/uts.lu",
-    "sha256": "3462137cf5c3b9d15260baa66912b65b2f128c031d8bd7e55a900bedc9f5cc5a"
+    "path": "kernel/uts_io/uts_io.lu",
+    "sha256": "682817e730580afb3c89eb0c9c6d65d5696c7005a907438c93c0742a206e7c63"
   },
-  "uts.word": {
-    "boundary": "Access to a user byte range nests under the mm word held by uts.set_user; the boot reader passes a kernel buffer instead.",
+  "uts_io.word": {
+    "boundary": "The checked read nests under the mm word held by uts_io.set_user throughout staging.",
     "class": "b",
-    "path": "kernel/uts/uts.lu",
-    "sha256": "fc698edf342ff3ed56561bd92cc4475aac7765d3a82f8a08317bf4190e5ef7e9"
+    "path": "kernel/uts_io/uts_io.lu",
+    "sha256": "37d45c16781dafa559a09cd9a8575f77b3db805c5f73f99bebfafd0ff3cce70f"
   },
   "vm.cut_maps": {
     "boundary": "Truncate has already changed file state and walks other spaces; no off-lock continuation of raw slots.",

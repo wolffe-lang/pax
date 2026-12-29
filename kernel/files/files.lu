@@ -235,7 +235,7 @@ use ofile
 use panic
 use percpu
 use procfs
-use uts
+use uts_io
 use pty
 use sched
 use scratch
@@ -3100,7 +3100,7 @@ fn kmsg_finish(kept: u64) {
 pub fn setting_write(a: u64, pml4: u64, fd: u64, buf: u64, len: u64) -> u64 {
     if procfs.entry(rf(node_of(a, fd))) == procfs.HOSTNAME {
         if !cred.privileged(a) { return neg(EPERM) }
-        let result = uts.set_user(pml4, buf, len, true)
+        let result = uts_io.set_user(pml4, buf, len, true)
         return if result == 0 { len } else { result }
     }
     if len == 0 {

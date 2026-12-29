@@ -3,18 +3,18 @@
 //! and readers run under the kernel lock. No allocation or string decoding
 //! is needed to set or read the raw ABI name.
 
-use sched
-use uaccess
-
+/// Linux UTS name bytes, excluding the terminator.
 pub const MAX: u64 = 64
+/// System name for the UTS ABI.
 pub const SYSNAME: str = "PAX"
+/// Kernel release for the UTS ABI, not the image's release.
 pub const RELEASE: str = "0.0.1"
+/// Kernel build version for the UTS ABI.
 pub const VERSION: str = "#1 px12"
+/// Machine architecture for the UTS ABI.
 pub const MACHINE: str = "x86_64"
+/// Fixed NIS domain for the UTS ABI.
 pub const DOMAIN: str = "(none)"
-
-const NEG_EFAULT: u64 = 0xfffffffffffffff2
-const NEG_EINVAL: u64 = 0xffffffffffffffea
 
 struct Name {
     n: u64,
@@ -30,11 +30,13 @@ struct Name {
 
 var current: Name = Name { n: 3, w0: 0x786170, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0 }
 
+/// The current name's counted byte length.
 pub fn len() -> u64 {
     // # Safety: the boot thread or the caller holding the kernel lock.
     unsafe { current.n }
 }
 
+/// Byte `i` of the current name, or zero outside the counted value.
 pub fn byte_at(i: u64) -> u64 {
     if i >= len() { return 0 }
     // # Safety: as `len`; the index is below 64.
@@ -51,10 +53,9 @@ fn kernel_byte(a: u64) -> u64 {
     unsafe { (a as *u8).read_volatile() as u64 }
 }
 
-fn word(pml4: u64, src: u64, n: u64, off: u64) -> u64 {
+fn kernel_word(src: u64, n: u64, off: u64) -> u64 {
     if off >= n { return 0 }
     let end = if n - off < 8 { n - off } else { 8 }
-    if pml4 != 0 { return uaccess.get(pml4, src + off, end) }
     var value: u64 = 0
     var i: u64 = 0
     while i < end {
@@ -64,39 +65,11 @@ fn word(pml4: u64, src: u64, n: u64, off: u64) -> u64 {
     value
 }
 
-fn replace(pml4: u64, src: u64, n: u64) {
-    let next = Name {
-        n: n,
-        w0: word(pml4, src, n, 0),
-        w1: word(pml4, src, n, 8),
-        w2: word(pml4, src, n, 16),
-        w3: word(pml4, src, n, 24),
-        w4: word(pml4, src, n, 32),
-        w5: word(pml4, src, n, 40),
-        w6: word(pml4, src, n, 48),
-        w7: word(pml4, src, n, 56),
-    }
+/// Publish the counted bytes as eight little-endian words, under the kernel lock.
+/// Callers check `n <= MAX` before staging the words and zero unused bytes.
+pub fn replace(n: u64, w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64, w6: u64, w7: u64) {
     // # Safety: the boot thread or the caller holding the kernel lock.
-    unsafe { current = next }
-}
-
-/// Replace the name with counted user bytes. The caller checks privilege.
-/// Text writes can carry one final LF outside the name; a zero-byte text
-/// write does nothing. The raw syscall can set an empty name.
-pub fn set_user(pml4: u64, src: u64, count: u64, text: bool) -> u64 {
-    if count > MAX + (if text { 1 } else { 0 }) { return NEG_EINVAL }
-    if count == 0 {
-        if !text { replace(0, 0, 0) }
-        return 0
-    }
-    let (mm, saved) = sched.mm_take(sched.self_slot())
-    if mm == 0 { return NEG_EFAULT }
-    defer sched.mm_give(mm, saved)
-    if !uaccess.readable(pml4, src, count) { return NEG_EFAULT }
-    let n = if text && uaccess.get(pml4, src + count - 1, 1) == 10 { count - 1 } else { count }
-    if n > MAX { return NEG_EINVAL }
-    replace(pml4, src, n)
-    0
+    unsafe { current = Name { n: n, w0: w0, w1: w1, w2: w2, w3: w3, w4: w4, w5: w5, w6: w6, w7: w7 } }
 }
 
 /// The selected root may carry one UTF-8 name with an optional final LF.
@@ -128,6 +101,7 @@ pub fn load_boot(src: u64, size: u64) -> bool {
             rune == 0x202f || rune == 0x205f || rune == 0x3000 { return false }
         i += width
     }
-    replace(0, src, n)
+    replace(n, kernel_word(src, n, 0), kernel_word(src, n, 8), kernel_word(src, n, 16), kernel_word(src, n, 24),
+        kernel_word(src, n, 32), kernel_word(src, n, 40), kernel_word(src, n, 48), kernel_word(src, n, 56))
     true
 }

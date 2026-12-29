@@ -293,6 +293,7 @@ use tree
 use uaccess
 use unix
 use uts
+use uts_io
 use vm
 use scratch
 
@@ -3498,7 +3499,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_SETHOSTNAME {
         if !cred.privileged(a) { return NEG_EPERM }
-        return uts.set_user(pml4, r0, int32(a1), false)
+        return uts_io.set_user(pml4, r0, int32(a1), false)
     }
     if nr == SYS_CHROOT || nr == SYS_SETTIMEOFDAY || nr == SYS_MOUNT || nr == SYS_UMOUNT2 || nr == SYS_REBOOT || nr == SYS_SETDOMAINNAME || nr == SYS_CLOCK_SETTIME {
         return process.root_call(nr, r0, a1, a2)

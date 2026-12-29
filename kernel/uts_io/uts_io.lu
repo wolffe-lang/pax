@@ -1,0 +1,35 @@
+//! User copy for the UTS setters. The identity itself has no dependency
+//! on user memory or the filesystem, which also consume boot identity.
+
+use sched
+use uaccess
+use uts
+
+const NEG_EFAULT: u64 = 0xfffffffffffffff2
+const NEG_EINVAL: u64 = 0xffffffffffffffea
+
+fn word(pml4: u64, src: u64, n: u64, off: u64) -> u64 {
+    if off >= n { return 0 }
+    let width = if n - off < 8 { n - off } else { 8 }
+    uaccess.get(pml4, src + off, width)
+}
+
+/// Replace the name with counted user bytes. The caller checks privilege.
+/// Text writes can carry one final LF outside the name; a zero-byte text
+/// write does nothing. The raw syscall can set an empty name.
+pub fn set_user(pml4: u64, src: u64, count: u64, text: bool) -> u64 {
+    if count > uts.MAX + (if text { 1 } else { 0 }) { return NEG_EINVAL }
+    if count == 0 {
+        if !text { uts.replace(0, 0, 0, 0, 0, 0, 0, 0, 0) }
+        return 0
+    }
+    let (mm, saved) = sched.mm_take(sched.self_slot())
+    if mm == 0 { return NEG_EFAULT }
+    defer sched.mm_give(mm, saved)
+    if !uaccess.readable(pml4, src, count) { return NEG_EFAULT }
+    let n = if text && uaccess.get(pml4, src + count - 1, 1) == 10 { count - 1 } else { count }
+    if n > uts.MAX { return NEG_EINVAL }
+    uts.replace(n, word(pml4, src, n, 0), word(pml4, src, n, 8), word(pml4, src, n, 16), word(pml4, src, n, 24),
+        word(pml4, src, n, 32), word(pml4, src, n, 40), word(pml4, src, n, 48), word(pml4, src, n, 56))
+    0
+}
