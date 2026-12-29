@@ -1324,7 +1324,9 @@ descriptors and every report's bytes.
 An authenticated nonroot login asks `ioctl(0, 0x505801, 0)` (`PAX_LOGIN`) before dropping its IDs. This
 arms only init's fully privileged, foreground session leader on the controlling console. Its own next UID
 change must leave all four user IDs equal and nonzero. A failed or partial drop, exec before the drop or
-loss of the console cancels the request. A failed request never prevents a text login. The console epoch is
+loss of the console cancels the request. When that leader, root again, registers a second login, the first
+one's grant ends as at a logout (its hold, its readers, its epoch) before the new one starts; every other
+caller gets EPERM and changes nothing. A failed request never prevents a text login. The console epoch is
 not the output generation reported by INFO. `pax.noblock` alone grants nothing; the diskless trial can still
 open as root, drop all IDs in the same image on that console, then take the display in the foreground.
 
@@ -1333,7 +1335,9 @@ second caller). Unheld nonroot input descriptors wait without reporting events; 
 and keyboard STATE returns EPERM. A stale or passed descriptor is refused with EPERM and its watches report
 hangup and error. Threads and dup share the opening image's identity; a fork, vfork or exec does not. A
 successful HOLD gives just the claiming open description permission to map, present and release for that
-image. Root keeps its diagnostic access. Console loss and logout use the ordinary synchronous release path.
+image. Root keeps its diagnostic access. A hold root took ends when the holder's real, effective and saved user
+IDs are all nonzero; while only the effective one is, the hold and its pixels stay, its requests get EPERM and
+its input waits. Console loss and logout use the ordinary synchronous release path.
 
 | module or file | what |
 |---|---|

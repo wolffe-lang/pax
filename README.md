@@ -1051,7 +1051,15 @@ The console supports:
   local keyboard belong to the same console. A descriptor passed to another program gives it no such right.
 - The display server can query the devices and start waiting before HOLD. Only the holder sees raw input.
   Moving another job into the foreground does not interrupt the hold. Losing the controlling console or
-  logging out gives it back, even if the holder ignores hangup. `tests/mpx5-init --rows seat` checks the
+  logging out gives it back, even if the holder ignores hangup. So does a second login run by root in the same
+  session: the devices are then the new account's. A program that took the screen as root loses it once none of
+  its real, effective and saved user IDs is root's; setting only the effective one aside keeps it, and refuses
+  its requests until root's is back.
+- An account is trusted with its own processes. A debugger of the same account, from an SSH login too, can attach
+  to the console's programs, act through them and read what they were given, keystrokes included. The screen's
+  pixels are refused to every debugger. A screen whose rows are longer than its picture keeps the bytes between
+  them from one holder to the next, so a program should not write there what others must not read.
+- `tests/mpx5-init --rows seat` checks the
   handover and recovery. `tests/mpx5-burrowd` compares the console job with an SSH command by the same user.
 - `usbraw` on the kernel's command line logs each pointer's descriptors and every report's bytes; `hidboot` reads
   every boot mouse by the boot protocol.
