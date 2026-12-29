@@ -28,8 +28,8 @@
 #     ending it, a conversion LOCK_NB refuses, and FIFOs, directories
 #     and pipes locked;
 #   - tables (user/elf/tables.c, pax#1131): the page tables behind memory
-#     that a program gives back are given back too, in each of ten ways to
-#     map and unmap; its addresses do not run out; and with other threads
+#     that a program gives back are given back too, in each of twelve ways
+#     to map and unmap; its addresses do not run out; and with other threads
 #     running (four processors) no byte is lost and no page is there after
 #     its munmap. A row that is wrong prints figures, which differ from
 #     Linux's line.
@@ -52,10 +52,12 @@
 #      wrote on Linux, `~` lines apart, and the exit status is Linux's.
 #   T2 maps: the `~` lines are PAX's own answers where Linux does
 #      something else, held to their text: MREMAP_FIXED and
-#      MREMAP_DONTUNMAP refused, -22 (R-px62-2).
+#      MREMAP_DONTUNMAP refused, -22 (R-px62-2). tables: a move that finds
+#      memory for some of its page tables only is refused, -12: without
+#      that answer its row has not asked its question.
 #   T3 -ENOSYS only for set_robust_list (273) and rseq (334); the refusal
-#      lines exactly those two mremap flags' (maps), the mapping larger
-#      than the memory (tables) and none (fifos);
+#      lines exactly those two mremap flags' (maps), an mmap and an mremap
+#      out of memory (tables) and none (fifos);
 #      nobody killed (every fault is the probe's own handler's).
 #   T4 everything given back: the frames line as many frames free after
 #      init's end as before the first program; the tree's line as many
@@ -101,7 +103,8 @@ SESSIONS="maps fifos tables maps-user fifos-user tables-user"
 prog_of() { case $1 in maps*) echo maps ;; tables*) echo tables ;; *) echo fifos ;; esac; }
 user_of() { case $1 in *-user) echo 1 ;; *) echo 0 ;; esac; }
 REFUSE_MAPS='syscall 25: refused: MREMAP_DONTUNMAP (PAX keeps no emptied old range), -22|syscall 25: refused: MREMAP_FIXED (PAX moves a mapping only to where it chooses), -22'
-REFUSE_TABLES='syscall 9: refused: out of frames, -12'
+REFUSE_TABLES='syscall 25: refused: out of frames, -12|syscall 9: refused: out of frames, -12'
+TILDE_TABLES='~half: -12'
 TILDE_MAPS='~fixed: MREMAP_FIXED to a new address: -22
 ~dontunmap: MREMAP_DONTUNMAP: -22'
 REMAP_LINE='mremap: 11 served, 2 grown in place, 5 moved'
@@ -272,15 +275,16 @@ for leg in $legs; do
             pst=$(sed -n -E 's/^user: [^ ]+ pid 1 (exit_group|exit) ([0-9]+) after .*/\2/p' "$norm" | head -n 1)
             lst=$(cat "$lx/$s.tty.rc" 2>/dev/null)
             [ "$pst" = "$lst" ] || why+=" exit '$pst' on PAX, '$lst' on Linux;"
-            least=21; [ "$p" != tables ] || least=13
+            least=21; [ "$p" != tables ] || least=15
             [ "$(wc -l < "$out.cmp" | tr -d ' ')" -ge "$least" ] || why+=" fewer than $least lines;"
             grep -qx "$p: done" "$out.cmp" || why+=" no '$p: done';"
             [ -z "$why" ] && say "PASS T1 $id: $(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to Linux's ($(sha256_of "$out.cmp" | cut -c1-12)…), exit $pst" || bad "T1 $id:$why"
 
             # T2: what PAX answers by name where Linux does something else.
-            if [ "$p" = maps ]; then
+            if [ "$p" != fifos ]; then
                 g=$(grep '^~' "$out")
-                [ "$g" = "$TILDE_MAPS" ] && say "PASS T2 $id: $(printf '%s' "$g" | tr '\n' '|') (Linux here: $(grep '^~' "$out.linux" | tr '\n' '|'))" || bad "T2 $id: '$(printf '%s' "$g" | tr '\n' '|')'"
+                wt=$TILDE_MAPS; [ "$p" != tables ] || wt=$TILDE_TABLES
+                [ "$g" = "$wt" ] && say "PASS T2 $id: $(printf '%s' "$g" | tr '\n' '|') (Linux here: $(grep '^~' "$out.linux" | tr '\n' '|'))" || bad "T2 $id: '$(printf '%s' "$g" | tr '\n' '|')'"
             fi
 
             # T3: what PAX lacks or refuses, and nobody killed.
