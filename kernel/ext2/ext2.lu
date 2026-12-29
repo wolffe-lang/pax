@@ -3930,7 +3930,7 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
             return 0
         }
         if run == 0 {
-            let (at, _f, n, t) = next_run(v, ino, fb, if !p1 { READ } else if fb < past { KEEP | found } else { LOOK | found }, if p1 { last - fb + 1 } else { 1 }, if p1 { table } else { 0 })
+            let (at, _f, n, t) = next_run(v, ino, fb, READ, if p1 { last - fb + 1 } else { 1 }, if p1 { table } else { 0 })
             blk = at
             table = t
             run = n
