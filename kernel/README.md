@@ -1339,6 +1339,10 @@ image. Root keeps its diagnostic access. A hold root took ends when the holder's
 IDs are all nonzero; while only the effective one is, the hold and its pixels stay, its requests get EPERM and
 its input waits. Console loss and logout use the ordinary synchronous release path.
 
+Bytes between a row's last pixel and the next row are not cleared from one holder to the next. On ordinary
+memory, clearing them takes 1151 us at 2560 by 1440 in rows of 16384 bytes, where the picture itself takes
+2043 us, and 4 us beside 488 us at 1366 by 768 in rows of 5504.
+
 | module or file | what |
 |---|---|
 | `display/` | which process holds the screen, and what the screen is: `hold`, `give_back` (the holder's pixels unmapped on every processor, the input back to the console, the console drawn; one line says who, why and how long), `hears`, whether a process may read the keys and the mouse, the three queries' words, the monitor's EDID. Below `sched/`, whose `display_back` is the way in: it takes the holder's space's word and wakes the readers |
