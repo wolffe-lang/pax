@@ -581,11 +581,9 @@ step toward M-PX4.
   loopback) into the ring, 8 bytes of head and the data rounded up to
   8; one that does not fit is dropped whole (`full`). Nothing here
   allocates from the heap or opens a region.
-- A receive with nothing queued answers `files.WAIT` and is run again
-  when any pipe or socket changes (`sched.wake_pipes`, from `udp`'s
-  `push`) or its deadline comes. No close can reach a socket a receive
-  is parked on: a process has one thread, and its own reference keeps
-  the socket.
+- A receive with nothing queued answers `files.WAIT`. A datagram arriving
+  in `udp.push` calls `sched.wake_other` so the receive can try again.
+  Its own deadline also ends the wait.
 - Not yet: `sendmsg`, `shutdown`; `poll`, `select`, `epoll`;
   any option but the three; a datagram over 1472 bytes (nothing
   fragments) or to a broadcast address; an ICMP error delivered to a
@@ -1139,12 +1137,12 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 - **Readiness is computed at the wait.** Nothing keeps a queue of
   waiters and there is no ready list. A call that finds nothing
   answers `files.WAIT`; the thread parks as a pipe's reader does, and
-  every change anywhere (`sched.wake_pipes`, sixteen call sites, and
-  `epoll_ctl`) makes every waiter ready to run its call again. No lock
-  is needed for it (a system call runs with IF clear on one CPU; the
-  eight lock words are all taken), and the one wake that could fall
-  between a look and a wait — the call's own traffic still on the
-  loopback queue — is px23's drain, after which the call runs again.
+  the scheduler uses the keys collected by the call to decide which
+  changes should make it run again. Changes without a narrower set of
+  observers (for example `epoll_ctl`) still call `sched.wake_pipes`.
+  The kernel lock covers the look and the wait. A call's own traffic
+  still on the loopback queue is drained before it parks; if that made
+  progress, the call runs again.
   The cost is a call run for nothing: the books count them (`user:
   ready: … waits <w>, empty <m> …`).
 - Level-triggered: an event is answered while it holds. Edge-triggered:
@@ -1677,7 +1675,8 @@ read-write page and onto the stack, SGDT, an RWX mapping, a mapping at address
 ## px159 — a wake-up for the readers of what changed; 64 KiB socket buffers
 
 A change to a pipe's buffer, a socket's, a pty or an eventfd wakes only the threads whose calls looked at it, at the
-head of the run queue and marked urgent, under px131e's bound; every other change still wakes every waiter at the tail.
+head of the run queue and marked urgent, under px131e's bound. A UDP datagram or a new kernel log record does not
+wake a reader waiting only on these objects. See the exception for mixed and wide waits below.
 Beside a process that only computes, a byte's round trip between two processes over a pipe, a socketpair or a pty
 took about 10 ms (the hog's turn ahead of it); it now takes what it does with no hog, tens of microseconds. A socket's buffer holds
 64 KiB each way, as a pipe's does, so a 19 KiB frame crosses in one write and one read. It takes its frames as bytes are written
@@ -1686,7 +1685,7 @@ When no frame is free, a stream write takes the bytes that have frames and a mes
 
 | module or file | what |
 |---|---|
-| `sched/` (px159) | `wait_key(class, i)` and `wait_other`: what the running call looked at, into its slot's third word (`W_KEYS`; `KEY_BUF` a pipe or socket buffer, `KEY_PTY` a pty, `KEY_CON` the console's input, `KEY_EVT` an eventfd's counter; 62 buckets of a hash, bit 62 an object whose changes wake everyone); cleared by `syscall_begins`; `settle_keys` at `block_pipe_until` and `block_pipe_eintr` makes a wait that named nothing, or more than 16 buckets, a wait on every change; `wake_obj(class, i)`: the waiters whose word has the object's bucket made ready by `wake_urgent`, a waiter on every change as `wake_pipes` would, the rest left waiting; `wake_input` wakes a PIPE waiter only when its call looked at the console's input (or waits on every change); `shielded`: an urgent thread holds off other urgent ones for its first millisecond of run only (`URGENT_RUN_NS`, by the TSC since its switch; by the tick before the TSC's rate is known) |
+| `sched/` (px159) | `wait_key(class, i)` and `wait_other`: what the running call looked at, into its slot's third word (`W_KEYS`; `KEY_BUF` a pipe or socket buffer, `KEY_PTY` a pty, `KEY_CON` the console's input, `KEY_EVT` an eventfd's counter; 62 buckets of a hash, bit 62 an object not named by a bucket); cleared by `syscall_begins`; `settle_keys` at `block_pipe_until` and `block_pipe_eintr` makes a wait that named nothing, or more than 16 buckets, a wait on every change; `wake_obj(class, i)`: the waiters whose word has the object's bucket made ready by `wake_urgent`, a waiter on every change as `wake_pipes` would, the rest left waiting; `wake_input` wakes a PIPE waiter only when its call looked at the console's input (or waits on every change); `shielded`: an urgent thread holds off other urgent ones for its first millisecond of run only (`URGENT_RUN_NS`, by the TSC since its switch; by the tick before the TSC's rate is known) |
 | `files/` (px159) | the WAIT returns of a pipe's and a socket's read and write (`pipe_recv`, `msg_writev`, `pipe_put`), an eventfd's (`event_read`, `event_write`), the console's timed read and a pty slave's read name what they wait on; `node_poll` names each descriptor `poll` and `epoll_wait` ask of (`wait_on`); a read's room and a write's bytes wake that buffer's waiters (`wake_obj`), and so does an eventfd's counter; `wait_room` for kernel/user's whole `writev`; `SOCK_PAGES` 16 (65536 bytes a direction, one frame before), `sock_new` marks a socket's buffer (`P_SOCK`), which `room_wanted` reads (one byte of room for a socket, PIPE_BUF for a pipe); a socket's buffer is made with no frames (`pipe_make`), takes them as bytes are written (`ring_frames`: a stream what has frames, a message whole or -ENOBUFS) and `pipe_settle` frees those it took |
 | `pty/` (px159) | `master_read`, `master_in`, `slave_in` and `slave_took` wake the pty's own waiters (`wake_obj`); their WAITs name the pty (`waits`) |
 | `user/` (px159) | a `writev` to a pipe or socket that must wait for room for its whole sum names that buffer |
@@ -2359,3 +2358,19 @@ at any offset and in the boot assembly's GS-relative stores, and wants the bit u
 | `../boot/sched.S` | `pax_cpu_masks`, two words |
 | `smp/` | `idle_mask`, `poked_mask`, `note_idle`, `note_poked`, `note_current`; `resched`, `took_resched` and a record's making update the masks |
 | `sched/` | `run_next` and `start` through `smp.note_current`; `share` from the masks |
+
+## A datagram must not delay an unrelated byte (#1226)
+
+When the sender of a byte and a loopback UDP client woke on the same tick, the UDP client could run first.
+The system call delivered its own datagram and queued every pipe reader for another look. By the time the
+sender wrote the byte, its reader was already runnable behind a busy process. Only blocked readers get the
+urgent turn, so one byte could take most of a tick.
+
+`wake_other` now skips a wait that names only pipe or socket buffers, ptys, event counters or console input.
+A poll that also watches a UDP socket sets `KEY_OTHER` and still runs. An unnamed or wide wait (`KEYS_ALL`)
+still runs too. Traffic from the network thread retains its urgent turn for those observers. There is no new
+timer, interrupt or queue. The scheduler still scans the same slots and checks one word per pipe waiter.
+
+The KVM latency job checks one byte in each direction (L9) and counts the results. `udp-wait` counts how
+many times an empty pipe read or poll actually blocked beside unrelated datagrams. On one and four processors
+it checks that a 300 ms poll times out, and that adding the UDP socket to the poll makes it answer promptly.
