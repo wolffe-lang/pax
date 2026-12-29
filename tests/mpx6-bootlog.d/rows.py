@@ -563,6 +563,11 @@ def rows_armed(fw, cpio):
     img.unlink()
 
 
+# P2: exact early trace from the first instruction after CLI through the
+# first line. Unlike the stage-only check, do not filter intervening codes.
+EARLY = bytes.fromhex('90 91 92 93 94 95 96 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1f 20 21 28 23 24 25 22')
+
+
 def rows_post(fw, plain):
     # P1: the POST codes: every byte written to port 0x80 (QEMU's isa-debugcon there): 0x11 … 0x88, the
     # stages in order, the last eight such bytes written (the firmware writes its own codes first).
@@ -575,6 +580,12 @@ def rows_post(fw, plain):
     vals = list((m.d / 'post.bin').read_bytes())
     want = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]
     ours = [v for v in vals if v in want]
+    at = bytes(vals).rfind(b'\x22') + 1
+    trace = bytes(vals[max(0, at - len(EARLY)):at])
+    if trace != EARLY:
+        fail(f'P2 {fw}', 'early POST sequence: ' + trace.hex(' '))
+    else:
+        say(f'PASS P2 {fw}: early POST sequence: ' + trace.hex(' '))
     if not booted(f'P1 {fw}', text):
         return
     if ours[-8:] != want:
