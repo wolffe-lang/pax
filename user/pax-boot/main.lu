@@ -595,8 +595,8 @@ fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str, maint
     // Neither of these may rest on a kernel that nobody has seen start.
     let d = if trial != "-" && entries.len > 1 then copy entries[1] else copy entries[0]
     if maintenance {
-        t += "\n/{MAINTENANCE_TITLE}\n    protocol: limine\n    path: boot():{d.path}\n" +
-            "    cmdline: {base} {MAINTENANCE_WORD} {kernel_word(d.sha)}\n"
+        t += "\n/{MAINTENANCE_TITLE}\n    protocol: limine\n    path: boot():{entries[0].path}\n" +
+            "    cmdline: {base} {MAINTENANCE_WORD} {kernel_word(entries[0].sha)}\n"
     }
     if rescue.path != "-" {
         t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
