@@ -17,6 +17,7 @@ python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" --selftest
 python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-molt.py" --selftest
 python3 -I -B "$PAX_ROOT/tests/ssh-upgrade-debugfs-selftest"
 python3 -I -B "$PAX_ROOT/tests/upgrade-install-prompts-selftest"
+python3 -I "$PAX_ROOT/tests/mpx6-install.d/pair-upgrade.py" --selftest
 only=ci rows=${PAX_INSTALL_ROWS:-smoke} tier=native firmware=bios
 work=$PAX_BUILD/mpx6-install
 kernel= inputs= v1kernel=
