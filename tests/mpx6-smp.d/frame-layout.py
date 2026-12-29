@@ -91,16 +91,19 @@ def check(root):
     return why
 
 
+# The vector's load before the lock's call, with the line after it: the entry path reads the same word for the early
+# fault's code too, and the plants are this one's.
+LOCK = 'movq    %s, %%rdi\n        movq    %%rsp, %%rbx'
+
+
 def selftest(root):
     root = pathlib.Path(root)
     files = ['kernel/interrupts/interrupts.lu', 'boot/isr.S', 'kernel/user/user.lu', 'kernel/sched/sched.lu']
     plants = [('the tree as it is', None, None, None),
               ('a field before the vector', 'kernel/interrupts/interrupts.lu', '    rax: u64,\n    vector: u64,',
                '    rax: u64,\n    pad: u64,\n    vector: u64,'),
-              ('the lock handed the error code', 'boot/isr.S', 'movq    120(%rsp), %rdi',
-               'movq    128(%rsp), %rdi'),
-              ('the lock handed the frame\'s address', 'boot/isr.S', 'movq    120(%rsp), %rdi',
-               'movq    %rsp, %rdi'),
+              ('the lock handed the error code', 'boot/isr.S', LOCK % '120(%rsp)', LOCK % '128(%rsp)'),
+              ('the lock handed the frame\'s address', 'boot/isr.S', LOCK % '120(%rsp)', LOCK % '%rsp'),
               ('a continuation compare off by a word', 'boot/isr.S', 'cmpq    $0x103, 120(%rsp)',
                'cmpq    $0x103, 112(%rsp)'),
               ('kernel/user\'s vector word moved', 'kernel/user/user.lu', 'const W_VECTOR: u64 = 15',
