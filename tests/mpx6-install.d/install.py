@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-sys.dont_write_bytecode=True  # no tools/__pycache__ beside the composer it loads
+sys.dont_write_bytecode = True  # no tools/__pycache__ beside the composer it loads
 
 # The policy row in ui.py checks the names independently of this table.
 source_ui = (Path(__file__).resolve().parents[2] / 'user/install/ui.lu').read_text()
