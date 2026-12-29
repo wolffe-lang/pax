@@ -192,6 +192,9 @@ pax_wrmsr:
         ret
         .size pax_wrmsr, . - pax_wrmsr
 
+        /* 55 bytes never run: what follows sits where a routine of that size would put it. */
+        .skip 55, 0x90
+
         .globl pax_set_cr4
         .type pax_set_cr4, @function
 pax_set_cr4:
