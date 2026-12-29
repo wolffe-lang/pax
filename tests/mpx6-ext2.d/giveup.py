@@ -604,19 +604,21 @@ def main(argv):
     args.work.mkdir(parents=True, exist_ok=False)
     M["run"](["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", "-Werror", HERE / "giveup.c", "-o",
               args.work / "giveup"])
-    failed = 0
+    failed, seen = 0, {}
     for row in rows:
         try:
             text, extra, problem = boot(args, row)
             verdicts, fact = judge(row, text, extra, problem)
         except Exception as exc:
             verdicts, fact = [("END", "bad", "infrastructure: " + repr(exc)[:300])], ""
+        seen[row] = verdicts
         for b, k, x in verdicts:
             print(f"{b} {args.label} {row} {k} {x}", flush=True)
         print(f"FACTS {args.label} {row} {fact}", flush=True)
         ok = all(k == "ok" for _b, k, _x in verdicts)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
+    M["pace"](args.label, seen, "writes-6m-4", "writes-6m-1", "OTHER-at0")
     print(f"giveup {args.label}: {len(rows)} rows, {failed} failed", flush=True)
     return 1 if failed else 0
 

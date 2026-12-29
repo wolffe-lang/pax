@@ -54,7 +54,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TOOLS = ROOT / "tools"
 MIB = 1 << 20
-BOOT_S = 240
+# A boot's limit. The emulator runs the same kernel source up to 2.8 times slower at four processors when its code is
+# linked at other addresses (55 bytes never run, put before it, were enough), so a tight clock here fails a change for
+# where it was linked. The slowest boot measured, on the slowest of three hosts, took 398 s: half as much again. A guest
+# that stops prints nothing more and still fails, by name, at the limit; PACE (below) shows the time.
+BOOT_S = 600
 QUIT_S = 20
 SIZES = {"3m": 3072, "256k": 256}
 ROWS = ["blk-3m-1", "blk-3m-4", "blk-256k-1", "usb-3m-1", "usb-3m-4", "usb-256k-1"]
@@ -219,7 +223,9 @@ class Session:
             if self.q.poll() is not None:
                 break
             time.sleep(0.025)
-        raise RuntimeError("missing " + pattern_)
+        said = [x for x in self.text().splitlines() if x.strip()]
+        why = "QEMU ended first" if self.q.poll() is not None else f"{timeout} s went by, QEMU still running"
+        raise RuntimeError(f"missing {pattern_}: {why}; the guest's last line: {said[-1][:120] if said else 'none'}")
 
     def close(self):
         try:
@@ -242,6 +248,18 @@ class Session:
                 self.q.wait(timeout=60)
             finally:
                 self.temp.cleanup()
+
+
+def pace(label, seen, four, one, bound):
+    """The time to `bound`'s read at four processors over the same at one: read, not judged (BOOT_S has why)."""
+    at = [re.search(r"\bat_ms=(\d+)", x) for r in (four, one) for b, _k, x in seen.get(r, ()) if b == bound]
+    if len(at) == 2 and at[1] and int(at[1][1]) and not at[0]:
+        print(f"PACE {label} {four} no time, {one} {int(at[1][1]) / 1000:.1f} s: slow addresses have made the ratio 4.1 at "
+              f"most, and the limit is {BOOT_S * 1000 / int(at[1][1]):.1f}, so look for a stop first", flush=True)
+    if len(at) == 2 and all(at) and int(at[1][1]):
+        a, b = int(at[0][1]), int(at[1][1])
+        print(f"PACE {label} {four} {a / 1000:.1f} s, {one} {b / 1000:.1f} s, ratio {a / b:.2f} "
+              "(under 1: the cache was swept early; 1.7 to 2.3 usual; 3 and more: linked at slow addresses)", flush=True)
 
 
 def facts(text, mode):
@@ -491,6 +509,14 @@ def selftest():
         bad.append("the rule file")
     if pattern(3, ord("0")) != bytes([48, 61, 74]):
         bad.append("the pattern")
+    import contextlib, io
+    a, b = [("OTHER-after1", "ok", "bytes=1048576 errno=0 at_ms=133842")], [("OTHER-after1", "ok", "bytes=1048576 errno=0 at_ms=53190")]
+    for seen, want in (({"4": a, "1": b}, "4 133.8 s, 1 53.2 s, ratio 2.52 "), ({"4": [("OTHER-after1", "bad", "no read")], "1": b}, "the limit is 11.3, so look for a stop first"), ({"1": b}, "")):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pace("t", seen, "4", "1", "OTHER-after1")
+        if (want not in out.getvalue()) if want else out.getvalue():
+            bad.append(f"the time at four processors over one: {out.getvalue()!r}")
     return bad
 
 
@@ -525,19 +551,21 @@ def main(argv):
     args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=False)
     run(["cc", "-static", "-no-pie", "-O1", "-Wall", "-Wextra", "-Werror", HERE / "mapped.c", "-o", args.work / "mapped"])
-    failed = 0
+    failed, seen = 0, {}
     for row in rows:
         try:
             text, problem = boot(args, row)
             verdicts, fact = judge(row, text, problem)
         except Exception as exc:
             verdicts, fact = [("END", "bad", "infrastructure: " + repr(exc)[:300])], ""
+        seen[row] = verdicts
         for bound, verdict, x in verdicts:
             print(f"{bound} {args.label} {row} {verdict} {x}", flush=True)
         print(f"FACTS {args.label} {row} {fact}", flush=True)
         ok = all(v == "ok" for _b, v, _x in verdicts)
         print(("PASS " if ok else "FAIL ") + row, flush=True)
         failed += not ok
+    pace(args.label, seen, "blk-3m-4", "blk-3m-1", "OTHER-after1")
     print(f"mapped {args.label}: {len(rows)} rows, {failed} failed", flush=True)
     return 1 if failed else 0
 
