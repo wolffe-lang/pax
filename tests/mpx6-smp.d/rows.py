@@ -140,6 +140,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            over the processors) between the probe's reads `ret-0` and `ret-1`, around 2,000 getppid
                            calls with nothing pending: F grown by at least 95% of the calls (the window's other
                            returns, its reads' calls and ticks, only add).
+              RET-MASK     (judged when the probe printed `SMP-RETMASK done` or a `mask-0` read) a mask change with no
+                           signal pending asks for no walk, and one that lets a pending signal through asks for it:
+                           of 2,000 changing rt_sigprocmask calls with nothing pending F grown by at least 95%; and
+                           20 signals raised while blocked, the thread's own (tgkill) and the process's (kill) in
+                           turn, two calls made meanwhile so that a walk has found nothing and cleared the words,
+                           each held back until the unblocking call and taken by the time that call has returned.
   cap2        SMP-DEAD     three exit_groups from a group's main thread with its siblings spinning, one on the
                            other processor that runs threads: status 0x700 each within 2 s, and none of the
                            group's threads current on any processor in ten looks after (kernel/sched's
@@ -542,7 +548,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES', 'KLOCK-WAIT-COUNT', 'KLOCK-FREE-COUNT', 'KLOCK-WAIT-ZERO',
         'KLOCK-WAIT-SAMPLE',
         'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-LEDGER', 'KLOCK-HELD-FUTEX', 'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST',
-        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF', 'RET-FAST', 'SIG-PROMPT',
+        'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF', 'RET-FAST', 'RET-MASK', 'SIG-PROMPT',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
         'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE',
@@ -764,6 +770,7 @@ FUTEX_OUTCOMES = ('wake0', 'wake', 'woken', 'eagain', 'passed', 'parked', 'timed
 # `ret_fast`), summed over the processors; absent before the fast way (None). RET-FAST wants F to grow by RET_PCT
 # percent of the probe's calls at least.
 RET_PCT = 95
+MASK_SAMPLES = 20  # RET-MASK: the signals raised while blocked, the thread's and the process's in turn
 # SIG-PROMPT (the sigprompt kind): each case and the signal it sends, the raises of each, the calls past the count read
 # as the raise returned that the loop's handler may run at, and the microseconds the spinner's may take (timed)
 SP_CASES = (('call thread', 10), ('call process', 12), ('spin thread', 10), ('spin process', 12))
@@ -3454,8 +3461,42 @@ elif a.kind in ('nosmp', 'one', 'cap1', 'detail'):
         else:
             ok('RET-FAST', f'over the window {fast} returns fast and {full} walked for {calls} calls '
                            f'(at least {want} fast wanted)')
+    # RET-MASK: the mask changes between the reads `mask-0` and `mask-1`, nothing pending; then the signals raised while
+    # blocked. Silent for a probe before them.
+    if 'SMP-RETMASK' in text or 'mask-0' in fxr:
+        done = re.search(r'^SMP-RETMASK done calls (\d+)$', text, re.M)
+        mwhy = [] if done else ['no `SMP-RETMASK done calls N`']
+        for k in ('mask-0', 'mask-1'):
+            h = fxr.get(k)
+            if h is None:
+                mwhy.append(f'no `{k}` read')
+            elif isinstance(h, str):
+                mwhy.append(f'`{k}`: {h}')
+            elif h['ways'] is None:
+                mwhy.append(f'`{k}`: no `klock-held ret-ways` line')
+        got = re.findall(r'^SMP-RETMASK sample (\d+) (thread|process) start (\d+) held (\d+) after (\d+)$', text, re.M)
+        if [(int(g[0]), g[1]) for g in got] != [(k, 'process' if k % 2 else 'thread') for k in range(MASK_SAMPLES)]:
+            mwhy.append(f'{len(got)} raises printed in order, {MASK_SAMPLES} wanted, the thread\'s and the process\'s in turn')
+        for k, kind, start, held, after in got:
+            if held != start:
+                mwhy.append(f'raise {k} ({kind}): taken while blocked')
+            elif int(after) != int(start) + 1:
+                mwhy.append(f'raise {k} ({kind}): not taken when the unblocking call had returned')
+        if done and not any('mask-' in w for w in mwhy):
+            calls = int(done[1])
+            fast, full = (fxr['mask-1']['ways'][w] - fxr['mask-0']['ways'][w] for w in ('fast', 'full'))
+            want = (calls * RET_PCT + 99) // 100
+            if fast < want:
+                mwhy.insert(0, f'over the window {fast} returns fast and {full} walked for {calls} mask changes with nothing '
+                               f'pending: fewer than {want} fast')
+        if mwhy:
+            fail('RET-MASK', mwhy[0], mwhy[1:])
+        else:
+            ok('RET-MASK', f'over the window {fast} returns fast and {full} walked for {calls} mask changes with nothing pending '
+                           f'(at least {want} fast wanted); {len(got)} signals raised while blocked, each held back and then '
+                           f'taken by the unblocking call\'s return')
     not_asked([r for r in ROWS
-               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX', 'RET-FAST',
+               if r not in (row, 'SMP-REFUSE', 'KLOCK-WAIT-SAMPLE', 'KLOCK-HELD-SAMPLE', 'KLOCK-HELD-FUTEX', 'RET-FAST', 'RET-MASK',
                             'KLOCK-HELD-CALLS', 'KLOCK-HELD-HIST', 'KLOCK-HELD-INNER', 'KLOCK-DETAIL-OFF')
                and not (r == 'KLOCK-WAIT-ZERO' and a.kind != 'cap1')],
               'one processor: not asked')
