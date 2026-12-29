@@ -3254,7 +3254,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
             known = block.seen(part)
             if !known {
                 let dev = volume.dev_of(v)
-                let lacks = volume.write_lacks(v, ino, off, k)
+                let lacks: u64 = 0
                 if lacks != 0 && block.lookup(dev, lacks, volume.block_size(v), true) {
                     let _h = block.keep(dev, lacks, volume.block_size(v))
                     block.pump(block.disk_of(dev))
