@@ -272,7 +272,13 @@ int main(int argc, char **argv) {
     } else {
         uid_t uid = !strcmp(op, "other") ? 1001 : 1000;
         CHECK(getuid() == uid && geteuid() == uid && tcgetsid(0) == getsid(0) && tcgetpgrp(0) == getpgrp());
-        if (!strcmp(op, "other") || !strcmp(op, "forced")) {
+        if (!strcmp(op, "open")) {
+            for (int i = 0; i < 3; i++) {
+                int fd = device(i);
+                printf("SEAT open %s %d\n", names[i], fd < 0 ? errno : 0);
+                if (fd >= 0) CHECK(close(fd) == 0);
+            }
+        } else if (!strcmp(op, "other") || !strcmp(op, "forced")) {
             refused();
         } else if (!strcmp(op, "pty")) {
             pty_session();
@@ -321,8 +327,10 @@ int main(int argc, char **argv) {
                 input();
             } else if (!strcmp(op, "next")) {
                 hold();
+                puts("SEAT next");
                 CHECK(close(open(READY, O_CREAT | O_EXCL | O_WRONLY, 0600)) == 0);
-                sync_console("SEAT next");
+                char b;
+                CHECK(read(0, &b, 1) == 1 && b == '\n');
                 input();
             } else if (!strcmp(op, "spawn")) {
                 hold();

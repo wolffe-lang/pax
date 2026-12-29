@@ -156,6 +156,17 @@ def boot(r, work, trial):
         if not con.wait(r'\$ $', 10):
             raise RuntimeError('no prompt after sudo')
         r.ok(row, 'different account in the same console session refused')
+        row = 'seat.open'
+        con.type('/bin/seat open')
+        for device in ('display0', 'keys0', 'mouse0'):
+            seen = con.wait(r'^SEAT open /dev/%s (\d+)$' % device, 10)
+            if not seen:
+                raise RuntimeError('no open result for ' + device)
+            errno = int(seen[1])
+            (r.bad if errno else r.ok)('seat.open.' + device, 'foreground open errno=%d' % errno)
+        need(con, 'SEAT ok open')
+        if not con.wait(r'\$ $', 10):
+            raise RuntimeError('no prompt after opens')
         for mode in ('pty', 'foreground', 'background', 'switch', 'pass', 'exclusive', 'spawn'):
             row = 'seat.' + mode
             simple(con, mode)
