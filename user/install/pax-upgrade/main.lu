@@ -516,7 +516,7 @@ fn arm(mut u: Up, reboot: bool, allow_removals: bool) -> int {
     if !got_conf { return refuse("arm", "the ESP's {ESP_CONF} cannot be read on {dev}") }
     // Either menu an installer wrote: the one without the maintenance entry stays on the disk after an upgrade that was
     // cut or refused. It is armed, and put back, as it is.
-    if conf != profile_config_text(uuid, profile) && conf != profile_config_text_single(uuid, profile) {
+    if conf != profile_config_text(uuid, profile) {
         return refuse("arm", "the ESP's {ESP_CONF} is not the installer's text (edited?); it is never merged: put the installer's back, or upgrade with the stick")
     }
     let need = size + APPLY_RESERVE
