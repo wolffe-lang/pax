@@ -3504,7 +3504,9 @@ elif a.kind in ('nosmp', 'one', 'cap1', 'detail'):
         for k, kind, start, held, after in got:
             if held != start:
                 mwhy.append(f'raise {k} ({kind}): taken while blocked')
-            elif int(after) != int(start) + 1:
+            elif int(after) > int(start) + 1:
+                mwhy.append(f'raise {k} ({kind}): {int(after) - int(start)} signals taken at the unblocking call, one wanted')
+            elif after == start:
                 mwhy.append(f'raise {k} ({kind}): not taken when the unblocking call had returned')
         if done and not any('mask-' in w for w in mwhy):
             calls = int(done[1])

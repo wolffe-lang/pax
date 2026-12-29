@@ -4691,6 +4691,8 @@ case('one: a thread\'s signal not taken once unblocked (the plant nomask): red',
      why=r'raise 4 \(thread\): not taken')
 case('one: a process\'s signal not taken once unblocked: red', rm_text(bad=(5, 0, 0)), O1, ONE_OK | FXR | RFR, RMR,
      why=r'raise 5 \(process\): not taken')
+case('one: two signals taken at one unblocking call: red', rm_text(bad=(5, 0, 2)), O1, ONE_OK | FXR | RFR, RMR,
+     why=r'raise 5 \(process\): 2 signals taken at the unblocking call, one wanted')
 case('one: a signal taken while blocked: red', rm_text(bad=(7, 1, 1)), O1, ONE_OK | FXR | RFR, RMR, why=r'raise 7 \(process\): taken while blocked')
 case('one: nineteen raises printed: red', rm_text(samples=19), O1, ONE_OK | FXR | RFR, RMR, why=r'19 raises printed in order, 20 wanted')
 case('one: the second mask read missing: red', rm_text(reads=('mask-0',)), O1, ONE_OK | FXR | RFR, RMR, why=r'no `mask-1` read')
