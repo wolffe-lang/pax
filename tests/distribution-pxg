@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""The package client's two copies, /bin/pxg and the recovery copy /usr/lib/pax-recovery/pxg.
+
+    tests/distribution-pxg image ARCHIVE.cpio CLIENT     PAIR-image: a packed image's archive
+    tests/distribution-pxg installed ROOT.img CLIENT     PAIR-install: an installed root and its manifest
+    tests/distribution-pxg selftest
+
+CLIENT is the program tools/mkpxg built. Both copies are its bytes, root's, 0755, and each is a file of its own: the
+client refuses a pair that is linked. PID 1 and the client also refuse a directory above them that is not root's or
+that others may write. ROOT.img is an ext2, ext3 or ext4 image, read with the host's debugfs through tools/e2tree.
+"""
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+import contextlib
+import hashlib
+import io
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[1]
+COPIES = ('bin/pxg', 'usr/lib/pax-recovery/pxg')
+FOLDERS = ('bin', 'usr', 'usr/lib', 'usr/lib/pax-recovery')
+MANIFEST = '/etc/pax-install/manifest'
+
+
+def need(ok, what):
+    if not ok:
+        raise ValueError(what)
+
+
+def archive(blob):
+    """A newc archive's rows: name -> (mode, uid, gid, links, data)."""
+    rows, at = {}, 0
+    while True:
+        head = blob[at:at + 110]
+        need(head[:6] == b'070701', 'not a newc archive')
+        f = [int(head[i:i + 8], 16) for i in range(6, 110, 8)]
+        name = blob[at + 110:at + 110 + f[11] - 1].decode()
+        start = (at + 110 + f[11] + 3) & ~3
+        if name == 'TRAILER!!!':
+            return rows
+        need(name not in rows, name + ' twice')
+        rows[name] = (f[1], f[2], f[3], f[4], blob[start:start + f[6]])
+        at = (start + f[6] + 3) & ~3
+
+
+def image(rows, client):
+    """PAIR-image on archive()'s rows."""
+    for name in COPIES:
+        need(name in rows, f'{name} is not in the image')
+        mode, uid, gid, links, data = rows[name]
+        need(mode & 0o170000 == 0o100000, f'{name} is no regular file (mode {mode:o})')
+        need(links == 1, f'{name} has {links} links, not a file of its own')
+        need(mode == 0o100755, f'{name} has mode {mode & 0o7777:04o}, not 0755')
+        need((uid, gid) == (0, 0), f'{name} belongs to {uid}:{gid}')
+        need(data == client, f'{name} is not the client that was built')
+    for name in FOLDERS:
+        need(name in rows, f'{name} is not in the image')
+        need(rows[name][:3] == (0o40755, 0, 0), f'{name} is not a 0755 directory of root\'s')
+    extra = [n for n in rows if n.startswith('usr/lib/pax-recovery/') and n not in COPIES]
+    need(not extra, 'the recovery directory holds more: ' + ' '.join(extra))
+
+
+def installed(tree, manifest, client):
+    """PAIR-install on tools/e2tree's rows (path -> fields) and the text of the installed manifest."""
+    digest = hashlib.sha256(client).hexdigest()
+    listed = {l.split(' ', 6)[6]: l.split(' ', 6)[:6] for l in manifest.splitlines()[6:]}
+    for name in COPIES:
+        path = '/' + name
+        need(path in tree, f'{path} is not on the installed root')
+        kind, mode, uid, gid, links = tree[path][1:6]
+        need(kind == 'reg', f'{path} is no regular file ({kind})')
+        need(links == '1', f'{path} has {links} links, not a file of its own')
+        need(int(mode, 8) == 0o755, f'{path} has mode {mode}, not 0755')
+        need((uid, gid) == ('0', '0'), f'{path} belongs to {uid}:{gid}')
+        need(tree[path][-1] == digest, f'{path} is not the client that was built')
+        need(listed.get(path) == ['f', '0755', '0', '0', str(len(client)), digest], f'{path} is not in the manifest as installed')
+    for name in FOLDERS:
+        path = '/' + name
+        need(path in tree, f'{path} is not on the installed root')
+        need(tree[path][1] == 'dir' and int(tree[path][2], 8) == 0o755 and tree[path][3:5] == ['0', '0'],
+             f'{path} is not a 0755 directory of root\'s')
+        need(path in listed and listed[path][0] == 'd', f'{path} is not in the manifest')
+
+
+def read_root(root):
+    """An installed root's tree and manifest."""
+    with tempfile.TemporaryDirectory(prefix='pxg-pair-') as scratch:
+        direct = Path(scratch) / 'e2fs'
+        direct.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        direct.chmod(0o755)
+        e2tree = SourceFileLoader('pair_e2tree', str(REPO / 'tools/e2tree')).load_module()
+        e2tree.E2FS = str(direct)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            need(e2tree.main(['e2tree', str(root)]) == 0, 'the installed root cannot be listed')
+    tree = {l.split('\t')[0]: l.split('\t') for l in out.getvalue().splitlines()}
+    need(MANIFEST in tree, 'the installed root has no manifest')
+    text = subprocess.run(['debugfs', '-R', 'cat ' + MANIFEST, str(root)], check=True, capture_output=True).stdout
+    need(hashlib.sha256(text).hexdigest() == tree[MANIFEST][-1], 'the manifest was not read whole')
+    return tree, text.decode()
+
+
+def selftest():
+    client = b'the client\n'
+    digest = hashlib.sha256(client).hexdigest()
+    good = {n: (0o40755, 0, 0, 2, b'') for n in FOLDERS} | {n: (0o100755, 0, 0, 1, client) for n in COPIES}
+    spare = COPIES[1]
+    broken = [
+        ('missing', lambda r: r.pop(spare), 'not in the image'),
+        ('symbolic link', lambda r: r.update({spare: (0o120777, 0, 0, 1, b'../../../bin/pxg')}), 'no regular file'),
+        ('hard link', lambda r: r.update({spare: (0o100755, 0, 0, 2, client)}), '2 links'),
+        ('mode 0775', lambda r: r.update({spare: (0o100775, 0, 0, 1, client)}), 'mode 0775'),
+        ('set-user-ID', lambda r: r.update({spare: (0o104755, 0, 0, 1, client)}), 'mode 4755'),
+        ('owner', lambda r: r.update({spare: (0o100755, 1000, 0, 1, client)}), 'belongs to 1000:0'),
+        ('other bytes', lambda r: r.update({spare: (0o100755, 0, 0, 1, b'another\n')}), 'not the client'),
+        ('client missing', lambda r: r.pop(COPIES[0]), 'bin/pxg is not in the image'),
+        ('open directory', lambda r: r.update({FOLDERS[3]: (0o40777, 0, 0, 2, b'')}), '0755 directory'),
+        ('stray file', lambda r: r.update({FOLDERS[3] + '/old': (0o100755, 0, 0, 1, b'')}), 'holds more')]
+    image(good, client)
+
+    def on_disk(rows):
+        kinds = {0o040000: 'dir', 0o100000: 'reg', 0o120000: 'lnk'}
+        tree, lines = {}, ['x'] * 6
+        for name, (mode, uid, gid, links, data) in rows.items():
+            kind = kinds[mode & 0o170000]
+            sha = hashlib.sha256(data).hexdigest()
+            tree['/' + name] = ['/' + name, kind, f'{mode & 0o7777:o}', str(uid), str(gid), str(links),
+                                str(len(data)), '-' if kind == 'dir' else sha]
+            lines.append(f'{kind[0] if kind == "dir" else "f"} {mode & 0o7777:04o} {uid} {gid} '
+                         f'{0 if kind == "dir" else len(data)} {"-" if kind == "dir" else sha} /{name}')
+        return tree, '\n'.join(lines) + '\n'
+
+    installed(*on_disk(good), client)
+    for label, change, says in broken:
+        rows = dict(good)
+        change(rows)
+        for row, judge in (('image', lambda: image(rows, client)), ('install', lambda: installed(*on_disk(rows), client))):
+            if row == 'install' and label == 'stray file':
+                continue  # what the image does not ship, an installed root may have from its owner
+            try:
+                judge()
+            except ValueError as error:
+                text = str(error).replace('mode 775', 'mode 0775').replace('on the installed root', 'in the image')
+                need(says in text, f'{row}: {label} was refused for another reason: {error}')
+            else:
+                raise ValueError(f'{row}: {label} was accepted')
+    tree, manifest = on_disk(good)
+    for label, text in (('row missing', '\n'.join(l for l in manifest.splitlines() if not l.endswith(spare))),
+                        ('row of other bytes', manifest.replace(digest, '0' * 64))):
+        try:
+            installed(tree, text, client)
+        except ValueError as error:
+            need('manifest as installed' in str(error), f'{label}: {error}')
+        else:
+            raise ValueError(f'a manifest with a {label} was accepted')
+    print(f'PASS PAIR-selftest: a sound pair accepted, {len(broken)} broken images, {len(broken) - 1} broken roots and 2 manifests refused')
+
+
+def main(argv):
+    try:
+        if argv == ['selftest']:
+            selftest()
+        elif len(argv) == 3 and argv[0] == 'image':
+            image(archive(Path(argv[1]).read_bytes()), Path(argv[2]).read_bytes())
+            print(f'PASS PAIR-image: {argv[1]}: the client and its recovery copy, two files of the same bytes, root\'s, 0755')
+        elif len(argv) == 3 and argv[0] == 'installed':
+            installed(*read_root(Path(argv[1])), Path(argv[2]).read_bytes())
+            print('PASS PAIR-install: the client and its recovery copy on the installed root and in its manifest')
+        else:
+            sys.stderr.write(__doc__)
+            return 2
+    except ValueError as error:
+        print(f'FAIL PAIR-{ {"image": "image", "installed": "install"}.get(argv[0], "selftest")}: {error}')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
