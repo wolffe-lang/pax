@@ -242,6 +242,7 @@ const C_ANSWERS: u64 = 27 // px59: bytes of the screen's answers typed into the 
 const C_UNANSWERED: u64 = 28 // px59: bytes of the screen's answers dropped (input last from COM1, or none yet)
 
 const C_ENTRY: u64 = 29 // Alt decimal/AltGr hex: bit32 pending, low32 accumulator
+const C_COM1_SAID: u64 = 37 // `com1_irq` said once that the UART keeps its line up for nothing
 const C_ISPEED: u64 = 38 // termios2's numeric input baud
 const C_OSPEED: u64 = 39 // termios2's numeric output baud
 // px111: a pty slave's own words (the console's stay 0)
@@ -2190,12 +2191,24 @@ pub fn kbd_vector() -> u64 {
     timer.MASTER_BASE + KBD_LINE
 }
 
-/// Vector 36 or 33 (kernel/interrupts): drain the source into the line
-/// discipline, then acknowledge the 8259. kernel/interrupts wakes a
-/// waiting reader when `readable` says so.
-pub fn irq(v: u64) {
-    pointer_drain() // px117: the pointers' reports before these bytes
-    if v == com1_vector() {
+/// How often `com1_irq` looks at both ways before it lets other interrupts
+/// in: 16 fillings of the transmit FIFO. No byte is lost at the bound.
+const COM1_ROUNDS: u64 = 16
+
+/// COM1's interrupt. The 8259's line 4 is edge-triggered, and the UART holds
+/// it up for as long as it has any reason to interrupt: a byte that comes
+/// after the last look at the receiver, before the transmitter's own reason
+/// is gone, finds the line up and makes no edge. So both ways are looked at
+/// again until the UART says that nothing is pending (IIR): the line is down
+/// then, and whatever comes later is an edge. After COM1_ROUNDS with more to
+/// do, the line is taken down and offered again (`serial.rearm`), which is an
+/// edge too. A UART that still has a reason after a round that found nothing
+/// to take or send is said once and left: a new edge would come back here
+/// for ever.
+fn com1_irq() {
+    var rounds: u64 = 0
+    loop {
+        var did = false
         var n: u64 = 0
         while serial.ready() && n < 4096 {
             let b = serial.receive()
@@ -2204,9 +2217,32 @@ pub fn irq(v: u64) {
                 typed_at(1)
                 input(CON, b)
             }
+            did = true
             n += 1
         }
-        serial.tx_irq() // px129: the transmit FIFO refilled from the ring
+        if serial.tx_irq() { did = true } // px129: the transmit FIFO refilled from the ring
+        if !serial.pending() { return }
+        rounds += 1
+        if rounds < COM1_ROUNDS { continue }
+        if did {
+            serial.rearm()
+        } else if sv(CON, C_COM1_SAID) == 0 {
+            put_sv(CON, C_COM1_SAID, 1)
+            log.put("console: com1 keeps its interrupt up with nothing to take or send, iir ")
+            log.hex(serial.cause() as u64)
+            log.end()
+        }
+        return
+    }
+}
+
+/// Vector 36 or 33 (kernel/interrupts): drain the source into the line
+/// discipline, then acknowledge the 8259. kernel/interrupts wakes a
+/// waiting reader when `readable` says so.
+pub fn irq(v: u64) {
+    pointer_drain() // px117: the pointers' reports before these bytes
+    if v == com1_vector() {
+        com1_irq()
     } else {
         var n: u64 = 0
         while inp(KBD_CMD) & KBD_OBF != 0 && n < 64 {
