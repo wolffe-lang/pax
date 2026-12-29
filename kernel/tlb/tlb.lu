@@ -142,7 +142,8 @@ pub fn answer() {
 
 
 // One IF-clear, non-scheduling batch per processor. Header words: active,
-// PML4, first VA, pages, frame count, saved flags, two reserved; then 256 frames.
+// PML4, first VA, pages, frame count, saved flags, an address whose upper
+// entry was cleared (`batch_upper`; 0: none), one reserved; then 256 frames.
 fn batch_base() -> u64 {
     if percpu.index() >= BATCH_CPUS {
         panic.fail("tlb: batch processor outside the reservation ", percpu.index())
@@ -187,11 +188,17 @@ pub fn batch_begin(pml4: u64) {
     batch_put(3, 0)
     batch_put(4, 0)
     batch_put(5, saved)
+    batch_put(6, 0)
 }
 
 fn batch_flush() {
     let n = batch_get(3)
-    if n == 0 { return }
+    let upper = batch_get(6)
+    batch_put(6, 0) // the request below drops every upper entry of the space, whichever it is
+    if n == 0 {
+        if upper != 0 { request(INVLPG, upper, batch_get(1), false) }
+        return
+    }
     let first = batch_get(2)
     request(RANGE, first | n - 1, batch_get(1), first >= KERNEL_HALF)
     // No retained frame is reusable until request has every target's answer.
@@ -217,6 +224,16 @@ pub fn batch_page(pml4: u64, va: u64) {
     }
     if batch_get(3) == 0 { batch_put(2, va) }
     batch_put(3, batch_get(3) + 1)
+}
+
+/// An entry above the page tables was cleared for addresses at `va`, a user's (kernel/paging's `unlink_tables`): the
+/// batch asks at least once more before it ends. A range's request is enough for that too: INVLPG of any address drops
+/// all the upper entries a processor keeps for the space it runs, and a reload of CR3 does (kernel/paging's `drop_tables`).
+pub fn batch_upper(pml4: u64, va: u64) {
+    if ipi.count() < 2 { return }
+    batch_check(pml4)
+    if va == 0 || va >= KERNEL_HALF { panic.fail("tlb: an upper entry outside the user half ", va) }
+    batch_put(6, va)
 }
 
 /// Queue the caller-owned frame of the page just collected; borrowed frames
