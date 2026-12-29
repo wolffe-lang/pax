@@ -255,15 +255,17 @@ class Session:
 
 
 def pace(label, seen, four, one, bound):
-    """The time to `bound`'s read at four processors over the same at one: read, not judged (BOOT_S has why)."""
+    """The time to `bound`'s read at four processors over the same at one: read, not judged (BOOT_S has why). Four pairs of
+    boots under the emulator had 1.13 to 1.32, on two hosts. Before a read asked only for what the cache holds (pax#1208)
+    it was 1.7 to 2.3, and up to 4.1 where the code was linked at slow addresses."""
     at = [re.search(r"\bat_ms=(\d+)", x) for r in (four, one) for b, _k, x in seen.get(r, ()) if b == bound]
     if len(at) == 2 and at[1] and int(at[1][1]) and not at[0]:
-        print(f"PACE {label} {four} no time, {one} {int(at[1][1]) / 1000:.1f} s: slow addresses have made the ratio 4.1 at "
-              f"most, and the limit is {BOOT_S * 1000 / int(at[1][1]):.1f}, so look for a stop first", flush=True)
+        print(f"PACE {label} {four} no time, {one} {int(at[1][1]) / 1000:.1f} s: the ratio is 1.1 to 1.3 as a rule, "
+              f"and the limit is {BOOT_S * 1000 / int(at[1][1]):.1f}, so look for a stop first", flush=True)
     if len(at) == 2 and all(at) and int(at[1][1]):
         a, b = int(at[0][1]), int(at[1][1])
         print(f"PACE {label} {four} {a / 1000:.1f} s, {one} {b / 1000:.1f} s, ratio {a / b:.2f} "
-              "(under 1: the cache was swept early; 1.7 to 2.3 usual; 3 and more: linked at slow addresses)", flush=True)
+              "(1.1 to 1.3 usual; 2 and more: look at ONCE, a block may be asked for again and again)", flush=True)
 
 
 def facts(text, mode):
