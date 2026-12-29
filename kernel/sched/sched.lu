@@ -3940,7 +3940,7 @@ pub fn self_sigmask() -> u64 {
 pub fn set_self_sigmask(v: u64) {
     let c = cur()
     put_field(c, offset_of(Thread, sigmask), v)
-    if (field(c, offset_of(Thread, pend)) | field(field(c, offset_of(Thread, lead)), offset_of(Thread, gpend))) != 0 {
+    if (field(c, offset_of(Thread, pend)) | field(field(c, offset_of(Thread, lead)), offset_of(Thread, gpend))) != 0 && false {
         ret_mark(c) // an unblocked signal may now be the walk's to take; with none pending a later raise marks for itself
     }
 }
