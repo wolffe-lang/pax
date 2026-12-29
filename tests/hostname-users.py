@@ -32,9 +32,9 @@ ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 USER = 'pax'
 EXPECTED = ('PAX', '0.0.1', '#1 px12')
 CPUS = (1,) if os.environ.get('PAX_HOSTNAME_DRAFT') == '1' else (1, 4)
-# The short take: the name that is not ASCII, and the two upgrades with the installs they start from.
+# Short takes: the name that is not ASCII, and the two upgrades with the installs they start from; or the prompts alone.
 SCOPE = os.environ.get('PAX_HOSTNAME_DRAFT_SCOPE', 'all')
-if SCOPE not in ('all', 'utf8-upgrade'):
+if SCOPE not in ('all', 'utf8-upgrade', 'prompts'):
     sys.exit(f'unknown hostname rows {SCOPE}')
 
 
@@ -297,8 +297,10 @@ def session(cpu, kind, name):
     add(rows, 'etc/shadow', shadow, 0o600)
     # The first shell changes the persistent file only after boot and login.
     # Console and SSH observe the running name, with HOSTNAME unset.
-    shrc = rows['etc/shrc'][3].decode()
-    add(rows, 'etc/shrc', "printf 'wrong-live\\n' > /etc/hostname\n" + shrc)
+    # So does root's shell under sudo: a prompt that shows the name took it from
+    # the kernel, not from the file it falls back to when the kernel serves none.
+    shrc = "printf 'wrong-live\\n' > /etc/hostname\n" + rows['etc/shrc'][3].decode()
+    add(rows, 'etc/shrc', shrc)
     rows['home/pax/.ssh'] = (0o40700, 1000, 1000, b'')
     add(rows, 'home/pax/.ssh/authorized_keys', key.with_suffix('.pub').read_bytes(), 0o600, 1000, 1000)
     config = rows['etc/burrowd/burrowd_config'][3].decode()
@@ -485,6 +487,8 @@ def attempt(label, cpu, fn, *args):
 
 
 def wanted(label):
+    if SCOPE == 'prompts':
+        return label in ('underscore', 'utf8')
     return SCOPE == 'all' or label in ('utf8', 'scripted', 'custom', 'upgrade-present', 'upgrade-absent')
 
 
@@ -498,6 +502,8 @@ for cpu in CPUS:
         if wanted(label):
             disks[label] = attempt(label, cpu, fn, *args)
     for label, disk, name in (('present', 'custom', 'PRESERVE'), ('absent', 'scripted', 'ABSENT')):
+        if disk not in disks:
+            continue
         if disks[disk] is not None:
             attempt('upgrade-' + label, cpu, upgrade, label, disks[disk])
         else:
@@ -515,7 +521,9 @@ expected = {'HOST-CLI-IDENTITY', *CLI, 'HOST-INSTALL-NO-QUESTION', 'HOST-INSTALL
 expected |= {'HOST-INSTALL-MANIFEST-' + kind for kind in ('scripted', 'piped', 'custom', 'default')}
 expected |= {f'HOST-{group}-{kind}' for group in ('LOGIN', 'CONSOLE', 'SSH', 'SUDO')
              for kind in ('underscore', 'utf8')}
-if SCOPE != 'all':
+if SCOPE == 'prompts':
+    expected = {name for name in expected if name.endswith(('-underscore', '-utf8'))}
+elif SCOPE != 'all':
     expected = {name for name in expected if name.endswith(('-utf8', '-custom', '-scripted', '-SCRIPTED', '-CUSTOM', '-REJECT'))
                 or name.startswith('HOST-UPGRADE-') or name == 'HOST-INSTALL-NO-QUESTION'}
 if RESULT.keys() != {(cpu, name) for cpu in CPUS for name in expected}:
