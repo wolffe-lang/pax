@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Package cache wiring. Oracle image recipes are not runner installations."""
+import json
 from pathlib import Path
 import re
 import sys
@@ -7,7 +8,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / '.github/workflows'
 LOCAL_ACTIONS = ROOT / '.github/actions'
-DIRECT = re.compile(r'\bapt(?:-get)?\b[^\n;&|]*\b(?:install|update)\b|\btools/apt-update\b')
+DIRECT = re.compile(r'\bapt(?:-get)?\b[^\n;&|]*\b(?:install|update)\b|\btools/apt-update(?![-\w])')
+KEY = "pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}"
+CACHE = '${{ runner.temp }}/pax-runner-debs'
+INSTALL = re.compile(r'^          python3 -I tools/ci-packages install "\$RUNNER_TEMP/pax-runner-debs" ([a-z0-9+. -]+)$', re.M)
+RESTORE = '      - uses: actions/cache/restore@v4\n        with:\n          path: ' + CACHE + '\n          key: ' + KEY
+PLAN_ONLY = {'plan', 'tier', 'nightly-red', 'census', 'macos-run', 'runner-packages'}
 
 
 def bare(text):
@@ -29,4 +35,54 @@ assert bare('run: sudo apt-get -q install package') == [1]
 assert bare('          apt update -q') == [1]
 assert bare('# apt-get update') == []
 assert bare('run: tools/ci-packages install /cache package') == []
-sys.exit(bool(bad))
+assert bare('run: python3 -I tests/apt-update-selftest') == []
+
+
+def check(text, sets):
+    errors, seen = [], set()
+    head, text = text.split('\njobs:\n', 1)
+    if re.search(r'^  push:\n    branches: \[trunk\]\n(?:[ \t]*\n|  [\w-]+:)', head, re.M) is None:
+        errors.append('the trunk push must not filter paths before warming its key')
+    chunks = re.split(r'(?m)^  ([\w-]+):\n', text)
+    jobs = dict(zip(chunks[1::2], chunks[2::2]))
+    for name, job in jobs.items():
+        calls = list(INSTALL.finditer(job))
+        if name in PLAN_ONLY:
+            if calls or '    needs: [plan, runner-packages]\n' in job:
+                errors.append(f'{name}: does not need runner packages')
+            continue
+        match = calls[0] if len(calls) == 1 else None
+        if (not match or '    needs: [plan, runner-packages]\n' not in job
+                or job.count(RESTORE) != 1 or job.index(RESTORE) > match.start()
+                or re.search(r'(?m)^          restore-keys:', job)):
+            errors.append(f'{name}: missing the exact restore and one locked install')
+        else:
+            seen.add(' '.join(sorted(match[1].split())))
+    if seen != sets:
+        errors.append(f'workflow and lock disagree on {len(seen ^ sets)} package sets')
+    warm = jobs.get('runner-packages', '')
+    if ("    if: needs.plan.outputs.packages == 'yes'\n" not in warm
+            or warm.count(KEY) != 2 or warm.count(CACHE) != 2 or 'restore-keys:' in warm
+            or warm.count('actions/cache/save@v4') != 1 or warm.count('actions/cache/restore@v4') != 1
+            or warm.count("if: steps.runner-debs.outputs.cache-hit != 'true'") != 2
+            or 'python3 -I tools/ci-packages fill ' not in warm
+            or "if: github.event_name == 'schedule'\n        run: python3 -I tools/ci-packages check-all " not in warm
+            or text.count('tools/ci-packages fill ') != 1):
+        errors.append('one exact-key warmer must be selected by the plan and check the scheduled image')
+    return errors
+
+
+workflow = (WORKFLOWS / 'ci.yml').read_text()
+lock = ROOT / 'tools/ci-packages.lock.json'
+if lock.is_file():
+    sets = set(json.loads(lock.read_text())['sets'])
+    wiring = check(workflow, sets)
+    for old, new in ((RESTORE, RESTORE.replace(KEY, 'unpinned')),
+                     ('    branches: [trunk]', "    branches: [trunk]\n    paths: ['kernel/**']"),
+                     ('tools/ci-packages check-all', 'tools/ci-packages verify')):
+        assert old in workflow and check(workflow.replace(old, new, 1), sets)
+else:
+    wiring = ['runner package lock is missing']
+print('FAIL ci-packages/exact-restore: ' + '; '.join(wiring[:5]) if wiring else
+      'PASS ci-packages/exact-restore')
+sys.exit(bool(bad or wiring))
