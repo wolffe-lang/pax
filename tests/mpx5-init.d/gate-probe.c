@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 
 static int valid(const char *phase) {
     struct stat root, run, dir, file;
@@ -49,6 +50,22 @@ int main(int argc, char **argv) {
         puts("PROBE stall");
         fflush(stdout);
         for (;;) pause();
+    }
+    int told = open("/answer", O_RDONLY);
+    if (told >= 0) {
+        /* `CODE\n`, then what the recovery program says on its standard error before it ends with CODE. */
+        char part[4096];
+        ssize_t n;
+        int code = 0;
+        while (read(told, part, 1) == 1 && part[0] != '\n') code = code * 10 + part[0] - '0';
+        while ((n = read(told, part, sizeof part)) > 0)
+            for (ssize_t at = 0, w; at < n; at += w)
+                if ((w = write(2, part + at, n - at)) <= 0) return 34;
+        if (code == 137) raise(SIGKILL);
+        if ((code == 0 || code == 10) && unlink("/var/lib/paxage/pending") && errno != ENOENT) return 33;
+        puts("PROBE rescue");
+        fflush(stdout);
+        return code;
     }
     if (!access("/refuse", F_OK)) {
         puts("PROBE refuse");
