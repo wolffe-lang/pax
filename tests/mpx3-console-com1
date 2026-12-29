@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# COM1 both ways at once: the guest writes without a pause while the far end
+# sends to it, and every byte sent arrives. Its interrupt is an edge on the
+# 8259, so a handler that leaves with the line still high hears nothing again.
+# The moment is forced (tests/mpx3-console-com1.d/line.py), so one boot shows it.
+#
+#   tests/mpx3-console-com1 [--kernels DIR] [--firmware bios|uefi|both]
+#                           [--tier native|release|both] [--accel auto|kvm|tcg]
+#
+# --kernels DIR: DIR/TIER/kmain_console.elf, built already (mpx3-console-extent's
+# directory). Each tier and firmware boots at 1 and at 4 processors. Rows:
+# COM1-BOTH-WAYS, a line a boot. Exit 0 when all pass, 1 otherwise.
+set -euo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+kernels= legs=both tiers=both accel=auto
+while [ $# -gt 0 ]; do
+    case $1 in
+        --kernels) kernels=$2; shift 2;;
+        --firmware) legs=$2; shift 2;;
+        --tier) tiers=$2; shift 2;;
+        --accel) accel=$2; shift 2;;
+        *) die "usage: mpx3-console-com1 [--kernels DIR] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]";;
+    esac
+done
+case $legs in both) legs='bios uefi';; bios|uefi) ;; *) die 'invalid firmware';; esac
+case $tiers in both) tiers='native release';; native|release) ;; *) die 'invalid tier';; esac
+case $accel in auto|tcg|kvm) ;; *) die 'invalid accel';; esac
+need python3 nm
+D=$PAX_ROOT/tests/mpx3-console-com1.d
+work=$PAX_BUILD/mpx3-console-com1
+mkdir -p "$work"
+cc=${CC:-cc}
+need "$cc"
+"$cc" -static -nostdlib -ffreestanding -fno-builtin -fno-pie -no-pie -fno-stack-protector -O2 -Wall -Wextra -Werror \
+    -Wl,--build-id=none -Wl,-z,noexecstack "$D/both.c" -o "$work/both"
+printf '/bin/both 2048\n' > "$work/pax-run"
+printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet pax.nobeep pax.nomarks\n' > "$work/limine.conf"
+"$PAX_ROOT/tools/mkinitramfs" "$work/both.cpio" "/bin/both=$work/both:0755" "/etc/pax-run=$work/pax-run" > "$work/cpio.log"
+"$PAX_ROOT/tools/fetch-limine"
+# A socket's path has little room: these live in a short directory of their own.
+short=$(mktemp -d "${TMPDIR:-/tmp}/pax-com1.XXXXXX")
+trap 'rm -rf "$short"' EXIT
+fail=0
+for tier in $tiers; do
+    if [ -n "$kernels" ]; then
+        elf=$kernels/$tier/kmain_console.elf
+        [ -f "$elf" ] || die "no kernel $elf"
+    else
+        flags=(); [ "$tier" != release ] || flags=(--release)
+        elf=$("$PAX_ROOT/tools/build-kernel" ${flags[@]+"${flags[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" | tail -n 1)
+    fi
+    "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/both.cpio" initramfs.cpio "$elf" "$work/$tier.iso" > /dev/null
+    outb=$(nm "$elf" | awk '$3 == "pax_outb" { print $1 }')
+    [ -n "$outb" ] || die "no pax_outb in $elf"
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            echo "FAIL COM1-BOTH-WAYS $tier uefi: no OVMF"
+            fail=1
+            continue
+        fi
+        for cpus in 1 4; do
+            log=$work/$tier-$leg-$cpus
+            rm -f "$short"/*
+            # No screen: a byte drawn costs more than one sent, and the ring has to stay full.
+            PAX_SMP=$cpus "$PAX_ROOT/tools/qemu-run" --firmware "$leg" --accel "$accel" --timeout 300 --no-screen \
+                --serial "$log.unused" --serial-chardev "socket,path=$short/s,server=on,wait=on" "$work/$tier.iso" -- \
+                -monitor "unix:$short/m,server=on,wait=off" -gdb "unix:$short/g,server=on,wait=off" > "$log.qemu" 2>&1 &
+            q=$!
+            rc=0
+            python3 -I "$D/line.py" "$short/s" "$short/m" "$short/g" "$outb" 2048 "$log.serial" > "$log.rows" || rc=$?
+            wait "$q" || true
+            sed "s/\$/ [$tier $leg cpus=$cpus]/" "$log.rows"
+            [ "$rc" = 0 ] || fail=1
+        done
+    done
+done
+exit "$fail"
