@@ -8,8 +8,9 @@
 #                           [--tier native|release|both] [--accel auto|kvm|tcg]
 #
 # --kernels DIR: DIR/TIER/kmain_console.elf, built already (mpx3-console-extent's
-# directory). Each tier and firmware boots at 1 and at 4 processors. Rows:
-# COM1-BOTH-WAYS, a line a boot. Exit 0 when all pass, 1 otherwise.
+# directory). Each tier and firmware boots at 1 and at 4 processors, and once more
+# at 1 with a console that writes only when a key comes (#637). Rows:
+# COM1-BOTH-WAYS and COM1-KEYS, a line a boot. Exit 0 when all pass, 1 otherwise.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 kernels= legs=both tiers=both accel=auto
@@ -33,9 +34,11 @@ cc=${CC:-cc}
 need "$cc"
 "$cc" -static -nostdlib -ffreestanding -fno-builtin -fno-pie -no-pie -fno-stack-protector -O2 -Wall -Wextra -Werror \
     -Wl,--build-id=none -Wl,-z,noexecstack "$D/both.c" -o "$work/both"
-printf '/bin/both 2048\n' > "$work/pax-run"
 printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet pax.nobeep pax.nomarks\n' > "$work/limine.conf"
-"$PAX_ROOT/tools/mkinitramfs" "$work/both.cpio" "/bin/both=$work/both:0755" "/etc/pax-run=$work/pax-run" > "$work/cpio.log"
+for mode in both keys; do
+    case $mode in both) echo '/bin/both 2048';; keys) echo '/bin/both 500 keys';; esac > "$work/$mode.run"
+    "$PAX_ROOT/tools/mkinitramfs" "$work/$mode.cpio" "/bin/both=$work/both:0755" "/etc/pax-run=$work/$mode.run" > "$work/$mode.cpio.log"
+done
 "$PAX_ROOT/tools/fetch-limine"
 # A socket's path has little room: these live in a short directory of their own.
 short=$(mktemp -d "${TMPDIR:-/tmp}/pax-com1.XXXXXX")
@@ -49,7 +52,9 @@ for tier in $tiers; do
         flags=(); [ "$tier" != release ] || flags=(--release)
         elf=$("$PAX_ROOT/tools/build-kernel" ${flags[@]+"${flags[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" | tail -n 1)
     fi
-    "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/both.cpio" initramfs.cpio "$elf" "$work/$tier.iso" > /dev/null
+    for mode in both keys; do
+        "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/$mode.cpio" initramfs.cpio "$elf" "$work/$tier-$mode.iso" > /dev/null
+    done
     outb=$(nm "$elf" | awk '$3 == "pax_outb" { print $1 }')
     [ -n "$outb" ] || die "no pax_outb in $elf"
     for leg in $legs; do
@@ -58,16 +63,18 @@ for tier in $tiers; do
             fail=1
             continue
         fi
-        for cpus in 1 4; do
-            log=$work/$tier-$leg-$cpus
+        for boot in 'both 1 2048' 'both 4 2048' 'keys 1 500'; do
+            read -r mode cpus count <<< "$boot"
+            log=$work/$tier-$leg-$cpus-$mode
+            args=(); [ "$mode" = both ] || args=(keys)
             rm -f "$short"/*
             # No screen: a byte drawn costs more than one sent, and the ring has to stay full.
             PAX_SMP=$cpus "$PAX_ROOT/tools/qemu-run" --firmware "$leg" --accel "$accel" --timeout 300 --no-screen \
-                --serial "$log.unused" --serial-chardev "socket,path=$short/s,server=on,wait=on" "$work/$tier.iso" -- \
+                --serial "$log.unused" --serial-chardev "socket,path=$short/s,server=on,wait=on" "$work/$tier-$mode.iso" -- \
                 -monitor "unix:$short/m,server=on,wait=off" -gdb "unix:$short/g,server=on,wait=off" > "$log.qemu" 2>&1 &
             q=$!
             rc=0
-            python3 -I "$D/line.py" "$short/s" "$short/m" "$short/g" "$outb" 2048 "$log.serial" > "$log.rows" || rc=$?
+            python3 -I "$D/line.py" "$short/s" "$short/m" "$short/g" "$outb" "$count" "$log.serial" ${args[@]+"${args[@]}"} > "$log.rows" || rc=$?
             wait "$q" || true
             sed "s/\$/ [$tier $leg cpus=$cpus]/" "$log.rows"
             [ "$rc" = 0 ] || fail=1

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """COM1 both ways at once, the far end: send while the guest writes without a pause.
 
-    line.py SOCKET MONITOR GDB OUTB COUNT LOG    (QEMU's serial port, monitor and gdb stub, all unix sockets;
+    line.py SOCKET MONITOR GDB OUTB COUNT LOG [keys]    (QEMU's serial port, monitor and gdb stub, all unix sockets;
                                                  OUTB the address of boot/io.S's pax_outb)
 
 COM1's interrupt is an edge on the 8259. A handler that leaves while the UART still has a reason to interrupt leaves
@@ -13,6 +13,10 @@ The moment is made, not waited for: the first BREAKS times the kernel is about t
 QEMU's gdb stub holds the machine there and one byte is sent to it. The far end has not read for PAUSE seconds by
 then, so the kernel's transmit ring holds bytes and those writes are the handler's, after its last look at the
 receiver; a far end that always reads leaves the ring empty and the transmit interrupt off. The rest comes a byte at a time at random moments.
+
+With `keys` (#637) the guest writes one burst and then only answers what it reads, so nothing fills the ring again and
+nothing but the interrupt can move it. After the held writes the line is read until it is quiet, the rest is typed a
+byte every 20 ms, and every byte typed then has to be answered.
 Exit 0 green, 1 red, 2 no start.
 """
 import random
@@ -128,7 +132,9 @@ def main():
 
 def play():
     path, monitor, stub, outb = sys.argv[1:4] + [int(sys.argv[4], 16)]
-    count, log = int(sys.argv[5]), open(sys.argv[6], 'wb')
+    count, log, keys = int(sys.argv[5]), open(sys.argv[6], 'wb'), sys.argv[7:] == ['keys']
+    row = 'COM1-KEYS' if keys else 'COM1-BOTH-WAYS'
+    typed = b''
     line = link(path)
     line.setblocking(False)
     seen, sent, data, going = b'', 0, bytes(33 + i % 90 for i in range(count)), False
@@ -144,16 +150,17 @@ def play():
                 last = now
             except BlockingIOError:
                 pass
-            due = now + chance.uniform(0, 0.0004)
-        r, _, _ = select.select([line], [], [], 0 if going and sent < count else 0.5)
+            due = now + (0.02 if keys else chance.uniform(0, 0.0004))
+        r, _, _ = select.select([line], [], [], (0.005 if keys else 0) if going and sent < count else 0.5)
         if r:
             got = line.recv(65536)
             if not got:
-                print('FAIL COM1-BOTH-WAYS the line closed after %d bytes sent' % sent)
+                print('FAIL %s the line closed after %d bytes sent' % (row, sent))
                 return 1
             log.write(got)
             log.flush()
             seen = (seen + got.replace(b'\r', b''))[-4096:]
+            typed += got.replace(b'\r', b'') if keys and going else b''
             last = last if going else time.monotonic()
         if not going and re.search(rb'^COM1 ready\n', seen, re.M):
             going = True
@@ -168,17 +175,23 @@ def play():
                     time.sleep(0.01) # QEMU's own thread hands it to the UART
             gdb.leave(held)
             print('held at %d writes to the transmitter, a byte sent at each' % sent, flush=True)
+            while keys and select.select([line], [], [], 1)[0]:
+                log.write(line.recv(65536))
             last = time.monotonic()
         end = re.search(rb'^COM1 (received|WRONG after) (\d+) bytes\n', seen, re.M)
         if end:
             ok = end[1] == b'received' and int(end[2]) == count
-            print('%s COM1-BOTH-WAYS %s' % ('PASS' if ok else 'FAIL', end[0].decode().strip()))
+            if keys:
+                answered = [int(n) for n in re.findall(rb'^key (\d+)\n', typed, re.M)]
+                ok = ok and answered == list(range(BREAKS, count))
+                print('%d of %d typed bytes answered' % (len(answered), count - BREAKS))
+            print('%s %s %s' % ('PASS' if ok else 'FAIL', row, end[0].decode().strip()))
             return 0 if ok else 1
         if time.monotonic() - last > (LIMIT if going else START):
             if not going:
-                print('COM1-BOTH-WAYS never started')
+                print('%s never started' % row)
                 return 2
-            print('FAIL COM1-BOTH-WAYS no verdict %d s after byte %d of %d was sent; %s' % (LIMIT, sent, count, registers(monitor)))
+            print('FAIL %s no verdict %d s after byte %d of %d was sent; %s' % (row, LIMIT, sent, count, registers(monitor)))
             return 1
 
 
