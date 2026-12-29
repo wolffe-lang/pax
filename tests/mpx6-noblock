@@ -3,13 +3,14 @@
 # disk buses present. Build inputs can also be prepared on another host.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
-tier=native images= build_only=0 display=1
+tier=native images= build_only=0 display=1 rows=
 while [ "$#" -ne 0 ]; do
     case $1 in
         --tier) tier=${2:?}; shift ;;
         --images) images=${2:?}; shift ;;
         --only-build) build_only=1 ;;
         --without-display) display=0 ;;
+        --rows) rows=${2:?}; shift ;;
         *) die "unknown argument: $1" ;;
     esac
     shift
@@ -41,7 +42,8 @@ if [ "$build_only" = 1 ]; then
 fi
 read -r code vars <<<"$(find_ovmf)"
 [ -n "$code" ] || die 'the disk-free USB row requires OVMF'
-display_flag=()
-[ "$display" = 1 ] || display_flag=(--without-display)
+flags=()
+if [ "$display" != 1 ]; then flags+=(--without-display); fi
+if [ -n "$rows" ]; then flags+=(--rows "$rows"); fi
 exec python3 -I "$PAX_ROOT/tests/mpx6-noblock.d/boot.py" --inputs "$images" --out "$out" \
-    --qemu "${PAX_QEMU:-qemu-system-x86_64}" --ovmf "$code" --vars "$vars" ${display_flag[@]+"${display_flag[@]}"}
+    --qemu "${PAX_QEMU:-qemu-system-x86_64}" --ovmf "$code" --vars "$vars" ${flags[@]+"${flags[@]}"}
