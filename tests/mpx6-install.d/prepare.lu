@@ -22,6 +22,22 @@ fn main() -> int {
         print_raw(out)
         return 0
     }
+    // `menu FILE`: whether the confirmed install's read-back takes FILE as the menu of an ext3 root made from seed `test`.
+    if a.len == 2 && a[0] == "menu" {
+        let text = fs_read_text(a[1]) else |_| { return 2 }
+        let t = Target {
+            name: "vdb",
+            identity: "254:16-seq2",
+            bytes: 536870912,
+            sector: 512,
+            readonly: false,
+            mounted: false,
+            running_root: false,
+        }
+        let p = make_plan(t, "test", "alice", "no", PROFILE_EXT3) else |_| { return 2 }
+        readback_config(p, text) else |_| { return 3 }
+        return 0
+    }
     if a.len != 5 && a.len != 6 { return 2 }
     // px162: the root's profile (the sixth argument), ext3 by default
     let profile = if a.len == 6 then a[5] else PROFILE_EXT3

@@ -57,7 +57,8 @@ except ValueError as error:
 print(f'PASS PAIR-install {profile}: the client and its recovery copy on the installed root and in its manifest')
 # px162: the root's profile (install.py's), ext3 by default: its entry and its type in both texts.
 if profile in ('ext3','ext4'):
-    config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype={profile} rw\n'
+    entry='    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={} rootfstype={} rw'.format(guid,profile)
+    config=f'timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n/PAX package maintenance\n{entry} pax.maintenance=pxg\n'
 else:
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext2 rw\n'
 changes={'/boot/limine/limine.conf':config.encode(),'/etc/fstab':f'PARTUUID={guid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'.encode()}

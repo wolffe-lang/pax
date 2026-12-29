@@ -136,6 +136,22 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
         if f'rootfstype={profile} rw' not in conf or not (out/'etc/fstab').read_text().startswith('PARTUUID='+guid+f' / {profile} rw'):
             print(f'FAIL I-texts-{profile}: limine.conf {conf!r}, fstab {(out/"etc/fstab").read_text()!r}'); sys.exit(1)
         print(f'PASS I-texts-{profile}: limine.conf and /etc/fstab name the root {profile}',flush=True)
+        # MENU-text: the whole menu. The maintenance entry is second, and the first starts by itself after the same
+        # five seconds. An ext2 root has no such entry, because the package client never changes one while it runs.
+        entry=f'    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype={profile} rw'
+        menu=(f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n{entry}\n' if profile=='ext2' else
+              f'timeout: 5\ndefault_entry: 1\nverbose: yes\nserial: yes\n\n/PAX {profile}\n{entry}\n\n/PAX package maintenance\n{entry} pax.maintenance=pxg\n')
+        if conf!=menu:print(f'FAIL MENU-text-{profile}: limine.conf {conf!r}');sys.exit(1)
+        if profile=='ext3':
+            def reads(text):
+                f=w/'menu.case';f.write_text(text)
+                return subprocess.run([program,'menu',f],capture_output=True).returncode
+            near=[menu.replace('\n\n/PAX package maintenance\n'+entry+' pax.maintenance=pxg\n','\n'),menu.replace('default_entry: 1','default_entry: 2'),
+                  menu.replace(' pax.maintenance=pxg',' pax.maintenance=pxg init=/bin/sh'),menu+menu.split('\n\n',1)[1]]
+            if reads(menu)!=0 or [reads(t) for t in near]!=[3]*len(near):
+                print('FAIL MENU-readback: the installed menu is refused, or one that is not it is taken');sys.exit(1)
+            print('PASS MENU-readback: the read-back takes the installed menu and none of four near it',flush=True)
+        print(f'PASS MENU-text-{profile}: '+('one entry, as before' if profile=='ext2' else 'the installed system first, package maintenance second'),flush=True)
         got=(out/'etc/burrowd/burrowd_config').read_text() if (out/'etc/burrowd/burrowd_config').exists() else ''
         row('I-burrowd-lan-'+game,got==want_burrowd and attrs.get('/etc/burrowd/burrowd_config',[])[:3]==['0644','0','0'],
             'the installed burrowd_config is the shipped one with `ListenAddress 0.0.0.0`, root\'s, 0644')
