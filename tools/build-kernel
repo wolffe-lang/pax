@@ -195,6 +195,7 @@ link_kernel() {
     # PAX_KERNEL_COMMIT, set, is written instead (a tree that is not a
     # checkout naming its source). At most 47 bytes; the slot's 48 must be
     # zero before (a fresh link), and the ELF is changed nowhere else.
+    [ "$seed" = 0 ] || python3 -c "import sys; p = sys.argv[1]; b = open(p, 'rb').read(); a = bytes.fromhex('483d00100000'); i = b.index(a); open(p, 'wb').write(b[:i + 2] + bytes([1]) + b[i + 3:])" "$elf"
     commit=$(tree_commit)
     if [ -n "$commit" ]; then
         need python3
