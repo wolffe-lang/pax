@@ -2936,13 +2936,19 @@ pub fn keep(d: u64, blk: u64, bsize: u64) -> bool {
         }
         if e == 0 {
             scratch.put_word(scratch.IO_KEPT, w | ((s + 1) << k))
-            scratch.put_word(scratch.IO_KEPTKEYS, scratch.word(scratch.IO_KEPTKEYS) ^ hw(s, H_KEY))
+            scratch.put_word(scratch.IO_KEPTKEYS, with_key(scratch.word(scratch.IO_KEPTKEYS), hw(s, H_KEY)))
             put_hw(s, H_FLAGS, hw(s, H_FLAGS) + ONE_KEPT)
             return have
         }
         k += 10
     }
     have
+}
+
+/// pax#970: the keys of kept buffers in one word, `k` after those in `keys`. Each has its own place in it: were they only
+/// XORed, two buffers taken for two file blocks could stand for the two lookups they had been. (`<<` traps on a bit shifted out.)
+fn with_key(keys: u64, k: u64) -> u64 {
+    (((keys & 0x7ffffffffff) << 21) | (keys >> 43)) ^ k
 }
 
 /// pax#970: (the times a call let kept buffers go, those that had lost one, the times all were emptied), since the boot.
@@ -2960,16 +2966,16 @@ pub fn seen(part: u64) -> bool {
     if part == 0 || w == 0 || scratch.word(scratch.IO_SEENPART) != part {
         return false
     }
-    var keys = scratch.word(scratch.IO_SEENKEYS)
+    var keys: u64 = 0
     while w != 0 {
         let s = (w & 1023) - 1
         if hw(s, H_FLAGS) & B_VALID == 0 {
             return false
         }
-        keys = keys ^ hw(s, H_KEY)
+        keys = with_key(keys, hw(s, H_KEY))
         w = w >> 10
     }
-    keys == 0
+    keys == scratch.word(scratch.IO_SEENKEYS)
 }
 
 /// pax#970: the buffers this call keeps now are all that `part` needs (0: not to be remembered).
@@ -3025,19 +3031,20 @@ pub fn let_go() {
     if w == 0 {
         return
     }
-    var keys = scratch.word(scratch.IO_KEPTKEYS)
+    let kept = scratch.word(scratch.IO_KEPTKEYS)
+    var keys: u64 = 0
     scratch.put_word(scratch.IO_KEPT, 0)
     scratch.put_word(scratch.IO_KEPTKEYS, 0)
     while w != 0 {
         let s = (w & 1023) - 1
-        keys = keys ^ hw(s, H_KEY)
+        keys = with_key(keys, hw(s, H_KEY))
         if hw(s, H_FLAGS) & B_KEPT != 0 {
             put_hw(s, H_FLAGS, hw(s, H_FLAGS) - ONE_KEPT)
         }
         w = w >> 10
     }
     io_bump(IO_KEPTS, 1)
-    if keys != 0 { io_bump(IO_KEPTS + 1, 1) }
+    if keys != kept { io_bump(IO_KEPTS + 1, 1) }
 }
 
 /// pax#970: every kept buffer the clock hand's again (whether there was one): no other is to be had.
