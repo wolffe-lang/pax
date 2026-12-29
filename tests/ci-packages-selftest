@@ -13,6 +13,7 @@ TOOL = ROOT / 'tools' / 'ci-packages'
 PAYLOAD = b'known package bytes\n'
 ONLY = 'pax-test-app_2_amd64.deb'
 DEP = 'pax-test-lib_2_amd64.deb'
+OTHER = 'pax-test-other_2_amd64.deb'  # in the lock, in another suite's set
 
 STUB = r'''#!/bin/sh
 set -eu
@@ -67,8 +68,10 @@ class Fixture:
         self.trace = root / 'trace'
         self.lock = root / 'lock.json'
         self.lock.write_text(json.dumps(dict(schema=1, arch='amd64', snapshot='20261216T000000Z',
-            packages={'pax-test-app': entry(ONLY, {'pax-test-lib': '2'}), 'pax-test-lib': entry(DEP, {})},
-            sets={'pax-test-app': dict(debs=['pax-test-app', 'pax-test-lib'], image={})})))
+            packages={'pax-test-app': entry(ONLY, {'pax-test-lib': '2'}), 'pax-test-lib': entry(DEP, {}),
+                      'pax-test-other': entry(OTHER, {})},
+            sets={'pax-test-app': dict(debs=['pax-test-app', 'pax-test-lib'], image={}),
+                  'pax-test-other': dict(debs=['pax-test-other'], image={})})))
         bindir = root / 'bin'
         bindir.mkdir()
         for name in ('curl', 'dpkg-query', 'dpkg', 'apt-get', 'sudo'):
@@ -94,8 +97,22 @@ class Fixture:
 
 
 def check(case, f):
+    if case.startswith('miss-'):
+        # The warmer succeeded, but this job's own restore reported a miss.
+        f.env['RUNNER_DEBS_HIT'] = ''
+        f.env['TEST_MODE'] = {'miss-corrupt': 'corrupt', 'miss-stall': 'stall'}.get(case, 'warm')
+        f.status('1', '1')
+        if case == 'miss-leftover':  # an interrupted restore can leave a part behind
+            (f.cache / ONLY).write_bytes(PAYLOAD[:3])
+        rc, out, trace = f.run('install', 'pax-test-app')
+        warned = '::warning' in out and 'cache missed' in out
+        if case in {'miss-corrupt', 'miss-stall'}:
+            return rc != 0 and warned and ONLY in out and 'curl ' in trace and 'apt-get' not in trace, out
+        return (rc == 0 and warned and trace.count('curl ') == 2 and OTHER not in trace
+                and 'sudo unshare --net -- apt-get ' in trace and str(f.cache / ONLY) not in trace), out
     if case in {'changed', 'missing', 'truncated'}:
         f.warm()
+        f.env['RUNNER_DEBS_HIT'] = 'true'  # a restored cache is never repaired
         path = f.cache / ONLY
         if case == 'changed':
             path.write_bytes(b'wrong package bytes\n')
@@ -129,7 +146,8 @@ def check(case, f):
 
 
 cases = ('changed', 'missing', 'truncated', 'stall', 'download-corrupt', 'download-truncated',
-         'retry', 'older', 'same', 'newer', 'broken-tie')
+         'retry', 'older', 'same', 'newer', 'broken-tie',
+         'miss-fetch', 'miss-leftover', 'miss-corrupt', 'miss-stall')
 failed = 0
 with tempfile.TemporaryDirectory() as td:
     for case in cases:
