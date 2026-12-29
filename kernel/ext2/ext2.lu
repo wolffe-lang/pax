@@ -3774,6 +3774,23 @@ pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
     pending
 }
 
+/// pax#1208: how the data blocks of inode `ino` under [off, off + need) stand, the worst of them (kernel/block's HAVE,
+/// COMING, AWAY); a hole is HAVE, a block the map cannot give AWAY (the read itself says why).
+pub fn standing(v: u64, ino: u64, off: u64, need: u64) -> u64 {
+    let b = bs(v)
+    var worst = block.HAVE
+    var fb = off / b
+    while fb * b < off + need {
+        let (blk, _f) = bmap(v, ino, fb, false)
+        let s = if blk == BAD { block.AWAY } else if blk == 0 { block.HAVE } else { block.standing(vw(v, V_DEV), blk, b) }
+        if s > worst {
+            worst = s
+        }
+        fb += 1
+    }
+    worst
+}
+
 /// Where up to `want` bytes written to inode `ino` at `off` go: (the
 /// address in the block's buffer, how many, the block), the block and
 /// its indirect blocks made when missing; a whole block or a new one is
