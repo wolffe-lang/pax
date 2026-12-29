@@ -3,6 +3,7 @@
 
     pair-upgrade.py STICK WORK --bin DIR --client FILE [--rows one,613,ext4,staged]
     pair-upgrade.py STICK WORK --over NEWER --rows ext4
+    pair-upgrade.py STICK WORK --bin DIR --client FILE --rows setup-one,setup-613
     pair-upgrade.py --selftest
 
 STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, and for
@@ -18,6 +19,9 @@ ext4    STICK must be the 6.13 image. A machine as many are: 6.13 on an ext4 roo
         ends it. The image that upgrades is NEWER, a stick with its own installer and client; without one, STICK with DIR's
         and FILE's and another kernel.
 staged  A newer image through `pax-upgrade arm` and the staged start: the menu, the kernel and both copies afterwards.
+
+Everything before a group's first row is done in named steps, each a row of its own, `...-prep-WHAT`, with a line `SEEN` that
+says what it found. `setup-one` and `setup-613` do only these steps, and one pass through each kind of thing that follows.
 
 A row prints `PASS NAME` or `FAIL NAME: CODES`, then what the machine said. CODES are the judge's words, below. The stopped
 disk decides; of the console only the lines a person needs are asked for.
@@ -35,6 +39,7 @@ import shutil
 import struct
 import subprocess as sp
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -132,6 +137,7 @@ CASES = {
     'ONE-cut-pair': case('both', 'had', 'image', ('older', 'had'), cut=True),
     'ONE-cut-kept': case('both', 'hand', 'image', None, there={OLD: 'hand'}, kept={OLD: 'hand'}, cut=True),
 }
+SETUP_CASES = ['ONE-newer', 'ONE-trial', 'ONE-hand-both-taken']  # One that goes through, one refused, one that keeps old files.
 HAND_MODE = 0o4755  # Of `hand` as /bin/pxg. The file that keeps it loses the set-ID bit.
 BESIDE = (CLIENT + '.', RECOVERY + '.')
 
@@ -207,6 +213,15 @@ def planted(c, sha):
     return files
 
 
+def exits(said):
+    """How an upgrade ended, from its console. Of the two disks one is the stick itself, whose confirmation never fits."""
+    codes = [int(x) for x in re.findall(r'^UPGRADE-EXIT-(\d+)$', said, re.M)]
+    if len(codes) != 2:
+        raise RuntimeError(f'the console has {len(codes)} exits of the two upgrades')
+    return NS(code=0 if 0 in codes else 1, again=re.search(r'^AGAIN-EXIT-0$', said, re.M) is not None and 'Nothing to change: ' in said,
+              said=said)
+
+
 def to_plant(c, body, sha, manifest):
     """The files that put a case on a disk, for Disk.put: `body` has the programs, `manifest` is the disk's own text."""
     source = {**c.there, CLIENT: c.client, RECOVERY: c.recovery}
@@ -253,6 +268,44 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def pieces(path, at, end, most=1 << 22):
+    """What a sparse file holds between two places: (place, data). Holes are left out."""
+    with path.open('rb') as f:
+        while at < end:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:  # Nothing but a hole up to the end of the file.
+                return
+            over = min(end, os.lseek(f.fileno(), at, os.SEEK_HOLE))
+            while at < over:
+                f.seek(at)
+                data = f.read(min(most, over - at))
+                yield at, data
+                at += len(data)
+
+
+class Stopped(Exception):
+    """A step of the preparation failed; its own row has said why."""
+
+
+def step(name, act):
+    """One step of a preparation. `act` returns what is wanted later and what it saw."""
+    began = time.monotonic()
+    try:
+        got, saw = act()
+    except (RuntimeError, OSError, ValueError, KeyError, sp.SubprocessError) as e:
+        say(False, name, 'stopped', f'{type(e).__name__}: {e}')
+        raise Stopped from e
+    print(f'SEEN {name}: {saw} ({time.monotonic() - began:.0f} s)', flush=True)
+    say(True, name)
+    return got
+
+
+def need(ok, why):
+    if not ok:
+        raise RuntimeError(why)
+
+
 class Disk:
     """An installed disk's image: its root partition through debugfs, its boot partition through mtools."""
 
@@ -262,6 +315,8 @@ class Disk:
             f.seek(512)
             f.seek(struct.unpack_from('<Q', f.read(92), 72)[0] * 512)
             esp, root = f.read(128), f.read(128)
+        first, last = struct.unpack_from('<QQ', root, 32)
+        self.span = first * 512, (last + 1) * 512
         self.esp = f'{path}@@{struct.unpack_from("<Q", esp, 32)[0] * 512}'
         self.root = f'{path}?offset={struct.unpack_from("<Q", root, 32)[0] * 512}'
 
@@ -271,9 +326,27 @@ class Disk:
         return Disk(to)
 
     def settle(self):
-        """Replay the journal of a machine that was cut, as its next start would."""
-        run('e2fsck', '-fy', self.root, codes=(0, 1))
+        """Replay the journal of a machine that was cut, as its next start would. On a copy of the partition: after a
+        replay e2fsck opens its file again, and then without the partition's place in the disk's image."""
+        part, at = self.path.with_suffix('.root'), self.span[0]
+        with part.open('wb') as to:
+            to.truncate(self.span[1] - at)
+            for here, data in pieces(self.path, *self.span):
+                to.seek(here - at)
+                to.write(data)
+        run('e2fsck', '-fy', part, codes=(0, 1))
+        with self.path.open('r+b') as disk:
+            for here, data in pieces(part, 0, self.span[1] - at):
+                disk.seek(at + here)
+                if disk.read(len(data)) != data:
+                    disk.seek(at + here)
+                    disk.write(data)
+        part.unlink()
+        run('e2fsck', '-fn', self.root)
         return self
+
+    def features(self):
+        return re.search(r'^Filesystem features: *(.*)$', run('dumpe2fs', '-h', self.root).stdout.decode(errors='replace'), re.M)[1].split()
 
     def ask(self, line):
         return run('debugfs', '-R', line, self.root)
@@ -491,10 +564,14 @@ echo INSTALL-EXIT-$?
 UPGRADE = """printf 'model={model} serial={serial}\\n' > /tmp/targets
 for d in sda sdb; do
     /bin/pax-install --upgrade --allow-list /tmp/targets --seed s1 --confirm "UPGRADE /dev/$d {model} {serial} s1" < /dev/null
-    echo UPGRADE-EXIT-$?
+    rc=$?
+    echo
+    echo UPGRADE-EXIT-$rc
 done
 /bin/pax-install --upgrade --allow-list /tmp/targets --seed s1 --confirm none < /dev/null
-echo AGAIN-EXIT-$?
+rc=$?
+echo
+echo AGAIN-EXIT-$rc
 /bin/poweroff
 """
 
@@ -604,9 +681,7 @@ class Bench:
             g.need(r'^AGAIN-EXIT-\d+$', 1200)
             g.end(90)
             said = g.text()
-        # Of the two disks one is the stick itself, whose confirmation never fits.
-        codes = [int(x) for x in re.findall(r'^UPGRADE-EXIT-(\d+)$', said, re.M)]
-        return NS(code=0 if 0 in codes else 1, again='Nothing to change: ' in said and 'AGAIN-EXIT-0' in said, said=said)
+        return exits(said)
 
     def maintain(self, name, disk, session):
         """A maintenance start of the installed system, whatever its menu; its power is cut when `session` returns. The
@@ -684,32 +759,63 @@ def attempt(name, row, *args):
         say(False, name, 'stopped', str(e))
 
 
-def one(k):
-    k.repository(k.o.client)
-    base = k.installed('one')
-    k.start('one-never', base)
-    never = base.copy('never')
-    k.maintain('one-packages', base, k.packages)
-    k.start('one-first', base)
-    if any(n.startswith(STATE) for n in never.look().files) or f'{STATE}/current' not in (sound := base.look().files):
-        raise RuntimeError('the package state is not where it should be')
-    if base.ships().get('client') != named_line(('same', 'image'), k.sha):
-        raise RuntimeError(f'the install did not name its client: {base.ships()}')
-    if RECORD in sound:
-        raise RuntimeError(f'an ordinary start made a record: {base.read(RECORD)!r}')
-    say(True, 'ONE-setup')
-    stick = k.stick('one-up', UPGRADE.format(model=MODEL, serial=SERIAL), True)
+def copies(disk):
+    """Both copies of the client, the manifest's rows for them and the names in /etc/pax-install, in short."""
+    now = disk.look()
+    two = [now.files[n] for n in (CLIENT, RECOVERY)]
+    return f'copies {two[0][4][:8]} {two[1][4][:8]} mode {two[0][1]:o} {two[1][1]:o}, manifest {now.ships}, there {sorted(now.marks)}'
 
-    # What an upgrade by this image leaves in /etc/pax-install when it is cut: made by cutting one.
-    half = base.copy('half')
-    half.put({'etc/motd': None}, k.work / 'put')
-    with Guest(k, 'one-half', half, stick) as g:
+
+def cut_upgrade(k, name, disk, stick):
+    """The upgrade, cut when it says that its record is durable; the disk as the cut left it."""
+    with Guest(k, name, disk, stick) as g:
         g.need(r'^phase record: durable', 1200)
-    half.settle()
-    marks = {f'etc/pax-install/{n}': (half.read(f'etc/pax-install/{n}'), 0o644) for n in ('upgrading', 'previous')}
-    half.path.unlink()
-    if not all(data for data, _ in marks.values()):
-        raise RuntimeError('the cut upgrade left no record')
+    need('needs_recovery' in disk.features(), f'the cut left nothing to replay: {disk.features()}')
+    return disk
+
+
+def prepare_one(k, p='ONE'):
+    def installed():
+        d = k.installed('one')
+        return d, copies(d)
+
+    def never():
+        k.start('one-never', base)
+        d = base.copy('never')
+        need(not any(n.startswith(STATE) for n in d.look().files), 'a start without packages made package state')
+        return d, 'a start reaches a login and makes no package state'
+
+    def packages():
+        k.maintain('one-packages', base, k.packages)
+        k.start('one-first', base)
+        there = base.look().files
+        need(f'{STATE}/current' in there, 'no package state')
+        need(RECORD not in there, f'an ordinary start made a record: {base.read(RECORD)!r}')
+        return None, f'{sum(n.startswith(STATE) for n in there)} names of package state, no record; {base.read(STATE + "/current").decode()[:60]!r}'
+
+    def marks():
+        """What an upgrade by this image leaves in /etc/pax-install when it is cut: made by cutting one."""
+        half = base.copy('half')
+        half.put({'etc/motd': None}, k.work / 'put')
+        cut_upgrade(k, 'one-half', half, stick).settle()
+        out = {f'etc/pax-install/{n}': (half.read(f'etc/pax-install/{n}'), 0o644) for n in ('upgrading', 'previous')}
+        half.path.unlink()
+        need(all(data for data, _ in out.values()), 'the cut upgrade left no record')
+        return out, 'after the replay: ' + ', '.join(f'{n} {len(data)} bytes' for n, (data, _) in out.items())
+
+    step(p + '-prep-packages-made', lambda: (k.repository(k.o.client), f'{sum(f.is_file() for f in k.repo.rglob("*"))} files'))
+    base = step(p + '-prep-installed', installed)
+    need_line = named_line(('same', 'image'), k.sha)
+    step(p + '-prep-named', lambda: (need(base.ships().get('client') == need_line, f'{base.ships()}'), base.ships()['client']))
+    never = step(p + '-prep-never', never)
+    step(p + '-prep-packages', packages)
+    stick = step(p + '-prep-stick', lambda: (k.stick('one-up', UPGRADE.format(model=MODEL, serial=SERIAL), True), 'made'))
+    marks = step(p + '-prep-cut', marks)
+    return base, never, stick, marks
+
+
+def one(k, only=None, p='ONE'):
+    base, never, stick, marks = prepare_one(k, p)
 
     def plant(c, name):
         d = (never if c.never else base).copy(name)
@@ -759,9 +865,10 @@ def one(k):
         finally:
             d.path.unlink()
 
-    for name, c in CASES.items():
-        attempt(name, row, c)
-    attempt('ONE-order', order)
+    for name in only or CASES:
+        attempt(name, row, CASES[name])
+    if not only:
+        attempt('ONE-order', order)
     stick.unlink()
     base.path.unlink()
     never.path.unlink()
@@ -779,18 +886,6 @@ def work_of(disk):
         d.path.unlink()
 
 
-def client_613(k):
-    """The client of the 6.13 image, as a file."""
-    own = k.work / 'own-client'
-    own.write_bytes(k.image[CLIENT][3])
-    own.chmod(0o755)
-    if k.image[RECOVERY][3] != own.read_bytes() or run(own, 'version').stdout.split()[1] != b'0.4.0':
-        raise RuntimeError('STICK is not the 6.13 image')
-    if k.body['image'] == own.read_bytes():
-        raise RuntimeError('the image that upgrades has the client that the 6.13 image has')
-    return own
-
-
 # Every step that the upgrade calls durable, in its order: (the row's name, the line).
 DURABLE = (('record', r'^phase record: durable'), ('recovery', r'^client: the recovery copy is written$'),
            ('client', r'^client: /bin/pxg is written$'), ('root', r'^phase root: durable'),
@@ -798,16 +893,23 @@ DURABLE = (('record', r'^phase record: durable'), ('recovery', r'^client: the re
 
 
 def ext4(k):
-    client_613(k)
-    k.repository(k.o.client)
-    base = k.installed('ext4', 'ext4', own=True)
-    first = k.start('ext4-6.13', base)
-    old = base.look()
-    kind = re.search(r'^Filesystem features: .*', run('dumpe2fs', '-h', base.root).stdout.decode(), re.M)[0].split()
-    if 'extent' not in kind and 'extents' not in kind or any(n.startswith(STATE) for n in old.files) or 'pax login: ' not in first:
-        raise RuntimeError(f'not the machine that was asked for: {kind}, {sorted(old.files)}')
-    say(True, 'EXT4-setup')
-    stick = k.stick('ext4-up', UPGRADE.format(model=MODEL, serial=SERIAL), True, over=True)
+    def first():
+        said = k.start('ext4-6.13', base)
+        seen, kind = base.look(), base.features()
+        need('extent' in kind or 'extents' in kind, f'the root is no ext4: {kind}')
+        need(not any(n.startswith(STATE) for n in seen.files), f'package state on a machine without packages: {sorted(seen.files)}')
+        need('pax login: ' in said, 'no login')
+        return seen, f'6.13 starts to a login on ext4; {copies(base)}; no package state'
+
+    def installed():
+        d = k.installed('ext4', 'ext4', own=True)
+        return d, copies(d)
+
+    step('EXT4-prep-client', lambda: (client_613(k), '0.4.0 on the image'))
+    step('EXT4-prep-packages-made', lambda: (k.repository(k.o.client), 'made'))
+    base = step('EXT4-prep-installed', installed)
+    old = step('EXT4-prep-first', first)
+    stick = step('EXT4-prep-stick', lambda: (k.stick('ext4-up', UPGRADE.format(model=MODEL, serial=SERIAL), True, over=True), 'made'))
     kernel = digest(k.rows(over=True)['boot/pax'][3])
 
     def on_esp(d):
@@ -873,16 +975,45 @@ def ext4(k):
     base.path.unlink()
 
 
-def from_613(k):
-    own = client_613(k)
-    k.repository(own)
-    base = k.installed('from-613', own=True)
-    k.maintain('613-packages', base, k.packages)
-    base.settle()
-    if RECORD in base.look().files:
-        raise RuntimeError('0.4.0 has a client record')
-    say(True, 'ONE-613-setup')
-    stick = k.stick('613-up', UPGRADE.format(model=MODEL, serial=SERIAL), True)
+def client_613(k):
+    """The client of the 6.13 image, as a file."""
+    own = k.work / 'own-client'
+    own.write_bytes(k.image[CLIENT][3])
+    own.chmod(0o755)
+    said = run(own, 'version').stdout.split()[1].decode()
+    need(k.image[RECOVERY][3] == own.read_bytes() and said == '0.4.0', f'STICK is not the 6.13 image: client {said}')
+    need(k.body['image'] != own.read_bytes(), 'the image that upgrades has the client that the 6.13 image has')
+    return own
+
+
+def prepare_613(k, p='ONE-613'):
+    def client():
+        own = client_613(k)
+        return own, f'0.4.0, {own.stat().st_size} bytes, {digest(own.read_bytes())[:8]}, both copies'
+
+    def installed():
+        d = k.installed('from-613', own=True)
+        return d, copies(d)
+
+    def packages():
+        k.maintain('613-packages', base, k.packages)
+        dirty = 'needs_recovery' in base.features()
+        base.settle()
+        there = base.look().files
+        need(f'{STATE}/current' in there, 'no package state after the replay')
+        need(RECORD not in there, '0.4.0 has a client record')
+        return None, f'journal to replay: {dirty}; {base.read(STATE + "/current").decode()[:60]!r}, usr/share/one {len(base.names("usr/share/one"))} files, no record'
+
+    own = step(p + '-prep-client', client)
+    step(p + '-prep-packages-made', lambda: (k.repository(own), f'{sum(f.is_file() for f in k.repo.rglob("*"))} files'))
+    base = step(p + '-prep-installed', installed)
+    step(p + '-prep-packages', packages)
+    stick = step(p + '-prep-stick', lambda: (k.stick('613-up', UPGRADE.format(model=MODEL, serial=SERIAL), True), 'made'))
+    return own, base, stick
+
+
+def from_613(k, setup=False):
+    own, base, stick = prepare_613(k, 'SETUP-613' if setup else 'ONE-613')
     plain = case('both', 'image', 'image')
 
     def through(name, d, unchanged=('usr/share/one',)):
@@ -913,8 +1044,9 @@ def from_613(k):
         d = base.copy(name)
         codes, said = through(name, d)
         say(not codes, name, ' '.join(codes), said)
-        codes, said = healthy(name, d, ('install two', 'install ok generation=2'))
-        say(not codes, name + '-works', ' '.join(codes), said)
+        if not setup:
+            codes, said = healthy(name, d, ('install two', 'install ok generation=2'))
+            say(not codes, name + '-works', ' '.join(codes), said)
         d.path.unlink()
 
     def cut_at(delay, name):
@@ -1001,6 +1133,21 @@ def from_613(k):
         say('Recovery blocked' not in said, name + '-start', 'blocked', said)
         d.path.unlink()
 
+    def one_cut():
+        """An install of `many` that is cut half way, and what the disk then says of it."""
+        d, whole = cut_at(None, '613-uncut')
+        done = work_of(d)
+        d.path.unlink()
+        d, _ = cut_at(whole / 2, '613-cut')
+        at = work_of(d)
+        d.path.unlink()
+        need(done in ('committed', 'finished') and at in ('early', 'waiting', 'committed', 'finished'), f'{done}, {at}')
+        return None, f'{MANY} files take {whole:.1f} s; the whole install is {done}, the one cut at {whole / 2:.1f} s is {at}'
+
+    if setup:
+        step('SETUP-613-cut', one_cut)
+        attempt('SETUP-613-state', state)
+        return
     attempt('ONE-613-state', state)
     attempt('ONE-613-back', back)
     found = cuts()
@@ -1129,6 +1276,29 @@ def selftest():
         check(f'{name} on the disk', (seen, ships), (planted(c, sha), {
             **{n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, **({'client': named_line(c.named, sha)} if c.named else {})}))
     check('home', [received_at(h) for h in ('/', '/root', '/root/')], ['.pax-upgrade', 'root/.pax-upgrade', 'root/.pax-upgrade'])
+    # A finished upgrade leaves the cursor behind the installer's last question; the script's own line end comes first.
+    end = 'Type reboot to reboot now: pax-install> \nUPGRADE-EXIT-{}\nNothing to change: X\n\nAGAIN-EXIT-0\n'
+    for name, said, code in (('stick first', 'x\n\nUPGRADE-EXIT-1\n' + end.format(0), 0), ('refused', '\nUPGRADE-EXIT-1\n' + end.format(1), 1)):
+        got = exits(said)
+        check(f'exits, {name}', (got.code, got.again), (code, True))
+    try:
+        exits('pax-install> UPGRADE-EXIT-0\n\nAGAIN-EXIT-0\n')
+        check('exits, one missing', 'read', 'refused')
+    except RuntimeError:
+        check('exits, one missing', 'refused', 'refused')
+    # A sparse file comes back in pieces, with its holes left out.
+    with tempfile.TemporaryDirectory() as t:
+        f = Path(t) / 'sparse'
+        with f.open('wb') as out:
+            out.truncate(64 << 20)
+            for at in (0, 9 << 20, (40 << 20) + 5):
+                out.seek(at)
+                out.write(b'data')
+        back = bytearray(64 << 20)
+        for at, data in pieces(f, 0, 64 << 20, 1 << 20):
+            back[at:at + len(data)] = data
+        check('pieces', bytes(back) == f.read_bytes(), True)
+        check('pieces, a part', b''.join(d for _, d in pieces(f, 9 << 20, (9 << 20) + 4)), b'data')
     # A record is spelled as the client spells it, or the client itself would call it damaged.
     check('record', record_text(('older', 'had', 1), sha), f'paxage-client 1\nactive 0.0.1 {sha["had"]}\ntrial 999.0.1 '
           f'{sha["trial"]}\nattempt 1\nfailed -\n'.encode())
@@ -1156,7 +1326,10 @@ def main():
         part = argparse.Namespace(**{**vars(o), 'work': o.work / group})
         began = time.monotonic()
         try:
-            {'one': one, '613': from_613, 'ext4': ext4, 'staged': staged}[group](Bench(part))
+            {'one': one, '613': from_613, 'setup-one': lambda k: one(k, SETUP_CASES, 'SETUP-ONE'),
+             'setup-613': lambda k: from_613(k, True), 'ext4': ext4, 'staged': staged}[group](Bench(part))
+        except Stopped:
+            pass
         except (RuntimeError, OSError, ValueError, sp.SubprocessError) as e:
             say(False, f'PAIR-{group}', 'stopped', str(e))
         print(f'TIME {group} {time.monotonic() - began:.0f} s', flush=True)
