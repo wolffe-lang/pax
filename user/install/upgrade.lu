@@ -297,7 +297,7 @@ fn esp_failure(work: str, tag: str, op: str, path: str, status: int) -> str {
 
 /// The whole ordered ESP plan compared with its current free clusters. A
 /// source already present byte-for-byte is not written by esp_write.
-fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> str {
+fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> (str, int, int) {
     var args = ["--offset", "{ESP_START}", "plan", dev]
     var n = 0
     for e in files {
@@ -307,16 +307,16 @@ fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> str {
             (mut args).push(e[1])
         }
     }
-    if args.len == 4 { return "" }
+    if args.len == 4 { return ("", 0, 0) }
     let (status, text) = tool("{tools}/paxfat", args, work, "esp-plan")
-    if status != 0 { return "{dev}'s EFI partition: {esp_failure(work, "esp-plan", "plan", dev, status)}" }
+    if status != 0 { return ("{dev}'s EFI partition: {esp_failure(work, "esp-plan", "plan", dev, status)}", -1, -1) }
     let fields = text.words()
-    if fields.len != 3 || fields[0] != "space" { return "{dev}'s EFI partition: unexpected paxfat plan output" }
+    if fields.len != 3 || fields[0] != "space" { return ("{dev}'s EFI partition: unexpected paxfat plan output", -1, -1) }
     let need = fields[1].to_int() else |_| -1
     let have = fields[2].to_int() else |_| -1
-    if need < 0 || have < 0 { return "{dev}'s EFI partition: invalid paxfat space counts" }
-    if need > have { return "{dev}'s EFI partition: esp-space: need {need} bytes, have {have}" }
-    ""
+    if need < 0 || have < 0 { return ("{dev}'s EFI partition: invalid paxfat space counts", -1, -1) }
+    if need > have { return ("{dev}'s EFI partition: esp-space: need {need} bytes, have {have}", need, have) }
+    ("", need, have)
 }
 
 /// `src`'s bytes at the ESP's `dst`, made or replaced, and read back: "" or why not. paxfat replaces only
@@ -647,8 +647,19 @@ fn upgrade_main(o: Options, work: str) -> int {
     if esp_sha(dev, "/boot/limine/limine.conf", o.tools, work, 9) != file_sha(conf) {
         (mut esp).push([conf, "/boot/limine/limine.conf"])
     }
-    let esp_why = esp_space(dev, esp, o.tools, work)
-    if esp_why.len != 0 { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
+    let (esp_why, esp_need, esp_free) = esp_space(dev, esp, o.tools, work)
+    if esp_why.len != 0 {
+        if armed { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
+        note(mut lg, "pax-install: upgrade refused: {esp_why}")
+        if esp_need > esp_free {
+            say(mut lg, "Upgrade not started: EFI boot partition on {dev} is {esp_need - esp_free} bytes short.")
+            say(mut lg, "EFI boot partition: {esp_need} bytes required, {esp_free} bytes free.")
+            say(mut lg, "This run did not change the installed files or EFI partition.")
+            return stop(mut lg, "Free space without removing boot files you need, then retry from this stick.")
+        }
+        say(mut lg, "Upgrade not started: could not check the EFI boot partition on {dev}.")
+        return stop(mut lg, "This run did not change the installed files or EFI partition. See the upgrade log for details.")
+    }
     // The new image: the running stick's tree, walked as an install walks it.
     let rows = source_snapshot("/") else |e| { return stop(mut lg, "pax-install: upgrade: the stick's tree: {e}") }
     let new = image_manifest("/", rows, "the stick (pax-install --upgrade)")

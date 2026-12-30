@@ -58,9 +58,14 @@ def case(fault=None):
                 elif 'record=0' in pat:
                     assert self.last.startswith('test ! -e /mnt/target/etc/pax-install/upgrading')
                     text = 'record=0'
-                elif 'esp' in pat and 'need' in pat:
+                elif 'Upgrade' in pat and 'short' in pat:
                     assert self.last == 'pax-install --upgrade' and row == 'U-esp-short'
-                    text = "pax-install: upgrade refused: /dev/sdc's EFI partition: esp-space: need 1536 bytes, have 1024"
+                    text = 'Upgrade not started: EFI boot partition on /dev/sdc is 512 bytes short.'
+                elif 'then retry from this stick' in pat:
+                    assert self.last == 'pax-install --upgrade' and row == 'U-esp-short'
+                    text = ('EFI boot partition: 1536 bytes required, 1024 bytes free.\n'
+                            'This run did not change the installed files or EFI partition.\n'
+                            'Free space without removing boot files you need, then retry from this stick.')
                 elif 'UPGRADE' in pat:
                     assert self.last == 'pax-install --upgrade'
                     note = {'U-stick-return': 'the installed image is release; the new image is development',

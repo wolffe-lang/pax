@@ -537,7 +537,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
     durable_text("{work}/targets", targets) else |_| { return refuse("arm", "{work}/targets could not be written") }
     durable_text("{work}/limine.conf.armed", armed_text_conf) else |_| { return refuse("arm", "{work}/limine.conf.armed could not be written") }
     let files = [["{work}/pax", ESP_KERNEL], ["{work}/targets", ESP_TARGETS], ["{work}/limine.conf.armed", ESP_CONF]]
-    let esp_why = esp_space(dev, files, u.tools, work)
+    let (esp_why, _, _) = esp_space(dev, files, u.tools, work)
     if esp_why.len != 0 { return refuse("arm", esp_why) }
     // Staged: renamed into root's directory, made root's, read back.
     let staged = "{st}/staged/archive"

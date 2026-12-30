@@ -185,9 +185,11 @@ def main():
                     m.wait(guest.PROMPT, row, 120, last=True)
                 checked_line(m, 'pax-install --upgrade', row)
                 if clusters < needed:
-                    refusal = (f"pax-install: upgrade refused: /dev/sdc's EFI partition: "
-                               f'esp-space: need {needed * 512} bytes, have {clusters * 512}')
+                    refusal = f'Upgrade not started: EFI boot partition on /dev/sdc is {(needed - clusters) * 512} bytes short.'
                     m.wait(guest.us.literal_line_pattern(refusal, m.cols), row, 900, bad=r'^UPGRADE /dev/sdc|^pax-install: upgrade stopped:')
+                    screen = m.wait(r'then retry from this stick\.', row, 120)
+                    guest.need(m.unwrapped(screen), f'EFI boot partition: {needed * 512} bytes required, {clusters * 512} bytes free.', row)
+                    guest.need(m.unwrapped(screen), 'This run did not change the installed files or EFI partition.', row)
                     m.wait(guest.PROMPT, row, 120, last=True)
                     checked_line(m, 'test ! -e /mnt/target/etc/pax-install/upgrading; echo record=$?', row)
                     m.wait(r'^record=0$', row, 120)
