@@ -143,12 +143,26 @@ class Conn:
     RTO_MAX = 2.0
     TRIES = 14       # timeouts in a row before this end gives up
 
-    def __init__(self, stack, ip, port, pax_port, faults=None, mss=px.MSS, window=65535, cwnd=10):
+    def __init__(self, stack, ip, port, pax_port, faults=None, mss=px.MSS, window=65535, cwnd=10,
+                 offer_wscale=None, offer_sack=False, offer_ts=False, iss=None):
         self.stack, self.ip, self.port, self.pax_port = stack, ip, port, pax_port
         self.faults = faults if faults is not None else Faults()
         self.mss, self.window = mss, window
+        self.offer_wscale = offer_wscale
+        self.offer_sack = offer_sack
+        self.offer_ts = offer_ts
+        self.my_wscale = None
+        self.peer_wscale = None
+        self.sack_ok = False
+        self.ts_ok = False
+        self.ts_val = 10000
+        self.ts_recent = 0
+        self.send_sacks = False          # emit SACK blocks when self.ooo is non-empty
+        self.pax_sacks = []              # SACK block lists received from PAX
+        self.pax_max_wnd = 0             # greatest scaled window PAX advertised
+        self.pax_syn_seg = None          # PAX's SYN or SYN-ACK Segment
         self.state = "closed"
-        self.iss = stack.rng.getrandbits(32)
+        self.iss = stack.rng.getrandbits(32) if iss is None else (iss & M32)
         self.snd_una = self.snd_nxt = self.snd_max = self.iss
         self.out = bytearray()           # bytes not yet acknowledged, and not yet sent
         self.out_seq = sadd(self.iss, 1)  # the sequence number of out[0]
@@ -183,14 +197,88 @@ class Conn:
         self.zero_windows = 0            # segments in which PAX advertised a window of zero
         self.probes = 0                  # bytes this end sent past a closed window
 
+    def build_syn_options(self, peer_seg=None):
+        """Build SYN or SYN-ACK option bytes from explicit syn_options or
+        offer_* flags."""
+        if self.syn_options is not None:
+            return self.syn_options
+        out = px.mss_option(self.mss)
+        ws = self.offer_wscale if (peer_seg is None or peer_seg.wscale() is not None) else None
+        sk = self.offer_sack and (peer_seg is None or peer_seg.sack_ok())
+        ts_on = self.offer_ts and (peer_seg is None or peer_seg.timestamps() is not None)
+        if sk:
+            out += px.sack_ok_option()
+        if ts_on:
+            self.ts_val = sadd(self.ts_val, 1)
+            tsecr = peer_seg.timestamps()[0] if (peer_seg is not None and peer_seg.timestamps() is not None) else 0
+            out += px.ts_option(self.ts_val, tsecr)
+        if ws is not None:
+            out += b"\x01" + px.wscale_option(ws)
+        return out
+
+    def negotiate_from(self, my_syn_opts, peer_seg):
+        """Record negotiated WScale/SACK/TS when both sides offered them."""
+        self.pax_syn_seg = peer_seg
+        my_opts = px.tcp_options(my_syn_opts) or []
+        my_ws = None
+        my_sack = False
+        my_ts = False
+        my_ts_val = None
+        for k, v in my_opts:
+            if k == 3 and len(v) == 1:
+                my_ws = min(v[0], 14)
+            elif k == 4 and len(v) == 0:
+                my_sack = True
+            elif k == 8 and len(v) == 8:
+                my_ts = True
+                my_ts_val = struct.unpack(">I", v[:4])[0]
+        p_ws = peer_seg.wscale()
+        if my_ws is not None and p_ws is not None:
+            self.my_wscale = my_ws
+            self.peer_wscale = min(p_ws, 14)
+        if my_sack and peer_seg.sack_ok():
+            self.sack_ok = True
+        p_ts = peer_seg.timestamps()
+        if my_ts and p_ts is not None:
+            self.ts_ok = True
+            self.ts_recent = p_ts[0]
+            if my_ts_val is not None and px.seq_lt(self.ts_val, my_ts_val):
+                self.ts_val = my_ts_val
+
+    def ooo_sack_blocks(self):
+        """Merged SACK blocks for self.ooo above self.rcv_nxt."""
+        if not self.ooo:
+            return []
+        ranges = []
+        for s, d in self.ooo.items():
+            px.add_seq_range(ranges, s, sadd(s, len(d)))
+        ranges.sort(key=lambda r: ssub(r[0], self.rcv_nxt))
+        return ranges[:3 if self.ts_ok else 4]
+
     # --- sending -------------------------------------------------------------
-    def tx(self, flags, seq, data=b"", options=b"", window=None, ack=None, **kw):
+    def tx(self, flags, seq, data=b"", options=None, window=None, ack=None, **kw):
         if self.mute:
             return
         p = self.stack.peer
         w = self.window if window is None else window
+        if not (flags & SYN) and self.my_wscale is not None:
+            w = min(w >> self.my_wscale, 65535)
+        else:
+            w = min(w, 65535)
         a = (self.rcv_nxt if ack is None else ack) if flags & ACK else 0
-        seg = px.tcp(self.port, self.pax_port, seq, a, flags, w, bytes(data), self.ip, px.PAX_IP, options=options, **kw)
+        if options is None:
+            opts = b""
+            if not (flags & (SYN | RST)):
+                if self.ts_ok:
+                    self.ts_val = sadd(self.ts_val, 1)
+                    opts += b"\x01\x01" + px.ts_option(self.ts_val, self.ts_recent)
+                if self.sack_ok and self.send_sacks and self.ooo:
+                    blks = self.ooo_sack_blocks()
+                    if blks:
+                        opts += b"\x01\x01" + px.sack_option(blks)
+        else:
+            opts = options
+        seg = px.tcp(self.port, self.pax_port, seq, a, flags, w, bytes(data), self.ip, px.PAX_IP, options=opts, **kw)
         f = p.datagram(self.ip, seg, proto=6, ttl=64 if px.on_link(self.ip) else 63)
         # What this frame is, from the connection's own first numbers.
         what = (flags, ssub(seq, self.iss), len(data), ssub(a, self.irs) if flags & ACK and self.irs is not None else 0)
@@ -204,7 +292,8 @@ class Conn:
         """An active open: this end's SYN."""
         self.state = "syn-sent"
         self.snd_nxt = self.snd_max = sadd(self.iss, 1)
-        self.tx(SYN, self.iss, options=self.syn_options if self.syn_options is not None else px.mss_option(self.mss))
+        self._sent_syn_opts = self.build_syn_options()
+        self.tx(SYN, self.iss, options=self._sent_syn_opts)
         self.timer = time.time() + self.rto
 
     def send(self, data):
@@ -243,7 +332,8 @@ class Conn:
             unsent = len(self.out) - off if off <= len(self.out) else 0
             flight = ssub(self.snd_nxt, self.snd_una)
             room = max(0, min(self.cwnd, self.peer_wnd) - flight)
-            n = min(unsent, room, self.peer_mss)
+            eff_mss = self.peer_mss - (12 if self.ts_ok else 0)
+            n = min(unsent, room, eff_mss)
             probe = False
             if n == 0 and unsent and flight == 0 and force:
                 n, probe = 1, True
@@ -291,12 +381,12 @@ class Conn:
         self.rto = min(self.rto * 2, self.RTO_MAX)
         if self.state == "syn-sent":
             self.rexmt += 1
-            self.tx(SYN, self.iss, options=self.syn_options if self.syn_options is not None else px.mss_option(self.mss))
+            self.tx(SYN, self.iss, options=getattr(self, "_sent_syn_opts", self.build_syn_options()))
             self.timer = now + self.rto
             return
         if self.state == "syn-received":
             self.rexmt += 1
-            self.tx(SYN | ACK, self.iss, options=self.syn_options if self.syn_options is not None else px.mss_option(self.mss))
+            self.tx(SYN | ACK, self.iss, options=getattr(self, "_sent_syn_opts", self.build_syn_options()))
             self.timer = now + self.rto
             return
         if self.snd_una == self.snd_max and ssub(self.snd_nxt, self.out_seq) >= len(self.out) and not (self.fin_wanted and not self.fin_sent):
@@ -340,6 +430,7 @@ class Conn:
                 self.irs, self.rcv_nxt = seg.seq, sadd(seg.seq, 1)
                 self.snd_una = seg.ack
                 self.peer_wnd, self.peer_mss = seg.window, min(seg.mss() or 536, self.mss)
+                self.negotiate_from(getattr(self, "_sent_syn_opts", px.mss_option(self.mss)), seg)
                 self.established(now)
                 self.tx(ACK, self.snd_nxt)
             elif seg.flags & SYN and not seg.flags & ACK:
@@ -347,12 +438,14 @@ class Conn:
                 self.irs, self.rcv_nxt = seg.seq, sadd(seg.seq, 1)
                 self.peer_wnd, self.peer_mss = seg.window, min(seg.mss() or 536, self.mss)
                 self.state = "syn-received"
-                self.tx(SYN | ACK, self.iss, options=px.mss_option(self.mss))
+                self._sent_syn_opts = self.build_syn_options(seg)
+                self.negotiate_from(self._sent_syn_opts, seg)
+                self.tx(SYN | ACK, self.iss, options=self._sent_syn_opts)
                 self.timer = now + self.rto
             return
         if self.state == "syn-received":
             if seg.flags & SYN and not seg.flags & ACK:
-                self.tx(SYN | ACK, self.iss, options=self.syn_options if self.syn_options is not None else px.mss_option(self.mss))
+                self.tx(SYN | ACK, self.iss, options=getattr(self, "_sent_syn_opts", self.build_syn_options(seg)))
                 return
             if seg.flags & SYN and seg.flags & ACK and self.crossed and seg.ack == sadd(self.iss, 1):
                 # PAX's answer to the crossed SYN: its SYN again, with an
@@ -365,10 +458,24 @@ class Conn:
             if not (seg.flags & ACK and seg.ack == sadd(self.iss, 1)):
                 return
             self.snd_una = seg.ack
-            self.peer_wnd = seg.window
+            self.peer_wnd = seg.window << (self.peer_wscale or 0)
+            if self.peer_wnd > self.pax_max_wnd:
+                self.pax_max_wnd = self.peer_wnd
+            ts = seg.timestamps()
+            if self.ts_ok and ts is not None:
+                self.ts_recent = ts[0]
             self.established(now)
         if seg.flags & SYN:
             return
+        ts = seg.timestamps()
+        if self.ts_ok and ts is not None and px.seq_leq(self.ts_recent, ts[0]):
+            self.ts_recent = ts[0]
+        sacks = seg.sacks()
+        if sacks:
+            self.pax_sacks.append(sacks)
+        scaled_wnd = seg.window << (self.peer_wscale or 0)
+        if scaled_wnd > self.pax_max_wnd:
+            self.pax_max_wnd = scaled_wnd
         # The acknowledgement.
         if seg.flags & ACK and seg.window == 0:
             self.zero_windows += 1
@@ -382,9 +489,10 @@ class Conn:
                 if px.seq_lt(self.snd_nxt, seg.ack):
                     self.snd_nxt = seg.ack
                 self.tries, self.rto, self.dupacks = 0, self.RTO, 0
-                self.cwnd = min(self.cwnd + (self.mss if self.cwnd < self.ssthresh else max(1, self.mss * self.mss // self.cwnd)), 48 * self.mss)
+                cwnd_cap = max(48 * self.mss, scaled_wnd) if self.peer_wscale is not None else 48 * self.mss
+                self.cwnd = min(self.cwnd + (self.mss if self.cwnd < self.ssthresh else max(1, self.mss * self.mss // self.cwnd)), cwnd_cap)
                 self.timer = None if self.snd_una == self.snd_max else now + self.rto
-                self.peer_wnd = seg.window
+                self.peer_wnd = scaled_wnd
                 if self.fin_sent and seg.ack == sadd(self.fin_seq(), 1):
                     self.fin_acked = True
                     if self.state == "fin-wait-1":
@@ -392,7 +500,7 @@ class Conn:
                     elif self.state in ("last-ack", "closing"):
                         self.done()
             elif seg.ack == self.snd_una:
-                self.peer_wnd = seg.window
+                self.peer_wnd = scaled_wnd
                 if not seg.space and self.snd_una != self.snd_max:
                     self.dupacks += 1
                     if self.dupacks == 3:
@@ -402,8 +510,9 @@ class Conn:
                         # again — never a byte past SND.MAX, which PAX's
                         # ACK of it would then answer beyond what this
                         # end counts as sent (pax#29, run 38192937184).
+                        eff_mss = self.peer_mss - (12 if self.ts_ok else 0)
                         off = ssub(self.snd_una, self.out_seq)
-                        n = min(len(self.out) - off, self.peer_mss, ssub(self.snd_max, self.snd_una)) if off < len(self.out) else 0
+                        n = min(len(self.out) - off, eff_mss, ssub(self.snd_max, self.snd_una)) if off < len(self.out) else 0
                         fin = self.fin_sent and off + n == len(self.out)
                         if n or fin:
                             self.rexmt += 1
@@ -501,8 +610,28 @@ class Stack:
         self.strays = []      # Segments for no connection (answered with a reset)
         self.n = {"in": 0, "out": 0, "resets-out": 0, "resets-in": 0, "strays": 0}
         self.made = 0
+        self.track_conns = {}
+        self.track_last_in = {}
+        self.track_c = {"ident-gaps": 0}
+        self.track_mode = {"profile": None}
+
+    def track_sent(self, f):
+        if not getattr(self.peer, "strict", False):
+            return
+        if len(f) < 34 or f[12:14] != b"\x08\x00" or f[23] != 6:
+            return
+        h = f[14:]
+        ihl = (h[0] & 15) * 4
+        total = px.be16(h, 2)
+        if ihl < 20 or total < ihl or 14 + total > len(f):
+            return
+        if px.judge_tcp(f, h, ihl, total) != "tcp":
+            return
+        seg = px.Segment(f)
+        px.tcp_track_in(self.track_conns, self.track_last_in, (seg.dport, seg.src, seg.sport), seg)
 
     def wire_send(self, f):
+        self.track_sent(f)
         self.peer.wire.send(f)
 
     # --- the wire ------------------------------------------------------------
@@ -552,18 +681,12 @@ class Stack:
             hop = px.next_hop(seg.dst)
             if hop not in p.macs:
                 p.fail("a segment for %s, which this script does not play" % px.dotted(seg.dst), f)
-            # Rebuilt with the identification it carries: a frame of PAX's
-            # that this host dropped between QEMU's socket and this
-            # script's (a full receive buffer on a busy host) is a loss
-            # like any other to TCP, and a gap in the numbers here;
-            # `note_ident` holds them to going forward and counts the
-            # gaps, and tools/pcap-net holds the capture, which loses
-            # nothing, to no gap at all.
-            want = px.tcp_from_pax(seg.dst, seg.sport, seg.dport, seg.seq, seg.ack, seg.flags, seg.window, seg.data, seg.ident, p.macs[hop])
-            if f != want:
-                p.fail("not a TCP segment as PAX builds one (%s, identification %d): 20-byte headers, DF, time to live 64, "
-                       "the MSS option on a SYN alone, byte for byte" % (seg, seg.ident), f, want)
             p.note_ident(f)
+            self.track_c["ident-gaps"] = p.gaps
+            key_chk = (seg.sport, seg.dst, seg.dport)
+            why, want = px.check_pax_tcp_frame(self.track_conns, self.track_last_in, key_chk, f, p.macs[hop], self.track_c, self.track_mode)
+            if why:
+                p.fail("not a TCP segment as PAX builds one (%s, identification %d): %s" % (seg, seg.ident, why), f, want)
         if seg.flags & RST:
             self.n["resets-in"] += 1
         key = (seg.sport, seg.dst, seg.dport)
@@ -621,9 +744,12 @@ class Stack:
         c.state = "syn-received"
         if c.crossed:
             # Not an answer: a SYN of this end's own, as if the two crossed.
-            c.tx(SYN, c.iss, options=px.mss_option(c.mss))
+            c._sent_syn_opts = px.mss_option(c.mss)
+            c.tx(SYN, c.iss, options=c._sent_syn_opts)
         else:
-            c.tx(SYN | ACK, c.iss, options=c.syn_options if c.syn_options is not None else px.mss_option(c.mss))
+            c._sent_syn_opts = c.build_syn_options(seg)
+            c.negotiate_from(c._sent_syn_opts, seg)
+            c.tx(SYN | ACK, c.iss, options=c._sent_syn_opts)
         c.timer = time.time() + c.rto
 
     def open_gate(self, port, accept):
@@ -640,7 +766,9 @@ class Stack:
             s = px.tcp(seg.dport, seg.sport, seg.ack, 0, RST, 0, b"", seg.dst, px.PAX_IP)
         else:
             s = px.tcp(seg.dport, seg.sport, 0, sadd(seg.seq, seg.space), RST | ACK, 0, b"", seg.dst, px.PAX_IP)
-        self.peer.send(self.peer.datagram(seg.dst, s, proto=6, ttl=64 if px.on_link(seg.dst) else 63))
+        f = px.pad60(self.peer.datagram(seg.dst, s, proto=6, ttl=64 if px.on_link(seg.dst) else 63))
+        self.track_sent(f)
+        self.peer.send(f, pad=False)
         self.n["resets-out"] += 1
         self.n["out"] += 1
 
@@ -648,6 +776,7 @@ class Stack:
         """Send PAX one datagram of protocol 6 with `segment` as it is
         (a segment no connection here made). Returns the frame."""
         f = self.peer.datagram(src_ip, segment, proto=6, **kw)
+        self.track_sent(px.pad60(f))
         self.peer.send(f)
         return f
 

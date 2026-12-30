@@ -427,6 +427,8 @@ def storm_message(rnd, i):
     return b + b"." * (47 - len(b)) + b"\n"
 FIN, SYN, RST, PSH, ACK, URG = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 MSS = 1460             # what PAX announces: the MTU less the two headers
+PAX_WSCALE = 8         # RFC 7323 window scale shift PAX announces (up to 16 MiB)
+DEFAULT_TCP_PROFILE = "legacy"  # stays legacy until window scaling, timestamps and SACK land
 M32 = 0xffffffff
 
 
@@ -442,6 +444,53 @@ def tcp_sum(src, dst, segment):
 
 def mss_option(mss=MSS):
     return struct.pack(">BBH", 2, 4, mss)
+
+
+def wscale_option(shift=PAX_WSCALE):
+    return struct.pack(">BBB", 3, 3, shift & 0xff)
+
+
+def sack_ok_option():
+    return b"\x04\x02"
+
+
+def ts_option(tsval, tsecr=0):
+    return struct.pack(">BBII", 8, 10, tsval & M32, tsecr & M32)
+
+
+def sack_option(blocks):
+    return struct.pack(">BB", 5, 2 + 8 * len(blocks)) + b"".join(struct.pack(">II", l & M32, r & M32) for l, r in blocks)
+
+
+def pax_options(flags, wscale=None, sack_ok=False, ts=None, sack_blocks=None):
+    """Canonical TCP option bytes PAX emits, exact order and NOP padding
+    (always a multiple of 4 bytes; never padded with trailing zeros).
+
+    - RST: none.
+    - SYN (active or passive): MSS(4), then optional SACK-OK(2) and/or
+      TS(10) padded with NOPs to 4-byte alignment, then optional NOP +
+      WScale(3).
+    - Non-SYN: optional NOP+NOP+TS(10), then optional NOP+NOP+SACK(...).
+    """
+    if flags & RST:
+        return b""
+    if flags & SYN:
+        out = mss_option()
+        if sack_ok and ts is not None:
+            out += sack_ok_option() + ts_option(ts[0], ts[1])
+        elif ts is not None:
+            out += b"\x01\x01" + ts_option(ts[0], ts[1])
+        elif sack_ok:
+            out += b"\x01\x01" + sack_ok_option()
+        if wscale is not None:
+            out += b"\x01" + wscale_option(wscale)
+        return out
+    out = b""
+    if ts is not None:
+        out += b"\x01\x01" + ts_option(ts[0], ts[1])
+    if sack_blocks:
+        out += b"\x01\x01" + sack_option(sack_blocks)
+    return out
 
 
 def tcp(sport, dport, seq, ack, flags, window, data, src, dst, options=b"", check=None, doff=None, urgent=0):
@@ -520,20 +569,46 @@ class Segment:
 
     def mss(self):
         for k, v in self.options:
-            if k == 2:
+            if k == 2 and len(v) == 2:
                 return be16(v, 0)
         return None
+
+    def wscale(self):
+        for k, v in self.options:
+            if k == 3 and len(v) == 1:
+                return v[0]
+        return None
+
+    def sack_ok(self):
+        for k, v in self.options:
+            if k == 4 and len(v) == 0:
+                return True
+        return False
+
+    def timestamps(self):
+        for k, v in self.options:
+            if k == 8 and len(v) == 8:
+                return struct.unpack(">II", v)
+        return None
+
+    def sacks(self):
+        out = []
+        for k, v in self.options:
+            if k == 5 and len(v) >= 8 and len(v) % 8 == 0:
+                for off in range(0, len(v), 8):
+                    out.append(struct.unpack(">II", v[off:off + 8]))
+        return out
 
     def __str__(self):
         return "%s:%d > %s:%d [%s] seq %d ack %d win %d len %d" % (
             dotted(self.src), self.sport, dotted(self.dst), self.dport, flag_names(self.flags), self.seq, self.ack, self.window, len(self.data))
 
 
-def tcp_from_pax(dst_ip, sport, dport, seq, ack, flags, window, data, ident, to_mac):
+def tcp_from_pax(dst_ip, sport, dport, seq, ack, flags, window, data, ident, to_mac, options=None):
     """The whole frame of a TCP segment PAX sends: 20-byte IP header,
-    DF, time to live 64; a SYN carries the MSS option and nothing else
-    carries any."""
-    opts = mss_option() if flags & SYN else b""
+    DF, time to live 64; exact TCP option bytes (default: MSS on SYN,
+    none elsewhere)."""
+    opts = (mss_option() if flags & SYN else b"") if options is None else options
     return pad60(frame(to_mac, PAX_MAC, ipv4(PAX_IP, dst_ip, 6, tcp(sport, dport, seq, ack, flags, window, data, PAX_IP, dst_ip, options=opts), ident=ident)))
 
 
@@ -544,6 +619,462 @@ def seq_lt(a, b):
 
 def seq_leq(a, b):
     return ((b - a) & M32) < 0x80000000
+
+
+class TcpTrack:
+    """Per-connection wire state for strict byte-for-byte checking of PAX's
+    TCP segments (RFC 9293, RFC 7323, RFC 2018)."""
+
+    def __init__(self):
+        self.gaps_seen = 0     # identification gaps when PAX last sent on this connection
+        self.unknown = []      # ranges of `buf` never seen on the wire (pushed out of kernel/arp's queue)
+        self.pax_iss = None    # PAX's SYN's sequence number
+        self.pax_max = None    # the end of the highest sequence number PAX has sent
+        self.pax_ack = None    # the last acknowledgement PAX sent
+        self.pax_edge = None   # the right edge of the window PAX last advertised
+        self.pax_fin = None    # the sequence number of PAX's FIN
+        self.pax_syn_ws = False
+        self.pax_syn_sack = False
+        self.pax_syn_ts = False
+        self.pax_wscale = None     # negotiated shift PAX uses for its advertised window
+        self.peer_wscale = None    # negotiated shift peer uses for its advertised window
+        self.sack_ok = False       # both sides offered SACK-Permitted
+        self.ts_ok = False         # both sides offered Timestamps
+        self.pax_last_tsval = None
+        self.pax_last_tsecr = None
+        self.peer_ts_recent = None
+        self.peer_tsvals = set()   # valid peer TSvals received on this connection
+        self.ts_last_ack = None    # initial Last.ACK.sent from SYN/SYN-ACK per RFC 7323 §4.3
+        self.ts_history = []       # [(tsval, end_seq_or_None)] of valid RFC 7323 §4.3 TS.Recent updates
+        self.ts_pending = []       # [(seq, tsval, end_seq_or_None)] arrived ahead of host-seen pax_ack
+        self.peer_ranges = []      # merged (start, end) sequence ranges actually received from peer
+        self.peer_iss = None
+        self.peer_max = None   # the end of the highest sequence number sent to PAX
+        self.peer_edge = None  # the furthest right edge the other end has opened
+        self.peer_mss = 536
+        self.peer_fin = None   # the sequence number of the FIN sent to PAX
+        self.base = None       # the sequence number of buf[0]
+        self.buf = bytearray()  # what PAX sent from `base` on (pruned as it is acknowledged)
+
+
+def add_seq_range(ranges, s, e):
+    """Merge [s, e) into a list of non-overlapping mod-2^32 intervals."""
+    if not seq_lt(s, e):
+        return
+    out = []
+    for a, b in ranges:
+        if seq_lt(e, a) or seq_lt(b, s):
+            out.append((a, b))
+        else:
+            if seq_lt(a, s):
+                s = a
+            if seq_lt(e, b):
+                e = b
+    out.append((s, e))
+    ranges[:] = out
+
+
+def range_covered(ranges, s, e):
+    """Whether every byte in [s, e) lies inside one merged interval in `ranges`."""
+    if not seq_lt(s, e):
+        return False
+    for a, b in ranges:
+        if seq_leq(a, s) and seq_leq(e, b):
+            return True
+    return False
+
+
+def prune_seq_ranges(ranges, ack):
+    """Drop portions of `ranges` at or below `ack`."""
+    out = []
+    for a, b in ranges:
+        if seq_leq(b, ack):
+            continue
+        if seq_lt(a, ack):
+            a = ack
+        out.append((a, b))
+    ranges[:] = out
+
+
+def reset_form(seg, trigger):
+    """Whether `seg`, a reset from PAX, is RFC 9293 §3.10.7.1's answer
+    to `trigger`, a segment that reached PAX and named no connection."""
+    if trigger is None:
+        return False
+    if trigger.flags & ACK:
+        return seg.flags == RST and seg.seq == trigger.ack
+    return seg.flags == RST | ACK and seg.seq == 0 and seg.ack == (trigger.seq + trigger.space) & M32
+
+
+def syn_profile(seg):
+    """Classify PAX's active SYN option set, or None if not a valid canonical
+    profile: 'legacy' (MSS), 'wscale' (MSS + WScale), or 'full' (MSS +
+    SACK-OK + TS + WScale)."""
+    ws = seg.wscale()
+    sk = seg.sack_ok()
+    ts = seg.timestamps()
+    if ws is None and not sk and ts is None:
+        return "legacy"
+    if ws == PAX_WSCALE and not sk and ts is None:
+        return "wscale"
+    if ws == PAX_WSCALE and sk and ts is not None and ts[1] == 0:
+        return "full"
+    return None
+
+
+def tcp_track_in(conns, last_in, key, seg):
+    """Record a valid segment that reached PAX into connection tracker state."""
+    last_in[key] = seg
+    k = conns.get(key)
+    fl = seg.flags
+    if fl & SYN and not fl & (ACK | RST):
+        last_in[("syn",) + key] = seg
+        if k is None or k.peer_iss is not None:
+            return
+        return
+    if k is None:
+        return
+    if fl & SYN and fl & ACK and not fl & RST and k.pax_iss is not None and k.peer_iss is None and seg.ack == (k.pax_iss + 1) & M32:
+        k.peer_iss = seg.seq
+        if seg.mss() is not None:
+            k.peer_mss = min(seg.mss(), MSS)
+        if k.pax_syn_ws and seg.wscale() is not None:
+            k.pax_wscale = PAX_WSCALE
+            k.peer_wscale = min(seg.wscale(), 14)
+        if k.pax_syn_sack and seg.sack_ok():
+            k.sack_ok = True
+        ts = seg.timestamps()
+        if k.pax_syn_ts and ts is not None:
+            k.ts_ok = True
+            k.peer_ts_recent = ts[0]
+            k.ts_last_ack = (seg.seq + 1) & M32
+            k.ts_history = [(ts[0], k.ts_last_ack)]
+            k.peer_tsvals.add(ts[0])
+    if k.peer_iss is None:
+        return
+    ts = seg.timestamps()
+    if k.ts_ok and not (fl & RST):
+        if ts is None:
+            return
+        if k.peer_ts_recent is not None and seq_lt(ts[0], k.peer_ts_recent):
+            return
+        k.peer_tsvals.add(ts[0])
+        if (fl & ACK) and not (fl & SYN):
+            ack_ok = k.pax_max is None or seq_leq(seg.ack, (k.pax_max + 1) & M32)
+            fits = True
+            if k.pax_ack is not None and k.pax_edge is not None:
+                rwnd = (k.pax_edge - k.pax_ack) & M32
+                if seg.space == 0:
+                    fits = (seg.seq == k.pax_ack) if rwnd == 0 else (seq_leq(k.pax_ack, seg.seq) and seq_lt(seg.seq, k.pax_edge))
+                elif rwnd == 0:
+                    fits = False
+                else:
+                    last = (seg.seq + seg.space - 1) & M32
+                    fits = ((seq_leq(k.pax_ack, seg.seq) and seq_lt(seg.seq, k.pax_edge))
+                            or (seq_leq(k.pax_ack, last) and seq_lt(last, k.pax_edge)))
+            last_ack = k.pax_ack if k.pax_ack is not None else k.ts_last_ack
+            if ack_ok and fits:
+                end_seq = (seg.seq + seg.space) & M32 if seg.space > 0 else None
+                if last_ack is None or seq_leq(seg.seq, last_ack):
+                    if k.peer_ts_recent is None or seq_leq(k.peer_ts_recent, ts[0]):
+                        k.peer_ts_recent = ts[0]
+                        k.ts_history.append((ts[0], end_seq))
+                else:
+                    k.ts_pending.append((seg.seq, ts[0], end_seq))
+    end = (seg.seq + seg.space) & M32
+    if k.peer_max is None or seq_lt(k.peer_max, end):
+        k.peer_max = end
+    if seg.data and not (fl & (SYN | RST)):
+        add_seq_range(k.peer_ranges, seg.seq, (seg.seq + len(seg.data)) & M32)
+    if fl & FIN and not fl & RST and k.peer_fin is None:
+        k.peer_fin = (seg.seq + len(seg.data)) & M32
+    if fl & ACK and not fl & RST:
+        wshift = 0 if (fl & SYN) else (k.peer_wscale or 0)
+        edge = (seg.ack + (seg.window << wshift)) & M32
+        if k.peer_edge is None or seq_lt(k.peer_edge, edge):
+            k.peer_edge = edge
+        if k.base is not None and seq_lt(k.base, seg.ack):
+            gone = min((seg.ack - k.base) & M32, len(k.buf))
+            del k.buf[:gone]
+            k.unknown = [(max(lo - gone, 0), hi - gone) for lo, hi in k.unknown if hi > gone]
+            k.base = (k.base + gone) & M32
+
+
+def tcp_track_out(conns, last_in, key, seg, c, mode=None):
+    """Validate a segment PAX sent against tracked state: returns
+    `(why, want_options_bytes)` where `why` is None on success."""
+    k = conns.get(key)
+    fl = seg.flags
+    expected = (mode.get("profile") if isinstance(mode, dict) else None) or DEFAULT_TCP_PROFILE
+    if expected not in ("legacy", "wscale", "full"):
+        return "unexpected TCP profile %r" % (expected,), None
+    if fl & RST:
+        c["tcp.resets-out"] = c.get("tcp.resets-out", 0) + 1
+        if seg.raw_options:
+            return "is a reset carrying TCP options", None
+        if reset_form(seg, last_in.get(key)):
+            return None, b""
+        if k is not None and k.pax_max is not None and seg.seq == k.pax_max:
+            return None, b""
+        return "is a reset neither at PAX's own next sequence number nor in RFC 9293's form for the last segment sent to it", None
+    want_opts = b""
+    if fl & SYN:
+        if seg.data:
+            return "is a SYN with data", None
+        p = last_in.get(("syn",) + key)
+        if not fl & ACK:
+            prof = syn_profile(seg)
+            if prof is None:
+                return "is a SYN with non-canonical options (%s)" % seg.raw_options.hex(), None
+            if prof != expected:
+                return "is a SYN of profile %s, expected %s" % (prof, expected), None
+            if k is None or k.pax_iss != seg.seq:
+                k = conns[key] = TcpTrack()
+                c["tcp.connections"] = c.get("tcp.connections", 0) + 1
+                k.pax_iss = seg.seq
+                k.base = (seg.seq + 1) & M32
+            k.pax_syn_ws = prof in ("wscale", "full")
+            k.pax_syn_sack = prof == "full"
+            k.pax_syn_ts = prof == "full"
+            ts = seg.timestamps()
+            if k.pax_syn_ts:
+                if k.pax_last_tsval is not None and seq_lt(ts[0], k.pax_last_tsval):
+                    return "moves TSval backward on SYN (%d -> %d)" % (k.pax_last_tsval, ts[0]), None
+                k.pax_last_tsval = ts[0]
+            want_opts = pax_options(
+                fl,
+                wscale=PAX_WSCALE if k.pax_syn_ws else None,
+                sack_ok=k.pax_syn_sack,
+                ts=(ts[0], 0) if k.pax_syn_ts else None,
+            )
+            if seg.sport not in EPHEMERAL:
+                return "is a SYN from port %d, which is not an ephemeral port" % seg.sport, None
+        else:
+            if p is None or seg.ack != (p.seq + 1) & M32:
+                return "is a SYN-ACK that acknowledges no SYN sent to PAX from there", None
+            if k is None or k.pax_iss != seg.seq:
+                k = conns[key] = TcpTrack()
+                c["tcp.connections"] = c.get("tcp.connections", 0) + 1
+                k.pax_iss = seg.seq
+                k.base = (seg.seq + 1) & M32
+            if k.peer_iss is None:
+                k.peer_iss = p.seq
+                k.peer_max = (p.seq + p.space) & M32
+                if p.mss() is not None:
+                    k.peer_mss = min(p.mss(), MSS)
+            elif k.peer_iss != p.seq:
+                return "is a SYN-ACK with the sequence number of another connection's", None
+            p_ws = p.wscale()
+            p_sack = p.sack_ok()
+            p_ts = p.timestamps()
+            s_ws = seg.wscale()
+            s_sack = seg.sack_ok()
+            s_ts = seg.timestamps()
+            if s_ws is not None:
+                if expected == "legacy":
+                    return "sends Window Scale on SYN-ACK under legacy profile", None
+                if p_ws is None:
+                    return "sends Window Scale on SYN-ACK though peer SYN offered none", None
+                if s_ws != PAX_WSCALE:
+                    return "sends Window Scale %d on SYN-ACK, expected %d" % (s_ws, PAX_WSCALE), None
+                k.pax_wscale = PAX_WSCALE
+                k.peer_wscale = min(p_ws, 14)
+            elif expected in ("wscale", "full") and p_ws is not None:
+                return "omits Window Scale on SYN-ACK though peer SYN offered it", None
+            if s_sack:
+                if expected != "full":
+                    return "sends SACK-Permitted on SYN-ACK under %s profile" % expected, None
+                if not p_sack:
+                    return "sends SACK-Permitted on SYN-ACK though peer SYN offered none", None
+                k.sack_ok = True
+            elif expected == "full" and p_sack:
+                return "omits SACK-Permitted on SYN-ACK though peer SYN offered it", None
+            if s_ts is not None:
+                if expected != "full":
+                    return "sends Timestamps on SYN-ACK under %s profile" % expected, None
+                if p_ts is None:
+                    return "sends Timestamps on SYN-ACK though peer SYN offered none", None
+                if s_ts[1] != p_ts[0]:
+                    return "echoes wrong timestamp %d on SYN-ACK (peer sent %d)" % (s_ts[1], p_ts[0]), None
+                if k.pax_last_tsval is not None and seq_lt(s_ts[0], k.pax_last_tsval):
+                    return "moves TSval backward on SYN-ACK (%d -> %d)" % (k.pax_last_tsval, s_ts[0]), None
+                k.pax_last_tsval = s_ts[0]
+                k.pax_last_tsecr = s_ts[1]
+                k.ts_ok = True
+                k.peer_ts_recent = p_ts[0]
+                k.ts_last_ack = (p.seq + 1) & M32
+                k.ts_history = [(p_ts[0], k.ts_last_ack)]
+                k.peer_tsvals.add(p_ts[0])
+            elif expected == "full" and p_ts is not None:
+                return "omits Timestamps on SYN-ACK though peer SYN offered them", None
+            want_opts = pax_options(
+                fl,
+                wscale=k.pax_wscale,
+                sack_ok=k.sack_ok,
+                ts=(s_ts[0], p_ts[0]) if k.ts_ok else None,
+            )
+    elif k is None or k.pax_iss is None or k.peer_iss is None:
+        return "belongs to no connection whose SYNs the capture holds", None
+    elif not fl & ACK:
+        return "has neither SYN, RST nor ACK", None
+    else:
+        if seg.wscale() is not None or seg.sack_ok() or seg.mss() is not None:
+            return "carries SYN-only option on a non-SYN segment", None
+        ts_arg = None
+        if k.ts_ok:
+            s_ts = seg.timestamps()
+            if s_ts is None:
+                return "omits Timestamps on a connection that negotiated them", None
+            tsval, tsecr = s_ts
+            if k.pax_last_tsval is not None and seq_lt(tsval, k.pax_last_tsval):
+                return "moves TSval backward (%d -> %d)" % (k.pax_last_tsval, tsval), None
+            if tsecr not in k.peer_tsvals:
+                return "echoes timestamp %d that the peer never sent" % tsecr, None
+            if k.ts_history:
+                proven = 0
+                for idx, (tv, end_seq) in enumerate(k.ts_history):
+                    if (end_seq is not None and seq_leq(end_seq, seg.ack)) or (
+                        k.pax_last_tsecr is not None and seq_leq(tv, k.pax_last_tsecr)
+                    ):
+                        proven = idx
+                if proven:
+                    k.ts_history = k.ts_history[proven:]
+                allowed = [tv for tv, _ in k.ts_history]
+                if tsecr not in allowed:
+                    return "echoes outdated timestamp %d (RFC 7323 TS.Recent is %d)" % (tsecr, k.ts_history[0][0]), None
+                # Once PAX echoes a newer TS.Recent, earlier entries are causally retired.
+                hit = 0
+                for idx, (tv, _) in enumerate(k.ts_history):
+                    if tv == tsecr:
+                        hit = idx
+                if hit:
+                    k.ts_history = k.ts_history[hit:]
+            elif k.peer_ts_recent is not None and tsecr != k.peer_ts_recent:
+                return "echoes outdated timestamp %d (RFC 7323 TS.Recent is %d)" % (tsecr, k.peer_ts_recent), None
+            if k.pax_last_tsecr is not None and seq_lt(tsecr, k.pax_last_tsecr):
+                return "moves TSecr backward (%d -> %d)" % (k.pax_last_tsecr, tsecr), None
+            k.pax_last_tsval = tsval
+            k.pax_last_tsecr = tsecr
+            ts_arg = (tsval, tsecr)
+        elif seg.timestamps() is not None:
+            return "sends Timestamps on a connection that did not negotiate them", None
+        sacks = seg.sacks()
+        if sacks:
+            if not k.sack_ok:
+                return "sends SACK blocks on a connection that did not negotiate SACK", None
+            max_blks = 3 if k.ts_ok else 4
+            if len(sacks) > max_blks:
+                return "sends %d SACK blocks (at most %d fit)" % (len(sacks), max_blks), None
+            for i, (bl, br) in enumerate(sacks):
+                if not seq_lt(bl, br):
+                    return "sends inverted SACK block [%d, %d)" % (bl, br), None
+                if not seq_lt(seg.ack, bl):
+                    return "sends SACK block [%d, %d) not above ACK %d" % (bl, br, seg.ack), None
+                if not range_covered(k.peer_ranges, bl, br):
+                    return "sends SACK block [%d, %d) covering bytes never received" % (bl, br), None
+                for bl2, br2 in sacks[i + 1:]:
+                    if not (seq_lt(br, bl2) or seq_lt(br2, bl)):
+                        return "sends overlapping SACK blocks [%d,%d) and [%d,%d)" % (bl, br, bl2, br2), None
+        want_opts = pax_options(fl, ts=ts_arg, sack_blocks=sacks or None)
+    if fl & ACK:
+        if k.peer_max is None or seq_lt(k.peer_max, seg.ack):
+            return "acknowledges %d, a byte never sent to PAX (the last was before %s)" % (seg.ack, k.peer_max), None
+        if k.pax_ack is not None and seq_lt(seg.ack, k.pax_ack):
+            return "takes an acknowledgement back (from %d to %d)" % (k.pax_ack, seg.ack), None
+        k.pax_ack = seg.ack
+        prune_seq_ranges(k.peer_ranges, seg.ack)
+        if k.ts_ok and k.ts_pending:
+            still = []
+            for pseq, ptv, pend in k.ts_pending:
+                if pend is not None and seq_leq(pend, seg.ack):
+                    # Already ACKed without Last.ACK.sent ever stopping at pseq: never updates TS.Recent.
+                    continue
+                if seq_leq(pseq, seg.ack):
+                    # Still in flight when PAX emitted seg.ack == Last.ACK.sent >= pseq: qualifies once processed.
+                    if k.peer_ts_recent is None or seq_leq(k.peer_ts_recent, ptv):
+                        k.peer_ts_recent = ptv
+                        k.ts_history.append((ptv, pend))
+                else:
+                    still.append((pseq, ptv, pend))
+            k.ts_pending = still
+        wshift = 0 if (fl & SYN) else (k.pax_wscale or 0)
+        edge = (seg.ack + (seg.window << wshift)) & M32
+        over = k.peer_fin is not None and seg.ack == (k.peer_fin + 1) & M32
+        if not over:
+            # RFC 7323 §2.4: right-shifting (RCV.ADV - RCV.NXT) by wshift
+            # truncates at most (1 << wshift) - 1 low bits when RCV.NXT
+            # advances by a non-multiple of 2**wshift; any larger drop is
+            # a forbidden window shrink.
+            slack = (1 << wshift) - 1
+            if k.pax_edge is not None and seq_lt((edge + slack) & M32, k.pax_edge):
+                return "moves the window's right edge back (from %d to %d)" % (k.pax_edge, edge), None
+            if k.pax_edge is None or seq_lt(k.pax_edge, edge):
+                k.pax_edge = edge
+    if seg.space:
+        if k.pax_max is not None and seq_lt(seg.seq, k.pax_max):
+            c["tcp.retransmitted"] = c.get("tcp.retransmitted", 0) + 1
+        if not fl & SYN and seq_lt(seg.seq, (k.pax_iss + 1) & M32):
+            return "starts before the connection's first byte", None
+    if seg.data:
+        eff_mss = max(k.peer_mss, 64) - len(seg.raw_options)
+        if len(seg.data) > eff_mss:
+            return "carries %d bytes, more than the %d the other end's MSS allows" % (len(seg.data), eff_mss), None
+        end = (seg.seq + len(seg.data)) & M32
+        if k.peer_edge is not None and seq_lt(k.peer_edge, end):
+            if len(seg.data) == 1 and seg.seq == k.peer_edge:
+                c["tcp.probes"] = c.get("tcp.probes", 0) + 1
+            else:
+                return "ends at %d, past the window's edge %d" % (end, k.peer_edge), None
+        if k.pax_fin is not None and seq_lt(k.pax_fin, end):
+            return "carries data past its own FIN", None
+        if seq_lt(seg.seq, k.base):
+            skip = (k.base - seg.seq) & M32
+            data, at = seg.data[skip:], 0
+        else:
+            data, at = seg.data, (seg.seq - k.base) & M32
+        if at > len(k.buf):
+            if c.get("ident-gaps", 0) == k.gaps_seen:
+                return "leaves a gap in what PAX has sent (from %d)" % ((k.base + len(k.buf)) & M32), None
+            k.unknown.append((len(k.buf), at))
+            k.buf += bytes(at - len(k.buf))
+        k.gaps_seen = c.get("ident-gaps", 0)
+        old = bytes(k.buf[at:at + len(data)])
+        same = True
+        for i in range(len(old)):
+            if old[i] != data[i] and not any(lo <= at + i < hi for lo, hi in k.unknown):
+                same = False
+                break
+        if not same:
+            return "carries other bytes than the first time for the same sequence numbers", None
+        fresh = len(data) - len(old) + sum(max(0, min(hi, at + len(old)) - max(lo, at)) for lo, hi in k.unknown)
+        if k.unknown:
+            k.unknown = [(lo, hi) for lo, hi in k.unknown if not (at <= lo and hi <= at + len(data))]
+        k.buf[at:at + len(data)] = data
+        c["tcp.bytes-out"] = c.get("tcp.bytes-out", 0) + fresh
+    if fl & FIN:
+        at = (seg.seq + len(seg.data)) & M32
+        if k.pax_fin is not None and k.pax_fin != at:
+            return "is a FIN at another sequence number than the first", None
+        k.pax_fin = at
+    end = (seg.seq + seg.space) & M32
+    if seg.space and (k.pax_max is None or seq_lt(k.pax_max, end)):
+        k.pax_max = end
+    if k.pax_max is None:
+        k.pax_max = seg.seq
+    return None, want_opts
+
+
+def check_pax_tcp_frame(conns, last_in, key, f, to_mac, c, mode=None):
+    """Full strict byte-for-byte check of a TCP frame sent by PAX.
+    Returns `(why, want_frame)` where `why` is None if valid."""
+    seg = Segment(f)
+    why, want_opts = tcp_track_out(conns, last_in, key, seg, c, mode)
+    if why:
+        return why, None
+    want = tcp_from_pax(seg.dst, seg.sport, seg.dport, seg.seq, seg.ack, seg.flags, seg.window, seg.data, seg.ident, to_mac, options=want_opts)
+    if f != want:
+        return "does not match canonical PAX wire bytes (options %s vs %s)" % (seg.raw_options.hex(), want_opts.hex()), want
+    return None, want
 
 
 def stream_pattern(off, n):

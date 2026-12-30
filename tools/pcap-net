@@ -3,7 +3,7 @@
 # frames it must contain, byte by byte (px20, px21, px22, px23;
 # tests/mpx4-net, tests/mpx4-udp, tests/mpx4-tcp).
 #
-#   tools/pcap-net [--small N] [--large N] [--list K] [--serial LOG] [--tcp] [--dhcp] FILE.pcap
+#   tools/pcap-net [--small N] [--large N] [--list K] [--serial LOG] [--tcp] [--tcp-profile legacy|wscale|full] [--dhcp] FILE.pcap
 #
 # FILE.pcap is what QEMU's `-object filter-dump,netdev=…,file=…` wrote:
 # the classic pcap format (a 24-byte header, magic 0xa1b2c3d4 in the
@@ -47,25 +47,31 @@
 #                      for 10.0.2.15 itself or 127/8: what loops back
 #                      does not touch the wire
 #   a TCP segment      (px23, with --tcp: the kernel speaks TCP) rebuilt
-#                      from its fields — a 20-byte header, the MSS
-#                      option (1460) on a SYN and no option on anything
-#                      else, the checksum made — and held to its
-#                      connection as the capture shows it so far: a
-#                      SYN-ACK answers a SYN that reached PAX and a
-#                      segment belongs to a connection whose SYNs were
-#                      seen, or is a reset in RFC 9293 §3.10.7.1's form
-#                      for the last segment sent to PAX from there;
-#                      **its acknowledgement never names a byte that
-#                      has not been sent to PAX** and never goes back;
-#                      its data ends inside the window the other end
-#                      last opened (one byte past it is a probe), is no
-#                      longer than the MSS the other end announced, and
-#                      is the same bytes whenever a sequence number is
-#                      sent again; the window's right edge it
-#                      advertises never moves back; nothing follows its
-#                      FIN but that FIN again. A segment that carries a
-#                      sequence number PAX sent before is counted a
-#                      retransmission
+#                      from its fields — canonical options for the
+#                      selected `--tcp-profile` (`legacy` by default;
+#                      `wscale` or `full` once those options land:
+#                      MSS 1460, SACK-Permitted, Timestamps and Window
+#                      Scale 8 on active SYN; negotiated subset on
+#                      SYN-ACK; exact RFC 7323 §4.3 TS.Recent echo and
+#                      exact SACK blocks on established segments; no
+#                      options on RST or legacy peers), the checksum
+#                      made — and held to its connection as the capture
+#                      shows it so far: a SYN-ACK answers a SYN that
+#                      reached PAX and a segment belongs to a connection
+#                      whose SYNs were seen, or is a reset in RFC 9293
+#                      §3.10.7.1's form for the last segment sent to PAX
+#                      from there; **its acknowledgement never names a
+#                      byte that has not been sent to PAX** and never
+#                      goes back; its data ends inside the (scaled)
+#                      window the other end last opened (one byte past
+#                      it is a probe), fits within the MSS the other end
+#                      announced minus options, and is the same bytes
+#                      whenever a sequence number is sent again; the
+#                      window's right edge it advertises never moves
+#                      back past scale quantization slack; nothing
+#                      follows its FIN but that FIN again. A segment
+#                      that carries a sequence number PAX sent before is
+#                      counted a retransmission
 #   every datagram     version 4, IHL 5, DF, time to live 64, protocol
 #                      1, 6 or 17, from 10.0.2.15, its header checksum right, its
 #                      identification above the last one, modulo 65536 (the gaps are
@@ -181,8 +187,8 @@ LINES = [
     (r"net: rx (\d+) frames (\d+) bytes, dropped (\d+) runt (\d+) long (\d+) other (\d+) type",
      ["rx", "rx-bytes", "runt", "long", "other", "type"]),
     (r"net: tx (\d+) frames (\d+) bytes, dropped (\d+) down (\d+) size (\d+) full; (\d+) interrupts \((\d+) idle\), (\d+) wakes, "
-     r"(\d+) reclaimed, (\d+) restocked, (\d+) of 64 transmit buffers free",
-     ["tx", "tx-bytes", "down", "size", "full", "irq", "idle", "wakes", "reclaimed", "restocked", "free"]),
+     r"(\d+) reclaimed, (\d+) restocked, (\d+) of (\d+) transmit buffers free",
+     ["tx", "tx-bytes", "down", "size", "full", "irq", "idle", "wakes", "reclaimed", "restocked", "free", "free-total"]),
     (r"arp: (\d+) requests sent, (\d+) replies received, (\d+) requests answered \((\d+) replies sent\), (\d+) bad, (\d+) conflict",
      ["a-req-out", "a-rep-in", "a-req-in", "a-rep-out", "a-bad", "a-conflict"]),
     (r"arp: cache (\d+) learned, (\d+) updated, (\d+) aged; pending (\d+) queued, (\d+) sent, (\d+) pushed out, (\d+) unresolved "
@@ -241,6 +247,16 @@ def against(path, c, tcp=False):
             continue
         for name, v in zip(names, found.groups()):
             k[name] = int(v)
+    tx_qsize = None
+    for line in text.split("\n"):
+        s = line.strip()
+        m = re.match(r"net: transmit queue 1: (\d+) entries, descriptors ", s)
+        if m:
+            tx_qsize = int(m.group(1))
+        elif re.match(r"net: [0-9a-f:]+, (?:MSI-X vector |polled every tick )", s):
+            tx_qsize = 64
+    if tx_qsize is None:
+        wrong.append("no boot line naming the transmit queue size")
     if wrong:
         return wrong, 0
     held = 0
@@ -292,7 +308,8 @@ def against(path, c, tcp=False):
     # The kernel's own books.
     hold("transmit buffers reclaimed", k["reclaimed"], k["tx"])
     hold("receive buffers restocked", k["restocked"], k["rx"] + k["runt"] + k["long"] + k["other"])
-    hold("transmit buffers free of 64", k["free"], 64)
+    hold("transmit queue entries (counters vs boot)", k["free-total"], tx_qsize)
+    hold("transmit buffers free of %d" % tx_qsize, k["free"], tx_qsize)
     hold("queued frames accounted for (sent + pushed out + unresolved)", k["queued"], k["flushed"] + k["pushed"] + k["unresolved"])
     for name in ("runt", "long", "down", "size", "full", "idle", "not-sent", "ip-dropped", "table-full"):
         hold(name, k[name], 0)
@@ -322,200 +339,16 @@ def against(path, c, tcp=False):
     return wrong, held
 
 
-class TcpConn:
-    """One connection as the capture shows it so far."""
-
-    def __init__(self):
-        self.gaps_seen = 0     # the count of identification gaps when PAX last sent on this connection
-        self.unknown = []      # ranges of `buf` never seen on the wire (pushed out of kernel/arp's queue)
-        self.pax_iss = None    # PAX's SYN's sequence number
-        self.pax_max = None    # the end of the highest sequence number PAX has sent
-        self.pax_ack = None    # the last acknowledgement PAX sent
-        self.pax_edge = None   # the right edge of the window PAX last advertised
-        self.pax_fin = None    # the sequence number of PAX's FIN
-        self.peer_iss = None
-        self.peer_max = None   # the end of the highest sequence number sent to PAX
-        self.peer_edge = None  # the furthest right edge the other end has opened
-        self.peer_mss = 536
-        self.peer_fin = None   # the sequence number of the FIN sent to PAX
-        self.base = None       # the sequence number of buf[0]
-        self.buf = bytearray()  # what PAX sent from `base` on (pruned as it is acknowledged)
-
-
 def tcp_in(conns, last_in, key, seg, c):
-    """A valid segment that reached PAX: what the capture now knows. A
-    bare SYN makes no connection by itself (PAX may take it, drop it or
-    answer it with an ACK): it waits in `last_in[("syn",) + key]` for
-    PAX's SYN-ACK to say it was taken."""
-    last_in[key] = seg
-    k = conns.get(key)
-    fl = seg.flags
-    if fl & px.SYN and not fl & (px.ACK | px.RST):
-        last_in[("syn",) + key] = seg
-        if k is None or k.peer_iss is not None:
-            return
-        # PAX's own SYN is out and this one crossed it: taken when PAX
-        # answers it (tcp_out).
-        return
-    if k is None:
-        return
-    if fl & px.SYN and fl & px.ACK and not fl & px.RST and k.pax_iss is not None and k.peer_iss is None and seg.ack == (k.pax_iss + 1) & px.M32:
-        k.peer_iss = seg.seq
-        if seg.mss() is not None:
-            k.peer_mss = min(seg.mss(), px.MSS)
-    if k.peer_iss is None:
-        return
-    end = (seg.seq + seg.space) & px.M32
-    if k.peer_max is None or px.seq_lt(k.peer_max, end):
-        k.peer_max = end
-    if fl & px.FIN and not fl & px.RST and k.peer_fin is None:
-        k.peer_fin = (seg.seq + len(seg.data)) & px.M32
-    if fl & px.ACK and not fl & px.RST:
-        edge = (seg.ack + seg.window) & px.M32
-        if k.peer_edge is None or px.seq_lt(k.peer_edge, edge):
-            k.peer_edge = edge
-        # What it acknowledges need not be kept.
-        if k.base is not None and px.seq_lt(k.base, seg.ack):
-            gone = min((seg.ack - k.base) & px.M32, len(k.buf))
-            del k.buf[:gone]
-            k.unknown = [(max(lo - gone, 0), hi - gone) for lo, hi in k.unknown if hi > gone]
-            k.base = (k.base + gone) & px.M32
+    px.tcp_track_in(conns, last_in, key, seg)
 
 
-def reset_form(seg, trigger):
-    """Whether `seg`, a reset from PAX, is RFC 9293 §3.10.7.1's answer
-    to `trigger`, a segment that reached PAX and named no connection."""
-    if trigger is None:
-        return False
-    if trigger.flags & px.ACK:
-        return seg.flags == px.RST and seg.seq == trigger.ack
-    return seg.flags == px.RST | px.ACK and seg.seq == 0 and seg.ack == (trigger.seq + trigger.space) & px.M32
-
-
-def tcp_out(conns, last_in, key, seg, c):
-    """A segment PAX sent, against its connection as the capture shows
-    it: None, or what is wrong with it."""
-    k = conns.get(key)
-    fl = seg.flags
-    if fl & px.RST:
-        c["tcp.resets-out"] += 1
-        if reset_form(seg, last_in.get(key)):
-            return None
-        if k is not None and k.pax_max is not None and seg.seq == k.pax_max:
-            return None  # a connection PAX ends itself: its own next sequence number
-        return "is a reset neither at PAX's own next sequence number nor in RFC 9293's form for the last segment sent to it"
-    if fl & px.SYN:
-        if seg.data:
-            return "is a SYN with data"
-        p = last_in.get(("syn",) + key)
-        if not fl & px.ACK:
-            # PAX opens a connection (or sends its SYN again).
-            if k is None or k.pax_iss != seg.seq:
-                k = conns[key] = TcpConn()
-                c["tcp.connections"] += 1
-                k.pax_iss = seg.seq
-                k.base = (seg.seq + 1) & px.M32
-            if seg.sport not in px.EPHEMERAL:
-                return "is a SYN from port %d, which is not an ephemeral port" % seg.sport
-        else:
-            if p is None or seg.ack != (p.seq + 1) & px.M32:
-                return "is a SYN-ACK that acknowledges no SYN sent to PAX from there"
-            if k is None or k.pax_iss != seg.seq:
-                # PAX took the SYN: a connection.
-                k = conns[key] = TcpConn()
-                c["tcp.connections"] += 1
-                k.pax_iss = seg.seq
-                k.base = (seg.seq + 1) & px.M32
-            if k.peer_iss is None:
-                # (Also where the SYNs crossed: PAX's own was out first.)
-                k.peer_iss = p.seq
-                k.peer_max = (p.seq + p.space) & px.M32
-                if p.mss() is not None:
-                    k.peer_mss = min(p.mss(), px.MSS)
-            elif k.peer_iss != p.seq:
-                return "is a SYN-ACK with the sequence number of another connection's"
-    elif k is None or k.pax_iss is None or k.peer_iss is None:
-        return "belongs to no connection whose SYNs the capture holds"
-    elif not fl & px.ACK:
-        return "has neither SYN, RST nor ACK"
-    if fl & px.ACK:
-        if k.peer_max is None or px.seq_lt(k.peer_max, seg.ack):
-            return "acknowledges %d, a byte never sent to PAX (the last was before %s)" % (seg.ack, k.peer_max)
-        if k.pax_ack is not None and px.seq_lt(seg.ack, k.pax_ack):
-            return "takes an acknowledgement back (from %d to %d)" % (k.pax_ack, seg.ack)
-        k.pax_ack = seg.ack
-        edge = (seg.ack + seg.window) & px.M32
-        # Once PAX has acknowledged the other end's FIN nothing more can
-        # be sent to it: its window says nothing (a time-wait entry's
-        # acknowledgement advertises none).
-        over = k.peer_fin is not None and seg.ack == (k.peer_fin + 1) & px.M32
-        if not over:
-            if k.pax_edge is not None and px.seq_lt(edge, k.pax_edge):
-                return "moves the window's right edge back (from %d to %d)" % (k.pax_edge, edge)
-            k.pax_edge = edge
-    if seg.space:
-        if k.pax_max is not None and px.seq_lt(seg.seq, k.pax_max):
-            c["tcp.retransmitted"] += 1
-        if not fl & px.SYN and px.seq_lt(seg.seq, (k.pax_iss + 1) & px.M32):
-            return "starts before the connection's first byte"
-    if seg.data:
-        if len(seg.data) > k.peer_mss:
-            return "carries %d bytes, more than the %d the other end's MSS allows" % (len(seg.data), k.peer_mss)
-        end = (seg.seq + len(seg.data)) & px.M32
-        if k.peer_edge is not None and px.seq_lt(k.peer_edge, end):
-            if len(seg.data) == 1 and seg.seq == k.peer_edge:
-                c["tcp.probes"] += 1
-            else:
-                return "ends at %d, past the window's edge %d" % (end, k.peer_edge)
-        if k.pax_fin is not None and px.seq_lt(k.pax_fin, end):
-            return "carries data past its own FIN"
-        # The same bytes whenever a sequence number is sent again.
-        if px.seq_lt(seg.seq, k.base):
-            skip = (k.base - seg.seq) & px.M32
-            data, at = seg.data[skip:], 0
-        else:
-            data, at = seg.data, (seg.seq - k.base) & px.M32
-        if at > len(k.buf):
-            # px24: segments PAX counted as sent and kernel/arp pushed
-            # out of its queue (an entry that aged while a window was
-            # going out) never reached the wire: the bytes between are
-            # unknown until PAX retransmits them. Allowed only where the
-            # IP identifications show datagrams missing just here, and
-            # the kernel's own count of what it pushed out is held to
-            # those gaps at the end (`against`).
-            if c["ident-gaps"] == k.gaps_seen:
-                return "leaves a gap in what PAX has sent (from %d)" % ((k.base + len(k.buf)) & px.M32)
-            k.unknown.append((len(k.buf), at))
-            k.buf += bytes(at - len(k.buf))
-        k.gaps_seen = c["ident-gaps"]
-        old = bytes(k.buf[at:at + len(data)])
-        same = True
-        for i in range(len(old)):
-            if old[i] != data[i] and not any(lo <= at + i < hi for lo, hi in k.unknown):
-                same = False
-                break
-        if not same:
-            return "carries other bytes than the first time for the same sequence numbers"
-        fresh = len(data) - len(old) + sum(max(0, min(hi, at + len(old)) - max(lo, at)) for lo, hi in k.unknown)
-        if k.unknown:
-            k.unknown = [(lo, hi) for lo, hi in k.unknown if not (at <= lo and hi <= at + len(data))]
-        k.buf[at:at + len(data)] = data
-        c["tcp.bytes-out"] += fresh
-    if fl & px.FIN:
-        at = (seg.seq + len(seg.data)) & px.M32
-        if k.pax_fin is not None and k.pax_fin != at:
-            return "is a FIN at another sequence number than the first"
-        k.pax_fin = at
-    end = (seg.seq + seg.space) & px.M32
-    if seg.space and (k.pax_max is None or px.seq_lt(k.pax_max, end)):
-        k.pax_max = end
-    if k.pax_max is None:
-        k.pax_max = seg.seq
-    return None
+def tcp_out(conns, last_in, key, seg, c, mode=None):
+    return px.tcp_track_out(conns, last_in, key, seg, c, mode)
 
 
 def main(argv):
-    opt = {"small": "0", "large": "0", "list": "0", "serial": ""}
+    opt = {"small": "0", "large": "0", "list": "0", "serial": "", "tcp-profile": px.DEFAULT_TCP_PROFILE}
     path = None
     tcp = False
     dhcp = False
@@ -533,12 +366,14 @@ def main(argv):
             opt[a[2:]] = argv[i + 1]
             i += 2
         elif a.startswith("--") or path is not None:
-            die("usage: pcap-net [--small N] [--large N] [--list K] [--serial LOG] [--tcp] [--dhcp] FILE.pcap")
+            die("usage: pcap-net [--small N] [--large N] [--list K] [--serial LOG] [--tcp] [--tcp-profile legacy|wscale|full] [--dhcp] FILE.pcap")
         else:
             path = a
             i += 1
     if path is None:
         die("no capture file")
+    if opt["tcp-profile"] not in ("legacy", "wscale", "full"):
+        die("bad --tcp-profile: %s" % opt["tcp-profile"])
     try:
         small, large, show = int(opt["small"]), int(opt["large"]), int(opt["list"])
     except ValueError as x:
@@ -573,8 +408,9 @@ def main(argv):
     udp_seen = []     # (frame, ihl, total) of each whole UDP datagram to PAX that has drawn no error
     to_echo = {}      # (address, port) -> the data of each datagram it sent PAX's port 7, not yet echoed
     awaited = None    # [dst, seq, data bytes, answered] of PAX's last echo request on the wire
-    conns = {}        # (PAX's port, the other address, its port) -> TcpConn
+    conns = {}        # (PAX's port, the other address, its port) -> TcpTrack
     last_in = {}      # the same key -> the last valid segment sent to PAX from there
+    tcp_mode = {"profile": opt["tcp-profile"]}
     last_ident = None
     last_seq = 0
     started = False   # PAX's kernel has sent a frame
@@ -658,14 +494,14 @@ def main(argv):
                 if len(m) < 20 or (m[12] >> 4) * 4 < 20 or (m[12] >> 4) * 4 > len(m):
                     fail(n, "a TCP segment from PAX whose header does not fit it")
                 seg = px.Segment(f)
-                want = px.tcp_from_pax(dst, seg.sport, seg.dport, seg.seq, seg.ack, seg.flags, seg.window, seg.data, ident, to)
-                if f != want:
-                    fail(n, "not a TCP segment as PAX builds one (%s) by way of %s, byte for byte: a 20-byte header, the MSS option on a SYN alone"
-                         % (seg, to.hex(":")), want)
                 key = (seg.sport, dst, seg.dport)
-                why = tcp_out(conns, last_in, key, seg, c)
+                why, want_opts = tcp_out(conns, last_in, key, seg, c, tcp_mode)
                 if why:
                     fail(n, "a TCP segment from PAX (%s) that %s" % (seg, why))
+                want = px.tcp_from_pax(dst, seg.sport, seg.dport, seg.seq, seg.ack, seg.flags, seg.window, seg.data, ident, to, options=want_opts)
+                if f != want:
+                    fail(n, "not a TCP segment as PAX builds one (%s) by way of %s, byte for byte (options %s vs %s)"
+                         % (seg, to.hex(":"), seg.raw_options.hex(), want_opts.hex()), want)
                 c["tcp.out"] += 1
                 c["checksums"] += 1
                 continue
