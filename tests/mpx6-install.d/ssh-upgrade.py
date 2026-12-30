@@ -326,7 +326,8 @@ class Machine:
 def ssh_base(key, kh):
     return [SSH / 'ssh', '-F', 'none', '-o', f'UserKnownHostsFile={kh}', '-o', 'StrictHostKeyChecking=no',
             '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey',
-            '-o', 'ConnectTimeout=20', '-o', 'WarnWeakCrypto=no', '-i', key, f'wolf@{GUEST}']
+            '-o', 'ConnectTimeout=20', '-o', 'IgnoreUnknown=WarnWeakCrypto', '-o', 'WarnWeakCrypto=no',
+            '-i', key, f'wolf@{GUEST}']
 
 
 def env():
