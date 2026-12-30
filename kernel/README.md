@@ -2509,3 +2509,12 @@ saved cycles. Waits round up to a whole timer period on the same axis. Finer rea
 For the Linux reference, both compiler tiers, and the concurrent 24-bit PM counter test on KVM, run
 `PAX_WOLF=$(tools/fetch-wolf) tests/mpx6-smp.d/between-run "$PWD/build/clock-work" "$PWD/build/clock-logs"`
 with a fresh work directory under `build`. The PM image alone masks the invariant bit and adds the test calls.
+
+Check both ends of a clock cost run. A successful startup exchange is not a guarantee that the counter stayed
+in use. A session that started in a fine mode reports `time audit:` at shutdown. A midpoint outlier means the
+interpolated position differed from the device reading by more than 10 µs; this alone does not prove skew. The
+sample could fall anywhere between the two counter reads. The check uses that full interval and the uncertainty
+of the previous reference. The `retired` field is zero for an active source. Codes 1 and 2 are an AP outside the
+projection range or the device bracket, 3 and 4 a reversal or an inconsistent time horizon, 5 a drift outside
+both reference brackets, 6 an invalid publication, and 7 an impossible sample on a locked read. Error and last
+reference time are hexadecimal nanoseconds.

@@ -11,13 +11,17 @@ import sys
 probe = runpy.run_path(str(Path(__file__).with_name('warp.py')))
 
 
-def measurements(paths):
+def measurements(paths, policy=None):
     rows = {1: [], 16: []}
     machines = set()
     for path in paths:
         data = probe['parse'](Path(path).read_text(errors='replace'))
         probe['cost'](data)
-        active, (guest, invariant, _, _) = next(iter(data['machine'].items()))
+        active, (guest, invariant, err, quantum) = next(iter(data['machine'].items()))
+        if policy is not None:
+            target = 10_000_000 if policy == 'tick' else 1
+            if err or quantum != target or data['sourceend'].get(active) != (0, 0, target, 0):
+                raise ValueError(f'{path}: selected clock did not stay active')
         machines.add((active, guest, invariant))
         for n in rows:
             count = data['cost'][n][0]
@@ -45,7 +49,7 @@ if __name__ == '__main__':
     if not paths or len(paths) % 2:
         sys.exit('usage: clock-cost.py tick|fine BASE.serial HEAD.serial [BASE.serial HEAD.serial ...]')
     host, old = measurements(paths[0::2])
-    other, new = measurements(paths[1::2])
+    other, new = measurements(paths[1::2], mode)
     if host != other:
         sys.exit('processor shapes differ')
     sys.exit(compare(mode, old, new))
