@@ -5,7 +5,9 @@ fixtures do not execute guest code.
 MEM-OWNCALL-COPY: sigprocmask's ordinary pointer/how/size checks; every call once unforced, and (at 4 processors and
 more) once forced, with its result, its output and its effect exactly as asked. MM-OWNCALL-OFFLOCK: each call's forced
 round waited off the kernel lock before its first effect, seen by its own key (the call's number + 1) inside the
-marked gap while its output was untouched, with independent kernel service meanwhile, and the raw counters agree.
+marked gap while its output was untouched, with independent kernel service meanwhile, and the raw counters agree. A look
+that missed is made again with a fresh caller, up to the probe's bound, each missed try's own result right; a call never
+seen waiting in all of them is red.
 MEM-OWNCALL-ENDED: each call with an output, ended in place by its own group (a sibling's exit_group(5), status 0x500)
 while it waits, was refused and never wrote. A kill from outside the group is acted on only at the return to user,
 after the copy: that is the kernel's signal model, not a refusal, and is red here. A refusal is scored only on an
@@ -35,6 +37,32 @@ def raw(text,name,mode,key,printed):
  if key in before[3] or key not in during[3] or key in after[3] or min(delta)<0 or delta[0]<1 or delta[2]!=0 or (mode=='success' and delta[1]!=0) or (mode=='ended' and delta[1]<1):return 'raw wait/key/refusal state differs'
  if printed!=delta:return 'printed deltas do not match raw counters'
  return None
+
+def success_why(text,name,key):
+ """(MEM-OWNCALL-COPY's reasons, MM-OWNCALL-OFFLOCK's) for one call's forced round. A try whose look missed proves
+ nothing of the wait, so the round starts again with a fresh caller, up to the bound; but it made the call, so its
+ result has to be right too. A round whose every look missed is red: a call that never waits gives that and no other
+ line, and how many of its tries counted a restart wait (the kernel's total, any caller's) says which it may have been."""
+ n=re.escape(name);copy=[];off=[]
+ s=re.findall(r'^SMP-OWNCALL '+n+r' success seen (\d+) before-copy (\d+) pulses (\d+) ret (-?\d+) ok (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
+ gone=re.findall(r'^SMP-OWNCALL '+n+r' success not seen waiting in (\d+) tries$',text,re.M)
+ miss=re.findall(r'^SMP-OWNCALL '+n+r' success try (\d+) (not seen|not waiting at the end): waits \d+ refused \d+ returned ([01]) ok ([01]) status (0x[0-9a-f]+), (no restart wait counted|a restart wait counted, its key never seen|a restart wait counted)$',text,re.M)
+ if len(s)+len(gone)!=1:return copy,[name+': missing/duplicate forced round']
+ tries=[int(m[0]) for m in miss]
+ if tries!=list(range(1,len(tries)+1)):return copy,[name+': its missed tries out of order or repeated: '+repr(tries)]
+ wrong=[m[0] for m in miss if m[2:5]!=('1','1','0x0')]
+ if wrong:copy.append(name+': result, output or effect of its missed try '+', '.join(wrong))
+ if gone:
+  if len(miss)!=int(gone[0]):return copy,[name+': its last line names '+gone[0]+' tries, '+str(len(miss))+' printed']
+  met=sum(m[5]!='no restart wait counted' for m in miss)
+  return copy,[name+': no pre-effect off-klock wait seen by its key in '+gone[0]+' tries, a restart wait counted in '+str(met)+' of them']
+ if len(tries)>=TRIES:off.append(name+': '+str(len(tries))+' missed tries before its wait was seen, past the bound of '+str(TRIES))
+ seen,before,pulses,ret,ok,waits,refused,stale,status=s[0]
+ if ok!='1':copy.append(name+': forced result, output or effect')
+ if (seen,before,refused,stale,status)!=('1','1','0','0','0x0') or int(pulses)<8 or int(waits)<1:off.append(name+': no pre-effect off-klock wait seen by its key, or no independent kernel progress')
+ why=raw(text,name,'success',key,(int(waits),int(refused),int(stale)))
+ if why:off.append(name+': '+why)
+ return copy,off
 
 def ended_why(text,name,key):
  """MEM-OWNCALL-ENDED for one call's ended round. A round is scored as a refusal only once armed: its caller seen
@@ -94,14 +122,7 @@ def evaluate(text,cpus,table=TABLE):
  else:
   for r in table:
    name=r['name'];key=r['nr']+1
-   s=re.findall(r'^SMP-OWNCALL '+re.escape(name)+r' success seen (\d+) before-copy (\d+) pulses (\d+) ret (-?\d+) ok (\d+) waits (\d+) refused (\d+) stale (\d+) status (0x[0-9a-f]+)$',text,re.M)
-   if len(s)!=1:out['MM-OWNCALL-OFFLOCK'].append(name+': missing/duplicate forced round')
-   else:
-    seen,copy,pulses,ret,ok,waits,refused,stale,status=s[0]
-    if ok!='1':out['MEM-OWNCALL-COPY'].append(name+': forced result, output or effect')
-    if (seen,copy,refused,stale,status)!=('1','1','0','0','0x0') or int(pulses)<8 or int(waits)<1:out['MM-OWNCALL-OFFLOCK'].append(name+': no pre-effect off-klock wait seen by its key, or no independent kernel progress')
-    why=raw(text,name,'success',key,(int(waits),int(refused),int(stale)))
-    if why:out['MM-OWNCALL-OFFLOCK'].append(name+': '+why)
+   copy,off=success_why(text,name,key);out['MEM-OWNCALL-COPY']+=copy;out['MM-OWNCALL-OFFLOCK']+=off
    if r['out']:out['MEM-OWNCALL-ENDED']+=ended_why(text,name,key)
  if lines.count('SMP-OWNCALL done')!=1:
   for k in ROWS:
@@ -131,6 +152,21 @@ def _miss(name,k):
  # ones a caller seen at the look and gone by the read just before the end, with one counted (the kernel's total, any
  # caller's)
  return ''.join('SMP-OWNCALL %s ended try %d %s: waits %d refused 0 returned 1 status 0x0, %s\n'%(name,i,'not seen' if i%2 else 'not waiting at the end',1-i%2,'no restart wait counted' if i%2 else 'a restart wait counted') for i in range(1,k+1))
+
+def success_variant(t,name,shape,tries=4):
+ """The fixture's success round of `name` in another shape (self-tests only). second: its first look missed a caller that
+ had waited (the hosted shape of pax#1242), then seen; never: a call that never waits, all its looks missed; blind: every
+ look missed a caller that had waited; wrongmiss: as second, the missed try's result wrong; dead: as second, the missed
+ try's program ended badly; late: as many missed tries as the bound, then seen; short: a last line naming more tries than
+ were printed; both: a last line beside a round that was seen."""
+ a=t.index('SMP-OWNCALL-PROC '+name+'-success-before begin')
+ m=re.compile(r'^SMP-OWNCALL '+re.escape(name)+r' success seen [^\n]*\n',re.M).search(t,a);block=t[a:m.end()]
+ one=lambda i,waited=1,ok=1,status='0x0':'SMP-OWNCALL %s success try %d not seen: waits %d refused 0 returned 1 ok %d status %s, %s\n'%(name,i,waited,ok,status,'a restart wait counted, its key never seen' if waited else 'no restart wait counted')
+ last='SMP-OWNCALL %s success not seen waiting in %d tries\n'%(name,tries)
+ b={'second':one(1)+block,'never':''.join(one(i,0) for i in range(1,tries+1))+last,'blind':''.join(one(i) for i in range(1,tries+1))+last,
+    'wrongmiss':one(1,ok=0)+block,'dead':one(1,status='0x7b00')+block,'late':''.join(one(i) for i in range(1,tries+1))+block,
+    'short':''.join(one(i) for i in range(1,tries))+last,'both':block+last}[shape]
+ return t[:a]+b+t[m.end():]
 
 def ended_variant(t,name,shape,tries=4):
  """The fixture's ended round of `name` in another shape (self-tests only). unarmed: ended with its caller not seen
@@ -188,6 +224,20 @@ def selftest():
    ('SMP-OWNCALL-PROC prctl-set-name-success-inwait end','missing',ROWS[1]),
    ('SMP-OWNCALL prctl-set-name success seen 1','SMP-OWNCALL prctl-set-name success seen 0',ROWS[1])):
   bad=t.replace(old,new,1);assert bad!=t,old;assert evaluate(bad,4,table)[row],old;n+=1
+ # pax#1242: a success round whose look missed looks again; a call that never waits is red whatever its tries, and a
+ # missed try's own result counts
+ for c in (4,16):
+  for name in ('readlink','prctl-set-name'):
+   base=fixture(c,table)
+   assert not any(evaluate(success_variant(base,name,'second'),c,table).values()),(name,'seen at its second try');n+=1
+   for shape,row,want in (('never',ROWS[1],'no pre-effect off-klock wait seen by its key in 4 tries, a restart wait counted in 0 of them'),
+                          ('blind',ROWS[1],'in 4 tries, a restart wait counted in 4 of them'),('wrongmiss',ROWS[0],'result, output or effect of its missed try 1'),
+                          ('dead',ROWS[0],'result, output or effect of its missed try 1'),('late',ROWS[1],'4 missed tries before its wait was seen, past the bound'),
+                          ('short',ROWS[1],'names 4 tries, 3 printed'),('both',ROWS[1],'missing/duplicate forced round')):
+    out=evaluate(success_variant(base,name,shape),c,table)
+    assert {k for k,v in out.items() if v}=={row} and any(want in w for w in out[row]),(name,shape,out);n+=1
+ hosted=fixture(16,table).replace('readlink success seen 1 before-copy 1 pulses 8','readlink success seen 0 before-copy 0 pulses 0')
+ assert {k for k,v in evaluate(hosted,16,table).items() if v}=={ROWS[1]},'the one missed look of the old probe';n+=1
  # the native outside-kill round, as every forced boot of the sigmask kind printed it: the copy done, death at the return
  kill=t.replace('SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0','SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 0 waits 1 refused 0 stale 0 status 0x9 read-us 3000 end-after-seen-us 40 ender-after-seen-us 45 caller-back 0')
  kill=kill.replace('SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 1 stale 0','SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 0 stale 0')

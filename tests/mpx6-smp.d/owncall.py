@@ -153,6 +153,8 @@ def probe_rows(probe):
 # four tries leave a round unarmed about 2e-7 and 2e-3 of the time (about 2% of boots on that host). A missed try
 # costs the look's 1.2 s and its caller's run to its own end, about 1.7 s, so a boot whose every round missed every
 # try would run about 9 x 3 x 1.7 = 46 s longer than the 20 s a hosted one takes now, inside its 180 s bound.
+# A success round looks again in the same way: a hosted boot at sixteen processors missed one look of a uname that had
+# waited (pax#1242). Its missed tries are calls like any other, so each says whether its result was right.
 # OC_FORCE_MISS is a control's alone: the shipped probe has it 0. A missed try says whether a restart wait was counted
 # while it ran, in the words the judge reads; `mmrestart waits` is the kernel's total, any caller's, so a counted wait
 # does not show that this try's caller waited.
@@ -166,13 +168,13 @@ def probe_rows(probe):
 # of that read (READ_END: its stamp taken as the read returns), and the line prints the read's own time (read-us): under
 # emulation the read takes 3 to 55 ms, which is not a gap the kernel could act in.
 TRIES=4
-ARMED='if(ended && !seen) { oc_miss('
+ARMED='if(!seen) { oc_miss('
 LOOK='int seen=child>0 && oc_wait_key(key);'
 READ_END='ni=readfile("/proc/pax-klock",oc_inwait,sizeof oc_inwait);t1=rdtsc();'
 QUIET=('oc_dump(','klock_dump(','klock_say(','file_say(','say(','le(&','NR_WRITE','oc_spin(','nap(','await(','yield(')
 TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)',
         '#define OC_TRIES %d'%TRIES,'#define OC_FORCE_MISS 0',LOOK,ARMED,'"not seen"','"not waiting at the end"',', no restart wait counted',
-        ', a restart wait counted, its key never seen',' ended not armed in ',' read-us ',READ_END,' end-after-seen-us ',' ender-after-seen-us ',' caller-back ',' ender none','OC->back=1','OC->endback=1+OC->back','OC->end=1','oc_validation','NR_SIGPROCMASK')
+        ', a restart wait counted, its key never seen',' ended not armed in ',' success try ',' success not seen waiting in ','for(int t=1;t<=OC_TRIES;t++)',' read-us ',READ_END,' end-after-seen-us ',' ender-after-seen-us ',' caller-back ',' ender none','OC->back=1','OC->endback=1+OC->back','OC->end=1','oc_validation','NR_SIGPROCMASK')
 OBSERVER='static int oc_wait_key(U key) {\n'
 def layout_why(probe,driver,main,table=TABLE):
  why=['missing guest binding '+s for s in TOKENS if s not in probe]
