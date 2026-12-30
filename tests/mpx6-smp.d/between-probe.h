@@ -135,13 +135,16 @@ static void bt_pm(void) {
     L r = sc(BT_GETRES, 1, pm, 0);
     bt_line("fallback", bt_hook(7), bt_hook(0), -r, pm[0], pm[1]);
     bt_short(1);
-    U fine = 0, outside = 0;
-    for (int i = 0; i < 128; i++) {
-        U a = bt_now(1), event = bt_hook(3), b = bt_now(1);
-        if (event % CL_NS) fine++;
-        if (event < a || event > b) outside++;
+    for (int k = 0; k < 2; k++) {
+        U fine = 0, outside = 0;
+        for (int i = 0; i < 128; i++) {
+            U a = bt_now(1), event = bt_hook(k ? 8 : 3), b = bt_now(1);
+            if (!event) exit_group(208);
+            if (event % CL_NS) fine++;
+            if (event < a || event > b) outside++;
+        }
+        bt_line("input", k, fine, outside, bt_hook(6), 0);
     }
-    bt_line("input", 0, fine, outside, bt_hook(6), 0);
     /* Keep CPU 0 waking through at least twelve real 24-bit wraps. Each
        endpoint brackets the same clock's tick and firmware reading. */
     U w = bt_hook(1), t = bt_hook(4), ns = bt_hook(2), first = bt_now(1), start = bt_stamp();

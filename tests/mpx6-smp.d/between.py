@@ -65,8 +65,10 @@ def judge(data, mode):
         check(data['fallback'].keys() == {0} and data['fallback'][0][0] == TURN - 1,
               'need invariant bit cleared and a 24-bit counter')
         row('PM-FALLBACK', data['fallback'][0][1:] == (0, 0, 280), str(data['fallback'][0]))
-        fine, outside, step, _ = data['input'][0]
-        row('INPUT', fine > 0 and outside == 0 and step == 280, f'{fine} off tick, {outside} outside, step {step}')
+        for i, name in enumerate(('MOUSE', 'KEYS')):
+            fine, outside, step, _ = data['input'][i]
+            row(name, 0 < fine <= 128 and outside == 0 and step == 280,
+                f'{fine} off tick, {outside} outside, step {step}')
         a, b, hz, mask = data['wrap'][0]
         check(mask == TURN - 1 and hz > 0 and data['drift'].keys() == set(range(1, 13)), 'PM control coverage')
         mono, firmware, ticks, cycles = data['drift'][12]
