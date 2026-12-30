@@ -448,8 +448,9 @@ def upgrade(cpu, kind, disk):
     add(fresh, 'etc/motd', 'Hostname upgrade fixture, second image.\n')
     image = iso(tag, fresh, 'nonet')
     with Guest(tag, cpu, image, target=disk) as g:
-        g.until(r'Upgrade complete:', 100)
-        g.until(r'Type reboot[^\n]*pax-install> $'); g.send('no')
+        g.until(r'Upgrade complete on /dev/vda\.', 100)
+        g.until(r'Shut down, remove the USB stick, then start from the upgraded disk\.')
+        g.until(r'Type poweroff to shut down,[^\n]*pax-install> $'); g.send('')
         g.until(shell_mark('INSTALL-RC 0'))
         g.until(r'reboot\(2\): the volumes written and marked clean; halting', 30)
         if g.proc.wait(timeout=30) != 0:

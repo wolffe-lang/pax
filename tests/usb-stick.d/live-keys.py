@@ -62,13 +62,7 @@ def placed(script, work, stty):
             ('/bin/stty', shutil.which('stty') if stty else f'{work}/none', None),
             ('/bin/cat', shutil.which('cat') if stty else f'{work}/none', None)):
         if count and text.count(old) != count:
-            (work / 'cmdline').write_text('quiet pax.upgrade\n')
-    seen = run(shell, work, b'', b'root\r', IN)
-    good = LIVE in seen and PASSWORD in seen and UPGRADE in seen and IN in seen
-    passed += good
-    failed += not good
-    print(f'{"PASS" if good else "FAIL"} L4 upgrade guidance appears only in the real upgrade entry', flush=True)
-    print(f'live-keys: {script} no longer has {old!r} {count} time', file=sys.stderr)
+            print(f'live-keys: {script} no longer has {old!r} {count} time', file=sys.stderr)
             sys.exit(2)
         text = text.replace(old, new)
     # held until the row has typed its early bytes
@@ -131,6 +125,12 @@ def main():
         passed += good
         failed += not good
         print(f'{"PASS" if good else "FAIL"} {group} {name}' + ('' if good else f': the terminal showed {seen!r}'), flush=True)
+    (work / 'cmdline').write_text('quiet pax.upgrade\n')
+    seen = run(shell, work, b'', b'root\r', IN)
+    good = LIVE in seen and PASSWORD in seen and UPGRADE in seen and IN in seen and seen.index(UPGRADE) < seen.index(PROMPT)
+    passed += good
+    failed += not good
+    print(f'{"PASS" if good else "FAIL"} L4 upgrade guidance precedes login only with the pax.upgrade boot word', flush=True)
     print(f'live-keys{"" if stty else " without stty"}: {passed} passed, {failed} failed')
     return 1 if failed else 0
 
