@@ -423,6 +423,52 @@ def rows():
             up(['disarm'], disk_=cramped)
         up(['clean'], disk_=cramped)
         cramped.unlink()
+    # Refuse kind changes and component removals before staging or EFI writes.
+    refusal_disk = T / 'impact.img'
+    impact_base = 'wolf compiler sha\nligature linker sha\nstd library sha\n'
+    installed = old_rel + 'image-kind dev -\n' + impact_base
+    newer = new_rel + 'image-kind dev -\n' + impact_base
+    without = newer.replace('wolf compiler sha\n', '')
+    other = newer.replace('image-kind dev -', 'image-kind release -')
+    installed_manifest = R / 'etc/pax-install/manifest'
+    installed_manifest.parent.mkdir()
+    installed_manifest.write_text('pax-install manifest v1\ncommit old\nkernel -\nrelease -\nfiles -\nsource test\n'
+                                  'f 0755 0 0 1 - /usr/bin/warren\nf 0755 0 0 1 - /bin/fsck.ext2\n'
+                                  'g 0644 0 0 1 - /etc/fstab\n')
+    for rid, old_id, new_id, args, should_arm, words in [
+        ('P35 arm-missing-component', installed, without, [], False, ['component missing from the new image: wolf']),
+        ('P36 arm-other-kind', installed, other, [], False, ['the installed image is development; the new image is release']),
+        ('P37 arm-removals', installed, other.replace('wolf compiler sha\n', ''), [], False,
+         ['component missing from the new image: wolf', 'path dropped by the new image: /usr/bin/warren',
+          'path dropped by the new image: /bin/fsck.ext2']),
+        ('P38 arm-unknown-legacy-kind', installed.replace('image-kind dev -\n', ''), newer, [], True,
+         ['the installed image does not say whether it is a development or a release image']),
+        ('P39 arm-normal-newer', installed, newer, [], True, []),
+    ]:
+        (R / 'etc/pax-release').write_text(old_id)
+        shutil.copyfile(disk, refusal_disk)
+        arch['impact'] = T / 'impact.cpio'
+        arch['impact'].write_bytes(newc(dict(base, **{'etc/pax-release': new_id.encode()})))
+        rr = receive('impact')
+        receipt = {f.name: f.read_bytes() for f in rdir.iterdir()}
+        before = disk_sha(refusal_disk)
+        r = up(['arm', *args], disk_=refusal_disk)
+        staged = R / STAGE / 'staged/archive'
+        armed = R / STAGE / 'armed'
+        ok = rr.returncode == 0 and all(says(r, w) for w in words) and not says(r, 'path dropped by the new image: /etc/fstab')
+        if should_arm:
+            ok = ok and r.returncode == 0 and armed.exists() and staged.exists()
+        else:
+            ok = (ok and r.returncode == 1 and says(r, 'pax-upgrade: arm refused:') and not armed.exists() and not staged.exists()
+                  and disk_sha(refusal_disk) == before and receipt == {f.name: f.read_bytes() for f in rdir.iterdir()})
+        row(rid, ok, f'exit {r.returncode}: {r.stdout}{r.stderr}')
+        if armed.exists():
+            up(['disarm'], disk_=refusal_disk)
+        up(['clean'], disk_=refusal_disk)
+        refusal_disk.unlink()
+    installed_manifest.unlink()
+    installed_manifest.parent.rmdir()
+    (R / 'etc/pax-release').write_text(old_rel)
     # P14: armed.
     receive('new')
     r = up(['arm'])
@@ -567,7 +613,7 @@ def rows():
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {32 - len(bad)} of 32 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {39 - len(bad)} of 39 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 
