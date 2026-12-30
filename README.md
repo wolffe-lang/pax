@@ -835,7 +835,11 @@ installed root needs about twice the archive's size free. Three commands, from t
   archive with no boot entry of its own, an edited EFI `limine.conf`, a second arm, and a caller who is not root.
   It names paths the new image drops and refuses missing components or a change between development and release
   images. To apply such a plan, use the stick and confirm it there. An older image that does not say its kind is reported as unknown.
-  The version of an individual component is not ordered by its commit ID. After the checks, `arm` moves the archive
+  Individual commit IDs do not tell you which component is newer. When both images carry order records from the
+  same repository and branch, `arm` names any component that would go back and refuses before staging. It also
+  refuses inconsistent records, such as two revisions sharing the same position on one branch. A missing or
+  incomparable record is reported as unknown, not as a downgrade. To roll back on purpose, use the stick:
+  it names the changes before asking you to confirm. After the checks, `arm` moves the archive
   into `/var/lib/pax-upgrade/`, verifies it again, puts its kernel on the EFI partition and makes `PAX: upgrade from
   the staged image` Limine's default for the next boot, with a five-second menu.
   On an EFI-space refusal, the received archive stays where it was and nothing is written to the EFI partition.
