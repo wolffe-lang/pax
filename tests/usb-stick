@@ -120,6 +120,8 @@ for tier in $tiers; do
             "$work/live-$tier.img" > "$work/login-$tier-$fw.verdict" 2>&1
         tr -d '\r' < "$work/login-$tier-$fw.serial" > "$work/login-$tier-$fw.norm"
         grep -q '^Only root is available on the live medium\.' "$work/login-$tier-$fw.norm"
+        grep -Fxq 'You are running from PAX live media, not the installed system.' "$work/login-$tier-$fw.norm"
+        grep -Fxq 'Sign in as root here. The live console does not ask for a password.' "$work/login-$tier-$fw.norm"
         grep -qx USB-LIVE-ROOT "$work/login-$tier-$fw.norm"
         # px87 (pax#246): the live entry is `quiet` (px15's word): the
         # session prints no line of a program's ordinary life (its exec,

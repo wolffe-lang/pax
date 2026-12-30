@@ -29,6 +29,9 @@ DELETE = ESC + b'[3~'
 KEYS = (('delete', DELETE), ('up', ESC + b'[A'), ('ctrl-right', ESC + b'[1;5C'), ('f1-screen', ESC + b'[[A'),
         ('f1-serial', ESC + b'OP'), ('f12', ESC + b'[24~'), ('escape', ESC), ('tab', b'\t'), ('ctrl-a', b'\x01'))
 PROMPT = b'login: '
+LIVE = b'You are running from PAX live media, not the installed system.'
+PASSWORD = b'Sign in as root here. The live console does not ask for a password.'
+UPGRADE = b'After signing in, run pax-install --upgrade to review the changes.'
 IN = b'IN as root'
 REFUSED = b'Only root is available on the live medium.'
 
@@ -52,13 +55,20 @@ def placed(script, work, stty):
     for old, new, count in (
             ('cd /root ||', f'cd {work}/root ||', 1),
             ('exec /bin/pelt -i -m', 'echo "IN as $USER"; exit 0', 1),
+            ('/proc/cmdline', f'{work}/cmdline', 1),
             ('/etc/pax-boot.d', f'{work}/none', None), ('/etc/shrc', f'{work}/none', None),
             ('/bin/pax-boot-status', f'{work}/none', None), ('/bin/chown', f'{work}/none', None),
             ('/bin/chmod', f'{work}/none', None),
             ('/bin/stty', shutil.which('stty') if stty else f'{work}/none', None),
             ('/bin/cat', shutil.which('cat') if stty else f'{work}/none', None)):
         if count and text.count(old) != count:
-            print(f'live-keys: {script} no longer has {old!r} {count} time', file=sys.stderr)
+            (work / 'cmdline').write_text('quiet pax.upgrade\n')
+    seen = run(shell, work, b'', b'root\r', IN)
+    good = LIVE in seen and PASSWORD in seen and UPGRADE in seen and IN in seen
+    passed += good
+    failed += not good
+    print(f'{"PASS" if good else "FAIL"} L4 upgrade guidance appears only in the real upgrade entry', flush=True)
+    print(f'live-keys: {script} no longer has {old!r} {count} time', file=sys.stderr)
             sys.exit(2)
         text = text.replace(old, new)
     # held until the row has typed its early bytes
@@ -111,11 +121,13 @@ def main():
     stty = '--no-stty' not in sys.argv
     (work / 'root').mkdir(parents=True, exist_ok=True)
     placed(script, work, stty)
+    (work / 'cmdline').write_text('quiet pax.upgrade-extra\n')
     passed = failed = 0
     for group, name, before, after, want in rows(stty):
         seen = run(shell, work, before, after, want)
         first = [w for w in (IN, REFUSED) if w in seen]
-        good = first == [want] and (want == IN or seen.count(PROMPT) >= 2)
+        good = (first == [want] and (want == IN or seen.count(PROMPT) >= 2) and
+                LIVE in seen and PASSWORD in seen and UPGRADE not in seen)
         passed += good
         failed += not good
         print(f'{"PASS" if good else "FAIL"} {group} {name}' + ('' if good else f': the terminal showed {seen!r}'), flush=True)

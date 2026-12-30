@@ -49,7 +49,13 @@ only_letters() {
     done
     account=$kept$account
 }
-printf 'PAX live medium: log in as root (no password).\n'
+printf 'You are running from PAX live media, not the installed system.\n'
+printf 'Sign in as root here. The live console does not ask for a password.\n'
+if IFS= read -r boot_words < /proc/cmdline; then
+    case " $boot_words " in
+        *" pax.upgrade "*) printf 'After signing in, run pax-install --upgrade to review the changes.\n' ;;
+    esac
+fi
 while :; do
     drop_early
     printf 'login: '
