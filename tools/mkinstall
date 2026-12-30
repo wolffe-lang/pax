@@ -3,6 +3,7 @@
 # px115: `upgrade` builds pax-upgrade, the installer's files with user/install/pax-upgrade's main.
 # pax#929: `upgrade-kinds` the upgrade planner's witness for a path whose kind the new image changes.
 # `upgrade-esp`: the upgrade's step for one file of the EFI partition, with the shipped paxfat.
+# `upgrade-impact`: the shared release and path comparison, without an installed disk.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [MODE] | --check-mode MODE'
@@ -14,7 +15,7 @@ fi
 case $mode in
     install) entry=user/install/main.lu ;;
     upgrade) entry=user/install/pax-upgrade/main.lu ;;
-    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check)
+    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
 esac
@@ -33,6 +34,9 @@ printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod 755 "$w/bin/cc"
 if [ "$mode" = planner ]; then
     cp "$PAX_ROOT/user/install/plan.lu" "$PAX_ROOT/user/install/layout.lu" "$w/src/"
+    cp "$PAX_ROOT/$entry" "$w/src/main.lu"
+elif [ "$mode" = upgrade-impact ]; then
+    cp "$PAX_ROOT/user/install/upgrade-impact.lu" "$w/src/"
     cp "$PAX_ROOT/$entry" "$w/src/main.lu"
 else
     cp "$PAX_ROOT/user/install/"*.lu "$PAX_ROOT/user/install/"*.S "$PAX_ROOT/user/install/wolf.pkg" "$w/src/"

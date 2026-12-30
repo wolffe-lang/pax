@@ -24,6 +24,7 @@ real_run = subprocess.run
 def run():
     with tempfile.TemporaryDirectory(prefix='image-cc-') as scratch:
         root = Path(scratch)
+        real_run([sys.executable, '-I', ROOT / 'tests/distribution-release-identity', root / 'variants'], check=True)
         source, inputs, identity = (root / name for name in ('source', 'inputs', 'identity'))
 
         def put(path, data=b'fixture\n'):

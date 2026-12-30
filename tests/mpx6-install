@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-esp|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-impact|upgrade-esp|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -38,7 +38,7 @@ mkdir -p "$work"; work=$(cd "$work" && pwd)
 unit() {
     local mode=$1
     "$PAX_ROOT/tools/mkinstall" "$work/bin" "$mode"
-    if [ "$mode" = planner ] || [ "$mode" = allow ] || [ "$mode" = upgrade-kinds ]; then "$work/bin/pax-$mode"
+    if [ "$mode" = planner ] || [ "$mode" = allow ] || [ "$mode" = upgrade-kinds ] || [ "$mode" = upgrade-impact ]; then "$work/bin/pax-$mode"
     else python3 -I "$PAX_ROOT/tests/mpx6-install.d/$mode.py" "$work/bin/pax-$mode" "$work/$mode"; fi
 }
 # The upgrade's step for one file of the EFI partition, with the shipped paxfat on a volume in a plain file.
@@ -49,6 +49,7 @@ upgrade_esp_unit() {
     mkdir "$work/upgrade-esp"
     truncate -s $((68 * 1024 * 1024)) "$work/upgrade-esp.img"
     "$work/bin/pax-upgrade-esp" "$work/esp-disktools" "$work/upgrade-esp.img" "$work/upgrade-esp"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/esp-space.py" "$work/esp-disktools/paxfat" "$work/upgrade-esp/forecast"
     rm -f "$work/upgrade-esp.img"
 }
 # px115: pax-upgrade's commands and refusals on Linux, an image for the installed disk
@@ -148,7 +149,7 @@ pax_rescue_rows() {
         "$1/build/pxg/sums.txt"
 }
 case $only in
-    planner|allow|upgrade-kinds|snapshot|ui|executor|prepare) unit "$only"; exit ;;
+    planner|allow|upgrade-kinds|upgrade-impact|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     upgrade-esp) upgrade_esp_unit; exit ;;
     target-lock) target_lock_unit; exit ;;
@@ -281,7 +282,7 @@ case $only in
     ci|inputs) ;; # px78: inputs builds the --inputs directory (to --inputs DIR, else WORK/inputs) and stops
     *) die 'unknown suite selection' ;;
 esac
-[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare upgrade-kinds; do unit "$mode"; done
+[ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare upgrade-kinds upgrade-impact; do unit "$mode"; done
 [ "$only" = inputs ] || upgrade_esp_unit
 [ "$only" = inputs ] || pax_upgrade_unit
 [ "$only" = inputs ] || target_lock_unit
