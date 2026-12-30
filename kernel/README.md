@@ -2244,8 +2244,8 @@ wait or order is added or moved, and every count is kept where the request's boo
 request waited for, `reap` for the queue's and the chain's).
 
 - `io-reads` and `io-rsect`: the read requests a driver finished, and their 512-byte sectors, by why they were made:
-  `meta` (a metadata block read and waited for), `data` (a file's data block read and waited for), `run` (a large
-  read's run straight into the tree's pages), `queue` (the off-lock queue's request of `prefetch`'s blocks, merged),
+  `meta` (a metadata block read and waited for, in place or through the off-lock queue), `data` (a file's data block read and waited for), `run` (a large
+  read's run straight into the tree's pages), `queue` (the off-lock queue's request of `prefetch`'s blocks, a file's data, merged),
   `journal` (the journal's own blocks), `other` (raw I/O through a device node, the partition table).
 - `io-size`: the same requests by size, each in the first bucket that holds it: `512`, `1k`, `2k`, `4k`, `8k`, `16k`,
   `32k`, `64k`, `128k` and `more`.

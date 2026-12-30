@@ -412,7 +412,8 @@ const S_SCRS: u64 = 128
 const S_IO: u64 = 400
 const IO_WORDS: u64 = 85
 // IO_* are offsets from S_IO. A read's path (IO_READS + P_*, its sectors IO_RSECT + P_*): a metadata block read and
-// waited for, a file's data block read and waited for, a large read's run into the tree's pages (`read_data_run`),
+// waited for (in place, or through the queue: `lookup`), a file's data block read and waited for, a large read's run
+// into the tree's pages (`read_data_run`),
 // the queue's request (`prefetch`'s blocks), the journal's own blocks, anything else (raw I/O, the partition table).
 const IO_READS: u64 = 0
 const IO_RSECT: u64 = 6
@@ -2492,7 +2493,8 @@ fn reap(disk: u64, force: bool) -> bool {
     if op == vblk.T_IN {
         let t0 = rd(f + AIO_T0 * 8)
         let t1 = if !done || rd(f + AIO_SEEN * 8) == 0 { te } else { rd(f + AIO_SEEN * 8) }
-        let path = if chain { P_OTHER } else { P_QUEUE }
+        // pax#970: a lookup goes through the queue too, and is a metadata block's read as one in place is
+        let path = if chain { P_OTHER } else if rd(f + AIO_DATA * 8) != 0 { P_QUEUE } else { P_META }
         let us = if t1 > t0 { tsc_us(t1 - t0) } else { 0 }
         io_read(disk, rd(f + 8), rd(f + 16), path, us, done && rd(f + AIO_SEEN * 8) == 0, s == vblk.S_OK)
     } else if op == vblk.T_OUT && s == vblk.S_OK {
