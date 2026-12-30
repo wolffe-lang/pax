@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Upgrade preflight
+
+- The Microsoft FAT specification (directory entries, long names, chains and cluster counts) and PAX's
+  `paxfat` implementation: the read-only plan uses the same name records and directory growth as a real write.
+- PAX's `user/install`, `tools/mkpax-release`, distribution composer and the release identities actually shipped:
+  the installer manifest, packed newc names, pinned and latest component rows and legacy images sharing an identity.
+  No other installer or file-system implementation was read.
+
 ## Checking the loader's screen mapping
 
 - PAX's `kernel/{paging,boot_info,fb,screen}` and `boot/triage.S`; the x86-64 translation formats in Intel SDM
