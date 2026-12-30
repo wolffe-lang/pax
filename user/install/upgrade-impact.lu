@@ -50,8 +50,9 @@ fn legacy_native_path(name: str, paths: List[str]) -> bool {
 fn compare_upgrade(old: str, new: str, old_paths: List[str], new_paths: Map[str, bool], paths_known: bool) -> UpgradeImpact {
     let old_kind = release_kind(old)
     let new_kind = release_kind(new)
-    let other = if old_kind.len != 0 && new_kind.len != 0 && old_kind != new_kind then
-        "the installed image is {old_kind}; the new image is {new_kind}" else ""
+    let other = if old_kind.len != 0 && new_kind.len != 0 && old_kind != new_kind {
+        "the installed image is {old_kind}; the new image is {new_kind}"
+    } else { "" }
     var names = Map[str, bool]()
     for line in new.lines() {
         let name = component_name(line)
