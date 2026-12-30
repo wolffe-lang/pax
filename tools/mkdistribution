@@ -168,6 +168,18 @@ elf=$("$PAX_ROOT/tools/build-kernel" --release --src "$PAX_ROOT/kernel/kmain_con
 [ "$(git -C "$PAX_ROOT" rev-parse HEAD)" = "$head" ] || die 'checkout moved while building kernel'
 "$PAX_ROOT/tools/mkpax-release" --kind dev ${release_args[@]+"${release_args[@]}"} "$elf" "$out/pax-release"
 "$PAX_ROOT/tools/mkpax-release" --kind release ${release_args[@]+"${release_args[@]}"} "$elf" "$out/release-identity/pax-release"
+# Use only clone observations already available to this build. Older
+# resolved inputs and archive-only pinned inputs have no recorded rank.
+clone_catalog=${PAX_COMPONENT_CLONES:-$inputs/component-clones.tsv}
+if [ -z "${PAX_COMPONENT_CLONES:-}" ] && [ ! -f "$clone_catalog" ]; then clone_catalog=-; fi
+order_args=()
+if [ "$mode" != pinned ] && [ -f "$lo/latest/component-order" ]; then
+    order_args=(--recorded "$lo/latest/component-order")
+fi
+for identity in "$out" "$out/release-identity"; do
+    "$PAX_ROOT/tools/mkcomponent-order" ${order_args[@]+"${order_args[@]}"} \
+        "$identity/pax-release" "$clone_catalog" "$identity/pax-release-order"
+done
 # Installer and formatters are built from this same checkout, not the old ISO.
 "$PAX_ROOT/tools/mkinstall" "$out/installer"
 "$PAX_ROOT/tools/mkinstall" "$out/installer" upgrade # px115: pax-upgrade, beside it

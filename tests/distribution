@@ -62,6 +62,10 @@ def check(blob):
     release_identity = identity if variant == 'dev' else identity / 'release-identity'
     release = rows['etc/pax-release'][1]
     assert release == (release_identity / 'pax-release').read_bytes(), 'image-release-pins'
+    order = release_identity / 'pax-release-order'
+    assert ('etc/pax-release-order' in rows) == order.is_file(), 'image-component-order-presence'
+    if order.is_file():
+        assert rows['etc/pax-release-order'][1] == order.read_bytes(), 'image-component-order-bytes'
     release_rows = {line.split()[0]: line.split()[1:] for line in release.decode().splitlines()}
     assert release_rows['kernel'][1] == sha(kernel.read_bytes()), 'image-kernel'
     assert release_rows['image-kind'] == [variant, '-'], 'image-kind'

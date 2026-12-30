@@ -366,6 +366,9 @@ def main():
     put('pax-base-files', 'etc/pax-net', (ROOT/'user/pax-net').read_bytes(), source='pax:user/pax-net')
     release_identity = identity if variant == 'dev' else identity/'release-identity'
     put('pax-base-files', 'etc/pax-release', (release_identity/'pax-release').read_bytes(), source='pax:mkpax-release')
+    order_file = release_identity/'pax-release-order'
+    if order_file.is_file():
+        put('pax-base-files', 'etc/pax-release-order', order_file.read_bytes(), source='pax:mkcomponent-order')
     put('pax-base-files', 'etc/pax-banner', (release_identity/'pax-banner').read_bytes(), source='pax:mkpax-release')
     put('pax-base-files', 'etc/shrc', shrc, source='pax:system-env')
     put('pax-base-files', 'etc/motd', (f'PAX {variant}: run pax-release for exact pins and image identity.\n'
