@@ -23,8 +23,12 @@ fn charge(mut p: SpacePlan, n: int) {
 }
 
 fn planned_directory(v: Volume, p: SpacePlan, c: int) -> List[byte] ! {invalid, io} {
-    let cached = copy p.directories[c] else List[byte]()
-    if cached.len != 0 { return cached }
+    let cached = p.directories[c] else List[byte]()
+    if cached.len != 0 {
+        var bytes = List[byte]()
+        for b in cached { (mut bytes).push(b) }
+        return bytes
+    }
     directory(v, c)?
 }
 
@@ -42,7 +46,9 @@ fn planned_add(mut p: SpacePlan, parent: int, mut bytes: List[byte], es: List[En
     charge(mut p, extra + if dir then 1 else (size + 511) / 512)
     for _ in 0..extra * 512 { (mut bytes).push(0 as byte) }
     diskio.paste(mut bytes, used, records)
-    p.directories[parent] = copy bytes
+    var edited = List[byte]()
+    for b in bytes { (mut edited).push(b) }
+    p.directories[parent] = edited
     if dir { p.directories[first] = empty_directory(first, parent)? }
     first
 }
