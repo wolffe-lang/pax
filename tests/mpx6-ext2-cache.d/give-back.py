@@ -2,7 +2,7 @@
 """tests/mpx6-ext2-cache.d/give-back.py — what the disk cache gives back when it is asked, by the kernel's own code on
 made-up files, run by the pinned reference interpreter (lupin), with no kernel, disk or QEMU.
 
-kernel/tree's `back`, `give_back`, `cache_free`, `gives`, `leaf_at` and `cap_pages` are taken out of the source as they
+kernel/tree's `back`, `give_back`, `cache_free`, `gives`, `leaf_at`, `cap_pages` and what keeps the count are taken out of the source as they
 stand. Under them is one memory of words, in parts of 256, for the interpreter copies the list it writes to: the state, the inodes,
 the index frames. The one change to their text is that
 the memory is handed from call to call, for the interpreter keeps no such state in a module. The rule under test:
@@ -23,9 +23,11 @@ the memory is handed from call to call, for the interpreter keeps no such state 
   GIVE-ONE-MANY      the same with one page to be had, the walk beginning far from it: the first asking gets it
   GIVE-CHAIN         six files of five pages in one chain, a page asked at a time: 30 come, then none
   GIVE-BEHIND        the last taking stopped in the second file of a chain: the pages before that place come as well
-  GIVE-DRY           that nothing gives way is known until one of three things: the last holder of a disk's file lets go, a
-                     page comes into a file that nobody holds, a file's last changed page is written. A file in memory
-                     let go changes nothing
+  COUNT-HOLD, COUNT-RELEASE, COUNT-PAGE, COUNT-RUN, COUNT-CUT, COUNT-MARK
+                     the count of pages that give way (kernel/frames' `cover`) at each place that changes it: a first holder
+                     and no other, the last one gone and no other, a page and a run of pages that come into a file nobody
+                     holds, a file cut short, the mark that pages wait to be written set and taken away. After every walk
+                     above and below it is what an independent count of the indexes finds
   GIVE-ANY           20 made-up tables, files in memory among them, the place where the last taking stopped made up too: as many come as asked for or as an independent count finds, whichever is less
 In each a page goes only while readers are barred from its file, and each file's own count of its pages stays right.
 
@@ -38,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back', 'nothing_gives', 'came', 'release', 'put_side')
+REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back', 'gives_walk', 'share', 'moved', 'more_pages', 'hold', 'release', 'put_side')
 HELP = ('chain', 'onward')  # and what they call, when the source has it
 FAKES = '''
 // words 0..: the state's; 100..: the volumes'; 400..: this program's own; 1024..: the chains of the disk's files by their
@@ -51,7 +53,8 @@ const BARRED: u64 = 402 // the inode whose readers are barred, plus 1
 const NEXT: u64 = 403 // the first word not in use
 const WRONG: u64 = 404 // the first thing that was wrong
 const HELD: u64 = 405 // pages of an index that went
-const DRY: u64 = 408 // what kernel/frames is told
+const COVER: u64 = 408 // the count kernel/frames keeps
+const LOOSE: u64 = 409 // an index may be written with readers in: a page is put where none was
 const HEADS: u64 = 1024
 const INODES: u64 = 2048
 const SIDE: u64 = 63
@@ -75,14 +78,25 @@ fn rd(a: u64) -> u64 {
     word(a / 8)
 }
 fn wr_now(a: u64, v: u64) {
-    if word(BARRED) == 0 { wrong(11) }
+    if word(BARRED) == 0 && word(LOOSE) == 0 { wrong(11) }
     store(a / 8, v)
 }
 fn side(i: u64) -> u64 { ig(i, SIDE) }
 fn side_addr(i: u64) -> u64 { iaddr(i) + SIDE * 8 }
 fn wr(a: u64, v: u64) { store(a / 8, v) }
 fn put_st(w: u64, v: u64) { store(w, v) }
-fn set_dry(v: bool) { store(DRY, if v { 1 } else { 0 }) }
+fn cover() -> u64 { word(COVER) }
+fn set_cover(n: u64) { store(COVER, n) }
+fn gives_on() -> bool { false }
+fn gives_compare(_count: u64, _walk: u64) {}
+fn ip_now(i: u64, w: u64, v: u64) { ip(i, w, v) }
+fn zero(_a: u64, _n: u64) {}
+fn bcopy(_to: u64, _from: u64, _n: u64) {}
+fn vfill(_i: u64, _pg: u64, _at: u64) -> bool { true }
+fn grab() -> u64 { frame() }
+fn give(pa: u64) { if pa == 0 { wrong(13) } }
+/// The count set to what is there: the tables were made by hand.
+fn settle() { set_cover(there(true)) }
 fn vgone(_i: u64) { wrong(20) }
 fn inode_free(_i: u64) { wrong(20) }
 fn on_volume(i: u64) -> bool {
@@ -208,10 +222,12 @@ fn books() {
         if side(i) != 0 && count(i, true) != ig(i, I_BLOCKS) { wrong(18) }
         i += 1
     }
+    if cover() != there(true) { wrong(21) }
     if word(BARRED) != 0 { wrong(19) }
 }
 /// `n` pages asked for, `want` had: 0, or what was wrong.
 fn asked(n: u64, want: u64) -> int {
+    settle()
     let got = give_back(n)
     books()
     if got != want { return 1 }
@@ -269,6 +285,7 @@ CASES = (
     ('GIVE-NONE-MANY', 140000, '''    in_memory(1, 2000)
     page(0, 0, 0, 0)
     ip(0, I_REFS, 1)
+    settle()
     let got = back(1, false, false)
     if got != 0 { return 1 }
     if word(PASSED) > 4 { return 9 }
@@ -280,6 +297,7 @@ CASES = (
     page(2001, 0, 0, REFERENCED)
     page(2002, 0, 0, 0)
     ip(2002, I_REFS, 1)
+    settle()
     let got = back(1, false, false)
     if got != 1 { return 1 }
     if word(PASSED) > 8 { return 9 }
@@ -292,6 +310,7 @@ CASES = (
         file(i, 1, 5, 0)
         i += 1
     }
+    settle()
     var k: u64 = 0
     while k < 30 {
         if back(1, true, true) != 1 { return 1 }
@@ -310,29 +329,96 @@ CASES = (
     put_vf(VF_PAGE, 2)
     asked(7, 6)
 '''),
-    ('GIVE-DRY', 9000, '''    in_memory(1, 1)
+    ('COUNT-HOLD', 9000, '''    file(0, 1, 3, 0)
+    settle()
+    if cover() != 3 || cache_free() != 3 { return 21 }
+    hold(0)
+    if cover() != 0 { return 23 }
+    hold(0)
+    books()
+    word(WRONG) as int
+'''),
+    ('COUNT-RELEASE', 9000, '''    in_memory(1, 1)
     ip(1, I_REFS, 1)
     ip(1, I_NLINK, 1)
     file(0, 1, 3, 0)
     ip(0, I_NLINK, 1)
     ip(0, I_REFS, 2)
-    if !nothing_gives() || word(DRY) != 1 { return 21 }
+    settle()
     release(1)
-    if word(DRY) != 1 { return 22 }
     release(0)
-    if word(DRY) != 1 { return 22 }
+    if cover() != 0 { return 23 }
     release(0)
-    if word(DRY) != 0 { return 23 }
-    if nothing_gives() || word(DRY) != 0 { return 21 }
-    if give_back(3) != 3 || !nothing_gives() || word(DRY) != 1 { return 21 }
-    page(0, 1, 5, 0)
-    came(0)
-    if word(DRY) != 0 { return 23 }
+    if cover() != 3 { return 22 }
+    release(0)
+    books()
+    word(WRONG) as int
+'''),
+    ('COUNT-PAGE', 9000, '''    file(0, 1, 3, 0)
+    file(1, 1, 3, 0)
+    ip(1, I_REFS, 1)
+    settle()
+    store(LOOSE, 1)
+    ip(0, LAST, 9)
+    ip(1, LAST, 9)
+    if frame_for(0, 9) == 0 || frame_for(1, 9) == 0 || frame_for(0, 2) == 0 { return 1 }
+    if cover() != 4 { return 22 }
+    books()
+    word(WRONG) as int
+''', ('data_frame', 'frame_for')),
+    ('COUNT-RUN', 26000, '''    file(0, 1, 3, 0)
+    file(1, 1, 3, 0)
+    ip(1, I_REFS, 1)
+    settle()
+    store(LOOSE, 1)
+    var i: u64 = 0
+    while i < 2 {
+        let list = frame()
+        var k: u64 = 0
+        while k < PTRS {
+            let f = if k < 4 || k >= RUN_PAGES && k < RUN_PAGES + RUN_INDEX { frame() } else { 0 }
+            store(list / 8 + k, f)
+            k += 1
+        }
+        ip(i, LAST, 8)
+        install_run(i, 5, 4, list)
+        i += 1
+    }
+    if cover() != 7 { return 22 }
+    books()
+    word(WRONG) as int
+''', ('install_run', 'run_index')),
+    ('COUNT-CUT', 9000, '''    file(0, 1, 10, 0)
+    file(1, 1, 10, 0)
+    ip(1, I_REFS, 1)
+    page(2, 0, 0, 0)
+    settle()
+    if cover() != 11 { return 21 }
+    bar_readers(0)
+    cut(0, 4 * PAGE)
+    if cover() != 5 { return 23 }
+    cut(1, 0)
+    if cover() != 5 { return 23 }
+    cut(0, 0)
+    cut(2, 0)
+    unbar_readers(0)
+    if cover() != 0 { return 23 }
+    books()
+    word(WRONG) as int
+''', ('cut', 'free_leaves', 'frame_of')),
+    ('COUNT-MARK', 9000, '''    file(0, 1, 3, 0)
+    settle()
     page(0, 1, 6, SHARED_DIRTY)
+    set_cover(4)
     put_side(0, side(0) | SD_SHARED)
-    if !nothing_gives() || word(DRY) != 1 { return 21 }
+    if cover() != 0 { return 23 }
+    put_side(0, side(0) | SD_SHARED | (1 << SD_GEN_SHIFT))
+    if cover() != 0 { return 23 }
+    let at = slot(0, 1, 6)
+    store(at / 8, rd_now(at) & !SHARED_DIRTY)
     put_side(0, side(0) & !SD_SHARED)
-    if word(DRY) != 0 { return 23 }
+    if cover() != 4 { return 22 }
+    books()
     word(WRONG) as int
 '''),
     ('GIVE-ANY', 18000, '''    var x: u64 = 20261227
@@ -378,8 +464,9 @@ CASES = (
         put_vf(VF_FILE, (x / 8192) % 8)
         let n = 1 + (x / 4096) % 40
         let whole = (x / 512) % 2 == 0
+        settle()
         let most = there(whole)
-        if whole && cache_free() != most { return 8 }
+        if whole && gives_walk() != most { return 8 }
         let got = back(n, whole, true)
         books()
         if got != (if most < n { most } else { n }) { return 1 }
@@ -389,7 +476,7 @@ CASES = (
     }
     0
 '''))
-SAYS = {20: 'a file with a name was removed', 21: 'whether something gives way is answered wrongly', 22: 'it was forgotten that nothing gives way, for nothing', 23: 'a page can be had, and it is still believed that nothing gives way', 1: 'not as many pages came as there were', 2: 'the pages that went are not those that were counted', 3: 'fewer came than were asked for, and some are left',
+SAYS = {20: 'a file with a name was removed', 21: 'the count of pages that give way is not what is there', 22: 'pages give way and are not counted', 23: 'pages are counted that do not give way', 1: 'not as many pages came as there were', 2: 'the pages that went are not those that were counted', 3: 'fewer came than were asked for, and some are left',
         4: 'a page went that must stay', 5: 'the page that was read went', 6: 'the page that was not read stayed', 7: 'too many looks', 9: 'files in memory were looked at', 10: 'too many chains were looked into', 8: '`cache_free` counts otherwise',
         11: 'an index written with readers in', 12: 'a page given back with readers in', 13: 'no page given back', 14: 'an index cut that is not empty', 18: "a file's count of its pages is wrong",
         15: 'readers barred twice', 16: 'readers let in that were not barred', 17: 'the case has too little memory', 19: 'readers left barred'}
@@ -400,12 +487,16 @@ def function(source, name):
     return m[0] if m else None
 
 
-def program(source, words):
+def program(source, words, more=()):
     """(the program but for its main, None) or (None, why)."""
-    real = [function(source, n) for n in REAL]
+    names = REAL + tuple(more)
+    real = [function(source, n) for n in names]
     if None in real:
-        return None, f'kernel/tree/tree.lu does not define fn {REAL[real.index(None)]}'
-    text = (FAKES + '\n'.join(real + [h for h in (function(source, n) for n in HELP) if h])).replace('frames.set_dry(', 'set_dry(')
+        return None, f'kernel/tree/tree.lu does not define fn {names[real.index(None)]}'
+    fakes = FAKES
+    for n in more:  # the kernel's own in place of this program's
+        fakes = fakes.replace(function(fakes, n) or '\0', '')
+    text = (fakes + '\n'.join(real + [h for h in (function(source, n) for n in HELP) if h])).replace('frames.', '').replace('testwords.', '')
     consts = ''
     for n in sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', re.sub(r'//.*', '', text + NEW + ''.join(c[2] for c in CASES))))):
         if n in ('WORDS', 'NONE') or re.search(rf'^const {n}: ', text, re.M):
@@ -439,8 +530,8 @@ def main():
     source = Path(sys.argv[2] if len(sys.argv) == 3 else ROOT / 'kernel/tree/tree.lu').read_text()
     good = 0
     with tempfile.TemporaryDirectory(prefix='give-back-') as tmp:
-        for name, words, body in CASES:
-            text, why = program(source, words)
+        for name, words, body, *more in CASES:
+            text, why = program(source, words, *more)
             if text:
                 text = threaded(text + 'fn case() -> int {\n' + body + '}\n' + 'fn main() -> int {' + NEW + '    case()\n}\n').replace('fn main(mut m: List[List[u64]])', 'fn main()')
                 case = Path(tempfile.mkdtemp(dir=tmp)) / 'main.lu'  # the interpreter takes every file of a directory as one module
