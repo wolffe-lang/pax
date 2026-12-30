@@ -131,6 +131,7 @@ bad() { say "FAIL $*"; fail=1; }
 
 # S0: the rows' arithmetic and measurement census, before anything boots.
 python3 -I "$D/l9-count.py" --selftest >&2 || bad "S0 the L9 measurement census"
+python3 -I "$D/echo-host.py" --selftest >&2 || bad "S0 the host echo's window summary (echo-host.py)"
 if python3 -I "$D/rows-selftest" >&2; then say "PASS S0 the rows' arithmetic (rows-selftest)"; else bad "S0 the rows' arithmetic (rows-selftest)"; fi
 
 if [ -z "$images" ]; then
