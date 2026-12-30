@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A key pressed too early no longer spoils a login.** Delete, pressed for the firmware's setup and still waiting when the
+  login prompt came, became the start of the name, and `root` was refused. login, su, sudo and passwd now drop what was typed
+  before a prompt. In a name, a key without a letter (Delete, an arrow, F1, Escape, Tab) adds nothing, so the line shows what
+  is read. In a password every byte typed after the prompt still counts. Backspace takes a whole letter, é too; before, it left
+  half of one and the answer was thrown away. `sudo -S` and other input that is no terminal are read as before (pax#1232).
+
 - **A read waits for its inode and block map off the kernel lock, as it does for its data.** One that was missing from the cache was
   read in place with the lock held, behind whatever the disk was doing, a flush included, and every other processor that
   entered the kernel waited too. A waiting read also keeps the few buffers it needs next, so a busy writer cannot take them
