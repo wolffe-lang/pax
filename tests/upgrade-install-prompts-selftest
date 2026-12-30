@@ -60,6 +60,10 @@ def case(name, extra):
 
         def tap(self, k):
             assert k == 'ret' and incoming
+            if self.current is None:
+                assert self.typed == 'pax-install'
+                self.typed = ''
+                return
             _, want = incoming.pop(0)
             assert self.typed == want, f'answered {self.typed!r}, expected {want!r}'
             self.typed = ''
