@@ -162,4 +162,11 @@ fi
 if ! python3 -I tests/distribution-part fixture; then
     fail=1
 fi
+# The offline fixture exercises tools/mkcomponent-order without fetching a clone.
+if python3 -I -B tests/component-order-producer; then
+    echo 'C14 PASS component order uses recorded histories and leaves legacy identity unchanged'
+else
+    echo 'C14 FAIL component order or legacy release compatibility'
+    fail=1
+fi
 exit $fail
