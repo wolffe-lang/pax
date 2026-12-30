@@ -7,7 +7,7 @@ gettimeofday (96) before the kernel lock. Six clauses, read from the source:
       gettimeofday each call it, kernel/fastcall calls `user.clock_ns` and names no `timer.`, `U_EPOCH` or
       `pax_syscall_state` itself, and outside kernel/user's clock_ns, wall_ns and the two deadlines (sleep_until's, and
       serve's for a futex wait on the wall clock) nothing calls now_ns or wall_ns.
-  (c) the value's two words: the functions clock_ns reaches in kernel/user call no other module's function but
+  (c) the value's sources: the functions clock_ns reaches in kernel/user call no other module's function but
       the timer and scheduler clocks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
   (d) the tick word: in kernel/ only timer's set_count stores pax_tick_count, and only timer.start and timer.tick
@@ -39,7 +39,8 @@ NUMS = {'SYS_CLOCK_GETTIME': 228, 'SYS_TIME': 201, 'SYS_GETTIMEOFDAY': 96}
 
 
 def body(fns, key):
-    return '\n'.join(c for _n, c in fns[key][2][1:]) if key in fns else ''
+    text = head_and_body(fns, key)
+    return text.partition('{')[2]
 
 
 def head_and_body(fns, key):
@@ -426,6 +427,10 @@ def selftest():
         ('a count before the commit', {F: ('        percpu.fence()\n', '        percpu.fence()\n        count(8)\n')},
          ['(e) fastcall.compute, reached from fastcall.compute, stores before the commit',
           '(e) fastcall.count, reached from fastcall.compute, stores before the commit']),
+        ('only the exact ordered maximum is allowed', {
+            F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    timer.raise_floor()\n'),
+            T: ('pub fn ticks()', 'fn raise_floor() { other.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }\npub fn ticks()')},
+         ['(e) timer.raise_floor, reached from fastcall.compute, stores before the commit']),
         ('the walk writes an entry', {P: ('    entry(pml4, 0)', '    set_entry(pml4, 0, 1)\n    entry(pml4, 0)')},
          ['(e) paging.user_leaf, reached from fastcall.compute, stores before the commit',
           '(e) paging.set_entry, reached from fastcall.compute, stores before the commit']),

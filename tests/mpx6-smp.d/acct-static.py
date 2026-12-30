@@ -10,7 +10,7 @@ A fast return (a call answered before the kernel lock) keeps its CPU and system 
       charge of a thread current on another processor)
   (d) every function in kernel/ that touches Thread.cpu, Thread.sys, RU_CPU, RU_SYS or ACCT_FROM has a class below,
       with the reason it needs no pending charge; an unclassified one is red by function and line
-  (e) no function but fast_charge, fold_charge remote_charge and the local thread clock touches an AC_* word
+  (e) no function but fast_charge, fold_charge, remote_charge and the local thread clock touches an AC_* word
 Usage: acct-static.py ROOT | --selftest"""
 import pathlib
 import re

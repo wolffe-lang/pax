@@ -289,6 +289,7 @@ python3 -I -B tests/mpx6-smp.d/rp3b-runtime.py --selftest # px259 (Car 3b): the 
 python3 -I -B tests/mpx6-smp.d/readoff-runtime.py --selftest # the judge of a read with no kernel lock held
 python3 -I -B tests/mpx6-smp.d/rtrace-static.py --selftest # px259: the permit's trace words
 python3 -I -B tests/mpx6-smp.d/stack-give.py --selftest # pax#1109: the lock is never given on another thread's stack
+python3 -I -B tests/mpx6-smp.d/between-selftest.py
 python3 -I -B tests/mpx6-smp.d/clock-runtime.py --selftest # the clock answer's judge
 python3 -I -B tests/mpx6-smp.d/exit-told.py --selftest # pax#1112: an end is told once it can be collected
 python3 -I -B tests/mpx6-smp.d/clock-static.py --selftest # the clock answer's census
@@ -437,7 +438,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "text-cap: pax.smpdebug pax.textpad=40000:/bin/textprobe cap"
         "stackgive: pax.smpdebug:/bin/smpprobe stackgive"
         "exitnotice: pax.slowleave=200 pax.smpdebug:/bin/smpprobe exitnotice"
-        "clock::/bin/smpprobe clock"
+        "clock::/bin/smpprobe clock" "between::/bin/smpprobe between"
         "readoff: pax.smpdebug:/bin/smpprobe readoff" "readfast: pax.smpdebug:/bin/smpprobe readfast")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
@@ -930,6 +931,18 @@ for tier in $tiers; do
         # the clock answer, the shipped kernel at 1, 4 and 16 (tests/mpx6-smp.d/clock-probe.h): a kernel panic ends the
         # boot at its line; the boot's bound is the kind's deadline
         if asked clock; then
+            # The serial clock judge measures both endpoints of a short loop,
+            # including an ordered exchange across the application processors.
+            for n in 1 16; do
+                log=$work/smp-$fw-between-$n.log
+                if tools/qemu-halt --firmware "$fw" --no-screen --timeout 300 --serial "$log" --elf "$elf" \
+                        --marker 'halt' --qemu -smp --qemu "$n" --qemu -m --qemu 512 "$img/between.iso"; then
+                    python3 -I -B tests/mpx6-smp.d/between.py "$n" "$log" || rc=1
+                else
+                    echo "FAIL BETWEEN-BOOT $fw $n"
+                    rc=1
+                fi
+            done
             for n in 1 4 16; do
                 BOOT_ROW=CLOCK-FAST-TAKEN BOOT_MARKER='halt|PANIC .*' boot "$work/smp-$fw-clock-$n.log" "$fw" "$img/clock.iso" 300 0 --kind clock --smp "$n" -- -smp "$n" -m 512
             done

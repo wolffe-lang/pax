@@ -4,7 +4,7 @@
    is uniform in 0..20 ms and each wait follows a spin of 0..10 ms, so the waits start at every phase of the tick. A
    test kernel given `pax.tscafter` reckons each wait's tick by the clock and by the TSC and counts how they compare
    (getppid(TSC_REPORT): `testwords: tscafter calls C fast F early E late L latemax M`); the probe says, a worker a
-   line, its waits, those whose CLOCK_MONOTONIC (the tick count) moved less than the timeout (mono-early), the calls
+   line, its waits, those whose CLOCK_MONOTONIC moved less than the timeout (mono-early), the calls
    refused, and the most a wait ran past its timeout by the TSC at the probe's rate. Before the first wait the probe
    naps 1.5 s, past the second of ticks after which the kernel fixes its TSC rate, and says what CPUID says of the
    TSC (leaf 0x80000007 EDX bit 8: invariant). */
