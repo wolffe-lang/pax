@@ -3,11 +3,17 @@
 says why (px131). No boot: the verdicts alone, on rows shaped as parse()
 gives them. tests/mpx6-latency runs it first (S0).
 
-  S1 L2's host ping holds within max(3 x spin's worst, spin's worst +
-     10 ms) (decision 1's 10 ms): 7575 us beside a load over 2453 us
-     beside spin (3.09 times) is within 12453 us and passes; 12454 us
-     fails; with spin at 6000 us the limit is 18000 us (three times).
-     The sleeper and the loopback echo keep three times spin's, no floor.
+  S1 L2 over several boots (#429). A load's worst host ping is held to a
+     promise in microseconds (L2_PROMISE_US), never to one ping of the same
+     boot. Two measured boots that agree decide a load: broken in both is a
+     failure, kept in both a pass, and a boot of each asks for a third. A
+     planted 20 ms stall fails, an idle guest passes. A boot whose own `idle`
+     or `spin` breaks the promise, whose spin's sleeper woke later than
+     L2_QUIET_WAKE_US or whose disk pressure reached IO_FULL_MAX is
+     unmeasured: neither a pass nor a failure. The third such boot is
+     `FAIL L2-unmeasured`. The four boots of #429's comment are cases. The
+     sleeper and the loopback echo keep three times spin's; a lost ping
+     breaks a load; TCG SKIPS by name and asks for no boot.
   S2 L6 at the paced flood: offered at least 90 % of FLOOD_RATE a second,
      the hog's ops at least half of spin's pass; under half fail.
   S3 a host that offered under 90 % of FLOOD_RATE is `unmeasured`: neither
@@ -33,12 +39,16 @@ gives them. tests/mpx6-latency runs it first (S0).
      without the hog; parse() reads a `latprobe-ops` line into its load.
   S8 px159, L10: the frame line parsed; 19456 four times passes; a write
      cut to 4096 (one 4 KiB buffer) fails; no line fails.
+  S9 the files of a series: `--l2-again` names the boot to take again, and
+     the rows judge every take of it together and print each one.
 Exit 0 when every row held; the first failing row is named.
 """
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 here = Path(__file__).resolve().parent
@@ -51,9 +61,9 @@ def bad(row, why):
     sys.exit(f'rows-selftest: FAIL {row}: {why}')
 
 
-for name in ('l2_parts', 'l2_holds', 'l6_verdict', 'l6_holds', 'l6_again', 'guard_loads', 'flood_curve', 'FLOOD_RATE', 'NET_SLACK_US', 'OFFER_MIN', 'HOLDS'):
+for name in ('l2_judge', 'L2_PROMISE_US', 'L2_QUIET_WAKE_US', 'IO_FULL_MAX', 'l6_verdict', 'l6_holds', 'l6_again', 'guard_loads', 'flood_curve', 'FLOOD_RATE', 'OFFER_MIN', 'HOLDS'):
     if not hasattr(rows, name):
-        bad('S1' if name.startswith(('l2', 'NET')) else 'S2', f'rows.py has no {name}')
+        bad('S1' if name.startswith(('l2', 'L2', 'IO')) else 'S2', f'rows.py has no {name}')
 
 
 def row(**k):
@@ -65,16 +75,90 @@ def row(**k):
 
 
 spin = row()
-# S1: the floor
-for v, want in ((7575, True), (12453, True), (12454, False)):
-    if rows.l2_holds(rows.l2_parts(row(nmax=v), spin)) != want:
-        bad('S1', f'net {v} us beside spin 2453 us: wanted {"a pass" if want else "a failure"}')
-if rows.l2_holds(rows.l2_parts(row(nmax=18001), row(nmax=6000))) or not rows.l2_holds(rows.l2_parts(row(nmax=18000), row(nmax=6000))):
-    bad('S1', 'with spin at 6000 us the limit is three times it, 18000 us')
-if rows.l2_holds(rows.l2_parts(row(wmax=60001), spin)) or rows.l2_holds(rows.l2_parts(row(lmax=78001), spin)):
-    bad('S1', 'the sleeper and the loopback echo keep three times spin\'s, with no floor')
-print('rows-selftest: PASS S1 net within max(3 x spin, spin + 10 ms): 7575/2453 passes, 12454/2453 fails; '
-      'the sleeper and the loopback echo at 3 x')
+# S1: L2 over a series of boots
+BOOT, L2 = 'native-uefi-1024', rows.guard(1024)
+PROMISE = rows.L2_PROMISE_US
+if not 0 < PROMISE < 15000:
+    bad('S1', f'the promise is {PROMISE} us: a 20 ms stall must break it with room, and so must a host whose idle guest answers in 15 ms')
+
+
+def take(loads=None, idle=2000, hog=2000, full='0.10', **each):
+    """One boot: its rows, and the host's `full avg60` before and after it. `loads` is the
+    worst ping of each guarded load; the named loads' other columns come from `each`."""
+    loads = loads or [2000] * len(L2)
+    rs = {'idle': row(nmax=idle), 'spin': row(nmax=hog)}
+    for name, v in zip(L2, loads):
+        rs[name] = row(nmax=v, **each)
+    return rs, (full, full)
+
+
+def judge(row_name, want, takes, accel='kvm', **say):
+    """The verdict of `takes`, and what its lines must say: starts=[...], has=[...]."""
+    verdict, lines = rows.l2_judge(BOOT, accel, takes, L2)
+    if verdict != want:
+        bad('S1', f'{row_name}: {verdict}, wanted {want}: {lines}')
+    for text in say.get('starts', []):
+        if not any(l.startswith(text) for l in lines):
+            bad('S1', f'{row_name}: no line starts with {text!r}: {lines}')
+    for text in say.get('absent', []):
+        if any(l.startswith(text) for l in lines):
+            bad('S1', f'{row_name}: a line starts with {text!r}: {lines}')
+    return lines
+
+
+passes = [f'PASS L2 {BOOT} {l}: ' for l in L2]
+judge('one quiet boot decides nothing', 'again', [take()], absent=['PASS L2', 'FAIL L2'])
+judge('an idle guest twice', 'pass', [take(), take()], starts=passes, absent=['FAIL'])
+judge('at the promise', 'pass', [take([PROMISE] * 3)] * 2, starts=passes)
+judge('1 us over it, twice', 'fail', [take([PROMISE + 1] * 3)] * 2, starts=[f'FAIL L2 {BOOT} {l}: ' for l in L2])
+stall = take([2000, 22000, 2000])
+judge('a planted 20 ms stall once', 'again', [stall])
+judge('a planted 20 ms stall, then none', 'again', [stall, take()])
+judge('a planted 20 ms stall in every boot', 'fail', [stall, stall],
+      starts=[passes[0], f'FAIL L2 {BOOT} {L2[1]}: ', passes[2]])
+judge('a planted 20 ms stall in two boots of three', 'fail', [stall, take(), stall], starts=[f'FAIL L2 {BOOT} {L2[1]}: '])
+lines = judge('a slow moment of the host in one boot of three', 'pass', [stall, take(), take()], starts=passes)
+if sum('22000' in l for l in lines) < 1:
+    bad('S1', f'the slow boot is not printed: {lines}')
+judge('a different load slow in each of two boots', 'again', [take([22000, 2000, 2000]), take([2000, 22000, 2000])])
+judge('45 ms beside a load, idle and spin quiet', 'fail', [take([45000] * 3)] * 2)
+
+# The four boots of #429's comment: idle, spin and the three loads, worst ping in us. One of them
+# failed and three passed when the limit came from spin's one worst ping.
+seen = [take([15798, 16403, 16265], 15846, 15894), take([18133, 14700, 16147], 17076, 2158),
+        take([18031, 18403, 17453], 17800, 17742), take([17722, 17912, 17095], 16600, 16865)]
+for i, t in enumerate(seen):
+    judge(f'boot {i + 1} of the four alone', 'again', [t], absent=['PASS', 'FAIL'])
+judge('three of them', 'unmeasured', seen[:3], starts=[f'FAIL L2-unmeasured {BOOT}: '], absent=['PASS L2', 'FAIL L2 '])
+judge('45 ms beside the loads on such a host is no pass', 'again', [take([45000] * 3, 15846, 15894)], absent=['PASS'])
+judge('two unmeasured, then two quiet', 'pass', [seen[0], seen[1], take(), take()], starts=passes)
+judge('a quiet boot between unmeasured ones', 'unmeasured', [seen[0], take(), seen[1], seen[2]], starts=[f'FAIL L2-unmeasured {BOOT}: '])
+
+# A stalled disk: its pressure, or a yardstick that stalled too (#429: spin's sleeper 543948 us late).
+F = rows.IO_FULL_MAX
+judge('disk pressure at the bound', 'unmeasured', [take(full='%.2f' % F)] * 3, starts=[f'FAIL L2-unmeasured {BOOT}: '])
+judge('disk pressure just under it', 'pass', [take(full='%.2f' % (F - 0.01))] * 2, starts=passes)
+rs, _ = take()
+judge('disk pressure only after the boot', 'again', [(rs, ('0.00', '%.2f' % F))] * 2)
+lines = judge('a host that shows no pressure', 'pass', [(rs, (None, None))] * 2, starts=passes)
+if not any('disk pressure unread' in l for l in lines):
+    bad('S1', f'an unread pressure is not said: {lines}')
+late, full = take()
+late['spin'] = row(nmax=2000, wmax=543948)
+late['hole:1024'] = row(nmax=2000, irq=137036, wmax=543948)
+judge("spin's sleeper stalled", 'unmeasured', [(late, full)] * 3, starts=[f'FAIL L2-unmeasured {BOOT}: '])
+
+# The other two columns, and lost pings.
+judge("the sleeper over three times spin's", 'fail', [take(wmax=60001)] * 2)
+judge("the loopback echo over three times spin's", 'fail', [take(lmax=78001)] * 2)
+judge("both at three times spin's", 'pass', [take(wmax=60000, lmax=78000)] * 2)
+judge('a lost ping', 'fail', [take(nlost=1)] * 2)
+short, full = take()
+del short[L2[2]]
+judge('a load with no line', 'fail', [(short, full)], starts=[f'FAIL L2 {BOOT} {L2[2]}: '])
+judge('under TCG', 'skip', [take([45000] * 3)], accel='tcg', starts=[f'SKIP L2 {BOOT} {l} reason=tcg: ' for l in L2], absent=['FAIL', 'PASS'])
+print(f'rows-selftest: PASS S1 L2 over a series: {PROMISE} us kept, {PROMISE + 1} us broken; a planted 20 ms stall fails in two boots, '
+      'not in one; a host whose idle or spin breaks it, or whose disk is stalled, is unmeasured')
 
 R = rows.FLOOD_RATE
 secs = 3.2
@@ -209,4 +293,54 @@ fail, line = rows.frame_row('native-bios-1024', rows.parse_frame('latprobe: end'
 if not fail or 'no latprobe-frame line' not in line:
     bad('S8', f'no line: {fail} {line}')
 print(f'rows-selftest: PASS S8 L10 {F} four times passes, 4096 fails, no line fails')
+
+# S9: a series on disk, as the suite leaves it, through the program itself
+def written(top, name, worst, idle=2000, hog=2000, full='0.10'):
+    b = top / 'native' / name
+    b.mkdir(parents=True)
+    order = ['idle', 'spin'] + L2
+    (b / 'pax-run').write_text('/bin/latprobe -d 3 -e 7 -r 10.0.2.2:1 ' + ' '.join(order) + '\n')
+    (b / 'rc').write_text('0\n')
+    (b / 'io-pressure.txt').write_text(f'before {full}\nafter {full}\n')
+    out = [f'latprobe-frame: socketpair sent {F10} read {F10}; path sent {F10} read {F10}']
+    for load, ping in zip(order, [idle, hog] + worst):
+        out += [f'latprobe {load}: wake n 300 p50 9080 p99 9200 max 9300; lo n 169 p50 14800 max 16000 lost 0; net -; ops 3000 max 1200; '
+                'irqoff 2500 vector 0x100 nr 231; schedgap 5500; ticks 300 of 300; sys 231:2500 56:2000 61:170; clocks mono 3000000 real 3000000 tsc 3000001',
+                f'hostnet {load}: n 640 p50 900 p99 1500 max {ping} lost 0']
+    (b / 'report.txt').write_text('\n'.join(out + ['latprobe: end']) + '\n')
+
+
+def program(*argv):
+    r = subprocess.run([sys.executable, '-I', '-B', str(here / 'rows.py'), *map(str, argv)], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+F10 = rows.FRAME
+for case, worsts, code, line in (
+        ('two quiet boots', [[2000] * 3] * 2, 0, f'PASS L2 {BOOT} hole:1024: '),
+        ('a 20 ms stall in both', [[2000, 22000, 2000]] * 2, 1, f'FAIL L2 {BOOT} random:8: ')):
+    with tempfile.TemporaryDirectory() as d:
+        top = Path(d)
+        written(top, BOOT, worsts[0])
+        rc, said = program('--l2-again', '--images', top, BOOT)
+        if rc or said.split() != [BOOT]:
+            bad('S9', f'{case}: after one boot --l2-again says {rc} {said!r}')
+        written(top, BOOT + '-l2-2', worsts[1])
+        rc, said = program('--l2-again', '--images', top, BOOT)
+        if rc or said.split():
+            bad('S9', f'{case}: after two boots that agree --l2-again says {rc} {said!r}')
+        rc, said = program('--accel', 'kvm', '--images', top, '--com1', '1', BOOT)
+        if rc != code or 'mpx6-latency: ' + line not in said:
+            bad('S9', f'{case}: exit {rc}, wanted {code} with {line!r}: {said[-1500:]}')
+with tempfile.TemporaryDirectory() as d:
+    top = Path(d)
+    for name in (BOOT, BOOT + '-l2-2', BOOT + '-l2-3'):
+        written(top, name, [18133, 14700, 16147], idle=17076, hog=2158)
+    rc, said = program('--l2-again', '--images', top, BOOT)
+    if rc or said.split():
+        bad('S9', f'three unmeasured boots ask for a fourth: {rc} {said!r}')
+    rc, said = program('--accel', 'kvm', '--images', top, '--com1', '1', BOOT)
+    if rc != 3 or f'mpx6-latency: FAIL L2-unmeasured {BOOT}: ' not in said or 'PASS L2 ' in said:
+        bad('S9', f'three unmeasured boots: exit {rc}, wanted 3 under their own name: {said[-1500:]}')
+print('rows-selftest: PASS S9 the program on files: one boot asks for another, two that agree decide, three unmeasured exit 3 as FAIL L2-unmeasured')
 print('rows-selftest: PASS')
