@@ -3,6 +3,9 @@
    compares the count with a look at every file, and a difference stops the kernel by name.
 
      cover     with an ext2 disk at /mnt that can be written, and files /mnt/f000 to /mnt/f003 of 4 MiB or more
+     cover lost   on a test kernel without that word: the count is made wrong on purpose (getppid(GIVES_SPOIL)) while pages
+               give way, and the next file that is opened would take it below 0. The kernel says so, once, and goes on;
+               letgo.c afterwards shows that refusals are right still
 
    Its lines:
      cover: STEP available N KiB (+D)  after each step: MemAvailable, and by how much it moved since the step before
@@ -18,6 +21,7 @@
 #include <sys/syscall.h>
 
 #define GIVES_REPORT 0x5105ce01UL
+#define GIVES_SPOIL 0x5105ce02UL
 #define MIB (1UL << 20)
 static char buf[1 << 18];
 static long last;
@@ -42,9 +46,30 @@ static void run(int f, size_t n)
         n -= n < sizeof buf ? n : sizeof buf;
 }
 
+static int lost(void)
+{
+    int a = open("/mnt/f000", O_RDONLY);
+    step("begin");
+    run(a, MIB);
+    close(a);
+    step("let-go");
+    syscall(SYS_getppid, GIVES_SPOIL);
+    a = open("/mnt/f000", O_RDONLY); /* its pages do not give way now: 256 fewer than none */
+    step("opened");
+    close(a);
+    step("let-go-again");
+    a = open("/mnt/f000", O_RDONLY);
+    close(a);
+    step("once-more");
+    say("cover: lost end\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int st;
+    if (argc > 1 && !strcmp(argv[1], "lost"))
+        return lost();
     if (argc > 1)
         return 0; /* the program on the disk */
     step("begin");

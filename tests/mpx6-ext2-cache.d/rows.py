@@ -243,6 +243,8 @@
 #   cover       CACHE-COUNT: letgo.c's ways and then user/elf/cover.c, every place that changes the kernel's count of the
 #               pages that give way, on a kernel built with tools/build-kernel --test-words and given `pax.givescheck`:
 #               each read of the count is compared with a look at every file. One boot, the test tier only; cover.py judges.
+#               CACHE-COUNT-LOST: a second boot of that kernel without the word, its count made wrong: said once, every file
+#               looked at from then on, and letgo.c's ways as always.
 #   fetchfault  `churn fetchfault /mnt/tree/d000/f000` with N that file's inode: the file read once, sync(2), then
 #             read twice more (the first of the two is the one the build fails part-way; the second is a pread64,
 #             which may be answered before the kernel lock while the inode's buffers hold it: here they do not).
@@ -1013,16 +1015,20 @@ class Suite:
             self.row(name, not wrong and not why, "; ".join([wrong or seen, *why]) + f"; one boot of 256 MiB, {took:.0f} s")
 
     def cover(self, row):
-        """CACHE-COUNT: the count of the pages that give way against a look at every file, at every read of it."""
-        t0 = time.monotonic()
-        disk, text, rc = self.boot(row, "\n".join([f"/bin/letgo {w}" for w in LETGO_JUDGE.WAYS] + ["/bin/cover"]), disk=self.gives_disk,
-                                   extra=[f for f in self.gives_files if f.startswith(("/bin/letgo=", "/bin/cover="))], mem="256M",
-                                   kernel=self.count_kernels[self.tier], cmdline="pax.givescheck")
-        disk.unlink()
-        (self.out / f"{self.tier}-{self.fw}-{row}" / "boot.iso").unlink()
-        wrong, seen = COVER_JUDGE.judge(text)
-        why = [w for w, bad in ((f"not halted (qemu-halt {rc})", rc != 0), ("an ext2 fault line", re.search(r"^ext2: vda: [a-z]", text, re.M))) if bad]
-        self.row("CACHE-COUNT", not wrong and not why, "; ".join([wrong or seen, *why]) + f"; 256 MiB, {time.monotonic() - t0:.0f} s")
+        """CACHE-COUNT: the count of the pages that give way against a look at every file, at every read of it; and
+        CACHE-COUNT-LOST: a count made wrong, which must not stop the machine nor refuse anybody."""
+        ways = [f"/bin/letgo {w}" for w in LETGO_JUDGE.WAYS]
+        for name, tag, runs, words, judge in (("CACHE-COUNT", "", [*ways, "/bin/cover"], "pax.givescheck", COVER_JUDGE.judge),
+                                              ("CACHE-COUNT-LOST", "-lost", ["/bin/cover lost", *ways], None, COVER_JUDGE.lost)):
+            t0 = time.monotonic()
+            disk, text, rc = self.boot(row + tag, "\n".join(runs), disk=self.gives_disk,
+                                       extra=[f for f in self.gives_files if f.startswith(("/bin/letgo=", "/bin/cover="))], mem="256M",
+                                       kernel=self.count_kernels[self.tier], cmdline=words)
+            disk.unlink()
+            (self.out / f"{self.tier}-{self.fw}-{row}{tag}" / "boot.iso").unlink()
+            wrong, seen = judge(text)
+            why = [w for w, bad in ((f"not halted (qemu-halt {rc})", rc != 0), ("an ext2 fault line", re.search(r"^ext2: vda: [a-z]", text, re.M))) if bad]
+            self.row(name, not wrong and not why, "; ".join([wrong or seen, *why]) + f"; 256 MiB, {time.monotonic() - t0:.0f} s")
 
     @staticmethod
     def io_points(text):

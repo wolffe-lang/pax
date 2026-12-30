@@ -28,6 +28,8 @@ the memory is handed from call to call, for the interpreter keeps no such state 
                      and no other, the last one gone and no other, a page and a run of pages that come into a file nobody
                      holds, a file cut short, the mark that pages wait to be written set and taken away. After every walk
                      above and below it is what an independent count of the indexes finds
+  COUNT-LOST         a count that is wrong and would fall below 0: it is set aside for good, said once, and what gives way
+                     is found by a look at every file from then on, by the count's reader and by the walk
   GIVE-ANY           20 made-up tables, files in memory among them, the place where the last taking stopped made up too: as many come as asked for or as an independent count finds, whichever is less
 In each a page goes only while readers are barred from its file, and each file's own count of its pages stays right.
 
@@ -87,6 +89,9 @@ fn wr(a: u64, v: u64) { store(a / 8, v) }
 fn put_st(w: u64, v: u64) { store(w, v) }
 fn cover() -> u64 { word(COVER) }
 fn set_cover(n: u64) { store(COVER, n) }
+const NO_COUNT: u64 = 0xffffffffffffffff
+const SAID: u64 = 410 // how often the count was said to be wrong
+fn count_lost(_n: u64, _was: u64) { store(SAID, word(SAID) + 1) }
 fn gives_on() -> bool { false }
 fn gives_compare(_count: u64, _walk: u64) {}
 fn ip_now(i: u64, w: u64, v: u64) { ip(i, w, v) }
@@ -421,6 +426,20 @@ CASES = (
     books()
     word(WRONG) as int
 '''),
+    ('COUNT-LOST', 9000, '''    file(0, 1, 5, 0)
+    file(1, 1, 3, 0)
+    ip(0, I_NLINK, 1)
+    set_cover(2)
+    hold(0)
+    if cover() != NO_COUNT || word(SAID) != 1 { return 24 }
+    if cache_free() != 3 { return 25 }
+    release(0)
+    hold(1)
+    if cover() != NO_COUNT || word(SAID) != 1 { return 24 }
+    if cache_free() != 5 { return 25 }
+    if give_back(9) != 5 || give_back(1) != 0 || cache_free() != 0 { return 25 }
+    word(WRONG) as int
+'''),
     ('GIVE-ANY', 18000, '''    var x: u64 = 20261227
     var round: u64 = 0
     while round < 20 {
@@ -477,6 +496,7 @@ CASES = (
     0
 '''))
 SAYS = {20: 'a file with a name was removed', 21: 'the count of pages that give way is not what is there', 22: 'pages give way and are not counted', 23: 'pages are counted that do not give way', 1: 'not as many pages came as there were', 2: 'the pages that went are not those that were counted', 3: 'fewer came than were asked for, and some are left',
+        24: 'a wrong count is used, or said more than once', 25: 'with a wrong count, what gives way is not found',
         4: 'a page went that must stay', 5: 'the page that was read went', 6: 'the page that was not read stayed', 7: 'too many looks', 9: 'files in memory were looked at', 10: 'too many chains were looked into', 8: '`cache_free` counts otherwise',
         11: 'an index written with readers in', 12: 'a page given back with readers in', 13: 'no page given back', 14: 'an index cut that is not empty', 18: "a file's count of its pages is wrong",
         15: 'readers barred twice', 16: 'readers let in that were not barred', 17: 'the case has too little memory', 19: 'readers left barred'}

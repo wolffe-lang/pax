@@ -1067,6 +1067,10 @@ pub fn slow_ms(a: u64, tid: u64) -> u64 {
         gives_report()
         return 0
     }
+    if a == GIVES_SPOIL {
+        frames.set_cover(0) // a wrong count, as if a place that moves it had been left out: CACHE-COUNT-LOST
+        return 0
+    }
     if a == TSC_REPORT {
         tsc_report()
         return 0
@@ -2429,6 +2433,7 @@ fn rss_differs(at: str, count: u64, walk: u64, _space: u64) -> never {
 // it under the kernel lock. The probe's getppid(GIVES_REPORT) says how many reads were compared, and how many of them
 // with a count that was not 0.
 const GIVES_REPORT: u64 = 0x5105ce01
+const GIVES_SPOIL: u64 = 0x5105ce02
 var gives_check: bool = false
 var gives_reads: u64 = 0
 var gives_some: u64 = 0

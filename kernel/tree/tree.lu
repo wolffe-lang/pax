@@ -146,6 +146,7 @@ use timer
 use volume
 use block
 use testwords
+use log
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -3049,9 +3050,30 @@ fn share(i: u64) -> u64 {
     if gives(i, true) { ig(i, I_BLOCKS) } else { 0 }
 }
 
-/// A file's share was `was` and is `is`. Under the kernel lock.
+/// A file's share was `was` and is `is`. Under the kernel lock. The count is an aid to a decision, so a wrong one does not
+/// stop the machine: when it would fall below 0 it is set aside for good, and every file is looked at again as before
+/// there was a count. (A test kernel given `pax.givescheck` stops.)
 fn moved(was: u64, is: u64) {
-    if was != is { frames.set_cover(frames.cover() + is - was) }
+    let n = frames.cover()
+    if was == is || n == frames.NO_COUNT { return }
+    if n + is < was {
+        frames.set_cover(frames.NO_COUNT)
+        count_lost(n + is, was)
+        return
+    }
+    frames.set_cover(n + is - was)
+}
+
+/// Said once, for the count is not used again.
+fn count_lost(n: u64, was: u64) {
+    if testwords.gives_on() { testwords.gives_compare(n, was) }
+    log.at(log.ERR)
+    log.put("tree: the count of the disk cache's pages that can be given back is wrong (")
+    log.dec(n as int)
+    log.put(", less ")
+    log.dec(was as int)
+    log.put("): it is not used again, every file is looked at instead")
+    log.end()
 }
 
 /// `n` pages more in file `i`.
@@ -3061,15 +3083,16 @@ fn more_pages(i: u64, n: u64) {
 }
 
 /// Pages `give_back` could take now. The index frames that would come with
-/// them are not counted. One word is read; a test kernel given
+/// them are not counted. One word is read, while the count is right; a test kernel given
 /// `pax.givescheck` (kernel/testwords) looks at every file too and compares.
 pub fn cache_free() -> u64 {
     let n = frames.cover()
+    if n == frames.NO_COUNT { return gives_walk() }
     if testwords.gives_on() { testwords.gives_compare(n, gives_walk()) }
     n
 }
 
-/// The count's old way: a look at every file of a disk, chain by chain.
+/// Without the count: a look at every file of a disk, chain by chain.
 fn gives_walk() -> u64 {
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 {
         return 0

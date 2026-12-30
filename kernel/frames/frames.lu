@@ -431,10 +431,14 @@ fn here() -> u64 {
 }
 
 /// Pages of disks' files that would give way for a program now (kernel/tree's rule, `gives`). kernel/tree keeps the count
-/// true at every change, so that nobody has to look for them. At boot there is no cache.
+/// true at every change, so that nobody has to look for them. At boot there is no cache. NO_COUNT: it was found wrong and
+/// is not used again; kernel/tree looks at every file instead.
 var covers: u64 = 0
 
-/// The pages that give way. Exact under the kernel lock; without it, as it was a moment ago.
+/// `cover`'s answer once the count was found wrong. Larger than any count, so nothing is refused by it.
+pub const NO_COUNT: u64 = 0xffffffffffffffff
+
+/// The pages that give way, or NO_COUNT. Exact under the kernel lock; without it, as it was a moment ago.
 pub fn cover() -> u64 {
     // # Safety: the module's own `var`, one word; a refusal at the same moment as a change came before it or after it.
     unsafe { covers }
@@ -446,12 +450,12 @@ pub fn set_cover(n: u64) {
     unsafe { covers = n }
 }
 
-/// Whether an ordinary request for `n` frames could be met with what is free for it and what gives way. A look ahead, as
-/// `room`.
-pub fn reach(n: u64) -> bool {
+/// Whether an ordinary request for `n` frames could be met with what is free for it and `more` that gives way. A look
+/// ahead, as `room`.
+pub fn reach(n: u64, more: u64) -> bool {
     let a = available()
     let spare: u64 = if a > ROOT_FLOOR { a - ROOT_FLOOR } else { 0 }
-    spare + cover() >= n
+    spare + more >= n
 }
 
 /// Whether an ordinary request that found no memory is over with that: nothing gives way for it, and no thread has frames
