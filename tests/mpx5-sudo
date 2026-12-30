@@ -135,6 +135,11 @@
 #   and user/su/su.lu that walk text, taken from them and run on the build host over exact bytes
 #   (tests/mpx5-sudo.d/text.py, whose head says what each group holds).
 #
+#   N9 to N13 (no boot): user/auth/secret.lu, the read login, su, sudo and passwd
+#   share, on a pseudo-terminal of the build host: input typed before a prompt,
+#   keys without a letter, Backspace over a letter of several bytes, and input
+#   that is no terminal (tests/mpx5-sudo.d/keys.py).
+#
 # Two rows are not run yet and say SKIP by name, at column 0, with their
 # reason: a traced exec of a set-ID file, and a ptrace attach after a
 # set-ID exec. The kernel's traced-exec hook is not done: the exec path
@@ -370,6 +375,8 @@ if [ -z "$images" ]; then
     grep -q 'DEVELOPMENT BUILD' "$work/auth.txt" 2>/dev/null && say "  NOTE: a development build of the account programs (PAX_AUTH_STD): no record is taken from it"
     python3 -I -B "$here/mpx5-sudo.d/text.py" "$wolf" "$PAX_ROOT" "$work/text" > "$work/text.txt" 2>&1 \
         && say "PASS N1-N8: $(tail -n 1 "$work/text.txt")" || bad "N1-N8: $(grep -v '^PASS' "$work/text.txt" | head -n 40 | tr '\n' '|')"
+    python3 -I -B "$here/mpx5-sudo.d/keys.py" "$wolf" "$PAX_ROOT" "$work/keys" > "$work/keys.txt" 2>&1 \
+        && say "PASS N9-N13: $(tail -n 1 "$work/keys.txt")" || bad "N9-N13: $(grep -v '^PASS' "$work/keys.txt" | head -n 60 | tr '\n' '|')"
     # px106: the typed sessions' passwords (made now), keys and /etc/shadow; the image tree.
     pw=$work/pw
     python3 -I "$here/mpx5-sudo.d/session.py" make "$here/mpx5-sudo.d" "$pw" >&2 || why+=" session.py make;"
