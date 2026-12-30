@@ -624,6 +624,31 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     say(mut lg, "Upgrading {dev}: its root PARTUUID={uuid} at {TARGET_ROOT}; its ESP at byte {ESP_START}")
     flush_log(mut lg)
+    // The ESP forecast needs the disk layout, not the installed manifest
+    // or any installed programs. Refuse here before walking those files.
+    // px162: the root's own profile's texts (an ext2 root's as before, byte for byte); never converted.
+    let pfd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
+    let profile = root_profile(pfd, root_at)
+    fs_close(pfd) else |_| {}
+    if profile.len == 0 { return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 does not match an installed root profile") }
+    let from_esp = ["/boot/pax", "/boot/limine/limine-bios.sys", "/boot/EFI/BOOT/BOOTX64.EFI"]
+    let to_esp = ["/boot/pax", "/boot/limine/limine-bios.sys", "/EFI/BOOT/BOOTX64.EFI"]
+    var esp = List[List[str]]()
+    var bios_changed = false
+    for i in 0..from_esp.len {
+        let want = file_sha(from_esp[i])
+        if esp_sha(dev, to_esp[i], o.tools, work, i + 1) != want {
+            (mut esp).push([from_esp[i], to_esp[i]])
+            if upgrade_legacy_bios_trigger(i, true) { bios_changed = true }
+        }
+    }
+    let conf = "{work}/upgrade-limine.conf"
+    durable_text(conf, profile_config_text(uuid, profile)) else |_| { return stop(mut lg, "pax-install: upgrade: scratch {conf}") }
+    if esp_sha(dev, "/boot/limine/limine.conf", o.tools, work, 9) != file_sha(conf) {
+        (mut esp).push([conf, "/boot/limine/limine.conf"])
+    }
+    let esp_why = esp_space(dev, esp, o.tools, work)
+    if esp_why.len != 0 { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
     // The new image: the running stick's tree, walked as an install walks it.
     let rows = source_snapshot("/") else |e| { return stop(mut lg, "pax-install: upgrade: the stick's tree: {e}") }
     let new = image_manifest("/", rows, "the stick (pax-install --upgrade)")
@@ -686,11 +711,6 @@ fn upgrade_main(o: Options, work: str) -> int {
     var known = known_texts(old, o.payload)
     // px118: the quiet text px78's to px118's installers wrote, for this root's PARTUUID.
     (mut known).push("{sha2.to_hex(sha2.sum256(config_text_quiet(uuid).bytes()))} /boot/limine/limine.conf")
-    // px162: the root's own profile's texts (an ext2 root's as before, byte for byte); never converted.
-    let pfd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
-    let profile = root_profile(pfd, root_at)
-    fs_close(pfd) else |_| {}
-    if profile.len == 0 { return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 does not match an installed root profile") }
     text_step(mut p, "/etc/fstab", profile_fstab_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/boot/limine/limine.conf", profile_config_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/etc/pax-run", INSTALLED_RUN, "the installed login", known)
@@ -700,27 +720,15 @@ fn upgrade_main(o: Options, work: str) -> int {
     if burrowd.len > 0 {
         text_step(mut p, BURROWD_CONFIG, installed_burrowd_config(burrowd), "the installed burrowd, on the LAN", known)
     }
-    let from_esp = ["/boot/pax", "/boot/limine/limine-bios.sys", "/boot/EFI/BOOT/BOOTX64.EFI"]
-    let to_esp = ["/boot/pax", "/boot/limine/limine-bios.sys", "/EFI/BOOT/BOOTX64.EFI"]
+    p.esp = esp
     var boot_policy = ""
-    for i in 0..from_esp.len {
-        let want = file_sha(from_esp[i])
-        if esp_sha(dev, to_esp[i], o.tools, work, i + 1) != want {
-            (mut p.esp).push([from_esp[i], to_esp[i]])
-            if upgrade_legacy_bios_trigger(i, true) {
-                boot_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
-                    return stop(mut lg, "pax-install: upgrade refused: could not establish the installed boot policy; no BIOS write was authorized")
-                }
-                p.bios = upgrade_policy_bios(boot_policy, true) else |_| {
-                    return stop(mut lg, "pax-install: upgrade refused: unsupported installed boot policy")
-                }
-            }
+    if bios_changed {
+        boot_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
+            return stop(mut lg, "pax-install: upgrade refused: could not establish the installed boot policy; no BIOS write was authorized")
         }
-    }
-    let conf = "{work}/upgrade-limine.conf"
-    durable_text(conf, profile_config_text(uuid, profile)) else |_| { return stop(mut lg, "pax-install: upgrade: scratch {conf}") }
-    if esp_sha(dev, "/boot/limine/limine.conf", o.tools, work, 9) != file_sha(conf) {
-        (mut p.esp).push([conf, "/boot/limine/limine.conf"])
+        p.bios = upgrade_policy_bios(boot_policy, true) else |_| {
+            return stop(mut lg, "pax-install: upgrade refused: unsupported installed boot policy")
+        }
     }
     // The space: every byte written, and the largest file's temporary twin.
     let fd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
@@ -774,8 +782,6 @@ fn upgrade_main(o: Options, work: str) -> int {
     if free < 0 || need > free || p.paths > inodes {
         return stop(mut lg, "pax-install: upgrade refused: too little space on {dev}'s root: {need} bytes and {p.paths} inode(s) needed, {free} bytes and {inodes} inode(s) free")
     }
-    let esp_why = esp_space(dev, p.esp, o.tools, work)
-    if esp_why.len != 0 { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
     // The confirmation: the line, typed exactly (R-px93-3).
     let seed = if o.seed.len == 0 then upgrade_seed() else o.seed
     let token = "UPGRADE {dev} {d.model} {d.serial} {seed}"
