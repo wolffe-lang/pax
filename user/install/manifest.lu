@@ -57,6 +57,16 @@ fn generated(path: str) -> bool {
     false
 }
 
+/// Generated or excluded paths are never removed just because an image
+/// does not ship them.
+fn removal_candidates(m: Manifest) -> List[str] {
+    var paths = List[str]()
+    for r in m.rows {
+        if r.kind != "g" && listed(r.path) && !generated(r.path) { (mut paths).push(r.path) }
+    }
+    paths
+}
+
 fn row_text(r: Row) -> str {
     "{r.kind} {octal_mode(r.mode)} {r.uid} {r.gid} {r.size} {r.digest} {r.path}\n"
 }

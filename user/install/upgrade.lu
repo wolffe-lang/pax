@@ -744,6 +744,12 @@ fn upgrade_main(o: Options, work: str) -> int {
     for a in p.acts { if a.op == "beside" { say(mut lg, "beside {a.path}.pax-new (the new image's)") } }
     for t in p.texts { say(mut lg, "text {t[0]} ({t[2]})") }
     for k in p.dropped_kept { say(mut lg, "keep {k} (the new image drops it; you changed it)") }
+    var incoming_paths = Map[str, bool]()
+    for r in new.rows { incoming_paths[r.path] = true }
+    let old_release = fs_read_text("{TARGET_ROOT}/etc/pax-release") else |_| ""
+    let new_release = fs_read_text("/etc/pax-release") else |_| ""
+    let impact = compare_upgrade(old_release, new_release, removal_candidates(old), incoming_paths, true)
+    for word in impact_lines(impact) { say(mut lg, word) }
     for e in p.esp { say(mut lg, "ESP {e[1]} replaced") }
     if users.len + groups.len == 0 { say(mut lg, "accounts: /etc/passwd and /etc/group kept; nothing to append") }
     say(mut lg, sudo_said)

@@ -1,0 +1,112 @@
+//! Describe what an image transition drops. The caller decides whether a
+//! person's confirmation or an explicit arm option is required.
+
+struct UpgradeImpact {
+    old_kind: str,
+    new_kind: str,
+    other_kind: str,
+    missing: List[str],
+    uncertain: List[str],
+    dropped: List[str],
+    old_components_known: bool,
+    new_components_known: bool,
+    paths_known: bool,
+}
+
+fn release_kind(text: str) -> str {
+    var kind = ""
+    for line in text.lines() {
+        let words = line.words()
+        if words.len == 0 || words[0] != "image-kind" { continue }
+        if kind.len != 0 || words.len != 3 || words[2] != "-" { return "" }
+        if words[1] == "dev" { kind = "development" }
+        else if words[1] == "release" { kind = "release" }
+        else { return "" }
+    }
+    kind
+}
+
+/// Identity and bundle metadata are not component rows; kernel is.
+fn component_name(line: str) -> str {
+    let words = line.words()
+    if words.len != 3 || words[0].starts_with("#") { return "" }
+    let name = words[0]
+    for meta in ["image-kind", "source-date-epoch", "latest", "pax", "disktools", "roots", "paxage-root"] {
+        if name == meta { return "" }
+    }
+    name
+}
+
+// Older images used the same release rows in both variants, even for the
+// native compiler and linker. Their paths establish component presence, not
+// the image's kind. No manifest means these historical rows are ambiguous.
+fn legacy_native_path(name: str, paths: List[str]) -> bool {
+    for p in paths {
+        if p == "/usr/bin/{name}" || p == "/usr/lib/wolf/{name}" { return true }
+    }
+    false
+}
+
+fn compare_upgrade(old: str, new: str, old_paths: List[str], new_paths: Map[str, bool], paths_known: bool) -> UpgradeImpact {
+    let old_kind = release_kind(old)
+    let new_kind = release_kind(new)
+    let other = if old_kind.len != 0 && new_kind.len != 0 && old_kind != new_kind then
+        "the installed image is {old_kind}; the new image is {new_kind}" else ""
+    var names = Map[str, bool]()
+    for line in new.lines() {
+        let name = component_name(line)
+        if name.len != 0 { names[name] = true }
+    }
+    var missing = List[str]()
+    var uncertain = List[str]()
+    var seen = Map[str, bool]()
+    // An absent release file is unknown rather than an empty component list.
+    let old_components_known = release_commit_present(old)
+    let new_components_known = release_commit_present(new)
+    if old_components_known && new_components_known {
+        for line in old.lines() {
+            let name = component_name(line)
+            if name.len == 0 || (names[name] else false) || (seen[name] else false) { continue }
+            seen[name] = true
+            if old_kind.len == 0 && (name == "wolf" || name == "ligature") {
+                if !paths_known { (mut uncertain).push(name) }
+                if !paths_known || !legacy_native_path(name, old_paths) { continue }
+            }
+            (mut missing).push(name)
+        }
+    }
+    var dropped = List[str]()
+    if paths_known {
+        for path in old_paths {
+            if !(new_paths[path] else false) { (mut dropped).push(path) }
+        }
+    }
+    UpgradeImpact {
+        old_kind: old_kind, new_kind: new_kind, other_kind: other,
+        missing: missing, uncertain: uncertain, dropped: dropped,
+        old_components_known: old_components_known, new_components_known: new_components_known, paths_known: paths_known,
+    }
+}
+
+fn release_commit_present(text: str) -> bool {
+    for line in text.lines() { if component_name(line) == "kernel" { return true } }
+    false
+}
+
+fn impact_requires_removals(impact: UpgradeImpact) -> bool {
+    impact.other_kind.len != 0 || impact.missing.len != 0
+}
+
+fn impact_lines(impact: UpgradeImpact) -> List[str] {
+    var lines = List[str]()
+    if impact.old_kind.len == 0 { (mut lines).push("the installed image does not say whether it is a development or a release image") }
+    if impact.new_kind.len == 0 { (mut lines).push("the new image does not say whether it is a development or a release image") }
+    if impact.other_kind.len != 0 { (mut lines).push(impact.other_kind) }
+    if !impact.old_components_known { (mut lines).push("the installed image's components are not known") }
+    if !impact.new_components_known { (mut lines).push("the new image's components are not known") }
+    for name in impact.missing { (mut lines).push("component missing from the new image: {name}") }
+    for name in impact.uncertain { (mut lines).push("whether the installed image carries component {name} is not known") }
+    if !impact.paths_known { (mut lines).push("the installed image has no readable manifest; dropped paths are not known") }
+    for path in impact.dropped { (mut lines).push("path dropped by the new image: {path}") }
+    lines
+}

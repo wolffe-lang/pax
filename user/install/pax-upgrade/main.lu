@@ -10,21 +10,14 @@
 //!   hashed as it arrives, synced, read back and hashed again; renamed to
 //!   `received` (its digest beside it) only when both are D. Anything else
 //!   keeps nothing.
-//! - `arm [--reboot]` (root): the caller's received archive (sudo's
-//!   SUDO_USER's) renamed into /var/lib/pax-upgrade/staged/archive (0700,
-//!   root's; one file system, so a rename), made root's and read back; then
-//!   read as a newc archive for its kernel (/boot/pax), its /etc/pax-release
-//!   and its own boot entry (/usr/share/pax-upgrade/entry, decision 7), and
-//!   refused by name: not root, a second arm, nothing received, a digest
-//!   that differs, too little space (the upgrade's writes beside the
-//!   archive), an older image or the installed one, an ESP configuration
-//!   that is not the installer's text, a disk with no model or serial, an
-//!   archive with no entry. Then, each written and read back: the attempts
-//!   file (eight `0` bytes the staged kernel counts in), the ESP's kernel
-//!   (/pax-upgrade/pax) and targets line (/pax/install-targets), the arm
-//!   record (armed.lu), and last the ESP's limine.conf by paxfat replace:
-//!   the archive's entry, filled, first and the default, the installed entry
-//!   second, a five-second menu.
+//! - `arm [--reboot]` (root): read the caller's receipt
+//!   as a newc archive for its kernel, release identity and boot entry. Refuse
+//!   bad receipts, target or space before staging. Name the image's impact;
+//!   component removals or a change of image kind require the stick.
+//!   Then rename the archive onto the root, make it root's and verify it again.
+//!   Write and read back the attempts file, the ESP's kernel and targets line,
+//!   the arm record, and last the ESP's limine.conf: the staged entry first
+//!   and the default, the installed entry second, a five-second menu.
 //! - `disarm` (root): the ESP's limine.conf as it was before the arm, the
 //!   record and the attempts file removed; the staged archive stays.
 //! - `clean` (root, never while armed): the staged archive and what the arm
@@ -287,7 +280,7 @@ fn hex8(b: List[byte], o: int) -> int ! {invalid} {
 
 /// Each of `want`'s paths (absolute) found in the newc archive at `path`: its size at the path,
 /// its data's offset at the path with `@` after it.
-fn newc_find(path: str, want: List[str]) -> Map[str, int] ! {io, invalid} {
+fn newc_find(path: str, want: List[str], mut paths: Map[str, bool]) -> Map[str, int] ! {io, invalid} {
     let size = fs_size(path) else |_| { return io }
     let fd = fs_open(path) else |_| { return io }
     defer fs_close(fd) else |_| {}
@@ -311,6 +304,8 @@ fn newc_find(path: str, want: List[str]) -> Map[str, int] ! {io, invalid} {
         if name == "TRAILER!!!" { break }
         if name.starts_with("./") { name = name[2..] }
         if name.starts_with("/") { name = name[1..] }
+        let absolute = "/{name}"
+        if listed(absolute) { paths[absolute] = true }
         for w in want {
             if w == "/{name}" {
                 found[w] = filesize
@@ -399,6 +394,12 @@ fn discard_archive(path: str, sums: str) {
     fs_remove(sums) else |_| {}
 }
 
+fn arm_paths(root: str) -> (List[str], bool) {
+    let text = fs_read_text("{root}{MANIFEST_DIR}/manifest") else |_| { return (List[str](), false) }
+    let old = parse_manifest(text) else |_| { return (List[str](), false) }
+    (removal_candidates(old), true)
+}
+
 fn arm(mut u: Up, reboot: bool) -> int {
     if !is_root() {
         return refuse("arm", "it needs root: printf '%s\\n' \"$PASSWORD\" | sudo -k -S -p '' pax-upgrade arm")
@@ -463,7 +464,8 @@ fn arm(mut u: Up, reboot: bool) -> int {
         return refuse("arm", "the received archive read back has sha256 {received_hash}, not the {digest} it was received with; removed: send it again")
     }
     // The archive's own kernel, release and entry.
-    let found = newc_find(src, ["/boot/pax", "/etc/pax-release", ENTRY]) else |_| {
+    var incoming_paths = Map[str, bool]()
+    let found = newc_find(src, ["/boot/pax", "/etc/pax-release", ENTRY], mut incoming_paths) else |_| {
         discard_archive(src, sums)
         return refuse("arm", "the staged archive is not a newc archive PAX reads; removed")
     }
@@ -497,6 +499,17 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     if new_epoch < 0 || old_epoch < 0 {
         print("pax-upgrade: arm: {if old_epoch < 0 then "the installed" else "the archive's"} /etc/pax-release has no source-date-epoch; its age is not checked")
+    }
+    let (old_paths, paths_known) = arm_paths(u.root)
+    let impact = compare_upgrade(old_rel, new_rel, old_paths, incoming_paths, paths_known)
+    for word in impact_lines(impact) { print("pax-upgrade: arm: {word}") }
+    if impact_requires_removals(impact) {
+        var why = impact.other_kind
+        if impact.missing.len != 0 {
+            let missing = "components missing: {words_list(impact.missing)}"
+            why += if why.len == 0 then missing else "; {missing}"
+        }
+        return refuse("arm", "{why}; use the stick to confirm this change")
     }
     let template = fs_read_text("{work}/entry") else |_| ""
     let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf, profile) // px162: the root's own (checked above)
@@ -534,7 +547,8 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     // Make sure nothing in the plan was read from transient contents of
     // the user-owned receipt. Use only the now-verified archive's bytes.
-    let trusted = newc_find(staged, ["/boot/pax", "/etc/pax-release", ENTRY]) else |_| {
+    var staged_paths = Map[str, bool]()
+    let trusted = newc_find(staged, ["/boot/pax", "/etc/pax-release", ENTRY], mut staged_paths) else |_| {
         return refuse("arm", "the receipt changed while reading it; not armed")
     }
     for pair in [["/boot/pax", "pax"], ["/etc/pax-release", "release"], [ENTRY, "entry"]] {
@@ -545,6 +559,11 @@ fn arm(mut u: Up, reboot: bool) -> int {
         copy_range(staged, at, n, scratch) else |_| { return refuse("arm", "the staged {pair[0]} cannot be read; not armed") }
         let want = file_sha("{work}/{pair[1]}")
         if want == "-" || want != file_sha(scratch) { return refuse("arm", "the receipt changed while reading {pair[0]}; not armed") }
+    }
+    for path in old_paths {
+        if (incoming_paths[path] else false) != (staged_paths[path] else false) {
+            return refuse("arm", "the receipt changed while listing its paths; not armed")
+        }
     }
     // The writes, each read back; the configuration last.
     let fails = arm_writes(u, st, dev, conf, armed_text_conf)
