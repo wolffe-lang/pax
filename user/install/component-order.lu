@@ -3,8 +3,7 @@
 
 const COMPONENT_ORDER: str = "/etc/pax-release-order"
 
-struct ComponentRank { rev: str, stream: str, seq: int }
-struct ComponentRanks { by: Map[str, ComponentRank], invalid: List[str] }
+struct ComponentRanks { seq: Map[str, int], streams: Map[str, str], invalid: List[str] }
 struct ComponentOrder { older: int, same: int, newer: int, unknown: int, lines: List[str], invalid: List[str] }
 
 fn ranked_component(line: str) -> str {
@@ -55,7 +54,7 @@ fn order_sequence(stream: str, number: str) -> int {
 }
 
 fn parse_component_order(text: str, present: bool, expected: Map[str, str], image: str) -> ComponentRanks {
-    var ranks = ComponentRanks { by: Map[str, ComponentRank](), invalid: List[str]() }
+    var ranks = ComponentRanks { seq: Map[str, int](), streams: Map[str, str](), invalid: List[str]() }
     if !present { return ranks }
     let lines = text.lines()
     if lines.len == 0 || lines[0] != "pax-release-order v1" || !text.ends_with("\n") {
@@ -75,7 +74,8 @@ fn parse_component_order(text: str, present: bool, expected: Map[str, str], imag
             continue
         }
         prior = w[0]
-        ranks.by[w[0]] = ComponentRank { rev: w[1], stream: w[2], seq: seq }
+        ranks.seq[w[0]] = seq
+        ranks.streams[w[0]] = w[2]
     }
     ranks
 }
@@ -99,24 +99,25 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
     if result.invalid.len != 0 { return result }
     var visited = Map[str, bool]()
     var downgrades = List[str]()
-    let absent = ComponentRank { rev: "", stream: "", seq: -1 }
     for line in old_release.lines() {
         let name = ranked_component(line)
         if name.len == 0 || (new_rev[name] else "").len == 0 || (visited[name] else false) { continue }
         visited[name] = true
-        let before = old.by[name] else absent
-        let after = new.by[name] else absent
-        if before.seq < 0 || after.seq < 0 || before.stream != after.stream {
+        let before = old.seq[name] else -1
+        let after = new.seq[name] else -1
+        let before_rev = old_rev[name] else ""
+        let after_rev = new_rev[name] else ""
+        if before < 0 || after < 0 || (old.streams[name] else "") != (new.streams[name] else "") {
             result.unknown += 1
             (mut result.lines).push("component order unknown: {name}")
-        } else if before.seq == after.seq && before.rev != after.rev {
-            (mut result.invalid).push("invalid component order: {name} reuses sequence {after.seq} for {before.rev} and {after.rev}")
-        } else if before.seq != after.seq && before.rev == after.rev {
-            (mut result.invalid).push("invalid component order: {name} gives {before.rev} two sequences ({before.seq} and {after.seq})")
-        } else if after.seq < before.seq {
+        } else if before == after && before_rev != after_rev {
+            (mut result.invalid).push("invalid component order: {name} reuses sequence {after} for {before_rev} and {after_rev}")
+        } else if before != after && before_rev == after_rev {
+            (mut result.invalid).push("invalid component order: {name} gives {before_rev} two sequences ({before} and {after})")
+        } else if after < before {
             result.older += 1
-            (mut downgrades).push("component downgrade: {name} {before.rev} ({before.seq}) -> {after.rev} ({after.seq})")
-        } else if after.seq == before.seq {
+            (mut downgrades).push("component downgrade: {name} {before_rev} ({before}) -> {after_rev} ({after})")
+        } else if after == before {
             result.same += 1
         } else {
             result.newer += 1
