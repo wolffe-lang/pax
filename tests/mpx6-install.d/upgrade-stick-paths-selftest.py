@@ -68,7 +68,8 @@ def case(fault=None):
                             'Free space without removing boot files you need, then retry from this stick.')
                 elif 'UPGRADE' in pat:
                     assert self.last == 'pax-install --upgrade'
-                    note = {'U-stick-return': 'the installed image is release; the new image is development',
+                    note = {'U-esp-exact': 'Will update EFI partition file: /boot/pax',
+                            'U-stick-return': 'the installed image is release; the new image is development',
                             'U-ordinary-newer': 'the installed image does not say whether it is a development or a release image'}.get(row, '')
                     if fault == 'kind' and row == 'U-stick-return':
                         note = 'the installed and new images have the same kind'

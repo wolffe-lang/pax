@@ -193,7 +193,7 @@ def main():
                     checked_line(m, 'test ! -e /mnt/target/etc/pax-install/upgrading; echo record=$?', row)
                     m.wait(r'^record=0$', row, 120)
                 else:
-                    confirm(m, row)
+                    confirm(m, row, 'Will update EFI partition file: /boot/pax')
                 guest.poweroff(m, row)
             finally:
                 m.kill()
