@@ -187,7 +187,8 @@ def debugfs(img, cmds, write=True):
     r = run(['debugfs'] + (['-w'] if write else []) + ['-f', f, f'{img}?offset={ROOT_AT}'])
     f.unlink()
     err = r.stderr.decode(errors='replace')
-    if write and ('Could not' in err or 'not found' in err.replace('File not found by ext2_lookup', '')):
+    if re.search(r'\bfile (?:already )?exists\b', err, re.I) or (write and
+            ('Could not' in err or 'not found' in err.replace('File not found by ext2_lookup', ''))):
         raise RuntimeError('debugfs: ' + err[-600:])
     return r.stdout.decode(errors='replace')
 
@@ -205,6 +206,17 @@ def esp_text(img, path):
     return r.stdout.decode(errors='replace') if r.returncode == 0 else None
 
 
+def replace_disk_file(img, source, path, mode):
+    # debugfs write never overwrites. Refuse a failed replacement even if the
+    # batch itself returned 0, and read back the exact bytes from the disk.
+    cmds = [f'rm {path}'] if exists(img, path) else []
+    debugfs(img, cmds + [f'write {source} {path}', f'sif {path} mode {mode}'])
+    want = source.read_bytes()
+    got = cat(img, path)
+    if got != want:
+        raise RuntimeError(f'{path} read-back sha256 {hashlib.sha256(got).hexdigest()} != {hashlib.sha256(want).hexdigest()}')
+
+
 def prepare(name, pub):
     """A copy of DISK with the head's tools, wolf's password and the client's key, and a file of wolf's."""
     img = WORK / f'{name}.img'
@@ -213,52 +225,47 @@ def prepare(name, pub):
     run(['cp', '--sparse=always', DISK, img], timeout=1800)
     t = WORK / 'plant'
     t.mkdir(exist_ok=True)
-    if not AS_IS:  # px97g: the disk's own tools under PAX_SSH_UPGRADE_DISK_AS_IS; BUILD then holds none
-        shutil.copy(BUILD / 'pax-upgrade', t / 'pax-upgrade')
-        shutil.copy(BUILD / 'pax-install', t / 'pax-install')
-        shutil.copy(BUILD / 'paxfat', t / 'paxfat')
-        shutil.copy(REPO / 'user/install/pax-upgrade/boot-hook', t / 'hook')
-        shutil.copy(REPO / 'user/install/pax-upgrade/entry', t / 'entry')
-    (t / 'notes').write_text(f'wolf\'s own file {name}\n')
+    if AS_IS and not exists(img, '/bin/pax-upgrade'):
+        raise RuntimeError('PAX_SSH_UPGRADE_DISK_AS_IS: the disk has no /bin/pax-upgrade')
+    if not AS_IS:
+        for directory in ('/etc/pax-boot.d', '/usr/share/pax-upgrade'):
+            if not exists(img, directory):
+                debugfs(img, [f'mkdir {directory}'])
+        for source, path, mode in [
+            (BUILD / 'pax-install', '/bin/pax-install', '0100755'),
+            (BUILD / 'pax-upgrade', '/bin/pax-upgrade', '0100755'),
+            (BUILD / 'paxfat', '/bin/paxfat', '0100755'),
+            (REPO / 'user/install/pax-upgrade/boot-hook', '/etc/pax-boot.d/pax-upgrade', '0100755'),
+            (REPO / 'user/install/pax-upgrade/entry', '/usr/share/pax-upgrade/entry', '0100644'),
+        ]:
+            replace_disk_file(img, source, path, mode)
+        run(['mcopy', '-o', '-i', f'{img}@@{ESP_AT}', BUILD / 'kernel.elf', '::/boot/pax'])
+    (t / 'notes').write_text(f"wolf's own file {name}\n")
     shadow = cat(img, '/etc/shadow').decode()
     salt = ''.join(secrets.choice('./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') for _ in range(16))
     h = crypt.crypt(PW, '$7$F6..../....' + salt + '$')
     assert h and h.startswith('$7$F6..../....'), 'the C library made no $7$ hash'
     lines = [':'.join([f[0], h] + f[2:]) if f[0] == 'wolf' else l for l in shadow.splitlines() for f in [l.split(':')]]
-    fd = os.open(t / 'shadow', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.write(fd, ('\n'.join(lines) + '\n').encode())
-    os.close(fd)
+    shadow_file = t / 'shadow'
+    fd = os.open(shadow_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, ('\n'.join(lines) + '\n').encode())
+    finally:
+        os.close(fd)
+    try:
+        replace_disk_file(img, shadow_file, '/etc/shadow', '0100600')
+    finally:
+        shadow_file.unlink()
     (t / 'keys').write_text(pub)
-    if AS_IS and not exists(img, '/bin/pax-upgrade'):
-        raise RuntimeError('PAX_SSH_UPGRADE_DISK_AS_IS: the disk has no /bin/pax-upgrade')
-    cmds = ['rm /etc/shadow', 'cd /etc', f'write {t / "shadow"} shadow', 'sif /etc/shadow mode 0100600',
-            'rm /bin/pax-install', 'cd /bin', f'write {t / "pax-install"} pax-install', 'sif /bin/pax-install mode 0100755',
-            f'write {t / "pax-upgrade"} pax-upgrade', 'sif /bin/pax-upgrade mode 0100755',
-            'rm /bin/paxfat', f'write {t / "paxfat"} paxfat', 'sif /bin/paxfat mode 0100755',
-            'mkdir /etc/pax-boot.d', 'cd /etc/pax-boot.d', f'write {t / "hook"} pax-upgrade',
-            'sif /etc/pax-boot.d/pax-upgrade mode 0100755', 'mkdir /usr/share/pax-upgrade', 'cd /usr/share/pax-upgrade',
-            f'write {t / "entry"} entry', 'mkdir /home/wolf/.ssh', 'sif /home/wolf/.ssh mode 040700',
-            'sif /home/wolf/.ssh uid 1000', 'sif /home/wolf/.ssh gid 1000', 'cd /home/wolf/.ssh',
-            f'write {t / "keys"} authorized_keys', 'sif /home/wolf/.ssh/authorized_keys mode 0100600',
-            'sif /home/wolf/.ssh/authorized_keys uid 1000', 'sif /home/wolf/.ssh/authorized_keys gid 1000',
-            'cd /home/wolf', f'write {t / "notes"} px115-notes.txt', 'sif /home/wolf/px115-notes.txt uid 1000',
-            'sif /home/wolf/px115-notes.txt gid 1000']
-    if AS_IS:
-        # px97g: the disk's own tools, hook, entry and kernel; wolf's password, the key and wolf's file alone.
-        # An upgraded 860 may hold ~/.ssh/authorized_keys already (debugfs's write never replaces a file): removed first.
-        kept = [c for c in cmds if c.startswith(('mkdir /home/wolf/.ssh', 'sif /home/wolf', 'cd /home/wolf'))
-                or c.startswith(f'write {t / "keys"}') or c.startswith(f'write {t / "notes"}')]
-        i = kept.index('cd /home/wolf/.ssh') + 1
-        cmds = cmds[:4] + kept[:i] + ['rm authorized_keys'] + kept[i:]
-        # A disk an earlier S1 upgraded holds that row's px115-notes.txt, which this write would leave in place
-        # (the other leg's name in it, so this leg's S1 reads it as wolf's file lost): removed first too
-        # (debugfs's rm of an absent file is no error here).
-        j = cmds.index(f'write {t / "notes"} px115-notes.txt')
-        cmds = cmds[:j] + ['rm px115-notes.txt'] + cmds[j:]
-    debugfs(img, cmds)
-    (t / 'shadow').unlink()
-    if not AS_IS:
-        run(['mcopy', '-o', '-i', f'{img}@@{ESP_AT}', BUILD / 'kernel.elf', '::/boot/pax'])
+    if not exists(img, '/home/wolf/.ssh'):
+        debugfs(img, ['mkdir /home/wolf/.ssh'])
+    debugfs(img, ['sif /home/wolf/.ssh mode 040700', 'sif /home/wolf/.ssh uid 1000', 'sif /home/wolf/.ssh gid 1000'])
+    for source, path, mode in [
+        (t/'keys', '/home/wolf/.ssh/authorized_keys', '0100600'),
+        (t/'notes', '/home/wolf/px115-notes.txt', '0100644'),
+    ]:
+        replace_disk_file(img, source, path, mode)
+        debugfs(img, [f'sif {path} uid 1000', f'sif {path} gid 1000'])
     return img
 
 
@@ -586,7 +593,7 @@ def s5_esp(base, pub, archive, digest, commit):
     img = prepare(f's5-esp-{FW}', pub)
     limit_fat_free(img, ESP_AT, 1)
 
-    def esp_digest():
+    def esp_digest(copy_to=None):
         h = hashlib.sha256()
         with img.open('rb') as f:
             f.seek(ESP_AT)
@@ -595,25 +602,59 @@ def s5_esp(base, pub, archive, digest, commit):
                 data = f.read(min(left, 1 << 20))
                 assert data, 'short ESP'
                 h.update(data)
+                if copy_to is not None:
+                    copy_to.write(data)
                 left -= len(data)
         return h.hexdigest()
 
-    before = esp_digest()
-    m = boot(img, f's5-esp-{FW}')
+    def changed_sector(baseline):
+        with baseline.open('rb') as prior, img.open('rb') as disk:
+            disk.seek(ESP_AT)
+            for base in range(0, ROOT_AT - ESP_AT, 1 << 20):
+                x = prior.read(1 << 20)
+                y = disk.read(len(x))
+                if x != y:
+                    return (ESP_AT + base + next(j for j, pair in enumerate(zip(x, y)) if pair[0] != pair[1])) // 512
+        return 'none'
+
+    baseline = WORK / f'{name}-{FW}.esp.before'
     try:
-        r = send(base, archive, digest)
-        a = root(base, 'pax-upgrade arm')
-        said = (a.stdout + a.stderr).decode(errors='replace')
-        st = ssh(base, 'pax-upgrade status').stdout.decode(errors='replace')
-    finally:
-        finish(m, base)
-    try:
+        with baseline.open('xb') as saved:
+            before = esp_digest(saved)
+        m = boot(img, f's5-esp-{FW}')
+        try:
+            if not AS_IS:
+                for program in ('pax-upgrade', 'paxfat'):
+                    witness = root(base, f'/bin/sha256sum /bin/{program}')
+                    want = sha_file(BUILD / program)
+                    got = witness.stdout.decode(errors='replace').split()[:1]
+                    if witness.returncode != 0 or got != [want]:
+                        return row(name, False, f'{program} at boot does not match the built executable; got {got}, expected {want}')
+                    log(f'{name} {FW}: running /bin/{program} sha256 {want} matches the build')
+            r = send(base, archive, digest)
+            a = root(base, 'pax-upgrade arm')
+            said = (a.stdout + a.stderr).decode(errors='replace')
+            st = ssh(base, 'pax-upgrade status').stdout.decode(errors='replace')
+        finally:
+            finish(m, base)
+        after = esp_digest()
+        receipt = exists(img, '/home/wolf/.pax-upgrade/received') and any(
+            line.startswith('received: ') and f'sha256 {digest}' in line for line in st.splitlines())
+        stages = [p for p in ('armed', 'attempts', 'limine.conf.armed', 'staged/archive')
+                  if exists(img, f'/var/lib/pax-upgrade/{p}')]
+        log(f'{name} {FW}: ESP sha256 before={before} after={after}; '
+            f'first changed LBA={changed_sector(baseline) if before != after else "none"}; '
+            f'receipt retained={receipt}; stage files={stages}')
         refusal = re.search(r"pax-upgrade: arm refused: /dev/\w+'s EFI partition: esp-space: need (\d+) bytes, have 512", said)
         ok = (r.returncode == 0 and a.returncode != 0 and refusal and int(refusal[1]) > 512 and
-              f'sha256 {digest}' in st and before == esp_digest() and
-              not exists(img, '/var/lib/pax-upgrade/armed') and not exists(img, '/var/lib/pax-upgrade/staged/archive'))
-        row(name, ok, f'ESP unchanged, receipt retained, no stage expected; arm said: {said.strip()}')
+              receipt and before == after and not stages)
+        if ok:
+            row(name, True, f'ESP unchanged, receipt retained, no stage; arm said: {said.strip()}')
+        else:
+            row(name, False, f'receive={r.returncode} arm={a.returncode} ESP unchanged={before == after} '
+                f'receipt retained={receipt} stage files={stages}; arm said: {said.strip()}')
     finally:
+        baseline.unlink(missing_ok=True)
         img.unlink()
 
 
