@@ -3067,11 +3067,6 @@ fn loose(i: u64, a: u64) -> u64 {
 fn moved(was: u64, is: u64) {
     let n = frames.cover()
     if was == is || n == frames.NO_COUNT { return }
-    if n + is < was {
-        frames.set_cover(frames.NO_COUNT)
-        count_lost(n + is, was)
-        return
-    }
     frames.set_cover(n + is - was)
 }
 
