@@ -6,7 +6,7 @@ fn impact_row(name: str, ok: bool) -> int {
 }
 
 fn main() -> int {
-    let old = "image-kind dev -\nkernel a sha\nsource-date-epoch 10 -\nwolf old sha\nligature old sha\nstd old sha\nlatest resolved sha\n"
+    let old = "image-kind dev -\nkernel a sha\nsource-date-epoch 10 -\nwolf old sha\nligature old sha\nstd old merged\nlatest resolved sha\npax build unmerged\ndisktools packages sha\nroots cacert sha\n"
     let ordinary = "image-kind dev -\nkernel b sha\nsource-date-epoch 11 -\nwolf new sha\nligature new sha\nstd new sha\n"
     let released = "image-kind release -\nkernel b sha\nsource-date-epoch 11 -\nstd new sha\n"
     let installed_paths = ["/boot/pax", "/usr/bin/warren", "/bin/fsck.ext2"]
@@ -17,8 +17,12 @@ fn main() -> int {
     let regular = compare_upgrade(old, ordinary, installed_paths, unchanged, true)
     let kind = compare_upgrade(old, ordinary.replace("image-kind dev -", "image-kind release -"), installed_paths, unchanged, true)
     let removed = compare_upgrade(old, released, installed_paths, fewer, true)
-    let legacy = compare_upgrade(old.replace("image-kind dev -\n", ""), ordinary, installed_paths, unchanged, true)
+    let without_kind = old.replace("image-kind dev -\n", "")
+    let legacy = compare_upgrade(without_kind, ordinary, installed_paths, unchanged, true)
     let no_manifest = compare_upgrade(old, ordinary, installed_paths, fewer, false)
+    let legacy_release = compare_upgrade(without_kind, released, installed_paths, fewer, true)
+    let legacy_dev = compare_upgrade(without_kind, released, ["/usr/lib/wolf/wolf", "/usr/bin/ligature"], fewer, true)
+    let unknown_native = compare_upgrade(without_kind, released, List[str](), fewer, false)
     var bad = impact_row("I1-ordinary", !impact_requires_removals(regular) && impact_lines(regular).len == 0)
     bad += impact_row("I2-other-kind", impact_requires_removals(kind) && kind.missing.len == 0 &&
                       kind.other_kind == "the installed image is development; the new image is release")
@@ -32,5 +36,9 @@ fn main() -> int {
                       "the installed image does not say whether it is a development or a release image"))
     bad += impact_row("I5-unknown-manifest", !impact_requires_removals(no_manifest) && no_manifest.dropped.len == 0 &&
                       impact_lines(no_manifest).contains("the installed image has no readable manifest; dropped paths are not known"))
+    bad += impact_row("I6-legacy-release", !impact_requires_removals(legacy_release) && legacy_release.missing.len == 0)
+    bad += impact_row("I7-legacy-development", impact_requires_removals(legacy_dev) && legacy_dev.missing.len == 2)
+    bad += impact_row("I8-unknown-legacy-native", !impact_requires_removals(unknown_native) && impact_lines(unknown_native).contains(
+                      "whether the installed image carries component wolf is not known"))
     if bad == 0 then 0 else 1
 }
