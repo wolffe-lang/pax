@@ -41,6 +41,14 @@ images=$(cd "$images" && pwd)
 work=$PAX_BUILD/usb-stick
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
+# The live login's prompt on a pseudo-terminal of this host, by the image's own shell: keys without a
+# letter, and what was typed before the prompt, on a medium with stty and cat and on one without.
+for without in '' --no-stty; do
+    bounded live-keys 120 python3 -I -B "$PAX_ROOT/tests/usb-stick.d/live-keys.py" "$images/pelt/root/bin/pelt" \
+        "$PAX_ROOT/user/usb-login.sh" "$work/live-keys$without" $without > "$work/live-keys$without.log" 2>&1 \
+        || die "FAIL U8: $(grep '^FAIL\|^live-keys' "$work/live-keys$without.log" | head -n 30 | cut -c1-200 | tr '\n' '|')"
+    say "PASS U8: $(grep '^live-keys' "$work/live-keys$without.log")"
+done
 load_limine_pin
 provenance=()
 if [ -f "$images/kernel.commit" ]; then
@@ -104,7 +112,8 @@ for tier in $tiers; do
         "/etc/pax-run=$work/live.run:644" > "$work/live.initramfs.log"
     bounded image-build 240 "$PAX_ROOT/tools/mkdisk" --usb --kernel "$elf" --initramfs "$work/live.cpio" \
         --conf "$PAX_ROOT/boot/limine-usb.conf" "${provenance[@]}" "$work/live-$tier.img" > "$work/live-$tier.build.log"
-    printf 'nobody\nroot\n^~echo USB-LIVE-ROOT\n^~exit\n' > "$work/login.keys"
+    # Delete before the name: PAX's console, its shell and the script together leave `root`.
+    printf 'nobody\n\033[3~root\n^~echo USB-LIVE-ROOT\n^~exit\n' > "$work/login.keys"
     for fw in bios uefi; do
         bounded "login-$fw" 150 "$PAX_ROOT/tools/qemu-halt" --accel tcg --usb-stick --firmware "$fw" --timeout 120 --elf "$elf" \
             --serial "$work/login-$tier-$fw.serial" --marker halt --type "$work/login.keys" --prompt 'login: ' \
@@ -117,7 +126,7 @@ for tier in $tiers; do
         # its exit), so the screen holds the installer's pages alone.
         ! grep -Eq '^user: (exec pid |[^ ]+ pid [0-9]+ (exit_group|exit) [0-9]+ after )' "$work/login-$tier-$fw.norm" \
             || die "FAIL U7: $tier $fw the live session printed a per-program line: $(grep -m1 -E '^user: (exec pid |[^ ]+ pid [0-9]+ (exit_group|exit) [0-9]+ after )' "$work/login-$tier-$fw.norm")"
-        say "PASS U7: $tier $fw live login rejects nobody, root reaches pelt, echo and exit complete; no per-program line (quiet)"
+        say "PASS U7: $tier $fw live login rejects nobody, root after a Delete reaches pelt, echo and exit complete; no per-program line (quiet)"
     done
     # Linux sees the same image as an actual xHCI mass-storage device, mounts
     # its ESP and compares all five files to the host inputs, byte for byte.
