@@ -42,7 +42,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back', 'gives_walk', 'share', 'moved', 'more_pages', 'hold', 'release', 'put_side')
+REAL = ('cap_pages', 'leaf_at', 'gives', 'cache_free', 'back', 'give_back', 'gives_walk', 'share', 'loose', 'moved', 'more_pages', 'hold', 'release', 'put_side')
 HELP = ('chain', 'onward')  # and what they call, when the source has it
 FAKES = '''
 // words 0..: the state's; 100..: the volumes'; 400..: this program's own; 1024..: the chains of the disk's files by their
@@ -117,7 +117,7 @@ fn on_disk(i: u64, c: u64) {
 fn in_memory(i: u64, n: u64) {
     var k = i
     while k < i + n {
-        ip(k, I_MODE, 1)
+        ip(k, I_MODE, S_IFREG)
         ip(k, I_BLOCKS, 1)
         k += 1
     }
@@ -129,7 +129,7 @@ fn stopped(i: u64, pg: u64) {
     put_vf(VF_PAGE, pg)
     put_vf(VF_FILE, i + 1)
 }
-fn is_regular(i: u64) -> bool { ig(i, I_MODE) == 1 }
+fn is_regular(i: u64) -> bool { ig(i, I_MODE) & S_IFMT == S_IFREG }
 fn give_as(pa: u64, _keep: bool) {
     if word(BARRED) == 0 { wrong(12) }
     if pa == 0 { wrong(13) }
@@ -179,7 +179,7 @@ fn page(i: u64, d: u64, pg: u64, marks: u64) {
     store(at / 8, (i * 65536 + pg + 1) * PAGE | marks)
     let had = ig(i, I_BLOCKS)
     ip(i, I_BLOCKS, had + 1)
-    ip(i, I_MODE, 1)
+    ip(i, I_MODE, S_IFREG)
     if pg > ig(i, LAST) { ip(i, LAST, pg) }
     if word(S_NEXT) <= i { store(S_NEXT, i + 1) }
 }
@@ -215,7 +215,7 @@ fn there(whole: bool) -> u64 {
     var n: u64 = 0
     var i: u64 = 0
     while i < word(S_NEXT) {
-        if side(i) != 0 && ig(i, I_MODE) == 1 && ig(i, I_REFS) == 0 && (!whole || side(i) & SD_SHARED == 0) { n += count(i, false) }
+        if side(i) != 0 && ig(i, I_MODE) == S_IFREG && ig(i, I_REFS) == 0 && (!whole || side(i) & SD_SHARED == 0) { n += count(i, false) }
         i += 1
     }
     n
@@ -474,7 +474,7 @@ CASES = (
                 pg += 1
             }
             if kind == 3 { ip(i, I_REFS, 1) }
-            if kind == 4 && ig(i, I_MODE) != 0 { ip(i, I_MODE, 2) }
+            if kind == 4 && ig(i, I_MODE) != 0 { ip(i, I_MODE, S_IFDIR) }
             i += 1
         }
         x = (x * 1103515245 + 12345) % 2147483648
