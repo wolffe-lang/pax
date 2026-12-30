@@ -62,6 +62,48 @@ class Builder(unittest.TestCase):
             track = int(api["fat_geometry_args"](True)[1].split('/')[1])
             self.assertEqual(sectors // track * track, sectors)
 
+    def mkdisk(self, payload, *extra):
+        """tools/mkdisk --usb on a kernel and an archive of `payload` bytes together; both are holes, and nothing is built."""
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            kernel, cpio, conf, out = [d / x for x in ("kernel", "cpio", "conf", "out")]
+            kernel.write_bytes(b"k")
+            with cpio.open("wb") as f:
+                f.truncate(payload - 1)
+            conf.write_text("/PAX\n    path: boot():/boot/pax\n")
+            # A build that is not refused goes no further than this: no container, no network.
+            (d / "bin").mkdir()
+            for name in ("podman", "docker", "curl", "wget"):
+                (d / "bin" / name).write_text("#!/bin/sh\necho not in this test >&2\nexit 1\n")
+                (d / "bin" / name).chmod(0o755)
+            r = subprocess.run([str(ROOT / "tools/mkdisk"), "--usb", "--kernel", str(kernel), "--initramfs", str(cpio),
+                                "--conf", str(conf), *extra, str(out)], capture_output=True, text=True,
+                               env=dict(os.environ, PATH=f"{d}/bin:" + os.environ["PATH"]))
+            return r, out.exists()
+
+    def test_an_esp_the_installer_cannot_read_is_refused(self):
+        r, made = self.mkdisk(1 << 20, "--esp", "2049M", "3G")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("2049 MiB", r.stderr)
+        self.assertIn("2048 MiB", r.stderr)
+        self.assertFalse(made)
+
+    def test_a_payload_that_fits_no_readable_esp_is_refused(self):
+        r, made = self.mkdisk(2100 << 20)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("2100 MiB", r.stderr)
+        self.assertIn("2048 MiB", r.stderr)
+        self.assertFalse(made)
+
+    def test_the_esp_made_without_a_size_stays_readable(self):
+        size = runpy.run_path(str(ROOT / "tools/mkdisk")).get("usb_esp", lambda *_: None)
+        least = 64 << 20
+        self.assertEqual(size(1 << 20, least), least)
+        self.assertEqual(size(800 << 20, least), 1616 << 20)
+        self.assertEqual(size(1016 << 20, least), 2048 << 20)
+        # Twice this is above the limit, and the files themselves are far below it.
+        self.assertEqual(size(1100 << 20, least), 2048 << 20)
+
     def test_explicit_userland_is_required_before_linux_boot(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

@@ -89,6 +89,7 @@ if [ "$only" != pax ] && [ "$only" != part ]; then
     done
     if [ "$only" = all ] || [ "$only" = linux ]; then
         python3 -I "$D/bounds.py" "$programs" "$work/bounds" "$oracle"
+        python3 -I "$D/esp-most.py" "$programs" "$work/esp-most"
     fi
 fi
 if [ "$only" = all ] || [ "$only" = pax ]; then
