@@ -20,6 +20,7 @@
                                  back (19 or 20 ran); without turns one of the two is refused each time (10 ran). Linux
                                  promises no turns: its count is only printed
   books    KEPT-BOOKS            60 starts, most killed on their way: MemAvailable is back where it was after 30 and after 60.
+                                 Each figure is read when all of them are over: one that still runs has 40 MiB of its own
                                  Linux's is an estimate that moves once: there the second half must leave it alone, in a
                                  guest with one processor (with four it moves by up to 9 MB between readings, both ways)
   rescue   RESCUE-KEPT           no cache, and another of root's programs takes what comes free: one ordinary program of two
@@ -50,6 +51,7 @@ LOW = ("reserve", "inside", "exec", "exec96", "kept", "turn", "books", "rescue")
 TELLING = 100  # of `kept`'s 200 requests
 RAN = 15  # of `turn`'s 20 programs: half way between 10, without turns, and 20
 NOT = {"fork": ", no process", "exec": ", no program"}
+STARTS = 30  # programs in each half of `books`
 BOOTS = 6  # of `rescue`'s eight
 BESIDE = ("root", "both", "rootbig")  # an ordinary program is there
 HOG = 65536  # and holds this
@@ -87,6 +89,7 @@ def facts(text, scene):
     if scene == "books":
         want["starts"] = r"starts (\d+): processes (\d+) killed (\d+)"
         want["books"] = r"available (\d+) then (\d+) then (\d+)"
+        want["over"] = r"read with (\d+) begun and (\d+) over, then (\d+) and (\d+)"
     if scene == "rescue":
         want["taker"] = r"taker: (\d+) MiB, refused (\d+)"
         want["pids"] = r"pids: asker (\d+) taker (\d+)"
@@ -111,6 +114,7 @@ def facts(text, scene):
             "rounds": n("rounds", 0), "good": n("rounds", 1),
             "programs-of": n("ran", 0), "ran": n("ran", 1),
             "begun": n("starts", 1), "killed": n("starts", 2), "was": n("books", 0), "half": n("books", 1), "then": n("books", 2),
+            "over": [int(x) for x in got.get("over", ())],
             "asker": n("pids", 0),
             "took": n("taker", 0), "own": n("taker", 1), "programs": list(got.get("programs", ())),
             "available": n("available", 0), "shmem": n("shmem", 0), "stopped": got.get("stopped", ("",))[0],
@@ -145,6 +149,9 @@ def judge(f, scene):
     if scene == "books":
         if f["answer"] == "ok" and not f["killed"]:
             why.append("says nothing: none was killed on its way")
+        for when, (begun, over), all_ in (("half way", f["over"][:2], STARTS), ("at the end", f["over"][2:], 2 * STARTS)):
+            if over != all_:
+                why.append(f"says nothing: {when} it was read with {begun} programs begun and {over} over, not {all_}")
         if f["then"] + 4096 < f["half"] or (min(f["half"], f["then"]) + 4096 < f["was"] and not f["linux"]):
             why.append(f"MemAvailable was {f['was']} KiB, then {f['half']}, and is {f['then']}")
     if scene == "rescue":
@@ -226,7 +233,7 @@ def boots(texts, scene):
 def made(scene, **c):
     d = dict(free=110000, grew=60000, want=140000, got=140000, answer="ok", after=30000, right=40, files=40, by="lived", more="",
              made=5000, refused=0, available=165000, shmem=8192, at="nothing", grabs=4000, refills=30, telling=200, no=0, silent=7,
-             good=10, ran=20, begun=30, killed=12, was=160000, half=159000, then=159500, asker=1,
+             good=10, ran=20, begun=30, killed=12, was=160000, half=159000, then=159500, over="30 begun and 30 over, then 60 and 60", asker=1,
              took=3, own=0, programs="lived, signal 9", held=102800, low=7168)
     scene = "open" if scene == "cover" else scene
     if scene == "fits":
@@ -265,7 +272,7 @@ def made(scene, **c):
             + (f"{s}others: {d['grabs']} grabs {d['refills']} refills\n"
                f"{s}requests: {d['telling']} telling, {d['no']} refused; {d['silent']} say nothing\n" if scene == "kept" else "")
             + (f"{s}rounds 10: with one that ran {d['good']}\n{s}programs 20: that ran to their end {d['ran']}\n" if scene == "turn" else "")
-            + (f"{s}starts 60: processes {d['begun']} killed {d['killed']}\n{s}available {d['was']} then {d['half']} then {d['then']}\n"
+            + (f"{s}starts 60: processes {d['begun']} killed {d['killed']}\n{s}read with {d['over']}\n{s}available {d['was']} then {d['half']} then {d['then']}\n"
                if scene == "books" else "")
             + (f"{s}taker: {d['took']} MiB, refused {d['own']}\n{s}pids: asker {d['asker']} taker 6\n"
                f"{s}programs: {d['programs']}\n" if scene == "rescue" else "")
@@ -292,6 +299,8 @@ def selftest():
               ("turn", dict(grew=40000), 1), ("books", dict(then=150000), 1),
               ("books", dict(half=150000, then=150000), 1), ("books", dict(half=150000, then=150000, more=LINUX), 0),
               ("books", dict(half=150000, then=140000, more=LINUX), 1), ("books", dict(killed=0), 1),
+              ("books", dict(half=120000, over="25 begun and 24 over, then 60 and 60"), 1), ("books", dict(over="25 begun and 24 over, then 60 and 60"), 1),
+              ("books", dict(over="30 begun and 30 over, then 58 and 57"), 1), ("books", dict(half=120000), 1),
               ("books", dict(answer="ENOMEM", got=0, begun=0, killed=0), 1),
               ("rescue", dict(programs="signal 9, signal 9", more=KILLED * 2), 1), ("rescue", dict(own=1), 1),
               ("rescue", dict(took=0), 1), ("rescue", dict(answer="ENOMEM", got=0), 1),

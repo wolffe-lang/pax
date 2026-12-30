@@ -47,6 +47,8 @@
      gives: SCENE programs N: that ran to their end R           (turn)
      gives: SCENE the longest round took T ms of A              (turn: for the reader, not judged)
      gives: SCENE starts N: processes P killed K                (books)
+     gives: SCENE read with P begun and Q over, then R and S    (books: at the second figure below, and at the third)
+     gives: SCENE the halves took T and U ms                    (books: for the reader, not judged)
      gives: SCENE available A then B then C                     (books: before, after the first half, after all)
      gives: SCENE taker: N MiB, refused M                       (rescue)
      gives: SCENE pids: asker P taker Q                         (rescue)
@@ -85,6 +87,7 @@
 static struct { /* shared with the children */
     volatile long want, got, take, held, base, promised, cached, nowfree, seen;
     volatile int err, sig, at, stop, round, begun, killed, ran[2], done[2], grabs, refills, refused, silent, telling, looks;
+    volatile int over_now, read[2], over[2], took[2]; /* `books` */
 } *S;
 static const char *scene;
 static const char *SCENES[] = { "user", "root", "mapped", "reserve", "inside", "exec", "exec96", "kept", "turn", "books",
@@ -315,11 +318,13 @@ static void ask_drift(void)
 static void ask_books(void)
 {
     for (int i = 0; i < 2; i++) {
-        long until = now_ms() + 20000;
+        long until = now_ms() + 2 * AWHILE;
         while (S->round < i && now_ms() < until)
             usleep(1000);
-        for (int k = 0; k < STARTS; k++)
+        for (int k = 0; k < STARTS; k++) {
             S->killed += begin(k % 3 ? k : -1) == 2;
+            S->over_now++;
+        }
         S->done[0] = i + 1;
     }
     if (S->begun >= STARTS)
@@ -333,6 +338,23 @@ static long settled(const char *key)
 {
     usleep(2000000);
     return mem(key);
+}
+
+/* `books`: wait until `half` halves are over, that is, every program of theirs has ended and been waited for: a figure
+   read while one runs is short by what that one has. There is an end to it only when no program has begun for AWHILE,
+   however long all of them take together. What had begun and what was over then is kept in read[at] and over[at]. */
+static void over(int half, int at)
+{
+    int begun = S->begun;
+    long since = now_ms();
+    for (long until = now_ms() + AWHILE; S->done[0] < half && now_ms() < until; usleep(1000))
+        if (S->begun != begun) {
+            begun = S->begun;
+            until = now_ms() + AWHILE;
+        }
+    S->read[at] = S->begun;
+    S->over[at] = S->over_now;
+    S->took[at] = now_ms() - since;
 }
 
 /* **Opening /proc/meminfo takes a frame**, for its text is made there. An ordinary program that is refused memory cannot
@@ -639,11 +661,10 @@ static int run(void)
     }
     long half = 0;
     if (books) {
-        long until = now_ms() + 20000;
-        while (S->done[0] < 1 && now_ms() < until)
-            usleep(1000);
+        over(1, 0);
         half = settled("\nMemAvailable:");
         S->round = 1;
+        over(2, 1);
     }
     for (long until = now_ms() + AWHILE + 5000; kept && !readable(asker.up, 0) && now_ms() < until; sched_yield())
         look();
@@ -675,6 +696,9 @@ static int run(void)
         if (S->got == S->want)
             S->err = S->sig = 0;
         say("gives: %s starts %d: processes %d killed %d\n", scene, 2 * STARTS, S->begun, S->killed);
+        say("gives: %s read with %d begun and %d over, then %d and %d\n", scene,
+            S->read[0], S->over[0], S->read[1], S->over[1]);
+        say("gives: %s the halves took %d and %d ms\n", scene, S->took[0], S->took[1]);
         say("gives: %s available %ld then %ld then %ld\n", scene, available, half, settled("\nMemAvailable:"));
     }
     if (!came)

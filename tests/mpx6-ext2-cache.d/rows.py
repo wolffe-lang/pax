@@ -948,7 +948,7 @@ class Suite:
             for one in ((scene, "cover") if scene == "open" else (scene,)):  # one boot, two rows
                 rc, said = GIVES_JUDGE.line(text, one)
                 said = said.split(": ", 1)[1] + "".join(f"; {w}" for w in why) + f"; {mib} MiB, {took:.0f} s"
-                slow = re.search(r"^gives: turn (the longest round took \d+ ms of \d+)$", text, re.M)
+                slow = re.search(r"^gives: (?:turn|books) (the (?:longest round took \d+ ms of \d+|halves took \d+ and \d+ ms))$", text, re.M)
                 said += f"; {slow[1]}" if slow else ""
                 f, _missing = GIVES_JUDGE.facts(text, one)
                 name = GIVES_JUDGE.ROWS[one] + (f"-{mib}" if scene == "user" else "")
