@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Clocks advance between timer interrupts.** `clock_getres` reports the current resolution. Keyboard and mouse
+  events and file timestamps use the same clock. Process and thread clocks include time spent running since the
+  last switch, not time asleep. A timer interrupt is still needed to wake a sleeper.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
