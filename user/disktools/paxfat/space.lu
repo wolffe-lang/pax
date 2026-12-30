@@ -23,7 +23,7 @@ fn charge(mut p: SpacePlan, n: int) {
 }
 
 fn planned_directory(v: Volume, p: SpacePlan, c: int) -> List[byte] ! {invalid, io} {
-    let cached = p.directories[c] else List[byte]()
+    let cached = copy p.directories[c] else List[byte]()
     if cached.len != 0 { return cached }
     directory(v, c)?
 }
