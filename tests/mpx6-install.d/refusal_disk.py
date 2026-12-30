@@ -1,9 +1,7 @@
 """Inspect the logical files of an ext snapshot; never mount or replay it."""
 import hashlib
-import os
 from pathlib import Path
 import re
-import stat
 import struct
 import subprocess
 
@@ -14,7 +12,7 @@ def debugfs(img, command):
 
 
 def file_record(text):
-    header = re.search(r'Type: (\w+)\s+Mode:\s+([0-7]+)\s+Flags:', text)
+    header = re.search(r'Type: ([a-z][a-z ]*?)\s+Mode:\s+([0-7]+)\s+Flags:', text)
     identity = re.search(r'User:\s+(\d+)\s+Group:\s+(\d+)[^\n]*?\bSize:\s+(\d+)', text)
     stamp = re.search(r'^\s*mtime: (0x[0-9a-f:]+)\s+--', text, re.M)
     if not (header and identity and stamp):
@@ -28,37 +26,74 @@ def quote(name):
     return f'"{name}"'
 
 
+def directory_entries(text):
+    """Parse debugfs ls -p; an inode number of zero is a vacant slot."""
+    entries = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split('/')
+        if len(fields) < 7 or fields[0] or not fields[1].isdigit():
+            raise ValueError('not a debugfs directory entry: ' + repr(line))
+        ino = int(fields[1])
+        if ino == 0:
+            continue
+        name = fields[5]
+        if name in ('.', '..'):
+            continue
+        if not name or name in entries:
+            raise ValueError(f'empty or duplicate live entry name: {name!r}')
+        entries[name] = ino
+    return entries
+
+
 def root_files(img, output):
     """Names, types, modes, uid/gid, sizes, mtimes, and contents/link targets."""
     output.mkdir()
-    debugfs(img, f'rdump / {quote(str(output))}')
-    if not (output / 'etc/passwd').is_file():
-        raise ValueError('debugfs did not dump the installed root')
-    rows = {}
-    for path in (output, *sorted(output.rglob('*'))):
-        rel = '/' if path == output else '/' + path.relative_to(output).as_posix()
-        mode = path.lstat().st_mode
-        record = file_record(debugfs(img, f'stat {quote(rel)}'))
-        if stat.S_ISREG(mode) and record[0] == 'regular':
-            with path.open('rb') as stream:
-                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            if path.stat().st_size != record[4]:
-                raise ValueError(f'{rel}: dumped the wrong file size')
-        elif stat.S_ISLNK(mode) and record[0] == 'symlink':
-            digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
-        elif stat.S_ISDIR(mode) and record[0] == 'directory':
-            digest = '-'
-        else:
-            raise ValueError(f'{rel}: unexpected type in the installed fixture: {record[0]}')
-        rows[rel] = (*record, digest)
-    # A dropped dump entry must not be mistaken for a complete inventory.
-    for path in (output, *sorted(p for p in output.rglob('*') if not p.is_symlink() and p.is_dir())):
-        rel = '/' if path == output else '/' + path.relative_to(output).as_posix()
-        raw = debugfs(img, f'ls -p {quote(rel)}')
-        names = [line.split('/')[5] for line in raw.splitlines() if line.startswith('/')]
-        visible = sorted(p.name for p in path.iterdir())
-        if sorted(n for n in names if n not in ('.', '..')) != visible:
-            raise ValueError(f'{rel}: dump names do not match on-disk directory entries')
+    rows, cached, visited = {}, {}, set()
+    pending = [('/', 2)]
+    while pending:
+        name, ino = pending.pop()
+        item = f'<{ino}>'
+        if ino not in cached:
+            text = debugfs(img, f'stat {item}')
+            record = file_record(text)
+            kind, size = record[0], record[4]
+            detail = '-'
+            if kind in ('regular', 'symlink'):
+                link = re.search(r'^Fast link dest: "(.*)"$', text, re.M) if kind == 'symlink' else None
+                if link is not None:
+                    data = link[1].encode()
+                    if len(data) != size:
+                        raise ValueError(f'{name}: wrong fast-link target size')
+                    detail = hashlib.sha256(data).hexdigest()
+                else:
+                    # Dump the inode's data into a regular scratch file. In
+                    # particular do not rdump symlinks or create device nodes.
+                    path = output / f'inode-{ino}'
+                    debugfs(img, f'dump {item} {quote(str(path))}')
+                    if path.stat().st_size != size:
+                        raise ValueError(f'{name}: wrong dumped data size')
+                    with path.open('rb') as stream:
+                        detail = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    path.unlink()
+            elif kind in ('character special', 'block special'):
+                device = re.search(r'^Device major/minor number:\s*(\d+):(\d+)', text, re.M)
+                if device is None:
+                    raise ValueError(f'{name}: missing device major/minor')
+                detail = f'{int(device[1])}:{int(device[2])}'
+            elif kind not in ('directory', 'FIFO', 'fifo', 'socket'):
+                raise ValueError(f'{name}: unexpected installed file type {kind}')
+            cached[ino] = (*record, detail)
+        rows[name] = cached[ino]
+        if cached[ino][0] == 'directory':
+            if ino in visited:
+                raise ValueError(f'{name}: repeated directory inode {ino}')
+            visited.add(ino)
+            for child, child_ino in directory_entries(debugfs(img, f'ls -p {item}')).items():
+                pending.append((name.rstrip('/') + '/' + child, child_ino))
+    if rows.get('/etc/passwd', ('',))[0] != 'regular':
+        raise ValueError('debugfs did not enumerate the installed root')
     return rows
 
 
