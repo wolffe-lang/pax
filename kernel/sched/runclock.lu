@@ -35,7 +35,7 @@ fn group_total(closed: u64, active: u64, at: u64, now: u64) -> u64 {
 fn run_change(a: u64, entering: bool) {
     let q = run_get(a, A_RUN_SEQ)
     run_put(a, A_RUN_SEQ, q + 1)
-    let now = timer.mono_ns()
+    let now = timer.work_ns()
     let active = run_get(a, A_RUN_COUNT)
     let closed = group_total(run_get(a, A_RUN_CLOSED), active, run_get(a, A_RUN_AT), now)
     run_put(a, A_RUN_CLOSED, closed)
@@ -66,7 +66,7 @@ pub fn process_ns() -> u64 {
     let closed = run_get(a, A_RUN_CLOSED)
     let active = run_get(a, A_RUN_COUNT)
     let at = run_get(a, A_RUN_AT)
-    let now = timer.try_mono()
+    let now = timer.work_ns()
     if now == timer.RETRY || run_get(a, A_RUN_SEQ) != q { return timer.RETRY }
     group_total(closed, active, at, now)
 }
@@ -78,6 +78,6 @@ pub fn process_ns_held() -> u64 {
         run_get(a, A_RUN_CLOSED),
         run_get(a, A_RUN_COUNT),
         run_get(a, A_RUN_AT),
-        timer.mono_ns(),
+        timer.work_ns(),
     )
 }

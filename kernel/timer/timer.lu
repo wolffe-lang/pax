@@ -218,9 +218,9 @@ pub fn start() {
     apic.write(0x320, (0x20000 | MASTER_BASE) as u32)
     apic.write(0x380, (rate / 100) as u32)
     let before = stamp()
-    let (now, raw, part) = clock.sample()
+    let now = clock.now_ns()
     unsafe { armed_ns = now }
-    publish(0, raw, part, before, stamp())
+    publish(0, before, stamp(), TICK_ONLY)
     report()
 }
 
@@ -453,12 +453,12 @@ pub fn stop() {
 pub fn tick() {
     set_delivered(delivered_word() + 1)
     let tsc = stamp()
-    let (now, raw, part) = clock.sample()
+    let now = clock.now_ns()
     let after = stamp()
     let reference = now - unsafe { armed_ns }
     let due = reference / PERIOD_NS
     let next = if unsafe { follow && lapic_started } { due } else { count() + 1 }
-    publish(reference, raw, part, tsc, after)
+    publish(reference, tsc, after, load_sample(MODE))
     set_count(next)
     // # Safety: CPU 0's tick, under the kernel lock, its one writer; `after_ns` reads it under the lock.
     unsafe {
@@ -579,20 +579,20 @@ pub fn ticks() -> u64 {
     count() // #598: a volatile read, never a value from before a call
 }
 
-/// Devices and the locked call use the same reading and floor as a permit.
-/// Before arming (e.g. early input setup) there is no time on this axis.
+/// Devices and locked callers. An out-of-window counter must not cause a
+/// device read in a system call. Retire it under the lock instead.
 pub fn mono_ns() -> u64 {
-    if !unsafe { lapic_started } { return 0 }
-    let ns = if clock.needs_latch() { RETRY } else { try_mono() }
+    let ns = try_mono()
     if ns != RETRY { return ns }
-    let seen = floor_ns()
-    let now = clock.now_ns()
-    let zero = unsafe { armed_ns }
-    raise_floor(seen, if now > zero { now - zero } else { 0 })
+    retire()
+    try_mono()
 }
 
-/// Duration of one count of the current source, rounded up to whole ns.
-pub fn mono_step() -> u64 { load_sample(QUANTUM) }
+/// One count of the selected source in whole nanoseconds.
+pub fn mono_step() -> u64 {
+    let step = load_sample(QUANTUM)
+    if step == 0 { PERIOD_NS } else { step }
+}
 
 /// px131: tick interrupts delivered since `start`, whatever `ticks` says:
 /// a stretch with interrupts off longer than a tick delivers one.

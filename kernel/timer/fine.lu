@@ -14,9 +14,9 @@ const SEQ: u64 = 0
 
 const REF_NS: u64 = 1
 
-const REF_RAW: u64 = 2
+const MODE: u64 = 2
 
-const REF_PART: u64 = 3
+const CEILING: u64 = 3
 
 const CYCLE: u64 = 4
 
@@ -30,9 +30,15 @@ const Q24: u64 = 0x1000000
 
 pub const RETRY: u64 = 0xffffffffffffffff
 
-var runners: u64 = 1
+const TICK_ONLY: u64 = 0
 
-var checked_cpus: u64 = 1
+const DIRECT: u64 = 1
+
+const GUARDED: u64 = 2
+
+const FALLEN: u64 = 3
+
+extern "c" let pax_work_floor: *u64
 
 fn load_sample(i: u64) -> u64 {
     // # Safety: i in 0..7 of boot/isr.S's aligned snapshot, always atomic.
@@ -62,12 +68,6 @@ fn qualifies() -> bool {
         }
 }
 
-/// smp's existing mask, once the set of running processors is known.
-pub fn processors(mask: u64) {
-    // # Safety: the boot processor, before programs start.
-    unsafe { runners = mask }
-}
-
 /// Project at most two normal periods from a validated counter origin.
 /// Reject a reversal, a migration discontinuity or a multiplication that
 /// would not fit; the caller uses the independent device instead.
@@ -79,45 +79,54 @@ fn projection(at: u64, base: u64, m: u64, now: u64) -> u64 {
     base + add
 }
 
-/// Each AP checks one bracket before admission, then once a second and
-/// after any rejection. Qualification is not proof of identical offsets.
-/// The per-read maximum also covers a change between two checks.
-pub fn check_processor(cpu: u64, ticks_taken: u64) {
-    let bit: u64 = 1 << cpu
-    // # Safety: only boot and the local ticks, under the kernel lock.
-    let (wanted, checked, steady, m, zero) = unsafe {
-        (runners, checked_cpus, tsc_steady, tsc_mult, armed_ns)
-    }
-    if !steady || m == 0 || wanted & bit == 0 { return }
-    if checked & bit != 0 && ticks_taken % 100 != 0 { return }
-    if !qualifies() {
-        unsafe { tsc_steady = false; checked_cpus = 0 }
-        return
-    }
-    let at = load_sample(CYCLE)
-    let base = load_sample(REF_NS)
-    let a = projection(at, base, m, stamp())
-    let device = clock.now_ns() - zero
-    let b = projection(at, base, m, stamp())
-    if a == RETRY || b == RETRY || b < a || b - a > 5000 || a > device + 2000 || device > b + 2000 {
-        unsafe { checked_cpus = 1 }
-        return
-    }
-    unsafe { checked_cpus = checked | bit }
+/// One-way transition under the kernel lock. Every successful interpolation
+/// is at most its pivot plus TSC_SPAN_NS. Keep the maximum of *all* these
+/// ceilings, including the currently visible one. A reader completing over
+/// this transition either validates before the odd store (and remains below
+/// that bound) or declines. Even an outstanding guarded CAS cannot write
+/// past the seed. The tick can catch up without ever subtracting time.
+fn retire() {
+    let mode = load_sample(MODE)
+    if mode != DIRECT && mode != GUARDED { return }
+    let seq = load_sample(SEQ)
+    let ceiling = load_sample(CEILING)
+    store_sample(SEQ, seq + 1)
+    // # Safety: aligned word; the seed dominates every old candidate.
+    unsafe { pax_clock_floor.atomic_store(ceiling, Order.seq_cst) }
+    store_sample(SCALE, 0)
+    store_sample(QUANTUM, PERIOD_NS)
+    store_sample(MODE, FALLEN)
+    store_sample(SEQ, seq + 2)
 }
 
-/// Re-anchor the old line at the new cycle count before changing rate.
-/// Slew the phase error over the next period, at most 1/1024 of the rate.
-/// A clock outside that tracking range falls back; do not turn a stopped
-/// TSC or a host's new offset into a rate measurement.
+/// Local AP ticks hold the kernel lock. Stagger one reference check per
+/// processor per second. The bracket encloses any time lost to descheduling.
+pub fn check_processor(cpu: u64, ticks_taken: u64) {
+    let mode = load_sample(MODE)
+    if mode != DIRECT && mode != GUARDED { return }
+    if ticks_taken % 100 != cpu % 100 { return }
+    let at = load_sample(CYCLE)
+    let base = load_sample(REF_NS)
+    let m = load_sample(SCALE)
+    let a = projection(at, base, m, stamp())
+    let device = clock.now_ns() - unsafe { armed_ns }
+    let b = projection(at, base, m, stamp())
+    if a == RETRY || b == RETRY {
+        if device < base || device - base < TSC_SPAN_NS { retire() }
+        return
+    }
+    if b < a || a > device + 20000 || device > b + 20000 { retire() }
+}
+
+/// Re-anchor the old line at the pivot, never re-price elapsed time. If
+/// CPU 0 was delayed past the interpolation horizon, its reference has
+/// already overtaken every answer and can safely start the next segment.
 fn next_line(c: u64, reference: u64, m: u64) -> (u64, u64) {
     let old = load_sample(SCALE)
     if m == 0 || old == 0 { return (reference, m) }
     let pivot = projection(load_sample(CYCLE), load_sample(PIVOT), old, c)
-    if pivot == RETRY || apart(pivot, reference) > PERIOD_NS / 1000 {
-        unsafe { checked_cpus = 1 }
-        return (reference, 0)
-    }
+    if pivot == RETRY && reference >= load_sample(CEILING) { return (reference, m) }
+    if pivot == RETRY || apart(pivot, reference) > PERIOD_NS / 1000 { return (reference, 0) }
     slew(pivot, reference, m)
 }
 
@@ -130,23 +139,28 @@ fn slew(pivot: u64, reference: u64, m: u64) -> (u64, u64) {
 /// Publish after both the expensive device read and all calculations. A
 /// reader observing any new payload word by acquire must see the preceding
 /// odd publication or later at its last load. No lock or reader drain here.
-fn publish(reference: u64, raw: u64, part: u64, before: u64, after: u64) {
-    // # Safety: CPU 0's tick under the kernel lock, or start before it.
-    let (steady, checked, wanted, m) = unsafe { (tsc_steady, checked_cpus, runners, tsc_mult) }
+fn publish(reference: u64, before: u64, after: u64, mode: u64) {
+    // # Safety: CPU 0 at boot or under the kernel lock.
+    let m = unsafe { if tsc_mult != 0 { tsc_mult } else { charge_rate } }
     let c = if after >= before { before + (after - before) / 2 } else { before }
-    let width = projection(before, 0, m, after)
-    let use_cycles = steady && checked == wanted && width <= 5000
-    let (base, scale) = next_line(c, reference, if use_cycles { m } else { 0 })
-    let step = if scale == 0 { clock.quantum() } else { (scale + Q24 - 1) / Q24 }
+    let fine = mode == DIRECT || mode == GUARDED
+    let (base, scale) = next_line(c, reference, if fine { m } else { 0 })
+    if fine && (scale == 0 || after < before || base >= RETRY - TSC_SPAN_NS) {
+        retire()
+        return
+    }
     let seq = load_sample(SEQ)
     store_sample(SEQ, seq + 1)
     store_sample(REF_NS, reference)
-    store_sample(REF_RAW, raw)
-    store_sample(REF_PART, part)
     store_sample(CYCLE, c)
-    store_sample(PIVOT, base)
-    store_sample(SCALE, scale)
-    store_sample(QUANTUM, step)
+    if fine {
+        let cap = base + TSC_SPAN_NS
+        if cap > load_sample(CEILING) { store_sample(CEILING, cap) }
+        store_sample(PIVOT, base)
+        store_sample(SCALE, scale)
+        store_sample(QUANTUM, (scale + Q24 - 1) / Q24)
+        store_sample(MODE, mode)
+    }
     store_sample(SEQ, seq + 2)
 }
 
@@ -167,24 +181,46 @@ fn raise_floor(seen: u64, value: u64) -> u64 {
     if won { value } else { old }
 }
 
-/// One attempt inside a return permit. An odd or changed publication and
-/// a busy PIT latch require the locked path. A reader never waits for a writer.
+/// One attempt inside a return permit. No device read, no waiting. The
+/// boot fallback is one tick word. After a failed qualification the floor
+/// is frozen at the old ceiling and the tick itself is monotonic.
 pub fn try_mono() -> u64 {
-    let seen = floor_ns()
+    let mode = load_sample(MODE)
+    if mode == TICK_ONLY { return ticks() * PERIOD_NS }
+    if mode == FALLEN {
+        let floor = floor_ns()
+        let tick = ticks() * PERIOD_NS
+        return if tick < floor { floor } else { tick }
+    }
+    let seen = if mode == GUARDED { floor_ns() } else { 0 }
     let seq = load_sample(SEQ)
-    if seq == 0 || seq & 1 != 0 { return RETRY }
+    if seq & 1 != 0 { return RETRY }
+    let at = load_sample(CYCLE)
+    let base = load_sample(PIVOT)
     let m = load_sample(SCALE)
-    var value = RETRY
-    if m != 0 {
-        let at = load_sample(CYCLE)
-        let base = load_sample(PIVOT)
-        value = projection(at, base, m, stamp())
-    }
-    if value == RETRY {
-        value = clock.project(load_sample(REF_NS), load_sample(REF_RAW), load_sample(REF_PART))
-    }
+    let value = projection(at, base, m, stamp())
     if load_sample(SEQ) != seq || value == RETRY { return RETRY }
-    raise_floor(seen, value)
+    if mode == DIRECT { value } else { raise_floor(seen, value) }
+}
+
+/// Scheduler charges use cycle differences even on a processor whose TSC
+/// is not a suitable wall clock. Re-anchor them at each firmware tick and
+/// serialize the shared running-count timeline separately. An outlying
+/// sample contributes no part of the new slice past the last checkpoint.
+pub fn work_ns() -> u64 {
+    // # Safety: aligned private accounting word, never read by the wall clocks.
+    let seen = unsafe { pax_work_floor.atomic_load(Order.acquire) }
+    let seq = load_sample(SEQ)
+    if seq & 1 != 0 { return RETRY }
+    let base = load_sample(REF_NS)
+    let at = load_sample(CYCLE)
+    let sample = projection(at, base, unsafe { charge_rate }, stamp())
+    if load_sample(SEQ) != seq { return RETRY }
+    let value = if sample == RETRY { base } else { sample }
+    if value <= seen { return seen }
+    // # Safety: only raises pax_work_floor, as raise_floor does for time.
+    let (old, won) = unsafe { pax_work_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }
+    if won { value } else { old }
 }
 
 // Thread charges are local cycle differences. Fix their scale before any

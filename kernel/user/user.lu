@@ -1984,7 +1984,7 @@ fn clock_getres(clk: u64, tp: u64) -> u64 {
     if tp == 0 { return 0 }
     let pml4 = paging.live()
     if !uaccess.writable(pml4, tp, 16) { return NEG_EFAULT }
-    let step = if clk == 3 { timer.charged_step() } else { timer.mono_step() }
+    let step = if clk == 2 || clk == 3 { timer.charged_step() } else { timer.mono_step() }
     uaccess.put(pml4, tp, 0, 8)
     uaccess.put(pml4, tp + 8, step, 8)
     0

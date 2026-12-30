@@ -806,5 +806,11 @@ pax_clock_snapshot:
         .globl pax_clock_floor
 pax_clock_floor:
         .zero 64
+        .globl pax_clock_pair
+pax_clock_pair:
+        .zero 64
+        .globl pax_work_floor
+pax_work_floor:
+        .zero 64
 
         .section .note.GNU-stack, "", @progbits

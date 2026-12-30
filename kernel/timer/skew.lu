@@ -1,0 +1,130 @@
+// Startup exchange. One mailbox, used before the boot processor gives up
+// the kernel lock. An AP announces IDLE with interrupts still masked, then
+// answers requests until RELEASE. A missing, stopped or late AP fails the
+// entire qualification: no processor is silently exempt from the check.
+use clock
+use log
+use sync
+
+extern "c" let pax_clock_pair: *u64
+
+const REQUEST: u64 = 0
+
+const REPLY: u64 = 1
+
+const RELEASE: u64 = 2
+
+const ROUNDS: u64 = 4096
+
+var startup_pairs: u64 = 0
+
+var forward_min: u64 = 0xffffffffffffffff
+
+var reverse_min: u64 = 0xffffffffffffffff
+
+fn pair_read(i: u64) -> u64 {
+    // # Safety: aligned boot-only mailbox words in boot/isr.S.
+    unsafe { ((pax_clock_pair as u64 + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn pair_write(i: u64, n: u64) {
+    // # Safety: as pair_read; release publishes the accompanying stamp.
+    unsafe { ((pax_clock_pair as u64 + i * 8) as *u64).atomic_store(n, Order.release) }
+}
+
+/// Called once on each AP. A request is for one named processor, never
+/// for the boot processor (zero means the reply is ready).
+pub fn partner(cpu: u64) {
+    if pair_read(RELEASE) != 0 { return }
+    let qualified = qualifies()
+    while pair_read(RELEASE) == 0 {
+        if pair_read(REQUEST) == cpu {
+            pair_write(REPLY, if qualified { stamp() } else { 0 })
+            pair_write(REQUEST, 0)
+        } else {
+            sync.relax()
+        }
+    }
+}
+
+/// Thousands of alternating ordered samples bound each constant offset
+/// by the two minima. The timeout is the existing AP startup allowance;
+/// checking it only on long spins keeps device reads out of the bracket.
+fn matched(cpu: u64, limit: u64) -> bool {
+    var n: u64 = 0
+    while n < ROUNDS {
+        let a = stamp()
+        pair_write(REQUEST, cpu)
+        var spins: u64 = 0
+        while pair_read(REQUEST) != 0 {
+            sync.relax()
+            spins += 1
+            if spins % 1024 == 0 && clock.expired(limit) { return false }
+        }
+        let b = pair_read(REPLY)
+        let c = stamp()
+        if b <= a || c <= b { return false }
+        // # Safety: only CPU 0 writes these during the exchange.
+        unsafe {
+            if b - a < forward_min { forward_min = b - a }
+            if c - b < reverse_min { reverse_min = c - b }
+        }
+        n += 1
+    }
+    true
+}
+
+/// Include every AP released by the boot processor, not just the ones
+/// already answering or running processes. Wait for no AP twice.
+pub fn processors(made: u64) {
+    let limit = clock.deadline_us(1000000)
+    var cpu: u64 = 1
+    while cpu <= made && unsafe { tsc_steady } {
+        if !matched(cpu, limit) { unsafe { tsc_steady = false }; break }
+        unsafe { startup_pairs += 1 }
+        cpu += 1
+    }
+    pair_write(RELEASE, 1)
+}
+
+fn virtual_machine() -> bool {
+    // # Safety: CPUID.01H:ECX[31] is the hypervisor-present bit.
+    unsafe { pax_cpuid(1, 0, 2) & 0x80000000 != 0 }
+}
+
+/// Before the first user thread. An unavailable source keeps exactly the
+/// old tick answer. The firmware counter is not a per-call fallback.
+pub fn announce() {
+    pair_write(RELEASE, 1)
+    if unsafe { tsc_steady && charge_rate != 0 } {
+        let mode = if virtual_machine() { GUARDED } else { DIRECT }
+        let a = stamp()
+        let now = clock.now_ns()
+        let b = stamp()
+        publish(now - unsafe { armed_ns }, a, b, mode)
+    }
+    let mode = load_sample(MODE)
+    if mode == DIRECT || mode == GUARDED {
+        log.put(
+            if mode == DIRECT {
+                "time source: fine TSC ordered"
+            } else {
+                "time source: fine TSC guarded"
+            },
+        )
+        let pairs = unsafe { startup_pairs }
+        if pairs != 0 {
+            log.put(", AP pairs ")
+            log.dec(pairs as int)
+            log.put(", transfers each ")
+            log.dec(ROUNDS as int)
+            log.put(", minimum cycles out ")
+            log.dec(unsafe { forward_min } as int)
+            log.put(" back ")
+            log.dec(unsafe { reverse_min } as int)
+        }
+        log.end()
+    } else {
+        log.line("time source: tick 10000000 ns; no qualified cheap counter")
+    }
+}

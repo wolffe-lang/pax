@@ -503,8 +503,7 @@ fn extend(src: u64) -> u64 {
 
 const BAD: u64 = 0xffffffffffffffff
 
-/// Same conversion for the accumulator and for a reader projecting from
-/// a published sample. BAD in the remainder means the step did not fit.
+/// BAD in the remainder means the step did not fit.
 fn advance(src: u64, delta: u64, carry: u64, base: u64) -> (u64, u64) {
     let unit = unsafe { period }
     let denominator = if src == 1 { 1000000 } else { unit }
@@ -527,58 +526,6 @@ fn advance(src: u64, delta: u64, carry: u64, base: u64) -> (u64, u64) {
     let carried = part / denominator
     if carried > room - ns { return (base, BAD) }
     (base + ns + carried, part % denominator)
-}
-
-/// CPU 0 samples the complete accumulator once per tick. No mixing an
-/// elapsed value from one sample and a raw origin from another.
-pub fn sample() -> (u64, u64, u64) {
-    let flags = sync.acquire(counter_lock())
-    // # Safety: after start, source is fixed and the lock protects both words.
-    let now = extend(unsafe { source })
-    let (last_raw, carry) = unsafe { (previous, fraction) }
-    sync.release(counter_lock(), flags)
-    (now, last_raw, carry)
-}
-
-/// A PIT reading uses an indivisible latch and two reads. A caller with
-/// interrupts enabled must use now_ns, which masks them before acquiring.
-pub fn needs_latch() -> bool { unsafe { source } == 3 }
-
-/// Only with interrupts already masked. Decline a busy latch: a permit
-/// may never wait for another processor, including a tick on CPU 0.
-fn try_latch() -> u64 {
-    // # Safety: the same aligned word as counter_lock, always atomic.
-    let (_old, took) = unsafe { pax_clock_lock.atomic_cas(0, 1, Order.acquire, Order.relaxed) }
-    if !took { return BAD }
-    let current = raw()
-    // # Safety: the holder releases after the high byte.
-    unsafe { pax_clock_lock.atomic_store(0, Order.release) }
-    current
-}
-
-/// Read from a private copy of the last tick's sample. HPET and PM reads
-/// are independent; the PIT's latch must never be shared, even by readers.
-/// The caller checks the publication sequence around this whole operation.
-/// On the PIT the caller must have interrupts masked.
-pub fn project(base: u64, prev: u64, carry: u64) -> u64 {
-    // # Safety: source, mask and period are fixed before the first tick.
-    let (src, m) = unsafe { (source, mask) }
-    if src == 0 { return BAD }
-    let current = if src == 3 { try_latch() } else { raw() }
-    if src == 3 && current == BAD { return BAD }
-    if current < prev && m == BAD { return base }
-    let delta = if current >= prev { current - prev } else if src == 3 { current + 65535 - prev } else { (m - prev) + current + 1 }
-    let (value, _left) = advance(src, delta, carry, base)
-    value
-}
-
-/// The duration of one device count rounded up to integral nanoseconds.
-pub fn quantum() -> u64 {
-    // # Safety: fixed by start before use.
-    let (src, unit) = unsafe { (source, period) }
-    if src == 1 { return (unit + 999999) / 1000000 }
-    if unit == 0 { return 0 }
-    (1000000000 + unit - 1) / unit
 }
 
 pub fn deadline_us(us: u64) -> u64 {
