@@ -103,13 +103,16 @@ account (uid 1000, by `/etc/passwd`) a member of `sudo` in `/etc/group`: it
 appends `sudo:x:27:NAME` when there is no `sudo` line, adds the name when the
 line lacks it, and changes nothing when it is already there; every other line
 stays byte for byte. An `/etc/group` that gives gid 27 to a group not named
-`sudo`, or has `sudo` at another gid, refuses the upgrade by name before
-anything is written: that file is yours to fix. Before confirmation, the
+`sudo`, or has `sudo` at another gid, refuses the upgrade by name without
+changing any file: that file is yours to fix. Before confirmation, the
 upgrade plan names components and paths the new image drops and any change
 between development and release images; a missing kind on an older image
 is reported as unknown. The stick can still apply such a plan after you
 confirm it. If the EFI partition is too full for the planned writes, the
 upgrade stops before confirmation and names the disk, bytes needed and bytes free.
+No installed file is changed and nothing is written to the EFI partition.
+Mount and journal bookkeeping can still change; on mounts that track access
+times, reading may update them.
 On the 860, that means: boot
 the new stick's upgrade entry, run `pax-install --upgrade`, type the line it
 prints, and power off. Boot the disk and log in as `root` with no password (the
@@ -835,6 +838,8 @@ installed root needs about twice the archive's size free. Three commands, from t
   The version of an individual component is not ordered by its commit ID. After the checks, `arm` moves the archive
   into `/var/lib/pax-upgrade/`, verifies it again, puts its kernel on the EFI partition and makes `PAX: upgrade from
   the staged image` Limine's default for the next boot, with a five-second menu.
+  On an EFI-space refusal, the received archive stays where it was and nothing is written to the EFI partition.
+  No installed file is replaced, removed or created, but reading the running system may update access times.
 - The next boot reads the archive from the root, checks its sha256, and upgrades the installed system from it exactly
   as the stick's upgrade entry does (`pax-install --upgrade`: your files kept, a new version beside each one you
   changed as `.pax-new`, `/home` and `/root` never touched), with the arm as the confirmation. Then it reboots into the
