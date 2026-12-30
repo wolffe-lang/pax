@@ -800,5 +800,11 @@ pax_ist4_top:
         .globl pax_clock_lock
 pax_clock_lock:
         .zero 64
+        .globl pax_clock_snapshot
+pax_clock_snapshot:
+        .zero 64
+        .globl pax_clock_floor
+pax_clock_floor:
+        .zero 64
 
         .section .note.GNU-stack, "", @progbits

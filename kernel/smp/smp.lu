@@ -524,6 +524,7 @@ pub fn start_aps(pml4: u64, main: u64) {
     log.put(" KiB each (")
     log.dec(unsafe { taken_kib } as int)
     let runners = active()
+    timer.processors(runners_mask())
     if runners > 1 {
         log.put(" KiB with their tables); ")
         log.dec(runners as int)
@@ -1016,6 +1017,7 @@ pub fn ap_early(f: u64) -> u64 {
 /// and acknowledged at its local APIC.
 pub fn ap_tick(ring3: bool) {
     percpu.count(percpu.TICKS)
+    timer.check_processor(percpu.index(), percpu.get(percpu.mine(), percpu.TICKS))
     if ring3 {
         percpu.count(percpu.USER)
     }
