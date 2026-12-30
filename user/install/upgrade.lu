@@ -811,7 +811,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     for u in users { say(mut lg, "account appended: {u.split(":")[0]}") }
     for g in groups { say(mut lg, "group appended: {g.split(":")[0]}") }
-    say(mut lg, "never touched: /home, /root, and every path neither image lists")
+    note(mut lg, "Paths outside both image inventories are not selected for ordinary replacement or removal.")
+    note(mut lg, "Upgrade logs, recovery records and .pax-new copies may still be written.")
+    say(mut lg, "Personal files in /home and /root are kept. See the plan for system changes.")
     say(mut lg, "space: {need} bytes needed, {free} free; {p.paths} inode(s) needed, {inodes} free")
     flush_log(mut lg)
     for a in p.acts { note(mut lg, "{a.op} {a.path}") }
