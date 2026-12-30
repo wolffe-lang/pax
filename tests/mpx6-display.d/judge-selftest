@@ -111,7 +111,7 @@ CASES = [
     ('the queries by ioctl', dict(api=dict(ioctl=0)), {'key-node'}),
     ('STATE of another keyboard', dict(state={('key-state-up', USB): dict(dev=PS2)}), {'key-state-up'}),
     ('a reserved word set', dict(state={('key-state-up', USB): dict(zero=48)}), {'key-state-up'}),
-    ('another clock step', dict(api=dict(step=10000000)), {'key-node'}),
+    ('another clock step', dict(api=dict(step=T + 151)), {'key-node'}),
     ('one keyboard counted', dict(api=dict(keyboards=1)), {'key-node'}),
     ('one number for both keyboards', dict(edit=on('key-arrived', field(2, PS2, 1))),
      {'key-arrived', 'key-all-ps2', 'key-super-ps2', 'key-held-ps2', 'key-lost', 'key-after-lost'}),

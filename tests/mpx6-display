@@ -37,7 +37,7 @@
 #
 # A record is 32 bytes, little-endian, read whole and never split:
 #
-#    0 u64  the time, CLOCK_MONOTONIC in ns (steps of 10,000,151)
+#    0 u64  the time, CLOCK_MONOTONIC in ns (steps of 10,000,000)
 #    8 u32  the record's number, 1 the first after the open; records lost to
 #           a full queue are counted
 #   12 u16  the keyboard's number, from 1, never used again in one boot
