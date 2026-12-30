@@ -290,6 +290,13 @@ fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
     hash_file("{work}/esp-{n}.out") else |_| "absent"
 }
 
+/// `src`'s bytes at the ESP's `dst`, by paxfat: "" or why not. `n` names the scratch files.
+fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str {
+    let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, src, dst], work, "esp-write-{n}")
+    if status != 0 { return "paxfat replace {dst} exited {status}" }
+    ""
+}
+
 /// Get the root UUID and byte offset together from paxgpt's verified
 /// primary and backup tables. Never guess at a superblock on a disk
 /// whose old root may still have left valid bytes inside the larger ESP.
@@ -798,9 +805,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     say(mut lg, "phase root: durable ({p.acts.len} path(s), {p.texts.len} text(s), {(os_clock_ns() - start) / 1000000} ms)")
     flush_up(mut lg, tlog)
     for e in p.esp {
-        let (status, _t) = tool("{o.tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, e[0], e[1]], work, "esp-replace")
-        if status != 0 {
-            return stop(mut lg, "pax-install: upgrade stopped: paxfat replace {e[1]} exited {status}; run pax-install --upgrade again from this stick to finish")
+        let why = esp_write(dev, e[0], e[1], o.tools, work, 10)
+        if why.len != 0 {
+            return stop(mut lg, "pax-install: upgrade stopped: {why}; run pax-install --upgrade again from this stick to finish")
         }
         say(mut lg, "phase esp {e[1]}: durable")
     }
