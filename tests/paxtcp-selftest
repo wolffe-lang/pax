@@ -141,7 +141,309 @@ def f2():
         check(c.snd_una == got, "F2: PAX's ACK is taken: SND.UNA %+d" % paxtcp.ssub(c.snd_una, base))
 
 
+def _has_checker():
+    return all(hasattr(px, name) for name in (
+        "check_pax_tcp_frame", "tcp_track_in", "pax_options", "PAX_WSCALE",
+        "sack_ok_option", "ts_option", "wscale_option",
+    ))
+
+
+def _peer_seg(sport, dport, seq, ack, flags, window, data=b"", opts=b""):
+    seg = px.tcp(sport, dport, seq, ack, flags, window, data, px.GW_IP, px.PAX_IP, options=opts)
+    f = px.pad60(px.frame(px.PAX_MAC, px.GW_MAC, px.ipv4(px.GW_IP, px.PAX_IP, 6, seg, ident=1)))
+    return px.Segment(f)
+
+
+def _pax_frame(sport, dport, seq, ack, flags, window, data=b"", opts=b"", ident=1):
+    return px.tcp_from_pax(px.GW_IP, sport, dport, seq, ack, flags, window, data, ident, px.GW_MAC, options=opts)
+
+
+def _setup_modern_conn(mode_profile="full"):
+    """Establish a tracked connection (PAX active open, peer offers WScale=7, SACK-OK, TS)."""
+    conns, last_in, c = {}, {}, {"ident-gaps": 0}
+    mode = {"profile": mode_profile}
+    sp, dp = 41000, 9100
+    key = (sp, px.GW_IP, dp)
+    syn_opts = px.pax_options(px.SYN, wscale=px.PAX_WSCALE, sack_ok=(mode_profile == "full"),
+                              ts=(1000, 0) if mode_profile == "full" else None)
+    f_syn = _pax_frame(sp, dp, 5000, 0, px.SYN, 65535, opts=syn_opts, ident=1)
+    why, _ = px.check_pax_tcp_frame(conns, last_in, key, f_syn, px.GW_MAC, c, mode)
+    assert why is None, why
+    p_opts = px.mss_option() + px.sack_ok_option() + px.ts_option(77000, 1000) + b"\x01" + px.wscale_option(7)
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9000, 5001, px.SYN | px.ACK, 65535, opts=p_opts))
+    return conns, last_in, c, mode, key, sp, dp
+
+
+def f3_wrong_scale():
+    if not _has_checker():
+        check(False, "F3: paxnet exposes strict scaled-window and option checker")
+        return
+    # (a) Passive SYN-ACK sending wrong scale shift (7 instead of 8) -> RED
+    conns, last_in, c, mode = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    sp, dp = 7, 42000
+    key = (sp, px.GW_IP, dp)
+    p_opts = px.mss_option() + px.sack_ok_option() + px.ts_option(50000, 0) + b"\x01" + px.wscale_option(6)
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 1000, 0, px.SYN, 65535, opts=p_opts))
+    bad_sa = _pax_frame(sp, dp, 8000, 1001, px.SYN | px.ACK, 65535,
+                        opts=px.pax_options(px.SYN | px.ACK, wscale=7, sack_ok=True, ts=(2000, 50000)))
+    why, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_sa, px.GW_MAC, c, mode)
+    check(why is not None and "Window Scale" in why, "F3a: planted wrong scale shift (7 vs 8) rejected: %s" % why)
+
+    # (b) Sending past peer's scaled window -> RED
+    conns, last_in, c, mode, key, sp, dp = _setup_modern_conn("full")
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9001, 5001, px.ACK, 10,
+                                                   opts=b"\x01\x01" + px.ts_option(77001, 1000)))
+    conns2, last_in2, c2, mode2 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    f_syn2 = _pax_frame(sp, dp, 5000, 0, px.SYN, 65535,
+                        opts=px.pax_options(px.SYN, wscale=px.PAX_WSCALE, sack_ok=True, ts=(1000, 0)))
+    px.check_pax_tcp_frame(conns2, last_in2, key, f_syn2, px.GW_MAC, c2, mode2)
+    p_opts2 = px.mss_option() + px.sack_ok_option() + px.ts_option(77000, 1000) + b"\x01" + px.wscale_option(7)
+    px.tcp_track_in(conns2, last_in2, key, _peer_seg(dp, sp, 9000, 5001, px.SYN | px.ACK, 1000, opts=p_opts2))
+    bad_over = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, data=b"x" * 1200,
+                          opts=px.pax_options(px.ACK, ts=(1001, 77000)), ident=2)
+    why2, _ = px.check_pax_tcp_frame(conns2, last_in2, key, bad_over, px.GW_MAC, c2, mode2)
+    check(why2 is not None and "past the window" in why2, "F3b: planted data past unscaled SYN-ACK window rejected: %s" % why2)
+
+    # (c) PAX moving its scaled window right edge backward -> RED
+    ok_ack = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.pax_options(px.ACK, ts=(1001, 77001)), ident=2)
+    why_ok, _ = px.check_pax_tcp_frame(conns, last_in, key, ok_ack, px.GW_MAC, c, mode)
+    check(why_ok is None, "F3c: valid scaled window 1024<<8=262144 accepted: %s" % why_ok)
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9001, 5001, px.ACK, 1024, data=b"x" * 1460,
+                                                   opts=b"\x01\x01" + px.ts_option(77005, 1001)))
+    ok_quant = _pax_frame(sp, dp, 5001, 9001 + 1460, px.ACK, 1018, opts=px.pax_options(px.ACK, ts=(1002, 77005)), ident=3)
+    why_q, _ = px.check_pax_tcp_frame(conns, last_in, key, ok_quant, px.GW_MAC, c, mode)
+    check(why_q is None, "F3c2: RFC 7323 quantized scaled window 1018<<8 after 1460B accepted: %s" % why_q)
+    bad_quant = _pax_frame(sp, dp, 5001, 9001 + 1460, px.ACK, 1017, opts=px.pax_options(px.ACK, ts=(1003, 77005)), ident=4)
+    why_bq, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_quant, px.GW_MAC, c, mode)
+    check(why_bq is not None and "right edge back" in why_bq, "F3c3: planted 1-unit scaled shrink rejected: %s" % why_bq)
+    bad_shrink = _pax_frame(sp, dp, 5001, 9001 + 1460, px.ACK, 512, opts=px.pax_options(px.ACK, ts=(1004, 77005)), ident=5)
+    why3, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_shrink, px.GW_MAC, c, mode)
+    check(why3 is not None and "right edge back" in why3, "F3d: planted shrunk scaled window rejected: %s" % why3)
+
+
+def f4_missing_option_and_padding():
+    if not _has_checker():
+        check(False, "F4: paxnet exposes explicit TCP profile and canonical option checker")
+        return
+    # (a) Missing TSopt on a TS-negotiated connection -> RED
+    conns, last_in, c, mode, key, sp, dp = _setup_modern_conn("full")
+    bad_no_ts = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=b"", ident=2)
+    why, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_no_ts, px.GW_MAC, c, mode)
+    check(why is not None and "omits Timestamps" in why, "F4a: planted missing TSopt rejected: %s" % why)
+
+    # (b) Wrong padding (0x00 instead of canonical NOP 0x01) -> RED
+    bad_pad = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.ts_option(1001, 77000) + b"\x00\x00", ident=2)
+    why2, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_pad, px.GW_MAC, c, mode)
+    check(why2 is not None and "canonical" in why2, "F4b: planted non-canonical option padding rejected: %s" % why2)
+
+    # (c) Missing option on SYN-ACK when peer offered it under full profile -> RED
+    conns2, last_in2, c2, mode2 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    key2 = (7, px.GW_IP, 42001)
+    p_opts = px.mss_option() + px.sack_ok_option() + px.ts_option(50000, 0) + b"\x01" + px.wscale_option(6)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(42001, 7, 1000, 0, px.SYN, 65535, opts=p_opts))
+    bad_sa = _pax_frame(7, 42001, 8000, 1001, px.SYN | px.ACK, 65535,
+                        opts=px.pax_options(px.SYN | px.ACK, wscale=px.PAX_WSCALE, sack_ok=False, ts=(2000, 50000)))
+    why3, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, bad_sa, px.GW_MAC, c2, mode2)
+    check(why3 is not None and "omits SACK-Permitted" in why3, "F4c: planted missing SACK-OK on SYN-ACK rejected: %s" % why3)
+
+    # (d) Sending TSopt to a peer that offered NO options -> RED
+    conns3, last_in3, c3, mode3 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    key3 = (7, px.GW_IP, 42002)
+    px.tcp_track_in(conns3, last_in3, key3, _peer_seg(42002, 7, 1000, 0, px.SYN, 65535, opts=px.mss_option()))
+    bad_unneg = _pax_frame(7, 42002, 8000, 1001, px.SYN | px.ACK, 65535,
+                           opts=px.pax_options(px.SYN | px.ACK, ts=(2000, 0)))
+    why4, _ = px.check_pax_tcp_frame(conns3, last_in3, key3, bad_unneg, px.GW_MAC, c3, mode3)
+    check(why4 is not None and "offered none" in why4, "F4d: planted unnegotiated option on old-peer SYN-ACK rejected: %s" % why4)
+
+    # (e) Explicit full profile: passive SYN-ACK omitting all offered extensions -> RED
+    conns4, last_in4, c4, mode4 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    key4 = (41011, px.GW_IP, 9311)
+    p_opts4 = px.pax_options(px.SYN, wscale=px.PAX_WSCALE, sack_ok=True, ts=(435, 0))
+    px.tcp_track_in(conns4, last_in4, key4, _peer_seg(9311, 41011, 13, 0, px.SYN, 32000, opts=p_opts4))
+    bad_omit = _pax_frame(41011, 9311, 100, 14, px.SYN | px.ACK, 65000, opts=px.mss_option())
+    why5, _ = px.check_pax_tcp_frame(conns4, last_in4, key4, bad_omit, px.GW_MAC, c4, mode4)
+    check(why5 is not None, "F4e: passive SYN-ACK omitting all extensions rejected under full profile: %s" % why5)
+
+    # (f) Explicit full profile: active legacy SYN -> RED
+    conns5, last_in5, c5, mode5 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    leg_syn = _pax_frame(41011, 9311, 100, 0, px.SYN, 65000, opts=px.mss_option())
+    why6, _ = px.check_pax_tcp_frame(conns5, last_in5, key4, leg_syn, px.GW_MAC, c5, mode5)
+    check(why6 is not None, "F4f: active legacy SYN rejected under full profile: %s" % why6)
+
+    # (g) Default profile stays legacy until PAX sends the options: legacy SYN accepted, full SYN rejected
+    conns6, last_in6, c6, mode6 = {}, {}, {"ident-gaps": 0}, {"profile": None}
+    why7, _ = px.check_pax_tcp_frame(conns6, last_in6, key4, leg_syn, px.GW_MAC, c6, mode6)
+    check(why7 is None, "F4g: active legacy SYN accepted under default (legacy) profile: %s" % why7)
+    conns7, last_in7, c7, mode7 = {}, {}, {"ident-gaps": 0}, {"profile": None}
+    full_syn = _pax_frame(41011, 9311, 100, 0, px.SYN, 65000,
+                          opts=px.pax_options(px.SYN, wscale=px.PAX_WSCALE, sack_ok=True, ts=(1000, 0)))
+    why8, _ = px.check_pax_tcp_frame(conns7, last_in7, key4, full_syn, px.GW_MAC, c7, mode7)
+    check(why8 is not None, "F4h: active full SYN rejected under default (legacy) profile: %s" % why8)
+
+
+def f5_wrong_timestamp():
+    if not _has_checker():
+        check(False, "F5: paxnet exposes causal RFC 7323 TS.Recent checker")
+        return
+    conns, last_in, c, mode, key, sp, dp = _setup_modern_conn("full")
+    # (a) Echoing a timestamp the peer never sent -> RED
+    bad_ecr = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.pax_options(px.ACK, ts=(1001, 77999)), ident=2)
+    why, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_ecr, px.GW_MAC, c, mode)
+    check(why is not None and "never sent" in why, "F5a: planted wrong TSecr rejected: %s" % why)
+
+    # (b) Non-monotonic TSval -> RED
+    ok1 = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.pax_options(px.ACK, ts=(1050, 77000)), ident=2)
+    why_ok, _ = px.check_pax_tcp_frame(conns, last_in, key, ok1, px.GW_MAC, c, mode)
+    check(why_ok is None, "F5b: valid TS accepted: %s" % why_ok)
+    bad_back = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.pax_options(px.ACK, ts=(1049, 77000)), ident=3)
+    why2, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_back, px.GW_MAC, c, mode)
+    check(why2 is not None and "TSval backward" in why2, "F5c: planted backward TSval rejected: %s" % why2)
+
+    # (c) Echoing timestamp from a PAWS-stale segment -> RED
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9001, 5001, px.ACK, 1024, data=b"stale",
+                                                   opts=b"\x01\x01" + px.ts_option(76000, 1050)))
+    bad_stale_ecr = _pax_frame(sp, dp, 5001, 9001, px.ACK, 1024, opts=px.pax_options(px.ACK, ts=(1051, 76000)), ident=4)
+    why3, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_stale_ecr, px.GW_MAC, c, mode)
+    check(why3 is not None and "never sent" in why3, "F5d: planted echo of PAWS-stale timestamp rejected: %s" % why3)
+
+    # (d) RFC 7323 §4.3: echoing outdated 435 when 436 is due -> RED; echoing 436 -> PASS;
+    #     second segment past Last.ACK.sent does not advance TS.Recent until ACKed
+    conns2, last_in2, c2, mode2 = {}, {}, {"ident-gaps": 0}, {"profile": "full"}
+    key2 = (41011, px.GW_IP, 9311)
+    f_syn = _pax_frame(41011, 9311, 100, 0, px.SYN, 65000,
+                       opts=px.pax_options(px.SYN, wscale=px.PAX_WSCALE, sack_ok=True, ts=(111, 0)))
+    why_s, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, f_syn, px.GW_MAC, c2, mode2)
+    check(why_s is None, "F5e0: active full SYN accepted: %s" % why_s)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 13, 101, px.SYN | px.ACK, 32000,
+                                                      opts=px.pax_options(px.SYN | px.ACK, wscale=8, sack_ok=True, ts=(435, 111))))
+    f_ack = _pax_frame(41011, 9311, 101, 14, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(112, 435)), ident=2)
+    why_a, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, f_ack, px.GW_MAC, c2, mode2)
+    check(why_a is None, "F5e1: handshake ACK echoing 435 accepted: %s" % why_a)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 14, 101, px.ACK, 32000, data=b"abc",
+                                                      opts=px.pax_options(px.ACK, ts=(436, 112))))
+    bad_old = _pax_frame(41011, 9311, 101, 17, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(113, 435)), ident=3)
+    why_old, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, bad_old, px.GW_MAC, c2, mode2)
+    check(why_old is not None, "F5e2: outdated TSecr 435 rejected when 436 is due: %s" % why_old)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 17, 101, px.ACK, 32000, data=b"def",
+                                                      opts=px.pax_options(px.ACK, ts=(437, 112))))
+    bad_early = _pax_frame(41011, 9311, 101, 20, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(113, 437)), ident=4)
+    why_early, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, bad_early, px.GW_MAC, c2, mode2)
+    check(why_early is not None, "F5e3: premature TSecr 437 rejected while 436 is TS.Recent: %s" % why_early)
+    ok_436 = _pax_frame(41011, 9311, 101, 20, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(113, 436)), ident=5)
+    why_436, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, ok_436, px.GW_MAC, c2, mode2)
+    check(why_436 is None, "F5e4: RFC 7323 TS.Recent 436 accepted: %s" % why_436)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 20, 101, px.ACK, 32000,
+                                                      opts=px.pax_options(px.ACK, ts=(438, 113))))
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 20, 101, px.ACK, 32000, data=b"0123456789",
+                                                      opts=px.pax_options(px.ACK, ts=(439, 113))))
+    ok_cross = _pax_frame(41011, 9311, 101, 20, px.ACK | px.PSH, 1200, data=b"hi",
+                          opts=px.pax_options(px.ACK | px.PSH, ts=(114, 438)), ident=6)
+    why_cross, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, ok_cross, px.GW_MAC, c2, mode2)
+    check(why_cross is None, "F5e5: full-duplex crossing echoing 438 before ACKing 439 accepted: %s" % why_cross)
+    bad_after = _pax_frame(41011, 9311, 103, 30, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(115, 438)), ident=7)
+    why_after, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, bad_after, px.GW_MAC, c2, mode2)
+    check(why_after is not None, "F5e6: outdated 438 rejected once ACK=30 proves 439 seen: %s" % why_after)
+    ok_439 = _pax_frame(41011, 9311, 103, 30, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(115, 439)), ident=8)
+    why_439, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, ok_439, px.GW_MAC, c2, mode2)
+    check(why_439 is None, "F5e7: RFC 7323 TS.Recent 439 accepted on ACK=30: %s" % why_439)
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 30, 103, px.ACK, 32000, data=b"aaaaaaaaaa",
+                                                      opts=px.pax_options(px.ACK, ts=(440, 115))))
+    px.tcp_track_in(conns2, last_in2, key2, _peer_seg(9311, 41011, 40, 103, px.ACK, 32000, data=b"bbbbbbbbbb",
+                                                      opts=px.pax_options(px.ACK, ts=(441, 115))))
+    ok_440 = _pax_frame(41011, 9311, 103, 40, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(116, 440)), ident=9)
+    why_440, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, ok_440, px.GW_MAC, c2, mode2)
+    check(why_440 is None, "F5e8: intermediate ACK=40 echoing 440 accepted: %s" % why_440)
+    bad_440 = _pax_frame(41011, 9311, 103, 50, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(117, 440)), ident=10)
+    why_b440, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, bad_440, px.GW_MAC, c2, mode2)
+    check(why_b440 is not None, "F5e9: outdated 440 rejected on ACK=50 when 441 is due: %s" % why_b440)
+    ok_441 = _pax_frame(41011, 9311, 103, 50, px.ACK, 1200, opts=px.pax_options(px.ACK, ts=(117, 441)), ident=11)
+    why_441, _ = px.check_pax_tcp_frame(conns2, last_in2, key2, ok_441, px.GW_MAC, c2, mode2)
+    check(why_441 is None, "F5e10: RFC 7323 TS.Recent 441 accepted on ACK=50 after intermediate ACK=40: %s" % why_441)
+
+
+def f6_bogus_sack():
+    if not _has_checker():
+        check(False, "F6: paxnet exposes SACK block validation")
+        return
+    conns, last_in, c, mode, key, sp, dp = _setup_modern_conn("full")
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9001, 5001, px.ACK, 1024, data=b"a" * 100,
+                                                   opts=b"\x01\x01" + px.ts_option(77010, 1000)))
+    px.tcp_track_in(conns, last_in, key, _peer_seg(dp, sp, 9201, 5001, px.ACK, 1024, data=b"b" * 100,
+                                                   opts=b"\x01\x01" + px.ts_option(77011, 1000)))
+    ok_sack = _pax_frame(sp, dp, 5001, 9101, px.ACK, 1024,
+                         opts=px.pax_options(px.ACK, ts=(1005, 77010), sack_blocks=[(9201, 9301)]), ident=2)
+    why_ok, _ = px.check_pax_tcp_frame(conns, last_in, key, ok_sack, px.GW_MAC, c, mode)
+    check(why_ok is None, "F6a: valid SACK [9201, 9301) accepted: %s" % why_ok)
+
+    bad_sack = _pax_frame(sp, dp, 5001, 9101, px.ACK, 1024,
+                          opts=px.pax_options(px.ACK, ts=(1006, 77010), sack_blocks=[(9500, 9600)]), ident=3)
+    why, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_sack, px.GW_MAC, c, mode)
+    check(why is not None and "never received" in why, "F6b: planted SACK for never-received bytes rejected: %s" % why)
+
+    bad_hole = _pax_frame(sp, dp, 5001, 9101, px.ACK, 1024,
+                          opts=px.pax_options(px.ACK, ts=(1007, 77010), sack_blocks=[(9101, 9301)]), ident=4)
+    why2, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_hole, px.GW_MAC, c, mode)
+    check(why2 is not None and "not above ACK" in why2, "F6c: planted SACK starting at ACK rejected: %s" % why2)
+
+    bad_part = _pax_frame(sp, dp, 5001, 9101, px.ACK, 1024,
+                          opts=px.pax_options(px.ACK, ts=(1008, 77010), sack_blocks=[(9150, 9301)]), ident=5)
+    why3, _ = px.check_pax_tcp_frame(conns, last_in, key, bad_part, px.GW_MAC, c, mode)
+    check(why3 is not None and "never received" in why3, "F6d: planted SACK overlapping hole rejected: %s" % why3)
+
+
+def f7_pcap_net_queue_size():
+    import importlib.machinery
+    import importlib.util
+    import tempfile
+    pnet_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "pcap-net")
+    loader = importlib.machinery.SourceFileLoader("pcap_net_mod", pnet_path)
+    pnet = importlib.util.module_from_spec(importlib.util.spec_from_loader("pcap_net_mod", loader))
+    loader.exec_module(pnet)
+    counts = dict((k, 0) for k in pnet.KEYS)
+    base_log = (
+        "net: receive queue 0: {q} entries, descriptors 0x1000 avail 0x2000 used 0x2208\n"
+        "net: transmit queue 1: {q} entries, descriptors 0x3000 avail 0x4000 used 0x4208\n"
+        "net: rx 0 frames 0 bytes, dropped 0 runt 0 long 0 other 0 type\n"
+        "net: tx 0 frames 0 bytes, dropped 0 down 0 size 0 full; 0 interrupts (0 idle), 0 wakes, 0 reclaimed, 0 restocked, {ft} of {ft} transmit buffers free\n"
+        "arp: 0 requests sent, 0 replies received, 0 requests answered (0 replies sent), 0 bad, 0 conflict\n"
+        "arp: cache 0 learned, 0 updated, 0 aged; pending 0 queued, 0 sent, 0 pushed out, 0 unresolved (0 addresses given up), 0 table full\n"
+        "ip: rx 0 datagrams delivered (0 with options, 0 broadcast), dropped 0 short 0 version 0 ihl 0 checksum 0 length 0 ttl 0 fragment 0 source 0 option 0 source-route 0 other 0 protocol\n"
+        "ip: tx 0 datagrams, not sent 0 size 0 dropped\n"
+        "icmp: echo 0 requests answered (0 replies sent), 0 requests sent, 0 replies matched, 0 stray; dropped 0 short 0 checksum 0 broadcast 0 type\n"
+        "icmp: unreachable 0 sent, 0 limited, 0 silent; 0 not sent\n"
+        "icmp: loopback 0 requests answered (0 replies sent), 0 requests sent, 0 replies matched, 0 unreachable sent; errors received 0 from the wire, 0 over loopback\n"
+        "udp: rx 0 datagrams queued (0 without a checksum), dropped 0 short 0 length 0 checksum 0 port-zero 0 no-port 0 full\n"
+        "udp: unreachable 0 sent, 0 limited, 0 silent; 0 not sent\n"
+        "udp: tx 0 datagrams, 0 not sent; loopback 0 sent, 0 queued, 0 no-port, 0 full\n"
+        "udp: sockets 0 made, 0 freed, 0 open; datagrams 0 read, 0 dropped at close, 0 waiting\n"
+    )
+    with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+        tf.write(base_log.format(q=256, ft=64))
+        bad_path = tf.name
+    with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+        tf.write(base_log.format(q=256, ft=256))
+        ok256_path = tf.name
+    with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+        tf.write(base_log.format(q=64, ft=64))
+        ok64_path = tf.name
+    try:
+        wrong_bad, _ = pnet.against(bad_path, counts, tcp=False)
+        check(bool(wrong_bad), "F7a: pcap-net rejects 64/64 transmit buffers on a 256-entry queue: %r" % wrong_bad)
+        wrong_256, _ = pnet.against(ok256_path, counts, tcp=False)
+        check(not wrong_256, "F7b: pcap-net accepts 256/256 transmit buffers on a 256-entry queue: %r" % wrong_256)
+        wrong_64, _ = pnet.against(ok64_path, counts, tcp=False)
+        check(not wrong_64, "F7c: pcap-net accepts 64/64 transmit buffers on a 64-entry queue: %r" % wrong_64)
+    finally:
+        for p in (bad_path, ok256_path, ok64_path):
+            os.unlink(p)
+
+
 f1()
 f2()
+f3_wrong_scale()
+f4_missing_option_and_padding()
+f5_wrong_timestamp()
+f6_bogus_sack()
+f7_pcap_net_queue_size()
 say("PASS" if fail == 0 else "FAIL")
 sys.exit(fail)
