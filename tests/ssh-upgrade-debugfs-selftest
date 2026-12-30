@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""A debugfs batch must not silently keep an existing executable."""
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import types
+from unittest.mock import patch
+
+root = Path(__file__).resolve().parents[1]
+driver = root / 'tests/mpx6-install.d/ssh-upgrade.py'
+with tempfile.TemporaryDirectory() as temp:
+    work = Path(temp)
+    with patch.object(sys, 'argv', [str(driver), str(root), temp, temp, temp, temp, 'uefi']), \
+         patch.dict(sys.modules, {'crypt': types.ModuleType('crypt')}):
+        loaded = runpy.run_path(str(driver))
+    debugfs = loaded['debugfs']
+    env = debugfs.__globals__
+    bad = 0
+    for name, stderr, write, refuse in [
+        ('debugfs-ordinary', b'debugfs 1.47.0\n', True, False),
+        ('debugfs-existing-file', b'write: Ext2 file already exists\n', True, True),
+        ('debugfs-file-exists', b'write: File exists\n', True, True),
+        ('debugfs-read-output-exists', b'dump: File exists\n', False, True),
+    ]:
+        def fake(argv):
+            assert argv[0] == 'debugfs' and ('-w' in argv) == write
+            assert (work / 'debugfs.cmds').read_text() == 'write new pax-upgrade\n'
+            return subprocess.CompletedProcess(argv, 0, b'', stderr)
+        actual = False
+        with patch.dict(env, {'run': fake}):
+            try:
+                debugfs(work/'disk.img', ['write new pax-upgrade'], write=write)
+            except RuntimeError as error:
+                actual = 'exists' in str(error)
+        if actual == refuse:
+            print(f'PASS {name}')
+        else:
+            print(f'FAIL {name}: a conflicting debugfs batch was accepted')
+            bad += 1
+raise SystemExit(bool(bad))
