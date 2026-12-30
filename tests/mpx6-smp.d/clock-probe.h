@@ -169,6 +169,8 @@ static void cl_agree(void) {
     cl_take(&a);
     for (L c = 0; c < 12; c++) {
         U bad = 0, order = 0, fine = 0, jumps = 0, maxk = 0;
+        U q[2] = {0};
+        if (sc(229, c, q, 0) || q[0] || !q[1]) bad++;
         for (int i = 0; i < 1000; i++) {
             U t0 = rdtsc();
             L r1 = cg(c, t);
@@ -182,13 +184,15 @@ static void cl_agree(void) {
             if (r1 || r2 || r3 || f1 >= CL_SEC || g1 >= CL_SEC || h1 >= CL_SEC) { bad++; continue; }
             if (f > g || g > h) order++;
             /* Both paths must actually advance within a tick. */
-            if (f < g && g < h && h - f < CL_NS) fine++;
+            if (q[1] == CL_NS) {
+                if (f % CL_NS || g % CL_NS || h % CL_NS) bad++;
+            } else if (f < g && g < h && h - f < CL_NS) fine++;
             U k = (h >= f ? h - f : f - h) / CL_NS;
             if (k > maxk) maxk = k;
             if (k > cl_tsc_ticks(t1 - t0)) jumps++;
         }
         l.n = 0; ls(&l, "SMP-CLOCK agree clock "); ld(&l, (U)c); ls(&l, " triples 1000 bad "); ld(&l, bad);
-        ls(&l, " order "); ld(&l, order); ls(&l, " fine "); ld(&l, fine); ls(&l, " jumps "); ld(&l, jumps);
+        ls(&l, " order "); ld(&l, order); ls(&l, " step "); ld(&l, q[1]); ls(&l, " fine "); ld(&l, fine); ls(&l, " jumps "); ld(&l, jumps);
         ls(&l, " maxk "); ld(&l, maxk); le(&l);
     }
     /* gettimeofday (fast and the locked way), time (fast and the locked way) and the wall clock's offset from the

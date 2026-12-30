@@ -221,12 +221,13 @@ def evaluate(text, n_cpus, untimed=''):
     seen = set()
     for rest in clocks:
         c = kv('clock ' + rest)
-        if not need(c, ('clock', 'triples', 'bad', 'order', 'fine'), w, 'a clock line'):
+        if not need(c, ('clock', 'triples', 'bad', 'order', 'step', 'fine'), w, 'a clock line'):
             continue
         seen.add(c['clock'])
         if c['triples'] != 1000:
             w.append(f'clock {c["clock"]}: {c["triples"]} triples, want 1000')
-        if not 0 < c['fine'] <= c['triples']:
+        if not ((c['step'] == NS and c['fine'] == 0 and c['clock'] not in (2, 3)) or
+                (0 < c['step'] < 1000 and 0 < c['fine'] <= c['triples'])):
             w.append(f'clock {c["clock"]}: no sub-tick triple on both paths')
         for k, what in (('bad', 'failed or out of range'), ('order', 'out of order')):
             if c[k]:
@@ -344,7 +345,7 @@ def fixture(n_cpus=4, **edit):
     out = ['SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990',
            'SMP-CLOCK forked calls 20000 bad 0 other 1 answers 20000 trace 0 ppid 1', 'SMP-CLOCK forked-status 0']
     for c in range(12):
-        out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 fine 990 jumps 0 maxk 1')
+        out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 step 1 fine 990 jumps 0 maxk 1')
     out.append('SMP-CLOCK agree tod rounds 1000 bad 0 order 0 epoch-min 1766400000000000000 '
                'epoch-max 1766400000000000000 epoch-missed 0')
     out.append('SMP-CLOCK agree window fast 29000 locked 14000 other 14002 answers 28999')
@@ -428,7 +429,7 @@ def selftest():
         ('forked: the child printed nothing', fixture(a=('SMP-CLOCK forked calls', 'SMP-CLOCK forks calls')), {'CLOCK-FAST-FORKED'}),
         ('forked: no trace reading', fixture(a=('trace 0 ppid 1', 'trace - ppid 1')), {'CLOCK-FAST-FORKED'}),
         ('agree: out of order', fixture(a=('clock 3 triples 1000 bad 0 order 0', 'clock 3 triples 1000 bad 0 order 4')), {'CLOCK-FAST-AGREE'}),
-        ('agree: still in ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 fine 990', 'clock 0 triples 1000 bad 0 order 0 fine 0')), {'CLOCK-FAST-AGREE'}),
+        ('agree: still in ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 step 1 fine 990', 'clock 0 triples 1000 bad 0 order 0 step 1 fine 0')), {'CLOCK-FAST-AGREE'}),
         ('agree: a clock missing', fixture(a=('SMP-CLOCK agree clock 11 ', 'SMP-CLOCK agreed clock 11 ')), {'CLOCK-FAST-AGREE'}),
         ('agree: the epoch moved', fixture(a=('epoch-max 1766400000000000000', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
         ('agree: tod outside', fixture(a=('rounds 1000 bad 0 order 0', 'rounds 1000 bad 0 order 3')), {'CLOCK-FAST-AGREE'}),

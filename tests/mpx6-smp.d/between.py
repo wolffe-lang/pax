@@ -30,7 +30,7 @@ def parse(text):
     return values
 
 
-def judge(data, mode):
+def judge(data, mode, policy=None):
     result = {}
 
     def row(name, ok, detail):
@@ -40,17 +40,24 @@ def judge(data, mode):
     pm = mode == 'pm'
     n = 4 if pm else 0 if host else int(mode)
     ids = set(range(12)) - ({8, 9, 10} if host else set())
+    if policy is None:
+        policy = 'tick' if pm or data.get('res', {}).get(1, (None,))[-1] == TICK else 'fine'
+    check(policy in ('tick', 'fine'), 'unknown clock policy')
     short = {1} if pm else ids - ({5, 6} if host else set())
     check(data['short'].keys() == short, 'short-loop clock set')
     for c, (samples, advanced, back, minimum) in data['short'].items():
         check(32 <= samples <= 64 and advanced <= samples, f'clock {c}: need 32 short intervals')
-        row(f'SHORT-{c}', advanced * 2 >= samples and not back and 0 < minimum < TICK,
+        coarse = not host and policy == 'tick' and c not in (2, 3)
+        moves = advanced == 0 if coarse else advanced * 2 >= samples and 0 < minimum < TICK
+        row(f'SHORT-{c}', moves and not back,
             f'{advanced}/{samples} advanced within one tick, {back} backwards, min {minimum} ns')
     if not pm:
         check(data['res'].keys() == ids, 'resolution clock set')
         for c, (rc, nil, sec, ns) in data['res'].items():
-            fine = not host or c not in (5, 6)
-            row(f'RES-{c}', not (rc or nil or sec) and 0 < ns < (1000 if fine else 1_000_000_000),
+            want = 0 < ns < 1000
+            if host and c in (5, 6): want = 0 < ns < 1_000_000_000
+            if not host and policy == 'tick' and c not in (2, 3): want = ns == TICK
+            row(f'RES-{c}', not (rc or nil or sec) and want,
                 f'errno {rc}, null errno {nil}, resolution {sec}s {ns}ns')
         row('RES-ERRNO', data['errno'][0] == (22, 14, 42, 21), str(data['errno'][0]))
         idle, busy = data['sleep'][0], data['sleep'][1]
@@ -65,10 +72,10 @@ def judge(data, mode):
         check(data['fallback'].keys() == {0} and data['fallback'][0][0] == TURN - 1,
               'need invariant bit cleared and a 24-bit counter')
         row('PIVOT', data['pivot'][0] == (0, 0, 0, 0), f"failed vector {data['pivot'][0][0]}")
-        row('PM-FALLBACK', data['fallback'][0][1:] == (0, 0, 280), str(data['fallback'][0]))
+        row('PM-FALLBACK', data['fallback'][0][1:] == (0, 0, TICK), str(data['fallback'][0]))
         for i, name in enumerate(('MOUSE', 'KEYS')):
             fine, outside, step, _ = data['input'][i]
-            row(name, 0 < fine <= 128 and outside == 0 and step == 280,
+            row(name, fine == 0 and outside == 0 and step == TICK,
                 f'{fine} off tick, {outside} outside, step {step}')
         a, b, hz, mask = data['wrap'][0]
         check(mask == TURN - 1 and hz > 0 and data['drift'].keys() == set(range(1, 13)), 'PM control coverage')
@@ -96,7 +103,7 @@ def judge(data, mode):
         check(cpus >= max(1, n // 2), f'only {cpus} CPUs observed across {n} workers')
         turn, answers, wakes, other = data['group'][n]
         if not pm:
-            row('HANDOFF', turn == 32*n and not any(w[2] for w in workers), f'{turn} ordered reads on {cpus} observed CPUs')
+            row('HANDOFF', turn == 32*n and not any(w[2] for w in workers), f'{turn} turns and {50000*n} bounded reads on {cpus} observed CPUs, {sum(w[2] for w in workers)} backwards')
             check(all(w[3] > 0 for w in workers), 'missing cycle count')
             costs = [w[3] // 50000 for w in workers]
             row('FAST', 0.95 * 50000*n < answers-wakes <= 50100*n and other < 0.05 * 50000*n,
@@ -106,7 +113,13 @@ def judge(data, mode):
 
 if __name__ == '__main__':
     try:
-        rows = judge(parse(Path(sys.argv[2]).read_text(errors='replace')), sys.argv[1])
+        serial = Path(sys.argv[2]).read_text(errors='replace')
+        policy = sys.argv[3] if len(sys.argv) == 4 else None
+        if policy is None and sys.argv[1] != 'linux':
+            matches = re.findall(r'^time source: (tick|fine) ', serial, re.M)
+            check(len(matches) == 1, 'missing or duplicate boot clock policy')
+            policy = matches[0]
+        rows = judge(parse(serial), sys.argv[1], policy)
     except (ValueError, KeyError) as e:
         sys.exit(f'INCOMPLETE {e}')
     for key, (ok, detail) in rows.items():

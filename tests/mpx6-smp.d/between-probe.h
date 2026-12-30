@@ -49,6 +49,7 @@ static void between_res(int linux_host) {
     L bad = sc(BT_GETRES, 12, p, 0), fault = sc(BT_GETRES, 1, 1, 0);
     between_line("errno", 0, -bad, -fault, p[0], p[1]);
 }
+static U between_high;
 static U between_go, between_stop, between_ready, between_turn, between_previous, between_count, between_race;
 static U between_load(U *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
 static void between_set(U *p, U x) { __atomic_store_n(p, x, __ATOMIC_RELEASE); }
@@ -109,7 +110,16 @@ static void between_read(void *arg) {
     }
     while (between_load(&between_turn) != 32 * between_count) __asm__ volatile("pause");
     U p[2] = {0}, start = between_stamp();
-    for (int i = 0; i < 50000; i++) if (cg(1, p)) exit_group(205);
+    /* A previous answer is acquired before each call. Any later reader
+       may publish while this one runs: compare only with the old bound. */
+    for (int i = 0; i < 50000; i++) {
+        U previous = between_load(&between_high);
+        if (cg(1, p)) exit_group(205);
+        U now = p[0]*CL_SEC + p[1];
+        if (now < previous) w->back++;
+        while (previous < now && !__atomic_compare_exchange_n(&between_high, &previous, now, 0,
+                                                              __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    }
     w->cycles = between_stamp() - start;
 }
 static U between_hook(U k) { return (U)sc(NR_GETPPID, BT_MARK + k, 0, 0); }
@@ -170,7 +180,7 @@ static void between_main(const char *mode) {
         between_cpu();
         if (!host) {
             struct snap z;
-            if (!take(&z) || (z.started != 1 && z.started != 16)) exit_group(207);
+            if (!take(&z) || z.started < 1 || z.active != z.started) exit_group(207);
             between_group((U)z.started, 0);
         }
     }
