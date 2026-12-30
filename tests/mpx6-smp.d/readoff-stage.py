@@ -5,7 +5,7 @@ reader exists to race the rest of the kernel, and it holds itself still at one c
   getppid with a0 = 0x5105fd40, a1 = point | cycles << 3, a2 = a page-aligned buffer, a3 (r10) = a descriptor
       up to 4,096 bytes from offset 0 of the regular file copied to the buffer, the count answered. -EAGAIN (the locked
       getppid's answer to the mark) when the reader refused: a descriptor, a page or an inode it may not use now.
-      The point holds for those cycles; point 5 until a change is seen waiting for a reader, and at most so long.
+      The point holds for those cycles; point 5 until a change is seen waiting for a reader, and at most so long by the TSC.
       The points: 1 a descriptor's flags read and its node not yet; 2 a file's index depth read and its root not yet;
       3 the page found and nothing copied; 4 half of it copied; 5 a word of the process area's first page about to be
       read, its translation dropped first; 0 none.
@@ -15,9 +15,10 @@ Where the kernel answers pread64 itself (kernel/tree's `read_ready`), the same p
 ordinary pread64 stands still there, for the readfast kind:
   getppid with a0 = 0x5105fd42, a1 = point | cycles << 3, a2 = until: the point every such answer stops at from now on (0
       none), for those cycles; or, at most so long, until (1) a change is seen waiting for a reader, or (2) the point is
-      set again. So a slow host makes a row slower, not blind. Two points more: 6 a file's read words found held and its
-      buffers not yet asked; 7 a record taken for a new inode and nothing written in it, its maker holding the kernel
-      lock (for the cycles alone)
+      set again. So a slow host makes a row slower, not blind. Such a hold is counted in turns of 4,000 cycles, so it lasts
+      longer by the clock where the host sets a virtual processor aside; point 5 alone ends by the TSC. Two points
+      more: 6 a file's read words found held and its buffers not yet asked; 7 a record taken for a new inode and
+      nothing written in it, its maker holding the kernel lock (for the cycles alone)
   getppid with a0 = 0x5105fd41 (i)   counter 3 the preads answered before the lock, 4 those tried there and refused, 5 the
       last inode record made + 1, 6 the first number never used, 7 and 8 the TSC where a maker stood still and went on
   getppid with a0 = 0x5105fd43, a1 = 0 this processor's timer ticks + 1, or 1 counter 7: answered before the lock, so that a
@@ -49,6 +50,7 @@ CONST = 'const TEST: u64 = 0xff'
 FILES = '''
 // --- the test reader (tests/mpx6-smp.d/readoff-stage.py) ---
 extern "c" fn pax_invlpg(va: u64)
+extern "c" fn pax_rdtsc() -> u64
 var ro_moved: u64 = 0
 pub fn ro_seq() -> u64 {
     // # Safety: a test counter; its one reader at a time writes it.
@@ -57,10 +59,11 @@ pub fn ro_seq() -> u64 {
 pub fn ro_fd(a: u64, fd: u64, at: u64, cyc: u64) -> u64 {
     if at == 5 {
         let seen = sched.ro_waits()
-        var left = cyc
-        while left > 4000 && sched.ro_waits() == seen {
+        // # Safety: boot/fpu.S's RDTSC.
+        let end = unsafe { pax_rdtsc() } + cyc
+        // # Safety: as above.
+        while sched.ro_waits() == seen && unsafe { pax_rdtsc() } < end {
             testwords.rp_spin(4000)
-            left -= 4000
         }
         // # Safety: INVLPG of the area's first page: no memory touched.
         unsafe { pax_invlpg(a) }
@@ -196,6 +199,15 @@ pub fn rf_at(at: u64) -> bool {
         return true
     }
     let seen = sched.ro_waits()
+    if at == 5 {
+        // # Safety: boot/fpu.S's RDTSC.
+        let end = unsafe { pax_rdtsc() } + (c >> 3)
+        // # Safety: as above.
+        while sched.ro_waits() == seen && unsafe { pax_rdtsc() } < end {
+            testwords.rp_spin(4000)
+        }
+        return true
+    }
     var left = c >> 3
     while left > 4000 && (if until == 1 { sched.ro_waits() == seen } else { rf_word(RF_CTL) == c }) {
         testwords.rp_spin(4000)

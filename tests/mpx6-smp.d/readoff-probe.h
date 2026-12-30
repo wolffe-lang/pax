@@ -271,14 +271,15 @@ static void ro_promise(struct ln *l) {
     sc(NR_CLOSE, fd, 0, 0);
 }
 /* exec: the child's leader spins, one sibling reads, another execs /bin/smpprobe noop (exit 0). The reader stands inside
-   its read until the exec waits for it, and at most RO_XHOLD ms: a round over that is one that did not meet. An exec that
-   never waits meets none. RO_XHOLD is a quarter or less of what the kernel waits for one reader (kernel/sched's READERS_BOUND,
-   4,000,000,000 cycles) on a processor of up to 5 GHz, so a held reader is never taken for one that hangs. */
-enum { RO_XHOLD = 200 };
+   its read until the exec waits for it, and at most RO_XHOLD cycles by the TSC: a round over that is one that did not meet.
+   An exec that never waits meets none. RO_XHOLD is half of what the kernel waits for one reader (kernel/sched's
+   READERS_BOUND, 4,000,000,000 cycles). It is that long because an exec on 16 processors emulated by 4 often needs more than
+   64 ms to get to its wait; a round that meets ends there and costs nothing more. */
+#define RO_XHOLD 2000000000UL
 static void ro_xreader(void *unused) {
     (void)unused;
     ro_buf[0] = 0;
-    for (;;) { ro_share[0]++; ro_read((L)ro_fd, 5, cycles_of_ms(RO_XHOLD), ro_buf); ro_share[1]++; }
+    for (;;) { ro_share[0]++; ro_read((L)ro_fd, 5, RO_XHOLD, ro_buf); ro_share[1]++; }
 }
 static void ro_xexec(void *unused) {
     (void)unused;
@@ -301,7 +302,7 @@ static void ro_exec(struct ln *l) {
     ro_warm(fd, 0);
     ro_fd = (U)fd;
     ro_say("exec begin");
-    ro_arm_until(5, cycles_of_ms(RO_XHOLD), RO_UNTIL_WAITED);
+    ro_arm_until(5, RO_XHOLD, RO_UNTIL_WAITED);
     for (int i = 0; i < RO_EXECS; i++) {
         ro_share[0] = ro_share[1] = 0;
         L p = fork();

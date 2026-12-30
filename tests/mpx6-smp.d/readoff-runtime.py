@@ -17,9 +17,8 @@ READ-SHORT-PROMISE the ordinary pread64 beside signals and truncates, 4,000 call
                    bytes between the count and the length asked are the program's own or the same file's (not promised to
                    be untouched); bytes past the length asked are never touched
 READ-RACE-EXEC     a sibling's exec moves the process area while the reader is inside it: 10 rounds, each ended by the
-                   new image's exit 0, at least 5 having waited. The reader stands there until the exec waits for it, 200 ms
-                   at most. A kernel page fault there ends the boot and is this
-                   row's red.
+                   new image's exit 0, at least 5 having waited. The reader stands there until the exec waits for it,
+                   2,000,000,000 cycles at most. A kernel page fault there ends the boot and is this row's red.
 The readfast kind's lines (`SMP-READFAST`) are the same races on the kernel's own answer to pread64, on a disk volume: the
 same rules, but that 50 rounds of each race but dup must also have been answered before the lock and READ-DRAIN counts
 those alone; and first:
