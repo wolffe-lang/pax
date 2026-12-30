@@ -15,7 +15,7 @@ gettimeofday (96) before the kernel lock. Six clauses, read from the source:
   (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches, in any module, stores
       (write_volatile, an atomic store, exchange, add or compare-and-swap, a copy, zero or fill routine of boot/,
       percpu.put, put_state, set_entry) or counts (fastcall's `count`), but for percpu.fence, the wake answer's full
-      fence, the ordered floor CAS, the PIT latch word and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
+      fence, the ordered floor CAS, the scheduler floor CAS and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
       addresses `target` alone gave. The walk ends at panic.fail, which does not return.
   (f) one length of a tick (pax#1193): kernel/timer's PERIOD_NS, the period its count follows kernel/clock in. A
       constant elsewhere in kernel/ that says a tick's length (NS_PER_TICK, or any that a tick count is multiplied by)
@@ -164,11 +164,12 @@ def clause_e(fns):
         if k == copy:
             continue
         b = body(fns, k).replace('percpu.fence()', '')
-        if k == ('clock', 'try_latch'):
-            b = b.replace('pax_clock_lock.atomic_cas(0, 1, Order.acquire, Order.relaxed)', '', 1)
-            b = b.replace('pax_clock_lock.atomic_store(0, Order.release)', '', 1)
+        if k == ('timer', 'work_ns'):
+            b = b.replace('pax_work_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)', '', 1)
         if k == ('timer', 'raise_floor'):
             b = b.replace('pax_clock_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)', '', 1)
+        if k[0] == 'clock' or 'pax_inl(' in b or 'pax_inb(' in b or 'pax_outb(' in b:
+            why.append(f'(e) {k[0]}.{k[1]} reaches a device in the fast answer')
         m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
@@ -214,7 +215,7 @@ def rows(root):
         return 1
     print('PASS CLOCK-FAST-STATIC: (a) kernel/fastcall answers clock_gettime, time and gettimeofday; (b) both paths take '
           'the value from user.clock_ns; (c) it reads the common time sources and U_EPOCH, and U_EPOCH is written by '
-          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) only the read copy, PIT latch and monotonic floor '
+          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) only the read copy, scheduler and monotonic floors '
           'may store before the commit; (f) a tick has one length, timer.PERIOD_NS')
     return 0
 

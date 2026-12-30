@@ -37,8 +37,6 @@ DISKS = 'the disk table\'s frames, taken when a disk is brought up, before a vol
 MOUNT = 'set by the mount, before a file of the volume can be opened; a volume with a file open is not let go'
 TABLES = 'the tree\'s own frames, taken before the first inode that uses them is named'
 SITES = {
-    ('clock.hpet', 'clock.read32', 'a + 0xf0'): ('fixed', 'HPET MMIO, counter read only after device setup'),
-    ('clock.hpet', 'clock.read32', 'a + 0xf4'): ('fixed', 'HPET MMIO, high word read around the low word'),
     ('sched.thread_ns', 'percpu.get', 'r, percpu.ACCT_FROM'): ('own', SEAT),
     ('sched.thread_ns', 'percpu.get', 'r, percpu.AC_CPU'): ('own', SEAT),
     ('fastcall.answer', 'fastcall.word', 'f, W_RAX'): ('own', FRAME),
@@ -89,11 +87,8 @@ SITES = {
 }
 FORWARD = {'tree.vf', 'tree.ig'}
 VARS = {
-    **{(fn, v): 'fixed by device setup before users run' for fn, v in (
-        ('acpi.pm_mask', 'timer_mask'), ('acpi.pm_port', 'timer_port'), ('clock.advance', 'period'),
-        ('clock.hpet', 'address'), ('clock.hpet', 'mask'), ('clock.project', 'mask'), ('clock.project', 'source'),
-        ('clock.raw', 'source'), ('clock.raw', 'mask'), ('timer.charged_ns', 'charge_rate'))},
-    ('clock.raw', 'test_add'): 'zero except in a single-processor device test kernel with no users',
+    ('timer.charged_ns', 'charge_rate'): 'fixed before any CPU charge',
+    ('timer.work_ns', 'charge_rate'): 'fixed before any CPU charge',
     ('block.base', 'state'): 'the cache\'s state frame, taken once, when it is made',
     ('ext2.base', 'state'): 'the volumes\' frame, taken once, by the first mount',
     ('smp.bound', 'made'): 'written by the start of the processors, before one is released',
@@ -106,6 +101,7 @@ ST = {'relaxed': r'\.atomic_store\(\w+, Order\.\w+\)', 'release': r'\.atomic_sto
 ATOMIC = {
     'timer.load_sample': (LD['acquire'], 'the clock sample'),
     'timer.store_sample': (ST['release'], 'the clock sample'),
+    'timer.work_ns': (r'pax_work_floor' + LD['acquire'] + r'.*pax_work_floor\.atomic_cas\(seen, value, Order\.seq_cst, Order\.seq_cst\)', 'the scheduler floor'),
     'timer.floor_ns': (r'pax_clock_floor' + LD['acquire'], 'monotonic floor'),
     'timer.raise_floor': (r'pax_clock_floor\.atomic_cas\(seen, value, Order\.seq_cst, Order\.seq_cst\)', 'monotonic floor'),
     'sched.run_get': (LD['acquire'], 'the running process sum'),
