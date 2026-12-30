@@ -387,212 +387,233 @@
   [
     "global",
     "kernel/clock/clock.lu",
-    57,
+    66,
     "<module>",
     "var source: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    58,
+    67,
     "<module>",
     "var tried: bool = false"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    59,
+    68,
     "<module>",
     "var address: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    60,
+    69,
     "<module>",
     "var period: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    61,
+    70,
     "<module>",
     "var mask: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    62,
+    71,
     "<module>",
     "var previous: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    63,
+    72,
     "<module>",
     "var elapsed: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    64,
+    73,
     "<module>",
     "var fraction: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    74,
+    83,
     "<module>",
     "var stall_at: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    75,
+    84,
     "<module>",
     "var stall_ticks: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    76,
+    85,
     "<module>",
     "var period_scale: u64 = 1000"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    85,
+    94,
     "<module>",
     "var test_add: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    86,
+    95,
     "<module>",
     "var test_narrow: bool = false"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    87,
+    96,
     "<module>",
     "var test_next: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    88,
+    97,
     "<module>",
     "var test_once: bool = false"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    89,
+    98,
     "<module>",
     "var test_pm_hidden: bool = false"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    90,
+    99,
     "<module>",
     "var test_pm_follow: bool = false"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    94,
+    103,
     "<module>",
     "var wraps: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    95,
+    104,
     "<module>",
     "var refused: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    99,
+    108,
     "<module>",
     "var refused_current: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    100,
+    109,
     "<module>",
     "var refused_previous: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    114,
+    123,
     "<module>",
     "var check_hpet_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    115,
+    124,
     "<module>",
     "var check_pm_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    116,
+    125,
     "<module>",
     "var check_windows: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    117,
+    126,
     "<module>",
     "var check_long: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    118,
+    127,
     "<module>",
     "var check_retaken: u64 = 0"
   ],
   [
     "global",
     "kernel/clock/clock.lu",
-    119,
+    128,
     "<module>",
     "var check_stall_retaken: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/clock/clock.lu",
-    196,
+    205,
     "test_rollover_in",
     "let flags = sync.irq_save()"
   ],
   [
-    "irq-save",
+    "lock",
     "kernel/clock/clock.lu",
-    225,
-    "test_rebase",
-    "let flags = sync.irq_save()"
+    219,
+    "wrapped",
+    "let flags = sync.acquire(counter_lock())"
   ],
   [
     "irq-save",
     "kernel/clock/clock.lu",
-    444,
-    "now_ns",
+    240,
+    "test_rebase",
     "let flags = sync.irq_save()"
+  ],
+  [
+    "lock",
+    "kernel/clock/clock.lu",
+    447,
+    "report",
+    "let flags = sync.acquire(counter_lock())"
+  ],
+  [
+    "lock",
+    "kernel/clock/clock.lu",
+    467,
+    "now_ns",
+    "let flags = sync.acquire(counter_lock())"
+  ],
+  [
+    "lock",
+    "kernel/clock/clock.lu",
+    535,
+    "sample",
+    "let flags = sync.acquire(counter_lock())"
   ],
   [
     "global",
@@ -2445,7 +2466,7 @@
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4871,
+    4880,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2822,85 +2843,106 @@
   ],
   [
     "global",
-    "kernel/timer/timer.lu",
-    149,
+    "kernel/timer/fine.lu",
+    33,
     "<module>",
-    "var spurious_seen: u64 = 0"
+    "var runners: u64 = 1"
   ],
   [
     "global",
-    "kernel/timer/timer.lu",
-    150,
+    "kernel/timer/fine.lu",
+    35,
     "<module>",
-    "var lapic_started: bool = false"
+    "var checked_cpus: u64 = 1"
   ],
   [
     "global",
-    "kernel/timer/timer.lu",
-    151,
+    "kernel/timer/fine.lu",
+    192,
     "<module>",
-    "var measured_hz: u64 = 0"
+    "var charge_rate: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     152,
     "<module>",
-    "var armed_ns: u64 = 0"
+    "var spurious_seen: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     153,
     "<module>",
-    "var mark_ns: u64 = 0"
+    "var lapic_started: bool = false"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     154,
     "<module>",
-    "var mark_ticks: u64 = 0"
+    "var measured_hz: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     155,
     "<module>",
-    "var marked: bool = false"
+    "var armed_ns: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     156,
     "<module>",
+    "var mark_ns: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/timer.lu",
+    157,
+    "<module>",
+    "var mark_ticks: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/timer.lu",
+    158,
+    "<module>",
+    "var marked: bool = false"
+  ],
+  [
+    "global",
+    "kernel/timer/timer.lu",
+    159,
+    "<module>",
     "var follow: bool = false"
-  ],
-  [
-    "global",
-    "kernel/timer/timer.lu",
-    160,
-    "<module>",
-    "var last_ns: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/timer/timer.lu",
-    162,
-    "<module>",
-    "var last_tsc: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
     163,
     "<module>",
+    "var last_ns: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/timer.lu",
+    165,
+    "<module>",
+    "var last_tsc: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/timer.lu",
+    166,
+    "<module>",
     "var tsc_mult: u64 = 0"
   ],
   [
     "global",
     "kernel/timer/timer.lu",
-    164,
+    167,
     "<module>",
     "var tsc_steady: bool = false"
   ],
@@ -3103,49 +3145,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2817,
+    2820,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2818,
+    2821,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2819,
+    2822,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2820,
+    2823,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2901,
+    2904,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3027,
+    3030,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3064,
+    3067,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -3705,14 +3747,14 @@
   [
     "assembly-state",
     "boot/fpu.S",
-    169,
+    183,
     "pax_fpu_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/fpu.S",
-    177,
+    191,
     "pax_rand",
     ".section .bss"
   ],
@@ -3994,6 +4036,27 @@
     "boot/isr.S",
     796,
     "pax_ist4_top",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    801,
+    "pax_clock_lock",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    804,
+    "pax_clock_snapshot",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    807,
+    "pax_clock_floor",
     ".section .bss"
   ],
   [
