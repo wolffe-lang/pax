@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Emit a release-order companion using only already-recorded local refs.
+
+Usage: mkcomponent-order [--recorded LATEST_ORDER] RELEASE CLONE_CATALOG OUTPUT
+Use '-' for CLONE_CATALOG when no local clone catalogue was kept. Its first
+line is `pax-component-clones v1`; each following line is tab-separated:
+NAME REPOSITORY BRANCH OBSERVED_REF CLONE_DIR. BRANCH is the upstream's
+refs/heads/...; OBSERVED_REF is the local ref recorded by the build. A latest
+resolution can provide a previously calculated LATEST_ORDER, with no refs or
+clone paths in those rows. Only matching shipped revisions are emitted.
+"""
+import argparse
+from functools import lru_cache
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HEADER = 'pax-release-order v1'
+CATALOG = 'pax-component-clones v1'
+REV = re.compile(r'[0-9a-f]{40}', re.ASCII)
+NON_COMPONENTS = {'kernel', 'pax', 'latest', 'image-kind', 'source-date-epoch', 'disktools', 'roots', 'paxage-root'}
+# An offline allowlist of the public repositories used by the image. An
+# arbitrary URL, a fork or a local clone address does not establish publicity.
+PUBLIC = frozenset('https://github.com/wolffe-lang/' + name for name in '''
+    alpha aspen boreutils burrow clef cub den lair ligature lobo lope pack paxage
+    pelt scent sniff trail trash wolf-interp wolf-lang wolf-std yew
+'''.split())
+
+
+def public_url(url):
+    cleaned = url.rstrip('/').removesuffix('.git').lower()
+    return cleaned if cleaned in PUBLIC else None
+
+
+def ref_name(ref):
+    return ref.startswith('refs/') and re.fullmatch(r'[A-Za-z0-9_./-]+', ref, re.ASCII) is not None
+
+
+def git(clone, *args):
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0',
+               GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1')
+    p = subprocess.run(['git', '-C', clone, *args], env=env, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+@lru_cache(maxsize=None)
+def observed_order(clone, observed):
+    if not ref_name(observed) or git(clone, 'rev-parse', '--is-shallow-repository') != 'false':
+        return None
+    tip = git(clone, 'rev-parse', '--verify', observed + '^{commit}')
+    if tip is None or not REV.fullmatch(tip):
+        return None
+    chain = git(clone, 'rev-list', '--first-parent', '--reverse', tip, '--')
+    if not chain:
+        return None
+    commits = chain.splitlines()
+    if commits[-1] != tip or any(not REV.fullmatch(c) for c in commits):
+        return None
+    return {rev: i for i, rev in enumerate(commits, 1)}
+
+
+def order_row(name, revision, repository, branch, observed, clone):
+    if name in NON_COMPONENTS or not REV.fullmatch(revision):
+        return None
+    public = public_url(repository)
+    if public is None:
+        return name, revision, 'local', '-'
+    if not branch.startswith('refs/heads/') or not ref_name(branch):
+        raise ValueError(f'{name}: expected an upstream branch ref')
+    positions = observed_order(str(Path(clone).resolve()), observed)
+    if positions is None:
+        return None
+    if revision not in positions:
+        return name, revision, public + '#off-trunk', '-'
+    return name, revision, public + '#' + branch, str(positions[revision])
+
+
+def record(rows):
+    return HEADER + '\n' + ''.join(' '.join(row) + '\n' for row in sorted(rows))
+
+
+def revisions(text):
+    result = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            raise ValueError('expected NAME REVISION IDENTITY in pax-release')
+        name, rev, _ = fields
+        if name in result:
+            raise ValueError(f'{name}: duplicated release name')
+        result[name] = rev
+    return result
+
+
+def ranked_stream(stream):
+    repo, sep, ref = stream.partition('#')
+    return bool(sep) and public_url(repo) == repo and ref.startswith('refs/heads/') and ref_name(ref)
+
+
+def recorded_rows(path):
+    lines = path.read_text(encoding='ascii').splitlines()
+    if not lines or lines[0] != HEADER:
+        raise ValueError('expected component-order v1 records from the resolver')
+    seen = set()
+    for line in lines[1:]:
+        fields = line.split(' ')
+        if len(fields) != 4 or any(not f for f in fields):
+            raise ValueError('expected four fields in each recorded order row')
+        name, rev, stream, count = fields
+        if name in seen or name in NON_COMPONENTS or not REV.fullmatch(rev):
+            raise ValueError(f'{name}: invalid recorded component revision')
+        seen.add(name)
+        repo, _, ref = stream.partition('#')
+        unordered = stream == 'local' or (public_url(repo) == repo and ref == 'off-trunk')
+        if unordered:
+            if count != '-':
+                raise ValueError(f'{name}: an unordered stream carries a rank')
+        elif not ranked_stream(stream) or not re.fullmatch(r'[1-9][0-9]{0,18}', count) or int(count) >= 2**63:
+            raise ValueError(f'{name}: invalid stream or rank')
+        yield tuple(fields)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument('--recorded', type=Path)
+    p.add_argument('release', type=Path)
+    p.add_argument('catalog')
+    p.add_argument('output', type=Path)
+    a = p.parse_args()
+    release = revisions(a.release.read_text(encoding='ascii'))
+    rows = {}
+    if a.recorded is not None:
+        for row in recorded_rows(a.recorded):
+            if release.get(row[0]) == row[1]:
+                rows[row[0]] = row
+    if a.catalog != '-':
+        catalog = Path(a.catalog)
+        lines = catalog.read_text().splitlines()
+        if not lines or lines[0] != CATALOG:
+            raise ValueError('expected pax-component-clones v1 catalogue')
+        seen = set()
+        for line in lines[1:]:
+            fields = line.split('\t')
+            if len(fields) != 5 or any(not f for f in fields):
+                raise ValueError('expected five tab-separated clone fields')
+            name, repository, branch, observed, clone = fields
+            if name in seen or not re.fullmatch(r'[^\s]+', name, re.ASCII):
+                raise ValueError(f'{name}: invalid or duplicate catalogue name')
+            seen.add(name)
+            row = order_row(name, release.get(name, ''), repository, branch, observed, catalog.parent / clone)
+            if row is not None:
+                if name in rows and rows[name] != row:
+                    raise ValueError(f'{name}: clone and recorded order disagree')
+                rows[name] = row
+    a.output.write_text(record(rows.values()), encoding='ascii')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f'mkcomponent-order: {error}')
