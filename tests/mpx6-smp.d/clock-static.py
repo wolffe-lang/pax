@@ -186,7 +186,7 @@ def clause_f(root):
     if period is None:
         return ['(f) no PERIOD_NS in kernel/timer']
     for p in sorted(pathlib.Path(root, 'kernel').glob('*/*.lu')):
-        mod, text = p.stem, p.read_text(errors='replace')
+        mod, text = p.parent.name, p.read_text(errors='replace')
         code = re.sub(r'//.*', '', text)
         have = dict(CONST.findall(code))
         names = {n for n in have if n in ('NS_PER_TICK', 'MONO_NS')}
