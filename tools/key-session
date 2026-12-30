@@ -173,8 +173,8 @@ class Judge:
         api = p['api'] or {}
         errors = [f'{k}={api.get(k)}, {v} wanted' for k, v in want.items() if api.get(k) != v]
         step = api.get('step', '')
-        if not step.isdigit() or not 0 < int(step) < 1000 or step != api.get('resolution'):
-            errors.append('INFO step must equal the sub-microsecond clock_getres result')
+        if not step.isdigit() or not (0 < int(step) < 1000 or int(step) == TICK_NS) or step != api.get('resolution'):
+            errors.append('INFO step must equal the clock_getres result')
         self.row('key-node', errors,
                  'character 60:2, 0600, a user refused; INFO as stated, no other place or length; a plain read is the stream')
         self.row('key-finish', p['errors'] + ([] if p['done'] and 'finish' in p['rows'] else ['the probe did not finish']),
@@ -246,7 +246,8 @@ class Judge:
         fine = any(r['t'] % TICK_NS for r in every)
         back = sum(b['t'] < a['t'] for a, b in zip(every, every[1:]))
         late = sum(len(nows) == 2 and r['t'] > nows[1] for r in every)
-        self.row('key-time', [] if every and len(nows) == 2 and fine and not stale + back + late else
+        expected = (p['api'] or {}).get('resolution') != str(TICK_NS)
+        self.row('key-time', [] if every and len(nows) == 2 and fine == expected and not stale + back + late else
                  [f'{len(every)} times, {stale} before the first read, sub-tick={fine}, {back} before the one before, '
                   f"{late} after the probe's last reading ({nows})"],
                  f"{len(every)} times between CLOCK_MONOTONIC reads, in order")

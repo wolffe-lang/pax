@@ -45,8 +45,8 @@ BURST_MOTIONS = 500
 BURST_CLICKS = 25
 BURST_EVERY = 10
 QUEUE = 126
-# The periodic interrupt's nominal length. Record times must not all be
-# multiples of it and must lie inside the probe's own clock readings.
+# The periodic interrupt's nominal length. Only on the fallback should every
+# record time be a multiple of it.
 TICK_NS = 10000000
 
 
@@ -220,7 +220,9 @@ class Judge:
         fine = any(t % TICK_NS for t in times)
         out = [t for t in times if not t or (len(nows) == 2 and not nows[0] <= t <= nows[1])]
         back = sum(b < a for a, b in zip(times, times[1:]))
-        ok = bool(times) and len(nows) == 2 and fine and not out and not back
+        step = (api or {}).get('resolution', '')
+        known = step.isdigit() and (int(step) == TICK_NS or 0 < int(step) < 1000)
+        ok = bool(times) and len(nows) == 2 and known and fine == (int(step) != TICK_NS) and not out and not back
         self.row('mouse-time', ok, f'{len(times)} record times, sub-tick={fine}, {back} backwards, '
                  f'{len(out)} outside the probe clock readings {nows}')
         return not self.failed

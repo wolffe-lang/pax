@@ -133,6 +133,7 @@ CASES = [
     ('the loss not said', dict(edit=on('key-after-lost', field(4, ks.EDGE))), {'key-after-lost'}),
     ('LOST said for ever', dict(edit=on('key-after-lost', field(4, ks.EDGE | ks.LOST, 1))), {'key-after-lost'}),
     ('a key down after the loss', dict(state={('key-lost', PS2): dict(keys=('x',))}), {'key-lost'}),
+    ('tick fallback', dict(api=dict(step=T, resolution=T), edit=lambda _, recs: [[r[0] - 510, *r[1:]] for r in recs]), set()),
     ('only whole ticks', dict(edit=lambda _, recs: [[r[0] - 510, *r[1:]] for r in recs]), {'key-time'}),
     ('a time of zero', dict(edit=on('key-letter', field(0, 0))), {'key-time'}),
     ('a time to come', dict(edit=on('key-after-lost', field(0, 20000 * T, 1))), {'key-time'}),
