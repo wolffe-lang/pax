@@ -45,7 +45,7 @@
 //!   The new manifest records each one's installer text, never a text of the
 //!   user's it kept. The ESP's limine.conf is always regenerated;
 //! - on the ESP, /boot/pax, Limine's limine-bios.sys and BOOTX64.EFI
-//!   replaced where their bytes differ (paxfat replace).
+//!   replaced where their bytes differ, or made again where they are gone (paxfat replace, or copy).
 //!
 //! **The order, for a power cut**: the in-progress record first; every
 //! file written to `PATH.pax-tmp`, fsynced, its digest read back, then
@@ -290,10 +290,26 @@ fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
     hash_file("{work}/esp-{n}.out") else |_| "absent"
 }
 
-/// `src`'s bytes at the ESP's `dst`, by paxfat: "" or why not. `n` names the scratch files.
+/// `src`'s bytes at the ESP's `dst`, made or replaced, and read back: "" or why not. paxfat replaces only
+/// a file that is there; one that was lost is made again, with its directories. `n` names the scratch files.
 fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str {
-    let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "replace", dev, src, dst], work, "esp-write-{n}")
-    if status != 0 { return "paxfat replace {dst} exited {status}" }
+    let want = file_sha(src)
+    let have = esp_sha(dev, dst, tools, work, n)
+    if have == want { return "" }
+    let op = if have == "absent" then "copy" else "replace"
+    if have == "absent" {
+        // Its directories, those that are not there yet (an error for one that is: ignored, the copy decides).
+        var parent = ""
+        let parts = dst.split("/")
+        for k in 1..parts.len - 1 {
+            parent += "/{parts[k]}"
+            let (_s, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], work, "esp-mkdir")
+        }
+    }
+    let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], work, "esp-put")
+    if status != 0 { return "paxfat {op} {dst} exited {status}" }
+    let back = esp_sha(dev, dst, tools, work, n)
+    if back != want { return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}" }
     ""
 }
 

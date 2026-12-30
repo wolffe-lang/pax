@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
+  partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
+  place. It now makes the missing file, and its directories, and reads each boot file back.
+
 - **A key pressed too early no longer spoils a login.** Delete, pressed for the firmware's setup and still waiting when the
   login prompt came, became the start of the name, and `root` was refused. login, su, sudo and passwd now drop what was typed
   before a prompt. In a name, a key without a letter (Delete, an arrow, F1, Escape, Tab) adds nothing, so the line shows what
