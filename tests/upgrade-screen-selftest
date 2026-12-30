@@ -85,7 +85,7 @@ print('PASS S5: the baseline follows a scroll')
 # S10: green4. The echo is seen, then the output scrolls it off.
 base = us.Baseline(CMD, 0)
 need(base.scope('root@? ~# ' + CMD + '\nUPGRADE /dev/sdc x\n') is not None, 'S10', 'the echo was not seen')
-tail = 'phase root: durable\nUpgrade complete: /dev/sdc holds abc\npax-install> '
+tail = 'Installed file changes are complete.\nUpgrade complete: /dev/sdc holds abc\npax-install> '
 got = base.scope(tail)
 need(got is not None and 'Upgrade complete' in got, 'S10', f'a scrolled-off echo lost the scope: {got!r}')
 fresh = us.Baseline(CMD, 0)
@@ -144,9 +144,10 @@ UP = ['root@? ~# ' + CMD, 'Install log: /dev/sdd partition 1 (FAT32) /pax/logs/i
       'PAX upgrade plan v1'] + ['write 177 path(s) the target lacks'] * 12 + [
       'Apply the listed changes to /dev/sdc (Samsung SSD 860, serial <target-serial>)?',
       'Type the line exactly and press Enter. Blank input cancels:', 'UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8',
-      'pax-install> UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8', 'Target log: /mnt/target/etc/pax-install/upgrade-1.txt',
-      'phase record: durable', 'upgrade: 100 of 323 done', 'upgrade: 200 of 323 done', 'upgrade: 300 of 323 done',
-      'phase root: durable (323 path(s), 6 text(s), 23150 ms)', 'phase manifest: durable (/mnt/target/etc/pax-install/manifest, 487 paths)',
+      'pax-install> UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8', 'Log on the installed system: /etc/pax-install/upgrade-1.txt',
+      'Recovery record written. Updating installed files.', 'Updating installed files: 100 of 323 steps complete.',
+      'Updating installed files: 200 of 323 steps complete.', 'Updating installed files: 300 of 323 steps complete.',
+      'Installed file changes are complete.', 'Saved the installation record.',
       'Upgrade complete: /dev/sdc holds 1fea7144; 0 of your changed file(s) kept.',  'Shut down, remove the USB stick, then start from the upgraded disk.',
       'Or type reboot and select the installed disk in the boot menu.',
       'Type poweroff to shut down, or press Enter to stay at the USB shell: pax-install> ']

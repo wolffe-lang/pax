@@ -1369,7 +1369,7 @@ def track_a():
             token = re.search(r'^(UPGRADE /dev/sdc .*\S)\s*$', m.unwrapped(s), re.M).group(1)
             m.wait(r'pax-install> *$', 'U7-cut', 60, last=True)
             m.type(token + '\n')
-            m.wait(r'^upgrade: 100 of ', 'U7-cut', 1800, bad=STOPPED)
+            m.wait(r'^Updating installed files: 100 of [0-9]+ steps complete\.', 'U7-cut', 1800, bad=STOPPED)
             m.shot('before-cut')
             m.cut()
         finally:
@@ -1384,6 +1384,7 @@ def track_a():
             flat = m.unwrapped(s)
             (work/'u7-plan.txt').write_text(flat)
             need(flat, "from the cut upgrade's record", 'U7-again')
+            need(flat, 'This stick matches. Review the remaining changes before finishing.', 'U7-again')
             token = re.search(r'^(UPGRADE /dev/sdc .*\S)\s*$', flat, re.M).group(1)
             m.wait(r'pax-install> *$', 'U7-again', 60, last=True)
             m.type(token + '\n')
