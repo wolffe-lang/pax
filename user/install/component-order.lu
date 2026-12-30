@@ -62,6 +62,8 @@ fn parse_component_order(text: str, present: bool, expected: Map[str, str], imag
         return ranks
     }
     var prior = ""
+    var revision_at = Map[str, str]()
+    var component_at = Map[str, str]()
     for i in 1..lines.len {
         let w = lines[i].words()
         if w.len != 4 || lines[i] != "{w[0]} {w[1]} {w[2]} {w[3]}" {
@@ -74,6 +76,18 @@ fn parse_component_order(text: str, present: bool, expected: Map[str, str], imag
             continue
         }
         prior = w[0]
+        if seq > 0 {
+            let key = "{w[2]} {seq}"
+            let first = revision_at[key] else ""
+            if first.len == 0 {
+                revision_at[key] = w[1]
+                component_at[key] = w[0]
+            } else if first != w[1] {
+                let name = component_at[key] else ""
+                (mut ranks.invalid).push("invalid component order: {image}'s {w[2]} sequence {seq} names {first} ({name}) and {w[1]} ({w[0]})")
+                continue
+            }
+        }
         ranks.seq[w[0]] = seq
         ranks.streams[w[0]] = w[2]
     }
