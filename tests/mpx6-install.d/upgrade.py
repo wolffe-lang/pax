@@ -836,6 +836,14 @@ def token_of(flat, row):
     return t.group(1)
 
 
+def upgrade_exit_prompt(m, row):
+    s = m.wait(r'^Type poweroff to shut down, or press Enter to stay at the USB shell:', row, 120)
+    flat = m.unwrapped(s)
+    for line in ('Shut down, remove the USB stick, then start from the upgraded disk.',
+                 'Or type reboot and select the installed disk in the boot menu.'):
+        need(flat, line, row)
+
+
 def upgrade(m, row, needles):
     """pax-install --upgrade in a booted upgrade entry: the plan, its needles,
     the line typed, complete."""
@@ -853,7 +861,7 @@ def upgrade(m, row, needles):
     t = time.monotonic()
     m.wait(r'^Upgrade complete', row, 3600, bad=STOPPED)
     secs = round(time.monotonic() - t, 2)
-    m.wait(r'poweroff to power off', row, 120)
+    upgrade_exit_prompt(m, row)
     m.shot('complete')
     return secs
 
@@ -1370,7 +1378,7 @@ def track_a():
             m.wait(r'pax-install> *$', 'U7-again', 60, last=True)
             m.type(token + '\n')
             m.wait(r'^Upgrade complete', 'U7-again', 3600, bad=STOPPED)
-            m.wait(r'poweroff to power off', 'U7-again', 120)
+            upgrade_exit_prompt(m, 'U7-again')
             poweroff(m, 'U7-again')
         finally:
             m.kill()

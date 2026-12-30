@@ -73,9 +73,13 @@ def case(fault=None):
                 elif 'Upgrade complete' in pat:
                     assert self.confirmed and self.last == token
                     text = 'Upgrade complete'
-                elif 'poweroff to power off' in pat:
+                elif 'Type poweroff to shut down' in pat:
                     assert self.confirmed
-                    text = 'Type poweroff to power off'
+                    text = ('Shut down, remove the USB stick, then start from the upgraded disk.\n'
+                            'Or type reboot and select the installed disk in the boot menu.\n'
+                            'Type poweroff to shut down, or press Enter to stay at the USB shell: pax-install> ')
+                    if fault == 'boot-guidance' and row == 'U-esp-exact':
+                        text = text.split('\n', 1)[1]
                 else:
                     text = 'root@pax ~#'
                 assert re.search(pat, text, re.M), (pat, text)
@@ -141,7 +145,7 @@ def case(fault=None):
 
 
 case()
-for fault, expected in [('exact', 'U-esp-exact'), ('kind', 'U-stick-return'), ('ordinary', 'U-ordinary-newer')]:
+for fault, expected in [('exact', 'U-esp-exact'), ('kind', 'U-stick-return'), ('ordinary', 'U-ordinary-newer'), ('boot-guidance', 'U-esp-exact')]:
     try:
         case(fault)
     except Red as error:

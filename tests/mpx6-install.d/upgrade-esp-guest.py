@@ -101,7 +101,7 @@ def confirm(machine, row, plan_check=None):
     machine.wait(r'pax-install> *$', row, 60, last=True)
     checked_line(machine, token, row, scope=False)
     machine.wait(r'^Upgrade complete', row, 3600, bad=guest.STOPPED)
-    machine.wait(r'poweroff to power off', row, 120)
+    guest.upgrade_exit_prompt(machine, row)
 
 
 def confirm_other_kind(cfg):

@@ -914,10 +914,15 @@ fn upgrade_main(o: Options, work: str) -> int {
     if fs_exists("{dir}/previous") { fs_remove("{dir}/previous") else |_| {} }
     fs_sync_dir(dir) else |_| {}
     say(mut lg, "phase manifest: durable ({dir}/manifest, {m.rows.len} paths)")
-    say(mut lg, "Upgrade complete: {dev} holds {new.commit}; {p.kept.len} of your changed file(s) kept, {besides} new version(s) beside them as .pax-new.")
+    note(mut lg, "Upgrade complete: {dev} holds {new.commit}; {p.kept.len} of your changed file(s) kept, {besides} new version(s) beside them as .pax-new.")
+    say(mut lg, "Upgrade complete on {dev}. Installed image: {new.commit}.")
     flush_up(mut lg, tlog)
     if armed { return 0 } // px115: pax-upgrade apply records the verdict and the machine reboots
-    let s = answer(mut lg, "Type reboot to reboot now or poweroff to power off; anything else leaves the running system up: ") else |_| ""
+    say(mut lg, "See the upgrade log for kept files and new .pax-new copies.")
+    say(mut lg, "Shut down, remove the USB stick, then start from the upgraded disk.")
+    say(mut lg, "Or type reboot and select the installed disk in the boot menu.")
+    note(mut lg, "Type reboot to reboot now or poweroff to power off; anything else leaves the running system up: ")
+    let s = answer(mut lg, "Type poweroff to shut down, or press Enter to stay at the USB shell: ") else |_| ""
     flush_up(mut lg, tlog)
     if s == "reboot" || s == "poweroff" {
         let argv = if s == "reboot" then ["/bin/reboot"] else ["/bin/reboot", "-p"]

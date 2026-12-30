@@ -147,7 +147,9 @@ UP = ['root@? ~# ' + CMD, 'Install log: /dev/sdd partition 1 (FAT32) /pax/logs/i
       'pax-install> UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8', 'Target log: /mnt/target/etc/pax-install/upgrade-1.txt',
       'phase record: durable', 'upgrade: 100 of 323 done', 'upgrade: 200 of 323 done', 'upgrade: 300 of 323 done',
       'phase root: durable (323 path(s), 6 text(s), 23150 ms)', 'phase manifest: durable (/mnt/target/etc/pax-install/manifest, 487 paths)',
-      'Upgrade complete: /dev/sdc holds 1fea7144; 0 of your changed file(s) kept.', 'Type reboot to reboot now or poweroff to power off']
+      'Upgrade complete: /dev/sdc holds 1fea7144; 0 of your changed file(s) kept.',  'Shut down, remove the USB stick, then start from the upgraded disk.',
+      'Or type reboot and select the installed disk in the boot menu.',
+      'Type poweroff to shut down, or press Enter to stay at the USB shell: pax-install> ']
 for rows in range(10, 61):
     for arm in (True, False):
         base = us.Baseline(CMD, 0)
@@ -233,3 +235,12 @@ need("'$ ' +" not in src, 'S9', "upgrade.py still marks a command with a fixed '
 need('us.wait_for_socket(' in src and 'range(200)' not in src, 'S9', 'upgrade.py has not the bounded socket wait')
 need("'mkdir -p /var/log'," in src, 'S9', "U2's state does not create /var/log")
 print('PASS S9: upgrade.py uses the helpers and U2 creates /var/log')
+
+# The real producer must give the disk-boot instruction, only for the interactive stick.
+producer = (root / 'user/install/upgrade.lu').read_text()
+completion = producer[producer.index('say(mut lg, "Upgrade complete:'):]
+need('Shut down, remove the USB stick, then start from the upgraded disk.' in completion,
+     'S-boot-guidance', 'the completed upgrade does not tell the person to remove the stick')
+need(completion.index('if armed { return 0 }') < completion.index('Shut down, remove the USB stick'),
+     'S-boot-guidance', 'unattended arm must not get the interactive prompt')
+print('PASS S-boot-guidance: successful interactive upgrades tell the person how to boot the disk')

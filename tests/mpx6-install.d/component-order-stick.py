@@ -47,7 +47,7 @@ def main():
         m.wait(r'pax-install> *$', row, 60, last=True)
         stick.checked_line(m, token, row, scope=False)
         m.wait(r'^Upgrade complete', row, 3600, bad=guest.STOPPED)
-        m.wait(r'poweroff to power off', row, 120)
+        guest.upgrade_exit_prompt(m, row)
         guest.poweroff(m, row)
     finally:
         m.kill()
