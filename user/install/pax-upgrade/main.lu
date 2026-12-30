@@ -248,26 +248,9 @@ fn esp_text(u: Up, dev: str, path: str, name: str) -> (bool, str) {
     (status == 0, text)
 }
 
-/// `src`'s bytes at the ESP's `dst` (made, or replaced), read back: "" or why not.
+/// `src`'s bytes at the ESP's `dst`, as the installer writes them (upgrade.lu's esp_write): "" or why not.
 fn esp_put(u: Up, dev: str, src: str, dst: str, n: int) -> str {
-    let want = file_sha(src)
-    let have = esp_sha(dev, dst, u.tools, u.work, n)
-    if have == want { return "" }
-    let op = if have == "absent" then "copy" else "replace"
-    if have == "absent" {
-        // Its directory, when it is not there yet (an error when it is: ignored, the copy decides).
-        var parent = ""
-        let parts = dst.split("/")
-        for k in 1..parts.len - 1 { parent += "/{parts[k]}" }
-        if parent.len != 0 {
-            let (_s, _t) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], u.work, "esp-mkdir")
-        }
-    }
-    let (status, _t) = tool("{u.tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], u.work, "esp-put")
-    if status != 0 { return "paxfat {op} {dst} exited {status}" }
-    let back = esp_sha(dev, dst, u.tools, u.work, n)
-    if back != want { return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}" }
-    ""
+    esp_write(dev, src, dst, u.tools, u.work, n)
 }
 
 /// The ESP's configuration put back as it was before the arm (saved beside the stage), or the

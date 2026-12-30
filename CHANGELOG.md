@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
+  partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
+  place. It now makes the missing file, and its directories, and reads each boot file back.
+
 - **A missing early screen mapping no longer stops boot.** Before clearing the screen, PAX checks the loader's
   mappings over every row, including padding. If the console cannot draw safely yet, it keeps the text and
   replays it once the kernel maps the framebuffer itself.
