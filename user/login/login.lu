@@ -29,6 +29,8 @@
 //!   console never says which accounts exist. The fifth failure: `Maximum
 //!   number of tries exceeded (5)`; 60 s from the start: `Login timed out
 //!   after 60 seconds.` (R-px106-3). An empty name asks the name again.
+//!   What was typed before either prompt is dropped, and a key without a
+//!   letter (Delete, an arrow) is no part of the name (user/auth/secret.lu).
 //! - **The first-boot rule** (R-px106-2, as R-px106-9 has it): while no
 //!   account that can reach root has a password PAX can check (root itself
 //!   and every member of group `sudo`; every line locked, or no file at
@@ -228,9 +230,8 @@ fn session(first: str) -> int {
     var name = first
     while tries < TRIES {
         if name.len == 0 {
-            print_raw("{host} login: ")
             let left = TIMEOUT_MS - (now_ms() - start)
-            name = secret_read(0, 1, true, if left > 0 then left else 1) else |e| match e {
+            name = secret_name("{host} login: ", if left > 0 then left else 1) else |e| match e {
                 timeout => {
                     print("\nLogin timed out after 60 seconds.")
                     return 1
