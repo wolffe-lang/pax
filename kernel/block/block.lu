@@ -2494,7 +2494,7 @@ fn reap(disk: u64, force: bool) -> bool {
         let t0 = rd(f + AIO_T0 * 8)
         let t1 = if !done || rd(f + AIO_SEEN * 8) == 0 { te } else { rd(f + AIO_SEEN * 8) }
         // pax#970: a lookup goes through the queue too, and is a metadata block's read as one in place is
-        let path = if chain { P_OTHER } else if rd(f + AIO_DATA * 8) != 0 { P_QUEUE } else { P_META }
+        let path = if chain { P_OTHER } else { P_QUEUE }
         let us = if t1 > t0 { tsc_us(t1 - t0) } else { 0 }
         io_read(disk, rd(f + 8), rd(f + 16), path, us, done && rd(f + AIO_SEEN * 8) == 0, s == vblk.S_OK)
     } else if op == vblk.T_OUT && s == vblk.S_OK {
