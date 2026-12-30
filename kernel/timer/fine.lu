@@ -2,20 +2,36 @@
 // the other processors contribute qualification samples under that lock.
 // Q24 is the scheduler's scale, nanoseconds per cycle times 2^24. All
 // times below are relative to arming, never to interrupt delivery.
+use clock
+
 extern "c" let pax_clock_snapshot: *u64
+
 extern "c" let pax_clock_floor: *u64
+
 extern "c" fn pax_clock_stamp() -> u64
+
 const SEQ: u64 = 0
+
 const REF_NS: u64 = 1
+
 const REF_RAW: u64 = 2
+
 const REF_PART: u64 = 3
+
 const CYCLE: u64 = 4
+
 const PIVOT: u64 = 5
+
 const SCALE: u64 = 6
+
 const QUANTUM: u64 = 7
+
 const Q24: u64 = 0x1000000
+
 pub const RETRY: u64 = 0xffffffffffffffff
+
 var runners: u64 = 1
+
 var checked_cpus: u64 = 1
 
 fn load_sample(i: u64) -> u64 {
@@ -38,7 +54,12 @@ pub fn stamp() -> u64 {
 fn qualifies() -> bool {
     // # Safety: leaf zero exists everywhere. Only use the Intel LFENCE
     // execution-order guarantee on a processor advertising that vendor.
-    invariant_tsc() && unsafe { pax_cpuid(0, 0, 1) == 0x756e6547 && pax_cpuid(0, 0, 3) == 0x49656e69 && pax_cpuid(0, 0, 2) == 0x6c65746e }
+    invariant_tsc() &&
+        unsafe {
+            pax_cpuid(0, 0, 1) == 0x756e6547 &&
+                pax_cpuid(0, 0, 3) == 0x49656e69 &&
+                pax_cpuid(0, 0, 2) == 0x6c65746e
+        }
 }
 
 /// smp's existing mask, once the set of running processors is known.
@@ -53,7 +74,7 @@ pub fn processors(mask: u64) {
 fn projection(at: u64, base: u64, m: u64, now: u64) -> u64 {
     if m == 0 || now < at || now - at >= TSC_DELTA_CAP { return RETRY }
     let c = now - at
-    let add = (c >> 24) * m + (((c & (Q24 - 1)) * m) >> 24)
+    let add = (c >> 24) * m + ((c & Q24 - 1) * m >> 24)
     if add > TSC_SPAN_NS || add >= RETRY - base { return RETRY }
     base + add
 }
@@ -64,7 +85,9 @@ fn projection(at: u64, base: u64, m: u64, now: u64) -> u64 {
 pub fn check_processor(cpu: u64, ticks_taken: u64) {
     let bit: u64 = 1 << cpu
     // # Safety: only boot and the local ticks, under the kernel lock.
-    let (wanted, checked, steady, m, zero) = unsafe { (runners, checked_cpus, tsc_steady, tsc_mult, armed_ns) }
+    let (wanted, checked, steady, m, zero) = unsafe {
+        (runners, checked_cpus, tsc_steady, tsc_mult, armed_ns)
+    }
     if !steady || m == 0 || wanted & bit == 0 { return }
     if checked & bit != 0 && ticks_taken % 100 != 0 { return }
     if !qualifies() {
@@ -134,7 +157,9 @@ fn floor_ns() -> u64 {
 fn raise_floor(seen: u64, value: u64) -> u64 {
     if value <= seen { return seen }
     // # Safety: as floor_ns; all changes strictly raise this one word.
-    let (old, won) = unsafe { pax_clock_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }
+    let (old, won) = unsafe {
+        pax_clock_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)
+    }
     if won { value } else { old }
 }
 
