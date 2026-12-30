@@ -527,9 +527,7 @@ pub fn follow_clock() {
 /// handled the current tick (`tick`'s reading), puts it where it falls inside
 /// that tick, so no extra tick is wanted to keep a wait from ending early
 /// (kernel/user's sleep_until and every timed wait added one, so a 1 ms sleep
-/// crossed two tick boundaries, 10 to 20 ms). Counted in PERIOD_NS, a deadline
-/// is never short against CLOCK_MONOTONIC either, whose step is the same
-/// length. Before CPU 0's first tick
+/// crossed two tick boundaries, 10 to 20 ms). Before CPU 0's first tick
 /// nothing is known of the phase: one tick more, as before. Called under the
 /// kernel lock, which CPU 0's `tick` holds when it writes the reading. The
 /// nanoseconds into the tick come from the TSC where it may answer, else
@@ -582,7 +580,7 @@ pub fn ticks() -> u64 {
 /// Before arming (e.g. early input setup) there is no time on this axis.
 pub fn mono_ns() -> u64 {
     if !unsafe { lapic_started } { return 0 }
-    let ns = try_mono()
+    let ns = if clock.needs_latch() { RETRY } else { try_mono() }
     if ns != RETRY { return ns }
     let seen = floor_ns()
     let now = clock.now_ns()

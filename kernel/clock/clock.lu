@@ -540,17 +540,34 @@ pub fn sample() -> (u64, u64, u64) {
     (now, last_raw, carry)
 }
 
+/// A PIT reading uses an indivisible latch and two reads. A caller with
+/// interrupts enabled must use now_ns, which masks them before acquiring.
+pub fn needs_latch() -> bool { unsafe { source } == 3 }
+
+/// Only with interrupts already masked. Decline a busy latch: a permit
+/// may never wait for another processor, including a tick on CPU 0.
+fn try_latch() -> u64 {
+    // # Safety: the same aligned word as counter_lock, always atomic.
+    let (_old, took) = unsafe { pax_clock_lock.atomic_cas(0, 1, Order.acquire, Order.relaxed) }
+    if !took { return BAD }
+    let current = raw()
+    // # Safety: the holder releases after the high byte.
+    unsafe { pax_clock_lock.atomic_store(0, Order.release) }
+    current
+}
+
 /// Read from a private copy of the last tick's sample. HPET and PM reads
 /// are independent; the PIT's latch must never be shared, even by readers.
 /// The caller checks the publication sequence around this whole operation.
-/// A PIT read goes through the serialized accumulator instead (BAD here).
+/// On the PIT the caller must have interrupts masked.
 pub fn project(base: u64, prev: u64, carry: u64) -> u64 {
     // # Safety: source, mask and period are fixed before the first tick.
     let (src, m) = unsafe { (source, mask) }
-    if src != 1 && src != 2 { return BAD }
-    let current = raw()
+    if src == 0 { return BAD }
+    let current = if src == 3 { try_latch() } else { raw() }
+    if src == 3 && current == BAD { return BAD }
     if current < prev && m == BAD { return base }
-    let delta = if current >= prev { current - prev } else { (m - prev) + current + 1 }
+    let delta = if current >= prev { current - prev } else if src == 3 { current + 65535 - prev } else { (m - prev) + current + 1 }
     let (value, _left) = advance(src, delta, carry, base)
     value
 }

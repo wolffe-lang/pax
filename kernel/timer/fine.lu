@@ -164,7 +164,7 @@ fn raise_floor(seen: u64, value: u64) -> u64 {
 }
 
 /// One attempt inside a return permit. An odd or changed publication and
-/// a PIT latch require the locked path. A reader never waits for a writer.
+/// a busy PIT latch require the locked path. A reader never waits for a writer.
 pub fn try_mono() -> u64 {
     let seen = floor_ns()
     let seq = load_sample(SEQ)

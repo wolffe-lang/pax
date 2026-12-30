@@ -81,8 +81,8 @@
 //!   console's descriptors, nowhere for `/dev/null`, -EBADF otherwise;
 //! - the rest: `getrandom` (318; dw02: RDRAND or a named refusal,
 //!   GRND_INSECURE RDRAND else the TSC's fold: kernel/random), `clock_
-//!   gettime` (228), `time` (201), `gettimeofday` (96) (the PIT's tick
-//!   count: PAX has no wall clock and no vDSO), `clock_nanosleep` (230)
+//!   gettime` (228), `time` (201), `gettimeofday` (96),
+//!   `clock_getres` (229), `clock_nanosleep` (230)
 //!   and `nanosleep` (35) (the thread sleeps until the first tick at or
 //!   after the deadline, pax#852: kernel/timer's `after_ns`; kernel/sched's
 //!   `sleep_current`), `uname` (63, "PAX"), `sethostname` (170, effective root's, kernel/uts),
@@ -2050,7 +2050,7 @@ fn gettimeofday(tv: u64, tz: u64) -> u64 {
 /// relative sleep's deadline is reckoned from the clock within the current
 /// tick (kernel/timer's `after_ns`): a 1 ms sleep from just after a tick ends
 /// at the next one, where it took the one after that. An absolute one is
-/// against the clock itself, which reads ticks: the first tick whose reading
+/// against the clock itself: the first tick whose reading
 /// is at or past the target.
 /// Returns (wake tick, errno result or 0).
 fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
