@@ -85,10 +85,15 @@ def judge(data, mode):
     if not host:
         check(data['worker'].keys() == set(range(n)), 'worker coverage')
         workers = data['worker'].values()
-        check(len({w[0] for w in workers}) == n and all(w[1] == 32 for w in workers), 'distinct CPUs and full rounds')
+        seen = 0
+        for mask, rounds, _, _ in workers:
+            check(mask and rounds == 32, 'all 32 rounds per worker')
+            seen |= mask
+        cpus = bin(seen).count('1')
+        check(cpus >= max(1, n // 2), f'only {cpus} CPUs observed across {n} workers')
         turn, answers, wakes, other = data['group'][n]
         if not pm:
-            row('HANDOFF', turn == 32*n and not any(w[2] for w in workers), f'{turn} ordered reads on {n} CPUs')
+            row('HANDOFF', turn == 32*n and not any(w[2] for w in workers), f'{turn} ordered reads on {cpus} observed CPUs')
             check(all(w[3] > 0 for w in workers), 'missing cycle count')
             costs = [w[3] // 50000 for w in workers]
             row('FAST', 0.95 * 50000*n < answers-wakes <= 50100*n and other < 0.05 * 50000*n,

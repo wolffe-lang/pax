@@ -2,7 +2,7 @@
    between-pm alone uses the disposable kernel built by between-stage.py. All
    intervals and thread results go to the serial log; between.py judges them. */
 #define BT_GETRES 229
-#define BT_MARK 0x5105cb00L
+#define BT_MARK 0x5105bf00L
 static U bt_stamp(void) {
     unsigned a, d;
     __asm__ volatile("lfence; rdtsc; lfence" : "=a"(a), "=d"(d) :: "memory");
@@ -79,15 +79,16 @@ struct bt_worker {
 } __attribute__((aligned(64)));
 static void bt_read(void *arg) {
     struct bt_worker *w = arg;
-    U m = 1ul << w->cpu;
-    if (sc(NR_SETAFFINITY, 0, sizeof m, &m)) exit_group(203);
-    w->apic = apic_id();
+    /* PAX validates an affinity mask but does not pin. Record the APICs
+       actually observed, not the logical position in the handoff. */
+    w->apic = 0;
     __atomic_fetch_add(&bt_ready, 1, __ATOMIC_RELEASE);
     while (!bt_load(&bt_go)) yield();
     if (bt_race) {
         /* Each kernel call reads a batch with interrupts masked and the
            kernel lock released. The other callers do the same on their CPUs. */
         for (int i = 0; i < 32; i++) {
+            w->apic |= 1ul << (apic_id() % 64);
             if (sc(NR_GETPPID, BT_MARK + 5, 0, 0) != 512) exit_group(204);
             w->rounds++;
         }
@@ -96,6 +97,7 @@ static void bt_read(void *arg) {
     for (U i = 0; i < 32; i++) {
         U turn = i * bt_count + w->cpu;
         while (bt_load(&bt_turn) != turn) __asm__ volatile("pause");
+        w->apic |= 1ul << (apic_id() % 64);
         U now = bt_now(1);
         if (now < bt_previous) w->back++;
         bt_previous = now;

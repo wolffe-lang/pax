@@ -9,12 +9,12 @@ import sys
 
 
 MARKS = '''
-        if a0 == 0x5105cb00 { return clock.mask_of() }
-        if a0 == 0x5105cb01 { return clock.wrapped() }
-        if a0 == 0x5105cb02 { return clock.now_ns() }
-        if a0 == 0x5105cb03 { return timer.mono_ns() }
-        if a0 == 0x5105cb04 { return timer.ticks() }
-        if a0 == 0x5105cb05 {
+        if a0 == 0x5105bf00 { return clock.mask_of() }
+        if a0 == 0x5105bf01 { return clock.wrapped() }
+        if a0 == 0x5105bf02 { return clock.now_ns() }
+        if a0 == 0x5105bf03 { return timer.mono_ns() }
+        if a0 == 0x5105bf04 { return timer.ticks() }
+        if a0 == 0x5105bf05 {
             klock.give_for_call()
             var reads: u64 = 0
             while reads < 512 {
@@ -26,8 +26,8 @@ MARKS = '''
             sched.ambient_resume()
             return reads
         }
-        if a0 == 0x5105cb06 { return timer.mono_step() }
-        if a0 == 0x5105cb07 { return unsafe { pax_cpuid(0x80000007, 0, 3) } & 256 }'''
+        if a0 == 0x5105bf06 { return timer.mono_step() }
+        if a0 == 0x5105bf07 { return unsafe { pax_cpuid(0x80000007, 0, 3) } & 256 }'''
 
 
 def insert(path, anchor, addition):

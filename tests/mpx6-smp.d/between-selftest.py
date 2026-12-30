@@ -7,7 +7,7 @@ judge = runpy.run_path(str(Path(__file__).with_name('between.py')))['judge']
 
 
 def workers(n):
-    return {'worker': {i: (i, 32, 0, 50_000_000) for i in range(n)}, 'group': {n: (32*n, 50032*n, 0, 4)}}
+    return {'worker': {i: (1 << i, 32, 0, 50_000_000) for i in range(n)}, 'group': {n: (32*n, 50032*n, 0, 4)}}
 
 
 plain = dict(workers(16), short={i: (64, 64, 0, 320) for i in range(12)},
