@@ -758,6 +758,10 @@ fn upgrade_main(o: Options, work: str) -> int {
     let new_release = fs_read_text("/etc/pax-release") else |_| ""
     let impact = compare_upgrade(old_release, new_release, removal_candidates(old), incoming_paths, true)
     for word in impact_lines(impact) { say(mut lg, word) }
+    let (old_order, old_order_present) = read_component_order(TARGET_ROOT)
+    let (new_order, new_order_present) = read_component_order("")
+    let order = compare_component_order(old_release, new_release, old_order, old_order_present, new_order, new_order_present)
+    for word in component_order_lines(order) { say(mut lg, word) }
     for e in p.esp { say(mut lg, "ESP {e[1]} replaced") }
     if users.len + groups.len == 0 { say(mut lg, "accounts: /etc/passwd and /etc/group kept; nothing to append") }
     say(mut lg, sudo_said)

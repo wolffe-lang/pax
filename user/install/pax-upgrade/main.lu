@@ -308,6 +308,7 @@ fn newc_find(path: str, want: List[str], mut paths: Map[str, bool]) -> Map[str, 
         if listed(absolute) { paths[absolute] = true }
         for w in want {
             if w == "/{name}" {
+                if w == COMPONENT_ORDER && ((found[w] else -1) >= 0 || hex8(h, 14)? & 61440 != 32768) { return invalid }
                 found[w] = filesize
                 found["{w}@"] = data
             }
@@ -465,7 +466,8 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     // The archive's own kernel, release and entry.
     var incoming_paths = Map[str, bool]()
-    let found = newc_find(src, ["/boot/pax", "/etc/pax-release", ENTRY], mut incoming_paths) else |_| {
+    let wanted = ["/boot/pax", "/etc/pax-release", ENTRY, COMPONENT_ORDER]
+    let found = newc_find(src, wanted, mut incoming_paths) else |_| {
         discard_archive(src, sums)
         return refuse("arm", "the staged archive is not a newc archive PAX reads; removed")
     }
@@ -485,6 +487,16 @@ fn arm(mut u: Up, reboot: bool) -> int {
     copy_range(src, found["/boot/pax@"] else 0, kn, "{work}/pax") else |_| { return refuse("arm", "the archive's /boot/pax cannot be read") }
     let new_rel = fs_read_text("{work}/release") else |_| ""
     let old_rel = fs_read_text("{u.root}/etc/pax-release") else |_| ""
+    let on = found[COMPONENT_ORDER] else -1
+    if on >= 0 {
+        copy_range(src, found["{COMPONENT_ORDER}@"] else 0, on, "{work}/order") else |_| {
+            return refuse("arm", "the archive's {COMPONENT_ORDER} cannot be read")
+        }
+    }
+    let new_order = if on < 0 { "" } else {
+        fs_read_text("{work}/order") else |_| { return refuse("arm", "the archive's {COMPONENT_ORDER} cannot be read") }
+    }
+    let (old_order, old_order_present) = read_component_order(u.root)
     let to = release_commit(new_rel)
     let from = release_commit(old_rel)
     if new_rel == old_rel {
@@ -503,6 +515,10 @@ fn arm(mut u: Up, reboot: bool) -> int {
     let (old_paths, paths_known) = arm_paths(u.root)
     let impact = compare_upgrade(old_rel, new_rel, old_paths, incoming_paths, paths_known)
     for word in impact_lines(impact) { print("pax-upgrade: arm: {word}") }
+    let order = compare_component_order(old_rel, new_rel, old_order, old_order_present, new_order, on >= 0)
+    for word in component_order_lines(order) { print("pax-upgrade: arm: {word}") }
+    if order.invalid.len != 0 { return refuse("arm", "invalid component order metadata; use the stick to review this image") }
+    if order.older != 0 { return refuse("arm", "a component would go back; use the stick to review and confirm a rollback") }
     if impact_requires_removals(impact) {
         var why = impact.other_kind
         if impact.missing.len != 0 {
@@ -548,10 +564,13 @@ fn arm(mut u: Up, reboot: bool) -> int {
     // Make sure nothing in the plan was read from transient contents of
     // the user-owned receipt. Use only the now-verified archive's bytes.
     var staged_paths = Map[str, bool]()
-    let trusted = newc_find(staged, ["/boot/pax", "/etc/pax-release", ENTRY], mut staged_paths) else |_| {
+    let trusted = newc_find(staged, wanted, mut staged_paths) else |_| {
         return refuse("arm", "the receipt changed while reading it; not armed")
     }
-    for pair in [["/boot/pax", "pax"], ["/etc/pax-release", "release"], [ENTRY, "entry"]] {
+    var verify = [["/boot/pax", "pax"], ["/etc/pax-release", "release"], [ENTRY, "entry"]]
+    if (trusted[COMPONENT_ORDER] else -1) != on { return refuse("arm", "the receipt changed while reading {COMPONENT_ORDER}; not armed") }
+    if on >= 0 { (mut verify).push([COMPONENT_ORDER, "order"]) }
+    for pair in verify {
         let n = trusted[pair[0]] else -1
         let at = trusted["{pair[0]}@"] else -1
         let scratch = "{work}/trusted-{pair[1]}"

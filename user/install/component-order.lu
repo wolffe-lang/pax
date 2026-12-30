@@ -1,0 +1,134 @@
+//! Compare each component's ordered revision in the same release stream.
+//! The order companion is separate from the legacy pax-release identity.
+
+const COMPONENT_ORDER: str = "/etc/pax-release-order"
+
+struct ComponentRank { rev: str, stream: str, seq: int }
+struct ComponentRanks { by: Map[str, ComponentRank], invalid: List[str] }
+struct ComponentOrder { older: int, same: int, newer: int, unknown: int, lines: List[str], invalid: List[str] }
+
+fn ranked_component(line: str) -> str {
+    let name = component_name(line)
+    if name == "kernel" then "" else name
+}
+
+fn component_revisions(release: str) -> Map[str, str] {
+    var result = Map[str, str]()
+    for line in release.lines() {
+        let name = ranked_component(line)
+        if name.len != 0 { result[name] = line.words()[1] }
+    }
+    result
+}
+
+fn order_revision(rev: str) -> bool {
+    if rev.len != 40 { return false }
+    for b in rev.bytes() {
+        let n = b as int
+        if (n < 48 || n > 57) && (n < 97 || n > 102) { return false }
+    }
+    true
+}
+
+fn order_token(s: str, slash: bool) -> bool {
+    if s.len == 0 { return false }
+    for b in s.bytes() {
+        let n = b as int
+        if !((n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 97 && n <= 122) ||
+            n == 45 || n == 46 || n == 95 || (slash && n == 47)) { return false }
+    }
+    true
+}
+
+// -1 unknown (the explicit unranked forms); -2 invalid; otherwise one-based.
+fn order_sequence(stream: str, number: str) -> int {
+    if stream == "local" { return if number == "-" then -1 else -2 }
+    if !stream.starts_with("https://github.com/") { return -2 }
+    let fields = stream[19..].split("#")
+    if fields.len != 2 { return -2 }
+    let repo = fields[0].split("/")
+    if repo.len != 2 || !order_token(repo[0], false) || !order_token(repo[1], false) || repo[1].ends_with(".git") { return -2 }
+    if fields[1] == "off-trunk" { return if number == "-" then -1 else -2 }
+    if !fields[1].starts_with("refs/heads/") || !order_token(fields[1][11..], true) { return -2 }
+    let seq = number.to_int() else |_| -2
+    if seq <= 0 || "{seq}" != number then -2 else seq
+}
+
+fn parse_component_order(text: str, present: bool, expected: Map[str, str], image: str) -> ComponentRanks {
+    var ranks = ComponentRanks { by: Map[str, ComponentRank](), invalid: List[str]() }
+    if !present { return ranks }
+    let lines = text.lines()
+    if lines.len == 0 || lines[0] != "pax-release-order v1" || !text.ends_with("\n") {
+        (mut ranks.invalid).push("invalid component order: {image}'s record has no v1 header or final newline")
+        return ranks
+    }
+    var prior = ""
+    for i in 1..lines.len {
+        let w = lines[i].words()
+        if w.len != 4 || lines[i] != "{w[0]} {w[1]} {w[2]} {w[3]}" {
+            (mut ranks.invalid).push("invalid component order: {image}'s row {i + 1} is malformed")
+            continue
+        }
+        let seq = order_sequence(w[2], w[3])
+        if prior >= w[0] || !order_revision(w[1]) || w[1] != (expected[w[0]] else "") || seq == -2 {
+            (mut ranks.invalid).push("invalid component order: {image}'s component {w[0]} is not a matching, unique ordered row")
+            continue
+        }
+        prior = w[0]
+        ranks.by[w[0]] = ComponentRank { rev: w[1], stream: w[2], seq: seq }
+    }
+    ranks
+}
+
+fn read_component_order(root: str) -> (str, bool) {
+    let path = "{root}{COMPONENT_ORDER}"
+    let st = fs_lstat(path) else |e| { return ("", "{e}" != "not_found") }
+    if st.len == 0 || st[0] != 0 { return ("", true) }
+    (fs_read_text(path) else |_| "", true)
+}
+
+fn compare_component_order(old_release: str, new_release: str, old_order: str, old_present: bool,
+                           new_order: str, new_present: bool) -> ComponentOrder {
+    let old_rev = component_revisions(old_release)
+    let new_rev = component_revisions(new_release)
+    let old = parse_component_order(old_order, old_present, old_rev, "the installed image")
+    let new = parse_component_order(new_order, new_present, new_rev, "the new image")
+    var result = ComponentOrder { older: 0, same: 0, newer: 0, unknown: 0, lines: List[str](), invalid: List[str]() }
+    for line in old.invalid { (mut result.invalid).push(line) }
+    for line in new.invalid { (mut result.invalid).push(line) }
+    if result.invalid.len != 0 { return result }
+    var visited = Map[str, bool]()
+    var downgrades = List[str]()
+    let absent = ComponentRank { rev: "", stream: "", seq: -1 }
+    for line in old_release.lines() {
+        let name = ranked_component(line)
+        if name.len == 0 || (new_rev[name] else "").len == 0 || (visited[name] else false) { continue }
+        visited[name] = true
+        let before = old.by[name] else absent
+        let after = new.by[name] else absent
+        if before.seq < 0 || after.seq < 0 || before.stream != after.stream {
+            result.unknown += 1
+            (mut result.lines).push("component order unknown: {name}")
+        } else if before.seq == after.seq && before.rev != after.rev {
+            (mut result.invalid).push("invalid component order: {name} reuses sequence {after.seq} for {before.rev} and {after.rev}")
+        } else if before.seq != after.seq && before.rev == after.rev {
+            (mut result.invalid).push("invalid component order: {name} gives {before.rev} two sequences ({before.seq} and {after.seq})")
+        } else if after.seq < before.seq {
+            result.older += 1
+            (mut downgrades).push("component downgrade: {name} {before.rev} ({before.seq}) -> {after.rev} ({after.seq})")
+        } else if after.seq == before.seq {
+            result.same += 1
+        } else {
+            result.newer += 1
+        }
+    }
+    for line in downgrades { (mut result.lines).push(line) }
+    result
+}
+
+fn component_order_lines(order: ComponentOrder) -> List[str] {
+    var lines = ["component order: {order.older} older, {order.same} unchanged, {order.newer} newer, {order.unknown} unknown"]
+    for word in order.lines { (mut lines).push(word) }
+    for word in order.invalid { (mut lines).push(word) }
+    lines
+}
