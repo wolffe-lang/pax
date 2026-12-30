@@ -34,6 +34,9 @@
 //! - one line names the clock and the rate: `timer: LAPIC calibrated by
 //!   HPET|PM|PIT divide16 <rate> Hz, tick 100 Hz vector 32; PIT IRQ
 //!   masked`.
+//! **Readings between interrupts.** fine.lu publishes each extended sample
+//! and interpolates on a checked TSC. The interrupt count is independent
+//! of the elapsed whole periods. Only deadlines still use whole periods.
 //! **A relative wait's tick from the TSC.** `after_ns` puts a relative
 //! deadline inside the current tick (pax#852) from the nanoseconds since
 //! CPU 0's last tick. Read from the clock that is an HPET read, three

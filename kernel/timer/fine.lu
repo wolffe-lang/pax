@@ -118,6 +118,10 @@ fn next_line(c: u64, reference: u64, m: u64) -> (u64, u64) {
         unsafe { checked_cpus = 1 }
         return (reference, 0)
     }
+    slew(pivot, reference, m)
+}
+
+fn slew(pivot: u64, reference: u64, m: u64) -> (u64, u64) {
     let correction = m * apart(pivot, reference) / PERIOD_NS
     let adjust = if correction > m / 1024 { m / 1024 } else { correction }
     (pivot, if pivot > reference { m - adjust } else { m + adjust })

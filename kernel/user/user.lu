@@ -1608,8 +1608,6 @@ const PR_GET_NAME: u64 = 16 // uapi linux/prctl.h
 const TIMER_ABSTIME: u64 = 1
 const NS_PER_SEC: u64 = 1000000000
 const CLOCK_REALTIME: u64 = 0 // uapi linux/time.h
-// CLOCK_* read the tick count times kernel/timer's PERIOD_NS, so they
-// advance 10 ms at a time.
 const GETRANDOM_MAX: u64 = 0x1ffffff // Linux's per-call cap, 33554431
 const GETRANDOM_CHUNK: u64 = 16384 // px131: getrandom(2)'s bytes a call
 
