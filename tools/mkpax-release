@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write /etc/pax-release and its banner from this image's inputs.
 
-Usage: tools/mkpax-release [--latest RESOLUTION] KERNEL.elf OUT/pax-release
+Usage: tools/mkpax-release [--kind dev|release] [--latest RESOLUTION] KERNEL.elf OUT/pax-release
 Rows are name revision digest. User .pin digests hash the complete pin
 record, including any archive/binary/toolchain digests it names (not a
 claim to hash a built program). Games and their engines use the catalog's
@@ -20,6 +20,7 @@ every pinned row (wolf, clef, the games, the packages) stays as it is. The
 resolution's checkout line must be this HEAD.
 """
 from pathlib import Path
+import argparse
 import hashlib
 import os
 import re
@@ -37,12 +38,13 @@ def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT), *args], text=True).strip()
 
 def main():
-    argv, resolution = sys.argv[1:], None
-    if len(argv) == 4 and argv[0] == '--latest':
-        resolution, argv = Path(argv[1]), argv[2:]
-    if len(argv) != 2:
-        raise ValueError('usage: mkpax-release [--latest RESOLUTION] KERNEL.elf OUT/pax-release')
-    kernel, output = map(Path, argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--kind', choices=('dev', 'release'), default='dev')
+    parser.add_argument('--latest', type=Path, metavar='RESOLUTION')
+    parser.add_argument('kernel', type=Path, metavar='KERNEL.elf')
+    parser.add_argument('output', type=Path, metavar='OUT/pax-release')
+    args = parser.parse_args()
+    kernel, output, resolution = args.kernel, args.output, args.latest
     commit = git('rev-parse', 'HEAD')
     epoch = os.environ.get('SOURCE_DATE_EPOCH', git('log', '-1', '--format=%ct'))
     if not re.fullmatch(r'[0-9]+', epoch):
@@ -102,6 +104,12 @@ def main():
         if 'pax' not in rows:
             raise ValueError(f'{resolution} has no checkout line')
         rows['latest'] = ('resolved', sha(resolution))
+    # The release archive omits the native compiler and linker. Its std
+    # remains the library for lupin; wolf's own compiler std ships with wolf.
+    if args.kind == 'release':
+        for name in ('wolf', 'ligature'):
+            rows.pop(name)
+    rows['image-kind'] = (args.kind, '-')
     data = ''.join(f'{name} {rev} {digest}\n' for name, (rev, digest) in sorted(rows.items()))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(data)

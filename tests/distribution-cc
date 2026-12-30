@@ -67,6 +67,9 @@ def run():
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'disktools/paxpart', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
             put(identity / name)
+        put(identity / 'pax-release', b'image-kind dev -\n')
+        put(identity / 'release-identity/pax-release', b'image-kind release -\n')
+        put(identity / 'release-identity/pax-banner')
         for cmd in ('mount', 'umount'):
             put(identity / 'mount' / cmd)
         put(identity / 'mount/sums.txt', f'mount {fixture_digest} 8\numount {fixture_digest} 8\n'.encode())
@@ -100,6 +103,7 @@ def run():
                  patch.object(subprocess, 'run', unrelated_builder):
                 main()
             packed = codec['read_cpio'](output.read_bytes())
+            assert packed['etc/pax-release'][3] == f'image-kind {variant} -\n'.encode(), 'packed the other kind of release identity'
             checker = runpy.run_path(str(ROOT / 'tests/distribution'))
             checker['check_paxage_root']({name: ([0, mode, uid, gid], data)
                                          for name, (mode, uid, gid, data) in packed.items()})

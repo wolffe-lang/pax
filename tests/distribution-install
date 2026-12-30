@@ -101,8 +101,8 @@ for firmware in bios uefi; do
         --type "$out/installed-$firmware.keys" --prompt '$ ' --marker 'halt|PANIC .*' \
         "$disk" > "$out/installed-$firmware.halt.log" 2>&1
     part_row installed "$out/installed-$firmware.serial.log" "release/$firmware"
-    python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" "$out/installed-$firmware.serial.log" "$out/pax-release" --profile ext3 --instance "$firmware"
-    python3 -I - "$out/installed-$firmware.serial.log" "$out/pax-release" <<'PY'
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" "$out/installed-$firmware.serial.log" "$out/release-identity/pax-release" --profile ext3 --instance "$firmware"
+    python3 -I - "$out/installed-$firmware.serial.log" "$out/release-identity/pax-release" <<'PY'
 from pathlib import Path
 import re,sys
 raw=Path(sys.argv[1]).read_bytes(); text=re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]',b'',raw).replace(b'\r',b'')

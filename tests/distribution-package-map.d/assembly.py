@@ -85,6 +85,8 @@ def replay(repo, work, reference=None, paxpart=None, mount_pair=None):
                  'boot/pax', 'boot/limine/limine-bios.sys', 'boot/EFI/BOOT/BOOTX64.EFI',
                  'boot/limine/limine.conf', 'payload/games/pack', 'pax-release', 'pax-banner']:
         write(identity / path)
+    write(identity / 'release-identity/pax-release')
+    write(identity / 'release-identity/pax-banner')
     mount_sums = []
     for cmd in ('mount', 'umount'):
         data = (mount_pair / cmd).read_bytes() if mount_pair else ('built-'+cmd).encode()

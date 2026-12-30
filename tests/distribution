@@ -59,11 +59,14 @@ def check(blob):
         rows[name] = (fields, data)
     assert not blob[o:].strip(b'\0'), 'image-trailing-data'
     sha = lambda b: hashlib.sha256(b).hexdigest()
+    release_identity = identity if variant == 'dev' else identity / 'release-identity'
     release = rows['etc/pax-release'][1]
-    assert release == (identity / 'pax-release').read_bytes(), 'image-release-pins'
+    assert release == (release_identity / 'pax-release').read_bytes(), 'image-release-pins'
     release_rows = {line.split()[0]: line.split()[1:] for line in release.decode().splitlines()}
     assert release_rows['kernel'][1] == sha(kernel.read_bytes()), 'image-kernel'
-    assert rows['etc/pax-banner'][1] == (identity / 'pax-banner').read_bytes(), 'image-banner'
+    assert release_rows['image-kind'] == [variant, '-'], 'image-kind'
+    assert ('wolf' in release_rows) == (variant == 'dev'), 'image-wolf-release-line'
+    assert rows['etc/pax-banner'][1] == (release_identity / 'pax-banner').read_bytes(), 'image-banner'
     assert sha(release)[:8].encode() in rows['etc/pax-banner'][1], 'image-banner-digest'
     assert rows['bin/pax-release'][0][1] == 0o100755, 'image-release-command'
     for line in rows['etc/pax-files.sha256'][1].decode().splitlines():
@@ -284,9 +287,10 @@ def check(blob):
     # lld stays the default: no image's /etc/shrc exports WOLF_LD.
     for path in ('usr/bin/ligature', 'usr/lib/wolf/ligature'):
         assert (path in rows) == (variant == 'dev'), 'image-ligature-' + ('missing' if variant == 'dev' else 'in-release')
-    assert 'ligature' in release_rows and release_rows['ligature'][0] == next(
-        l.split('=', 1)[1] for l in (ROOT/'user/ligature.pin').read_text().splitlines() if l.startswith('LIGATURE_REV=')), 'image-ligature-release-line'
+    assert ('ligature' in release_rows) == (variant == 'dev'), 'image-ligature-release-line'
     if variant == 'dev':
+        assert release_rows['ligature'][0] == next(
+            l.split('=', 1)[1] for l in (ROOT/'user/ligature.pin').read_text().splitlines() if l.startswith('LIGATURE_REV=')), 'image-ligature-release-revision'
         link = rows['usr/bin/ligature']
         assert link[0][1] == 0o120777 and link[0][2:4] == [0, 0] and link[1] == b'../lib/wolf/ligature', 'image-ligature-link'
         fields, data = rows['usr/lib/wolf/ligature']

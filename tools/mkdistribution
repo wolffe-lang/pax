@@ -166,7 +166,8 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$PAX_ROOT" log -1 --form
 "$PAX_ROOT/tools/fetch-limine" >&2
 elf=$("$PAX_ROOT/tools/build-kernel" --release --src "$PAX_ROOT/kernel/kmain_console.lu" "$out/kernel")
 [ "$(git -C "$PAX_ROOT" rev-parse HEAD)" = "$head" ] || die 'checkout moved while building kernel'
-"$PAX_ROOT/tools/mkpax-release" ${release_args[@]+"${release_args[@]}"} "$elf" "$out/pax-release"
+"$PAX_ROOT/tools/mkpax-release" --kind dev ${release_args[@]+"${release_args[@]}"} "$elf" "$out/pax-release"
+"$PAX_ROOT/tools/mkpax-release" --kind release ${release_args[@]+"${release_args[@]}"} "$elf" "$out/release-identity/pax-release"
 # Installer and formatters are built from this same checkout, not the old ISO.
 "$PAX_ROOT/tools/mkinstall" "$out/installer"
 "$PAX_ROOT/tools/mkinstall" "$out/installer" upgrade # px115: pax-upgrade, beside it

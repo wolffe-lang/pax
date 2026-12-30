@@ -57,9 +57,9 @@ from pathlib import Path
 import hashlib,re,sys
 log,out=map(Path,sys.argv[1:]);data=log.read_bytes()
 text=re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]',b'',data).replace(b'\r',b'')
-lines=text.splitlines(); release=(out/'pax-release').read_bytes()
+lines=text.splitlines(); identity=out/'release-identity'; release=(identity/'pax-release').read_bytes()
 for line in release.splitlines():assert line in lines,('USB release row',line)
-for line in [(out/'pax-banner').read_bytes().strip(),b'PX82-PID=1',b'42',b'PX82-FLOAT=1.12',b'PX82-PCRE=2',b'PX82-INSTALLER=0',b'PX82-END',hashlib.sha256(release).hexdigest().encode()+b'  /etc/pax-release',b'PAX: init /bin/env ended with status 0; nothing left to run']:
+for line in [(identity/'pax-banner').read_bytes().strip(),b'PX82-PID=1',b'42',b'PX82-FLOAT=1.12',b'PX82-PCRE=2',b'PX82-INSTALLER=0',b'PX82-END',hashlib.sha256(release).hexdigest().encode()+b'  /etc/pax-release',b'PAX: init /bin/env ended with status 0; nothing left to run']:
     assert line in lines,('USB command row',line)
 assert re.search(rb'(?m)^boot: /boot/initramfs.cpio from a disk: partition 1, GPT disk [0-9a-f-]+, partition [0-9a-f-]+$',text)
 assert b'PANIC ' not in text
