@@ -239,7 +239,7 @@ print('PASS S9: upgrade.py uses the helpers and U2 creates /var/log')
 
 # The real producer must give the disk-boot instruction, only for the interactive stick.
 producer = (root / 'user/install/upgrade.lu').read_text()
-completion = producer[producer.index('say(mut lg, "Upgrade complete:'):]
+completion = producer[producer.index('say(mut lg, "Upgrade complete'):]
 need('Shut down, remove the USB stick, then start from the upgraded disk.' in completion,
      'S-boot-guidance', 'the completed upgrade does not tell the person to remove the stick')
 need(completion.index('if armed { return 0 }') < completion.index('Shut down, remove the USB stick'),

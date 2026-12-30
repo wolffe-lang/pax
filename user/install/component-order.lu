@@ -133,7 +133,7 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
         } else if after < before {
             result.older += 1
             (mut downgrades).push("component downgrade: {name} {before_rev} ({before}) -> {after_rev} ({after})")
-            (mut stick_downgrades).push("Downgrade: {name}, installed {before_rev[..12]} -> USB {after_rev[..12]}.")
+            (mut stick_downgrades).push("Downgrade: {name}, installed {before_rev[0..12]} -> USB {after_rev[0..12]}.")
         } else if after == before {
             result.same += 1
         } else {
