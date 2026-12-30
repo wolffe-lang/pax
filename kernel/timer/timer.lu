@@ -204,7 +204,12 @@ pub fn start() {
     apic.write(0x320, (0x10000 | MASTER_BASE) as u32)
     apic.write(0x3e0, 3)
     apic.write(0x380, 0xffffffff)
+    let n0 = clock.now_ns()
+    let c0 = stamp()
     let rate = calibrate()
+    let n1 = clock.now_ns()
+    let c1 = stamp()
+    set_charge_rate(n0, n1, c0, c1)
     if rate < 100 || rate / 100 > 0xffffffff { panic.fail("timer: LAPIC calibration rate", rate) }
     unsafe { measured_hz = rate; lapic_started = true }
     apic.write(0x320, (0x20000 | MASTER_BASE) as u32)

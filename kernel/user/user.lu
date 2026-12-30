@@ -1965,6 +1965,8 @@ fn is_wall(clk: u64) -> bool {
 /// A changed publication or a serialized device returns CLOCK_RETRY.
 pub const CLOCK_RETRY: u64 = 0xffffffffffffffff // timer.RETRY, not a time
 pub fn clock_ns(clk: u64) -> u64 {
+    if clk == 2 { return sched.process_ns() }
+    if clk == 3 { return sched.thread_ns() }
     let ns = timer.try_mono()
     if ns == CLOCK_RETRY { return CLOCK_RETRY }
     if is_wall(clk) { epoch_ns() + ns } else { ns }
@@ -1973,6 +1975,7 @@ pub fn clock_ns(clk: u64) -> u64 {
 /// Only outside a permit: an interrupted sample, or the PIT's shared latch.
 fn finish_clock(clk: u64, value: u64) -> u64 {
     if value != CLOCK_RETRY { return value }
+    if clk == 2 { return sched.process_ns_held() }
     let ns = timer.mono_ns()
     if is_wall(clk) { epoch_ns() + ns } else { ns }
 }
@@ -1983,7 +1986,7 @@ fn clock_getres(clk: u64, tp: u64) -> u64 {
     if tp == 0 { return 0 }
     let pml4 = paging.live()
     if !uaccess.writable(pml4, tp, 16) { return NEG_EFAULT }
-    let step = timer.mono_step()
+    let step = if clk == 3 { timer.charged_step() } else { timer.mono_step() }
     uaccess.put(pml4, tp, 0, 8)
     uaccess.put(pml4, tp + 8, step, 8)
     0

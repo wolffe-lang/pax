@@ -182,3 +182,34 @@ pub fn try_mono() -> u64 {
     if load_sample(SEQ) != seq || value == RETRY { return RETRY }
     raise_floor(seen, value)
 }
+
+// Thread charges are local cycle differences. Fix their scale before any
+// user code, over all the windows already taken to calibrate the LAPIC.
+var charge_rate: u64 = 0
+
+fn set_charge_rate(start_ns: u64, end_ns: u64, start_c: u64, end_c: u64) {
+    if end_ns <= start_ns || end_c <= start_c { return }
+    var ns = end_ns - start_ns
+    var cycles = end_c - start_c
+    while ns >= 0x8000000000 { ns = ns >> 1; cycles = cycles >> 1 }
+    if cycles == 0 { return }
+    let m = (ns << 24) / cycles
+    // # Safety: only timer.start writes this, before releasing any AP.
+    unsafe { charge_rate = if m == 0 { 1 } else if m > 0x100000000 { 0x100000000 } else { m } }
+}
+
+/// Convert accumulated local cycles without overflowing the fractional product.
+pub fn charged_ns(c: u64) -> u64 {
+    // # Safety: fixed during boot.
+    let m = unsafe { charge_rate }
+    let tail = (c & 0xffffff) * m >> 24
+    if m != 0 && c >> 24 > (RETRY - 1 - tail) / m { return RETRY - 1 }
+    (c >> 24) * m + tail
+}
+
+/// One charged cycle, in integral nanoseconds.
+pub fn charged_step() -> u64 {
+    // # Safety: as charged_ns.
+    let m = unsafe { charge_rate }
+    (m + Q24 - 1) / Q24
+}
