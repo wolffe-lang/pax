@@ -12,6 +12,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   before a prompt. In a name, a key without a letter (Delete, an arrow, F1, Escape, Tab) adds nothing, so the line shows what
   is read. In a password every byte typed after the prompt still counts. Backspace takes a whole letter, é too; before, it left
   half of one and the answer was thrown away. `sudo -S` and other input that is no terminal are read as before (pax#1232).
+  The live medium's login does the same with the shell it has: `root` after an early Delete is `root`.
 
 - **A read waits for its inode and block map off the kernel lock, as it does for its data.** One that was missing from the cache was
   read in place with the lock held, behind whatever the disk was doing, a flush included, and every other processor that
