@@ -673,7 +673,7 @@ fn inode_free(i: u64) {
 
 /// One more holder of inode `i` (an open file, a working directory).
 pub fn hold(i: u64) {
-    if ig(i, I_REFS) == 0 { moved(share(i), 0) }
+    if ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 { moved(share(i), 0) }
     ip(i, I_REFS, ig(i, I_REFS) + 1)
 }
 
@@ -684,7 +684,7 @@ pub fn release(i: u64) {
     if r > 0 {
         ip(i, I_REFS, r - 1)
     }
-    if r == 1 { moved(0, share(i)) }
+    if r == 1 && ig(i, I_BLOCKS) != 0 { moved(0, share(i)) }
     if r <= 1 && ig(i, I_NLINK) == 0 {
         if on_volume(i) {
             vgone(i) // px63: off the disk with its last holder
