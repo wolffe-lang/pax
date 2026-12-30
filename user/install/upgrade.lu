@@ -290,6 +290,35 @@ fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
     hash_file("{work}/esp-{n}.out") else |_| "absent"
 }
 
+fn esp_failure(work: str, tag: str, op: str, path: str, status: int) -> str {
+    let err = (fs_read_text("{work}/{tag}.err") else |_| "").trim()
+    if err.len == 0 then "paxfat {op} {path} exited {status}" else "paxfat {op} {path} exited {status}: {err}"
+}
+
+/// The whole ordered ESP plan compared with its current free clusters. A
+/// source already present byte-for-byte is not written by esp_write.
+fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> str {
+    var args = ["--offset", "{ESP_START}", "plan", dev]
+    var n = 0
+    for e in files {
+        n += 1
+        if esp_sha(dev, e[1], tools, work, n) != file_sha(e[0]) {
+            (mut args).push(e[0])
+            (mut args).push(e[1])
+        }
+    }
+    if args.len == 4 { return "" }
+    let (status, text) = tool("{tools}/paxfat", args, work, "esp-plan")
+    if status != 0 { return "{dev}'s EFI partition: {esp_failure(work, "esp-plan", "plan", dev, status)}" }
+    let fields = text.words()
+    if fields.len != 3 || fields[0] != "space" { return "{dev}'s EFI partition: unexpected paxfat plan output" }
+    let need = fields[1].to_int() else |_| -1
+    let have = fields[2].to_int() else |_| -1
+    if need < 0 || have < 0 { return "{dev}'s EFI partition: invalid paxfat space counts" }
+    if need > have { return "{dev}'s EFI partition: esp-space: need {need} bytes, have {have}" }
+    ""
+}
+
 /// `src`'s bytes at the ESP's `dst`, made or replaced, and read back: "" or why not. paxfat replaces only
 /// a file that is there; one that was lost is made again, with its directories. `n` names the scratch files.
 fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str {
@@ -298,16 +327,20 @@ fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str
     if have == want { return "" }
     let op = if have == "absent" then "copy" else "replace"
     if have == "absent" {
-        // Its directories, those that are not there yet (an error for one that is: ignored, the copy decides).
+        // Re-create missing parents. A parent already there is not a failure.
         var parent = ""
         let parts = dst.split("/")
         for k in 1..parts.len - 1 {
             parent += "/{parts[k]}"
-            let (_s, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], work, "esp-mkdir")
+            let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], work, "esp-mkdir")
+            if status != 0 {
+                let err = (fs_read_text("{work}/esp-mkdir.err") else |_| "").trim()
+                if err != "paxfat: exists" { return esp_failure(work, "esp-mkdir", "mkdir", parent, status) }
+            }
         }
     }
     let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], work, "esp-put")
-    if status != 0 { return "paxfat {op} {dst} exited {status}" }
+    if status != 0 { return esp_failure(work, "esp-put", op, dst, status) }
     let back = esp_sha(dev, dst, tools, work, n)
     if back != want { return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}" }
     ""
@@ -735,6 +768,8 @@ fn upgrade_main(o: Options, work: str) -> int {
     if free < 0 || need > free || p.paths > inodes {
         return stop(mut lg, "pax-install: upgrade refused: too little space on {dev}'s root: {need} bytes and {p.paths} inode(s) needed, {free} bytes and {inodes} inode(s) free")
     }
+    let esp_why = esp_space(dev, p.esp, o.tools, work)
+    if esp_why.len != 0 { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
     // The confirmation: the line, typed exactly (R-px93-3).
     let seed = if o.seed.len == 0 then upgrade_seed() else o.seed
     let token = "UPGRADE {dev} {d.model} {d.serial} {seed}"

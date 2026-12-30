@@ -394,6 +394,11 @@ fn declared_root(text: str, uuid: str) -> str {
 
 // --- arm ----------------------------------------------------------------------------------------
 
+fn discard_archive(path: str, sums: str) {
+    fs_remove(path) else |_| {}
+    fs_remove(sums) else |_| {}
+}
+
 fn arm(mut u: Up, reboot: bool) -> int {
     if !is_root() {
         return refuse("arm", "it needs root: printf '%s\\n' \"$PASSWORD\" | sudo -k -S -p '' pax-upgrade arm")
@@ -450,6 +455,61 @@ fn arm(mut u: Up, reboot: bool) -> int {
     if free < need {
         return refuse("arm", "too little space on {dev}'s root: the upgrade writes up to {need} bytes beside the {size}-byte archive, and {free} are free")
     }
+    // Read from the receipt before moving it onto the installed root. The
+    // verification after the move still stands: the user owns this receipt.
+    let received_hash = hash_file(src) else |_| "unreadable"
+    if received_hash != digest {
+        discard_archive(src, sums)
+        return refuse("arm", "the received archive read back has sha256 {received_hash}, not the {digest} it was received with; removed: send it again")
+    }
+    // The archive's own kernel, release and entry.
+    let found = newc_find(src, ["/boot/pax", "/etc/pax-release", ENTRY]) else |_| {
+        discard_archive(src, sums)
+        return refuse("arm", "the staged archive is not a newc archive PAX reads; removed")
+    }
+    let kn = found["/boot/pax"] else -1
+    let rn = found["/etc/pax-release"] else -1
+    let en = found[ENTRY] else -1
+    if kn < 0 || rn < 0 {
+        discard_archive(src, sums)
+        return refuse("arm", "the archive holds no /boot/pax or no /etc/pax-release: not a PAX stick's archive; removed")
+    }
+    if en < 0 {
+        discard_archive(src, sums)
+        return refuse("arm", "the archive carries no {ENTRY}, so it cannot be booted unattended: upgrade with its stick; removed")
+    }
+    copy_range(src, found["/etc/pax-release@"] else 0, rn, "{work}/release") else |_| { return refuse("arm", "the archive's /etc/pax-release cannot be read") }
+    copy_range(src, found["{ENTRY}@"] else 0, en, "{work}/entry") else |_| { return refuse("arm", "the archive's {ENTRY} cannot be read") }
+    copy_range(src, found["/boot/pax@"] else 0, kn, "{work}/pax") else |_| { return refuse("arm", "the archive's /boot/pax cannot be read") }
+    let new_rel = fs_read_text("{work}/release") else |_| ""
+    let old_rel = fs_read_text("{u.root}/etc/pax-release") else |_| ""
+    let to = release_commit(new_rel)
+    let from = release_commit(old_rel)
+    if new_rel == old_rel {
+        discard_archive(src, sums)
+        return refuse("arm", "the archive is the image already installed ({to}); nothing to upgrade; removed")
+    }
+    let new_epoch = release_epoch(new_rel)
+    let old_epoch = release_epoch(old_rel)
+    if new_epoch >= 0 && old_epoch >= 0 && new_epoch < old_epoch {
+        discard_archive(src, sums)
+        return refuse("arm", "an older image: {to} was built at {new_epoch} (source-date-epoch), the installed {from} at {old_epoch}; removed")
+    }
+    if new_epoch < 0 || old_epoch < 0 {
+        print("pax-upgrade: arm: {if old_epoch < 0 then "the installed" else "the archive's"} /etc/pax-release has no source-date-epoch; its age is not checked")
+    }
+    let template = fs_read_text("{work}/entry") else |_| ""
+    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf, profile) // px162: the root's own (checked above)
+    if conf_why.len != 0 {
+        discard_archive(src, sums)
+        return refuse("arm", "{conf_why}; removed")
+    }
+    let targets = "{allow_line(model, serial)}\n"
+    durable_text("{work}/targets", targets) else |_| { return refuse("arm", "{work}/targets could not be written") }
+    durable_text("{work}/limine.conf.armed", armed_text_conf) else |_| { return refuse("arm", "{work}/limine.conf.armed could not be written") }
+    let files = [["{work}/pax", ESP_KERNEL], ["{work}/targets", ESP_TARGETS], ["{work}/limine.conf.armed", ESP_CONF]]
+    let esp_why = esp_space(dev, files, u.tools, work)
+    if esp_why.len != 0 { return refuse("arm", esp_why) }
     // Staged: renamed into root's directory, made root's, read back.
     let staged = "{st}/staged/archive"
     for d in ["{u.root}/var/lib", st, "{st}/staged"] {
@@ -472,50 +532,22 @@ fn arm(mut u: Up, reboot: bool) -> int {
         fs_remove("{st}/staged.sha256") else |_| {}
         return refuse("arm", "the staged archive read back has sha256 {back}, not the {digest} it was received with; removed: send it again")
     }
-    // The archive's own kernel, release and entry.
-    let found = newc_find(staged, ["/boot/pax", "/etc/pax-release", ENTRY]) else |_| {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "the staged archive is not a newc archive PAX reads; removed")
+    // Make sure nothing in the plan was read from transient contents of
+    // the user-owned receipt. Use only the now-verified archive's bytes.
+    let trusted = newc_find(staged, ["/boot/pax", "/etc/pax-release", ENTRY]) else |_| {
+        return refuse("arm", "the receipt changed while reading it; not armed")
     }
-    let kn = found["/boot/pax"] else -1
-    let rn = found["/etc/pax-release"] else -1
-    let en = found[ENTRY] else -1
-    if kn < 0 || rn < 0 {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "the archive holds no /boot/pax or no /etc/pax-release: not a PAX stick's archive; removed")
-    }
-    if en < 0 {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "the archive carries no {ENTRY}, so it cannot be booted unattended: upgrade with its stick; removed")
-    }
-    copy_range(staged, found["/etc/pax-release@"] else 0, rn, "{work}/release") else |_| { return refuse("arm", "the archive's /etc/pax-release cannot be read") }
-    copy_range(staged, found["{ENTRY}@"] else 0, en, "{work}/entry") else |_| { return refuse("arm", "the archive's {ENTRY} cannot be read") }
-    copy_range(staged, found["/boot/pax@"] else 0, kn, "{work}/pax") else |_| { return refuse("arm", "the archive's /boot/pax cannot be read") }
-    let new_rel = fs_read_text("{work}/release") else |_| ""
-    let old_rel = fs_read_text("{u.root}/etc/pax-release") else |_| ""
-    let to = release_commit(new_rel)
-    let from = release_commit(old_rel)
-    if new_rel == old_rel {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "the archive is the image already installed ({to}); nothing to upgrade; removed")
-    }
-    let new_epoch = release_epoch(new_rel)
-    let old_epoch = release_epoch(old_rel)
-    if new_epoch >= 0 && old_epoch >= 0 && new_epoch < old_epoch {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "an older image: {to} was built at {new_epoch} (source-date-epoch), the installed {from} at {old_epoch}; removed")
-    }
-    if new_epoch < 0 || old_epoch < 0 {
-        print("pax-upgrade: arm: {if old_epoch < 0 then "the installed" else "the archive's"} /etc/pax-release has no source-date-epoch; its age is not checked")
-    }
-    let template = fs_read_text("{work}/entry") else |_| ""
-    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf, profile) // px162: the root's own (checked above)
-    if conf_why.len != 0 {
-        fs_remove(staged) else |_| {}
-        return refuse("arm", "{conf_why}; removed")
+    for pair in [["/boot/pax", "pax"], ["/etc/pax-release", "release"], [ENTRY, "entry"]] {
+        let n = trusted[pair[0]] else -1
+        let at = trusted["{pair[0]}@"] else -1
+        let scratch = "{work}/trusted-{pair[1]}"
+        if n < 0 || at < 0 { return refuse("arm", "the receipt changed while reading {pair[0]}; not armed") }
+        copy_range(staged, at, n, scratch) else |_| { return refuse("arm", "the staged {pair[0]} cannot be read; not armed") }
+        let want = file_sha("{work}/{pair[1]}")
+        if want == "-" || want != file_sha(scratch) { return refuse("arm", "the receipt changed while reading {pair[0]}; not armed") }
     }
     // The writes, each read back; the configuration last.
-    let fails = arm_writes(u, st, dev, conf, armed_text_conf, model, serial)
+    let fails = arm_writes(u, st, dev, conf, armed_text_conf)
     if fails.len != 0 { return refuse("arm", "{fails}; not armed") }
     let rec = Armed {
         sha256: digest,
@@ -556,14 +588,13 @@ fn arm(mut u: Up, reboot: bool) -> int {
 /// Everything the arm writes before its record and the configuration: the attempts file, the
 /// configurations saved (the installed one, for a disarm; the armed one, for a re-arm), the ESP's
 /// kernel and targets line. "" or why not.
-fn arm_writes(u: Up, st: str, dev: str, conf: str, armed: str, model: str, serial: str) -> str {
+fn arm_writes(u: Up, st: str, dev: str, conf: str, armed: str) -> str {
     durable_text("{st}/attempts", ATTEMPTS_ZERO) else |_| { return "{st}/attempts could not be written" }
     fs_set_mode("{st}/attempts", 420) else |_| {}
     durable_text("{st}/limine.conf.installed", conf) else |_| { return "{st}/limine.conf.installed could not be written" }
     durable_text("{st}/limine.conf.armed", armed) else |_| { return "{st}/limine.conf.armed could not be written" }
     let kw = esp_put(u, dev, "{u.work}/pax", ESP_KERNEL, 7)
     if kw.len != 0 { return kw }
-    durable_text("{u.work}/targets", "{allow_line(model, serial)}\n") else |_| { return "{u.work}/targets could not be written" }
     esp_put(u, dev, "{u.work}/targets", ESP_TARGETS, 8)
 }
 
