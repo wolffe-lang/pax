@@ -469,6 +469,72 @@ def rows():
     installed_manifest.unlink()
     installed_manifest.parent.rmdir()
     (R / 'etc/pax-release').write_text(old_rel)
+    # Order belongs to individual component streams, not the image epoch.
+    order_path = 'etc/pax-release-order'
+    old_revisions = {'wolf': '1' * 40, 'pelt': '2' * 40}
+    new_revisions = {'wolf': '3' * 40, 'pelt': '4' * 40}
+    urls = {'wolf': 'https://github.com/wolffe-lang/wolf-lang', 'pelt': 'https://github.com/wolffe-lang/pelt'}
+
+    def component_release(rel, revs):
+        return (rel + 'image-kind dev -\n' + ''.join(f'{n} {rev} {"b" * 64}\n' for n, rev in sorted(revs.items()))).encode()
+
+    def order(revs, counts):
+        if counts is None:
+            return None
+        return ('pax-release-order v1\n' + ''.join(
+            f'{n} {rev} {urls[n]}#{"off-trunk" if counts[n] is None else "refs/heads/trunk"} '
+            f'{"-" if counts[n] is None else counts[n]}\n' for n, rev in sorted(revs.items()))).encode()
+
+    installed_order = R / order_path
+    original_disk_sha = disk_sha(disk)
+    for rid, old_counts, newer_ids, new_counts, should_arm, words in [
+        ('P40 arm-all-older', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': 9, 'pelt': 19}, False,
+         [f'component downgrade: wolf {old_revisions["wolf"]} (10) -> {new_revisions["wolf"]} (9)',
+          f'component downgrade: pelt {old_revisions["pelt"]} (20) -> {new_revisions["pelt"]} (19)']),
+        ('P41 arm-one-older', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': 9, 'pelt': 21}, False,
+         [f'component downgrade: wolf {old_revisions["wolf"]} (10) -> {new_revisions["wolf"]} (9)']),
+        ('P42 arm-rebuilt-same-order', {'wolf': 10, 'pelt': 20}, old_revisions, {'wolf': 10, 'pelt': 20}, True,
+         ['component order: 0 older, 2 unchanged, 0 newer, 0 unknown']),
+        ('P43 arm-legacy-order-unknown', None, new_revisions, None, True,
+         ['component order unknown: wolf', 'component order unknown: pelt']),
+        ('P44 arm-off-trunk-order-unknown', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': None, 'pelt': 21}, True,
+         ['component order unknown: wolf', 'component order: 0 older, 0 unchanged, 1 newer, 1 unknown']),
+        ('P45 arm-invalid-reused-sequence', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': 10, 'pelt': 21}, False,
+         ['invalid component order: wolf reuses sequence 10']),
+        ('P46 arm-components-newer', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': 11, 'pelt': 21}, True,
+         ['component order: 0 older, 0 unchanged, 2 newer, 0 unknown']),
+    ]:
+        (R / 'etc/pax-release').write_bytes(component_release(old_rel, old_revisions))
+        installed_order.unlink(missing_ok=True)
+        if old_counts is not None:
+            installed_order.write_bytes(order(old_revisions, old_counts))
+        candidate = dict(base, **{'etc/pax-release': component_release(new_rel, newer_ids)})
+        if new_counts is not None:
+            candidate[order_path] = order(newer_ids, new_counts)
+        order_disk = T / 'order.img'
+        must(['cp', '--sparse=always', disk, order_disk])
+        arch['order'] = T / 'order.cpio'
+        arch['order'].write_bytes(newc(candidate))
+        rr = receive('order')
+        receipt = {f.name: f.read_bytes() for f in rdir.iterdir()}
+        before = disk_sha(order_disk)
+        r = up(['arm'], disk_=order_disk)
+        staged = R / STAGE / 'staged/archive'
+        armed = R / STAGE / 'armed'
+        ok = rr.returncode == 0 and all(says(r, word) for word in words)
+        if should_arm:
+            ok = ok and r.returncode == 0 and armed.exists() and staged.exists()
+        else:
+            ok = (ok and r.returncode == 1 and says(r, 'pax-upgrade: arm refused:') and not armed.exists() and not staged.exists()
+                  and disk_sha(order_disk) == before and receipt == {f.name: f.read_bytes() for f in rdir.iterdir()})
+        row(rid, ok, f'exit {r.returncode}: {r.stdout}{r.stderr}')
+        if armed.exists():
+            up(['disarm'], disk_=order_disk)
+        up(['clean'], disk_=order_disk)
+        order_disk.unlink()
+    installed_order.unlink(missing_ok=True)
+    (R / 'etc/pax-release').write_text(old_rel)
+    assert disk_sha(disk) == original_disk_sha
     # P14: armed.
     receive('new')
     r = up(['arm'])
@@ -613,7 +679,7 @@ def rows():
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {39 - len(bad)} of 39 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {46 - len(bad)} of 46 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 
