@@ -2524,7 +2524,7 @@ fn reap(disk: u64, force: bool) -> bool {
                 put_hw(b, H_FLAGS, fl & !B_AGAIN)
             }
             if s == vblk.S_OK { written_well(b) } else { refused(b, n == 1) } // pax#923: its alone when the request was
-        } else if s == vblk.S_OK {
+        } else if s == vblk.S_OK || rd(f + AIO_DATA * 8) == 0 {
             put_hw(b, H_FLAGS, fl | B_VALID | B_REF)
         } else {
             io_evict(b, EV_FAILED) // px261
