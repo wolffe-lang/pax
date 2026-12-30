@@ -584,7 +584,7 @@ pub fn ticks() -> u64 {
 pub fn mono_ns() -> u64 {
     let ns = try_mono()
     if ns != RETRY { return ns }
-    retire()
+    retire(7, 0)
     try_mono()
 }
 

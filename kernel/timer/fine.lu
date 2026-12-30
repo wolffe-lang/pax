@@ -85,11 +85,18 @@ fn projection(at: u64, base: u64, m: u64, now: u64) -> u64 {
 /// this transition either validates before the odd store (and remains below
 /// that bound) or declines. Even an outstanding guarded CAS cannot write
 /// past the seed. The tick can catch up without ever subtracting time.
-fn retire() {
+fn retire(reason: u64, miss: u64) {
     let mode = load_sample(MODE)
     if mode != DIRECT && mode != GUARDED { return }
     let seq = load_sample(SEQ)
     let ceiling = load_sample(CEILING)
+    // # Safety: only the first rejection, under the kernel lock. The end
+    // prints the decision after all readings, never inside the clock lock.
+    unsafe {
+        retired_why = reason
+        retired_error = miss
+        retired_at = load_sample(REF_NS)
+    }
     store_sample(SEQ, seq + 1)
     // # Safety: aligned word; the seed dominates every old candidate.
     unsafe { pax_clock_floor.atomic_store(ceiling, Order.seq_cst) }
@@ -97,6 +104,32 @@ fn retire() {
     store_sample(QUANTUM, PERIOD_NS)
     store_sample(MODE, FALLEN)
     store_sample(SEQ, seq + 2)
+}
+
+// Bound the error of the device sample in the last published pair. Only
+// the tick writers use these words, never a reader in a return permit.
+var sampled_radius: u64 = 0
+
+var midpoint_outliers: u64 = 0
+
+var widest_midpoint: u64 = 0
+
+var retired_why: u64 = 0
+
+var retired_error: u64 = 0
+
+var retired_at: u64 = 0
+
+/// Distance outside the actual measurement window, zero anywhere inside.
+fn outside(lo: u64, hi: u64, reference: u64) -> u64 {
+    if reference < lo { return lo - reference }
+    if reference > hi { return reference - hi }
+    0
+}
+
+fn raw_rate() -> u64 {
+    // # Safety: boot or a tick, with the kernel lock.
+    unsafe { if tsc_mult != 0 { tsc_mult } else { charge_rate } }
 }
 
 /// Local AP ticks hold the kernel lock. Stagger one reference check per
@@ -107,31 +140,61 @@ pub fn check_processor(cpu: u64, ticks_taken: u64) {
     if ticks_taken % 100 != cpu % 100 { return }
     let at = load_sample(CYCLE)
     let base = load_sample(REF_NS)
-    let m = load_sample(SCALE)
+    // Compare two raw samples at the calibrated rate, not a raw origin
+    // combined with the deliberately sped-up or slowed-down clock slope.
+    let m = raw_rate()
     let a = projection(at, base, m, stamp())
     let device = clock.now_ns() - unsafe { armed_ns }
     let b = projection(at, base, m, stamp())
     if a == RETRY || b == RETRY {
-        if device < base || device - base < TSC_SPAN_NS { retire() }
+        if device < base || device - base < TSC_SPAN_NS { retire(1, apart(device, base)) }
         return
     }
-    if b < a || a > device + 20000 || device > b + 20000 { retire() }
+    let miss = outside(a, b, device)
+    if b < a || miss > 20000 + unsafe { sampled_radius } { retire(2, miss) }
 }
 
 /// Re-anchor the old line at the pivot, never re-price elapsed time. If
 /// CPU 0 was delayed past the interpolation horizon, its reference has
 /// already overtaken every answer and can safely start the next segment.
-fn next_line(c: u64, reference: u64, m: u64) -> (u64, u64) {
+fn next_line(before: u64, c: u64, after: u64, reference: u64, m: u64) -> (u64, u64) {
     let old = load_sample(SCALE)
     if m == 0 || old == 0 { return (reference, m) }
-    let pivot = projection(load_sample(CYCLE), load_sample(PIVOT), old, c)
+    let at = load_sample(CYCLE)
+    let pivot = projection(at, load_sample(PIVOT), old, c)
+    if before < at || after < before { retire(3, apart(before, at)); return (reference, 0) }
     if pivot == RETRY && reference >= load_sample(CEILING) { return (reference, m) }
-    if pivot == RETRY || apart(pivot, reference) > PERIOD_NS / 1000 { return (reference, 0) }
+    if pivot == RETRY { retire(4, apart(reference, load_sample(CEILING))); return (reference, 0) }
+
+    // The hardware reading occurred somewhere in [before, after], not
+    // necessarily in the middle. In particular a stall or an emulated
+    // device access can cost more than the entire phase error budget.
+    // Test the rate between reference samples. A phase error on the old
+    // *slewed* line is an input to correction, not evidence of bad hardware.
+    let raw = load_sample(REF_NS)
+    let lo = projection(at, raw, m, before)
+    let hi = projection(at, raw, m, after)
+    let error = apart(pivot, reference)
+    if error > PERIOD_NS / 1000 {
+        unsafe {
+            midpoint_outliers += 1
+            if error > widest_midpoint { widest_midpoint = error }
+        }
+    }
+    if lo != RETRY && hi != RETRY {
+        let miss = outside(lo, hi, reference)
+        if miss > PERIOD_NS / 1000 + unsafe { sampled_radius } {
+            retire(5, miss)
+            return (reference, 0)
+        }
+    }
     slew(pivot, reference, m)
 }
 
 fn slew(pivot: u64, reference: u64, m: u64) -> (u64, u64) {
-    let correction = m * apart(pivot, reference) / PERIOD_NS
+    // Bound before the multiply, including on a noisy, very long sample.
+    let error = apart(pivot, reference)
+    let correction = if error >= PERIOD_NS { m } else { m * error / PERIOD_NS }
     let adjust = if correction > m / 1024 { m / 1024 } else { correction }
     (pivot, if pivot > reference { m - adjust } else { m + adjust })
 }
@@ -141,12 +204,12 @@ fn slew(pivot: u64, reference: u64, m: u64) -> (u64, u64) {
 /// odd publication or later at its last load. No lock or reader drain here.
 fn publish(reference: u64, before: u64, after: u64, mode: u64) {
     // # Safety: CPU 0 at boot or under the kernel lock.
-    let m = unsafe { if tsc_mult != 0 { tsc_mult } else { charge_rate } }
+    let m = raw_rate()
     let c = if after >= before { before + (after - before) / 2 } else { before }
     let fine = mode == DIRECT || mode == GUARDED
-    let (base, scale) = next_line(c, reference, if fine { m } else { 0 })
+    let (base, scale) = next_line(before, c, after, reference, if fine { m } else { 0 })
     if fine && (scale == 0 || after < before || base >= RETRY - TSC_SPAN_NS) {
-        retire()
+        retire(6, reference)
         return
     }
     let seq = load_sample(SEQ)
@@ -154,6 +217,10 @@ fn publish(reference: u64, before: u64, after: u64, mode: u64) {
     store_sample(REF_NS, reference)
     store_sample(CYCLE, c)
     if fine {
+        // # Safety: writers alone, under the kernel lock. A wide sample
+        // is not proof of drift; keep its uncertainty for the next check.
+        let span = charged_ns(after - before)
+        unsafe { sampled_radius = span / 2 + 1 }
         let cap = base + TSC_SPAN_NS
         if cap > load_sample(CEILING) { store_sample(CEILING, cap) }
         store_sample(PIVOT, base)

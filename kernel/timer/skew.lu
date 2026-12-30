@@ -118,13 +118,40 @@ pub fn announce() {
             log.dec(pairs as int)
             log.put(", transfers each ")
             log.dec(ROUNDS as int)
-            log.put(", minimum cycles out ")
-            log.dec(unsafe { forward_min } as int)
-            log.put(" back ")
-            log.dec(unsafe { reverse_min } as int)
+            let (outward, back) = unsafe { (forward_min, reverse_min) }
+            if outward <= 0x7fffffffffffffff && back <= 0x7fffffffffffffff {
+                log.put(", minimum cycles out ")
+                log.dec(outward as int)
+                log.put(" back ")
+                log.dec(back as int)
+            } else {
+                log.put(", no measured pair")
+            }
         }
         log.end()
     } else {
         log.line("time source: tick 10000000 ns; no qualified cheap counter")
     }
+}
+
+/// At the end of a session only, outside the clock critical section. The
+/// former midpoint test and the actual rejection are counted separately.
+pub fn report_source() {
+    let mode = load_sample(MODE)
+    if mode == TICK_ONLY { return }
+    // # Safety: serialized with the tick writers, the console lock held.
+    let (n, high, why, miss, at) = unsafe {
+        (midpoint_outliers, widest_midpoint, retired_why, retired_error, retired_at)
+    }
+    log.put("time audit: midpoint outliers ")
+    log.dec(n as int)
+    log.put(" peak ns ")
+    log.hex(high)
+    log.put(" retired ")
+    log.dec(why as int)
+    log.put(" error ns ")
+    log.hex(miss)
+    log.put(" at ns ")
+    log.hex(at)
+    log.end()
 }
