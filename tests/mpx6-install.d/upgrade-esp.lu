@@ -1,0 +1,53 @@
+//! The installer's step for one file of the EFI partition (upgrade.lu's
+//! esp_write), run with the shipped paxfat on a FAT32 volume in a plain file.
+//!
+//!   pax-upgrade-esp TOOLS IMAGE WORK
+//!
+//! TOOLS holds paxfat; IMAGE is a file of zeros with room for the volume at
+//! the installer's offset; WORK is an empty directory. Every row prints PASS
+//! or FAIL by name; the run exits 1 when any row failed.
+
+fn row(name: str, ok: bool, words: str) -> int {
+    print("{if ok then "PASS" else "FAIL"} {name} ({words})")
+    if ok then 0 else 1
+}
+
+fn main() -> int {
+    let a = env_args()
+    if a.len != 3 { return 2 }
+    let tools = a[0]
+    let dev = a[1]
+    let work = a[2]
+    let old = "{work}/old"
+    let new = "{work}/new"
+    durable_text(old, "the kernel that was installed\n") else |_| { return 2 }
+    durable_text(new, "the kernel of the new image, and longer than the one before it\n") else |_| { return 2 }
+    let was = file_sha(old)
+    let want = file_sha(new)
+    for step in [["mkfs", dev, "{ESP_BYTES}"], ["mkdir", dev, "/boot"], ["copy", dev, old, "/boot/pax"], ["copy", dev, old, "/boot/kept"]] {
+        var args = ["--offset", "{ESP_START}"]
+        for s in step { (mut args).push(s) }
+        let (status, _t) = tool("{tools}/paxfat", args, work, "make")
+        if status != 0 { print("FAIL E0-volume: paxfat {step[0]} exited {status}"); return 1 }
+    }
+    var bad = 0
+    var said = esp_write(dev, new, "/boot/pax", tools, work, 1)
+    bad += row("E1-other-bytes", said.len == 0 && esp_sha(dev, "/boot/pax", tools, work, 2) == want, "a file that is there gets the new image's bytes{said}")
+    said = esp_write(dev, new, "/boot/pax", tools, work, 1)
+    bad += row("E2-same-bytes", said.len == 0 && esp_sha(dev, "/boot/pax", tools, work, 2) == want, "the same bytes once more are no failure{said}")
+    let (gone, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "remove", dev, "/boot/pax"], work, "remove")
+    if gone != 0 { print("FAIL E0-volume: paxfat remove exited {gone}"); return 1 }
+    said = esp_write(dev, new, "/boot/pax", tools, work, 1)
+    bad += row("E3-lost-file", said.len == 0 && esp_sha(dev, "/boot/pax", tools, work, 2) == want, "a file that was lost is made again: {said}")
+    said = esp_write(dev, new, "/EFI/BOOT/BOOTX64.EFI", tools, work, 1)
+    bad += row("E4-lost-directory", said.len == 0 && esp_sha(dev, "/EFI/BOOT/BOOTX64.EFI", tools, work, 2) == want, "and so are its directories: {said}")
+    said = esp_write(dev, "{work}/none", "/boot/kept", tools, work, 1)
+    bad += row("E5-no-source", said.len != 0, "a source that cannot be read is a failure with its name: {said}")
+    bad += row("E6-others", esp_sha(dev, "/boot/kept", tools, work, 2) == was, "a file nobody named keeps its bytes")
+    if bad != 0 {
+        print("FAIL upgrade-esp: {bad} row(s)")
+        return 1
+    }
+    print("PASS upgrade-esp: 6 rows")
+    0
+}
