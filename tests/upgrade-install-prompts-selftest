@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""The guided installer driver handles both shipped question orders."""
+from pathlib import Path
+import runpy
+
+root = Path(__file__).resolve().parents[1]
+driver = runpy.run_path(str(root / 'tests/mpx6-install.d/upgrade.py'))
+install = driver['install_from']
+globals_ = install.__globals__
+
+
+def case(name, extra):
+    result = []
+    incoming = [('> 4. /dev/sdc fixture\nTarget number: pax-install>', '4')]
+    if extra:
+        incoming.append(('Root file system (Enter takes ext3): pax-install>', ''))
+    incoming.append(('New user name (uid/gid 1000; q cancels): pax-install>', 'wolf'))
+    if extra:
+        incoming.append(('System hostname [pax]: pax-install>', ''))
+    incoming.extend([('Install the lair, the wolf games? y/n (no default): pax-install>', 'n'),
+                     ('Type yes to install; anything else cancels: pax-install>', 'yes'),
+                     ('Installation complete', 'poweroff')])
+
+    class Screen:
+        def __init__(self, *_):
+            self.current = None
+            self.typed = ''
+
+        def wait(self, pattern, row, timeout, last=False, bad=None):
+            import re
+            assert incoming, pattern
+            self.current, want = incoming[0]
+            visible = self.current.splitlines()[-1] if last else self.current
+            assert re.search(pattern, visible, re.M), f'waiting for /{pattern}/ at {self.current!r}'
+            if self.current == 'Installation complete' and pattern != r'poweroff to power off':
+                self.current = 'poweroff to power off'
+                incoming[0] = (self.current, want)
+                return 'Installation complete'
+            return visible if last else self.current
+
+        def unwrapped(self, text):
+            return text
+
+        def type(self, text):
+            if text in ('pax-install', 'pax-install\n') and self.current is None:
+                return
+            if text == '\n' and self.current is None:
+                return
+            if text.endswith('\n'):
+                self.typed += text[:-1]
+                self.tap('ret')
+                return
+            self.typed += text
+
+        def screen(self):
+            return f'{self.current or "root #"} {self.typed}'
+
+        def key(self, *_):
+            raise AssertionError('no dropped keys in this fixture')
+
+        def tap(self, k):
+            assert k == 'ret' and incoming
+            _, want = incoming.pop(0)
+            assert self.typed == want, f'answered {self.typed!r}, expected {want!r}'
+            self.typed = ''
+            result.append(want)
+
+        def mark(self, _): pass
+        def arm(self): pass
+        def kill(self): pass
+
+    old = {key: globals_[key] for key in ('Machine', 'login', 'poweroff', 'check_witnesses')}
+    try:
+        globals_.update(Machine=Screen, login=lambda *_: None, poweroff=lambda m, _: m.type('poweroff\n'),
+                        check_witnesses=lambda *_: None)
+        install(None, None, name, name)
+        assert not incoming and result[-1] == 'poweroff'
+    finally:
+        globals_.update(old)
+
+
+bad = 0
+for name, extra in [('install-current-prompts', False), ('install-older-profile-prompt', True)]:
+    try:
+        case(name, extra)
+    except AssertionError as error:
+        print(f'FAIL {name}: {error}')
+        bad += 1
+    else:
+        print(f'PASS {name}')
+raise SystemExit(bool(bad))
