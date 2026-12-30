@@ -7,6 +7,7 @@ replaced by the earlier stick's kernel without changing the installed root.
 The short case is red without the guard: the screen asks for confirmation.
 Pass --return-path after the paths to also confirm a kind change at the stick.
 """
+from contextlib import contextmanager
 import re
 from pathlib import Path
 import sys
@@ -25,7 +26,7 @@ def checked_line(machine, line, row, scope=True):
         machine.type(line)
         time.sleep(.3)
         shown = machine.unwrapped(machine.screen()).strip().splitlines()
-        if shown and shown[-1].rstrip().endswith(line):
+        if shown and guest.us.full_echo(shown[-1], line):
             if scope:
                 machine.arm()
             machine.tap('ret')
@@ -36,6 +37,15 @@ def checked_line(machine, line, row, scope=True):
             machine.tap('u')
             machine.key('ctrl', False)
     guest.fail(row, 'guest echo still differed before Enter')
+
+
+@contextmanager
+def timed(row):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f'TIME {row}: {time.monotonic() - start:.2f} s', flush=True)
 
 
 def image_hash(machine, target):
@@ -112,7 +122,8 @@ def main():
     guest.sticks()
     guest.disks(size=2 * 1024**3)
     cfg, work = guest.C, guest.work
-    guest.install_from(cfg['new'], cfg['sym_new'], 'esp-install', 'U-esp-install')
+    with timed('U-esp-install'):
+        guest.install_from(cfg['new'], cfg['sym_new'], 'esp-install', 'U-esp-install')
     target = guest.DISKS / 'target.img'
     backup = work / 'esp-installed.img'
     old, new = work / 'old-kernel.elf', work / 'new-kernel.elf'
@@ -123,39 +134,42 @@ def main():
     guest.run(['cp', '--sparse=always', target, backup])
     needed = (new.stat().st_size + 511) // 512
     for row, clusters in [('U-esp-short', needed - 1), ('U-esp-exact', needed)]:
-        guest.run(['cp', '--sparse=always', backup, target], row=row)
-        limit_fat_free(target, offset, clusters)
-        m = guest.Machine(row, cfg['sym_new'], cfg['new'])
-        try:
-            m.upgrade_entry(row)
-            guest.login(m, row)
-            before = image_hash(m, target)
-            checked_line(m, 'pax-install --upgrade', row)
-            if clusters < needed:
-                refusal = (f"pax-install: upgrade refused: /dev/sdc's EFI partition: "
-                           f'esp-space: need {needed * 512} bytes, have {clusters * 512}')
-                m.wait(re.escape(refusal), row, 900, bad=r'^UPGRADE /dev/sdc|^pax-install: upgrade stopped:')
-                m.wait(guest.PROMPT, row, 120, last=True)
-                checked_line(m, 'test ! -e /mnt/target/etc/pax-install/upgrading; echo record=$?', row)
-                m.wait(r'^record=0$', row, 120)
-                if image_hash(m, target) != before:
-                    guest.fail(row, 'target bytes changed after refusal')
-                guest.passed(row, 'refused before confirmation; no record; whole target byte-identical')
-            else:
-                confirm(m, row)
-            guest.poweroff(m, row)
-        finally:
-            m.kill()
-        guest.check_witnesses(row)
-        if clusters == needed:
-            result = guest.esp_get(target, '/boot/pax', work / 'esp-kernel-back.elf')
-            if guest.sha(result) != guest.sha(new):
-                guest.fail(row, 'exact-fit upgrade did not replace the kernel')
-            guest.passed(row, 'the exact-fit plan committed and the EFI kernel read back correctly')
+        with timed(row):
+            guest.run(['cp', '--sparse=always', backup, target], row=row)
+            limit_fat_free(target, offset, clusters)
+            m = guest.Machine(row, cfg['sym_new'], cfg['new'])
+            try:
+                m.upgrade_entry(row)
+                guest.login(m, row)
+                before = image_hash(m, target)
+                checked_line(m, 'pax-install --upgrade', row)
+                if clusters < needed:
+                    refusal = (f"pax-install: upgrade refused: /dev/sdc's EFI partition: "
+                               f'esp-space: need {needed * 512} bytes, have {clusters * 512}')
+                    m.wait(guest.us.literal_line_pattern(refusal, m.cols), row, 900, bad=r'^UPGRADE /dev/sdc|^pax-install: upgrade stopped:')
+                    m.wait(guest.PROMPT, row, 120, last=True)
+                    checked_line(m, 'test ! -e /mnt/target/etc/pax-install/upgrading; echo record=$?', row)
+                    m.wait(r'^record=0$', row, 120)
+                    if image_hash(m, target) != before:
+                        guest.fail(row, 'target bytes changed after refusal')
+                    guest.passed(row, 'refused before confirmation; no record; whole target byte-identical')
+                else:
+                    confirm(m, row)
+                guest.poweroff(m, row)
+            finally:
+                m.kill()
+            guest.check_witnesses(row)
+            if clusters == needed:
+                result = guest.esp_get(target, '/boot/pax', work / 'esp-kernel-back.elf')
+                if guest.sha(result) != guest.sha(new):
+                    guest.fail(row, 'exact-fit upgrade did not replace the kernel')
+                guest.passed(row, 'the exact-fit plan committed and the EFI kernel read back correctly')
     if return_path:
-        confirm_other_kind(cfg)
+        with timed('U-stick-return'):
+            confirm_other_kind(cfg)
     if ordinary:
-        ordinary_upgrade(cfg, work)
+        with timed('U-ordinary-newer'):
+            ordinary_upgrade(cfg, work)
 
 
 if __name__ == '__main__':

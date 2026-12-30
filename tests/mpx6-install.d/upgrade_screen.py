@@ -20,12 +20,36 @@ class SocketWait(RuntimeError):
 ECHO_PREFIX = 24
 
 
+def echo_pattern(text):
+    return r'[$#>] (?:' + re.escape(text[:1]) + r')?' + re.escape(text)
+
+
 def echoes(flat, cmd):
-    """Start offsets of the command's echoes: its first ECHO_PREFIX characters right after a prompt's `$ `,
-    `# ` or `> `. The prefix only: a host under load drops keys, and the echo then lacks the line's tail
-    (pax#457, U2d-state); the rows' own checks read what the command printed."""
-    head = cmd[:ECHO_PREFIX]
-    return [m.end() - len(head) for m in re.finditer(r'[$#>] ' + re.escape(head), flat)]
+    """Find the prompt and command prefix, tolerating one redrawn first glyph.
+
+    A dropped tail or a doubled initial glyph on the console does not
+    decide the row: the rows still check the program's exact output.
+    """
+    return [m.start() + 2 for m in re.finditer(echo_pattern(cmd[:ECHO_PREFIX]), flat)]
+
+
+def full_echo(line, cmd):
+    """Check the whole input line at a prompt before sending Return."""
+    prompt = r'(?:[^\s$#>]+@[^$#>\n]*|pax-install)?'
+    return re.fullmatch(prompt + echo_pattern(cmd) + r' *', line) is not None
+
+
+def literal_line_pattern(line, cols):
+    """An exact output line, optionally split at the console's physical width.
+
+    The reader right-trims each physical row. Only a break at a known edge
+    can stand in for the spaces trimmed there, not arbitrary whitespace.
+    """
+    if not cols or len(line) <= cols:
+        return '^' + re.escape(line) + '$'
+    parts = [line[i:i + cols] for i in range(0, len(line), cols)]
+    regex = ['(?:' + re.escape(piece) + '|' + re.escape(piece.rstrip(' ')) + r'\n)' for piece in parts[:-1]]
+    return '^' + ''.join(regex) + re.escape(parts[-1]) + '$'
 
 
 def echo_count(flat, cmd):

@@ -164,6 +164,36 @@ src2 = (root / 'tests/mpx6-install.d/upgrade.py').read_text()
 need(src2.count('self.arm()') == 3, 'S13', 'run, command and vcommand must each arm before Enter')
 print('PASS S13b: run, command and vcommand arm the scope before Enter')
 
+# S14: the exact refusal is visible, but the console redrew the first `p` of
+# the command twice. Neither that glyph nor a physical row break is output.
+import runpy
+machine_type = runpy.run_path(str(root / 'tests/mpx6-install.d/upgrade.py'))['Machine']
+machine = object.__new__(machine_type)
+refusal = "pax-install: upgrade refused: /dev/sdc's EFI partition: esp-space: need 5110272 bytes, have 5109760"
+history = 'root@pax ~# ' + CMD + '\nold result\n'
+echo = 'root@pax ~# p' + CMD + '\n'
+base = us.Baseline(CMD, us.echo_count(history, CMD))
+base.armed(history + echo)
+scoped = base.scope(history + echo + refusal + '\nroot@pax ~ [1]#\n')
+need(scoped is not None and refusal in scoped and 'old result' not in scoped, 'S14',
+     'the doubled first glyph hid the visible refusal or admitted earlier output')
+need(us.echo_count('root@pax ~# x' + CMD, CMD) == 0, 'S14', 'an unrelated prefix was accepted')
+need(us.full_echo('root@pax ~# p' + CMD, CMD), 'S14', 'the complete redrawn echo was refused')
+need(not us.full_echo('root@pax ~# something ' + CMD, CMD), 'S14', 'a wrong command ending in the right words passed')
+print('PASS S14: the redrawn first glyph opens only the current command scope')
+
+# On an 80-column console the last cell of the first row is a space, and
+# the screen reader trims it. Match the same literal without folding arbitrary lines.
+machine.cols = 80
+need(refusal[79] == ' ', 'S15', 'the fixture no longer exercises a trimmed boundary space')
+wrapped = refusal[:80].rstrip() + '\n' + refusal[80:]
+pattern = us.literal_line_pattern(refusal, machine.cols)
+need(re.search(pattern, machine.unwrapped(wrapped), re.M), 'S15', 'the refusal split at column 80 was lost')
+need(not re.search(pattern, 'prefix ' + refusal, re.M), 'S15', 'a quoted or prefixed refusal matched')
+need(not re.search(pattern, 'p' + refusal, re.M), 'S15', 'an extra glyph was accepted in program output')
+need(not re.search(pattern, wrapped.replace('5109760', '5109761'), re.M), 'S15', 'incorrect byte counts were accepted')
+print('PASS S15: literal refusal matches a trimmed row wrap at column 80 only in its own line')
+
 # S6-S8
 class Alive:
     def __init__(self, rc=None):
