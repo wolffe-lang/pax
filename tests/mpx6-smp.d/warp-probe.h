@@ -59,6 +59,38 @@ static U warp_cpuid(U leaf, U bit, int ecx) {
     __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
     return ((ecx ? c : d) >> bit) & 1;
 }
+/* CPUID only: need neither an installed test kernel nor a timed load.
+   Print the raw advertised leaves too; a hypervisor is not an invariant
+   counter and a vendor string alone is not a clock contract. */
+static U source_leaf(unsigned leaf, int vendor) {
+    unsigned a=leaf, b, c=0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    struct ln l={0};
+    ls(&l,"CLOCK-SOURCE "); lx(&l,leaf);
+    unsigned fields[]={a,b,c,d};
+    for (int i=0; i<4; i++) { lc(&l,' '); lx(&l,fields[i]); }
+    if (vendor) {
+        unsigned letters[]={b, vendor==1 ? d : c, vendor==1 ? c : d};
+        lc(&l,' ');
+        for (int i=0; i<12; i++) {
+            unsigned ch=(letters[i/4] >> ((i%4)*8)) & 255;
+            if (ch >= 32 && ch < 127) lc(&l,ch);
+        }
+    }
+    le(&l);
+    return a;
+}
+static void source_main(void) {
+    U top=source_leaf(0,1);
+    if (top >= 1) source_leaf(1,0);
+    if (top >= 6) source_leaf(6,0);
+    if (source_leaf(0x80000000,0) >= 0x80000007) source_leaf(0x80000007,0);
+    U guest=warp_cpuid(1,31,1);
+    if (guest && source_leaf(0x40000000,2) >= 0x40000001) source_leaf(0x40000001,0);
+    struct ln l={0};
+    ls(&l,"CLOCK-SOURCE hypervisor "); ld(&l,guest); ls(&l," invariant "); ld(&l,tw_invariant()); le(&l);
+    exit_group(0);
+}
 static void warp_main(void) {
     calibrate_tsc();
     struct thr t = {0};
@@ -169,7 +201,9 @@ static void cost_main(void) {
     struct snap z;
     if (!take(&z) || z.active < 16) exit_group(217);
     nap(1200000000);
-    between_line("machine", z.active, warp_cpuid(1, 31, 1), tw_invariant(), 0, 0);
+    U res[2] = {0};
+    L err = sc(BT_GETRES, 1, res, 0);
+    between_line("machine", z.active, warp_cpuid(1, 31, 1), tw_invariant(), -err, res[1]);
     cost_load(1);
     cost_load(16);
     say("BETWEEN done");

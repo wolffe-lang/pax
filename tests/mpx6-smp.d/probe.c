@@ -3926,6 +3926,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     envp = argv + argc + 1;
     stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
+    if (same(mode, "clock-source")) source_main();
     if (same(mode, "clock-warp")) warp_main();
     if (same(mode, "clock-cost")) cost_main();
     if (same(mode, "between") || same(mode, "between-linux") || same(mode, "between-pm")) between_main(mode);
