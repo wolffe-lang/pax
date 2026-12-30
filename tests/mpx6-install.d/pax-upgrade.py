@@ -478,11 +478,11 @@ def rows():
     def component_release(rel, revs):
         return (rel + 'image-kind dev -\n' + ''.join(f'{n} {rev} {"b" * 64}\n' for n, rev in sorted(revs.items()))).encode()
 
-    def order(revs, counts):
+    def order(revs, counts, aliases=False):
         if counts is None:
             return None
         return ('pax-release-order v1\n' + ''.join(
-            f'{n} {rev} {urls[n]}#{"off-trunk" if counts[n] is None else "refs/heads/trunk"} '
+            f'{n} {rev} {urls["pelt" if aliases else n]}#{"off-trunk" if counts[n] is None else "refs/heads/trunk"} '
             f'{"-" if counts[n] is None else counts[n]}\n' for n, rev in sorted(revs.items()))).encode()
 
     installed_order = R / order_path
@@ -503,14 +503,21 @@ def rows():
          ['invalid component order: wolf reuses sequence 10']),
         ('P46 arm-components-newer', {'wolf': 10, 'pelt': 20}, new_revisions, {'wolf': 11, 'pelt': 21}, True,
          ['component order: 0 older, 0 unchanged, 2 newer, 0 unknown']),
+        ('P47 arm-invalid-stream-aliases', {'wolf': 10, 'pelt': 10}, new_revisions, {'wolf': 10, 'pelt': 10}, False,
+         [f"invalid component order: the new image's {urls['pelt']}#refs/heads/trunk sequence 10 names "
+          f'{new_revisions["pelt"]} (pelt) and {new_revisions["wolf"]} (wolf)']),
+        ('P48 arm-legal-stream-aliases', {'wolf': 10, 'pelt': 10}, {'wolf': '2' * 40, 'pelt': '2' * 40},
+         {'wolf': 10, 'pelt': 10}, True, ['component order: 0 older, 2 unchanged, 0 newer, 0 unknown']),
     ]:
-        (R / 'etc/pax-release').write_bytes(component_release(old_rel, old_revisions))
+        aliases = rid.startswith(('P47 ', 'P48 '))
+        installed_ids = {'wolf': '2' * 40, 'pelt': '2' * 40} if aliases else old_revisions
+        (R / 'etc/pax-release').write_bytes(component_release(old_rel, installed_ids))
         installed_order.unlink(missing_ok=True)
         if old_counts is not None:
-            installed_order.write_bytes(order(old_revisions, old_counts))
+            installed_order.write_bytes(order(installed_ids, old_counts, aliases))
         candidate = dict(base, **{'etc/pax-release': component_release(new_rel, newer_ids)})
         if new_counts is not None:
-            candidate[order_path] = order(newer_ids, new_counts)
+            candidate[order_path] = order(newer_ids, new_counts, aliases)
         order_disk = T / 'order.img'
         must(['cp', '--sparse=always', disk, order_disk])
         arch['order'] = T / 'order.cpio'
@@ -679,7 +686,7 @@ def rows():
     row('P31 arm-ext3-text', r.returncode == 1 and says(r, "limine.conf is not the installer's text") and
         esp(wrong3, '/boot/limine/limine.conf') == config_text(uuid, 'ext2').encode(), f'exit {r.returncode}: {r.stderr}')
     (R / 'etc/fstab').write_text(fstab2)
-    say(f'pax-upgrade rows: {46 - len(bad)} of 46 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
+    say(f'pax-upgrade rows: {48 - len(bad)} of 48 held' + (f'; failed: {", ".join(bad)}' if bad else ''))
     return 1 if bad else 0
 
 

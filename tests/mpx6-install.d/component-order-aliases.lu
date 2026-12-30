@@ -1,0 +1,28 @@
+//! The record's stream and sequence identify one revision, even across aliases.
+
+fn check_alias_row(name: str, ok: bool) -> int {
+    print("{if ok then "PASS" else "FAIL"} {name}")
+    if ok then 0 else 1
+}
+
+fn main() -> int {
+    let a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let stream = "https://github.com/wolffe-lang/pelt#refs/heads/trunk"
+    let release = "kernel k sha\npelt {a} sha\npelt-library {a} sha\n"
+    let other_release = "kernel k sha\npelt {a} sha\npelt-library {b} sha\n"
+    let record = "pax-release-order v1\npelt {a} {stream} 30\npelt-library {a} {stream} 30\n"
+    let invalid = "pax-release-order v1\npelt {a} {stream} 30\npelt-library {b} {stream} 30\n"
+    let result = compare_component_order(release, other_release, record, true, invalid, true)
+    var names_both = false
+    for line in result.invalid {
+        if line.contains("the new image") && line.contains(stream) && line.contains("sequence 30") &&
+            line.contains("{a} (pelt)") && line.contains("{b} (pelt-library)") { names_both = true }
+    }
+    var bad = check_alias_row("O1-stream-alias-collision", result.invalid.len == 1 && names_both &&
+                             result.older == 0 && result.newer == 0 && result.same == 0)
+    let pair = compare_component_order(release, release, record, true, record, true)
+    bad += check_alias_row("O2-same-revision-aliases", pair.invalid.len == 0 && pair.same == 2 &&
+                          pair.unknown == 0 && pair.older == 0 && pair.newer == 0)
+    if bad == 0 then 0 else 1
+}
