@@ -36,13 +36,13 @@ def case(name, extra):
                 self.current = 'poweroff to power off'
                 incoming[0] = (self.current, want)
                 return 'Installation complete'
-            return visible if last else self.current
+            return self.current
 
         def unwrapped(self, text):
             return text
 
         def type(self, text):
-            if text in ('pax-install', 'pax-install\n') and self.current is None:
+            if text == 'pax-install\n' and self.current is None:
                 return
             if text == '\n' and self.current is None:
                 return

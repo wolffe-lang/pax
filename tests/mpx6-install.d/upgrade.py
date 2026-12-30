@@ -675,36 +675,63 @@ def disks(size=None, used=None):
     result.setdefault('witnesses', []).append(dict(WITNESS))
 
 
+def answer_public(m, line, row):
+    """Only submit a visible answer after its full echo; retry one lost key."""
+    if not line:
+        m.tap('ret')
+        return
+    for attempt in range(2):
+        m.type(line)
+        time.sleep(.3)
+        shown = m.unwrapped(m.screen()).rstrip().splitlines()
+        if shown and shown[-1].endswith(line):
+            m.tap('ret')
+            return
+        if not attempt:
+            log(f'{row}: guest echo differed; clearing and typing the answer once more')
+            m.key('ctrl', True)
+            m.tap('u')
+            m.key('ctrl', False)
+    fail(row, 'guest echo still differed before Enter')
+
+
 def install_from(stick, sym, name, row, passwords=None):
     """The stick's guided install onto /dev/sdc: user wolf, no games, yes; px106: a stick that asks
     for root's and wolf's passwords is answered n (both locked), or y with `passwords` (made at run time)."""
     m = Machine(name, sym, stick)
     try:
         login(m, row)
-        m.type('pax-install\n')
-        page = m.wait(r'pax-install> *$', row, 600, bad=STOPPED)
-        num = re.search(r'^[> ] (\d+)\. /dev/sdc ', m.unwrapped(page), re.M)
+        answer_public(m, 'pax-install', row)
+        page = m.unwrapped(m.wait(r'pax-install> *$', row, 600, last=True, bad=STOPPED))
+        num = re.search(r'^[> ] (\d+)\. /dev/sdc ', page, re.M)
         if not num:
             fail(row, 'the target is not on the page:\n' + page)
-        m.type(num.group(1) + '\n')
-        m.wait(r'Root file system \(Enter takes ext3\)', row, 120, bad=STOPPED)
-        m.type('\n')
-        m.wait(r'New user name', row, 120, bad=STOPPED)
-        m.type('wolf\n')
-        question = m.wait(r'System hostname \[pax\]|Install the lair', row, 120, bad=STOPPED)
-        if 'System hostname [pax]' in question and 'Install the lair' not in question:
-            m.type('\n')
-            m.wait(r'Install the lair', row, 120, bad=STOPPED)
-        m.type('n\n')
-        m.wait(r'Type yes to install; anything else cancels: pax-install> *$', row, 300, bad=STOPPED)
-        m.type('yes\n')
+        answer_public(m, num.group(1), row)
+        # Older sticks offered a profile here. The current installer takes
+        # the profile from its options (ext3 by default) and asks for the user.
+        profile = r'Root file system \(Enter takes ext3\)'
+        user = r'New user name'
+        question = m.wait(rf'^ *(?:{profile}|{user}).*pax-install> *$', row, 120, last=True, bad=STOPPED)
+        if re.search(profile, question.rstrip().splitlines()[-1]):
+            answer_public(m, '', row)
+            m.wait(rf'^ *{user}.*pax-install> *$', row, 120, last=True, bad=STOPPED)
+        answer_public(m, 'wolf', row)
+        hostname = r'System hostname \[pax\]'
+        games = r'Install the lair'
+        question = m.wait(rf'^ *(?:{hostname}|{games}).*pax-install> *$', row, 120, last=True, bad=STOPPED)
+        if re.search(hostname, question.rstrip().splitlines()[-1]):
+            answer_public(m, '', row)
+            m.wait(rf'^ *{games}.*pax-install> *$', row, 120, last=True, bad=STOPPED)
+        answer_public(m, 'n', row)
+        m.wait(r'Type yes to install; anything else cancels: pax-install> *$', row, 300, last=True, bad=STOPPED)
+        answer_public(m, 'yes', row)
         t = time.monotonic()
         s = m.wait(r'(Set a password for root now\? .*pax-install> *$|^Installation complete)', row, 3600, bad=STOPPED)
         if re.search(r'Set a password for root now\?', m.unwrapped(s)):
             for who in ('root', 'wolf'):
                 m.wait(rf'Set a password for {who} now\? .*pax-install> *$', row, 120, last=True, bad=STOPPED)
                 pw = (passwords or {}).get(who)
-                m.type('y\n' if pw else 'n\n')
+                answer_public(m, 'y' if pw else 'n', row)
                 if pw:
                     m.wait(r'New password: *$', row, 120, last=True)
                     m.type(pw + '\n')
