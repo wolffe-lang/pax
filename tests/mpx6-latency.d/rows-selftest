@@ -78,8 +78,8 @@ spin = row()
 # S1: L2 over a series of boots
 BOOT, L2 = 'native-uefi-1024', rows.guard(1024)
 PROMISE = rows.L2_PROMISE_US
-if not 0 < PROMISE < 15000:
-    bad('S1', f'the promise is {PROMISE} us: a 20 ms stall must break it with room, and so must a host whose idle guest answers in 15 ms')
+if not 10000 < PROMISE <= 15000:
+    bad('S1', f'the promise is {PROMISE} us: a 20 ms stall must break it with room (so 15 ms at most), and the hosted machines reached 11 ms (so over 10)')
 
 
 def take(loads=None, idle=2000, hog=2000, full='0.10', **each):
@@ -122,6 +122,8 @@ if sum('22000' in l for l in lines) < 1:
     bad('S1', f'the slow boot is not printed: {lines}')
 judge('a different load slow in each of two boots', 'again', [take([22000, 2000, 2000]), take([2000, 22000, 2000])])
 judge('45 ms beside a load, idle and spin quiet', 'fail', [take([45000] * 3)] * 2)
+judge('idle answers at exactly the promise', 'again', [take(idle=PROMISE)])
+judge('idle at the promise in three boots', 'unmeasured', [take(idle=PROMISE)] * 3, starts=[f'FAIL L2-unmeasured {BOOT}: '])
 
 # The four boots of #429's comment: idle, spin and the three loads, worst ping in us. One of them
 # failed and three passed when the limit came from spin's one worst ping.

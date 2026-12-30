@@ -6,19 +6,23 @@
 #   rows.py --guard-loads MIB            the guard's run list for a boot of MIB MiB
 #   rows.py --hop-loads                  L9's loads (px159), for the full table's list
 #   rows.py --l6-again --images DIR BOOT...   the boots whose every L6 hold so far is unmeasured
+#   rows.py --l2-again --images DIR BOOT...   the boots whose L2 series has no verdict yet
+#   rows.py --l2-loads MIB   what one more boot of an L2 series runs
 #   rows.py --accel A --images DIR --com1 0|1 BOOT...   the rows (BOOT is tier-firmware-mib)
 #
 # L1 every load's line, with samples; the end line; the instrument on.
-# L2 each GUARD load: the sleeper's worst lateness, the loopback echo's
-#    and the host's network echo's worst round trip, each over the same boot's
-#    `spin` (the CPU's hog with no system call), at most BOUND; the host's
-#    ping may also be spin's worst plus NET_SLACK_US (decision 1's 10 ms:
-#    since device wake-ups run at once, spin's worst ping is a few
-#    milliseconds, and three times that is within a host's own stall), with
-#    the instrument's longest interrupts-off stretch printed beside it; under TCG
-#    SKIPPED by name (TCG's timings are the emulator's first). Each PENDING
-#    load is measured the same way and printed as a `~L2` line naming the
-#    work that will bound it, held to nothing until then.
+# L2 each GUARD load, over a series of boots (#429): the host's worst ping
+#    beside it within L2_PROMISE_US; the sleeper's worst lateness and the
+#    loopback echo's worst round trip within BOUND times the same boot's `spin`
+#    (the CPU's hog with no system call); no ping lost. L2_AGREE measured boots
+#    that agree decide a load. A boot is unmeasured when its own idle or spin
+#    breaks the promise, when a sleeper there woke later than L2_QUIET_WAKE_US,
+#    or when the host's disk was stalled (IO_FULL_MAX); L2_UNMEASURED of those
+#    are FAIL L2-unmeasured, exit 3 when that is the only red. Every boot's
+#    figures are printed, with the instrument's longest interrupts-off stretch.
+#    Under TCG SKIPPED by name (TCG's timings are the emulator's first). Each
+#    PENDING load is measured the same way and printed as a `~L2` line naming
+#    the work that will bound it, held to nothing until then.
 # L4 the clocks: over each CLOCKED load's window, the time CLOCK_MONOTONIC
 #    and CLOCK_REALTIME say passed, each within CLOCK_BOUND of the time-stamp
 #    counter's (a clock that counts delivered ticks loses the time a long
@@ -84,7 +88,15 @@ def pending(mib):
             ('fork:%d' % (mib // 8), 'fork without the eager copy (proposal)')]
 
 BOUND = 3.0  # the worst beside a guarded load, over the worst beside `spin`
-NET_SLACK_US = 10000  # L2: the host's ping may be spin's worst plus 10 ms (decision 1's bound for anything)
+# L2's promise (#429): the host's worst ping beside a guarded load, in us.
+# PROVISIONAL: to be set from repeated boots on a quiet host.
+L2_PROMISE_US = 15000
+L2_AGREE = 2       # measured boots that must agree on a load
+L2_UNMEASURED = 3  # boots at most whose host could not measure it
+# A sleeper beside `spin` waits at most the hog's 20 ms quantum and a tick:
+# later than that and the host held the whole guest.
+L2_QUIET_WAKE_US = 30000
+IO_FULL_MAX = 8.0  # /proc/pressure/io's `full avg60`, in percent: the disk was stalled
 
 # L4's loads (long calls with interrupts off at this head: the clocks must
 # keep the counter's time across them) and its bound: a clock's elapsed
@@ -239,29 +251,97 @@ def say(s):
 
 
 def l2_parts(r, base):
-    """L2's columns for a load against the same boot's `spin`: (name, the
-    worst beside the load, spin's, the limit). The sleeper and the loopback
-    echo: BOUND times spin's. The host's ping: the larger of BOUND times
-    spin's and spin's plus NET_SLACK_US (decision 22)."""
-    parts = [('wake', r['wmax'], base['wmax'], BOUND * max(base['wmax'], 1)),
-             ('lo', r['lmax'], base['lmax'], BOUND * max(base['lmax'], 1))]
-    if r['nmax'] is not None and base['nmax'] is not None:
-        parts.append(('net', r['nmax'], base['nmax'], max(BOUND * max(base['nmax'], 1), base['nmax'] + NET_SLACK_US)))
+    """L2's columns for a load: (name, the worst beside the load, the limit).
+    The sleeper and the loopback echo: BOUND times the same boot's `spin`.
+    The host's ping: L2_PROMISE_US, whatever the boot's other pings were."""
+    parts = [('wake', r['wmax'], BOUND * max(base['wmax'], 1)),
+             ('lo', r['lmax'], BOUND * max(base['lmax'], 1))]
+    if r['nmax'] is not None:
+        parts.append(('net', r['nmax'], L2_PROMISE_US))
     return parts
 
 
-def l2_holds(parts):
-    return all(v <= limit for _, v, _, limit in parts)
+def l2_text(r, base):
+    lost = r['llost'] + (r['nlost'] or 0)
+    return '%s us; lost %d; irqoff %s us, nr %s' % (
+        ', '.join('%s %d of %d' % p for p in l2_parts(r, base)), lost, r['irq'], r['nr'])
 
 
-def l2_text(parts):
+def l2_kept(r, base):
+    return r['llost'] + (r['nlost'] or 0) == 0 and all(v <= limit for _, v, limit in l2_parts(r, base))
+
+
+def l2_noise(rows, full):
+    """Why this boot's host could not measure L2, or None."""
+    for name in ('idle', 'spin'):
+        r = rows[name]
+        if (r['nmax'] or 0) >= L2_PROMISE_US:
+            return "the host's worst ping beside %s was %d us, at or over the promise itself" % (name, r['nmax'])
+        if r['wmax'] > L2_QUIET_WAKE_US:
+            return "%s's sleeper woke %d us late, over %d" % (name, r['wmax'], L2_QUIET_WAKE_US)
+    worst = max([f for f in full if f is not None], default=None, key=float)
+    if worst is not None and float(worst) >= IO_FULL_MAX:
+        return "the host's disk was stalled: full avg60 %s, bound %.0f" % (worst, IO_FULL_MAX)
+    return None
+
+
+def l2_judge(boot, accel, takes, loads):
+    """L2 for one boot's series. `takes`: each boot's (rows, (the disk's full
+    avg60 before it, after it)). Returns ('pass' | 'fail' | 'unmeasured' |
+    'again' | 'skip', lines). Two measured boots that agree decide a load; a
+    boot whose host could not measure is printed and set aside, and the third
+    of those ends the series. A host's slow moment does not come back with the
+    load; a long path in the kernel does."""
+    lines, votes, unmeasured = [], {g: [] for g in loads}, 0
+    for n, (rows, full) in enumerate(takes, 1):
+        gone = [g for g in loads if rows.get(g) is None]
+        if gone or not rows.get('idle') or not rows.get('spin'):
+            return 'fail', lines + ['FAIL L2 %s %s: no line (or no idle or spin beside it) in boot %d' % (boot, g, n) for g in gone or loads]
+        base = rows['spin']
+        if accel != 'kvm':
+            return 'skip', ['SKIP L2 %s %s reason=%s: %s' % (boot, g, accel, l2_text(rows[g], base)) for g in loads]
+        why = l2_noise(rows, full)
+        disk = 'disk pressure unread' if full[0] is None or full[1] is None else 'disk full avg60 %s to %s' % tuple(full)
+        lines.append('~L2 %s boot %d: %s; net idle %s us, spin %s us; %s' % (
+            boot, n, 'unmeasured: ' + why if why else 'measured', rows['idle']['nmax'], base['nmax'], disk))
+        for g in loads:
+            kept = l2_kept(rows[g], base)
+            lines.append('~L2 %s boot %d %s: %s; %s' % (boot, n, g, l2_text(rows[g], base), 'set aside' if why else 'kept' if kept else 'broken'))
+            if not why:
+                votes[g].append(kept)
+        unmeasured += why is not None
+    broken = [g for g in loads if votes[g].count(False) >= L2_AGREE]
+    kept = [g for g in loads if votes[g].count(True) >= L2_AGREE]
+    done = len(broken) + len(kept) == len(loads)
+    if not done and unmeasured < L2_UNMEASURED:
+        return 'again', lines
+    for g in loads if done else broken:
+        lines.append('%s L2 %s %s: broken in %d of %d measured boots; the ping within %d us, the sleeper and the loopback echo within %.0f x spin' % (
+            'FAIL' if g in broken else 'PASS', boot, g, votes[g].count(False), len(votes[g]), L2_PROMISE_US, BOUND))
+    if not done:
+        lines.append('FAIL L2-unmeasured %s: %d boots whose host could not measure it; no verdict on the kernel' % (boot, unmeasured))
+    return 'fail' if broken else 'pass' if done else 'unmeasured', lines
+
+
+def l2_takes(images, tier, boot):
+    """The series on disk: the boot, then BOOT-l2-2, BOOT-l2-3, and so on."""
     out = []
-    for n, v, bv, limit in parts:
-        t = '%s %d/%d us = %.2f' % (n, v, max(bv, 1), v / max(bv, 1))
-        if n == 'net':
-            t += ' (limit %d us)' % limit
-        out.append(t)
-    return ', '.join(out)
+    for n in range(1, L2_UNMEASURED + 2 * L2_AGREE):
+        b = images / tier / (boot if n == 1 else '%s-l2-%d' % (boot, n))
+        if not (b / 'report.txt').exists():
+            break
+        p = b / 'io-pressure.txt'
+        full = dict(l.split() for l in p.read_text().splitlines() if len(l.split()) == 2) if p.exists() else {}
+        rows = parse((b / 'report.txt').read_text(errors='replace'))
+        if not rows and (b / 'serial.log').exists():
+            rows = parse((b / 'serial.log').read_text(errors='replace'))
+        out.append((rows, tuple(full.get(k) if re.fullmatch(r'[0-9.]+', full.get(k, '')) else None for k in ('before', 'after'))))
+    return out
+
+
+def l2_loads(mib):
+    """What one more boot of a series runs."""
+    return ['idle', 'spin'] + guard(mib)
 
 
 def l6_verdict(spin, fl):
@@ -416,6 +496,19 @@ def main(argv):
     if argv[:1] == ['--hop-loads']:
         print(' '.join(hop_loads()))
         return 0
+    if argv[:1] == ['--l2-loads']:
+        print(' '.join(l2_loads(int(argv[1]))))
+        return 0
+    if argv[:1] == ['--l2-again']:
+        # the boots whose series has no verdict yet (one that ran no guarded load has no L2)
+        images = Path(argv[argv.index('--images') + 1])
+        for boot in argv[argv.index('--images') + 2:]:
+            tier, _, mib = boot.split('-')
+            run = images / tier / boot / 'pax-run'
+            loads = [g for g in guard(int(mib)) if run.exists() and g in run.read_text().split()[7:]]
+            if tier != 'linux' and loads and l2_judge(boot, 'kvm', l2_takes(images, tier, boot), loads)[0] == 'again':
+                print(boot)
+        return 0
     if argv[:1] == ['--l6-again']:
         images = Path(argv[argv.index('--images') + 1])
         for boot in argv[argv.index('--images') + 2:]:
@@ -453,27 +546,18 @@ def main(argv):
                 % (boot, len(rows), '' if tier == 'linux' else ', the instrument on', rc))
         base = rows.get('spin')
         todo = {p: why for p, why in pending(int(mib))}
-        for g in ([] if tier == 'linux' else guard(int(mib)) + list(todo)):
-            r = rows.get(g)
-            if r is None or base is None:
-                if g in want and g not in todo:
-                    say('FAIL L2 %s %s: no line (or no spin baseline)' % (boot, g))
-                    fail = 1
-                continue
-            parts = l2_parts(r, base)
-            ratios = l2_text(parts)
-            lost = r['llost'] + (r['nlost'] or 0)
-            bound = 'bound %.1f x spin, net max(%.1f x spin, spin + %d ms); irqoff %s us, nr %s' % (
-                BOUND, BOUND, NET_SLACK_US // 1000, r['irq'], r['nr'])
-            if g in todo:
-                say('~L2 %s %s: %s; not bounded until %s' % (boot, g, ratios, todo[g]))
-            elif accel != 'kvm':
-                say('SKIP L2 %s %s reason=%s: %s' % (boot, g, accel, ratios))
-            elif l2_holds(parts) and lost == 0:
-                say('PASS L2 %s %s: %s; %s' % (boot, g, ratios, bound))
-            else:
-                say('FAIL L2 %s %s: %s; lost %d; %s' % (boot, g, ratios, lost, bound))
-                fail = 1
+        for g in ([] if tier == 'linux' else todo):
+            if rows.get(g) and base:
+                say('~L2 %s %s: %s; not bounded until %s' % (boot, g, l2_text(rows[g], base), todo[g]))
+        guarded = [g for g in guard(int(mib)) if g in want]
+        if tier != 'linux' and guarded:
+            verdict, lines = l2_judge(boot, accel, l2_takes(images, tier, boot), guarded)
+            for line in lines:
+                say(line)
+            if verdict == 'again':
+                say('FAIL L2 %s: the series ended before two measured boots agreed' % boot)
+            fail |= verdict in ('fail', 'again')
+            unmeasured |= verdict == 'unmeasured'
         fail |= clock_rows(boot, tier, int(mib), rows, want)
         f, u = wake_rows(boot, tier, accel, rows, want, images)
         fail |= f
