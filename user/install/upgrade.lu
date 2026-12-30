@@ -715,8 +715,18 @@ fn upgrade_main(o: Options, work: str) -> int {
         say(mut lg, "An upgrade to {new.commit} was interrupted on {dev}.")
         say(mut lg, "This stick matches. Review the remaining changes before finishing.")
     }
-    say(mut lg, "Installed: {old.commit}, from {from}")
-    say(mut lg, "This stick: {new.commit} (kernel sha256 {short(new.kernel)})")
+    let installed_label = if resuming then "Previously installed image" else "Installed image"
+    upgrade_progress(mut lg, armed, "Installed: {old.commit}, from {from}", "{installed_label}: {old.commit}.")
+    if !armed {
+        if resuming {
+            say(mut lg, "Identified from the interrupted upgrade record.")
+        } else if from.starts_with("its manifest") {
+            say(mut lg, "Identified from the installation record.")
+        } else {
+            say(mut lg, "Identified from {from}.")
+        }
+    }
+    upgrade_progress(mut lg, armed, "This stick: {new.commit} (kernel sha256 {short(new.kernel)})", "USB image: {new.commit}.")
     flush_log(mut lg)
     var p = plan_paths(old, new) else |e| { return stop(mut lg, "pax-install: upgrade: reading the target: {e}") }
     // The accounts, the generated texts and the ESP.
@@ -807,12 +817,29 @@ fn upgrade_main(o: Options, work: str) -> int {
         if a.op == "beside" { besides += 1 }
         if a.op == "delete" || a.op == "rmdir" { deletes += 1 }
     }
-    say(mut lg, "PAX upgrade plan v1")
-    say(mut lg, "write {writes} path(s) the target lacks; replace {replaces} the user left as shipped; delete {deletes} the new image drops")
-    for k in p.kept { say(mut lg, "keep {k}") }
-    for a in p.acts { if a.op == "beside" { say(mut lg, "beside {a.path}.pax-new (the new image's)") } }
-    for t in p.texts { say(mut lg, "text {t[0]} ({t[2]})") }
-    for k in p.dropped_kept { say(mut lg, "keep {k} (the new image drops it; you changed it)") }
+    upgrade_progress(mut lg, armed, "PAX upgrade plan v1", "Proposed changes on {dev}:")
+    upgrade_progress(mut lg, armed, "write {writes} path(s) the target lacks; replace {replaces} the user left as shipped; delete {deletes} the new image drops",
+                     "Add {writes} paths, replace {replaces} unchanged paths, remove up to {deletes} obsolete paths.")
+    for k in p.kept { upgrade_progress(mut lg, armed, "keep {k}", "Keep: {k}") }
+    var sidecar_pending = false
+    for a in p.acts {
+        if a.op == "beside" {
+            sidecar_pending = true
+            upgrade_progress(mut lg, armed, "beside {a.path}.pax-new (the new image's)", "Save USB copy beside your file: {a.path}.pax-new")
+        }
+    }
+    for t in p.texts {
+        if t[0].ends_with(".pax-new") {
+            sidecar_pending = true
+            upgrade_progress(mut lg, armed, "text {t[0]} ({t[2]})", "Save new configuration beside yours: {t[0]} ({t[2]})")
+        } else {
+            upgrade_progress(mut lg, armed, "text {t[0]} ({t[2]})", "Write configuration: {t[0]} ({t[2]})")
+        }
+    }
+    if !armed && sidecar_pending { say(mut lg, "New copies may replace earlier .pax-new copies. Review them before use.") }
+    for k in p.dropped_kept {
+        upgrade_progress(mut lg, armed, "keep {k} (the new image drops it; you changed it)", "Keep your modified copy of an omitted path: {k}")
+    }
     var incoming_paths = Map[str, bool]()
     for r in new.rows { incoming_paths[r.path] = true }
     let old_release = fs_read_text("{TARGET_ROOT}/etc/pax-release") else |_| ""
@@ -858,13 +885,25 @@ fn upgrade_main(o: Options, work: str) -> int {
     note(mut lg, "Paths outside both image inventories are not selected for ordinary replacement or removal.")
     note(mut lg, "Upgrade logs, recovery records and .pax-new copies may still be written.")
     say(mut lg, "Personal files in /home and /root are kept. See the plan for system changes.")
-    say(mut lg, "space: {need} bytes needed, {free} free; {p.paths} inode(s) needed, {inodes} free")
+    let root_space = "space: {need} bytes needed, {free} free; {p.paths} inode(s) needed, {inodes} free"
+    if armed {
+        say(mut lg, root_space)
+    } else {
+        note(mut lg, root_space)
+        if free >= 0 && inodes >= 0 {
+            say(mut lg, "System partition: {need} bytes needed, including temporary space; {free} free.")
+            say(mut lg, "File entries: {p.paths} needed, {inodes} free.")
+        } else {
+            say(mut lg, "Could not read available space on the system partition.")
+        }
+    }
     flush_log(mut lg)
     for a in p.acts { note(mut lg, "{a.op} {a.path}") }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
     if empty && !resuming && same_image(old, new) {
-        say(mut lg, "Nothing to change: {dev} already holds this image ({new.commit}), with your files as they are.")
+        upgrade_progress(mut lg, armed, "Nothing to change: {dev} already holds this image ({new.commit}), with your files as they are.",
+                         "No upgrade needed: {dev} already has this image. Your local changes were left in place.")
         flush_log(mut lg)
         return 0
     }

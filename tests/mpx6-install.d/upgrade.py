@@ -913,7 +913,7 @@ def after(name, row, before, base_name, fsck_required=True):
     return rows, rc
 
 
-def again(name, row, prev, expect='Nothing to change: /dev/sdc already holds this image', needles=()):
+def again(name, row, prev, expect='No upgrade needed: /dev/sdc already has this image.', needles=()):
     """The upgrade entry once more: nothing to change, and no path changed."""
     m = Machine(name, C['sym_new'], C['new'])
     try:
@@ -1332,7 +1332,7 @@ def track_a():
         s = m.command('[ -e /mnt/target/etc/pax-install ]; echo p=$?', 'U8-mistyped')
         need(m.unwrapped(s), 'p=1', 'U8-mistyped')
         passed('U8-mistyped', 'the line mistyped by one character: cancelled by name; /etc/pax-install not made')
-        result['upgrade_seconds'] = upgrade(m, 'U3-upgrade', ['Installed: ', 'from the baseline 9c88ec8a.manifest', 'beside /etc/shrc.pax-new'])
+        result['upgrade_seconds'] = upgrade(m, 'U3-upgrade', ['Installed image: ', 'from the baseline 9c88ec8a.manifest', 'Save USB copy beside your file: /etc/shrc.pax-new'])
         poweroff(m, 'U3-upgrade')
     finally:
         m.kill()
@@ -1354,7 +1354,7 @@ def track_a():
             fail('U5-compiler', f'PAX printed {got!r}, Linux {want!r}')
         passed('U5-compiler', f'/usr/bin/wolf built env_args() on PAX; it printed {got!r}, the same bytes as on Linux')
     again('u6', 'U6-again', rows5)
-    passed('U6-again', 'the second upgrade: "Nothing to change", every path as it was')
+    passed('U6-again', 'the second upgrade: "No upgrade needed", every path as it was')
     if 'U13a' in ROWS:
         passed_sudo('u13a', 'U13a-sudo-upgrade-9c88ec8a', 'the 9c88ec8a install, upgraded')
     # U7: a power cut mid-upgrade on a copy of U2's target.
@@ -1383,7 +1383,7 @@ def track_a():
             s = m.wait(r'^UPGRADE /dev/sdc .*$', 'U7-again', 900, bad=STOPPED)
             flat = m.unwrapped(s)
             (work/'u7-plan.txt').write_text(flat)
-            need(flat, "from the cut upgrade's record", 'U7-again')
+            need(flat, "Identified from the interrupted upgrade record.", 'U7-again')
             need(flat, 'This stick matches. Review the remaining changes before finishing.', 'U7-again')
             token = re.search(r'^(UPGRADE /dev/sdc .*\S)\s*$', flat, re.M).group(1)
             m.wait(r'pax-install> *$', 'U7-again', 60, last=True)
@@ -1414,7 +1414,7 @@ def track_d():
     try:
         m.upgrade_entry('U3d-upgrade')
         login(m, 'U3d-upgrade')
-        secs = upgrade(m, 'U3d-upgrade', ['Installed: 8b4e98ae', 'from the baseline 8b4e98ae.manifest', 'beside /etc/shrc.pax-new'])
+        secs = upgrade(m, 'U3d-upgrade', ['Installed image: 8b4e98ae', 'from the baseline 8b4e98ae.manifest', 'Save USB copy beside your file: /etc/shrc.pax-new'])
         poweroff(m, 'U3d-upgrade')
     finally:
         m.kill()
@@ -1431,7 +1431,7 @@ def track_d():
            f'/etc/shrc yours and /etc/shrc.pax-new the new image\'s, every shipped path the new image\'s, the manifest the host tool\'s, e2fsck -fn clean; booted with kernel: {C["new_commit"][:8]}; '
            f'burrowd: its configuration the LAN\'s (ListenAddress 0.0.0.0), its account appended, the host key made at the first boot ({fp}, root\'s 0600, the console\'s fingerprint), listening on 0.0.0.0:22')
     again('u6d', 'U6d-again', rows)
-    passed('U6d-again', 'the second upgrade of the dev install: "Nothing to change", every path as it was')
+    passed('U6d-again', 'the second upgrade of the dev install: "No upgrade needed", every path as it was')
     if 'U13d' in ROWS:
         passed_sudo('u13d', 'U13d-sudo-upgrade-8b4e98ae', 'the 8b4e98ae dev install (the 860\'s), upgraded')
 
@@ -1458,13 +1458,13 @@ def u9():
     rows, rc, text = tree('u9-installed', 'U9-fresh')
     if '/etc/pax-install/manifest' not in rows or rc != 0:
         fail('U9-fresh', f'the fresh install has no /etc/pax-install/manifest, or e2fsck -fn exit {rc}')
-    again('u9-again', 'U9-fresh', rows, needles=[f'Installed: {C["new_commit"]}, from its manifest'])
+    again('u9-again', 'U9-fresh', rows, needles=[f'Installed image: {C["new_commit"]}'])
     if 'U13f' in ROWS:
         passed_sudo('u13f', 'U13f-sudo-fresh', 'a fresh install from the new stick', fresh=True)
     if 'U14' in ROWS:
         outd = sudo_session('u14', 'U14-sudo-session')
         passed('U14-sudo-session', f'typed at the installed console as root, uid 1000 and lobo; captures in {outd.name}/')
-    passed('U9-fresh', f'the new stick installed the target in {secs} s with its own /etc/pax-install/manifest; the upgrade with the same stick read it, no baseline: "Nothing to change", every path as it was')
+    passed('U9-fresh', f'the new stick installed the target in {secs} s with its own /etc/pax-install/manifest; the upgrade with the same stick read it, no baseline: "No upgrade needed", every path as it was')
 
 
 def u15():
@@ -1587,9 +1587,9 @@ def u12():
         need(m.unwrapped(s), 'g=0', row)
         s = m.command("d=$(sha256sum /mnt/target/etc/pax-login | cut -d' ' -f1); printf 'g 0644 0 0 0 %s /etc/pax-login\\n' \"$d\" >> /root/m.u12; cat /root/m.u12 > /mnt/target/etc/pax-install/manifest; echo m=$?", row)
         need(m.unwrapped(s), 'm=0', row)
-        upgrade(m, 'U12-old-text', ['text /etc/pax-login (the installed login: an earlier installer'])
+        upgrade(m, 'U12-old-text', ['Write configuration: /etc/pax-login (the installed login: an earlier installer'])
         plan = (work/'U12-old-text-plan.txt').read_text()
-        if 'keep /etc/pax-login' in plan or '/etc/pax-login.pax-new' in plan:
+        if 'Keep: /etc/pax-login' in plan or '/etc/pax-login.pax-new' in plan:
             fail(row, 'the earlier installer\'s text was kept as the user\'s:\n' + plan)
         poweroff(m, row)  # the answer to pax-install's reboot-or-power-off question
     finally:
@@ -1615,7 +1615,7 @@ def u12():
         login(m, row)
         s = m.command("printf '# px93 U12: the user own line\\n' >> /mnt/target/etc/pax-login; echo e=$?", row)
         need(m.unwrapped(s), 'e=0', row)
-        upgrade(m, 'U12-edited', ['keep /etc/pax-login (the installed login: yours kept)', 'text /etc/pax-login.pax-new (the installed login)'])
+        upgrade(m, 'U12-edited', ['Keep: /etc/pax-login (the installed login: yours kept)', 'Save new configuration beside yours: /etc/pax-login.pax-new (the installed login)'])
         poweroff(m, row)
     finally:
         m.kill()
@@ -1637,7 +1637,7 @@ def u12():
         fail(row, f'the manifest\'s /etc/pax-login row is not the installer\'s text: {mrow}')
     if rc != 0:
         fail(row, f'e2fsck -fn exit {rc}:\n{text}')
-    passed(row, 'an earlier installer\'s /etc/pax-login (the manifest\'s row) regenerated, nothing beside it, and root logged in at the upgraded disk\'s console (px106: /bin/login, which /etc/pax-run names; /etc/pax-login only starts it); the user\'s edit kept with /etc/pax-login.pax-new the new text; a third run "Nothing to change"; the manifest records the installer\'s text; e2fsck -fn clean')
+    passed(row, 'an earlier installer\'s /etc/pax-login (the manifest\'s row) regenerated, nothing beside it, and root logged in at the upgraded disk\'s console (px106: /bin/login, which /etc/pax-run names; /etc/pax-login only starts it); the user\'s edit kept with /etc/pax-login.pax-new the new text; a third run "No upgrade needed"; the manifest records the installer\'s text; e2fsck -fn clean')
 
 
 def main():

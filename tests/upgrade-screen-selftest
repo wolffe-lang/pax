@@ -141,7 +141,7 @@ print('PASS S12: green6 replayed at 51 screen heights and 3 chunk sizes: the ear
 # S13: green4's U-var-log (the upgrade's own output, longer than a screen): at every height the scrolled
 # window still reads `Upgrade complete`, armed or not, with the earlier command's echo still above at the start.
 UP = ['root@? ~# ' + CMD, 'Upgrade log on the live medium: /pax/logs/install-1.txt (partition 1 of /dev/sdd).', 'Checking the PAX installation on /dev/sdc (Samsung SSD 860, serial <target-serial>).',
-      'PAX upgrade plan v1'] + ['write 177 path(s) the target lacks'] * 12 + [
+      'Proposed changes on /dev/sdc:'] + ['Add 177 paths, replace 146 unchanged paths, remove up to 0 obsolete paths.'] * 12 + [
       'Apply the listed changes to /dev/sdc (Samsung SSD 860, serial <target-serial>)?',
       'Type the line exactly and press Enter. Blank input cancels:', 'UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8',
       'pax-install> UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8', 'Log on the installed system: /etc/pax-install/upgrade-1.txt',
