@@ -18,10 +18,43 @@ if [ -d /etc/pax-boot.d ]; then
     done
     set +m
 fi
+esc=$(printf '\033')
+# What was typed before a prompt is no answer to it (a key pressed for the
+# firmware's setup): read and thrown away, on a medium that has stty and cat.
+drop_early() {
+    [ -x /bin/stty ] && [ -x /bin/cat ] || return 0
+    /bin/stty -icanon min 0 time 0 2>/dev/null || return 0
+    /bin/cat > /dev/null
+    /bin/stty icanon min 1 time 0
+}
+# A key without a letter is no part of a name: what it sent is taken out of
+# `account`. ESC [ to its final byte (the screen's F1 to F5 are ESC [ [ and a
+# letter), ESC O and a letter, Escape alone, any other control byte.
+only_letters() {
+    kept=
+    while :; do
+        case $account in *[[:cntrl:]]*) ;; *) break ;; esac
+        head=${account%%[[:cntrl:]]*}
+        rest=${account#"$head"}
+        kept=$kept$head
+        account=${rest#?}
+        case $rest in
+            "${esc}[["[A-E]*) account=${rest#????} ;;
+            "${esc}["*)
+                account=${rest#??}
+                while :; do case $account in [\ -?]*) account=${account#?} ;; *) break ;; esac; done
+                account=${account#?} ;;
+            "$esc"O[A-DFHP-S]*) account=${rest#???} ;;
+        esac
+    done
+    account=$kept$account
+}
 printf 'PAX live medium: log in as root (no password).\n'
 while :; do
+    drop_early
     printf 'login: '
     IFS= read -r account || exit 0
+    only_letters
     if [ "$account" = root ]; then
         export HOME=/root USER=root LOGNAME=root PATH=/bin TERM=linux
         [ ! -f /etc/shrc ] || export ENV=/etc/shrc
