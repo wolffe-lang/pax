@@ -295,6 +295,18 @@ fn disk_text(d: Disk) -> str {
     head + "\n    refused: {d.reason}: /dev/{t.name}"
 }
 
+fn stick_disk_identity(d: Disk) -> str {
+    let model = if d.model.len == 0 then "model not reported" else d.model
+    let serial = if d.serial.len == 0 then "not reported" else d.serial
+    "/dev/{d.target.name}: {model}, {size_text(d.target.bytes)}, serial {serial}"
+}
+
+fn stick_disk_layout(d: Disk) -> str {
+    if d.layout == "PAX's install layout" { return "Matches the PAX partition layout." }
+    if d.layout == "no partitions" { return "No partitions." }
+    d.layout.replace("partitions PAX did not write", "partitions; not the standard PAX layout.")
+}
+
 /// A short target verdict for upgrade review, not a suggestion to authorize other disks.
 fn stick_disk_reason(d: Disk) -> str {
     if d.reason == "not on the install allow-list" {

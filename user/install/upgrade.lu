@@ -571,12 +571,17 @@ fn flush_up(mut lg: Log, tlog: str) {
 /// The stick review lists exclusions without offering to authorize each other disk.
 fn report_stick_upgrade_disks(mut lg: Log, disks: List[Disk], list: AllowList) {
     let state = if list.refusal.len == 0 then ", {list.entries.len} line(s)" else ": {list.refusal}"
-    say(mut lg, "Disks ({disks.len}); install allow-list {list.source}{state}")
+    note(mut lg, "Disks ({disks.len}); install allow-list {list.source}{state}")
+    say(mut lg, "Disks found: {disks.len}.")
+    if list.refusal.len == 0 {
+        say(mut lg, "Target list: {list.source} ({list.entries.len} entries).")
+    } else {
+        say(mut lg, "Target list is not usable: {list.refusal}.")
+    }
     for d in disks {
         note(mut lg, disk_text(d))
-        let t = d.target
-        say(mut lg, "/dev/{t.name} bytes={t.bytes} sector={t.sector} model={d.model} serial={d.serial}")
-        say(mut lg, "    {d.layout}; {stick_disk_reason(d)}")
+        say(mut lg, stick_disk_identity(d))
+        say(mut lg, "    {stick_disk_layout(d)} {stick_disk_reason(d)}")
     }
     if eligible(disks).len == 0 {
         say(mut lg, "No disk is authorized for this upgrade. No target will be written.")
@@ -626,7 +631,12 @@ fn upgrade_main(o: Options, work: str) -> int {
     note(mut lg, "PAX install log {lg.path}")
     note(mut lg, "release {release_line()}")
     note(mut lg, if armed then "mode --upgrade --armed {o.armed}" else "mode --upgrade")
-    say(mut lg, "Install log: {log_place(lg)}")
+    note(mut lg, "Install log: {log_place(lg)}")
+    if lg.on {
+        say(mut lg, "Upgrade log on the live medium: {lg.path} (partition 1 of {lg.dev}).")
+    } else {
+        say(mut lg, "No live-medium upgrade log: {lg.why}.")
+    }
     if armed && rec_why.len != 0 { return stop(mut lg, "pax-install: upgrade refused: the arm record: {rec_why}") }
     if disks.len == 0 { return stop(mut lg, "pax-install: upgrade refused: no disk") }
     let (d, why) = upgrade_target(disks, list)
