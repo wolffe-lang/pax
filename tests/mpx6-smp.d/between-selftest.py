@@ -49,3 +49,11 @@ for data, key, i, fake, expected in (
     if fails(bad) != {expected}:
         raise ValueError(f'expected {expected}, saw {fails(bad)}')
     print(f'PASS judge rejects {expected} counterexample')
+
+late = dict(workers(2), shift={0: (19000, 20000, 21000, 21000)}, steps={0: (1, 10_000_000, 10_000_000, 2200000000)})
+for override, want in (({}, set()), ({'shift': {0: (19000, 20000, 19000, 21000)}}, {'LATE-SEED'}),
+                       ({'steps': {0: (1, 10_000_000, 1, 2200000000)}}, {'LATE-STICKY'})):
+    observed = {k for k, (ok, _) in judge({**late, **override}, 'late').items() if not ok}
+    if observed != want:
+        raise ValueError((observed, want))
+print('PASS late-source checks including seed and one-way demotion')

@@ -30,7 +30,22 @@ def parse(text):
     return values
 
 
+def late(data):
+    before, ceiling, seed, after = data['shift'][0]
+    first, second, third, end = data['steps'][0]
+    check(seed != 2**64-1 and 0 < first < 1000 and before <= ceiling, 'no AP check or no initial qualification')
+    check(data['worker'].keys() == {0, 1}, 'need two workers')
+    left, right = data['worker'].values()
+    check(bin(left[0] | right[0]).count('1') == 2 and left[1] == right[1] == 32, 'need both processors')
+    turn, answers, wakes, _ = data['group'][2]
+    check(turn == 64 and answers - wakes >= 95000, 'no ordered exchange or no fast answers')
+    return {'LATE-SEED': (ceiling <= seed <= after <= end, f'{before=} {ceiling=} {seed=} {after=} {end=}'),
+            'LATE-STICKY': (second == third == TICK, f'steps {first} {second} {third}'),
+            'HANDOFF': (not left[2] + right[2], f'{left[2]+right[2]} backwards in 100064 reads')}
+
+
 def judge(data, mode, policy=None):
+    if mode == "late": return late(data)
     result = {}
 
     def row(name, ok, detail):

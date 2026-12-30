@@ -170,6 +170,28 @@ static void between_pm(void) {
     between_line("wrap", 0, w, between_hook(1), tsc_hz, between_hook(0));
     between_group(4, 1);
 }
+/* A staged AP tick observes an injected cycle displacement. Wait via the
+   ordinary scheduler for that AP to take its sample, then verify that
+   two later checks cannot promote the source again. */
+static void between_late(void) {
+    U a[2]={0}, b[2]={0}, last[2]={0};
+    nap(1200000000);
+    if (sc(BT_GETRES, 1, a, 0)) exit_group(221);
+    U before=between_now(1), ceiling=between_hook(16), seed=~0ul;
+    for (int i=0; i<100 && seed==~0ul; i++) {
+        nap(10000000);
+        seed=between_hook(17);
+    }
+    U after=between_now(1);
+    if (sc(BT_GETRES, 1, b, 0)) exit_group(222);
+    between_group(2, 0);
+    nap(2200000000ul);
+    if (sc(BT_GETRES, 1, last, 0)) exit_group(223);
+    between_line("shift", 0, before, ceiling, seed, after);
+    between_line("steps", 0, a[1], b[1], last[1], between_now(1));
+    say("BETWEEN done");
+    exit_group(0);
+}
 static void between_main(const char *mode) {
     int host = same(mode, "between-linux");
     calibrate_tsc();
