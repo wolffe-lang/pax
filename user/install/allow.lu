@@ -295,6 +295,18 @@ fn disk_text(d: Disk) -> str {
     head + "\n    refused: {d.reason}: /dev/{t.name}"
 }
 
+/// A short target verdict for upgrade review, not a suggestion to authorize other disks.
+fn stick_disk_reason(d: Disk) -> str {
+    if d.reason == "not on the install allow-list" {
+        return "Not selected: the target list does not authorize this disk."
+    }
+    if d.reason == "a PAX live medium (the boot stick, or a copy of it)" {
+        return "Not a target: this disk contains PAX live media."
+    }
+    if d.reason.len != 0 { return "Not a target: {d.reason}." }
+    "Authorized by the target list."
+}
+
 /// The disks that may be targets.
 fn eligible(disks: List[Disk]) -> List[Disk] {
     var out = List[Disk]()

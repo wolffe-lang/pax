@@ -568,6 +568,22 @@ fn flush_up(mut lg: Log, tlog: str) {
     flush_log(mut lg)
 }
 
+/// The stick review lists exclusions without offering to authorize each other disk.
+fn report_stick_upgrade_disks(mut lg: Log, disks: List[Disk], list: AllowList) {
+    let state = if list.refusal.len == 0 then ", {list.entries.len} line(s)" else ": {list.refusal}"
+    say(mut lg, "Disks ({disks.len}); install allow-list {list.source}{state}")
+    for d in disks {
+        note(mut lg, disk_text(d))
+        let t = d.target
+        say(mut lg, "/dev/{t.name} bytes={t.bytes} sector={t.sector} model={d.model} serial={d.serial}")
+        say(mut lg, "    {d.layout}; {stick_disk_reason(d)}")
+    }
+    if eligible(disks).len == 0 {
+        say(mut lg, "No disk is authorized for this upgrade. No target will be written.")
+        say(mut lg, how_to_allow())
+    }
+}
+
 /// Keep machine-oriented phase detail in the logs and on unattended apply's console.
 fn upgrade_progress(mut lg: Log, armed: bool, detail: str, screen: str) {
     if armed {
@@ -622,7 +638,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         if why.len == 0 && y.target.name == d.target.name { y.reason = "" }
         (mut shown).push(y)
     }
-    report_disks(mut lg, shown, list)
+    if armed { report_disks(mut lg, shown, list) } else { report_stick_upgrade_disks(mut lg, shown, list) }
     flush_log(mut lg)
     if why.len != 0 { return stop(mut lg, why) }
     let dev = "/dev/{d.target.name}"
