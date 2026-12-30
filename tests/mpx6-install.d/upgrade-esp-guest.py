@@ -94,6 +94,7 @@ def check_refusal(target, work, offset, length, before_root, before_esp, row):
 
 def confirm(machine, row, plan_check=None):
     flat = guest.upgrade_confirmation(machine, row)
+    (machine.dir / "wording-review.txt").write_text(flat)
     if plan_check:
         guest.need(flat, plan_check, row)
     token = guest.token_of(flat, row)
@@ -101,6 +102,7 @@ def confirm(machine, row, plan_check=None):
     checked_line(machine, token, row, scope=False)
     machine.wait(r'^Upgrade complete', row, 3600, bad=guest.STOPPED)
     guest.upgrade_exit_prompt(machine, row)
+    (machine.dir / "wording-complete.txt").write_text(machine.screen())
 
 
 def confirm_other_kind(cfg):
@@ -147,6 +149,18 @@ def ordinary_upgrade(cfg, work):
     if guest.sha(result) != guest.sha(work / 'new-kernel.elf'):
         guest.fail(row, 'the ordinary newer image did not install its EFI kernel')
     guest.passed(row, 'the prior image upgraded with typed confirmation and the new kernel read back correctly')
+
+    row = 'U-ordinary-first-boot'
+    boot = guest.Machine(row, cfg['sym_new'], None, installed_only=True)
+    try:
+        screen = guest.login(boot, row)
+        (boot.dir / 'wording-first-boot.txt').write_text(screen)
+        guest.need(boot.unwrapped(screen), f'kernel: {cfg["new_commit"]}', row)
+        guest.poweroff(boot, row)
+    finally:
+        boot.kill()
+    guest.check_witnesses(row)
+    guest.passed(row, 'the upgraded disk alone booted the new kernel to the installed login')
 
 
 def main():

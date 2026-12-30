@@ -302,7 +302,9 @@ PROMPT = r'^.*[$#] *$'
 
 
 class Machine:
-    def __init__(self, name, sym, stick):
+    def __init__(self, name, sym, stick, *, installed_only=False):
+        if installed_only and stick is not None:
+            raise ValueError('an installed-only boot cannot also attach the USB stick')
         self.name = name
         self.sym = sym
         self.dir = work/name
@@ -325,13 +327,14 @@ class Machine:
         if stick:
             a += ['-drive', f'file={stick},if=none,id=stick,format=raw',
                   '-device', 'usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0']
-        a += ['-device', 'usb-kbd,bus=xhci.0',
-              '-drive', f'file={DISKS/"nvme.img"},if=none,id=nv,format=raw', '-device', f'nvme,serial={NVME["serial"]},drive=nv',
-              '-drive', f'file={DISKS/"steam.img"},if=none,id=sa,format=raw',
-              '-device', f'ide-hd,bus=ide.0,drive=sa,model={STEAM["model"]},serial={STEAM["serial"]}',
-              '-drive', f'file={DISKS/"sandisk.img"},if=none,id=sb,format=raw',
-              '-device', f'ide-hd,bus=ide.1,drive=sb,model={SANDISK["model"]},serial={SANDISK["serial"]}',
-              '-drive', f'file={DISKS/"target.img"},if=none,id=sc,format=raw,discard=unmap,detect-zeroes=unmap',
+        a += ['-device', 'usb-kbd,bus=xhci.0']
+        if not installed_only:
+            a += ['-drive', f'file={DISKS/"nvme.img"},if=none,id=nv,format=raw', '-device', f'nvme,serial={NVME["serial"]},drive=nv',
+                  '-drive', f'file={DISKS/"steam.img"},if=none,id=sa,format=raw',
+                  '-device', f'ide-hd,bus=ide.0,drive=sa,model={STEAM["model"]},serial={STEAM["serial"]}',
+                  '-drive', f'file={DISKS/"sandisk.img"},if=none,id=sb,format=raw',
+                  '-device', f'ide-hd,bus=ide.1,drive=sb,model={SANDISK["model"]},serial={SANDISK["serial"]}']
+        a += ['-drive', f'file={DISKS/"target.img"},if=none,id=sc,format=raw,discard=unmap,detect-zeroes=unmap',
               '-device', f'ide-hd,bus=ide.2,drive=sc,model={TARGET["model"]},serial={TARGET["serial"]}' + ('' if stick else ',bootindex=0'),
               '-qmp', f'unix:{self.sock},server=on,wait=off']
         (self.dir/'command.json').write_text(json.dumps([str(x) for x in a], indent=2) + '\n')

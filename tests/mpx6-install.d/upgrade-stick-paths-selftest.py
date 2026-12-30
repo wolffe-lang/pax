@@ -25,7 +25,7 @@ def case(fault=None):
     events = []
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
-        cfg = dict(new=work/'new.img', old=work/'old.img', sym_new={}, sym_old={})
+        cfg = dict(new=work/'new.img', old=work/'old.img', sym_new={}, sym_old={}, new_commit='fixture-new-kernel')
         disk_dir = work / 'disks'
         disk_dir.mkdir()
         target = disk_dir / 'target.img'
@@ -35,9 +35,15 @@ def case(fault=None):
         class Bench:
             cols = 160
 
-            def __init__(self, name, sym, stick):
+            def __init__(self, name, sym, stick, *, installed_only=False):
                 self.row, self.last, self.confirmed = name, '', False
-                assert stick == cfg['new']
+                self.dir = work / name
+                self.dir.mkdir()
+                self.installed_only = installed_only
+                if installed_only:
+                    assert name == 'U-ordinary-first-boot' and stick is None
+                else:
+                    assert stick == cfg['new']
                 events.append((name, 'machine'))
 
             def upgrade_entry(self, row):
@@ -94,6 +100,10 @@ def case(fault=None):
                 assert re.search(pat, text, re.M), (pat, text)
                 return text
 
+            def screen(self):
+                assert self.confirmed
+                return 'Shut down, remove the USB stick, then start from the upgraded disk.'
+
             @staticmethod
             def unwrapped(text):
                 return text
@@ -135,6 +145,12 @@ def case(fault=None):
             assert row == 'U-esp-short' and (before, before_esp) == ('before', 'hash')
             events.append((row, 'logical comparator'))
 
+        def login(m, row):
+            assert row == m.row
+            if m.installed_only:
+                return f'kernel: {"wrong" if fault == "first-boot" else cfg["new_commit"]}\npax login: '
+            return 'login: root'
+
         def red(row, why):
             raise Red(row + ': ' + why)
 
@@ -142,19 +158,20 @@ def case(fault=None):
              patch.dict(source, {'checked_line': line, 'before_refusal': lambda *_: ('before', 'hash'),
                                  'check_refusal': check_short, 'limit_fat_free': lambda _, off, n: events.append((off, n))}), \
              patch.dict(guest.__dict__, dict(configure=lambda args: None, sticks=lambda: None, disks=disks,
-                C=cfg, work=work, DISKS=disk_dir, Machine=Bench, login=lambda *_: None, run=run_fixture,
+                C=cfg, work=work, DISKS=disk_dir, Machine=Bench, login=login, run=run_fixture,
                 install_from=install, esp_range=lambda _: (2097152, 67108864), esp_get=read_kernel, fail=red,
                 check_witnesses=lambda _: None, poweroff=lambda m, row: events.append((row, 'poweroff')),
                 passed=lambda row, _: events.append((row, 'passed')))):
             run()
         assert (2097152, 2) in events and (2097152, 3) in events
+        assert (work/'U-ordinary-first-boot/wording-first-boot.txt').is_file()
         for row in ('U-esp-exact', 'U-stick-return', 'U-ordinary-newer'):
             assert events.index((row, token)) < events.index((row, 'poweroff')) < events.index((row, 'passed'))
             print(f'PASS stand-in {row}: reached its own checks after confirmation')
 
 
 case()
-for fault, expected in [('exact', 'U-esp-exact'), ('kind', 'U-stick-return'), ('ordinary', 'U-ordinary-newer'), ('boot-guidance', 'U-esp-exact')]:
+for fault, expected in [('exact', 'U-esp-exact'), ('kind', 'U-stick-return'), ('ordinary', 'U-ordinary-newer'), ('boot-guidance', 'U-esp-exact'), ('first-boot', 'U-ordinary-first-boot')]:
     try:
         case(fault)
     except Red as error:
