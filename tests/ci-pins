@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""No reader is left behind when a pin or lock moves.
+
+  PINS paths   every pin or lock file a tool, test, workflow or document
+               names is in the tree
+  PINS keys    a script that sources a pin uses only keys which that pin,
+               or the script itself, sets
+  PINS release tools/mkpax-release can identify every user/*.pin: that
+               directory holds what the images carry, so a pin only a test
+               reads belongs beside its suite
+"""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+WHERE = ('tools', 'tests', '.github', 'docs', 'user', 'README.md')
+NAMED = re.compile(r'(?<![\w./-])(?:\$\{?PAX_ROOT\}?/)?((?:user|boot|kernel|tools|tests)/[\w./-]*\.(?:pin|lock\.json))\b')
+SOURCED = re.compile(r'^[ \t]*(?:\.|source)[ \t]+"?\$\{?PAX_ROOT\}?/([\w./-]+\.pin)"?', re.M)
+# The sources ledger records what a past change was built with.
+PAST = {('docs/SOURCES.md', 'tests/kernel-as.d/wolf.pin')}
+SETS = re.compile(r'(?:^|[;\s(])([A-Z][A-Z0-9_]*)=', re.M)
+
+
+def left_behind(files, have, pins):
+    """files: name -> text; have: the tree's paths; pins: path -> text."""
+    paths, keys = [], []
+    for name, text in sorted(files.items()):
+        for number, line in enumerate(text.splitlines(), 1):
+            paths += [f'{name}:{number} names {p}' for p in NAMED.findall(line)
+                      if p not in have and (name, p) not in PAST]
+        sourced = [p for p in SOURCED.findall(text) if p in pins]
+        known = set(SETS.findall(text)).union(*(SETS.findall(pins[p]) for p in sourced))
+        if 'load_wolf_pin' in text:  # tools/lib.sh's: either shape of kernel/wolf.pin, and what it derives
+            known |= set(re.findall(r'[A-Z][A-Z0-9_]*', files.get('tools/lib.sh', '')))
+        prefixes = {k.split('_')[0] + '_' for p in sourced for k in SETS.findall(pins[p])}
+        code = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
+        for key in sorted(set(re.findall(r'\$\{?([A-Z][A-Z0-9_]*)', code)) - known):
+            if key.startswith(tuple(prefixes)):
+                keys.append(f'{name} uses {key}, not in {" ".join(sourced)}')
+    return paths, keys
+
+
+def report(row, bad):
+    print(f'FAIL PINS {row}: ' + '; '.join(bad[:5]) + f' ({len(bad)})' if bad else f'PASS PINS {row}')
+    return bool(bad)
+
+
+tracked = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-z'], text=True).split('\0')
+have = {p for p in tracked if p and (ROOT / p).is_file()}
+files = {}
+for path in have:
+    if path.split('/')[0] in WHERE and path != 'tests/ci-pins':
+        data = (ROOT / path).read_bytes()
+        if b'\0' not in data and (b'.pin' in data or b'.lock.json' in data):
+            files[path] = data.decode(errors='replace')
+pins = {p: (ROOT / p).read_text() for p in have if p.endswith('.pin')}
+paths, keys = left_behind(files, have, pins)
+failed = report('paths', paths) | report('keys', keys)
+
+# The check can say no: a reader of the old path, and one of a renamed key.
+fixture = {'user/new.pin': 'NEW_REV=1\n'}
+assert left_behind({'t': 'cat user/old.pin\n'}, set(fixture), fixture)[0] == ['t:1 names user/old.pin']
+assert left_behind({'t': '. "$PAX_ROOT/user/new.pin"\necho "$NEW_SHA"\n'}, set(fixture), fixture)[1]
+assert left_behind({'t': '. "$PAX_ROOT/user/new.pin"\necho "$NEW_REV"\n'}, set(fixture), fixture) == ([], [])
+
+with tempfile.TemporaryDirectory(prefix='ci-pins-') as tmp:
+    kernel = Path(tmp) / 'kernel.elf'
+    kernel.write_bytes(b'fixture\n')
+    call = subprocess.run([sys.executable, '-I', str(ROOT / 'tools/mkpax-release'), str(kernel), str(Path(tmp) / 'pax-release')],
+                          text=True, capture_output=True)
+    failed |= report('release', [] if call.returncode == 0 else [call.stderr.strip()])
+sys.exit(failed)
