@@ -311,7 +311,10 @@ class Machine:
             shutil.rmtree(self.dir)
         self.dir.mkdir()
         self.sock = self.dir/'qmp.sock'
-        a = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '4096M', '-accel', 'kvm',
+        # BIOS installer/upgrade rows do not exercise SMM. Do not let a
+        # screen memsave during firmware's SMM trip QEMU's address-space assertion.
+        machine = 'q35,smm=off' if FIRMWARE == 'bios' else 'q35'
+        a = ['qemu-system-x86_64', '-machine', machine, '-cpu', 'max', '-m', '4096M', '-accel', 'kvm',
              '-display', 'none', '-serial', 'none', '-parallel', 'none', '-nic', 'none', '-no-reboot']
         if FIRMWARE == 'uefi':
             code = os.environ.get('PAX_OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
@@ -393,13 +396,25 @@ class Machine:
             full = self.cols > 0 and len(line) == self.cols
         return '\n'.join(out)
 
+    def bench_failure(self, row, pattern, screen, error=None):
+        code = self.p.poll()
+        detail = (self.dir/'qemu.log').read_text(errors='replace').strip()[-1600:]
+        if code is not None:
+            why = f'QEMU ended (exit {code})'
+        else:
+            why = f'QEMU monitor could not read the screen ({error})'
+        fail(row, f'test bench: {why} before /{pattern}/; qemu: {detail or "no diagnostic"}; last screen:\n{screen}')
+
     def wait(self, pattern, row, timeout=300, last=False, bad=None):
         end = time.monotonic() + timeout
         text = ''
         while time.monotonic() < end:
             if self.p.poll() is not None:
-                fail(row, f'QEMU ended (exit {self.p.returncode}) before /{pattern}/; screen:\n{text}')
-            text = self.screen()
+                self.bench_failure(row, pattern, text)
+            try:
+                text = self.screen()
+            except (OSError, RuntimeError) as error:
+                self.bench_failure(row, pattern, text, error)
             flat = self.unwrapped(text)
             # After a command typed by run(), only what follows its last echo counts: a
             # previous run's lines may still be on the screen.
