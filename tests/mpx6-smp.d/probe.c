@@ -4272,10 +4272,10 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_vforkexec(); /* pax#631 */
         } else if (same(mode, "clock")) {
             row_clock(); /* the clock answer before the kernel lock */
+            row_fwake((U)started_cpus); /* and the wake answer */
         } else if (same(mode, "sigprompt")) {
             G = shared_page();
             row_sigprompt(); /* SIG-PROMPT: the return's fast way misses no signal */
-            row_fwake((U)started_cpus); /* and the wake answer */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();
