@@ -2205,9 +2205,9 @@ fn asks_again(f: u64, nr: u64) -> bool {
         if failed_whole(nr, r, word(f, W_RDI)) {
             let need = need_of(nr, f, r)
             let least: u64 = if need == 0 { 1 } else { need }
-            if !roots && frames.call_word(frames.K_CALL) == 0 && !frames.room(least, false) && tree.nothing_gives() {
-                // Nothing could be kept for it and nothing gives way: `asked` would find the same, and the call would
-                // run a second time to hear it.
+            if !roots && frames.call_word(frames.K_CALL) == 0 && !frames.reach(least) {
+                // What is free and what gives way are not enough for it: `asked` would find the same, and the call
+                // would run a second time to hear it.
                 refusal_line(nr, r)
                 settle()
                 return false

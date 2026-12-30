@@ -430,21 +430,34 @@ fn here() -> u64 {
     if s < ASKERS { s } else { ASKERS }
 }
 
-/// Whether the disk cache is known to have nothing to give (kernel/tree's `nothing_gives` finds it out, and whatever
-/// makes a page of a file come free takes it back). At boot there is no cache.
-var dry: bool = true
+/// Pages of disks' files that would give way for a program now (kernel/tree's rule, `gives`). kernel/tree keeps the count
+/// true at every change, so that nobody has to look for them. At boot there is no cache.
+var covers: u64 = 0
 
-/// Under the kernel lock.
-pub fn set_dry(v: bool) {
-    // # Safety: the module's own `var`, one word; a refusal at the same moment on another processor came before it.
-    unsafe { dry = v }
+/// The pages that give way. Exact under the kernel lock; without it, as it was a moment ago.
+pub fn cover() -> u64 {
+    // # Safety: the module's own `var`, one word; a refusal at the same moment as a change came before it or after it.
+    unsafe { covers }
+}
+
+/// Under the kernel lock, by kernel/tree alone.
+pub fn set_cover(n: u64) {
+    // # Safety: as `cover`.
+    unsafe { covers = n }
+}
+
+/// Whether an ordinary request for `n` frames could be met with what is free for it and what gives way. A look ahead, as
+/// `room`.
+pub fn reach(n: u64) -> bool {
+    let a = available()
+    let spare: u64 = if a > ROOT_FLOOR { a - ROOT_FLOOR } else { 0 }
+    spare + cover() >= n
 }
 
 /// Whether an ordinary request that found no memory is over with that: nothing gives way for it, and no thread has frames
 /// kept or a call that runs again. It is not written down then, and costs its call nothing more.
 fn final() -> bool {
-    // # Safety: as `set_dry`.
-    unsafe { dry } && ms(MS_HOLDERS) == 0
+    cover() == 0 && ms(MS_HOLDERS) == 0
 }
 
 /// A request found no memory on this processor; `root`: it was root's. Under the frames word.

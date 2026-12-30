@@ -145,6 +145,7 @@ use sched
 use timer
 use volume
 use block
+use testwords
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -671,6 +672,7 @@ fn inode_free(i: u64) {
 
 /// One more holder of inode `i` (an open file, a working directory).
 pub fn hold(i: u64) {
+    if ig(i, I_REFS) == 0 { moved(share(i), 0) }
     ip(i, I_REFS, ig(i, I_REFS) + 1)
 }
 
@@ -681,7 +683,7 @@ pub fn release(i: u64) {
     if r > 0 {
         ip(i, I_REFS, r - 1)
     }
-    if r <= 1 { came(i) }
+    if r == 1 { moved(0, share(i)) }
     if r <= 1 && ig(i, I_NLINK) == 0 {
         if on_volume(i) {
             vgone(i) // px63: off the disk with its last holder
@@ -949,8 +951,7 @@ fn data_frame(i: u64, pg: u64) -> u64 {
             bcopy(pa + hh(), ig(i, I_BACK) + pg * PAGE, n)
         }
     }
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + 1)
-    if ig(i, I_REFS) == 0 { came(i) }
+    more_pages(i, 1)
     pa
 }
 
@@ -1043,6 +1044,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
 /// goes back (an index frame with its last pointer), the page that
 /// stays is zeroed past them, and the archive is read no further.
 fn cut(i: u64, size: u64) {
+    let was = share(i)
     let keep = (size + PAGE - 1) / PAGE
     let d = ig(i, I_DEPTH)
     let root = ig(i, I_ROOT)
@@ -1094,6 +1096,7 @@ fn cut(i: u64, size: u64) {
     if ig(i, I_BACKLEN) > size {
         ip(i, I_BACKLEN, size)
     }
+    moved(was, share(i))
 }
 
 /// Where up to `want` bytes of file `i` at offset `off` are, in kernel
@@ -1518,8 +1521,7 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
     ip_now(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
-    if ig(i, I_REFS) == 0 { came(i) }
+    more_pages(i, n)
     j = used
     while j < RUN_INDEX {
         give(run_index(list, j))
@@ -2574,8 +2576,9 @@ fn put_side(i: u64, v: u64) {
         if was != v & SD_SHARED {
             put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
         }
+        let gave = if was != v & SD_SHARED { share(i) } else { 0 }
         wr_now(a, v)
-        if was != 0 && v & SD_SHARED == 0 { came(i) }
+        if was != v & SD_SHARED { moved(gave, share(i)) }
     }
 }
 
@@ -3039,9 +3042,35 @@ fn gives(i: u64, whole: bool) -> bool {
     on_volume(i) && ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 && is_regular(i) && (!whole || side(i) & SD_SHARED == 0)
 }
 
+/// The pages file `i` adds to those that give way (kernel/frames' `cover`): all it has, or none. Whatever changes the
+/// answer (its holders, its pages, whether some wait to be written) tells `moved`, here in kernel/tree and nowhere else;
+/// what kind of file it is and on which volume changes only while it has no page.
+fn share(i: u64) -> u64 {
+    if gives(i, true) { ig(i, I_BLOCKS) } else { 0 }
+}
+
+/// A file's share was `was` and is `is`. Under the kernel lock.
+fn moved(was: u64, is: u64) {
+    if was != is { frames.set_cover(frames.cover() + is - was) }
+}
+
+/// `n` pages more in file `i`.
+fn more_pages(i: u64, n: u64) {
+    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    if gives(i, true) { moved(0, n) }
+}
+
 /// Pages `give_back` could take now. The index frames that would come with
-/// them are not counted.
+/// them are not counted. One word is read; a test kernel given
+/// `pax.givescheck` (kernel/testwords) looks at every file too and compares.
 pub fn cache_free() -> u64 {
+    let n = frames.cover()
+    if testwords.gives_on() { testwords.gives_compare(n, gives_walk()) }
+    n
+}
+
+/// The count's old way: a look at every file of a disk, chain by chain.
+fn gives_walk() -> u64 {
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 {
         return 0
     }
@@ -3059,20 +3088,6 @@ pub fn cache_free() -> u64 {
         }
     }
     n
-}
-
-/// Whether nothing gives way, found out by a look at every file of a disk; kernel/frames is told, and an ordinary request
-/// that is refused then asks no more until `came`. Under the kernel lock.
-pub fn nothing_gives() -> bool {
-    if cache_free() != 0 { return false }
-    frames.set_dry(true)
-    true
-}
-
-/// Pages of file `i` may give way from now on: its last holder let go, a page came while nobody held it, or its last
-/// changed page was written. Every way in which `gives` can come true for a file with pages passes here.
-fn came(i: u64) {
-    if on_volume(i) { frames.set_dry(false) }
 }
 
 /// Pages of files that live in memory, and of shared memory: only their end
@@ -3108,6 +3123,9 @@ pub fn give_back(n: u64) -> u64 {
 /// two rounds together look at 5 `n` + 2048 clean leaves at the most.
 fn back(n: u64, whole: bool, keep: bool) -> u64 {
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 { return 0 }
+    if whole && n > frames.cover() { // what there is, then, and no walk to find that there is no more
+        return if frames.cover() == 0 { 0 } else { back(frames.cover(), true, keep) }
+    }
     var b = vf(VF_HAND)
     var pg = vf(VF_PAGE)
     // the record it stopped at may have gone since, or stand for another file: the chain then begins anew
@@ -3140,6 +3158,8 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
             pg = 0
             continue
         }
+        let counted = gives(i, true)
+        let before = got
         bar_readers(i)
         while got < n && ig(i, I_BLOCKS) != 0 && pg < cap_pages(ig(i, I_DEPTH)) {
             let at = leaf_at(i, pg)
@@ -3163,6 +3183,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
             ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
             got += 1
         }
+        if counted { moved(got - before, 0) }
         if ig(i, I_BLOCKS) == 0 { cut(i, 0) }
         unbar_readers(i)
     }
