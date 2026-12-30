@@ -38,15 +38,24 @@ import sys
 import time
 
 def summary(load, t0, t1, extra='', events=None):
+    """The window's hostnet line, then — when there is one — a `straddle` line for the ping that was due inside
+    the window but answered only after the load's own line had closed it (pax#429: that one crosses a measurement
+    boundary, so its round trip is the gap to the close plus the real reply; it is named here, not folded into the
+    window's max where it read as a slow ping that never was)."""
     events = done if events is None else events
-    rtts = sorted(r for d, r in events if t0 <= d < t1 and r is not None)
-    lost = sum(1 for d, r in events if t0 <= d < t1 and r is None)
     us = lambda v: int(v * 1e6)
-    if not rtts:
-        return 'hostnet %s: n 0 p50 0 p99 0 max 0 lost %d%s\n' % (load, lost, extra)
-    return 'hostnet %s: n %d p50 %d p99 %d max %d lost %d%s\n' % (
-        load, len(rtts), us(rtts[len(rtts) // 2]), us(rtts[len(rtts) * 99 // 100]), us(rtts[-1]), lost, extra)
-
+    within = sorted(r for d, r in events if t0 <= d < t1 and r is not None and d + r < t1)
+    straddle = sorted(r for d, r in events if t0 <= d < t1 and r is not None and d + r >= t1)
+    lost = sum(1 for d, r in events if t0 <= d < t1 and r is None)
+    if not within:
+        line = 'hostnet %s: n 0 p50 0 p99 0 max 0 lost %d%s\n' % (load, lost, extra)
+    else:
+        line = 'hostnet %s: n %d p50 %d p99 %d max %d lost %d%s\n' % (
+            load, len(within), us(within[len(within) // 2]), us(within[len(within) * 99 // 100]), us(within[-1]), lost, extra)
+    if straddle:
+        line += 'straddle %s: n %d max %d us (counted apart: due before the window closed, answered after)\n' % (
+            load, len(straddle), us(straddle[-1]))
+    return line
 
 def selftest():
     # A window [0, 1): three pings answered inside it (2, 3, 5 ms), and one due at 0.9 answered at 1.2 (a 0.3 s
