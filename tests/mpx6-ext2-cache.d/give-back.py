@@ -80,7 +80,9 @@ fn rd(a: u64) -> u64 {
     word(a / 8)
 }
 fn wr_now(a: u64, v: u64) {
-    if word(BARRED) == 0 && word(LOOSE) == 0 { wrong(11) }
+    // a record's side word is stored so too, whoever reads it; an entry of an index is not
+    let side_word = a / 8 >= INODES && a / 8 < INODES + word(S_NEXT) * 64 && (a / 8 - INODES) % 64 == SIDE
+    if word(BARRED) == 0 && word(LOOSE) == 0 && !side_word { wrong(11) }
     store(a / 8, v)
 }
 fn side(i: u64) -> u64 { ig(i, SIDE) }
