@@ -1,42 +1,64 @@
 #!/usr/bin/env bash
-# Linux/KVM from the checkout root. Only the PM image has test marks. Keep
-# running past assertion failures; infrastructure failures stop the run.
+# From the checkout root. Build everything before starting the first test.
+# Continue past assertions only; an incomplete observation is not a result.
 set -euo pipefail
 work=${1:?fresh directory for builds}
 logs=${2:?directory for transcripts}
 d=tests/mpx6-smp.d
 mkdir "$work"
 mkdir -p "$logs"
-python3 -I -B "$d/between-selftest.py"
+python3 -I -B "$d/between-stage.py" "$PWD" "$work/test-src"
+for tier in native release; do
+    flags=()
+    if [ "$tier" = release ]; then flags=(--release); fi
+    for build in normal test; do
+        src=$PWD
+        if [ "$build" = test ]; then src=$work/test-src; fi
+        tag=$tier-$build
+        echo "START build-$tag"
+        st=0
+        tools/build-kernel "${flags[@]}" --src "$src/kernel/kmain_console.lu" "$work/$tag" > "$logs/$tag.build" 2>&1 || st=$?
+        if [ "$st" != 0 ]; then
+            cat "$logs/$tag.build"
+            for f in "$work/$tag"/*.log; do if [ -f "$f" ]; then cat "$f"; fi; done
+            echo "END build-$tag exit=$st"
+            exit 2
+        fi
+        sha256sum "$work/$tag/kmain_console.elf"
+        echo "END build-$tag exit=0"
+    done
+done
 gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
     -Werror=implicit-function-declaration -o "$work/smpprobe" "$d/probe.c"
+echo 'END build-probe exit=0'
+tools/fetch-limine
+python3 -I -B "$d/between-selftest.py"
 rc=0
 judge() {
-    local name=$1 status=0
-    python3 -I -B "$d/between.py" "$name" "$logs/$name.serial" > "$logs/$name.rows" || status=$?
+    local name=$1 kind=$2 status=0
+    python3 -I -B "$d/between.py" "$kind" "$logs/$name.serial" > "$logs/$name.rows" || status=$?
     cat "$logs/$name.rows"
     echo "END between-$name exit=$status"
     if [ "$status" != 0 ]; then rc=1; fi
 }
 timeout 20 "$work/smpprobe" between-linux > "$logs/linux.serial"
-judge linux
-tools/fetch-limine
-tools/build-kernel --src "$PWD/kernel/kmain_console.lu" "$work/normal" > "$logs/normal.build" 2>&1
-python3 -I -B "$d/between-stage.py" "$PWD" "$work/test-src"
-tools/build-kernel --src "$work/test-src/kernel/kmain_console.lu" "$work/test" > "$logs/test.build" 2>&1
+judge linux linux
 printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet pax.nobeep pax.nomarks\n' > "$work/limine.conf"
 for build in normal test; do
-    elf=$work/$build/kmain_console.elf
     if [ "$build" = normal ]; then mode=between; names='1 16'; else mode=between-pm; names=pm; fi
     printf '/bin/smpprobe %s\n' "$mode" > "$work/run-$build"
     tools/mkinitramfs "$work/$build.cpio" /bin/smpprobe="$work/smpprobe":0755 /etc/pax-run="$work/run-$build"
-    tools/mkimage --conf "$work/limine.conf" --add "$work/$build.cpio" initramfs.cpio "$elf" "$work/$build.iso"
-    for name in $names; do
-        if [ "$name" = pm ]; then n=4; no_hpet=1; else n=$name; no_hpet=0; fi
-        PAX_NO_HPET=$no_hpet PAX_REQUIRE_KVM=1 tools/qemu-halt --firmware bios --no-screen --timeout 240 \
-            --serial "$logs/$name.serial" --elf "$elf" --marker 'halt' --qemu -smp --qemu "$n" --qemu -m --qemu 512 "$work/$build.iso"
-        grep -Fx 'accel: kvm' "$logs/$name.serial.meta"
-        judge "$name"
+    for tier in native release; do
+        elf=$work/$tier-$build/kmain_console.elf
+        iso=$work/$tier-$build.iso
+        tools/mkimage --conf "$work/limine.conf" --add "$work/$build.cpio" initramfs.cpio "$elf" "$iso"
+        for name in $names; do
+            if [ "$name" = pm ]; then n=4; no_hpet=1; else n=$name; no_hpet=0; fi
+            PAX_NO_HPET=$no_hpet PAX_REQUIRE_KVM=1 tools/qemu-halt --firmware bios --no-screen --timeout 240 \
+                --serial "$logs/$tier-$name.serial" --elf "$elf" --marker 'halt' --qemu -smp --qemu "$n" --qemu -m --qemu 512 "$iso"
+            grep -Fx 'accel: kvm' "$logs/$tier-$name.serial.meta"
+            judge "$tier-$name" "$name"
+        done
     done
 done
 exit "$rc"
