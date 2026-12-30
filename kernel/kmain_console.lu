@@ -695,7 +695,6 @@ export fn kmain() {
     // `pax.cpus=N` allows when the command line names it.
     // # Safety: the address of kernel/smp's export; nothing is read.
     smp.start_aps(pml4, unsafe { pax_ap_main as u64 })
-    timer.announce()
     triage.step(14)
     console.start()
     console.report()
@@ -757,6 +756,7 @@ export fn kmain() {
     triage.step(22)
     // # Safety: the address of kernel/latency's export; nothing is read.
     latency.start(unsafe { pax_lat_close as u64 }) // px131: with `latency` on the command line, /proc/pax-latency's instrument
+    timer.announce() // take the first sample after the long interrupt-off device setup
     sync.enable()
     triage.step(23) // interrupts on
     if usb {

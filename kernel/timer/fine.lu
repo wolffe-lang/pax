@@ -70,7 +70,7 @@ fn qualifies() -> bool {
 
 /// Project at most two normal periods from a validated counter origin.
 /// Reject a reversal, a migration discontinuity or a multiplication that
-/// would not fit; the caller uses the independent device instead.
+/// would not fit. This function never accesses the device.
 fn projection(at: u64, base: u64, m: u64, now: u64) -> u64 {
     if m == 0 || now < at || now - at >= TSC_DELTA_CAP { return RETRY }
     let c = now - at
@@ -187,6 +187,10 @@ fn raise_floor(seen: u64, value: u64) -> u64 {
 pub fn try_mono() -> u64 {
     let mode = load_sample(MODE)
     if mode == TICK_ONLY { return ticks() * PERIOD_NS }
+    interpolate(mode)
+}
+
+fn interpolate(mode: u64) -> u64 {
     if mode == FALLEN {
         let floor = floor_ns()
         let tick = ticks() * PERIOD_NS
@@ -198,7 +202,11 @@ pub fn try_mono() -> u64 {
     let at = load_sample(CYCLE)
     let base = load_sample(PIVOT)
     let m = load_sample(SCALE)
-    let value = projection(at, base, m, stamp())
+    let c = stamp()
+    // A delayed tick is not evidence of a bad TSC. Stop at the published
+    // upper bound until the tick catches up. A reversal is a rejection.
+    let sample = projection(at, base, m, c)
+    let value = if sample == RETRY && c >= at && m != 0 { load_sample(CEILING) } else { sample }
     if load_sample(SEQ) != seq || value == RETRY { return RETRY }
     if mode == DIRECT { value } else { raise_floor(seen, value) }
 }
