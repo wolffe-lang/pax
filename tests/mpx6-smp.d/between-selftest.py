@@ -13,7 +13,7 @@ def workers(n):
 plain = dict(workers(16), short={i: (64, 64, 0, 320) for i in range(12)},
              res={i: (0, 0, 0, 1) for i in range(12)}, errno={0: (22, 14, 42, 21)},
              sleep={0: (100_000_000, 5500, 5300, 6000), 1: (100_000_000, 99_070_000, 3000, 99_180_000)},
-             spin={0: (1000, 99_001_000, 0, 0)})
+             spin={0: (1000, 129_001_000, 10_000_000, 139_001_000)})
 pm = dict(workers(4), pivot={0: (0, 0, 0, 0)}, short={1: (64, 64, 0, 558)}, input={i: (128, 0, 280, 0) for i in range(2)},
           fallback={0: (0xffffff, 0, 0, 280)}, wrap={0: (0, 12, 3_000_000_000, 0xffffff)},
           drift={i: (i*5_000_000_000, i*5_000_000_000, i*500, i*15_000_000_000) for i in range(1, 13)},
@@ -35,6 +35,7 @@ for data, key, i, fake, expected in (
         (plain, 'errno', 0, (0, 14, 42, 21), 'RES-ERRNO'),
         (plain, 'sleep', 0, (100_000_000, 100_000_000, 100_000_000, 100_000_000), 'CPU-SLEEP'),
         (plain, 'sleep', 1, (100_000_000, 3000, 3000, 99_180_000), 'CPU-SPIN'),
+        (plain, 'spin', 0, (1000, 129_001_000, 10_000_000, 109_001_000), 'CPU-SPIN'),
         (plain, 'worker', 7, (7, 32, 1, 50_000_000), 'HANDOFF'),
         (plain, 'group', 16, (512, 0, 0, 800_512), 'FAST'),
         (pm, 'input', 0, (0, 0, 280, 0), 'MOUSE'),

@@ -428,8 +428,7 @@ def selftest():
          ['(e) fastcall.compute, reached from fastcall.compute, stores before the commit',
           '(e) fastcall.count, reached from fastcall.compute, stores before the commit']),
         ('only the exact ordered maximum is allowed', {
-            F: ('    let d = target(paging.live(), f, 16)\n', '    let d = target(paging.live(), f, 16)\n    timer.raise_floor()\n'),
-            T: ('pub fn ticks()', 'fn raise_floor() { other.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }\npub fn ticks()')},
+            T: ('pub fn ticks() -> u64 {', 'fn raise_floor() { other.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }\npub fn ticks() -> u64 {\n    raise_floor()')},
          ['(e) timer.raise_floor, reached from fastcall.compute, stores before the commit']),
         ('the walk writes an entry', {P: ('    entry(pml4, 0)', '    set_entry(pml4, 0, 1)\n    entry(pml4, 0)')},
          ['(e) paging.user_leaf, reached from fastcall.compute, stores before the commit',

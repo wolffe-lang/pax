@@ -57,10 +57,10 @@ def judge(data, mode):
         check(all(x[0] >= 90_000_000 for x in (idle, busy)), 'sleep did not span 90 ms')
         row('CPU-SLEEP', idle[1] < idle[0] // 4 and max(idle[2], busy[2]) < min(idle[0], busy[0]) // 4,
             f'wall/process/thread ns alone {idle[:3]} with sibling {busy[:3]}')
-        begin, end, _, _ = data['spin'][0]
+        begin, end, group0, group1 = data['spin'][0]
         row('CPU-SPIN', busy[0] // 2 < end - begin < 2 * busy[0] and busy[0] // 2 < busy[1] <= busy[3]
-            and busy[1] - busy[2] > busy[0] // 3 and busy[3] >= (end - begin) * 9 // 10,
-            f'spinner {end-begin} ns, wall/process/thread/after join {busy}')
+            and busy[1] - busy[2] > busy[0] // 3 and group1 - group0 >= (end - begin) * 9 // 10,
+            f'spinner {end-begin} ns in group {group1-group0} ns, parent wall/process/thread/after join {busy}')
     else:
         check(data['fallback'].keys() == {0} and data['fallback'][0][0] == TURN - 1,
               'need invariant bit cleared and a 24-bit counter')

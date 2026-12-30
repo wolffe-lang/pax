@@ -54,10 +54,13 @@ static U between_load(U *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
 static void between_set(U *p, U x) { __atomic_store_n(p, x, __ATOMIC_RELEASE); }
 static void between_spin(void *arg) {
     (void)arg;
-    U start = between_now(3);
+    /* The process samples must enclose this same run, including any
+       quantum before the parent gets a turn to start its own window. */
+    U group0 = between_now(2), start = between_now(3);
     between_set(&between_ready, 1);
     while (!between_load(&between_stop)) __asm__ volatile("pause");
-    between_line("spin", 0, start, between_now(3), 0, 0);
+    U end = between_now(3), group1 = between_now(2);
+    between_line("spin", 0, start, end, group0, group1);
 }
 static void between_cpu(void) {
     struct thr t = {0};
