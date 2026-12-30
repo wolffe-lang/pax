@@ -138,12 +138,6 @@
     "needed": "leaf clock word before the device sample through publication; never wait or log inside it"
   },
   {
-    "site": "kernel/clock/clock.lu:535",
-    "function": "sample",
-    "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
-    "needed": "leaf clock word before the device sample through publication; never wait or log inside it"
-  },
-  {
     "site": "kernel/dhcp/dhcp.lu:249",
     "function": "bump",
     "protection": "client counters, receive-message staging and lease file publication",
@@ -570,19 +564,19 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:768",
+    "site": "kernel/kmain_console.lu:769",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:861",
+    "site": "kernel/kmain_console.lu:862",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:876",
+    "site": "kernel/kmain_console.lu:877",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"

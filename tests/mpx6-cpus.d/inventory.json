@@ -609,13 +609,6 @@
     "let flags = sync.acquire(counter_lock())"
   ],
   [
-    "lock",
-    "kernel/clock/clock.lu",
-    535,
-    "sample",
-    "let flags = sync.acquire(counter_lock())"
-  ],
-  [
     "global",
     "kernel/cpus/cpus.lu",
     7,
@@ -1577,21 +1570,21 @@
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    768,
+    769,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    861,
+    862,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    876,
+    877,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -2844,23 +2837,30 @@
   [
     "global",
     "kernel/timer/fine.lu",
-    33,
-    "<module>",
-    "var runners: u64 = 1"
-  ],
-  [
-    "global",
-    "kernel/timer/fine.lu",
-    35,
-    "<module>",
-    "var checked_cpus: u64 = 1"
-  ],
-  [
-    "global",
-    "kernel/timer/fine.lu",
-    192,
+    236,
     "<module>",
     "var charge_rate: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/skew.lu",
+    19,
+    "<module>",
+    "var startup_pairs: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/timer/skew.lu",
+    21,
+    "<module>",
+    "var forward_min: u64 = 0xffffffffffffffff"
+  ],
+  [
+    "global",
+    "kernel/timer/skew.lu",
+    23,
+    "<module>",
+    "var reverse_min: u64 = 0xffffffffffffffff"
   ],
   [
     "global",
@@ -3747,14 +3747,14 @@
   [
     "assembly-state",
     "boot/fpu.S",
-    183,
+    185,
     "pax_fpu_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/fpu.S",
-    191,
+    193,
     "pax_rand",
     ".section .bss"
   ],
@@ -4057,6 +4057,20 @@
     "boot/isr.S",
     807,
     "pax_clock_floor",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    810,
+    "pax_clock_pair",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/isr.S",
+    813,
+    "pax_work_floor",
     ".section .bss"
   ],
   [
