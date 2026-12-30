@@ -640,7 +640,9 @@ fn upgrade_main(o: Options, work: str) -> int {
         if rec.release != running { wrong = "an image whose /etc/pax-release is {short(rec.release)}, not the running one ({short(running)})" }
         if wrong.len != 0 { return stop(mut lg, "pax-install: upgrade refused: the arm record {o.armed} names {wrong}") }
     }
-    say(mut lg, "Upgrading {dev}: its root PARTUUID={uuid} at {TARGET_ROOT}; its ESP at byte {ESP_START}")
+    note(mut lg, "Upgrading {dev}: its root PARTUUID={uuid} at {TARGET_ROOT}; its ESP at byte {ESP_START}")
+    say(mut lg, "Checking the PAX installation on {dev} ({d.model}, serial {d.serial}).")
+    if !armed { say(mut lg, "Review the changes before any upgrade writes start.") }
     flush_log(mut lg)
     // The ESP forecast needs the disk layout, not the installed manifest
     // or any installed programs. Refuse here before walking those files.
