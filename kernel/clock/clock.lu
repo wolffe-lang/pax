@@ -491,6 +491,21 @@ fn extend(src: u64) -> u64 {
         refuse(current, prev)
         return unsafe { elapsed }
     }
+    // # Safety: only the holder of counter_lock changes these three words.
+    let (ns, left) = advance(src, delta, unsafe { fraction }, unsafe { elapsed })
+    if left == BAD {
+        refuse(current, prev)
+        return unsafe { elapsed }
+    }
+    unsafe { previous = current; elapsed = ns; fraction = left }
+    ns
+}
+
+const BAD: u64 = 0xffffffffffffffff
+
+/// Same conversion for the accumulator and for a reader projecting from
+/// a published sample. BAD in the remainder means the step did not fit.
+fn advance(src: u64, delta: u64, carry: u64, base: u64) -> (u64, u64) {
     let unit = unsafe { period }
     let denominator = if src == 1 { 1000000 } else { unit }
     let multiplier = if src == 1 { unit } else { 1000000000 }
@@ -505,25 +520,50 @@ fn extend(src: u64) -> u64 {
     // uptime, and a 64-bit HPET's only by a misread (2^64 / 10^6 ticks of
     // 10^8 fs is 584 years ahead), which is no time passing as well.
     let whole = delta / denominator
-    let part = (delta % denominator) * multiplier + unsafe { fraction }
-    let room = 0xffffffffffffffff - unsafe { elapsed }
-    if whole > room / multiplier {
-        refuse(current, prev)
-        return unsafe { elapsed }
-    }
+    let part = (delta % denominator) * multiplier + carry
+    let room = BAD - base
+    if whole > room / multiplier { return (base, BAD) }
     let ns = whole * multiplier
     let carried = part / denominator
-    if carried > room - ns {
-        refuse(current, prev)
-        return unsafe { elapsed }
-    }
-    unsafe {
-        previous = current
-        elapsed += ns + carried
-        fraction = part % denominator
-    }
-    unsafe { elapsed }
+    if carried > room - ns { return (base, BAD) }
+    (base + ns + carried, part % denominator)
 }
+
+/// CPU 0 samples the complete accumulator once per tick. No mixing an
+/// elapsed value from one sample and a raw origin from another.
+pub fn sample() -> (u64, u64, u64) {
+    let flags = sync.acquire(counter_lock())
+    // # Safety: after start, source is fixed and the lock protects both words.
+    let now = extend(unsafe { source })
+    let (last_raw, carry) = unsafe { (previous, fraction) }
+    sync.release(counter_lock(), flags)
+    (now, last_raw, carry)
+}
+
+/// Read from a private copy of the last tick's sample. HPET and PM reads
+/// are independent; the PIT's latch must never be shared, even by readers.
+/// The caller checks the publication sequence around this whole operation.
+/// A PIT read goes through the serialized accumulator instead (BAD here).
+pub fn project(base: u64, prev: u64, carry: u64) -> u64 {
+    // # Safety: source, mask and period are fixed before the first tick.
+    let (src, m) = unsafe { (source, mask) }
+    if src != 1 && src != 2 { return BAD }
+    let current = raw()
+    if current < prev && m == BAD { return base }
+    let delta = if current >= prev { current - prev } else { (m - prev) + current + 1 }
+    let (value, _left) = advance(src, delta, carry, base)
+    value
+}
+
+/// The duration of one device count rounded up to integral nanoseconds.
+pub fn quantum() -> u64 {
+    // # Safety: fixed by start before use.
+    let (src, unit) = unsafe { (source, period) }
+    if src == 1 { return (unit + 999999) / 1000000 }
+    if unit == 0 { return 0 }
+    (1000000000 + unit - 1) / unit
+}
+
 pub fn deadline_us(us: u64) -> u64 {
     let now = now_ns()
     if us > (0xffffffffffffffff - now) / 1000 { 0xffffffffffffffff } else { now + us * 1000 }
