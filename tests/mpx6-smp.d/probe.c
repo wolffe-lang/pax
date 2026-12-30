@@ -3912,6 +3912,7 @@ static void row_wake(void) {
 #include "acct-probe.h"
 #include "rp3b-probe.h"
 #include "clock-probe.h"
+#include "between-probe.h"
 #include "fkey-probe.h"
 #include "readoff-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3924,6 +3925,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     envp = argv + argc + 1;
     stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
+    if (same(mode, "between") || same(mode, "between-linux") || same(mode, "between-pm")) bt_main(mode);
     struct ln l;
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
