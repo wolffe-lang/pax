@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def check(release, kernel, commit, epoch):
+def check(release, kernel, commit, epoch, kind):
     rows = {}
     for line in release.read_text().splitlines():
         name, rev, digest = line.split()
@@ -20,7 +20,10 @@ def check(release, kernel, commit, epoch):
         rows[name] = (rev, digest)
     assert rows.pop('kernel') == (commit, sha(kernel.read_bytes())), 'release-kernel'
     assert rows.pop('source-date-epoch') == (str(epoch), '-'), 'release-epoch'
+    assert rows.pop('image-kind', None) == (kind, '-'), 'release-kind'
     for pin in sorted((ROOT / 'user').glob('*.pin')):
+        if kind == 'release' and pin.stem in ('wolf', 'ligature'):
+            continue  # a stray native row remains an extra below
         values = dict(line.split('=', 1) for line in pin.read_text().splitlines()
                       if line and not line.startswith('#') and '=' in line)
         keys = {'lupin': 'LUPIN_SRC_REV', 'wolf': 'WOLF_SRC_REV',
@@ -45,18 +48,36 @@ with tempfile.TemporaryDirectory(prefix='px82-release-') as tmp:
     release = tmp / 'pax-release'
     env = dict(os.environ, SOURCE_DATE_EPOCH='1234567890')
     subprocess.run([str(ROOT / 'tools/mkpax-release'), str(kernel), str(release)], env=env, check=True)
-    check(release, kernel, commit, 1234567890)
+    check(release, kernel, commit, 1234567890, 'dev')
     first = release.read_bytes()
     subprocess.run([str(ROOT / 'tools/mkpax-release'), str(kernel), str(release)], env=env, check=True)
     assert first == release.read_bytes(), 'release-reproducible'
     banner = release.with_name('pax-banner').read_text()
     assert banner == f'PAX: kernel {commit}; release {sha(first)[:8]}\n', 'release-banner'
     print('R0 PASS release matches every pin, kernel, epoch and banner; reproducible')
+    packaged = tmp / 'release' / 'pax-release'
+    subprocess.run([str(ROOT / 'tools/mkpax-release'), '--kind', 'release', str(kernel), str(packaged)],
+                   env=env, check=True)
+    check(packaged, kernel, commit, 1234567890, 'release')
+    packaged_bytes = packaged.read_bytes()
+    assert packaged.with_name('pax-banner').read_text() == f'PAX: kernel {commit}; release {sha(packaged_bytes)[:8]}\n'
+    print('R0a PASS both image kinds are named; release omits only the native toolchain pins')
+    native = next(line for line in first.splitlines(keepends=True) if line.startswith(b'wolf '))
+    for data, why in ((packaged_bytes.replace(b'image-kind release -\n', b'image-kind dev -\n'), 'release-kind'),
+                      (packaged_bytes + native, 'release-extra')):
+        packaged.write_bytes(data)
+        try:
+            check(packaged, kernel, commit, 1234567890, 'release')
+        except AssertionError as error:
+            assert str(error) == why, error
+        else:
+            raise AssertionError(f'{why} accepted a planted release manifest error')
+    print('R0b PASS a mislabelled release and a stray native row are rejected')
     lines = release.read_text().splitlines()
     lines = ['yew ' + '0' * 40 + ' ' + line.split()[2] if line.startswith('yew ') else line for line in lines]
     release.write_text('\n'.join(lines) + '\n')
     try:
-        check(release, kernel, commit, 1234567890)
+        check(release, kernel, commit, 1234567890, 'dev')
     except AssertionError as error:
         assert str(error) == 'release-yew', error
         print('R1 PASS release-yew rejects a commit other than the image pin')
@@ -65,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix='px82-release-') as tmp:
     release.write_bytes(first)
     kernel.write_bytes(b'changed kernel\n')
     try:
-        check(release, kernel, commit, 1234567890)
+        check(release, kernel, commit, 1234567890, 'dev')
     except AssertionError as error:
         assert str(error) == 'release-kernel', error
         print('R2 PASS release-kernel rejects changed ELF bytes')
