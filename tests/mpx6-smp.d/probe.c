@@ -2122,7 +2122,8 @@ static void row_stop_bound(void) {
    (§4's case for kind 5): a vfork child, on a stack of its own, moves the break 200 times, 16 pages each written and
    read back, while its parent's other thread maps and unmaps a page in a loop; the child's brk takes its parent's
    word. MEM-VFORK-WAIT and MEM-EXEC-WAIT (amendment 12, the guards of the entry's wait off the kernel lock, with the
-   probe's getppid mark arming `pax.entrygap` around them): six rounds each of a process whose holder thread grows and
+   probe's getppid mark arming `pax.entrygap` around them): six rounds each (vforkwait goes on, 24 at most, while no round
+   has hit its window) of a process whose holder thread grows and
    shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
    for 120 ms while a sibling ends the group at 30 ms, or (odd rounds) the holder ends it itself straight after a grow
    (the space passes to the child), each timed from the child's start (its flag: no round ends before its child
@@ -2750,6 +2751,13 @@ static void mem_batch(void) {
 }
 /* --- amendment 12: the guards of the entry's wait off the kernel lock ----------------------------------------------- */
 #define GUARD_ROUNDS 6
+/* MEM-VFORK-WAIT goes on past its six rounds, one at a time, while the kernel has counted no wait that ended at the
+   child's own word: whether a round hits that window is the scheduling of the host. At most this many in all.
+   Why 24: under emulation at 4 processors a round hit it 20 times in 60, so six rounds all miss about once in 11 boots
+   (hosted runners missed less often, 2 of 167 jobs) and 24 about once in 17,000 if rounds are independent. A host
+   that hits it one round in five still misses all 24 only once in 200 boots. A round takes 0.2 to 0.3 s there, so the
+   whole bound adds some 5 s, and only to a boot whose first six rounds all missed */
+#define GUARD_MOST 24
 #define ENTRY_ARM 0x5105ca12ul /* a test kernel's marks in getppid's first argument: `pax.entrygap` armed, disarmed */
 #define ENTRY_DISARM 0x5105ca13ul
 /* the holder: its break grown and shrunk by 16 pages in a loop, each grow under `pax.brkgap`, each shrink a shootdown a
@@ -2779,6 +2787,9 @@ static void vw_child(void *arg) {
 /* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
    the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
 #define VW_LEAD_NAP_MS 0ul
+/* test-only: 1 keeps the window shut, 0 in every image: the holders never take the space's word, so no round can hit it,
+   and the row must say `not forced in 24 rounds` */
+#define VW_SHUT 0
 /* the start flag: each round's group is ended (by the ender, or by the holder in odd rounds) only once that round's
    child has begun, its timer started there, so no round can end before its child exists. Bounded: a child that never
    begins still has its round ended, and the line's started count names it (MEM-VFORK-WAIT red, not a round voided) */
@@ -2799,6 +2810,7 @@ static void vw_ender(void *arg) {
    next try, which finds the child's own word */
 static void gw_holder_ends(void *arg) {
     U r = (U)arg, base = page_up((U)brk_to(0)), top = base + 16 * 4096ul, g = rdtsc() + cycles_of_ms(VW_START_MS);
+    if (VW_SHUT) { while (vw_before_start(r, g)) {} exit_group(5); }
     brk_to(base);
     while (vw_before_start(r, g)) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
     U end = rdtsc() + cycles_of_ms(20);
@@ -2806,16 +2818,30 @@ static void gw_holder_ends(void *arg) {
     brk_to(top);
     exit_group(5);
 }
+static void vw_idle(void *arg) { (void)arg; for (;;) nap(1000000); } /* VW_SHUT's holder */
+/* the kernel's count of the waits off its lock that ended at another word than the one waited for (`mmoff ... moved`,
+   summed over the processors); -1 without it. In these rounds only a vfork child's can: its space passed to it */
+static L vw_moved(void) {
+    L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
+    const char *e = klock_buf + (n > 0 ? n : 0), *s = find(klock_buf, e, "\nmmoff waits ");
+    return s ? after(s, e, " moved ") : -1;
+}
 static void mem_vforkwait(void) {
     struct ln l;
     M->gcalls = 0; M->gbad = 0; M->gdone = 0; M->gstarted = 0; M->gflag = 0;
     sc(NR_GETPPID, ENTRY_ARM, 0, 0);
     klock_dump("SMP-MEM klock 4 begin", "SMP-MEM klock 4 end");
-    for (U r = 0; r < GUARD_ROUNDS; r++) {
+    /* the window is asked for where the boot has `pax.entrygap`; without it (memplain) six rounds are run and printed */
+    L before = vw_moved();
+    L n = readfile("/proc/cmdline", klock_buf, sizeof klock_buf);
+    int asked = n > 0 && find(klock_buf, klock_buf + n, "pax.entrygap=");
+    U r = 0;
+    /* on while the window is asked for and not hit. A round that failed ends it: more rounds are for a missed window alone */
+    for (; r < GUARD_ROUNDS || (r < GUARD_MOST && asked && before >= 0 && vw_moved() == before && M->gdone == r && !M->gbad); r++) {
         L p = fork();
         if (p == 0) {
             struct thr th, tx;
-            spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, (void *)r);
+            spawn(&th, (r & 1) ? gw_holder_ends : VW_SHUT ? vw_idle : gw_holder, (void *)r);
             nap(5000000);
             if (!(r & 1)) spawn(&tx, vw_ender, (void *)r); /* even rounds: a sibling ends the group, 30 ms after the start */
             if (VW_LEAD_NAP_MS) nap(VW_LEAD_NAP_MS * 1000000ul);
@@ -2829,8 +2855,9 @@ static void mem_vforkwait(void) {
         while (M->gdone < r + 1 && rdtsc() < end) nap(1000000);
     }
     int st; /* the children, orphaned when their parents' groups ended, are this process's to reap */
-    for (int k = 0; k < 4 * GUARD_ROUNDS && wait4(-1, &st, WNOHANG, 0) > 0; k++) {}
-    l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " done "); ld(&l, M->gdone);
+    for (U k = 0; k < 4 * r && wait4(-1, &st, WNOHANG, 0) > 0; k++) {}
+    l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, r); ls(&l, " of at most "); ld(&l, GUARD_MOST); ls(&l, " done ");
+    ld(&l, M->gdone);
     ls(&l, " started "); ld(&l, M->gstarted); ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
     klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end");
 }

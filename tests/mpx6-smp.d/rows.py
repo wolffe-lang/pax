@@ -446,14 +446,17 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            when 1% or more of the entries that waited reached round 4 (served there, or fell back), or at
                            2 on any fallback; printed with them; the tries after a wait not served, the deferrals to a
                            reservation and the stale reservations healed printed.
-              MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
+              MEM-VFORK-WAIT  (amendment 12, a guard) six rounds or more, each a vfork child mapping and unmapping through its
                            parent's group's end while a sibling's brk holds the parent's word (the group ended by another
                            sibling, or in odd rounds by the holder straight after a grow, each timed from the child's
                            start): every child finishes (one that never started is named so), no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
-                           kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and at
-                           2 under KVM, printed at 2 under TCG (two processors: whether the group's end lands inside a
-                           wait is the scheduler's there; under KVM it is hit every time); printed in memplain.
+                           kernel lock ends at its own word (`mmoff ... moved`). Whether a round hits that window is the
+                           scheduling of the host, so the probe looks at the count after its sixth round and goes on, a
+                           round at a time, while it is 0 and nothing failed, to 24 at most: then not forced. Judged at 4
+                           and 16 and at 2 under KVM, printed at 2 under TCG (two processors: whether the group's end
+                           lands inside a wait is the scheduler's there; under KVM it is hit every time); printed in
+                           memplain, which has no gap and stays at six rounds.
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
@@ -4302,7 +4305,9 @@ elif a.kind == 'memory':
     # MEM-VFORK-WAIT: a vfork child's calls through its parent's group's end (the space passes to it, `own_borrowed`)
     # `started`: how many children began (each round's group ends only after its child's start, a bounded wait), so a
     # round whose child never existed is named apart from a child that began and did not finish
-    vre = r'^SMP-MEM vforkwait rounds (\d+) done (\d+)(?: started (\d+))? calls (\d+) bad (\d+)$'
+    # `of at most`: the bound to which the probe goes on while no round has hit the window (its GUARD_MOST)
+    vre = r'^SMP-MEM vforkwait rounds (\d+) of at most (\d+) done (\d+)(?: started (\d+))? calls (\d+) bad (\d+)$'
+    least, most = 6, 24
     vw = re.search(vre, text, re.M)
     pan = panic_before(vre)
     why = []
@@ -4311,8 +4316,8 @@ elif a.kind == 'memory':
     elif not vw:
         why.append('no `SMP-MEM vforkwait` line')
     else:
-        vr, vd, vc, vb = (int(vw.group(i)) for i in (1, 2, 4, 5))
-        vs = None if vw.group(3) is None else int(vw.group(3))
+        vr, vm, vd, vc, vb = (int(vw.group(i)) for i in (1, 2, 3, 5, 6))
+        vs = None if vw.group(4) is None else int(vw.group(4))
         gc, gwhy = guard_counts(4, 5)
         if vd != vr:
             why.append(f'{vd} of {vr} vfork children finished' + (
@@ -4322,14 +4327,21 @@ elif a.kind == 'memory':
             why.append(f'{vb} of the children\'s {vc} calls failed')
         if gc is None:
             why.append(gwhy)
-        elif gap and vfork_judged and gc['moved'] == 0:
-            why.append(f'not forced: no vfork child\'s wait off the lock ended at its own word (moved 0, {gc["waits"]} '
-                       f'waits)')
+        elif vm != most:
+            why.append(f'the probe goes on to at most {vm} rounds, the judge asks for {most}')
+        elif not least <= vr <= most:
+            why.append(f'{vr} rounds, not the {least} to {most} asked for')
+        elif gap and gc['moved'] == 0 and vr < most and not why:
+            why.append(f'the probe stopped after {vr} of {most} rounds with the window not hit (moved 0, {gc["waits"]} waits)')
+        elif gap and vfork_judged and gc['moved'] == 0 and not why:
+            why.append(f'not forced in {vr} rounds: no vfork child\'s wait off the lock ended at its own word (moved 0, '
+                       f'{gc["waits"]} waits)')
     if why:
         fail('MEM-VFORK-WAIT', '; '.join(why[:4]), why[4:])
     else:
         ok('MEM-VFORK-WAIT', f'{vr} rounds: each vfork child made its calls through its parent\'s group\'s end ({vc} calls, '
                              f'none failed); off the lock {gc["waits"]} waits, {gc["moved"]} ended at the child\'s own word'
+                             + (' (the first six rounds missed the window)' if vr > least and gc['moved'] else '')
                              + (unforced if not gap else '' if vfork_judged else vfork_at_two))
     # MEM-EXEC-WAIT: a sibling's exec ending a waiter in place and moving the area under it; the waiter refused once it
     # takes the kernel lock again (EINTR), no read of the old area after its unmap (a kernel fault)
