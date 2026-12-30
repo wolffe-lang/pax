@@ -2432,8 +2432,8 @@ fn rss_differs(at: str, count: u64, walk: u64, _space: u64) -> never {
 // at every file at each read of that count. A difference stops the kernel by name, both figures in its one line. All of
 // it under the kernel lock. The probe's getppid(GIVES_REPORT) says how many reads were compared, and how many of them
 // with a count that was not 0.
-const GIVES_REPORT: u64 = 0x5105ce01
-const GIVES_SPOIL: u64 = 0x5105ce02
+const GIVES_REPORT: u64 = 0x5105d101
+const GIVES_SPOIL: u64 = 0x5105d102
 var gives_check: bool = false
 var gives_reads: u64 = 0
 var gives_some: u64 = 0

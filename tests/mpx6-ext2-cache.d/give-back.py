@@ -61,8 +61,8 @@ const HEADS: u64 = 1024
 const INODES: u64 = 2048
 const SIDE: u64 = 63
 const LAST: u64 = 62 // the last page made
-fn word(k: u64) -> u64 { m[(k / 256) as int][(k % 256) as int] }
-fn store(k: u64, v: u64) { m[(k / 256) as int][(k % 256) as int] = v }
+fn word(k: u64) -> u64 { mem[(k / 256) as int][(k % 256) as int] }
+fn store(k: u64, v: u64) { mem[(k / 256) as int][(k % 256) as int] = v }
 fn wrong(k: u64) { if word(WRONG) == 0 { store(WRONG, k) } }
 fn st(w: u64) -> u64 { word(w) }
 fn st_now(w: u64) -> u64 { word(w) }
@@ -242,11 +242,11 @@ fn asked(n: u64, want: u64) -> int {
 }
 '''
 NEW = '''
-    var m: List[List[u64]] = []
-    while (m.len() as u64) * 256 < WORDS {
+    var mem: List[List[u64]] = []
+    while (mem.len() as u64) * 256 < WORDS {
         var part: List[u64] = []
         while part.len() < 256 { (mut part).push(0) }
-        (mut m).push(part)
+        (mut mem).push(part)
     }
     store(S_VOLF, 1)
     store(S_VLIVE, 1)
@@ -529,7 +529,7 @@ def program(source, words, more=()):
 
 
 def threaded(text):
-    """The list `m` handed to every function of the program and from each call to the next, as the last argument: what the
+    """The list `mem` handed to every function of the program and from each call to the next, as the last argument: what the
     others say is worked out before it is lent."""
     names = '|'.join(re.findall(r'^(?:pub )?fn (\w+)\(', text, re.M))
     out = list(text)
@@ -539,7 +539,7 @@ def threaded(text):
             deep += {'(': 1, ')': -1}.get(text[at], 0)
             at += 1
         some = ', ' if text[c.end():at - 1].strip() else ''
-        out[at - 1] = some + ('mut m: List[List[u64]])' if c[1] else 'mut m)')
+        out[at - 1] = some + ('mut mem: List[List[u64]])' if c[1] else 'mut mem)')
     return ''.join(out)
 
 
@@ -553,7 +553,7 @@ def main():
         for name, words, body, *more in CASES:
             text, why = program(source, words, *more)
             if text:
-                text = threaded(text + 'fn case() -> int {\n' + body + '}\n' + 'fn main() -> int {' + NEW + '    case()\n}\n').replace('fn main(mut m: List[List[u64]])', 'fn main()')
+                text = threaded(text + 'fn case() -> int {\n' + body + '}\n' + 'fn main() -> int {' + NEW + '    case()\n}\n').replace('fn main(mut mem: List[List[u64]])', 'fn main()')
                 case = Path(tempfile.mkdtemp(dir=tmp)) / 'main.lu'  # the interpreter takes every file of a directory as one module
                 case.write_text(text)
                 p = subprocess.run([sys.argv[1], str(case)], capture_output=True, text=True, timeout=300)

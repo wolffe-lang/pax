@@ -20,8 +20,8 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
-#define GIVES_REPORT 0x5105ce01UL
-#define GIVES_SPOIL 0x5105ce02UL
+#define GIVES_REPORT 0x5105d101UL
+#define GIVES_SPOIL 0x5105d102UL
 #define MIB (1UL << 20)
 static char buf[1 << 18];
 static long last;
@@ -166,12 +166,12 @@ int main(int argc, char **argv)
     step(st ? "program-failed" : "program-ended");
     unlink("/mnt/true");
     step("program-removed");
-    /* taken by the walk: some for a mapping, then all, and the disk let go */
+    /* taken by the walk, all but what the next look at /proc/meminfo needs; and the disk let go */
     a = open("/mnt/f003", O_RDONLY);
     run(a, 4 * MIB);
     close(a);
     step("filled");
-    fill(0);
+    fill(512);
     step("all-taken");
     empty();
     step("given-back");
