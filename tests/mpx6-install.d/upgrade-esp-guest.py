@@ -5,6 +5,7 @@ Arguments and PAX_UPGRADE_SERIAL are the same as for upgrade.py, without ROWS.
 An install from the new stick gives a controlled ESP: only /boot/pax differs,
 replaced by the earlier stick's kernel without changing the installed root.
 The short case is red without the guard: the screen asks for confirmation.
+Pass --return-path after the paths to also confirm a kind change at the stick.
 """
 import re
 from pathlib import Path
@@ -45,8 +46,48 @@ def image_hash(machine, target):
         machine.q.call('cont')
 
 
+def confirm(machine, row, plan_check=None):
+    page = machine.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=guest.STOPPED)
+    flat = machine.unwrapped(page)
+    if plan_check:
+        guest.need(flat, plan_check, row)
+    token = guest.token_of(flat, row)
+    machine.wait(r'pax-install> *$', row, 60, last=True)
+    checked_line(machine, token, row, scope=False)
+    machine.wait(r'^Upgrade complete', row, 3600, bad=guest.STOPPED)
+    machine.wait(r'poweroff to power off', row, 120)
+
+
+def confirm_other_kind(cfg):
+    row = 'U-stick-return'
+    m = guest.Machine(row, cfg['sym_new'], cfg['new'])
+    try:
+        m.upgrade_entry(row)
+        guest.login(m, row)
+        checked_line(m, "grep '^image-kind ' /etc/pax-release", row)
+        line = m.wait(r'^image-kind (dev|release) -$', row, 120)
+        kind = re.search(r'^image-kind (dev|release) -$', line, re.M)[1]
+        m.wait(guest.PROMPT, row, 120, last=True)
+        other = 'release' if kind == 'dev' else 'dev'
+        # Set the opposite identity on this disposable installed root without
+        # changing either kernel. The stick still needs a person's consent.
+        checked_line(m, f"echo 'image-kind {other} -' > /mnt/target/etc/pax-release; echo identity=$?", row)
+        m.wait(r'^identity=0$', row, 120)
+        m.wait(guest.PROMPT, row, 120, last=True)
+        checked_line(m, 'pax-install --upgrade', row)
+        labels = {'dev': 'development', 'release': 'release'}
+        confirm(m, row, f'the installed image is {labels[other]}; the new image is {labels[kind]}')
+        guest.poweroff(m, row)
+    finally:
+        m.kill()
+    guest.check_witnesses(row)
+    guest.passed(row, 'the stick named the other kind and completed after typed confirmation')
+
+
 def main():
-    guest.configure(sys.argv[1:])
+    argv = sys.argv[1:]
+    return_path = argv[-1:] == ['--return-path']
+    guest.configure(argv[:-1] if return_path else argv)
     guest.sticks()
     guest.disks(size=2 * 1024**3)
     cfg, work = guest.C, guest.work
@@ -80,12 +121,7 @@ def main():
                     guest.fail(row, 'target bytes changed after refusal')
                 guest.passed(row, 'refused before confirmation; no record; whole target byte-identical')
             else:
-                page = m.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=guest.STOPPED)
-                token = guest.token_of(m.unwrapped(page), row)
-                m.wait(r'pax-install> *$', row, 60, last=True)
-                checked_line(m, token, row, scope=False)
-                m.wait(r'^Upgrade complete', row, 3600, bad=guest.STOPPED)
-                m.wait(r'poweroff to power off', row, 120)
+                confirm(m, row)
             guest.poweroff(m, row)
         finally:
             m.kill()
@@ -95,6 +131,8 @@ def main():
             if guest.sha(result) != guest.sha(new):
                 guest.fail(row, 'exact-fit upgrade did not replace the kernel')
             guest.passed(row, 'the exact-fit plan committed and the EFI kernel read back correctly')
+    if return_path:
+        confirm_other_kind(cfg)
 
 
 if __name__ == '__main__':
