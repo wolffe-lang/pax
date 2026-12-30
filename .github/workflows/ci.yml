@@ -218,6 +218,7 @@ jobs:
           python3 -I tests/apt-update-selftest
           python3 -I tests/ci-packages-selftest
           python3 -I tests/ci-packages-pinned
+          python3 -I tests/ci-pins
           python3 -I tests/progress-selftest
           tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
@@ -2782,7 +2783,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .pax-cache/beep-*
-          key: beep-${{ hashFiles('user/beep.pin') }}
+          key: beep-${{ hashFiles('tests/mpx3-speaker.d/beep.pin') }}
 
       - name: wolf at the pin (the release archive, by digest)
         run: |

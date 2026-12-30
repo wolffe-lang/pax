@@ -25,7 +25,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -eq 1 ] || die "usage: mkbeep OUTDIR | --fetch-only"
-. "$PAX_ROOT/user/beep.pin"
+. "$PAX_ROOT/tests/mpx3-speaker.d/beep.pin"
 mkdir -p "$PAX_CACHE"
 fetch() {
     local f=$1 want=$2 store=$3 status=0 got

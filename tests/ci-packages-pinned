@@ -31,15 +31,16 @@ def probe(base, tool, mode):
                    BEEP_SNAPSHOT='https://snapshot.example/beep', BEEP_ARCHIVE='https://archive.example/beep')
         files = ['beep-' + SHA + '-' + pin[key] for key in ('BEEP_ORIG', 'BEEP_DEBIAN')]
         damaged = files[0]
-        pinname = 'beep'
+        pinfile = 'tests/mpx3-speaker.d/beep.pin'
     else:
         args = [str(work / 'out')]
         pin = dict(BUSYBOX_URL='https://archive.example/busybox', BUSYBOX_URL2='https://secondary.example/busybox',
                    BUSYBOX_SHA256=SHA, BUSYBOX_DEB_SHA256=SHA)
         files = ['busybox-' + SHA, 'busybox-' + SHA + '.deb']
         damaged = files[1] if mode == 'deb-bad' else files[0]
-        pinname = 'busybox'
-    (work / f'user/{pinname}.pin').write_text(''.join(f'{k}={v}\n' for k, v in pin.items()))
+        pinfile = 'user/busybox.pin'
+    (work / pinfile).parent.mkdir(parents=True, exist_ok=True)
+    (work / pinfile).write_text(''.join(f'{k}={v}\n' for k, v in pin.items()))
     for name in files:
         (work / 'cache' / name).write_bytes(b'changed\n' if name == damaged and mode != 'warm' else BYTES)
     trace = work / 'trace'
