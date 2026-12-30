@@ -10,7 +10,9 @@ With `pax.ffino=N` on the kernel command line, the first read(2) or pread(2) of 
 with the page at its offset already resident fails the inode's block there: just before kernel/files' `file_read`
 hands the call to kernel/tree's `read` (after the call's size check, its first fetch of the inode). The inode table
 block holding inode N has its buffer given back when it is clean, and from then on every read of that block from the
-disk fails, as a disk answering EIO would. One line says so:
+disk fails, as a disk answering EIO would: one in place (kernel/block's `cached`) and one through the disk's queue
+(`reap`; a read asks for its inode there first since pax#970, and the row would have found a healthy disk). One line
+says so:
 
   fetchfault: inode N block B fails from now (its buffer given back clean)
   fetchfault: inode N block B fails from now (not cached)
@@ -102,11 +104,14 @@ pub fn ff_hook(v: u64, ino: u64) {{
 """
 BLOCK_AT = "    let v = victim()\n"
 BLOCK_ADD = f"    if ff_fails(d, blk) {{ return 0 }} // {MARK}\n"
+BLOCK_REAP_AT = "    let s = waited(disk, f)\n"
+BLOCK_REAP = f"    let s = ff_reaped(disk, f, waited(disk, f)) // {MARK}\n"
 BLOCK_TAIL = f"""
 // --- {MARK} ---
 var ff_on: u64 = 0 // a block fails (1)
 var ff_dev: u64 = 0
 var ff_blk: u64 = 0
+var ff_bsize: u64 = 0
 
 /// Block `blk` (of `bsize` bytes) of disk `d` fails every read from the disk from now on, as a disk answering EIO
 /// (`cached`'s answer to a failed read, 0); its buffer given back first when it is clean (as `stray` gives one back).
@@ -124,6 +129,7 @@ pub fn ff_fail(d: u64, blk: u64, bsize: u64) -> u64 {{
     unsafe {{
         ff_dev = d
         ff_blk = blk
+        ff_bsize = bsize
         ff_on = 1
     }}
     if s != NB {{ 0 }} else {{ 1 }}
@@ -133,6 +139,22 @@ pub fn ff_fail(d: u64, blk: u64, bsize: u64) -> u64 {{
 fn ff_fails(d: u64, blk: u64) -> bool {{
     // # Safety: as `ff_fail`'s.
     unsafe {{ ff_on != 0 && ff_dev == d && ff_blk == blk }}
+}}
+
+/// What the queue's request `f` of disk `disk` ended with, `s`: an I/O error when it read the block `ff_fail` made fail,
+/// alone or among others, as a disk refuses the whole request.
+fn ff_reaped(disk: u64, f: u64, s: u64) -> u64 {{
+    if dw(disk, D_AIOOP) != vblk.T_IN || rd(f + AIO_KIND * 8) == 1 {{
+        return s // a write, a flush, or the chain's (a node's raw reads)
+    }}
+    // # Safety: as `ff_fail`'s.
+    let (on, d, blk, bsize) = unsafe {{ (ff_on, ff_dev, ff_blk, ff_bsize) }}
+    if on == 0 || d != dw(disk, D_AIODEV) {{
+        return s
+    }}
+    let per = bsize / 512
+    let at = dw(d, D_START) + blk * per
+    if at < rd(f + 8) + rd(f + 16) && rd(f + 8) < at + per {{ vblk.S_IOERR }} else {{ s }}
 }}
 """
 
@@ -171,6 +193,10 @@ def apply(files, tree, volume, ext2, block):
     if lines[i] != BLOCK_AT:
         raise ValueError(f"fn cached: anchor {BLOCK_AT.strip()!r} is not the whole line")
     lines.insert(i, BLOCK_ADD)
+    lines, i = insert_before("".join(lines), "reap", BLOCK_REAP_AT)
+    if lines[i] != BLOCK_REAP_AT:
+        raise ValueError(f"fn reap: anchor {BLOCK_REAP_AT.strip()!r} is not the whole line")
+    lines[i] = BLOCK_REAP
     block = "".join(lines)
     if ext2.count(EXT2_USE_AT) != 1 or "use boot_info" in ext2:
         raise ValueError("ext2: `use block` not found once, or boot_info already used")
@@ -191,7 +217,8 @@ SHAPES = (
     "use block\nuse log\nfn iloc(v: u64, ino: u64) -> (u64, u64) {\n    (0, 0)\n}\n",
     "fn find(k: u64) -> u64 {\n    0\n}\nfn unhash(s: u64) {\n}\n"
     "fn cached(d: u64, blk: u64, bsize: u64, data: bool, purpose: u64) -> u64 {\n    let k = key(d, bsize, blk)\n"
-    "    let v = victim()\n    0\n}\n",
+    "    let v = victim()\n    0\n}\n"
+    "fn reap(disk: u64, force: bool) -> bool {\n    let tw = tsc()\n    let s = waited(disk, f)\n    true\n}\n",
 )
 
 
@@ -206,6 +233,8 @@ def selftest():
     files, tree, volume, ext2, block = out
     want = (("files", files, f"    tree.ff_hook(i, off) // {MARK}\n    tree.read(pml4, i, off, buf, k, size)"),
             ("block", block, f"    if ff_fails(d, blk) {{ return 0 }} // {MARK}\n    let v = victim()"),
+            ("block", block, f"    let tw = tsc()\n    let s = ff_reaped(disk, f, waited(disk, f)) // {MARK}\n    true"),
+            ("block", block, "fn ff_reaped(disk: u64, f: u64, s: u64) -> u64 {"),
             ("ext2", ext2, "use block\nuse boot_info // fetch-fault.py"), ("ext2", ext2, "pub fn ff_hook(v: u64, ino: u64) {"),
             ("ext2", ext2, '"pax.ffino"'), ("ext2", ext2, " fails from now (its buffer given back clean)"),
             ("ext2", ext2, "ff_fired == 0 && ff_ino != 0 && ino == ff_ino"),
@@ -225,7 +254,8 @@ def selftest():
         bad.append(f"the old read's call refused: {e}")
     breaks = ((0, "    tree.read(pml4, i, off, buf, k, size)", "    tree.read_at(pml4, i, off, buf, k, size)"),
               (0, "fn file_read(", "fn read_file("), (4, "    let v = victim()\n", "    let w = victim()\n"),
-              (4, "fn cached(", "fn cache_get("), (3, "use block\n", "use blocks\n"), (3, "fn iloc(", "fn locate("),
+              (4, "fn cached(", "fn cache_get("), (4, "fn reap(", "fn reaped("),
+              (4, "    let s = waited(disk, f)\n", "    let s = waited(disk, f) + 0\n"), (3, "use block\n", "use blocks\n"), (3, "fn iloc(", "fn locate("),
               (4, "fn find(", "fn lookup("), (4, "fn unhash(", "fn unhashed("), (1, "fn frame_of(", "fn frame_at("),
               (1, "pub fn on_volume(", "pub fn on_vol("))
     for k, was, now in breaks:
