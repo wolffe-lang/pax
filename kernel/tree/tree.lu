@@ -3098,7 +3098,7 @@ fn more_pages(i: u64, n: u64) {
 /// `pax.givescheck` (kernel/testwords) looks at every file too and compares.
 pub fn cache_free() -> u64 {
     let n = frames.cover()
-    if n == frames.NO_COUNT { return gives_walk() }
+    if n == frames.NO_COUNT { return 0 }
     if testwords.gives_on() { testwords.gives_compare(n, gives_walk()) }
     n
 }
