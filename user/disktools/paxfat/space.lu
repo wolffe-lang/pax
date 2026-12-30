@@ -1,0 +1,100 @@
+//! Read-only allocation forecast for the installer's ordered ESP writes.
+
+use diskio
+
+struct SpacePlan {
+    directories: Map[int, List[byte]],
+    next: int,
+    used: int,
+    peak: int,
+}
+
+fn free_clusters(v: Volume) -> int ! {invalid} {
+    var n = 0
+    for c in 2..v.clusters + 2 {
+        if diskio.le(v.fat, c * 4, 4)? & 268435455 == 0 { n += 1 }
+    }
+    n
+}
+
+fn charge(mut p: SpacePlan, n: int) {
+    p.used += n
+    if p.used > p.peak { p.peak = p.used }
+}
+
+fn planned_directory(v: Volume, p: SpacePlan, c: int) -> List[byte] ! {invalid, io} {
+    let cached = p.directories[c] else List[byte]()
+    if cached.len != 0 { return cached }
+    directory(v, c)?
+}
+
+// Assign virtual cluster numbers to the entries we add or replace. They
+// identify the forecast's files and directories but never name a disk sector.
+// That lets the forecast finish even when the real volume runs out of space.
+fn planned_add(mut p: SpacePlan, parent: int, mut bytes: List[byte], es: List[Entry], name: str,
+               dir: bool, size: int) -> int ! {invalid, exists} {
+    let first = p.next
+    p.next += 1
+    let alias = alias_of(name, es)?
+    let records = new_records(name, alias, dir, first, size)?
+    let used = end_of_entries(bytes)
+    let extra = directory_growth(bytes.len, used, records.len)
+    charge(mut p, extra + if dir then 1 else (size + 511) / 512)
+    for _ in 0..extra * 512 { (mut bytes).push(0 as byte) }
+    diskio.paste(mut bytes, used, records)
+    p.directories[parent] = copy bytes
+    if dir { p.directories[first] = empty_directory(first, parent)? }
+    first
+}
+
+fn space_plan(v: Volume, pairs: List[str]) -> (int, int) ! {invalid, io, exists} {
+    let free = free_clusters(v)?
+    let target = fs_fstat_record(v.fd) else |_| { return io }
+    var p = SpacePlan { directories: Map[int, List[byte]](), next: v.clusters + 2, used: 0, peak: 0 }
+    for i in 0..pairs.len / 2 {
+        let paths = components(pairs[2 * i + 1])?
+        if paths.len == 0 { return invalid }
+        let src = fs_open_mode(pairs[2 * i], 5) else |_| { return io }
+        let stat = fs_fstat_record(src) else |_| {
+            fs_close(src) else |_| {}
+            return io
+        }
+        fs_close(src) else |_| {}
+        let size = stat[1]
+        if stat[0] != 0 || (stat[9] == target[9] && stat[10] == target[10]) || size < 0 || size > 4294967295 { return invalid }
+        var parent = 2
+        for j in 0..paths.len {
+            var bytes = planned_directory(v, p, parent)?
+            let es = entries(bytes)?
+            let dir = j + 1 < paths.len
+            let name = paths[j]
+            let hit = entry_named(es, name) else |_| {
+                let added = planned_add(mut p, parent, mut bytes, es, name, dir, if dir then 0 else size)?
+                if dir { parent = added }
+                continue
+            }
+            if dir {
+                if hit.attr & 16 == 0 { return invalid }
+                parent = hit.cluster
+            } else {
+                if hit.attr & 16 != 0 { return invalid }
+                let old = (hit.size + 511) / 512
+                if hit.cluster < v.clusters + 2 {
+                    let actual = if hit.cluster == 0 then 0 else chain(v, hit.cluster)?.len
+                    if actual != old { return invalid }
+                }
+                // replace allocates the full new chain, then frees the old.
+                charge(mut p, (size + 511) / 512)
+                p.used -= old
+                let first = p.next
+                p.next += 1
+                let at = hit.slot * 32
+                diskio.put(mut bytes, at + 20, first >> 16, 2)
+                diskio.put(mut bytes, at + 26, first & 65535, 2)
+                diskio.put(mut bytes, at + 28, size, 4)
+                p.directories[parent] = bytes
+            }
+        }
+    }
+    (p.peak * 512, free * 512)
+}

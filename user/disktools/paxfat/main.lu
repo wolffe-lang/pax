@@ -7,6 +7,7 @@
 //! paxfat [--offset BYTES] append IMAGE SOURCE /PATH
 //! paxfat [--offset BYTES] replace IMAGE SOURCE /PATH
 //! paxfat [--offset BYTES] remove IMAGE /PATH
+//! paxfat [--offset BYTES] plan IMAGE SOURCE /PATH [SOURCE /PATH ...]
 //! paxfat [--offset BYTES] free IMAGE
 //! paxfat [--offset BYTES] ls IMAGE [/PATH]
 //! paxfat [--offset BYTES] cat IMAGE /PATH
@@ -371,23 +372,21 @@ fn components(path: str) -> List[str] ! {invalid} {
     out
 }
 
+fn entry_named(es: List[Entry], name: str) -> Entry ! {not_found} {
+    for e in es {
+        let abase = oem_text(e.alias[0..8]).trim()
+        let aext = oem_text(e.alias[8..11]).trim()
+        let aname = if aext.len == 0 then abase else "{abase}.{aext}"
+        if e.name.lower() == name.lower() || aname.lower() == name.lower() { return copy e }
+    }
+    not_found
+}
+
 fn lookup(v: Volume, path: List[str]) -> Entry ! {invalid, io, not_found} {
     var current = Entry { name: "/", alias: List[byte](), cluster: 2, size: 0, attr: 16, slot: -1 }
     for name in path {
         if current.attr & 16 == 0 { return invalid }
-        let es = entries(directory(v, current.cluster)?)?
-        var found = false
-        for e in es {
-            let abase = oem_text(e.alias[0..8]).trim()
-            let aext = oem_text(e.alias[8..11]).trim()
-            let aname = if aext.len == 0 then abase else "{abase}.{aext}"
-            if e.name.lower() == name.lower() || aname.lower() == name.lower() {
-                current = copy e
-                found = true
-                break
-            }
-        }
-        if !found { return not_found }
+        current = entry_named(entries(directory(v, current.cluster)?)?, name)?
     }
     current
 }
@@ -510,35 +509,7 @@ fn save(v: Volume) -> () ! {invalid, io} {
     fs_sync(v.fd)?
 }
 
-fn add(mut v: Volume, path: str, source: str, dir: bool) -> () ! {
-    invalid,
-    io,
-    full,
-    exists,
-    not_found,
-} {
-    let paths = components(path)?
-    if paths.len == 0 { return exists }
-    let parent = lookup(v, paths[0..paths.len - 1])?
-    if parent.attr & 16 == 0 { return invalid }
-    var bytes = directory(v, parent.cluster)?
-    let es = entries(bytes)?
-    let name = paths[paths.len - 1]
-    let alias = alias_of(name, es)?
-    var size: int = 0
-    var input = -1
-    defer { if input >= 0 { fs_close(input) else |_| {} } }
-    if !dir {
-        input = fs_open_mode(source, 5) else |_| { return io }
-        let src = fs_fstat_record(input) else |_| { return io }
-        let dst = fs_fstat_record(v.fd) else |_| { return io }
-        if src[0] != 0 || src[9] == dst[9] && src[10] == dst[10] { return invalid }
-        size = src[1]
-        if size < 0 || size > 4294967295 { return invalid }
-    }
-    let n = if dir then 1 else (size + 511) / 512
-    let data = allocate(mut v, n)?
-    let first = if data.len == 0 then 0 else data[0]
+fn new_records(name: str, alias: Alias, dir: bool, first: int, size: int) -> List[byte] ! {invalid} {
     let short = short_entry(alias.bytes, alias.flags, if dir then 16 else 32, first, size)?
     var records = List[byte]()
     if alias.long_name {
@@ -570,28 +541,77 @@ fn add(mut v: Volume, path: str, source: str, dir: bool) -> () ! {
         }
     }
     for b in short { (mut records).push(b) }
+    records
+}
+
+fn end_of_entries(bytes: List[byte]) -> int {
     var used = 0
     while used < bytes.len && bytes[used] != 0 as byte { used += 32 }
+    used
+}
+
+fn directory_growth(capacity: int, used: int, records: int) -> int {
+    let missing = used + records - capacity
+    if missing > 0 then (missing + 511) / 512 else 0
+}
+
+fn empty_directory(first: int, parent: int) -> List[byte] ! {invalid} {
+    var b = diskio.zeros(512)
+    diskio.paste(mut b, 0, short_entry(".          ".bytes(), 0, 16, first, 0)?)
+    diskio.paste(
+        mut b,
+        32,
+        short_entry(
+            "..         ".bytes(),
+            0,
+            16,
+            if parent == 2 then 0 else parent,
+            0,
+        )?,
+    )
+    b
+}
+
+fn add(mut v: Volume, path: str, source: str, dir: bool) -> () ! {
+    invalid,
+    io,
+    full,
+    exists,
+    not_found,
+} {
+    let paths = components(path)?
+    if paths.len == 0 { return exists }
+    let parent = lookup(v, paths[0..paths.len - 1])?
+    if parent.attr & 16 == 0 { return invalid }
+    var bytes = directory(v, parent.cluster)?
+    let es = entries(bytes)?
+    let name = paths[paths.len - 1]
+    let alias = alias_of(name, es)?
+    var size: int = 0
+    var input = -1
+    defer { if input >= 0 { fs_close(input) else |_| {} } }
+    if !dir {
+        input = fs_open_mode(source, 5) else |_| { return io }
+        let src = fs_fstat_record(input) else |_| { return io }
+        let dst = fs_fstat_record(v.fd) else |_| { return io }
+        if src[0] != 0 || src[9] == dst[9] && src[10] == dst[10] { return invalid }
+        size = src[1]
+        if size < 0 || size > 4294967295 { return invalid }
+    }
+    let n = if dir then 1 else (size + 511) / 512
+    let data = allocate(mut v, n)?
+    let first = if data.len == 0 then 0 else data[0]
+    let records = new_records(name, alias, dir, first, size)?
+    let used = end_of_entries(bytes)
     var cs = chain(v, parent.cluster)?
-    if used + records.len > bytes.len {
-        let more = allocate(mut v, (used + records.len - bytes.len + 511) / 512)?
+    let extra = directory_growth(bytes.len, used, records.len)
+    if extra != 0 {
+        let more = allocate(mut v, extra)?
         diskio.put(mut v.fat, cs[cs.len - 1] * 4, more[0], 4)
         for c in more { (mut cs).push(c); for _ in 0..512 { (mut bytes).push(0 as byte) } }
     }
     if dir {
-        var b = diskio.zeros(512)
-        diskio.paste(mut b, 0, short_entry(".          ".bytes(), 0, 16, first, 0)?)
-        diskio.paste(
-            mut b,
-            32,
-            short_entry(
-                "..         ".bytes(),
-                0,
-                16,
-                if parent.cluster == 2 then 0 else parent.cluster,
-                0,
-            )?,
-        )
+        let b = empty_directory(first, parent.cluster)?
         diskio.write_at(v.fd, offset(v, first)?, b)?
     } else {
         for i in 0..data.len {
@@ -880,6 +900,14 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
         defer fs_close(v.fd) else |_| {}
         return esp_check(v)?
     }
+    if cmd == "plan" {
+        if mapped || i == args.len || (args.len - i) % 2 != 0 { return invalid }
+        let v = open_volume(image, false, base, false)?
+        defer fs_close(v.fd) else |_| {}
+        let (need, have) = space_plan(v, args[i..])?
+        print("space {need} {have}")
+        return
+    }
     if cmd == "mkfs" {
         if i + 1 != args.len && i + 2 != args.len { return invalid }
         return format(
@@ -914,10 +942,7 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
     defer fs_close(v.fd) else |_| {}
     if cmd == "remove" { return remove(mut v, args[i])? }
     if cmd == "free" {
-        var n = 0
-        for c in 2..v.clusters + 2 {
-            if diskio.le(v.fat, c * 4, 4)? & 268435455 == 0 { n += 1 }
-        }
+        let n = free_clusters(v)?
         print("free {n * 512} {n}")
         return
     }
