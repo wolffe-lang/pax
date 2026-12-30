@@ -5,6 +5,11 @@ fn impact_row(name: str, ok: bool) -> int {
     if ok then 0 else 1
 }
 
+fn said(lines: List[str], want: str) -> bool {
+    for line in lines { if line == want { return true } }
+    false
+}
+
 fn main() -> int {
     let old = "image-kind dev -\nkernel a sha\nsource-date-epoch 10 -\nwolf old sha\nligature old sha\nstd old merged\nlatest resolved sha\npax build unmerged\ndisktools packages sha\nroots cacert sha\n"
     let ordinary = "image-kind dev -\nkernel b sha\nsource-date-epoch 11 -\nwolf new sha\nligature new sha\nstd new sha\n"
@@ -28,17 +33,17 @@ fn main() -> int {
                       kind.other_kind == "the installed image is development; the new image is release")
     let gone = impact_lines(removed)
     bad += impact_row("I3-removals", impact_requires_removals(removed) && removed.missing.len == 2 &&
-                      gone.contains("component missing from the new image: wolf") &&
-                      gone.contains("component missing from the new image: ligature") &&
-                      gone.contains("path dropped by the new image: /usr/bin/warren") &&
-                      gone.contains("path dropped by the new image: /bin/fsck.ext2"))
-    bad += impact_row("I4-legacy-kind", !impact_requires_removals(legacy) && impact_lines(legacy).contains(
+                      said(gone, "component missing from the new image: wolf") &&
+                      said(gone, "component missing from the new image: ligature") &&
+                      said(gone, "path dropped by the new image: /usr/bin/warren") &&
+                      said(gone, "path dropped by the new image: /bin/fsck.ext2"))
+    bad += impact_row("I4-legacy-kind", !impact_requires_removals(legacy) && said(impact_lines(legacy),
                       "the installed image does not say whether it is a development or a release image"))
     bad += impact_row("I5-unknown-manifest", !impact_requires_removals(no_manifest) && no_manifest.dropped.len == 0 &&
-                      impact_lines(no_manifest).contains("the installed image has no readable manifest; dropped paths are not known"))
+                      said(impact_lines(no_manifest), "the installed image has no readable manifest; dropped paths are not known"))
     bad += impact_row("I6-legacy-release", !impact_requires_removals(legacy_release) && legacy_release.missing.len == 0)
     bad += impact_row("I7-legacy-development", impact_requires_removals(legacy_dev) && legacy_dev.missing.len == 2)
-    bad += impact_row("I8-unknown-legacy-native", !impact_requires_removals(unknown_native) && impact_lines(unknown_native).contains(
+    bad += impact_row("I8-unknown-legacy-native", !impact_requires_removals(unknown_native) && said(impact_lines(unknown_native),
                       "whether the installed image carries component wolf is not known"))
     if bad == 0 then 0 else 1
 }
