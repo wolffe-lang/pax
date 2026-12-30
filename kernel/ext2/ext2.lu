@@ -430,6 +430,7 @@ const P_DIR: u64 = 0x4000000000000000
 const V_JINO: u64 = 43 // px162: the journal's inode (s_journal_inum), set with V_JNL (43: 36-42 are taken in flight)
 const V_EXT: u64 = 44 // 1: an `ext4` mount of the extent profile (read-write only with its journal and 4 KiB blocks, else V_RO 5)
 const V_XSAID: u64 = 45 // damage lines naming an inode (an extent volume's, an ext4 flag's on ext2/ext3; XSAY at most)
+const V_NOATIME: u64 = 46 // the stick upgrade mount reads the installed tree without changing its access times
 const XSAY: u64 = 16
 
 // The module's frame: VOLS records; and a second frame of zeros for
@@ -1120,6 +1121,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         why = 3
     }
     put_vw(v, V_RO, why)
+    put_vw(v, V_NOATIME, 0)
     put_vw(v, V_USED, 1)
     dh_volume(v, true) // px264: a mount's hints are its own
     if gd_block(v, groups - 1) >= blocks || gd_word(v, 0, GD_ITABLE) == 0 {
@@ -2877,12 +2879,19 @@ pub fn time(v: u64, ino: u64, which: int) -> u64 {
     time_at(v, a, which)
 }
 
+/// Suppress access-time updates on a just-mounted upgrade target, before
+/// the first reader can cache an inode's relatime answer.
+pub fn suppress_atime(v: u64) {
+    put_vw(v, V_NOATIME, 1)
+}
+
 /// Whether a read of inode `ino` moves its access time by relatime's rule
 /// (kernel/tree's `touch_read`): the access time not after the modification
 /// time, or not after the change time. One fetch of the inode's bytes for the
 /// three times, read at one address as `time` reads each. An inode that cannot
 /// be read answers true, as the `time` reads (each 0 then) did.
 pub fn atime_due(v: u64, ino: u64) -> bool {
+    if vw(v, V_NOATIME) != 0 { return false }
     let a = inode(v, ino)
     if a == 0 {
         return true

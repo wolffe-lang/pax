@@ -1716,6 +1716,9 @@ pub fn mount_upgrade() -> u64 {
     // # Safety: a scalar module var, written at boot with IF clear.
     unsafe { write_back = 1 }
     let v = tree.mounted(m)
+    // The stick reads the old tree while deciding what to change. Do not
+    // turn those reads into writes of its inodes or its journal.
+    if !staged_loaded() { volume.suppress_atime(v) }
     volume.ask_type(v, if extent { 4 } else { 2 })
     put_kind(v, false)
     log.end()
