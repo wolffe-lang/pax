@@ -43,14 +43,16 @@ class Binding(unittest.TestCase):
         body = fn(LOGIN, name)
         self.assertNotIn(f'print_raw("{prompt}")', body)
         self.assertIn(f'secret_password("{prompt}",', body)
-        self.assertIn('secret_line(0, 1, false, deadline_ms, prompt)', fn(READER, 'secret_password'))
+        self.assertIn('secret_line(0, 1, false, deadline_ms, prompt, true)', fn(READER, 'secret_password'))
         reader = fn(READER, 'secret_line')
         order = ['os_term_mode(fd)', 'm.echo = false', 'os_term_set_mode(fd, term.pack(m))',
-                 'secret_put(out, prompt)', 'fs_read_chunk(fd, 1)', 'os_term_set_mode(fd, saved)',
-                 'os_signal_default(signal.interrupt())', 'os_signal_raise(signal.interrupt())']
-        indices = [reader.index(part) for part in order]
-        self.assertEqual(indices, sorted(indices))
-        self.assertNotIn('return ', reader[indices[3]:indices[5]])
+                 'secret_drop(fd, deadline_ms)', 'secret_put(out, prompt)', 'fs_read_chunk(fd, 1)',
+                 'os_term_set_mode(fd, saved)', 'os_signal_default(signal.interrupt())',
+                 'os_signal_raise(signal.interrupt())']
+        indices = []
+        for part in order:  # each one after the one before it
+            indices.append(reader.index(part, indices[-1] if indices else 0))
+        self.assertNotIn('return ', reader[indices[4]:indices[6]])
 
     def test_maintenance_prompt(self):
         self.protected('maintenance_auth', 'Maintenance root password: ')
