@@ -157,8 +157,8 @@ pub fn wake_tid(pml4: u64, uaddr: u64) {
 
 /// `futex(uaddr, op, val, timeout, uaddr2, val3)` from the frame `f`:
 /// the frame to resume (the next thread's when the caller waits).
-/// `wall_ns`: the wall clock now, for FUTEX_CLOCK_REALTIME.
-pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns: u64) -> u64 {
+/// `epoch_ns`: the boot epoch in nanoseconds, for FUTEX_CLOCK_REALTIME.
+pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, epoch_ns: u64) -> u64 {
     let (w, saved) = sched.mm_restart()
     if w == 0 {
         if sched.ended_here() {
@@ -172,7 +172,7 @@ pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_n
         tally(a, op)
         return a
     }
-    let (frame, key, bits, until) = prepare(f, uaddr, op, val, utime, val3, wall_ns)
+    let (frame, key, bits, until) = prepare(f, uaddr, op, val, utime, val3, epoch_ns)
     sched.mm_give(w, saved)
     tally(frame, op)
     if frame != 0 {
@@ -186,7 +186,7 @@ pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_n
 /// Only the caller's current word and scalar arguments enter preparation.
 /// Errors and wakes return a frame; a zero frame requests the atomic park
 /// after the outer wrapper releases the word. This helper never schedules.
-fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns: u64) -> (
+fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, epoch_ns: u64) -> (
     u64,
     u64,
     u64,
@@ -243,10 +243,10 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         }
         let cap: u64 = 0x10000000000
         let t = (if sec < cap { sec } else { cap }) * NS_PER_SEC + nsec
-        let now = timer.ticks() * timer.PERIOD_NS
+        let now = if cmd == FUTEX_WAIT_BITSET { timer.mono_ns() } else { 0 }
         var rel = t
         if cmd == FUTEX_WAIT_BITSET {
-            let base = if realtime { wall_ns } else { now }
+            let base = if realtime { epoch_ns + now } else { now }
             if t <= base {
                 passed = true
                 rel = 0
@@ -259,7 +259,7 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         }
         // pax#852: the first tick at or after the deadline, no tick more: FUTEX_WAIT's relative timeout reckoned from
         // the clock within the tick (kernel/timer's `after_ns`), FUTEX_WAIT_BITSET's absolute one against the clock,
-        // which reads ticks (the first tick whose reading is at or past it)
+        // with the epoch removed once (the first tick at or past it)
         until = if cmd == FUTEX_WAIT_BITSET { (now + rel + timer.PERIOD_NS - 1) / timer.PERIOD_NS } else { timer.after_ns(rel) }
     }
     if bits == 0 {

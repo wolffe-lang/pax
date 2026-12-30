@@ -489,6 +489,7 @@ fn tsc_into(base: u64, words: u64) -> (bool, u64) {
     // # Safety: `tsc_mult` and `tsc_steady` are written once (`set_tsc_rate`, `start`), read under the kernel lock.
     let (m, steady) = unsafe { (tsc_mult, tsc_steady) }
     if m == 0 ||
+        (load_sample(SCALE) == 0 && words & testwords.TSC_STEADY == 0) ||
         base == 0 ||
         words & testwords.TSC_FALLBACK != 0 ||
         !(steady || words & testwords.TSC_STEADY != 0) {
@@ -536,17 +537,21 @@ pub fn after_ns(ns: u64) -> u64 {
     if at == 0 {
         return t + (n + PERIOD_NS - 1) / PERIOD_NS + 1
     }
+    // The delivered interrupt need not fall on its nominal boundary. Count
+    // from arming, not from when CPU 0 got around to handling the tick.
+    let phase = if unsafe { follow } { (at - unsafe { armed_ns }) % PERIOD_NS } else { 0 }
+    let duration = n + phase
     let words = testwords.tsc_words()
     if words & testwords.TSC_COMPARE != 0 {
-        return after_compared(t, n, at, base, words)
+        return after_compared(t, duration, at, base, words)
     }
     let (fast, into_tsc) = tsc_into(base, words)
     if fast {
-        return t + (into_tsc + n + PERIOD_NS - 1) / PERIOD_NS
+        return t + (into_tsc + duration + PERIOD_NS - 1) / PERIOD_NS
     }
     let now = clock.now_ns()
     let into = if now > at { now - at } else { 0 }
-    t + (into + n + PERIOD_NS - 1) / PERIOD_NS
+    t + (into + duration + PERIOD_NS - 1) / PERIOD_NS
 }
 
 /// A test kernel's `after_ns` (`pax.tscafter`): the tick reckoned from the
