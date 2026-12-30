@@ -38,7 +38,7 @@ LABELS = ['key-node', 'key-arrived', 'key-letter', 'key-all-usb', 'key-super-usb
           'key-held-ps2', 'key-lost', 'key-after-lost', 'finish']
 EDGE, GONE, LOST, NEW = 1, 4, 8, 16
 KEY, PAGE = 3, 7
-TICK_NS = 10000000      # CLOCK_MONOTONIC's step (kernel/timer's mono_ns)
+TICK_NS = 10000000      # nominal timer period, not CLOCK_MONOTONIC's resolution
 QUEUE = 126             # records a reader's queue holds
 LOST_TAPS = 150         # key-lost: 300 edges into a queue of 126
 MODS = ('ctrl', 'shift', 'alt', 'meta_l', 'ctrl_r', 'shift_r', 'alt_r', 'meta_r')
@@ -169,9 +169,13 @@ class Judge:
         want = dict(open='0', mode='20600', rdev='60:2', info='0', longer='-22', shorter='-22', place='-22', between='-22',
                     far='-22', nostate='-19', clean='1', stream='-11' if self.silent else f'{KEY}:{NEW}', short='-22',
                     empty='-11', poll='0', lseek='-29', ioctl='-25', wronly='-22', write='-9', user='13', zero='0',
-                    version='1', step=str(TICK_NS), record='32', queue=str(QUEUE), keyboards='2')
+                    version='1', record='32', queue=str(QUEUE), keyboards='2')
         api = p['api'] or {}
-        self.row('key-node', [f'{k}={api.get(k)}, {v} wanted' for k, v in want.items() if api.get(k) != v],
+        errors = [f'{k}={api.get(k)}, {v} wanted' for k, v in want.items() if api.get(k) != v]
+        step = api.get('step', '')
+        if not step.isdigit() or not 0 < int(step) < 1000 or step != api.get('resolution'):
+            errors.append('INFO step must equal the sub-microsecond clock_getres result')
+        self.row('key-node', errors,
                  'character 60:2, 0600, a user refused; INFO as stated, no other place or length; a plain read is the stream')
         self.row('key-finish', p['errors'] + ([] if p['done'] and 'finish' in p['rows'] else ['the probe did not finish']),
                  'every call answered as it should')
@@ -238,13 +242,14 @@ class Judge:
                  [f'{len(seqs)} records not numbered from 1 by one, but for the {gap} lost'],
                  f'{len(seqs)} records numbered from 1, the {gap} lost ones counted')
         nows = p['nows']
-        off = sum(r['t'] == 0 or r['t'] % TICK_NS != 0 for r in every)
+        stale = sum(len(nows) == 2 and r['t'] < nows[0] for r in every)
+        fine = any(r['t'] % TICK_NS for r in every)
         back = sum(b['t'] < a['t'] for a, b in zip(every, every[1:]))
         late = sum(len(nows) == 2 and r['t'] > nows[1] for r in every)
-        self.row('key-time', [] if every and len(nows) == 2 and not off + back + late else
-                 [f'{len(every)} times, {off} not a whole number of {TICK_NS} ns ticks, {back} before the one before, '
+        self.row('key-time', [] if every and len(nows) == 2 and fine and not stale + back + late else
+                 [f'{len(every)} times, {stale} before the first read, sub-tick={fine}, {back} before the one before, '
                   f"{late} after the probe's last reading ({nows})"],
-                 f"{len(every)} times on CLOCK_MONOTONIC's ticks, in order")
+                 f"{len(every)} times between CLOCK_MONOTONIC reads, in order")
         return not self.failed
 
 

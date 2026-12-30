@@ -45,10 +45,8 @@ BURST_MOTIONS = 500
 BURST_CLICKS = 25
 BURST_EVERY = 10
 QUEUE = 126
-# A tick in CLOCK_MONOTONIC's nanoseconds (kernel/user's clock_gettime: the
-# tick count times this). A record's time is the same clock's (the note,
-# "The record"), so it is a whole number of ticks of this length and lies
-# between the probe's first and last readings of the clock.
+# The periodic interrupt's nominal length. Record times must not all be
+# multiples of it and must lie inside the probe's own clock readings.
 TICK_NS = 10000000
 
 
@@ -219,11 +217,12 @@ class Judge:
                  f'{len(between)} moving records between the first and last key, {len(recs)} in all')
 
         times = [r['t'] for recs in rows.values() for r in recs]
-        off = [t for t in times if t == 0 or t % TICK_NS]
-        out = [t for t in times if len(nows) == 2 and not nows[0] <= t <= nows[1]]
-        ok = bool(times) and len(nows) == 2 and not off and not out
-        self.row('mouse-time', ok, f'{len(times)} record times, {len(off)} not a whole number of {TICK_NS} ns ticks'
-                 f'{f" (the first {off[0]})" if off else ""}, {len(out)} outside the probe\'s clock readings {nows}')
+        fine = any(t % TICK_NS for t in times)
+        out = [t for t in times if not t or (len(nows) == 2 and not nows[0] <= t <= nows[1])]
+        back = sum(b < a for a, b in zip(times, times[1:]))
+        ok = bool(times) and len(nows) == 2 and fine and not out and not back
+        self.row('mouse-time', ok, f'{len(times)} record times, sub-tick={fine}, {back} backwards, '
+                 f'{len(out)} outside the probe clock readings {nows}')
         return not self.failed
 
 

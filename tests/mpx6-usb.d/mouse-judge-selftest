@@ -14,7 +14,7 @@ prints them, records packed by the note's table.
       unplug-held.
   J6  a key lost during motion: FAIL keys-during-motion.
   J7  a replugged mouse under its old number: FAIL replug.
-  J9  times counted in ticks 151 ns longer than CLOCK_MONOTONIC's, by
+  J9  times counted only in ticks, by
       whatever length that has:
       FAIL mouse-time, every other row PASS.
   J10 a time after the probe's last reading of the clock: FAIL mouse-time.
@@ -61,7 +61,7 @@ class T:
 
 
 def green(burst_edges=2 * ms.BURST_CLICKS, merged=True, gone_buttons=0, typed=b'pax mouse\r', replug_dev=5, api=None,
-          burst_records=ms.QUEUE, tick=ms.TICK_NS, last=None, zero=False):
+          burst_records=ms.QUEUE, tick=ms.TICK_NS + 370, last=None, zero=False):
     t = T(tick)
     R, A = ms.REL, ms.ABS
     t.ready(0, 'mouse-open')
@@ -152,7 +152,7 @@ expect('J5 unplug leaves the button held', green(gone_buttons=1), ['unplug-held'
 expect('J6 a key lost during motion', green(typed=b'pax muse\r'), ['keys-during-motion'])
 expect('J7 a replug under the old number', green(replug_dev=1), ['replug'])
 expect('J8 a burst that never filled the queue', green(burst_records=ms.QUEUE - 30), ['burst-edges'])
-expect('J9 times in ticks 151 ns too long', green(tick=ms.TICK_NS + 151), ['mouse-time'])
+expect('J9 times in whole ticks', green(tick=ms.TICK_NS), ['mouse-time'])
 expect('J10 a time after the last reading', green(last=1001 * ms.TICK_NS), ['mouse-time'])
 expect('J11 a time of 0', green(zero=True), ['mouse-time'])
 if failures:
