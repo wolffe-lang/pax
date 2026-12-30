@@ -64,6 +64,7 @@ def judge(data, mode):
     else:
         check(data['fallback'].keys() == {0} and data['fallback'][0][0] == TURN - 1,
               'need invariant bit cleared and a 24-bit counter')
+        row('PIVOT', data['pivot'][0] == (0, 0, 0, 0), f"failed vector {data['pivot'][0][0]}")
         row('PM-FALLBACK', data['fallback'][0][1:] == (0, 0, 280), str(data['fallback'][0]))
         for i, name in enumerate(('MOUSE', 'KEYS')):
             fine, outside, step, _ = data['input'][i]

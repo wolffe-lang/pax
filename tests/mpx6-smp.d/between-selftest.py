@@ -14,7 +14,7 @@ plain = dict(workers(16), short={i: (64, 64, 0, 320) for i in range(12)},
              res={i: (0, 0, 0, 1) for i in range(12)}, errno={0: (22, 14, 42, 21)},
              sleep={0: (100_000_000, 5500, 5300, 6000), 1: (100_000_000, 99_070_000, 3000, 99_180_000)},
              spin={0: (1000, 99_001_000, 0, 0)})
-pm = dict(workers(4), short={1: (64, 64, 0, 558)}, input={i: (128, 0, 280, 0) for i in range(2)},
+pm = dict(workers(4), pivot={0: (0, 0, 0, 0)}, short={1: (64, 64, 0, 558)}, input={i: (128, 0, 280, 0) for i in range(2)},
           fallback={0: (0xffffff, 0, 0, 280)}, wrap={0: (0, 12, 3_000_000_000, 0xffffff)},
           drift={i: (i*5_000_000_000, i*5_000_000_000, i*500, i*15_000_000_000) for i in range(1, 13)},
           race={4: (0, 100_000_000, 300_000_000, 3_000_000_000)})
@@ -40,6 +40,7 @@ for data, key, i, fake, expected in (
         (pm, 'input', 0, (0, 0, 280, 0), 'MOUSE'),
         (pm, 'input', 1, (128, 1, 280, 0), 'KEYS'),
         (pm, 'fallback', 0, (0xffffff, 0, 0, 1), 'PM-FALLBACK'),
+        (pm, 'pivot', 0, (2, 0, 0, 0), 'PIVOT'),
         (pm, 'wrap', 0, (0, 11, 3_000_000_000, 0xffffff), 'PM-WRAP'),
         (pm, 'drift', 5, (25_050_000_000, 25_000_000_000, 2500, 75_000_000_000), 'DRIFT'),
         (pm, 'race', 4, (1, 4_787_000_000, 300_000_000, 3_000_000_000), 'PM-SHARED')):

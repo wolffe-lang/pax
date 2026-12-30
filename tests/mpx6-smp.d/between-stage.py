@@ -22,11 +22,13 @@ def stage(src, out):
     user = out / 'kernel/user/user.lu'
     insert(user, '\nuse klock\n', 'use keys\nuse mouse\n')
     insert(user, '    if nr == SYS_GETPPID {',
-           '\n        if a0 >= 0x5105bf00 && a0 <= 0x5105bf08 { return between_sample(a0) }')
+           '\n        if a0 >= 0x5105bf00 && a0 <= 0x5105bf09 { return between_sample(a0) }')
     with user.open('a') as f:
         f.write('\n' + Path(__file__).with_name('between.lu').read_text())
     insert(user, 'extern "c" fn pax_cpuid7_ebx() -> u64',
            '\nextern "c" fn pax_cpuid(leaf: u64, sub: u64, reg: u64) -> u64')
+    with (out / 'kernel/timer/fine.lu').open('a') as f:
+        f.write('\n' + Path(__file__).with_name('clock-vectors.lu').read_text())
     insert(out / 'boot/fpu.S', '        movl    %esi, %ecx\n        cpuid\n',
            '        cmpl    $0x80000007, %edi\n        jne     9f\n        andl    $0xfffffeff, %edx\n9:\n')
 

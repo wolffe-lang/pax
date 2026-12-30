@@ -133,6 +133,7 @@ static void between_group(U n, int race) {
 static void between_pm(void) {
     U pm[2] = {0};
     L r = sc(BT_GETRES, 1, pm, 0);
+    between_line("pivot", 0, between_hook(9), 0, 0, 0);
     between_line("fallback", between_hook(7), between_hook(0), -r, pm[0], pm[1]);
     between_short(1);
     for (int k = 0; k < 2; k++) {

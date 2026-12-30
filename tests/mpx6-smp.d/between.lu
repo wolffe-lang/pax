@@ -1,5 +1,6 @@
 // Only in the disposable PM build, after the regular getppid dispatch.
 fn between_sample(a0: u64) -> u64 {
+    if a0 == 0x5105bf09 { return timer.clock_vectors() }
     if a0 == 0x5105bf00 { return clock.mask_of() }
     if a0 == 0x5105bf01 { return clock.wrapped() }
     if a0 == 0x5105bf02 { return clock.now_ns() }

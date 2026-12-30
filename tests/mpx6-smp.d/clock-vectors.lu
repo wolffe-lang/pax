@@ -1,0 +1,16 @@
+// Joined to timer only in the disposable measurement kernel. No changes
+// to live clock state. The old line passes through 20,000,000 ns; a new
+// slope must pass through that point too and close the error from either
+// side. A reset or an out-of-horizon counter must take the device path.
+pub fn clock_vectors() -> u64 {
+    let old = projection(1234, 10000000, Q24 / 2, 20001234)
+    if old != 20000000 { return 1 }
+    let (a, slower) = slew(old, old - 4000, Q24 / 2)
+    let (b, faster) = slew(old, old + 4000, Q24 / 2)
+    if a != old || b != old { return 2 }
+    if slower >= Q24 / 2 || faster <= Q24 / 2 { return 3 }
+    if projection(100, 0, Q24, 99) != RETRY { return 4 }
+    if projection(0, 0, Q24, TSC_SPAN_NS + 1) != RETRY { return 5 }
+    if projection(1, 5, Q24 / 2, 20000001) != 10000005 { return 6 }
+    0
+}
