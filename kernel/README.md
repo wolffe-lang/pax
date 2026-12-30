@@ -2488,15 +2488,21 @@ extended count, carry and rollover statistics. No caller needs the kernel lock t
 periodic tick must still sample at least once per turn: about 4.69 seconds on 24-bit PM and 54.9 ms on PIT. An
 entire virtual machine paused longer than that with no independent counter cannot reconstruct the missing turns.
 
-`timer/fine.lu` publishes one sample on each boot processor tick. The fast path checks the sequence before and after
-reading it and never waits. An invariant Intel TSC is usable after calibration and checks on every running processor.
-A failed check, implausible cycle interval or unavailable counter leaves HPET, PM or PIT in charge. A correction
-changes the slope at a pivot rather than multiplying the past by a new rate. Readers share one monotonic floor, so
-an offset change between checks cannot make the next read earlier. The fast answer may advance that floor even if
-its permit is later revoked. It never writes a clock result to caller memory before committing the permit.
+`timer/skew.lu` exchanges ordered timestamps with every application processor at startup. The boot line names
+one of three modes: a 10 ms tick when the Intel invariant TSC is absent or fails its checks, direct ordered
+reads on qualified hardware, or guarded reads on a qualified virtual machine. `smpprobe clock-source` prints
+CPUID leaves and the hypervisor and invariant bits without running a benchmark. CPUID alone does not establish
+that counters on different processors agree.
+
+`timer/fine.lu` publishes one sample on each boot processor tick. Readers validate its sequence and never wait.
+A rate correction changes the slope at a pivot rather than multiplying the past by a new rate. Guarded readers
+share a monotonic floor. Direct readers write no shared word. A failed runtime check retires the counter until
+reboot and seeds the floor with the largest possible old answer, so time may stand still briefly but cannot
+step back on the change. No clock call reads the HPET, PM timer or PIT. A revoked attempt may advance a floor
+but never writes its result into caller memory.
 
 `clock_getres` reports the current count period rounded up to whole nanoseconds, not the time a system call takes.
-The coarse aliases use the fine path too. The wall clock adds the boot epoch. Process time integrates the number of
+The coarse aliases use the same path. The wall clock adds the boot epoch. Process time integrates the number of
 running threads across switches and pauses; thread time adds its local open slice and pending fast charges to its
 saved cycles. Waits round up to a whole timer period on the same axis. Finer readings do not provide finer alarms.
 

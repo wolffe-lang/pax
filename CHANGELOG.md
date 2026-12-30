@@ -7,7 +7,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- **Clocks advance between timer interrupts.** `clock_getres` reports the current resolution. Keyboard and mouse
+- **Clocks on qualified processors advance between timer interrupts.** Other machines keep a 10 ms tick, without a hardware register read per call. `clock_getres` reports the current resolution. Keyboard and mouse
   events and file timestamps use the same clock. Process and thread clocks include time spent running since the
   last switch, not time asleep. A timer interrupt is still needed to wake a sleeper.
 
