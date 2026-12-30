@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,11 @@ def git(clone, *args):
     return subprocess.check_output(['git', '-C', clone, *args], stderr=subprocess.DEVNULL, env=e, text=True).strip()
 
 
-def emit(clone, revision, out, rel):
+def emit(clone, revision, out, rel, repository=stream, observed='refs/heads/trunk'):
     rel.write_text(f'kernel {"a" * 40} {"b" * 64}\nsource-date-epoch 200 -\nwolf {revision} {"c" * 64}\n')
     inputs = out.with_suffix('.clones')
     inputs.write_text('pax-component-clones v1\n' + '\t'.join(
-        ['wolf', stream, 'refs/heads/trunk', 'refs/heads/trunk', str(clone)]) + '\n')
+        ['wolf', repository, 'refs/heads/trunk', observed, str(clone)]) + '\n')
     previous = rel.read_bytes()
     run = subprocess.run([sys.executable, '-I', repo/'tools/mkcomponent-order', rel, inputs, out],
                          capture_output=True, text=True, env=dict(os.environ, GIT_ALLOW_PROTOCOL=''))
@@ -59,6 +60,27 @@ with tempfile.TemporaryDirectory(prefix='component-order-') as temp:
         try:
             got = emit(clone, revision, work/(name+'.order'), work/(name+'.release'))
             assert got == f'{header}wolf {revision} {want}\n', got
+        except AssertionError as error:
+            print(f'FAIL {name}: {error}'); bad += 1
+        else:
+            print(f'PASS {name}')
+    other = work/'other-machine-clone'
+    shutil.copytree(clone, other)
+    git(other, 'commit', '--allow-empty', '-m', 'newer observed trunk')
+    git(clone, 'branch', 'older-observation', two)
+    for name, clone_in, revision, repository, observed, expected in [
+        ('R6-newer-trunk-reproducible', other, two, stream, 'refs/heads/trunk',
+         f'{header}wolf {two} {stream}#refs/heads/trunk 2\n'),
+        ('R7-observed-trunk-too-old', clone, three, stream, 'refs/heads/older-observation',
+         f'{header}wolf {three} {stream}#off-trunk -\n'),
+        ('R8-local-origin-opaque', clone, three, 'file:///build/private', 'refs/heads/trunk',
+         f'{header}wolf {three} local -\n'),
+    ]:
+        try:
+            got = emit(clone_in, revision, work/(name+'.order'), work/(name+'.release'), repository, observed)
+            assert got == expected, got
+            if name == 'R6-newer-trunk-reproducible':
+                assert got == (work/'R2-pin-before-trunk-tip.order').read_text()
         except AssertionError as error:
             print(f'FAIL {name}: {error}'); bad += 1
         else:
