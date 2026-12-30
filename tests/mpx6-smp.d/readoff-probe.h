@@ -11,7 +11,8 @@
      drain    point 4 for 10 us: readers in a loop on every other processor while one thread truncates to 100
                     bytes and refills
      promise  the ordinary pread64, signals and truncates beside it: what a short count does and does not promise
-     exec     point 5: a sibling that is not the leader execs, and the process area moves
+     exec     point 5: a sibling that is not the leader execs, and the process area moves. The reader stands there until
+              the exec is seen waiting for it: how long an exec takes to get there is the machine's speed, not the row's
    Each answer's bytes must be one file's, at one moment. `waits`, `seq` and `barred` are the kernel's own counts of what
    kept the two apart, so a round that never met is not taken for one that was safe. exec is last: where the wait is
    missing, it ends the boot in a kernel page fault.
@@ -269,19 +270,23 @@ static void ro_promise(struct ln *l) {
     ls(l, " bad-head "); ld(l, ro_head); ls(l, " bad-rest "); ld(l, ro_mid); ls(l, " past "); ld(l, ro_past); le(l);
     sc(NR_CLOSE, fd, 0, 0);
 }
-/* exec: the child's leader spins, one sibling reads, another execs /bin/smpprobe noop (exit 0) */
+/* exec: the child's leader spins, one sibling reads, another execs /bin/smpprobe noop (exit 0). The reader stands inside
+   its read until the exec waits for it, and at most RO_XHOLD ms: a round over that is one that did not meet. An exec that
+   never waits meets none. RO_XHOLD is a quarter or less of what the kernel waits for one reader (kernel/sched's READERS_BOUND,
+   4,000,000,000 cycles) on a processor of up to 5 GHz, so a held reader is never taken for one that hangs. */
+enum { RO_XHOLD = 200 };
 static void ro_xreader(void *unused) {
     (void)unused;
     ro_buf[0] = 0;
-    for (;;) { ro_share[0]++; ro_read((L)ro_fd, 5, cycles_of_ms(4), ro_buf); ro_share[1]++; }
+    for (;;) { ro_share[0]++; ro_read((L)ro_fd, 5, cycles_of_ms(RO_XHOLD), ro_buf); ro_share[1]++; }
 }
 static void ro_xexec(void *unused) {
     (void)unused;
-    while (ro_share[1] < 2) {}
-    U at = ro_share[1];
-    while (ro_share[1] == at) {} /* a read has just ended: the next one is starting */
-    while (ro_share[0] == ro_share[1]) {}
-    ro_wait(cycles_of_ms(1));
+    for (U at = 0; !at || ro_share[1] >= at;) { /* a read that has lasted 1 ms stands at its point: one refused is over at once */
+        while (ro_share[0] == ro_share[1]) {}
+        at = ro_share[0];
+        ro_wait(cycles_of_ms(1));
+    }
     char *av[] = { "/bin/smpprobe", "noop", 0 };
     sc(NR_EXECVE, av[0], av, envp);
     exit_group(182);
@@ -296,7 +301,7 @@ static void ro_exec(struct ln *l) {
     ro_warm(fd, 0);
     ro_fd = (U)fd;
     ro_say("exec begin");
-    ro_arm(5, cycles_of_ms(4));
+    ro_arm_until(5, cycles_of_ms(RO_XHOLD), RO_UNTIL_WAITED);
     for (int i = 0; i < RO_EXECS; i++) {
         ro_share[0] = ro_share[1] = 0;
         L p = fork();

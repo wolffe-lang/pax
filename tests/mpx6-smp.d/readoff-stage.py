@@ -5,6 +5,7 @@ reader exists to race the rest of the kernel, and it holds itself still at one c
   getppid with a0 = 0x5105fd40, a1 = point | cycles << 3, a2 = a page-aligned buffer, a3 (r10) = a descriptor
       up to 4,096 bytes from offset 0 of the regular file copied to the buffer, the count answered. -EAGAIN (the locked
       getppid's answer to the mark) when the reader refused: a descriptor, a page or an inode it may not use now.
+      The point holds for those cycles; point 5 until a change is seen waiting for a reader, and at most so long.
       The points: 1 a descriptor's flags read and its node not yet; 2 a file's index depth read and its root not yet;
       3 the page found and nothing copied; 4 half of it copied; 5 a word of the process area's first page about to be
       read, its translation dropped first; 0 none.
@@ -55,7 +56,12 @@ pub fn ro_seq() -> u64 {
 }
 pub fn ro_fd(a: u64, fd: u64, at: u64, cyc: u64) -> u64 {
     if at == 5 {
-        testwords.rp_spin(cyc)
+        let seen = sched.ro_waits()
+        var left = cyc
+        while left > 4000 && sched.ro_waits() == seen {
+            testwords.rp_spin(4000)
+            left -= 4000
+        }
         // # Safety: INVLPG of the area's first page: no memory touched.
         unsafe { pax_invlpg(a) }
         if get(a, A_CWD) == 0xffffffffffffffff { return tree.NONE }
