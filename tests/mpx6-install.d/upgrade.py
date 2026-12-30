@@ -92,16 +92,27 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import upgrade_screen as us
 
-repo, work, old_src, new_src = map(Path, sys.argv[1:5])
-ROWS = sys.argv[5].split(',') if len(sys.argv) > 5 else ['U1', 'U2', 'U0', 'U8', 'U3', 'U4', 'U5', 'U6', 'U7',
-                                                        'U1d', 'U2d', 'U3d', 'U4d', 'U6d', 'U9', 'U10', 'U11', 'U12',
-                                                        'U13a', 'U13d', 'U13f', 'U14', 'U15']
-DEV_SRC = Path(os.environ['PAX_UPGRADE_DEV_STICK']) if os.environ.get('PAX_UPGRADE_DEV_STICK') else None
-work.mkdir(parents=True, exist_ok=True)
-SERIAL = os.environ['PAX_UPGRADE_SERIAL']
-LINUX_ARGS = os.environ.get('PAX_UPGRADE_LINUX', '')
-result = {'leg': 'px93 upgrade', 'rows': {}}
-t_leg = time.monotonic()
+DEFAULT_ROWS = ['U1', 'U2', 'U0', 'U8', 'U3', 'U4', 'U5', 'U6', 'U7',
+                'U1d', 'U2d', 'U3d', 'U4d', 'U6d', 'U9', 'U10', 'U11', 'U12',
+                'U13a', 'U13d', 'U13f', 'U14', 'U15']
+
+
+def configure(argv):
+    """Set the per-run inputs before running rows, including when imported."""
+    global repo, work, old_src, new_src, ROWS, DEV_SRC, SERIAL, LINUX_ARGS, result, t_leg, DISKS, PW
+    repo, work, old_src, new_src = map(Path, argv[:4])
+    ROWS = argv[4].split(',') if len(argv) > 4 else list(DEFAULT_ROWS)
+    DEV_SRC = Path(os.environ['PAX_UPGRADE_DEV_STICK']) if os.environ.get('PAX_UPGRADE_DEV_STICK') else None
+    work.mkdir(parents=True, exist_ok=True)
+    SERIAL = os.environ['PAX_UPGRADE_SERIAL']
+    LINUX_ARGS = os.environ.get('PAX_UPGRADE_LINUX', '')
+    result = {'leg': 'px93 upgrade', 'rows': {}}
+    t_leg = time.monotonic()
+    TARGET['serial'] = SERIAL
+    DISKS = work/'disks'
+    PW = {name: secrets.token_hex(6) for name in ('root', 'wolf', 'wrong')}
+    WITNESS.clear()
+    C.clear()
 
 
 def log(s):
@@ -194,7 +205,7 @@ def screen_layout(sym):
 
 # --- the disks (metal.py's kasumi, px86's 860) ---------------------------------
 
-TARGET = {'model': 'Samsung SSD 860 EVO 1TB', 'serial': SERIAL, 'bytes': 1000204886016, 'size': '1.0 TB'}
+TARGET = {'model': 'Samsung SSD 860 EVO 1TB', 'bytes': 1000204886016, 'size': '1.0 TB'}
 TARGET_MODEL = TARGET['model'][:16].rstrip()
 STEAM = {'model': 'Samsung SSD 870 EVO 4TB', 'serial': 'S6PXNM0T700001', 'bytes': 4000787030016}
 SANDISK = {'model': 'SanDisk SDSSDH3 512G', 'serial': '2104AB401234', 'bytes': 512110190592}
@@ -219,7 +230,6 @@ def foreign_disk(path, spec, parts):
                 f.write(hashlib.shake_256(f'px78 {path.stem} {k} {at}'.encode()).digest(1 << 20))
 
 
-DISKS = work/'disks'
 
 
 def make_disks(size=None, used=None):
@@ -527,7 +537,6 @@ def login(m, row, timeout=900, password=None, first_boot=None, user='root', prom
 
 
 FIRST_BOOT = 'PAX: no password is set for root or for group sudo, so root logs in without one; set one with passwd.'
-PW = {'root': secrets.token_hex(6), 'wolf': secrets.token_hex(6), 'wrong': secrets.token_hex(6)}
 
 
 # The installed user's login shell starts friendly: its prompt (`wolf@? ~> `) ends `>`.
@@ -1578,4 +1587,6 @@ def main():
     print(f'PASS U-all: the upgrade leg ({",".join(ROWS)}) in {result["leg_seconds"]} s', flush=True)
 
 
-main()
+if __name__ == '__main__':
+    configure(sys.argv[1:])
+    main()
