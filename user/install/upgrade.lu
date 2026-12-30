@@ -753,6 +753,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         if f.len >= 7 && f[2] == "{INSTALL_USER_ID}" { sudo_user = f[0] }
     }
     var sudo_said = "group: no uid {INSTALL_USER_ID} account in /etc/passwd; group sudo left as it is"
+    var sudo_screen = "No installer user found; the sudo group will not change."
     if sudo_user.len > 0 {
         let with_sudo = sudo_member(group_t, sudo_user) else |e| match e {
             gid_taken => {
@@ -763,6 +764,8 @@ fn upgrade_main(o: Options, work: str) -> int {
             },
         }
         sudo_said = if with_sudo == group_t then "group: {sudo_user} already in sudo (gid 27); unchanged" else "group: {sudo_user} added to sudo (gid 27)"
+        sudo_screen = if with_sudo == group_t then "{sudo_user} is already in sudo; membership will not change."
+                      else "{sudo_user} will gain administrator access through sudo."
         group_t = with_sudo
     }
     if group_t != have_group {
@@ -873,15 +876,20 @@ fn upgrade_main(o: Options, work: str) -> int {
         say(mut lg, "Will update EFI partition file: {e[1]}")
     }
     if p.bios { say(mut lg, "Will update the installed BIOS bootloader.") }
-    if users.len + groups.len == 0 { say(mut lg, "accounts: /etc/passwd and /etc/group kept; nothing to append") }
-    say(mut lg, sudo_said)
-    if shadow_new.len != 0 {
-        say(mut lg, "shadow: /etc/shadow created, every account locked (the install has none); root logs in with no password until one is set")
-    } else {
-        say(mut lg, "shadow: /etc/shadow kept, never touched")
+    if users.len + groups.len == 0 {
+        upgrade_progress(mut lg, armed, "accounts: no entries to append to /etc/passwd or /etc/group",
+                         "No new accounts or groups need to be added.")
     }
-    for u in users { say(mut lg, "account appended: {u.split(":")[0]}") }
-    for g in groups { say(mut lg, "group appended: {g.split(":")[0]}") }
+    upgrade_progress(mut lg, armed, sudo_said, sudo_screen)
+    if shadow_new.len != 0 {
+        upgrade_progress(mut lg, armed, "shadow: /etc/shadow created, every account locked (the install has none); root logs in with no password until one is set",
+                         "This older installation has no password file. Password logins will start locked.")
+        if !armed { say(mut lg, "At the first local console login, sign in as root and set a password with passwd.") }
+    } else {
+        upgrade_progress(mut lg, armed, "shadow: /etc/shadow kept, never touched", "Existing passwords and account lock settings are kept.")
+    }
+    for u in users { upgrade_progress(mut lg, armed, "account appended: {u.split(":")[0]}", "Will add system account: {u.split(":")[0]}") }
+    for g in groups { upgrade_progress(mut lg, armed, "group appended: {g.split(":")[0]}", "Will add group: {g.split(":")[0]}") }
     note(mut lg, "Paths outside both image inventories are not selected for ordinary replacement or removal.")
     note(mut lg, "Upgrade logs, recovery records and .pax-new copies may still be written.")
     say(mut lg, "Personal files in /home and /root are kept. See the plan for system changes.")

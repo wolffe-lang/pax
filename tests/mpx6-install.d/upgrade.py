@@ -71,8 +71,7 @@ name:
                questions: on the disk their lines are $7$ and lobo's locked;
                booted, login asks root's password (a wrong one: Login
                incorrect; the right one: the shell); the upgrade with the same
-               stick keeps /etc/shadow byte for byte ("shadow: /etc/shadow
-               kept, never touched"); booted again, login still asks.
+               stick keeps /etc/shadow byte for byte ("Existing passwords and account lock settings are kept."); booted again, login still asks.
 Every boot: the NVMe, Steam and SanDisk images byte-identical.
 """
 from pathlib import Path
@@ -1502,7 +1501,7 @@ def u15():
         check_witnesses(row)
     boot('u15-boot')
     rows0, _rc, _t = tree('u15-before', row)
-    again('u15-again', row, rows0, needles=['shadow: /etc/shadow kept, never touched'])
+    again('u15-again', row, rows0, needles=['Existing passwords and account lock settings are kept.'])
     img = root_image(work/'u15-root.img')
     try:
         shadow1 = debugfs_cat(img, '/etc/shadow', row)
