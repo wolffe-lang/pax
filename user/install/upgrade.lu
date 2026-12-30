@@ -800,7 +800,8 @@ fn upgrade_main(o: Options, work: str) -> int {
     // The confirmation: the line, typed exactly (R-px93-3).
     let seed = if o.seed.len == 0 then upgrade_seed() else o.seed
     let token = "UPGRADE {dev} {d.model} {d.serial} {seed}"
-    say(mut lg, "Upgrade {d.model}, serial {d.serial} ({size_text(d.target.bytes)}, {dev}) from {old.commit} to {new.commit}, keeping your files?")
+    note(mut lg, "Upgrade {d.model}, serial {d.serial} ({size_text(d.target.bytes)}, {dev}) from {old.commit} to {new.commit}, keeping your files?")
+    say(mut lg, "Apply the listed changes to {dev} ({d.model}, serial {d.serial})?")
     var typed = o.confirm
     if armed {
         // px115 (decision 5A): root's arm record stands for the typed line; it goes to the logs
@@ -809,7 +810,11 @@ fn upgrade_main(o: Options, work: str) -> int {
         note(mut lg, armed_text(rec))
         typed = token
     } else {
-        say(mut lg, "To upgrade, type this line exactly; anything else cancels:")
+        note(mut lg, "To upgrade, type this line exactly; anything else cancels:")
+        say(mut lg, "This updates the installed system and its boot files.")
+        say(mut lg, "No upgrade writes to the target start until you confirm.")
+        say(mut lg, "Keep this stick connected. If interrupted, use it again to finish.")
+        say(mut lg, "Type the line exactly and press Enter. Blank input cancels:")
         say(mut lg, token)
         flush_log(mut lg)
         if o.confirm.len == 0 {
@@ -817,7 +822,8 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     if typed != token {
-        return stop(mut lg, "pax-install: upgrade cancelled before writes: the confirmation was not the line above")
+        note(mut lg, "pax-install: upgrade cancelled before writes: the confirmation was not the line above")
+        return stop(mut lg, "Upgrade cancelled. This run did not write to the installed files or EFI partition.")
     }
     // The writes. The record first.
     let dir = "{TARGET_ROOT}{MANIFEST_DIR}"

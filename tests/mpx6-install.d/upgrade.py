@@ -836,6 +836,16 @@ def token_of(flat, row):
     return t.group(1)
 
 
+def upgrade_confirmation(m, row):
+    page = m.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=STOPPED)
+    flat = m.unwrapped(page)
+    for line in ('No upgrade writes to the target start until you confirm.',
+                 'Keep this stick connected. If interrupted, use it again to finish.',
+                 'Type the line exactly and press Enter. Blank input cancels:'):
+        need(flat, line, row)
+    return flat
+
+
 def upgrade_exit_prompt(m, row):
     s = m.wait(r'^Type poweroff to shut down, or press Enter to stay at the USB shell:', row, 120)
     flat = m.unwrapped(s)
@@ -848,8 +858,7 @@ def upgrade(m, row, needles):
     """pax-install --upgrade in a booted upgrade entry: the plan, its needles,
     the line typed, complete."""
     m.run('pax-install --upgrade')
-    s = m.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=STOPPED)
-    flat = m.unwrapped(s)
+    flat = upgrade_confirmation(m, row)
     (work/f'{row}-plan.txt').write_text(flat)
     for n in needles:
         need(flat, n, row)
@@ -1317,7 +1326,8 @@ def track_a():
         token = token_of(m.unwrapped(s), 'U8-mistyped')
         m.wait(r'pax-install> *$', 'U8-mistyped', 60, last=True)
         m.type(token[:-1] + ('0' if token[-1] != '0' else '1') + '\n')
-        s = m.wait(r'^pax-install: upgrade cancelled before writes', 'U8-mistyped', 120)
+        s = m.wait(r'^Upgrade cancelled\.', 'U8-mistyped', 120)
+        need(m.unwrapped(s), 'This run did not write to the installed files or EFI partition.', 'U8-mistyped')
         m.wait(PROMPT, 'U8-mistyped', 60, last=True)
         s = m.command('[ -e /mnt/target/etc/pax-install ]; echo p=$?', 'U8-mistyped')
         need(m.unwrapped(s), 'p=1', 'U8-mistyped')

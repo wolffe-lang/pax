@@ -142,8 +142,8 @@ print('PASS S12: green6 replayed at 51 screen heights and 3 chunk sizes: the ear
 # window still reads `Upgrade complete`, armed or not, with the earlier command's echo still above at the start.
 UP = ['root@? ~# ' + CMD, 'Install log: /dev/sdd partition 1 (FAT32) /pax/logs/install-1.txt', 'Upgrading /dev/sdc: its root',
       'PAX upgrade plan v1'] + ['write 177 path(s) the target lacks'] * 12 + [
-      'Upgrade Samsung SSD 860, serial <target-serial> (1.0 TB, /dev/sdc) from 9c88ec8a to 1fea7144, keeping your files?',
-      'To upgrade, type this line exactly; anything else cancels:', 'UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8',
+      'Apply the listed changes to /dev/sdc (Samsung SSD 860, serial <target-serial>)?',
+      'Type the line exactly and press Enter. Blank input cancels:', 'UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8',
       'pax-install> UPGRADE /dev/sdc Samsung SSD 860 <target-serial> eeef1ad8', 'Target log: /mnt/target/etc/pax-install/upgrade-1.txt',
       'phase record: durable', 'upgrade: 100 of 323 done', 'upgrade: 200 of 323 done', 'upgrade: 300 of 323 done',
       'phase root: durable (323 path(s), 6 text(s), 23150 ms)', 'phase manifest: durable (/mnt/target/etc/pax-install/manifest, 487 paths)',

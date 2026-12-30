@@ -93,8 +93,7 @@ def check_refusal(target, work, offset, length, before_root, before_esp, row):
 
 
 def confirm(machine, row, plan_check=None):
-    page = machine.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=guest.STOPPED)
-    flat = machine.unwrapped(page)
+    flat = guest.upgrade_confirmation(machine, row)
     if plan_check:
         guest.need(flat, plan_check, row)
     token = guest.token_of(flat, row)

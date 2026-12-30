@@ -39,8 +39,7 @@ def main():
         m.upgrade_entry(row)
         guest.login(m, row)
         stick.checked_line(m, 'pax-install --upgrade', row)
-        page = m.wait(r'^UPGRADE /dev/sdc .*$', row, 900, bad=guest.STOPPED)
-        flat = m.unwrapped(page)
+        flat = guest.upgrade_confirmation(m, row)
         for line in expected_lines:
             guest.need(flat, line, row)
         token = guest.token_of(flat, row)
