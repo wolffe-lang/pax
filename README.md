@@ -104,7 +104,13 @@ appends `sudo:x:27:NAME` when there is no `sudo` line, adds the name when the
 line lacks it, and changes nothing when it is already there; every other line
 stays byte for byte. An `/etc/group` that gives gid 27 to a group not named
 `sudo`, or has `sudo` at another gid, refuses the upgrade by name before
-anything is written: that file is yours to fix. On the 860, that means: boot
+anything is written: that file is yours to fix. Before confirmation, the
+upgrade plan names components and paths the new image drops and any change
+between development and release images; a missing kind on an older image
+is reported as unknown. The stick can still apply such a plan after you
+confirm it. If the EFI partition is too full for the planned writes, the
+upgrade stops before confirmation and names the disk, bytes needed and bytes free.
+On the 860, that means: boot
 the new stick's upgrade entry, run `pax-install --upgrade`, type the line it
 prints, and power off. Boot the disk and log in as `root` with no password (the
 console says why). Run `passwd NAME` with your account's name, then log in as
@@ -821,12 +827,14 @@ installed root needs about twice the archive's size free. Three commands, from t
 
 - `receive` needs no root. It writes what arrives to `~/.pax-upgrade/`, hashes it as it arrives and again when it
   reads it back, and keeps it only when both are the digest you gave; anything else keeps nothing, so send it again.
-- `arm` is root's. It moves the archive into `/var/lib/pax-upgrade/` (root's alone), reads it back, and refuses by
-  name before it changes anything: nothing received, a digest that differs, too little space, an image older than the
-  installed one or the same one, an archive with no boot entry of its own, a disk that reports no model or serial,
-  an EFI partition whose `limine.conf` is not the installer's text (an edited one is never merged), a second arm, a
-  caller that is not root. Then it puts the archive's kernel on the EFI partition and makes the archive's own entry,
-  `PAX: upgrade from the staged image`, Limine's default for the next boot, with a five-second menu.
+- `arm` is root's. Before staging the archive, it checks the receipt, the target, and space on both the root and
+  EFI partitions. It refuses the installed image or one built before it, a disk with no model or serial, an
+  archive with no boot entry of its own, an edited EFI `limine.conf`, a second arm, and a caller who is not root.
+  It names paths the new image drops and refuses missing components or a change between development and release
+  images. To apply such a plan, use the stick and confirm it there. An older image that does not say its kind is reported as unknown.
+  The version of an individual component is not ordered by its commit ID. After the checks, `arm` moves the archive
+  into `/var/lib/pax-upgrade/`, verifies it again, puts its kernel on the EFI partition and makes `PAX: upgrade from
+  the staged image` Limine's default for the next boot, with a five-second menu.
 - The next boot reads the archive from the root, checks its sha256, and upgrades the installed system from it exactly
   as the stick's upgrade entry does (`pax-install --upgrade`: your files kept, a new version beside each one you
   changed as `.pax-new`, `/home` and `/root` never touched), with the arm as the confirmation. Then it reboots into the
