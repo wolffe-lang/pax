@@ -6560,6 +6560,25 @@ pub fn stat_ticks(s: u64, group: bool) -> (u64, u64) {
     (cycles_ns(cpu - system) / 10000000, cycles_ns(system) / 10000000)
 }
 
+fn running_area(s: u64) -> u64 {
+    if idle(s) || field(s, offset_of(Thread, tgid)) == 0 { return 0 }
+    proc_area(s)
+}
+
+/// CLOCK_THREAD_CPUTIME_ID. This processor alone can switch out its
+/// current thread or fold its fast returns. Never add the system subset
+/// a second time. Use a fixed slope since the first dispatch to avoid
+/// rescaling the whole lifetime when the scheduler refines its rate.
+pub fn thread_ns() -> u64 {
+    let r = percpu.mine()
+    let saved = duty(cur(), offset_of(Thread, cpu))
+    let deferred = percpu.get(r, percpu.AC_CPU)
+    let at = percpu.get(r, percpu.ACCT_FROM)
+    let now = timer.stamp()
+    let open = if at != 0 && at != NEVER && now > at { now - at } else { 0 }
+    timer.charged_ns(saved + deferred + open)
+}
+
 fn pending_charge(c: u64) -> (u64, u64) {
     let now = tsc()
     let was = percpu.get(percpu.mine(), percpu.ACCT_FROM)

@@ -10,7 +10,7 @@ A fast return (a call answered before the kernel lock) keeps its CPU and system 
       charge of a thread current on another processor)
   (d) every function in kernel/ that touches Thread.cpu, Thread.sys, RU_CPU, RU_SYS or ACCT_FROM has a class below,
       with the reason it needs no pending charge; an unclassified one is red by function and line
-  (e) no function but fast_charge, fold_charge and remote_charge touches an AC_* word
+  (e) no function but fast_charge, fold_charge remote_charge and the local thread clock touches an AC_* word
 Usage: acct-static.py ROOT | --selftest"""
 import pathlib
 import re
@@ -19,10 +19,12 @@ import sys
 TIME = re.compile(r'offset_of\(Thread, (?:cpu|sys)\)|\bRU_CPU\b|\bRU_SYS\b|\bACCT_FROM\b')
 FIRST = re.compile(r'offset_of\(Thread, (?:cpu|sys|sysin)\)|\bACCT_FROM\b')
 AC = re.compile(r'\bAC_(?:SEQ|SLOT|CPU|SYS)\b')
-CHARGE = {'fast_charge', 'fold_charge', 'remote_charge'}
+CHARGE = {'fast_charge', 'fold_charge', 'remote_charge', 'thread_ns'}
 FOLDERS = ('checkpoint', 'account', 'syscall_begins')
 READERS = ('stat_ticks', 'usage')
 CLASSES = {
+    'thread_ns': 'current thread only: interrupts off, adds its own deferred CPU and open slice',
+    'charge_paused': 'reads ACCT_FROM as a pause flag while retiring the old leader',
     'checkpoint': 'folds first: the charge moved into the thread and group before its own',
     'account': 'folds first: a switch charges `from` after its pending charge',
     'syscall_begins': 'folds first: a locked call on this processor reads no pending charge after it',

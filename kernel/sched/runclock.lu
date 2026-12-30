@@ -48,11 +48,6 @@ fn charge_paused(r: u64) -> bool {
     percpu.get(r, percpu.ACCT_FROM) == NEVER
 }
 
-fn running_area(s: u64) -> u64 {
-    if idle(s) || field(s, offset_of(Thread, tgid)) == 0 { return 0 }
-    proc_area(s)
-}
-
 fn switch_run(from: u64, to: u64) {
     if from == to { return }
     let was = running_area(from)
@@ -85,18 +80,4 @@ pub fn process_ns_held() -> u64 {
         run_get(a, A_RUN_AT),
         timer.mono_ns(),
     )
-}
-
-/// CLOCK_THREAD_CPUTIME_ID. This processor alone can switch out its
-/// current thread or fold its fast returns. Never add the system subset
-/// a second time. Use a fixed slope since the first dispatch to avoid
-/// rescaling the whole lifetime when the scheduler refines its rate.
-pub fn thread_ns() -> u64 {
-    let r = percpu.mine()
-    let saved = duty(cur(), offset_of(Thread, cpu))
-    let deferred = percpu.get(r, percpu.AC_CPU)
-    let at = percpu.get(r, percpu.ACCT_FROM)
-    let now = timer.stamp()
-    let open = if at != 0 && at != NEVER && now > at { now - at } else { 0 }
-    timer.charged_ns(saved + deferred + open)
 }

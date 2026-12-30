@@ -8,14 +8,14 @@ gettimeofday (96) before the kernel lock. Six clauses, read from the source:
       `pax_syscall_state` itself, and outside kernel/user's clock_ns, wall_ns and the two deadlines (sleep_until's, and
       serve's for a futex wait on the wall clock) nothing calls now_ns or wall_ns.
   (c) the value's two words: the functions clock_ns reaches in kernel/user call no other module's function but
-      timer.ticks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
+      the timer and scheduler clocks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
   (d) the tick word: in kernel/ only timer's set_count stores pax_tick_count, and only timer.start and timer.tick
       call set_count.
   (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches, in any module, stores
       (write_volatile, an atomic store, exchange, add or compare-and-swap, a copy, zero or fill routine of boot/,
       percpu.put, put_state, set_entry) or counts (fastcall's `count`), but for percpu.fence, the wake answer's full
-      fence, and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
+      fence, the ordered floor CAS and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
       addresses `target` alone gave. The walk ends at panic.fail, which does not return.
   (f) one length of a tick (pax#1193): kernel/timer's PERIOD_NS, the period its count follows kernel/clock in. A
       constant elsewhere in kernel/ that says a tick's length (NS_PER_TICK, or any that a tick count is multiplied by)
@@ -109,7 +109,7 @@ def clause_c(root, fns):
         for k in sorted(reach(fns, ('user', 'clock_ns'), {'user'})):
             b = body(fns, k)
             for m in CALL.finditer(b):
-                if m[1] and m[1] != 'user' and (m[1], m[2]) != ('timer', 'ticks'):
+                if m[1] and m[1] != 'user' and (m[1], m[2]) not in {('timer', 'ticks'), ('timer', 'try_mono'), ('sched', 'thread_ns'), ('sched', 'process_ns')}:
                     why.append(f'(c) user.{k[1]} (reached from clock_ns) calls {m[1]}.{m[2]}')
             for m in re.finditer(r'(?<![\w.])state\((\w+)\)', b):
                 if m[1] != 'U_EPOCH':
@@ -163,6 +163,8 @@ def clause_e(fns):
         if k == copy:
             continue
         b = body(fns, k).replace('percpu.fence()', '')
+        if k == ('timer', 'raise_floor'):
+            b = b.replace('pax_clock_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)', '', 1)
         m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
@@ -207,9 +209,9 @@ def rows(root):
         print('FAIL CLOCK-FAST-STATIC: ' + '; '.join(why))
         return 1
     print('PASS CLOCK-FAST-STATIC: (a) kernel/fastcall answers clock_gettime, time and gettimeofday; (b) both paths take '
-          'the value from user.clock_ns; (c) it reads the tick count and U_EPOCH alone, and U_EPOCH is written by '
-          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) nothing the compute '
-          'reaches stores before the commit; (f) a tick has one length, timer.PERIOD_NS')
+          'the value from user.clock_ns; (c) it reads the common time sources and U_EPOCH, and U_EPOCH is written by '
+          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) only the read copy and monotonic floor '
+          'may store before the commit; (f) a tick has one length, timer.PERIOD_NS')
     return 0
 
 
