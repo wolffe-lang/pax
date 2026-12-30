@@ -84,10 +84,31 @@ def confirm_other_kind(cfg):
     guest.passed(row, 'the stick named the other kind and completed after typed confirmation')
 
 
+def ordinary_upgrade(cfg, work):
+    row = 'U-ordinary-newer'
+    guest.disks(size=4 * 1024**3)
+    guest.install_from(cfg['old'], cfg['sym_old'], 'ordinary-install', row)
+    m = guest.Machine(row, cfg['sym_new'], cfg['new'])
+    try:
+        m.upgrade_entry(row)
+        guest.login(m, row)
+        checked_line(m, 'pax-install --upgrade', row)
+        confirm(m, row, 'the installed image does not say whether it is a development or a release image')
+        guest.poweroff(m, row)
+    finally:
+        m.kill()
+    guest.check_witnesses(row)
+    result = guest.esp_get(guest.DISKS / 'target.img', '/boot/pax', work / 'ordinary-kernel-back.elf')
+    if guest.sha(result) != guest.sha(work / 'new-kernel.elf'):
+        guest.fail(row, 'the ordinary newer image did not install its EFI kernel')
+    guest.passed(row, 'the prior image upgraded with typed confirmation and the new kernel read back correctly')
+
+
 def main():
     argv = sys.argv[1:]
-    return_path = argv[-1:] == ['--return-path']
-    guest.configure(argv[:-1] if return_path else argv)
+    ordinary = '--ordinary' in argv
+    return_path = '--return-path' in argv
+    guest.configure([arg for arg in argv if arg not in ('--ordinary', '--return-path')])
     guest.sticks()
     guest.disks(size=2 * 1024**3)
     cfg, work = guest.C, guest.work
@@ -133,6 +154,8 @@ def main():
             guest.passed(row, 'the exact-fit plan committed and the EFI kernel read back correctly')
     if return_path:
         confirm_other_kind(cfg)
+    if ordinary:
+        ordinary_upgrade(cfg, work)
 
 
 if __name__ == '__main__':
