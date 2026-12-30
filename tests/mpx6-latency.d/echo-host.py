@@ -37,6 +37,37 @@ import struct
 import sys
 import time
 
+def summary(load, t0, t1, extra='', events=None):
+    events = done if events is None else events
+    rtts = sorted(r for d, r in events if t0 <= d < t1 and r is not None)
+    lost = sum(1 for d, r in events if t0 <= d < t1 and r is None)
+    us = lambda v: int(v * 1e6)
+    if not rtts:
+        return 'hostnet %s: n 0 p50 0 p99 0 max 0 lost %d%s\n' % (load, lost, extra)
+    return 'hostnet %s: n %d p50 %d p99 %d max %d lost %d%s\n' % (
+        load, len(rtts), us(rtts[len(rtts) // 2]), us(rtts[len(rtts) * 99 // 100]), us(rtts[-1]), lost, extra)
+
+
+def selftest():
+    # A window [0, 1): three pings answered inside it (2, 3, 5 ms), and one due at 0.9 answered at 1.2 (a 0.3 s
+    # round trip that crosses the close). The window's max must be the 5 ms ping, and the straddler named apart.
+    ev = [(0.0, 0.002), (0.2, 0.003), (0.4, 0.005), (0.9, 0.3)]
+    out = summary('idle', 0.0, 1.0, events=ev)
+    lines = out.splitlines()
+    host = [l for l in lines if l.startswith('hostnet idle:')]
+    strd = [l for l in lines if l.startswith('straddle idle:')]
+    assert host and ' n 3 ' in host[0] and ' max 5000 ' in host[0], 'the window max must drop the straddler: ' + out
+    assert strd and 'n 1 max 300000' in strd[0], 'the straddler must be named apart: ' + out
+    # with no straddler the line is unchanged and no straddle line is written
+    out2 = summary('idle', 0.0, 1.0, events=ev[:3])
+    assert 'max 5000 ' in out2 and 'straddle' not in out2, out2
+    print('echo-host: PASS selftest: the boundary-straddling ping is counted apart and named, not in the window max')
+
+
+if sys.argv[1:] == ['--selftest']:
+    selftest()
+    sys.exit(0)
+
 port, fwd, report = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 rep = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 cli = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -65,14 +96,6 @@ done = []       # (due, rtt or None)
 window = None   # (load, when it began)
 
 
-def summary(load, t0, t1, extra=''):
-    rtts = sorted(r for d, r in done if t0 <= d < t1 and r is not None)
-    lost = sum(1 for d, r in done if t0 <= d < t1 and r is None)
-    if not rtts:
-        return 'hostnet %s: n 0 p50 0 p99 0 max 0 lost %d%s\n' % (load, lost, extra)
-    us = lambda v: int(v * 1e6)
-    return 'hostnet %s: n %d p50 %d p99 %d max %d lost %d%s\n' % (
-        load, len(rtts), us(rtts[len(rtts) // 2]), us(rtts[len(rtts) * 99 // 100]), us(rtts[-1]), lost, extra)
 
 
 with open(report, 'ab', buffering=0) as out:
