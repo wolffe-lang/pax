@@ -9,6 +9,7 @@ Pass --return-path after the paths to also confirm a kind change at the stick.
 """
 from contextlib import contextmanager
 import re
+import shutil
 from pathlib import Path
 import sys
 import time
@@ -16,6 +17,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from esp_fixture import limit_fat_free
+import refusal_disk as keep
 import upgrade as guest
 
 
@@ -48,12 +50,46 @@ def timed(row):
         print(f'TIME {row}: {time.monotonic() - start:.2f} s', flush=True)
 
 
-def image_hash(machine, target):
+def before_refusal(machine, target, work, offset, length):
     machine.q.call('stop')
     try:
-        return guest.extents_sha(target)
+        root = guest.root_image(work / 'short-root-before.img')
+        esp = keep.esp_digest(target, offset, length)
     finally:
         machine.q.call('cont')
+    return root, esp
+
+
+def check_refusal(target, work, offset, length, before_root, before_esp, row):
+    after_esp = keep.esp_digest(target, offset, length)
+    if before_esp != after_esp:
+        guest.fail(row, f'ESP bytes changed: {before_esp} -> {after_esp}')
+    after_root = guest.root_image(work / 'short-root-after.img')
+    before = keep.root_files(before_root, work / 'short-tree-before')
+    after = keep.root_files(after_root, work / 'short-tree-after')
+    delta = keep.different(before, after)
+    if delta:
+        guest.fail(row, f'root names, types, modes, owners, sizes, mtimes or contents changed: {delta[:20]}')
+    # Read the atime from disk independently, not as part of the content
+    # verdict. We explicitly read fstab while booted in the upgrade entry.
+    atime = re.compile(r'^\s*atime: (0x[0-9a-f:]+)', re.M)
+    old_time = atime.search(keep.debugfs(before_root, 'stat /etc/fstab'))
+    new_time = atime.search(keep.debugfs(after_root, 'stat /etc/fstab'))
+    if not old_time or not new_time or old_time[1] != new_time[1]:
+        guest.fail(row, 'the upgrade mount changed /etc/fstab access time after an explicit read')
+    print('PASS U-esp-noatime: target fstab access time stayed unchanged after a read', flush=True)
+    # Plant a change on an offline snapshot, never on the target. This flips
+    # one data byte and leaves the file's length, mtime and inode untouched.
+    keep.flip_file_byte(after_root, '/etc/fstab')
+    planted = keep.root_files(after_root, work / 'short-tree-plant')
+    if keep.different(after, planted) != ['/etc/fstab'] or after['/etc/fstab'][:-1] != planted['/etc/fstab'][:-1]:
+        guest.fail(row, 'the content-only root plant was not rejected by name')
+    print('PLANT U-esp-root-content red: /etc/fstab contents changed with its metadata fixed', flush=True)
+    for path in (before_root, after_root):
+        path.unlink()
+    for path in ('short-tree-before', 'short-tree-after', 'short-tree-plant'):
+        shutil.rmtree(work / path)
+    guest.passed(row, 'refused before confirmation; no record; ESP byte-identical and root files unchanged')
 
 
 def confirm(machine, row, plan_check=None):
@@ -120,7 +156,8 @@ def main():
     return_path = '--return-path' in argv
     guest.configure([arg for arg in argv if arg not in ('--ordinary', '--return-path')])
     guest.sticks()
-    guest.disks(size=2 * 1024**3)
+    guest.TARGET['bytes'] = 2 * 1024**3
+    guest.disks(size=guest.TARGET['bytes'])
     cfg, work = guest.C, guest.work
     with timed('U-esp-install'):
         guest.install_from(cfg['new'], cfg['sym_new'], 'esp-install', 'U-esp-install')
@@ -128,7 +165,7 @@ def main():
     backup = work / 'esp-installed.img'
     old, new = work / 'old-kernel.elf', work / 'new-kernel.elf'
     assert guest.sha(old) != guest.sha(new), 'fixture kernels must differ'
-    offset, _ = guest.esp_range(target)
+    offset, length = guest.esp_range(target)
     guest.run(['mcopy', '-o', '-i', f'{target}@@{offset}', old, '::/boot/pax'],
               env={'MTOOLS_SKIP_CHECK': '1', 'PATH': '/usr/bin:/bin'})
     guest.run(['cp', '--sparse=always', target, backup])
@@ -141,7 +178,11 @@ def main():
             try:
                 m.upgrade_entry(row)
                 guest.login(m, row)
-                before = image_hash(m, target)
+                if clusters < needed:
+                    before, before_esp = before_refusal(m, target, work, offset, length)
+                    checked_line(m, 'cat /mnt/target/etc/fstab > /dev/null; echo read=$?', row)
+                    m.wait(r'^read=0$', row, 120)
+                    m.wait(guest.PROMPT, row, 120, last=True)
                 checked_line(m, 'pax-install --upgrade', row)
                 if clusters < needed:
                     refusal = (f"pax-install: upgrade refused: /dev/sdc's EFI partition: "
@@ -150,16 +191,15 @@ def main():
                     m.wait(guest.PROMPT, row, 120, last=True)
                     checked_line(m, 'test ! -e /mnt/target/etc/pax-install/upgrading; echo record=$?', row)
                     m.wait(r'^record=0$', row, 120)
-                    if image_hash(m, target) != before:
-                        guest.fail(row, 'target bytes changed after refusal')
-                    guest.passed(row, 'refused before confirmation; no record; whole target byte-identical')
                 else:
                     confirm(m, row)
                 guest.poweroff(m, row)
             finally:
                 m.kill()
             guest.check_witnesses(row)
-            if clusters == needed:
+            if clusters < needed:
+                check_refusal(target, work, offset, length, before, before_esp, row)
+            else:
                 result = guest.esp_get(target, '/boot/pax', work / 'esp-kernel-back.elf')
                 if guest.sha(result) != guest.sha(new):
                     guest.fail(row, 'exact-fit upgrade did not replace the kernel')
