@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Require one judged L9 per requested boot and transport, including empty logs."""
+"""Require one judged L9 per requested boot and transport, or one judged L2 per boot and guarded load, including
+empty logs."""
 from collections import Counter
 from itertools import product
 from pathlib import Path
@@ -7,11 +8,14 @@ import argparse
 import re
 
 
-def check(text, boots):
-    want = Counter(product(boots, ('pipe', 'unix', 'pty')))
+KINDS = {'L9': ('pipe', 'unix', 'pty'), 'L2': ('hole:1024', 'random:8', 'procmem:8')}
+
+
+def check(text, boots, row):
+    want = Counter(product(boots, KINDS[row]))
     seen = Counter()
     status = Counter()
-    for verdict, boot, kind in re.findall(r'^mpx6-latency: (PASS|FAIL|SKIP) L9 (\S+) (\w+)[: ]', text, re.M):
+    for verdict, boot, kind in re.findall(r'^mpx6-latency: (PASS|FAIL|SKIP) %s(?:-unmeasured)? ([^\s:]+):? (\S*?):?(?= |$)' % row, text, re.M):
         status[verdict] += 1
         if verdict == 'PASS':
             seen[boot, kind] += 1
@@ -24,7 +28,7 @@ def check(text, boots):
 
 def selftest():
     boots = ['native-bios-1024', 'native-uefi-1024']
-    for row, kinds in (('L9', ('pipe', 'unix', 'pty')), ('L2', ('hole:1024', 'random:8', 'procmem:8'))):
+    for row, kinds in KINDS.items():
         lines = ['mpx6-latency: accel: kvm'] + [f'mpx6-latency: PASS {row} {b} {k}: measured'
                 for b, k in product(boots, kinds)]
         good = '\n'.join(lines)
@@ -40,6 +44,7 @@ def selftest():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--selftest', action='store_true')
+    parser.add_argument('--row', choices=list(KINDS), default='L9')
     parser.add_argument('--tier', choices=['native', 'release', 'both'], default='native')
     parser.add_argument('--firmware', choices=['bios', 'uefi', 'both'], default='both')
     parser.add_argument('log', type=Path, nargs='?')
@@ -51,6 +56,6 @@ if __name__ == '__main__':
             parser.error('a log is required')
         tiers = ['native', 'release'] if args.tier == 'both' else [args.tier]
         legs = ['bios', 'uefi'] if args.firmware == 'both' else [args.firmware]
-        ok, note = check(args.log.read_text(errors='replace'), [f'{t}-{f}-1024' for t, f in product(tiers, legs)])
-        print(('PASS' if ok else 'FAIL') + ' L9-COUNT: ' + note)
+        ok, note = check(args.log.read_text(errors='replace'), [f'{t}-{f}-1024' for t, f in product(tiers, legs)], args.row)
+        print(('PASS' if ok else 'FAIL') + f' {args.row}-COUNT: ' + note)
         raise SystemExit(0 if ok else 1)

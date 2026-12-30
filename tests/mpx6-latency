@@ -34,16 +34,22 @@
 #
 # Assertions, per tier, firmware and memory:
 #   S0 the rows' arithmetic can say no (tests/mpx6-latency.d/rows-selftest:
-#      L2's floor, L6's offered rate, unmeasured and its holds), first.
+#      L2's promise and its series, L6's offered rate, unmeasured and its
+#      holds), first.
 #   L0 build: kmain_console built; latprobe and latbig static; the image.
 #   L1 every load reported a line (through the network), each with its
 #      sleeper's and its loopback echo's samples; latprobe's end line; the
 #      kernel's instrument on.
-#   L2 the guarded loads (rows.py): the sleeper's worst lateness and each
-#      echo's worst round trip beside the load, as a ratio to the same
-#      boot's `spin` (a hog that makes no system call: the scheduler's own
-#      share), at most rows.py's bound (the host's ping also within spin's
-#      plus 10 ms); under TCG SKIPPED by name.
+#   L2 the guarded loads (rows.py), over a series of boots: the host's worst
+#      ping beside the load within a promise in milliseconds (L2_PROMISE_US),
+#      the sleeper's worst lateness and the loopback echo's worst round trip
+#      within three times the same boot's `spin` (a hog that makes no system
+#      call: the scheduler's own share). Two measured boots that agree decide
+#      a load. A boot whose own idle or spin breaks the promise, or whose
+#      host's disk was stalled (/proc/pressure/io, read around each boot), is
+#      unmeasured and taken again (BOOT-l2-2, BOOT-l2-3, ...: idle, spin and
+#      the guarded loads alone); the third is FAIL L2-unmeasured, a red under
+#      its own name. Under TCG SKIPPED by name.
 #   L3 every load's figures, printed as `~` lines (the table), held to
 #      nothing.
 #   L4 the clocks: CLOCK_MONOTONIC and CLOCK_REALTIME keep the time-stamp
@@ -76,7 +82,7 @@
 #      socketpair and on a fresh path connection is taken whole, and one
 #      read takes it whole: a terminal multiplexer's frame crosses in one
 #      round trip.
-# Exit 0 when every assertion held, 3 when the only red is L6-unmeasured, 1
+# Exit 0 when every assertion held, 3 when the only red is unmeasured, 1
 # otherwise, 2 on a usage or tool error.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -166,6 +172,9 @@ free_port() {
     python3 -I -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
 
+# The share of the last minute in which every task of this host waited for its disk, or `unread`.
+disk_full() { local v; v=$(sed -n 's/^full .*avg60=\([0-9.]*\).*/\1/p' /proc/pressure/io 2>/dev/null); echo "${v:-unread}"; }
+
 # boot_pax TIER LEG MEM DIR LOADS: one boot of the probe with LOADS, its
 # report, serial log, verdict and rc in DIR (named TIER-LEG-MEM[-holdN]).
 boot_pax() {
@@ -198,6 +207,7 @@ boot_pax() {
     budget=$((nload * (seconds + 12) + 240))
     scr=(); [ -z "$screen" ] && scr=(--no-screen)
     say "boot $name: $nload loads, port $port, budget ${budget}s$([ "$com1" = 0 ] && echo ', no COM1')"
+    echo "before $(disk_full)" > "$b/io-pressure.txt"
     net=(-m "${mem}M" -mem-prealloc -netdev "user,id=n0,ipv6=off,hostfwd=udp:127.0.0.1:$fwd-:7" -device "virtio-net-pci,netdev=n0")
     if [ "$com1" = 1 ]; then
         q=(); for a in "${net[@]}"; do q+=(--qemu "$a"); done
@@ -216,6 +226,7 @@ boot_pax() {
         wait "$qpid" 2>/dev/null
         rc=0; grep -q '^latprobe: end' "$report" || rc=1
     fi
+    echo "after $(disk_full)" >> "$b/io-pressure.txt"
     sleep 0.5
     kill "$epid" 2>/dev/null; wait "$epid" 2>/dev/null
     echo "$rc" > "$b/rc"
@@ -232,6 +243,7 @@ for tier in ${tiers_boot-$tiers}; do
             continue
         fi
         for mem in $mems; do
+            rm -rf "$images/$tier/$tier-$leg-$mem"-l2-*
             boot_pax "$tier" "$leg" "$mem" "$images/$tier/$tier-$leg-$mem" "$(loads_for "$mem")"
         done
     done
@@ -247,6 +259,18 @@ if [ "$accel" = kvm ]; then
             IFS=- read -r t l m <<< "$boot"
             say "L6 $boot: unmeasured on hold $((hold - 1)); hold $hold of 3, a fresh boot ($paced)"
             boot_pax "$t" "$l" "$m" "$images/$t/$boot-hold$hold" "$paced"
+        done
+    done
+fi
+
+# L2's series: another boot of idle, spin and the guarded loads while two
+# measured boots do not agree and fewer than three were unmeasured.
+if [ "$accel" = kvm ]; then
+    for n in 2 3 4 5; do
+        for boot in $(python3 -I "$D/rows.py" --l2-again --images "$images" $(for t in ${tiers_boot-$tiers}; do for l in $legs; do for m in $mems; do printf '%s ' "$t-$l-$m"; done; done; done)); do
+            IFS=- read -r t l m <<< "$boot"
+            say "L2 $boot: no verdict after boot $((n - 1)); boot $n"
+            boot_pax "$t" "$l" "$m" "$images/$t/$boot-l2-$n" "$(python3 -I "$D/rows.py" --l2-loads "$m")"
         done
     done
 fi
@@ -309,8 +333,8 @@ fi
 python3 -I "$D/rows.py" --accel "$accel" --images "$images" --com1 "$com1" $(for t in ${tiers_boot-$tiers}; do for l in $legs; do for m in $mems; do printf '%s ' "$t-$l-$m"; done; done; done) \
     $([ "$linux" = 1 ] && for m in $mems; do printf 'linux-direct-%s ' "$m"; done)
 rc=$?
-# 3: the only red is L6-unmeasured (a host that could not offer the flood), told apart from a kernel's red
-[ "$rc" = 3 ] && [ "$fail" = 0 ] && { say "mpx6-latency: UNMEASURED (L6: the host did not offer the flood in three holds)"; exit 3; }
+# 3: the only red is a host that could not measure L2 or L6, told apart from a kernel's red
+[ "$rc" = 3 ] && [ "$fail" = 0 ] && { say "mpx6-latency: UNMEASURED (the host could not measure a row in three boots: see the FAIL ...-unmeasured lines)"; exit 3; }
 [ "$rc" = 0 ] || fail=1
 [ "$fail" = 0 ] && say "mpx6-latency: PASS" || say "mpx6-latency: FAIL"
 exit "$fail"
