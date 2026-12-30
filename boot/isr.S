@@ -795,4 +795,10 @@ pax_ist4_stack:
         .globl pax_ist4_top
 pax_ist4_top:
 
+        /* The firmware accumulator, independent of the kernel lock. */
+        .p2align 6
+        .globl pax_clock_lock
+pax_clock_lock:
+        .zero 64
+
         .section .note.GNU-stack, "", @progbits
