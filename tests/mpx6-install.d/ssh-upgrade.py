@@ -5,7 +5,7 @@
 
 DISK is an installed 860-shaped disk on the burrowd image (its burrowd and its /etc/pax-boot.d hooks are that
 image's), STICK the stick of that image; both are copied and never written. BUILD holds the head's
-tools/mkinstall output (pax-install, pax-upgrade) and kernel.elf (tools/build-kernel's). FIRMWARE is bios or uefi.
+tools/mkinstall output (pax-install, pax-upgrade), paxfat, and kernel.elf (tools/build-kernel's). FIRMWARE is bios or uefi.
 Run inside the net rig container (QEMU, OVMF, the tap, dnsmasq, OpenSSH; PAX_SSH its bin directory). Offline first
 (debugfs and mtools, black boxes): the head's pax-upgrade, pax-install, boot hook and entry onto the disk's root and
 its kernel at the ESP's /boot/pax (the installed system that has pax-upgrade); wolf (uid 1000, group sudo) a
@@ -26,6 +26,7 @@ Rows (ROWS a comma list; all by default), each PASS or FAIL by name, on FIRMWARE
   S5 refusals  (px97g, with PAX_SSH_UPGRADE_SAME) over ssh on the disk as it is: the installed image's own archive
                received and armed: refused as the image already installed; the new archive by a digest that differs:
                refused, nothing kept; arm with no sudo: refused, it needs root; then nothing armed
+  S5-esp       apply S5's refusal witness to an EFI partition with one free cluster; the receipt stays intact
 
 px97g: the disk as an upgrade left it, and a built image's archive as it is. PAX_SSH_UPGRADE_DISK_AS_IS=1: DISK
 already has pax-upgrade (an upgrade by a stick that brings it): nothing of the head's is planted (no tool, hook, entry
@@ -48,6 +49,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from esp_fixture import limit_fat_free
 
 REPO, WORK, DISK, STICK, BUILD = map(Path, sys.argv[1:6])
 AS_IS = os.environ.get('PAX_SSH_UPGRADE_DISK_AS_IS') == '1'
@@ -155,6 +160,7 @@ def make_archive(epoch):
            f'source-date-epoch {epoch} -' if l.startswith('source-date-epoch ') else l for l in rel]
     put = {'boot/pax': (0o100644, kernel), 'bin/pax-install': (0o100755, (BUILD / 'pax-install').read_bytes()),
            'bin/pax-upgrade': (0o100755, (BUILD / 'pax-upgrade').read_bytes()),
+           'bin/paxfat': (0o100755, (BUILD / 'paxfat').read_bytes()),
            'etc/pax-boot.d/pax-upgrade': (0o100755, (REPO / 'user/install/pax-upgrade/boot-hook').read_bytes()),
            'usr/share/pax-upgrade/entry': (0o100644, (REPO / 'user/install/pax-upgrade/entry').read_bytes()),
            'etc/px115-marker': (0o100644, (MARKER + '\n').encode()),
@@ -210,6 +216,7 @@ def prepare(name, pub):
     if not AS_IS:  # px97g: the disk's own tools under PAX_SSH_UPGRADE_DISK_AS_IS; BUILD then holds none
         shutil.copy(BUILD / 'pax-upgrade', t / 'pax-upgrade')
         shutil.copy(BUILD / 'pax-install', t / 'pax-install')
+        shutil.copy(BUILD / 'paxfat', t / 'paxfat')
         shutil.copy(REPO / 'user/install/pax-upgrade/boot-hook', t / 'hook')
         shutil.copy(REPO / 'user/install/pax-upgrade/entry', t / 'entry')
     (t / 'notes').write_text(f'wolf\'s own file {name}\n')
@@ -227,6 +234,7 @@ def prepare(name, pub):
     cmds = ['rm /etc/shadow', 'cd /etc', f'write {t / "shadow"} shadow', 'sif /etc/shadow mode 0100600',
             'rm /bin/pax-install', 'cd /bin', f'write {t / "pax-install"} pax-install', 'sif /bin/pax-install mode 0100755',
             f'write {t / "pax-upgrade"} pax-upgrade', 'sif /bin/pax-upgrade mode 0100755',
+            'rm /bin/paxfat', f'write {t / "paxfat"} paxfat', 'sif /bin/paxfat mode 0100755',
             'mkdir /etc/pax-boot.d', 'cd /etc/pax-boot.d', f'write {t / "hook"} pax-upgrade',
             'sif /etc/pax-boot.d/pax-upgrade mode 0100755', 'mkdir /usr/share/pax-upgrade', 'cd /usr/share/pax-upgrade',
             f'write {t / "entry"} entry', 'mkdir /home/wolf/.ssh', 'sif /home/wolf/.ssh mode 040700',
@@ -375,7 +383,7 @@ def main():
         for r in ROWS:
             t0 = time.monotonic()
             try:
-                {'S1': s1, 'S2': s2, 'S3': s3, 'S4': s4, 'S5': s5}[r](base, pub, archive, digest, commit)
+                {'S1': s1, 'S2': s2, 'S3': s3, 'S4': s4, 'S5': s5, 'S5-esp': s5_esp}[r](base, pub, archive, digest, commit)
             except Exception as e:
                 row(r, False, f'stopped: {e!r}')
             log(f'{r} took {time.monotonic() - t0:.0f} s')
@@ -568,6 +576,43 @@ def s5(base, pub, archive, digest, commit):
                                        f'differs refused, nothing kept; arm with no sudo refused; said: {said}; status: {st.strip().splitlines()[:3]}')
     finally:
         finish(m, base)
+        img.unlink()
+
+
+def s5_esp(base, pub, archive, digest, commit):
+    """The arm cannot make its staged kernel on this ESP, even with a valid receipt."""
+    name = 'S5-esp'
+    img = prepare(f's5-esp-{FW}', pub)
+    limit_fat_free(img, ESP_AT, 1)
+
+    def esp_digest():
+        h = hashlib.sha256()
+        with img.open('rb') as f:
+            f.seek(ESP_AT)
+            left = ROOT_AT - ESP_AT
+            while left:
+                data = f.read(min(left, 1 << 20))
+                assert data, 'short ESP'
+                h.update(data)
+                left -= len(data)
+        return h.hexdigest()
+
+    before = esp_digest()
+    m = boot(img, f's5-esp-{FW}')
+    try:
+        r = send(base, archive, digest)
+        a = root(base, 'pax-upgrade arm')
+        said = (a.stdout + a.stderr).decode(errors='replace')
+        st = ssh(base, 'pax-upgrade status').stdout.decode(errors='replace')
+    finally:
+        finish(m, base)
+    try:
+        refusal = re.search(r"pax-upgrade: arm refused: /dev/\w+'s EFI partition: esp-space: need (\d+) bytes, have 512", said)
+        ok = (r.returncode == 0 and a.returncode != 0 and refusal and int(refusal[1]) > 512 and
+              f'sha256 {digest}' in st and before == esp_digest() and
+              not exists(img, '/var/lib/pax-upgrade/armed') and not exists(img, '/var/lib/pax-upgrade/staged/archive'))
+        row(name, ok, f'ESP unchanged, receipt retained, no stage expected; arm said: {said.strip()}')
+    finally:
         img.unlink()
 
 
