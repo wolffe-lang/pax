@@ -7,8 +7,8 @@
      taken    one thread, 10,000 calls each of the 12 clocks, time (NULL and a pointer) and gettimeofday (tv; tv and tz)
      forked   a forked and exec'd process (`/bin/smpprobe clock-forked`), from its own main thread, as every compiler
               process calls: 20,000 MONOTONIC calls into a private page, the fast line's trace refusals beside them
-     agree    for each clock, 1,000 triples fast, locked (a target across a page boundary), fast: ordered and whole
-              ticks apart (the ticks between them printed); gettimeofday, time and the wall clock's offset beside them
+     agree    for each clock, 1,000 triples fast, locked (a target across a page boundary), fast: ordered,
+              with progress between ticks; gettimeofday, time and the wall clock's offset beside them
      backed   an untouched MAP_NORESERVE page: the first call backs it the locked way, the second is answered fast
      cow      a private file mapping's page, read first (the file's page, read-only): the first call copies it the
               locked way and the file keeps its bytes, the second is answered fast
@@ -168,8 +168,7 @@ static void cl_agree(void) {
     U fast = 0, locked = 0;
     cl_take(&a);
     for (L c = 0; c < 12; c++) {
-        int wall = c == 0 || c == 5 || c == 8 || c == 11;
-        U bad = 0, order = 0, resid = 0, jumps = 0, maxk = 0, ref = ~0ul;
+        U bad = 0, order = 0, fine = 0, jumps = 0, maxk = 0;
         for (int i = 0; i < 1000; i++) {
             U t0 = rdtsc();
             L r1 = cg(c, t);
@@ -182,21 +181,20 @@ static void cl_agree(void) {
             fast += 2; locked++;
             if (r1 || r2 || r3 || f1 >= CL_SEC || g1 >= CL_SEC || h1 >= CL_SEC) { bad++; continue; }
             if (f > g || g > h) order++;
-            /* every reading the same residue modulo a tick: 0 for the tick clocks, the epoch's for the wall clocks */
-            U want = wall ? (ref == ~0ul ? (ref = f % CL_NS) : ref) : 0;
-            if (f % CL_NS != want || g % CL_NS != want || h % CL_NS != want) resid++;
+            /* Both paths must actually advance within a tick. */
+            if (f < g && g < h && h - f < CL_NS) fine++;
             U k = (h >= f ? h - f : f - h) / CL_NS;
             if (k > maxk) maxk = k;
             if (k > cl_tsc_ticks(t1 - t0)) jumps++;
         }
         l.n = 0; ls(&l, "SMP-CLOCK agree clock "); ld(&l, (U)c); ls(&l, " triples 1000 bad "); ld(&l, bad);
-        ls(&l, " order "); ld(&l, order); ls(&l, " resid "); ld(&l, resid); ls(&l, " jumps "); ld(&l, jumps);
+        ls(&l, " order "); ld(&l, order); ls(&l, " fine "); ld(&l, fine); ls(&l, " jumps "); ld(&l, jumps);
         ls(&l, " maxk "); ld(&l, maxk); le(&l);
     }
     /* gettimeofday (fast and the locked way), time (fast and the locked way) and the wall clock's offset from the
        monotonic one, between two fast REALTIME reads */
     U *tvx = (U *)((char *)x + 4096 - 8), *tlx = (U *)((char *)x + 4096 - 4);
-    U bad = 0, order = 0, emin = ~0ul, emax = 0, eres = ~0ul, evary = 0;
+    U bad = 0, order = 0, emin = ~0ul, emax = 0, missed = 0;
     for (int i = 0; i < 1000; i++) {
         L r0 = cg(0, t);
         U r = t[0] * CL_SEC + t[1];
@@ -214,16 +212,17 @@ static void cl_agree(void) {
         if (r0 || m0 || g0 || gl0 || r20 || s <= 0 || sl <= 0 || gu >= 1000000 || glu >= 1000000) { bad++; continue; }
         if (g + 999 < r || g > r2 || gl + 999 < g || gl > r2 || (U)s < r / CL_SEC || (U)s > r2 / CL_SEC ||
             (U)sl < (U)s || (U)sl > r2 / CL_SEC) order++;
-        U e = r >= m ? r - m : 0;
+        /* The epoch is integral seconds. Its sum with this monotonic
+           sample must land inside the surrounding wall reads. */
+        U e = r >= m ? (r - m + CL_SEC - 1) / CL_SEC * CL_SEC : 0;
+        if (e + m < r || e + m > r2) missed++;
         if (e < emin) emin = e;
         if (e > emax) emax = e;
-        if (eres == ~0ul) eres = e % CL_NS;
-        else if (e % CL_NS != eres) evary++;
     }
     cl_take(&b);
     l.n = 0; ls(&l, "SMP-CLOCK agree tod rounds 1000 bad "); ld(&l, bad); ls(&l, " order "); ld(&l, order);
-    ls(&l, " epoch-min "); ld(&l, emin); ls(&l, " epoch-max "); ld(&l, emax); ls(&l, " epoch-resid-varies ");
-    ld(&l, evary); le(&l);
+    ls(&l, " epoch-min "); ld(&l, emin); ls(&l, " epoch-max "); ld(&l, emax); ls(&l, " epoch-missed ");
+    ld(&l, missed); le(&l);
     l.n = 0; ls(&l, "SMP-CLOCK agree window fast "); ld(&l, fast); ls(&l, " locked "); ld(&l, locked);
     cl_delta(&l, &a, &b); le(&l);
 }
