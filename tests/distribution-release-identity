@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Test the two release identities, independently of building the images."""
+from pathlib import Path
+import hashlib
+import subprocess
+import sys
+
+repo = Path(__file__).resolve().parents[1]
+work = Path(sys.argv[1]).resolve()
+work.mkdir(parents=True, exist_ok=True)
+kernel = work / 'kernel.elf'
+kernel.write_bytes(b'kernel identity fixture\n')
+
+
+def make(kind, output):
+    p = subprocess.run([repo / 'tools/mkpax-release', '--kind', kind, kernel, output],
+                       text=True, capture_output=True)
+    assert p.returncode == 0, p.stderr.strip()
+    data = output.read_bytes()
+    rows = [line.split() for line in data.decode().splitlines()]
+    assert all(len(row) == 3 for row in rows), 'not name/revision/identity rows'
+    identity = {row[0]: row[1:] for row in rows}
+    assert len(identity) == len(rows), 'duplicate names'
+    assert identity['image-kind'] == [kind, '-'], 'wrong image kind'
+    assert identity['kernel'][1] == hashlib.sha256(kernel.read_bytes()).hexdigest(), 'wrong kernel identity'
+    banner = output.with_name('pax-banner').read_text()
+    assert hashlib.sha256(data).hexdigest()[:8] in banner, 'banner names a different image'
+    return identity
+
+
+try:
+    dev = make('dev', work / 'dev' / 'pax-release')
+    release = make('release', work / 'release' / 'pax-release')
+    assert dev.keys() - release.keys() == {'wolf', 'ligature'}, 'wrong variant-only components'
+    assert not release.keys() - dev.keys(), 'release gained an unrelated component'
+    assert all(dev[name] == release[name] for name in release if name != 'image-kind'), 'other rows changed'
+    assert {'std', 'lupin'} <= release.keys(), 'the release still carries lupin and its standard library'
+except (AssertionError, KeyError, OSError) as error:
+    print(f'FAIL release-identity-variants: {error}')
+    sys.exit(1)
+print('PASS release-identity-variants: kind and actual native stack match')

@@ -1,0 +1,36 @@
+//! Compare release identities and manifest paths without a disk or guest.
+
+fn impact_row(name: str, ok: bool) -> int {
+    print("{if ok then "PASS" else "FAIL"} {name}")
+    if ok then 0 else 1
+}
+
+fn main() -> int {
+    let old = "image-kind dev -\nkernel a sha\nsource-date-epoch 10 -\nwolf old sha\nligature old sha\nstd old sha\nlatest resolved sha\n"
+    let ordinary = "image-kind dev -\nkernel b sha\nsource-date-epoch 11 -\nwolf new sha\nligature new sha\nstd new sha\n"
+    let released = "image-kind release -\nkernel b sha\nsource-date-epoch 11 -\nstd new sha\n"
+    let installed_paths = ["/boot/pax", "/usr/bin/warren", "/bin/fsck.ext2"]
+    var unchanged = Map[str, bool]()
+    for path in installed_paths { unchanged[path] = true }
+    var fewer = Map[str, bool]()
+    fewer["/boot/pax"] = true
+    let regular = compare_upgrade(old, ordinary, installed_paths, unchanged, true)
+    let kind = compare_upgrade(old, ordinary.replace("image-kind dev -", "image-kind release -"), installed_paths, unchanged, true)
+    let removed = compare_upgrade(old, released, installed_paths, fewer, true)
+    let legacy = compare_upgrade(old.replace("image-kind dev -\n", ""), ordinary, installed_paths, unchanged, true)
+    let no_manifest = compare_upgrade(old, ordinary, installed_paths, fewer, false)
+    var bad = impact_row("I1-ordinary", !impact_requires_removals(regular) && impact_lines(regular).len == 0)
+    bad += impact_row("I2-other-kind", impact_requires_removals(kind) && kind.missing.len == 0 &&
+                      kind.other_kind == "the installed image is development; the new image is release")
+    let gone = impact_lines(removed)
+    bad += impact_row("I3-removals", impact_requires_removals(removed) && removed.missing.len == 2 &&
+                      gone.contains("component missing from the new image: wolf") &&
+                      gone.contains("component missing from the new image: ligature") &&
+                      gone.contains("path dropped by the new image: /usr/bin/warren") &&
+                      gone.contains("path dropped by the new image: /bin/fsck.ext2"))
+    bad += impact_row("I4-legacy-kind", !impact_requires_removals(legacy) && impact_lines(legacy).contains(
+                      "the installed image does not say whether it is a development or a release image"))
+    bad += impact_row("I5-unknown-manifest", !impact_requires_removals(no_manifest) && no_manifest.dropped.len == 0 &&
+                      impact_lines(no_manifest).contains("the installed image has no readable manifest; dropped paths are not known"))
+    if bad == 0 then 0 else 1
+}
