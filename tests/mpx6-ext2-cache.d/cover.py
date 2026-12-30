@@ -45,6 +45,7 @@ def judge(text):
     return ("says nothing: " + "; ".join(short) if short else ""), f"{reads} reads of the count as a look at every file, {some} of them not 0"
 
 
+# The first two steps are not judged: reading a file for the first time fills the kernel's own disk buffers too.
 LOST = ("begin", "let-go", "opened", "let-go-again", "once-more")
 SAID = r"^(?:<\d>)?(?:\[[ .\d]+\] )?tree: the count of the disk cache's pages that can be given back is wrong \(\d+, less \d+\): it is not used again, every file is looked at instead$"
 
@@ -68,13 +69,13 @@ def lost(text):
     if n != 1:
         return f"the kernel said {n} times that its count is wrong, not once", ""
     moved = {g[0]: int(g[2]) for g in got}
-    why = [f"{s} {moved[s]:+d} KiB, not {'more' if least > 0 else 'less'} by {abs(least)}" for s, least in (("let-go", 900), ("opened", -900), ("let-go-again", 900)) if (moved[s] - least) * least < 0]
+    why = [f"{s} {moved[s]:+d} KiB, not {'more' if least > 0 else 'less'} by {abs(least)}" for s, least in (("opened", -900), ("let-go-again", 900)) if (moved[s] - least) * least < 0]
     why += [f"{row}: {w}" for row, w, _seen in letgo().judge(text) if w]
     return "; ".join(why), "said once; MemAvailable follows the files, and in eight ways a user is refused and then had what came free"
 
 
 def made_lost(said=1, **c):
-    lines = [f"cover: {s} available 9 KiB ({c.get(s.replace('-', '_'), d):+d})" for s, d in zip(LOST, (9, 1016, -1024, 1024, 0))]
+    lines = [f"cover: {s} available 9 KiB ({c.get(s.replace('-', '_'), d):+d})" for s, d in zip(LOST, (239456, -1160, -1024, 1024, 0))]
     return "\n".join(lines[:2] + ["tree: the count of the disk cache's pages that can be given back is wrong (0, less 256): it is not used again, every file is looked at instead"] * said
                      + lines[2:] + ["cover: lost end", letgo().made(**c.get("ways", {}))])
 
@@ -91,7 +92,7 @@ def selftest():
              ("no end", made().replace("cover: end\n", ""), 1), ("not a test kernel", made().replace("givescheck reads 900 of a count not 0 700", "givescheck off"), 1), ("an empty log", "", 1)]
     bad = [n for n, t, want in cases if bool(judge(t)[0]) != bool(want)]
     cases += (more := [("lost", made_lost(), 0), ("lost, the machine stopped", made_lost().replace("cover: lost end", "PANIC wolf: trap"), 1), ("lost, not said", made_lost(said=0), 1),
-                       ("lost, said twice", made_lost(said=2), 1), ("lost, refused after", made_lost(ways=dict(read=dict(last="ENOMEM", gone=0))), 1), ("lost, MemAvailable stays", made_lost(opened=0), 1),
+                       ("lost, said twice", made_lost(said=2), 1), ("lost, refused after", made_lost(ways=dict(read=dict(last="ENOMEM", gone=0))), 1), ("lost, MemAvailable stays", made_lost(opened=0), 1), ("lost, what is let go is not counted", made_lost(let_go_again=0), 1),
                        ("lost, no letgo", made_lost().split("letgo:")[0], 1)])
     bad += [n for n, t, want in more if bool(lost(t)[0]) != bool(want)]
     print("cover.py selftest: " + (f"FAIL: {bad}" if bad else f"ok ({len(cases)} cases)"))
