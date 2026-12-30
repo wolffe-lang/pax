@@ -12,5 +12,11 @@ pub fn clock_vectors() -> u64 {
     if projection(100, 0, Q24, 99) != RETRY { return 4 }
     if projection(0, 0, Q24, TSC_SPAN_NS + 1) != RETRY { return 5 }
     if projection(1, 5, Q24 / 2, 20000001) != 10000005 { return 6 }
+    // A host delay before the device sample puts the midpoint 18 us
+    // behind. The counter still brackets the sample. In contrast even
+    // the latest possible reading in the second case is 200 us early.
+    if outside(10000000, 10040000, 10038000) != 0 { return 7 }
+    if outside(10000000, 10040000, 10240000) != 200000 { return 8 }
+    if outside(10000000, 10040000, 9800000) != 200000 { return 9 }
     0
 }

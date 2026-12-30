@@ -206,6 +206,9 @@ static void cost_main(void) {
     between_line("machine", z.active, warp_cpuid(1, 31, 1), tw_invariant(), -err, res[1]);
     cost_load(1);
     cost_load(16);
+    U after[2] = {0};
+    L end_err = sc(BT_GETRES, 1, after, 0);
+    between_line("sourceend", z.active, -end_err, after[0], after[1], 0);
     say("BETWEEN done");
     exit_group(0);
 }
