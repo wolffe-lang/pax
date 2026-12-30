@@ -11,7 +11,7 @@ ext2 at the root's offset), and the installed root a directory beside it (`--roo
 made here. The ESP is read back with mtools (a black box). pax-install and reboot are stand-ins in
 the tool directory, so `apply` and the boot hook are seen to call them. The rows run as root (run as
 a user, this starts itself again under `sudo -n`), the user's commands as uid 1000 (setpriv), all in
-a directory of their own under /var/tmp that uid 1000 can reach (removed at the end; WORK keeps
+a directory of their own under TMPDIR (default /var/tmp) that uid 1000 can reach (removed at the end; WORK keeps
 rows.txt).
 
 Rows, each PASS or FAIL by name:
@@ -243,7 +243,7 @@ def profile_cases():
 
 def main():
     global T
-    T = Path(tempfile.mkdtemp(prefix='pax-upgrade-rows-', dir='/var/tmp'))
+    T = Path(tempfile.mkdtemp(prefix='pax-upgrade-rows-', dir=os.environ.get('TMPDIR', '/var/tmp')))
     T.chmod(0o755)
     try:
         status = rows()

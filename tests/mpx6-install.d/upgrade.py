@@ -99,12 +99,15 @@ DEFAULT_ROWS = ['U1', 'U2', 'U0', 'U8', 'U3', 'U4', 'U5', 'U6', 'U7',
 
 def configure(argv):
     """Set the per-run inputs before running rows, including when imported."""
-    global repo, work, old_src, new_src, ROWS, DEV_SRC, SERIAL, LINUX_ARGS, result, t_leg, DISKS, PW
+    global repo, work, old_src, new_src, ROWS, DEV_SRC, SERIAL, LINUX_ARGS, result, t_leg, DISKS, PW, FIRMWARE
     repo, work, old_src, new_src = map(Path, argv[:4])
     ROWS = argv[4].split(',') if len(argv) > 4 else list(DEFAULT_ROWS)
     DEV_SRC = Path(os.environ['PAX_UPGRADE_DEV_STICK']) if os.environ.get('PAX_UPGRADE_DEV_STICK') else None
     work.mkdir(parents=True, exist_ok=True)
     SERIAL = os.environ['PAX_UPGRADE_SERIAL']
+    FIRMWARE = os.environ.get('PAX_UPGRADE_FIRMWARE', 'uefi')
+    if FIRMWARE not in ('bios', 'uefi'):
+        raise ValueError('PAX_UPGRADE_FIRMWARE must be bios or uefi')
     LINUX_ARGS = os.environ.get('PAX_UPGRADE_LINUX', '')
     result = {'leg': 'px93 upgrade', 'rows': {}}
     t_leg = time.monotonic()
@@ -308,13 +311,15 @@ class Machine:
             shutil.rmtree(self.dir)
         self.dir.mkdir()
         self.sock = self.dir/'qmp.sock'
-        code = os.environ.get('PAX_OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
-        vars_fd = self.dir/'vars.fd'
-        shutil.copyfile(os.environ.get('PAX_OVMF_VARS', '/usr/share/OVMF/OVMF_VARS_4M.fd'), vars_fd)
         a = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '4096M', '-accel', 'kvm',
-             '-display', 'none', '-serial', 'none', '-parallel', 'none', '-nic', 'none', '-no-reboot',
-             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
-             '-drive', f'if=pflash,format=raw,unit=1,file={vars_fd}', '-device', 'qemu-xhci,id=xhci']
+             '-display', 'none', '-serial', 'none', '-parallel', 'none', '-nic', 'none', '-no-reboot']
+        if FIRMWARE == 'uefi':
+            code = os.environ.get('PAX_OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
+            vars_fd = self.dir/'vars.fd'
+            shutil.copyfile(os.environ.get('PAX_OVMF_VARS', '/usr/share/OVMF/OVMF_VARS_4M.fd'), vars_fd)
+            a += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
+                  '-drive', f'if=pflash,format=raw,unit=1,file={vars_fd}']
+        a += ['-device', 'qemu-xhci,id=xhci']
         if stick:
             a += ['-drive', f'file={stick},if=none,id=stick,format=raw',
                   '-device', 'usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0']
