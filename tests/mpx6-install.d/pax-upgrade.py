@@ -60,6 +60,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from esp_fixture import limit_fat_free
+
 PROG, WORK, DISKTOOLS, INSTALL, REPO = map(Path, sys.argv[1:6])
 ROOT_START, ESP_START, ESP_BYTES, MIB = 69206016, 2097152, 67108864, 1 << 20
 MODEL, SERIAL = 'PX115 test disk', 'PX115-0001'
@@ -383,6 +387,42 @@ def rows():
         if (R / STAGE / 'armed').exists():
             up(['disarm'])
             up(['clean'])
+    # P33: if the last planned ESP replacement is one cluster short, arm
+    # refuses before moving the receipt, making a record or touching the disk.
+    # With exactly enough space the same archive is accepted (P34).
+    def disk_sha(img):
+        with img.open('rb') as f:
+            return hashlib.file_digest(f, 'sha256').hexdigest()
+
+    conf = ('timeout: 5\ndefault_entry: 1\n\n' +
+            entry.decode().replace('@PARTUUID@', uuid).replace('@SHA256@', new_sha) + '\n' +
+            config_text(uuid).split('\n\n', 1)[1]).encode()
+    # Kernel, each of the two missing parent directories, the targets file,
+    # then the configuration written beside its old chain.
+    esp_need = (len(kernel) + 511) // 512 + 3 + (len(conf) + 511) // 512
+    for rid, count in [('P33 arm-esp-short', esp_need - 1), ('P34 arm-esp-exact', esp_need)]:
+        cramped = T / ('cramped-' + str(count) + '.img')
+        shutil.copyfile(disk, cramped)
+        limit_fat_free(cramped, ESP_START, count)
+        received = receive('new')
+        receipt = {p.name: p.read_bytes() for p in rdir.iterdir()}
+        before = disk_sha(cramped)
+        r = up(['arm'], disk_=cramped)
+        st = R / STAGE
+        reason = f"{cramped}'s EFI partition: esp-space: need {esp_need * 512} bytes, have {count * 512}"
+        if count < esp_need:
+            ok = (r.returncode == 1 and says(r, reason) and disk_sha(cramped) == before and
+                  receipt == {p.name: p.read_bytes() for p in rdir.iterdir()} and
+                  not (st / 'armed').exists() and not (st / 'staged/archive').exists())
+        else:
+            ok = (r.returncode == 0 and (st / 'armed').exists() and
+                  esp_bytes(cramped, '/pax-upgrade/pax') == kernel and
+                  esp(cramped, '/boot/limine/limine.conf') == conf)
+        row(rid, received.returncode == 0 and ok, f'exit {r.returncode}: {r.stdout}{r.stderr}')
+        if (st / 'armed').exists():
+            up(['disarm'], disk_=cramped)
+        up(['clean'], disk_=cramped)
+        cramped.unlink()
     # P14: armed.
     receive('new')
     r = up(['arm'])

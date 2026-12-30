@@ -7,9 +7,12 @@ replacement chain and match the actual writes on either side of exact fit.
 """
 import hashlib
 from pathlib import Path
-import struct
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from esp_fixture import limit_fat_free
 
 fat, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 work.mkdir(parents=True, exist_ok=True)
@@ -36,29 +39,7 @@ def volume(name):
 
 
 def fill(img, keep):
-    # Mark every surplus free cluster bad in both FATs, and update both FSInfo
-    # hints. This keeps the sparse test volume legal without writing 64 MiB
-    # of filler. The existing file and directory allocations are untouched.
-    with img.open('r+b') as f:
-        bpb = f.read(512)
-        sectors, fat_sectors = struct.unpack_from('<II', bpb, 32)
-        limit = sectors - 32 - 2 * fat_sectors + 2
-        f.seek(32 * 512)
-        fat_bytes = bytearray(f.read(fat_sectors * 512))
-        free = []
-        for c in range(3, limit):
-            if struct.unpack_from('<I', fat_bytes, c * 4)[0] & 0xfffffff == 0:
-                if len(free) < keep:
-                    free.append(c)
-                else:
-                    struct.pack_into('<I', fat_bytes, c * 4, 0xffffff7)
-        assert len(free) == keep
-        f.seek(32 * 512)
-        f.write(fat_bytes)
-        f.write(fat_bytes)
-        for sector in (1, 7):
-            f.seek(sector * 512 + 488)
-            f.write(struct.pack('<II', keep, free[0] if keep else 0xffffffff))
+    limit_fat_free(img, 0, keep)
     assert tool(img, 'free')[0] == f'free {keep * 512} {keep}'
 
 
