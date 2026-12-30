@@ -45,5 +45,10 @@ fn main() -> int {
     bad += impact_row("I7-legacy-development", impact_requires_removals(legacy_dev) && legacy_dev.missing.len == 2)
     bad += impact_row("I8-unknown-legacy-native", !impact_requires_removals(unknown_native) && said(impact_lines(unknown_native),
                       "whether the installed image carries component wolf is not known"))
+    let screen = stick_impact_lines(removed)
+    bad += impact_row("I9-stick-review", said(screen, "Image type will change: development -> release.") &&
+                      said(screen, "Not included in the USB image: wolf.") &&
+                      said(stick_impact_lines(legacy), "Installed image type: unknown (no type recorded).") &&
+                      said(stick_impact_lines(no_manifest), "Cannot determine omitted files: no readable installation record."))
     if bad == 0 then 0 else 1
 }

@@ -9,6 +9,7 @@ with both revisions and both counts, one exact diagnostic per line. The
 installed system starts from INSTALLED_STICK's original, higher records.
 """
 import importlib.util
+import re
 from pathlib import Path
 import sys
 
@@ -31,8 +32,12 @@ def main():
     cfg = guest.C
     row = 'U-component-rollback'
     expected_lines = expected.read_text().splitlines()
-    if len(expected_lines) < 2 or any(not line.startswith('component downgrade: ') for line in expected_lines):
-        guest.fail(row, 'the fixture must supply at least two named downgrades')
+    detailed = r'component downgrade: (\S+) ([0-9a-f]{40}) \([0-9]+\) -> ([0-9a-f]{40}) \([0-9]+\)'
+    expected = [re.fullmatch(detailed, line) for line in expected_lines]
+    if len(expected) < 2 or any(m is None for m in expected):
+        guest.fail(row, 'the fixture must supply at least two named downgrades with revisions and ranks')
+    screen_lines = [f'Downgrade: {name}, installed {before[:12]} -> USB {after[:12]}.'
+                    for name, before, after in (m.groups() for m in expected)]
     guest.install_from(cfg['old'], cfg['sym_old'], 'order-install', row)
     m = guest.Machine(row, cfg['sym_new'], cfg['new'])
     try:
@@ -40,7 +45,7 @@ def main():
         guest.login(m, row)
         stick.checked_line(m, 'pax-install --upgrade', row)
         flat = guest.upgrade_confirmation(m, row)
-        for line in expected_lines:
+        for line in screen_lines:
             guest.need(flat, line, row)
         token = guest.token_of(flat, row)
         m.wait(r'pax-install> *$', row, 60, last=True)

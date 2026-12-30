@@ -111,3 +111,18 @@ fn impact_lines(impact: UpgradeImpact) -> List[str] {
     for path in impact.dropped { (mut lines).push("path dropped by the new image: {path}") }
     lines
 }
+
+/// The stick can show the choices in plain words; the same comparison has detailed log lines above.
+fn stick_impact_lines(impact: UpgradeImpact) -> List[str] {
+    var lines = List[str]()
+    if impact.old_kind.len == 0 { (mut lines).push("Installed image type: unknown (no type recorded).") }
+    if impact.new_kind.len == 0 { (mut lines).push("USB image type: unknown (no type recorded).") }
+    if impact.other_kind.len != 0 { (mut lines).push("Image type will change: {impact.old_kind} -> {impact.new_kind}.") }
+    if !impact.old_components_known || !impact.new_components_known {
+        (mut lines).push("Cannot determine every component change from the image records.")
+    }
+    for name in impact.missing { (mut lines).push("Not included in the USB image: {name}.") }
+    for name in impact.uncertain { (mut lines).push("Cannot tell whether {name} is installed now.") }
+    if !impact.paths_known { (mut lines).push("Cannot determine omitted files: no readable installation record.") }
+    lines
+}

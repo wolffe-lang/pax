@@ -121,7 +121,7 @@ def confirm_other_kind(cfg):
         m.wait(guest.PROMPT, row, 120, last=True)
         checked_line(m, 'pax-install --upgrade', row)
         labels = {'dev': 'development', 'release': 'release'}
-        confirm(m, row, f'the installed image is {labels[other]}; the new image is {labels[kind]}')
+        confirm(m, row, f'Image type will change: {labels[other]} -> {labels[kind]}.')
         guest.poweroff(m, row)
     finally:
         m.kill()
@@ -138,7 +138,7 @@ def ordinary_upgrade(cfg, work):
         m.upgrade_entry(row)
         guest.login(m, row)
         checked_line(m, 'pax-install --upgrade', row)
-        confirm(m, row, 'the installed image does not say whether it is a development or a release image')
+        confirm(m, row, 'Installed image type: unknown (no type recorded).')
         guest.poweroff(m, row)
     finally:
         m.kill()

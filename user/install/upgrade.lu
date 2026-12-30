@@ -792,11 +792,29 @@ fn upgrade_main(o: Options, work: str) -> int {
     let old_release = fs_read_text("{TARGET_ROOT}/etc/pax-release") else |_| ""
     let new_release = fs_read_text("/etc/pax-release") else |_| ""
     let impact = compare_upgrade(old_release, new_release, removal_candidates(old), incoming_paths, true)
-    for word in impact_lines(impact) { say(mut lg, word) }
+    for word in impact_lines(impact) {
+        if armed { say(mut lg, word) } else { note(mut lg, word) }
+    }
+    if !armed {
+        for word in stick_impact_lines(impact) { say(mut lg, word) }
+        for a in p.acts {
+            if a.op == "delete" { say(mut lg, "Will remove unmodified file or link: {a.path}") }
+            if a.op == "rmdir" { say(mut lg, "Will remove directory if empty: {a.path}") }
+        }
+    }
     let (old_order, old_order_present) = read_component_order(TARGET_ROOT)
     let (new_order, new_order_present) = read_component_order("")
     let order = compare_component_order(old_release, new_release, old_order, old_order_present, new_order, new_order_present)
-    for word in component_order_lines(order) { say(mut lg, word) }
+    for word in component_order_lines(order) {
+        if armed { say(mut lg, word) } else { note(mut lg, word) }
+    }
+    if !armed {
+        if order.invalid.len != 0 {
+            say(mut lg, "Cannot compare all component versions: incompatible order records.")
+            say(mut lg, "See the upgrade log for the record errors before deciding.")
+        }
+        for word in order.stick { say(mut lg, word) }
+    }
     for e in p.esp {
         note(mut lg, "ESP {e[1]} replaced")
         say(mut lg, "Will update EFI partition file: {e[1]}")

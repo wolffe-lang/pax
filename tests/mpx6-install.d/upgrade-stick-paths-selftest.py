@@ -69,8 +69,8 @@ def case(fault=None):
                 elif 'UPGRADE' in pat:
                     assert self.last == 'pax-install --upgrade'
                     note = {'U-esp-exact': 'Will update EFI partition file: /boot/pax',
-                            'U-stick-return': 'the installed image is release; the new image is development',
-                            'U-ordinary-newer': 'the installed image does not say whether it is a development or a release image'}.get(row, '')
+                            'U-stick-return': 'Image type will change: release -> development.',
+                            'U-ordinary-newer': 'Installed image type: unknown (no type recorded).'}.get(row, '')
                     if fault == 'kind' and row == 'U-stick-return':
                         note = 'the installed and new images have the same kind'
                     text = (note + '\n'

@@ -4,7 +4,7 @@
 const COMPONENT_ORDER: str = "/etc/pax-release-order"
 
 struct ComponentRanks { seq: Map[str, int], streams: Map[str, str], invalid: List[str] }
-struct ComponentOrder { older: int, same: int, newer: int, unknown: int, lines: List[str], invalid: List[str] }
+struct ComponentOrder { older: int, same: int, newer: int, unknown: int, lines: List[str], invalid: List[str], stick: List[str] }
 
 fn ranked_component(line: str) -> str {
     let name = component_name(line)
@@ -107,12 +107,13 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
     let new_rev = component_revisions(new_release)
     let old = parse_component_order(old_order, old_present, old_rev, "the installed image")
     let new = parse_component_order(new_order, new_present, new_rev, "the new image")
-    var result = ComponentOrder { older: 0, same: 0, newer: 0, unknown: 0, lines: List[str](), invalid: List[str]() }
+    var result = ComponentOrder { older: 0, same: 0, newer: 0, unknown: 0, lines: List[str](), invalid: List[str](), stick: List[str]() }
     for line in old.invalid { (mut result.invalid).push(line) }
     for line in new.invalid { (mut result.invalid).push(line) }
     if result.invalid.len != 0 { return result }
     var visited = Map[str, bool]()
     var downgrades = List[str]()
+    var stick_downgrades = List[str]()
     for line in old_release.lines() {
         let name = ranked_component(line)
         if name.len == 0 || (new_rev[name] else "").len == 0 || (visited[name] else false) { continue }
@@ -124,6 +125,7 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
         if before < 0 || after < 0 || (old.streams[name] else "") != (new.streams[name] else "") {
             result.unknown += 1
             (mut result.lines).push("component order unknown: {name}")
+            (mut result.stick).push("Cannot compare versions for {name}.")
         } else if before == after && before_rev != after_rev {
             (mut result.invalid).push("invalid component order: {name} reuses sequence {after} for {before_rev} and {after_rev}")
         } else if before != after && before_rev == after_rev {
@@ -131,6 +133,7 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
         } else if after < before {
             result.older += 1
             (mut downgrades).push("component downgrade: {name} {before_rev} ({before}) -> {after_rev} ({after})")
+            (mut stick_downgrades).push("Downgrade: {name}, installed {before_rev[..12]} -> USB {after_rev[..12]}.")
         } else if after == before {
             result.same += 1
         } else {
@@ -138,6 +141,7 @@ fn compare_component_order(old_release: str, new_release: str, old_order: str, o
         }
     }
     for line in downgrades { (mut result.lines).push(line) }
+    for line in stick_downgrades { (mut result.stick).push(line) }
     result
 }
 
