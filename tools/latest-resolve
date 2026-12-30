@@ -38,6 +38,8 @@ OUTDIR (new) gets:
                   repository's trunk head) or `unmerged`; SOURCE `checkout`,
                   `trunk`, `overlay:<the record's sha256>`, `release:<tag>` or
                   `pin:<tag>`;
+  component-order  replayable ranks from the local trunk refs this resolver already fetched;
+                   only ranked input revisions, not the observed trunk tip or a clone path.
   pins/NAME.pin   each resolved component's pin with its revision (an
                   overlay's repository too) rewritten and the pinned source
                   archive's digest dropped, for the builders.
@@ -63,6 +65,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -87,7 +90,7 @@ END = re.compile(r'END (\S+) exit=(\d+) secs=\S+')
 
 # What the builders of a --latest build read from the checkout (tools/mkdistribution's
 # latest_inputs runs them from a copy of the resolution's commit).
-BUILDER_PATHS = ['tools/latest-resolve', 'tools/lib.sh', 'tools/fetch-retry', 'tools/fetch-std', 'tools/mkwolf-std',
+BUILDER_PATHS = ['tools/latest-resolve', 'tools/mkcomponent-order', 'tools/lib.sh', 'tools/fetch-retry', 'tools/fetch-std', 'tools/mkwolf-std',
                  'tools/mkpelt', 'tools/mkscent', 'tools/mkden', 'tools/install-den', 'tools/mklupin', 'tools/mklope',
                  'tools/mkaspen', 'tools/mklobo', 'tools/mkgames', 'tools/mkyew', 'tools/mkboreutils',
                  'user/*.pin', 'user/boreutils.list', 'user/install/games.txt',
@@ -403,6 +406,8 @@ def main(argv):
         raise SystemExit('usage: latest-resolve [--overlays FILE] OUTDIR')
     if out.exists():
         raise SystemExit(f'latest-resolve: {out} exists (a new directory)')
+    ordering = runpy.run_path(str(ROOT / 'tools/mkcomponent-order'))
+    ranked = []
     scratch = Path(tempfile.mkdtemp(prefix='pax-latest-', dir=os.environ.get('TMPDIR')))
     try:
         overlays = overlays_of(overlays_file) if overlays_file else {}
@@ -424,6 +429,7 @@ def main(argv):
             if trunk is None:
                 raise Refused(f'{comp}: cannot read trunk of {url}')
             changes = {}
+            source_url = url
             if comp in checked:
                 repo, sha, tree, digest = checked[comp]
                 if fetch(scratch, comp, repo, sha) is None:
@@ -435,6 +441,7 @@ def main(argv):
                 lines.append((comp, sha, 'merged' if merged else 'unmerged', canonical(repo),
                               'ungated' if digest is None else 'overlay:' + digest))
                 changes[rkey] = repo
+                source_url = repo
             else:
                 sha = git('-C', str(trunk), 'rev-parse', 'trunk')
                 lines.append((comp, sha, 'merged', canonical(url), 'trunk'))
@@ -443,8 +450,21 @@ def main(argv):
                 changes['LOBO_WOLF_SHA256'] = lobo_wolf_digest(trunk, sha)
             drop = {k for k in pv if k.endswith('_SOURCE_SHA256') or k == 'PXG_VERSION'}
             pins[comp] = rewrite(comp, text, changes, drop)
+            public_source = ordering['public_url'](source_url)
+            if public_source is None or public_source == ordering['public_url'](url):
+                ordered = ordering['order_row'](comp, sha, source_url, 'refs/heads/trunk', 'refs/heads/trunk', trunk)
+            else:
+                # The clone observed the original repository's trunk, not
+                # the trunk of a different public overlay repository.
+                ordered = None
+            if ordered is not None:
+                ranked.append(ordered)
         lupin, pins['lupin'] = lupin_release(scratch)
         lines.append(('lupin', *lupin))
+        ordered_lupin = ordering['order_row']('lupin', lupin[0], lupin[2], 'refs/heads/trunk',
+                                               'refs/heads/trunk', scratch / 'wolf-interp.git')
+        if ordered_lupin is not None:
+            ranked.append(ordered_lupin)
         lines.append(('wolf', *wolf_release()))
     except Refused as error:
         print(f'latest-resolve: refused: {error}', file=sys.stderr)
@@ -455,6 +475,7 @@ def main(argv):
     for comp, text in pins.items():
         (out / 'pins' / (comp + '.pin')).write_text(text)
     (out / 'resolution.txt').write_text(''.join(' '.join(l) + '\n' for l in lines))
+    (out / 'component-order').write_text(ordering['record'](ranked), encoding='ascii')
     for l in lines:
         print('latest: ' + ' '.join(l))
     return 0
