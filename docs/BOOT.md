@@ -916,11 +916,11 @@ and `clock: PM 3579545 Hz`; with neither, `clock: PIT 1193182 Hz`. `timer:` is t
 over 20 ms of that clock, ticking at 100 Hz on vector 32. A local APIC handed
 over in x2APIC mode adds `apic: x2APIC mode …` and is reached by MSR.
 
-With no serial port the kernel draws every line on the screen from the first
-(through Limine's own framebuffer mapping until its paging takes over, then
-again from its early buffer) and keeps a 64 KiB transcript in memory, which
-`tools/qemu-halt --no-serial` and `tools/usb-session --no-serial` read back
-through QEMU's monitor. Above 2560 pixels wide the glyphs are doubled (240x67
+With no serial port the kernel draws its boot lines starting with Limine’s
+framebuffer mapping, then replays its early buffer after paging starts.
+A session’s screen stays free of kernel messages. The 64 KiB transcript
+kept in memory is what `tools/qemu-halt --no-serial` and `tools/usb-session
+--no-serial` read through QEMU’s monitor. Above 2560 pixels wide the glyphs are doubled (240x67
 cells at 3840x2160). Reboot tries the FADT's reset register, then port 0xCF9,
 then a triple fault, each on its line first; power-off is ACPI S5 from the
 DSDT's `\_S5` package (`poweroff: ACPI S5 types a/b`).
