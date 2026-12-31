@@ -63,6 +63,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from esp_fixture import limit_fat_free
+import allow_removals_cases as allow
 
 PROG, WORK, DISKTOOLS, INSTALL, REPO = map(Path, sys.argv[1:6])
 ROOT_START, ESP_START, ESP_BYTES, MIB = 69206016, 2097152, 67108864, 1 << 20
@@ -241,12 +242,87 @@ def profile_cases():
             f'configuration sha256 {sha(got)}; exit {r.returncode} {r.stderr.strip()}')
 
 
+def allow_rows():
+    """One clean root/ESP per case; actual arm and receive, never boot the staged fixture."""
+    tools = T / 'allow-tools'
+    tools.mkdir()
+    for name in ('paxgpt', 'paxfat'):
+        shutil.copy(DISKTOOLS / name, tools / name)
+    reboot = tools / 'reboot'
+    reboot.write_text('#!/bin/sh\necho reboot >> "$(dirname "$0")/reboots"\n')
+    reboot.chmod(0o755)
+    image = T / 'allow-base.img'
+    uuid = make_disk(image, 64, 'allow-removals-rows', 'ext3')
+    kernel = b'arm fixture kernel\n' * 10000
+    entry = (REPO / 'user/install/pax-upgrade/entry').read_bytes()
+    for case in allow.CASES:
+        w = T / case.name
+        root = w / 'root'
+        home = root / 'home/wolf'
+        receipt = home / '.pax-upgrade'
+        stage = root / STAGE
+        for p in (home, root / 'etc', root / 'var/lib', root / 'var/log'):
+            p.mkdir(parents=True, exist_ok=True)
+        os.chown(home, 1000, 1000)
+        (root / 'etc/fstab').write_text(f'PARTUUID={uuid} / ext3 rw 0 1\n')
+        (root / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nwolf:x:1000:1000:wolf:/home/wolf:/bin/sh\n')
+        files = allow.installed(not case.unknown)
+        if case.trial:
+            (root / 'var/lib/paxage').mkdir(mode=0o700)
+            files[allow.CLIENT_RECORD] = b'not a client record\n' if case.trial == 'malformed' else allow.record(case.trial == 'open')
+        for name, data in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            if name == allow.CLIENT_RECORD:
+                path.chmod(0o600)
+        disk = w / 'disk.img'
+        must(['cp', '--sparse=always', image, disk])
+        if case.variant == 'no-space':
+            limit_fat_free(disk, ESP_START, 1)
+        rows_ = allow.incoming(case.variant, kernel, entry)
+        archive = newc(rows_) if rows_ is not None else b'not a newc archive\n'
+        archive_file = w / 'image.cpio'
+        archive_file.write_bytes(archive)
+        argv = [PROG, '--root', root, '--disk', disk, '--model', MODEL, '--serial', SERIAL, '--tool-dir', tools]
+        received = subprocess.run(as_user([*argv, 'receive', '--sha256', sha(archive)], {'HOME': home, 'PATH': '/usr/bin:/bin'}),
+                                  input=archive, capture_output=True)
+        if received.returncode != 0:
+            row(case.name, False, f'receive setup failed: {received.stderr.decode(errors="replace")}')
+            continue
+        before = {path.name: path.read_bytes() for path in receipt.iterdir()}
+        with disk.open('rb') as f:
+            disk_before = hashlib.file_digest(f, 'sha256').hexdigest()
+        (tools / 'reboots').unlink(missing_ok=True)
+        r = run(as_root([*argv, 'arm', *case.args], {'HOME': str(root / 'home'), 'SUDO_USER': 'wolf', 'PATH': '/usr/bin:/bin'}))
+        why = allow.messages(case, r.returncode, r.stdout, r.stderr)
+        if not why and any(rb(root / p) != data for p, data in files.items()):
+            why = 'installed files or the client trial record changed'
+        if not why and case.receipt == 'armed':
+            if not (stage / 'armed').is_file() or rb(stage / 'staged/archive') != archive or (receipt / 'received').exists():
+                why = 'the arm record, staged payload, or receipt movement is wrong'
+        elif not why:
+            with disk.open('rb') as f:
+                same = disk_before == hashlib.file_digest(f, 'sha256').hexdigest()
+            after = {path.name: path.read_bytes() for path in receipt.iterdir()}
+            if not same or stage.exists() or after != (before if case.receipt == 'received' else {}):
+                why = 'a refusal changed the disk, staging area, or receipt unexpectedly'
+        if not why and ((tools / 'reboots').exists() != (case.code == 0 and allow.BOOT in case.args)):
+            why = 'the reboot stand-in was or was not called unexpectedly'
+        row(case.name, not why, f'{why}: stdout={r.stdout.strip()!r}; stderr={r.stderr.strip()!r}')
+        shutil.rmtree(w)
+
+
 def main():
     global T
     T = Path(tempfile.mkdtemp(prefix='pax-upgrade-rows-', dir=os.environ.get('TMPDIR', '/var/tmp')))
     T.chmod(0o755)
     try:
+        if sys.argv[6:] == ['--allow-rows']:
+            allow_rows()
+            return int(bool(bad))
         status = rows()
+        allow_rows()
         profile_rows()
         return int(bool(status or bad))
     finally:
@@ -695,6 +771,8 @@ if __name__ == '__main__':
         if os.geteuid() != 0: sys.exit('profiles require the isolated root test environment')
         profile_rows()
         sys.exit(int(bool(bad)))
+    if sys.argv[6:] == ['--allow-rows'] and os.geteuid() != 0:
+        sys.exit('allow-removals rows require the isolated root test environment')
     if os.geteuid() != 0:
         os.execvp('sudo', ['sudo', '-n', sys.executable, '-I', *sys.argv])
     sys.exit(main())

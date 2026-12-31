@@ -27,6 +27,9 @@ Rows (ROWS a comma list; all by default), each PASS or FAIL by name, on FIRMWARE
                received and armed: refused as the image already installed; the new archive by a digest that differs:
                refused, nothing kept; arm with no sudo: refused, it needs root; then nothing armed
   S5-esp       apply S5's refusal witness to an EFI partition with one free cluster; the receipt stays intact
+  S6-removals  actual SSH receive/arm/disarm: missing components and kind refused without and armed with consent;
+               also a path-only upgrade and the older-image and component-downgrade refusals
+  S6-esp       re-run the short-ESP refusal with --allow-removals
 
 px97g: the disk as an upgrade left it, and a built image's archive as it is. PAX_SSH_UPGRADE_DISK_AS_IS=1: DISK
 already has pax-upgrade (an upgrade by a stick that brings it): nothing of the head's is planted (no tool, hook, entry
@@ -53,6 +56,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from esp_fixture import limit_fat_free
+import allow_removals_cases as allow
 
 REPO, WORK, DISK, STICK, BUILD = map(Path, sys.argv[1:6])
 AS_IS = os.environ.get('PAX_SSH_UPGRADE_DISK_AS_IS') == '1'
@@ -391,7 +395,8 @@ def main():
         for r in ROWS:
             t0 = time.monotonic()
             try:
-                {'S1': s1, 'S2': s2, 'S3': s3, 'S4': s4, 'S5': s5, 'S5-esp': s5_esp}[r](base, pub, archive, digest, commit)
+                {'S1': s1, 'S2': s2, 'S3': s3, 'S4': s4, 'S5': s5, 'S5-esp': s5_esp,
+                 'S6-removals': s6_removals, 'S6-esp': s6_esp}[r](base, pub, archive, digest, commit)
             except Exception as e:
                 row(r, False, f'stopped: {e!r}')
             log(f'{r} took {time.monotonic() - t0:.0f} s')
@@ -587,10 +592,14 @@ def s5(base, pub, archive, digest, commit):
         img.unlink()
 
 
-def s5_esp(base, pub, archive, digest, commit):
+def s6_esp(base, pub, archive, digest, commit):
+    s5_esp(base, pub, archive, digest, commit, consent=True)
+
+
+def s5_esp(base, pub, archive, digest, commit, consent=False):
     """The arm cannot make its staged kernel on this ESP, even with a valid receipt."""
-    name = 'S5-esp'
-    img = prepare(f's5-esp-{FW}', pub)
+    name = 'S6-esp' if consent else 'S5-esp'
+    img = prepare(f'{name.lower()}-{FW}', pub)
     limit_fat_free(img, ESP_AT, 1)
 
     def esp_digest(copy_to=None):
@@ -621,7 +630,7 @@ def s5_esp(base, pub, archive, digest, commit):
     try:
         with baseline.open('xb') as saved:
             before = esp_digest(saved)
-        m = boot(img, f's5-esp-{FW}')
+        m = boot(img, f'{name.lower()}-{FW}')
         try:
             if not AS_IS:
                 for program in ('pax-upgrade', 'paxfat'):
@@ -632,7 +641,7 @@ def s5_esp(base, pub, archive, digest, commit):
                         return row(name, False, f'{program} at boot does not match the built executable; got {got}, expected {want}')
                     log(f'{name} {FW}: running /bin/{program} sha256 {want} matches the build')
             r = send(base, archive, digest)
-            a = root(base, 'pax-upgrade arm')
+            a = root(base, 'pax-upgrade arm' + (' --allow-removals' if consent else ''))
             said = (a.stdout + a.stderr).decode(errors='replace')
             st = ssh(base, 'pax-upgrade status').stdout.decode(errors='replace')
         finally:
@@ -646,7 +655,7 @@ def s5_esp(base, pub, archive, digest, commit):
             f'first changed LBA={changed_sector(baseline) if before != after else "none"}; '
             f'receipt retained={receipt}; stage files={stages}')
         refusal = re.search(r"pax-upgrade: arm refused: /dev/\w+'s EFI partition: esp-space: need (\d+) bytes, have 512", said)
-        ok = (r.returncode == 0 and a.returncode != 0 and refusal and int(refusal[1]) > 512 and
+        ok = (r.returncode == 0 and a.returncode == 1 and refusal and int(refusal[1]) > 512 and allow.OPT not in said and
               receipt and before == after and not stages)
         if ok:
             row(name, True, f'ESP unchanged, receipt retained, no stage; arm said: {said.strip()}')
@@ -656,6 +665,89 @@ def s5_esp(base, pub, archive, digest, commit):
     finally:
         baseline.unlink(missing_ok=True)
         img.unlink()
+
+
+def s6_removals(base, pub, _archive, _digest, _commit):
+    """Arm, not apply: each accepted fixture is disarmed before the next row."""
+    name = 'S6-removals'
+    img = prepare(f's6-removals-{FW}', pub)
+    work = WORK / 's6-ids'
+    work.mkdir()
+    if not exists(img, '/etc/pax-install'):
+        debugfs(img, ['mkdir /etc/pax-install'])
+    for path, data in allow.installed().items():
+        if path in (allow.CLIENT, allow.RESCUE):
+            continue  # never replace the guest's package client with test bytes
+        src = work / Path(path).name
+        src.write_bytes(data)
+        replace_disk_file(img, src, '/' + path, '0100644')
+
+    def fat_digest():
+        h = hashlib.sha256()
+        with img.open('rb') as f:
+            f.seek(ESP_AT)
+            left = ROOT_AT - ESP_AT
+            while left:
+                data = f.read(min(left, 1 << 20))
+                if not data:
+                    raise RuntimeError('short EFI partition')
+                h.update(data)
+                left -= len(data)
+        return h.hexdigest()
+
+    def stage():
+        r = root(base, "/bin/pelt -c 'cd /var/lib/pax-upgrade 2>/dev/null || exit 0; "
+                 "for f in armed attempts limine.conf.armed staged/archive; do [ ! -e \"$f\" ] || echo \"$f\"; done'")
+        if r.returncode != 0:
+            raise RuntimeError('cannot inspect the stage over SSH')
+        return r.stdout.decode(errors='replace').splitlines()
+
+    m = boot(img, f's6-removals-{FW}')
+    try:
+        pinned = root(base, '/bin/sha256sum /bin/pax-upgrade')
+        if pinned.returncode != 0 or pinned.stdout.decode().split()[:1] != [sha_file(BUILD / 'pax-upgrade')]:
+            return row(name, False, 'running pax-upgrade does not match the built executable')
+        wanted = {f'A{i:02d}' for i in range(1, 8)}
+        for case in allow.CASES:
+            if case.name.split('-', 1)[0] not in wanted:
+                continue
+            if stage():
+                raise RuntimeError(f'{case.name}: stage present before receive')
+            inputs = allow.incoming(case.variant, (BUILD / 'kernel.elf').read_bytes(),
+                                    (REPO / 'user/install/pax-upgrade/entry').read_bytes())
+            assert inputs is not None
+            image = work / 'receipt.cpio'
+            write_newc([[p, 0o100644, 0, 0, data] for p, data in sorted(inputs.items())], image)
+            digest = sha_file(image)
+            sent = send(base, image, digest)
+            if sent.returncode != 0:
+                raise RuntimeError(f'{case.name}: receive failed')
+            before = fat_digest()
+            command = 'pax-upgrade arm ' + ' '.join(case.args)
+            result = root(base, command)
+            out, err = (b.decode(errors='replace') for b in (result.stdout, result.stderr))
+            why = allow.messages(case, result.returncode, out, err)
+            staged = stage()
+            got = ssh(base, '/bin/sha256sum /home/wolf/.pax-upgrade/received')
+            retained = got.returncode == 0 and got.stdout.decode().split()[:1] == [digest]
+            receipt_sum = ssh(base, '/bin/cat /home/wolf/.pax-upgrade/received.sha256')
+            if case.receipt == 'armed':
+                if not {'armed', 'staged/archive'}.issubset(staged) or retained:
+                    why = why or 'accepted arm is missing its record or archive'
+            elif staged or fat_digest() != before or retained != (case.receipt == 'received'):
+                why = why or 'refusal changed EFI, staging, or the receipt unexpectedly'
+            elif case.receipt == 'received' and (receipt_sum.returncode != 0 or receipt_sum.stdout.decode().split()[:1] != [digest]):
+                why = why or 'refusal changed the receipt digest file'
+            row(case.name, not why, why + f'\nstdout: {out.strip()}\nstderr: {err.strip()}' if why else
+                ('armed after the expected diagnostics' if case.receipt == 'armed' else
+                 'refused by name; EFI unchanged and no stage files'))
+            if 'armed' in staged and root(base, 'pax-upgrade disarm').returncode != 0:
+                raise RuntimeError(f'{case.name}: disarm failed')
+            if root(base, 'pax-upgrade clean').returncode != 0:
+                raise RuntimeError(f'{case.name}: clean failed')
+    finally:
+        finish(m, base)
+        img.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
