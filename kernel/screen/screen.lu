@@ -161,16 +161,16 @@
 //! returns at once, a scroll moves cells and never pixels, and a palette
 //! reset fills nothing. `give_back` clears the word and draws the whole
 //! screen from the cells, the pixels outside the grid too, since the holder
-//! painted every one. A fatal end does the same by `release`, which clears
-//! the word before it draws, so that a fault while drawing cannot come round
-//! again; bytes written while this module was itself interrupted by that end
-//! were kept, and are fed first, so the panic's own line is on the screen.
+//! painted every one. A normal halt calls `release` to finish queued drawing.
+//! A panic over a session instead calls `emergency`: after the other CPUs
+//! stop it discards the old picture and replays only fatal kernel records,
+//! even if the fault interrupted a held write.
 //!
 //! **Interrupts.** `put` runs with IF clear (sched.S's `pax_irq_save`
 //! and `pax_irq_restore`), so a timer switch cannot interleave two
 //! threads' bytes inside the parser, and it does nothing when re-entered
-//! (a fault while drawing reaches the panic path, which prints through
-//! `serial.put`, which must not draw again). The state is boot/screen.S's
+//! (a fault while drawing writes its diagnostics to the serial port and
+//! kernel log first). The state is boot/screen.S’s
 //! storage, read and written volatile. No heap, no region.
 //!
 //! Written from the ECMA-48 standard (C0 controls, CSI's syntax, SGR's

@@ -63,10 +63,10 @@ pub fn restart_on_panic() {
     unsafe { trial_restart = 1 }
 }
 
-/// What the console holds, on the screen. While a process holds the display (kernel/display) its threads on other
-/// processors could draw over it, so those are stopped first: `fail` has already, but a compiler's trap, a processor's
-/// exception and a stack overflow come here with them running (that they do so at any other time is #1088). No lock is
-/// taken and no mapping changed: a stopped processor writes nothing more.
+/// Before drawing a fatal report over a session or reclaiming a mapped display, stop other CPUs. A program could
+/// still be painting or another CPU could be in the terminal parser. A named failure already requested a stop; a
+/// trap or exception may reach here without one. Take no locks and change no user mappings after the stop, even
+/// for an interrupted write.
 fn last_screen() {
     let fatal = log.fatal_mark()
     if (fatal != 0 || screen.held()) && ipi.count() >= 2 {
