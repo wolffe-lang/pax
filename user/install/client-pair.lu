@@ -176,6 +176,10 @@ fn client_write(mut p: PairPlan, olds: List[Act], root: str, t: Row, n: Row, kee
         p.refuse = "{n.path} is neither a file nor a link, and an upgrade does not remove it: move it away, then upgrade again"
         return kept
     }
+    if t.kind == "" && below_a_file("{root}{n.path}") {
+        p.refuse = "{n.path} has a file for a directory above it, and an upgrade does not remove it: move it away, then upgrade again"
+        return kept
+    }
     if keep && t.kind != "" {
         let (name, there) = old_name(root, n.path, t)?
         (mut p.lines).push("client: {n.path} was changed by hand; the file that was there is kept as {name}")
