@@ -41,6 +41,14 @@
  *                                WORD at byte OFF, fsync: a caller's bytes
  *                                into part of a block (the X2b write rows)
  *   trunc PATH SIZE              truncate(2)
+ *   names DIR N LEN              N empty files, each name its number (from 1)
+ *                                in LEN digits; stops at the first refusal
+ *   create PATH                  open(2) with O_CREAT and O_EXCL
+ *   rename FROM TO               rename(2)
+ *   fillrun DIR N                sync(2), then one chmod(2) in each of N
+ *                                different inode-table blocks (16 inodes
+ *                                each), so N blocks join the journal's
+ *                                running transaction; count= the chmods made
  *   wbig PATH MIB                one write(2) of MIB MiB from an anonymous
  *                                mapping never touched, then fsync: past
  *                                the block cache's bound in a single call
@@ -61,6 +69,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -319,6 +328,52 @@ static void op_write(const char *what, const char *op, const char *path, long lo
     say(what, e ? -1 : 0, e, "");
 }
 
+static void op_names(const char *what, const char *dir, int n, int len) {
+    char path[600], more[64];
+    int k = 0, e = 0;
+    while (k < n && !e) {
+        int w = snprintf(path, sizeof path, "%s/%0*d", dir, len, k + 1);
+        if (w < 0 || (size_t)w >= sizeof path) { e = ENAMETOOLONG; break; }
+        errno = 0;
+        int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) { e = errno; break; }
+        close(fd);
+        k++;
+    }
+    snprintf(more, sizeof more, "count=%d", k);
+    say(what, e ? -1 : 0, e, more);
+}
+
+/* The files are looked up before the sync, so nothing but the chmods joins
+ * a transaction after it. */
+static void op_fillrun(const char *what, const char *dir, int n) {
+    enum { MOST = 1024 };
+    static char paths[MOST][300];
+    static unsigned long seen[MOST];
+    int k = 0, e = 0, done = 0;
+    char more[64];
+    DIR *d = opendir(dir);
+    if (!d || n > MOST) { say(what, -1, d ? EINVAL : errno, "at=open"); if (d) closedir(d); return; }
+    struct dirent *ent;
+    while (k < n && (ent = readdir(d))) {
+        struct stat st;
+        if (ent->d_name[0] == '.') continue;
+        if (join(paths[k], sizeof paths[k], dir, ent->d_name) || lstat(paths[k], &st) != 0) { e = EIO; break; }
+        unsigned long b = (unsigned long)(st.st_ino - 1) / 16;
+        int i = 0;
+        while (i < k && seen[i] != b) i++;
+        if (i == k) seen[k++] = b;
+    }
+    closedir(d);
+    sync();
+    while (!e && done < k) {
+        if (chmod(paths[done], 0600) != 0) e = errno; else done++;
+    }
+    if (!e && done < n) e = ENOENT;
+    snprintf(more, sizeof more, "count=%d", done);
+    say(what, e ? -1 : 0, e, more);
+}
+
 int main(int argc, char **argv) {
     const char *planpath = argc > 1 ? argv[1] : "/etc/xr/plan";
     FILE *plan = fopen(planpath, "r");
@@ -430,6 +485,18 @@ int main(int argc, char **argv) {
                 }
                 munmap(p, len);
             }
+        } else if (!strcmp(op, "names") && sscanf(line, "%*s %511s %lld %lld", x, &n1, &n2) == 3) {
+            op_names(line, x, (int)n1, (int)n2);
+        } else if (!strcmp(op, "create") && sscanf(line, "%*s %511s", x) == 1) {
+            int fd = open(x, O_WRONLY | O_CREAT | O_EXCL, 0644);
+            int e = errno;
+            if (fd >= 0) close(fd);
+            say(line, fd < 0 ? -1 : 0, e, "");
+        } else if (!strcmp(op, "rename") && sscanf(line, "%*s %511s %511s", x, y) == 2) {
+            int rc = rename(x, y);
+            say(line, rc, errno, "");
+        } else if (!strcmp(op, "fillrun") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
+            op_fillrun(line, x, (int)n1);
         } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             int rc = truncate(x, (off_t)n1);
             say(line, rc, errno, "");
@@ -441,5 +508,6 @@ int main(int argc, char **argv) {
     sync();
     printf("XRO-END\n");
     fflush(stdout);
+    tcdrain(1); /* as Linux's first process, its end is the machine's: the serial line first */
     return 0;
 }
