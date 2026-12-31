@@ -1527,6 +1527,79 @@ fn no_upgrade_on(d: u64, why: str) -> u64 {
     0
 }
 
+// `target_line`'s kinds.
+const TL_NONE: u64 = 0 // blank, or a comment
+const TL_ENTRY: u64 = 1
+const TL_FORM: u64 = 2 // not `model=<model> serial=<serial>`
+const TL_SERIAL: u64 = 3 // an empty serial
+
+/// The line of /pax/install-targets in bytes `i` to `j` of the list at `a`: its kind (TL_*) and, for an entry, where its
+/// model begins and ends and where its serial does.
+fn target_line(a: u64, i: u64, j: u64) -> (u64, u64, u64, u64, u64) {
+    var s = i
+    var e = j
+    while s < e && space(byte(a + s)) {
+        s += 1
+    }
+    while e > s && space(byte(a + e - 1)) {
+        e -= 1
+    }
+    if e == s || byte(a + s) == 35 {
+        return (TL_NONE, 0, 0, 0, 0)
+    }
+    var good = e - s > 6 && is(a + s, 6, "model=")
+    var cut: u64 = 0
+    var cuts: u64 = 0
+    var k = s
+    while k < e {
+        let b = byte(a + k)
+        if b < 32 && b != 9 {
+            good = false
+        }
+        if k + 8 <= e && is(a + k, 8, " serial=") {
+            cut = k
+            cuts += 1
+        }
+        k += 1
+    }
+    if !good || cuts != 1 {
+        return (TL_FORM, 0, 0, 0, 0)
+    }
+    var ms = s + 6
+    var me = cut
+    while ms < me && space(byte(a + ms)) {
+        ms += 1
+    }
+    while me > ms && space(byte(a + me - 1)) {
+        me -= 1
+    }
+    var ss = cut + 8
+    while ss < e && space(byte(a + ss)) {
+        ss += 1
+    }
+    if ss == e {
+        return (TL_SERIAL, 0, 0, 0, 0)
+    }
+    (TL_ENTRY, ms, me, ss, e)
+}
+
+/// Whether a line of the list at `a` (`size` bytes) names disk `d`, by its model and its serial.
+fn on_list(d: u64, a: u64, size: u64) -> bool {
+    var i: u64 = 0
+    while i < size {
+        var j = i
+        while j < size && byte(a + j) != 10 {
+            j += 1
+        }
+        let (kind, ms, me, ss, se) = target_line(a, i, j)
+        if kind == TL_ENTRY && ident_is(d, false, a + ms, me - ms) && ident_is(d, true, a + ss, se - ss) {
+            return true
+        }
+        i = j + 1
+    }
+    false
+}
+
 /// px93 (R-px93-1): under the upgrade entry (`pax.upgrade`), the PAX root
 /// of the one disk the stick's /pax/install-targets names, mounted
 /// read-write at /mnt/target (the header's rule): 1 when it is, 0 when
@@ -1541,7 +1614,6 @@ pub fn mount_upgrade() -> u64 {
     }
     let a = boot_info.module_addr(mi)
     let size = boot_info.module_size(mi)
-    var matched: u64 = 0 // a bit per disk number a line names
     var entries: u64 = 0
     var no: u64 = 0
     var i: u64 = 0
@@ -1551,70 +1623,15 @@ pub fn mount_upgrade() -> u64 {
             j += 1
         }
         no += 1
-        var s = i
-        var e = j
-        while s < e && space(byte(a + s)) {
-            s += 1
+        let (kind, _ms, _me, _ss, _se) = target_line(a, i, j)
+        if kind > TL_ENTRY {
+            log.put("upgrade: nothing mounted at /mnt/target: /pax/install-targets line ")
+            log.dec(no as int)
+            log.put(if kind == TL_SERIAL { " names no serial; the list refuses every disk" } else { " is not `model=<model> serial=<serial>`; the list refuses every disk" })
+            log.end()
+            return 0
         }
-        while e > s && space(byte(a + e - 1)) {
-            e -= 1
-        }
-        if e > s && byte(a + s) != 35 {
-            var good = e - s > 6 && is(a + s, 6, "model=")
-            var cut: u64 = 0
-            var cuts: u64 = 0
-            var k = s
-            while k < e {
-                let b = byte(a + k)
-                if b < 32 && b != 9 {
-                    good = false
-                }
-                if k + 8 <= e && is(a + k, 8, " serial=") {
-                    cut = k
-                    cuts += 1
-                }
-                k += 1
-            }
-            if cuts != 1 {
-                good = false
-            }
-            if !good {
-                log.put("upgrade: nothing mounted at /mnt/target: /pax/install-targets line ")
-                log.dec(no as int)
-                log.put(" is not `model=<model> serial=<serial>`; the list refuses every disk")
-                log.end()
-                return 0
-            }
-            var ms = s + 6
-            var me = cut
-            while ms < me && space(byte(a + ms)) {
-                ms += 1
-            }
-            while me > ms && space(byte(a + me - 1)) {
-                me -= 1
-            }
-            var ss = cut + 8
-            var se = e
-            while ss < se && space(byte(a + ss)) {
-                ss += 1
-            }
-            if ss == se {
-                log.put("upgrade: nothing mounted at /mnt/target: /pax/install-targets line ")
-                log.dec(no as int)
-                log.put(" names no serial; the list refuses every disk")
-                log.end()
-                return 0
-            }
-            entries += 1
-            var dn: u64 = 0
-            while dn < block.disks() && dn < 64 {
-                let d = dn * block.DPD
-                if block.present(d) && ident_is(d, false, a + ms, me - ms) && ident_is(d, true, a + ss, se - ss) {
-                    matched = matched | (1 << dn)
-                }
-                dn += 1
-            }
-        }
+        entries += kind
         i = j + 1
     }
     if entries == 0 {
@@ -1623,11 +1640,12 @@ pub fn mount_upgrade() -> u64 {
     var count: u64 = 0
     var disk = block.DEVS
     var dn: u64 = 0
-    while dn < 64 {
-        if matched & (1 << dn) != 0 {
+    while dn < block.disks() {
+        let d = dn * block.DPD
+        if block.present(d) && on_list(d, a, size) {
             count += 1
             if disk == block.DEVS {
-                disk = dn * block.DPD
+                disk = d
             }
         }
         dn += 1
