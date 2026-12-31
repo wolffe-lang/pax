@@ -53,6 +53,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   had changed, or write a `/etc/shadow` with every account locked over the passwords. Now only a missing path, or one
   below a file, is absent; any other failure refuses the upgrade before it writes, naming the path and the error.
 
+- **An upgrade no longer takes a live file away with a leftover.** A power cut inside one rename on an ext2 root can
+  leave a file with two names that counts one; removing the temporary name freed the file the other name still held. The
+  upgrade now stops at that file and says to run `e2fsck -f`.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
