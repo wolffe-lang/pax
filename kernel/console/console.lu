@@ -1941,9 +1941,11 @@ fn finish_entry() {
     let cp = pending & 0xffffffff
     if cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return }
     bump(CON, C_RX_KBD)
-    if cp < 0x80 { key_in(cp) }
-    else if cp < 0x800 {
-        key_in(0xc0 | (cp >> 6)); key_in(0x80 | (cp & 63))
+    if cp < 0x80 {
+        key_in(cp)
+    } else if cp < 0x800 {
+        key_in(0xc0 | cp >> 6)
+        key_in(0x80 | cp & 63)
     } else if cp < 0x10000 {
         key_in(0xe0 | cp >> 12)
         key_in(0x80 | cp >> 6 & 63)
@@ -2108,8 +2110,12 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
             return
         }
         if digit < 10 || k == 0x53 {
-            if keys & K_NUM == 0 { navigation_key(k, keys, true) }
-            else { bump(CON, C_RX_KBD); key_in(if k == 0x53 { 46 } else { 48 + digit }) }
+            if keys & K_NUM == 0 {
+                navigation_key(k, keys, true)
+            } else {
+                bump(CON, C_RX_KBD)
+                key_in(if k == 0x53 { 46 } else { 48 + digit })
+            }
             return
         }
         c = key_base(k)
