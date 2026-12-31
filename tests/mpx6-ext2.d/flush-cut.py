@@ -961,6 +961,12 @@ HAND = {  # name: what the mount must say, or None for a list it must end
 LEFT = "its ext3 orphan list is left as it is (error -22): repair the volume offline, with e2fsck -f from Linux"
 
 
+def says_left(text, want):
+    """Whether two mounts each said why the list is left, WANT, and what repairs it, and no mount was refused. The disk's
+    own counters, on every boot's serial, say "0 refused": only this file system's line counts."""
+    return text.count(want) == text.count(LEFT) == 2 and "ext2: refused" not in text
+
+
 def hand_cases():
     """{case: (which list, ext4 or ext3, the kernel that mounts it)}"""
     out = {f"list-{w}{tag}": (w, fs, "pax") for fs, tag in (("ext4", ""), ("ext3", "-ext3")) for w in HAND}
@@ -1038,7 +1044,7 @@ def hand_list(rig, cname, rows):
     elif goes_on:
         wrong = [a for a in asks if ops.get(a, {}).get("rc") != 0]
         same = ops.get("file /mnt/f", {}).get("sha256") == hashlib.sha256(content(PLAIN_N)).hexdigest()
-        ok = not wrong and same and text.count(want) == text.count(LEFT) == 2 and words() == listed and "refused" not in text
+        ok = not wrong and same and says_left(text, want) and words() == listed
         ok = ok and left == "ext2-lists_left_2"
         said = f"mounted twice, the list {'left as it was' if words() == listed else 'CHANGED'}, {left}" + "".join(f"; {a}: {ops.get(a)}" for a in wrong)
     else:
@@ -1167,6 +1173,10 @@ def selftest():
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
     assert wrote(link, {}) and len(cases()) == 26 and len(hand_cases()) == 14
+    boot = "block: vda: 81 reads (629 sectors), 1 writes (8 sectors), 2 flushes, 0 errors, 0 refused; cache 76 buffers\n"
+    twice = f"ext2: vda: {HAND['free']}\next2: vda: {LEFT}\n" * 2
+    assert says_left(twice + boot, HAND["free"]) and not says_left(boot, HAND["free"]) and not says_left(twice, HAND["reserved"])
+    assert not says_left(twice + "ext2: refused: vda: its orphan list could not be ended\n", HAND["free"])
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
