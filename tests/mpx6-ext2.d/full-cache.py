@@ -422,6 +422,13 @@ def boot(repo, work, out, who, image, args, until, limit, two=None, through=Fals
     return text
 
 
+def image_mib(kind):
+    """The size of a row's volume: one that holds /src and what is copied of it at one time, else what the writes need."""
+    copies = {"copy": 768, "delete": 768, "again": 384, "hold-copy": 384}
+    small = ("map", "nospace") + TWO + MEDDLED + SIZED + tuple(h for h in HOLDS if h not in ("hold-copy", "hold-msync-wide"))
+    return copies.get(kind, 128 if kind in small else 256)
+
+
 def run_row(repo, work, name, who, fs, kind, pieces, limit):
     out = work / "cf" / name
     shutil.rmtree(out, ignore_errors=True)
@@ -430,11 +437,9 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     if kind in ("copy", "delete", "again", "hold-copy"):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
-    size = {"copy": "768M", "delete": "768M", "again": "384M", "hold-copy": "384M"}
-    size |= {k: "128M" for k in ("map", "nospace") + TWO + MEDDLED + HOLDS[:-1] + SIZED}
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, size.get(kind, "256M"))
+         "-d", tree, image, f"{image_mib(kind)}M")
     tool(out, "e2fsck", "-fn", image)
     if PIECES[pieces]:
         in_pieces(out, image, PIECES[pieces])
@@ -638,6 +643,8 @@ def selftest():
     full = "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n"
     held = "CF hold fsync errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\n"
     assert judge_hold(held, 0) == [] and judge_hold(held, 4) and judge_hold("", 0)
+    for name, _who, _fs, kind, _pieces, _limit in ROWS:  # /src, a copy of it, and the journal's 16 MiB with the inodes' 9
+        assert kind not in ("copy", "delete", "again", "hold-copy") or image_mib(kind) << 20 > 2 * SRC + (25 << 20), name
     assert most_ms("pax", "hold-sync") < most_ms("pax", "hold-copy") and judge_hold(held.replace("0.4", "28.0"), 0, SYNC_MS) and not judge_hold(held.replace("0.4", "28.0"), 0)
     for old, new in (("errno=0", "errno=5"), ("asked=5000", "asked=9"), ("longest=0.4", "longest=512.0")):
         assert len(judge_hold(held.replace(old, new), 0)) == 1, old
