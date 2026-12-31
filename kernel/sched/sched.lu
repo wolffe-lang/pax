@@ -297,6 +297,7 @@ use timer
 use klock
 use testwords
 use tlb
+use times
 use trace_state
 use vterm
 use scratch
@@ -553,6 +554,8 @@ const S_NPROC_REFUSED: u64 = 31 // px126: clones refused at a user's RLIMIT_NPRO
 // of the 6144, past kernel/vm's last, 6083): the process's own sums,
 // then those of its children reaped by a wait.
 const A_RU: u64 = 6084
+/// The process's nice value, which kernel/process sets and kernel/procfs shows.
+pub const A_NICE: u64 = 202
 // px115: the process's start, proc_pid_stat(5)'s starttime: the tick
 // (100 Hz, the clock ticks of sysconf(_SC_CLK_TCK); CLOCK_MONOTONIC's
 // base) it was made at, word 6094, past the usage words. A fork's child
@@ -1826,6 +1829,7 @@ pub fn preempt(f: u64) -> u64 {
     }
     let c = cur()
     point(f, c) // px131: a chance to choose
+    tick_times(c)
     if percpu.index() == 0 {
         if sv(S_MULT) == 0 {
             calibrate() // px88: once, a second of ticks after `start`
@@ -6516,6 +6520,7 @@ fn fold_charge() {
     percpu.put(r, percpu.AC_SEQ, seq + 2)
     put_field(c, offset_of(Thread, cpu), field(c, offset_of(Thread, cpu)) + cpu)
     put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + sys)
+    times.in_system(sys)
     let a = proc_area(c)
     ru_add(a, RU_CPU, cpu)
     ru_add(a, RU_SYS, sys)
@@ -6566,8 +6571,22 @@ fn checkpoint(c: u64, a: u64, now: u64) {
         if now > si {
             put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + (now - si))
             ru_add(a, RU_SYS, now - si)
+            times.in_system(now - si)
         }
         put_field(c, offset_of(Thread, sysin), now)
+    }
+    // # Safety: the process area's scheduling word, as `ru_get`'s.
+    let nice = unsafe { ((a + A_NICE * 8) as *u64).read_volatile() }
+    times.close(if nice != 0 && nice < 20 { times.NICE } else { times.USER }, now)
+}
+
+/// This processor's tick, before it chooses: an idle context's time and a disk wait's (`pause_charge`) end no slice of
+/// their own while they last, so each is closed here and /proc/stat is never more than a tick behind.
+fn tick_times(c: u64) {
+    if idle(c) {
+        times.close(times.IDLE, tsc())
+    } else if percpu.get(percpu.mine(), percpu.ACCT_FROM) == NEVER {
+        times.close(times.DISK, tsc())
     }
 }
 
@@ -6576,17 +6595,26 @@ fn checkpoint(c: u64, a: u64, now: u64) {
 /// Close both brackets here, not at the first (possibly much later) tick.
 pub fn pause_charge() {
     let c = cur()
-    if idle(c) || field(c, offset_of(Thread, tgid)) == 0 { return }
+    if idle(c) { return }
+    if field(c, offset_of(Thread, tgid)) == 0 {
+        times.close(times.SYSTEM, tsc()) // a kernel thread's work ends here, its disk wait begins
+        return
+    }
     checkpoint(c, proc_area(c), tsc())
     percpu.put(percpu.mine(), percpu.ACCT_FROM, NEVER)
 }
 
 pub fn resume_charge() {
     let r = percpu.mine()
+    let c = cur()
+    if !idle(c) && field(c, offset_of(Thread, tgid)) == 0 {
+        times.close(times.DISK, tsc())
+        return
+    }
     if percpu.get(r, percpu.ACCT_FROM) != NEVER { return }
     let now = tsc()
     percpu.put(r, percpu.ACCT_FROM, now)
-    let c = cur()
+    times.close(times.DISK, now)
     if field(c, offset_of(Thread, sysin)) > 1 {
         put_field(c, offset_of(Thread, sysin), now)
     }
@@ -6602,6 +6630,24 @@ pub fn task_created(s: u64) {
 pub fn task_born(s: u64) -> u64 {
     // # Safety: as task_created, a live non-leader slot.
     unsafe { ((pax_task_birth as u64 + s * 8) as *u64).read_volatile() }
+}
+
+/// Processor `i`'s time of kind `k` (kernel/times) in clock ticks of 10 ms, as `stat_ticks` turns cycles into them.
+pub fn cpu_ticks(i: u64, k: u64) -> u64 {
+    cycles_ns(times.spent(i, k)) / 10000000
+}
+
+/// The time of kind `k` over every processor that runs threads, in nanoseconds.
+pub fn cpus_ns(k: u64) -> u64 {
+    var sum: u64 = 0
+    var i: u64 = 0
+    while i < smp.bound() {
+        if smp.runs(i) {
+            sum += times.spent(i, k)
+        }
+        i += 1
+    }
+    cycles_ns(sum)
 }
 
 /// proc_pid_stat(5)'s state letter for the selected slot, not the
@@ -6695,6 +6741,10 @@ fn account(from: u64, to: u64) {
         // A run starting from idle or a kernel thread has no outgoing
         // charge to set the boundary for the incoming task.
         percpu.put(percpu.mine(), percpu.ACCT_FROM, now)
+        times.close(if idle(from) { times.IDLE } else { times.SYSTEM }, now)
+    }
+    if to != from {
+        times.switched()
     }
     if to != from && to != percpu.IDLE_SLOT && field(to, offset_of(Thread, sysin)) == 1 {
         put_field(to, offset_of(Thread, sysin), now)

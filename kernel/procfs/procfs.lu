@@ -370,7 +370,6 @@ pub const ROOT: u64 = 0xffff
 
 // Scheduling settings stored by kernel/process. The group shares them;
 // the normal priority reported here is not yet a scheduling weight.
-pub const A_NICE: u64 = 202
 pub const A_POLICY: u64 = 203
 pub const A_RTPRIO: u64 = 204
 
@@ -3386,7 +3385,7 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     k = put_b(base, k, 32)
     k = put_dec(base, k, stime)
     k = put_s(base, k, " 0 0 ") // cutime, cstime
-    let nice = word(area, A_NICE)
+    let nice = word(area, sched.A_NICE)
     let rt = word(area, A_RTPRIO) // zero unless FIFO or RR
     if rt != 0 {
         k = put_sdec(base, k, !rt) // -1 - rt
