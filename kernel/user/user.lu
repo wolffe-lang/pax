@@ -2577,11 +2577,13 @@ fn serve(f: u64) -> u64 {
     // pax#849: fsync, fdatasync, syncfs and sync too: their writes appended to the disks' chains, waited for off
     // the lock, the call run again until they are through (kernel/tree's `sync_p1`).
     let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_FSYNC ||
-        nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC || nr == SYS_SENDFILE || nr == SYS_COPY_FILE_RANGE
+        nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC || nr == SYS_MSYNC || nr == SYS_SENDFILE || nr == SYS_COPY_FILE_RANGE
     // a copy between files keeps its place over a wait (kernel/files' `file_put`), and its waits are counted anew from
-    // each block it has copied: only a disk that lets nothing through uses them up
+    // each block it has copied: only a disk that lets nothing through uses them up. A sync's likewise, from each page
+    // written through a mapping that it has passed (kernel/tree's `sync_place`)
     let copies = nr == SYS_SENDFILE || nr == SYS_COPY_FILE_RANGE
-    var copied: u64 = 0
+    let syncs = nr == SYS_FSYNC || nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC || nr == SYS_MSYNC
+    var come: u64 = 0
     block.p1_begin(p1)
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     var rounds: u64 = 0
@@ -2594,8 +2596,9 @@ fn serve(f: u64) -> u64 {
         if copies { let _g = sched.mm_gate() }
         block.wait_over() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
-        if copies && block.copy_word(block.CP_DONE) != copied {
-            copied = block.copy_word(block.CP_DONE)
+        let place = if copies { block.copy_word(block.CP_DONE) } else if syncs { tree.sync_place() } else { 0 }
+        if place != come {
+            come = place
             rounds = 0
         }
         if sched.ended_here() {

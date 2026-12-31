@@ -6452,6 +6452,9 @@ pub fn fsync(a: u64, fd: u64) -> u64 {
     if k == K_CLOSED {
         return neg(EBADF)
     }
+    if ((k != K_FILE && k != K_DIR) || ty(node_of(a, fd)) != T_INO) && tree.sync_elsewhere(tree.NONE) {
+        return tree.sync_other() // the descriptor named a volume's file when the call began to wait
+    }
     if k == K_FILE || k == K_DIR {
         let n = node_of(a, fd)
         return if ty(n) == T_INO { tree.sync_of(rf(n)) } else { 0 } // px63: a volume's blocks written, its disk flushed
@@ -6479,7 +6482,7 @@ pub fn syncfs(a: u64, fd: u64) -> u64 {
     if (k == K_FILE || k == K_DIR) && ty(n) == T_INO {
         return tree.sync_of(rf(n))
     }
-    0
+    if tree.sync_elsewhere(tree.NONE) { tree.sync_other() } else { 0 } // as fsync's
 }
 
 // px63: statfs's numbers (uapi linux/magic.h; asm-generic/statfs.h's
