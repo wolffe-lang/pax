@@ -105,6 +105,7 @@ for name, options, size in cases:
             assert said['inodes_available'] == made['inodes'], ('inodes', said, made)
         need = said['bytes_needed']
         assert need % 4096 == 0, said
+        assert not made or need <= size, ('a smaller size than the one named formats', said)
         assert make(source, options, need, image), ('the size it names does not format', said)
         assert need == 8 * MIB or make(source, options, need - 4096, image) is None, ('one block less formats', said)
     except (AssertionError, RuntimeError, ValueError, KeyError) as error:
