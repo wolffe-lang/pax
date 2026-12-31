@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`fsync` and `msync` say so when a page written through a shared mapping could not be put on the disk.** They answered 0 when
+  the page had no block and none could be had: on a full disk, and on ext4 also while the disk cache was full of data on its
+  way out. The journal now waits for the disk there instead of refusing, so those pages are written. Where there is no room
+  the calls answer `ENOSPC`, or `EIO` for another fault, and the page is kept for the next try. Pages still without a place
+  at the shutdown are counted on the volume's last line.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
