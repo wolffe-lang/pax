@@ -122,19 +122,26 @@ def everything(r):
     r.row('UPTIME-GROWS', uptime)
 
     def tile():
-        worst, seen = 0, []
-        for label in ('idle', 'user', 'nice', 'system', 'disk'):
-            _, seconds, _, _, (a, b) = r.delta(label)
+        """Each processor's columns against the clock. An idle processor closes its time at its own tick, and a host
+        can run that virtual processor some ticks late: one window may be off by 10, but nothing may add up, so the
+        whole span from the first snapshot to the last may be off by no more."""
+        labels = ('idle', 'user', 'nice', 'system', 'disk')
+        spans = [(x + '-0', x + '-1') for x in labels] + [('idle-0', 'disk-1')]
+        worst, whole = 0, 0
+        for x, y in spans:
+            a, b = r.stat(x)[0], r.stat(y)[0]
+            ticks = (r.at[y] - r.at[x]) / 1e7
             for c in a:
                 if c == 'cpu':
                     continue
                 d = [b[c][k] - a[c][k] for k in COLUMNS]
                 if min(d) < 0:
-                    return False, '%s %s fell: %s' % (label, c, d)
-                off = abs(sum(d) - seconds * 100)
+                    return False, '%s to %s: %s fell: %s' % (x, y, c, d)
+                off = abs(sum(d) - ticks)
                 worst = max(worst, off)
-                seen.append(off <= 3 + seconds)
-        return (bool(seen) and all(seen)) if pax else None, 'worst %.1f ticks off its elapsed time, %d readings' % (worst, len(seen))
+                whole = max(whole, off) if (x, y) == spans[-1] else whole
+        return worst <= 10 if pax else None, 'at most %.1f ticks off in a window, %.1f from first to last (%.0f ticks)' % (
+            worst, whole, ticks)
     r.row('STAT-TILE', tile)
 
     def idle():
@@ -167,7 +174,8 @@ def everything(r):
     def running():
         spin, quiet = r.stat('spin')[1], r.stat('quiet')[1]
         first = int(LOADAVG.fullmatch(r.shown['load-spin'][0])[1])
-        ok = spin['procs_running'] == 4 and first == 4 and quiet['procs_running'] == 1
+        # the fifth: PAX's network clock wakes at every tick for processor 0, and waits there behind a spinner
+        ok = spin['procs_running'] in (4, 5) and first in (4, 5) and quiet['procs_running'] == 1
         if not pax:
             ok = spin['procs_running'] >= 4 and first >= 4 and quiet['procs_running'] < 4
         return ok, '%d and %d with three spinners, %d without' % (spin['procs_running'], first, quiet['procs_running'])
@@ -212,7 +220,9 @@ def everything(r):
     def duty(seconds):
         a = r.find(r'children duty (\d+) (\d+)')[0]
         b = r.find(r'children duty-1 (\d+) (\d+)')[0]
-        return sum(int(b[i]) - int(a[i]) for i in (1, 2)) / 1e6 / seconds
+        ran = sum(int(b[i]) - int(a[i]) for i in (1, 2)) / 1e6 / seconds
+        # PAX's network clock wakes with the four and waits while one of them has processor 0, the one it runs on
+        return ran * 5 / 4 if pax else ran
     r.row('LOAD-DUTY', load('duty', .15, duty))
     r.row('LOAD-BUSY', load('busy', .4, lambda s: 3))
     r.row('LOAD-VFORK', load('vfork', .4, lambda s: 3))

@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -338,7 +339,7 @@ static void cost(int n) {
 }
 
 int main(int argc, char **argv) {
-    int first = getpid() == 1;
+    int first = getpid() == 1 && argc < 2; /* PAX starts it with words, a Linux guest's kernel with none */
     setvbuf(stdout, 0, _IONBF, 0);
     if (first) {
         mkdir("/dev", 0755);
@@ -384,6 +385,11 @@ int main(int argc, char **argv) {
         load("vfork", 2, 30);
     }
     printf("monitor end\n");
-    if (first) { sync(); reboot(RB_POWER_OFF); }
+    if (first) {
+        /* the kernel's last line goes past the terminal's queue: let that empty first */
+        tcdrain(1);
+        nap(SEC);
+        reboot(RB_POWER_OFF);
+    }
     return 0;
 }

@@ -37,7 +37,7 @@ def good():
     out += ['load-pid| 0.00 0.00 0.00 1/10 51', 'newest 51', 'load-spin| 0.00 0.00 0.00 4/12 54']
     out += stat('spin', [0] * 10, 23, procs_running=4) + stat('quiet', [0] * 10, 24)
     out += ['btime real 1024000000000 boot 24000000000']
-    out += stat('disk-0', [0] * 10, 30) + stat('disk-1', [0, 0, 0, 100, 100] + [0] * 5, 32) + ['blocked 0', 'blocked 1', 'ended disk 0']
+    out += stat('disk-0', [0, 0, 0, 2000] + z, 30) + stat('disk-1', [0, 0, 0, 2100, 100] + [0] * 5, 32) + ['blocked 0', 'blocked 1', 'ended disk 0']
     for label, mean, secs in (('duty', .5, 45), ('busy', 3, 30), ('vfork', 3, 30)):
         e = [mean * (1 - 2.718281828 ** (-secs / p)) for p in (60, 300, 900)]
         out += ['load-%s-0| 0.00 0.00 0.00 1/9 60' % label, 'at load-%s-0 0 0' % label,
@@ -94,16 +94,16 @@ for name, text in (
         ('FORM-statm', swap('statm| 9 8 7 0 0 2 0', 'statm| 9 8 7 0 0 2')),
         ('UPTIME-GROWS', swap('up| 3.00', 'up| 2.90')),
         ('UPTIME-GROWS', swap('up| 3.00 7.00', 'up| 3.00 6.00')),
-        ('STAT-TILE', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 190')),
+        ('STAT-TILE', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 189')),
         ('STAT-IDLE', swap('stat-idle-1| cpu  0 0 0 400', 'stat-idle-1| cpu  0 0 40 360')),
         ('STAT-USER', swap('stat-user-1| cpu  200 0 0', 'stat-user-1| cpu  0 0 200')),
         ('STAT-NICE', swap('stat-nice-1| cpu  0 200', 'stat-nice-1| cpu  200 0')),
         ('STAT-SYSTEM', swap('stat-system-1| cpu  0 0 200', 'stat-system-1| cpu  200 0 0')),
         ('STAT-COUNTS', swap('stat-fork-1| processes 25', 'stat-fork-1| processes 24')),
-        ('STAT-RUNNING', swap('stat-spin| procs_running 4', 'stat-spin| procs_running 5')),
+        ('STAT-RUNNING', swap('stat-spin| procs_running 4', 'stat-spin| procs_running 6')),
         ('STAT-BTIME', swap('stat-quiet| btime 1000', 'stat-quiet| btime 1010')),
-        ('STAT-IOWAIT', swap('stat-disk-1| cpu  0 0 0 200 200', 'stat-disk-1| cpu  0 0 0 400 0')),
-        ('STAT-TILE', swap('stat-disk-1| cpu1 0 0 0 100 100', 'stat-disk-1| cpu1 0 0 0 100 0')),
+        ('STAT-IOWAIT', swap('stat-disk-1| cpu  0 0 0 4200 200', 'stat-disk-1| cpu  0 0 0 4400 0')),
+        ('STAT-TILE', swap('stat-disk-1| cpu1 0 0 0 2100 100', 'stat-disk-1| cpu1 0 0 0 2100 0')),
         ('STAT-IOWAIT', swap('blocked 1', 'blocked 0')),
         ('LOAD-TASKS', swap('newest 51', 'newest 50')),
         ('LOAD-DUTY', swap('load-duty-1| 0.26', 'load-duty-1| 2.11')),
@@ -117,5 +117,5 @@ assert len(judge('cost', costs(60))) == 5 and judge('cost', costs(13)) == ['COST
 assert judge('top', PAGE) == ['TOP'] and judge('top', PAGE + PAGE.replace('3 min', '?')) == ['TOP']
 assert judge('top', PAGE + PAGE.replace('0:00.00 init', '? init')) == ['TOP']
 assert len(judge('all', 'nothing\n')) == 23, judge('all', 'nothing\n')
-assert judge('all', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 190'), 'linux') == []
+assert judge('all', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 189'), 'linux') == []
 print('PASS rows-selftest: every row green on a true run and red on its own fault')
