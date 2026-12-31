@@ -80,6 +80,12 @@ The cases:
   rmdir-linux          rmdir(2) of an empty directory made by Linux.
   link-full            symlink(2) with a target of 200 bytes, the running transaction already at 127 blocks.
 
+  run-*                /f, 64 blocks, written longer by calls of many blocks, on a volume whose every free block holds bytes no file
+                       has (OTHERS). `one`: 32 blocks in one call. `two`: 32, a sync, then 100. `full`: 100 blocks, the running
+                       transaction at 127 of its 128 blocks before. `hole`: 5 blocks past a hole of 10, then 32 over the hole and
+                       on. A size the file has on the disk must have its data there: each cut the old file, the new
+                       one, or (`short`) whole blocks of the new one up to its size, which only grows. Never a zero, never OTHERS.
+
 WORK holds what flush-cut-row's build made. WORK/results gets rows.txt, cuts.tsv and the guests' logs.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -150,6 +156,12 @@ def cases():
                                    stay=True, plan=more + ["hold /mnt/f", "unlink /mnt/f", "sync"])
     out["grow-create"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"create /mnt/d/{name(57)}"])
     out["grow-rename"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"rename /mnt/src /mnt/d/{name(57)}"])
+    for which, base, plan in (("one", "reuse", ["wrun /mnt/f 64 32 32", "sync"]),
+                              ("two", "reuse", ["wrun /mnt/f 64 32 32", "sync", "wrun /mnt/f 96 100 100", "sync"]),
+                              ("full", "reusemany", [f"fillrun /mnt/many {FILL}", "wrun /mnt/f 64 100 100", "sync"]),
+                              ("hole", "reuse", ["wrun /mnt/f 74 5 5", "wrun /mnt/f 64 32 32", "sync"])):
+        out[f"run-{which}"] = dict(kind="run", fs="ext4", base=f"{base}-ext4", blocks=PLAIN_N, to={"one": 96, "two": 196, "full": 164, "hole": 96}[which], plan=plan)
+    out["run-two" + THROUGH] = dict(out["run-two"], through=True)
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
                               plan=["unlink /mnt/f"])
     out["rmdir-linux"] = dict(kind="gone", fs="ext4", base="dir", path="/mnt/e", plan=["rmdir /mnt/e"])
@@ -165,6 +177,7 @@ def cases():
 READ = {"shrink": ["stat /mnt/f", "file /mnt/f"],
         "grow": ["stat /mnt/d", "list /mnt/d", "stat /mnt/src"],
         "gone": [],
+        "run": ["stat /mnt/f", "file /mnt/f"],
         "link": ["readlink /mnt/slow"]}
 
 
@@ -268,6 +281,21 @@ def shrink_class(old, to, size, data):
     return ("part" if zero else "tail"), "; ".join(said)
 
 
+OTHERS = b"\xee" * BS
+
+
+def run_class(old, new, size, data):
+    """(class, detail) of a file that was `old`, was written on to be `new`, and now reads as `data`."""
+    if size == len(data) and data in (old, new):
+        return ("old" if data == old else "new"), ""
+    if len(old) < size < len(new) and size % BS == 0 and data == new[:size]:
+        return "short", f"size {size}"
+    ks = range(min(size, len(data)) // BS)
+    filled = [k for k in ks if data[k * BS:(k + 1) * BS] == OTHERS]
+    zero = [k for k in ks if not data[k * BS:(k + 1) * BS].strip(b"\0")]
+    return "other", f"size {size}; blocks not written to it: {ranges(filled) or 'none'}; zeros: {ranges(zero) or 'none'}"
+
+
 def state(case, ops, names, dump):
     """(class, detail) of one replayed cut; `dump()` gives the file's bytes from the disk image."""
     mount = ops.get(read_plan(case)[0])
@@ -275,13 +303,15 @@ def state(case, ops, names, dump):
         return "other", "no mount answer"
     if mount["rc"] != 0:
         return "refused", f"mount errno {mount['errno']}"
-    if case["kind"] == "shrink":
+    if case["kind"] in ("shrink", "run"):
         st, f = ops.get("stat /mnt/f"), ops.get("file /mnt/f")
         if not st or not f or st["rc"] or f["rc"]:
             return "other", f"stat {st}, read {f}"
         data = dump()
         if hashlib.sha256(data).hexdigest() != f.get("sha256"):
             return "other", "the guest read other bytes than the disk's map gives"
+        if case["kind"] == "run":
+            return run_class(content(case["blocks"]), content(case["to"]), int(st["size"]), data)
         return shrink_class(content(case["blocks"]), case["to"], int(st["size"]), data)
     if case["kind"] == "gone":
         st = ops.get(f"stat {case['path']}")
@@ -343,10 +373,10 @@ def wrote(case, ops):
     return out
 
 
-def judge(calls, cuts, tail=False, short=False):
+def judge(calls, cuts, tail=False, short=False, grows=False):
     """(ok, control ok, summary) of one case, writer and reader: `calls` from wrote(), `cuts` a list of
     (class, detail, e2fsck's exit); `tail`: the control shows the class `tail` too; `short`: the writer stores the size
-    each step has reached."""
+    each step has reached, which only falls, or (`grows`) only rises."""
     count = {c: sum(1 for x in cuts if x[0] == c) for c in CLASSES}
     bad = sum(1 for x in cuts if x[2] != 0)
     seen, back, size = False, False, None
@@ -355,7 +385,7 @@ def judge(calls, cuts, tail=False, short=False):
         seen |= c == "new"
         if c == "short":
             now = int(re.match(r"size (\d+)", d)[1])
-            back |= size is not None and now > size
+            back |= size is not None and (now < size if grows else now > size)
             size = now
         back |= size is not None and c in ("old", "tail")
     last = cuts[-1][0] if cuts else "none"
@@ -482,6 +512,16 @@ def make_volume(rig, fix, base):
         make_wide(fix, image, "ext4", PIECES_N, SPREAD_GROUPS)
     elif base == "busy-ext4":
         make_wide(fix, image, "ext4", PIECES_N, BUSY_GROUPS, "-d", many_tree(fix))
+    elif base.startswith("reuse"):
+        mkfs(fix, image, "64M", "ext4", *(["-d", many_tree(fix)] if base == "reusemany-ext4" else []))
+        (fix / "first").write_bytes(content(PLAIN_N))
+        debugfs(fix, image, [f"write {fix / 'first'} f"], write=True)
+        with image.open("r+b") as f:
+            for m in re.finditer(r"^\s+Free blocks: (.*)$", tool(fix, "dumpe2fs", image)[1], re.M):
+                for part in filter(None, m[1].replace(" ", "").split(",")):
+                    lo, _, hi = part.partition("-")
+                    f.seek(int(lo) * BS)
+                    f.write(OTHERS * (int(hi or lo) - int(lo) + 1))
     elif base == "link":
         mkfs(fix, image, "64M", "ext4", "-d", many_tree(fix))
     else:
@@ -497,7 +537,7 @@ def make_volume(rig, fix, base):
         text = debugfs(fix, image, [f"stat {what}"])
         flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
         size = int(re.search(r"Size: (\d+)", text)[1])
-        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
+        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "reuse": PLAIN_N, "reusemany": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
         if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
             raise ToolError(f"{base}: flags {flags:#x}, size {size}")
         if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
@@ -875,8 +915,10 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
             table.append(f"{cname}\t{writer}\t{r}\t{k}\t{cls}\t{rc}\t{why}")
         if writer == r == "linux" and any(c[0] == "tail" for c in cuts):
             tails.add(cname)
-        short = writer == "pax" and case["steps"] and not LISTS
-        ok, control, said = judge(calls, cuts, cname in tails, short)
+        grows = case["kind"] == "run"
+        short = writer == "pax" and (grows or (case["steps"] and not LISTS))
+        ok, control, said = judge(calls, cuts, cname in tails, short, grows)
+        control |= grows and judge(calls, cuts, short=True, grows=True)[0]
         said += f" ended={ended[r]}"
         if uses_list and r == "pax":
             ok = ok and ended[r] > 0
@@ -1120,7 +1162,16 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 25
+    was, now = content(4), content(8)
+    assert run_class(was, now, 4 * BS, was) == ("old", "") and run_class(was, now, 8 * BS, now) == ("new", "")
+    assert run_class(was, now, 6 * BS, now[:6 * BS]) == ("short", f"size {6 * BS}")
+    for size, data in ((8, now[:5 * BS] + OTHERS + now[6 * BS:]), (8, now[:7 * BS] + bytes(BS)), (6, now[:5 * BS] + OTHERS), (3, was[:3 * BS]), (8, now[:6 * BS])):
+        assert run_class(was, now, size * BS, data)[0] == "other", (size, len(data))
+    assert "not written to it: 5" in run_class(was, now, 8 * BS, now[:5 * BS] + OTHERS + now[6 * BS:])[1]
+    rises = [("old", "", 0), ("short", f"size {5 * BS}", 0), ("short", f"size {6 * BS}", 0), ("new", "", 0)]
+    assert judge([], rises, short=True, grows=True)[0] and not judge([], rises, short=True)[0] and not judge([], rises)[0]
+    assert not judge([], [rises[0], rises[2], rises[1], rises[3]], short=True, grows=True)[0] and not judge([], [rises[1], rises[0], rises[3]], short=True, grows=True)[0]
+    assert wrote(link, {}) and len(cases()) == 30
     assert fstab(["mount /dev/vda /mnt ext4 rw"]) == "/dev/vda /mnt ext4 rw 0 0\n" and fstab(["mount /dev/vda /mnt ext4 rw sync"]) == "/dev/vda /mnt ext4 rw,sync 0 0\n"
     assert fstab(["mount dev /dev devtmpfs rw"]) == "" and write_plan(cases()["shrink-ext4-pair-zero" + THROUGH])[0].endswith(" rw sync")
     mode_said("x", ["mount /dev/vda /mnt ext4 rw"], "fstab: /dev/vda on /mnt: ext4, read-write, data=ordered\r\n")
@@ -1167,7 +1218,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and twenty-five cases")
+    print("PASS FC-selftest: the classes, the judge and thirty cases")
 
 
 if __name__ == "__main__":
