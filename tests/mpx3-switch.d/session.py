@@ -9,13 +9,18 @@ number a pause in seconds, `=NAME` the whole screen, margins too, against the pi
 `unplug` the USB keyboard taken away with whatever is held, `button`, `letgo` and `move` the mouse. The pictures are
 drawn here by tools/screen-ref from the bytes switchprobe writes, so nothing of the kernel's is compared with itself.
 A row is `PASS NAME ...` or `FAIL NAME why` at column 0.
+
+The probe's records are looked for anywhere in a line of the log: a drawing on terminal 1 goes to COM1 too and does not
+end its line. --selftest also plays every step against a model of a guest, one that switches and one that does not.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +29,9 @@ REF, W, H = DISPLAY['REF'], DISPLAY['W'], DISPLAY['H']
 PRESS = rb'(\x1b\[<0;\d+;\d+M)'
 CLICK = PRESS + rb'(\x1b\[<0;\d+;\d+m)'
 NOTHING = rb''
+nap = time.sleep
+PATIENCE = 2    # seconds a picture has to become right
+LONGEST = 380   # and a boot to end
 
 
 def drawing(n):
@@ -69,7 +77,7 @@ STEPS = {
     ('switch-gone', 0): (['C2', '=2'], NOTHING, NOTHING),
     ('switch-gone', 1): (['=1', 'z'], rb'z', NOTHING),
     ('switch-gone', 2): (['C2', '=2', 'C1', '=1'], NOTHING, NOTHING),
-    ('switch-unplug', 0): (['=1'], NOTHING, NOTHING),
+    ('switch-unplug', 0): ([], NOTHING, NOTHING),
     ('switch-fault', 0): (['C2', '=2'], NOTHING, NOTHING),
 }
 USB = {('switch-unplug', 0): (['+ctrl', '+alt', 'unplug', .5, 'c', 'C2', '=2', 'C1', '=1'], rb'c', NOTHING)}
@@ -102,6 +110,8 @@ def steps_of(keyboard, fault):
         return {k: v for k, v in STEPS.items() if k[0] == 'switch-fault'}
     out = {k: v for k, v in STEPS.items() if k[0] != 'switch-fault'}
     out.update(USB if keyboard == 'usb' else PS2)
+    if keyboard == 'ps2':
+        del out['switch-unplug', 0]  # the USB keyboard is gone from the start: the probe's step is let pass
     return out
 
 
@@ -119,7 +129,7 @@ def judge(steps, log, shots, last=None):
     """{row: [what is wrong]}. `shots`: (row, step, nth, picture's name, what differs); `last`: the fault's two pictures."""
     text = log.replace(b'\r', b'').decode('latin-1')
     got = {(m[1], int(m[2])): [b'' if h == '-' else bytes.fromhex(h) for h in m.groups()[2:]]
-           for m in re.finditer(r'^VTGOT (\S+) (\d+) one=(\S+) two=(\S+)$', text, re.M)}
+           for m in re.finditer(r'VTGOT (\S+) (\d+) one=(\S+) two=(\S+)$', text, re.M)}
     why = {row: [] for row, _ in steps}
     for (row, k), (acts, *want) in steps.items():
         read = got.get((row, k))
@@ -138,17 +148,17 @@ def judge(steps, log, shots, last=None):
             why['switch-serial'].append("terminal 1's output is not on COM1")
         if b'from two' in log or b'terminal 2 line' in log:
             why['switch-serial'].append("terminal 2's output is on COM1")
-        if not re.search(r'^VTWARNING over terminal 2$', text, re.M):
+        if not re.search(r'VTWARNING over terminal 2$', text, re.M):
             why['switch-message'].append('the warning is not in the log')
-        if not re.search(r'^VTDESK 0$', text, re.M):
+        if not re.search(r'VTDESK 0$', text, re.M):
             why['switch-desk'].append('the program no longer held the display')
-        kept = re.search(r'^VTPAGES (-?\d+)$', text, re.M)
+        kept = re.search(r'VTPAGES (-?\d+)$', text, re.M)
         if not kept or int(kept[1]):
             why['switch-busy'].append(f'{kept[1] if kept else "no count of"} pages kept')
     if 'switch-fault' in why:
         why['switch-fault'] += last if last is not None else ['no picture after the fault']
-    elif not re.search(r'^VTDONE$', text, re.M):
-        error = re.search(r'^(VTERR .*|PANIC .*)$', text, re.M)
+    elif not re.search(r'VTDONE$', text, re.M):
+        error = re.search(r'(VTERR .*|PANIC .*)$', text, re.M)
         why[list(why)[-1]].append(f'the probe did not finish: {error[1] if error else "no reason said"}')
     return why
 
@@ -159,22 +169,22 @@ def play(m, out, steps):
 
     def shot(row, k, name):
         nth = sum(s[:2] == (row, k) for s in shots) + 1
-        until = time.monotonic() + 2
-        time.sleep(.25)
+        until = time.monotonic() + PATIENCE
+        nap(.25)
         while True:
             m.dump('now.ppm')
             w, h, px = REF['read_ppm'](str(out / 'now.ppm'))
             bad = DISPLAY['differs'](px, picture(name)) if (w, h) == (W, H) else f'{w}x{h}'
             if not bad or time.monotonic() > until:
                 break
-            time.sleep(.1)
+            nap(.1)
         (out / 'now.ppm').rename(out / f'{row}-{k}-{nth}.ppm')
         shots.append((row, k, nth, name, bad))
         (out / 'shots.json').write_text(json.dumps(shots))
 
     def act(row, k, a):
         if isinstance(a, float):
-            time.sleep(a)
+            nap(a)
         elif a[0] == '=':
             shot(row, k, a[1:])
         elif a[0] in '+-':
@@ -184,12 +194,12 @@ def play(m, out, steps):
             for s in [*mods, f'+f{a[1:]}', f'-f{a[1:]}', *('-' + s[1:] for s in reversed(mods))]:
                 m.key(s)
         elif a == 'serial':
-            DISPLAY['os'].write(m.line, b'S')
+            os.write(m.line, b'S')
         elif a == 'unplug':
             m.execute('device_del', id='pax-usb-kbd')
         elif a in ('button', 'letgo'):
             m.execute('input-send-event', events=[{'type': 'btn', 'data': {'down': a == 'button', 'button': 'left'}}])
-            time.sleep(.05)
+            nap(.05)
         elif a == 'move':
             m.mouse()
         else:
@@ -197,27 +207,27 @@ def play(m, out, steps):
             m.key('-' + a)
 
     m.connect()
-    while time.monotonic() - start < 380:
+    while time.monotonic() - start < LONGEST:
         text = m.text()
-        for s in re.finditer(rb'^VTREADY (\S+) (\d+)\r?\n', text, re.M):
+        for s in re.finditer(rb'VTREADY (\S+) (\d+)\r?\n', text, re.M):
             key = (s[1].decode(), int(s[2]))
             if key in handled:
                 continue
             handled.add(key)
-            for a in steps[key][0]:
+            for a in steps.get(key, [()])[0]:
                 act(*key, a)
-            time.sleep(.1)
-            DISPLAY['os'].write(m.line, b'\x1d')
-        if re.search(rb'^(VTDONE|VTERR|PANIC )', text, re.M) or m.proc.poll() is not None:
+            nap(.1)
+            os.write(m.line, b'\x1d')
+        if re.search(rb'VTDONE|VTERR', text) or re.search(DISPLAY['PANIC'], text, re.M) or m.proc.poll() is not None:
             break
-        time.sleep(.01)
+        nap(.01)
     return shots
 
 
 def after_fault(m, out):
     """The report on a clean screen, as the log has it, and still a second later."""
     until = time.monotonic() + 20
-    while not re.search(rb'^PANIC ', m.text(), re.M):
+    while not re.search(DISPLAY['PANIC'], m.text(), re.M):
         if time.monotonic() > until:
             return ['no fault']
         time.sleep(.05)
@@ -237,6 +247,106 @@ def tell(why, where):
     red = [row for row, bad in why.items() if bad]
     print(f'{"FAIL" if red else "PASS"} switch-session {where}: {len(why) - len(red)} of {len(why)} rows', flush=True)
     return bool(red)
+
+
+class Model:
+    """A guest as switchprobe is, behind the calls `play` makes. `able`: whether its kernel has the switch keys."""
+
+    def __init__(self, out, steps, able):
+        self.out, self.steps, self.able = out, list(steps), able
+        self.near, self.line = os.pipe()
+        os.set_blocking(self.near, False)
+        self.log, self.shown, self.down, self.dropped = b'PAX: the console\r\n', 1, [], set()
+        self.at, self.fault = -1, list(steps) == [('switch-fault', 0)]
+        self.proc = type('Proc', (), {'poll': lambda self: None})()
+
+    def connect(self):
+        self.next()
+
+    def record(self, line):
+        self.log += line + b'\r\n'
+
+    def next(self):
+        if self.at >= 0:
+            self.record(b'VTGOT %s %d one=%s two=%s' % (*self.name, *(g.hex().encode() or b'-' for g in self.got)))
+        self.at += 1
+        if self.at == len(self.steps):
+            self.record(b'PANIC a test' if self.fault else b'VTDONE')
+            return
+        row, k = step = self.steps[self.at]
+        self.name, self.got = (row.encode(), k), [b'\x1b[20;30R' if step == ('switch-away', 1) else b'', b'']
+        self.shown = 1 if step == ('switch-gone', 1) else self.shown
+        self.log += drawing(1)  # its line left open, as the probe leaves it
+        self.log += placed(b'from one') if step == ('switch-serial', 1) else b''
+        said = {('switch-message', 1): b'VTWARNING over terminal 2', ('switch-desk', 1): b'VTDESK 0', ('switch-busy', 1): b'VTPAGES 0'}
+        if step in said:
+            self.record(said[step])
+        self.record(b'VTREADY %s %d' % self.name)
+
+    def text(self):
+        try:
+            for b in os.read(self.near, 64):
+                if b == 0x1d:
+                    self.next()
+                else:
+                    self.got[0] += bytes([b])
+        except BlockingIOError:
+            pass
+        return self.log
+
+    def key(self, step):
+        name = step[1:]
+        if step[0] == '-':
+            if name in self.down:
+                self.down.remove(name)
+            self.dropped.discard(name)
+            return
+        self.down.append(name)
+        if re.fullmatch(r'f\d+', name):
+            n = int(name[1:])
+            if 'alt' in self.down and self.able and n in (1, 2) and n != self.shown and self.name != (b'switch-desk', 0):
+                self.shown, self.dropped = n, set(self.down)
+        elif name not in ('ctrl', 'alt') and not {'ctrl', 'alt'} & (set(self.down) - self.dropped):
+            self.got[self.shown - 1] += b'\n' if name == 'ret' else name.encode()
+
+    def mouse(self):
+        pass
+
+    def execute(self, call, **arguments):
+        if call == 'device_del':
+            self.down, self.dropped = [], set()
+            return
+        down = arguments['events'][0]['data']['down']
+        if down:
+            self.held_on = self.shown
+        if self.name == (b'switch-mouse', self.shown - 1) and self.held_on == self.shown:
+            self.got[self.shown - 1] += b'\x1b[<0;5;6' + (b'M' if down else b'm')
+
+    def dump(self, name):
+        step = (self.name[0].decode(), self.name[1])
+        one = {('switch-away', 1): '1-away', ('switch-away', 2): '1-away', ('switch-serial', 1): '1-one'}.get(step, '1')
+        two = '2-two' if step == ('switch-serial', 1) else '2'
+        (self.out / name).write_bytes(b'P6\n%d %d\n255\n' % (W, H) + picture(one if self.shown == 1 else two))
+
+
+def rehearse():
+    """The driver itself, every step, against both models: which rows are red without the keys, and why."""
+    global nap, PATIENCE, LONGEST
+    nap, PATIENCE, LONGEST = (lambda s: None), 0, 30
+    for keyboard, fault in (('usb', False), ('ps2', False), ('usb', True)):
+        for able in (True, False):
+            steps = steps_of(keyboard, fault)
+            with tempfile.TemporaryDirectory() as d:
+                m = Model(Path(d), steps, able)
+                shots = play(m, Path(d), steps)
+                why = judge(steps, m.log, shots, [])
+            red = {row for row, bad in why.items() if bad}
+            want = set() if able else set(why) - {'start', 'switch-none'}
+            odd = [row for row in red if 'is not terminal 2' not in ' '.join(why[row])
+                   or re.search('not reached|did not finish', ' '.join(why[row]))]
+            if red != want or odd:
+                sys.exit(f'FAIL switch-session rehearsal: {keyboard} able={able}: { {r: why[r] for r in (red ^ want) | set(odd)} }')
+    print('PASS switch-session rehearsal: 6 model boots, red without the keys in every row but start and switch-none')
 
 
 def selftest():
@@ -285,6 +395,7 @@ def selftest():
     if len(names) != len(PICTURES) or set(SAYS) != {r for r, _ in STEPS}:
         sys.exit('FAIL switch-session judge: two pictures are the same, or a row says nothing')
     print(f'PASS switch-session judge: {sessions} sessions, {len(SAYS)} rows')
+    rehearse()
 
 
 def main():
@@ -302,7 +413,7 @@ def main():
     args.drive = None
     out = Path(args.output).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    DISPLAY['os'].environ.setdefault('PAX_SMP', '4')
+    os.environ.setdefault('PAX_SMP', '4')
     steps = steps_of(args.keyboard, args.fault)
     where = f'{"fault" if args.fault else args.keyboard} {args.firmware} {args.accel}'
     m, shots, last = DISPLAY['Machine'](args, out), [], None
