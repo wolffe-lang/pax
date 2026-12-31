@@ -846,6 +846,12 @@ fn apply(mut u: Up) -> int {
         print("pax-upgrade apply: upgraded to {rec.to}; the machine reboots into it")
         return 0
     }
+    let (_g2, conf_now) = esp_text(u, dev, ESP_CONF, "esp-conf")
+    if dwhy.len == 0 && conf_now.contains(FINISH_CPIO) {
+        up_log(base, "stopped", "pax-install --upgrade exited {code} after the upgrade was decided: the next start finishes it")
+        eprint("pax-upgrade apply: the upgrade is decided and not finished; the next start finishes it")
+        return 1
+    }
     if !fs_exists("{base}{MANIFEST_DIR}/upgrading") {
         var said = "pax-install --upgrade exited {code} before any write (the target's {MANIFEST_DIR}/upgrade-<n>.txt has its plan when it opened one)"
         if dwhy.len == 0 {
