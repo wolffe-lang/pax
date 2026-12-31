@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ext2 volume stops at the first write its disk refuses.** PAX went on writing around a refused block for 10 seconds, and
+  could leave a name that led to nothing: opening it answered an I/O error after every restart. Now the block is tried once
+  more at once; if the disk refuses it again, nothing of the volume's structure is written any more and the volume is read-only
+  until it is unmounted. Every name then leads to its file or is gone, as after a power cut. The same happens when the disk
+  refuses new data of a file, so a file never shows what a deleted one left there because its data was refused. ext3 and ext4
+  volumes stop through their journal, as before.
+
 - **An ext4 volume that Linux left with unfinished work mounts.** Linux keeps a list of files that were deleted while a
   program had them open, or were being shortened, when the power went. PAX refused such a volume. It now finishes the work
   at the mount, a read-only one too, as Linux does, and says how many files it was. A damaged list is still refused by name.
