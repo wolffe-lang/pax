@@ -29,10 +29,9 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 copy as long as the count that was answered, each byte the source's, never a zero, and 0 when asked
                 again. A cut that comes when the copy is over proves nothing, and the row says so.
   CF-offsets-ext4  a copy whose offsets lie in memory, changed by a sibling during it. Wanted: read once, at the start, as
-                copy_file_range(2) has it: the whole copy in its place, and both offsets at its end. No Linux control: it
-                refuses a copy between two file systems, and one within a file system is over before it can be disturbed.
+                copy_file_range(2) has it: the whole copy in its place, and both offsets at its end.
   CF-position-ext4 a copy to an open file whose position another process shares and writes a page at. Wanted: the page
-                stands whole between two parts of the copy. No Linux control: Linux moves the position at the end.
+                stands whole between two parts of the copy. Linux's row is not judged: it says what Linux did.
   CF-sibling-ext4  a copy with its offsets in the caller's memory, its sibling mapping and unmapping 256 MiB: another
                 process's getppid is not held up by the copy's wait for the space's word. Wanted: at most LATE answers
                 later than 30 ms more than in as long a stretch without the copies.
@@ -58,7 +57,7 @@ ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", 
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
 ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "sibling")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map")]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
@@ -315,10 +314,11 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     image = out / "disk.img"
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, {"copy": "768M", "delete": "768M", "again": "384M"}.get(kind, "128M"))
+         "-d", tree, image, {"copy": "768M", "delete": "768M", "again": "384M", "map": "128M", "nospace": "128M"}.get(kind, "256M"))
     tool(out, "e2fsck", "-fn", image)
     if PIECES[pieces]:
         in_pieces(out, image, PIECES[pieces])
+    measured = None
     n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS[limit], "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
          "position": SHRINK_MIB, "sibling": SIBLING_S}.get(kind, N)
     text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit)
@@ -340,6 +340,8 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         why = judge_nospace(text, rc)
     elif kind in OURS:
         why = OURS[kind](text, rc)
+        if who == "linux" and kind == "position" and re.search(r"^CF position .*$", text, re.M):
+            measured, why = f"judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", []
         print(f"NOTE {name} " + " | ".join(re.findall(rf"^CF ({kind} .*)$", text, re.M)), flush=True)
     elif kind == "again":
         why = judge_again(text, ROUNDS[limit], rc)
@@ -347,6 +349,9 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
     waits = re.findall(r"^CF full-waits (.*)$", text, re.M)
+    if measured:
+        print(f"MEASURED {name}: {measured}", flush=True)
+        return True
     if who == "pax":
         print(f"NOTE {name} full-waits {' '.join(waits)}", flush=True)
     word = "FAIL" if why else ("CONTROL" if who == "linux" else "PASS")
@@ -419,8 +424,8 @@ def selftest():
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=8"), ("written=1", "written=0"), ("page=4 ", "page=-1 "), ("page=4 ", "page=9 "),
                      ("length=4105", "length=9"), ("wrong=-1", "wrong=3")):
         assert judge_position(both.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 22
-    print("PASS CF-selftest: the judges and twenty-two rows")
+    assert len(source(SRC)) == SRC and len(ROWS) == 25
+    print("PASS CF-selftest: the judges and twenty-five rows")
 
 
 if __name__ == "__main__":

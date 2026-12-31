@@ -201,12 +201,24 @@ static void mapped(size_t len) {
 /* The source's byte at `at`: never 0 and never 0xee, and another one a page or a block further on. */
 static char at_of(long long at) { return (char)((at * 7 + at / 4096 * 13 + at / 1000003) % 237 + 1); }
 
+/* PAX copies from a file in memory. Linux refuses that by copy_file_range(2), and any copy there is over before it can be
+ * disturbed: its source lies on the same volume, and its target is opened so that each write waits for the disk. */
+static const char *from_path = "/s";
+static int waits_flag;
+
+static void on_linux(void) {
+    if (access("/proc/pax-io", F_OK) == 0) return;
+    from_path = "/mnt/s";
+    waits_flag = O_DSYNC;
+}
+
 static int in_memory(size_t len) {
-    int fd = open("/s", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int fd = open(from_path, O_RDWR | O_CREAT | O_TRUNC, 0644);
     for (size_t n = 0; fd >= 0 && n < len; n += sizeof a) {
         for (size_t k = 0; k < sizeof a; k++) a[k] = at_of((long long)(n + k));
         if (write(fd, a, sizeof a) != (ssize_t)sizeof a) { close(fd); return -1; }
     }
+    if (waits_flag) sync();
     return fd;
 }
 
@@ -232,13 +244,13 @@ static void after_a_while(void) {
 }
 
 static void shrink(size_t len) {
-    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL | waits_flag, 0644);
     if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF shrink-failed errno=%d\n", errno); return; }
     fflush(stdout);
     pid_t p = fork();
     if (p == 0) {
         after_a_while();
-        _exit(truncate("/s", 1 << 20) != 0);
+        _exit(truncate(from_path, 1 << 20) != 0);
     }
     errno = 0;
     ssize_t r = sendfile(out, in, NULL, len);
@@ -261,7 +273,7 @@ static void *moves(void *unused) {
 }
 
 static void offsets(size_t len) {
-    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL | waits_flag, 0644);
     pthread_t t;
     if (in < 0 || out < 0 || pthread_create(&t, NULL, moves, NULL) != 0) { printf("CF offsets-failed errno=%d\n", errno); return; }
     errno = 0;
@@ -274,7 +286,7 @@ static void offsets(size_t len) {
 }
 
 static void position(size_t len) {
-    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL | waits_flag, 0644);
     if (in < 0 || out < 0) { printf("CF position-failed errno=%d\n", errno); return; }
     fflush(stdout);
     pid_t p = fork(); /* it shares the open file, and so its position */
@@ -367,6 +379,7 @@ int main(int argc, char **argv) {
         printf("CF mount-failed errno=%d\nCF end\n", errno);
     } else {
         int n = atoi(argv[3]);
+        on_linux();
         if (!strcmp(argv[2], "nospace")) fill();
         if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
         else if (!strcmp(argv[2], "again")) again(n);
