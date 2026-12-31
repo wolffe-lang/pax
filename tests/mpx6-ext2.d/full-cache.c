@@ -9,6 +9,8 @@
  *   full-cache FS map M      /m made M MiB long by ftruncate(2) (a hole), every page of it written through a shared
  *                            mapping, msync(2), fsync(2), and what they answered; then it waits for the power cut
  *
+ *   full-cache FS nospace M  the same after /fill has taken every block of the volume
+ *
  * It mounts /dev/vda at /mnt as FS itself, so the same program is Linux's first process. Lines begin with `CF `.
  */
 #define _GNU_SOURCE
@@ -106,6 +108,18 @@ static void copies(int n, int quiet) {
     printf("CF unlinked refused=%d\nCF free before=%lld after=%lld\n", bad, before, blocks_free());
 }
 
+static void fill(void) {
+    int fd = open("/mnt/fill", O_WRONLY | O_CREAT | O_EXCL, 0644), e = 0;
+    long long n = 0;
+    ssize_t r = 0;
+    for (size_t want = sizeof a; fd >= 0 && want >= 512; want /= 2)
+        while ((r = write(fd, a, want)) > 0) n += r;
+    if (fd < 0 || r < 0) e = errno;
+    if (fd >= 0) close(fd);
+    sync();
+    printf("CF filled errno=%d bytes=%lld\n", e, n);
+}
+
 static void mapped(size_t len) {
     int fd = open("/mnt/m", O_RDWR | O_CREAT, 0644);
     if (fd < 0 || ftruncate(fd, (off_t)len) != 0) { printf("CF map-failed errno=%d\n", errno); return; }
@@ -128,7 +142,8 @@ int main(int argc, char **argv) {
         printf("CF mount-failed errno=%d\nCF end\n", errno);
     } else {
         int n = atoi(argv[3]);
-        if (!strcmp(argv[2], "map")) mapped((size_t)n << 20); else copies(n, !strcmp(argv[2], "delete"));
+        if (!strcmp(argv[2], "nospace")) fill();
+        if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20); else copies(n, !strcmp(argv[2], "delete"));
         int u = umount("/mnt");
         printf("CF umount errno=%d\nCF end\n", u ? errno : 0);
     }
