@@ -251,6 +251,9 @@ def allow_rows():
     reboot = tools / 'reboot'
     reboot.write_text('#!/bin/sh\necho reboot >> "$(dirname "$0")/reboots"\n')
     reboot.chmod(0o755)
+    program = tools / 'pax-upgrade'  # a user runs `receive`: the build directory may be closed to them
+    shutil.copy(PROG, program)
+    program.chmod(0o755)
     image = T / 'allow-base.img'
     uuid = make_disk(image, 64, 'allow-removals-rows', 'ext3')
     kernel = b'arm fixture kernel\n' * 10000
@@ -284,7 +287,7 @@ def allow_rows():
         archive = newc(rows_) if rows_ is not None else b'not a newc archive\n'
         archive_file = w / 'image.cpio'
         archive_file.write_bytes(archive)
-        argv = [PROG, '--root', root, '--disk', disk, '--model', MODEL, '--serial', SERIAL, '--tool-dir', tools]
+        argv = [program, '--root', root, '--disk', disk, '--model', MODEL, '--serial', SERIAL, '--tool-dir', tools]
         received = subprocess.run(as_user([*argv, 'receive', '--sha256', sha(archive)], {'HOME': home, 'PATH': '/usr/bin:/bin'}),
                                   input=archive, capture_output=True)
         if received.returncode != 0:
