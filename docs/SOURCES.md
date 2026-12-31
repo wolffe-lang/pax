@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Switch keys for text terminals
+
+- [chvt(1)](https://man7.org/linux/man-pages/man1/chvt.1.html) and
+  [console_codes(4)](https://man7.org/linux/man-pages/man4/console_codes.4.html) for what the keys do and what a
+  terminal keeps. What happens to a key, a modifier or a button held across a switch is this tree's own rule. No other
+  kernel source.
+
 ## Numbered text terminals
 
 - [tty(4)](https://man7.org/linux/man-pages/man4/tty.4.html) and [chvt(1)](https://man7.org/linux/man-pages/man1/chvt.1.html)

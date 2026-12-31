@@ -1007,8 +1007,9 @@ where nobody sees it; `-vga none` (`tools/qemu-run --no-screen`) boots a machine
 On a machine with a screen, `/dev/tty1` opens the boot console. `pax.vts=N` on the kernel command line sets how
 many text terminals have names (six by default). Opening another, such as `/dev/tty2`, creates a separate text
 screen, input queue, terminal settings and foreground group. Root can use it as a controlling terminal. Cursor
-queries work there, but its output goes neither to COM1 nor to the visible screen. A hidden line has no automatic
-login or switch key yet. Closing an idle line releases its memory; ending its controlling session also retires
+queries work there, and its output never goes to COM1. Ctrl+Alt+F2, or Alt+F2 between text terminals, puts it on the
+screen with the keyboard and the mouse; F1 goes back, and so does the end of its session. A number nobody has open
+changes nothing, and nor do the keys while a program holds the display. No terminal has a login of its own yet. Closing an idle line releases its memory; ending its controlling session also retires
 any old open descriptors. Listing the names costs no additional text screens.
 
 The framebuffer uses the firmware's width, height, row pitch and RGB masks. It draws before the allocator starts, even
