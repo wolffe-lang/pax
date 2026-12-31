@@ -531,7 +531,15 @@ fn execute_plan_steps(
     let commands = actions(p, tree, attrs, tools)?
     // #932: the payload against this disk, while the target is still untouched.
     let fit = fit_check(p, commands, tree, tools, work)
-    if !fit.checked { say(mut lg, "The room check could not be made: {fit.unchecked}") }
+    // A check that cannot be made is said before the confirmation (main); one
+    // that fails only now is not passed over: nothing has been written yet.
+    if !fit.checked && !lg.unchecked_said {
+        lg.failed = "the room check failed: {fit.unchecked}"
+        eprint("pax-install: refused before writes: {lg.failed}")
+        note(mut lg, "refused before writes: {lg.failed}")
+        flush_log(mut lg)
+        return no_room
+    }
     if fit.refusals.len != 0 {
         lg.failed = ""
         for r in fit.refusals {

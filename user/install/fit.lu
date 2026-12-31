@@ -187,6 +187,31 @@ fn esp_forecast(p: Plan, tree: str, tools: str, work: str) -> (int, int) ! {io, 
     (need, have)
 }
 
+/// Whether the check can be made at all, asked before any confirmation: ""
+/// or what is missing. Each program is run once on nothing.
+fn fit_preflight(tools: str, work: str) -> str {
+    let ext2 = "{tools}/paxext2"
+    let fat = "{tools}/paxfat"
+    if !fs_exists(ext2) { return "{ext2} is missing" }
+    let (status, text) = tool(ext2, ["--forecast", "67108864"], work, "fit-can")
+    if status != 0 || !text.starts_with("forecast ") { return "{ext2} does not answer --forecast" }
+    if !fs_exists(fat) { return "{fat} is missing" }
+    let image = "{work}/fit-can.img"
+    let file = "{work}/fit-can.file"
+    fs_write_text(file, "x") else |_| { return "no scratch file in {work}" }
+    let fd = fs_open_perm(image, 4, 384) else |_| { return "no scratch file in {work}" }
+    let _sized = fs_truncate(fd, 67108864) else |_| {}
+    fs_close(fd) else |_| {}
+    let (made, _) = tool(fat, ["--seed", "fit", "mkfs", image, "67108864"], work, "fit-can-mkfs")
+    let (counted, space) = tool(fat, ["plan", image, file, "/x"], work, "fit-can-plan")
+    fs_remove(image) else |_| {}
+    fs_remove(file) else |_| {}
+    if made != 0 || counted != 0 || !space.starts_with("space ") {
+        return "{fat} does not count a scratch volume"
+    }
+    ""
+}
+
 fn fit_check(p: Plan, commands: List[Action], tree: str, tools: str, work: str) -> Fit {
     let (status, text) = tool("{tools}/paxext2", forecast_args(commands), work, "fit-root")
     if status != 0 { return not_checked("paxext2 --forecast exit {status}") }

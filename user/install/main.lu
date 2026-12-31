@@ -135,6 +135,14 @@ fn main() -> int {
     report_disks(mut lg, disks, list)
     flush_log(mut lg)
     if o.mode == "--check" { return if eligible(disks).len == 0 then 1 else 0 }
+    // #932: whether room can be checked at all, said while the person can
+    // still stop.
+    let cannot = fit_preflight(o.tools, work)
+    if cannot.len != 0 {
+        say(mut lg, "The room check cannot be made: {cannot}. An install would go on without it.")
+        lg.unchecked_said = true
+        flush_log(mut lg)
+    }
     let seed = if o.seed.len == 0 then fresh_seed() else o.seed
     let profile = if o.profile.len == 0 then PROFILE_EXT3 else o.profile
     var p = Plan {
@@ -190,7 +198,7 @@ fn main() -> int {
     }
     execute_plan(mut lg, p, source, o.payload, o.tools, work, shadow) else |e| {
         if "{e}" == "no_room" {
-            return stop(mut lg, "pax-install: the payload does not fit; the target is unchanged")
+            return stop(mut lg, "pax-install: refused before writes; the target is unchanged")
         }
         return stop(
             mut lg,

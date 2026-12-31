@@ -61,6 +61,7 @@ struct Log {
     pending: str,
     why: str,
     failed: str, // the detail of the step that failed, for a progress caller
+    unchecked_said: bool, // that room cannot be checked was told before the confirmation
 }
 
 const ALLOW_FILE: str = "/pax/install-targets"
@@ -360,6 +361,7 @@ fn no_log(why: str) -> Log {
         pending: "",
         why: why,
         failed: "",
+        unchecked_said: false,
     }
 }
 
@@ -430,6 +432,7 @@ fn open_log(disks: List[Disk], tools: str, work: str) -> Log {
         pending: "",
         why: "",
         failed: "",
+        unchecked_said: false,
     }
 }
 
