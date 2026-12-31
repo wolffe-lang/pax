@@ -774,6 +774,19 @@ an attacker**.
   reopens keeps its answer; a priority or a policy that changes how
   PAX schedules.
 
+## Numbered text terminals
+
+The first line keeps the boot console and its serial port. For each additional open line `vterm/` keeps a state
+frame, an input ring frame and two grids at the physical screen’s cell count. Each grid takes one frame per 512
+cells, rounding up. At 160 by 50 cells a line takes 34 frames, or 136 KiB. There is only one physical front grid.
+The terminal handle is pinned by its controlling session or an open file, never exposed as a device number.
+Releasing the session retires that handle; an inherited descriptor then hangs up rather than following the name.
+
+The keyboard, pointer and serial port still feed the first line. The other lines are root’s, mode 0600; neither
+a display grant nor a forced takeover of an occupied terminal is available there. They answer cursor queries
+through their own line discipline. Numbered nodes use major 4 and their line number before the serial range,
+then major 60 with the same minor so tty64 is not ttyS0.
+
 ## Job control (px48)
 
 Process groups, sessions and the controlling terminal, as Linux keeps

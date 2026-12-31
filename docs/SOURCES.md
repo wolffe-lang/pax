@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## Numbered text terminals
+
+- [tty(4)](https://man7.org/linux/man-pages/man4/tty.4.html) and [chvt(1)](https://man7.org/linux/man-pages/man1/chvt.1.html)
+  for the controlling-terminal alias and numbered names. PAX’s own terminal discipline, session table and
+  terminal parser provide the modes, job control and answers. No other kernel source.
+
 ## Console ownership
 
 - PAX’s session and foreground group table in `kernel/sched`, the line writer in `kernel/log`, the record ring

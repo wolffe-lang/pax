@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Numbered text terminals.** A session on `/dev/tty2` can change its modes, write and ask its cursor position
+  without moving the cursor or changing the picture on `/dev/tty1`. The extra grids are allocated on demand.
+
 - **Kernel messages leave a session’s screen alone.** A warning or a program exit no longer overwrites a prompt,
   editor or terminal multiplexer. The serial port and the kernel log keep the messages. A panic takes a clean screen.
 
