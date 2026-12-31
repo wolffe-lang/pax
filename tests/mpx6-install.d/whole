@@ -13,6 +13,15 @@ if [ "${2:-}" = platforms ]; then
     export PAX_OVMF_CODE PAX_OVMF_VARS
 fi
 work=$(cd "$1" && pwd)
+# Under sudo what is built and read here belongs to root, some of it closed to everybody else (the root's lost+found,
+# files with the owner's modes), and the job's step that keeps the logs walks it as an ordinary user: given back,
+# whatever the rows said.
+give_back() {
+    [ "$(id -u)" = 0 ] && [ -n "${SUDO_UID:-}" ] || return 0
+    chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$work"
+    chmod -R u+rwX "$work"
+}
+trap give_back EXIT
 export PAX_WOLF PAX_CACHE
 PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
 "$PAX_ROOT/tools/fetch-limine"
