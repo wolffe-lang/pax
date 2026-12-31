@@ -138,7 +138,7 @@ fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> (str, str) {
 
 fn kept_because(d: Disk) -> str {
     if d.live { return "the boot stick" }
-    if d.reason.len == 0 { return "not the disk chosen" }
+    if d.reason.len == 0 || d.open { return "not the disk chosen" }
     d.reason
 }
 
@@ -174,8 +174,14 @@ fn print_disk(d: DiskFacts, erased: bool, because: str) {
 fn choices_main(disks: List[Disk]) -> int {
     print("{{\"v\":1,\"record\":\"choices\"}}")
     for d in disks {
-        let can = d.reason.len == 0
-        let because = if can then "on the install allow-list" else d.reason
+        let can = d.reason.len == 0 || d.open
+        let because = if d.open {
+            "the install allow-list names no disk, so a person can confirm it"
+        } else if can {
+            "on the install allow-list"
+        } else {
+            d.reason
+        }
         print_facts(disk_facts(d.target), "\"can\":{can},\"because\":{reader.quoted(because)}", "")
     }
     print("{{\"v\":1,\"record\":\"end\",\"disks\":{disks.len}}}")
@@ -290,9 +296,11 @@ fn review_main(
         running_root: false,
     }
     var why = "no such disk"
+    var confirm = "list"
     for d in disks {
         if d.target.name == target {
-            why = d.reason
+            why = if d.open then "" else d.reason
+            if d.open { confirm = "person" }
             chosen = copy d.target
         }
     }
@@ -308,7 +316,7 @@ fn review_main(
     let facts = disk_facts(chosen)
     let q = reader.quoted
     print(
-        "{{\"v\":1,\"record\":\"review\",\"id\":\"{review_id(facts)}\",\"profile\":{q(p.profile)},\"games\":{p.games}}}",
+        "{{\"v\":1,\"record\":\"review\",\"id\":\"{review_id(facts)}\",\"profile\":{q(p.profile)},\"games\":{p.games},\"confirm\":\"{confirm}\"}}",
     )
     print_disk(facts, true, "the disk chosen")
     for d in disks {
