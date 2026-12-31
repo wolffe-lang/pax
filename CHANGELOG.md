@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Kernel messages leave a session’s screen alone.** A warning or a program exit no longer overwrites a prompt,
+  editor or terminal multiplexer. The serial port and the kernel log keep the messages. A panic takes a clean screen.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.

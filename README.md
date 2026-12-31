@@ -920,13 +920,13 @@ empty at every boot (the boot's own console is kept apart: [When a boot goes bla
   distribution's dmesg says it.
 - **Programs** read the same records from `/dev/kmsg` (one record a read, `PRI,SEQ,USEC,-;TEXT`) and `syslog(2)`,
   as on Linux, and root may add one: `echo '<4>a warning' | sudo tee /dev/kmsg`.
-- **What reaches the screen.** With `quiet` on the kernel command line (every shipped image and every installed
-  system boots with it), once the first program has started only warnings and worse are drawn on the screen. A
-  program's ordinary life (its exit, its end by a signal such as a pipeline's SIGPIPE or Ctrl-C's SIGINT, its
-  fault) is information, level 6, and stays off it, so work over ssh no longer draws over the console's prompt;
-  the serial port and `dmesg` still have every line. `sudo dmesg -n 8` draws every line again until the next
-  boot, `loglevel=N` on the kernel command line sets the level from the start, and `/proc/sys/kernel/printk`
-  shows it.
+- **What reaches the screen.** While a session owns the console, kernel messages never draw over its prompt or
+  applications. They still go to the serial port and the ring. A fatal kernel error takes a clean screen for its
+  own report. Ownership begins when the console becomes a session’s controlling terminal and ends when that
+  session gives it up. A desktop or a change of foreground job does not release the terminal.
+- **Without an owner**, the console level decides which messages appear. `quiet` selects warnings and worse when
+  the first program starts. `loglevel=N` selects the level at boot; `sudo dmesg -n 8` selects every level and
+  `/proc/sys/kernel/printk` shows the setting. None of these makes a message overwrite an owned screen.
 - **USB interface refusals.** When another pointer is already working, a refused pointer interface is
   information, level 6: `sudo dmesg` keeps the unchanged reason without drawing over a quiet console login.
   With no working pointer, the refusal is an error, level 3; device enumeration failures are errors too.
@@ -936,7 +936,7 @@ empty at every boot (the boot's own console is kept apart: [When a boot goes bla
 
 `tests/mpx5-kmsg` holds `/dev/kmsg` and `syslog(2)` to a real Linux's answers for the same probe, root and user;
 `tests/mpx5-burrowd` B40-B43 hold the installed shape: a pipeline's SIGPIPE over ssh leaves the console's screen
-as it was, root's `dmesg` shows the line with its time, pax's `dmesg` is refused, and a warning is still drawn.
+as it was, root's `dmesg` shows the line with its time, pax's `dmesg` is refused, and a warning written over ssh leaves the prompt intact.
 
 ## The system's logs
 

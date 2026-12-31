@@ -1,5 +1,11 @@
 # SOURCES — what each change was written from
 
+## Console ownership
+
+- PAX’s session and foreground group table in `kernel/sched`, the line writer in `kernel/log`, the record ring
+  in `kernel/kmsg` and the display handover in `kernel/screen`. The guest compares framebuffer captures across a
+  warning and a child exit with the corresponding serial bytes and `/dev/kmsg` records. No other kernel source.
+
 ## Upgrade preflight
 
 - The Microsoft FAT specification (directory entries, long names, chains and cluster counts) and PAX's
