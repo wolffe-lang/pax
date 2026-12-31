@@ -30,6 +30,7 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 HOLD_MS. A wait for the disk under the lock holds up every processor that long. `close` and `umount`
                 (the mapping and the file closed, the volume unmounted) still write back under the lock: MEASURED, not
                 judged, unless the call itself fails.
+                CF-hold-copy-one: the copy into free space in pieces of one block, each write a request of its own.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
                 last. A sync that goes on where it was must not take the pages behind it for clean. The
@@ -94,6 +95,7 @@ ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for ki
 ROWS += [("CF-late-ext4-linux", "linux", "ext4", "late", "whole", "late")]
 ROWS += [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "slow") for fs in ("ext4", "ext3") for kind in TWO]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "slow") for kind in TWO]
+ROWS += [("CF-hold-copy-one-ext4", "pax", "ext4", "hold-copy", "one", "iops")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 # one row of each kind of write with each block awaited as it is written (the fstab's `sync`); every other row writes back
 THROUGH = "-written-through"
@@ -462,6 +464,8 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         why = judge_nospace(text, rc)
     elif kind in OURS:
         why = OURS[kind](text, rc)
+        if not re.search(r"^CF umount errno=0$", text, re.M):
+            why.append("the volume was not unmounted")
         if who == "linux" and kind == "position" and re.search(r"^CF position .*$", text, re.M):
             measured, why = f"judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", []
         print(f"NOTE {name} " + " | ".join(re.findall(rf"^CF ({kind} .*)$", text, re.M)), flush=True)
@@ -522,13 +526,13 @@ def said_well(kind, limit):
         return f"CF hold {kind[5:]} errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\nCF end\n"
     return {"map": "CF synced msync=0 fsync=0\n",
             "nospace": "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n",
-            "shrink": "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF end\n",
-            "cut": "CF cut errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF end\n",
-            "offsets": "CF offsets errno=0 bytes=9 of=9 moved=1 from=9 to=9 length=9 wrong=-1\nCF end\n",
-            "position": "CF position errno=0 bytes=9 of=9 written=1 page=4 length=4105 wrong=-1\nCF end\n",
-            "self": "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF end\n",
+            "shrink": "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "cut": "CF cut errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "offsets": "CF offsets errno=0 bytes=9 of=9 moved=1 from=9 to=9 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "position": "CF position errno=0 bytes=9 of=9 written=1 page=4 length=4105 wrong=-1\nCF umount errno=0\nCF end\n",
+            "self": "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF umount errno=0\nCF end\n",
             "sibling": "CF sibling copying=0 errno=0 calls=0 bytes=0 asked=9 late=1 most_us=40000\n"
-                       "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=1 most_us=40000\nCF end\n"}[kind]
+                       "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=1 most_us=40000\nCF umount errno=0\nCF end\n"}[kind]
 
 
 def rehearse():
@@ -652,9 +656,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 71
+    assert len(source(SRC)) == SRC and len(ROWS) == 72
     rehearse()
-    print("PASS CF-selftest: the judges, and seventy-one rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy-two rows from end to end with no machine")
 
 
 if __name__ == "__main__":
