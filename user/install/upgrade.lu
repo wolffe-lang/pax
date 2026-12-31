@@ -65,6 +65,7 @@
 //! any write. The record goes to both logs where the typed line would, and
 //! the run ends without asking to reboot (`pax-upgrade apply` decides).
 
+use std.str
 use std.x.crypto.sha2
 
 const TARGET_ROOT: str = "/mnt/target"
@@ -595,6 +596,8 @@ fn append_text(path: str, text: str) -> () ! {io} {
 fn flush_up(mut lg: Log, tlog: str) {
     if tlog.len != 0 && lg.pending.len != 0 {
         append_text(tlog, lg.pending) else |_| { print("target log: an append to {tlog} failed") }
+        // With no stick log nothing else empties this: it would be appended again, whole, at the next step.
+        if !lg.on { lg.pending = "" }
     }
     flush_log(mut lg)
 }
@@ -1221,7 +1224,10 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     flush_log(mut lg)
-    for a in p.acts { note(mut lg, "{a.op} {a.path}") }
+    // One note of the whole plan: a note a path grows what is pending as the paths squared.
+    var planned = List[str]()
+    for a in p.acts { (mut planned).push("{a.op} {a.path}") }
+    if planned.len != 0 { note(mut lg, str.join("\n", planned)) }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
     if empty && !resuming && same_image(old, new) {

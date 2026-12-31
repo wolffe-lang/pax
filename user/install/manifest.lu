@@ -21,6 +21,7 @@
 //! tools/install-manifest writes the same lines from a stick's archive
 //! (a baseline for an install made before manifests).
 
+use std.str
 use std.x.crypto.sha2
 
 const MANIFEST_DIR: str = "/etc/pax-install"
@@ -72,9 +73,11 @@ fn row_text(r: Row) -> str {
 }
 
 fn manifest_text(m: Manifest) -> str {
-    var s = "pax-install manifest v1\ncommit {m.commit}\nkernel {m.kernel}\nrelease {m.release}\nfiles {m.files}\nsource {m.source}\n"
-    for r in m.rows { s += row_text(r) }
-    s
+    // Joined once: a string grown a row at a time keeps every shorter copy, and memory goes as the rows squared.
+    var parts = List[str]()
+    (mut parts).push("pax-install manifest v1\ncommit {m.commit}\nkernel {m.kernel}\nrelease {m.release}\nfiles {m.files}\nsource {m.source}\n")
+    for r in m.rows { (mut parts).push(row_text(r)) }
+    str.join("", parts)
 }
 
 fn octal_value(s: str) -> int ! {invalid} {
