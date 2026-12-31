@@ -159,6 +159,27 @@ class Session:
         self.step(row, 3, got[3].encode())
 
     def stuck(self):
+        if 'clock' in self.f:
+            # Supply the displayed bytes independently of ConsoleLog: an
+            # unowned boot report must be visible, a later one's wire bytes
+            # must not be fed into the grid. A second line shifts the rows.
+            report = (b'testwords: the TSC runs at 2693573668 Hz against kernel/clock over '
+                      b'1000 ms (a test kernel): the known hold is timed at it\r\n')
+            start = b'PAX: the console\r\n'
+            run = b'run 1: /bin/displayprobe stuck\r\n'
+            exec_line = b'user: exec pid 1 cr3 0x01 entry 0x02\r\n'
+            step = b'DPYSTEP back-stuck 1\r\n'
+            self.log = start + report + run + exec_line + report + step
+            self.dump('back-stuck', 1)
+            visible = start + (b'' if self.f['clock'] == 'omit' else report) + run
+            visible += (report if self.f['clock'] == 'draw' else b'') + step
+            glyphs = ds.REF['font_glyphs']()
+            term = ds.REF['Term'](ds.W // 8, ds.H // 16)
+            for byte in visible:
+                term.feed(byte)
+            self.dumps['back-stuck-1.ppm'] = bytes(render(term, glyphs, ds.W, ds.H))
+            self.line('DPYDONE')
+            return
         self.step('back-stuck', 0)
         self.back('ended')
         self.step('back-stuck', 1, wait=self.f.get('wait', .9))
@@ -284,6 +305,9 @@ CASES = [
 ]
 ONES = [
     ('stuck', 'stuck', {}, set()),
+    ('stuck: clock report follows ownership', 'stuck', dict(clock='correct'), set()),
+    ('stuck: unowned clock report dropped', 'stuck', dict(clock='omit'), {'back-stuck'}),
+    ('stuck: owned clock report drawn', 'stuck', dict(clock='draw'), {'back-stuck'}),
     ('stuck: a pixel left', 'stuck', dict(dump={('back-stuck', 1): corner}), {'back-stuck'}),
     ('stuck: only after they left', 'stuck', dict(wait=8.4), {'back-stuck'}),
     ('early', 'early', {}, set()),
