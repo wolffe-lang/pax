@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The full-cache rows (CF): files written faster than their disk takes them,
+# by the copy calls and through a shared mapping, on ext4 and ext3.
+# tests/mpx6-ext2.d/full-cache.py says what each row is and holds every
+# expectation.
+#
+#   full-cache-row build WORK [KERNEL.elf]   the static program and the kernel
+#   full-cache-row run WORK [ROW...]         every row, or those named
+#
+# PAX_LINUX_KERNEL names the Linux kernel of the control (its virtio block
+# driver and ext4 built in). mke2fs, debugfs and e2fsck come from PATH.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" -ge 2 ] || die 'full-cache-row build|run WORK [KERNEL.elf|ROW...]'
+mode=$1 work=$2
+shift 2
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+D=$PAX_ROOT/tests/mpx6-ext2.d
+case $mode in
+build)
+    need cc readelf
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/full-cache.c" -o "$work/full-cache"
+    readelf -lW "$work/full-cache" > "$work/full-cache.segments"
+    if grep -q INTERP "$work/full-cache.segments"; then die 'the program is not static'; fi
+    "$PAX_ROOT/tools/fetch-limine"
+    kernel=${1:-}
+    if [ -z "$kernel" ]; then
+        export PAX_WOLF
+        PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+        kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel")
+    fi
+    cp "$kernel" "$work/kernel.elf"
+    ;;
+run)
+    need python3 qemu-system-x86_64
+    python3 -I -B "$D/full-cache.py" selftest
+    python3 -I -B "$D/full-cache.py" run "$PAX_ROOT" "$work" "$@"
+    ;;
+*) die 'full-cache-row takes build or run' ;;
+esac
