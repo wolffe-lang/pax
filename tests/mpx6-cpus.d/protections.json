@@ -42,7 +42,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/block/block.lu:3299",
+    "site": "kernel/block/block.lu:3306",
     "function": "gap",
     "protection": "pax#849: a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
     "needed": "none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the retake (klock.take_after_call) follows at once and the disk is pumped under it"
@@ -966,19 +966,19 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/pci/pci.lu:125",
+    "site": "kernel/pci/pci.lu:156",
     "function": "read32",
     "protection": "configuration-address port plus configuration-data port transaction",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/pci/pci.lu:139",
+    "site": "kernel/pci/pci.lu:170",
     "function": "write32",
     "protection": "configuration-address port plus configuration-data port transaction",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/pci/pci.lu:151",
+    "site": "kernel/pci/pci.lu:182",
     "function": "write8",
     "protection": "configuration-address port plus configuration-data port transaction",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"

@@ -71,6 +71,20 @@
   ],
   [
     "global",
+    "kernel/ahci/ahci.lu",
+    126,
+    "<module>",
+    "var left_ctl: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/ahci/ahci.lu",
+    127,
+    "<module>",
+    "var left_disk: u64 = 0"
+  ],
+  [
+    "global",
     "kernel/apic/apic.lu",
     61,
     "<module>",
@@ -163,7 +177,7 @@
   [
     "irq-save",
     "kernel/block/block.lu",
-    3299,
+    3306,
     "gap",
     "let _off = unsafe { pax_irq_save() }"
   ],
@@ -2149,6 +2163,13 @@
     "var nunits: u64 = 0"
   ],
   [
+    "global",
+    "kernel/nvme/nvme.lu",
+    293,
+    "<module>",
+    "var left: u64 = 0"
+  ],
+  [
     "tlb",
     "kernel/paging/paging.lu",
     231,
@@ -2212,23 +2233,44 @@
     "let s = sync.acquire(sync.console())"
   ],
   [
+    "global",
+    "kernel/pci/pci.lu",
+    111,
+    "<module>",
+    "var left: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/pci/pci.lu",
+    112,
+    "<module>",
+    "var left_first: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/pci/pci.lu",
+    113,
+    "<module>",
+    "var left_disks: u64 = 0"
+  ],
+  [
     "irq-save",
     "kernel/pci/pci.lu",
-    125,
+    156,
     "read32",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/pci/pci.lu",
-    139,
+    170,
     "write32",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/pci/pci.lu",
-    151,
+    182,
     "write8",
     "let flags = sync.irq_save()"
   ],
@@ -3274,6 +3316,13 @@
     205,
     "<module>",
     "var ndisks: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/vblk/vblk.lu",
+    212,
+    "<module>",
+    "var left: u64 = 0"
   ],
   [
     "mapping-change",
