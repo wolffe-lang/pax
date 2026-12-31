@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# finish-mount WORK: cut the power in the middle of an installed root's renames, then boot the program that
+# would finish them as the initramfs of the stick's upgrade entry does (finish-mount.py).
+# Needs qemu, xorriso, e2fsprogs and, to be quick, /dev/kvm.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ $# = 1 ] || die 'usage: finish-mount WORK'
+need python3 mke2fs debugfs e2fsck qemu-system-x86_64 xorriso
+mkdir -p "$1"
+work=$(cd "$1" && pwd)
+export PAX_WOLF PAX_CACHE
+PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+"$PAX_ROOT/tools/fetch-limine"
+"$PAX_ROOT/tools/mkinstall" "$work/bin" finish-mount
+kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel" | tail -n 1)
+python3 -I -B "$PAX_ROOT/tests/mpx6-install.d/finish-mount.py" "$PAX_ROOT" "$work" "$kernel" "$work/bin/pax-finish-mount"

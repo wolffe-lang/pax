@@ -1,0 +1,122 @@
+//! Whether the upgrade entry's mount takes an installed root that a power
+//! cut left unclean, and whether renames prepared before the cut can be
+//! finished on it (tests/mpx6-install.d/finish-mount.py). One program for
+//! both boots, run from the initramfs with the disk at /mnt/target.
+//!
+//! The first boot finds no `/t/ready`: it writes every file and, beside it,
+//! the new version as `PATH.pax-tmp`, syncs, then renames them into place
+//! one by one with unsynced writes between, until the power is cut. The
+//! next finds `ready` and finishes: a path already new is done, one whose
+//! temporary is whole is renamed, anything else is a failure by name.
+
+const T: str = "/mnt/target/t"
+
+const FILES: int = 240
+
+fn name(i: int) -> str { "{T}/d{i % 3}/f{i}" }
+
+fn body(tag: str, i: int) -> str {
+    var s = "{tag} {i}\n"
+    for _k in 0..11 { s += s }
+    s
+}
+
+fn put(path: str, text: str) -> () ! {io} {
+    let fd = fs_open_perm(path, 1, 420) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    fs_write_chunk(fd, text.bytes()) else |_| { return io }
+}
+
+fn sync_at(path: str) -> () ! {io} {
+    let fd = fs_open(path) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    fs_sync(fd) else |_| { return io }
+}
+
+fn holds(path: str, text: str) -> bool {
+    let have = fs_read_text(path) else |_| { return false }
+    have == text
+}
+
+fn cut_me() -> () ! {io} {
+    for d in 0..3 {
+        fs_create_dir_mode("{T}/d{d}", 493) else |_| { return io }
+    }
+    for i in 0..FILES {
+        put(name(i), body("old", i))?
+        put("{name(i)}.pax-tmp", body("new", i))?
+    }
+    put("{T}/ready", "ready\n")?
+    sync_at("{T}/ready")?
+    print("CUT prepared")
+    for i in 0..FILES {
+        fs_rename("{name(i)}.pax-tmp", name(i)) else |_| { return io }
+        region turn {
+            put("{T}/junk{i % 8}", body("junk", i))?
+        }
+        if i % 16 == 15 { sync_at("{T}/junk{i % 8}")? }
+        print("CUT renamed {i}")
+    }
+    var n = 0
+    loop {
+        region turn {
+            put("{T}/junk{n % 8}", body("junk", n))?
+        }
+        n += 1
+        if n % 16 == 0 { print("CUT junk {n}") }
+    }
+}
+
+fn finish() -> int {
+    var done = 0
+    var pending = 0
+    var bad = 0
+    for i in 0..FILES {
+        region turn {
+            let want = body("new", i)
+            if holds(name(i), want) {
+                done += 1
+            } else if holds("{name(i)}.pax-tmp", want) {
+                fs_rename("{name(i)}.pax-tmp", name(i)) else |_| {
+                    print("FAIL F-rename: {name(i)}")
+                    bad += 1
+                }
+                pending += 1
+            } else {
+                print("FAIL F-neither: {name(i)} is not new and its temporary is not whole")
+                bad += 1
+            }
+        }
+    }
+    sync_at("{T}/ready") else |_| {
+        print("FAIL F-sync")
+        bad += 1
+    }
+    for i in 0..FILES {
+        region turn {
+            if !holds(name(i), body("new", i)) {
+                print("FAIL F-after: {name(i)} is not the new file")
+                bad += 1
+            }
+        }
+    }
+    if bad != 0 {
+        print("FAIL finish-mount: {bad} (already new {done}, renamed now {pending})")
+        return 1
+    }
+    print("PASS finish-mount: {FILES} new (already new {done}, renamed now {pending})")
+    0
+}
+
+fn main() -> int {
+    if !fs_exists(T) {
+        print("FAIL F-mount: nothing at {T}: the root was not mounted")
+        return 1
+    }
+    if fs_exists("{T}/ready") { return finish() }
+    cut_me() else |_| {
+        print("FAIL F-write: the first boot could not write")
+        return 1
+    }
+    0
+}

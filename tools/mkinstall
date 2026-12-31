@@ -6,6 +6,7 @@
 # `upgrade-read`: the upgrade on a target it cannot read, its TARGET_ROOT a scratch directory.
 # `upgrade-read-guest`: the same reads on a damaged disk, run inside PAX.
 # `upgrade-borrowed-guest`: tmp_of on a disk whose file has an uncounted second name, run inside PAX.
+# `finish-mount`: the program of the cut-then-finish row, alone.
 # `upgrade-impact`: the shared release and path comparison, without an installed disk.
 # `progress-guest`: the guest row that runs the whole apply with a progress listener.
 set -euo pipefail
@@ -19,7 +20,7 @@ fi
 case $mode in
     install) entry=user/install/main.lu ;;
     upgrade) entry=user/install/pax-upgrade/main.lu ;;
-    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-read|upgrade-read-guest|upgrade-borrowed-guest|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check|progress-guest)
+    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-read|upgrade-read-guest|upgrade-borrowed-guest|finish-mount|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check|progress-guest)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
 esac
@@ -38,6 +39,8 @@ printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod 755 "$w/bin/cc"
 if [ "$mode" = planner ]; then
     cp "$PAX_ROOT/user/install/plan.lu" "$PAX_ROOT/user/install/layout.lu" "$w/src/"
+    cp "$PAX_ROOT/$entry" "$w/src/main.lu"
+elif [ "$mode" = finish-mount ]; then
     cp "$PAX_ROOT/$entry" "$w/src/main.lu"
 elif [ "$mode" = upgrade-impact ]; then
     cp "$PAX_ROOT/user/install/upgrade-impact.lu" "$w/src/"
