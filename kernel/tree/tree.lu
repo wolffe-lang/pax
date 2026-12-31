@@ -3399,6 +3399,18 @@ fn vmake(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
         return neg(ENOENT)
     }
     let t = now()
+    let h = volume.name_begin(v, vino(d), false, t) // pax#1172: the inode and its name are one transaction
+    if failed(h) {
+        return h
+    }
+    let r = vmake_made(d, name, len, m, uid, gid, t)
+    volume.name_end(v)
+    r
+}
+
+/// `vmake`'s changes, the name known to be free.
+fn vmake_made(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
+    let v = vol(d)
     let ino = volume.ialloc(v, vino(d), m, uid, gid, t)
     if failed(ino) {
         return ino
@@ -3440,6 +3452,18 @@ fn vmkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
         return neg(EMLINK)
     }
     let t = now()
+    let h = volume.name_begin(v, vino(d), false, t) // pax#1172: as `vmake`
+    if failed(h) {
+        return h
+    }
+    let r = vmkdir_made(d, name, len, perm, uid, gid, t)
+    volume.name_end(v)
+    r
+}
+
+/// `vmkdir`'s changes, the name known to be free.
+fn vmkdir_made(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64, t: u64) -> u64 {
+    let v = vol(d)
     let ino = volume.ialloc(v, vino(d), S_IFDIR | (perm & 0xfff), uid, gid, t)
     if failed(ino) {
         return ino
@@ -3485,7 +3509,7 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
     }
     let t = now()
     // pax#927: the inode, its target and its name are one transaction
-    let h = volume.name_begin(v, tlen >= 60, t)
+    let h = volume.name_begin(v, vino(d), tlen >= 60, t)
     if failed(h) {
         return h
     }
@@ -3536,11 +3560,16 @@ fn vlink(d: u64, name: u64, len: u64, i: u64) -> u64 {
     if ig(i, I_NLINK) >= volume.LINK_MAX {
         return neg(EMLINK)
     }
+    let t = now()
+    let h = volume.name_begin(v, vino(d), false, t) // pax#1172: room for the name, nothing changed yet
+    if failed(h) {
+        return h
+    }
     let r = volume.add(v, vino(d), name, len, vino(i), volume.ftype(ig(i, I_MODE)))
+    volume.name_end(v)
     if failed(r) {
         return r
     }
-    let t = now()
     vset_nlink(i, ig(i, I_NLINK) + 1)
     volume.touch(v, vino(i), volume.T_CTIME, t)
     vwords(v, vino(i)) // px267 step 1: the node's read words follow the inode
@@ -3704,7 +3733,12 @@ fn vrename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
         if dir && od != nd && ig(nd, I_NLINK) >= volume.LINK_MAX {
             return neg(EMLINK)
         }
+        let h = volume.name_begin(v, vino(nd), false, now()) // pax#1172: as `vlink`
+        if failed(h) {
+            return h
+        }
         let r = volume.add(v, vino(nd), nn, nl, n, ft)
+        volume.name_end(v)
         if failed(r) {
             return r
         }

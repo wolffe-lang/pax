@@ -79,7 +79,8 @@
 //! (kernel/journal's shared profile, `x_share`: a change outside an
 //! operation, directories, old block-mapped files and inode fields, joins
 //! the running transaction as on ext3); a directory made here stays block
-//! mapped, and a directory Linux made with extents is not grown. Without a
+//! mapped, and a directory Linux made with extents grows by the same steps,
+//! the whole naming call in one transaction (`name_begin`). Without a
 //! journal, or with other block sizes, the mount is read-only whatever it
 //! asked (a read-write remount is -EROFS) and writes nothing but recovery.
 //! An inode with EXTENTS_FL (0x80000) maps through its tree; one without it
@@ -4075,7 +4076,7 @@ pub fn arrived(v: u64, ino: u64, off: u64, need: u64, all: bool) -> u64 {
 /// its indirect blocks made when missing; a whole block or a new one is
 /// not read first. The caller copies the bytes in and calls `wrote`.
 /// (0, 0, 0) when no block could be had (-ENOSPC or -EIO: `no_block` says).
-/// X2b: an extent file's block is the extent writer's (`xw_span`: one
+/// X2b: an extent file's block, or an extent directory's (one another system made), is the extent writer's (`xw_span`: one
 /// admitted step when it is missing or uninitialized, the size raised in
 /// it to the bytes' end; `now` the time of a commit the admission makes
 /// between operations); a block it made or initialized starts as zeros.
@@ -4085,17 +4086,6 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     let n = if want < b - o { want } else { b - o }
     let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
     let xd = x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0
-    if xd && r16(x + I_MODE) & S_IFMT == S_IFDIR {
-        // An extent directory another system made is not grown here (X2c): said by name; the
-        // caller answers -ENOSPC.
-        log.put("ext2: ")
-        block.put_name(vw(v, V_DEV))
-        log.put(": directory ")
-        log.dec(ino as int)
-        log.put(" is extent-mapped: growing it is not served yet, -ENOSPC")
-        log.end()
-        return (0, 0, 0)
-    }
     let (blk, made) = if xd { xw_span(v, ino, off / b, off + n, now) } else { bmap(v, ino, off / b, true) }
     if blk == BAD || blk == 0 {
         return (0, 0, 0)
@@ -4123,19 +4113,10 @@ pub fn full(v: u64) -> bool {
     statfs(v, 2) == 0 || vw(v, V_NOSPACE) != 0
 }
 
-/// Why `wspan` gave inode `ino` no new block: -ENOSPC when the volume is
-/// `full`, or when `ino` is an extent-mapped directory, which `wspan` does
-/// not grow (said there by name, X2c); -EIO otherwise (pax#926: a block of
-/// its map or the block itself could not be read).
-fn no_block(v: u64, ino: u64) -> u64 {
-    if full(v) {
-        return neg(ENOSPC)
-    }
-    let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
-    if x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0 && r16(x + I_MODE) & S_IFMT == S_IFDIR {
-        return neg(ENOSPC)
-    }
-    neg(EIO)
+/// Why `wspan` gave no new block: -ENOSPC when the volume is `full`; -EIO otherwise (pax#926: a block of
+/// the map or the block itself could not be read).
+fn no_block(v: u64) -> u64 {
+    if full(v) { neg(ENOSPC) } else { neg(EIO) }
 }
 
 /// Free the pointers from slot `from` on of the indirect block `blk` at
@@ -4457,7 +4438,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     }
     let (dst, c, blk) = wspan(v, ino, 0, n, now)
     if c == 0 {
-        return no_block(v, ino) // -ENOSPC for a full volume or a directory not grown here, else -EIO
+        return no_block(v) // -ENOSPC for a full volume, else -EIO
     }
     copy_bytes(dst, src, c)
     dirty(v, blk, C_LINK, dst) // px68: a link's block is metadata (journalled)
@@ -4470,12 +4451,29 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
 /// block's bitmap and descriptor block).
 const NAME_BLOCKS: u64 = 8
 
-/// pax#927: a call that makes an inode and then its name begins on volume `v`: the running transaction has room for
-/// all of it, or is committed now (`now`, nanoseconds), and nothing commits before `name_end`. A target's block that
-/// only a commit would make free is made so here too. `blk`: the call needs such a block; without one, and on a
-/// volume without extent trees, no step is admitted and nothing is to do. 0 or -errno, nothing changed.
-pub fn name_begin(v: u64, blk: bool, now: u64) -> u64 {
-    if !blk || vw(v, V_EXT) == 0 || !journal.active(v) {
+/// pax#927: a call that puts a name in directory `d` of volume `v` begins: the running transaction has room for all
+/// of it, or is committed now (`now`, nanoseconds), and nothing commits before `name_end`. Blocks the call may take
+/// that only a commit would make free are made so here too. `blk`: the call takes a block for a link's target. An
+/// extent directory may take one for the name and one a level for its tree. Without either, and on a volume without
+/// extent trees, no step is admitted and nothing is to do. 0 or -errno, nothing changed.
+pub fn name_begin(v: u64, d: u64, blk: bool, now: u64) -> u64 {
+    if vw(v, V_EXT) == 0 || !journal.active(v) {
+        return 0
+    }
+    let a = inode(v, d)
+    if a == 0 {
+        return neg(EIO)
+    }
+    var blocks: u64 = NAME_BLOCKS
+    var want: u64 = 2 // a target's or a new directory's first
+    if r32(a + I_FLAGS) & EXTENTS_FL != 0 {
+        // the directory's table block, its tree's path, the new block's bitmap and descriptor block, and for each
+        // tree block made (one a level, one more when the root moves) the block, its bitmap and its descriptor block
+        let deep = r16(a + I_BLOCK + 6)
+        let depth = if deep > 5 { 5 } else { deep }
+        blocks += 3 + depth + 3 * (depth + 1)
+        want += depth + 2
+    } else if !blk {
         return 0
     }
     if journal.x_guards(v) {
@@ -4483,13 +4481,23 @@ pub fn name_begin(v: u64, blk: bool, now: u64) -> u64 {
         if pa == 0 {
             return neg(ENOMEM)
         }
-        let q = xw_find(v, vw(v, V_CURSOR), 1, pa + frames.hhdm())
+        let p = pa + frames.hhdm()
+        var n: u64 = 0
+        while n < want {
+            let q = xw_find(v, vw(v, V_CURSOR), 1, p)
+            if q == 0 {
+                break
+            }
+            n += 1
+            w32(p + XW_N + n * 4, q)
+            w32(p + XW_N, n)
+        }
         frames.free(pa)
-        if q == 0 && !journal.x_free_commit(v, now) {
+        if n < want && !journal.x_free_commit(v, now) {
             return neg(EIO)
         }
     }
-    journal.x_hold(v, NAME_BLOCKS, now)
+    journal.x_hold(v, blocks, now)
 }
 
 /// pax#927: the call `name_begin` began is over, whatever came of it.
@@ -5320,9 +5328,14 @@ fn add_records(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     if sr != 0 {
         return sr
     }
-    let (dst, c, blk) = wspan(v, d, nb * b, b, 0) // a directory's block: never an admitted step (X2b)
+    if (nb + 1) * b > 0xffffffff {
+        return neg(ENOSPC) // a directory's size has 32 bits (inodes.rst)
+    }
+    // An extent directory's block is one admitted step, inside a call `name_begin` made room for: it commits nothing,
+    // so the time given it is never written.
+    let (dst, c, blk) = wspan(v, d, nb * b, b, 0)
     if c == 0 {
-        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
+        return no_block(v) // -ENOSPC for a full volume, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, ino)
@@ -5472,7 +5485,7 @@ fn make_dir_records(v: u64, d: u64, parent: u64) -> u64 {
     let b = bs(v)
     let (dst, c, blk) = wspan(v, d, 0, b, 0) // as `add`'s
     if c == 0 {
-        return no_block(v, d) // -ENOSPC for a full volume or a directory not grown here, else -EIO
+        return no_block(v) // -ENOSPC for a full volume, else -EIO
     }
     zero_bytes(dst, b)
     w32(dst, d)
@@ -6016,7 +6029,7 @@ fn xw_read_node(v: u64, blk: u64) -> u64 {
     a
 }
 
-/// The path to logical block `f` of inode `ino` (a regular file or slow link with EXTENTS_FL) into `p`:
+/// The path to logical block `f` of inode `ino` (a file, directory or slow link with EXTENTS_FL) into `p`:
 /// each level's block, entries, eh_max and the entry taken (the last whose key is at most `f`, else
 /// the first); at the leaf, what `f` is and the entries beside it. Each node is checked whole before its
 /// child is read, as `xmap` checks it. 0; -EINVAL (no such file), -EUCLEAN (damage), -EIO (a read).
@@ -6027,7 +6040,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
     }
     // X2b: a slow link made on an extent volume is extent-mapped too (its one block, as a file's)
     let kind = r16(a + I_MODE) & S_IFMT
-    if (kind != S_IFREG && kind != S_IFLNK) || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
+    if (kind != S_IFREG && kind != S_IFLNK && kind != S_IFDIR) || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
         return neg(EINVAL)
     }
     let first = vw(v, V_FIRST)

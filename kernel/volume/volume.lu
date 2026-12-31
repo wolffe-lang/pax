@@ -92,8 +92,8 @@ pub fn boundary(now: u64) -> u64 {
 }
 
 /// kernel/ext2's `name_begin`, as it is there (pax#927).
-pub fn name_begin(v: u64, blk: bool, now: u64) -> u64 {
-    ext2.name_begin(v, blk, now)
+pub fn name_begin(v: u64, d: u64, blk: bool, now: u64) -> u64 {
+    ext2.name_begin(v, d, blk, now)
 }
 
 /// kernel/ext2's `name_end`, as it is there (pax#927).

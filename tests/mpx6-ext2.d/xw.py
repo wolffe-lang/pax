@@ -35,8 +35,8 @@ feature, an ext3 volume (XW-166-ext3: the same write through the same loop on
 the path X2b does not change, run alone at the base by XW_BOOTS=big3, the
 control that the answer is today's); XC is fresh, for the cut; XD is
 small, with /xdir an extent-mapped directory made by pinned debugfs whose one
-block a 20th long name would outgrow (XW-xdir: PAX does not grow a directory
-another system made extent-mapped, and says so by name with -ENOSPC); XU has
+block a 20th long name outgrows (XW-xdir: PAX gives a directory another system
+made extent-mapped its second block, mapped by its extents); XU has
 100 groups and /wide, one block in each of them set by pinned
 debugfs (XW-cut-unlink: an unlink whose freeing takes more than one step). XU's
 groups are the profile's own, eight times the block size in blocks: the only
@@ -509,15 +509,14 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         return r.failed
     if boot == "xdir":
         short, grow = first(obs, "wtext /mnt/xdir/s yes"), first(obs, f"wtext /mnt/xdir/{XDIR_NAMES[19]} no")
-        said = [l for l in text if re.match(r"^ext2: vda: directory \d+ is extent-mapped: growing it is not served", l)]
         ls, after = first(obs, "list /mnt/xdir"), first(obs, "file /mnt/after")
         xf, xs = stat_flags(t, image, "xdir"), dir_size(t, image, "xdir")
-        ok = (short["rc"] == 0 and (grow["rc"], grow["errno"]) == (-1, ENOSPC) and len(said) >= 1 and ls["rc"] == 0
-              and bytes_ok(after, b"yes\n") and xf is not None and bool(xf & EXTENTS_FL) and xs == 4096
-              and cat(t, image, "xdir/s") == b"yes\n" and rc == 0)
+        ok = (short["rc"] == 0 and grow["rc"] == 0 and ls["rc"] == 0 and ls.get("count") == "21"
+              and bytes_ok(after, b"yes\n") and xf is not None and bool(xf & EXTENTS_FL) and xs == 8192
+              and cat(t, image, "xdir/s") == b"yes\n" and cat(t, image, f"xdir/{XDIR_NAMES[19]}") == b"no\n" and rc == 0)
         r("xdir", ok, f"a short name in its block rc={short['rc']}/{short['errno']}, a name that needs a second block "
-          f"rc={grow['rc']}/{grow['errno']} (want ENOSPC), said {said[:1]}, xdir flags {xf} size {xs} (want one "
-          f"block, still extent-mapped), /after rc={after['rc']}, {fsck}")
+          f"rc={grow['rc']}/{grow['errno']}, {ls.get('count')} names, xdir flags {xf} size {xs} (want 21 names, two "
+          f"blocks, still extent-mapped), /after rc={after['rc']}, {fsck}")
         return r.failed
     if boot == "esplit":
         w = first(obs, f"wsparse /mnt/split {ES_RUNS} {ES_SEED}")
