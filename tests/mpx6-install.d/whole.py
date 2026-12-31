@@ -425,17 +425,55 @@ def classify(case, tree):
     return f'mixed ({len(not_old)} paths not old, e.g. {not_old[:2]}; {len(not_new)} not new, e.g. {not_new[:2]})'
 
 
+# What e2fsck says of a root that no cut or failed write may leave. What a cut does leave on an ext2 root (blocks
+# and inodes held that nothing names, counts above the names there are, the totals) is not among them.
+DAMAGE = re.compile(r'has deleted/unused inode|[Mm]ultiply-claimed|[Ii]llegal |has an invalid|invalid inode number|'
+                    r'Inode bitmap differences:[^\n]*\+|Block bitmap differences:[^\n]*\+|'
+                    r'is a link to directory')
+
+
+def unsound(case, image):
+    """The root as it lies, its journal replayed and nothing else mended: '' or the first damage e2fsck names."""
+    copy = sparse(image, work / f'sound-{threading.get_ident()}.img')
+    part = f'{copy}?offset={ROOT_START}'
+    if case.profile != 'ext2':
+        subprocess.run(['e2fsck', '-y', '-E', 'journal_only', part], capture_output=True)
+    r = subprocess.run(['e2fsck', '-fn', part], capture_output=True)
+    copy.unlink()
+    said = r.stdout.decode(errors='replace')
+    if r.returncode >= 8:
+        return f'e2fsck exit {r.returncode}'
+    lines = said.splitlines()
+    for k, line in enumerate(lines):
+        if DAMAGE.search(line):
+            return line.strip()[:160]
+        low = re.search(r'ref count is (\d+), should be (\d+)', line)
+        if low and int(low.group(1)) < int(low.group(2)):
+            return line.strip()[:160]
+    return ''
+
+
+def judged(case, image):
+    """'old', 'new', 'mixed (...)', or 'damaged (...)' where the root is so only once e2fsck has mended it."""
+    why = unsound(case, image)
+    return f'damaged ({why})' if why else classify(case, read_root(image))
+
+
 def start_of(case, image, label):
-    """What a power-on finds: (class, switching, entries of the configuration, the boot's serial or '')."""
+    """What a power-on finds: (class, switching, entries of the configuration, the boot's serial or ''). A boot
+    that does not finish the upgrade it was started for is 'stuck', whatever a mended root would hold."""
     conf = esp_conf(image)
     if conf == case.installed_conf:
-        return classify(case, read_root(image)), False, 1, ''
+        return judged(case, image), False, 1, ''
     entries = len(re.findall(rb'(?m)^/', conf or b''))
     started = sparse(image, work / f'start-{threading.get_ident()}.img')
     text, epochs = boot(started, case.top / f'{label}.serial')
     for e in epochs:
         apply_epoch(started, e)
-    return classify(case, read_root(started)), True, entries, text
+    if esp_conf(started) != case.installed_conf:
+        said = [line.strip() for line in text.splitlines() if 'decided but not finished' in line]
+        return f'stuck ({said[-1][:160] if said else "no word of why"})', True, entries, text
+    return judged(case, started), True, entries, text
 
 
 def upgrade(case, label, refuse=b'', refuse_at=0, seen=None):
@@ -526,9 +564,9 @@ def cut_rows(case, epochs):
             continue
         cls = start_of(case, image, f'cut-{k}')[0]
         seen.append(cls.split()[0])
-        if cls.startswith('mixed'):
+        if cls.split()[0] not in ('old', 'new'):
             mixed.append((k, cls))
-    counts = {c: seen.count(c) for c in ('old', 'new', 'mixed')}
+    counts = {c: seen.count(c) for c in ('old', 'new', 'mixed', 'damaged', 'stuck')}
     row(f'{case.name}-cut', not mixed and bool(seen) and seen[-1] == 'new',
         f'{len(seen)} of {len(epochs)} durable points tried in {time.time() - began:.0f} s: {counts}; first mixed: {mixed[:1]}')
     row(f'{case.name}-readable', not unreadable, f'the tool cannot read the EFI partition after points {unreadable[:5]}')
@@ -831,11 +869,23 @@ def write_points(marks, total, most):
     return points, order
 
 
+def judge_control(case):
+    """The judge sees a name of a deleted inode, which a mending e2fsck takes away without a word: the installed
+    disk with one such name added."""
+    image = sparse(case.image, case.top / 'control.img')
+    run('debugfs', '-w', '-R', 'ln <30000> /t/ghost', f'{image}?offset={ROOT_START}')
+    mended, found = classify(case, read_root(image)), judged(case, image)
+    row(f'{case.name}-judge', found.startswith('damaged'),
+        f'a name of a deleted inode: after a mending e2fsck {mended.split()[0]}, judged {found[:120]}')
+    image.unlink()
+
+
 def writes_fail(name, most=120, budget=1800, **kw):
     """A bad sector from the Nth write of the upgrade on, N over a stated sample: the next start, on a disk
     that answers again, finds all old or all new, and an old one was said so."""
     try:
         case = Case(name, **kw)
+        judge_control(case)
         seen = {}
         began = time.time()
         upgrade(case, 'run', seen=seen)
@@ -848,13 +898,14 @@ def writes_fail(name, most=120, budget=1800, **kw):
         def one(n):
             fault, at = {}, time.time()
             text, _epochs, image = upgrade(case, f'w{n}', refuse_at=n, seen=fault)
-            cls = start_of(case, image, f'w{n}-start')[0].split()[0]
+            found = start_of(case, image, f'w{n}-start')[0]
+            cls = found.split()[0]
             image.unlink()
             for left in case.top.glob(f'w{n}[.-]*'):
                 left.unlink()
-            return n, cls, text, time.time() - at
+            return n, cls, text, time.time() - at, found
 
-        began, counts, mixed, silent, tried, costs = time.time(), {'old': 0, 'new': 0, 'mixed': 0}, [], [], 0, []
+        began, counts, mixed, silent, tried, costs = time.time(), dict.fromkeys(('old', 'new', 'mixed', 'damaged', 'stuck'), 0), [], [], 0, []
         with concurrent.futures.ThreadPoolExecutor(max_workers=side) as pool:
             waiting = list(order)
             running = set()
@@ -865,13 +916,13 @@ def writes_fail(name, most=120, budget=1800, **kw):
                     break
                 done, running = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
                 for job in done:
-                    n, cls, text, took = job.result()
+                    n, cls, text, took, found = job.result()
                     tried += 1
                     counts[cls] += 1
                     costs.append(took)
-                    if cls == 'mixed':
+                    if cls not in ('old', 'new'):
                         mixed.append(n)
-                        print(f'R {name} write {n}: the next start is mixed; {installer_said(text)}', flush=True)
+                        print(f'R {name} write {n}: the next start is {found}; {installer_said(text)}', flush=True)
                     elif cls == 'old' and SAID_OLD not in text and 'refused' not in text and 'not mounted' not in text:
                         silent.append(n)
                         print(f'R {name} write {n}: old, and not said; {installer_said(text)}', flush=True)
@@ -880,7 +931,7 @@ def writes_fail(name, most=120, budget=1800, **kw):
                               f'{sum(costs) / len(costs):.0f} s a point: {counts}', flush=True)
         said = (f'{tried} of a sample of {len(points)} writes (of {total}) failed in turn, {time.time() - began:.0f} s: '
                 f'{counts}')
-        row(f'{name}-writes', not mixed and tried > 0, f'{said}; mixed at {sorted(mixed)[:6]}')
+        row(f'{name}-writes', not mixed and tried > 0, f'{said}; neither old nor new at {len(mixed)}: {sorted(mixed)[:24]}')
         row(f'{name}-writes-said', not silent, f'old without saying so at {sorted(silent)[:6]}')
         row(f'{name}-writes-all', tried == len(points), f'the sample was finished: {tried} of {len(points)}')
     except Exception:
