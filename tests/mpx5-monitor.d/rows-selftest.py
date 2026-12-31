@@ -54,9 +54,10 @@ def good():
 
 def costs(us=9.0, made=1000):
     out = ['cost made %d' % made, 'monitor end']
-    for n in ('uptime', 'loadavg', 'stat', 'version', 'self/statm'):
+    for n in ('uptime', 'loadavg', 'stat', 'version', 'self/statm', 'self/status'):
         for t in (1, 1000):
-            out.append('cost /proc/%s threads %d bytes 9 median %.2f p99 1.00 max 1.00 us' % (n, t, us if t > 1 else 5))
+            took = 12 if n == 'self/status' else us if t > 1 else 5
+            out.append('cost /proc/%s threads %d bytes 9 median %.2f p99 1.00 max 1.00 us' % (n, t, took))
     return '\n'.join(out)
 
 
@@ -112,8 +113,9 @@ for name, text in (
         ('STATM-SHARED', swap('statm-anon| 1924 1124 522', 'statm-anon| 1924 1124 1034')),
         ('STATM-ENDED', swap('statm-reaped! errno 2', 'statm-reaped! errno 3'))):
     assert name in judge('all', text), (name, judge('all', text))
-assert judge('cost', costs(60)) and judge('cost', costs(made=512)) == ['COST-THREADS']
+assert len(judge('cost', costs(60))) == 5 and judge('cost', costs(13)) == ['COST-statm'] and judge('cost', costs(made=512)) == ['COST-THREADS']
 assert judge('top', PAGE) == ['TOP'] and judge('top', PAGE + PAGE.replace('3 min', '?')) == ['TOP']
 assert judge('top', PAGE + PAGE.replace('0:00.00 init', '? init')) == ['TOP']
 assert len(judge('all', 'nothing\n')) == 23, judge('all', 'nothing\n')
+assert judge('all', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 190'), 'linux') == []
 print('PASS rows-selftest: every row green on a true run and red on its own fault')

@@ -3,8 +3,9 @@
 
     rows.py all|cost|top pax|linux LOG
 
-Each row says PASS or FAIL, its name, whose run, and the numbers. A row whose input is missing is red. What
-only Linux does by sampling (LOAD-DUTY) is printed for Linux as CONTROL and held for PAX alone.
+Each row says PASS or FAIL, its name, whose run, and the numbers. A row whose input is missing is red. Linux counts
+the load and a processor's time by looking at its ticks, so there LOAD-DUTY and STAT-TILE are printed as CONTROL and
+held for PAX alone: the 6.8 guest read 0.46 where 0.25 was due, and one processor's columns came to 190 of 200 ticks.
 Exit 0 when no row was red.
 """
 import math
@@ -133,7 +134,7 @@ def everything(r):
                 off = abs(sum(d) - seconds * 100)
                 worst = max(worst, off)
                 seen.append(off <= 3 + seconds)
-        return bool(seen) and all(seen), 'worst %.1f ticks off its elapsed time, %d readings' % (worst, len(seen))
+        return (bool(seen) and all(seen)) if pax else None, 'worst %.1f ticks off its elapsed time, %d readings' % (worst, len(seen))
     r.row('STAT-TILE', tile)
 
     def idle():
@@ -249,11 +250,14 @@ def everything(r):
 def cost(r):
     made = int(r.find(r'cost made (\d+)')[0][1])
     r.row('COST-THREADS', lambda: (made == 1000, '%d threads' % made))
+    # statm measures one process's mappings as status does, and this one maps a stack a thread: held to status's time
+    status = [float(m[3]) for m in r.find(r'cost /proc/self/status threads (\d+) bytes (\d+) median (\S+) p99 (\S+) max (\S+) us')]
     for name in ('/proc/uptime', '/proc/loadavg', '/proc/stat', '/proc/version', '/proc/self/statm'):
         def one():
             got = r.find(r'cost %s threads (\d+) bytes (\d+) median (\S+) p99 (\S+) max (\S+) us' % name)
             few, many = float(got[0][3]), float(got[1][3])
-            ok = few < 50 and many < 50 if r.who == 'pax' else None
+            most = status if name.endswith('statm') else (50, 50)
+            ok = few < most[0] and many < most[1] if r.who == 'pax' else None
             return ok, 'one read, opened and closed: median %.2f us with 1 thread, %.2f with %s; p99 %s' % (
                 few, many, got[1][1], got[1][4])
         r.row('COST-' + name.rsplit('/', 1)[1], one)
