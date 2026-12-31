@@ -60,6 +60,7 @@ struct Log {
     work: str,
     pending: str,
     why: str,
+    failed: str, // the detail of the step that failed, for a progress caller
 }
 
 const ALLOW_FILE: str = "/pax/install-targets"
@@ -68,7 +69,9 @@ const LOG_DIR: str = "/pax/logs"
 
 /// How to put a disk on the list: printed whenever none is on it.
 fn how_to_allow() -> str {
-    "To allow a disk, add one line to " + ALLOW_FILE + " on the boot stick's EFI partition,\n" +
+    "To allow a disk, add one line to " +
+        ALLOW_FILE +
+        " on the boot stick's EFI partition,\n" +
         "from any OS, before booting the stick:\n" +
         "  model=<model> serial=<serial>\n" +
         "with the disk's model and serial exactly as Linux shows them:\n" +
@@ -99,7 +102,7 @@ fn parse_allow_list(text: str, source: str) -> AllowList {
             i += 1
         }
         if count != 1 { return refused }
-        for b in line.bytes() { if (b as int) < 32 && b as int != 9 { return refused } }
+        for b in line.bytes() { if b as int < 32 && b as int != 9 { return refused } }
         let model = line[6..cut].trim()
         let serial = line[cut + 8..].trim()
         if serial.len == 0 { return refused }
@@ -217,7 +220,12 @@ fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
 /// /boot/initramfs.cpio: a PAX live medium (tools/mkdisk --usb's stick).
 fn live_medium(name: str, at: int, tools: str, work: str) -> bool {
     if at <= 0 { return false }
-    let (status, text) = tool("{tools}/paxfat", ["--offset", "{at}", "ls", "/dev/{name}", "/boot"], work, "live-{name}")
+    let (status, text) = tool(
+        "{tools}/paxfat",
+        ["--offset", "{at}", "ls", "/dev/{name}", "/boot"],
+        work,
+        "live-{name}",
+    )
     if status != 0 { return false }
     for line in text.lines() {
         let w = line.split("\t")
@@ -251,7 +259,11 @@ fn judge_all(targets: List[Target], file: str, tools: str, work: str) -> (List[D
     var list = AllowList { entries: List[Allowed](), source: ALLOW_FILE, refusal: "" }
     if file.len != 0 {
         let text = fs_read_text(file) else |_| {
-            list = AllowList { entries: List[Allowed](), source: file, refusal: "{file} cannot be read" }
+            list = AllowList {
+                entries: List[Allowed](),
+                source: file,
+                refusal: "{file} cannot be read",
+            }
             ""
         }
         if list.refusal.len == 0 { list = parse_allow_list(text, file) }
@@ -262,10 +274,19 @@ fn judge_all(targets: List[Target], file: str, tools: str, work: str) -> (List[D
     } else {
         for d in disks {
             if !d.live { continue }
-            let (status, text) = tool("{tools}/paxfat", ["--offset", "{d.part1_at}", "cat", "/dev/{d.target.name}", ALLOW_FILE], work, "allow-list")
+            let (status, text) = tool(
+                "{tools}/paxfat",
+                ["--offset", "{d.part1_at}", "cat", "/dev/{d.target.name}", ALLOW_FILE],
+                work,
+                "allow-list",
+            )
             let source = "/dev/{d.part1}:{ALLOW_FILE}"
             list = if status != 0 {
-                AllowList { entries: List[Allowed](), source: source, refusal: "{source} is not there" }
+                AllowList {
+                    entries: List[Allowed](),
+                    source: source,
+                    refusal: "{source} is not there",
+                }
             } else {
                 parse_allow_list(text, source)
             }
@@ -289,7 +310,8 @@ fn disk_text(d: Disk) -> str {
         return head + "; on the install allow-list"
     }
     if d.reason == "not on the install allow-list" {
-        return head + "\n    refused: not on the install allow-list: /dev/{t.name} model={d.model} serial={d.serial}" +
+        return head +
+            "\n    refused: not on the install allow-list: /dev/{t.name} model={d.model} serial={d.serial}" +
             "\n    (its allow-list line would be: {allow_line(d.model, d.serial)})"
     }
     head + "\n    refused: {d.reason}: /dev/{t.name}"
@@ -328,7 +350,17 @@ fn eligible(disks: List[Disk]) -> List[Disk] {
 
 /// A log that is not written (no stick, or a check that writes nothing).
 fn no_log(why: str) -> Log {
-    Log { on: false, dev: "", at: 0, path: "", tools: "", work: "", pending: "", why: why }
+    Log {
+        on: false,
+        dev: "",
+        at: 0,
+        path: "",
+        tools: "",
+        work: "",
+        pending: "",
+        why: why,
+        failed: "",
+    }
 }
 
 /// The log on the one PAX live medium among `disks`: /pax/logs made when
@@ -340,14 +372,42 @@ fn open_log(disks: List[Disk], tools: str, work: str) -> Log {
     var at = 0
     var part = ""
     for d in disks {
-        if d.live { found += 1; dev = "/dev/{d.target.name}"; at = d.part1_at; part = d.part1 }
+        if d.live {
+            found += 1
+            dev = "/dev/{d.target.name}"
+            at = d.part1_at
+            part = d.part1
+        }
     }
-    if found != 1 { return no_log(if found == 0 { "no PAX boot stick among the disks" } else { "more than one PAX live medium" }) }
-    let (status, listed) = tool("{tools}/paxfat", ["--offset", "{at}", "ls", dev, LOG_DIR], work, "logs-ls")
+    if found != 1 {
+        return no_log(
+            if found == 0 {
+                "no PAX boot stick among the disks"
+            } else {
+                "more than one PAX live medium"
+            },
+        )
+    }
+    let (status, listed) = tool(
+        "{tools}/paxfat",
+        ["--offset", "{at}", "ls", dev, LOG_DIR],
+        work,
+        "logs-ls",
+    )
     var text = listed
     if status != 0 {
-        let (_s1, _t1) = tool("{tools}/paxfat", ["--offset", "{at}", "mkdir", dev, "/pax"], work, "logs-mkdir-pax")
-        let (s2, _t2) = tool("{tools}/paxfat", ["--offset", "{at}", "mkdir", dev, LOG_DIR], work, "logs-mkdir")
+        let (_s1, _t1) = tool(
+            "{tools}/paxfat",
+            ["--offset", "{at}", "mkdir", dev, "/pax"],
+            work,
+            "logs-mkdir-pax",
+        )
+        let (s2, _t2) = tool(
+            "{tools}/paxfat",
+            ["--offset", "{at}", "mkdir", dev, LOG_DIR],
+            work,
+            "logs-mkdir",
+        )
         if s2 != 0 { return no_log("{LOG_DIR} could not be made on /dev/{part}") }
         text = ""
     }
@@ -369,6 +429,7 @@ fn open_log(disks: List[Disk], tools: str, work: str) -> Log {
         work: work,
         pending: "",
         why: "",
+        failed: "",
     }
 }
 
@@ -394,7 +455,12 @@ fn flush_log(mut lg: Log) {
         print("install log: stopped: the scratch copy could not be written")
         return
     }
-    let (status, _out) = tool("{lg.tools}/paxfat", ["--offset", "{lg.at}", "append", lg.dev, chunk, lg.path], lg.work, "log-append")
+    let (status, _out) = tool(
+        "{lg.tools}/paxfat",
+        ["--offset", "{lg.at}", "append", lg.dev, chunk, lg.path],
+        lg.work,
+        "log-append",
+    )
     if status != 0 {
         lg.on = false
         print("install log: stopped: paxfat append exited {status} ({lg.dev} {lg.path})")

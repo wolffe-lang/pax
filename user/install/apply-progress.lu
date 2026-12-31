@@ -2,6 +2,11 @@
 //! caller owns a private regular-file sink; it can read the lines as they
 //! arrive. The legacy CLI passes no sink. No pipe, path or writer handle is
 //! accepted here, and losing this output does not change the disk result.
+//! A failed event adds `reason`: the words the target's phase log records
+//! for that step, empty when it records none. Nothing is cut here: the log
+//! itself names the step's .err file in the work directory for a diagnostic
+//! over its size, and a diagnostic that cannot be read as text is named by
+//! that file's path.
 
 struct ApplyProgress {
     fd: int,
@@ -33,13 +38,14 @@ fn apply_progress(fd: int) -> ApplyProgress {
     }
 }
 
-fn progress_emit(mut progress: ApplyProgress, phase: str, state: str, code: str) {
+fn progress_emit(mut progress: ApplyProgress, phase: str, state: str, code: str, reason: str) {
     if progress.fd < 0 || progress.lost { return }
     progress.sequence += 1
     let last = if progress.last_durable == "" then "null" else json_string(progress.last_durable)
+    let why = if state == "failed" then ",\"reason\":{json_string(reason)}" else ""
     let line = "{{\"v\":1,\"sequence\":{progress.sequence},\"phase\":{json_string(phase)}," +
         "\"state\":{json_string(state)},\"step\":{progress.step},\"steps\":{progress.steps}," +
-        "\"last_durable\":{last},\"code\":{json_string(code)}}}\n"
+        "\"last_durable\":{last},\"code\":{json_string(code)}{why}}}\n"
     fs_write_chunk(progress.fd, line.bytes()) else |_| { progress.lost = true }
 }
 
@@ -47,25 +53,25 @@ fn progress_start(mut progress: ApplyProgress, phase: str) {
     if progress.fd < 0 || progress.terminal { return }
     progress.step += 1
     progress.phase = phase
-    progress_emit(mut progress, phase, "started", "ok")
+    progress_emit(mut progress, phase, "started", "ok", "")
 }
 
 fn progress_durable(mut progress: ApplyProgress) {
     if progress.fd < 0 || progress.terminal { return }
     let phase = progress.phase
     progress.last_durable = phase
-    progress_emit(mut progress, phase, "durable", "ok")
+    progress_emit(mut progress, phase, "durable", "ok", "")
 }
 
-fn progress_fail(mut progress: ApplyProgress, code: str) {
+fn progress_fail(mut progress: ApplyProgress, code: str, reason: str) {
     if progress.fd < 0 || progress.terminal { return }
     progress.terminal = true
     let phase = progress.phase
-    progress_emit(mut progress, phase, "failed", code)
+    progress_emit(mut progress, phase, "failed", code, reason)
 }
 
 fn progress_complete(mut progress: ApplyProgress) {
     if progress.fd < 0 || progress.terminal { return }
     progress.terminal = true
-    progress_emit(mut progress, "result", "complete", "ok")
+    progress_emit(mut progress, "result", "complete", "ok", "")
 }

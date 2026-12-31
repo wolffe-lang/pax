@@ -40,6 +40,8 @@ fn disk_log(mut lg: Log, fd: int, mut used: int, phase: str, state: str, detail:
     io,
     log_full,
 } {
+    // Kept before the write, so that a full log does not lose it.
+    if state == "failed" { lg.failed = detail }
     let line = "{{\"v\":1,\"phase\":{json_string(phase)},\"state\":{json_string(state)},\"detail\":{json_string(detail)}}}\n"
     if line.len > LOG_CAPACITY - used { return log_full }
     let _pos = fs_seek(fd, LOG_OFFSET + used, 0) else |_| { return io }
@@ -144,7 +146,10 @@ fn run_action(mut lg: Log, action: Action, work: str, fd: int, mut used: int) ->
     }
     fs_sync(out) else |_| { return io }
     fs_sync(err) else |_| { return io }
-    let stderr = fs_read_text(errpath) else |_| { return io }
+    let stderr = fs_read_text(errpath) else |_| {
+        lg.failed = "exit={status}; the command's error output could not be read as text; it is in {errpath}"
+        return io
+    }
     if status != 0 {
         disk_log(
             mut lg,
@@ -174,7 +179,10 @@ fn run_action(mut lg: Log, action: Action, work: str, fd: int, mut used: int) ->
             return verify_failed
         }
     } else {
-        let stdout = fs_read_text(outpath) else |_| { return io }
+        let stdout = fs_read_text(outpath) else |_| {
+            lg.failed = "exit={status}; the command's output could not be read as text; it is in {outpath}"
+            return io
+        }
         let diagnostic = "{stdout}\n{stderr}".lower()
         if diagnostic.contains("error:") || diagnostic.contains("failed") {
             disk_log(
@@ -230,7 +238,7 @@ fn observed_zero(
 ) -> () ! {io, log_full, verify_failed} {
     progress_start(mut progress, w.phase)
     zero_ranges(mut lg, fd, mut used, w) else |e| {
-        progress_fail(mut progress, "{e}")
+        progress_fail(mut progress, "{e}", lg.failed)
         match e {
             io => { return io },
             log_full => { return log_full },
@@ -250,7 +258,7 @@ fn observed_action(
 ) -> () ! {io, log_full, command_failed, verify_failed} {
     progress_start(mut progress, action.phase)
     run_action(mut lg, action, work, fd, mut used) else |e| {
-        progress_fail(mut progress, "{e}")
+        progress_fail(mut progress, "{e}", lg.failed)
         match e {
             io => { return io },
             log_full => { return log_full },
@@ -455,8 +463,9 @@ fn execute_plan_progress(
     command_failed,
     verify_failed,
 } {
+    lg.failed = ""
     execute_plan_steps(mut lg, p, source, payload, tools, work, shadow, mut progress) else |e| {
-        progress_fail(mut progress, "{e}")
+        progress_fail(mut progress, "{e}", lg.failed)
         match e {
             io => { return io },
             invalid => { return invalid },
