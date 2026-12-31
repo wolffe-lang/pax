@@ -2122,8 +2122,8 @@ static void row_stop_bound(void) {
    (§4's case for kind 5): a vfork child, on a stack of its own, moves the break 200 times, 16 pages each written and
    read back, while its parent's other thread maps and unmaps a page in a loop; the child's brk takes its parent's
    word. MEM-VFORK-WAIT and MEM-EXEC-WAIT (amendment 12, the guards of the entry's wait off the kernel lock, with the
-   probe's getppid mark arming `pax.entrygap` around them): six rounds each (vforkwait goes on, 24 at most, while no round
-   has hit its window) of a process whose holder thread grows and
+   probe's getppid mark arming `pax.entrygap` around them): six rounds each, then only for a missed window
+   (up to 24 rounds for vforkwait; 15 s of retries for execwait). A holder thread grows and
    shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
    for 120 ms while a sibling ends the group at 30 ms, or (odd rounds) the holder ends it itself straight after a grow
    (the space passes to the child), each timed from the child's start (its flag: no round ends before its child
@@ -2140,7 +2140,7 @@ struct msh {
     volatile U zgo, zastart, zaready, zadone, zslow; /* MEM-SHOOT-BUSY */
     volatile L zatid;
     volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
-    volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
+    volatile U gcalls, gbad, gdone, ecalls, ebad; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
     volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
     volatile U pready, pint, pgotn; volatile unsigned char pgot[64]; /* MEM-PTY-RUNS: isig-mid's child */
     volatile U sogo, soready, sodone, soquit, sobase; /* STACK-SMP-ONCE */
@@ -2859,15 +2859,38 @@ static void mem_vforkwait(void) {
     l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, r); ls(&l, " of at most "); ld(&l, GUARD_MOST); ls(&l, " done ");
     ld(&l, M->gdone);
     ls(&l, " started "); ld(&l, M->gstarted); ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
-    klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end");
+}
+/* MEM-EXEC-WAIT: at four and sixteen CPUs an exec can end the waiter
+   while the holder owns its space's word. An individual round can miss
+   even with many waits. After six clean misses admit new rounds for 15 s
+   of guest monotonic time; a round already started always finishes.
+   Six hosted six-round samples at 16 CPUs had 9 refusals; their slowest
+   mean was 450 ms/round. At that speed 15 s buys 33 more attempts, not
+   just the 11 that five seconds would buy. The boot timeout is unchanged. */
+#define EW_WINDOW_MS 15000ul
+/* Test controls. Keeping the holder idle closes the window, temporarily
+   or for the entire run. Neither is on in a normal build. */
+#define EW_SKIP_FIRST 0ul
+#define EW_SHUT 0
+static L ew_refused(L n) {
+    if (n <= 0) return -1;
+    const char *line = find(klock_buf, klock_buf + n, "\nmmoff waits ");
+    if (!line) return -1;
+    const char *end = find(line + 1, klock_buf + n, "\n");
+    return end ? after(line, end, " refused ") : -1;
 }
 /* the waiter: a page mapped, written and unmapped in a loop, its entries waiting off the lock behind the holder */
 static void ew_waiter(void *arg) {
     (void)arg;
     for (;;) {
         volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
-        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); __atomic_add_fetch(&M->ecalls, 1, __ATOMIC_SEQ_CST); }
+        if (failed_ret((L)q)) break;
+        q[0] = 1;
+        if (sc(NR_MUNMAP, q, 4096, 0)) break;
+        __atomic_add_fetch(&M->ecalls, 1, __ATOMIC_SEQ_CST);
     }
+    __atomic_add_fetch(&M->ebad, 1, __ATOMIC_SEQ_CST);
+    exit_group(67);
 }
 static void ew_exec(void *arg) {
     (void)arg;
@@ -2877,23 +2900,46 @@ static void ew_exec(void *arg) {
     exit_group(66);
 }
 static void mem_execwait(void) {
-    struct ln l;
-    U ok = 0;
-    M->ecalls = 0;
-    for (U r = 0; r < GUARD_ROUNDS; r++) {
+    struct ln l = {0};
+    L before = ew_refused(klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end"));
+    L n = readfile("/proc/cmdline", klock_buf, sizeof klock_buf);
+    int asked = started_cpus > 2 && n > 0 && find(klock_buf, klock_buf + n, "pax.entrygap=");
+    U r = 0, ok = 0, begin = 0, elapsed = 0;
+    L first = -1, refused = -1;
+    M->ecalls = M->ebad = 0;
+    for (;;) {
+        if (r >= GUARD_ROUNDS) {
+            if (!asked || refused != 0) break;
+            elapsed = (mono_ns() - begin) / 1000000;
+            if (elapsed >= EW_WINDOW_MS) break;
+        }
+        r++;
         L p = fork();
         if (p == 0) {
             struct thr th, tw, te;
-            spawn(&th, gw_holder, 0);
-            spawn(&tw, ew_waiter, 0);
-            spawn(&te, ew_exec, 0);
+            if (spawn(&th, EW_SHUT || r <= EW_SKIP_FIRST ? vw_idle : gw_holder, 0) <= 0 ||
+                spawn(&tw, ew_waiter, 0) <= 0 || spawn(&te, ew_exec, 0) <= 0) exit_group(68);
             for (;;) nap(1000000); /* the leader sleeps: the exec is a sibling's, so the area moves */
         }
         int st = 0;
-        if (p > 0 && wait4(p, &st, 0, 0) == p && (st & 0x7f) == 0 && ((st >> 8) & 0xff) == 9) ok++;
+        if (p <= 0 || wait4(p, &st, 0, 0) != p || st != (9 << 8)) break;
+        ok++;
+        if (M->ebad) break;
+        if (r < GUARD_ROUNDS) continue;
+        if (r == GUARD_ROUNDS) begin = mono_ns();
+        L now = ew_refused(readfile("/proc/pax-klock", klock_buf, sizeof klock_buf));
+        refused = before < 0 || now < before ? -1 : now - before;
+        if (r == GUARD_ROUNDS) first = refused;
+        else {
+            ls(&l, "SMP-MEM execwait retry "); ld(&l, r); ls(&l, " start-ms "); ld(&l, elapsed);
+            ls(&l, " refused "); lsd(&l, refused); le(&l);
+        }
     }
+    if (begin) elapsed = (mono_ns() - begin) / 1000000;
     sc(NR_GETPPID, ENTRY_DISARM, 0, 0);
-    l.n = 0; ls(&l, "SMP-MEM execwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " exec-ok "); ld(&l, ok);
+    ls(&l, "SMP-MEM execwait window-ms "); ld(&l, EW_WINDOW_MS); ls(&l, " elapsed-ms "); ld(&l, elapsed);
+    ls(&l, " first-six "); lsd(&l, first); ls(&l, " bad "); ld(&l, M->ebad); le(&l);
+    ls(&l, "SMP-MEM execwait rounds "); ld(&l, r); ls(&l, " exec-ok "); ld(&l, ok);
     ls(&l, " calls "); ld(&l, M->ecalls); le(&l);
     klock_dump("SMP-MEM klock 6 begin", "SMP-MEM klock 6 end");
 }
