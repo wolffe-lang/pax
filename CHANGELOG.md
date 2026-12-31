@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`fsync` and `msync` say so when a page written through a shared mapping could not be put on the disk.** They answered 0 when
+  the page had no block and none could be had: on a full disk, and on ext4 also while the disk cache was full of data on its
+  way out. The journal now waits for the disk there instead of refusing, so those pages are written. Where there is no room
+  the calls answer `ENOSPC`, or `EIO` for another fault, and the page is kept for the next try. Pages still without a place
+  at the shutdown are counted on the volume's last line.
+
 - **Deleting or emptying a file no longer stops all writing to an ext4 volume.** It could when the file is in more than four
   pieces and had just been changed, on a machine busy enough to fill a journal transaction, or when it is in very many
   pieces. The volume gave up with "aborted after an I/O or resource failure" and took no more writes until it was mounted
