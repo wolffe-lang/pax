@@ -22,7 +22,7 @@ nothing about an installed system. The kernel's last line must say write-back.
   FP-cost-P-V-write-K  the file written from memory by write(2), K KiB in each call. With 4 a call is one block: told, not bound.
   FP-full-64-384     the free space is 5 pieces of 64 blocks and 100 more, for 1,024. Wanted: as many bytes as there is room for,
                      then ENOSPC; the copy the source's first bytes, no block free, e2fsck -fn clean. Also with 1 MiB a call.
-  FP-badw-64-384     the disk refuses the 11th block of the first free piece, always. Wanted: fsync answers EIO, and what the
+  FP-badw-64-384     the disk refuses the 11th block of every free piece, always. Wanted: fsync answers EIO, and what the
                      volume holds of the copy once its journal is replayed is the source's, byte for byte.
   FP-cost-P-V-ahci   the same on an AHCI disk, whose driver takes many blocks in one request.
   FP-cost-64-384-q64 the same on a virtio disk whose queue has 64 entries: a request holds 9 blocks there, not 32,
@@ -87,7 +87,8 @@ def in_pieces(out, image, piece, most=None):
     cf.tool(out, "debugfs", "-w", "-f", cmds, image)
     cf.tool(out, "e2fsck", "-fn", image)
     runs = free_runs(out, image)
-    if max(runs) >= 128 or sum(r for r in runs if r <= piece) * 10 < sum(runs) * 9:
+    small = sum(r for r in runs if r <= piece)
+    if max(runs) >= 128 or (small * 10 < sum(runs) * 9 if most is None else small < most * piece):
         raise cf.ToolError(f"free space not in pieces of {piece}: the longest run {max(runs)}, {sum(runs)} blocks in {len(runs)} runs")
     return sum(runs), len(runs)
 
@@ -100,10 +101,10 @@ def failing(out, image, block):
     return f"blkdebug:{cfg}:{image}"
 
 
-def refusing(out, image, block):
-    """QEMU's name for the image with every write of block `block` refused."""
+def refusing(out, image, blocks):
+    """QEMU's name for the image with every write of each of `blocks` refused."""
     cfg = out / "blkdebug.cfg"
-    cfg.write_text(f'[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\nsector = "{block * 8}"\nonce = "off"\nimmediately = "off"\n')
+    cfg.write_text("".join(f'[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\nsector = "{b * 8}"\nonce = "off"\nimmediately = "off"\n' for b in blocks))
     return f"blkdebug:{cfg}:{image}"
 
 
@@ -268,8 +269,9 @@ def run_row(repo, work, name, who, piece, mib, size, on):
     bad = name.startswith("FP-bad-")
     call = re.search(r"-write-(\d+)", name)
     each = str(int(call[1]) * 1024) if call else ""
-    first = next((int(m[1]) for m in re.finditer(r"^\s+Free blocks: (\d+)-", cf.tool(out, "dumpe2fs", image)[1], re.M)), 0) if badw else 0
-    text = boot(repo, work, out / "guest", who, image, on, failing(out, image, BAD) if bad else refusing(out, image, first + 10) if badw else None, queue, each)
+    tenth = [int(lo) + 10 for line in re.findall(r"^\s+Free blocks: (.*)$", cf.tool(out, "dumpe2fs", image)[1], re.M)
+             for lo, hi in re.findall(r"(\d+)-(\d+)", line) if int(hi) - int(lo) >= 10] if badw else []
+    text = boot(repo, work, out / "guest", who, image, on, failing(out, image, BAD) if bad else refusing(out, image, tenth) if badw else None, queue, each)
     (work / "results" / f"{name}.serial.txt").write_text(text)
     cf.tool(out, "e2fsck", "-fy", "-E", "journal_only", image, ok=None)  # a guest we had to end left a journal to replay
     rc, fsck = cf.tool(out, "e2fsck", "-fn", image, ok=None)
@@ -299,7 +301,7 @@ def run_row(repo, work, name, who, piece, mib, size, on):
     print(f"NOTE {name} {free} blocks free in {runs} pieces; {said[1] if said else 'no end'}; lookups={lookups(text)} pieces-of-the-copy={parts} "
           f"commits={commits[1] if commits else '-'} writes={disk[1] if disk else '-'} flushes={disk[2] if disk else '-'}", flush=True)
     word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost or bad or full or badw else "MEASURED"
-    print(f"{word} {name}: {'; '.join(why) or ('every block before the bad one, then EIO, and clean' if bad else 'as many bytes as there was room for, and clean' if full else 'the caller told, and only bytes of the source' if badw else 'whole, equal and clean')}", flush=True)
+    print(f"{word} {name}: {'; '.join(why) or ('told in the note above' if who == 'linux' and (bad or full or badw) else 'every block before the bad one, then EIO, and clean' if bad else 'as many bytes as there was room for, and clean' if full else 'the caller told, and only bytes of the source' if badw else 'whole, equal and clean')}", flush=True)
     shutil.rmtree(out)
     return not why
 
