@@ -1,0 +1,155 @@
+//! Numbered text lines beyond the boot console. One state frame is the
+//! terminal's internal handle, pinned by a controlling session or an open
+//! description. Only a live handle can be acquired by number. Session loss
+//! drops the grids and input immediately; an old open file pins just its
+//! retired handle and can never name a replacement. All under the kernel lock.
+
+use boot_info
+use frames
+
+extern "c" let pax_con_state: *u64
+
+// Two words in the boot console's unused tail (128 words; devices end at 95).
+const HEAD: u64 = 96
+
+const COUNT: u64 = 97
+
+// In a state frame: 128 words of line discipline, then the screen's 96
+// words, then two arrays of grid frame addresses. At the renderer's largest
+// geometry these need 160 words. The directory and lifetime occupy the tail.
+pub const SCREEN: u64 = 1024
+
+const GRIDS: u64 = 224
+
+const NAME: u64 = 504
+
+const NEXT: u64 = 505
+
+const OPENS: u64 = 506
+
+const RING: u64 = 507
+
+const PAGES: u64 = 508
+
+const SESSION: u64 = 509
+
+const DEAD: u64 = 511
+
+fn control() -> u64 {
+    // # Safety: address only; boot/console.S reserves this record.
+    unsafe { pax_con_state as u64 }
+}
+
+fn get(base: u64, word: u64) -> u64 {
+    // # Safety: a control word or an indexed word of the pinned state frame.
+    unsafe { ((base + word * 8) as *u64).read_volatile() }
+}
+
+fn put(base: u64, word: u64, value: u64) {
+    // # Safety: as get; the kernel lock excludes changes to the list.
+    unsafe { ((base + word * 8) as *u64).write_volatile(value) }
+}
+
+/// The 20-bit minor is the device ABI, not a provisioned table size.
+fn configured() -> u64 {
+    let (s, n) = boot_info.cmdline_value("pax.vts")
+    var i: u64 = 0
+    var v: u64 = 0
+    while i < n {
+        // # Safety: byte i of the boot word, i < n.
+        let b = unsafe { ((s + i) as *u8).read_volatile() as u64 }
+        if b < 48 || b > 57 { return 6 }
+        v = v * 10 + b - 48
+        if v > 0xfffff { return 6 }
+        i += 1
+    }
+    if v == 0 { 6 } else { v }
+}
+
+pub fn start() {
+    put(control(), COUNT, configured())
+}
+
+pub fn count() -> u64 { get(control(), COUNT) }
+
+/// The boot console and PTY handles are small indices. Additional lines
+/// are kernel direct-map addresses, never passed to a user or a device.
+pub fn extra(t: u64) -> bool { t >= 0x8000000000000000 }
+
+/// Avoid the serial minor range starting at ttyS0 (4:64). Larger line
+/// numbers use the same local major as PAX's other console devices.
+pub fn major(n: u64) -> u64 { if n < 64 { 4 } else { 60 } }
+
+pub fn number(t: u64) -> u64 { get(t, NAME) }
+
+pub fn live(t: u64) -> bool { get(t, DEAD) == 0 }
+
+pub fn ring(t: u64) -> u64 { get(t, RING) }
+
+pub fn session(t: u64, w: u64) -> u64 { get(t, SESSION + w) }
+
+pub fn put_session(t: u64, w: u64, value: u64) { put(t, SESSION + w, value) }
+
+/// Acquire one open description. Only first open needs storage. Reserve
+/// everything before publishing a handle so failure leaves no partial line.
+pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
+    var item = get(control(), HEAD)
+    while item != 0 {
+        if number(item) == n {
+            put(item, OPENS, get(item, OPENS) + 1)
+            return (item, false)
+        }
+        item = get(item, NEXT)
+    }
+    let per = (cols * rows + 511) / 512
+    if per == 0 || GRIDS + per * 2 > NAME || !frames.charge_for(2 + per * 2, root) {
+        return (0, false)
+    }
+    let base = frames.hhdm()
+    let t = base + frames.alloc_promised()
+    var i: u64 = 0
+    while i < 512 {
+        put(t, i, 0)
+        i += 1
+    }
+    put(t, NAME, n)
+    put(t, OPENS, 1)
+    put(t, RING, frames.alloc_promised())
+    put(t, PAGES, per * 2)
+    i = 0
+    while i < per * 2 {
+        put(t, GRIDS + i, base + frames.alloc_promised())
+        i += 1
+    }
+    put(t, NEXT, get(control(), HEAD))
+    put(control(), HEAD, t)
+    (t, true)
+}
+
+/// Called after clearing every controlling-terminal reference or on the
+/// last close without a session. A closed generation is never resurrected.
+pub fn retire(t: u64) {
+    if live(t) {
+        var prev: u64 = 0
+        var item = get(control(), HEAD)
+        while item != t {
+            prev = item
+            item = get(item, NEXT)
+        }
+        if prev == 0 { put(control(), HEAD, get(t, NEXT)) } else { put(prev, NEXT, get(t, NEXT)) }
+        put(t, DEAD, 1)
+        frames.free(ring(t))
+        var i: u64 = 0
+        while i < get(t, PAGES) {
+            frames.free(get(t, GRIDS + i) - frames.hhdm())
+            i += 1
+        }
+    }
+    if get(t, OPENS) == 0 { frames.free(t - frames.hhdm()) }
+}
+
+pub fn close(t: u64) {
+    let left = get(t, OPENS) - 1
+    put(t, OPENS, left)
+    if left == 0 && session(t, 0) == 0 { retire(t) }
+}

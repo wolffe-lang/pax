@@ -33,6 +33,7 @@ use log
 use paging
 use pty
 use sched
+use vterm
 use scratch
 use timer
 use vm
@@ -349,6 +350,8 @@ fn tell(s: u64) {
     let at = scratch.addr(scratch.NAME)
     if t == sched.CONSOLE {
         console.put_kernel(at, n)
+    } else if vterm.extra(t) {
+        console.put_hidden(t, at, n)
     } else if t >= console.PTY0 && pty.live(t - console.PTY0) && console.oq_room(t) >= n + 2 {
         let _put = pty.slave_put(t - console.PTY0, at, n, true)
     }

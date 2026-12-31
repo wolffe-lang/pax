@@ -151,6 +151,7 @@ use unix
 use uts
 use vm
 use volume
+use vterm
 // pax#849: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
 use elf
 use event
@@ -3342,8 +3343,13 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     // px111: the controlling terminal by its id: the console 4:64
     // (ttyS0's), pty N's slave 136 + N / 256 : N % 256
     let ct = sched.proc_word(s, 12)
-    let pn = if ct >= 2 { ct - 2 } else { 0 }
-    k = put_dec(base, k, if ct == 1 { 0x440 } else if ct >= 2 { ((136 + pn / 256) << 8) | (pn % 256) } else { 0 })
+    if vterm.extra(ct) {
+        let n = vterm.number(ct)
+        k = put_dec(base, k, (vterm.major(n) << 8) | (n & 255) | ((n >> 8) << 20))
+    } else {
+        let pn = if ct >= 2 { ct - 2 } else { 0 }
+        k = put_dec(base, k, if ct == 1 { 0x440 } else if ct >= 2 { ((136 + pn / 256) << 8) | (pn % 256) } else { 0 })
+    }
     k = put_b(base, k, 32)
     k = put_sdec(base, k, if ct != 0 { sched.tty_pgrp_of(ct) } else { 0xffffffffffffffff })
     k = put_s(base, k, " 0 0 0 0 0 ") // flags and faults

@@ -190,6 +190,7 @@ use serial
 use speaker
 use timer
 use uaccess
+use vterm
 
 extern "c" fn pax_outb(port: u16, v: u8)
 extern "c" fn pax_inb(port: u16) -> u8
@@ -397,6 +398,7 @@ const K_NUM: u64 = 256 // NumLock, initially off as on the measured VT
 /// pax_con_state for the console, the first frame pty `t - PTY0` holds
 /// (kernel/pty's record's word PT_STATE, a physical address) for a slave.
 fn base(t: u64) -> u64 {
+    if vterm.extra(t) { return t }
     if t == CON {
         // # Safety: the address only.
         return unsafe { pax_con_state as u64 }
@@ -764,8 +766,12 @@ pub fn hang(t: u64) {
     put_sv(t, C_STOP, 0)
 }
 
+fn slave(t: u64) -> bool {
+    t >= PTY0 && t < PTY0 + PTYS
+}
+
 pub fn hung(t: u64) -> bool {
-    t != CON && sv(t, C_HUNG) != 0
+    slave(t) && sv(t, C_HUNG) != 0
 }
 
 /// A new pty's slave: its state words zeroed, the frames kernel/pty
@@ -856,6 +862,8 @@ pub fn onlcr(t: u64) -> bool {
 fn raw_out(t: u64, b: u64) {
     if t == CON {
         serial.put_tty((b & 0xff) as u8) // px129: a program's output, COM1 only while mirrored
+    } else if vterm.extra(t) {
+        screen.line_byte(b)
     } else {
         oq_put(t, b)
     }
@@ -888,6 +896,59 @@ pub fn put_kernel(src: u64, n: u64) {
     screen.batch_end()
     after_write()
     let _a = answered()
+}
+
+/// Numbered text lines other than the boot console have no serial input
+/// or mirror. The parser answers their queries even before the first key.
+pub fn open_line(number: u64, root: bool) -> u64 {
+    let (t, fresh) = vterm.open(number, screen.cols(), screen.rows(), root)
+    if fresh {
+        put_sv(t, C_RINGF, vterm.ring(t))
+        defaults(t)
+        put_sv(t, C_STARTED, 1)
+        put_sv(t, C_WINSZ, screen.rows() | (screen.cols() << 16))
+        screen.start_line(t + vterm.SCREEN)
+    }
+    t
+}
+
+pub fn begin_hidden(t: u64) {
+    screen.select_line(t + vterm.SCREEN)
+}
+
+/// Leave the private parser before any signal delivery or reader wakeup.
+pub fn end_hidden(t: u64) {
+    let n = screen.mouse_sets()
+    if n != sv(t, C_MSETS) {
+        put_sv(t, C_MSETS, n)
+        put_sv(t, C_MOWNER, sched.self_pid())
+    }
+    var b = screen.answer()
+    let any = b < 256
+    while b < 256 {
+        input(t, b)
+        bump(t, C_ANSWERS)
+        b = screen.answer()
+    }
+    screen.select_line(0)
+    if any {
+        pty_signals(t)
+        sched.wake_obj(sched.KEY_CON, vterm.number(t))
+    }
+}
+
+pub fn put_hidden(t: u64, src: u64, n: u64) {
+    let nl = onlcr(t)
+    begin_hidden(t)
+    var i: u64 = 0
+    while i < n {
+        // # Safety: the same bounded kernel input as put_kernel.
+        let b = unsafe { ((src + i) as *u8).read_volatile() as u64 }
+        if b == 10 && nl { screen.line_byte(13) }
+        screen.line_byte(b)
+        i += 1
+    }
+    end_hidden(t)
 }
 
 /// Whether byte `b` echoes as two columns (`^X`).
@@ -970,7 +1031,7 @@ fn input(t: u64, b0: u64) {
     } else if b == 10 && ifl & INLCR != 0 {
         b = 13
     }
-    if t != CON && ifl & IXON != 0 && b != 0 && (b == cc(t, VSTOP) || b == cc(t, VSTART)) {
+    if slave(t) && ifl & IXON != 0 && b != 0 && (b == cc(t, VSTOP) || b == cc(t, VSTART)) {
         // px111: a pty's output flow control (measured: ^S and ^Q are
         // taken out of the input, VSTOP holds the slave's writes, VSTART
         // lets them go; the console keeps IXON clear, px13).
@@ -992,7 +1053,7 @@ fn input(t: u64, b0: u64) {
                 put_sv(t, C_R, sv(t, C_E))
                 put_sv(t, C_C, sv(t, C_E))
                 put_sv(t, C_EOF, 0)
-                if t != CON && sv(t, C_BATCH) >= sv(t, C_OQ_R) {
+                if slave(t) && sv(t, C_BATCH) >= sv(t, C_OQ_R) {
                     // px111: and the echo of what the same write typed, not yet
                     // the master's (measured: `ab^C` in one write echoes `^C`,
                     // `ab^C` with NOFLSH `ab^C`; a program's output stays)
@@ -1314,7 +1375,7 @@ pub fn termios_in(t: u64, pml4: u64, arg: u64, flush: bool, extended: bool) -> u
     }
     let was_canon = lflag(t, ICANON)
     var cflag = uaccess.get(pml4, arg + 8, 4)
-    if t != CON {
+    if slave(t) {
         // Linux ptys preserve CSIZE/CREAD and clear PARENB/ADDRB.
         cflag = (cflag & !0x200001b0) | (sv(t, C_CFLAG) & 0xb0)
     }
@@ -1337,13 +1398,13 @@ pub fn termios_in(t: u64, pml4: u64, arg: u64, flush: bool, extended: bool) -> u
         put_sv(t, C_R, sv(t, C_E))
         put_sv(t, C_C, sv(t, C_E))
         put_sv(t, C_EOF, 0)
-        if t != CON {
+        if slave(t) {
             put_sv(t, C_IQ_R, sv(t, C_IQ_W)) // px111: and what waits for the line discipline
         }
     } else if was_canon && !lflag(t, ICANON) {
         commit(t) // the line being edited becomes readable bytes
     }
-    if t != CON {
+    if slave(t) {
         if sv(t, C_IFLAG) & IXON == 0 {
             put_sv(t, C_STOP, 0) // px111: IXON cleared lets held output go
         }
@@ -1526,7 +1587,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
             put_sv(t, C_R, sv(t, C_E))
             put_sv(t, C_C, sv(t, C_E))
             put_sv(t, C_EOF, 0)
-            if t != CON {
+            if slave(t) {
                 put_sv(t, C_IQ_R, sv(t, C_IQ_W))
                 sched.wake_pipes()
             }
@@ -1577,7 +1638,10 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         if !uaccess.readable(pml4, arg, 1) {
             return NEG_EFAULT
         }
-        input(t, uaccess.get(pml4, arg, 1))
+        let byte_in = uaccess.get(pml4, arg, 1)
+        if vterm.extra(t) { screen.select_line(t + vterm.SCREEN) }
+        input(t, byte_in)
+        if vterm.extra(t) { screen.select_line(0) }
         if t != CON {
             pty_signals(t)
             sched.wake_pipes()
@@ -2157,6 +2221,7 @@ pub fn start() {
     }
     defaults(CON)
     if screen.on() {
+        vterm.start()
         // px19: struct winsize {ws_row, ws_col, ws_xpixel, ws_ypixel},
         // four little-endian 16-bit words.
         put_sv(CON, C_WINSZ, screen.rows() | (screen.cols() << 16))
