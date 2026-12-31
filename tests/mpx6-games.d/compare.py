@@ -207,6 +207,7 @@ def held(name, ppm, cells, at_r, at_c, quiet=False):
 
 def ref_screens(log, frm, d, latin1):
     data = pathlib.Path(log).read_bytes()
+    visible = ref["ConsoleLog"](data)
     at = data.find(frm.encode())
     glyphs = ref['font_glyphs'](None, latin1)
     drawn = set(c for c in glyphs if c >= 256)
@@ -217,7 +218,7 @@ def ref_screens(log, frm, d, latin1):
         off = int(off)
         w, h, px = ref['read_ppm'](str(pathlib.Path(d) / (name + '.ppm')))
         term = ref['Term'](min(w // 8, 256), min(h // 16, 128), drawn)
-        for b in data[at:off]:
+        for b in visible.between(at, off):
             term.feed(b)
         mine = bytes(ref['render'](term, glyphs, w, h))
         n += 1
@@ -263,7 +264,7 @@ def main():
         if at < 0:
             die('%r is not in %s' % (frm, log))
         w, h, px = ref['read_ppm'](ppm)
-        term, want = picture(data[at:off], w, h)
+        term, want = picture(ref["console_bytes"](data[at:off]), w, h)
         cps = [int(l.split()[0][2:], 16) for l in pathlib.Path(lst).read_text().splitlines() if l.startswith('U+')]
         text = [''.join(chr(c[0]) for c in row) for row in term.cells]
         start = next((i for i, t in enumerate(text) if t.startswith('gm01 glyphs')), None)
