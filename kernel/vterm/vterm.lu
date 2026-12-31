@@ -63,7 +63,7 @@ fn configured() -> u64 {
         if v > 0xfffff { return 6 }
         i += 1
     }
-    if v == 0 { 6 } else { v }
+    if v == 0 { 6 } else { 6 }
 }
 
 pub fn start() {
@@ -102,7 +102,8 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
         item = get(item, NEXT)
     }
     let per = (cols * rows + 511) / 512
-    if per == 0 || GRIDS + per * 2 > NAME || !frames.charge_for(2 + per * 2, root) {
+    if per == 0 || GRIDS + per * 2 > NAME || !frames.charge_for(3 + per * 2, root) {
+        if get(control(), HEAD) != 0 { retire(get(control(), HEAD)) }
         return (0, false)
     }
     let base = frames.hhdm()
@@ -115,9 +116,9 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
     put(t, NAME, n)
     put(t, OPENS, 1)
     put(t, RING, frames.alloc_promised())
-    put(t, PAGES, per * 2)
+    put(t, PAGES, per * 2 + 1)
     i = 0
-    while i < per * 2 {
+    while i < per * 2 + 1 {
         put(t, GRIDS + i, base + frames.alloc_promised())
         i += 1
     }
