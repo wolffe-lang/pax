@@ -48,7 +48,8 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
                  is written and fsynced (refused); /m/e1/h, /m/e2/h and go are removed, one call after another. Each
                  removal's ordered write is queued behind the one before, and passes by a block whose copy is still
                  queued: when the first run fails on the indirect block, what it held is never written, and the next run
-                 has already written the freed inode. Bounds as rename-1.
+                 has already written the freed inode. Bounds as rename-1; the removals may answer EROFS, for the volume
+                 stopped at the fsync. Then nothing is queued behind the refusal: stop.py's cleanup has that order.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
                  commit), reads /other's 4 MiB, unmounts and mounts /other again (its pages and buffers let go, so
                  the next pass reaches the disk), three passes in all, so the cache's hand writes d's committed block
@@ -348,7 +349,8 @@ def judge(row, text, extra=None, problem=""):
         bound("NOGIVE", f["given"] == 0 and proc_count(f) == 0, f"lines={f['given']} proc={f['proc']}")
         bound("DATA", extra.get("data") is True, f"image_bytes_right={extra.get('data')}")
     if scn in ("rename", "unlink", "cleanup"):
-        bound("OP", f["ops"].get(scn) == (0, 0), f"{scn}={f['ops'].get(scn)}")
+        # cleanup removes after a refused fsync: made, or refused with EROFS by a volume that stopped there
+        bound("OP", f["ops"].get(scn) == (0, 0) or (scn == "cleanup" and f["ops"].get(scn) == (-1, 30)), f"{scn}={f['ops'].get(scn)}")
         ok, fact = want_ops(["fsync1", "syncfs1"], (-1, 5))
         bound("FSYNC", ok, fact)
         said = extra.get("fsck_text")
@@ -643,6 +645,10 @@ def selftest():
         bad.append("a name that answers EIO, or one never read, passed")
     if [b for b, k in v("cleanup-1", held.replace("op rename", "op cleanup"), his).items() if k != "ok"]:
         bad.append("a right cleanup row judged wrong")
+    stopped = held.replace("op rename rc=0 errno=0", "op cleanup rc=-1 errno=30")
+    if [b for b, k in v("cleanup-1", stopped, his).items() if k != "ok"] or v("cleanup-1", stopped.replace("errno=30", "errno=5"), his)["OP"] != "bad" or \
+            v("rename-1", held.replace("rc=0 errno=0", "rc=-1 errno=30", 1), his)["OP"] != "bad":
+        bad.append("removals a stopped volume refuses")
     if v("unlink-1", held, his)["OP"] != "bad":
         bad.append("an unlink never made passed")
     if len(rules([3, 4]).split("[inject-error]")) != 3 or 'once = "on"' not in rules([3], once=True):
