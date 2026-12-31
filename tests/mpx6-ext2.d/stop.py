@@ -3,6 +3,7 @@
 
     stop.py KERNEL WORK --label NAME [--rows ROW,...] [--accel auto|kvm|tcg] [--firmware bios|uefi]
     stop.py --selftest       the judge on lines made up here, each planted fault seen
+    stop.py --plant KERNEL_DIR NAME  one fault put into a copy of kernel/, for a test build (PLANTS)
     stop.py --images DIR     every row's images and rule files with the real e2fsprogs, no guest
 
 Nothing after the first refused write reaches the disk, whatever is queued: what is there is what a power cut at that moment
@@ -52,6 +53,18 @@ FILES = {"a": b"a\n", "b": b"b\n", "c": b"c\n", "g": b"g\n", "f1": b"1\n", "f2":
 T = 128 << 10
 MBR_START = 2048  # the first partition's sector; the second follows it
 SIZE = 16 * MIB
+
+
+# name: the file, the text, what stands there instead, and the row that must turn red
+BLOCK = "block/block.lu"
+PLANTS = {
+    "queued-goes-on": (BLOCK, "        } else if ew(e, E_TAG) & EF_VITAL != 0 && dw(ew(e, E_DEV), D_FLAGS) & F_STOPPED != 0 {", "        } else if false {", "queued"),
+    "no-second-try": (BLOCK, "    if home && c0 >= rd(f + CH_TWICE * 8) {", "    if false {", "hiccup"),
+    "old-data-shown": (BLOCK, "        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_NEW)", "        let _n = s", "data"),
+    "overwrite-stops": (BLOCK, "    f & (B_META | B_JMETA) == B_META || f & (B_NEW | B_DATA) == (B_NEW | B_DATA)", "    f & (B_META | B_JMETA) == B_META || f & B_DATA != 0", "over"),
+    "changed-in-the-call": (BLOCK, "    if dw(d, D_FLAGS) & F_STOPPED != 0 && vital(hw(s, H_FLAGS)) {", "    if false {", "change-rename-dir-itable-bbmap"),
+    "superblock-written": ("ext2/ext2.lu", "        return unmount_stopped(v)", "        let _n = v", "remount"),
+}
 
 
 def layout(img):
@@ -345,6 +358,10 @@ def selftest():
     if "[set-state]" not in rules("sb", None) or len(ROWS) != 22:
         bad.append(f"the superblock's rules, or {len(ROWS)} rows")
     globals()["layout"] = real
+    kernel = HERE.parents[1] / "kernel"
+    for name, (path, old, _new, row) in PLANTS.items():
+        if (kernel / path).read_text().count(old) != 1 or row not in ROWS:
+            bad.append(f"the plant {name}")
     return bad
 
 
@@ -355,6 +372,16 @@ def main(argv):
             print("stop selftest: FAIL " + b)
         print(f"stop selftest: {'FAIL' if bad else 'ok'} ({len(ROWS)} rows)")
         return 1 if bad else 0
+    if argv[1:2] == ["--plant"] and len(argv) == 4 and argv[3] in PLANTS:
+        path, old, new, row = PLANTS[argv[3]]
+        p = Path(argv[2]) / path
+        s = p.read_text()
+        if s.count(old) != 1:
+            print(f"stop: the plant {argv[3]} finds {s.count(old)} places")
+            return 2
+        p.write_text(s.replace(old, new))
+        print(f"PLANTED {argv[3]} for {row}")
+        return 0
     if argv[1:2] == ["--images"] and len(argv) == 3:
         worst = 0
         for row, (_what, kinds) in ROWS.items():

@@ -154,11 +154,17 @@
 #      io-given-up (against the writes the row made: one refused block among
 #      64 gives up that one, and the rest reach the disk, on a virtio disk and
 #      on an AHCI one, whose requests hold up to 32 blocks); e2fsck asks to fix
-#      nothing after; a block of metadata given up puts its volume read-only
-#      (EROFS), said with the block and its kind; fsync and syncfs of its
+#      nothing after; a block of metadata refused twice puts its volume read-only
+#      (EROFS) at once, said with the block and its kind; fsync and syncfs of its
 #      volume answer EIO every time after; a refusal that heals loses no byte; an ext3 volume's journal
 #      keeps its log, so a second boot replays it, e2fsck clean. Both scripts
 #      run whichever fails. Both self-tests (the judges, no boot) first.
+#   E21 (every tier of rows) an ext2 volume whose disk refuses a write of its
+#      metadata, or of data new to a file, stops there: tests/mpx6-ext2.d/
+#      stop.py's rows (its header has each) on the first tier's kernel, BIOS,
+#      two boots a row. After it every name leads to a whole file or is gone,
+#      e2fsck finds nothing but space without an owner, a change answers
+#      EROFS, fsync and syncfs EIO, the unmount 0. Its self-test first.
 #   E18 (every tier of rows) a page written through a shared mapping that
 #      gets no block is said: tests/mpx6-ext2.d/full-cache-row's mapping rows
 #      on the first tier's kernel, BIOS, ext4 and ext3, two processors: on a
@@ -1039,6 +1045,18 @@ fi
 spin_rows
 # --- pax#923: a disk that refuses writes (E15) ----------------------------------
 giveup_rows
+# --- a plain volume stops at its first refused write (E21) ----------------------
+sk=$images/$(echo $tiers | cut -d' ' -f1)/kmain_console.elf sw=$PAX_BUILD/mpx6-ext2-stop
+rm -rf "$sw" && mkdir -p "$sw"
+if ! python3 -I "$D/stop.py" --selftest > "$sw/selftest.log" 2>&1; then
+    bad "E21 selftest: $(tail -n 6 "$sw/selftest.log" | tr '\n' '|')"
+elif [ ! -f "$sk" ]; then
+    bad "E21: no first tier's kernel at $sk"
+elif python3 -I "$D/stop.py" "$sk" "$sw/rows" --label first --firmware bios; then
+    say "PASS E21 bios: an ext2 volume whose disk refuses a write of its metadata, or of data new to a file, stops there: every name leads to a whole file or is gone"
+else
+    bad "E21 bios: stop.py (its named rows above)"
+fi
 # --- pax#926: a block of metadata that cannot be read answers EIO (E16) ----------
 meta_rows
 # --- px264: large directories, and their hints (E17) ----------------------------
