@@ -1,0 +1,32 @@
+//! Numbers and checksums, as btrfs stores them.
+
+/// The little-endian number of `width` bytes at `at`; the caller has bounded both.
+pub fn le(b: List[byte], at: int, width: int) -> u64 {
+    var v: u64 = 0
+    for i in 0..width { v = v << 8 | b[at + width - 1 - i] as int as u64 }
+    v
+}
+
+/// CRC32C's table for one byte.
+pub fn crc_table() -> List[u64] {
+    var out = List[u64]()
+    for i in 0..256 {
+        var c = i as u64
+        for _ in 0..8 { c = if c & 1 == 1 { c >> 1 ^ 0x82f63b78 } else { c >> 1 } }
+        (mut out).push(c)
+    }
+    out
+}
+
+/// CRC32C of `b` from `from` to its end: all ones at the start, inverted at the end.
+pub fn crc32c(table: List[u64], b: List[byte], from: int) -> u64 {
+    var c: u64 = 0xffffffff
+    for i in from..b.len { c = table[((c ^ b[i] as int as u64) & 255) as int] ^ c >> 8 }
+    c ^ 0xffffffff
+}
+
+/// Whether `n` bytes of `a` at `i` and of `b` at `j` are the same; the caller has bounded both.
+pub fn same(a: List[byte], i: int, b: List[byte], j: int, n: int) -> bool {
+    for k in 0..n { if a[i + k] != b[j + k] { return false } }
+    true
+}
