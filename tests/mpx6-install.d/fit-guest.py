@@ -79,22 +79,27 @@ def blank(size):
         f.truncate(size)
 
 
+ACCEL = set()
+
+
 def boot(label, size):
     blank(size)
     before = digests(here, f'before-{label}.sha256', (target,))
     log = here / f'session-{label}.log'
     with (here / f'halt-{label}.log').open('wb') as halt:
         booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', 'bios', '--elf', str(kernel),
-                                 '--accel', 'kvm', '--serial', str(log), '--timeout', '200', '--marker', 'halt',
+                                 '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
                                  '--no-screen', '--boot-ahci', '--drive', f'{target};serial=SCREEN-DATA',
-                                 str(stick)], stdout=halt, stderr=halt, timeout=400)
+                                 str(stick)], stdout=halt, stderr=halt, timeout=1500)
     text = log.read_text(errors='replace').replace('\r\n', '\n')
     if 'PAX_SCREEN_RECORDS' in os.environ:
         out = Path(os.environ['PAX_SCREEN_RECORDS']) / 'fit'
         out.mkdir(parents=True, exist_ok=True)
         (out / log.name).write_text(text)
     if booted.returncode or 'qemu-halt: HALTED in pax_halt' not in (here / f'halt-{label}.log').read_text():
-        raise RuntimeError(f'{label}: no verified KVM halt')
+        raise RuntimeError(f'{label}: no verified halt: {(here / f"halt-{label}.log").read_text()[-600:]!r}')
+    meta = log.with_suffix('.log.meta').read_text().splitlines()
+    ACCEL.update(line.split(': ', 1)[1] for line in meta if line.startswith('accel: '))
     if text.count('FIT-DRYRUN-EXIT-0\n') != 1:
         raise RuntimeError(f'{label}: the dry run failed: {text[-2000:]!r}')
     unchanged = before == digests(here, f'after-{label}.sha256', (target,))
@@ -118,7 +123,7 @@ try:
     first = refusal('floor', text, unchanged, FLOOR)
     smallest = first['disk'][0]
     print(f'PASS I-fit-refused: the floor disk refuses before any write; root needs {first["root"][0]} and has '
-          f'{first["root"][1]}, disk needs {smallest} and has {FLOOR}', flush=True)
+          f'{first["root"][1]}, disk needs {smallest} and has {FLOOR} (accel {", ".join(sorted(ACCEL))})', flush=True)
 
     text, unchanged = boot('exact', smallest)
     if 'FIT-INSTALL-EXIT-0\n' not in text or 'refused before writes' in text or unchanged:
