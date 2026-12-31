@@ -1,0 +1,62 @@
+# The install review list
+
+`pax-install --review --target DISK --seed TEXT --user NAME --games yes|no [--ext4-preview]`
+prints what an install would do and does none of it. It writes nothing, to any
+disk. A second face shows this list on its review page.
+
+## Form
+
+One JSON object on each line, UTF-8. Every object has `"v":1` and a `record`.
+Within version 1 a field never changes its meaning and never goes away; a
+reader ignores fields and record kinds it does not know. Byte counts and
+offsets are decimal strings, and each one that a person would see has a `size`
+beside it ("268.4 MB").
+
+The records, in this order:
+
+1. `review`: `id`, `profile`, `games`.
+2. For each disk, the target first: one `disk`, then one `volume` for each
+   partition.
+3. `write`, one for each step that writes, in the order the apply runs them.
+4. `end`: `writes`, the number of `write` records. A list without it is cut
+   short and must not be shown.
+
+```
+{"v":1,"record":"review","id":"5f0c...e1","profile":"ext3","games":false}
+{"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"268.4 MB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
+{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"16.8 MB","system":"ext2","name":"Archive","fate":"lost"}
+{"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"70.3 MB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
+{"v":1,"record":"write","entry":1,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"65.5 kB"}
+{"v":1,"record":"write","entry":2,"phase":"gpt","disk":"vda","what":"a new partition table","ranges":[["0","17408"],["268418560","16896"]],"size":"34.3 kB"}
+{"v":1,"record":"end","writes":2}
+```
+
+- `disk`: `disk` is the name today, `model` and `serial` as the system gives
+  them, `table` is `gpt`, `mbr` or `none`, `fate` is `erased` or `kept`, and
+  `because` says why in words.
+- `volume`: `system` is what was recognized (`ext2`, `ext3`, `ext4`, `FAT32`,
+  or `not recognized`), `name` is its label or empty, `fate` is `lost` or
+  `kept`. A system that is not recognized is not shown to be unused.
+- `write`: `entry` counts from 1; `phase` is the name the apply's progress
+  events use; `ranges` are `[offset, length]` pairs on `disk`. Where the
+  formatter chooses the blocks, the range is the whole partition. Steps that
+  only read back have no record.
+
+## What counts as the same disk
+
+`id` is the SHA-256 of the target's facts: model, serial, size, logical sector
+size, table kind, table identifier, and each partition's slot, first and last
+sector, type and unique identifier. The kernel's name for the disk and its
+attach order are not facts of the disk.
+
+`pax-install --install ... --reviewed ID` takes the id in place of the typed
+line. Before the first write it reads the disks again and goes on only if the
+disk named by `--target` has exactly the reviewed facts. Otherwise it writes
+nothing and says which of these holds:
+
+- the reviewed disk is now under another name (the name is given);
+- the disk under that name has changed since the review;
+- two disks have the same facts and cannot be told apart.
+
+A disk with no serial number cannot be on the install list and is never a
+target.
