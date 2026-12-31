@@ -1281,6 +1281,7 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
     }
     // px129: the screen draws what the write leaves once, at its end; the
     // output processing is read once (nothing changes it inside the write).
+    screen.select_line(0)
     screen.batch_begin()
     let nl = console.onlcr(console.CON)
     var i: u64 = 0

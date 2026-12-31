@@ -271,6 +271,12 @@ const C_MWITHHELD: u64 = 72 // reports withheld: the owner not in the foreground
 const C_MDROPPED: u64 = 73 // reports dropped: no room for the whole of one
 const C_MENDED: u64 = 74 // the modes ended with their owner
 const C_EATEN: u64 = 75 // the i8042 key last pressed while a process held the display, still down (its code; 0 none)
+// The person's side of a switch between text terminals, in the console's record alone. 96 and 97 are kernel/vterm's.
+const C_SEAT: u64 = 98 // kernel/screen's `switches` when the words below were last right
+const C_DROP: u64 = 99 // modifiers held since before the last switch (K_*): up for typing, still down for the next chord
+const C_PDROP: u64 = 100 // buttons held since before it: told to neither side
+const C_DOWN: u64 = 101 // the i8042 key last pressed and still down (its code; 0 none)
+const C_CHORDS: u64 = 102 // switch chords taken, wherever they led
 const C_MREC: u64 = 76 // the record being read, four words, 76 to 79
 const C_PDEV: u64 = 80 // sixteen pointers' buttons: number | buttons << 32 (number 0: free), 80 to 95
 const PDEVS: u64 = 16
@@ -881,6 +887,7 @@ fn emit(t: u64, b: u64) {
 /// with a `write`'s output processing (kernel/files' `sendfile`).
 pub fn put_kernel(src: u64, n: u64) {
     let nl = onlcr(CON)
+    screen.select_line(0)
     screen.batch_begin() // px129: drawn once, at the end (as kernel/user's `write`)
     var i: u64 = 0
     while i < n {
@@ -896,6 +903,7 @@ pub fn put_kernel(src: u64, n: u64) {
     screen.batch_end()
     after_write()
     let _a = answered()
+    screen.rest()
 }
 
 /// Numbered text lines other than the boot console have no serial input
@@ -914,6 +922,7 @@ pub fn open_line(number: u64, root: bool) -> u64 {
 
 pub fn begin_hidden(t: u64) {
     screen.select_line(t + vterm.SCREEN)
+    screen.batch_begin()
 }
 
 /// Leave the private parser before any signal delivery or reader wakeup.
@@ -930,7 +939,8 @@ pub fn end_hidden(t: u64) {
         bump(t, C_ANSWERS)
         b = screen.answer()
     }
-    screen.select_line(0)
+    screen.batch_end()
+    screen.rest()
     if any {
         pty_signals(t)
         sched.wake_obj(sched.KEY_CON, vterm.number(t))
@@ -1159,6 +1169,7 @@ pub fn signal_keys() -> u64 {
 /// bytes were typed (a waiting reader to wake).
 pub fn answered() -> bool {
     var any = false
+    screen.select_line(0) // the console's own answers, whichever line is shown
     var b = screen.answer()
     while b < 256 {
         if sv(CON, C_STARTED) != 0 && sv(CON, C_SRC) == 2 {
@@ -1170,6 +1181,7 @@ pub fn answered() -> bool {
         }
         b = screen.answer()
     }
+    screen.rest()
     any
 }
 
@@ -1641,7 +1653,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         let byte_in = uaccess.get(pml4, arg, 1)
         if vterm.extra(t) { screen.select_line(t + vterm.SCREEN) }
         input(t, byte_in)
-        if vterm.extra(t) { screen.select_line(0) }
+        if vterm.extra(t) { screen.rest() }
         if t != CON {
             pty_signals(t)
             sched.wake_pipes()
@@ -1868,9 +1880,9 @@ fn fkey_number(k: u64) -> u64 {
 /// `v` (< 100) in decimal through the line discipline.
 fn input_dec(v: u64) {
     if v >= 10 {
-        input(CON, 48 + v / 10)
+        key_in(48 + v / 10)
     }
-    input(CON, 48 + v % 10)
+    key_in(48 + v % 10)
 }
 
 /// px59: function key `k` (its make code) with the modifiers held, as
@@ -1889,14 +1901,14 @@ fn function_key(k: u64, keys: u64) {
     }
     let f = fkey(n)
     bump(CON, C_RX_KBD)
-    input(CON, 27)
-    input(CON, 91)
+    key_in(27)
+    key_in(91)
     if f > 0xff {
-        input(CON, 91)
-        input(CON, f & 0xff)
+        key_in(91)
+        key_in(f & 0xff)
     } else {
         input_dec(f)
-        input(CON, 126)
+        key_in(126)
     }
 }
 
@@ -1923,14 +1935,14 @@ fn finish_entry() {
     let cp = pending & 0xffffffff
     if cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return }
     bump(CON, C_RX_KBD)
-    if cp < 0x80 { input(CON, cp) }
+    if cp < 0x80 { key_in(cp) }
     else if cp < 0x800 {
-        input(CON, 0xc0 | (cp >> 6)); input(CON, 0x80 | (cp & 63))
+        key_in(0xc0 | (cp >> 6)); key_in(0x80 | (cp & 63))
     } else if cp < 0x10000 {
-        input(CON, 0xe0 | (cp >> 12)); input(CON, 0x80 | ((cp >> 6) & 63)); input(CON, 0x80 | (cp & 63))
+        key_in(0xe0 | (cp >> 12)); key_in(0x80 | ((cp >> 6) & 63)); key_in(0x80 | (cp & 63))
     } else {
-        input(CON, 0xf0 | (cp >> 18)); input(CON, 0x80 | ((cp >> 12) & 63))
-        input(CON, 0x80 | ((cp >> 6) & 63)); input(CON, 0x80 | (cp & 63))
+        key_in(0xf0 | (cp >> 18)); key_in(0x80 | ((cp >> 12) & 63))
+        key_in(0x80 | ((cp >> 6) & 63)); key_in(0x80 | (cp & 63))
     }
 }
 
@@ -1948,10 +1960,10 @@ fn navigation_key(k: u64, keys: u64, keypad: bool) {
         m = 1 + (if shift { 1 } else { 0 }) + (if alt { 2 } else { 0 }) + (if ctrl { 4 } else { 0 })
     }
     bump(CON, C_RX_KBD)
-    input(CON, 27); input(CON, 91)
-    if m > 1 { input(CON, 49); input(CON, 59); input(CON, 48 + m) }
-    input(CON, f & 0xff)
-    if f > 0xff { input(CON, 126) }
+    key_in(27); key_in(91)
+    if m > 1 { key_in(49); key_in(59); key_in(48 + m) }
+    key_in(f & 0xff)
+    if f > 0xff { key_in(126) }
 }
 
 /// One byte from the i8042 (set 1).
@@ -1986,6 +1998,7 @@ pub fn told(any: bool) {
 pub fn key_event(code: u64, pressed: bool, usb: bool) {
     if sv(CON, C_STARTED) == 0 || code == 0 { return }
     pointer_drain() // px117: the reports the pointers sent before this key go first
+    seat_sync()
     typed_at(2)
     if usb && pressed && sv(CON, 31) == 0 { put_sv(CON, 31, timer.ticks() + 1) }
     let state = if usb { 30 } else { C_KEYS }
@@ -2012,9 +2025,13 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
             keys = keys | bit
         }
         put_sv(CON, state, keys)
+        if brk { put_sv(CON, C_DROP, sv(CON, C_DROP) & !bit) }
         if screen.held() { put_sv(CON, C_ENTRY, 0) } // a code begun before the hold goes nowhere
         if brk && (bit == K_LALT || bit == K_RALT) { finish_entry() }
         return
+    }
+    if !usb {
+        if pressed { put_sv(CON, C_DOWN, code) } else if sv(CON, C_DOWN) == code { put_sv(CON, C_DOWN, 0) }
     }
     // While a process holds the display the keys are its: only the modifiers
     // are followed, so that one let go meanwhile is not down for ever after.
@@ -2029,6 +2046,19 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
         return
     }
     keys = sv(CON, C_KEYS) | sv(CON, 30)
+    // Alt and a function key, with Ctrl or without: another text terminal.
+    // Taken here, before a byte is made of it, on both keyboards alike.
+    let number = if ext { 0 } else { fkey_number(k) }
+    if number != 0 && keys & (K_LALT | K_RALT) != 0 && keys & (K_LSHIFT | K_RSHIFT) == 0 {
+        if pressed {
+            bump(CON, C_CHORDS)
+            if !usb { put_sv(CON, C_EATEN, code) } // held down, it repeats
+            go_to(number)
+            seat_sync()
+        }
+        return
+    }
+    keys = keys & !sv(CON, C_DROP)
     if k == 0x45 && !ext {
         if !brk { put_sv(CON, C_KEYS, sv(CON, C_KEYS) ^ K_NUM) }
         return
@@ -2060,7 +2090,7 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
         }
         if digit < 10 || k == 0x53 {
             if keys & K_NUM == 0 { navigation_key(k, keys, true) }
-            else { bump(CON, C_RX_KBD); input(CON, if k == 0x53 { 46 } else { 48 + digit }) }
+            else { bump(CON, C_RX_KBD); key_in(if k == 0x53 { 46 } else { 48 + digit }) }
             return
         }
         c = key_base(k)
@@ -2097,7 +2127,7 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
     // retain their earlier bytes (or suppression).
     if c == 9 && shift && keys & (K_LCTRL | K_RCTRL | K_LALT | K_RALT) == 0 {
         bump(CON, C_RX_KBD)
-        input(CON, 27); input(CON, 91); input(CON, 90)
+        key_in(27); key_in(91); key_in(90)
         return
     }
     if is_lower(c) {
@@ -2121,9 +2151,9 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
     }
     bump(CON, C_RX_KBD)
     if meta {
-        input(CON, 27)
+        key_in(27)
     }
-    input(CON, c)
+    key_in(c)
 }
 
 /// Wait for the i8042's input buffer to drain (status bit 1 clear).
@@ -2324,6 +2354,51 @@ pub fn irq(v: u64) {
     timer.eoi(v)
 }
 
+/// The terminal on the screen: the keys' and the pointer's.
+fn seat() -> u64 {
+    let s = screen.shown()
+    if s == 0 { CON } else { s - vterm.SCREEN }
+}
+
+fn key_in(b: u64) { input(seat(), b) }
+
+/// After a switch, by a key or because the shown line ended: what is held
+/// down stays with neither side until it is let go. A modifier counts for the
+/// next chord meanwhile; a character begun by its number is dropped.
+fn seat_sync() {
+    let n = screen.switches()
+    if n == sv(CON, C_SEAT) { return }
+    put_sv(CON, C_SEAT, n)
+    let all = K_LSHIFT | K_RSHIFT | K_LCTRL | K_RCTRL | K_LALT | K_RALT
+    put_sv(CON, C_DROP, (sv(CON, C_KEYS) | sv(CON, 30)) & all)
+    put_sv(CON, C_PDROP, sv(CON, C_PBTN))
+    put_sv(CON, C_ENTRY, 0)
+    if sv(CON, C_DOWN) != 0 { put_sv(CON, C_EATEN, sv(CON, C_DOWN)) }
+}
+
+/// A number that changes when a key held down must stop repeating
+/// (kernel/xhci): a chord was taken, or another line came on the screen.
+pub fn taken() -> u64 { sv(CON, C_CHORDS) + screen.switches() }
+
+/// Text terminal `n` on the screen; nothing when nobody has it open.
+fn go_to(n: u64) {
+    if n == 1 {
+        screen.show_line(0)
+        return
+    }
+    let t = vterm.find(n)
+    if t != 0 { screen.show_line(t + vterm.SCREEN) }
+}
+
+/// After an interrupt that may have brought keys (kernel/interrupts): the
+/// shown line's signals sent and its readers woken, as the console's are.
+pub fn seat_wake() {
+    let t = seat()
+    if t == CON { return }
+    pty_signals(t)
+    if readable(t) { sched.wake_obj(sched.KEY_CON, vterm.number(t)) }
+}
+
 /// px48 (pax#68): the window's size follows the device a person types
 /// at. PAX's one console is a serial line and, when there is a screen,
 /// a screen at once, where Linux has two terminals (ttyS0, answered 0
@@ -2336,6 +2411,7 @@ pub fn irq(v: u64) {
 /// person moves to the other device. No SIGWINCH is sent for the move
 /// (named: no program here redraws for it).
 fn typed_at(src: u64) {
+    if src == 2 && screen.shown() != 0 { return } // typed at another terminal
     if sv(CON, C_SRC) == src {
         return
     }
@@ -2433,16 +2509,17 @@ fn reporting() -> u64 {
     if proto == 0 && enc == 0 {
         return 0
     }
+    let t = seat()
     let n = screen.mouse_sets()
-    if n != sv(CON, C_MSETS) {
-        put_sv(CON, C_MSETS, n)
-        put_sv(CON, C_MOWNER, 0)
+    if n != sv(t, C_MSETS) {
+        put_sv(t, C_MSETS, n)
+        put_sv(t, C_MOWNER, 0)
     }
-    let o = sv(CON, C_MOWNER)
+    let o = sv(t, C_MOWNER)
     let s = if o == 0 { sched.SLOTS } else { sched.proc_slot(o) }
     if s == sched.SLOTS || sched.proc_word(s, 8) == 1 {
         screen.mouse_reset()
-        put_sv(CON, C_MOWNER, 0)
+        put_sv(t, C_MOWNER, 0)
         if o != 0 {
             bump(CON, C_MENDED)
         }
@@ -2451,7 +2528,7 @@ fn reporting() -> u64 {
     if (proto != 1000 && proto != 1002 && proto != 1003) || enc != 1006 {
         return 0
     }
-    let fg = sched.tty_pgrp_of(CON)
+    let fg = sched.tty_pgrp_of(t)
     if fg != 0 && sched.proc_word(s, 9) != fg {
         return 2
     }
@@ -2524,7 +2601,7 @@ fn lowest(b: u64) -> u64 {
 /// The modifiers the keyboard holds, as the document adds them to Cb:
 /// Shift 4, Meta (either Alt) 8, Control 16.
 fn mods() -> u64 {
-    let k = sv(CON, C_KEYS) | sv(CON, 30)
+    let k = (sv(CON, C_KEYS) | sv(CON, 30)) & !sv(CON, C_DROP)
     let shift: u64 = if k & (K_LSHIFT | K_RSHIFT) != 0 { 4 } else { 0 }
     let meta: u64 = if k & (K_LALT | K_RALT) != 0 { 8 } else { 0 }
     let ctrl: u64 = if k & (K_LCTRL | K_RCTRL) != 0 { 16 } else { 0 }
@@ -2539,7 +2616,7 @@ fn input_num(v: u64) {
     if v >= 10 {
         input_num(v / 10)
     }
-    input(CON, 48 + v % 10)
+    key_in(48 + v % 10)
 }
 
 /// One SGR report, `ESC [ < cb ; col+1 ; row+1 M` (`m` for a release),
@@ -2551,20 +2628,21 @@ fn sgr_report(how: u64, cb: u64, col: u64, row: u64, press: bool) {
         return
     }
     let n = 6 + digits(cb) + digits(col + 1) + digits(row + 1)
-    let cap = if lflag(CON, ICANON) { LINE_MAX } else { RING }
-    if sv(CON, C_E) - sv(CON, C_R) + n > cap {
+    let t = seat()
+    let cap = if lflag(t, ICANON) { LINE_MAX } else { RING }
+    if sv(t, C_E) - sv(t, C_R) + n > cap {
         bump(CON, C_MDROPPED)
         return
     }
-    input(CON, 27)
-    input(CON, 91)
-    input(CON, 60)
+    key_in(27)
+    key_in(91)
+    key_in(60)
     input_num(cb)
-    input(CON, 59)
+    key_in(59)
     input_num(col + 1)
-    input(CON, 59)
+    key_in(59)
     input_num(row + 1)
-    input(CON, if press { 77 } else { 109 })
+    key_in(if press { 77 } else { 109 })
     bump(CON, C_MTYPED)
 }
 
@@ -2615,9 +2693,13 @@ fn pointer_record() {
     if flags & mouse.NEW != 0 {
         return
     }
-    let old = sv(CON, C_PBTN)
-    let now = held(dev, buttons, gone)
+    var old = sv(CON, C_PBTN)
+    var now = held(dev, buttons, gone)
     put_sv(CON, C_PBTN, now)
+    let drop = sv(CON, C_PDROP)
+    put_sv(CON, C_PDROP, drop & now)
+    old = old & !drop
+    now = now & !drop
     let col = px / cw
     let row = py / ch
     let cell = col | (row << 32)
@@ -2666,6 +2748,7 @@ pub fn pointer_drain() {
         put_sv(CON, C_PBTN, 0)
         return
     }
+    seat_sync()
     if mouse.pending(r) == 0 {
         let _how = reporting()
         return
