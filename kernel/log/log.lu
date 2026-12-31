@@ -90,6 +90,7 @@ fn put_lw(i: u64, v: u64) {
 // Only sched's controlling-session setter changes the owner. A line in
 // progress can lose the screen, never gain it in the middle of the line.
 const OWNED: u64 = 2
+
 const FATAL: u64 = 3
 
 pub fn console_owned(on: bool) {
