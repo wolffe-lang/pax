@@ -67,10 +67,14 @@ The cases:
                        holds: the second frees the map's block, which the first has just changed.
   open-one, open-two   Linux deletes one file, or two, that a program holds open, syncs, and the power goes: Linux's
                        own list. Linux alone writes these; what PAX reads from them is judged.
+  open-*-ext3          the same on ext3. The mount that finishes the work is also cut at each of its own durable points.
   list-*               a list written by hand on a clean volume: `whole` (a file with blocks past its size) and `nameless`
                        (a file with no name and no links) must be ended; one that turns back, names a free inode, a
                        reserved one or a directory with links is refused by name, the disk as it was.
-  list-nameless-clock  the mount is told no time, as the first mount of a staged upgrade is (PAX_FC_CLOCKLESS
+  list-*-ext3          the same on ext3, where a damaged list is no reason to refuse a volume that mounted before PAX read
+                       lists at all: it mounts, says why the list is left and what repairs it, counts it in
+                       /proc/pax-io (`ext2-lists left N`), and changes neither the list nor the files.
+  list-nameless-clock, -clock-ext3   the mount is told no time, as the first mount of a staged upgrade is (PAX_FC_CLOCKLESS
                        names a kernel made so by no-clock.py): the freed file still has a deletion time, e2fsck clean.
   unlink-wide          unlink(2) of the 100 blocks in 100 groups: the file whole, or no file and no space lost.
   unlink-soon          a small file, 12 pieces in 12 groups, loses its last block and is deleted at once, the running
@@ -147,6 +151,7 @@ def cases():
     for many, more in (("one", []), ("two", ["wblocks /mnt/g 30 3", "hold /mnt/g", "unlink /mnt/g"])):
         out[f"open-{many}"] = dict(kind="gone", fs="ext4", base="plain-ext4", blocks=PLAIN_N, path="/mnt/f", writers=("linux",),
                                    stay=True, plan=more + ["hold /mnt/f", "unlink /mnt/f", "sync"])
+        out[f"open-{many}-ext3"] = dict(out[f"open-{many}"], fs="ext3", base="plain-ext3", recut=True)
     out["grow-create"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"create /mnt/d/{name(57)}"])
     out["grow-rename"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"rename /mnt/src /mnt/d/{name(57)}"])
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
@@ -943,6 +948,7 @@ def recut(rig, cname, case, writer, epochs, base, out, one, pool, rows, table):
                 print(f"  cut {k}: {cls}, e2fsck {rc}{': ' + why if why else ''}", flush=True)
 
 
+COUNT = "line /proc/pax-io ext2-lists"
 HAND = {  # name: what the mount must say, or None for a list it must end
     "whole": None,
     "nameless": None,
@@ -951,13 +957,14 @@ HAND = {  # name: what the mount must say, or None for a list it must end
     "reserved": "its orphan list names an inode that no file can have",
     "directory": "its orphan list names an inode with links that is no file",
 }
-LEFT = "its ext3 orphan list is left as it is"  # what an ext3 mount says that goes on beside a damaged list
+# what an ext3 mount says that goes on beside a damaged list
+LEFT = "its ext3 orphan list is left as it is (error -22): repair the volume offline, with e2fsck -f from Linux"
 
 
 def hand_cases():
     """{case: (which list, ext4 or ext3, the kernel that mounts it)}"""
-    out = {f"list-{w}{tag}": (w, fs, "pax") for fs, tag in (("ext4", ""),) for w in HAND}
-    out |= {f"list-nameless-clock{tag}": ("nameless", fs, "clockless") for fs, tag in (("ext4", ""),)}
+    out = {f"list-{w}{tag}": (w, fs, "pax") for fs, tag in (("ext4", ""), ("ext3", "-ext3")) for w in HAND}
+    out |= {f"list-nameless-clock{tag}": ("nameless", fs, "clockless") for fs, tag in (("ext4", ""), ("ext3", "-ext3"))}
     return out
 
 
@@ -1014,9 +1021,10 @@ def hand_list(rig, cname, rows):
     asks = [f"mount /dev/vda /mnt {fs} ro"] + ["stat /mnt/f", "file /mnt/f", "umount /mnt"]
     if goes_on:  # and it is written too, as a root is
         asks += [f"mount /dev/vda /mnt {fs} rw", "create /mnt/new", "umount /mnt"]
+    asks += [COUNT]
     text = rig.pax(out / "read", image, asks, who=who)
     ops = answers(text)[0]
-    got = ops.get(asks[0], {})
+    got, left = ops.get(asks[0], {}), ops.get(COUNT, {}).get("text")
     rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
     if want is None:
         counts.append(free_counts(out, image))
@@ -1025,12 +1033,14 @@ def hand_list(rig, cname, rows):
         ok = got.get("rc") == 0 and rc == 0 and done in text and dump_file(out, image, "/f", size) == content(PLAIN_N)[:size]
         if which == "nameless":  # all /g had is free again: its three blocks and its inode
             ok = ok and counts[1] == counts[0]
+        ok = ok and left in ("ext2-lists_left_0", None if fs == "ext4" else "")  # a kernel before the count has no such line
         said = f"mounted, {done}, free blocks and inodes {counts[0]} without the file, {counts[1]} now, e2fsck {rc}"
     elif goes_on:
         wrong = [a for a in asks if ops.get(a, {}).get("rc") != 0]
         same = ops.get("file /mnt/f", {}).get("sha256") == hashlib.sha256(content(PLAIN_N)).hexdigest()
-        ok = not wrong and same and want in text and LEFT in text and words() == listed and "refused" not in text
-        said = f"mounted, the list {'left as it was' if words() == listed else 'CHANGED'}" + "".join(f"; {a}: {ops.get(a)}" for a in wrong)
+        ok = not wrong and same and text.count(want) == text.count(LEFT) == 2 and words() == listed and "refused" not in text
+        ok = ok and left == "ext2-lists_left_2"
+        said = f"mounted twice, the list {'left as it was' if words() == listed else 'CHANGED'}, {left}" + "".join(f"; {a}: {ops.get(a)}" for a in wrong)
     else:
         ok = got.get("rc") == -1 and got.get("errno") == 22 and want in text and digest(image) == before
         said = f"refused, errno {got.get('errno')}, the disk {'as it was' if digest(image) == before else 'CHANGED'}"
@@ -1156,7 +1166,7 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 24 and len(hand_cases()) == 7
+    assert wrote(link, {}) and len(cases()) == 26 and len(hand_cases()) == 14
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
@@ -1194,7 +1204,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and thirty-one cases")
+    print("PASS FC-selftest: the classes, the judge and forty cases")
 
 
 if __name__ == "__main__":
