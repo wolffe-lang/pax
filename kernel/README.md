@@ -2181,7 +2181,8 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   times `victim` took them all).
 - A reservation of kernel/journal (`x_admit`) wants 16 buffers that can be taken at once. With a cache full of data on its
   way to a disk it waits for the disk, holding the kernel lock (`spare_waited`), and never refuses for that: io-late's
-  `full-wait` counts those waits. A write makes room before it starts, off the lock, so it should not come to one.
+  `full-wait` counts those waits. A write makes room before it starts, off the lock, so it should not come to one; the
+  copies between files (`sendfile`, `copy_file_range`) do the same before each block and keep their place over the wait.
 - The map is followed once for a run of blocks, not once a block: `walk` also says how many blocks from there on the same
   table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
   a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec
