@@ -5,7 +5,8 @@
  *               more than 30 ms, and another says every second how long /mnt/out is. The cache's counters (/proc/pax-io,
  *               when there is one) before and after; then the two files compared.
  *
- * It mounts /dev/vda at /mnt as FS itself, so the same program is Linux's first process. Times are the processor's
+ * PAX mounts /dev/vda from its fstab, as an installed one does, and so writes back; on Linux, where it is the first process,
+ * the program mounts it as FS itself. Times are the processor's
  * counter, held against the clock before the copy: PAX's clock moves in steps of 10 ms. Lines begin with `FP `.
  */
 #define _GNU_SOURCE
@@ -38,8 +39,10 @@ static void counters(const char *when) {
     ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
     if (fd >= 0) close(fd);
     a[n > 0 ? n : 0] = 0;
-    char *p = strstr(a, "io-cache");
-    if (p) printf("FP cache %s %.*s\n", when, (int)strcspn(p, "\n"), p);
+    for (char *p = a; *p; p += strcspn(p, "\n") + 1) {
+        if (!strncmp(p, "io-", 3)) printf("FP %s %.*s\n", when, (int)strcspn(p, "\n"), p);
+        if (!strchr(p, '\n')) break;
+    }
 }
 
 static int same(const char *x, const char *y) {
@@ -118,11 +121,19 @@ static void copy(void) {
     printf("FP compare %s\n", same("/mnt/src", "/mnt/out") ? "equal" : "DIFFERENT");
 }
 
+static int mounted(void) {
+    int fd = open("/proc/self/mounts", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
+    if (fd >= 0) close(fd);
+    a[n > 0 ? n : 0] = 0;
+    return strstr(a, "/dev/vda /mnt ") != NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) { printf("FP usage\nFP end\n"); return 2; }
     if (access("/dev/vda", F_OK) != 0) mount("dev", "/dev", "devtmpfs", 0, NULL);
     s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (s == MAP_FAILED || mount("/dev/vda", "/mnt", argv[1], 0, NULL) != 0) {
+    if (s == MAP_FAILED || (!mounted() && mount("/dev/vda", "/mnt", argv[1], 0, NULL) != 0)) {
         printf("FP mount-failed errno=%d\n", errno);
     } else {
         copy();
