@@ -32,6 +32,8 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 copy_file_range(2) has it: the whole copy in its place, and both offsets at its end.
   CF-position-ext4 a copy to an open file whose position another process shares and writes a page at. Wanted: the page
                 stands whole between two parts of the copy. Linux's row is not judged: it says what Linux did.
+  CF-self-ext4     a file copied onto its own end by one call of 1 GiB, more than it has. Wanted: its length once, though it
+                grows while it is copied: twice the length, both halves equal.
   CF-sibling-ext4  a copy with its offsets in the caller's memory, its sibling mapping and unmapping 256 MiB: another
                 process's getppid is not held up by the copy's wait for the space's word. Wanted: at most LATE answers
                 later than 30 ms more than in as long a stretch without the copies.
@@ -56,12 +58,12 @@ ROUNDS = {"free": 200, "bps": 20, "iops": 20}
 ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace")]
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
-ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "sibling")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position")]
+ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "self", "sibling")]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
-UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "sibling")},
+UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling")},
          "map": r"^CF (synced .*|map-failed .*|end)$",
          "nospace": r"^CF (synced .*|map-failed .*|end)$"}
 
@@ -212,6 +214,18 @@ def judge_position(text, fsck):
     return out + ([f"e2fsck -fn exit {fsck}"] if fsck else [])
 
 
+def judge_self(text, fsck):
+    """What is wrong with the row of a file copied onto its own end, or []."""
+    m = re.search(r"^CF self errno=(\d+) bytes=(-?\d+) of=(\d+) from=(-?\d+) to=(-?\d+) length=(\d+) wrong=(-?\d+)$", text, re.M)
+    if not m or not re.search(r"^CF end$", text, re.M):
+        return ["the copy never answered"]
+    e, r, of, at, to, length, bad = map(int, m.groups())
+    out = []
+    if e or bad >= 0 or not r == of == at or not to == length == 2 * of:
+        out.append(f"errno {e}, {r} of {of} answered, the file has {length} of {2 * of}, wrong from {bad} on, the offsets {at} and {to}")
+    return out + ([f"e2fsck -fn exit {fsck}"] if fsck else [])
+
+
 def judge_sibling(text, fsck):
     """What is wrong with the row of the sibling's maps, or []."""
     m = {c: tuple(map(int, rest)) for c, *rest in re.findall(
@@ -227,7 +241,7 @@ def judge_sibling(text, fsck):
     return out + ([f"e2fsck -fn exit {fsck}"] if fsck else [])
 
 
-OURS = {"shrink": judge_shrink, "offsets": judge_offsets, "position": judge_position, "sibling": judge_sibling}
+OURS = {"shrink": judge_shrink, "offsets": judge_offsets, "position": judge_position, "self": judge_self, "sibling": judge_sibling}
 
 
 def tool(work, *args, ok=(0,)):
@@ -320,7 +334,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         in_pieces(out, image, PIECES[pieces])
     measured = None
     n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS[limit], "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
-         "position": SHRINK_MIB, "sibling": SIBLING_S}.get(kind, N)
+         "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}.get(kind, N)
     text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit)
     (work / "results" / f"{name}.serial.txt").write_text(text)
     if kind in ("map", "nospace"):
@@ -424,8 +438,12 @@ def selftest():
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=8"), ("written=1", "written=0"), ("page=4 ", "page=-1 "), ("page=4 ", "page=9 "),
                      ("length=4105", "length=9"), ("wrong=-1", "wrong=3")):
         assert judge_position(both.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 25
-    print("PASS CF-selftest: the judges and twenty-five rows")
+    own = "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF end\n"
+    assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
+    for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
+        assert judge_self(own.replace(old, new), 0), old
+    assert len(source(SRC)) == SRC and len(ROWS) == 27
+    print("PASS CF-selftest: the judges and twenty-seven rows")
 
 
 if __name__ == "__main__":
