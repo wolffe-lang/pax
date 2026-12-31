@@ -1302,6 +1302,11 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx3-console-com1 --kernels "$PWD/build/mpx3-console-extent" $PAX_LEGS
 
+      - name: Ctrl+Alt and Alt with the function keys between text terminals, USB and PS/2, on the same kernels
+        env:
+          PAX_REQUIRE_UEFI: "1"
+        run: tests/mpx3-switch --kernels "$PWD/build/mpx3-console-extent" $PAX_LEGS
+
       - name: USB launcher and physical-writer dry-run policy
         run: |
           python3 tests/usb-tools

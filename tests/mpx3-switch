@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Ctrl+Alt+F1, F2 and on, and Alt+F1 and on between text terminals: two sessions, one on /dev/tty1 and one on /dev/tty2,
+# the keys pressed on a USB and on a PS/2 keyboard, the whole screen compared with tools/screen-ref's own picture of what
+# each session wrote, and every byte each terminal gave (tests/mpx3-switch.d/session.py names the rows).
+#
+#   tests/mpx3-switch [--kernels DIR] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]
+#
+# --kernels DIR: DIR/TIER/kmain_console.elf, built already (mpx3-console-extent's directory). One boot a keyboard, and one
+# of a test kernel (tools/build-kernel --test-words, native alone) that faults while terminal 2 is shown.
+# Exit 0 when every row passes, 1 otherwise.
+set -euo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+kernels= legs=both tiers=both accel=auto
+while [ $# -gt 0 ]; do
+    case $1 in
+        --kernels) kernels=$2; shift 2;;
+        --firmware) legs=$2; shift 2;;
+        --tier) tiers=$2; shift 2;;
+        --accel) accel=$2; shift 2;;
+        *) die "usage: mpx3-switch [--kernels DIR] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]";;
+    esac
+done
+case $legs in both) legs='bios uefi';; bios|uefi) ;; *) die 'invalid firmware';; esac
+case $tiers in both) tiers='native release';; native|release) ;; *) die 'invalid tier';; esac
+case $accel in auto|tcg|kvm) ;; *) die 'invalid accel';; esac
+need python3
+D=$PAX_ROOT/tests/mpx3-switch.d
+work=$PAX_BUILD/mpx3-switch
+mkdir -p "$work"
+fail=0
+python3 -I "$D/session.py" --selftest || fail=1
+cc=${CC:-cc}
+need "$cc"
+"$cc" -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack "$D/switchprobe.c" -o "$work/switchprobe"
+"$PAX_ROOT/tools/fetch-limine"
+image() { # NAME ELF ISO PROBE-WORDS KERNEL-WORDS
+    printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    resolution: 800x600\n    cmdline: nonet pax.nobeep pax.nomarks%s\n' "${5:+ $5}" > "$work/$1.conf"
+    printf '/bin/switchprobe%s\n' "${4:+ $4}" > "$work/$1.run"
+    "$PAX_ROOT/tools/mkinitramfs" "$work/$1.cpio" "/bin/switchprobe=$work/switchprobe:0755" "/etc/pax-run=$work/$1.run" > /dev/null
+    "$PAX_ROOT/tools/mkimage" --conf "$work/$1.conf" --add "$work/$1.cpio" initramfs.cpio "$2" "$3" > /dev/null
+}
+for tier in $tiers; do
+    if [ -n "$kernels" ]; then
+        elf=$kernels/$tier/kmain_console.elf
+        [ -f "$elf" ] || die "no kernel $elf"
+    else
+        flags=(); [ "$tier" != release ] || flags=(--release)
+        elf=$("$PAX_ROOT/tools/build-kernel" ${flags[@]+"${flags[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" | tail -n 1)
+    fi
+    image keys "$elf" "$work/$tier-keys.iso" '' ''
+    boots='usb ps2'
+    if [ "$tier" = native ]; then
+        elf=$("$PAX_ROOT/tools/build-kernel" --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/words" | tail -n 1)
+        image fault "$elf" "$work/$tier-fault.iso" fault pax.displaypanic=fail
+        boots+=' fault'
+    fi
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            echo "FAIL switch-session $tier uefi: no OVMF"
+            fail=1
+            continue
+        fi
+        for boot in $boots; do
+            args=(--keyboard "$boot"); iso=$work/$tier-keys.iso
+            [ "$boot" != fault ] || { args=(--fault); iso=$work/$tier-fault.iso; }
+            python3 -I "$D/session.py" --image "$iso" --output "$PAX_BUILD/switch-$tier-$leg-$boot" --firmware "$leg" \
+                --accel "$accel" "${args[@]}" < /dev/null || fail=1
+        done
+    done
+done
+[ "$fail" = 0 ] && echo 'mpx3-switch: PASS' || echo 'mpx3-switch: FAIL'
+exit "$fail"

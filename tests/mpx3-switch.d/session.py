@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Press the terminal-switch keys and judge what two sessions read and what the screen shows.
+
+  session.py --image ISO --output DIR --keyboard usb|ps2 [--fault] [--firmware F] [--accel A]
+  session.py --selftest
+
+A step's list is played in order: `x` a tap, `+x` and `-x` a key pressed and let go, `C2` Ctrl+Alt+F2, `A2` Alt+F2, a
+number a pause in seconds, `=NAME` the whole screen, margins too, against the picture NAME; `serial` an S typed down COM1,
+`unplug` the USB keyboard taken away with whatever is held, `button`, `letgo` and `move` the mouse. The pictures are
+drawn here by tools/screen-ref from the bytes switchprobe writes, so nothing of the kernel's is compared with itself.
+A row is `PASS NAME ...` or `FAIL NAME why` at column 0.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import runpy
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+DISPLAY = runpy.run_path(str(ROOT / 'tools/display-session'))
+REF, W, H = DISPLAY['REF'], DISPLAY['W'], DISPLAY['H']
+PRESS = rb'(\x1b\[<0;\d+;\d+M)'
+CLICK = PRESS + rb'(\x1b\[<0;\d+;\d+m)'
+NOTHING = rb''
+
+
+def drawing(n):
+    """switchprobe's `draw`, byte for byte."""
+    return ('\x1b[?1000l\x1b[?1006l\x1b[r\x1b[0;37;4%dm\x1b[2J' % (4 if n == 1 else 2)
+            + ''.join(f'\x1b[{r};1Hterminal {n} line {r}' for r in range(1, 38)) + '\x1b[20;30H').encode()
+
+
+def placed(text):
+    return b'\x1b7\x1b[5;1H' + text + b'\x1b8'
+
+
+PICTURES = {'1': drawing(1), '2': drawing(2), '1-away': drawing(1) + placed(b'while away'),
+            '1-one': drawing(1) + placed(b'from one'), '2-two': drawing(2) + placed(b'from two')}
+
+# (row, step): what the host does, what terminal 1 reads, what terminal 2 reads (whole, as patterns).
+STEPS = {
+    ('start', 0): (['=1'], NOTHING, NOTHING),
+    ('switch-go', 0): (['C2', '=2'], NOTHING, NOTHING),
+    ('switch-go', 1): (['C1', '=1'], NOTHING, NOTHING),
+    ('switch-text', 0): (['A2', '=2', 'A1', '=1'], NOTHING, NOTHING),
+    ('switch-same', 0): (['C1', 'A1', '=1', 'C2', 'C2', 'A2', '=2', 'C1', '=1'], NOTHING, NOTHING),
+    ('switch-none', 0): (['C3', 'A3', 'C7', 'A7', 'C12', 'A12', '=1', 'a'], rb'a', NOTHING),
+    ('switch-type', 0): (['a', 'C2', '=2', 'b', 'A1', 'c', '=1'], rb'ac', rb'b'),
+    ('switch-held', 0): (['+x', .1, 'C2', 1.2, '=2', '-x', 'y', 'C1', '=1'], rb'x', rb'y'),
+    ('switch-repeat', 0): (['+ctrl', '+alt', '+f2', 1.2, '=2', '-f2', '-alt', '-ctrl', '+ctrl', '+alt', '+f1', '-ctrl', '-alt', 1.2, '-f1', '=1'],
+                           NOTHING, NOTHING),
+    ('switch-chain', 0): (['+ctrl', '+alt', 'f2', 'c', 'f1', '=1', 'f2', '=2', '-alt', '-ctrl', 'c', 'C1', '=1'], NOTHING, rb'cc'),
+    ('switch-secret', 0): (['h', 'u', 'n', 'C2', '=2', 'x', 'y', '=2', 'A1', '=1', 't', 'e', 'r', 'ret', '=1'], rb'hunter\n', rb'xy'),
+    ('switch-away', 0): (['C2', '=2'], NOTHING, NOTHING),
+    ('switch-away', 1): (['=2'], rb'\x1b\[20;30R', NOTHING),
+    ('switch-away', 2): (['C1', '=1-away'], NOTHING, NOTHING),
+    ('switch-mouse', 0): (['move', 'button', .1, 'C2', 'move', 'letgo', 'move', '=2'], PRESS, NOTHING),
+    ('switch-mouse', 1): (['button', 'letgo', .1, 'C1'], NOTHING, CLICK),
+    ('switch-serial', 0): (['C2', '=2', 'serial', '=2'], rb'S', NOTHING),
+    ('switch-serial', 1): (['=2-two', 'C1', '=1-one'], NOTHING, NOTHING),
+    ('switch-message', 0): (['C2', '=2'], NOTHING, NOTHING),
+    ('switch-message', 1): (['=2', 'C1', '=1'], NOTHING, NOTHING),
+    ('switch-desk', 0): (['C2', 'A2'], NOTHING, NOTHING),
+    ('switch-desk', 1): (['=1', 'C2', '=2', 'C1', '=1'], NOTHING, NOTHING),
+    ('switch-busy', 0): (['+alt', *['f2', 'f1'] * 50, '-alt'], NOTHING, NOTHING),
+    ('switch-busy', 1): (['=1', 'C2', '=2', 'C1', '=1'], NOTHING, NOTHING),
+    ('switch-gone', 0): (['C2', '=2'], NOTHING, NOTHING),
+    ('switch-gone', 1): (['=1', 'z'], rb'z', NOTHING),
+    ('switch-gone', 2): (['C2', '=2', 'C1', '=1'], NOTHING, NOTHING),
+    ('switch-unplug', 0): (['=1'], NOTHING, NOTHING),
+    ('switch-fault', 0): (['C2', '=2'], NOTHING, NOTHING),
+}
+USB = {('switch-unplug', 0): (['+ctrl', '+alt', 'unplug', .5, 'c', 'C2', '=2', 'C1', '=1'], rb'c', NOTHING)}
+PS2 = {('start', 0): (['unplug', .5, '=1', 'a'], rb'a', NOTHING)}
+SAYS = {
+    'start': 'terminal 1 is on the screen and the keyboard is its own',
+    'switch-go': 'Ctrl+Alt+F2 shows terminal 2 whole, Ctrl+Alt+F1 terminal 1 as it was',
+    'switch-text': 'Alt+F2 and Alt+F1 do the same between text terminals',
+    'switch-same': 'the shown terminal\'s own keys change nothing',
+    'switch-none': 'a terminal nobody has open, one past the last and the desktop\'s number change nothing',
+    'switch-type': 'each letter reaches the terminal shown when it was pressed',
+    'switch-held': 'a key held across the switch repeats on neither side',
+    'switch-repeat': 'the chord held, or let go in another order, switches once and types nothing',
+    'switch-chain': 'Ctrl and Alt held through several switches count as up on the terminal shown',
+    'switch-secret': 'half a password waits on its own terminal and is on neither picture',
+    'switch-away': 'a hidden program draws and gets its own answers',
+    'switch-mouse': 'a button held across the switch is told to neither side, a new click to the shown one',
+    'switch-serial': 'COM1 stays terminal 1\'s, both ways',
+    'switch-message': 'a warning is in the log and not over terminal 2',
+    'switch-desk': 'a program holding the display keeps it, and the terminals are whole after',
+    'switch-busy': '100 switches under two writers leave both terminals whole and no page behind',
+    'switch-gone': 'the shown terminal\'s session ends: terminal 1 is back, and a new session is clean',
+    'switch-unplug': 'a keyboard taken away with Ctrl and Alt down leaves neither held',
+    'switch-fault': 'a fault while terminal 2 is shown is readable and stays',
+}
+
+
+def steps_of(keyboard, fault):
+    if fault:
+        return {k: v for k, v in STEPS.items() if k[0] == 'switch-fault'}
+    out = {k: v for k, v in STEPS.items() if k[0] != 'switch-fault'}
+    out.update(USB if keyboard == 'usb' else PS2)
+    return out
+
+
+def picture(name, cache={}):
+    if name not in cache:
+        glyphs = REF['font_glyphs']()
+        term = REF['Term'](W // 8, H // 16, {c for c in glyphs if c >= 256})
+        for b in PICTURES[name]:
+            term.feed(b)
+        cache[name] = bytes(REF['render'](term, glyphs, W, H))
+    return cache[name]
+
+
+def judge(steps, log, shots, last=None):
+    """{row: [what is wrong]}. `shots`: (row, step, nth, picture's name, what differs); `last`: the fault's two pictures."""
+    text = log.replace(b'\r', b'').decode('latin-1')
+    got = {(m[1], int(m[2])): [b'' if h == '-' else bytes.fromhex(h) for h in m.groups()[2:]]
+           for m in re.finditer(r'^VTGOT (\S+) (\d+) one=(\S+) two=(\S+)$', text, re.M)}
+    why = {row: [] for row, _ in steps}
+    for (row, k), (acts, *want) in steps.items():
+        read = got.get((row, k))
+        if read is None:
+            why[row].append(f'step {k} was not reached')
+            continue
+        for n, (r, w) in enumerate(zip(read, want), 1):
+            if not re.fullmatch(w, r):
+                why[row].append(f'step {k}: terminal {n} read {r!r}, {w!r} wanted')
+        taken = [s for s in shots if s[:2] == (row, k)]
+        if len(taken) != sum(isinstance(a, str) and a[0] == '=' for a in acts):
+            why[row].append(f'step {k}: {len(taken)} pictures taken')
+        why[row] += [f'step {k}: picture {n} is not terminal {name}: {bad}' for _, _, n, name, bad in taken if bad]
+    if 'switch-serial' in why:
+        if b'from one' not in log:
+            why['switch-serial'].append("terminal 1's output is not on COM1")
+        if b'from two' in log or b'terminal 2 line' in log:
+            why['switch-serial'].append("terminal 2's output is on COM1")
+        if not re.search(r'^VTWARNING over terminal 2$', text, re.M):
+            why['switch-message'].append('the warning is not in the log')
+        if not re.search(r'^VTDESK 0$', text, re.M):
+            why['switch-desk'].append('the program no longer held the display')
+        kept = re.search(r'^VTPAGES (-?\d+)$', text, re.M)
+        if not kept or int(kept[1]):
+            why['switch-busy'].append(f'{kept[1] if kept else "no count of"} pages kept')
+    if 'switch-fault' in why:
+        why['switch-fault'] += last if last is not None else ['no picture after the fault']
+    elif not re.search(r'^VTDONE$', text, re.M):
+        error = re.search(r'^(VTERR .*|PANIC .*)$', text, re.M)
+        why[list(why)[-1]].append(f'the probe did not finish: {error[1] if error else "no reason said"}')
+    return why
+
+
+def play(m, out, steps):
+    shots, handled, start = [], set(), time.monotonic()
+    held = '+ctrl +alt'.split()
+
+    def shot(row, k, name):
+        nth = sum(s[:2] == (row, k) for s in shots) + 1
+        until = time.monotonic() + 2
+        time.sleep(.25)
+        while True:
+            m.dump('now.ppm')
+            w, h, px = REF['read_ppm'](str(out / 'now.ppm'))
+            bad = DISPLAY['differs'](px, picture(name)) if (w, h) == (W, H) else f'{w}x{h}'
+            if not bad or time.monotonic() > until:
+                break
+            time.sleep(.1)
+        (out / 'now.ppm').rename(out / f'{row}-{k}-{nth}.ppm')
+        shots.append((row, k, nth, name, bad))
+        (out / 'shots.json').write_text(json.dumps(shots))
+
+    def act(row, k, a):
+        if isinstance(a, float):
+            time.sleep(a)
+        elif a[0] == '=':
+            shot(row, k, a[1:])
+        elif a[0] in '+-':
+            m.key(a)
+        elif a[0] in 'CA':
+            mods = held if a[0] == 'C' else held[1:]
+            for s in [*mods, f'+f{a[1:]}', f'-f{a[1:]}', *('-' + s[1:] for s in reversed(mods))]:
+                m.key(s)
+        elif a == 'serial':
+            DISPLAY['os'].write(m.line, b'S')
+        elif a == 'unplug':
+            m.execute('device_del', id='pax-usb-kbd')
+        elif a in ('button', 'letgo'):
+            m.execute('input-send-event', events=[{'type': 'btn', 'data': {'down': a == 'button', 'button': 'left'}}])
+            time.sleep(.05)
+        elif a == 'move':
+            m.mouse()
+        else:
+            m.key('+' + a)
+            m.key('-' + a)
+
+    m.connect()
+    while time.monotonic() - start < 380:
+        text = m.text()
+        for s in re.finditer(rb'^VTREADY (\S+) (\d+)\r?\n', text, re.M):
+            key = (s[1].decode(), int(s[2]))
+            if key in handled:
+                continue
+            handled.add(key)
+            for a in steps[key][0]:
+                act(*key, a)
+            time.sleep(.1)
+            DISPLAY['os'].write(m.line, b'\x1d')
+        if re.search(rb'^(VTDONE|VTERR|PANIC )', text, re.M) or m.proc.poll() is not None:
+            break
+        time.sleep(.01)
+    return shots
+
+
+def after_fault(m, out):
+    """The report on a clean screen, as the log has it, and still a second later."""
+    until = time.monotonic() + 20
+    while not re.search(rb'^PANIC ', m.text(), re.M):
+        if time.monotonic() > until:
+            return ['no fault']
+        time.sleep(.05)
+    pictures = []
+    for k in (1, 2):
+        time.sleep(1)
+        end = m.settled()
+        m.dump(f'fault-{k}.ppm')
+        pictures.append(REF['read_ppm'](str(out / f'fault-{k}.ppm'))[2])
+    bad = DISPLAY['differs'](pictures[0], DISPLAY['Console'](m.text()).picture(end))
+    return [f'after the fault: {bad}'] * bool(bad) + ['the screen changed afterwards'] * (pictures[0] != pictures[1])
+
+
+def tell(why, where):
+    for row, bad in why.items():
+        print(f'FAIL {row} {where}: {"; ".join(bad)}' if bad else f'PASS {row} {where}: {SAYS[row]}', flush=True)
+    red = [row for row, bad in why.items() if bad]
+    print(f'{"FAIL" if red else "PASS"} switch-session {where}: {len(why) - len(red)} of {len(why)} rows', flush=True)
+    return bool(red)
+
+
+def selftest():
+    """Every row says no to a fault of its own, and only that row."""
+    sample = {NOTHING: b'', PRESS: b'\x1b[<0;5;6M', CLICK: b'\x1b[<0;5;6M\x1b[<0;5;6m', rb'\x1b\[20;30R': b'\x1b[20;30R'}
+    sessions = 0
+
+    def boot(keyboard='usb', fault=False, read={}, shown={}, drop=None, swap=(b'', b''), last=()):
+        steps = steps_of(keyboard, fault)
+        log, shots = [b'terminal 1 line 1', b'from one', b'VTWARNING over terminal 2', b'VTDESK 0', b'VTPAGES 0'], []
+        for (row, k), (acts, *want) in steps.items():
+            r = read.get((row, k), [sample.get(w, w.replace(rb'\n', b'\n')) for w in want])
+            log.append(b'VTGOT %s %d one=%s two=%s' % (row.encode(), k, *(x.hex().encode() or b'-' for x in r)))
+            names = [a[1:] for a in acts if isinstance(a, str) and a[0] == '=']
+            shots += [(row, k, n, name, shown.get((row, k, n), '')) for n, name in enumerate(names, 1)]
+        log.append(b'VTDONE')
+        data = b'\r\n'.join(x for x in log if drop is None or not x.startswith(drop)) + b'\r\n'
+        return {r for r, bad in judge(steps, data.replace(*swap) if swap[0] else data, shots, list(last)).items() if bad}
+
+    def expect(want, **fault):
+        nonlocal sessions
+        sessions += 1
+        got = boot(**fault)
+        if got != want:
+            sys.exit(f'FAIL switch-session judge: {fault}: red {sorted(got)}, {sorted(want)} wanted')
+
+    for keyboard in ('usb', 'ps2'):
+        expect(set(), keyboard=keyboard)
+        for (row, k), (acts, *_) in steps_of(keyboard, False).items():
+            expect({row}, keyboard=keyboard, read={(row, k): [b'?', b'']})
+            expect({row}, keyboard=keyboard, read={(row, k): [b'', b'?']})
+            if any(isinstance(a, str) and a[0] == '=' for a in acts):
+                expect({row}, keyboard=keyboard, shown={(row, k, 1): '9 pixels'})
+    expect({'switch-held'}, read={('switch-held', 0): [b'x', b'xxy']})
+    expect({'switch-chain'}, read={('switch-chain', 0): [b'', b'\x1b\x03c']})
+    expect({'switch-mouse'}, read={('switch-mouse', 0): [b'\x1b[<0;5;6M\x1b[<0;5;6m', b'']})
+    expect({'switch-serial'}, swap=(b'from one', b'from two'))
+    expect({'switch-message'}, drop=b'VTWARNING')
+    expect({'switch-desk'}, swap=(b'VTDESK 0', b'VTDESK 1'))
+    expect({'switch-busy'}, swap=(b'VTPAGES 0', b'VTPAGES 2'))
+    expect({'switch-unplug'}, drop=b'VTDONE')
+    expect({'switch-away'}, drop=b'VTGOT switch-away 1')
+    expect(set(), fault=True)
+    expect({'switch-fault'}, fault=True, last=['after the fault: 9 pixels'])
+    names = {picture(n) for n in PICTURES}
+    if len(names) != len(PICTURES) or set(SAYS) != {r for r, _ in STEPS}:
+        sys.exit('FAIL switch-session judge: two pictures are the same, or a row says nothing')
+    print(f'PASS switch-session judge: {sessions} sessions, {len(SAYS)} rows')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--image')
+    ap.add_argument('--output')
+    ap.add_argument('--keyboard', choices=('usb', 'ps2'), default='usb')
+    ap.add_argument('--fault', action='store_true')
+    ap.add_argument('--firmware', default='bios')
+    ap.add_argument('--accel', default='auto')
+    args = ap.parse_args()
+    if args.selftest:
+        return selftest()
+    args.drive = None
+    out = Path(args.output).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    DISPLAY['os'].environ.setdefault('PAX_SMP', '4')
+    steps = steps_of(args.keyboard, args.fault)
+    where = f'{"fault" if args.fault else args.keyboard} {args.firmware} {args.accel}'
+    m, shots, last = DISPLAY['Machine'](args, out), [], None
+    try:
+        shots = play(m, out, steps)
+        if args.fault:
+            last = after_fault(m, out)
+        m.settled()
+        if m.proc.poll() is None:
+            m.execute('quit')
+            m.proc.wait(timeout=10)
+    except (RuntimeError, OSError, ValueError, KeyError) as e:
+        print(f'FAIL switch-session {where}: the session: {e}')
+        return 1
+    finally:
+        m.close()
+    return tell(judge(steps, m.text(), shots, last), where)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
