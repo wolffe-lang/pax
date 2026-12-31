@@ -471,7 +471,7 @@
     "boundary": "Shared pre-effect acquisition before refusal or user input. Release exactly once after preparation and before either returning a frame or entering futex_wait; the kernel lock remains held continuously from final key/value check through park.",
     "class": "a",
     "path": "kernel/futex/futex.lu",
-    "sha256": "18f1a66751a2807094b7c2dd6db21ccc299d3a26c4bf4c11713d104f710c82d1"
+    "sha256": "77bc3d0936307f33c8bb318dd66465cad3eb46c8e780474f21ece9524e998214"
   },
   "futex.key": {
     "boundary": "Checked key lookup nests under futex.call's preflight. The clear-child-tid wake remains an explicitly locked exit context; no generic key lookup drops the kernel lock.",
@@ -483,13 +483,13 @@
     "boundary": "Private preparation under futex.call's already-held caller word. Validate timeout/key/value and perform wakes without scheduling; a zero frame returns only scalar park metadata. No local unlock or retry.",
     "class": "b",
     "path": "kernel/futex/futex.lu",
-    "sha256": "eb934beff3f9acc04da47f79c635a367e9224690ca6399adb2f36941fa145191"
+    "sha256": "143fef8ada3714be8d570f4213fd3eeb40930f2356423c06e41b7d07aea94953"
   },
   "interrupts.route": {
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "b1485503bb1be9ccfaeafae89b814cc185fcebd2124993ddfd54f8791207c109"
+    "sha256": "a43f272b6eff2e1bda0e2aa130610b86d90fa7660bd71978ac19a9d053d50e9b"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1269,7 +1269,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "8282163eb4f03fcb3b5567b9154da91a75ee1cced212d640b5cf24c9f8f1d863"
+    "sha256": "dc06333978a48e111817eb87d94e7989ddba11b97dced6458125a5f4529b758a"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1305,13 +1305,13 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "42f75d84f1fdc86bb19057d16e1b0c5caa804c493eb7cf55825702147dc4479e"
+    "sha256": "5e552e3837f862d239fdbd8ba8ad08c88138d668b59ce03658fddf6c361a3ee4"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "659a42513fef486db7e24ab1247872294ccde9b8f12d006b19f8726f5240acf2"
+    "sha256": "cd2c04dde7c5835c82d0bb82a573e3ebfdc11853f3b1d81858fcadb439e2d48f"
   },
   "user.stat_call": {
     "boundary": "Selected stat/directory syscalls acquire before resolving caller, path or descriptor state; filesystem effects remain locked; release before returning to outer dispatch.",
@@ -1329,7 +1329,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "6a8ff5f5a7f36a3f331951ce95883fe75435031d5b403e30a6064e0eaee53e44"
+    "sha256": "88576d14d401809438c7b117c946e673b95a79cf421115fbe5122a7f90826ba7"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
