@@ -167,6 +167,16 @@ static void desk(void) {
     step("switch-desk", 1, 0);
 }
 
+/* A hold asked for while terminal 2 is on the screen: refused as one asked for beside another holder is. */
+static void desk_away(void) {
+    uint32_t r[8] = {0x31595044, 1};
+    int d = open("/dev/display0", O_RDWR);
+    if (d < 0) stop("display0");
+    ssize_t n = write(d, r, sizeof r);
+    note("<6>VTAWAY %d\n", n < 0 ? errno : 0);
+    close(d);
+}
+
 static void busy(void) {
     pid_t w[2];
     long before = pages();
@@ -238,6 +248,7 @@ int main(int argc, char **argv) {
     draw(two, 2);
     step("switch-message", 0, 0);
     note("<4>VTWARNING over terminal 2\n");
+    desk_away();
     step("switch-message", 1, 0);
     desk();
     busy();
