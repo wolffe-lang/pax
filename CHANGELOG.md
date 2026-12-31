@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`sync` no longer passes over a volume when another one is unmounted meanwhile.** It could answer without having written the
+  next volume, whose last changes a power cut then lost.
+
 - **Writing back a large mapped file no longer holds up every other program.** `fsync`, `msync`, `sync` and the kernel's own
   flusher wrote the pages of a file changed through a mapping while they held the kernel's lock, for as long as the disk took.
   They now wait for the disk without it and go on from the page they had reached.
