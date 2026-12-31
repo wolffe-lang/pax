@@ -2594,8 +2594,8 @@ fn serve(f: u64) -> u64 {
         if copies { let _g = sched.mm_gate() }
         block.wait_over() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
-        if copies && block.p1_word(block.CP_DONE) != copied {
-            copied = block.p1_word(block.CP_DONE)
+        if copies && block.copy_word(block.CP_DONE) != copied {
+            copied = block.copy_word(block.CP_DONE)
             rounds = 0
         }
         if sched.ended_here() {

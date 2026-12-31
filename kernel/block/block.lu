@@ -3095,10 +3095,12 @@ fn let_all_go() -> bool {
 /// pax#970: a P1 read's word for its lookups: the last block it queued below, plus one, over how often that one (two
 /// bits) and how many since the read last took a page (six bits; kernel/tree sets the word to 0 then).
 pub const RD_LOOKUP: u64 = 2
-/// `p1_word`s of a copy between files (kernel/files' `file_put`): the bytes copied before the wait, and how many the call
-/// set out to copy (0: it has not begun).
-pub const CP_DONE: u64 = 1
-pub const CP_ALL: u64 = 3
+/// `copy_word`s of a copy between files (kernel/files' `copy_waits`): the bytes its runs before this one copied, where the
+/// source and the target go on when the call gave their offsets, and which two files they are.
+pub const CP_DONE: u64 = 0
+pub const CP_IN: u64 = 1
+pub const CP_OUT: u64 = 2
+pub const CP_FILES: u64 = 3
 /// Twice the most blocks a lookup has: the descriptor, the inode and five levels of an extent tree.
 const LOOKUPS_MOST: u64 = 14
 /// pax#970: a P1 read's lookup lacks block `blk` of device `d` (a group's descriptor, an inode's, the map's): queued to
@@ -3222,6 +3224,15 @@ pub fn put_p1_word(k: u64, v: u64) {
     scratch.put_word(scratch.IO_SY + (k & 3), v)
 }
 
+/// Word `k` (CP_*) of the copy between files that is this call, across its runs.
+pub fn copy_word(k: u64) -> u64 {
+    scratch.word(scratch.IO_COPY + (k & 3))
+}
+
+pub fn put_copy_word(k: u64, v: u64) {
+    scratch.put_word(scratch.IO_COPY + (k & 3), v)
+}
+
 /// pax#849: a call begins (kernel/user's `serve`, the flusher's turn): it
 /// may wait at its start when `p1`; nothing queued for it yet, none of its
 /// own words, no write-through write of it to wait for.
@@ -3232,6 +3243,7 @@ pub fn p1_begin(p1: bool) {
     var k: u64 = 0
     while k < 4 {
         scratch.put_word(scratch.IO_SY + k, 0)
+        scratch.put_word(scratch.IO_COPY + k, 0)
         k += 1
     }
     scratch.put_word(scratch.IO_P2, 0)

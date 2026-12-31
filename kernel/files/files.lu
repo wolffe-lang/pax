@@ -2005,6 +2005,10 @@ fn pipe_put(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, nonblock: bool, atomic
 /// copy: the count copied before it, the offset moved by that much, or
 /// -EIO when nothing was.
 pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) -> u64 {
+    copied(sendfile_run(a, pml4, out, inf, offp, copy_left(count)))
+}
+
+fn sendfile_run(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) -> u64 {
     if kind(a, inf) == K_CLOSED || access(a, inf) == O_WRONLY {
         return neg(EBADF)
     }
@@ -2023,11 +2027,10 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         if !uaccess.readable(pml4, offp, 8) || !uaccess.writable(pml4, offp, 8) {
             return neg(EFAULT)
         }
-        off = uaccess.get64(pml4, offp)
+        off = copy_from(pml4, offp, block.CP_IN)
     }
     let i = rf(node_of(a, inf))
-    let begun = block.p1_word(block.CP_ALL) // a copy into a file that waited for its disk goes on where it was
-    let size = if begun != 0 { off + begun } else { tree.size_checked(i) }
+    let size = tree.size_checked(i)
     if tree.failed(size) && count != 0 {
         return size // pax#926: the source's inode could not be read: never a copy of 0 bytes
     }
@@ -2050,18 +2053,24 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         return j
     }
     var done: u64 = 0
+    var waits = false
     if t == 4 {
         let q = pos(a, out)
-        let r = file_put(rf(node_of(a, out)), q, i, off, k)
-        if r == block.AGAIN && block.p1_word(block.CP_DONE) != 0 {
-            wrote(a, rf(node_of(a, out))) // px44: the call may end at the wait, its bytes written
+        let o = rf(node_of(a, out))
+        if !copy_same(i, o) {
+            return 0
         }
-        if r == block.AGAIN || tree.failed(r) {
-            return r
+        let (n, e) = file_put(o, q, i, off, k)
+        if n == 0 {
+            return if e == 1 { 0 } else { e }
         }
-        set_pos(a, out, q + r)
-        wrote(a, rf(node_of(a, out))) // px44
-        done = r
+        set_pos(a, out, q + n)
+        wrote(a, o) // px44
+        done = n
+        waits = e == block.AGAIN
+        if waits {
+            copy_waits(i, o, n, off + n, q + n)
+        }
     } else if t == 9 || t == 10 {
         // px79: onto a block device's node at its offset (a disk image
         // copied by `cat`), each span of the file's frames written raw;
@@ -2152,7 +2161,45 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
     } else {
         set_pos(a, inf, off + done)
     }
-    done
+    if waits { block.AGAIN } else { done }
+}
+
+/// What a copy between files answers when this run of it came to `r`: a copy that waited for its disk has run before, each
+/// time from where the last one ended, as if the program had asked for the rest, so its size, its files and its positions
+/// are looked at anew. Only what those runs copied is kept (kernel/block's `copy_word`): the answer counts it, and an error
+/// after it is a short count, as at an end of file.
+fn copied(r: u64) -> u64 {
+    let before = block.copy_word(block.CP_DONE)
+    if r == block.AGAIN || before == 0 {
+        return r
+    }
+    if r >= 0x8000000000000000 { before } else { before + r }
+}
+
+/// How much of the `n` bytes a copy was asked for is left to its next run.
+fn copy_left(n: u64) -> u64 {
+    let most = if n < 0x7ffff000 { n } else { 0x7ffff000 }
+    most - block.copy_word(block.CP_DONE)
+}
+
+/// Where a copy whose offset is in the caller's memory at `at` goes on: read there once, at the call's start, as on Linux.
+/// What another thread writes there during a wait is not the rest's place.
+fn copy_from(pml4: u64, at: u64, k: u64) -> u64 {
+    if block.copy_word(block.CP_DONE) != 0 { block.copy_word(k) } else { uaccess.get64(pml4, at) }
+}
+
+/// Whether a copy's descriptors still name the files its earlier runs copied between: the rest never goes to another one.
+fn copy_same(i: u64, o: u64) -> bool {
+    block.copy_word(block.CP_DONE) == 0 || block.copy_word(block.CP_FILES) == (i << 32 | o)
+}
+
+/// A copy of file `i` to file `o` that must wait for the disk after `n` bytes more: what its next run needs to know.
+fn copy_waits(i: u64, o: u64, n: u64, off: u64, q: u64) {
+    block.put_copy_word(block.CP_DONE, block.copy_word(block.CP_DONE) + n)
+    block.put_copy_word(block.CP_IN, off)
+    block.put_copy_word(block.CP_OUT, q)
+    block.put_copy_word(block.CP_FILES, i << 32 | o)
+    block.put_p1_word(block.RD_LOOKUP, 0) // lookups are bounded between two blocks copied, not over the whole copy
 }
 
 /// px27: `k` bytes of file `i` from offset `off` written into file `j`
@@ -2173,17 +2220,17 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
 /// be had for the page (only before a processor's first such copy).
 ///
 /// At a call's start (kernel/block's `p1`) a volume's write that finds the
-/// cache full of data on its way to the disk answers AGAIN: how far the copy
-/// has come is kept (CP_DONE, CP_ALL), the call waits off the kernel lock and
-/// runs again, and goes on from there, so a copy longer than the cache still
-/// answers its whole count.
-fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
+/// cache full of data on its way to the disk answers AGAIN: the call then
+/// waits off the kernel lock and runs again for the rest (`copied`), so a
+/// copy longer than the cache still answers its whole count. Answers the
+/// bytes written and what ended them: 0 or 1 nothing to say, AGAIN, or -errno.
+fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> (u64, u64) {
     let vol = tree.on_volume(i)
     let page = if vol { copy_page() } else { 0 }
     if vol && page == 0 {
-        return neg(ENOMEM)
+        return (0, neg(ENOMEM))
     }
-    var done = block.p1_word(block.CP_DONE)
+    var done: u64 = 0
     var e: u64 = 0
     while done < k && e == 0 {
         let (src, c) = tree.span(i, off + done, k - done)
@@ -2197,14 +2244,6 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
             bytes_at = page
         }
         let r = tree.write(0, j, q + done, bytes_at, c)
-        if r == block.AGAIN {
-            if done != block.p1_word(block.CP_DONE) {
-                block.put_p1_word(block.RD_LOOKUP, 0) // lookups are bounded between two blocks copied, not over the whole copy
-            }
-            block.put_p1_word(block.CP_DONE, done)
-            block.put_p1_word(block.CP_ALL, k)
-            return r
-        }
         if tree.failed(r) {
             e = r
         } else {
@@ -2214,10 +2253,7 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
             }
         }
     }
-    if done == 0 && e > 1 {
-        return e
-    }
-    done
+    (done, e)
 }
 
 /// pax#647: this processor's copy page for `file_put` (a kernel address
@@ -2401,6 +2437,10 @@ pub fn splice(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout: u64, le
 /// ranges overlap. Never -EXDEV: one file system holds every regular
 /// file there is. One call copies at most 0x7ffff000 bytes.
 pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout: u64, len: u64, flags: u64) -> u64 {
+    copied(copy_file_range_run(a, pml4, inf, offin, out, offout, copy_left(len), flags))
+}
+
+fn copy_file_range_run(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout: u64, len: u64, flags: u64) -> u64 {
     if kind(a, inf) == K_CLOSED || access(a, inf) == O_WRONLY || write_target(a, out) == 2 {
         return neg(EBADF)
     }
@@ -2422,21 +2462,20 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
         if !uaccess.readable(pml4, offin, 8) || !uaccess.writable(pml4, offin, 8) {
             return neg(EFAULT)
         }
-        off = uaccess.get64(pml4, offin)
+        off = copy_from(pml4, offin, block.CP_IN)
     }
     if offout != 0 {
         if !uaccess.readable(pml4, offout, 8) || !uaccess.writable(pml4, offout, 8) {
             return neg(EFAULT)
         }
-        q = uaccess.get64(pml4, offout)
+        q = copy_from(pml4, offout, block.CP_OUT)
     }
     if off >= 0x8000000000000000 || q >= 0x8000000000000000 {
         return neg(EINVAL)
     }
     let i = rf(node_of(a, inf))
     let j = rf(node_of(a, out))
-    let begun = block.p1_word(block.CP_ALL) // as sendfile's
-    let size = if begun != 0 { off + begun } else { tree.size_checked(i) }
+    let size = tree.size_checked(i)
     if tree.failed(size) && len != 0 {
         return size // pax#926: as sendfile's
     }
@@ -2450,12 +2489,15 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
     if i == j && off < q + k && q < off + k {
         return neg(EINVAL)
     }
-    let r = file_put(j, q, i, off, k)
-    if r == block.AGAIN && block.p1_word(block.CP_DONE) != 0 {
-        wrote(a, j) // as sendfile's
+    if !copy_same(i, j) {
+        return 0
     }
-    if r == block.AGAIN || tree.failed(r) {
-        return r
+    let (r, e) = file_put(j, q, i, off, k)
+    if r == 0 {
+        return if e == 1 { 0 } else { e }
+    }
+    if e == block.AGAIN {
+        copy_waits(i, j, r, off + r, q + r)
     }
     wrote(a, j) // px44
     tree.touch_read(i)
@@ -2469,7 +2511,7 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
     } else {
         set_pos(a, out, q + r)
     }
-    r
+    if e == block.AGAIN { block.AGAIN } else { r }
 }
 
 /// px17: `recvfrom(fd, buf, n, flags, addr, addrlen)` on a socketpair's
