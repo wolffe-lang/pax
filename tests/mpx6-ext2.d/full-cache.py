@@ -16,6 +16,9 @@ bytes a second written. The block cache has 512 buffers, so a copy of SRC bytes 
                 answered. Wanted: either an error from one of them, or, after the journal's replay on the host, every
                 page as it was written: a file reported as on the disk is whole.
 
+  CF-nospace-FS the same mapping on a volume with no block left: msync must answer ENOSPC, and e2fsck finds nothing. No
+                Linux control: there the program is stopped at its first write to the page.
+
 FS is ext4 (an extent volume, whose allocations are admitted into the journal) or ext3. Linux runs the ext4 rows as
 the control. WORK holds what full-cache-row's build made; WORK/results gets the serial logs and e2fsck's words.
 """
@@ -28,11 +31,12 @@ import sys
 import time
 
 SRC, N, MAP_MIB, RATE = 55066386, 4, 24, 40 << 20
-ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind) for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map")]
+ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind) for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace")]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind) for kind in ("copy", "delete", "map")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
-UNTIL = {"copy": r"^CF end$", "delete": r"^CF end$", "map": r"^CF (synced .*|map-failed .*|end)$"}
+UNTIL = {"copy": r"^CF end$", "delete": r"^CF end$", "map": r"^CF (synced .*|map-failed .*|end)$",
+         "nospace": r"^CF (synced .*|map-failed .*|end)$"}
 
 
 class ToolError(Exception):
@@ -84,6 +88,21 @@ def judge_map(text, pages_wrong, fsck):
     out = []
     if m[1] == m[2] == "0" and pages_wrong:
         out.append(f"msync and fsync answered 0 and {pages_wrong} of {MAP_MIB * 256} pages are not on the disk")
+    if fsck:
+        out.append(f"e2fsck -fn exit {fsck} after the replay")
+    return out
+
+
+def judge_nospace(text, fsck):
+    """What is wrong with a row on a full volume, or []."""
+    if not re.search(r"^CF filled errno=28 bytes=[1-9]", text, re.M):
+        return ["the volume was not filled"]
+    m = re.search(r"^CF synced msync=(\d+) fsync=(\d+)", text, re.M)
+    if not m:
+        return ["msync and fsync never answered"]
+    out = []
+    if m[1] != "28":
+        out.append(f"msync answered {m[1]} and fsync {m[2]} for pages that have no room on the disk (want ENOSPC, 28)")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck} after the replay")
     return out
@@ -144,16 +163,16 @@ def run_row(repo, work, name, who, fs, kind):
     shutil.rmtree(out, ignore_errors=True)
     tree = out / "tree"
     tree.mkdir(parents=True)
-    if kind != "map":
+    if kind in ("copy", "delete"):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, "128M" if kind == "map" else "768M")
+         "-d", tree, image, "768M" if kind in ("copy", "delete") else "128M")
     tool(out, "e2fsck", "-fn", image)
-    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(MAP_MIB if kind == "map" else N)], UNTIL[kind])
+    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(N if kind in ("copy", "delete") else MAP_MIB)], UNTIL[kind])
     (work / "results" / f"{name}.serial.txt").write_text(text)
-    if kind == "map":
+    if kind in ("map", "nospace"):
         tool(out, "e2fsck", "-fy", image, ok=None)  # the replay, on the host
     rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
     (work / "results" / f"{name}.e2fsck.txt").write_text(fsck)
@@ -164,6 +183,8 @@ def run_row(repo, work, name, who, fs, kind):
         got = (dump.read_bytes() if dump.exists() else b"").ljust(size, b"\0")  # a hole at the end may be left off
         wrong = sum(got[k * 4096:(k + 1) * 4096] != bytes([k % 251 + 1]) * 4096 for k in range(size // 4096))
         why = judge_map(text, wrong, rc)
+    elif kind == "nospace":
+        why = judge_nospace(text, rc)
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
@@ -206,8 +227,11 @@ def selftest():
     said = "CF synced msync=0 fsync=0\n"
     assert judge_map(said, 0, 0) == [] and judge_map(said, 3, 0) and judge_map(said, 0, 4) and judge_map("", 0, 0)
     assert judge_map("CF synced msync=0 fsync=5\n", 3, 0) == []
-    assert len(source(SRC)) == SRC and len(ROWS) == 9
-    print("PASS CF-selftest: both judges and nine rows")
+    full = "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n"
+    assert judge_nospace(full, 0) == [] and judge_nospace(full, 4) and judge_nospace(full.replace("=28 f", "=0 f"), 0)
+    assert judge_nospace(full.replace("errno=28", "errno=5"), 0) and judge_nospace("", 0)
+    assert len(source(SRC)) == SRC and len(ROWS) == 11
+    print("PASS CF-selftest: the judges and eleven rows")
 
 
 if __name__ == "__main__":
