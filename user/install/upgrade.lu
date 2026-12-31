@@ -94,10 +94,52 @@ fn absent_row(path: str) -> Row {
     Row { kind: "", mode: 0, uid: 0, gid: 0, size: 0, digest: "-", path: path }
 }
 
+/// Whether a parent of `host` is no directory, so nothing can be at `host` (ENOTDIR). A link
+/// that cannot be followed is not one: the kernel's own refusal stands then.
+fn below_a_file(host: str) -> bool {
+    var at = ""
+    let parts = host.split("/")
+    for k in 0..parts.len - 1 {
+        if k > 0 { at += "/" }
+        at += parts[k]
+        if at.len == 0 { continue }
+        let st = fs_lstat(at) else |_| { return false }
+        if st[0] == 1 || fs_is_dir(at) { continue }
+        return fs_exists(at)
+    }
+    false
+}
+
+/// Whether anything is at `host`: "there", "absent", or why that cannot be told. Only ENOENT, and
+/// a parent that is no directory, say absent: a path that could not be read is never planned as one
+/// the new image may fill.
+fn presence(host: str) -> str {
+    let _st = fs_lstat(host) else |e| match e {
+        not_found => { return "absent" },
+        denied => { return if below_a_file(host) then "absent" else "permission denied" },
+        io => { return if below_a_file(host) then "absent" else "I/O error" },
+    }
+    "there"
+}
+
+/// Why `target_row` failed at `host`: the lstat's refusal, or else its bytes or link.
+fn why_unread(host: str) -> str {
+    let at = presence(host)
+    if at == "there" || at == "absent" then "I/O error" else at
+}
+
+/// The first path that could not be read, kept: the upgrade stops on it before any write.
+fn unreadable(mut p: UpPlan, path: str, why: str) {
+    if p.unread.len == 0 { p.unread = "{path} cannot be read: {why}" }
+}
+
 /// What the target holds at `path` (its kind "" when nothing), hashed.
 fn target_row(path: str) -> Row ! {io} {
     let host = "{TARGET_ROOT}{path}"
-    let st = fs_lstat(host) else |_| { return absent_row(path) }
+    let at = presence(host)
+    if at == "absent" { return absent_row(path) }
+    if at != "there" { return io }
+    let st = fs_lstat(host) else |_| { return io }
     var r = Row { kind: "o", mode: st[4] & 4095, uid: st[6], gid: st[7], size: st[1], digest: "-", path: path }
     if st[0] == 0 {
         r.kind = "f"
@@ -165,7 +207,10 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     }
     for n in new.rows {
         if n.kind == "g" { continue }
-        let t = target_row(n.path)?
+        let t = target_row(n.path) else |_| {
+            unreadable(mut p, n.path, why_unread("{TARGET_ROOT}{n.path}"))
+            return p
+        }
         let oi = old.at[n.path] else -1
         let o = if oi >= 0 then copy old.rows[oi] else absent_row(n.path)
         let op = plan_path(t, o, n)
@@ -176,7 +221,10 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
         }
         if op == "keep" {
             (mut p.kept).push(n.path)
-            let b = target_row("{n.path}.pax-new")?
+            let b = target_row("{n.path}.pax-new") else |_| {
+                unreadable(mut p, "{n.path}.pax-new", why_unread("{TARGET_ROOT}{n.path}.pax-new"))
+                return p
+            }
             if !same_as(b, n) { (mut p.acts).push(Act { op: "beside", path: n.path, row: copy n }) }
             continue
         }
@@ -185,7 +233,10 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     var dirs = List[Row]()
     for o in old.rows {
         if (new.at[o.path] else -1) >= 0 || o.kind == "g" { continue }
-        let t = target_row(o.path)?
+        let t = target_row(o.path) else |_| {
+            unreadable(mut p, o.path, why_unread("{TARGET_ROOT}{o.path}"))
+            return p
+        }
         if t.kind == "" { continue }
         if o.kind == "d" {
             if t.kind == "d" { (mut dirs).push(copy o) }
@@ -239,8 +290,25 @@ fn new_accounts(text: str, have: str) -> List[str] {
 /// any other is the user's, kept, `want` beside it.
 fn text_step(mut p: UpPlan, path: str, want: str, why: str, known: List[str]) {
     (mut p.gen).push([path, sha2.to_hex(sha2.sum256(want.bytes())), "{want.len}"])
-    let present = fs_exists("{TARGET_ROOT}{path}")
-    let have = fs_read_text("{TARGET_ROOT}{path}") else |_| ""
+    let host = "{TARGET_ROOT}{path}"
+    let at = presence(host)
+    if at != "there" && at != "absent" {
+        unreadable(mut p, path, at)
+        return
+    }
+    let present = at == "there"
+    // A directory, or a link to nothing, has no text of its own and stays the user's; a file that
+    // is there and cannot be read stops the upgrade.
+    var have = ""
+    if present && !fs_is_dir(host) {
+        have = fs_read_text(host) else |_| {
+            if fs_exists(host) {
+                unreadable(mut p, path, "I/O error")
+                return
+            }
+            ""
+        }
+    }
     if present && have == want { return }
     if !present {
         (mut p.texts).push([path, want, why])
@@ -257,7 +325,9 @@ fn text_step(mut p: UpPlan, path: str, want: str, why: str, known: List[str]) {
 /// px106: whether the install has no /etc/shadow, so the upgrade writes one; and why that could
 /// not be told ("" when it could).
 fn shadow_state() -> (bool, str) {
-    (!fs_exists("{TARGET_ROOT}/etc/shadow"), "")
+    let at = presence("{TARGET_ROOT}/etc/shadow")
+    if at == "there" || at == "absent" { return (at == "absent", "") }
+    (false, at)
 }
 
 fn has(xs: List[str], x: str) -> bool {
@@ -477,7 +547,13 @@ fn upgrade_target(disks: List[Disk], list: AllowList) -> (Disk, str) {
 fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: str) -> (Manifest, str, bool, str) {
     let none = Manifest { commit: "", kernel: "", release: "", files: "", source: "", rows: List[Row](), at: Map[str, int]() }
     let dir = "{TARGET_ROOT}{MANIFEST_DIR}"
-    if fs_exists("{dir}/upgrading") {
+    for name in ["upgrading", "manifest"] {
+        let at = presence("{dir}/{name}")
+        if at != "there" && at != "absent" {
+            return (none, "", false, "pax-install: upgrade refused: {dir}/{name} cannot be inspected: {at}; this run did not write to the installed files or EFI partition")
+        }
+    }
+    if presence("{dir}/upgrading") == "there" {
         let mark = parse_manifest(fs_read_text("{dir}/upgrading") else |_| "") else |_| {
             return (none, "", false, "pax-install: upgrade refused: {dir}/upgrading is unreadable; it is never guessed at")
         }
@@ -490,7 +566,7 @@ fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: s
         let from = "the cut upgrade's record ({prev.source})"
         return (prev, from, true, "")
     }
-    if fs_exists("{dir}/manifest") {
+    if presence("{dir}/manifest") == "there" {
         let m = parse_manifest(fs_read_text("{dir}/manifest") else |_| "") else |_| {
             return (none, "", false, "pax-install: upgrade refused: {dir}/manifest is unreadable; it is never guessed at")
         }
@@ -741,8 +817,8 @@ fn upgrade_main(o: Options, work: str) -> int {
     // The accounts, the generated texts and the ESP.
     let fresh_passwd = fs_read_text("/etc/passwd") else |_| ""
     let fresh_group = fs_read_text("/etc/group") else |_| ""
-    let have_passwd = fs_read_text("{TARGET_ROOT}/etc/passwd") else |_| { return stop(mut lg, "pax-install: upgrade refused: {dev} has no /etc/passwd") }
-    let have_group = fs_read_text("{TARGET_ROOT}/etc/group") else |_| { return stop(mut lg, "pax-install: upgrade refused: {dev} has no /etc/group") }
+    let have_passwd = fs_read_text("{TARGET_ROOT}/etc/passwd") else |e| { return stop(mut lg, "pax-install: upgrade refused: {dev}'s /etc/passwd cannot be read: {e}") }
+    let have_group = fs_read_text("{TARGET_ROOT}/etc/group") else |e| { return stop(mut lg, "pax-install: upgrade refused: {dev}'s /etc/group cannot be read: {e}") }
     let users = new_accounts(fresh_passwd, have_passwd)
     let groups = new_accounts(fresh_group, have_group)
     if users.len != 0 {
@@ -786,7 +862,8 @@ fn upgrade_main(o: Options, work: str) -> int {
     // root's, 0600), so its console login admits root with no password until one is set
     // (R-px106-2's first-boot rule).
     var shadow_new = ""
-    let (no_shadow, _why) = shadow_state()
+    let (no_shadow, shadow_unread) = shadow_state()
+    if shadow_unread.len != 0 { unreadable(mut p, "/etc/shadow", shadow_unread) }
     if no_shadow {
         var t = have_passwd
         for u in users { t += "{u}\n" }
@@ -803,6 +880,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     let burrowd = fs_read_text(BURROWD_CONFIG) else |_| ""
     if burrowd.len > 0 {
         text_step(mut p, BURROWD_CONFIG, installed_burrowd_config(burrowd), "the installed burrowd, on the LAN", known)
+    }
+    if p.unread.len != 0 {
+        return stop(mut lg, "pax-install: upgrade refused: {dev}'s {p.unread}; this run did not write to the installed files or EFI partition. Check the disk (e2fsck -f from other media, the root unmounted), then retry.")
     }
     p.esp = esp
     var boot_policy = ""
@@ -1016,7 +1096,11 @@ fn upgrade_main(o: Options, work: str) -> int {
         put_text("{TARGET_ROOT}{t[0]}", t[1], 420) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped at {t[0]}; run pax-install --upgrade again from this stick to finish") }
         note(mut lg, "done text {t[0]}")
     }
-    if shadow_new.len != 0 && !fs_exists("{TARGET_ROOT}/etc/shadow") {
+    let (still_none, late) = shadow_state()
+    if shadow_new.len != 0 && late.len != 0 {
+        return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: /etc/shadow cannot be read: {late}; run pax-install --upgrade again from this stick to finish")
+    }
+    if shadow_new.len != 0 && still_none {
         put_text("{TARGET_ROOT}/etc/shadow", shadow_new, 384) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped at /etc/shadow; run pax-install --upgrade again from this stick to finish") }
         note(mut lg, "done shadow /etc/shadow (every account locked)")
     }

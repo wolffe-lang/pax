@@ -48,6 +48,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   maintenance could read or write it. It now reads the first FAT, as the firmware and the loader do, and makes the
   second the same before its next write; FATs that differ in any other way are still refused.
 
+- **An upgrade no longer takes a path it cannot read for one that is not there.** Any failure to look at a path on the
+  installed system was planned as "nothing there", so a read error could put the new image's file over one the user
+  had changed, or write a `/etc/shadow` with every account locked over the passwords. Now only a missing path, or one
+  below a file, is absent; any other failure refuses the upgrade before it writes, naming the path and the error.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
