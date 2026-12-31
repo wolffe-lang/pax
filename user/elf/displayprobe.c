@@ -764,6 +764,11 @@ int main(int argc, char **argv) {
         else {
             step("back-stuck", 0);
             kill(p, SIGKILL);
+            /* A bounded test fixture, not a clock measurement. */
+            static const char sample[] = "<4>testwords: the TSC runs at 2693573668 Hz against kernel/clock over 1000 ms (a test kernel): the known hold is timed at it\n";
+            int writer = open("/dev/kmsg", O_WRONLY);
+            if (writer < 0 || write(writer, sample, sizeof sample - 1) != sizeof sample - 1) return 9;
+            close(writer);
             step("back-stuck", 1);
         }
         printf("DPYDONE\n");

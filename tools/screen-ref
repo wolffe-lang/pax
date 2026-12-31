@@ -103,6 +103,10 @@ DIAGNOSTIC = re.compile(
     rb'user: exec pid (\d+) cr3 [^\n]*\n|'
     rb'user: [^ \r\n]+ pid (\d+) ([^\n]*)\n|'
     rb'display: given back by \S+ pid \d+ \(\w+\), \d+ us\r?\n|'
+    # Only the test kernel emits this calibration record. It can arrive
+    # during display handover. Keep it before and after the session.
+    rb"testwords: the TSC runs at \d+ Hz against kernel/clock over \d+ ms "
+    rb"\(a test kernel\): the known hold is timed at it\r?\n|"
     rb'^user: frames free [^\n]*\n')
 
 
