@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The review list against real disks (docs/INSTALL-REVIEW.md), in guests.
 
-review-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS
+review-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS [ROW...]
+With names it runs those rows, and I-review-list, whose id most of them use.
 
 I-review-list     each disk with what is on it and what becomes of it.
 I-review-names    a label of control bytes is written out, never passed on.
@@ -24,7 +25,8 @@ import struct
 import subprocess
 import sys
 
-repo, work, installer, tools, mount, kernel, limine, witness = map(Path, sys.argv[1:])
+repo, work, installer, tools, mount, kernel, limine, witness = map(Path, sys.argv[1:9])
+only = set(sys.argv[9:])
 provenance = runpy.run_path(str(repo / 'tests/mpx6-install.d/provenance.py'))
 D = provenance['D']
 MIB = 1048576
@@ -124,6 +126,8 @@ failures = []
 
 
 def row(name, body):
+    if only and name not in only | {'I-review-list'}:
+        return
     try:
         print(f'PASS {name}: {body()}', flush=True)
     except (AssertionError, OSError, RuntimeError, ValueError, KeyError, IndexError,
