@@ -49,7 +49,7 @@
 //!    75 IO_RAW     pax#849: a raw read's or write's request in the chain (5:
 //!                  kernel/block's `raw_*`, through this processor's bounce)
 //!    85 IO_COPY    a copy between files: how far it has come, over its
-//!                  waits for the disk (4: kernel/block's `copy_word`), 0
+//!                  waits for the disk (5: kernel/block's `copy_word`), 0
 //!                  at each call's start
 //!
 //! CPUS repeats kernel/smp's MAX (a module `const` cannot be initialised
@@ -149,7 +149,7 @@ pub const IO_KEPTKEYS: u64 = 81
 pub const IO_SEEN: u64 = 82
 pub const IO_SEENKEYS: u64 = 83
 pub const IO_SEENPART: u64 = 84
-/// A copy between files (sendfile, copy_file_range) that waits for the disk: four words of its own (kernel/block's CP_*).
+/// A copy between files (sendfile, copy_file_range) that waits for the disk: five words of its own (kernel/block's CP_*).
 pub const IO_COPY: u64 = 85
 
 /// This processor's share of `pax_scratch`.
