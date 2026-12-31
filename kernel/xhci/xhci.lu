@@ -377,7 +377,7 @@ fn report(d: u64, value: u64) {
             if !earlier {
                 let taken = console.taken()
                 key(d, usage, true)
-                if taken != console.taken() {
+                if taken > console.taken() {
                     put(d, REPEAT, 0) // it switched text terminals
                 } else if usb_keys.repeats(usage) && !away {
                     put(d, TAKEN, taken)
@@ -609,7 +609,7 @@ pub fn tick() {
             while slot <= get(c, NSLOT) {
                 let d = device(c, slot)
                 if d != 0 && get(d, ACTIVE) != 0 && get(d, KIND) == 1 {
-                    if get(d, TAKEN) != console.taken() { put(d, REPEAT, 0) }
+                    if get(d, TAKEN) > console.taken() { put(d, REPEAT, 0) }
                     let usage = get(d, REPEAT)
                     let now = timer.ticks() * 10
                     if usage != 0 && now >= get(d, DEADLINE) {
