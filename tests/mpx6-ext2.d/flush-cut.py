@@ -59,6 +59,8 @@ The cases:
                        SHAPE spread: 256 pieces in 160 groups, 64 pieces (the most a step frees) in 40 of them, so
                        a transaction, which holds 64 groups, takes one step. SHAPE busy: 256 pieces in 8 groups, the
                        running transaction already at 119 of its 128 blocks, as on a machine at work.
+                       SHAPE pair: 90 pieces in 90 groups, so the whole file goes in two steps that no one transaction
+                       holds: the second frees the map's block, which the first has just changed.
   open-one, open-two   Linux deletes one file, or two, that a program holds open, syncs, and the power goes: Linux's
                        own list. Linux alone writes these; what PAX reads from them is judged.
   list-*               a list written by hand on a clean volume: `whole` (a file with blocks past its size) must be
@@ -94,6 +96,7 @@ UUID = "6d5c4b3a-2918-4f7e-8d9c-0b1a2c3d4e5f"
 CLASSES = ("old", "tail", "short", "part", "new", "other", "refused")
 LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
+PAIR_N = 90
 
 
 class ToolError(Exception):
@@ -126,6 +129,8 @@ def cases():
     for shape, more in (("spread", []), ("busy", [f"fillrun /mnt/many {BUSY_FILL}"])):
         out[f"unlink-{shape}"] = dict(kind="gone", fs="ext4", base=f"{shape}-ext4", blocks=PIECES_N, path="/mnt/f",
                                       plan=more + ["unlink /mnt/f"])
+    out["shrink-ext4-pair-zero"] = dict(kind="shrink", fs="ext4", base="pair-ext4", blocks=PAIR_N, to=0, plan=["trunc /mnt/f 0"])
+    out["unlink-pair"] = dict(kind="gone", fs="ext4", base="pair-ext4", blocks=PAIR_N, path="/mnt/f", plan=["unlink /mnt/f"])
     for many, more in (("one", []), ("two", ["wblocks /mnt/g 30 3", "hold /mnt/g", "unlink /mnt/g"])):
         out[f"open-{many}"] = dict(kind="gone", fs="ext4", base="plain-ext4", blocks=PLAIN_N, path="/mnt/f", writers=("linux",),
                                    stay=True, plan=more + ["hold /mnt/f", "unlink /mnt/f", "sync"])
@@ -137,7 +142,7 @@ def cases():
     out["link-full"] = dict(kind="link", fs="ext4", base="link",
                             plan=[f"fillrun /mnt/many {FILL}", f"symlink {TARGET} /mnt/slow"])
     for case in out.values():
-        case["steps"] = case["base"] in ("wide-ext4", "spread-ext4", "busy-ext4")
+        case["steps"] = case["base"] in ("wide-ext4", "pair-ext4", "spread-ext4", "busy-ext4")
         case.setdefault("writers", ("linux", "pax"))
     return out
 
@@ -414,6 +419,8 @@ def make_volume(rig, fix, base):
         mkfs(fix, image, "64M", base[6:], "-d", tree)
     elif base.startswith("wide"):
         make_wide(fix, image, base[5:])
+    elif base == "pair-ext4":
+        make_wide(fix, image, "ext4", PAIR_N, PAIR_N)
     elif base == "spread-ext4":
         make_wide(fix, image, "ext4", PIECES_N, SPREAD_GROUPS)
     elif base == "busy-ext4":
@@ -433,7 +440,7 @@ def make_volume(rig, fix, base):
         text = debugfs(fix, image, [f"stat {what}"])
         flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
         size = int(re.search(r"Size: (\d+)", text)[1])
-        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N}.get(base.split("-")[0], PIECES_N))
+        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N}.get(base.split("-")[0], PIECES_N))
         if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
             raise ToolError(f"{base}: flags {flags:#x}, size {size}")
         if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
@@ -903,14 +910,14 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 21
+    assert wrote(link, {}) and len(cases()) == 23
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
     assert judge([], down, short=True)[0] and not judge([], down)[0] and not judge([], down)[1]
     assert not judge([], [down[2], down[1], down[3]], short=True)[0] and not judge([], [down[1], down[0], down[3]], short=True)[0]
     assert not judge([], [("part", "", 0), ("new", "", 0)], short=True)[0]
-    print("PASS FC-selftest: the classes, the judge and twenty-one cases")
+    print("PASS FC-selftest: the classes, the judge and twenty-three cases")
 
 
 if __name__ == "__main__":
