@@ -238,3 +238,39 @@ with tempfile.TemporaryDirectory(dir=work, prefix='reason-') as tmp:
         print(f'FAIL I-apply-reason: {"; ".join(wrong)}', flush=True)
         sys.exit(1)
     print('PASS I-apply-reason: each failed event carries the phase log\'s own words', flush=True)
+
+# The two texts a reason cannot repeat whole. A long diagnostic stays in its
+# file and the reason says so in the log's words; bytes that are not UTF-8
+# cannot be read, and the reason says that and where they are. Neither is cut.
+with tempfile.TemporaryDirectory(dir=work, prefix='reason-edge-') as tmp:
+    w = Path(tmp)
+    wrong = []
+    for name, said in (('long', b'x' * 3000), ('binary', b'bad \xff\xfe bytes\n')):
+        d = w / name
+        d.mkdir()
+        mock = d / 'writer'
+        mock.write_text(f'#!/usr/bin/python3\nimport sys\nsys.stderr.buffer.write({said!r})\nsys.exit(2)\n')
+        mock.chmod(0o755)
+        disk = d / 'log.img'
+        disk.write_bytes(b'g' * 65536 + bytes(65536) + b'old!' * 1024 + b'end')
+        p = subprocess.run([program, '--apply-progress', disk, mock, d, '0', 'events'],
+                           capture_output=True, timeout=10)
+        assert p.returncode == 1, (name, p.returncode, p.stdout, p.stderr)
+        assert (d / 'witness.err').read_bytes() == said, name
+        rows = disk.read_bytes()[65536:131072].split(b'\0', 1)[0].splitlines()
+        recorded = json.loads(rows[-1])
+        last = json.loads((d / 'progress.jsonl').read_bytes().splitlines()[-1])
+        assert last['state'] == 'failed', (name, last)
+        if name == 'long':
+            want = 'exit=2 diagnostic retained in phase .err file (over 2048 bytes)'
+            assert recorded['detail'] == want and last['code'] == 'command_failed', (recorded, last)
+        else:
+            # As before this row: the step ends as io and the log records no failure.
+            assert recorded['state'] == 'started' and last['code'] == 'io', (recorded, last)
+            want = f"exit=2; the command's error output could not be read as text; it is in {d}/witness.err"
+        if last.get('reason') != want:
+            wrong.append(f'{name} has {last.get("reason")!r} for {want!r}')
+    if wrong:
+        print(f'FAIL I-apply-reason-edges: {"; ".join(wrong)}', flush=True)
+        sys.exit(1)
+    print('PASS I-apply-reason-edges: a long and an unreadable diagnostic are named, not cut', flush=True)
