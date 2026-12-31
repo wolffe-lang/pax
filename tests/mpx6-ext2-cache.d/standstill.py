@@ -14,6 +14,7 @@ Legs (processors, FLUSH held for):
   ticket, skip     4; /b's disk 400 ms, the others 0: a commit stays inside those rounds
   lost             4; /b's disk 125 s, from the guest's word on (a mount has FLUSHes of its own): past the 120 s the AHCI
                    driver gives a FLUSH
+  wide             4, 0 ms: 24 MiB changed through a shared mapping, written by the flusher alone
 Rows:
   FLUSHER-STANDSTILL-<leg>  the longest time between two ends of a small locked call made in a loop: under 10 ms
   FLUSHER-PROCESSOR-busy-1  the same longest time there: nothing waits for the lock, so what is longer than 10 ms is the flusher
@@ -29,6 +30,8 @@ Rows:
                             after the cut
   FLUSHER-LOST              a FLUSH that never comes back is given up (the driver says so), the next volume is committed,
                             and an fsync on the lost one fails
+  FLUSHER-RATE              the 24 MiB are on their way in under 2.5 s from the first write to the last: a turn of the
+                            sync that finds the disk idle is not followed by a sleep. A time
 A time is void, not red, when the same row of the free leg with as many processors is not under 10 ms.
 
   standstill.py run OUT ISO PROBE [LEG...]   boot the legs, OUT/<leg>/ each; then judge
@@ -48,11 +51,12 @@ import time
 from pathlib import Path
 
 LIMIT_US = 10000
+WIDE = 24 << 20
 SECONDS, ROUNDS, KEPT, KEPT_BYTES = 60, 4, 5, 65536
 KEY_S = 0.025
 WRITE_MS = {'busy-1': 0.5}
 LEGS = {'free-4': (4, (0,)), 'held-4': (4, (900,)), 'free-1': (1, (0,)), 'held-1': (1, (900,)), 'mapped': (4, (900,)), 'busy-1': (1, (0,)), 'ticket': (4, (0, 400, 0)),
-        'skip': (4, (0, 400, 0)), 'lost': (4, (0, 125000, 0))}
+        'skip': (4, (0, 400, 0)), 'lost': (4, (0, 125000, 0)), 'wide': (4, (0,))}
 PROFILE = '^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file'
 PAGE = 4096
 # --- the disk ----------------------------------------------------------------------------------------------------
@@ -69,6 +73,7 @@ class Disk:
         self.size = os.fstat(self.f.fileno()).st_size
         self.write_s = write_ms / 1000
         self.hold, self.pages, self.log, self.writes, self.error = hold_ms / 1000, {}, [], 0, None
+        self.when = []  # (time, bytes) of each write
         self.s = socket.socket(socket.AF_UNIX)
         self.s.bind(path)
         self.s.listen(1)
@@ -137,6 +142,7 @@ class Disk:
             self.pages[k] = piece if len(piece) == PAGE else old[:o] + piece + old[o + len(piece):]
             done += len(piece)
         self.writes += 1
+        self.when.append((time.monotonic(), len(data)))
         while time.monotonic() < end: # a sleep this short is longer than asked
             pass
 
@@ -267,7 +273,7 @@ def leg(out, iso, probe, name):
         (root / x).mkdir(parents=True)
     (root / 'standstill').write_bytes(Path(probe).read_bytes())
     (root / 'standstill').chmod(0o755)
-    (root / 'etc/pax-run').write_text('/standstill ' + {'ticket': f'ticket {ROUNDS}', 'skip': 'skip', 'lost': 'lost', 'mapped': f'mapped {SECONDS}', 'busy-1': f'busy {SECONDS}'}.get(name, f'window {SECONDS}') + '\n')
+    (root / 'etc/pax-run').write_text('/standstill ' + {'ticket': f'ticket {ROUNDS}', 'skip': 'skip', 'lost': 'lost', 'wide': 'wide', 'mapped': f'mapped {SECONDS}', 'busy-1': f'busy {SECONDS}'}.get(name, f'window {SECONDS}') + '\n')
     disks, args = [], []
     for k, hold in enumerate(holds):
         image = d / f'disk{k}.img'
@@ -289,6 +295,8 @@ def leg(out, iso, probe, name):
         end = time.monotonic() + 420
         while True:
             seen = lines(serial)
+            if name == 'wide' and 'STAND wide' in seen and not host['on']:
+                host['on'], facts['from'] = True, time.monotonic()
             if name == 'lost' and 'STAND hold' in seen:
                 disks[1].hold = holds[1] / 1000
                 host['on'] = True
@@ -317,7 +325,16 @@ def leg(out, iso, probe, name):
     facts['flushes'] = [len(x.log) for x in disks]
     facts['writes'] = [x.writes for x in disks]
     facts['bad'] += [f'disk: {x.error}' for x in disks if x.error] + ([f'typist: {typist.error}'] if typist and typist.error else [])
-    if not facts['bad'] and len(holds) == 1:
+    if name == 'wide':
+        since = facts.pop('from', 1e18)
+        some, done = [x for x in disks[0].when if x[0] > since], 0
+        for t, n in some:
+            done += n
+            if done >= WIDE:
+                facts['wide-us'] = int((t - some[0][0]) * 1e6)
+                break
+        facts['wide-bytes'] = done
+    elif not facts['bad'] and len(holds) == 1:
         facts['kept'], facts['clean'] = after(d / 'disk0.img', FILES | ({'/mapped': b'M' * MAPPED} if name == 'mapped' else {}))
     if not facts['bad'] and name == 'skip':
         facts['kept'], facts['clean'] = after(d / 'disk2.img', {'/f0': b'a' * PAGE})
@@ -410,6 +427,11 @@ def rows(legs):
         else:
             out['FLUSHER-LOST'] = (g['next'] == 1 and g['errno'] != 0 and said == 1, False,
                                    f"next {g['next']} errno {g['errno']} given-up {said} longest-us {g['longest-us']} host-wait-us {facts['host-wait-us']}")
+    if 'wide' in legs:
+        facts = legs['wide'][1]
+        us = facts.get('wide-us')
+        out['FLUSHER-RATE'] = (us is not None and us < 2500000, bool(facts['bad']) or facts['host-wait-us'] > 100000,
+                               '; '.join(facts['bad']) or f"took-us {us} bytes {facts['wide-bytes']} host-wait-us {facts['host-wait-us']}")
     return out
 
 
@@ -486,6 +508,7 @@ def fixture(**change):
     legs['ticket'] = [[f'STAND ticket {i} budget 0 unmount-us 900000 next 1 next-us 3000 lent 65' for i in range(ROUNDS)], {'bad': []}]
     legs['skip'] = [['STAND skip early 0 during 1 unmount-us 1900000'], {'bad': [], 'kept': 1, 'clean': True}]
     legs['lost'] = [['ahci1: port 0: FLUSH CACHE EXT failed: command timeout; -EIO', 'STAND lost next 1 errno 5 longest-us 900 calls 9'], {'bad': [], 'host-wait-us': 9}]
+    legs['wide'] = [[], {'bad': [], 'host-wait-us': 9, 'wide-us': 900000, 'wide-bytes': WIDE}]
     for name, edit in change.items():
         edit(legs[name.replace('_', '-')])
     return legs
@@ -508,7 +531,8 @@ def selftest(tmp):
                         (dict(held_4=fact(kept=4)), 'FLUSHER-KEPT-held-4'), (dict(held_1=fact(clean=False)), 'FLUSHER-KEPT-held-1'),
                         (dict(ticket=sub('ticket 2 budget 0', 'ticket 2 budget 1')), 'FLUSHER-TICKET'),
                         (dict(ticket=sub('next 1', 'next 0')), 'FLUSHER-TICKET'), (dict(skip=fact(kept=0)), 'SYNC-VOLUMES'),
-                        (dict(lost=sub('errno 5', 'errno 0')), 'FLUSHER-LOST'), (dict(lost=sub('command timeout', 'x')), 'FLUSHER-LOST')):
+                        (dict(lost=sub('errno 5', 'errno 0')), 'FLUSHER-LOST'), (dict(lost=sub('command timeout', 'x')), 'FLUSHER-LOST'),
+                        (dict(wide=fact(wide_us=4100000)), 'FLUSHER-RATE'), (dict(wide=fact(wide_us=None, wide_bytes=9)), 'FLUSHER-RATE')):
         legs = fixture(**change)
         assert judge(legs, [row]) and not judge(legs, ()), row
     for change in (dict(free_4=sub('longest-us 800', 'longest-us 12000')), dict(held_4=fact(flushes=[3])), dict(held_4=fact(bad=['PANIC x'])),
@@ -527,7 +551,7 @@ def selftest(tmp):
     assert ask(3) == (0, b'') and time.monotonic() - t >= 0.12
     assert image.read_bytes()[4000:4200] == b'x' * 200 and len(disk.log) == 1
     assert ask(3) == (0, b'') and len(disk.log) == 1 and ask(0, 3 * PAGE - 1, 2)[0] == 22 and disk.error is None
-    print('PASS FLUSHER judge controls=12 voids=5, disk held, lost before a FLUSH and kept after one')
+    print('PASS FLUSHER judge controls=14 voids=5, disk held, lost before a FLUSH and kept after one')
 
 
 def main(a):

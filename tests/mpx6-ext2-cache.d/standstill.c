@@ -13,6 +13,8 @@
               sync has answered 0 the host cuts the disks off: /c's file must be there
      standstill lost          /b's disk answers a FLUSH only after the driver has given it up: the flusher must go on to
               /c without a wait for it, and a later fsync on /b must say that writes were lost
+     standstill wide          a file of 24 MiB is changed whole through a shared mapping and left to the flusher; the host times
+              its writes
    Times are TSC cycles over the kernel's own rate: the clock's ticks stand still when the machine does. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -277,6 +279,21 @@ static void gone(void) {
     printf("\nSTAND lost next %d errno %d longest-us %llu calls %llu\nSTAND cut\n", next, e, us(s->top[0]), s->calls);
 }
 
+static void wide(void) {
+    size_t n = 24u << 20;
+    int fd = open("/wide", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0 || ftruncate(fd, (off_t)n)) die("/wide");
+    char *m = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) die("mmap /wide");
+    memset(m, 'w', n);
+    if (fsync(fd)) die("fsync /wide");
+    sync();
+    memset(m, 'W', n);
+    printf("STAND wide\n");
+    sleep(40); /* eight of the flusher's turns */
+    printf("STAND cut\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IOLBF, 0);
     s = mmap(0, sizeof *s, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -290,6 +307,7 @@ int main(int argc, char **argv) {
     else if (argc == 3 && !strcmp(argv[1], "ticket")) ticket(atoi(argv[2]));
     else if (argc == 2 && !strcmp(argv[1], "skip")) skip();
     else if (argc == 2 && !strcmp(argv[1], "lost")) gone();
+    else if (argc == 2 && !strcmp(argv[1], "wide")) wide();
     else die("usage");
     for (;;) pause();
 }
