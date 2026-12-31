@@ -250,12 +250,13 @@ static void hold(const char *op, size_t len) {
     int copy = !strcmp(op, "copy"), in = -1, r = 0, fd = open("/mnt/m", O_RDWR | O_CREAT, 0644);
     unsigned char *p = NULL;
     struct stat st;
+    size_t whole = !strcmp(op, "msync-wide") ? (size_t)512 << 20 : len; /* a file and a mapping far larger than what is written */
     if (s == MAP_FAILED || fd < 0) { printf("CF hold-failed errno=%d\n", errno); return; }
     if (copy) {
         in = open("/mnt/src", O_RDONLY);
         if (in < 0 || fstat(in, &st) != 0) { printf("CF hold-failed errno=%d\n", errno); return; }
     } else {
-        if (ftruncate(fd, (off_t)len) != 0 || (p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {
+        if (ftruncate(fd, (off_t)whole) != 0 || (p = mmap(NULL, whole, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {
             printf("CF hold-failed errno=%d\n", errno);
             return;
         }
@@ -264,7 +265,7 @@ static void hold(const char *op, size_t len) {
     s->limit = (unsigned long long)(5 * ms);
     pid_t pid = fork();
     if (pid == 0) {
-        if (p) munmap(p, len); /* the file is the parent's alone */
+        if (p) munmap(p, whole); /* the file is the parent's alone */
         close(fd);
         while (!s->stop) {
             unsigned long long t0 = __rdtsc();
@@ -293,19 +294,19 @@ static void hold(const char *op, size_t len) {
         }
     } else if (!strcmp(op, "sync")) sync();
     else if (!strcmp(op, "close") || !strcmp(op, "umount")) {
-        r = munmap(p, len) || close(fd) ? -1 : 0;
+        r = munmap(p, whole) || close(fd) ? -1 : 0;
         p = NULL;
         fd = -1;
         if (!r && !strcmp(op, "umount")) r = umount("/mnt");
     } else if (!strcmp(op, "flusher")) sleep(8); /* the kernel's own turn comes every 5 s */
-    else r = !strcmp(op, "msync") ? msync(p, len, MS_SYNC) : fsync(fd);
+    else r = !strncmp(op, "msync", 5) ? msync(p, whole, MS_SYNC) : fsync(fd);
     int e = r ? errno : 0;
     s->on = 0;
     unsigned long long took = __rdtsc() - t0;
     waits("after");
     s->stop = 1;
     waitpid(pid, NULL, 0);
-    if (p) munmap(p, len);
+    if (p) munmap(p, whole);
     if (in >= 0) close(in);
     if (fd >= 0) close(fd);
     printf("CF hold %s errno=%d took=%.1fms asked=%llu longest=%.1fms slow=%llu\n", op, e, (double)took / ms, s->asked,
@@ -597,15 +598,27 @@ static void *mover(void *arg) {
     return NULL;
 }
 
+/* The other thread wants a processor in the middle of the fsync. It does not always get one: then all is done again, the file
+ * written anew, ten times at most, and the row says how often. */
 static void elsewhere(int fd, unsigned char *p, size_t len) {
-    pthread_t t;
-    munmap(p, len);
-    moved_fd = fd;
-    if (pthread_create(&t, NULL, mover, NULL) != 0) { printf("CF map-failed errno=%d\n", errno); return; }
-    while (!moved_said.on) usleep(1000);
-    int e = fsync(fd) ? errno : 0;
-    moved_said.ended = 1;
-    told("moved", e, moved_said.err);
+    for (int tries = 1;; tries++) {
+        pthread_t t;
+        munmap(p, len);
+        moved_fd = fd;
+        memset(&moved_said, 0, sizeof moved_said);
+        if (pthread_create(&t, NULL, mover, NULL) != 0) { printf("CF map-failed errno=%d\n", errno); return; }
+        while (!moved_said.on) usleep(1000);
+        int e = fsync(fd) ? errno : 0;
+        moved_said.ended = 1;
+        if (moved_said.err || e || tries == 10) {
+            printf("CF tries=%d\n", tries);
+            told("moved", e, moved_said.err);
+        }
+        pthread_join(t, NULL);
+        close(fd);
+        fd = written("/mnt/m", len, &p);
+        if (fd < 0) { printf("CF map-failed errno=%d\n", errno); return; }
+    }
 }
 
 static int put_pages(const char *file, size_t pages) {

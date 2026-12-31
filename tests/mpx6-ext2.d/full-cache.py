@@ -35,6 +35,8 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 fsync, msync and sync go through the pages 32 at a time and let the others in between: wanted, no answer later than
                 SYNC_MS, on a volume written back and on one written through. CF-hold-sync-late: written through to a disk of
                 8 MiB/s, where the writes pile up faster than the disk takes them.
+                CF-hold-msync-wide: the 24 MiB lie at the start of a mapping of 512, all of it synced: what a turn costs must
+                not grow with the mapping.
                 CF-hold-copy-one: the copy into free space in pieces of one block, each write a request of its own.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
@@ -45,7 +47,8 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 have that file open, deletes it. The machine is ended when sync has answered. Wanted: the second file
                 whole. How far a sync had come in one file must not be taken for its place in the next.
   CF-moved-FS   fsync, and while it waits another thread puts another file on the descriptor; the machine is ended when
-                fsync has answered. Wanted: 0, and the file it was called for whole.
+                fsync has answered. Wanted: 0, and the file it was called for whole. When the other thread came too late, all is
+                done again, ten times at most; the row says how often.
   CF-gone-FS    sync(2) with two volumes: 1 MiB written to the first, on a disk of 1 MiB/s, and 64 pages to the second, on a
                 disk with no limit. While sync waits for the first disk another process unmounts that volume; the machine
                 is ended when sync has answered. Wanted: both files whole, each on its volume. CF-worn-FS is the same
@@ -83,7 +86,7 @@ import time
 
 SRC, N, MAP_MIB, HOLD_MS, SYNC_MS = 55066386, 4, 24, 30, 10
 SHRINK_MIB, SIBLING_S, LATE = 48, 6, 2
-HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy")
+HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy", "hold-msync-wide")
 SIZED = ("hold-close", "hold-umount")  # measured only
 MEDDLED = ("late", "next", "moved")
 TWO, TWO_MIB = ("gone", "worn", "both"), 1
@@ -216,7 +219,7 @@ def judge_meddled(text, kind, pages_wrong, fsck):
 
 def most_ms(who, kind):
     """How long another process may wait beside `kind`."""
-    return SYNC_MS if who == "pax" and kind in ("hold-fsync", "hold-msync", "hold-sync") else HOLD_MS
+    return SYNC_MS if who == "pax" and kind in ("hold-fsync", "hold-msync", "hold-msync-wide", "hold-sync") else HOLD_MS
 
 
 def judge_hold(text, fsck, most=HOLD_MS):
@@ -491,6 +494,9 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
+    tries = re.search(r"^CF tries=(\d+)$", text, re.M)
+    if tries:
+        print(f"NOTE {name} the other's step was tried {tries[1]} times", flush=True)
     waits = re.findall(r"^CF full-waits (.*)$", text, re.M)
     if measured:
         print(f"MEASURED {name}: {measured}", flush=True)
@@ -668,9 +674,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 76
+    assert len(source(SRC)) == SRC and len(ROWS) == 79
     rehearse()
-    print("PASS CF-selftest: the judges, and seventy-six rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy-nine rows from end to end with no machine")
 
 
 if __name__ == "__main__":
