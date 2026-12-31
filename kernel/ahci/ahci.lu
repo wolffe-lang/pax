@@ -122,6 +122,11 @@ fn zero(a: u64, n: u64) {
     unsafe { pax_tree_zero(a, n) }
 }
 fn table() -> u64 { unsafe { root } }
+// What `start` left out: controllers past MAXCTLS, and disks past MAXDISKS or kernel/block's room.
+var left_ctl: u64 = 0
+var left_disk: u64 = 0
+/// How many SATA disks were left out, a controller PAX did not look at counted as one.
+pub fn left_out() -> u64 { unsafe { left_ctl + left_disk } }
 /// Number of supported disks assigned units in controller/port order.
 pub fn count_disks() -> u64 { unsafe { ndisk } }
 fn controllers() -> u64 { unsafe { nctl } }
@@ -609,13 +614,32 @@ pub fn start(pml4: u64, room: u64) -> u64 {
                         if u < room && u < MAXDISKS {
                             put(p, P_NAME, u); put(table(), 8 + u, p)
                             unsafe { ndisk += 1 }
-                        } else { let _r = refused(p, "block disk table full"); let _s = idle(p) }
+                        } else {
+                            let _r = refused(p, "block disk table full")
+                            let _s = idle(p)
+                            unsafe { left_disk += 1 }
+                        }
                     }
                 }
                 port += 1
             }
         }
         i = pci.find_class(0x010601, i + 1)
+    }
+    if left_out() != 0 {
+        log.at(log.ERR)
+        log.put("ahci: "); log.dec(left_out() as int)
+        log.put(if left_out() == 1 { " disk" } else { " disks" })
+        if room < MAXDISKS { log.put(" left out: the other disks took PAX's places") } else { log.put(" left out: PAX drives "); log.dec(MAXDISKS as int) }
+        log.end()
+    }
+    if i != pci.MAX {
+        let first = pci.bdf(i)
+        while i != pci.MAX {
+            unsafe { left_ctl += 1 }
+            i = pci.find_class(0x010601, i + 1)
+        }
+        pci.say_left_out("ahci", unsafe { left_ctl }, "controller", "controllers", first, "drives", MAXCTLS)
     }
     if count_disks() != 0 { UP } else if controllers() != 0 { REFUSED } else { ABSENT }
 }

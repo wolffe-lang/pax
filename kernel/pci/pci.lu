@@ -107,6 +107,37 @@ fn put_rec(i: u64, w: u64, v: u64) {
     unsafe { ((pax_pci_table as u64 + (i * WORDS + w) * 8) as *u64).write_volatile(v) }
 }
 
+// What the last `scan` found past MAX: how many functions, the first one's address, and how many of them drive disks.
+var left: u64 = 0
+var left_first: u64 = 0
+var left_disks: u64 = 0
+
+/// The storage functions the last `scan` had no record for: no driver is ever shown them (kernel/block's `left_out`).
+/// None under pax.noblock, which leaves every one alone.
+pub fn left_storage() -> u64 {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { left_disks }
+}
+
+/// Say what a table with no more room left out, at the level of an error:
+///
+///     <who>: <n> <one or many> left out (first <bb>:<dd>.<f>): PAX <does> <most>
+pub fn say_left_out(who: str, n: u64, one: str, many: str, first: u64, does: str, most: u64) {
+    log.at(log.ERR)
+    log.put(who)
+    log.put(": ")
+    log.dec(n as int)
+    log.put(" ")
+    log.put(if n == 1 { one } else { many })
+    log.put(" left out (first ")
+    put_address(first)
+    log.put("): PAX ")
+    log.put(does)
+    log.put(" ")
+    log.dec(most as int)
+    log.end()
+}
+
 /// How many functions the last `scan` found.
 pub fn count() -> u64 {
     // # Safety: boot/net.S's word.
@@ -176,10 +207,16 @@ pub fn set_command(bdf: u64, v: u64) {
 
 fn add(bus: u64, dev: u64, func: u64) {
     let n = count()
+    let bdf = bus << 16 | dev << 8 | func
     if n >= MAX {
+        // # Safety: scalar module vars, written at boot with IF clear.
+        unsafe {
+            if left == 0 { left_first = bdf }
+            left = left + 1
+            if is_storage(read32(bdf, 0), read32(bdf, CLASS) >> 8) { left_disks = left_disks + 1 }
+        }
         return
     }
-    let bdf = bus << 16 | dev << 8 | func
     put_rec(n, R_BDF, bdf)
     put_rec(n, R_IDS, read32(bdf, 0))
     put_rec(n, R_CLASS, read32(bdf, CLASS))
@@ -276,7 +313,14 @@ fn report_storage_skipped() {
 pub fn scan() -> u64 {
     let no_storage = no_internal_storage()
     set_count(0)
+    // # Safety: scalar module vars, written at boot with IF clear.
+    unsafe { left = 0; left_disks = 0 }
     scan_bus(0)
+    // # Safety: as above.
+    let (n, first) = unsafe { (left, left_first) }
+    if n != 0 { say_left_out("pci", n, "function", "functions", first, "records", MAX) }
+    // # Safety: as above.
+    if no_storage { unsafe { left_disks = 0 } }
     if no_storage { report_storage_skipped() }
     count()
 }

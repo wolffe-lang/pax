@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Disks that PAX cannot take are named at the boot.** PAX drives at most four virtio disks, four NVMe disks and four SATA
+  disks, and knows 64 PCI functions. What a machine has beyond that was left out, mostly without a word. The boot now says
+  how many disks, controllers or functions were left out and where the first one is, and the line `disks-left-out` in
+  `/proc/pax-io` gives the count. No more disks are taken than before.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.

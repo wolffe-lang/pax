@@ -1638,6 +1638,7 @@ fn ready_line(base: u64, at: u64, label: str, v: u64) -> u64 {
 ///   io-given-up NAME N   pax#923: a device's blocks given up, for the GIVEN_LINES devices with the most (most first,
 ///                        ties by device order); `io-given-up-more D B` the devices and blocks not listed, when any;
 ///                        `io-given-up-total D B` every device's
+///   disks-left-out N     the disks the boot found and could not take (kernel/block's `left_out`); 0 when it took all
 ///   text-refused N       the generated texts refused for wanting more than their files' frames
 /// Every line is written: the text takes up to PAXIO_FRAMES frames (tests/mpx6-cpus.d/room.py's PAXIO-ROOM).
 fn paxio(base: u64) -> u64 {
@@ -1854,6 +1855,8 @@ fn paxio(base: u64) -> u64 {
     n = put_dec(base, n, all_d)
     n = put_b(base, n, 32)
     n = put_dec(base, n, all_b)
+    n = put_s(base, n, "\ndisks-left-out ")
+    n = put_dec(base, n, block.left_out())
     // the generated texts refused for wanting more than their files' frames (none can: room.py's rows)
     n = put_s(base, n, "\ntext-refused ")
     n = put_dec(base, n, texts_refused())
