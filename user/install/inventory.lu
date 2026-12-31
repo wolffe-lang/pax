@@ -60,17 +60,6 @@ fn device_text(n: int) -> str {
     "{major}:{minor}"
 }
 
-fn sorted_names(path: str) -> List[str] ! {io} {
-    var names = fs_read_dir(path) else |_| { return io }
-    for i in 1..names.len {
-        let value = names[i]
-        var j = i
-        while j > 0 && names[j - 1] > value { names[j] = names[j - 1]; j -= 1 }
-        names[j] = value
-    }
-    names
-}
-
 fn number_file(path: str) -> int ! {io, invalid} {
     let s = fs_read_text(path) else |_| { return io }
     let n = s.trim().to_int() else |_| { return invalid }

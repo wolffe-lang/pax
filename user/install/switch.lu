@@ -1,0 +1,387 @@
+//! The switch of an upgrade, and what it shares with the finisher.
+//!
+//! An upgrade first prepares every new file, link and directory beside its
+//! place as `PATH.pax-tmp`, syncs, and writes the list of what is left to do
+//! (`/etc/pax-install/switch`). One write of the EFI partition's limine.conf
+//! then decides it: from there every start runs the finisher (finish/main.lu),
+//! which carries the list out, until the installer's configuration is back.
+//! Every step is safe to do again. The finisher is built from this file,
+//! layout.lu and its own main alone.
+
+use std.x.crypto.sha2
+
+const SWITCH_LIST: str = "/etc/pax-install/switch"
+
+const SWITCH_HEAD: str = "pax-install switch v1"
+
+const PREPARED: str = ".pax-tmp"
+
+const FINISH_DIR: str = "/pax-upgrade"
+
+const FINISH_KERNEL: str = "/pax-upgrade/pax"
+
+const FINISH_CPIO: str = "/pax-upgrade/finish.cpio"
+
+const ESP_CONFIG: str = "/boot/limine/limine.conf"
+
+const ESP_TARGET_LIST: str = "/pax/install-targets"
+
+/// One thing left to do. op: `clear` (a file or link in the way of a new
+/// directory goes), `rename` (PATH.pax-tmp to PATH), `remove`, `rmdir`.
+/// kind, mode, uid, gid and digest say what PATH must be after a rename.
+struct Step { op: str, kind: str, mode: int, uid: int, gid: int, digest: str, path: str }
+
+struct Switch { to: str, bios: bool, steps: List[Step] }
+
+fn hash_file(path: str) -> str ! {io} {
+    let fd = fs_open(path) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    var hash = sha2.new256()
+    loop {
+        region chunk {
+            let data = fs_read_chunk(fd, 65536) else |e| match e {
+                eof => { break },
+                io => { return io },
+            }
+            // The pinned sha2 update replaces its buffer. Keep that scratch
+            // in this region and carry only scalar state back into storage
+            // the outer hash already owns (bounded memory across file size).
+            var next = copy hash
+            sha2.update256(mut next, data)
+            hash.h0 = next.h0
+            hash.h1 = next.h1
+            hash.h2 = next.h2
+            hash.h3 = next.h3
+            hash.h4 = next.h4
+            hash.h5 = next.h5
+            hash.h6 = next.h6
+            hash.h7 = next.h7
+            hash.total = next.total
+            (mut hash.buf).reset()
+            for b in next.buf { (mut hash.buf).push(b) }
+        }
+    }
+    sha2.to_hex(sha2.final256(take hash))
+}
+
+fn text_digest(text: str) -> str { sha2.to_hex(sha2.sum256(text.bytes())) }
+
+fn sorted_names(path: str) -> List[str] ! {io} {
+    var names = fs_read_dir(path) else |_| { return io }
+    for i in 1..names.len {
+        let value = names[i]
+        var j = i
+        while j > 0 && names[j - 1] > value { names[j] = names[j - 1]; j -= 1 }
+        names[j] = value
+    }
+    names
+}
+
+/// Whether a parent of `host` is no directory, so nothing can be at `host` (ENOTDIR). A link
+/// that cannot be followed is not one: the kernel's own refusal stands then.
+fn below_a_file(host: str) -> bool {
+    var at = ""
+    let parts = host.split("/")
+    for k in 0..parts.len - 1 {
+        if k > 0 { at += "/" }
+        at += parts[k]
+        if at.len == 0 { continue }
+        let st = fs_lstat(at) else |_| { return false }
+        if st[0] == 1 || fs_is_dir(at) { continue }
+        return fs_exists(at)
+    }
+    false
+}
+
+/// Whether anything is at `host`: "there", "absent", or why that cannot be told. Only ENOENT, and
+/// a parent that is no directory, say absent: a path that could not be read is never planned as one
+/// the new image may fill.
+fn presence(host: str) -> str {
+    let _st = fs_lstat(host) else |e| match e {
+        not_found => { return "absent" },
+        denied => { return if below_a_file(host) then "absent" else "permission denied" },
+        io => { return if below_a_file(host) then "absent" else "I/O error" },
+    }
+    "there"
+}
+
+/// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
+/// output), status -1 when it could not run.
+fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
+    let outpath = "{work}/{name}.out"
+    let errpath = "{work}/{name}.err"
+    // A name runs more than once (the log's append, at every step): the
+    // last run's files go first, so the exclusive create below is this
+    // run's (the leg's first install stopped its log at the second append).
+    if fs_exists(outpath) { fs_remove(outpath) else |_| { return (-1, "") } }
+    if fs_exists(errpath) { fs_remove(errpath) else |_| { return (-1, "") } }
+    let out = fs_open_perm(outpath, 4, 384) else |_| { return (-1, "") }
+    let err = fs_open_perm(errpath, 4, 384) else |_| {
+        fs_close(out) else |_| {}
+        return (-1, "")
+    }
+    let child = os_spawn_fds(exe, args, [1, out, 2, err]) else |_| {
+        fs_close(out) else |_| {}
+        fs_close(err) else |_| {}
+        return (-1, "")
+    }
+    let status = os_wait(child) else |_| -1
+    fs_close(out) else |_| {}
+    fs_close(err) else |_| {}
+    let text = fs_read_text(outpath) else |_| ""
+    (status, text)
+}
+
+fn file_sha(path: str) -> str {
+    hash_file(path) else |_| "-"
+}
+
+fn short(digest: str) -> str {
+    if digest.len > 12 then digest[0..12] else digest
+}
+
+/// The ESP's file `dst` as the target has it, hashed (by paxfat cat).
+fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
+    let (status, _t) = tool(
+        "{tools}/paxfat",
+        ["--offset", "{ESP_START}", "cat", dev, dst],
+        work,
+        "esp-{n}",
+    )
+    if status != 0 { return "absent" }
+    hash_file("{work}/esp-{n}.out") else |_| "absent"
+}
+
+fn esp_failure(work: str, tag: str, op: str, path: str, status: int) -> str {
+    let err = (fs_read_text("{work}/{tag}.err") else |_| "").trim()
+    if err.len == 0 {
+        "paxfat {op} {path} exited {status}"
+    } else {
+        "paxfat {op} {path} exited {status}: {err}"
+    }
+}
+
+/// `src`'s bytes at the ESP's `dst`, made or replaced, and read back: "" or why not. paxfat replaces only
+/// a file that is there; one that was lost is made again, with its directories. `n` names the scratch files.
+fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str {
+    let want = file_sha(src)
+    let have = esp_sha(dev, dst, tools, work, n)
+    if have == want { return "" }
+    let op = if have == "absent" then "copy" else "replace"
+    if have == "absent" {
+        // Re-create missing parents. A parent already there is not a failure.
+        var parent = ""
+        let parts = dst.split("/")
+        for k in 1..parts.len - 1 {
+            parent += "/{parts[k]}"
+            let (status, _t) = tool(
+                "{tools}/paxfat",
+                ["--offset", "{ESP_START}", "mkdir", dev, parent],
+                work,
+                "esp-mkdir",
+            )
+            if status != 0 {
+                let err = (fs_read_text("{work}/esp-mkdir.err") else |_| "").trim()
+                if err != "paxfat: exists" {
+                    return esp_failure(work, "esp-mkdir", "mkdir", parent, status)
+                }
+            }
+        }
+    }
+    let (status, _t) = tool(
+        "{tools}/paxfat",
+        ["--offset", "{ESP_START}", op, dev, src, dst],
+        work,
+        "esp-put",
+    )
+    if status != 0 { return esp_failure(work, "esp-put", op, dst, status) }
+    let back = esp_sha(dev, dst, tools, work, n)
+    if back != want {
+        return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}"
+    }
+    ""
+}
+
+/// Whether the EFI partition's configuration is the one that runs the finisher.
+fn finishing(dev: str, tools: str, work: str) -> bool {
+    let (status, text) = tool(
+        "{tools}/paxfat",
+        ["--offset", "{ESP_START}", "cat", dev, ESP_CONFIG],
+        work,
+        "esp-conf-now",
+    )
+    status == 0 && text.contains(FINISH_CPIO)
+}
+
+/// The finisher's own boot entry, the only one there is while it is needed.
+fn finish_config() -> str {
+    "timeout: 0\nverbose: yes\nserial: yes\n\n/PAX: finishing the upgrade\n    protocol: limine\n" +
+        "    path: boot():{FINISH_KERNEL}\n    cmdline: quiet pax.upgrade\n" +
+        "    module_path: boot():{FINISH_CPIO}\n    module_path: boot():{ESP_TARGET_LIST}\n"
+}
+
+fn switch_text(s: Switch) -> str {
+    var t = "{SWITCH_HEAD}\nto {s.to}\nbios {if s.bios then 1 else 0}\n"
+    for x in s.steps { t += "{x.op}\t{x.kind}\t{x.mode}\t{x.uid}\t{x.gid}\t{x.digest}\t{x.path}\n" }
+    "{t}end {s.steps.len} {text_digest(t)}\n"
+}
+
+/// A list read back: `invalid` for anything cut short, changed or out of shape.
+fn parse_switch(text: str) -> Switch ! {invalid} {
+    let at = text.find("\nend ") else |_| { return invalid }
+    let body = text[0..at + 1]
+    let last = text[at + 1..].trim().split(" ")
+    if last.len != 3 || last[2] != text_digest(body) { return invalid }
+    let lines = body.lines()
+    if lines.len < 3 || lines[0] != SWITCH_HEAD || !lines[1].starts_with("to ") { return invalid }
+    if lines[2] != "bios 0" && lines[2] != "bios 1" { return invalid }
+    var s = Switch { to: lines[1][3..], bios: lines[2] == "bios 1", steps: List[Step]() }
+    for k in 3..lines.len {
+        let f = lines[k].split("\t")
+        if f.len != 7 || !f[6].starts_with("/") { return invalid }
+        if f[0] != "clear" && f[0] != "rename" && f[0] != "remove" && f[0] != "rmdir" {
+            return invalid
+        }
+        let mode = f[2].to_int() else |_| { return invalid }
+        let uid = f[3].to_int() else |_| { return invalid }
+        let gid = f[4].to_int() else |_| { return invalid }
+        (mut s.steps).push(Step {
+            op: f[0],
+            kind: f[1],
+            mode: mode,
+            uid: uid,
+            gid: gid,
+            digest: f[5],
+            path: f[6],
+        })
+    }
+    if last[1] != "{s.steps.len}" { return invalid }
+    s
+}
+
+/// Whether `host` is what step `x` says: "yes", "no", or why that cannot be told.
+fn step_holds(host: str, x: Step) -> str {
+    let at = presence(host)
+    if at == "absent" { return "no" }
+    if at != "there" { return at }
+    let st = fs_lstat(host) else |_| { return "I/O error" }
+    if x.kind == "d" { return if st[0] == 1 then "yes" else "no" }
+    if x.kind == "l" {
+        if st[0] != 3 { return "no" }
+        let b = fs_read_link(host) else |_| { return "I/O error" }
+        return if sha2.to_hex(sha2.sum256(b)) == x.digest then "yes" else "no"
+    }
+    if st[0] != 0 || st[4] & 4095 != x.mode || st[6] != x.uid || st[7] != x.gid { return "no" }
+    let have = hash_file(host) else |_| { return "I/O error" }
+    if have == x.digest then "yes" else "no"
+}
+
+/// One step on the system at `root`: "" when it is done, or why not. A step
+/// done before is done: a path that already is the new one is left alone, and
+/// so is a temporary name then, which after a cut may be a second name of the
+/// same file.
+fn do_step(root: str, x: Step) -> str {
+    let dest = "{root}{x.path}"
+    if x.op == "rename" {
+        let now = step_holds(dest, x)
+        if now == "yes" { return "" }
+        if now != "no" { return now }
+        let tmp = "{dest}{PREPARED}"
+        let ready = step_holds(tmp, x)
+        if ready == "no" { return "neither old nor new" }
+        if ready != "yes" { return ready }
+        fs_rename(tmp, dest) else |e| { return "{e}" }
+        return ""
+    }
+    let at = presence(dest)
+    if at == "absent" { return "" }
+    if at != "there" { return at }
+    let st = fs_lstat(dest) else |_| { return "I/O error" }
+    if x.op == "rmdir" {
+        // A directory that holds something of the user's stays.
+        if st[0] == 1 { fs_remove_dir(dest) else |_| {} }
+        return ""
+    }
+    if st[0] == 1 { return "" }
+    fs_remove(dest) else |e| { return "{e}" }
+    ""
+}
+
+/// Every step of the list, in its order: ("", "") when they are all done, else
+/// the path that stopped it and why. How far it is goes to the screen.
+fn run_steps(root: str, s: Switch) -> (str, str) {
+    let n = s.steps.len
+    let every = if n < 20 then 1 else n / 20
+    for i in 0..n {
+        let why = do_step(root, s.steps[i])
+        if why.len != 0 { return (s.steps[i].path, why) }
+        if (i + 1) % every == 0 || i + 1 == n { print("Finishing the upgrade: {i + 1} of {n}") }
+    }
+    ("", "")
+}
+
+/// Write what the running system holds to the disk (PAX: one file's fsync is its volume's).
+fn sync_through(path: str) -> () ! {io} {
+    let fd = fs_open(path) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    fs_sync(fd) else |_| { return io }
+}
+
+/// All that is left after the decision, for the upgrade itself, the stick and
+/// the finisher alike: the list's steps, the boot files, the BIOS loader where
+/// it changed, the list and records gone, and last the installer's
+/// configuration. `boot` is [source, ESP path] pairs. ("", "") when done.
+fn finish_upgrade(
+    root: str,
+    dev: str,
+    s: Switch,
+    boot: List[List[str]],
+    config: str,
+    tools: str,
+    work: str,
+) -> (str, str) {
+    let (path, why) = run_steps(root, s)
+    if path.len != 0 { return (path, why) }
+    let list = "{root}{SWITCH_LIST}"
+    let here = presence(list) == "there"
+    if here {
+        sync_through(list) else |_| { return (SWITCH_LIST, "the disk refused to be synced") }
+    }
+    for e in boot {
+        let failed = esp_write(dev, e[0], e[1], tools, work, 10)
+        if failed.len != 0 { return (e[1], failed) }
+        print("Saved EFI boot file: {e[1]}")
+    }
+    if s.bios {
+        let (status, _t) = tool(
+            "{tools}/limine",
+            ["bios-install", dev, "3"],
+            work,
+            "upgrade-limine",
+        )
+        if status != 0 { return (dev, "limine bios-install exited {status}") }
+        print("Updated the BIOS bootloader.")
+    }
+    for name in ["upgrading", "previous", "switch"] {
+        let at = "{root}/etc/pax-install/{name}"
+        if presence(at) == "there" {
+            fs_remove(at) else |e| { return ("/etc/pax-install/{name}", "{e}") }
+        }
+    }
+    fs_sync_dir("{root}/etc/pax-install") else |_| {
+        return ("/etc/pax-install", "the disk refused to be synced")
+    }
+    let failed = esp_write(dev, config, ESP_CONFIG, tools, work, 12)
+    if failed.len != 0 { return (ESP_CONFIG, failed) }
+    ("", "")
+}
+
+/// What is said when a decided upgrade cannot go on.
+fn unfinished(path: str, why: str) -> str {
+    let what = if why == "neither old nor new" {
+        "{path} is neither old nor new."
+    } else {
+        "{path}: {why}."
+    }
+    "The upgrade is decided but not finished at {what} This machine runs nothing else until it is finished, and tries again at the next start."
+}
