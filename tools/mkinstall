@@ -8,6 +8,7 @@
 # `upgrade-borrowed-guest`: tmp_of on a disk whose file has an uncounted second name, run inside PAX.
 # `finish-mount`: the program of the cut-then-finish row, alone.
 # `whole-go`, `whole-started`: the two small programs of the whole-or-not-at-all rows.
+# `finish`: pax-finish, the program that carries out a decided upgrade (user/install/finish).
 # `upgrade-impact`: the shared release and path comparison, without an installed disk.
 # `progress-guest`: the guest row that runs the whole apply with a progress listener.
 set -euo pipefail
@@ -21,6 +22,7 @@ fi
 case $mode in
     install) entry=user/install/main.lu ;;
     upgrade) entry=user/install/pax-upgrade/main.lu ;;
+    finish) entry=user/install/finish/main.lu ;;
     planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-read|upgrade-read-guest|upgrade-borrowed-guest|finish-mount|whole-go|whole-started|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check|progress-guest)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
@@ -42,6 +44,11 @@ if [ "$mode" = planner ]; then
     cp "$PAX_ROOT/user/install/plan.lu" "$PAX_ROOT/user/install/layout.lu" "$w/src/"
     cp "$PAX_ROOT/$entry" "$w/src/main.lu"
 elif [ "$mode" = finish-mount ] || [ "$mode" = whole-go ] || [ "$mode" = whole-started ]; then
+    cp "$PAX_ROOT/$entry" "$w/src/main.lu"
+elif [ "$mode" = finish ]; then
+    # The finisher is as small as it can be: the switch, the disk's geometry and its own main.
+    cp "$PAX_ROOT/user/install/switch.lu" "$PAX_ROOT/user/install/layout.lu" "$PAX_ROOT/user/install/raw.S" \
+        "$PAX_ROOT/user/install/wolf.pkg" "$w/src/"
     cp "$PAX_ROOT/$entry" "$w/src/main.lu"
 elif [ "$mode" = upgrade-impact ]; then
     cp "$PAX_ROOT/user/install/upgrade-impact.lu" "$w/src/"
@@ -67,8 +74,18 @@ else
     fi
 fi
 # The entire verified archive is kept together; its bundled std is paired.
+# The finisher goes to the EFI partition with its paxfat: both without symbols.
+strip=()
+if [ "$mode" = finish ]; then
+    strip=(--strip=all)
+    mkdir -p "$w/paxfat/diskio"
+    cp "$PAX_ROOT/user/disktools/paxfat/"*.lu "$w/paxfat/"
+    cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/paxfat/diskio/"
+    PATH="$w/bin:$PATH" WOLF_STD="$(dirname "$wolf")/std" "$wolf" build --release --no-cache --deny-warnings --strip=all \
+        "$w/paxfat/main.lu" -o "$out/pax-finish-paxfat"
+fi
 PATH="$w/bin:$PATH" WOLF_STD="$(dirname "$wolf")/std" "$wolf" build --release --no-cache --deny-warnings \
-    "$w/src/main.lu" -o "$out/pax-$mode"
+    ${strip[@]+"${strip[@]}"} "$w/src/main.lu" -o "$out/pax-$mode"
 readelf -hW "$out/pax-$mode" | grep -Eq 'Type: +EXEC' || die 'not ET_EXEC'
 if readelf -lW "$out/pax-$mode" | grep -q INTERP; then die 'not static'; fi
 printf '%s %s\n' "$(sha256_of "$out/pax-$mode")" "pax-$mode" > "$out/$mode.sha256"
