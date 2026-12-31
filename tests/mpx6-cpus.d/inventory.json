@@ -2263,210 +2263,217 @@
   [
     "global",
     "kernel/procfs/procfs.lu",
-    201,
+    207,
     "<module>",
     "var gen_base: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    202,
+    208,
     "<module>",
     "var gen_cap: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    203,
+    209,
     "<module>",
     "var gen_index: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    204,
+    210,
     "<module>",
     "var gen_count: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    205,
+    211,
     "<module>",
     "var gen_failed: u64 = 0"
   ],
   [
     "global",
     "kernel/procfs/procfs.lu",
-    207,
+    213,
     "<module>",
     "var text_refused: u64 = 0"
   ],
   [
     "global",
+    "kernel/rtc/rtc.lu",
+    79,
+    "<module>",
+    "var at_boot: u64 = 0"
+  ],
+  [
+    "global",
     "kernel/sched/sched.lu",
-    860,
+    878,
     "<module>",
     "var sig_set: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    861,
+    879,
     "<module>",
     "var sig_merged: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    862,
+    880,
     "<module>",
     "var sig_taken: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    863,
+    881,
     "<module>",
     "var sleep_pending: u64 = 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1911,
+    1931,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1965,
+    1985,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1993,
+    2013,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2028,
+    2048,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2049,
+    2069,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2556,
+    2576,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2884,
+    2904,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2961,
+    2981,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    3004,
+    3024,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    3024,
+    3044,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    3097,
+    3117,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3133,
+    3153,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3145,
+    3165,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3207,
+    3227,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3221,
+    3241,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3242,
+    3262,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3259,
+    3279,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3289,
+    3309,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4874,
+    4894,
     "block_net",
     "let saved = sync.irq_save()"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    5142,
+    5162,
     "<module>",
     "var fcount_sum: u64 = 0"
   ],
@@ -3124,56 +3131,56 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    633,
+    634,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2836,
+    2837,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2837,
+    2838,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2838,
+    2839,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2839,
+    2840,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2920,
+    2921,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3046,
+    3047,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3083,
+    3084,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -4216,77 +4223,91 @@
   [
     "assembly-state",
     "boot/sched.S",
-    285,
+    286,
+    "pax_cpu_times",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    289,
+    "pax_load",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    294,
     "pax_sched_bits",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    290,
+    299,
     "pax_debugregs",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    295,
+    304,
     "pax_trace_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    298,
+    307,
     "pax_trace_state_end",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    303,
+    312,
     "pax_tlb_batches",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    309,
+    318,
     "pax_exec_builds",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    317,
+    326,
     "pax_exec_args",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    323,
+    332,
     "pax_task_birth",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    332,
+    341,
     "pax_ret_words",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    341,
+    350,
     "pax_ret_ways",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/sched.S",
-    349,
+    358,
     "pax_cpu_masks",
     ".section .bss"
   ],
