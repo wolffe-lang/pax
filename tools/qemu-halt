@@ -74,7 +74,10 @@
 # it finds no UART (boot/io.S's pax_serial_log, 64 KiB) and read through
 # the monitor (`memsave` at the ELF's symbols) before each look at FILE:
 # the marker, a typed step's prompt (--keyboard ps2), the size after the
-# probes. Every check below holds as it does with a UART.
+# probes. Every check below holds as it does with a UART. A BIOS guest is
+# then started with `-machine smm=off`: the reads begin while the firmware
+# runs, and QEMU 8.2.2 under KVM aborts on one that meets the processor in
+# system management mode (`cpu_asidx_from_attrs: Assertion`, pax#1054).
 #
 # --no-screen (px19) passes tools/qemu-run's --no-screen: no display
 # device, so no framebuffer and a serial-only console. A --cmd of
@@ -217,8 +220,10 @@ trap cleanup EXIT
 # Both ends open read-write: neither open blocks, and QEMU never sees EOF.
 exec 3<>"$mon.in" 4<>"$mon.out"
 [ "${#sin[@]}" = 0 ] || exec 5<>"$serial.in"
+smm=()
+[ "${#noserial[@]}" = 0 ] || [ "$firmware" != bios ] || smm=(-machine smm=off) # pax#1054; merged into qemu-run's own -machine
 "$PAX_ROOT/tools/qemu-run" --firmware "$firmware" --serial "$serial" --timeout $((timeout + 30)) \
-    --accel "$accel" ${sin[@]+"${sin[@]}"} ${noscreen[@]+"${noscreen[@]}"} ${noserial[@]+"${noserial[@]}"} ${bootdisk[@]+"${bootdisk[@]}"} ${drives[@]+"${drives[@]}"} "$image" -- -monitor "pipe:$mon" ${qargs[@]+"${qargs[@]}"} &
+    --accel "$accel" ${sin[@]+"${sin[@]}"} ${noscreen[@]+"${noscreen[@]}"} ${noserial[@]+"${noserial[@]}"} ${bootdisk[@]+"${bootdisk[@]}"} ${drives[@]+"${drives[@]}"} "$image" -- -monitor "pipe:$mon" ${smm[@]+"${smm[@]}"} ${qargs[@]+"${qargs[@]}"} &
 qpid=$!
 
 no() { printf 'qemu-halt: NOT HALTED: %s\n' "$*" | tee -a "$rec" >&2; exit 1; }
