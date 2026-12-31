@@ -7,6 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ext4 volume that Linux left with unfinished work mounts.** Linux keeps a list of files that were deleted while a
+  program had them open, or were being shortened, when the power went. PAX refused such a volume. It now finishes the work
+  at the mount, a read-only one too, as Linux does, and says how many files it was. A damaged list is still refused by name.
+
+- **A power cut while a file in many pieces is shortened on ext4 no longer leaves zeros in it.** A file in more than 64
+  pieces, or spread over more than 48 block groups, is shortened in several steps, and the journal can be written between
+  two of them, on a busy machine or when the pieces are far apart. The file then kept its old size with blocks of zeros.
+  Each step now stores the size it has reached, so what is left is a shorter file. Deleting such a file can still leave its
+  space in use until `e2fsck -f` runs.
+
+- **Directories that Linux made on ext4 can grow, and removing one leaves nothing behind.** A new name in such a directory
+  answered "No space left on device" once its block was full, and `rmdir` left the volume with errors for `e2fsck`.
+
+- **A long symbolic link survives a power cut whole on ext4.** Its inode, target and name were not always written together.
+
 - **A rename can refuse to replace.** `renameat2` takes RENAME_NOREPLACE, in memory and on ext2, ext3 and ext4 volumes: when the
   new name is there the answer is EEXIST and nothing has changed, whoever made it and however late. Until now PAX refused the
   flag, so a program that publishes a finished file under its final name could not do it without the risk of destroying one that
