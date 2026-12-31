@@ -2608,6 +2608,9 @@ fn serve(f: u64) -> u64 {
         let disk = scratch.word(scratch.IO_WAIT) - 1
         scratch.put_word(scratch.IO_WAIT, 0)
         let waited = block.gap(disk)
+        // A copy between files reads and writes its offsets in the caller's memory when it runs again: a sibling's memory
+        // call that took the space's word during the wait is waited for off the kernel lock here too, as before the call.
+        if copies { let _g = sched.mm_gate() }
         block.wait_over() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
         if copies && block.p1_word(block.CP_DONE) != copied {
