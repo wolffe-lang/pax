@@ -67,9 +67,11 @@ The cases:
                        holds: the second frees the map's block, which the first has just changed.
   open-one, open-two   Linux deletes one file, or two, that a program holds open, syncs, and the power goes: Linux's
                        own list. Linux alone writes these; what PAX reads from them is judged.
-  list-*               a list written by hand on a clean volume: `whole` (a file with blocks past its size) must be
-                       ended; one that turns back, names a free inode, a reserved one or a directory with links is
-                       refused by name, the disk as it was.
+  list-*               a list written by hand on a clean volume: `whole` (a file with blocks past its size) and `nameless`
+                       (a file with no name and no links) must be ended; one that turns back, names a free inode, a
+                       reserved one or a directory with links is refused by name, the disk as it was.
+  list-nameless-clock  the mount is told no time, as the first mount of a staged upgrade is (PAX_FC_CLOCKLESS
+                       names a kernel made so by no-clock.py): the freed file still has a deletion time, e2fsck clean.
   unlink-wide          unlink(2) of the 100 blocks in 100 groups: the file whole, or no file and no space lost.
   unlink-soon          a small file, 12 pieces in 12 groups, loses its last block and is deleted at once, the running
                        transaction at 115 blocks before: its map's block, just changed, is committed by the deletion's
@@ -518,6 +520,7 @@ class Rig:
         if linux and (not self.kernel or not os.access(self.kernel, os.R_OK)):
             raise ToolError("PAX_LINUX_KERNEL names no readable kernel: Linux is half of what these rows compare")
         self.lister = os.environ.get("PAX_FC_LISTER", "")
+        self.clockless = os.environ.get("PAX_FC_CLOCKLESS", "")
         self.kvm = os.access("/dev/kvm", os.W_OK)
         self.isos = {}
 
@@ -533,6 +536,10 @@ class Rig:
         return out / "fc.cpio"
 
     def elf(self, who):
+        if who == "clockless":
+            if not os.access(self.clockless, os.R_OK):
+                raise ToolError("PAX_FC_CLOCKLESS names no readable kernel")
+            return Path(self.clockless)
         return Path(self.lister) if who == "lister" else self.work / "kernel.elf"
 
     def iso(self, plan, who="pax"):
@@ -795,6 +802,8 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
     listed = []
     uses_list = writer == "lister" or case.get("stay") or (writer == "pax" and LISTS and case["steps"])
 
+    again_too = uses_list and (writer != "linux" or case.get("recut"))
+
     def one(reader, k, image, again):
         at = out / f"{reader}-{k}"
         try:
@@ -868,7 +877,7 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         for k, (cls, why, rc) in enumerate(cuts):
             if cls not in ("old", "new") or rc:
                 print(f"  cut {k}: {cls}, e2fsck {rc}{': ' + why if why else ''}", flush=True)
-        if uses_list and writer != "linux" and r == "pax":
+        if again_too and r == "pax":
             first = next((k for k, c in enumerate(cuts) if c[0] == "new"), None)
     now.unlink()
     heads = [j.result() for j in listed]
@@ -884,7 +893,7 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
             more += ", by a reader that has not been seen to find one"
         print(f"{'PASS' if ok else 'FAIL'} FC-{cname} written-by={writer} {word}: {found} of {len(listed)} cuts name an orphan{more}",
               flush=True)
-    if uses_list and writer != "linux":
+    if again_too:
         if first is None:
             print(f"FAIL FC-{cname} written-by={writer} replayed-by=pax-again: no cut reads as new", flush=True)
             rows.append(("FAIL", cname, writer, "pax-again", []))
@@ -936,19 +945,30 @@ def recut(rig, cname, case, writer, epochs, base, out, one, pool, rows, table):
 
 HAND = {  # name: what the mount must say, or None for a list it must end
     "whole": None,
+    "nameless": None,
     "turns-back": "its orphan list does not end",
     "free": "its orphan list names an inode that is free",
     "reserved": "its orphan list names an inode that no file can have",
     "directory": "its orphan list names an inode with links that is no file",
 }
+LEFT = "its ext3 orphan list is left as it is"  # what an ext3 mount says that goes on beside a damaged list
 
 
-def hand_list(rig, which, rows):
+def hand_cases():
+    """{case: (which list, ext4 or ext3, the kernel that mounts it)}"""
+    out = {f"list-{w}{tag}": (w, fs, "pax") for fs, tag in (("ext4", ""),) for w in HAND}
+    out |= {f"list-nameless-clock{tag}": ("nameless", fs, "clockless") for fs, tag in (("ext4", ""),)}
+    return out
+
+
+def hand_list(rig, cname, rows):
     """A list written by hand on the volume of the plain cases."""
-    out = rig.work / "cut" / f"list-{which}"
+    which, fs, who = hand_cases()[cname]
+    out = rig.work / "cut" / cname
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    image = copy(rig.work / "fix" / "plain-ext4.img", out / "disk.img")
+    image = copy(rig.work / "fix" / f"plain-{fs}.img", out / "disk.img")
+    counts = [free_counts(out, image)]
     (out / "g").write_bytes(content(3))
     debugfs(out, image, [f"write {out / 'g'} g"], write=True)
     check_clean(out, image)
@@ -957,46 +977,88 @@ def hand_list(rig, which, rows):
         return int(re.search(r"Inode: (\d+)", debugfs(out, image, [f"stat {path}"]))[1])
     f, g, lost = number("/f"), number("/g"), number("/lost+found")
 
-    def put(ino, field, value):
+    def place(ino, field):
         at = re.search(r"located at block (\d+), offset 0x([0-9a-f]+)", debugfs(out, image, [f"imap <{ino}>"]))
+        return int(at[1]) * BS + int(at[2], 16) + field
+
+    def put(ino, field, value):
+        at = place(ino, field)
         with image.open("r+b") as disk:
-            disk.seek(int(at[1]) * BS + int(at[2], 16) + field)
+            disk.seek(at)
             disk.write(value.to_bytes(4, "little"))
-    head = {"whole": f, "turns-back": f, "free": g + 1, "reserved": 5, "directory": lost}[which]
+
+    def words():
+        """The list as it stands: its head, and the word of /f and /g that names the next."""
+        with image.open("rb") as disk:
+            got = []
+            for at in (1024 + 0xE8, place(f, 0x14), place(g, 0x14)):
+                disk.seek(at)
+                got.append(int.from_bytes(disk.read(4), "little"))
+        return got
+    head = {"whole": f, "nameless": g, "turns-back": f, "free": g + 1, "reserved": 5, "directory": lost}[which]
     if which == "whole":
         put(f, 4, FEW)
+    elif which == "nameless":
+        debugfs(out, image, ["unlink /g", f"sif <{g}> links_count 0"], write=True)
     elif which == "turns-back":
         put(f, 0x14, g)
         put(g, 0x14, f)
     with image.open("r+b") as disk:
         disk.seek(1024 + 0xE8)
         disk.write(head.to_bytes(4, "little"))
-    before = digest(image)
-    text = rig.pax(out / "read", image, ["mount /dev/vda /mnt ext4 ro", "stat /mnt/f", "umount /mnt"])
-    got = answers(text)[0].get("mount /dev/vda /mnt ext4 ro", {})
+    if which == "nameless":
+        rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
+        print(f"NOTE FC-{cname} e2fsck -fn before a mount: exit {rc}: " + " / ".join(x for x in fsck.split("\n")[1:12] if x), flush=True)
+    before, listed, want = digest(image), words(), HAND[which]
+    goes_on = want is not None and fs == "ext3"
+    asks = [f"mount /dev/vda /mnt {fs} ro"] + ["stat /mnt/f", "file /mnt/f", "umount /mnt"]
+    if goes_on:  # and it is written too, as a root is
+        asks += [f"mount /dev/vda /mnt {fs} rw", "create /mnt/new", "umount /mnt"]
+    text = rig.pax(out / "read", image, asks, who=who)
+    ops = answers(text)[0]
+    got = ops.get(asks[0], {})
     rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
-    want = HAND[which]
     if want is None:
-        ok = got.get("rc") == 0 and rc == 0 and "0 deleted files freed, 1 file cut to size" in text and \
-            dump_file(out, image, "/f", FEW) == content(PLAIN_N)[:FEW]
-        said = f"mounted, the blocks past its size freed, e2fsck {rc}"
+        counts.append(free_counts(out, image))
+        done = "0 deleted files freed, 1 file cut to size" if which == "whole" else "1 deleted file freed, 0 files cut to size"
+        size = FEW if which == "whole" else PLAIN_N * BS
+        ok = got.get("rc") == 0 and rc == 0 and done in text and dump_file(out, image, "/f", size) == content(PLAIN_N)[:size]
+        if which == "nameless":  # all /g had is free again: its three blocks and its inode
+            ok = ok and counts[1] == counts[0]
+        said = f"mounted, {done}, free blocks and inodes {counts[0]} without the file, {counts[1]} now, e2fsck {rc}"
+    elif goes_on:
+        wrong = [a for a in asks if ops.get(a, {}).get("rc") != 0]
+        same = ops.get("file /mnt/f", {}).get("sha256") == hashlib.sha256(content(PLAIN_N)).hexdigest()
+        ok = not wrong and same and want in text and LEFT in text and words() == listed and "refused" not in text
+        said = f"mounted, the list {'left as it was' if words() == listed else 'CHANGED'}" + "".join(f"; {a}: {ops.get(a)}" for a in wrong)
     else:
         ok = got.get("rc") == -1 and got.get("errno") == 22 and want in text and digest(image) == before
         said = f"refused, errno {got.get('errno')}, the disk {'as it was' if digest(image) == before else 'CHANGED'}"
-    rows.append(("PASS" if ok else "FAIL", f"list-{which}", "hand", "pax", []))
-    print(f"{'PASS' if ok else 'FAIL'} FC-list-{which} replayed-by=pax: {said}", flush=True)
+    rows.append(("PASS" if ok else "FAIL", cname, "hand", "pax", []))
+    print(f"{'PASS' if ok else 'FAIL'} FC-{cname} replayed-by=pax: {said}", flush=True)
     if not ok:
-        print("  " + " / ".join(l for l in text.replace("\r", "").splitlines() if "ext2:" in l or "XRO" in l)[-600:], flush=True)
+        print("  " + " / ".join(l for l in (text + fsck).replace("\r", "").splitlines()
+                               if "ext2:" in l or "XRO" in l or "node" in l)[-900:], flush=True)
     shutil.rmtree(out)
 
 
+def free_counts(out, image):
+    text = tool(out, "dumpe2fs", "-h", image)[1]
+    return tuple(int(re.search(rf"^Free {w}:\s+(\d+)", text, re.M)[1]) for w in ("blocks", "inodes"))
+
+
 def run(repo, work, named):
-    every = cases() | {f"list-{w}": dict(kind="hand", base="plain-ext4", writers=()) for w in HAND}
+    every = cases() | {c: dict(kind="hand", base=f"plain-{fs}", writers=()) for c, (_w, fs, _k) in hand_cases().items()}
+    if named == ["lists"]:  # every list written by hand that this kernel mounts: no Linux
+        named = [c for c, (_w, _fs, who) in hand_cases().items() if who == "pax"]
     unknown = [c for c in named if c not in every]
     if unknown:
         raise ToolError(f"no such case: {unknown}")
     pick = {c: every[c] for c in (named or every)}
-    rig = Rig(repo, Path(work).resolve())
+    if not named and "PAX_FC_CLOCKLESS" not in os.environ:
+        pick = {c: v for c, v in pick.items() if "-clock" not in c}
+        print("NOTE FC-list-nameless-clock: not run, PAX_FC_CLOCKLESS names no kernel", flush=True)
+    rig = Rig(repo, Path(work).resolve(), linux=any(c["writers"] for c in pick.values()))
     results = rig.work / "results"
     shutil.rmtree(results, ignore_errors=True)
     (results / "logs").mkdir(parents=True)
@@ -1019,7 +1081,7 @@ def run(repo, work, named):
             for cname, case in pick.items():
                 if case["kind"] == "hand" and cname not in broken:
                     try:
-                        hand_list(rig, cname[5:], rows)
+                        hand_list(rig, cname, rows)
                     except (ToolError, TypeError) as e:
                         broken.append(cname)
                         print(f"FC-ERROR {cname}: {e}", flush=True)
@@ -1094,7 +1156,7 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 24
+    assert wrote(link, {}) and len(cases()) == 24 and len(hand_cases()) == 7
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
@@ -1132,7 +1194,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and twenty-four cases")
+    print("PASS FC-selftest: the classes, the judge and thirty-one cases")
 
 
 if __name__ == "__main__":

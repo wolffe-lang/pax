@@ -176,8 +176,10 @@
 #      and remove answer as they should: tests/mpx6-ext2.d/plain-calls.py's
 #      PAX rows on the first tier's kernel, BIOS, with nothing synced between
 #      the rounds, so a call refused for the journal's own limits shows. Its
-#      self-test (the judge, no boot) first. The Linux controls and the power
-#      cuts (flush-cut-row) run by hand.
+#      self-test (the judge, no boot) first. Then orphan lists written by
+#      hand: a whole one is ended, a damaged one refused
+#      (flush-cut-row lists). The Linux controls
+#      and the power cuts (flush-cut-row run) run by hand.
 #   E17 (px264, every tier of rows) large plain-ext2 directories: tests/
 #      mpx6-ext2.d/dirhint.py's 23 rows on the first tier's kernel, BIOS, one
 #      processor: the exact listing of 8,193 names and of 3,000 whose hint
@@ -1084,6 +1086,11 @@ elif bash "$D/flush-cut-row" plain-pax "$pw"; then
     say "PASS E19 $cut_tier bios: every ordinary call that changes a name or a size answers as wanted, ext4 and ext3, in new, empty and full directories and on a file in 100 block groups"
 else
     bad "E19 $cut_tier bios: plain-calls.py (its named rows above)"
+fi
+if [ -f "$pw/kernel.elf" ] && bash "$D/flush-cut-row" lists "$pw"; then
+    say "PASS E19-lists $cut_tier bios: an orphan list is ended by the mount, a damaged one refused"
+else
+    bad "E19-lists $cut_tier bios: flush-cut-row lists (its named rows above)"
 fi
 
 [ "$rows" = all ] && xw_rows

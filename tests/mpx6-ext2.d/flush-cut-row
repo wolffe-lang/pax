@@ -8,6 +8,8 @@
 #   flush-cut-row build WORK [KERNEL.elf]   the static probe and the kernel
 #   flush-cut-row plain WORK                ordinary calls and no cut (plain-calls.py), in a minute
 #   flush-cut-row plain-pax WORK            the same in PAX alone, with no Linux kernel (the suite's E19)
+#   flush-cut-row lists WORK                orphan lists written by hand, in PAX alone (the suite's E19)
+#   flush-cut-row clockless WORK            the kernel of the list-nameless-clock cases (no-clock.py)
 #   flush-cut-row run WORK [CASE...]        those named, or the ordinary calls and then every case
 #
 # The Linux guest boots PAX_LINUX_KERNEL (its virtio block driver and ext4
@@ -16,7 +18,7 @@
 # directory); the run prints their version.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
-[ "$#" -ge 2 ] || die 'flush-cut-row build|plain|plain-pax|run WORK [KERNEL.elf|CASE...]'
+[ "$#" -ge 2 ] || die 'flush-cut-row build|plain|plain-pax|lists|clockless|run WORK [KERNEL.elf|CASE...]'
 mode=$1 work=$2
 shift 2
 mkdir -p "$work"
@@ -47,6 +49,21 @@ plain|plain-pax)
     python3 -I -B "$D/plain-calls.py" selftest
     python3 -I -B "$D/plain-calls.py" "$([ "$mode" = plain ] && echo run || echo pax)" "$PAX_ROOT" "$work"
     ;;
+lists)
+    need python3 nm qemu-system-x86_64
+    python3 -I -B "$D/flush-cut.py" selftest
+    python3 -I -B "$D/flush-cut.py" run "$PAX_ROOT" "$work" lists
+    ;;
+clockless)
+    export PAX_WOLF
+    PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+    rm -rf "$work/clockless"
+    mkdir -p "$work/clockless"
+    cp -R "$PAX_ROOT/kernel" "$PAX_ROOT/boot" "$PAX_ROOT/tools" "$PAX_ROOT/user" "$work/clockless/"
+    python3 -I -B "$D/no-clock.py" "$work/clockless/kernel"
+    kernel=$("$work/clockless/tools/build-kernel" --src "$work/clockless/kernel/kmain_console.lu" "$work/clockless/out")
+    cp "$kernel" "$work/kernel-clockless.elf"
+    ;;
 run)
     # a call refused for the kernel's own limits shows here, before hours of cuts
     if [ "$#" = 0 ]; then "$0" plain "$work"; fi
@@ -54,5 +71,5 @@ run)
     python3 -I -B "$D/flush-cut.py" selftest
     python3 -I -B "$D/flush-cut.py" run "$PAX_ROOT" "$work" "$@"
     ;;
-*) die 'flush-cut-row takes build, plain, plain-pax or run' ;;
+*) die 'flush-cut-row takes build, plain, plain-pax, lists, clockless or run' ;;
 esac
