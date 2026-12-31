@@ -343,11 +343,28 @@ static void op_run(const char *what, const char *path, long long from, long long
         long long m = n - done < call ? n - done : call;
         for (long long k = 0; k < m; k++) memset(p + k * 4096, (int)(((from + done + k) * 7 + 3) % 251 + 1), 4096);
         ssize_t w = pwrite(fd, p, (size_t)m * 4096, (off_t)(from + done) * 4096);
-        if (w != m * 4096) e = w < 0 ? errno : EIO; else done += m;
+        if (w != m * 4096) e = w < 0 ? errno : EIO;
+        if (w > 0) done += w / 4096;
     }
     close(fd);
     free(p);
     snprintf(more, sizeof more, "blocks=%lld", done);
+    say(what, e ? -1 : 0, e, more);
+}
+
+/* The first n blocks of file `from` copied to block `at` of the other, by copy_file_range(2). */
+static void op_copy(const char *what, const char *from, const char *path, long long at, long long n) {
+    int e = 0, in = open(from, O_RDONLY), out = open(path, O_WRONLY);
+    off_t a = 0, b = (off_t)at * 4096;
+    char more[64];
+    if (in < 0 || out < 0) { say(what, -1, errno, "at=open"); return; }
+    while (!e && a < (off_t)n * 4096) {
+        ssize_t w = copy_file_range(in, &a, out, &b, (size_t)((off_t)n * 4096 - a), 0);
+        if (w <= 0) e = w < 0 ? errno : EIO;
+    }
+    close(in);
+    close(out);
+    snprintf(more, sizeof more, "blocks=%lld", (long long)a / 4096);
     say(what, e ? -1 : 0, e, more);
 }
 
@@ -543,6 +560,12 @@ int main(int argc, char **argv) {
             op_fillrun(line, x, (int)n1);
         } else if (!strcmp(op, "wrun") && sscanf(line, "%*s %511s %lld %lld %lld", x, &n1, &n2, &n3) == 4) {
             op_run(line, x, n1, n2, n3);
+        } else if (!strcmp(op, "crun") && sscanf(line, "%*s %511s %511s %lld %lld", x, y, &n1, &n2) == 4) {
+            op_copy(line, x, y, n1, n2);
+        } else if (!strcmp(op, "fsync") && sscanf(line, "%*s %511s", x) == 1) {
+            int fd = open(x, O_RDONLY), rc = fd < 0 ? -1 : fsync(fd), e = errno;
+            if (fd >= 0) close(fd);
+            say(line, rc, e, "");
         } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             int rc = truncate(x, (off_t)n1);
             say(line, rc, errno, "");

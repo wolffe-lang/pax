@@ -4,6 +4,7 @@
     flush-cut.py run REPO WORK [CASE...]   every case, or those named; exit 1 when a PAX row fails or a control
                                            does not hold, 2 when a tool or a guest did not run
     flush-cut.py volumes REPO WORK BASE... the volumes named made and checked, no guest
+    flush-cut.py fault KERNEL_DIR stops   a copy of kernel/ changed for the rows run-stops-*
     flush-cut.py selftest                  the judge on states made up here, each planted fault seen
 
 PAX mounts the volume from its fstab, as an installed system does, and writes back; the case named -written-through has the
@@ -86,7 +87,13 @@ The cases:
                        transaction at 127 of its 128 blocks before. `hole`: 5 blocks past a hole of 10, then 32 over the hole and
                        on. `gaps`: 160 blocks in one call onto 12 pieces of 16 free blocks, each in a group of its own, the running
                        transaction at 119: each piece adds its group's bitmap, so a commit falls between two runs of the one call, and
-                       a cut must show it (`short`). Linux keeps more blocks back than this volume has, so PAX alone writes it.
+                       a cut must show it (`short`). `gaps-copy`: the same by copy_file_range from a file of the volume. `gaps-refused`:
+                       as `gaps`, and the disk refuses the call's 131st block, which comes after that commit: fsync says EIO, a later
+                       write EROFS, and the file ends as that commit left it. Linux keeps more blocks back than this volume has, so PAX alone writes them.
+                       `stops-*`: a kernel of the rows' own (flush-cut-row stops) stops its journal at the 40th new block of a
+                       boot: the first, the 16th or the last of a call's 32. A file never ends past its data. Wanted: the call
+                       says how far it came, fsync EIO, a later write EROFS, the kernel that its journal has stopped, and no cut has
+                       anything of the call.
                        A size the file has on the disk must have its data there: each cut the old file, the new
                        one, or (`short`) whole blocks of the new one up to its size, which only grows. Never a zero, never OTHERS.
 
@@ -120,6 +127,7 @@ LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
 PAIR_N, SOON_N, SOON_FILL = 90, 12, 115
 GAPS, GAP = 12, 16
+STOPS = 40  # the new block of a boot at which the kernel of the rows run-stops-* stops its journal
 
 
 class ToolError(Exception):
@@ -168,6 +176,16 @@ def cases():
         out[f"run-{which}"] = dict(kind="run", fs="ext4", base=f"{base}-ext4", blocks=PLAIN_N, to={"one": 96, "two": 196, "full": 164, "hole": 96}[which], plan=plan)
     out["run-gaps"] = dict(kind="run", fs="ext4", base="gaps-ext4", blocks=PLAIN_N, to=PLAIN_N + 160, writers=("pax",), between=True,
                            plan=[f"fillrun /mnt/many {BUSY_FILL}", f"wrun /mnt/f {PLAIN_N} 160 160", "sync"])
+    out["run-gaps-copy"] = dict(out["run-gaps"], plan=[f"fillrun /mnt/many {BUSY_FILL}", f"crun /mnt/s /mnt/f {PLAIN_N} 160", "sync"])
+    stop = r"^journal: vda: aborted after an I/O or resource failure; writes refused$"
+    out["run-gaps-refused"] = dict(out["run-gaps"], refuse=PLAIN_N + 130, ends="short", says=stop,
+                                   plan=out["run-gaps"]["plan"] + ["fsync /mnt/f", "wrun /mnt/f 0 1 1"],
+                                   answers={"fsync /mnt/f": (5, None), "wrun /mnt/f 0 1 1": (30, 0)})
+    for which, before in (("first", STOPS - 1), ("middle", STOPS - 16), ("last", STOPS - 32)):
+        n = PLAIN_N + before
+        out[f"run-stops-{which}"] = dict(kind="run", fs="ext4", base="reuse-ext4", blocks=PLAIN_N, to=n, writers=("stops",), says=stop,
+                                         plan=[f"wrun /mnt/f {PLAIN_N} {before} {before}", "sync", f"wrun /mnt/f {n} 32 32", "fsync /mnt/f", "wrun /mnt/f 0 1 1"],
+                                         answers={f"wrun /mnt/f {n} 32 32": (5, STOPS - 1 - before), "fsync /mnt/f": (5, None), "wrun /mnt/f 0 1 1": (30, 0)})
     out["run-two" + THROUGH] = dict(out["run-two"], through=True)
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
                               plan=["unlink /mnt/f"])
@@ -374,13 +392,14 @@ def wrote(case, ops):
     out = []
     for line in write_plan(case):
         a = ops.get(line)
-        if a is None or a["rc"] != 0:
+        errno, blocks = case.get("answers", {}).get(line, (0, None))
+        if a is None or (a["errno"] if a["rc"] else 0) != errno or (blocks is not None and a.get("blocks") != str(blocks)):
             out.append(f"{' '.join(w if len(w) < 40 else w[:6] + '..' for w in line.split())}: "
-                       + ("no answer" if a is None else f"errno {a['errno']}"))
+                       + ("no answer" if a is None else f"errno {a['errno'] if a['rc'] else 0}" + (f", {a['blocks']} blocks" if "blocks" in a else "") + (f" (wanted {errno}, {blocks})" if errno else "")))
     return out
 
 
-def judge(calls, cuts, tail=False, short=False, grows=False):
+def judge(calls, cuts, tail=False, short=False, grows=False, ends="new"):
     """(ok, control ok, summary) of one case, writer and reader: `calls` from wrote(), `cuts` a list of
     (class, detail, e2fsck's exit); `tail`: the control shows the class `tail` too; `short`: the writer stores the size
     each step has reached, which only falls, or (`grows`) only rises."""
@@ -396,7 +415,7 @@ def judge(calls, cuts, tail=False, short=False, grows=False):
             size = now
         back |= size is not None and c in ("old", "tail")
     last = cuts[-1][0] if cuts else "none"
-    held = bool(cuts) and not calls and not bad and not back and last == "new"
+    held = bool(cuts) and not calls and not bad and not back and last == ends
     whole = count["old"] + count["new"]
     ok = held and whole + (count["tail"] if tail else 0) + (count["short"] if short else 0) == len(cuts)
     said = f"cuts={len(cuts)} " + " ".join(f"{c}={count[c]}" for c in CLASSES) + f" e2fsck-bad={bad} last={last}"
@@ -503,7 +522,8 @@ def make_gaps(work, image):
     mkfs(work, image, f"{GAPS * GROUP * BS >> 20}M", "ext4", "-N", 4096, "-d", many_tree(work))
     (work / "first").write_bytes(content(PLAIN_N))
     (work / "none").write_bytes(b"")
-    debugfs(work, image, [f"write {work / 'first'} f", f"write {work / 'none'} pad"], write=True)
+    (work / "source").write_bytes(content(PLAIN_N + 160)[PLAIN_N * BS:])
+    debugfs(work, image, [f"write {work / 'first'} f", f"write {work / 'source'} s", f"write {work / 'none'} pad"], write=True)
     best = {}
     for lo, n in free_runs(work, image):
         if n > best.get(lo // GROUP, (0, 0))[1]:
@@ -519,6 +539,27 @@ def make_gaps(work, image):
     if sum(1 for _lo, n in runs if n == GAP) < GAPS - 1 or max(n for _lo, n in runs) > GAP:
         raise ToolError(f"gaps-ext4: the free runs are {[n for _lo, n in runs][:20]}: {text[-300:]}")
     filled(work, image)
+
+
+def fault(kernel, name):
+    """A copy of kernel/ changed for a build of the rows' own: its journal stops at the STOPS-th new block of a boot, for want of a buffer."""
+    path = Path(kernel) / "ext2/ext2.lu"
+    s = path.read_text()
+    edits = [("    let a = if made || (o == 0 && n == b) {", f"""    // # Safety: a scalar module var, under the kernel lock.
+    let nth = unsafe {{
+        if made {{ stops = stops + 1 }}
+        stops
+    }}
+    let a = if made && nth == {STOPS} {{ 0 }} else if made || (o == 0 && n == b) {{"""),
+             ("pub fn wbuf(", "var stops: u64 = 0\n\npub fn wbuf(")]
+    if name != "stops":
+        raise ToolError(f"no such fault: {name}")
+    for a, b in edits:
+        if s.count(a) != 1:
+            raise ToolError(f"{name}: {s.count(a)} places for {a.strip()!r}")
+        s = s.replace(a, b)
+    path.write_text(s)
+    print(f"FC-fault {name}")
 
 
 def volumes(repo, work, named):
@@ -660,7 +701,9 @@ class Rig:
         return out / "fc.cpio"
 
     def elf(self, who):
-        return Path(self.lister) if who == "lister" else self.work / "kernel.elf"
+        if who == "stops" and not (self.work / "stops.elf").exists():
+            raise ToolError("no stops.elf: flush-cut-row stops makes it")
+        return Path(self.lister) if who == "lister" else self.work / ("stops.elf" if who == "stops" else "kernel.elf")
 
     def iso(self, plan, who="pax"):
         """The PAX image that runs `plan`, made once a kernel."""
@@ -903,6 +946,8 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
     disk = copy(base, out / "disk.img")
     sock = out / "s"
     held = rig.flushdisk(disk, sock)
+    if "refuse" in case:
+        held.refuse = block_of(case["refuse"])[:512]
     held.start()
     text = rig.guest(writer, out / "write", disk, write_plan(case), sock=sock)
     held.join(timeout=60)
@@ -912,6 +957,10 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         raise ToolError(f"{cname} {writer}: no durable point recorded: {held.stats}")
     ops, _names, _end = answers(text)
     calls = wrote(case, ops)
+    if "says" in case and not re.search(case["says"], text.replace("\r", ""), re.M):
+        calls.append("the kernel does not say that its journal has stopped")
+    if "refuse" in case and not held.refused:
+        calls.append("the disk was never asked for the block it refuses")
     (logs / f"{cname}-{writer}.write.txt").write_text(text)
     disk.unlink()
     print(f"NOTE FC-{cname} {writer} wrote: {len(held.epochs)} durable points, {json.dumps(held.stats)}", flush=True)
@@ -978,11 +1027,11 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         if writer == r == "linux" and any(c[0] == "tail" for c in cuts):
             tails.add(cname)
         grows = case["kind"] == "run"
-        short = writer == "pax" and (grows or (case["steps"] and not LISTS))
-        ok, control, said = judge(calls, cuts, cname in tails, short, grows)
+        short = writer != "linux" and (grows or (case["steps"] and not LISTS))
+        ok, control, said = judge(calls, cuts, cname in tails, short, grows, case.get("ends", "new"))
         control |= grows and judge(calls, cuts, short=True, grows=True)[0]
         said += f" ended={ended[r]}"
-        if case.get("between") and writer == "pax" and not any(c[0] == "short" for c in cuts):
+        if case.get("between") and writer != "linux" and not any(c[0] == "short" for c in cuts):
             ok, said = False, said + " no cut shows a commit between two runs with the right data"
         if uses_list and r == "pax":
             ok = ok and ended[r] > 0
@@ -1127,7 +1176,8 @@ def run(repo, work, named):
     unknown = [c for c in named if c not in every]
     if unknown:
         raise ToolError(f"no such case: {unknown}")
-    pick = {c: every[c] for c in (named or every)}
+    stops = (Path(work) / "stops.elf").exists()
+    pick = {c: every[c] for c in (named or [c for c in every if stops or "stops" not in every[c]["writers"]])}
     rig = Rig(repo, Path(work).resolve())
     results = rig.work / "results"
     shutil.rmtree(results, ignore_errors=True)
@@ -1235,7 +1285,7 @@ def selftest():
     rises = [("old", "", 0), ("short", f"size {5 * BS}", 0), ("short", f"size {6 * BS}", 0), ("new", "", 0)]
     assert judge([], rises, short=True, grows=True)[0] and not judge([], rises, short=True)[0] and not judge([], rises)[0]
     assert not judge([], [rises[0], rises[2], rises[1], rises[3]], short=True, grows=True)[0] and not judge([], [rises[1], rises[0], rises[3]], short=True, grows=True)[0]
-    assert wrote(link, {}) and len(cases()) == 31
+    assert wrote(link, {}) and len(cases()) == 36
     assert fstab(["mount /dev/vda /mnt ext4 rw"]) == "/dev/vda /mnt ext4 rw 0 0\n" and fstab(["mount /dev/vda /mnt ext4 rw sync"]) == "/dev/vda /mnt ext4 rw,sync 0 0\n"
     assert fstab(["mount dev /dev devtmpfs rw"]) == "" and write_plan(cases()["shrink-ext4-pair-zero" + THROUGH])[0].endswith(" rw sync")
     mode_said("x", ["mount /dev/vda /mnt ext4 rw"], "fstab: /dev/vda on /mnt: ext4, read-write, data=ordered\r\n")
@@ -1282,7 +1332,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and thirty-one cases")
+    print("PASS FC-selftest: the classes, the judge and thirty-six cases")
 
 
 if __name__ == "__main__":
@@ -1291,6 +1341,8 @@ if __name__ == "__main__":
             selftest()
         elif len(sys.argv) >= 4 and sys.argv[1] == "run":
             sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[4:]))
+        elif len(sys.argv) == 4 and sys.argv[1] == "fault":
+            fault(sys.argv[2], sys.argv[3])
         elif len(sys.argv) >= 5 and sys.argv[1] == "volumes":
             sys.exit(volumes(sys.argv[2], sys.argv[3], sys.argv[4:]))
         else:
