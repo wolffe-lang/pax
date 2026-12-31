@@ -3660,3 +3660,14 @@ the block that cannot be read.
 | PAX's own `kernel/tree` (`prime_read`, `prefetch`, `read`, `vwrite`), `kernel/ext2` (`rprefetch`), `kernel/block` (`prefetch`, `take_clean`, `room`, `make_room`, `launch`, `launch_chain`, `gap`), `kernel/files` (`file_read`), `kernel/user` (`serve`, `fault_in`), `kernel/vm` (`fault_read`), `kernel/elf` (`copy_exec`) | this tree | where a read waits, what frees a buffer, and in what order a disk is asked |
 | PAX's own `tests/mpx6-ext2.d` (`mapped.py`, `giveup.py`, `metaread.py`) | this tree | the session, the disks and the fault rules the new rows use |
 | man-pages `read(2)`, `pwrite(2)`, `fork(2)`, `mmap(2)` | 6.x, knowledge | the probe's calls |
+
+## What a monitor reads: uptime, load, processor time, statm
+
+No Linux source and no other kernel's source was read; nothing was copied.
+
+| source | version | read, for |
+|---|---|---|
+| man-pages `proc_uptime(5)`, `proc_loadavg(5)`, `proc_stat(5)`, `proc_version(5)`, `proc_pid_statm(5)` | 6.x, knowledge | each file's fields and units; that the load counts states R and D, averaged over 1, 5 and 15 minutes |
+| the static probe `tests/mpx5-monitor.d/monitor.c` as process 1 of a Linux 6.8 guest (Ubuntu's kernel, run and not read) | run | the files' modes, sizes and layout; that threads count as `processes`; that a parent in vfork(2) counts to the load; that an ended process's statm is seven zeros |
+| pax#459's account of the sampled load, and exp(-5/60), exp(-5/300), exp(-5/900) computed | this project | why the count is summed over time; the weights of a five-second period |
+| PAX's own `kernel/sched` (`account`, `checkpoint`, `pause_charge`, `put_field`), `kernel/vm` (`sizes`) and `kernel/block` (`gap`) | this tree | where a time is already taken, and where a state is written |

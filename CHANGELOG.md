@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Uptime, load and processor use can be read.** `/proc/uptime`, `/proc/loadavg`, `/proc/stat`, `/proc/version` and
+  `/proc/PID/statm` are there, in the form Linux documents, so `top` and `uptime` have numbers to show. The load averages are
+  not samples: PAX adds up how long threads run or wait for a processor, so work that starts with the timer's tick is not
+  counted several times over. `/proc/stat` leaves out the lines PAX has no sums for (`intr`, `softirq`), and gives an
+  interrupt's time to what it interrupted.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
