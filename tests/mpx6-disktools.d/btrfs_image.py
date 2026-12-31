@@ -166,3 +166,74 @@ def change_node(im, at, edits, seal=True, copies=None):
             if copies is None or i in copies:
                 f.seek(p)
                 f.write(b)
+
+
+def make_large(path, size, end=0):
+    """Turn a fresh small image into the shape of an old, full, large volume, with every checksum right.
+
+    The device becomes `size` bytes (sparse). The chunk tree gets a chunk of 1 GiB for each GiB there is, the last one ending
+    `end` bytes past the device's end (0: exactly at it), and so two levels; its root is older than the superblock. The
+    first metadata chunk moves to the far end of the device. Returns the chunk tree's leaves, by address.
+    """
+    im = Image(path)
+    gib, old = 1 << 30, im.generation - 1
+    items = [(k, d) for k, d in im.tree(im.chunk_root, im.chunk_level)]
+    with open(path, 'r+b') as f:
+        f.truncate(size)
+        out, top = [], 0
+        for k, d in items:
+            if k[1] == CHUNK_ITEM:
+                length, _o, _s, kind = struct.unpack_from('<4Q', d)
+                top = max(top, k[2] + length)
+                if kind & 4:  # metadata: both copies go far away
+                    n, = struct.unpack_from('<H', d, 44)
+                    d = bytearray(d)
+                    for i in range(n):
+                        at, = struct.unpack_from('<Q', d, 56 + 32 * i)
+                        far = size - (3 + i) * gib
+                        f.seek(at)
+                        b = f.read(length)
+                        f.seek(far)
+                        f.write(b)
+                        struct.pack_into('<Q', d, 56 + 32 * i, far)
+                        f.seek(at)
+                        f.write(bytes(length))
+                    d = bytes(d)
+            elif k[1] == 216:
+                d = d[:8] + struct.pack('<Q', size) + d[16:]
+            out.append((k, d))
+        uuid = next(d for k, d in items if k[1] == CHUNK_ITEM)[64:80]
+        logical, spare = -(-top // gib) * gib, 4
+        full = (size - spare * gib) // gib
+        for i in range(full):
+            place = size - gib + end if i == full - 1 else (1 + i) * gib
+            out.append(((256, CHUNK_ITEM, logical + i * gib), struct.pack('<4Q3I2H2Q', gib, 2, 65536, 1, 65536, 65536, 4096, 1, 1, 1, place) + uuid))
+        head = bytearray(im.node(im.chunk_root)[:HEAD])
+        start, = struct.unpack_from('<Q', head, 0x30)
+        chunk = next(s for s, (n, _k, _p) in im.chunks.items() if s <= start < s + n)
+        at, leaves, i = chunk + im.chunks[chunk][0], [], 0
+
+        def write(at, level, n, body):
+            b = bytearray(head) + body.ljust(im.node_size - HEAD, b'\0')
+            struct.pack_into('<Q', b, 0x30, at)
+            struct.pack_into('<Q', b, 0x50, old)
+            struct.pack_into('<IB', b, 0x60, n, level)
+            b[:32] = struct.pack('<I', crc32c(b[32:])).ljust(32, b'\0')
+            for p in im.places(at):
+                f.seek(p)
+                f.write(b)
+        while i < len(out):
+            room, table, data, first = im.node_size - HEAD, b'', b'', i
+            while i < len(out) and len(table) + len(data) + ITEM + len(out[i][1]) <= room:
+                k, d = out[i]
+                data = d + data
+                table += struct.pack('<QBQII', *k, room - len(data), len(d))
+                i += 1
+            at -= im.node_size
+            write(at, 0, i - first, table + bytes(room - len(table) - len(data)) + data)
+            leaves.append((out[first][0], at))
+        at -= im.node_size
+        write(at, 1, len(leaves), b''.join(struct.pack('<QBQQQ', *k, a, old) for k, a in leaves))
+    change_super(path, [(0x58, struct.pack('<Q', at)), (0x70, struct.pack('<Q', size)), (0xA4, struct.pack('<Q', old)), (0xC7, b'\1'),
+                        (0xC9 + 8, struct.pack('<Q', size))])
+    return [a for _k, a in leaves]
