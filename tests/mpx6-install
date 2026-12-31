@@ -41,11 +41,15 @@ unit() {
     local mode=$1
     "$PAX_ROOT/tools/mkinstall" "$work/bin" "$mode"
     if [ "$mode" = upgrade-read ]; then
-        # Its scratch target is made where it runs.
+        # Its scratch target is made where it runs, and taken away after, pass or fail: it holds links that loop,
+        # which are its rows' failing reads, and whatever walks build/ following links (the hosted job's artifact
+        # upload) stops on one.
         rm -rf "$work/upgrade-read"
         mkdir "$work/upgrade-read"
-        (cd "$work/upgrade-read" && "$work/bin/pax-upgrade-read")
-        return
+        local rc=0
+        (cd "$work/upgrade-read" && "$work/bin/pax-upgrade-read") || rc=$?
+        rm -rf "$work/upgrade-read"
+        return "$rc"
     fi
     if [ "$mode" = planner ] || [ "$mode" = allow ] || [ "$mode" = upgrade-kinds ] || [ "$mode" = upgrade-impact ]; then "$work/bin/pax-$mode"
     else python3 -I "$PAX_ROOT/tests/mpx6-install.d/$mode.py" "$work/bin/pax-$mode" "$work/$mode"; fi
