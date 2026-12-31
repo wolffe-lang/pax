@@ -8,7 +8,7 @@
 # tools/mkdisktools tools/mklimine-static tools/mkpelt tools/mklope
 # tools/mkboreutils tools/mkdiskprobe tools/mkrootprobe tools/linux-root
 # tools/mkdisk tools/e2tree tools/e2fs tools/mkgpt tools/disktools
-# tools/mkinitramfs tools/fetch-btrfs-progs tests/mpx6-disktools.d/btrfs-progs.pin user/elf/disktools-preflight.c user/shrc user/fstab-root
+# user/elf/heldopen.c tools/mkinitramfs tools/fetch-btrfs-progs tests/mpx6-disktools.d/btrfs-progs.pin user/elf/disktools-preflight.c user/shrc user/fstab-root
 # boot/limine-initramfs.conf boot/limine-initramfs-quiet.conf
 # kernel/kmain_console.lu tests/mpx6-root.d user/elf/bigdisk.c tools/linux-blk
 # No option runs everything. Leg options follow the other PAX suites.
@@ -45,11 +45,16 @@ if [ "$only" = all ] || [ "$only" = build ] || [ "$only" = part ]; then
     "$D/pax" build "$work" "$tiers" "$legs"
     [ "$only" != build ] || exit 0
 fi
+if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = pax ] || [ "$only" = btrfs ]; then
+    if [ ! -x "$programs/paxbtrfs" ]; then
+        "$PAX_ROOT/tools/mkdisktools" "$work/btrfs-bin" paxbtrfs
+        mkdir -p "$programs"
+        cp "$work/btrfs-bin/paxbtrfs" "$programs/paxbtrfs"
+    fi
+fi
 if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = btrfs ]; then
-    [ -x "$programs/paxbtrfs" ] || "$PAX_ROOT/tools/mkdisktools" "$work/btrfs-bin" paxbtrfs
-    [ -x "$programs/paxbtrfs" ] && reader=$programs/paxbtrfs || reader=$work/btrfs-bin/paxbtrfs
     "$PAX_ROOT/tools/fetch-btrfs-progs" "$work/btrfs-progs"
-    python3 -I "$D/btrfs.py" "$reader" "$work/btrfs" "$work/btrfs-progs/mkfs.btrfs"
+    python3 -I "$D/btrfs.py" "$programs/paxbtrfs" "$work/btrfs" "$work/btrfs-progs/mkfs.btrfs"
     if [ "$only" = btrfs ]; then say "mpx6-disktools btrfs: PASS"; exit 0; fi
 fi
 part_status=0
@@ -58,6 +63,9 @@ if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = part ]; then
 fi
 if [ "$only" = all ] || [ "$only" = pax ] || [ "$only" = part ]; then
     "$D/part-guest" "$work" "$programs" "$tiers" "$legs" || part_status=1
+fi
+if [ "$only" = all ] || [ "$only" = pax ]; then
+    "$D/btrfs-guest" "$work" "$programs" "$tiers" "$legs" || part_status=1
 fi
 if [ "$only" != pax ] && [ "$only" != part ]; then
     # Host tools pinned by the existing disktools/e2fs wrappers in CI; a
