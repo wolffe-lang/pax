@@ -790,7 +790,7 @@ but does not have a selectable draft. Choosing a layout ends the preview without
   ([A used disk](docs/BOOT.md#a-used-disk-px86));
 - it writes only to a disk whose model and serial are on the install allow-list, `/pax/install-targets` on the boot
   stick (shipped naming no disk; one `model=… serial=…` line a disk, copied from Linux's
-  `/sys/block/sdX/device/{model,serial}`); every other disk is listed and refused by name, and the running root, a
+  `/sys/block/sdX/device/{model,serial}`); every other disk is listed and refused by name, unless the list names no disk and a person confirmed the disk in the graphical installer, and the running root, a
   mounted or read-only disk and the stick are refused before the list is read; `pax-install --check` shows it all
   and writes nothing;
 - it appends its transcript to `/pax/logs/install-<n>.txt` on the stick after every step, ending with the SHA-256 of

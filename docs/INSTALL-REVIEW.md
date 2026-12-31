@@ -20,7 +20,8 @@ show and nothing from a disk reaches a terminal as a control sequence.
 
 The records, in this order:
 
-1. `review`: `id`, `profile`, `games`.
+1. `review`: `id`, `profile`, `games`, and `confirm`: `list` if the install
+   allow-list names the disk, `person` if only a person can confirm it.
 2. For each disk, the target first: one `disk`, then one `volume` for each
    partition.
 3. `write`, one for each step that writes, in the order the apply runs them.
@@ -28,7 +29,7 @@ The records, in this order:
    short and must not be shown.
 
 ```
-{"v":1,"record":"review","id":"5f0c...e1","profile":"ext3","games":false}
+{"v":1,"record":"review","id":"5f0c...e1","profile":"ext3","games":false,"confirm":"list"}
 {"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
 {"v":1,"record":"volume","disk":"vda","slot":1,"start":"1048576","bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive","fate":"lost"}
 {"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"less than 0.1 GB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
@@ -95,8 +96,34 @@ these holds:
 - the disk under that name has changed since the review;
 - two disks have the same facts and cannot be told apart.
 
-A disk with no serial number cannot be on the install list and is never a
-target.
+## A disk that no list names
+
+The stick is shipped with an install allow-list that names no disk
+(docs/INSTALL-METAL.md). A program that shows the review to a person, and asks
+them once more by the disk's name, may then pass their yes on:
+
+`pax-install --install ... --reviewed ID --person-agreed ID`
+
+Both must be the same id, so that the word holds for one review and no other.
+With it the install goes on although the list names no disk. Nothing else is
+let through:
+
+- A list that names any disk binds the person too: a disk that is not on it is
+  refused. So is every disk if the list cannot be read, has a line that is not
+  well formed, or stands on none or more than one boot stick.
+- The disk PAX runs from, a mounted disk, a read-only disk and a PAX boot stick
+  are refused as always.
+- The disk must still be the reviewed one, and no other may look the same.
+
+It is a statement, not a lock: a program that has the rights to install could
+make it without asking anybody. A script should not. It names its disk on the
+list, and is refused without that.
+
+A disk that reports no serial number can never be on the list. A person can
+confirm it, since the review shows its model, its size and what is on it. Two
+such disks with the same facts are refused, as they cannot be told apart. If it
+is exchanged for another one of the same model and size with the same table,
+or for a blank one while it was blank itself, that cannot be seen.
 
 ## The progress of an install
 
