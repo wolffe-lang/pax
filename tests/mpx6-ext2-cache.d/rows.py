@@ -370,12 +370,12 @@ IO_KREQ = ("cold", "reread", "written", "untracked")
 IO_REUSE = ("2m", "8m", "32m", "128m", "512m", "2g", "more")
 IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "refused")
 # The counters' own file: /proc/pax-io holds the eleven io-* lines, in this order, then kernel/ext2's `ext2-dir` line
-# (px264), then the waits' `io`, `io-under` and `io-late` lines, up to 16 `io-given-up` lines (the devices with the
+# (px264) and its `ext2-lists`, then the waits' `io`, `io-under` and `io-late` lines, up to 16 `io-given-up` lines (the devices with the
 # most given-up blocks) and `io-given-up-more` when more devices gave some up, `io-given-up-total` and the texts
 # refused (`text-refused`); /proc/pax-cpus none of them, so no counter takes a cpu line's room
 IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
                  "io-kreq", "io-reuse")
-PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir", "io", "io-under", "io-late")
+PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir", "ext2-lists", "io", "io-under", "io-late")
 PAXIO_TAIL = ("io-given-up-total", "text-refused")
 GIVEN_LINES = 16
 PAXCPUS_IO = ()
