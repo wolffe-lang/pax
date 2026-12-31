@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PER_BLOCK, PER_GROUP = 8, 4
-ROOTS = ["xw_find", "xw_take", "xw_give", "bfree", "release_block", "xw_free_at"]
+ROOTS = ["xw_find", "xw_row", "xw_take", "xw_give", "bfree", "release_block", "xw_free_at"]
 OPTIONAL = ["bare_drop"]
 STUBS = {"vw", "put_vw", "base", "get", "r8", "w8", "r16", "w16", "r32", "w32", "rd", "wr", "d64", "put64", "frame", "corrupt", "dirty", "hold", "holds",
          "sb", "sb_dirty", "bs", "neg", "failed"}
@@ -291,6 +291,7 @@ fn same(volumes: u64, calls: u64) -> int {
     var frees: u64 = 0
     var runs: u64 = 0
     var singles: u64 = 0
+    var rows: u64 = 0
     let p = frame()
     var i: u64 = 0
     while i < volumes {
@@ -312,6 +313,7 @@ fn same(volumes: u64, calls: u64) -> int {
                 let goal = if rnd(3) == 0 { rnd(blocks + 10) } else { last + 1 }
                 if run == 1 && rnd(2) == 0 {
                     w32(p + XW_Q, before(goal, 1, p))
+                    w32(p + XW_QN, 1)
                     w32(p + XW_N, 1)
                     w32(p + XW_N + 4, before(goal, 1, p))
                 }
@@ -330,12 +332,23 @@ fn same(volumes: u64, calls: u64) -> int {
                     var n: u64 = 0
                     let most = 1 + rnd(200)
                     while n < most && got + n < blocks && old_free_at(0, got + n, p) {
-                        let r = xw_take(0, 1, got + n)
-                        if r != 0 {
-                            print("FAIL FS-same: volume {i} call {c}: block {got + n} not taken")
+                        // the blocks that lie free in a row from there: each free, and no more of them left out than a row
+                        // that would touch the metadata or the journal, which is cut to its first block
+                        let q = got + n
+                        let m = xw_row(0, q, most - n)
+                        var k: u64 = 0
+                        while k < m && q + k < blocks && old_free_at(0, q + k, p) && (q + k) / bpg == q / bpg { k += 1 }
+                        if m == 0 || k != m || (m > 1 && m < most - n && (q + m) / bpg == q / bpg && q + m < blocks && old_free_at(0, q + m, p)) {
+                            print("FAIL FS-same: volume {i} call {c}: a row of {m} from block {q}, {most - n} asked for, {k} free")
                             return 1
                         }
-                        n += 1
+                        if m > 1 { rows += 1 }
+                        let r = xw_take(0, 1, q, m)
+                        if r != 0 {
+                            print("FAIL FS-same: volume {i} call {c}: block {q} and {m - 1} more not taken")
+                            return 1
+                        }
+                        n += m
                     }
                     if run == XW_RUN { if n >= 128 { runs += 1 } else { singles += 1 } }
                     last = got + n - 1
@@ -370,7 +383,7 @@ fn same(volumes: u64, calls: u64) -> int {
         print("FAIL FS-same: the calls were not mixed: {runs} runs, {singles} short, {frees} freed")
         return 1
     }
-    print("PASS FS-same: {asked} searches on {volumes} volumes, {runs} found a run, {singles} less, {frees} blocks freed between: the old search's block each time")
+    print("PASS FS-same: {asked} searches on {volumes} volumes, {runs} found a run, {singles} less, {frees} blocks freed between: the old search's block each time; {rows} rows of blocks taken at once")
     0
 }
 
@@ -390,7 +403,7 @@ fn counted() -> int {
                 return 1
             }
             if got == 0 { break }
-            let _t = xw_take(0, 1, got)
+            let _t = xw_take(0, 1, got, 1)
             goal = got + 1
         }
         i += 1
@@ -413,7 +426,7 @@ fn cost(piece: u64, groups: u64) -> int {
             last = xw_find(0, last + 1, XW_RUN, p)
             pieces += 1
         } else { last += 1 }
-        let _t = xw_take(0, 1, last)
+        let _t = xw_take(0, 1, last, 1)
         b += 1
     }
     let n = unsafe { lookups }
@@ -495,6 +508,9 @@ PLANTS = [
     ("FS-count", "the one block is looked for by the count too", "if want != XW_RUN || (!bare(v, g) && xw_count_of(v, g) >= want) {",
      "if (want != XW_RUN || !bare(v, g)) && xw_count_of(v, g) >= want {", 0),
     ("FS-same", "a group's metadata is taken", "!meta(v, gs + k, want) && ", "", 0),
+    ("FS-same", "a row goes on over a used block", "    let end = next_bit(a, journal.guard(v, g), k, if k + most < n { k + most } else { n }, false)", "    let end = if k + most < n { k + most } else { n }", 0),
+    ("FS-same", "a row takes what the running transaction freed", "next_bit(a, journal.guard(v, g), k, if", "next_bit(a, 0, k, if", 0),
+    ("FS-same", "a row runs on over the metadata or the journal", "if end - k > 1 && (meta(v, q, end - k) || journal.holds(v, q, end - k)) { 1 } else { end - k }", "end - k", 0),
     ("FS-cost", "no group is ever noted", "                bare_note(v, g)\n", "", 0),
 ]
 
