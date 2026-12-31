@@ -1,0 +1,182 @@
+//! The upgrade on a target it cannot read (upgrade.lu). Only "nothing is
+//! there" may be planned as an absent path: a read that fails must stop the
+//! upgrade, never stand for a path the new image may fill. The target is a
+//! scratch tree (tools/mkinstall sets TARGET_ROOT to `target`, under the
+//! directory the witness runs in); the failing reads are the kernel's own,
+//! through a symbolic link that loops and a name longer than ext2 takes.
+//! Every row prints PASS or FAIL by name; the run exits 1 when any failed.
+
+fn row(kind: str, path: str) -> Row {
+    Row { kind: kind, mode: 493, uid: 0, gid: 0, size: 4096, digest: "ab", path: path }
+}
+
+fn manifest_of(rows: List[Row]) -> Manifest {
+    var at = Map[str, int]()
+    for i in 0..rows.len { at[rows[i].path] = i }
+    Manifest {
+        commit: "c",
+        kernel: "k",
+        release: "r",
+        files: "f",
+        source: "s",
+        rows: copy rows,
+        at: at,
+    }
+}
+
+fn one(kind: str, path: str) -> Manifest {
+    var rows = List[Row]()
+    (mut rows).push(row(kind, path))
+    manifest_of(rows)
+}
+
+fn none() -> Manifest { manifest_of(List[Row]()) }
+
+fn empty_plan() -> UpPlan ! {io} { plan_paths(none(), none())? }
+
+fn check(name: str, ok: bool, words: str) -> int {
+    if ok {
+        print("PASS {name}: {words}")
+        return 0
+    }
+    print("FAIL {name}: {words}")
+    1
+}
+
+/// A path that cannot be read: no step is planned for it, and the plan says so.
+fn refused(name: str, old: Manifest, new: Manifest, words: str) -> int {
+    let p = plan_paths(old, new) else |_| {
+        return check(name, false, "the plan itself failed: {words}")
+    }
+    check(
+        name,
+        p.acts.len == 0 && p.unread.len != 0,
+        "{words} (steps planned: {p.acts.len}; unread: {p.unread})",
+    )
+}
+
+/// A path with nothing there: one step, and nothing unread.
+fn planned(name: str, new: Manifest, want: str, words: str) -> int {
+    let p = plan_paths(none(), new) else |_| {
+        return check(name, false, "the plan itself failed: {words}")
+    }
+    let got = if p.acts.len == 1 then p.acts[0].op else "{p.acts.len} steps"
+    check(name, got == want && p.unread.len == 0, "{words} (planned: {got}; unread: {p.unread})")
+}
+
+fn setup() -> () ! {io} {
+    fs_create_dir_mode("target", 493) else |_| { return io }
+    fs_create_dir_mode("target/etc", 493) else |_| { return io }
+    fs_create_dir_mode("work", 493) else |_| { return io }
+    fs_symlink("loop", "target/loop") else |_| { return io }
+    fs_symlink("shadow", "target/etc/shadow") else |_| { return io }
+    fs_symlink("pax-run", "target/etc/pax-run") else |_| { return io }
+    durable_text("target/plain", "a file\n")?
+}
+
+fn main() -> int {
+    setup() else |_| {
+        print(
+            "FAIL upgrade-read: the scratch target could not be made (it must not be there already)",
+        )
+        return 1
+    }
+    var long = "/"
+    for _i in 0..300 { long += "n" }
+    var bad = 0
+    bad += refused(
+        "R1-file-unreadable",
+        one("f", "/loop/notes"),
+        one("f", "/loop/notes"),
+        "a file the user may have changed",
+    )
+    bad += refused(
+        "R2-directory-unreadable",
+        none(),
+        one("d", "/loop/dir"),
+        "a directory the new image ships",
+    )
+    bad += refused(
+        "R3-name-refused",
+        none(),
+        one("f", long),
+        "a name the file system will not look up",
+    )
+    bad += refused(
+        "R4-dropped-unreadable",
+        one("f", "/loop/old"),
+        none(),
+        "a path the new image drops",
+    )
+    bad += planned("C1-absent", one("f", "/absent"), "write", "nothing there")
+    bad += planned(
+        "C2-below-a-file",
+        one("f", "/plain/under"),
+        "write",
+        "its parent is a file, so nothing is there",
+    )
+
+    var p = empty_plan() else |_| { return 1 }
+    text_step(mut p, "/loop/fstab", "new\n", "a generated text", List[str]())
+    bad += check(
+        "R5-text-unreadable",
+        p.texts.len == 0 && p.unread.len != 0,
+        "a generated file behind an unreadable directory (texts planned: {p.texts.len})",
+    )
+
+    var q = empty_plan() else |_| { return 1 }
+    text_step(mut q, "/etc/pax-run", "new\n", "a generated text", List[str]())
+    var over = 0
+    for t in q.texts {
+        if t[0] == "/etc/pax-run" { over += 1 }
+    }
+    bad += check(
+        "R6-text-a-looping-link",
+        over == 0,
+        "the user's link is never written over (writes planned: {over})",
+    )
+
+    let (on_link, _why) = shadow_state()
+    bad += check(
+        "R7-shadow-a-looping-link",
+        !on_link,
+        "a link at /etc/shadow is there: no locked file over it",
+    )
+
+    fs_remove("target/etc/shadow") else |_| { return 1 }
+    let (absent, unread) = shadow_state()
+    bad += check(
+        "C3-shadow-absent",
+        absent && unread.len == 0,
+        "no /etc/shadow: the upgrade writes one",
+    )
+
+    fs_remove("target/etc/pax-run") else |_| { return 1 }
+    fs_remove_dir("target/etc") else |_| { return 1 }
+    fs_symlink("etc", "target/etc") else |_| { return 1 }
+    let (missing, cause) = shadow_state()
+    bad += check(
+        "R8-shadow-unreadable",
+        !missing && cause.len != 0,
+        "/etc cannot be read: no shadow file is planned",
+    )
+    let (_m, _from, _resuming, why) = installed_manifest(
+        none(),
+        "disk",
+        "nothing",
+        "/nonexistent",
+        "work",
+    )
+    bad += check(
+        "R9-record-unreadable",
+        why.contains("cannot be inspected"),
+        "the install's record cannot be looked at ({why})",
+    )
+
+    if bad != 0 {
+        print("FAIL upgrade-read: {bad} row(s)")
+        return 1
+    }
+    print("PASS upgrade-read: 12 rows")
+    0
+}
