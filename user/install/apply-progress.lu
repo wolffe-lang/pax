@@ -1,0 +1,71 @@
+//! Observations of an apply, never approval or a recovery record. The
+//! caller owns a private regular-file sink; it can read the lines as they
+//! arrive. The legacy CLI passes no sink. No pipe, path or writer handle is
+//! accepted here, and losing this output does not change the disk result.
+
+struct ApplyProgress {
+    fd: int,
+    lost: bool,
+    sequence: int,
+    phase: str,
+    step: int,
+    steps: int,
+    last_durable: str,
+    terminal: bool,
+}
+
+fn apply_progress(fd: int) -> ApplyProgress {
+    let regular = if fd < 0 {
+        false
+    } else {
+        let stat = fs_fstat_record(fd) else |_| List[int]()
+        stat.len > 0 && stat[0] == 0
+    }
+    ApplyProgress {
+        fd: if regular then fd else -1,
+        lost: fd >= 0 && !regular,
+        sequence: 0,
+        phase: "prepare",
+        step: 0,
+        steps: 0,
+        last_durable: "",
+        terminal: false,
+    }
+}
+
+fn progress_emit(mut progress: ApplyProgress, phase: str, state: str, code: str) {
+    if progress.fd < 0 || progress.lost { return }
+    progress.sequence += 1
+    let last = if progress.last_durable == "" then "null" else json_string(progress.last_durable)
+    let line = "{{\"v\":1,\"sequence\":{progress.sequence},\"phase\":{json_string(phase)}," +
+        "\"state\":{json_string(state)},\"step\":{progress.step},\"steps\":{progress.steps}," +
+        "\"last_durable\":{last},\"code\":{json_string(code)}}}\n"
+    fs_write_chunk(progress.fd, line.bytes()) else |_| { progress.lost = true }
+}
+
+fn progress_start(mut progress: ApplyProgress, phase: str) {
+    if progress.fd < 0 || progress.terminal { return }
+    progress.step += 1
+    progress.phase = phase
+    progress_emit(mut progress, phase, "started", "ok")
+}
+
+fn progress_durable(mut progress: ApplyProgress) {
+    if progress.fd < 0 || progress.terminal { return }
+    let phase = progress.phase
+    progress.last_durable = phase
+    progress_emit(mut progress, phase, "durable", "ok")
+}
+
+fn progress_fail(mut progress: ApplyProgress, code: str) {
+    if progress.fd < 0 || progress.terminal { return }
+    progress.terminal = true
+    let phase = progress.phase
+    progress_emit(mut progress, phase, "failed", code)
+}
+
+fn progress_complete(mut progress: ApplyProgress) {
+    if progress.fd < 0 || progress.terminal { return }
+    progress.terminal = true
+    progress_emit(mut progress, "result", "complete", "ok")
+}

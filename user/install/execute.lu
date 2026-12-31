@@ -36,7 +36,10 @@ fn json_string(s: str) -> str {
     json.stringify(json.from_str(s)) else |_| "null"
 }
 
-fn disk_log(mut lg: Log, fd: int, mut used: int, phase: str, state: str, detail: str) -> () ! {io, log_full} {
+fn disk_log(mut lg: Log, fd: int, mut used: int, phase: str, state: str, detail: str) -> () ! {
+    io,
+    log_full,
+} {
     let line = "{{\"v\":1,\"phase\":{json_string(phase)},\"state\":{json_string(state)},\"detail\":{json_string(detail)}}}\n"
     if line.len > LOG_CAPACITY - used { return log_full }
     let _pos = fs_seek(fd, LOG_OFFSET + used, 0) else |_| { return io }
@@ -90,12 +93,26 @@ fn zero_ranges(mut lg: Log, fd: int, mut used: int, w: Wipe) -> () ! {io, log_fu
         let back = read_window(fd, r[0], r[1])?
         for b in back {
             if b != 0 as byte {
-                disk_log(mut lg, fd, mut used, w.phase, "failed", "readback not zero in [{r[0]},{r[0] + r[1]})")?
+                disk_log(
+                    mut lg,
+                    fd,
+                    mut used,
+                    w.phase,
+                    "failed",
+                    "readback not zero in [{r[0]},{r[0] + r[1]})",
+                )?
                 return verify_failed
             }
         }
     }
-    disk_log(mut lg, fd, mut used, w.phase, "durable", "zeroed and read back; target fsync completed")?
+    disk_log(
+        mut lg,
+        fd,
+        mut used,
+        w.phase,
+        "durable",
+        "zeroed and read back; target fsync completed",
+    )?
 }
 
 fn run_action(mut lg: Log, action: Action, work: str, fd: int, mut used: int) -> () ! {
@@ -141,7 +158,14 @@ fn run_action(mut lg: Log, action: Action, work: str, fd: int, mut used: int) ->
         return command_failed
     }
     if stderr.lower().contains("error:") || stderr.lower().contains("failed") {
-        disk_log(mut lg, fd, mut used, action.phase, "failed", "zero-exit stderr error; see phase output")?
+        disk_log(
+            mut lg,
+            fd,
+            mut used,
+            action.phase,
+            "failed",
+            "zero-exit stderr error; see phase output",
+        )?
         return command_failed
     }
     if action.output_hash.len != 0 {
@@ -195,6 +219,46 @@ fn run_action(mut lg: Log, action: Action, work: str, fd: int, mut used: int) ->
     }
     fs_sync(fd) else |_| { return io }
     disk_log(mut lg, fd, mut used, action.phase, "durable", "exit=0; target fsync completed")?
+}
+
+fn observed_zero(
+    mut lg: Log,
+    fd: int,
+    mut used: int,
+    w: Wipe,
+    mut progress: ApplyProgress,
+) -> () ! {io, log_full, verify_failed} {
+    progress_start(mut progress, w.phase)
+    zero_ranges(mut lg, fd, mut used, w) else |e| {
+        progress_fail(mut progress, "{e}")
+        match e {
+            io => { return io },
+            log_full => { return log_full },
+            verify_failed => { return verify_failed },
+        }
+    }
+    progress_durable(mut progress)
+}
+
+fn observed_action(
+    mut lg: Log,
+    action: Action,
+    work: str,
+    fd: int,
+    mut used: int,
+    mut progress: ApplyProgress,
+) -> () ! {io, log_full, command_failed, verify_failed} {
+    progress_start(mut progress, action.phase)
+    run_action(mut lg, action, work, fd, mut used) else |e| {
+        progress_fail(mut progress, "{e}")
+        match e {
+            io => { return io },
+            log_full => { return log_full },
+            command_failed => { return command_failed },
+            verify_failed => { return verify_failed },
+        }
+    }
+    progress_durable(mut progress)
 }
 
 fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
@@ -253,7 +317,18 @@ fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
             output_hash: "",
         })
     }
-    var root_args = ["--from", tree, "--attrs", attrs, "--label", "pax-root", "--seed", p.seed, "--offset", "{start}"]
+    var root_args = [
+        "--from",
+        tree,
+        "--attrs",
+        attrs,
+        "--label",
+        "pax-root",
+        "--seed",
+        p.seed,
+        "--offset",
+        "{start}",
+    ]
     if p.profile == PROFILE_EXT4 {
         (mut root_args).push("--ext4-root")
     } else if p.profile == PROFILE_EXT3 {
@@ -299,14 +374,23 @@ fn root_as_planned(super: List[byte], profile: str) -> str {
         return "the root holds no ext2-family superblock"
     }
     let journalled = super[92] as int & 4 != 0
-    let inode = super[224] as int | (super[225] as int << 8) | (super[226] as int << 16) | (super[227] as int << 24)
+    let inode = super[224] as int |
+        super[225] as int << 8 |
+        super[226] as int << 16 |
+        super[227] as int << 24
     let extent = le32(super, 96) & 64 != 0
     let ok = if profile == PROFILE_EXT4 {
-        le32(super, 92) == 4 && le32(super, 96) == 66 && le32(super, 100) == 3 &&
-            le32(super, 24) == 2 && le32(super, 32) == 32768 && inode == 8
+        le32(super, 92) == 4 &&
+            le32(super, 96) == 66 &&
+            le32(super, 100) == 3 &&
+            le32(super, 24) == 2 &&
+            le32(super, 32) == 32768 &&
+            inode == 8
     } else if profile == PROFILE_EXT3 {
         !extent && journalled && inode == 8
-    } else { profile == PROFILE_EXT2 && !extent && !journalled }
+    } else {
+        profile == PROFILE_EXT2 && !extent && !journalled
+    }
     if ok { return "" }
     "the root's superblock is not the plan's {profile} (has_journal {journalled}, journal inode {inode})"
 }
@@ -325,7 +409,15 @@ fn first_mib_sums(fd: int, name: str, profile: str) -> str ! {io} {
     out
 }
 
-fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, work: str, shadow: str) -> () ! {
+fn execute_plan(
+    mut lg: Log,
+    p: Plan,
+    source: str,
+    payload: str,
+    tools: str,
+    work: str,
+    shadow: str,
+) -> () ! {
     io,
     invalid,
     corrupt_asset,
@@ -337,7 +429,73 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     command_failed,
     verify_failed,
 } {
-    if p.profile != PROFILE_EXT4 && p.profile != PROFILE_EXT3 && p.profile != PROFILE_EXT2 { return invalid }
+    var progress = apply_progress(-1)
+    execute_plan_progress(mut lg, p, source, payload, tools, work, shadow, mut progress)?
+}
+
+/// Internal caller seam. It does not add an authorization or an entry point.
+fn execute_plan_progress(
+    mut lg: Log,
+    p: Plan,
+    source: str,
+    payload: str,
+    tools: str,
+    work: str,
+    shadow: str,
+    mut progress: ApplyProgress,
+) -> () ! {
+    io,
+    invalid,
+    corrupt_asset,
+    recovered_files,
+    source_changed,
+    changed,
+    unconfirmed,
+    log_full,
+    command_failed,
+    verify_failed,
+} {
+    execute_plan_steps(mut lg, p, source, payload, tools, work, shadow, mut progress) else |e| {
+        progress_fail(mut progress, "{e}")
+        match e {
+            io => { return io },
+            invalid => { return invalid },
+            corrupt_asset => { return corrupt_asset },
+            recovered_files => { return recovered_files },
+            source_changed => { return source_changed },
+            changed => { return changed },
+            unconfirmed => { return unconfirmed },
+            log_full => { return log_full },
+            command_failed => { return command_failed },
+            verify_failed => { return verify_failed },
+        }
+    }
+}
+
+fn execute_plan_steps(
+    mut lg: Log,
+    p: Plan,
+    source: str,
+    payload: str,
+    tools: str,
+    work: str,
+    shadow: str,
+    mut progress: ApplyProgress,
+) -> () ! {
+    io,
+    invalid,
+    corrupt_asset,
+    recovered_files,
+    source_changed,
+    changed,
+    unconfirmed,
+    log_full,
+    command_failed,
+    verify_failed,
+} {
+    if p.profile != PROFILE_EXT4 && p.profile != PROFILE_EXT3 && p.profile != PROFILE_EXT2 {
+        return invalid
+    }
     if (os_euid() else |_| -1) != 0 { return invalid }
     let canonical_payload = fs_realpath(payload) else |_| { return io }
     if !payload_location_ok(source, canonical_payload) { return invalid }
@@ -358,6 +516,8 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     configure_tree(p, tree, attrs, games, shadow)?
     install_manifest(source, tree, attrs, rows)? // px93: every install can be upgraded
     let commands = actions(p, tree, attrs, tools)?
+    let clear = wipes(p)
+    progress.steps = commands.len + clear.len + 1 // final readback
     durable_text("{work}/plan.txt", plan_text(p))?
     say(mut lg, "Source staged and rechecked in {(os_clock_ns() - start) / 1000000} ms")
     say(mut lg, "Installer peak RSS through copy verification: {measured_peak(0)}")
@@ -374,6 +534,7 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     let last_check = inventory_one(p.target.name) else |_| { return changed }
     confirm_plan(p, last_check, p.token)?
     env_set("SOURCE_DATE_EPOCH", "{INSTALL_EPOCH}") else |_| { return invalid }
+    progress.phase = "plan"
     var zeros = List[byte]()
     for _ in 0..LOG_CAPACITY { (mut zeros).push(0 as byte) }
     let _logpos = fs_seek(fd, LOG_OFFSET, 0) else |_| { return io }
@@ -382,11 +543,14 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     var used = 0
     disk_log(mut lg, fd, mut used, "plan", "confirmed", plan_text(p))?
     for action in commands {
-        run_action(mut lg, action, work, fd, mut used)?
+        observed_action(mut lg, action, work, fd, mut used, mut progress)?
         // px86: the new table first, then the zero phases, before any
         // formatter or Limine writes (a used disk's old bytes, plan.lu).
-        if action.phase == "gpt" { for w in wipes(p) { zero_ranges(mut lg, fd, mut used, w)? } }
+        if action.phase == "gpt" {
+            for w in clear { observed_zero(mut lg, fd, mut used, w, mut progress)? }
+        }
     }
+    progress_start(mut progress, "verify")
     say(mut lg, "Formatter children peak RSS: {measured_peak(-1)}")
     let dump = fs_read_text("{work}/verify-gpt.out") else |_| { return io }
     if !dump.lower().contains(new_partuuid(p.seed)) {
@@ -410,6 +574,8 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
         "complete",
         "{if p.profile == PROFILE_EXT2 then "ext2-preview" else p.profile}; boot files read back; no rollback or automatic resume; reboot offered",
     )?
+    progress_durable(mut progress)
+    progress_complete(mut progress)
     say(mut lg, "Installation complete: {root_label(p.profile)}. Reboot to test the target alone.")
     say(
         mut lg,
